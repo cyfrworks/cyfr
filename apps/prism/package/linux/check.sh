@@ -82,7 +82,7 @@ done < <(files)
 
 programs=$(grep '/bin/' "$work/brought" | sort | paste -sd ' ')
 [ "$programs" = '/usr/bin/cyfr-dial /usr/bin/prism' ] || refuse "it brings these programs: $programs"
-for of in 'three ' 'tauri ' "Rust's standard library " 'tailscale.com '; do
+for of in 'three ' 'tauri ' "Rust's standard library " 'miniz_oxide ' 'tailscale.com '; do
   grep -q "^$of.*: " /usr/share/cyfr/licences.txt || refuse "its licences do not name $of"
 done
 # It reads a line, and goes nowhere by this one.

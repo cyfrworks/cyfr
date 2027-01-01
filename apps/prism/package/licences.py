@@ -8,18 +8,22 @@ each with its licence, which the app opens from its menu:
 
 TARGET is the system the package is for, as Rust calls it, and the one this runs
 on where it is not said. Nobody keeps the list by hand. What the program is
-linked with is asked of Cargo, what Rust's own library has of others of the
-toolchain that is here, WEB is what web/prism/build.mjs says it bundled, and
-DIAL is the folder that dial.py filled. What no package manager knows of, and
-the terms of a part that brings none, are in `licences/` beside this.
+linked with is asked of Cargo, and what Rust's own library is made of, of the
+toolchain that is here, which has to have its source (rust-src). WEB is what
+web/prism/build.mjs says it bundled, and DIAL is the folder that dial.py filled.
+What no package manager knows of, and the terms of a part that brings none, are
+in `licences/` beside this.
 
-A part whose terms are nowhere, or are none of those known here, is refused by
-its name, and so is one under a licence of GNU's: a person then looks at it
-before anybody is given it.
+Cargo's crates are held to the licences that apps/prism/deny.toml allows, by what
+each says of itself. Nothing holds the others but this: each text of theirs is
+one that somebody has read whole, by its digest in `licences/known.txt`, and any
+other is refused by its name, with the line to add once it was read. So are a
+part without terms, one that says it is under a licence not known here, and one
+under GNU's.
 
 Exit 0, 1 when a part is refused, 64 on usage.
 """
-import html, json, os, re, subprocess, sys
+import hashlib, json, re, subprocess, sys, tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -27,7 +31,8 @@ ROOT = HERE.parents[2]
 # What a file of terms is called, in a part's own folder and below it.
 TERMS = re.compile(r"(un)?(licen[cs]es?|copying|copyright|notice|patents)([._-][\w.-]*)?$", re.IGNORECASE)
 CODE = re.compile(r"\.(rs|c|h|cc|cpp|go|py|js|ts|json|toml|ya?ml|sh|pl)$", re.IGNORECASE)
-# The terms that are known here, by what each says of itself.
+# The terms that are known here, by what each says of itself. It tells what a text
+# is, and not that it is whole or that nothing else stands in it.
 KNOWN = {
     "Apache-2.0": r"Apache License",
     "MIT": r"Permission is hereby granted, free of\s+charge",
@@ -41,6 +46,8 @@ KNOWN = {
     "CC0-1.0": r"CC0 1\.0 Universal",
     "CDLA-Permissive-2.0": r"Community Data License Agreement",
 }
+# What a part may say of itself that it is under, beside what Cargo's may.
+CARRIED = {*KNOWN, "BSD-2-Clause", "BSD-3-Clause", "MIT-0", "0BSD", "LLVM-exception", "bzip2", "CPL-1.0", "NSIS-LZMA-exception", "Microsoft"} - {"BSD"}
 GNU = re.compile(r"GNU (LESSER |AFFERO |LIBRARY )?GENERAL PUBLIC LICENSE\s+Version")
 
 
@@ -50,6 +57,23 @@ def part(name, version, licence, at, texts):
 
 def kept(name):
     return (HERE / "licences" / f"{name}.txt").read_text(encoding="utf-8")
+
+
+def digest(text):
+    """Of a text as it reads, wherever its lines break, and of whatever years."""
+    return hashlib.sha256(re.sub(r"\b(19|20)\d\d\b", "YEAR", " ".join(text.split())).encode()).hexdigest()
+
+
+def read_whole():
+    """The texts that somebody has read, by their digests: what each one is."""
+    lines = [line.split(maxsplit=2) for line in kept("known").splitlines() if line.strip() and not line.startswith("#")]
+    return {line[0]: line[1] for line in lines}
+
+
+def terms(folder):
+    """The text of each file of terms in a part's folder, and below it."""
+    files = sorted(one for one in folder.rglob("*") if TERMS.match(one.name) and not CODE.search(one.name) and one.is_file())
+    return [one.read_text(encoding="utf-8", errors="replace") for one in files]
 
 
 def cargo(*args):
@@ -65,8 +89,7 @@ def linked(target):
         # One without a source is CYFR's own.
         if (name, f"v{version}") not in named or not crate["source"]:
             continue
-        folder = Path(crate["manifest_path"]).parent
-        texts = [one.read_text(encoding="utf-8", errors="replace") for one in sorted(folder.rglob("*")) if TERMS.match(one.name) and not CODE.search(one.name) and one.is_file()]
+        texts = terms(Path(crate["manifest_path"]).parent)
         of = (crate["repository"] or "").rstrip("/").rpartition("/")[2].removesuffix(".git")
         if not texts and (HERE / "licences" / f"{of}.txt").exists():
             texts = [kept(of)]
@@ -74,43 +97,66 @@ def linked(target):
 
 
 def library(target):
-    """Rust's own library, and what it has of others in it for this system."""
+    """Rust's own library, and each crate of others that it is made of here. Every
+    library the toolchain has for the system is the one or the other."""
     system = Path(subprocess.run(["rustc", "--print", "sysroot"], cwd=ROOT, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout.strip())
     release = subprocess.run(["rustc", "--version"], cwd=ROOT, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout.split()[1]
     there = {re.match(r"lib(\w+)-[0-9a-f]+$", one.stem)[1] for one in (system / "lib/rustlib" / target / "lib").glob("lib*.rlib")}
-    if not there:
-        sys.exit(f"refused: the toolchain has no library for {target}")
-    said = (system / "share/doc/rust/COPYRIGHT-library.html").read_text(encoding="utf-8")
-    own, *others = re.split(r"<h3>\W*(?=[\w-]+-\d)", said)
-    terms = [one.read_text(encoding="utf-8") for name in ("Apache-2.0", "MIT", "Unicode-3.0") for one in [system / f"share/doc/rust/licenses/{name}.txt"]]
-    yield part("Rust's standard library", release, "(MIT OR Apache-2.0) AND Unicode-3.0", "https://github.com/rust-lang/rust", terms)
-    for other in others:
-        name, version = re.match(r"([\w-]+?)-(\d[\w.+-]*)", other).groups()
-        if name.replace("-", "_") in there:
-            licence = re.search(r"<strong>License:</strong>\s*([^<]+)|License:\s*([^<\n]+)", other)
-            texts = [html.unescape(re.sub(r"<[^>]+>", "", one)) for one in re.findall(r"(?s)<pre>(.*?)</pre>", other)]
-            yield part(name, version, next(filter(None, licence.groups())).strip() if licence else "", f"https://crates.io/crates/{name}/{version}", texts)
+    source = system / "lib/rustlib/src/rust/library"
+    if not there or not source.is_dir():
+        sys.exit(f"refused: the toolchain has no library for {target}, or not its source: rustup component add rust-src")
+    own, others = set(), {}
+    for file in source.rglob("Cargo.toml"):
+        named = tomllib.loads(file.read_text(encoding="utf-8")).get("package", {})
+        if "name" not in named:
+            continue
+        name = named["name"].replace("-", "_")
+        if file.is_relative_to(source / "vendor"):
+            if file.parent.parent == source / "vendor":
+                others.setdefault(name, []).append((named, file.parent))
+        else:
+            own.add(name)
+    texts = [(system / f"share/doc/rust/licenses/{name}.txt").read_text(encoding="utf-8") for name in ("Apache-2.0", "MIT", "Unicode-3.0")]
+    for one in sorted(it for it in source.iterdir() if it.is_dir() and it.name != "vendor"):
+        texts += terms(one)
+    yield part("Rust's standard library", release, "(MIT OR Apache-2.0) AND Unicode-3.0", "https://github.com/rust-lang/rust", texts)
+    for name in sorted(there - own):
+        if len(others.get(name, [])) != 1:
+            sys.exit(f"refused: the toolchain's library {name} for {target} is not Rust's own, and its source names {len(others.get(name, []))} of it")
+        [(named, folder)] = others[name]
+        yield part(named["name"], named["version"], named.get("license", ""), f"https://crates.io/crates/{named['name']}/{named['version']}", terms(folder))
 
 
 def beside(target):
     """What the package has that no package manager knows of."""
     if "windows" in target:
         yield part("Microsoft's loader of WebView2", "", "BSD-3-Clause", "https://www.nuget.org/packages/Microsoft.Web.WebView2", [kept("webview2-loader")])
-        yield part("NSIS, in the installer and the uninstaller", "", "Zlib AND bzip2 AND CPL-1.0 with an exception for what it is linked with", "https://nsis.sourceforge.io", [kept("nsis")])
+        yield part("Microsoft's installer of WebView2, in the installer", "", "Microsoft", "https://developer.microsoft.com/microsoft-edge/webview2", [kept("webview2-setup")])
+        yield part("NSIS, in the installer and the uninstaller", "", "Zlib AND bzip2 AND CPL-1.0 WITH NSIS-LZMA-exception", "https://nsis.sourceforge.io", [kept("nsis")])
         yield part("nsis-tauri-utils, in the installer and the uninstaller", "", "MIT OR Apache-2.0", "https://github.com/tauri-apps/nsis-tauri-utils", [kept("nsis-tauri-utils")])
 
 
-def held(parts):
+def held(parts, *, is_read=True):
     """The parts, each once, refusing what nobody has looked at."""
-    once = {}
+    once, read = {}, read_whole()
     for one in parts:
         its = [text for text in one["texts"] if text.strip()]
         known = [name for name, says in KNOWN.items() if any(re.search(says, text, re.IGNORECASE) for text in its)]
         who = f"{one['name']} {one['version']}".strip()
+        new = [text for text in its if is_read and digest(text) not in read]
+        for text in new:
+            print(f"{'=' * 78}\n{digest(text)}  LICENCE  {one['name']}\n{'=' * 78}\n{text}", file=sys.stderr)
+        if new:
+            sys.exit(f"refused: nobody has read {len(new)} of the texts of {who}, above. Whoever finds that a package may have it on those terms puts the line over it in licences/known.txt")
+        if is_read:
+            known = list(dict.fromkeys(name for text in its for name in read[digest(text)].split(",") if not name.islower()))
         if not known:
             sys.exit(f"refused: {who} ({one['licence'] or 'no licence said'}) has no terms that are known here")
         if any(GNU.search(text) for text in its):
             sys.exit(f"refused: {who} has terms of GNU's, which a package cannot keep to")
+        said = set(re.findall(r"[\w.+-]+", one["licence"])) - {"AND", "OR", "WITH"}
+        if is_read and not said <= CARRIED:
+            sys.exit(f"refused: {who} says that it is under {one['licence']}, and {', '.join(sorted(said - CARRIED))} is not known here")
         once[who.lower(), one["from"]] = {**one, "who": who, "licence": one["licence"] or ", ".join(known), "texts": its}
     return [once[key] for key in sorted(once)]
 
@@ -145,7 +191,7 @@ def main(argv):
     target = argv[3] if argv[3:] else subprocess.run(["rustc", "--print", "host-tuple"], cwd=ROOT, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout.strip()
     groups = [
         ("What the app shows itself by", held(json.loads(web.read_text(encoding="utf-8")))),
-        ("What its program is made of", held([*linked(target), *library(target), *beside(target)])),
+        ("What its program is made of", sorted([*held(linked(target), is_read=False), *held([*library(target), *beside(target)])], key=lambda one: one["who"].lower())),
         ("What reaches a CYFR by its link, cyfr-dial", held(json.loads((dial / f"cyfr-dial-{target}.licences.json").read_text(encoding="utf-8")))),
     ]
     file.parent.mkdir(parents=True, exist_ok=True)

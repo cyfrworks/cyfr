@@ -48,7 +48,10 @@ if [ -z "${DIAL:-}" ]; then
 fi
 DIAL=$(cd "$DIAL" && pwd)
 LICENCES=${LICENCES:-$work/licences.txt}
-[ -s "$LICENCES" ] || python3 -I "$package/licences.py" "$LICENCES" "$root/web/prism/licences.json" "$DIAL"
+if [ ! -s "$LICENCES" ]; then
+  (cd "$root" && rustup component add rust-src)
+  python3 -I "$package/licences.py" "$LICENCES" "$root/web/prism/licences.json" "$DIAL"
+fi
 LICENCES=$(cd "$(dirname "$LICENCES")" && pwd)/${LICENCES##*/}
 export DIAL LICENCES
 

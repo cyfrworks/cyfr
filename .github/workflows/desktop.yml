@@ -259,7 +259,9 @@ jobs:
 
       - &licences
         name: List what it has of others, with its licences
-        run: python3 -I apps/prism/package/licences.py licences.txt web/prism/licences.json dial
+        run: |
+          rustup component add rust-src
+          python3 -I apps/prism/package/licences.py licences.txt web/prism/licences.json dial
 
       - name: Compile the app
         env:

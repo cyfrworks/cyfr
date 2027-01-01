@@ -1,0 +1,5 @@
+The installer of CYFR for Windows has Microsoft's own installer of the Microsoft
+Edge WebView2 Runtime in it, as Microsoft made it. Where a Windows has no such
+runtime yet, it fetches one from Microsoft and installs it. Neither is CYFR's, and
+neither is open source: both are Microsoft's, under the Microsoft Software License
+Terms of the Microsoft Edge WebView2 Runtime.

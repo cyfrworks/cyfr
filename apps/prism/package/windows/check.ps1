@@ -205,7 +205,7 @@ if ($code) { throw "the installer ended with $code" }
 Installed $Version
 foreach ($file in $app, $dial, $uninstaller) { Signed $file }
 Refuses
-foreach ($of in "three ", "tauri ", "Rust's standard library ", "tailscale.com ", "NSIS, ") {
+foreach ($of in "three ", "tauri ", "Rust's standard library ", "rustc-demangle ", "tailscale.com ", "NSIS, ", "Microsoft's installer of WebView2, ") {
   if (-not (Select-String -LiteralPath (Join-Path $folder "licences.txt") -Pattern "^$([regex]::Escape($of)).*: " -CaseSensitive -Quiet)) { throw "its licences do not name $of" }
 }
 $bytes = [IO.File]::ReadAllBytes($app)

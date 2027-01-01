@@ -89,7 +89,7 @@ while IFS= read -r -d '' file; do
 done < <(find "$app" -type f -print0)
 held=$(printf '%s\n' ${programs[@]+"${programs[@]}"} | sort | paste -sd ' ' -)
 [ "$held" = "Contents/MacOS/cyfr-dial Contents/MacOS/prism" ] || refuse "the app holds these programs: $held"
-for of in 'three ' 'tauri ' "Rust's standard library " 'tailscale.com '; do
+for of in 'three ' 'tauri ' "Rust's standard library " 'miniz_oxide ' 'tailscale.com '; do
   grep -q "^$of.*: " "$app/Contents/Resources/licences.txt" || refuse "its licences do not name $of"
 done
 # It reads a line, and goes nowhere by this one.

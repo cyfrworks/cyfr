@@ -1,0 +1,68 @@
+# The texts that somebody has read whole and that a package may have a part on,
+# for licences.py: the digest of each, as `digest` there takes it, what it is, and
+# where it was first met. It is the whole text of that licence and nothing more,
+# but for who holds the copyright.
+#
+# One in small letters gives no licence by itself: `notice` says who made it,
+# `patents` lets one use them, and `points` only says where a licence is. A part
+# that has no more than those is refused.
+009bc47dc0881d95f92e240040400d3d32c4b291e3097dc4063c8c3df1efe279  BSD-3-Clause  Microsoft's loader of WebView2
+03d7a6a53f3440a40bb5dc1e4e2b5088e765e2da791fa97feb88aeeef8ac0e53  MIT  miniz_oxide
+061c3e140054c759d5dafc5c736433f7966b105840b10748319e2b01aff54214  BSD-3-Clause  go4.org/netipx
+06e6b2b6284aa923acc91dbcde57784fcc4532823424007ae352b858a7beafe2  MIT  hashbrown
+0b3c3d681948fd38174caeec31d01471ec41bc525ff5ab309c9767a29923fc3f  MIT  github.com/fxamacker/cbor/v2
+16602b8f1d4c23c0b97c94b96a66ff9ec941d537ecc84b400995a60e8e9a5a0b  Unicode-3.0  Rust's standard library
+190a0df8a6f06d781a6354a1660ca299b44960241a6e481917e6e64e557f85be  Apache-2.0  github.com/golang/groupcache
+19748c7d03cfc14aec5c9df743fce768a8bb095abda8b511ccd58210e7171eb7  MIT  golang.zx2c4.com/wireguard/windows
+206745fa1889f01cb5ff332941302b5811699ad2138f7feee8277d740b3b3bec  MIT  github.com/mdlayher/socket
+2069c208cba553e43cd0b730df8a0c10bf1b1101b96f661e2f1307c73b9722e3  Unlicense  memchr
+2df8b73b21b225c172e59c95c65d89754bd70a1b4b92a21953a684238866c6b8  BSD-3-Clause  github.com/tailscale/tailcat
+34d9c57d847d4e4fc1a46b7ab12f6f502d17e69b1f955ca5a2989576891dbe7a  MIT  github.com/anmitsu/go-shlex
+387f9e56aa9750819e7a56224950463e9362c1caad41f5a2164399e9a34fb402  MIT  Rust's standard library
+3cdc359fa7fa87df50ca36187c0589893664b6b0cd6fc262a1d59259dbfb9d96  BSD-3-Clause  github.com/klauspost/compress
+3e27d01da334b79482d12f0a1da6e456e2a8a2c65f5fa149f955de211d106cb1  Apache-2.0  github.com/safchain/ethtool
+3fbd5387e08d32263fd0de4695d81103aa832f5bfc6321a1638a51837505d319  Apache-2.0  adler2
+411f3d34e9a22a90649c0ca33f11f19bdd94ce21b9ba9d2492c41fc8ac776008  Apache-2.0  go4.org/mem
+487d20471b9aef6ed5a28fa1eb0edfea58ef128aeaef8c8d913d8b868556f4c9  Apache-2.0  Basis Universal, with Zstandard
+4bfb0fc737d3b8fcdce732534130b8a1e7cca25654a5bb1a5bc2dc4d1ad2b598  0BSD  adler2
+5259d5f8c5c7bbf54fd5f4a76815164387ac3c9e85f194722f921eea9183b747  MIT  github.com/tailscale/go-winio
+59297c9b5a94399711ac407f5e4933d9d67725f3376f07eb5a53845f504c73b2  MIT  github.com/gaissmai/bart
+599844b3964f68853c28afc39dd31a5fa6ca26e249ae23e580c0769a423b00f7  MIT  github.com/mdlayher/netlink
+5ad7bab211d66a43e80068ea43c2f5748ba83e113dbf19a97108ef6baa5c9ba0  MIT  memchr
+5e1365690f99392dcac6f5e3d1400046877c468a7e0ee9e045e842032c01bda5  MIT  github.com/tailscale/certstore
+5e28e06b32d38615779147b509d636c1d109b17791682bc588e489f9dd3dfb3b  Apache-2.0  Rust's standard library
+5f517c3b81ec69d815e5bb061d5c9ade3470f40cb84a929438cd079fb1debaf0  Zlib,bzip2,CPL-1.0-WITH-NSIS-LZMA-exception  NSIS, in the installer and the uninstaller
+67724bb0a3e8eb9141fd5f4a322f74702c9efb78014d71a71822dc5155186160  MIT  Rust's standard library
+6a9b7bbbbdaa15696799230dbeac640e60f56a6abdbd3c77f49da80db350fdff  MIT  Rust's standard library
+6b3d576c118de4d2ce2683c8894c7bd150c94e4085d68ba64808f8a3a20a220e  Microsoft  Microsoft's installer of WebView2, in the installer
+6bec14e9964422603b0c4cd0a76a86683d93b6c42ec25319bbdf757e3cf3b5e3  MIT  nsis-tauri-utils, in the installer and the uninstaller
+6c34e57889f7620c8977fe9d0d383b97dc1dcdcdb6987165187ccaedaed49914  BSD-3-Clause  Basis Universal, with Zstandard
+6dfd07f610bd0ebc46b7335b12c3a780e5b14f0ee378318b2505db4a4dc7ba94  MIT  github.com/creack/pty
+6ebd8d40ce1b5685fdb9b3689d815d802022732e8504c1c513bc9d309575758c  MIT  libc
+753e1545cb8fd39ef021ccedc5a234d0c30a9b6e04a6eeb2cb6f2d9d5105317a  MIT  github.com/jsimonetti/rtnetlink
+7e75d29e61975e1488b91e3c263090d437027f437f32040be7e192587e984ef8  MIT  github.com/x448/float16
+7e7a2c785f3db52a3daf64a62b76b09b940355e4fe1b7f7092f473b7663416b1  points  memchr
+7fc5d2df843a279906858a5fa51f71cdaaeba01a402c0d99e2fce0068422bb91  MIT,Apache-2.0-WITH-LLVM-exception  Rust's standard library
+80e1e422fbee603572d62bf521ddc925dff2f67128246bf222575149b231e58f  BSD-3-Clause,Apache-2.0,MIT  github.com/klauspost/compress
+8ceb7c844c124e1941b222b481d72c1ef82ed640f8933612069bdf6e565c34fb  patents  tailscale.com
+99f791dbbb970454a49b13d7efc5596b61383a9e41674bf993fa2a60bd9ca051  Zlib  miniz_oxide
+9dd4d682f5f3ea018b36e3e6b73a34a048657b8896dc3d2418af35bcf90ed583  MIT  github.com/klauspost/compress
+a3f1dd74781714a10ef7ce1eb238142904a7a3cec0a84f9acba5aa29d3f14ecf  BSD-2-Clause  github.com/pkg/sftp
+a52116210c3fc96d41f4043db6803b89928eefd7fac9350413ea044e33db373f  Apache-2.0,MIT,BSD-3-Clause  gvisor.dev/gvisor
+a9e50e298716a417786e7a794ef6828cd544e2ea163b82000d8f60d55ed6abe7  OFL-1.1  Nunito
+ada143926c1c6f045de90c051d516ca955179dc69377803cf06e5e150f8413f7  BSD-3-Clause  Go
+b3d2af6c5049aa402bec57f764b67d510667ac0de02f8050d6868201af58b0f3  ISC  github.com/coder/websocket
+b97730586360142aaace5b2886045b6a20d920beb83e4f42eb44a42f1239822d  MIT  object
+bd3e316e570a8fdb3dd45d71b6aaaf1d3c979a435aedfe88e7eb96f934a232b3  BSD-3-Clause  github.com/dblohm7/wingoes
+c963879647034d6c5d7027d8e2b024213589b749d11ba7320032802307bced9c  MIT  Rust's standard library
+cde479fabafbfef38c004c0af66389c5b1e34fe0df486194c705383b89215e15  notice  Basis Universal, with Zstandard
+d32fdb97f3858c56f1412641e71de8240ccce3f261e4349d7e36dbddca1f59cd  BSD-3-Clause  github.com/alexbrainman/sspi
+d875d67455ac4e896a4db972781bb91f507b8a0a4da62fd855c9167c811b5356  MIT  three
+d94283c6970ffb14daad92b7f9e3824520c513c8585f788b40ac25c80f328f1e  BSD-2-Clause  github.com/godbus/dbus/v5
+dae0f265a2fb77d3b9786a2814bd97c4357567224f930e92f76dd62a52fd4001  BSD-3-Clause  github.com/u-root/u-root
+dfeb50c7351394f4248fa6800b887d72925f88cb1ccbf2c071c3f3e7f1948fcf  BSD-3-Clause  github.com/tailscale/gliderssh
+e39d710bf5f5569caeea46dad895bb2a5a7817df1427a408645d66eed3243022  MIT  Rust's standard library
+f1a3af7e25702266bf76f8cbc0bdeeab2d46755944ace382db4aac52d2fe5f46  patents  golang.org/x/crypto
+f65dd3df6746510d51445c652e1bce23ff3eb21388794fb4a29b26e1df6e77a7  Apache-2.0  libc
+fa1cdeb8d63bd49cd6a222f1cb87d7ab5cd636f56d90e7fc538b4bb612d13acf  MIT  addr2line
+fe2a9817987f862eaced948f0468c7f51d2fedfc48c5c505b246a49a3870e9a5  MIT  adler2
