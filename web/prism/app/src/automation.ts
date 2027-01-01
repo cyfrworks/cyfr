@@ -161,7 +161,7 @@ export function automation(ground: Ground): View {
       };
       return row(
         called,
-        metadata(stands, label !== name && name, el("code", {}, `${entry} ${starts}`), `Every ${every_minutes} min`, last && `Last ${when(last.at)}`, why !== undefined && el("span", { class: "metadata-detail" }, why)),
+        metadata(stands, label !== name && name, el("code", {}, `${entry} ${starts}`), `Every ${every_minutes} min`, last && `Last ${when(last.at)}`, why !== undefined && el("div", { class: "metadata-detail" }, why)),
         last?.run !== undefined && button("Last run", () => go({ page: "automation", run: last.run as string })),
         button("Change", change),
         state === "active" ? page.act("feed.pause", { name, seen: revision }, again, "Pause") : page.act("feed.resume", { name, seen: revision }, again, "Resume"),

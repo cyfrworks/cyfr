@@ -285,13 +285,15 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
       const within = manage.parentElement?.parentElement?.getBoundingClientRect();
       if (within && menu.getBoundingClientRect().bottom > within.bottom) manage.setAttribute("data-up", "");
     });
+    // How it stands is laid out in a row. In a key that is a `span`, which is all a key takes, and the key is named by all that is in it. Where the row is no key it is a `div`: a screen reader on Linux is told nothing of a `span` that is laid out as a block.
+    const part = press ? "span" : "div";
     // What waits for its person is marked as that, and what the home refused as not well. What the app goes on trying turns, and says so in words.
     const stands = said
-      ? [said.tries ? spin() : el("span", { class: `dot ${said.no ? "bad" : note && "waits" in note ? "waits" : "rests"}`, "aria-hidden": "true" }), el("span", {}, said.says), ...(said.code ? [el("span", { class: "code" }, `Code ${said.code}`)] : []), ...(said.tries ? [el("span", { class: "tries" }, "Trying again…")] : [])]
+      ? [said.tries ? spin() : el("span", { class: `dot ${said.no ? "bad" : note && "waits" in note ? "waits" : "rests"}`, "aria-hidden": "true" }), el(part, {}, said.says), ...(said.code ? [el(part, { class: "code" }, `Code ${said.code}`)] : []), ...(said.tries ? [el(part, { class: "tries" }, "Trying again…")] : [])]
       : state === undefined
         ? []
-        : [state === "lost" ? spin() : el("span", { class: `dot ${state === "live" ? "live" : "rests"}`, "aria-hidden": "true" }), el("span", {}, STANDS[state]), ...(waiting > 0 ? [el("span", { class: "badge" }, `${waiting} waiting for you`)] : [])];
-    const whole = [el("span", { class: "top" }, ...named(name, origin, byLink), ...(press ? [el("span", { class: press[0] === "Open now" ? "now" : "does" }, press[0])] : [])), ...(stands.length > 0 ? [el("span", { class: "stands" }, ...stands)] : [])];
+        : [state === "lost" ? spin() : el("span", { class: `dot ${state === "live" ? "live" : "rests"}`, "aria-hidden": "true" }), el(part, {}, STANDS[state]), ...(waiting > 0 ? [el(part, { class: "badge" }, `${waiting} waiting for you`)] : [])];
+    const whole = [el("span", { class: "top" }, ...named(name, origin, byLink), ...(press ? [el("span", { class: press[0] === "Open now" ? "now" : "does" }, press[0])] : [])), ...(stands.length > 0 ? [el(part, { class: "stands" }, ...stands)] : [])];
     // The whole row is the key that opens its CYFR, or does the one thing there is to do about it: what else there is stands under it.
     let head: HTMLElement = el("div", { class: "opens" }, ...whole);
     if (press) {

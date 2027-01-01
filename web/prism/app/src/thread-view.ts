@@ -168,12 +168,12 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const at = el("span", { class: "answering", hidden: "" });
   const rises = bubbles();
   let turnOf: string | undefined;
-  const turnWords = el("span");
+  const turnWords = el("div");
   /** The turn for which its row was read again. */
   let relisted: string | undefined;
   /** Where its person goes to have their Aqua answer again. */
-  const turnWay = el("span");
-  const turn = el("p", { class: "turn", role: "status", hidden: "" }, at, turnWords, turnWay);
+  const turnWay = el("div");
+  const turn = el("div", { class: "turn", role: "status", hidden: "" }, at, turnWords, turnWay);
   const trouble = el("p", { class: "trouble", role: "alert" });
   /** Where what is too large for a message goes instead. */
   const larger = el("div", { class: "acts", hidden: "" });
@@ -187,7 +187,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     larger.replaceChildren(...(files ? [button(`Put ${it} in Files${thread ? ` and offer ${it} here` : ""}`, () => ground.go({ page: "files", puts: { files, ...(thread !== undefined && { thread }) } }))] : []));
   }
   /** Why nothing can be sent just now, though it can be written. */
-  const waits = el("p", { class: "waits quiet", role: "status", hidden: "" });
+  const waits = el("div", { class: "waits quiet", role: "status", hidden: "" });
   const body = el("textarea", { rows: "2", "aria-label": "Message" });
   /** Who reads what is written. It stands there whatever is in the box. */
   const readers = el("p", { class: "readers quiet", id: "message-readers" });
@@ -220,7 +220,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   let looksAgain: ReturnType<typeof setTimeout> | undefined;
   /** Whether the canvas was told that what is picked out goes with the words. */
   let attached = false;
-  const points = el("p", { class: "pointing quiet", role: "status", hidden: "" });
+  const points = el("div", { class: "pointing quiet", role: "status", hidden: "" });
   const talk = el("section", { class: "talk", id: "thread-messages", "aria-label": "Messages" });
   const board = el("section", { class: "board", "aria-label": "Thread canvas", hidden: "" });
   /** In a hand one of the two is shown at a time, and these choose which. On a desk both stand side by side. */
@@ -419,7 +419,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const many = to?.nodes.length ?? 0;
     points.hidden = many === 0;
     points.replaceChildren(...(many === 0 ? [] : [
-      symbol("canvas"), el("span", {}, el("strong", {}, "Pointing"), ` · ${many === 1 ? "1 Canvas item" : `${many} Canvas items`}`),
+      symbol("canvas"), el("div", {}, el("strong", {}, "Pointing"), ` · ${many === 1 ? "1 Canvas item" : `${many} Canvas items`}`),
       // It stays picked out.
       button("Leave it out", () => write({ pointing: undefined }), { "aria-label": "Leave it out of the next message" }),
     ]));
@@ -702,7 +702,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function drawSaid(message: Said, item: Item): Omit<Shown, "item"> {
     const { id, mine, author, at, attachments = [] } = message;
     const cls = mine ? "mine" : author && "home" in author ? "home" : author && "person" in author ? "peer" : "theirs";
-    const by = isShared(known) && !mine ? el("span", { class: "by" }) : undefined;
+    const by = isShared(known) && !mine ? el("div", { class: "by" }) : undefined;
     const files = attachments.map((file, nth) => drawFile(file, id, nth));
     const sent = () => files.forEach((file) => file.sent());
     const hasWords = messageSendHasWords(message.body);
@@ -943,7 +943,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     waits.hidden = now === "known";
     if (now === "known") waits.replaceChildren();
     else if (now === "asked") waits.replaceChildren("Finding out who answers here…");
-    else waits.replaceChildren(el("span", {}, `It could not be found out who answers here, so nothing can be sent. ${now.unknown}`), button("Try again", () => {
+    else waits.replaceChildren(el("div", {}, `It could not be found out who answers here, so nothing can be sent. ${now.unknown}`), button("Try again", () => {
       focuses(body);
       kept.stale?.();
     }));
@@ -1067,7 +1067,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
   let seated: string[] = [];
   /** Says who sits here, by what each is called now. */
   function whoSits(): void {
-    presence.replaceChildren(symbol(isPair() ? "person" : "shared"), el("span", {}, seated.length === 1 ? "1 person" : `${seated.length} people`));
+    presence.replaceChildren(symbol(isPair() ? "person" : "shared"), el("div", {}, seated.length === 1 ? "1 person" : `${seated.length} people`));
     presence.setAttribute("title", seated.map((person) => people.name(person)).join(", "));
   }
   people.says(presence, whoSits);

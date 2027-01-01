@@ -68,7 +68,7 @@ const HELD_UP: Partial<Record<Home["state"], string>> = {
 export function workspace(transport: Transport): void {
   /** Empty, and there to be heard, for as long as nothing holds it up. */
   const heldUp = el("p", { class: "held-up", role: "status" });
-  const asking = el("p", { class: "asking", role: "status", hidden: "" });
+  const asking = el("div", { class: "asking", role: "status", hidden: "" });
   const homeName = el("small", { class: "home-name" });
   const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting", title: "Connecting to your CYFR" }, "Connecting");
   const brand = el("header", { class: "brand" }, aquaFace(), el("div", { class: "brand-name" }, el("strong", {}, "CYFR"), homeName), status);
@@ -157,7 +157,7 @@ export function workspace(transport: Transport): void {
       ways();
       if (isDone) returns();
       const notice = waiting === 0 ? "CYFR has something open. Close it to go on here." : "Your CYFR is asking you something.";
-      asking.replaceChildren(notice, ...(waiting > 1 ? [el("span", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
+      asking.replaceChildren(notice, ...(waiting > 1 ? [el("div", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
   /** A browser forgets what had the keyboard on this page while the host asks. Whoever pressed a way to what is the host's own is back at that, or on the page where it is gone. */
