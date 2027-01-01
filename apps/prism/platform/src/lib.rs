@@ -19,6 +19,8 @@ use prism_host::lock::LockWatch;
 use prism_host::outside::Clock;
 use prism_host::passkeys::Passkeys;
 
+#[cfg(any(windows, test))]
+mod laid;
 #[cfg(not(target_os = "linux"))]
 mod later;
 pub mod own;
@@ -32,6 +34,8 @@ mod system;
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 compile_error!("the device key has no store on this system");
 
+#[cfg(windows)]
+pub use laid::finishes;
 #[cfg(not(target_os = "linux"))]
 pub use later::later;
 #[cfg(windows)]
@@ -44,11 +48,16 @@ pub use system::notices;
 pub use system::presses;
 pub use system::refuse;
 #[cfg(target_os = "macos")]
-pub use system::{InDock, comes_forward, hides, hides_no_more, in_dock, quits, shows_over};
+pub use system::{
+    InDock, comes_forward, exchange, exchanges, hides, hides_no_more, in_dock, quits, shows_over,
+};
 #[cfg(target_os = "linux")]
 pub use system::{Shown, sees_keys, session_ends, shown, went_down};
 #[cfg(windows)]
-pub use system::{Still, active_in_vain, drawn, page_ends, shows_put_away, still};
+pub use system::{
+    Still, changes_front, drawn, is_in_front, is_in_menu, page_ends, page_hears, shows_put_away,
+    still,
+};
 #[cfg(any(target_os = "macos", windows))]
 pub use system::{hold, stands_alone};
 

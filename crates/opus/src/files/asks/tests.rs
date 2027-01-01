@@ -5,11 +5,16 @@
 //! they allowed, as often as they allowed it, where they allowed it, and to
 //! the files that they were asked about.
 
+use prima::CardId;
+use prima::digest::Digest;
 use sanctum::Caller;
 use sanctum::ops::system::Verdict;
 use sanctum::testing::by_device;
 use serde_json::{Value, json};
 
+use super::{Brings, Was, Writing};
+use crate::core::files::FilePath;
+use crate::files::KEEPS_CHANGING;
 use crate::files::home::{Home, live_home};
 
 const NOTES: (&str, &str) = (
@@ -132,7 +137,7 @@ async fn a_turn_writes_what_its_person_allowed_and_once() {
 }
 
 #[tokio::test]
-async fn what_a_write_takes_the_place_of_or_goes_behind_is_on_its_card() {
+async fn what_a_write_takes_the_place_of_is_on_its_card_and_not_what_it_goes_behind() {
     let (home, turn) = turn().await;
     let at = "data/notes/a.txt";
     home.puts(home.sender, at, b"one").await;
@@ -145,15 +150,10 @@ async fn what_a_write_takes_the_place_of_or_goes_behind_is_on_its_card() {
         NOTES,
     ]);
     assert_eq!(home.last_card().await.2, shown);
-    // The same bytes behind what it has are another question.
+    // The same bytes behind what it has are another question, of them alone.
     let more = adds(at, "2", 3);
     let card = home.is_asked(&turn, "file.write", more.clone()).await;
-    let shown = facts(&[
-        ("Path", at),
-        ("Size", "1 byte"),
-        ("Added after", "the 3 bytes already there"),
-        NOTES,
-    ]);
+    let shown = facts(&[("Path", at), ("Size", "1 byte"), NOTES]);
     let (count, _, last) = home.last_card().await;
     assert_eq!((count, last), (2, shown));
     home.says(card, Verdict::AllowOnce).await.unwrap();
@@ -167,6 +167,171 @@ async fn what_a_write_takes_the_place_of_or_goes_behind_is_on_its_card() {
         json!({ "revision": 2, "size": 4, "already": true })
     );
     assert_eq!(home.cards().await.len(), 2);
+}
+
+impl Home {
+    /// What `card` shows that its write would leave.
+    async fn shows(&self, card: CardId) -> Value {
+        let cards = self.cards().await;
+        let card = cards.into_iter().find(|it| it.card == card);
+        json!(card.expect("it was asked").writes)
+    }
+}
+
+/// What a write would leave is read on its card while that waits, beside what is
+/// there as it is asked, and is nowhere once it is over, however it ended.
+#[tokio::test]
+async fn what_a_turn_writes_is_read_on_its_card_while_that_waits() {
+    let (home, turn) = turn().await;
+    let at = "data/notes/a.md";
+    let asks = async |args: &Value| {
+        let card = home.is_asked(&turn, "file.write", args.clone()).await;
+        (card, home.shows(card).await)
+    };
+    let part = |is: &str, text: &str| json!({ "is": is, "text": text });
+    let first = writes(at, "# Plan\n\ncall Tomas\n");
+    let (card, shown) = asks(&first).await;
+    let all = json!({ "parts": [part("new", "# Plan\n\ncall Tomas")] });
+    assert_eq!(shown, all);
+    home.says(card, Verdict::AllowOnce).await.unwrap();
+    assert_eq!(home.shows(card).await, Value::Null);
+    home.does(&turn, "file.write", first).await.unwrap();
+
+    // Another that came there since is another question, which shows that.
+    let over = writes(at, "# Plan\n\ncall Ann\n");
+    let (card, shown) = asks(&over).await;
+    let changes = |was: &str| {
+        let (stays, comes) = (part("same", "# Plan\n"), part("new", "call Ann"));
+        json!({ "parts": [stays, part("gone", was), comes] })
+    };
+    assert_eq!(shown, changes("call Tomas"));
+    home.puts(home.sender, at, b"# Plan\n\ncall Sam\n").await;
+    home.says(card, Verdict::AllowOnce).await.unwrap();
+    let (again, shown) = asks(&over).await;
+    assert_ne!(again, card);
+    assert_eq!(shown, changes("call Sam"));
+    home.says(again, Verdict::Deny).await.unwrap();
+    assert_eq!(home.shows(again).await, Value::Null);
+
+    let (_, shown) = asks(&adds(at, "pay\n", 17)).await;
+    let says = "Added at the end of the file, whatever it holds by then.";
+    let added = json!({ "beside": says, "parts": [part("new", "pay")] });
+    assert_eq!(shown, added);
+    let (_, shown) = asks(&json!({ "path": at, "content": { "base64": "AAE=" } })).await;
+    let says = "What is written is not text. It isn't shown here. \
+                It replaces a text of 17 characters, which isn't shown either.";
+    assert_eq!(shown, json!({ "beside": says, "parts": [] }));
+
+    // A move and a delete bring nothing.
+    let card = home.is_asked(&turn, "file.delete", path(at)).await;
+    assert_eq!(home.shows(card).await, Value::Null);
+}
+
+/// A card shows a comparison with the very file that it is about: with another there as
+/// it is raised it says nothing, and that one is compared. What was held against no one
+/// file, and what is only added, is shown whatever is there.
+#[tokio::test]
+async fn a_comparison_is_shown_of_the_very_file_alone() {
+    let (home, _) = turn().await;
+    let (at, given) = ("data/notes/a.md", &b"its own\n"[..]);
+    home.puts(home.sender, at, b"theirs\n").await;
+    let over = |was: &Was| Brings::over(given, was);
+    for (brings, is_shown) in [
+        (over(&Was::held(1, b"theirs\n".to_vec())), true),
+        (over(&Was::held(2, b"theirs\n".to_vec())), false),
+        (over(&Was::NOTHING), false),
+        (over(&Was::CHANGING), true),
+        (Brings::added(given), true),
+    ] {
+        let asks = Writing {
+            path: FilePath::parse(at).unwrap(),
+            digest: Digest::of(given),
+            size: given.len() as u64,
+            is_behind: false,
+        };
+        let about = home.rows(home.sender, move |rows| {
+            let about = asks.about(rows, None, Digest::of(given), Some(&brings))?;
+            Ok(about.is_some())
+        });
+        let shown = if is_shown {
+            Ok(true)
+        } else {
+            Err(KEEPS_CHANGING)
+        };
+        assert_eq!(about.await, shown);
+    }
+}
+
+/// What is added to a file is asked about as that, and goes behind whatever is there by
+/// then. How much the turn has seen there is its own to hold to: with more or less there
+/// nothing is written, it is told so, and the yes is there still.
+#[tokio::test]
+async fn what_is_added_is_allowed_whatever_it_goes_behind() {
+    let (home, turn) = turn().await;
+    let at = "data/notes/a.md";
+    home.puts(home.sender, at, b"first").await;
+    let card = home
+        .is_asked(&turn, "file.write", adds(at, " more", 5))
+        .await;
+    for (bytes, size) in [(&b"saved"[..], 5), (b"longer", 6)] {
+        home.puts(home.sender, at, bytes).await;
+        // While it waits it is the card it was.
+        let waits = home
+            .is_asked(&turn, "file.write", adds(at, " more", size))
+            .await;
+        assert_eq!(waits, card);
+    }
+    home.says(card, Verdict::AllowOnce).await.unwrap();
+    let seen = home.does(&turn, "file.write", adds(at, " more", 5)).await;
+    assert_eq!(seen.unwrap()["changed"]["size"], 6);
+    home.puts(home.sender, at, b"others").await;
+    let wrote = home.does(&turn, "file.write", adds(at, " more", 6)).await;
+    assert_eq!(wrote.unwrap()["written"]["size"], 11);
+    assert_eq!(home.text(at).await.as_deref(), Some("others more"));
+    // It was one yes, to adding it once.
+    let again = home
+        .is_asked(&turn, "file.write", adds(at, " more", 11))
+        .await;
+    assert_ne!(again, card);
+}
+
+/// A write that is allowed is made over a file that somebody saves meanwhile: nothing
+/// is read or compared for a card that nobody is shown.
+#[tokio::test]
+async fn an_allowed_write_is_made_whatever_is_saved_meanwhile() {
+    let (home, turn) = turn().await;
+    let at = "data/notes/a.md";
+    home.puts(home.sender, at, b"theirs\n").await;
+    let over = writes(at, "its own\n");
+    let card = home.is_asked(&turn, "file.write", over.clone()).await;
+    home.says(card, Verdict::AllowAlways).await.unwrap();
+    let before = home.rooms.asked();
+    let waits = home.rooms.holds_next();
+    let meanwhile = async {
+        waits.came.await.unwrap();
+        home.puts(home.sender, at, b"theirs, longer\n").await;
+        waits.go.send(()).unwrap();
+    };
+    let (wrote, ()) = tokio::join!(home.does(&turn, "file.write", over), meanwhile);
+    assert_eq!(wrote.unwrap()["written"]["size"], 8);
+    // It was made at the first go: room was looked for once for each of the two.
+    assert_eq!(home.rooms.asked(), before + 2);
+    assert_eq!(home.text(at).await.as_deref(), Some("its own\n"));
+}
+
+/// As much as a card has room for, of a file as long as one may be, and the rest is
+/// counted.
+#[tokio::test]
+async fn a_long_file_is_asked_about_with_what_is_not_shown_of_it() {
+    let (home, turn) = turn().await;
+    let at = "data/notes/a.md";
+    let long = "é".repeat(100_000);
+    let card = home.is_asked(&turn, "file.write", writes(at, &long)).await;
+    let shown = home.shows(card).await;
+    let chars = shown["parts"][0]["text"].as_str().unwrap().chars().count();
+    assert_eq!(chars, 32_434);
+    let says = "67,566 more characters aren't shown here. There is no line break at its end.";
+    assert_eq!(shown["beside"], says);
 }
 
 /// What would change nothing and what cannot be done are answered as anyone
@@ -499,7 +664,6 @@ async fn what_changed_between_its_card_and_the_yes_is_asked_about_anew() {
     let me = by_device(home.sender);
     let all = [
         ("file.write", writes("data/in/a.txt", "from the turn")),
-        ("file.write", adds("data/in/a.txt", " more", 5)),
         ("file.move", moves("data/in/a.txt", "data/out/a.txt")),
         ("file.delete", path("data/in/a.txt")),
         ("file.move", moves("data/in/", "data/out/")),

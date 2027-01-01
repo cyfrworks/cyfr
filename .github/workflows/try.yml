@@ -15,7 +15,7 @@ jobs:
         with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
   wall:
     needs: documents
-    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], n: [base] } }
+    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], n: [now, once, never] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -34,7 +34,48 @@ jobs:
       - run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism -p prism-platform --all-targets -- -D warnings
       - run: |
           set +e; set +o pipefail
-          cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism --test wall >out 2>err; grep -E ": (ok|FAILED)" out | sed 's/^/== /'; grep -A4 "panicked\|^error" err | sed 's/^/== err: /' | head -60
+          F=apps/prism/shell/src/windows.rs; N="whoever is at the application stays there as its page lets go of the keyboard"; M="both come by a press in the taskbar"
+          python - ${{ matrix.n }} <<'P'
+          import sys
+          p='apps/prism/shell/src/windows.rs'; n=sys.argv[1]
+          s=open(p,encoding='utf8').read()
+          def r(a,b):
+              global s
+              assert s.count(a) == 1, a
+              s=s.replace(a,b)
+          r('    if !has {\n        gives_back(', '    eprintln!("TRACE {label} has {has}, in a menu {}", prism_platform::is_in_menu());\n    if !has {\n        gives_back(')
+          r('        if let Some(window) = app.get_webview_window(label) {\n            let _ = tell(', '        eprintln!("TRACE {label} is given it, in a menu {}", prism_platform::is_in_menu());\n        if let Some(window) = app.get_webview_window(label) {\n            let _ = tell(')
+          if n == 'now':
+              r('if prism_platform::is_in_menu() {\n            return','if prism_platform::is_in_menu() && label.is_empty() {\n            return')
+          if n == 'once':
+              r('return gives_back(app, label, nth);','return;')
+          if n == 'never':
+              r('if said != nth ||','if said != nth + 9_999 ||')
+          open(p,'w',encoding='utf8',newline='').write(s)
+          P
+          sed -i 's/^        run(\*tries);/        make_hand();\n        run(*tries);/' apps/prism/shell/tests/wall/tries.rs
+          git diff --stat
+          cat > shots.ps1 <<'S'
+          param($to)
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          New-Item -ItemType Directory -Force $to | Out-Null
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          for ($n = 0; $n -lt 160; $n++) {
+            $m = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($m)
+            $g.CopyFromScreen($b.X, $b.Y, 0, 0, $m.Size); $m.Save("$to/{0:000}.jpg" -f $n, [System.Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $m.Dispose(); Start-Sleep -Milliseconds 120
+          }
+          S
+          K="a menu keeps the keys for as long as it is open, and the page has them after it"; O="what a page has open stays as its person goes along it by the keys"
+          if [ ${{ matrix.n }} = mend ]; then
+            echo "== all of the wall"; cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism --test wall >out 2>err; grep -E ": (ok|FAILED)" out | sed 's/^/== /'; grep -A4 "panicked\|^error" err | sed 's/^/== err: /' | head -60
+          else cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism --test wall --no-run >out 2>err; grep -A6 "^error" err | head -30; fi
           B=$(cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism --test wall --no-run 2>&1 | sed -n 's/.*(\(.*wall-[0-9a-f]*\.exe\)).*/\1/p' | tr '\\' / | tail -1)
-          T="whoever quits right after closing the app is asked before it"
-          for n in 1 2 3 4; do if PRISM_WALL_TRY="$T" "$B" 2>err; then echo "== $n $T: ok"; else echo "== $n $T: RED $(grep -A3 panicked err | tr '\n' ' ' | cut -c1-300)"; fi; done
+          for T in "$K" "$O" "$N" "$M"; do for n in 1 2 3 4; do
+            if [ $n = 1 ]; then pwsh -NoProfile -File shots.ps1 "pictures/${T:0:12}" & fi
+            if PRISM_WALL_TRY="$T" "$B" 2>err; then echo "== $n $T: ok"; else echo "== $n $T: RED $(grep -A3 panicked err | tr '\n' ' ' | cut -c1-300)"; fi
+            [ $n != 1 ] || { grep "TRACE\|panicked\|a press\|a menu" err | sed 's/^/== err: /' | head -70; }
+          done; done
+          wait
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: "pictures-${{ matrix.on }}-${{ matrix.n }}", path: pictures, retention-days: 1 }

@@ -197,8 +197,12 @@ fn fails(what: &str, breaks: &Breaks) {
     }
 
     let teller = Teller::new(&place.at("run/teller.sock"), breaks.teller);
-    let at = port();
-    let taken = (what == TAKEN).then(|| TcpListener::bind(("127.0.0.1", at)).unwrap());
+    // One that was only looked at may be held a moment longer, by a process that
+    // another thread was starting just then.
+    let taken = (what == TAKEN).then(|| TcpListener::bind("127.0.0.1:0").unwrap());
+    let at = taken
+        .as_ref()
+        .map_or_else(port, |it| it.local_addr().unwrap().port());
     let mut more = (breaks.told)(&place);
     more["status_fd"] = 5.into();
     let description = place.describes(at, &more);

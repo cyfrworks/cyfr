@@ -27,6 +27,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
+	"github.com/cyfr/locus/keeper/internal/drivertest"
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 	"golang.org/x/sys/unix"
 )
@@ -169,7 +170,7 @@ func (s *wireSession) next() map[string]any {
 		}
 		return e
 	case <-time.After(20 * time.Second):
-		s.t.Fatal("no event in time")
+		s.t.Fatalf("no event in time\n%s", drivertest.Stands(s.output(), s.stderr.String(), s.home, "asked", "answered"))
 	}
 	return nil
 }

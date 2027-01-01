@@ -4,7 +4,8 @@
 //! Who has the keyboard, and so whether the windows' person is here.
 //!
 //! Each of CYFR's windows says when it has it and when it has it no more, and none
-//! says where it went then. So each turn finds first what that comes to by now.
+//! says where it went then. So each turn finds first what that comes to by now. On
+//! Windows no window says so, and the system is asked there.
 
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
@@ -54,9 +55,23 @@ impl Keyboard {
     /// Its person presses their way here.
     pub(super) fn pressed(self, now: Instant) -> Self {
         match self {
-            Self::In(_) | Self::Left(_) => self,
-            Self::Elsewhere | Self::Ours | Self::Coming(_) => Self::Coming(now + COMES),
+            Self::In(_) => self,
+            _ => Self::Coming(now + COMES),
         }
+    }
+
+    /// The window that lost it is there yet, and none says that it has it now: its
+    /// person went to another program.
+    pub(super) fn decided(self, place: impl Fn(&'static str) -> Place) -> Self {
+        match self.is_open(place) {
+            true => Self::Elsewhere,
+            false => self,
+        }
+    }
+
+    /// Whether nobody knows yet where it went from there.
+    pub(super) fn is_open(self, place: impl Fn(&'static str) -> Place) -> bool {
+        matches!(self, Self::Left(label) if place(label) == Place::There)
     }
 
     /// The window of `label` says that it `has` it, or has it no more.
@@ -68,23 +83,30 @@ impl Keyboard {
         }
     }
 
-    /// Who has it `now`, with the windows as `place` has them. One that lost it
-    /// `is_left` where nothing says more of that.
-    pub(super) fn found(
+    /// What its windows did not say, where a system that is asked says that the one
+    /// of `front` has it, or none of them.
+    #[cfg(any(windows, test))]
+    pub(super) fn missed(
         self,
-        place: impl Fn(&'static str) -> Place,
-        is_left: bool,
-        now: Instant,
-    ) -> Self {
+        front: Option<&'static str>,
+    ) -> impl Iterator<Item = (&'static str, bool)> {
+        let known = match self {
+            Self::In(label) => Some(label),
+            _ => None,
+        };
+        let missed = (known != front).then_some([(known, false), (front, true)]);
+        let missed = missed.into_iter().flatten();
+        missed.filter_map(|(label, has)| Some((label?, has)))
+    }
+
+    /// Who has it `now`, with the windows as `place` has them.
+    pub(super) fn found(self, place: impl Fn(&'static str) -> Place, now: Instant) -> Self {
         let is = match self {
-            Self::In(label) | Self::Left(label) => match (place(label), self) {
+            Self::In(label) | Self::Left(label) => match place(label) {
                 // It had it as it went, however it went.
-                (Place::Gone, _) => Self::Ours,
-                // Linux says later than the keyboard that a window is back.
-                (Place::Away, Self::In(_)) if cfg!(target_os = "linux") => self,
-                (Place::Away, _) => Self::Elsewhere,
-                (Place::There, Self::Left(_)) if is_left => Self::Elsewhere,
-                (Place::There | Place::Goes, _) => self,
+                Place::Gone => Self::Ours,
+                Place::Away => Self::Elsewhere,
+                Place::There | Place::Goes => self,
             },
             Self::Elsewhere | Self::Ours | Self::Coming(_) => self,
         };
@@ -129,16 +151,33 @@ pub(super) fn is_now(_: &Turn<'_>, is: impl FnOnce(Keyboard) -> Keyboard) -> Key
     was
 }
 
-/// Finds who has it as a turn begins or ends, which is where a system is asked that
-/// says more of it than the windows do. Whoever was at a window `is_left` where that
-/// lost it and nothing says more. The host is told where its person is here no more,
-/// and calls them for what waits where they did not come.
-pub(super) fn settles(turn: &Turn<'_>, is_left: bool) {
-    let app = turn.app();
-    let is_left = is_left && !super::is_in_menu();
+/// Finds who has it as a turn begins and ends, which is where Windows is asked, that
+/// says more of it than the windows do. The host is told where its person is here no
+/// more, and calls them for what waits where they did not come.
+pub(super) fn settles(turn: &Turn<'_>) {
+    #[cfg(windows)]
+    super::asks_windows(turn);
     let now = Instant::now();
     // No window is asked while it is held.
-    let is = self::now().found(|label| super::place(app, label), is_left, now);
+    let is = self::now().found(|label| super::place(turn.app(), label), now);
+    finds(turn, is);
+}
+
+/// Whether a window lost it, and nobody knows yet where it went. A menu of CYFR's own
+/// has it until that says so.
+pub(super) fn is_open(app: &AppHandle) -> bool {
+    !super::is_in_menu() && now().is_open(|label| super::place(app, label))
+}
+
+/// The windows had their word of that.
+pub(super) fn decides(turn: &Turn<'_>) {
+    if !super::is_in_menu() {
+        finds(turn, now().decided(|label| super::place(turn.app(), label)));
+    }
+}
+
+fn finds(turn: &Turn<'_>, is: Keyboard) {
+    let app = turn.app();
     let was = is_now(turn, |_| is);
     match is {
         _ if is == was => {}

@@ -34,7 +34,7 @@ use prima::{
 use serde::{Deserialize, Serialize};
 
 use crate::custody::Reader;
-use crate::deck::{self, Settlement};
+use crate::deck::{self, CardSettled, Settlement};
 use crate::gate::Admission;
 use crate::live::Live;
 use crate::ops::system::Verdict;
@@ -43,12 +43,21 @@ use crate::people::{Signed, signed_by};
 use crate::rows::{CardKind, DisclosureRow, Kept};
 use crate::tables::{Rows, RowsMut};
 use crate::vault::VaultEntry;
+use crate::writes::Writes;
 use crate::{Admitted, Core};
 
 const UNSIGNED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("signature_missing"),
     "This has to be confirmed, and it wasn't.",
+);
+/// Nobody is asked about a write that they cannot read. Whoever asks is told so as a
+/// card is to be raised, and asks again with what it would leave
+/// (`LineKind::Storage`). A write that is allowed already is made ready for no card.
+pub const WRITE_NOT_SHOWN: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("write_not_shown"),
+    "What would be written isn't shown on the card.",
 );
 const NO_SESSION: Refusal = Refusal::new(
     Class::Forbidden,
@@ -86,6 +95,10 @@ pub enum LineKind {
         /// The path of the manifest's that covers it, which is what a
         /// standing answer is for.
         declared: String,
+        /// What a write would leave there, for its person to read. No card of one
+        /// is raised without it (`WRITE_NOT_SHOWN`). It is no part of what is asked: the
+        /// digest of the line is of the bytes themselves.
+        writes: Option<Writes>,
     },
     /// A file or a folder of a person's that a turn is about to have
     /// somewhere else. Each of the two places is written by it.
@@ -477,23 +490,23 @@ pub(crate) fn spelled_but(text: &str, kept: &[char]) -> String {
     format!("{shown}{OTHERWISE}{end})")
 }
 
+/// Whether somebody who reads `c` sees it. What Unicode gives no sign to is not
+/// seen, nor what it has as a space of another kind.
+pub(crate) fn has_a_sign(c: char) -> bool {
+    use GeneralCategory::{Control, Format, LineSeparator, ParagraphSeparator};
+    use GeneralCategory::{PrivateUse, SpaceSeparator, Surrogate, Unassigned};
+    match CodePointMapData::<GeneralCategory>::new().get(c) {
+        Control | Format | LineSeparator | ParagraphSeparator => false,
+        PrivateUse | Surrogate | Unassigned => false,
+        SpaceSeparator => c == ' ',
+        _ => !is_unseen(c),
+    }
+}
+
 /// `text` with what nobody would see in it spelled out, but for `kept`. Of two
 /// texts that differ, no two are spelled alike: each `\` that stands right before
 /// something that is spelled out, or that reads as if it were, is there twice.
-fn spelled_out(text: &str, kept: &[char]) -> String {
-    // What Unicode gives no sign to is not seen, nor what it has as a space of
-    // another kind.
-    let categories = CodePointMapData::<GeneralCategory>::new();
-    let has_a_sign = |c: char| {
-        use GeneralCategory::{Control, Format, LineSeparator, ParagraphSeparator};
-        use GeneralCategory::{PrivateUse, SpaceSeparator, Surrogate, Unassigned};
-        match categories.get(c) {
-            Control | Format | LineSeparator | ParagraphSeparator => false,
-            PrivateUse | Surrogate | Unassigned => false,
-            SpaceSeparator => c == ' ',
-            _ => !is_unseen(c),
-        }
-    };
+pub(crate) fn spelled_out(text: &str, kept: &[char]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut slashes = 0;
     for (at, c) in text.char_indices() {
@@ -1367,10 +1380,15 @@ impl Cards {
         deck::made(&self.core.rows_mut(tx), card)
     }
 
-    /// Whether `card` waits for its person still, in the time it has.
-    pub fn waits<'x>(&self, tx: &impl Tx<'x>, card: CardId) -> Result<bool, Refusal> {
-        let row = self.core.rows(tx).card(card)?;
-        Ok(row.is_some_and(|row| deck::waits(&row) && !deck::late(&row, tx.now().0)))
+    /// What became of `card`, as whoever asked on it is told (`CARD_SETTLED`).
+    /// None while it waits, or is still to be found over, and of one that is not
+    /// there.
+    pub fn settled<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        card: CardId,
+    ) -> Result<Option<CardSettled>, Refusal> {
+        deck::settled(&self.core.rows(tx), card)
     }
 
     /// `allowed` as it is handed over now, or why what it attaches may be

@@ -9,13 +9,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use arca::{Head, Lane};
-use prima::op::{Reduces, ScopeClass};
+use prima::op::{Reduces, Replay, ScopeClass};
 use prima::testkit::contracts_json;
 use prima::{
-    Class, GateRejection, Generation, Operation, Plane, Refusal, RunId, SharedThreadId, Stage,
-    Stream, TurnId,
+    Class, GateRejection, Generation, Ingress, Operation, PersonId, Plane, Refusal, RunId,
+    SharedThreadId, Stage, Stream, TurnId,
 };
-use sanctum::testing::{self, AllowGate, Fences, Parts, people, person};
+use sanctum::testing::{
+    self, AllowGate, Directory, Fences, LiveGate, Parts, alice, decisions, last_decision, people,
+    person, signs_in,
+};
 use sanctum::{
     AUTHORITY_REDUCED, Admitted, Caller, RawCall, RawSubject, RunClaim, Sanctum, TurnClaim,
 };
@@ -142,23 +145,52 @@ pub(crate) struct Examples {
     made: BTreeMap<String, usize>,
     /// Those that were counted among what takes authority away.
     reduced: BTreeSet<String>,
+    /// A home that decides by its own rows, and somebody in it on each plane.
+    live: Sanctum,
+    live_callers: Vec<Caller>,
+    /// How many of the rows that home wrote hold a key, and how many do not.
+    rows: [usize; 2],
 }
 
 /// Somebody at home, an attempt of theirs and a step of theirs, and what says
 /// that both are open.
 fn callers() -> (Vec<Caller>, Fences) {
     let (somebody, fences) = (people().seated[0], Fences::default());
+    (beside(person(somebody), somebody, &fences), fences)
+}
+
+/// `caller`, who is `somebody`, with an attempt of theirs and a step of theirs.
+fn beside(caller: Caller, somebody: PersonId, fences: &Fences) -> Vec<Caller> {
     let (run, turn) = (RunId::mint(1, [1; 10]), TurnId::mint(1, [1; 10]));
     let first = Generation::FIRST;
     let callers = vec![
-        person(somebody),
+        caller,
         Caller::Run(RunClaim::new(run, first, somebody, None)),
         Caller::Turn(TurnClaim::new(turn, first, somebody, None)),
     ];
     for execution in callers.iter().filter_map(Caller::execution) {
         fences.open(somebody, execution);
     }
-    (callers, fences)
+    callers
+}
+
+/// A home that decides by its own rows, with everything the catalog has, and
+/// somebody who signed in to it on each plane.
+async fn live() -> (Sanctum, Vec<Caller>) {
+    const ORIGIN: &str = "https://home.example";
+    let fences = Arc::new(Fences::default());
+    let sanctum = LiveGate.sanctum(Parts {
+        catalog: catalog(),
+        fences: fences.clone(),
+        directory: Arc::new(Directory::holding(&[&alice()])),
+        ..Parts::default()
+    });
+    let session = signs_in(&sanctum, &alice(), ORIGIN).await.unwrap();
+    let people = sanctum.people();
+    let me = people.session(&session.token, ORIGIN, Ingress::Loopback);
+    let me: Caller = me.await.unwrap().into();
+    let mine = me.person().unwrap();
+    (sanctum, beside(me, mine, &fences))
 }
 
 /// Those of `callers` that something offered on `planes` is offered to. An
@@ -201,6 +233,34 @@ impl Examples {
         }
     }
 
+    /// Asks a home's own Gate for what reads and for what does not, each with a
+    /// key and without one. Of what it was asked with the home's rows have the
+    /// digest, where the call holds its key, and nothing of any other call.
+    async fn is_written<O: Operation>(&mut self, calls: &[Value]) {
+        let name = O::NAME.to_string();
+        let before = last_decision(&self.live).await;
+        let unread = calls.iter().find(|it| it["expect"] == "refused").unwrap();
+        for caller in offered(&self.live_callers, O::DECL.planes) {
+            for (nth, case) in [&calls[0], unread].into_iter().enumerate() {
+                let key = format!("{name}-{nth}-{:?}", caller.plane());
+                for idem in [None, Some(key)] {
+                    // It is not about how often.
+                    testing::unhurried(&self.live);
+                    let call = RawCall {
+                        idem,
+                        ..RawCall::new(raw(&case["args"]))
+                    };
+                    drop(self.live.gate().admit::<O>(caller, call).await);
+                }
+            }
+        }
+        for row in decisions(&self.live, before).await {
+            let holds = row.admitted && row.idem.is_some() && O::DECL.replay != Replay::Safe;
+            assert_eq!(row.digest.is_some(), holds, "{name}: {row:?}");
+            self.rows[usize::from(!holds)] += 1;
+        }
+    }
+
     pub(crate) async fn operation<O: Operation>(&mut self)
     where
         O::Answer: DeserializeOwned,
@@ -229,6 +289,7 @@ impl Examples {
                 held(&name, seated, case, admitted);
             }
         }
+        self.is_written::<O>(calls).await;
         // What its owner answers is written as its declaration says.
         for (case, sizes) in examples["answers"].as_object().unwrap() {
             written::<O::Answer>(&format!("{name}: {case}"), sizes);
@@ -265,11 +326,15 @@ async fn every_example_is_read_or_refused_as_it_says() {
         fences: Arc::new(fences),
         ..Parts::default()
     });
+    let (live, live_callers) = live().await;
     let mut held = Examples {
         sanctum: Arc::new(sanctum),
         callers,
         made: BTreeMap::new(),
         reduced: BTreeSet::new(),
+        live,
+        live_callers,
+        rows: [0, 0],
     };
     examples_of_all(&mut held).await;
     let (operations, streams) = names();
@@ -283,6 +348,8 @@ async fn every_example_is_read_or_refused_as_it_says() {
     let declared: BTreeSet<_> = declared.map(|it| it.name.to_string()).collect();
     assert_eq!(held.reduced, declared);
     assert!(declared.len() > 15, "{declared:?}");
+    // Some of its calls held their keys, and most did not.
+    assert!(held.rows[0] > 10 && held.rows[1] > 300, "{:?}", held.rows);
     assert!(
         held.made.values().all(|calls| *calls >= 4),
         "{:?}",

@@ -524,6 +524,7 @@ fn drawn<'x>(
                     let said = said(tx, call, read, &drawn)?;
                     match parts.sanctum.flow().clear(rows, &said)? {
                         Clearance::Cleared(clear) => Passage::Cleared(clear),
+                        Clearance::Refused(why) => return Err(why),
                         Clearance::Wider(widening) => {
                             let facts = disclose::facts(shown.as_deref().unwrap_or_default());
                             let kind = LineKind::Aloud { widening };
@@ -601,6 +602,7 @@ fn said(
         code: asking::aqua(ScopeId::Athanor(own)),
         read_scopes,
         digest: drawn.digest().ok_or(INTERNAL)?,
+        asked: None,
     })
 }
 

@@ -817,6 +817,8 @@ pub mod thread {
         Working,
         #[serde(rename = "waiting")]
         Waiting,
+        #[serde(rename = "paused")]
+        Paused,
         #[serde(rename = "answered")]
         Answered,
         #[serde(rename = "stopped")]

@@ -312,6 +312,11 @@ mod tests {
                 (AsItIs, Unseen, None, window),
             ),
             (
+                "they sign out, and went before the question what goes with that is there",
+                (Open, New, Asked, false, false),
+                (AsItIs, Unseen, None, window),
+            ),
+            (
                 "a card comes while the app is put away",
                 (PutAway, New, Asked, false, false),
                 (AsItIs, Unseen, None, window),

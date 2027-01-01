@@ -1343,11 +1343,11 @@ async fn a_program_for_thinking_is_signed_in_to_at_its_terminal() {
     nowhere["program"] = "nowhere".into();
     nowhere["folder"] = json!({ "scratch": {} });
     home.creates(&nowhere).await.unwrap();
-    let signs_in = |name: &str, seen: u64, arguments: Value| {
-        let open = json!({ "columns": 80, "rows": 24, "sign_in": seen, "arguments": arguments });
+    let signs_in = |name: &str, seen: u64| {
+        let open = json!({ "columns": 80, "rows": 24, "sign_in": seen });
         raw(&json!({ "program": name, "act": { "open": open } }))
     };
-    home.acts(signs_in("thinker", 1, json!([]))).await.unwrap();
+    home.acts(signs_in("thinker", 1)).await.unwrap();
     let start: Start = home.backends.running().remove(0).1;
     assert_eq!(start.argv, ["cyfr-sign-in"]);
     assert!(!start.apart);
@@ -1356,14 +1356,11 @@ async fn a_program_for_thinking_is_signed_in_to_at_its_terminal() {
         ("thinker", 2, "program_changed"),
         ("nowhere", 3, "program_keeps_no_folder"),
     ] {
-        let no = home.acts(signs_in(name, seen, json!([]))).await;
+        let no = home.acts(signs_in(name, seen)).await;
         let no = no.unwrap_err();
         assert_eq!(refused(&no), (Class::Conflict, why), "{name}");
     }
     assert_eq!(home.backends.running().len(), 1);
-    let words = signs_in("thinker", 1, json!(["--help"]));
-    let no = home.acts(words).await.unwrap_err();
-    assert_eq!(refused(&no).1, "program_arguments_invalid");
 }
 
 /// A program that was not installed says why in its own words, apart from why
