@@ -1409,7 +1409,7 @@ test("a call that another card is asked for is signed for again in the tab that 
     // What it says of the change came under the pointer: its approving answer waits anew.
     button("Sign").click();
     assert.equal(left.length, 0);
-    assert.equal(dialog.textContent.includes("this request changed while you signed"), isKept);
+    assert.equal(dialog.textContent.includes("this request changed since you signed"), isKept);
     wait(GUARD_MS);
     button("Sign").click();
     assert.equal(left.length, isKept ? 1 : 0);

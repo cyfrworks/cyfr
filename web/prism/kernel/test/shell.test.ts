@@ -488,7 +488,7 @@ test("a call answered with another card once its person signed waits for that on
     if (!isShownFirst) first.shows();
     // The card speaks, and no form says that nothing came of it.
     assert.deepEqual([first.page.form.open, first.page.system.open], [false, true]);
-    assert.match(first.page.system.textContent, /Nothing was done: this request changed while you signed, or timed out\. Here is how it stands now\./);
+    assert.match(first.page.system.textContent, /Nothing was done: this request changed since you signed, or timed out\. Here is how it stands now\./);
     // What the card says it is called is kept with the call, whichever of the two is heard first.
     assert.deepEqual(JSON.parse(store.getItem("cyfr.waiting") ?? ""), { [NEXT]: { ...kept, again: true, title: shown.title } });
 

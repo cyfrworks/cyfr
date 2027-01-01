@@ -198,10 +198,90 @@ async function run(keep, pictures) {
   await page.type("x\n");
   assert.equal((await asked()).at(-1)[1].token === "three", false, "nothing is sent by what is typed at no field");
   // What is done with a CYFR beside opening it stands behind its three dots.
-  await call(() => document.querySelector("dialog[open] .manage summary").click());
+  const menus = () => call(() => [...document.querySelectorAll("dialog[open] .manage")].map((made) => made.open));
+  const dots = (nth) => call((nth) => document.querySelectorAll("dialog[open] .manage summary")[nth].click(), nth);
+  const middle = (of) => call((of) => {
+    const { x, y, width, height } = document.querySelector(of).getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  }, of);
+  await dots(0);
   await sleep(450);
   await picture("homes-more");
-  await call(() => document.querySelector("dialog[open] .manage summary").click());
+  // A press beside the open menu puts it away, as one puts a menu away, and opens nothing: not the CYFR whose row it fell on.
+  const asksBefore = (await asked()).length;
+  const beside = await middle("dialog[open] .cyfr:nth-child(2) strong");
+  await page.press(beside.x, beside.y);
+  assert.deepEqual([await menus(), (await asked()).length], [[false, false], asksBefore]);
+  // Escape puts the menu away, and not the page.
+  await dots(0);
+  await call(() => document.querySelector("dialog[open] .manage summary").focus());
+  for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await sleep(50);
+  assert.deepEqual([await menus(), await call(() => document.querySelector("dialog[open] h2").textContent), (await asked()).length], [[false, false], "Your CYFRs", asksBefore]);
+  // While a menu stands open the list is not drawn anew under it: a press meant for Remove falls on Remove, whatever another CYFR comes to meanwhile.
+  await dots(0);
+  await says({ t: "close", token: "three", why: "replaced" });
+  await says({ t: "page", showing: { token: "three-b", seq: 3, home: null }, page: { ...list, homes: list.homes.map((row, at) => (at === 1 ? { ...row, state: "lost" } : row)) } });
+  await arms("three-b");
+  assert.deepEqual([await menus(), await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Reconnecting"))], [[true, false], false]);
+  await press("Remove");
+  assert.match(await call(() => document.querySelector("dialog[open] h2").textContent), /^Remove “Alice” from this app\?$/);
+  await press("Keep");
+  // Back from there, the list is as the host told it last.
+  await page.waitFor(PAGE, "the list again", () => document.querySelector("dialog[open] h2").textContent === "Your CYFRs");
+  assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Reconnecting")), true);
+  assert.equal((await asked()).length, asksBefore);
+  await says({ t: "close", token: "three-b", why: "replaced" });
+  // With large letters the window has half its width for them: each CYFR is still said by its name, and what it does stands under that.
+  await page.devtools("Emulation.setDeviceMetricsOverride", { width: WINDOW.width / 2, height: WINDOW.height / 2, deviceScaleFactor: 4, mobile: false });
+  await says({ t: "page", showing: { token: "three-c", seq: 3, home: null }, page: list });
+  await arms("three-c");
+  if (pictures) await writeFile(join(pictures, "homes-large-letters.png"), await page.screenshot());
+  assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] .cyfr .meta strong")].map((made) => {
+    const { left, right, width } = made.getBoundingClientRect();
+    return [made.textContent, left >= 0 && right <= innerWidth && width >= 30 && made.scrollWidth <= made.clientWidth + 1];
+  })), [["Alice", true], ["Bob", true]]);
+  // The first of them is in sight as the page comes, beside its tile, and nothing of the page is beyond its side.
+  assert.deepEqual(await call(() => {
+    const [name, tile] = [".meta strong", ".tile"].map((of) => document.querySelector(`dialog[open] .cyfr ${of}`).getBoundingClientRect());
+    const dialog = document.querySelector("dialog[open]");
+    const words = [...document.querySelectorAll("dialog[open] .cyfr .stands > span:not([class])")].every((made) => made.getBoundingClientRect().height < 80);
+    return [name.bottom <= innerHeight, Math.abs(name.top - tile.top) < 24, dialog.scrollWidth <= dialog.clientWidth, document.querySelector("dialog[open] .cyfrs").scrollWidth <= document.querySelector("dialog[open] .cyfrs").clientWidth, words, dialog.scrollTop, document.activeElement.tagName];
+  }), [true, true, true, true, true, 0, "DIALOG"]);
+  await says({ t: "close", token: "three-c", why: "replaced" });
+  // The line above a card stays a line with a long address and large letters: name, address and account each have the width of it.
+  const long = "ec2-203-0-113-25.eu-central-1.compute.example.com";
+  for (const [wide, most] of [[WINDOW.width, 140], [Math.round(WINDOW.width / 1.5), 200]]) {
+    await page.devtools("Emulation.setDeviceMetricsOverride", { width: wide, height: WINDOW.height, deviceScaleFactor: 2, mobile: false });
+    await says({ t: "card", showing: { token: `long-${wide}`, seq: 3, home: { ...alice, name: long, origin: `https://${long}` } }, card });
+    await arms(`long-${wide}`);
+    const high = await call(() => document.querySelector("dialog[open] .whose").getBoundingClientRect().height);
+    assert.ok(high <= most, `the line is ${high} high at ${wide} wide`);
+    if (pictures) await writeFile(join(pictures, `card-long-address-${wide}.png`), await page.screenshot());
+    await says({ t: "close", token: `long-${wide}`, why: "replaced" });
+  }
+  await page.devtools("Emulation.setDeviceMetricsOverride", { ...WINDOW, deviceScaleFactor: 2, mobile: false });
+  // At the last row that is seen there is no room under it: its menu opens upward, and all of it is in sight.
+  await says({ t: "page", showing: { token: "three-d", seq: 3, home: null }, page: of("what there is to say of a home") });
+  await arms("three-d");
+  const up = await call(() => {
+    const within = document.querySelector("dialog[open] .cyfrs").getBoundingClientRect();
+    const last = document.querySelectorAll("dialog[open] .manage")[5];
+    // Its row begins right over the list's lower edge.
+    last.closest(".cyfr").scrollIntoView({ block: "end" });
+    document.querySelector("dialog[open] .cyfrs").scrollTop -= last.closest(".cyfr").offsetHeight - 64;
+    last.querySelector("summary").click();
+    return new Promise((resolve) => setTimeout(() => {
+      const box = last.querySelector("div").getBoundingClientRect();
+      resolve([last.hasAttribute("data-up"), box.top >= within.top && box.bottom <= within.bottom]);
+    }, 100));
+  });
+  assert.deepEqual(up, [true, true]);
+  await picture("homes-more-upward");
+  await dots(5);
+  await says({ t: "close", token: "three-d", why: "replaced" });
+  await says({ t: "page", showing: { token: "three", seq: 3, home: null }, page: list });
+  await arms("three");
   // The whole row opens its CYFR: a press on its name does, as one on its key.
   const name = await call(() => {
     const { x, y, width, height } = [...document.querySelectorAll("dialog[open] button.opens strong")].find((made) => made.textContent === "Bob").getBoundingClientRect();
@@ -289,7 +369,7 @@ async function run(keep, pictures) {
   await says({ t: "card", showing: { token: "lost", seq: 5, home: alice }, card: { ...card, deadline: Date.now() + 90_000 }, own: true, again: true });
   await arms("lost");
   assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button")].map((made) => made.textContent)), ["Deny", "Allow once"], "one this app waits for is not set aside");
-  assert.match(await call(() => document.querySelector("dialog[open]").textContent), /this request changed while you signed.*for \d+ more seconds/);
+  assert.match(await call(() => document.querySelector("dialog[open]").textContent), /this request changed since you signed.*for \d+ more seconds/);
   await picture("card-again");
   await says({ t: "close", token: "lost", why: "expired" });
   await says({ t: "page", showing: { token: "over", seq: 5, home: alice }, page: { page: "notice", notice: "card", title: card.title, why: "expired" } });
