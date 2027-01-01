@@ -216,7 +216,7 @@ export function tiled(name: string, origin: string, drawn = false): HTMLElement 
 }
 
 /** The most of an address that has room over the system's window: two lines, of whatever letters. */
-const MOST = 60;
+const MOST = 52;
 /** The CYFR that a passkey is asked for: of an address that is longer the end, which says whose it is, and of one by its private link, whose address says nothing, what it is called here. */
 function asked({ name, origin, by_link: byLink }: LetsIn): string {
   const host = hostOf(origin);
@@ -269,7 +269,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     const { home, by_link: linked, code, removed } = page.confirms;
     mine.no = { t: "submit", submit: does({ stop: {} }) };
     const facts = el("dl", { class: "asked" }, el("dt", {}, "CYFR"), el("dd", linked ? {} : { class: "address" }, asked(page.confirms)), el("dt", {}, "Code"), el("dd", { class: "code" }, code));
-    void form.ask(removed ? "Let this removed computer back in?" : "Let this computer in?", "", [facts, el("p", {}, "It can then read and do everything as you there, until you remove it."), key("Use your browser instead", { confirm: { home, in_browser: true } })], undefined, { closes: "Cancel" });
+    void form.ask(removed ? "Let this removed computer back in?" : "Let this computer in?", "", [facts, el("p", {}, "It can then read and do everything as you there, until you remove it."), key("Use your browser instead", { confirm: { home, in_browser: true } })], undefined, { closes: "Cancel", under: true });
     return kept;
   }
 

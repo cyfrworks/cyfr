@@ -96,7 +96,7 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
     case "failed":
       return void form.ask("You are not signed in", FAILED[page.why], [...(page.passkey ? [browser()] : []), ...held(page)], () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
     case "passkey":
-      return void form.ask(...TOUCHES[page.touch](page.accounts), [browser()], undefined, { closes: "Cancel" });
+      return void form.ask(...TOUCHES[page.touch](page.accounts), [browser()], undefined, { closes: "Cancel", under: true });
     case "waiting":
       return void form.ask("Go on in your browser", `${page.instead ? "This computer gave this app no passkey, so the page" : "The page"} is in your browser, at ${page.accounts}, perhaps in front of this window.`, [el("p", {}, NO_PAGE)], undefined, { closes: "Cancel" });
     case "signing_in":

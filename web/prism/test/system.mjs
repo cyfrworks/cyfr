@@ -135,10 +135,21 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "aside", why: "answered" });
   step("a card is answered once, by a mouse and by a key, and not before the host's guard is over, and is set aside by Later");
 
-  /** What a page says of the passkey the system asks for stands above the system's window, and what can be pressed may lie under it. */
+  /** What a page says of the passkey the system asks for stands above the system's window, in the strongest ink, and what can be pressed may lie under it. */
   const saidAbove = async (what) => {
-    const ends = await call(() => Math.max(...[...document.querySelectorAll("dialog[open] :is(h1, h2, h3, p, dt, dd)")].filter((said) => said.checkVisibility() && said.textContent.trim() !== "").map((said) => said.getBoundingClientRect().bottom)));
-    assert.ok(ends > 0 && ends <= limits.passkey_room_px, `${what} ends at ${ends}`);
+    const measured = () => call(() => {
+      const words = [...document.querySelectorAll("dialog[open] :is(h1, h2, h3, p, dt, dd)")].filter((said) => said.checkVisibility() && said.textContent.trim() !== "");
+      const inks = new Set([getComputedStyle(document.querySelector("dialog[open]")).backgroundColor, ...words.map((said) => getComputedStyle(said).color)]);
+      return [Math.max(...words.map((said) => said.getBoundingClientRect().bottom)), [...inks]];
+    });
+    for (const value of ["light", "dark"]) {
+      await page.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
+      const [ends, inks] = await measured();
+      assert.ok(ends > 0 && ends <= limits.passkey_room_px, `${what} ends at ${ends}`);
+      // The system dims all of it: black on white is the most there is, by night too.
+      assert.deepEqual(inks, ["rgb(255, 255, 255)", "rgb(0, 0, 0)"], `${what}, ${value}`);
+    }
+    await page.devtools("Emulation.setEmulatedMedia", { features: [] });
   };
 
   const { page: list } = pages.find(({ page }) => page.page === "homes");

@@ -679,7 +679,7 @@ test("over the system's own window the page says which CYFR lets in which comput
   for (const [why, sees] of [
     ["one that says what the system asks a passkey for", `Let this computer in?CYFRcarol.exampleCode7f3a 09c4 e1b2 55d8${then}`],
     // Of an address that has no room the end is there: what is before it may say anything.
-    ["the same of one in the list, at a long address, which its person had removed this device at", `Let this removed computer back in?CYFR…of-somebody-else-whose-name-is-as-long-as-this.example:8443Code7f3a 09c4 e1b2 55d8${then}`],
+    ["the same of one in the list, at a long address, which its person had removed this device at", `Let this removed computer back in?CYFR…ody-else-whose-name-is-as-long-as-this.example:8443Code7f3a 09c4 e1b2 55d8${then}`],
     ["the same of one that is reached by a private link", `Let this computer in?CYFR“CYFR”, by its private linkCode7f3a 09c4 e1b2 55d8${then}`],
   ] as const) {
     shows({ t: "page", page: of(why) }, null);

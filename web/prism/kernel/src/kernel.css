@@ -111,11 +111,14 @@ p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left
 .surface .answers { background: var(--surface-ground); }
 /* What is signed for stands in a box of its own, raised from the ground. */
 .surface dialog :is(dl, pre) { padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); }
-/* Over the system's own window there is room for the words alone. */
-.surface dialog dl.asked { margin: 0 0 6px; padding: 0; border: 0; background: none; }
-.surface .asked dd { font-weight: var(--weight-semibold); }
-.surface .asked .address { word-break: break-all; }
-.surface .asked + p { margin-block: 0 12px; }
+/* The system dims what lies behind its own window, and covers all but the top of it. So the words that say what it asks for have the strongest ink there is, by night too, and large letters, and nothing stands between them. */
+.surface dialog[data-under] { --surface-ground: Canvas; color-scheme: light; }
+[data-under] :is(h2, p, dt, dd) { margin-block: 0; color: CanvasText; font-weight: var(--weight-semibold); }
+[data-under] :is(p, dt, dd) { font-size: 1.15rem; }
+[data-under] h2 { margin-block-end: 6px; font-size: 1.3rem; font-weight: var(--weight-bold); }
+[data-under] p { margin-block-end: 12px; }
+.surface dialog dl.asked { margin: 0 0 4px; padding: 0; border: 0; background: none; }
+.asked .address { word-break: break-all; }
 /* While the computer asks whether its person is there, and while the CYFR is waited for, something moves over the answers, and moves none of them. */
 [data-goes-on] .answers::before { content: ""; position: absolute; inset: -2px 0 auto; height: 3px; background: linear-gradient(90deg, transparent, var(--accent), transparent) no-repeat 0 0 / 38% 100%, var(--status-good-soft); animation: slides 1.5s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
 @keyframes slides { from { background-position: -60% 0, 0 0; } to { background-position: 160% 0, 0 0; } }
