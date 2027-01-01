@@ -14,6 +14,33 @@
 import {isIdentifier, unb64} from "./encoding.js"
 
 const KEY = "cyfr-account"
+const ANSWERED = "cyfr-code-question"
+
+/**
+ * Whether who is of the account `identifier` was asked in this browser, and
+ * answered, if they still have the recovery code that was made at `at`: of the
+ * account that answered last. What they answered is not kept.
+ */
+export function codeQuestion(storage) {
+  const about = (identifier, at) => JSON.stringify({identifier, at})
+  return {
+    isAnswered(identifier, at) {
+      try {
+        return storage.getItem(ANSWERED) === about(identifier, at)
+      } catch (_error) {
+        // Asked each time would be no quiet question.
+        return true
+      }
+    },
+    answered(identifier, at) {
+      try {
+        storage.setItem(ANSWERED, about(identifier, at))
+      } catch (_error) {
+        // It is asked again.
+      }
+    }
+  }
+}
 
 /** What `storage` remembers; every call survives a storage that throws or is absent. */
 export function remembered(storage) {
