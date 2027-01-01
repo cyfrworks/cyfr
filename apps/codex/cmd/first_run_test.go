@@ -101,17 +101,32 @@ func newFirstRunScenario(t *testing.T) *updateScenario {
 		return releaseFiles{"docker-compose.yml": compose, ".env.example": []byte(template), scaffold.KeeperProfile: []byte("{}")}, nil
 	}
 	stubLauncher(t, true, nil)
-	t.Cleanup(func() {
-		for _, name := range []string{"no-pull", "enterprise", "force"} {
-			_ = upCmd.Flags().Set(name, "false")
-		}
-	})
+	t.Cleanup(upAsTyped)
 	return s
+}
+
+// upAsTyped has cyfr up's flags be as where none is typed, for the next test.
+func upAsTyped() {
+	for _, name := range []string{"no-pull", "enterprise", "force"} {
+		flag := upCmd.Flags().Lookup(name)
+		_ = flag.Value.Set("false")
+		flag.Changed = false
+	}
 }
 
 // releaseFiles is a release's files by name: Write lays each down in the
 // working directory where no file is, as a release's Write(false) does.
 type releaseFiles map[string][]byte
+
+// whole is r with the deploy files every release ships, where r names no other.
+func (r releaseFiles) whole() releaseFiles {
+	for _, name := range deployFiles {
+		if r[name] == nil {
+			r[name] = []byte("{}\n")
+		}
+	}
+	return r
+}
 
 func (r releaseFiles) Managed() []string { return nil }
 func (r releaseFiles) Check() error      { return nil }
@@ -540,6 +555,12 @@ func firstRunHere(ctx context.Context, o initOptions, out, errOut io.Writer) err
 	if err != nil {
 		return err
 	}
+	if before, named := os.LookupEnv(folderVar); named {
+		defer os.Setenv(folderVar, before)
+	} else {
+		defer os.Unsetenv(folderVar)
+	}
+	os.Setenv(folderVar, dir)
 	return firstRun(ctx, dir, o, out, errOut)
 }
 

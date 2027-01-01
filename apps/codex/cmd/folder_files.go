@@ -472,7 +472,7 @@ func refuseBeside(snap *snapshotFiles) error {
 	}
 	for _, name := range ownerFiles {
 		if _, err := os.Lstat(name); err == nil && !snap.parts[name] && !(name == caddyfile && snap.laidStill()) {
-			return fmt.Errorf("%s cannot be restored yet: CYFR's folder holds %s and the snapshot has none, so what is put back would run with it. Nothing was changed. Give it another name or move it out of the folder, then run 'cyfr restore %s' again", snap.dir, name, snap.dir)
+			return fmt.Errorf("%s cannot be restored yet: CYFR's folder holds %s and the snapshot has none, so what is put back would run with it. Nothing was changed. Give it another name or move it out of the folder, then run `%s` again", snap.dir, name, restoreCommand(snap.dir))
 		}
 	}
 	return nil

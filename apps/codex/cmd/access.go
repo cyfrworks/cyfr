@@ -178,69 +178,6 @@ func receiptFailure(rec access.Receipt) error {
 	return nil
 }
 
-// openLocked opens the project's engine in the working directory, takes
-// its lock for command and runs recovery (lockedEngine).
-func openLocked(ctx context.Context, command string, out io.Writer) (stackEngine, func(), []access.Receipt, error) {
-	e, err := openEngine(".")
-	if err != nil {
-		return nil, nil, nil, engineFailure(err)
-	}
-	return lockedEngine(ctx, e, command, out)
-}
-
-// openLockedOwing is openLocked for a command that stops the stack itself,
-// whose recovery starts nothing an interrupted command owes a start
-// (access.Engine.ResumeOwing). first runs once the lock is held and before the
-// recovery, and its error ends the command there; back takes back what it did
-// where the command ends before openLockedOwing has answered an engine.
-func openLockedOwing(ctx context.Context, command string, out io.Writer, first func(stackEngine) error, back func()) (stackEngine, func(), []access.Receipt, error) {
-	e, err := openEngine(".")
-	if err != nil {
-		return nil, nil, nil, engineFailure(err)
-	}
-	resume := func(ctx context.Context) ([]access.Receipt, error) {
-		err := first(e)
-		var receipts []access.Receipt
-		if err == nil {
-			receipts, err = e.ResumeOwing(ctx)
-		}
-		if err != nil {
-			back()
-		}
-		return receipts, err
-	}
-	return recovered(ctx, e, resume, command, out)
-}
-
-// lockedEngine takes e's lock for command and runs recovery, printing each
-// receipt recovery wrote and what it comes to (sayRecovered). It answers the
-// engine, the function that releases the lock, and those receipts.
-func lockedEngine(ctx context.Context, e stackEngine, command string, out io.Writer) (stackEngine, func(), []access.Receipt, error) {
-	return recovered(ctx, e, e.Resume, command, out)
-}
-
-// recovered is lockedEngine with resume as e's recovery. A copy of a snapshot
-// that a killed restore left goes with it (dropLeftStages).
-func recovered(ctx context.Context, e stackEngine, resume func(context.Context) ([]access.Receipt, error), command string, out io.Writer) (stackEngine, func(), []access.Receipt, error) {
-	unlock, err := e.Lock(command)
-	if err != nil {
-		return nil, nil, nil, engineFailure(err)
-	}
-	dropLeftStages()
-	receipts, err := resume(ctx)
-	for _, r := range receipts {
-		fmt.Fprintln(out, "Recovered: "+describeReceipt(r))
-		if r.State == "completed" {
-			sayRecovered(ctx, e, r, out)
-		}
-	}
-	if err != nil {
-		unlock()
-		return nil, nil, nil, engineFailure(err)
-	}
-	return e, unlock, receipts, nil
-}
-
 // sayRecovered says what the finished operation of the receipt r comes to, as
 // the command it was begun by says where nothing interrupts it: of a change of
 // how CYFR is reached, nginx's site (settleSite); of a hold, whose start starts

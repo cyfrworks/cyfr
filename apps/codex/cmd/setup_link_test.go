@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/apparmor"
 )
 
 // madeToken is the token of the link the scenarios' home makes.
@@ -121,7 +122,7 @@ func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
-			s.edit(".env", c.env)
+			s.edit(".env", c.env+appArmorEnv+"="+apparmor.ProfileName+"\n")
 			if !c.later {
 				s.fresh()
 			}

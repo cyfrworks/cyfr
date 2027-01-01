@@ -19,7 +19,11 @@ import (
 // for good, each another in another .env, and no keyring, which the teller
 // makes and keeps in a folder of its own.
 func TestANewEnvHasTheStacksKeysAndNoKeyring(t *testing.T) {
-	got, changes := newEnvFromTemplate(t)
+	got := newEnvFromTemplate(t)
+	_, changes, err := stackKeys(envValuesOf(readShippedTemplate(t)), true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var added []string
 	for _, c := range changes {
 		added = append(added, c.key)
@@ -34,7 +38,7 @@ func TestANewEnvHasTheStacksKeysAndNoKeyring(t *testing.T) {
 	if strings.Count(got, "\n") != strings.Count(template, "\n") || strings.Contains(got, "\nCYFR_LINK=") {
 		t.Errorf("keys were appended to the shipped template instead of set on its lines, or the link is on:\n%s", got)
 	}
-	again, _ := newEnvFromTemplate(t)
+	again := newEnvFromTemplate(t)
 	values, others := envValuesOf(got), envValuesOf(again)
 	for _, key := range []string{workerRootVar, link.SecretVar} {
 		if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(values[key]) || values[key] == others[key] {

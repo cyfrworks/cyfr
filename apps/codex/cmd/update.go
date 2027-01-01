@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"iter"
 	"maps"
 	"os"
@@ -166,14 +165,17 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 	}
 	switch o.continueAs {
 	case "":
-		if folderHoldsCYFR() {
+		holds, err := enterCYFR()
+		if err != nil {
+			return err
+		}
+		if holds {
 			if err := refuseSELinux(ctx, o.again); err != nil {
 				return err
 			}
 			// Whatever the program step is then refused, it leaves no device
 			// setting the stack refuses to start with, as the home step does.
-			var err error
-			if o.emptied, err = emptyStrayDevices(out, o, machineDevices(), nothingWasChanged.nothing); err != nil {
+			if o.emptied, err = emptyStrayDevices(ctx, out, o, machineDevices(), nothingWasChanged.nothing); err != nil {
 				return err
 			}
 		}
@@ -186,9 +188,13 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 		self, _ := selfExecutable()
 		return fmt.Errorf("The cyfr at %s is %s, not release %s that cyfr update installed; your CYFR was not touched. Run 'cyfr update' again", self, version.Version, o.continueAs)
 	}
-	// Where the folder holds no CYFR, the root's step did not enter it
-	// (folderMay), and nothing of the working directory is read.
-	if !folderHoldsCYFR() {
+	// Where the folder holds no CYFR it is not entered, and nothing of the
+	// working directory is read.
+	holds, err := enterCYFR()
+	if err != nil {
+		return err
+	}
+	if !holds {
 		dir, _ := cyfrFolder()
 		fmt.Fprintln(out, programOnly(dir))
 		return nil
@@ -219,7 +225,7 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	have := machineDevices()
 	v := version.Version
 	u := &updater{ctx: ctx, command: "update", version: v, out: out, errOut: errOut, again: o.again, devices: have, replaced: o.continueAs != ""}
-	emptied, err := emptyStrayDevices(out, o, have, u.unchanged(nothingWasChanged))
+	emptied, err := emptyStrayDevices(ctx, out, o, have, u.unchanged(nothingWasChanged))
 	if err != nil {
 		return err
 	}
@@ -230,81 +236,107 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	if err := u.plan(); err != nil {
 		return err
 	}
-	plan := u.compose
 	if _, err := exec.LookPath("docker"); err != nil {
 		return fmt.Errorf("cyfr update needs docker on PATH to update the stack; %s", u.unchanged(nothingWasChanged))
 	}
-	if plan.onRelease() {
-		// Only an update gives the Locus services the devices first, and it
-		// asks first, as any update does.
-		on := u.changes()
-		if on {
-			if done, err := u.offer(o.yes); done || err != nil {
-				return err
-			}
-		}
-		return u.upOnRelease(on)
+	if neverBooted() {
+		return u.neverStarted()
+	}
+	if u.compose.onRelease() {
+		return u.startOnRelease(o.yes)
 	}
 	if done, err := u.offer(o.yes); done || err != nil {
 		return err
 	}
-
-	// The lock an up, a restore and an access change hold too, taken before
-	// recovery and held to the update's end, so no start runs while the
-	// stack is stopped for its snapshot. A change an interrupted
-	// command left is finished first; one recovery could not finish leaves
-	// the stack in no known state, and the update does nothing.
-	opened, err := openEngine(".")
-	if err != nil {
-		return engineFailure(err)
-	}
-	e, unlock, receipts, err := recovered(ctx, opened, func(ctx context.Context) ([]access.Receipt, error) {
-		// The change confirmed is the one shown: a compose file or a Caddyfile
-		// rewritten before the lock is planned afresh by a new update.
-		if now, err := os.ReadFile(plan.path); err != nil || !bytes.Equal(now, plan.original) {
-			return nil, fmt.Errorf("docker-compose.yml changed after cyfr update showed what it changes; %s. Run 'cyfr update' again", u.unchanged(nothingWasChanged))
-		}
-		if now, err := u.caddy.read(); err != nil || !u.caddy.same(now) {
-			return nil, fmt.Errorf("Caddyfile changed after cyfr update showed what it changes; %s. Run 'cyfr update' again", u.unchanged(nothingWasChanged))
-		}
-		if fileExists(".env") {
-			data, err := os.ReadFile(".env")
-			if err != nil {
-				return nil, err
-			}
-			if err := access.CheckUpdateEnv(data, u.retired); err != nil {
-				return nil, err
-			}
-		}
-		// Before .env is planned, which it writes the project's name into.
-		if err := opened.Take(ctx); err != nil {
-			return nil, err
-		}
-		if u.scaffold != nil {
-			if err := u.planEnv(u.leaving); err != nil {
-				return nil, err
-			}
-		}
-		opened.SetUpdateRetirements(u.retired)
-		return opened.Resume(ctx)
-	}, "update", out)
+	// The lock an up, a restore and an access change hold too is held to the
+	// update's end, so no start runs while the stack is stopped for its snapshot.
+	unlock, err := u.hold(nil)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if err := refuseUnfinished(receipts); err != nil {
-		return err
-	}
-	head, err := e.Head()
-	if err != nil {
-		return engineFailure(err)
-	}
-	u.engine, u.head = e, head
 	return u.run()
 }
 
+// hold comes into CYFR's folder (openLockedBy) for the update that was planned, and
+// answers what lets go of it: a change an interrupted command left is finished first,
+// and one that could not be leaves the stack in no known state, so the update does
+// nothing. Then the files are to be what the update planned from and showed (plan); the
+// project is made the folder's (Take), which may write its name into .env; and .env is
+// from then on what it is at that moment (envSeen), for everything the update decides and
+// writes. first is wayIn's.
+func (u *updater) hold(first func(stackEngine) error) (func(), error) {
+	e, unlock, receipts, err := openLockedBy(u.ctx, "update", u.out, wayIn{first: func(e stackEngine) error {
+		// What the release retires is the old stack's still, which the
+		// unfinished change may have to start.
+		e.SetUpdateRetirements(u.retired)
+		if first != nil {
+			return first(e)
+		}
+		return nil
+	}})
+	if err != nil {
+		return nil, err
+	}
+	u.engine = e
+	held := func() error {
+		if err := refuseUnfinished(receipts); err != nil {
+			return err
+		}
+		if saved := savedSince(u.files()...); len(saved) > 0 {
+			return fmt.Errorf("%s changed after cyfr update showed what it changes; %s. Run 'cyfr update' again", strings.Join(saved, " and "), u.unchanged(nothingWasChanged))
+		}
+		if err := u.take(); err != nil {
+			return err
+		}
+		var err error
+		if u.head, err = e.Head(); err != nil {
+			return engineFailure(err)
+		}
+		return nil
+	}
+	if err := held(); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
+// files are the files of CYFR's folder that the update goes by, as it read them.
+func (u *updater) files() []folderFile {
+	files := []folderFile{u.compose.file, u.envSeen}
+	if !u.compose.onRelease() {
+		files = append(files, u.caddy)
+	}
+	return files
+}
+
+// take makes the project the folder's (access.Engine.Take), and has .env be from then on
+// what it is at that moment: as it was read, but for the name of the project, which that
+// may have written there.
+func (u *updater) take() error {
+	if err := u.engine.Take(u.ctx); err != nil {
+		return engineFailure(err)
+	}
+	now, _, err := readEnv()
+	if err != nil {
+		return err
+	}
+	if !u.envSeen.same(now) {
+		named, err := access.EditEnv(u.envSeen.data, map[string]string{access.ProjectVar: u.engine.Project()}, nil)
+		if err != nil {
+			return engineFailure(err)
+		}
+		if !bytes.Equal(named, now.data) {
+			return fmt.Errorf(".env was saved as cyfr %s began; %s. Run it again", u.command, u.unchanged(nothingWasChanged))
+		}
+	}
+	u.envSeen = now
+	return nil
+}
+
 // plan reads and verifies the release's manifest, plans the compose file
-// against it (planCompose), and reads the Caddyfile that a switch replaces,
+// against it (planCompose), and reads .env, and the Caddyfile that a switch replaces,
 // which changes nothing.
 func (u *updater) plan() error {
 	if err := u.fetchManifest(); err != nil {
@@ -316,9 +348,15 @@ func (u *updater) plan() error {
 		}
 	}
 	var err error
-	u.compose, err = planCompose("docker-compose.yml", u.manifest, u.version, u.unchanged(nothingWasChanged))
-	if err != nil || u.compose.onRelease() {
+	u.compose, err = planCompose(u.manifest, u.version, u.unchanged(nothingWasChanged))
+	if err != nil {
 		return err
+	}
+	if u.envSeen, _, err = readEnv(); err != nil {
+		return fmt.Errorf("cyfr update could not %w; %s", err, u.unchanged(nothingWasChanged))
+	}
+	if u.compose.onRelease() {
+		return nil
 	}
 	if u.caddy, err = (folderFile{name: caddyfile, linked: true}).read(); err != nil {
 		return fmt.Errorf("cyfr update could not read Caddyfile, which it replaces with the release's (%v); %s", err, u.unchanged(nothingWasChanged))
@@ -340,8 +378,11 @@ func (u *updater) changes() bool {
 // or a person is there. Without --yes a plan that cannot be made refuses too;
 // with it, the update says that itself.
 func unasked(ctx context.Context, o updateOptions, v string) error {
-	if personAtTerminal() || !folderHoldsCYFR() || !release.IsVersion(v) {
+	if personAtTerminal() || !release.IsVersion(v) {
 		return nil
+	}
+	if holds, err := enterCYFR(); err != nil || !holds {
+		return err
 	}
 	u := &updater{ctx: ctx, command: "update", version: v, out: io.Discard, errOut: io.Discard, devices: machineDevices()}
 	switch err := u.plan(); {
@@ -371,8 +412,8 @@ func unasked(ctx context.Context, o updateOptions, v string) error {
 // its own older cyfr is put back this way. emptied is whether the update has
 // emptied a device setting already, which the refusal says.
 func goesOn(ctx context.Context, out io.Writer, target string, emptied bool) error {
-	if !folderHoldsCYFR() {
-		return nil
+	if holds, err := enterCYFR(); err != nil || !holds {
+		return err
 	}
 	u := &updater{ctx: ctx, command: "update", version: target, out: out, errOut: io.Discard, emptied: emptied}
 	return u.readSchema(composeCyfrImage("docker-compose.yml"))
@@ -396,49 +437,58 @@ func (u *updater) refuseUnasked(yes bool, edits string) error {
 	return fmt.Errorf("%s: there is no terminal to confirm the update on. Run it again with --yes to make it, or at a terminal", upperFirst(u.unchanged(nothingChanged)))
 }
 
-// upOnRelease is the update of a home whose compose file names this
-// release's digests already: nothing to switch, no stop and no snapshot,
-// but its devices are written as this machine has them (u.devices) and its
-// stack is started as 'cyfr up' starts it and waited for whole (up), so an
-// update run again after one whose services did not come up waits again.
-// offered says the offer said what it does, the devices it first gives
-// among it (change); otherwise it is said here, and where the devices go,
-// that too.
-func (u *updater) upOnRelease(offered bool) error {
-	if !offered {
+// neverStarted ends the update of a CYFR that has never started, which has no data to
+// carry over and nobody set up: its first start is cyfr up's, which ends on the link that
+// sets up its first person.
+func (u *updater) neverStarted() error {
+	const first = "starts it and prints the link that sets up its first administrator"
+	if u.compose.onRelease() {
+		fmt.Fprintf(u.out, "This CYFR is on release %s already and has never started. Run 'cyfr up', which %s.\n", u.version, first)
+		return nil
+	}
+	return fmt.Errorf("This CYFR has never started, so it has nothing to carry over to release %s; %s. Run 'cyfr up --force', which puts that release's files in place, %s", u.version, u.unchanged(nothingWasChanged), first)
+}
+
+// startOnRelease is the update of a home whose compose file names this release's
+// digests already: nothing to switch, no stop and no snapshot, but its devices are
+// written as this machine has them (u.devices) and its stack is started as 'cyfr up'
+// starts it and waited for whole (up), so an update run again after one whose services
+// did not come up waits again.
+//
+// It asks, as any update does, only where it first gives the Locus services the devices
+// (change), and with nobody to ask and no yes it starts nothing and says how things
+// stand.
+func (u *updater) startOnRelease(yes bool) error {
+	on, off := u.devicesTurn()
+	if on || !yes && !personAtTerminal() {
+		if done, err := u.offer(yes); done || err != nil {
+			return err
+		}
+	} else {
 		fmt.Fprintf(u.out, "This CYFR is on release %s already, so there is nothing to switch; cyfr update starts it and waits for every service of its stack.\n", u.version)
-		if _, off := u.devicesTurn(); off {
+		if off {
 			fmt.Fprintln(u.out, devicesGone("update"))
 		}
-	}
-	if err := refuseUndeclaredRestore(); err != nil {
-		return err
 	}
 	if err := ensureAppArmor(u.ctx, u.out, u.again); err != nil {
 		return err
 	}
-	e, unlock, receipts, err := openLocked(u.ctx, "update", u.out)
+	unlock, err := u.hold(notBarred)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if err := refuseUnfinished(receipts); err != nil {
-		return err
-	}
 	// The devices are this machine's as the update read them (u.devices),
 	// written under the stack's lock, as the switch writes them.
-	if values, err := access.ReadEnvValues(".env"); err == nil {
-		if set := deviceEdits(values, u.devices); len(set) > 0 {
-			if err := access.EditEnvFile(".env", set, nil); err != nil {
-				return fmt.Errorf("Writing this machine's devices in .env failed (%v); nothing was started", err)
-			}
-		}
-	}
-	head, err := e.Head()
+	values, err := access.EnvValues(u.envSeen.data)
 	if err != nil {
 		return engineFailure(err)
 	}
-	u.engine, u.head = e, head
+	if set := deviceEdits(values, u.devices); len(set) > 0 {
+		if err := u.envSeen.edit(set, nil); err != nil {
+			return fmt.Errorf("Writing this machine's devices in .env failed (%v); nothing was started", err)
+		}
+	}
 	if err := u.up(); err != nil {
 		return fmt.Errorf("Release %s did not come up (%v); the stack is left as it started. 'cyfr restore %s' puts back a snapshot an earlier update took", u.version, err, aSnapshot())
 	}
@@ -597,6 +647,11 @@ func (u *updater) run() error {
 	if u.signalled() {
 		return fmt.Errorf("%w; %s", u.interrupted(), u.composeAsRead())
 	}
+	// What was saved while the images were pulled is somebody's, and no plan of this
+	// update's is for it.
+	if saved := savedSince(u.files()...); len(saved) > 0 {
+		return fmt.Errorf("%s was saved while cyfr update ran, so nothing was switched; the running stack was not touched. Run 'cyfr update' again", strings.Join(saved, " and "))
+	}
 	// A join waiting for approval would enrol the machine while the stack
 	// is down for the update, so it is cancelled first.
 	if err := u.engine.CancelWaitingJoin(u.ctx); err != nil {
@@ -625,6 +680,10 @@ func (u *updater) run() error {
 	}
 	if u.signalled() {
 		return u.restartOld(errors.New("cyfr update was interrupted during the offline roster read"))
+	}
+	// Before the snapshot, which takes its time: what was saved since is of no plan.
+	if saved := savedSince(u.files()...); len(saved) > 0 {
+		return u.restartOld(fmt.Errorf("%s was saved while cyfr update ran, so nothing was switched: run 'cyfr update' again", strings.Join(saved, " and ")))
 	}
 	if err := u.planEnv(u.oldRelease); err != nil {
 		return u.restartOld(err)
@@ -726,12 +785,10 @@ func (u *updater) fetchManifest() error {
 func (u *updater) change() (text, edits, none string, err error) {
 	plan := u.compose
 	var unknown *access.UnknownSettingsError
-	if fileExists(".env") {
-		// A name this release does not know may be retired. The schema
-		// read identifies the old release without using .env for Docker.
-		if err := access.CheckEnvFile(".env"); err != nil && (plan.onRelease() || !errors.As(err, &unknown)) {
-			return "", "", "", engineFailure(err)
-		}
+	// A name this release does not know may be retired. The schema
+	// read identifies the old release without using .env for Docker.
+	if err := access.CheckUpdateEnv(u.envSeen.data, nil); err != nil && (plan.onRelease() || !errors.As(err, &unknown)) {
+		return "", "", "", engineFailure(err)
 	}
 	on, off := u.devicesTurn()
 	if plan.onRelease() {
@@ -892,9 +949,9 @@ func (u *updater) fileEdits() (string, error) {
 		}
 		b.WriteString(going(name))
 	}
-	if lines := composeDifference(shipped, u.compose.original); len(lines) > 0 {
+	if lines := composeDifference(shipped, u.compose.file.data); len(lines) > 0 {
 		differs(composeName, ", image lines aside", lines)
-		if unmounted := volumesDiffer(shipped, u.compose.original); len(unmounted) > 0 {
+		if unmounted := volumesDiffer(shipped, u.compose.file.data); len(unmounted) > 0 {
 			fmt.Fprintf(&b, "The differences change the volumes of %s: release %s's file mounts only its own, so the stack would start without the data the folders you mount there hold.\n", strings.Join(unmounted, ", "), u.version)
 		}
 	}
@@ -1158,8 +1215,8 @@ type imageLine struct {
 // and the snapshot holds, and the release's own file the switch writes in
 // its place.
 type composePlan struct {
-	path     string
-	original []byte
+	// file is docker-compose.yml as it was read.
+	file folderFile
 	// managed are the person's managed image lines, each with the value the
 	// release pins it to, and overrides the person's other image lines,
 	// which the release's file does not keep.
@@ -1174,26 +1231,26 @@ type composePlan struct {
 
 // planCompose reads the person's compose file and refuses one that lacks
 // the bundled stack (stackLacks) before any docker call.
-func planCompose(path string, m *release.Manifest, ver, closing string) (*composePlan, error) {
-	data, err := os.ReadFile(path)
+func planCompose(m *release.Manifest, ver, closing string) (*composePlan, error) {
+	file, err := readCompose()
 	if err != nil {
-		return nil, fmt.Errorf("cyfr update could not read %s (%v); %s. Run 'cyfr up --force' to lay it down again (.env is kept) and start CYFR", path, err, closing)
+		return nil, fmt.Errorf("cyfr update could not read %s (%v); %s. Run 'cyfr up --force' to lay it down again (.env is kept) and start CYFR", composeName, err, closing)
 	}
 	var root yaml.Node
-	if err := yaml.Unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("%s is not valid YAML (%v); %s", path, err, closing)
+	if err := yaml.Unmarshal(file.data, &root); err != nil {
+		return nil, fmt.Errorf("%s is not valid YAML (%v); %s", composeName, err, closing)
 	}
 	if root.Kind != yaml.DocumentNode || len(root.Content) == 0 || mapValue(root.Content[0], "services") == nil {
-		return nil, fmt.Errorf("%s has no services; %s. Run 'cyfr up --force' to lay it down again (.env is kept) and start CYFR", path, closing)
+		return nil, fmt.Errorf("%s has no services; %s. Run 'cyfr up --force' to lay it down again (.env is kept) and start CYFR", composeName, closing)
 	}
 	services := mapValue(root.Content[0], "services")
 	if services.Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("%s's services are not a mapping; %s", path, closing)
+		return nil, fmt.Errorf("%s's services are not a mapping; %s", composeName, closing)
 	}
 	if lacks := stackLacks(services); len(lacks) > 0 {
 		return nil, fmt.Errorf("docker-compose.yml lacks the bundled stack's %s, so this project predates the stack; %s.\nRun 'cyfr up --force' to lay docker-compose.yml down again (.env is kept) and start CYFR, then 'cyfr update' again.", strings.Join(lacks, " and "), closing)
 	}
-	plan := &composePlan{path: path, original: data}
+	plan := &composePlan{file: file}
 	plan.managed, plan.overrides, _ = imageLines(services, m, ver)
 	return plan, nil
 }
@@ -1959,15 +2016,11 @@ func (u *updater) writeScaffold() error {
 // the switch, which would lose what no snapshot has.
 func (u *updater) switchEnv() error {
 	saved := errors.New(".env was saved while cyfr update ran, so nothing was switched: run 'cyfr update' again")
-	kept, err := os.ReadFile(filepath.Join(u.snapshot, ".env"))
-	if err != nil {
-		return fmt.Errorf("The snapshot's .env could not be read (%v)", err)
-	}
 	now, err := u.envSeen.read()
 	if err != nil {
 		return fmt.Errorf(".env could not be read (%v)", err)
 	}
-	if !u.envSeen.same(now) || !bytes.Equal(kept, now.data) {
+	if !u.envSeen.same(now) {
 		return saved
 	}
 	failed := func(err error) error {
@@ -2034,18 +2087,11 @@ func (u *updater) putEnvBack() error {
 	return err
 }
 
-// planEnv checks .env and plans its change at the switch. It only accepts
+// planEnv checks .env, as it was read (envSeen), and plans its change at the switch. It
+// only accepts
 // unknown settings the plan removes.
 func (u *updater) planEnv(from string) error {
-	seen, err := folderFile{name: ".env", linked: true}.read()
-	if err == nil && seen.gone {
-		err = fs.ErrNotExist
-	}
-	if err != nil {
-		return fmt.Errorf("cyfr update could not read .env (%v)", err)
-	}
-	u.envSeen = seen
-	text := seen.data
+	text := u.envSeen.data
 	u.retired, u.defaults, u.stale, u.twice = nil, nil, nil, nil
 	if release.IsVersion(from) && from != u.version {
 		if err := u.planEnvEdits(from, text); err != nil {
@@ -2723,11 +2769,26 @@ func (u *updater) ownServices(ctx context.Context) (apart map[string][]string, w
 // starts services, which run only under profiles of the stack's own
 // (ownServices).
 func startCommand(services, profiles []string) string {
-	command := "docker compose"
+	words := ""
 	for _, p := range profiles {
-		command += " --profile " + p
+		words += "--profile " + p + " "
 	}
-	return "'" + command + " up -d " + strings.Join(services, " ") + "'"
+	return "`" + composeSaid(words+"up -d "+strings.Join(services, " ")) + "`"
+}
+
+// composeSaid is the docker compose command of words as a person runs it on CYFR's
+// stack, from whichever directory their terminal is in.
+func composeSaid(words string) string {
+	dir, err := cyfrFolder()
+	if err != nil {
+		dir = "."
+	}
+	if machine.system() == "windows" {
+		dir = powerShellWord(dir)
+	} else {
+		dir = shellWord(dir)
+	}
+	return "docker compose --project-directory " + dir + " " + words
 }
 
 // unselectedLine is the sentence that says which services of the stack's
@@ -2999,14 +3060,10 @@ func (u *updater) putCaddyfileBack() error {
 // that file is now, and which of its image lines the release's file does
 // not keep.
 func (u *updater) switchCompose() error {
-	changed := fmt.Errorf("%s changed while cyfr update ran; the snapshot is %s", u.compose.path, u.snapshot)
-	now, err := folderFile{name: u.compose.path, linked: true}.read()
-	if err != nil || !bytes.Equal(now.data, u.compose.original) {
-		return changed
-	}
-	f := now
+	changed := fmt.Errorf("%s changed while cyfr update ran; the snapshot is %s", composeName, u.snapshot)
+	f := u.compose.file
 	f.data = u.compose.release
-	change, err := f.replace(now)
+	change, err := f.replace(u.compose.file)
 	if errors.Is(err, errAnother) {
 		return changed
 	}
@@ -3088,7 +3145,7 @@ func (u *updater) waitStack() error {
 		if locus != nil && locus.Refused {
 			return fmt.Errorf("%s did not come up. %s", strings.Join(states, ", "), locus.Why())
 		}
-		why := fmt.Sprintf("%s did not come up within %s; see why with 'docker compose logs %s'", strings.Join(states, ", "), stackHealthWindow, strings.Join(names, " "))
+		why := fmt.Sprintf("%s did not come up within %s; see why with `%s`", strings.Join(states, ", "), stackHealthWindow, composeSaid("logs "+strings.Join(names, " ")))
 		if locus != nil {
 			why += ". " + locus.Why()
 		}
@@ -3231,13 +3288,14 @@ func (u *updater) restartOld(reason error) error {
 	// The old stack starts again only under the compose file the update
 	// read: one that changed since is the person's, kept as it is, and the
 	// stack stays stopped rather than start under a file nothing checked.
-	if current, err := os.ReadFile(u.compose.path); err != nil || !bytes.Equal(current, u.compose.original) {
+	if current, err := os.ReadFile(composeName); err != nil || !bytes.Equal(current, u.compose.file.data) {
 		if unreleased := u.leaveStopped(); unreleased != "" {
 			return fmt.Errorf("%v.\nThe old stack is stopped: %s. %s", u.redactor().Text(reason.Error()), u.composeAsRead(), unreleased)
 		}
 		return fmt.Errorf("%v.\nThe old stack is left stopped: %s, so it is not started under it. Start the stack with 'cyfr up' once docker-compose.yml is the configuration you mean to run", u.redactor().Text(reason.Error()), u.composeAsRead())
 	}
 	fmt.Fprintln(u.out, "Starting the old stack again...")
+	u.retiresNow()
 	err := u.start("update")
 	if beside := (besideFailed{}); errors.As(err, &beside) {
 		return fmt.Errorf("%v.\nThe old stack was started again and docker-compose.yml is unchanged, but %v", u.redactor().Text(reason.Error()), err)
@@ -3249,6 +3307,20 @@ func (u *updater) restartOld(reason error) error {
 		return fmt.Errorf("%v.\nThe old stack did not start again (%v); docker-compose.yml is unchanged, so 'cyfr up' starts it.%s", u.redactor().Text(reason.Error()), err, u.besideLine())
 	}
 	return fmt.Errorf("%v.\nThe old stack was started again; docker-compose.yml is unchanged", u.redactor().Text(reason.Error()))
+}
+
+// retiresNow has the engine allow the settings that .env has by now and that the release
+// retires: the old release starts with them, also with one that somebody saved there
+// since the plan.
+func (u *updater) retiresNow() {
+	now := *u
+	var err error
+	if now.envSeen, _, err = readEnv(); err != nil || now.scaffold == nil {
+		return
+	}
+	if now.planEnv(cmp.Or(u.oldRelease, u.leaving)) == nil {
+		u.engine.SetUpdateRetirements(now.retired)
+	}
 }
 
 // leaveStopped releases the update's hold at an exit that leaves the stack
@@ -3269,12 +3341,12 @@ func (u *updater) leaveStopped() string {
 // switch, so a difference before the switch is someone else's edit. Every
 // exit after the read that reports the file reports it through here.
 func (u *updater) composeAsRead() string {
-	current, err := os.ReadFile(u.compose.path)
+	current, err := os.ReadFile(composeName)
 	switch {
 	case err != nil:
-		return fmt.Sprintf("%s could not be read (%v)", u.compose.path, err)
-	case !bytes.Equal(current, u.compose.original):
-		return fmt.Sprintf("%s changed while cyfr update ran and is kept as it is", u.compose.path)
+		return fmt.Sprintf("%s could not be read (%v)", composeName, err)
+	case !bytes.Equal(current, u.compose.file.data):
+		return fmt.Sprintf("%s changed while cyfr update ran and is kept as it is", composeName)
 	}
 	return "docker-compose.yml is unchanged"
 }
@@ -3348,7 +3420,7 @@ func (u *updater) restoreInstructions() string {
 // backups/ holds, and that CYFR runs.
 func (u *updater) report() {
 	fmt.Fprintf(u.out, "\nUpdated to release %s.\n", u.version)
-	fmt.Fprintf(u.out, "To go back to release %s, restore the copy this update took. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n  %s\n", u.oldRelease, u.restoreInstructions())
+	fmt.Fprintf(u.out, "To go back to release %s, restore the backup this update made:\n  %s\nThat undoes everything done since: everyone signs in again, and %s.\n", u.oldRelease, u.restoreInstructions(), restoreSuspends)
 	if held := copiesHeld(filepath.Dir(u.snapshot)); held != "" {
 		fmt.Fprintln(u.out, held)
 	}
@@ -3378,7 +3450,7 @@ func mapValue(m *yaml.Node, key string) *yaml.Node {
 // where it takes both away. A .env that does not read does neither; the
 // update refuses it with its own sentence.
 func (u *updater) devicesTurn() (on, off bool) {
-	values, err := access.ReadEnvValues(".env")
+	values, err := access.EnvValues(u.envSeen.data)
 	if err != nil {
 		return false, false
 	}

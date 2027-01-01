@@ -125,7 +125,7 @@ func roomForStage(dir string) error {
 		return fmt.Errorf("cyfr restore could not read how much room the disk that holds CYFR's folder has (%v); nothing was changed", err)
 	}
 	if need > free {
-		return fmt.Errorf("cyfr restore checks and works from a copy of the snapshot of its own, about %s, which it removes when it ends, and the disk that holds CYFR's folder has %s free. Nothing was changed. Free at least %s there and run 'cyfr restore %s' again", sizeWords(need), sizeWords(free), sizeWords(need-free), dir)
+		return fmt.Errorf("cyfr restore checks and works from a copy of the snapshot of its own, about %s, which it removes when it ends, and the disk that holds CYFR's folder has %s free. Nothing was changed. Free at least %s there and run `%s` again", sizeWords(need), sizeWords(free), sizeWords(need-free), restoreCommand(dir))
 	}
 	return nil
 }

@@ -80,7 +80,7 @@ func TestSavingEnvTakesNoBarAway(t *testing.T) {
 			r.answer("late", saved)
 			r.answer("mark.exit", "1")
 			_, err := r.restore(true)
-			if err == nil || !strings.Contains(err.Error(), "could not be declared") || !strings.Contains(err.Error(), stillBarred) || !strings.Contains(err.Error(), "then remove "+access.RestoreRecord) {
+			if err == nil || !strings.Contains(err.Error(), "could not be declared") || !strings.Contains(err.Error(), stillBarred) || !strings.Contains(err.Error(), "then remove "+filepath.Join(r.project, filepath.FromSlash(access.RestoreRecord))) {
 				t.Fatalf("cyfr restore answered %v", err)
 			}
 			if got := read(t, blob); got != "blob" {
@@ -108,7 +108,7 @@ func TestSavingEnvTakesNoBarAway(t *testing.T) {
 			r.savedDuring(afterEveryChange, ".env")
 			r.answer("late", saved)
 			r.liveElsewhere()
-			if _, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "other-host") || !strings.HasSuffix(err.Error(), stillBarred+". Run 'cyfr restore "+r.dir+"' again") {
+			if _, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "other-host") || !strings.HasSuffix(err.Error(), stillBarred+". Run `"+restoreCommand(r.dir)+"` again") {
 				t.Fatalf("the restore run again answered %v", err)
 			}
 			untouched(t, r)

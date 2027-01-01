@@ -144,7 +144,7 @@ func TestARestoreOverADamagedDatabaseWaitsForAWord(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), c.says) {
 				t.Fatalf("cyfr restore answered %v, want it to say %q\n%s", err, c.says, out)
 			}
-			if !strings.Contains(err.Error(), "CYFR does not start on its damaged database: run 'cyfr restore "+r.dir+"' again") || strings.Contains(err.Error(), "with 'cyfr up'") {
+			if !strings.Contains(err.Error(), "CYFR does not start on its damaged database: run `"+restoreCommand(r.dir)+"` again") || strings.Contains(err.Error(), "with 'cyfr up'") {
 				t.Errorf("the refusal advises a start on the damaged database: %v", err)
 			}
 			r.stoppedUndeclared()

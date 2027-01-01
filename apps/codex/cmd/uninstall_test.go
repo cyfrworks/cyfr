@@ -270,7 +270,7 @@ func (s *uninstallScenario) write(path, data string) {
 // runDown is cyfr down in the down folder.
 func (s *uninstallScenario) runDown() {
 	s.t.Helper()
-	s.t.Chdir(s.down)
+	namedFolder(s.t, s.down)
 	openRealEngine(s.downDocker)
 	var out bytes.Buffer
 	if err := runDown(context.Background(), &out); err != nil {
@@ -281,7 +281,7 @@ func (s *uninstallScenario) runDown() {
 // run is cyfr uninstall in the scenario's folder.
 func (s *uninstallScenario) run(yes bool) (string, error) {
 	s.t.Helper()
-	s.t.Chdir(s.dir)
+	namedFolder(s.t, s.dir)
 	marks := map[string]string{}
 	maps.Copy(marks, s.marks)
 	openRealEngine(&markedDocker{marks: marks, under: s.docker})
@@ -645,7 +645,7 @@ func TestUninstallChecksTheAccountAndThePasswordFirst(t *testing.T) {
 // left.
 func (s *uninstallScenario) plan() (shown, removed string) {
 	s.t.Helper()
-	s.t.Chdir(s.dir)
+	namedFolder(s.t, s.dir)
 	p, err := readUninstallPlan()
 	if err != nil {
 		s.t.Fatal(err)

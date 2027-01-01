@@ -53,11 +53,13 @@ const (
 	declareByHand = access.CyfrService + " admin " + markRestoreExpr + " --description " + access.HomeDescription
 )
 
-// What a declared restore takes away at the next start, and what its people
-// do then.
+// What a declared restore ends at the next start, what it suspends, and what its people
+// do then (architecture/modules/sanctum.md §4.13).
 const (
-	restoreTakesAway = "its next start signs everyone out and takes away every device, share, answer given for good and paired chat the snapshot holds"
-	restoreNext      = "Once CYFR runs, everyone signs in again. While it cannot reach the account service, nobody can from another computer. Their pages say what there is to set up anew, and an administrator's lists who is admitted: someone removed since the snapshot is admitted again until removed anew."
+	restoreTakesAway = "its next start signs everyone out, and ends the shares and the Always allow answers that the snapshot holds"
+	restoreSuspends  = "credentials, connected chats, API keys, schedules, webhooks and feeds are suspended until each person chooses Use again for their own, under Settings → Security"
+	restoreNext      = "Once CYFR runs, everyone signs in again. While it cannot reach the account service, nobody can from another computer. Each device waits until its person confirms it with their passkey. " +
+		"The " + restoreSuspends + ". Someone you removed since the snapshot was taken can sign in again: remove them again."
 )
 
 // raisedMessage is the last line cyfrd ended with in streams, "cyfrd: " and
@@ -159,7 +161,7 @@ func (u *updater) readConfig() error {
 		return fmt.Errorf("%v, so cyfr %s cannot snapshot it; %s", err, u.command, u.unchanged(nothingWasChanged))
 	}
 	if barredBy, in := standingBar(".env"); barredBy != "" {
-		return fmt.Errorf("A cyfr restore of %s has not finished (%s is set in %s), so CYFR may hold the snapshot's data undeclared; run 'cyfr restore %s' again before cyfr %s; %s", barredBy, restoreBarrier, in, barredBy, u.command, u.unchanged(nothingWasChanged))
+		return fmt.Errorf("A cyfr restore of %s has not finished (%s is set in %s), so CYFR may hold the snapshot's data undeclared; run `%s` again before cyfr %s; %s", barredBy, restoreBarrier, in, restoreCommand(barredBy), u.command, u.unchanged(nothingWasChanged))
 	} else if in != "" {
 		return errUnreadBar
 	}

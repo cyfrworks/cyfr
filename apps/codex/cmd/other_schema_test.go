@@ -32,10 +32,10 @@ func olderFolder(t *testing.T) *updateScenario {
 	s := newFirstRunScenario(t)
 	template, own := readShippedTemplate(t), switched(shippedCompose(t))
 	fetchScaffold = func(string) (scaffoldRelease, error) {
-		return releaseFiles{"docker-compose.yml": own, ".env.example": []byte(template), scaffold.KeeperProfile: []byte("{}")}, nil
+		return releaseFiles{"docker-compose.yml": own, ".env.example": []byte(template), scaffold.KeeperProfile: []byte("{}")}.whole(), nil
 	}
 	s.edit(".env.example", string(template))
-	env, _, _, err := newEnv(".env.example", "cyfr-0123456789ab", noDevices())
+	env, err := newEnv(".env.example", "cyfr-0123456789ab", noDevices())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ const filesFirst = "The files in it are on its Files page: download the ones you
 // upForced is cyfr up --force in CYFR's folder.
 func upForced(t *testing.T) error {
 	t.Helper()
-	t.Cleanup(func() { _ = upCmd.Flags().Set("force", "false") })
+	t.Cleanup(upAsTyped)
 	_, err := runCommand(t, t.Context(), "up", "--force", "--no-pull")
 	return err
 }
@@ -115,7 +115,7 @@ func TestUpForceRefusesARunningCYFRAnotherSchemaBuilt(t *testing.T) {
 			version.Version = "0.8.0"
 			older := composeOf("0.8.0", digestOld, shippedCompose(t))
 			fetchScaffold = func(string) (scaffoldRelease, error) {
-				return releaseFiles{"docker-compose.yml": []byte(older)}, nil
+				return releaseFiles{"docker-compose.yml": []byte(older)}.whole(), nil
 			}
 			fetchManifest = func(_ context.Context, v string) (*release.Manifest, error) {
 				return &release.Manifest{Version: v, Images: testImages, SchemaFingerprint: schemaOther}, nil
@@ -179,7 +179,7 @@ func TestUpForceOfItsOwnSchemaGoesOn(t *testing.T) {
 			version.Version = "dev"
 			s.edit("docker-compose.yml", string(shippedCompose(s.t)))
 			s.answer("schema.exit", "1")
-			fetchScaffold = func(string) (scaffoldRelease, error) { return releaseFiles{}, nil }
+			fetchScaffold = func(string) (scaffoldRelease, error) { return releaseFiles{}.whole(), nil }
 		}},
 		{"Docker does not answer", "cyfr up --force could not read which schema this CYFR's database was built from (docker ps failed: exit status 1: Cannot connect to the Docker daemon", func(s *updateScenario) {
 			s.answer("cyfrps.exit", "1")

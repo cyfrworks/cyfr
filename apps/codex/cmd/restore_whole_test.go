@@ -265,7 +265,7 @@ func TestARestoreWithoutTheRoomForItsCopyStopsNothing(t *testing.T) {
 	}
 	before := treeOf(t, filepath.Join(r.project, "data"))
 	out, err := r.restore(true)
-	if err == nil || !strings.Contains(err.Error(), "Nothing was changed. Free at least ") || !strings.Contains(err.Error(), "run 'cyfr restore "+r.dir+"' again") {
+	if err == nil || !strings.Contains(err.Error(), "Nothing was changed. Free at least ") || !strings.Contains(err.Error(), "run `"+restoreCommand(r.dir)+"` again") {
 		t.Fatalf("cyfr restore answered %v\n%s", err, out)
 	}
 	r.nothingStopped()

@@ -107,6 +107,20 @@ func folderHoldsCYFR() bool {
 	return err == nil && state == folderSetUp
 }
 
+// enterCYFR is folderHoldsCYFR for a command that goes on where there is none
+// (folderMay, cyfr update), and the folder is the working directory from then on where
+// there is one: it may have been set up since the command began.
+func enterCYFR() (bool, error) {
+	if !folderHoldsCYFR() {
+		return false, nil
+	}
+	dir, err := cyfrFolder()
+	if err == nil {
+		err = enter(dir)
+	}
+	return err == nil, err
+}
+
 // folderUnusable is the refusal of a CYFR's folder dir that cannot be
 // looked at or entered, for why.
 func folderUnusable(dir string, why error) error {

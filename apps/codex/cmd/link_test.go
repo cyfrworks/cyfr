@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/apparmor"
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/qr"
 	"github.com/tailscale/tailcat"
@@ -95,7 +96,7 @@ func setHere(private, token string) string {
 func linkScenario(t *testing.T, extra string) *updateScenario {
 	t.Helper()
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.edit(".env", scenarioEnv+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n"+extra)
+	s.edit(".env", scenarioEnv+appArmorEnv+"="+apparmor.ProfileName+"\nCYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n"+extra)
 	savedWait, savedGrace, savedPoll := linkWait, linkGrace, linkPoll
 	t.Cleanup(func() { linkWait, linkGrace, linkPoll = savedWait, savedGrace, savedPoll })
 	linkWait, linkGrace, linkPoll = 300*time.Millisecond, 100*time.Millisecond, 10*time.Millisecond
@@ -181,7 +182,7 @@ func TestUpPrintsTheLink(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := linkScenario(t, "")
 			if c.local {
-				s.edit(".env", "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n"+testHomeLine+scenarioKeys+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
+				s.edit(".env", "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n"+testHomeLine+scenarioKeys+appArmorEnv+"="+apparmor.ProfileName+"\nCYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
 			}
 			terminal := !c.local
 			askTerminal = func() bool { return terminal }
@@ -257,7 +258,7 @@ func TestTheLinkOfACYFRWhoseTailnetIsNotReadyIsSaid(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := linkScenario(t, "")
-			s.edit(".env", tailnet+testHomeLine+scenarioKeys+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
+			s.edit(".env", tailnet+testHomeLine+scenarioKeys+appArmorEnv+"="+apparmor.ProfileName+"\nCYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
 			s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfrd-1", State: "running"}}}
 			s.engine.startReceipt = startedLocalFor("start", "tailnet_https_off", httpsOff())
 			s.answer("setup-link.out", "http://localhost/setup#"+madeToken+"\n")

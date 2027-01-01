@@ -107,14 +107,11 @@ func (r *restorer) undoChanges() (theirs []string, err error) {
 // theirs are the files of CYFR's folder that are not as the restore last looked or
 // left them: somebody saved them since.
 func (r *restorer) theirs() []string {
-	var names []string
+	var held []folderFile
 	for _, name := range slices.Sorted(maps.Keys(r.held)) {
-		held := r.held[name]
-		if now, err := held.read(); err != nil || !held.same(now) {
-			names = append(names, held.says())
-		}
+		held = append(held, r.held[name])
 	}
-	return names
+	return savedSince(held...)
 }
 
 // butTheirs excepts those from what is said of the folder's files.

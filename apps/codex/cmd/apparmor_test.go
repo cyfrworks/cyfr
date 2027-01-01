@@ -257,7 +257,7 @@ func TestTheKeysAddedNameTheProfileOnlyWhereEnvNamesNone(t *testing.T) {
 		if err := os.WriteFile(".env", []byte("CYFR_BROWSER=none\nCYFR_PORT=4000\n"+c.held), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ensureEnvFileKeys(".env"); err != nil {
+		if _, err := ensureEnvKeys(); err != nil {
 			t.Fatal(err)
 		}
 		if values, _ := access.ReadEnvValues(".env"); values[appArmorEnv] != c.want {

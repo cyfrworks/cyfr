@@ -127,7 +127,7 @@ func TestARestoreSaysWhatIsSoOnceItHasStoppedTheStack(t *testing.T) {
 		fine bool
 	}
 	ways := map[string]way{
-		"the stop failed": {as("stop-all", "x"), []string{"docker compose stop failed", ".\nThe stack may be partly stopped and nothing was restored; stop it with 'cyfr down' and run 'cyfr restore "}, "' again", false, false},
+		"the stop failed": {as("stop-all", "x"), []string{"docker compose stop failed", ".\nThe stack may be partly stopped and nothing was restored; stop it with 'cyfr down' and run `"}, "` again", false, false},
 		"interrupted as it stopped": {at(" stop", func(_ *restoreScenario, stop func()) { stop() }),
 			[]string{"cyfr restore was interrupted during the stop; the stack is left stopped and nothing was restored"}, "Start it again with 'cyfr up'", false, false},
 
@@ -146,18 +146,18 @@ func TestARestoreSaysWhatIsSoOnceItHasStoppedTheStack(t *testing.T) {
 			inTheWay(r, "keeper.seccomp.json")
 			return errors.New("refused; nothing was changed")
 		}),
-			[]string{"refused.\nThe stack is left stopped and nothing of the snapshot was put back; the files of CYFR's folder could not all be put back as they were (", "so some may be the snapshot's, and it stays barred from starting. Run 'cyfr restore "}, "' again", false, false},
+			[]string{"refused.\nThe stack is left stopped and nothing of the snapshot was put back; the files of CYFR's folder could not all be put back as they were (", "so some may be the snapshot's, and it stays barred from starting. Run `"}, "` again", false, false},
 		"a bar that stays": {last(func(r *restoreScenario, _ func()) error {
 			inTheWay(r, filepath.FromSlash(access.RestoreRecord))
 			return errors.New("refused; nothing was changed")
 		}), []string{"refused" + asItWas + ". Its bar on starting could not be taken away ("}, "and start the stack again with 'cyfr up'", false, false},
 
 		"a part that is not written": {last(func(r *restoreScenario, _ func()) error { r.writesStall(); return nil }),
-			[]string{"Putting the snapshot back failed: ", ".\nThe stack is left stopped and is not declared restored, and it stays barred from starting. The files of CYFR's folder are the snapshot's. Fix the cause and run 'cyfr restore "}, "' again, which puts every part back from the start", false, false},
+			[]string{"Putting the snapshot back failed: ", ".\nThe stack is left stopped and is not declared restored, and it stays barred from starting. The files of CYFR's folder are the snapshot's. Fix the cause and run `"}, "` again, which puts every part back from the start", false, false},
 		"not declared": {as("mark", "x"),
-			[]string{"Every part of the snapshot is back, but the restore could not be declared: ", ".\nThe stack is left stopped, and it stays barred from starting. Fix the cause and run 'cyfr restore "}, barFrom, false, false},
+			[]string{"Every part of the snapshot is back, but the restore could not be declared: ", ".\nThe stack is left stopped, and it stays barred from starting. Fix the cause and run `", "take the " + restoreBarrier + " line out of "}, string(filepath.Separator) + ".env", false, false},
 		"declared, and its bar stays": {at("restore-declare", func(r *restoreScenario, _ func()) { inTheWay(r, filepath.FromSlash(access.RestoreRecord)) }),
-			[]string{declared + ", but its bar on starting could not be taken away ("}, barFrom + ", and start the stack with 'cyfr up'", false, false},
+			[]string{declared + ", but its bar on starting could not be taken away (", "take the " + restoreBarrier + " line out of "}, string(filepath.Separator) + ".env, and start the stack with 'cyfr up'", false, false},
 		"interrupted once declared": {at("restore-declare", func(_ *restoreScenario, stop func()) { stop() }),
 			[]string{"cyfr restore was interrupted; every part is back and the restore is declared, and the stack is left stopped"}, "Start it with 'cyfr up'", false, false},
 		"no AppArmor profile": {func(r *restoreScenario, _ func()) { appArmorOn(r.t); personAtTerminal = func() bool { return false } },
@@ -188,7 +188,7 @@ func TestARestoreSaysWhatIsSoOnceItHasStoppedTheStack(t *testing.T) {
 	ways["after one that was cut short"] = way{func(r *restoreScenario, stop func()) {
 		r.edit(".env", string(barredText(r.t, r.live, r.dir)))
 		last(func(*restoreScenario, func()) error { return errors.New("refused; nothing was changed") })(r, stop)
-	}, []string{"refused" + asItWas + ". CYFR is as the restore that was cut short left it, and it stays barred from starting. Run 'cyfr restore "}, "' again", false, false}
+	}, []string{"refused" + asItWas + ". CYFR is as the restore that was cut short left it, and it stays barred from starting. Run `"}, "` again", false, false}
 
 	for name, way := range ways {
 		t.Run(name, func(t *testing.T) {

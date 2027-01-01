@@ -287,7 +287,7 @@ func (u *updater) runStack(base context.Context, call stackCall, program string,
 	}
 	failed := fmt.Errorf("the stack's %s through its image %s failed (%v)", what, u.config.image, runErr)
 	if noImage(stderr.Bytes()) {
-		failed = fmt.Errorf("%w; a stack that never ran may lack the image: run 'cyfr up' or 'docker compose pull %s' first", failed, readerService)
+		failed = fmt.Errorf("%w; a stack that never ran may lack the image: run 'cyfr up' or `%s` first", failed, composeSaid("pull "+readerService))
 	}
 	if call.mayFail {
 		return failed

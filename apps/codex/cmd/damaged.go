@@ -123,7 +123,7 @@ func (r *restorer) checkHome() (damage string, err error) {
 		case status == 0, status == exitRefused && otherSchema(said):
 			return "", nil
 		case held && status != exitHeld:
-			return "", fmt.Errorf("After the stop another process still had CYFR's database, and it does not read now (cyfrd ended with status %d: %s), so nothing is put back over it. Once nothing has it, run 'cyfr restore %s' again", status, cmp.Or(said, "it said nothing"), r.snap.dir)
+			return "", fmt.Errorf("After the stop another process still had CYFR's database, and it does not read now (cyfrd ended with status %d: %s), so nothing is put back over it. Once nothing has it, run `%s` again", status, cmp.Or(said, "it said nothing"), restoreCommand(r.snap.dir))
 		case status == exitFaulted && access.SaysUnread(said), status == exitRefused && said == noHome:
 			return said, nil
 		case status == exitRefused && r.barredBy != "" && halfWritten(said):
@@ -131,7 +131,7 @@ func (r *restorer) checkHome() (damage string, err error) {
 		case status != exitHeld:
 			return "", fmt.Errorf("The database that is there could not be checked (cyfrd ended with status %d: %s), and nothing is put back over it unchecked", status, cmp.Or(said, "it said nothing"))
 		case !time.Now().Add(liveSlotsPoll).Before(deadline):
-			return "", fmt.Errorf("Another process still has CYFR's database %s after the stop (cyfrd: %s), and nothing is put back under it. Stop it where it runs, then run 'cyfr restore %s' again", liveSlotsWindow, said, r.snap.dir)
+			return "", fmt.Errorf("Another process still has CYFR's database %s after the stop (cyfrd: %s), and nothing is put back under it. Stop it where it runs, then run `%s` again", liveSlotsWindow, said, restoreCommand(r.snap.dir))
 		}
 		held = true
 	}
@@ -223,7 +223,7 @@ func (r *restorer) saySetAside() {
 // startsAgain is what a person does after a restore that put nothing back.
 func (r *restorer) startsAgain() string {
 	if r.aside != "" {
-		return "CYFR does not start on its damaged database: run 'cyfr restore " + r.snap.dir + "' again to put the snapshot back"
+		return "CYFR does not start on its damaged database: run `" + restoreCommand(r.snap.dir) + "` again to put the snapshot back"
 	}
 	if r.headless && neverBooted() {
 		return "This folder holds no CYFR, as before"

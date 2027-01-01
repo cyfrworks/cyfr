@@ -92,8 +92,12 @@ func TestInitGivesTheDevicesOnlyToAProjectItMakes(t *testing.T) {
 			if strings.Contains(out, devicesUpdateGives) {
 				t.Errorf("init of a new project says cyfr update gives the devices:\n%s", out)
 			}
-			if len(docker.calls) != 0 {
-				t.Errorf("init of a project it makes asked Docker for what it holds: %q", docker.calls)
+			// What it asks is whether a join was left, as every command that comes
+			// into the folder does.
+			for _, call := range docker.calls {
+				if !strings.HasPrefix(call, "ps -a ") {
+					t.Errorf("init of a project it makes asked Docker for what it holds: %q", call)
+				}
 			}
 
 			for env, says := range map[string]bool{
@@ -133,22 +137,23 @@ func TestInitGivesTheDevicesOnlyToAProjectItMakes(t *testing.T) {
 // holds, which a person's data outlives the folder's files in (cyfr
 // uninstall keeps them), is no new project: the first run gives it its name
 // again and no device, so no start removes their kept folders unasked, and says
-// cyfr update turns them on. A Docker not installed holds none.
+// cyfr update turns them on.
 func TestInitGivesNoDeviceToAProjectDockerHoldsVolumesOf(t *testing.T) {
 	for name, c := range map[string]struct {
 		marked, volumes string
-		absent          bool
 		given           bool
 	}{
 		"volumes of its name": {marked: "cyfr-old", volumes: "cyfr-old_homes\ncyfr-old_data\n"},
 		"none":                {given: true},
-		"Docker not here":     {absent: true, given: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			devicesHere(t, true)
 			dir := newInitProject(t)
 			forgetSetup(t)
-			docker := &markedDocker{marks: map[string]string{}, under: observedDocker(func(context.Context, access.Call) (access.Result, error) {
+			docker := &markedDocker{marks: map[string]string{}, under: observedDocker(func(_ context.Context, call access.Call) (access.Result, error) {
+				if call.Args[0] != "volume" {
+					return access.Result{}, nil
+				}
 				return access.Result{Stdout: []byte(c.volumes)}, nil
 			})}
 			if c.marked != "" {
@@ -156,10 +161,6 @@ func TestInitGivesNoDeviceToAProjectDockerHoldsVolumesOf(t *testing.T) {
 				recorded(t, dir, c.marked)
 			}
 			useRealEngine(t, docker)
-			if c.absent {
-				t.Setenv("PATH", t.TempDir())
-				openRealEngine(nil)
-			}
 			out := runInitHere(t)
 			if c.given {
 				devicesAre(t, "/dev/kvm", "/dev/net/tun")
@@ -186,7 +187,10 @@ func TestInitStopsWhereDockerDoesNotSayWhoseTheStackIs(t *testing.T) {
 	forgetSetup(t)
 	useRealEngine(t, nil)
 	openEngine = func(dir string) (stackEngine, error) {
-		return access.Open(dir, observedDocker(func(context.Context, access.Call) (access.Result, error) {
+		return access.Open(dir, observedDocker(func(_ context.Context, call access.Call) (access.Result, error) {
+			if call.Args[0] == "ps" {
+				return access.Result{}, nil
+			}
 			return access.Result{ExitCode: 1, Stderr: []byte("permission denied")}, errors.New("docker exited with status 1")
 		}))
 	}
@@ -248,7 +252,7 @@ func TestUpBeforeTheUpdateLeavesTheSentenceToIt(t *testing.T) {
 	if !said() {
 		t.Fatal("before cyfr up, the offer does not say programs sign in again")
 	}
-	if _, err := ensureEnvFileKeys(".env"); err != nil {
+	if _, err := ensureEnvKeys(); err != nil {
 		t.Fatal(err)
 	}
 	devicesAre(t, "<unset>", "<unset>")
@@ -348,9 +352,9 @@ func TestUpdateSaysWhatItDoesToTheDevices(t *testing.T) {
 			if c.emptied == "" {
 				s.onlyReadTheSchema()
 			} else {
-				// The emptying took the stack's lock, and nothing else ran
-				// but the offer's reads.
-				if log := s.log(); !slices.Equal(log, append([]string{"ENGINE lock update"}, s.offerReads()...)) {
+				// The emptying came into the folder by the one way, and nothing else
+				// ran but the offer's reads.
+				if log := s.log(); !slices.Equal(log, append([]string{"ENGINE lock update", "ENGINE resume"}, s.offerReads()...)) {
 					t.Errorf("the update ran:\n%s", strings.Join(log, "\n"))
 				}
 				s.composeUnchanged()
@@ -620,7 +624,7 @@ func TestUpWarnsWhenKeeperRunsProgramsInNamespaces(t *testing.T) {
 		s.engine.status = access.Status{Containers: locusRunning}
 		s.answer("wall.out", access.WallGiven+"\n")
 		var out bytes.Buffer
-		if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+		if err := upSetUp(context.Background(), initOptions{noPull: true}, &out); err != nil {
 			t.Fatalf("upSetUp failed: %v\n%s", err, out.String())
 		}
 		if strings.Contains(out.String(), wantExploit) || strings.Contains(out.String(), "Warning:") {
@@ -643,7 +647,7 @@ func TestUpWarnsWhenKeeperRunsProgramsInNamespaces(t *testing.T) {
 		s.answer("container-logs.out", `{"level":"info","msg":"ordinary activity"}`+"\n")
 		for _, pass := range []string{"initial up", "later up after log activity"} {
 			var out bytes.Buffer
-			if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+			if err := upSetUp(context.Background(), initOptions{noPull: true}, &out); err != nil {
 				t.Fatalf("%s failed: %v\n%s", pass, err, out.String())
 			}
 			got := out.String()
@@ -665,7 +669,7 @@ func TestUpWarnsWhenKeeperRunsProgramsInNamespaces(t *testing.T) {
 		s.engine.status = access.Status{Containers: locusRunning}
 		s.answer("wall.out", access.WallLacking+"\n")
 		var out bytes.Buffer
-		if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+		if err := upSetUp(context.Background(), initOptions{noPull: true}, &out); err != nil {
 			t.Fatalf("upSetUp failed: %v\n%s", err, out.String())
 		}
 		got := out.String()
@@ -702,7 +706,7 @@ func TestUpWarnsWhenKeeperRunsProgramsInNamespaces(t *testing.T) {
 				s.engine.startReceipt = okReceipt("start")
 				setup(s)
 				var out bytes.Buffer
-				if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+				if err := upSetUp(context.Background(), initOptions{noPull: true}, &out); err != nil {
 					t.Fatalf("upSetUp failed: %v\n%s", err, out.String())
 				}
 				got := out.String()
@@ -721,7 +725,7 @@ func TestUpWarnsWhenKeeperRunsProgramsInNamespaces(t *testing.T) {
 		s.engine.status = access.Status{Containers: locusRunning}
 		s.answer("wall.out", access.WallNoRoom+"\n")
 		var out bytes.Buffer
-		err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out)
+		err := upSetUp(context.Background(), initOptions{noPull: true}, &out)
 		if err == nil || ExitStatus(err) != exitStartedLocally {
 			t.Fatalf("upSetUp answered %v (exit %d), want startedLocally", err, ExitStatus(err))
 		}
@@ -775,7 +779,7 @@ func TestUpWarnsWhenKeeperRunsProgramsInNamespaces(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.engine.holder = "update"
 		var out bytes.Buffer
-		err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out)
+		err := upSetUp(context.Background(), initOptions{noPull: true}, &out)
 		if err == nil {
 			t.Fatal("expected upSetUp to fail when lock is held")
 		}
@@ -789,7 +793,7 @@ func TestUpWarnsWhenKeeperRunsProgramsInNamespaces(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.engine.startErr = errors.New("start refused")
 		var out bytes.Buffer
-		err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out)
+		err := upSetUp(context.Background(), initOptions{noPull: true}, &out)
 		if err == nil {
 			t.Fatal("expected upSetUp to fail when Start errors")
 		}
