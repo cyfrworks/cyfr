@@ -29,8 +29,8 @@ import (
 var accessLinkCmd = &cobra.Command{
 	Use:         "link <on|off|show|rotate|expect [name]>",
 	Annotations: map[string]string{startsAnnotation: "yes"},
-	Short:       "Turn on or off CYFR's link, the way in through a relay, print it, give it a new one, or expect somebody's computer by it",
-	Long: `The link is a way in to CYFR from any network, through a relay, with no browser address: cyfr://link/1/<port>/<address>/<CYFR's key>. The CYFR app opens it, and no browser does: 'cyfr access browser' gives CYFR an address that a browser on another device opens. So it is off until you turn it on. While it is on, the link service asks tailcat.dev for Tailscale's relays and keeps a connection to one of them. Only the installations on CYFR's device list get through; while no one is set up on it, an installation reaches its setup page alone.
+	Short:       "Turn on or off CYFR's private link, by which the CYFR app reaches it, print it, give it a new one, or expect somebody's computer by it",
+	Long: `The private link is how the CYFR app reaches CYFR from any network, through a relay, with no browser address: cyfr://link/1/<port>/<address>/<CYFR's key>. No browser opens it: 'cyfr access browser' gives CYFR an address that a browser on another device opens. It is what the first 'cyfr up' offers at a terminal, and off until you choose it. While it is on, the link service asks tailcat.dev for Tailscale's relays and keeps a connection to one of them. The relay sees who connects, from where and how much, never what; Tailscale promises neither its speed nor that it stays. Only computers that are let in get through. One that is invited or expected can ask to be let in and no more; while no one is set up on CYFR, a computer reaches its setup page alone.
 
   on      turns the link on (CYFR_LINK=on in .env): the link service starts beside cyfr, and once it serves, the link is printed, with its QR code at a terminal
   off     turns it off (CYFR_LINK leaves .env) and stops the link service: nothing reaches this CYFR through its link any more
@@ -148,34 +148,50 @@ func linkSwitched(ctx context.Context, out io.Writer) func(stackEngine, accessCh
 		if done {
 			sayDone(ctx, e, c, out)
 		}
-		head := c.p.New
-		switch {
-		case !head.Link():
-			fmt.Fprintln(out, "Nothing reaches this CYFR through its link any more.")
-		case !stackRuns(ctx, e, endpointService):
-			fmt.Fprintln(out, "CYFR is not running; `cyfr up` starts it and prints the link.")
-		default:
-			l, err := readyLink(ctx, e, head, linkWait, out)
-			sayLink(out, l, err)
-		}
+		linkTurned(ctx, e, c.p.New, out)
 	}
+}
+
+// linkTurned says what a change that turned the private link of the CYFR at
+// head on or off comes to.
+func linkTurned(ctx context.Context, e stackEngine, head access.Head, out io.Writer) {
+	switch {
+	case !head.Link():
+		fmt.Fprintln(out, "Nothing reaches this CYFR through its private link any more.")
+	case !stackRuns(ctx, e, endpointService):
+		fmt.Fprintln(out, "CYFR is not running; `cyfr up` starts it and prints the link.")
+	default:
+		l, err := readyLink(ctx, e, head, linkWait, out)
+		sayLink(out, l, err)
+	}
+}
+
+// linkable refuses to turn the private link on with no control channel key in
+// .env, which the boot would refuse once the stack had stopped. again is the
+// command to run once it has one.
+func linkable(again string) error {
+	if values, _ := access.ReadEnvValues(".env"); !link.ValidSecret(values[link.SecretVar]) {
+		return fmt.Errorf("CYFR's private link cannot be turned on: %s in .env, the link service's key to cyfr's control channel, is not 64 lowercase hexadecimal digits. Nothing was changed. `cyfr up` mints it for a new CYFR; set it with `openssl rand -hex 32`, then run `%s` again.", link.SecretVar, again)
+	}
+	return nil
 }
 
 // linkChange is the change of e's link to value ("on" or "off") alone, its
 // browser address kept (access.Kept), worked out as a preview from the head
-// .env holds; a link that is value already is refused, and so is a link
-// turned on with no control channel key in .env, which the boot would
-// refuse once the stack had stopped.
+// .env holds; a link that is value already is refused, and so is one that
+// cannot be turned on (linkable).
 func linkChange(ctx context.Context, e stackEngine, value string) (accessChange, error) {
 	head, err := e.Head()
 	if err != nil {
 		return accessChange{}, engineFailure(err)
 	}
 	if head.Link() == (value == access.LinkOn) {
-		return accessChange{}, fmt.Errorf("CYFR's link is %s already. Nothing was changed.", value)
+		return accessChange{}, fmt.Errorf("CYFR's private link is %s already. Nothing was changed.", value)
 	}
-	if values, _ := access.ReadEnvValues(".env"); value == access.LinkOn && !link.ValidSecret(values[link.SecretVar]) {
-		return accessChange{}, fmt.Errorf("CYFR's link cannot be turned on: %s in .env, the link service's key to cyfr's control channel, is not 64 lowercase hexadecimal digits. Nothing was changed. `cyfr up` mints it for a new CYFR; set it with `openssl rand -hex 32`, then run `cyfr access link on` again.", link.SecretVar)
+	if value == access.LinkOn {
+		if err := linkable("cyfr access link on"); err != nil {
+			return accessChange{}, err
+		}
 	}
 	target := access.Kept(head, value)
 	p, err := e.Preview(ctx, target, "")
@@ -199,11 +215,11 @@ func runLinkShow(ctx context.Context, out io.Writer) error {
 		return engineFailure(err)
 	}
 	if !head.Link() {
-		return errors.New("CYFR's link is off. `cyfr access link on` turns it on.")
+		return errors.New("CYFR's private link is off. `cyfr access link on` turns it on.")
 	}
 	l, err := readyLink(ctx, e, head, 0, io.Discard)
 	if err != nil {
-		return fmt.Errorf("CYFR's link is not ready yet (%v). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped, and `cyfr access link off` turns the link off.", err)
+		return fmt.Errorf("CYFR's private link is not ready yet (%v). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped, and `cyfr access link off` turns the link off.", err)
 	}
 	sayLink(out, l, nil)
 	return nil
@@ -240,7 +256,7 @@ func runLinkExpect(ctx context.Context, named string, out io.Writer) error {
 		return engineFailure(err)
 	}
 	if !head.Link() {
-		return errors.New("CYFR's link is off, so no computer can ask to come in by it. `cyfr access link on` turns it on.")
+		return errors.New("CYFR's private link is off, so no computer can ask to come in by it. `cyfr access link on` turns it on.")
 	}
 	ask := append([]string{"exec", "-T", endpointService, access.Cyfrd}, access.Ask(linkExpect)...)
 	if named != "" {
@@ -269,9 +285,9 @@ func runLinkExpect(ctx context.Context, named string, out io.Writer) error {
 		return fmt.Errorf("%s: `cyfr access link expect <name>`. Here are: %s. Nobody is expected.", says, strings.Join(is.Here, ", "))
 	}
 	if _, err := link.ParseLink(is.Link); err != nil || is.Page == "" {
-		return errors.New("CYFR's link is not ready yet. Run `cyfr access link expect` again in a minute.")
+		return errors.New("CYFR's private link is not ready yet. Run `cyfr access link expect` again in a minute.")
 	}
-	fmt.Fprintf(out, "For ten minutes a computer of %s's can ask to be let in by CYFR's link. Nobody is let in by this: %[1]s does that on that computer, with their passkey. Have them open this there, or add CYFR by it in the app:\n", is.Whose)
+	fmt.Fprintf(out, "For ten minutes a computer of %s's can ask to be let in by CYFR's private link. Nobody is let in by this: %[1]s does that on that computer, with their passkey. Have them open this there, or add CYFR by it in the app:\n", is.Whose)
 	sayText(out, is.Page)
 	return nil
 }
@@ -394,7 +410,7 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 		if written != nil {
 			return fmt.Errorf("The new tunnel key could not be written to .env (%v). Nothing was changed.", written)
 		}
-		fmt.Fprintf(out, "Done. CYFR's link is new. CYFR is not running, so no computer was told: open the new link in the CYFR app on every one that comes by it. `cyfr up` starts CYFR and prints the link.\n")
+		fmt.Fprintf(out, "Done. CYFR's private link is new. CYFR is not running, so no computer was told: open the new link in the CYFR app on every one that comes by it. `cyfr up` starts CYFR and prints the link.\n")
 		return nil
 	}
 	// Whoever is connected hears of the new link before the old one ends, and not
@@ -419,7 +435,7 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 	case started != nil && !errors.As(started, &local):
 		return fmt.Errorf("CYFR has its new tunnel key in .env, but it did not start again (%v); `cyfr up` starts it with the new key.", started)
 	}
-	fmt.Fprintln(out, "Done. CYFR's link is new.")
+	fmt.Fprintln(out, "Done. CYFR's private link is new.")
 	if head.Link() {
 		fmt.Fprintln(out, says)
 		l, err := readyLink(ctx, e, head, linkWait, out)
@@ -494,7 +510,7 @@ func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.D
 			if askTerminal() {
 				stop = " Ctrl-C stops the wait, and"
 			}
-			said = "Waiting up to a minute for CYFR's link;" + stop + " `cyfr access link show` prints the link later."
+			said = "Waiting up to a minute for CYFR's private link;" + stop + " `cyfr access link show` prints the link later."
 			fmt.Fprintln(out, said)
 		}
 		select {
@@ -608,10 +624,10 @@ func composeRead(ctx context.Context, e stackEngine, head access.Head, args ...s
 // that it connects by itself, where it is printed later and what turns it off.
 func sayLink(out io.Writer, l link.Link, err error) {
 	if err != nil {
-		fmt.Fprintf(out, "CYFR's link is not ready yet (%v). It goes on connecting by itself: `cyfr access link show` prints it once it is ready, and `cyfr access link off` turns it off.\n", err)
+		fmt.Fprintf(out, "CYFR's private link is not ready yet (%v). It goes on connecting by itself: `cyfr access link show` prints it once it is ready, and `cyfr access link off` turns it off.\n", err)
 		return
 	}
-	fmt.Fprintln(out, "CYFR's link, which no browser opens (`cyfr access browser` gives CYFR an address that one does):")
+	fmt.Fprintln(out, "CYFR's private link, which the CYFR app opens and no browser does (`cyfr access browser` gives CYFR an address that one does):")
 	sayText(out, l.String())
 }
 

@@ -763,7 +763,7 @@ func barredText(t *testing.T, env []byte, snapshot string) []byte {
 	return text
 }
 
-// A restore leaves CYFR's link as it is now: one that was given up since the
+// A restore leaves CYFR's private link as it is now: one that was given up since the
 // snapshot may be in somebody's hands, and the computers that are let in have the
 // one that took its place. A folder of another CYFR's, or of none, takes the
 // snapshot's, and hears that there is one of that CYFR from then on.

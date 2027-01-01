@@ -11,7 +11,11 @@ import (
 
 func TestWordsVectors(t *testing.T) {
 	for _, v := range readVectors(t).Words {
-		got := Describe(v.Head, v.Private).Sentences()
+		words := Describe(v.Head, v.Private)
+		if words.Who != v.Who {
+			t.Errorf("%s: reached by %q, want %q", v.Head.Digest(), words.Who, v.Who)
+		}
+		got := words.Sentences()
 		if !reflect.DeepEqual(got, v.Sentences) {
 			t.Errorf("%s: words\n got %q\nwant %q", v.Head.Digest(), got, v.Sentences)
 		}

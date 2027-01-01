@@ -90,7 +90,7 @@ const (
 	// snapshot's, or none: two of one CYFR have one key and one link.
 	restoredElsewhere = "The CYFR this snapshot is of must not run anywhere else from now on. If it does, stop it there with 'cyfr down'."
 	// restoredLinkStays is said where the snapshot has a tunnel key of before.
-	restoredLinkStays = "CYFR's link stays the one it has now. The snapshot's was given up since."
+	restoredLinkStays = "CYFR's private link stays the one it has now. The snapshot's was given up since."
 )
 
 // restoreIDPattern is each id of a declaration's line, the CYFR's and the
