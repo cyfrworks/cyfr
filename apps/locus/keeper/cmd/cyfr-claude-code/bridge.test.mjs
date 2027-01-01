@@ -7,6 +7,7 @@ import { once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -67,4 +68,40 @@ test('a driver close shortens a bridge stop already under way', { timeout: 5000 
   assert.match(await exited, /closed early/);
   const elapsed = performance.now() - began;
   assert.ok(elapsed >= 200 && elapsed < 800, `the bridge spent ${elapsed} ms after the deadline arrived`);
+});
+
+test('a message to the session is said with where it came from and none of its words', { timeout: 5000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cyfr-bridge-replay-'));
+  const sdk = join(dir, 'standin.mjs');
+  const origin = { kind: 'peer', from: 'uds:/tmp/7.sock', name: 'Docs', body: 'WORDS' };
+  const replay = { type: 'user', isReplay: true, uuid: 'u', message: { role: 'user', content: 'WORDS' }, origin };
+  const own = { type: 'user', message: { role: 'user', content: 'a result' } };
+  writeFileSync(sdk, `
+    export function query({ prompt, options }) {
+      const asks = 'replay-user-messages' in (options.extraArgs ?? {});
+      return {
+        supportedModels: async () => [],
+        mcpServerStatus: async () => [],
+        interrupt: async () => {},
+        async *[Symbol.asyncIterator]() {
+          for await (const post of prompt) if (asks) yield* ${JSON.stringify([replay, own])};
+        },
+        close() {}
+      };
+    }
+  `);
+  const child = spawn(process.execPath, [bridge, sdk, dir], { stdio: ['pipe', 'pipe', 'inherit', 'pipe'] });
+  t.after(() => {
+    child.kill();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const next = async () => JSON.parse((await lines.next()).value);
+  child.stdin.write(JSON.stringify({ op: 'start', claude: '/unused', session: 's', resume: false, mode: 'default', packs: [], pending: [] }) + '\n');
+  assert.equal((await next()).t, 'opened');
+  child.stdin.write(JSON.stringify({ op: 'post', uuid: 'u', content: [] }) + '\n');
+  assert.deepEqual(await next(), { t: 'message', message: { type: 'user', isReplay: true, origin: { kind: 'peer' } } });
+  assert.deepEqual(await next(), { t: 'message', message: own });
+  child.stdin.end();
+  await once(child, 'close');
 });

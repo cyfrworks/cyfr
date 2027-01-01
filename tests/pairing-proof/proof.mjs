@@ -14,8 +14,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
 import { Home } from "../lib/home.mjs";
-import { addDevice, confirmHere, createAccount, devicesPage, passkeys, readLog, sessionCookie, setUp, signIn } from "../browser/account.mjs";
-import { confirmCard, connectDevice, greetDevice, newDevice, settleDevice } from "../browser/device.mjs";
+import { addDevice, createAccount, devicesPage, letsInHere, passkeys, readLog, sessionCookie, setUp, signIn } from "../browser/account.mjs";
+import { confirmCard, connectDevice, greetDevice, letsIn, newDevice } from "../browser/device.mjs";
 import { ask as asks, homeOf, launchBrowser, readHomes, redact, routedNamed, sleep, startProxy } from "../browser/lib.mjs";
 
 const [outDir, pages, poll] = process.argv.slice(2);
@@ -64,6 +64,20 @@ async function main(browser, proxyPort) {
   const [onX, onY] = [{ ...device }, { ...device }];
   const greets = (one, home) => greetDevice(one, { identifier, proxyPort, base: home.origin });
   const lists = async () => (await readLog(DIR, identifier)).keys.some((key) => key.kid === device.kid && key.kind === "device");
+  /** The code of its key, as both screens show it. */
+  const code = device.kid.slice("sha256:".length, "sha256:".length + 16).replace(/(.{4})(?!$)/g, "$1 ");
+  /** Has its person let the device that waits in at `home`, on the page it opens in their browser, and answers its channel once it stands. */
+  const comesIn = async ({ channel, outcome }, home, title = "Let this computer in?") => {
+    await letsIn(channel, async (request) => {
+      const { what, facts, answer, error } = await letsInHere(page, keys, { directory: DIR, request });
+      assert.ok(answer, `it was not signed for: ${error}`);
+      assert.deepEqual([what, facts], [title, [["CYFR", home.origin], ["Code", code]]], "the page says another thing than which computer, and where");
+      return answer;
+    });
+    const { channel: stands, code: closed, refused } = await outcome;
+    assert.ok(stands, `a device its person let in does not stand: ${closed} ${JSON.stringify(refused)}`);
+    return stands;
+  };
   const unlisted = await greets(onX, X).outcome;
   assert.equal(unlisted.code, 4401, `a device the account does not list is heard: ${JSON.stringify(unlisted.log)}`);
   const added = await addDevice(page, keys, { directory: DIR, device });
@@ -71,16 +85,12 @@ async function main(browser, proxyPort) {
   const again = await addDevice(page, keys, { directory: DIR, device });
   assert.deepEqual([again.section, Object.keys(again.signed), again.signed.proof.identifier], ["signed", ["proof"], identifier], "of a key that the account lists the passkey signs that it was used");
   const [waitsAtX, waitsAtY] = [greets(onX, X), greets(onY, Y)];
-  const { waited, admitted } = await settleDevice(atX, device, "admit");
-  assert.deepEqual([waited.name, admitted], [device.name, { device: device.kid }]);
-  const { channel: chX } = await waitsAtX.outcome;
-  assert.ok(chX, "a device its person let in does not stand");
+  const chX = await comesIn(waitsAtX, X);
   assert.deepEqual([await standing(atX), await standing(atY)], [{ [device.kid]: "admitted" }, {}]);
-  assert.equal((await atY.call("pairing.waiting", {})).waiting.devices.length, 1, "what one home was told lets a device in at another");
-  await settleDevice(atY, device, "admit");
-  const { channel: chY } = await waitsAtY.outcome;
-  assert.ok(chY, "a device its person let in does not stand");
-  step("page: a device whose key their passkey signed for at the account's page waits at each home until its person lets it in there");
+  const waiting = (await atY.call("pairing.waiting", {})).waiting.devices;
+  assert.deepEqual(waiting.map((one) => [one.device, one.name]), [[device.kid, device.name]], "what was signed for one home lets a device in at another");
+  const chY = await comesIn(waitsAtY, Y);
+  step("page: a device whose key their passkey signed for at the account's page waits at each home until its person lets it in there, by a passkey");
 
   // device_confirm
   const [change, idem] = [{ label: "pairing-proof" }, randomUUID()];
@@ -127,23 +137,19 @@ async function main(browser, proxyPort) {
   assert.equal((await greets(onX, X).outcome).code, 4401);
   step(`remove_key: its key gone from the account, both homes end its channel, ${took.join(" and ")} ms after, though nobody tells them`);
 
-  // readmit
+  // back
   assert.equal((await addDevice(page, keys, { directory: DIR, device })).written, 200);
-  const listedAgain = await greets(onX, X).outcome;
-  assert.equal(listedAgain.code, 4401, "a device that was removed is let in because the account lists it again");
-  /** Has its person sign for letting it back in at X, which nothing does unsigned. */
-  const readmits = async (session) => {
-    const { what, facts, confirmed, answer, error } = await confirmHere(page, keys, X, session, "pairing.readmit", { device: device.kid });
-    assert.equal(confirmed, true, `it was not signed for: ${error}`);
-    assert.equal(what, "Let this device back in", "it is let back in and nobody signed");
-    assert.ok(facts.some(([, ...lines]) => lines.includes(device.kid)), `the page does not say which device: ${JSON.stringify(facts)}`);
-    assert.deepEqual(answer.readmitted, { device: device.kid });
+  /** Has the device say hello to X, which its person is asked nothing of, and lets it back in only once they sign for it there. */
+  const comesBack = async (session, was) => {
+    const back = greets(onX, X);
+    await back.channel.waits;
+    assert.equal((await standing(session))[device.kid], was, "a device that is out is let in because the account lists it");
+    assert.deepEqual((await session.call("pairing.waiting", {})).waiting.devices, [], "a device that is out asks its person where they are signed in");
+    return comesIn(back, X, was === "removed" ? "Let this removed computer back in?" : undefined);
   };
-  await readmits(atX);
-  const { channel: chBack } = await greets(onX, X).outcome;
-  assert.ok(chBack, "a device its person let back in does not stand");
+  const chBack = await comesBack(atX, "removed");
   assert.deepEqual([await standing(atX), await standing(atY)], [{ [device.kid]: "admitted" }, { [device.kid]: "removed" }]);
-  step("readmit: listed again, it is let in nowhere by that, and at the one home whose person signs for it");
+  step("back: listed again, it is let in nowhere by that, and at the one home that its person signs for");
 
   // readd. Both entries land between two readings of x.test's, so it begins
   // right after one, and the channel that is open yet says that none came.
@@ -155,11 +161,7 @@ async function main(browser, proxyPort) {
   assert.deepEqual([(await readLog(DIR, identifier)).kinds.slice(-2), await lists()], [["remove_key", "add_key"], true]);
   assert.equal(await Promise.race([chBack.closed, sleep(0).then(() => "open")]), "open", `x.test read the account within the ${listed - taken} ms its key was gone for`);
   const ended = await closes(chBack, listed, "x.test");
-  assert.equal((await standing(atX))[device.kid], "removed");
-  assert.equal((await greets(onX, X).outcome).code, 4401, "a device whose key was removed is let in because the account lists it again");
-  await readmits(atX);
-  const { channel: chAgain } = await greets(onX, X).outcome;
-  assert.ok(chAgain, "a device its person let back in does not stand");
+  const chAgain = await comesBack(atX, "removed");
   assert.equal((await standing(atX))[device.kid], "admitted");
   // The next reading is of the log that was read, and ends nothing.
   assert.equal(await Promise.race([chAgain.closed, sleep(POLL_MS + READ_MS).then(() => "open")]), "open", "a device that was let back in is ended for what was read before");
@@ -175,18 +177,7 @@ async function main(browser, proxyPort) {
   assert.equal((await signIn(page, keys, X)).landed, true);
   const anew = await sessionOf(page, X);
   assert.deepEqual([await standing(anew), await standing(atY)], [{ [device.kid]: "suspended" }, { [device.kid]: "removed" }]);
-  // Its key is listed, so it waits there, which nobody's word unsigned ends.
-  const waitsAnew = greets(onX, X);
-  const toldTo = async () => {
-    for (const until = Date.now() + READ_MS; Date.now() < until; await sleep(50)) if (waitsAnew.channel.log.some(({ type }) => type === "waits")) return "waits";
-    return waitsAnew.channel.log;
-  };
-  assert.equal(await toldTo(), "waits", "a device that a restore put out does not wait for its person");
-  assert.deepEqual((await anew.call("pairing.waiting", {})).waiting.devices, [], "a device that a restore put out is let in as a new one is");
-  await readmits(anew);
-  const { channel: chLast } = await waitsAnew.outcome;
-  assert.ok(chLast, "a device its person let back in after a restore does not stand");
-  chLast.close();
+  (await comesBack(anew, "suspended")).close();
   step("restore: a home put back from a backup lets in no session and no device from before it: that waits until its person signs for it, and neither the account nor the other home is touched");
 }
 

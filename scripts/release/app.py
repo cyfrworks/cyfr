@@ -264,6 +264,8 @@ def note(folder):
             has = f"`{file}`" if path.exists() else f"not in this release. {said[system]}"
             unsigned = path.exists() and path.suffix == ".exe" and not windows_signature(path)
             print(f"- **{FILES[path.suffix]}, {processor}:** {has}" + (". It is not signed yet, so Windows warns you before it opens it." if unsigned else ""))
+    if any((folder / file).exists() for system in SYSTEMS for file in named(system, of)[0] if file.endswith(".exe")):
+        print("\nA few computers with Windows 10 need Microsoft Edge WebView2 first. The installer says so there, and opens Microsoft's page for it.")
     print("\nAnywhere else, open your CYFR in a browser. It needs no app.")
 
 

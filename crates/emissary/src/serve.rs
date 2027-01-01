@@ -146,7 +146,7 @@ pub(crate) fn answer(
     answer
 }
 
-fn with(mut answer: Answer, name: HeaderName, value: &'static str) -> Answer {
+pub(crate) fn with(mut answer: Answer, name: HeaderName, value: &'static str) -> Answer {
     answer
         .headers_mut()
         .insert(name, HeaderValue::from_static(value));
@@ -166,7 +166,7 @@ fn under(mut answer: Answer, policy: &str) -> Answer {
 }
 
 /// JSON that is somebody's own, and kept nowhere on its way.
-fn json(status: StatusCode, body: String) -> Answer {
+pub(crate) fn json(status: StatusCode, body: String) -> Answer {
     with(answer(status, JSON, body), CACHE_CONTROL, "no-store")
 }
 
@@ -267,6 +267,14 @@ fn admitted_as(found: &Found<'_>) -> &'static str {
     }
 }
 
+/// Whether it is the link service's own channel that is asked for.
+fn is_control(found: &Found<'_>) -> bool {
+    matches!(
+        found,
+        Found::Route(route, _) if route.admission == Admission::Entry(AdmissionEntry::LinkAdmit)
+    )
+}
+
 /// Answers one request that came in by an ingress, from whoever is at the
 /// other end of its connection.
 pub(crate) async fn request<C: AsyncConn>(
@@ -278,7 +286,9 @@ pub(crate) async fn request<C: AsyncConn>(
     let path = request.uri().path().to_owned();
     let found = routes::find(ingress, request.method(), &path);
     let admitted = admitted_as(&found);
-    let reached = home.site.reached(ingress, request.uri(), request.headers());
+    let control = is_control(&found);
+    let reached = home.reached(ingress, control, request.uri(), request.headers());
+    let reached = reached.await;
     // Said with whatever is answered, a refusal too. Of a name that is not
     // the home's it says nothing.
     let keeps_to_tls = reached.as_ref().is_some_and(Reached::keeps_to_tls);
@@ -325,10 +335,7 @@ async fn route<C: AsyncConn>(
         *elsewhere.status_mut() = StatusCode::MISDIRECTED_REQUEST;
         return Ok(elsewhere);
     };
-    let is_control = matches!(
-        found,
-        Found::Route(route, _) if route.admission == Admission::Entry(AdmissionEntry::LinkAdmit)
-    );
+    let is_control = is_control(&found);
     // Whatever the link service passed on is its peer's, and is held to how
     // far that reaches before it is said whether there is such a thing.
     let through = match ingress {
@@ -404,6 +411,10 @@ async fn route<C: AsyncConn>(
         (AdmissionEntry::SignIn | AdmissionEntry::Setup | AdmissionEntry::Invite, _) => {
             let origin = origin.ok_or(ANOTHER_ORIGIN)?;
             auth::door(home, arrived, origin, entry, request).await
+        }
+        (AdmissionEntry::HomeProof, _) => {
+            let asked = request.uri().query().unwrap_or_default();
+            auth::whose(home, &reached.address(), arrived.peer(), asked).await
         }
         (AdmissionEntry::DeviceUnlock, _) => {
             let origin = origin.ok_or(ANOTHER_ORIGIN)?;

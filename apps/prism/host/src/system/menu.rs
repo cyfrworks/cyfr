@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The program's menu: the ways to what is the host's own, and to signing
-//! out. And the menu at the name of the home that is shown, which leads to
-//! the others. What draws them is the platform's, and what an entry does is
-//! `Homes::pressed` and `Homes::chose`.
+//! The program's menu: the ways to what is the host's own, to signing out, and
+//! to whose each part of the program is that others made. And the menu at the
+//! name of the home that is shown, which leads to the others. What draws them is
+//! the platform's, and what an entry does is `Homes::pressed` and
+//! `Homes::chose`.
 
 use prima::identity::grammar::Home;
 use semver::Version;
@@ -22,16 +23,20 @@ pub enum Entry {
     /// It is ticked where they are.
     Tells,
     SignOut,
+    /// Opens the list of everything of others in the package, with its
+    /// licences.
+    Licences,
 }
 
 impl Entry {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Security,
         Self::Homes,
         Self::Cards,
         Self::Update,
         Self::Tells,
         Self::SignOut,
+        Self::Licences,
     ];
 
     /// What a press of it is told by.
@@ -43,6 +48,7 @@ impl Entry {
             Self::Update => "update",
             Self::Tells => "tells",
             Self::SignOut => "sign_out",
+            Self::Licences => "licences",
         }
     }
 
@@ -67,6 +73,7 @@ impl Entry {
             },
             Self::Tells => "Show notifications".to_owned(),
             Self::SignOut => "Sign out".to_owned(),
+            Self::Licences => "Licences".to_owned(),
         }
     }
 
@@ -76,7 +83,7 @@ impl Entry {
         match self {
             Self::Cards => waits.aside > 0,
             Self::Update => waits.newer.is_some(),
-            Self::Security | Self::Homes | Self::Tells | Self::SignOut => true,
+            Self::Security | Self::Homes | Self::Tells | Self::SignOut | Self::Licences => true,
         }
     }
 }
@@ -170,10 +177,11 @@ mod tests {
                 "No cards waiting",
                 "No update waiting",
                 "Show notifications",
-                "Sign out"
+                "Sign out",
+                "Licences"
             ]
         );
-        assert_eq!(live(&waits), [true, true, false, false, true, true]);
+        assert_eq!(live(&waits), [true, true, false, false, true, true, true]);
         assert_eq!(waits.head(), "CYFR");
         waits = Waits {
             aside: 1,
@@ -182,7 +190,7 @@ mod tests {
             is_told: true,
         };
         assert_eq!(labels(&waits)[2..4], ["1 card waiting", "Update to 2.2.0…"]);
-        assert_eq!(live(&waits), [true; 6]);
+        assert_eq!(live(&waits), [true; 7]);
         assert_eq!(waits.head(), "CYFR · 1 card waiting elsewhere");
         (waits.aside, waits.elsewhere) = (12, 11);
         assert_eq!(labels(&waits)[2], "12 cards waiting");

@@ -367,7 +367,7 @@ impl Shell {
     fn carry(&self, act: Act) {
         match act {
             Act::Net { home, net } => net.carry(&home, &self.network),
-            Act::Lead { number, by } => self.network.leads(number, &by),
+            Act::Lead { number, link, key } => self.network.leads(number, &link, &key),
             Act::CreateMain { generation, .. } => self.make(MAIN, generation),
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
             Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),
@@ -435,6 +435,7 @@ impl Shell {
             Act::Open(address) => open::address(self, &address.0),
             Act::Visit(home) => open::home(self, &home),
             Act::Guide => open::guide(self),
+            Act::Licences => open::licences(self),
             Act::Read(account) => self.network.read(&account),
             Act::Append(account, entry) => self.network.append(&account, &entry),
             Act::Provider { asker, page } => grants::provider(self, asker, &page),

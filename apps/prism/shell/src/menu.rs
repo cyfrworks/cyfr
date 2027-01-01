@@ -67,7 +67,7 @@ pub struct Waiting {
 #[derive(Clone)]
 struct Made {
     head: Submenu<Wry>,
-    entries: [(Entry, MenuItem<Wry>); 5],
+    entries: [(Entry, MenuItem<Wry>); 6],
     tick: CheckMenuItem<Wry>,
 }
 
@@ -91,6 +91,7 @@ pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         made(Entry::Cards)?,
         made(Entry::Update)?,
         made(Entry::SignOut)?,
+        made(Entry::Licences)?,
     ];
     let (id, label) = (Entry::Tells.id(), Entry::Tells.label(&waits));
     let tick = CheckMenuItem::with_id(app, id, label, true, waits.is_told, None::<&str>)?;
@@ -99,9 +100,9 @@ pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         PredefinedMenuItem::separator(app)?,
     );
     let quit = MenuItem::with_id(app, QUIT, "Quit CYFR", true, Some("CmdOrCtrl+Q"))?;
-    let [security, homes, cards, update, sign_out] = entries.each_ref().map(|(_, it)| it);
-    let own: [&dyn IsMenuItem<Wry>; 9] = [
-        security, homes, cards, update, &tick, &above, sign_out, &below, &quit,
+    let [security, homes, cards, update, sign_out, licences] = entries.each_ref().map(|(_, it)| it);
+    let own: [&dyn IsMenuItem<Wry>; 10] = [
+        security, homes, cards, update, &tick, &above, sign_out, &below, licences, &quit,
     ];
     // A Mac calls it by the program's own name, whatever it is called here.
     let head = Submenu::with_items(app, waits.head(), true, &own)?;

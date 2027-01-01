@@ -119,6 +119,11 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       if (now) now.given = true;
       say(now, { t: "closed" });
     },
+    // The host keeps it as one that was set aside, and asks for the signature next.
+    removes() {
+      if (now) now.given = true;
+      say(now, { t: "removes" });
+    },
   });
   const asking = new Asking(guard, [asked.dialog], () => undefined, () => {});
   document.body.append(asked.dialog);

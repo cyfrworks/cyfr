@@ -22,6 +22,7 @@ use crate::cards::{Code, Defining, Definition};
 use crate::custody::Custody;
 use crate::gate::{Caller, Execution, Outcome, RawCall, RawSubject, Subscription};
 use crate::people::Freshness;
+use crate::ways::Opened;
 use crate::witness::Witness;
 
 pub struct Ports {
@@ -39,6 +40,8 @@ pub struct Ports {
     /// The chat platforms this home has a bridge to, and where each bridge
     /// sends the tokens of a chat.
     pub chats: Chats,
+    /// The ways to the home that are open.
+    pub ways: Opened,
     /// Who is told of what is taken away.
     pub witness: Arc<dyn Witness>,
     pub tasks: Arc<dyn Tasks>,

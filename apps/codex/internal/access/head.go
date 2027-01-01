@@ -3,8 +3,8 @@
 
 // Package access owns how a server is reached: the access head every
 // derived setting comes from, its canonical form and digest, the words a
-// person reads for it, its two addresses (the private address its tunnel
-// key names and the browser address the head holds), and the coherence
+// person reads for it, its two addresses (the one on its own computer and
+// the browser address the head holds), and the coherence
 // check of .env's settings before a start. contracts/vectors/access.json holds
 // its answers.
 package access
@@ -72,8 +72,6 @@ var classes = map[string]string{
 	"access_key_outside_browser":    "invalid_argument",
 	"access_setting_invalid":        "invalid_argument",
 	"access_proxy_trust_missing":    "setup_required",
-	"access_link_missing":           "setup_required",
-	"access_link_invalid":           "invalid_argument",
 	"access_invalid":                "invalid_argument",
 	"access_option_outside_browser": "invalid_argument",
 	"tailnet_not_joined":            "setup_required",

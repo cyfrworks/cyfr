@@ -40,7 +40,8 @@ pub trait Dials: Send + Sync {
 /// how it reaches whoever its people have to do with.
 pub struct Site {
     /// The names it answers to on each listener. A request for any other is
-    /// somebody else's.
+    /// somebody else's. None is said of the tunnel's: the home knows itself what
+    /// it is called there.
     pub hosts: Vec<(Ingress, Vec<String>)>,
     /// The most connections each listener takes of one peer: behind a proxy,
     /// of everyone.
@@ -132,10 +133,12 @@ impl Site {
     }
 
     /// Where a request that came in by `ingress` was made to, or none when
-    /// that is not a name of this home on that listener.
+    /// that is not a name of this home on that listener: the `own` one that it
+    /// has there, or one that it was told.
     pub(crate) fn reached(
         &self,
         ingress: Ingress,
+        own: Option<&str>,
         target: &Uri,
         headers: &HeaderMap,
     ) -> Option<Reached> {
@@ -151,9 +154,11 @@ impl Site {
         if port.is_some_and(|port| port.parse::<u16>().is_err()) {
             return None;
         }
-        let mut own = self.hosts.iter().filter(|(by, _)| *by == ingress);
-        let known = own.any(|(_, names)| names.iter().any(|own| own == name));
-        known.then_some(())?;
+        let told = || {
+            let mut of_it = self.hosts.iter().filter(|(by, _)| *by == ingress);
+            of_it.any(|(_, names)| names.iter().any(|it| it == name))
+        };
+        own.map_or_else(told, |own| own == name).then_some(())?;
         // Whoever is at the computer itself comes to its own names with nothing
         // between. What a proxy passed on came from elsewhere, whatever name its
         // sender wrote.
@@ -393,7 +398,7 @@ mod tests {
     }
 
     fn reached(ingress: Ingress, pairs: &[(&str, &str)]) -> Option<Reached> {
-        site().reached(ingress, &Uri::from_static("/"), &headers(pairs))
+        site().reached(ingress, None, &Uri::from_static("/"), &headers(pairs))
     }
 
     #[test]
@@ -476,9 +481,19 @@ mod tests {
         ] {
             assert_eq!(reached(ingress, &pairs), None, "{pairs:?}");
         }
+        // By the tunnel it is the one name that it has there, and no other of its
+        // own, which stand for whoever is at the computer itself.
+        let by_link = |host: &str| {
+            let (at, host) = (Uri::from_static("/"), headers(&[("host", host)]));
+            site().reached(Tunnel, Some("h-one.localhost"), &at, &host)
+        };
+        assert!(by_link("h-one.localhost:4000").is_some());
+        for host in ["localhost:4000", "home.example", "h-two.localhost:4000"] {
+            assert_eq!(by_link(host), None, "{host}");
+        }
         let elsewhere = Uri::from_static("http://localhost/");
         let host = headers(&[("host", "localhost")]);
-        assert_eq!(site().reached(Loopback, &elsewhere, &host), None);
+        assert_eq!(site().reached(Loopback, None, &elsewhere, &host), None);
     }
 
     #[test]
@@ -550,7 +565,7 @@ mod tests {
         };
         for host in ["localhost:4000", "127.0.0.1:4000"] {
             let said = headers(&[("host", host), ("origin", &format!("http://{host}"))]);
-            let at = published.reached(Ingress::Proxy, &Uri::from_static("/"), &said);
+            let at = published.reached(Ingress::Proxy, None, &Uri::from_static("/"), &said);
             let at = at.unwrap();
             assert_eq!(at.address(), format!("http://{host}"));
             assert_eq!(at.origin(&said), Ok(Some(format!("http://{host}"))));
@@ -570,7 +585,12 @@ mod tests {
         };
         let at = |host, said: &[(&str, &str)]| {
             let said = [&[("host", host)], said].concat();
-            let at = proxied.reached(Ingress::Proxy, &Uri::from_static("/"), &headers(&said));
+            let at = proxied.reached(
+                Ingress::Proxy,
+                None,
+                &Uri::from_static("/"),
+                &headers(&said),
+            );
             at.map(|at| at.address())
         };
         let (from, scheme) = (

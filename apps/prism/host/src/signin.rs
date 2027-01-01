@@ -668,7 +668,7 @@ impl SignIn {
                 attempt, signed, ..
             } => (attempt, signed.is_for(pending)),
             Return::None { attempt } => (attempt, true),
-            Return::Grant { .. } => return false,
+            Return::LetIn(_) | Return::Grant { .. } => return false,
         };
         let open = &pending.attempt;
         is_for_it && *attempt == open.id && now < open.expires_at

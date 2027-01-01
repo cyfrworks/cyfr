@@ -11,6 +11,8 @@ use std::path::Path;
 
 use ed25519_dalek::{Signer as _, SigningKey};
 use prima::b64;
+use prima::device::came::{Came, READS};
+use prima::device::hello;
 use prima::digest::Digest;
 use prima::identity::sign_in::{DeviceAnswer, Request};
 use serde::Deserialize;
@@ -55,12 +57,16 @@ impl Account {
         Ok(Digest::of(self.key()?.verifying_key().as_bytes()))
     }
 
-    /// What its device answers a home with that asks it who it is of.
+    /// What its device answers a home with that asks it who it is of, at an
+    /// address that it came to through no link.
     pub(crate) fn device_answers(&self, request: &Request) -> Result<DeviceAnswer, Failed> {
+        let came = Came::to(&request.audience, None, READS);
+        let came = came.ok_or_else(|| Failed("a home is described by its link".to_owned()))?;
+        let signed = hello::signing_bytes(request, &came);
         Ok(DeviceAnswer {
             challenge: request.challenge,
             kid: self.device()?,
-            signature: self.key()?.sign(request.digest().as_bytes()).to_bytes(),
+            signature: self.key()?.sign(signed.as_bytes()).to_bytes(),
         })
     }
 }

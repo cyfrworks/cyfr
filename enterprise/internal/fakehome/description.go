@@ -14,6 +14,7 @@ import (
 	"math"
 	"net"
 	"net/netip"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -267,6 +268,20 @@ func describes(contract *controltest.Contract, said []byte, cameBy int) (d descr
 	return reads(contract, object("", whole), cameBy), nil
 }
 
+// abroad is an https origin that leads whoever is told it to another computer
+// than their own.
+func abroad(value any) (string, bool) {
+	said, _ := value.(string)
+	to, err := url.Parse(said)
+	if err != nil || to.Scheme != "https" || said != "https://"+to.Host {
+		return "", false
+	}
+	name := to.Hostname()
+	at, err := netip.ParseAddr(name)
+	own := name == "localhost" || strings.HasSuffix(name, ".localhost")
+	return said, name != "" && !own && (err != nil || at.IsGlobalUnicast())
+}
+
 // place is something that only one thing may be at, by the member that names
 // it.
 type place struct{ name, at string }
@@ -295,14 +310,20 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 	}
 	listeners := object("listeners.", need(top, "listeners", anything))
 	var served []string
+	listens := false
 	each := func(name string, read func(members)) bool {
 		value, there := may(listeners, name, anything)
 		if !there {
 			return false
 		}
+		listens = true
 		one := object("listeners."+name+".", value)
 		read(one)
-		names := need(one, "hosts", hosts)
+		var names []string
+		// By its link the home has a name of its own, which it knows itself.
+		if name != "tunnel" {
+			names = need(one, "hosts", hosts)
+		}
 		if name == "home" {
 			if len(names) != 1 {
 				one.wrong("hosts", "is not the one name the home has there")
@@ -349,8 +370,14 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 		}
 	})
 	listeners.end()
-	if len(served) == 0 {
+	if !listens {
 		top.wrong("listeners", "has none of them")
+	}
+	if value, there := may(top, "ways", anything); there {
+		m := object("ways.", value)
+		may(m, "browser", abroad)
+		may(m, "network", abroad)
+		m.end()
 	}
 	if _, trusted := may(top, "trusted_proxies", proxies); trusted != proxied {
 		top.wrong("trusted_proxies", "is there without a proxy, or a proxy without it")
