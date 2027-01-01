@@ -156,6 +156,35 @@ await proof(async (keep) => {
   await shoot("7-hand-on-the-canvas");
   step("a narrow window has the messages alone, and gets the row of the two once something lies there, marked until it was looked at, staying on the messages");
 
+  // Made wide and narrow again from there, it shows the one of the two that they write in.
+  const before = () => page.call(APP, () => {
+    const [box, at] = [document.querySelector(".composer textarea"), document.activeElement];
+    return { typed: box.value, messages: box.checkVisibility(), canvas: document.querySelector(".board").checkVisibility(), keyboard: at === box ? "box" : document.querySelector(".board").contains(at) ? "canvas" : "" };
+  });
+  const sized = async (width) => {
+    await page.resize(width, 860);
+    await settled("the width", ({ row }) => row === width < 720);
+    return before();
+  };
+  await sized(1280);
+  await page.call(APP, () => document.querySelector(".composer textarea").focus());
+  await page.type("is it");
+  assert.deepEqual(await sized(400), { typed: "is it", messages: true, canvas: false, keyboard: "box" });
+  await page.type(" dry");
+  await sized(1280);
+  await page.call(APP, () => {
+    document.querySelector(".cv-add summary").click();
+    document.querySelector(".cv-add textarea").focus();
+  });
+  assert.deepEqual(await sized(400), { typed: "is it dry", messages: false, canvas: true, keyboard: "canvas" });
+  await sized(1280);
+  await page.call(APP, () => {
+    const box = document.querySelector(".composer textarea");
+    box.value = "";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  step("a window that is made narrow shows the messages or the canvas, whichever is being written in");
+
   // With something typed it waits too, and comes as that is sent.
   await opens(1280);
   await page.call(APP, () => document.querySelector(".composer textarea").focus());

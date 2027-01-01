@@ -451,6 +451,19 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     canvas?.resize();
   }
 
+  /** How the window was when it was last looked at. */
+  let stood = ground.posture();
+  /** The window is another size. As it becomes a hand's, where one of the two is shown, that is the one with the field that its person has the keyboard in: what they write stays before them. */
+  function resized(): void {
+    const was = stood;
+    stood = ground.posture();
+    const at = document.activeElement as (Element & { type?: unknown }) | null;
+    const is = at?.tagName.toLowerCase();
+    const writes = is === "textarea" || (is === "input" && !["checkbox", "radio"].includes(String(at?.type)));
+    if (was === "hand" || stood !== "hand" || !writes || !panes.contains(at)) return looked();
+    shows(talk.contains(at) ? "talk" : "board");
+  }
+
   const thread = new Thread(kernel, drawsSoon, named, people.me?.person, live);
   /** Changes what is being written, and nothing of any other draft. */
   const write = (change: Partial<Draft>) => {
@@ -1196,7 +1209,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   desk.shows = () => draw(thread.state);
   draw(thread.state);
   if (known) draws(known);
-  addEventListener("resize", looked);
+  addEventListener("resize", resized);
   addEventListener("focus", sees);
   document.addEventListener("visibilitychange", sees);
   said.addEventListener("scroll", scrolled);
@@ -1245,7 +1258,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       over = true;
       clearTimeout(looksAgain);
       desk.closes();
-      removeEventListener("resize", looked);
+      removeEventListener("resize", resized);
       removeEventListener("focus", sees);
       removeEventListener("pointerup", released);
       removeEventListener("pointercancel", released);
