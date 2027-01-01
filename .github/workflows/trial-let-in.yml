@@ -1,0 +1,12 @@
+name: Trial of letting a computer in, on both halves
+on:
+  push:
+    branches: [try/only-computer-app]
+permissions:
+  contents: read
+jobs:
+  suites:
+    uses: ./.github/workflows/suites.yml
+    with:
+      suites: workspace prism-native prism-rings stack consent desktop slice link compose teller card homes harness tooling
+      runner: ubuntu-latest
