@@ -111,8 +111,8 @@ impl Starts for Dial {
         if let Some(number) = process.id() {
             (self.ties)(number)?;
         }
-        let ends = process.stdout.take().zip(process.stdin.take());
-        let (says, hears) = ends.ok_or(io::ErrorKind::BrokenPipe)?;
+        let both = process.stdout.take().zip(process.stdin.take());
+        let (says, hears) = both.ok_or(io::ErrorKind::BrokenPipe)?;
         Ok(Running {
             pipe: Box::new(join(says, hears)),
             ends: Box::pin(ends(process)),
