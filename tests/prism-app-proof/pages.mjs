@@ -50,7 +50,7 @@ export const SAYS = {
   tooSlow: "That took too long.",
   // Notices of what CYFR asks or says itself, which say no more than this.
   word: "CYFR has something to tell you.",
-  ready: "You’re in.",
+  signedInAgain: "You’re signed in.",
   // An update.
   update: "Update to CYFR ",
   notTaken: "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.",
