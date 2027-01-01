@@ -13,7 +13,7 @@ import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
 import { Tiles, tileView } from "./tiles.ts";
 import { words } from "./catalog.ts";
-import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, shut, sure, uncovered } from "./dom.ts";
+import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, sayings, shut, sure, uncovered } from "./dom.ts";
 import { aquaFace, peek } from "../../shared/src/aqua.ts";
 import { bubbles, symbol } from "./icons.ts";
 import { apart, givenAt, quoted } from "../../shared/src/names.ts";
@@ -85,6 +85,12 @@ interface Shown extends View {
   dated(): void;
   /** Shows the pictures of it that were sent from here: it is known by now that they were. */
   sent?(): void;
+}
+/** One file of a message's, as it is drawn. */
+interface DrawnFile {
+  element: HTMLElement;
+  /** Shows a picture that was sent from here: it is known by now that it was. */
+  sent(): void;
 }
 /** When a message was said, as the home has it: its day, and the way to show that with its time or its time alone. */
 interface Dated {
@@ -233,6 +239,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   messagesTab.replaceChildren(aquaFace(), "Messages");
   const boardTab = button("On the canvas", () => shows("board"));
   const tabs = el("div", { class: "tabs", role: "group", "aria-label": "What is shown", hidden: "" }, messagesTab, boardTab);
+  /** What is said at a way to the messages or to the canvas of what goes on there out of sight. */
+  const unseen = sayings();
   const panes = el("div", { class: "panes", "data-shows": "talk" }, talk, board);
   /** The way to a canvas that nothing lies on, and away from it again: once something does, the canvas is there by itself. */
   const wayIn = button("Canvas", () => (isOpen ? (folds(), focuses(wayIn)) : unfolds("hand")), { class: "canvas-way", title: "Open this thread's canvas", "aria-pressed": "false", hidden: "" });
@@ -367,8 +375,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     for (const way of [toggle, messagesTab]) {
       if (news) way.setAttribute("data-news", news);
       else way.removeAttribute("data-news");
-      if (news) way.setAttribute("aria-description", NEWS[news](answered()));
-      else way.removeAttribute("aria-description");
+      unseen.of(way, news && NEWS[news](answered()));
     }
     toggle.setAttribute("title", news ? NEWS[news](answered()) : (toggle.textContent ?? ""));
   }
@@ -607,8 +614,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function news(some: boolean): void {
     if (some) boardTab.setAttribute("data-news", "new");
     else boardTab.removeAttribute("data-news");
-    if (some) boardTab.setAttribute("aria-description", "Something new is on the canvas");
-    else boardTab.removeAttribute("aria-description");
+    unseen.of(boardTab, some && "Something new is on the canvas");
   }
 
   /** The pointer that was held down in the messages is let go, wherever that was: a release outside this page is told by nothing but the next move without a button. */
@@ -815,7 +821,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const { id, mine, author, at, attachments = [] } = message;
     const cls = mine ? "mine" : author && "home" in author ? "home" : author && "person" in author ? "peer" : "theirs";
     const by = isShared(known) && !mine ? el("div", { class: "by" }) : undefined;
-    const files = attachments.map((file, nth) => drawFile(file, id, nth));
+    const files = attachments.map((file, nth) => fileOf(file, id, nth));
     const sent = () => files.forEach((file) => file.sent());
     const hasWords = messageSendHasWords(message.body);
     const what = hasWords ? (isMarkdown(message) ? drawn(message.body, ground.asks) : [message.body]) : [];
@@ -862,8 +868,18 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     };
   }
 
+  /** Each file of the thread, by what the home says of it: drawn once, for as long as the thread is open. */
+  const filed = new Map<string, DrawnFile>();
+  /** The file as it is drawn already, where it is: a line that is drawn anew, as where the home has the thread read from its start, has what its person opened of it, or asked to see and waits for. */
+  function fileOf(file: Attached, message: string, index: number): DrawnFile {
+    const which = JSON.stringify([message, index, file.name, file.media_type, file.size]);
+    const made = filed.get(which) ?? drawFile(file, message, index);
+    filed.set(which, made);
+    return made;
+  }
+
   /** One file of a message's: what it is, itself once its person asks to see it, and the way to save it. */
-  function drawFile(file: Attached, message: string, index: number): { element: HTMLElement; sent(): void } {
+  function drawFile(file: Attached, message: string, index: number): DrawnFile {
     const { name, media_type, size } = file;
     const element = el("figure", {});
     const save = button("Save", () => asked(() => kernel.download({ kind: "attachment", thread: known as string, message, index }), "That file could not be saved."));
@@ -1044,6 +1060,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     ),
     tabs,
     panes,
+    unseen.element,
   );
   /** Says that nothing is sent until it is known who answers, and lets its person have that asked again where it could not be found out. */
   function wait(): void {

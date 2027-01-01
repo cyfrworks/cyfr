@@ -1346,6 +1346,39 @@ async fn no_device_is_let_back_in_before_its_account_was_read_since_the_restore(
     drop(home.waits_to_be_let_back_in(None).await);
 }
 
+/// Every other device of that person's hears the same as it comes: one that only
+/// waited, one that they had removed, and one that is new since. None is first
+/// sent to a passkey that would do nothing.
+#[tokio::test]
+async fn every_device_hears_at_once_that_its_account_was_not_read_since_the_restore() {
+    let home = home_with(Some(Folder::new()), everyone(), &[]);
+    let me = home.alice().await;
+    let removed = home.adds_device(alice(), "alice-recovery");
+    let waited = home.adds_device(alice(), "alice-recovery");
+    let new = home.adds_device(alice(), "alice-recovery");
+    drop(home.lets_device_in(&removed).await);
+    home.removes_device(&me, &removed).await;
+    drop(home.waits(&waited).await);
+
+    let home = restored(home).await;
+    home.directory.serve(&new.identifier, new.log.clone());
+    home.directory.reachable(false);
+    let unread = (Class::Unavailable, "account_unread_since".to_owned());
+    for device in [&removed, &waited, &new] {
+        let came = home.says_hello(device, ORIGIN, None).await;
+        assert_eq!(why(came), unread);
+    }
+    home.directory.reachable(true);
+    for (device, says) in [
+        (&removed, "This device was removed here"),
+        (&waited, "This device is new here."),
+        (&new, "This device is new here."),
+    ] {
+        let told = home.waits(device).await.message;
+        assert!(told.starts_with(says), "{told}");
+    }
+}
+
 /// A device that came to the home at its own address, and by no installation, is
 /// put out by a restore as any other is: its person is told of it and when that
 /// was, it is let in by nothing until their account was read since, and then

@@ -22,7 +22,7 @@ const CHROME = process.env.CHROME ?? "google-chrome";
 const KEEPER = fileURLToPath(new URL("./keeper.mjs", import.meta.url));
 const WAIT_MS = 15_000;
 /** The most a browser takes to open, whatever of that it takes it for: the first on a cold machine reads all of its program from the disk. */
-const OPEN_MS = 60_000;
+export const OPEN_MS = 60_000;
 /** The most that is kept of what a browser writes: its last letters. */
 const WRITTEN = 2_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -165,6 +165,8 @@ async function driven(address, isOurs, finds, ends) {
   const drops = (session) => {
     for (const [id, { by }] of under) if (by === session) under.delete(id);
   };
+  /** Each address that the page itself had its browser go to, in order, one that no page is at too. */
+  const went = [];
   /** What each origin that no server has answers with. */
   const served = new Map();
   const send = (method, params = {}, sessionId) =>
@@ -217,6 +219,7 @@ async function driven(address, isOurs, finds, ends) {
       const responseHeaders = [{ name: "content-type", value: "text/html; charset=utf-8" }];
       send("Fetch.fulfillRequest", { requestId: params.requestId, responseCode: 200, responseHeaders, body }, sessionId).catch(() => {});
     }
+    else if (method === "Page.frameRequestedNavigation") went.push(params.url);
     else if (method === "Network.requestWillBeSent") under.set(params.requestId, { by: sessionId, url: params.request.url });
     else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") under.delete(params.requestId);
     else if (method === "Network.webSocketFrameSent") carried.push({ sent: true, text: params.response.payloadData });
@@ -265,6 +268,7 @@ async function driven(address, isOurs, finds, ends) {
     address,
     troubles,
     carried,
+    went,
     /** How many requests to `path` are under way. */
     asking: (path) => [...under.values()].filter(({ url }) => new URL(url).pathname === path).length,
     /** Asks the browser itself something of the page. */
@@ -321,16 +325,32 @@ async function driven(address, isOurs, finds, ends) {
       await ends();
       const said = [...unsaid].map(([where, words]) => `  ${where}: ${words}`);
       unsaid.clear();
-      if (said.length > 0) throw new UntoldError(`a screen reader on Linux is not told these, each in a span that is laid out as a block (test/untold.mjs):\n${said.join("\n")}`);
+      if (said.length > 0) throw new UntoldError(`a screen reader on Linux is not told these (test/untold.mjs):\n${said.join("\n")}`);
     },
   };
 }
 
-/** In a page: clicks the first `selector` whose text is `text`, and says whether it found one. */
+/**
+ * In a page: clicks the first `selector` whose text is `text`, as soon as there is one. What a page shows comes after what led
+ * there, a thread's messages after its heading, and a click on nothing would be missed only by what never comes of it. Where
+ * none comes, that is what fails, by its name.
+ */
 export function click(selector, text) {
-  const found = [...document.querySelectorAll(selector)].find((made) => made.textContent.trim() === text);
-  found?.click();
-  return Boolean(found);
+  const clicks = () => {
+    const found = [...document.querySelectorAll(selector)].find((made) => made.textContent.trim() === text);
+    found?.click();
+    return Boolean(found);
+  };
+  if (clicks()) return true;
+  const since = performance.now();
+  return new Promise((clicked, fails) => {
+    const again = () => {
+      if (clicks()) clicked(true);
+      else if (performance.now() - since > 10_000) fails(new Error(`never: "${text}" to click, at ${selector}`));
+      else setTimeout(again, 20);
+    };
+    again();
+  });
 }
 
 /** In a page: whether an element matching `selector` has exactly the text `text`. */

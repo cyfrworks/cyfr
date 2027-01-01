@@ -19,12 +19,14 @@ import { inventory, written } from "../../crates/teller/tests/custody-proof/scan
 import { until } from "../../web/prism/test/browser.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
-const IMAGE = "node:22-slim";
+export const IMAGE = "node:22-slim";
 export const USERS = { cyfrd: 10001, teller: 10002, locus: 10003, world: 10004 };
 /** Where a credential may go: the model, and what each chat app is reached at. */
 const KEYED = ["api.openai.com", "api.telegram.org", "discord.com", "gateway.discord.gg", "gateway-slice.discord.gg", "graph.facebook.com"];
 /** What the world answers as. */
-const OUTSIDE = ["dir.test", "wttr.in", ...KEYED];
+export const OUTSIDE = ["dir.test", "wttr.in", ...KEYED];
+/** Where the desktop app looks for a newer release. No home asks there. */
+export const GITHUB = ["api.github.com", "github.com"];
 export const HOME = "abcdefghijklmnop";
 const SERVICE = "wrk_slice";
 /** Every part, by the name its log goes by. */
@@ -93,14 +95,14 @@ async function homes(unheard) {
 }
 
 /** One certificate for every name there is, `names` among them, of an authority of the proof's own: the one in the folder `authority`, or else a new one. */
-async function certificates(folder, names, authority) {
+export async function certificates(folder, names, authority) {
   await mkdir(folder);
   const openssl = (...args) => run("openssl", args, { cwd: folder });
   const key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"];
   if (authority) for (const file of ["root.key", "root.crt"]) await copyFile(join(authority, file), join(folder, file));
   else await openssl("req", "-x509", ...key, "-keyout", "root.key", "-out", "root.crt", "-days", 2, "-subj", "/CN=slice proof");
   await openssl("req", ...key, "-keyout", "tls.key", "-out", "tls.csr", "-subj", `/CN=${names[0]}`);
-  await writeFile(join(folder, "names"), `subjectAltName=${[...new Set([...names, ...OUTSIDE])].map((name) => `DNS:${name}`).join(",")}\n`);
+  await writeFile(join(folder, "names"), `subjectAltName=${[...new Set([...names, ...OUTSIDE, ...GITHUB])].map((name) => `DNS:${name}`).join(",")}\n`);
   await openssl("x509", "-req", "-in", "tls.csr", "-CA", "root.crt", "-CAkey", "root.key", "-CAcreateserial", "-days", 2, "-extfile", "names", "-out", "tls.crt");
   const { publicKey } = new X509Certificate(await readFile(join(folder, "tls.crt")));
   return {
@@ -108,6 +110,38 @@ async function certificates(folder, names, authority) {
     /** How a browser names the one key it is to believe. */
     spki: createHash("sha256").update(publicKey.export({ type: "spki", format: "der" })).digest("base64"),
   };
+}
+
+/** What a home at the name `host`, its teller and its Locus are told as they begin. Its Locus listens to its own machine alone, at `port`. */
+export function told({ id, host, directory, root, port = 4200 }) {
+  const secret = randomBytes(32).toString("hex");
+  const description = {
+    version: 1,
+    home_id: id,
+    folder: "/home/cyfr",
+    teller: "/run/teller/teller.sock",
+    directory: `https://${directory}`,
+    directory_roots: [root],
+    listeners: { home: { socket: "/run/home/http.sock", hosts: [host] } },
+    prism: "/prism",
+    seed: "/seed",
+    private_hosts: ["wttr.in", ...KEYED],
+    status_fd: 5,
+    locus: { address: `127.0.0.1:${port}`, service: SERVICE, identities: "/run/cyfr-locus/locus.json", secret },
+  };
+  // What Locus knows the home by.
+  const known = { memory_bytes: null, processors: null, secret, v: 1 };
+  const policy = { private_hosts: KEYED, certificate_roots: [root] };
+  const environment = Object.entries({
+    LOCUS_RUNTIME_SERVICE_ID: SERVICE,
+    LOCUS_RUNTIME_BIND: "127.0.0.1",
+    LOCUS_RUNTIME_PORT: port,
+    LOCUS_LOG_LEVEL: "warning",
+    LOCUS_LOG_FORMAT: "json",
+    SSL_CERT_FILE: "/tls/root.crt",
+    TMPDIR: "/tmp",
+  }).map(([setting, value]) => `${setting}=${value}`);
+  return { secret, description, known, policy, environment };
 }
 
 /** What each end of the container `name` is with, from now on, in order. It is listened for: of what is over, Docker keeps the last of the whole machine's alone. */
@@ -184,24 +218,7 @@ export async function stack({ kept = false, host = "home.test", id = HOME, direc
     const own = (last) => ["--network", `${name}-net`, "--ip", `${net}.${last}`];
     const [world, edge] = [`${net}.2`, `${net}.3`];
 
-    const secret = randomBytes(32).toString("hex");
-    const description = {
-      version: 1,
-      home_id: id,
-      folder: "/home/cyfr",
-      teller: "/run/teller/teller.sock",
-      directory: `https://${directory}`,
-      directory_roots: [root],
-      listeners: { home: { socket: "/run/home/http.sock", hosts: [host] } },
-      prism: "/prism",
-      seed: "/seed",
-      private_hosts: ["wttr.in", ...KEYED],
-      status_fd: 5,
-      locus: { address: "127.0.0.1:4200", service: SERVICE, identities: "/run/cyfr-locus/locus.json", secret },
-    };
-    // What Locus knows the home by.
-    const known = { memory_bytes: null, processors: null, secret, v: 1 };
-    const policy = { private_hosts: KEYED, certificate_roots: [root] };
+    const { secret, description, known, policy, environment } = told({ id, host, directory, root });
 
     // What an operator does before anything starts. The folder of the
     // teller's socket hands its group, the home's, to the socket in it. Who
@@ -225,26 +242,17 @@ export async function stack({ kept = false, host = "home.test", id = HOME, direc
     // The link that sets the home up, which its operator is given once: as the
     // home's own user, while nobody serves it. What it says is not said again.
     const operator = ["run", "--rm", ...label, "--network", "none", "--user", `${cyfrd}:${cyfrd}`, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only"];
-    const told = [...given("built"), ...volume("home", "/home/cyfr"), ...volume("run-home", "/run/home")];
-    const setup = await text(docker(...operator, ...told, IMAGE, "/built/cyfrd", "admin", "setup-link", "--description", "/run/home/description.json"));
+    const reads = [...given("built"), ...volume("home", "/home/cyfr"), ...volume("run-home", "/run/home")];
+    const setup = await text(docker(...operator, ...reads, IMAGE, "/built/cyfrd", "admin", "setup-link", "--description", "/run/home/description.json"));
     if (!setup.startsWith(`https://${host}/setup#`) || !/#[0-9a-f]{64}$/.test(setup)) throw new Error("cyfrd admin setup-link answered with what is no link of the home's");
 
     /** Starts one part, which holds no right and writes in no place but its own. */
     const start = (role, user, options, ...command) =>
       docker("run", "-d", "--name", `${name}-${role}`, ...label, "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", ...options, IMAGE, ...command);
     const low = ["--sysctl", "net.ipv4.ip_unprivileged_port_start=0"];
-    const locus = {
-      LOCUS_RUNTIME_SERVICE_ID: SERVICE,
-      LOCUS_RUNTIME_BIND: "127.0.0.1",
-      LOCUS_RUNTIME_PORT: 4200,
-      LOCUS_LOG_LEVEL: "warning",
-      LOCUS_LOG_FORMAT: "json",
-      SSL_CERT_FILE: "/tls/root.crt",
-      TMPDIR: "/tmp",
-    };
     // Its standard input is its keeper's, and stays open. It is given its
     // own settings and nothing of this container's.
-    await start("locus", `${USERS.locus}:${USERS.locus}`, ["-i", ...own(5), "--tmpfs", "/tmp:mode=1777", ...given("built", "tls"), ...volume("locus", "/locus"), ...volume("identities", "/locus/public")], "env", "-i", ...Object.entries(locus).map(([setting, value]) => `${setting}=${value}`), "/built/role", "role", "runtime", "--runner", "/built/runner", "--locus", "/locus");
+    await start("locus", `${USERS.locus}:${USERS.locus}`, ["-i", ...own(5), "--tmpfs", "/tmp:mode=1777", ...given("built", "tls"), ...volume("locus", "/locus"), ...volume("identities", "/locus/public")], "env", "-i", ...environment, "/built/role", "role", "runtime", "--runner", "/built/runner", "--locus", "/locus");
     const ends = endsOf(`${name}-teller`);
     await every([
       start("world", `${USERS.world}:${USERS.world}`, [...own(2), ...low, ...given("proof", "tls"), ...OUTSIDE.flatMap((name) => ["--network-alias", name]), "-e", "NODE_EXTRA_CA_CERTS=/tls/root.crt"], "node", "/proof/world.mjs", "/tls", "/proof/directory_wire.json"),

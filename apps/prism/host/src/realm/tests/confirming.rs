@@ -143,11 +143,15 @@ fn a_home_that_does_not_take_it_is_asked_again_by_its_person() {
     // It is asked again, which ends what was asked before.
     app.presses_confirm();
     let second = app.page_opened();
+    let awaits = |app: &App, link: &str| app.homes.awaits(link, app.now());
+    assert!(!awaits(&app, &link_of(&signed(&first))));
     app.comes_back(&link_of(&signed(&first)));
     assert!(app.says_unasked(), "{}", app.shown);
     app.closes();
     app.carol().confirms = None;
+    assert!(awaits(&app, &link_of(&signed(&second))));
     app.comes_back(&link_of(&signed(&second)));
+    assert!(!awaits(&app, &link_of(&signed(&second))), "it came");
     app.hangs_up("carol", Close::Unproven);
     assert_eq!(app.passkey(), json!({"refused": {"says": TOO_LATE}}));
     app.pass(10_000);

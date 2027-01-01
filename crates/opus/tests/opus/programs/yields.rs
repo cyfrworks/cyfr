@@ -159,7 +159,7 @@ impl Home {
     }
 
     /// Waits until as many sessions of the program `name` run as are said.
-    async fn until_open(&self, name: &str, count: usize) {
+    pub(super) async fn until_open(&self, name: &str, count: usize) {
         loop {
             let listed = self.lists().await;
             let program = listed.iter().find(|it| it["program"] == name).unwrap();
@@ -220,6 +220,7 @@ async fn a_brain_that_rests_gives_its_place_to_one_with_work() {
 
     // Its thread goes on with another, for which the next one gives way.
     let mut first = home.thinks(&home.turn(10, 1), again(1)).await.unwrap();
+    assert!(!first.began().unheard, "nothing was left to hear of it");
     works(&mut first, "p").await;
     home.backends.until_running(all).await;
     assert_eq!(home.process_of(2), None);

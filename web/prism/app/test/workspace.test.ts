@@ -137,7 +137,7 @@ test("where the host has no bar of its own the name of the CYFR brings up its pe
   // What tells an assistive program of another way is for its name alone.
   const too = app.body.classed("brand")[0]?.children[2] as Page;
   assert.deepEqual([head(app), ways(app)[0]?.getAttribute("aria-label")], [["HHome", "Live", "The app’s own menu leads to your CYFRs too."], "Home, your CYFRs"]);
-  assert.deepEqual([ways(app)[0]?.getAttribute("aria-describedby"), too.hidden], [too.id, true]);
+  assert.deepEqual([ways(app)[0]?.described, too.hidden], ["The app’s own menu leads to your CYFRs too.", true]);
   await app.press("HHome");
   assert.deepEqual(asked(app), [{ t: "host", act: "homes" }]);
   app.tells({ t: "sys_state", open: false, waiting: 1 });
@@ -219,6 +219,39 @@ test("what somebody pressed on a page is answered there, though the page is told
   answers({ pulled: { entry: "r:alice.weather:1.0.0", registry: at, digest: "", signed: false } });
   await on.turns();
   assert.ok(on.body.textContent.includes("You have r:alice.weather 1.0.0 now."));
+});
+
+test("a press on a notice of the host's leads to its thread: as the workspace opens, at once where it is open, and as its person is let in again", async () => {
+  const other = THREAD.replace("8798", "8799");
+  const open = (on: Awaited<ReturnType<typeof opened>>) => on.reading().findLast(({ stream }) => stream === "thread.events")?.args.thread;
+  const first = await opened(1200, {}, undefined, undefined, { page: "thread", thread: other });
+  assert.deepEqual([first.heading(), open(first)], ["Move the blog", other]);
+  // The host holds which page that is, as of any that its person goes to.
+  assert.equal(first.posted.findLast(({ t }) => t === "page")?.page, "thread");
+
+  const on = await opened(1200, {}, undefined, undefined, { page: "settings.usage" });
+  on.home("live", { page: "thread", thread: other });
+  await on.turns();
+  assert.deepEqual([on.heading(), open(on)], ["Move the blog", other]);
+  // There already, it stays as it is, with what is written in it.
+  const [shown, reads] = [on.body.classed("page")[0]?.children[0], on.reading().length];
+  on.home("live", { page: "thread", thread: other });
+  await on.turns();
+  assert.deepEqual([on.body.classed("page")[0]?.children[0] === shown, on.reading().length], [true, reads]);
+  // What is no text leads nowhere.
+  on.home("live", { page: "thread", thread: 7 });
+  // Nor does a later word of a page alone, or a thread of none.
+  on.home("live", { page: "files" });
+  on.home("live", { thread: THREAD });
+  await on.turns();
+  assert.equal(on.heading(), "Move the blog");
+
+  const out = await opened(1200);
+  out.home("signed_out");
+  out.home("signed_out", { page: "thread", thread: other });
+  out.home("live", { epoch: 2 });
+  await out.turns();
+  assert.deepEqual([out.heading(), open(out)], ["Move the blog", other]);
 });
 
 /** What `on` asked the home for, from its `from`-th message on, each once. */
@@ -2235,6 +2268,36 @@ test("whoever is brought back to a thread is in it, and at today's where they si
   assert.deepEqual([gone.heading(), gone.body.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)], ["Today", []]);
 });
 
+test("a file that its person has open in a thread, or asked to see and waits for, is there also where the home has the thread read anew meanwhile, and one that is put away stays so", async () => {
+  const comes = [later<unknown>(), later<unknown>()];
+  const at = await opened(1200, { "message.attachment": ({ index }: Json) => comes[index]?.promise });
+  const files = [{ name: "a.csv", media_type: "text/csv", size: 5 }, { name: "b.txt", media_type: "text/plain", size: 5 }];
+  /** The home says the thread from its start, in the stream it was asked for last. */
+  const says = () => {
+    at.says({ t: "ev", id: at.reading().findLast(({ stream }) => stream === "thread.events")?.id, seq: "1", data: { message: { id: fixtureId("msg", 1), at: 1, author: { person: ME }, body: "Both.", attachments: files } } });
+    return at.turns();
+  };
+  /** The page fell behind: what it read is dropped, and read anew. */
+  const anew = async () => {
+    await ends(at, THREAD, "gap");
+    assert.deepEqual(at.body.tagged("figure"), []);
+    await says();
+  };
+  const shows = () => at.body.tagged("figure").map((made) => [made.tagged("pre")[0]?.textContent, ...made.tagged("button").map(({ textContent }) => textContent)]);
+  await says();
+  const [first, second] = at.body.tagged("figure") as [Page, Page];
+  await at.press("Show", first);
+  await at.press("Show", second);
+  await anew();
+  for (const [index, words] of ["a,b\n1", "hello"].entries()) comes[index]?.resolve({ piece: { ...files[index], base64: Buffer.from(words).toString("base64") } });
+  await at.turns();
+  assert.deepEqual(shows(), [["a,b\n1", "Save", "Hide"], ["hello", "Save", "Hide"]]);
+  await at.press("Hide", at.body.tagged("figure")[1]);
+  await anew();
+  assert.deepEqual(shows(), [["a,b\n1", "Save", "Hide"], [undefined, "Save", "Show"]]);
+  assert.equal(at.asked("message.attachment").length, 2, "and none is read twice");
+});
+
 test("a shared thread that is begun here stands in the one list, beside a person's own", async () => {
   const { body, press, heading, asked } = await opened();
   const list = body.classed("threads")[0] as Page;
@@ -2384,9 +2447,10 @@ test("groups that read alike in the list say when each was begun, and no other t
   const rows = () => (list.classed("thread-group").find((group) => group.tagged("h2")[0]?.textContent === "Shared threads") as Page).classed("thread-link");
   const beside = () => rows().map((row) => row.tagged("small").map(({ textContent }) => textContent).join(" · "));
   assert.deepEqual(beside(), [`With @bob and 3 more · Begun ${begun(at(1))}`, `With @bob and 3 more · Begun ${begun(at(2))}`, "With @bob and 2 more", `Begun ${begun(at(4))}`, `Begun ${begun(at(5))}`, "With @bob", `Begun ${begun(at(7))} (2 of 2)`, `Begun ${begun(at(7))} (1 of 2)`].map(asRead));
-  assert.equal(new Set(rows().map((row) => row.getAttribute("title"))).size, 8);
-  // It is heard as well as seen, and is the thread that its press opens.
-  assert.equal(rows()[1]?.getAttribute("aria-description"), beside()[1]);
+  assert.equal(new Set(rows().map((row) => row.textContent)).size, 8);
+  // A row is called by all that stands in it, so nothing says that once more: it has no title of its own, which would describe it, and is described by what it shows in no words alone. Its whole title is at the title, which is cut short.
+  assert.deepEqual(rows().map((row) => [row.getAttribute("title"), row.classed("thread-title")[0]?.getAttribute("title"), row.described]), [["Plans", null], ["Plans", null], ["Plans", null], ["Alone", null], ["Alone", null], ["Plans", "Between the two of you"], ["Same", null], ["Same", null]].map(([title, described]) => [null, title, described]));
+  // And it is the thread that its press opens.
   rows()[1]?.click();
   await settle();
   assert.deepEqual([heading(), reading().filter(({ stream }) => stream === "thread.events").at(-1)?.args], ["Plans", { thread: at(2) }]);
@@ -2971,7 +3035,7 @@ async function written(t: TestContext, more: Record<string, unknown> = {}, width
     },
     /** Somebody else said it, and it is on its way still. */
     wrote: (seq: number, thread = SHARED) => void last.set(thread, seq),
-    marked: () => [...list.classed("thread-link"), ...list.classed("thread-history")].filter((link) => link.classed("news").length === 1 && link.getAttribute("aria-description")?.startsWith("Unread")).map((link) => link.classed("thread-title")[0]?.textContent ?? link.textContent),
+    marked: () => [...list.classed("thread-link"), ...list.classed("thread-history")].filter((link) => link.classed("news").length === 1 && link.described?.startsWith("Unread")).map((link) => link.classed("thread-title")[0]?.textContent ?? link.textContent),
     tab: () => at.posted.filter((message) => message.t === "unread").map((message) => message.unread),
     told: () => at.asked("thread.seen"),
   };
@@ -3387,9 +3451,9 @@ test("a thread has the whole width until something lies on its canvas, and the c
   assert.deepEqual([stands(hand.body), tabs(), (hand.body.classed("panes")[0] as Page).getAttribute("data-shows")], [{ open: true, way: false, waits: false }, false, "talk"]);
   // The way to it is marked as a thread with something new is, until they have looked there.
   const onCanvas = hand.body.button("On the canvas");
-  assert.deepEqual([onCanvas.getAttribute("data-news"), onCanvas.getAttribute("aria-description")], ["new", "Something new is on the canvas"]);
+  assert.deepEqual([onCanvas.getAttribute("data-news"), onCanvas.described], ["new", "Something new is on the canvas"]);
   await hand.press("On the canvas");
-  assert.deepEqual([onCanvas.getAttribute("data-news"), onCanvas.getAttribute("aria-description")], [null, null]);
+  assert.deepEqual([onCanvas.getAttribute("data-news"), onCanvas.described], [null, null]);
   await hand.press("Messages");
 
   // A computer that is let in no more forgets how each thread stood.
