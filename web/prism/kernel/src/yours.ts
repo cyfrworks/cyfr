@@ -3,9 +3,10 @@
 
 // A person's own CYFRs in the desktop app's window, as pages that each have
 // one thing to do: the one that adds a CYFR, the one that waits to be let in
-// to it, the one that has the keyring unlocked, and the list. The host says
-// how all stands in one page (`homes`), and which of these it is follows
-// from that. What a press does is the host's to decide, as of every page.
+// to it, the one that stands over the system's own window for a passkey, the
+// one that has the keyring unlocked, and the list. The host says how all
+// stands in one page (`homes`), and which of these it is follows from that.
+// What a press does is the host's to decide, as of every page.
 
 import { aquaFace, drawing, shape } from "../../shared/src/aqua.ts";
 import { account, quoted } from "../../shared/src/names.ts";
@@ -13,7 +14,7 @@ import { tile } from "../../shared/src/tile.ts";
 import { el } from "./dom.ts";
 import { type FormDialog, line } from "./form.ts";
 import type { Draws } from "./signin.ts";
-import type { FromSurface, HomeRow, HostPage, Note, Submission } from "./wire/surface.ts";
+import type { FromSurface, HomeRow, HostPage, LetsIn, Note, Submission } from "./wire/surface.ts";
 
 type Homes = Extract<HostPage, { page: "homes" }>;
 type Act = Extract<Submission, { page: "homes" }>["act"];
@@ -84,7 +85,7 @@ function noted(note: Note): [is: string, says: string | undefined, code: string 
 /** What came of it that the person of a CYFR that waits was to let this computer in by their passkey: one sentence, which is `waiting` before they pressed, and what stands under Details. The CYFR's own words are why it waits, or why it did not take what was signed. */
 function passkeyOf(note: Note, waiting: string): Pick<Said, "says" | "more"> {
   const { says: why, passkey } = "waits" in note ? note.waits : { says: undefined, passkey: undefined };
-  if (passkey && "opened" in passkey) return { says: "Confirm in your browser. It opens here by itself." };
+  if (passkey && "opened" in passkey) return { says: passkey.opened.instead ? "This computer gave this app no passkey. Confirm in your browser, and it opens here by itself." : "Confirm in your browser. It opens here by itself." };
   if (passkey && "no_browser" in passkey) return { says: NO_BROWSER };
   if (passkey && "over" in passkey) return { says: "That took too long. Try again." };
   if (passkey && "other_account" in passkey) return { says: "That passkey is for another account. Use one of the account you’re signed in to here." };
@@ -209,6 +210,15 @@ export function tiled(name: string, origin: string, drawn = false): HTMLElement 
   return made;
 }
 
+/** The most of an address that has room over the system's window: two lines, of whatever letters. */
+const MOST = 60;
+/** The CYFR that a passkey is asked for: of an address that is longer the end, which says whose it is, and of one by its private link, whose address says nothing, what it is called here. */
+function asked({ name, origin, by_link: byLink }: LetsIn): string {
+  const host = hostOf(origin);
+  if (byLink) return `${quoted(name, 40)}, by its private link`;
+  return host.length > MOST ? `…${host.slice(1 - MOST)}` : host;
+}
+
 /** What is called `name` and is at `origin`, as every page names a CYFR. The address of one that is reached `byLink` says nothing to anybody. Where it is stands in no `span`, as with `trouble`. */
 const named = (name: string, origin: string, byLink?: true) => [tiled(name, origin), el("span", { class: "meta" }, el("strong", {}, name), ...(hostOf(origin) === name ? [] : [el("small", { class: "host" }, byLink ? "Private link" : hostOf(origin))]))];
 
@@ -249,6 +259,15 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     return field;
   };
 
+  // The system asks for a passkey in a window over this one, which says nothing of what is signed: that is said here, in the words of the account's page, and above that window.
+  if (page.confirms) {
+    const { home, by_link: linked, code, removed } = page.confirms;
+    mine.no = { t: "submit", submit: does({ stop: {} }) };
+    const facts = el("dl", { class: "asked" }, el("dt", {}, "CYFR"), el("dd", linked ? {} : { class: "address" }, asked(page.confirms)), el("dt", {}, "Code"), el("dd", { class: "code" }, code));
+    void form.ask(removed ? "Let this removed computer back in?" : "Let this computer in?", "", [facts, el("p", {}, "It can then read and do everything as you there, until you remove it."), key("Use your browser instead", { confirm: { home, in_browser: true } })], undefined, { closes: "Cancel" });
+    return kept;
+  }
+
   // The keyring is locked, and nothing opens before it is not: the system's own window for it may have been put away, and a press asks for it again.
   if (!going && page.homes.some(({ state }) => state === "key_locked")) {
     void form.ask("Unlock your keyring", "Your keyring is locked. Your CYFRs open once it is unlocked.", [key("Unlock keyring", { unlock: {} }, "approve wide")], undefined, { face: "keyring", above: [medal("lock")], below: foot });
@@ -262,10 +281,11 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     const [, , code] = noted(going.note as Note);
     // While the account's page is open nothing more is to be pressed here, unless it was put away.
     const opened = "waits" in (going.note as Note) && "opened" in ((going.note as { waits: { passkey?: object } }).waits.passkey ?? {});
-    const confirm = opened ? key("Open the page again", { confirm: { home } }, "quiet wide") : key("Confirm with your passkey", { confirm: { home } }, "approve wide");
+    const browser: Act = { confirm: { home, ...(page.passkey ? { in_browser: true } : {}) } };
+    const confirm = opened ? [key("Open the page again", browser, "quiet wide")] : [key("Confirm with your passkey", { confirm: { home } }, "approve wide"), ...(page.passkey ? [key("Use your browser instead", browser, "quiet wide")] : [])];
     const said = passkeyOf(going.note as Note, "Let this computer in with your passkey. It opens here then.");
     const chip = el("div", { class: "chip", role: "status" }, ...named(name, home, byLink), spin("Waiting"));
-    void form.ask("Waiting to be let in", "", [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), el("p", { class: "lead" }, said.says), ...(said.more ? [more(said.more)] : []), confirm, key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });
+    void form.ask("Waiting to be let in", "", [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), el("p", { class: "lead" }, said.says), ...(said.more ? [more(said.more)] : []), ...confirm, key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });
     return kept;
   }
 

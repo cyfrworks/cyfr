@@ -700,6 +700,12 @@ impl Surface {
         self.shown.as_ref().is_some_and(|it| !it.is_carried())
     }
 
+    /// Whether the page that is before its person is one that `is_it` knows.
+    pub fn shows(&self, is_it: impl Fn(&Page) -> bool) -> bool {
+        let shown = self.shown.as_ref().map(|it| &it.item.subject);
+        matches!(shown, Some(Subject::Page { page, .. }) if is_it(page))
+    }
+
     /// The number of a page that `is_it` knows, where one is presented or is
     /// about to be.
     pub fn page(&self, is_it: impl Fn(&Page) -> bool) -> Option<u64> {

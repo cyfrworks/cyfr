@@ -133,7 +133,7 @@ impl Homes {
                     continue;
                 }
                 channel::Out::Confirm(request) => {
-                    self.opens_to_confirm(home, *request, now, acts);
+                    self.is_to_confirm(home, *request, now, acts);
                     continue;
                 }
                 channel::Out::Listed(is_its) => {

@@ -196,7 +196,7 @@ impl Homes {
     }
 
     /// The code of this device's key, by which a home lists it.
-    fn code(&self) -> String {
+    pub(super) fn code(&self) -> String {
         self.key().as_ref().map(shown_code).unwrap_or_default()
     }
 
@@ -568,6 +568,7 @@ impl Homes {
         let (note, lasts) = match door {
             Door::Admitted(client) => {
                 (self.homes[at].note, self.homes[at].unanswered) = (None, None);
+                self.lets_in_already(at);
                 let client = self.key().map(|key| Client { id: client, key });
                 let adding = self.adding.take_if(|it| it.is_of(home));
                 let twin = self.twin_of(home);
@@ -843,6 +844,8 @@ impl Homes {
             adds: self.adds,
             adding: self.adding.as_ref().map(going),
             offered: self.offered.clone(),
+            passkey: self.sign_in.has_passkeys(),
+            confirms: self.lets_in(),
         }
     }
 

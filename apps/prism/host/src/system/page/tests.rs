@@ -50,6 +50,8 @@ fn a_change_of_the_homes() {
         adds: false,
         adding: None,
         offered: None,
+        passkey: false,
+        confirms: None,
     };
     let written = serde_json::to_value(&page).unwrap();
     assert_eq!(

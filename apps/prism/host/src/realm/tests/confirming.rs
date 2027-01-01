@@ -11,6 +11,7 @@ use prima::identity::sign_in::{
 
 use super::adding::{CAROL, LINK};
 use super::*;
+use crate::passkeys::{Given, Ungiven};
 use crate::system::page::MAX_ADDRESS_CHARS;
 use crate::testkit::{Lets, TOO_LATE};
 
@@ -384,6 +385,314 @@ fn a_request_before_the_device_waits_opens_no_page() {
     let said = prima::device::wire::FromHome::LetInRequest(Box::new(request));
     app.is_said_by_carol(&prima::json::write(&said.to_json()));
     assert!(app.pages.is_empty());
+}
+
+// ----- By the system's own window for a passkey.
+
+impl App {
+    /// The system gives this app the passkeys of the account's pages.
+    fn has_passkeys(&mut self) {
+        self.homes.sign_in = following(&self.holder, true).with_passkeys(true);
+        self.pass(1);
+        assert_eq!(self.shown["page"]["passkey"], true);
+    }
+
+    fn waits_with_passkeys() -> Self {
+        let mut app = Self::waits_for_carol();
+        app.has_passkeys();
+        app
+    }
+
+    /// The same, once its person pressed and the system asks.
+    fn is_asked_for_carol() -> Self {
+        let mut app = Self::waits_with_passkeys();
+        app.presses_confirm();
+        app
+    }
+
+    /// What the system was asked last, and is not asked any more once it was taken
+    /// away.
+    fn asks(&self) -> bool {
+        let last = self.did.iter().rev().find(|it| it.contains("ask"));
+        last.is_some_and(|it| it == "ask")
+    }
+
+    /// What the page says over the system's window.
+    fn lets_in(&self) -> Json {
+        self.shown["page"]["confirms"].clone()
+    }
+
+    fn is_given(&mut self, came: Result<Given, Ungiven>) {
+        let (ask, now) = (self.asked.clone().unwrap(), self.now());
+        let acts = self.homes.given(&ask.challenge, came, now);
+        self.done(acts);
+    }
+
+    fn is_signed_by(&mut self, log: &FakeLog) {
+        let asked = self.asked.clone().unwrap();
+        self.is_given(Ok(log.gives(&asked.challenge)));
+    }
+}
+
+/// The system's window names a site and no more. So the page behind it says which
+/// CYFR it is and which computer, and the person is asked once it does.
+#[test]
+fn the_system_asks_to_let_this_device_in_under_what_it_lets_in_where() {
+    let mut app = App::is_asked_for_carol();
+    assert!(app.pages.is_empty(), "no browser is opened");
+    let code = prima::device::shown_code(&app.holder.key().kid());
+    let said = json!({"home": CAROL, "name": "carol.example", "origin": CAROL, "code": code});
+    assert_eq!(app.lets_in(), said);
+    assert_eq!(app.asked_over["confirms"], said, "it stood there before");
+    let ask = app.asked.clone().unwrap();
+    assert_eq!((ask.site.as_str(), ask.by), ("account.example", None));
+    let request = app.carol().confirms.clone().unwrap();
+    assert_eq!(ask.challenge, request.digest());
+    app.is_signed_by(&FakeLog::new(1));
+    assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
+    assert!(!app.homes.surface.is_open());
+    // It was answered: there is nothing to take away.
+    assert!(!app.did.contains(&"unask".to_owned()), "{:?}", app.did);
+}
+
+/// A computer that its person had removed there is said to be that.
+#[test]
+fn a_device_that_was_removed_is_said_to_be_that() {
+    let mut app = App::waits_with_passkeys();
+    app.carol().is_mute = true;
+    app.presses_confirm();
+    let request = Request {
+        audience: origin("carol"),
+        challenge: [7; 32],
+        expires_at: app.now().wall + 1,
+        return_to: None,
+        purpose: Purpose::LetIn {
+            kid: app.holder.key().kid(),
+            removed: true,
+        },
+    };
+    let said = prima::device::wire::FromHome::LetInRequest(Box::new(request));
+    app.is_said_by_carol(&prima::json::write(&said.to_json()));
+    assert_eq!(app.lets_in()["removed"], true);
+    assert!(app.asks());
+}
+
+/// The browser is the other way, and takes the request on as it is: by itself
+/// where the system has none to give, and as its person asks for it.
+#[test]
+fn what_the_system_asks_for_a_home_goes_on_in_the_browser() {
+    for by_itself in [true, false] {
+        let mut app = App::is_asked_for_carol();
+        let asked = app.asked.clone().unwrap();
+        if by_itself {
+            app.is_given(Err(Ungiven::Nothing));
+        } else {
+            let act = json!({"confirm": {"home": CAROL, "in_browser": true}});
+            app.submits(&json!({"page": "homes", "act": act}));
+            // The window goes before the browser comes.
+            let of = |word: &str| app.did.iter().position(|it| it == word);
+            assert!(of("unask") < of("open"), "{:?}", app.did);
+            assert!(!app.asks());
+        }
+        let opened = if by_itself {
+            json!({"opened": {"instead": true}})
+        } else {
+            json!({"opened": {}})
+        };
+        assert_eq!((app.passkey(), app.lets_in()), (opened, Json::Null));
+        let request = app.page_opened();
+        assert_eq!(request.digest(), asked.challenge);
+        app.comes_back(&link_of(&signed(&request)));
+        assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
+    }
+    // They may begin there.
+    let mut app = App::waits_with_passkeys();
+    let act = json!({"confirm": {"home": CAROL, "in_browser": true}});
+    app.submits(&json!({"page": "homes", "act": act}));
+    app.page_opened();
+    assert!(app.asked.is_none());
+    // Whoever presses once more has the system asked: the browser was for that time.
+    app.presses_confirm();
+    assert!(app.asks() && app.pages.is_empty());
+}
+
+/// Whoever closes the system's window waits as before, and may press again.
+#[test]
+fn whoever_closes_the_systems_window_waits_as_before() {
+    let mut app = App::is_asked_for_carol();
+    app.is_given(Err(Ungiven::Closed));
+    assert_eq!((app.passkey(), app.lets_in()), (Json::Null, Json::Null));
+    assert_eq!(app.came_of(), "waits");
+    assert!(app.pages.is_empty(), "nobody asked for a browser");
+    app.presses_confirm();
+    assert!(app.asks() && !app.lets_in().is_null());
+    // By the page's own key, too.
+    app.submits(&json!({"page": "homes", "act": {"stop": {}}}));
+    assert!(!app.asks());
+    assert_eq!(
+        (app.came_of(), app.lets_in()),
+        ("waits".to_owned(), Json::Null)
+    );
+}
+
+/// A passkey of another account, and one that names none of CYFR's, is told to no
+/// home.
+#[test]
+fn a_passkey_that_the_system_gives_of_another_account_is_told_to_no_home() {
+    for names_one in [true, false] {
+        let mut app = App::is_asked_for_carol();
+        let heard = app.carol().texts.len();
+        let asked = app.asked.clone().unwrap();
+        let mut given = FakeLog::new(2).gives(&asked.challenge);
+        if !names_one {
+            given.user_id = b"somebody".to_vec();
+        }
+        app.is_given(Ok(given));
+        assert_eq!(app.passkey(), json!({"other_account": {}}));
+        assert_eq!(app.lets_in(), Json::Null);
+        assert_eq!(app.carol().texts.len(), heard);
+    }
+}
+
+/// The system's window is there as long as the page is that says what it is for,
+/// and the request: whatever ends either takes it away, and an answer that comes
+/// all the same is nobody's.
+#[test]
+fn the_systems_window_goes_with_the_page_that_says_what_it_is_for() {
+    type Ends = fn(&mut App);
+    let ends: [(&str, Ends); 5] = [
+        ("its time is over", |app| app.pass(LIFETIME_MS)),
+        ("the home let it in by itself", |app| {
+            let said = app.doors[CAROL].admits();
+            app.is_said_by_carol(&said);
+        }),
+        ("its person closed the page", App::closes),
+        ("the home is removed here", |app| {
+            let now = app.now();
+            let acts = app.homes.remove(&origin("carol"), now);
+            app.done(acts);
+        }),
+        ("they sign out", |app| {
+            let now = app.now();
+            let acts = app.homes.sign_out(now);
+            app.done(acts);
+        }),
+    ];
+    for (why, ends) in ends {
+        let mut app = App::is_asked_for_carol();
+        assert!(app.asks(), "{why}");
+        ends(&mut app);
+        assert!(!app.asks(), "{why}: {:?}", app.did);
+        let heard = app.carol().texts.len();
+        app.is_signed_by(&FakeLog::new(1));
+        assert_eq!(app.carol().texts.len(), heard, "{why}");
+    }
+}
+
+/// A home that a private link leads to has no address that says anything to
+/// anybody: it is said to be one, by what it is called here.
+#[test]
+fn a_home_behind_a_link_is_said_to_be_one() {
+    let mut app = App::asks_to_add_by_a_link(Lets::Wait);
+    app.has_passkeys();
+    app.adds(LINK);
+    app.is_led(Ok(()));
+    assert_eq!(app.came_of(), "waits");
+    let home = app.shown["page"]["adding"]["home"].clone();
+    app.submits(&json!({"page": "homes", "act": {"confirm": {"home": home}}}));
+    let said = app.lets_in();
+    assert_eq!(
+        (&said["origin"], &said["name"], &said["by_link"]),
+        (&home, &json!("CYFR"), &json!(true))
+    );
+}
+
+/// A request that comes once nobody is at the page any more is asked for nowhere,
+/// and neither is another home's while the system asks for one.
+#[test]
+fn the_system_asks_for_one_that_its_person_waits_at() {
+    let request = |app: &App, home: &str, challenge: u8| Request {
+        audience: Home::parse(home).unwrap(),
+        challenge: [challenge; 32],
+        expires_at: app.now().wall + 1,
+        return_to: None,
+        purpose: Purpose::LetIn {
+            kid: app.holder.key().kid(),
+            removed: false,
+        },
+    };
+    let mut app = App::waits_with_passkeys();
+    app.carol().is_mute = true;
+    app.presses_confirm();
+    app.closes();
+    let said = prima::device::wire::FromHome::LetInRequest(Box::new(request(&app, CAROL, 7)));
+    app.is_said_by_carol(&prima::json::write(&said.to_json()));
+    assert!(app.asked.is_none() && app.pages.is_empty());
+
+    let mut app = App::is_asked_for_carol();
+    let (said, asked) = (app.lets_in(), app.asked.clone().unwrap());
+    let (alice, now) = (origin("alice"), app.now());
+    let (late, mut acts) = (request(&app, alice.as_str(), 9), Vec::new());
+    app.homes.is_to_confirm(&alice, late, now, &mut acts);
+    app.done(acts);
+    assert_eq!(app.lets_in(), said);
+    assert_eq!(app.asked.clone().unwrap().challenge, asked.challenge);
+    // Nor does a browser that did not open for something else end what is asked.
+    let acts = app.homes.not_opened(now);
+    app.done(acts);
+    assert!(app.asks() && app.lets_in() == said);
+}
+
+/// What comes meanwhile waits behind that page: nothing else stands over the
+/// system's window. Another home that has its request late asks for nothing.
+#[test]
+fn nothing_else_stands_over_the_systems_window() {
+    let mut app = App::is_asked_for_carol();
+    let said = app.lets_in();
+    app.card("alice", &line(1));
+    assert_eq!(app.lets_in(), said);
+    assert!(app.asks());
+    // A home that loses the device has it wait again, and is asked for all the
+    // while.
+    app.hangs_up("carol", Close::TryAgain);
+    app.pass(10_000);
+    assert_eq!(app.lets_in(), said);
+    app.is_signed_by(&FakeLog::new(1));
+    assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
+}
+
+/// The list has the key too, and stays once the home let the device in by itself:
+/// nothing is asked there any more.
+#[test]
+fn a_home_in_the_list_that_lets_the_device_in_by_itself_asks_for_nothing() {
+    let mut app = App::waits_with_passkeys();
+    app.closes();
+    app.lists();
+    app.presses_confirm();
+    assert!(app.asks() && !app.lets_in().is_null());
+    let said = app.doors[CAROL].admits();
+    app.is_said_by_carol(&said);
+    assert!(app.homes.surface.is_open());
+    assert_eq!((app.asks(), app.lets_in()), (false, Json::Null));
+}
+
+/// A device that is locked meanwhile has lost nothing: the page is there as it is
+/// unlocked, and what is signed then is brought to the home.
+#[test]
+fn a_lock_takes_nothing_from_what_the_system_asks_for_a_home() {
+    let mut app = App::is_asked_for_carol();
+    let said = app.lets_in();
+    for state in [DeviceState::Locked, DeviceState::Unlocked] {
+        app.watch.enter(state);
+        let now = app.now();
+        let acts = app.homes.device(state, now);
+        app.done(acts);
+        assert!(app.asks(), "{:?}", app.did);
+    }
+    assert_eq!(app.lets_in(), said);
+    app.is_signed_by(&FakeLog::new(1));
+    app.pass(10_000);
+    assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
 }
 
 // ----- A link that is pressed elsewhere.

@@ -19,8 +19,8 @@ use prism_host::sync::State;
 use prism_host::system::card::{AnsweredOn, Card, On, Verdict};
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
 use prism_host::system::page::{
-    Fact, Going, HomeRow, HomesAct, Leaving, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note,
-    Notice, Over, Page, Passkey, SignInAct, SignInPage, Submit, UpdatePage,
+    Fact, Going, HomeRow, HomesAct, Leaving, LetsIn, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS,
+    Note, Notice, Over, Page, Passkey, SignInAct, SignInPage, Submit, UpdatePage,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 use prism_host::system::{Act, Asked, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES, Waits};
@@ -87,7 +87,9 @@ fn state(json: &Json) -> State {
 fn passkey(json: &Json) -> Passkey {
     let (name, of) = json.as_object().unwrap().iter().next().unwrap();
     match name.as_str() {
-        "opened" => Passkey::Opened {},
+        "opened" => Passkey::Opened {
+            instead: of.get("instead").is_some(),
+        },
         "no_browser" => Passkey::NoBrowser {},
         "over" => Passkey::Over {},
         "other_account" => Passkey::OtherAccount {},
@@ -156,6 +158,17 @@ fn page_of(json: &Json) -> Page {
                 })
             }),
             offered: json.get("offered").map(string),
+            passkey: json.get("passkey").is_some(),
+            confirms: json.get("confirms").map(|it| {
+                Box::new(LetsIn {
+                    home: string(&it["home"]),
+                    name: string(&it["name"]),
+                    origin: string(&it["origin"]),
+                    by_link: it.get("by_link").is_some(),
+                    code: string(&it["code"]),
+                    removed: it.get("removed").is_some(),
+                })
+            }),
         },
         "update" => {
             let names = |name: &str| each(&json[name], string);
@@ -313,7 +326,14 @@ fn submit_json(submit: &Submit) -> Json {
                 json!({"rename": {"home": home.as_str(), "name": name}})
             }
             HomesAct::Remove { home } => json!({"remove": {"home": home.as_str()}}),
-            HomesAct::Confirm { home } => json!({"confirm": {"home": home.as_str()}}),
+            HomesAct::Confirm {
+                home,
+                in_browser: false,
+            } => json!({"confirm": {"home": home.as_str()}}),
+            HomesAct::Confirm {
+                home,
+                in_browser: true,
+            } => json!({"confirm": {"home": home.as_str(), "in_browser": true}}),
             HomesAct::Browse { home } => json!({"browse": {"home": home.as_str()}}),
             HomesAct::Unlock => json!({"unlock": {}}),
             HomesAct::Stop => json!({"stop": {}}),

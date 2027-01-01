@@ -20,7 +20,7 @@ use crate::keys::HolderError;
 use crate::links::{GrantState, Page as Address, Return};
 use crate::oauth::{Authorizing, Returned};
 use crate::outside::{Now, Steady, Tries};
-use crate::passkeys::{Given, Ungiven};
+use crate::passkeys::{Ask, Given, Ungiven};
 use crate::refusals::refused;
 use crate::signin::{self, Directory, Failure, Holdup, SignIn, Step, Touch};
 use crate::system::page::{Notice, Page, Passkey, SignInAct, SignInPage};
@@ -250,17 +250,28 @@ impl Homes {
                     self.keeps(|kept| kept.account = Some(account), acts);
                 }
                 signin::Act::Open(address) => acts.push(Act::Open(address)),
-                // Behind a lock there is nobody to read what it is for.
-                signin::Act::Ask(ask) if !self.stands.is_open() => self.unasked = Some(ask),
-                signin::Act::Ask(ask) => acts.push(Act::Ask(ask)),
-                signin::Act::Unask => {
-                    self.unasked = None;
-                    acts.push(Act::Unask);
-                }
+                signin::Act::Ask(ask) => self.has_asked(ask, acts),
+                signin::Act::Unask => self.has_unasked(acts),
                 signin::Act::Read(account) => acts.push(Act::Read(account)),
                 signin::Act::Append(account, entry) => acts.push(Act::Append(account, entry)),
             }
         }
+    }
+
+    /// Has the system ask for a passkey, and not before the device is open: behind
+    /// a lock there is nobody to read what it is for.
+    pub(super) fn has_asked(&mut self, ask: Ask, acts: &mut Vec<Act>) {
+        if self.stands.is_open() {
+            acts.push(Act::Ask(ask));
+        } else {
+            self.unasked = Some(ask);
+        }
+    }
+
+    /// Takes that question away.
+    pub(super) fn has_unasked(&mut self, acts: &mut Vec<Act>) {
+        self.unasked = None;
+        acts.push(Act::Unask);
     }
 
     fn present_step(&mut self, now: Now, acts: &mut Vec<Act>) {
@@ -425,6 +436,9 @@ impl Homes {
         came: Result<Given, Ungiven>,
         now: Now,
     ) -> Vec<Act> {
+        if let Some(acts) = self.given_for_a_home(challenge, &came, now) {
+            return acts;
+        }
         let done = self.sign_in.given(challenge, came, now.wall);
         let mut acts = Vec::new();
         self.signed(done, now, &mut acts);

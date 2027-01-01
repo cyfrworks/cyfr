@@ -930,6 +930,8 @@ fn a_document_registers_once_and_without_a_token() {
             adds: false,
             adding: None,
             offered: None,
+            passkey: false,
+            confirms: None,
         },
         0,
     );
@@ -1020,6 +1022,8 @@ fn a_surface_that_cannot_be_made_is_given_up() {
             adds: false,
             adding: None,
             offered: None,
+            passkey: false,
+            confirms: None,
         };
         let (form, _) = surface.queue_page(None, form, 0);
         let (mut now, mut made) = (0, 0);
@@ -1522,6 +1526,8 @@ fn nothing_opens_over_what_is_presented() {
         adds: false,
         adding: None,
         offered: None,
+        passkey: false,
+        confirms: None,
     };
     let fact = || {
         vec![Fact {
@@ -1590,6 +1596,8 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
         adds: false,
         adding: None,
         offered: None,
+        passkey: false,
+        confirms: None,
     });
     let show = |home: &str| json!({"page": "homes", "act": {"show": {"home": home}}});
     assert!(
@@ -1801,6 +1809,8 @@ fn a_request_that_is_given_up_takes_its_page_away() {
             adds: false,
             adding: None,
             offered: None,
+            passkey: false,
+            confirms: None,
         },
         now,
     );

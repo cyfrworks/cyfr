@@ -660,6 +660,49 @@ test("of a CYFR that is reached by a private link no browser is offered, and no 
   assert.deepEqual([form().querySelectorAll("input")[0]?.value, labels().filter(Boolean)], ["cyfr://link/…", ["Cancel", "Close", "Set up your own", "Sign out"]]);
 });
 
+test("over the system's own window the page says which CYFR lets in which computer, in the words of the account's page, and the browser is the other way", async () => {
+  const { shows, button, form, answered, labels, wait, document } = surfaced();
+  const of = (said: string) => vectors.pages.find(({ why }: Json) => why === said).page as Extract<HostPage, { page: "homes" }>;
+  const asks = of("one that says what the system asks a passkey for");
+  const home = "https://carol.example";
+  const does = async (page: HostPage, presses: [label: string, act: Json][]) => {
+    for (const [label, act] of presses) {
+      const token = shows({ t: "page", page }, null);
+      wait(GUARD_MS);
+      button(label).click();
+      await settle();
+      assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act }, token }, label);
+      shows({ t: "page", page: { page: "homes", homes: [] } }, null);
+    }
+  };
+  const then = "It can then read and do everything as you there, until you remove it.Use your browser insteadCancel";
+  for (const [why, sees] of [
+    ["one that says what the system asks a passkey for", `Let this computer in?CYFRcarol.exampleCode7f3a 09c4 e1b2 55d8${then}`],
+    // Of an address that has no room the end is there: what is before it may say anything.
+    ["the same of one in the list, at a long address, which its person had removed this device at", `Let this removed computer back in?CYFR…of-somebody-else-whose-name-is-as-long-as-this.example:8443Code7f3a 09c4 e1b2 55d8${then}`],
+    ["the same of one that is reached by a private link", `Let this computer in?CYFR“CYFR”, by its private linkCode7f3a 09c4 e1b2 55d8${then}`],
+  ] as const) {
+    shows({ t: "page", page: of(why) }, null);
+    assert.equal(form().textContent, sees, why);
+    assert.deepEqual(labels(), ["Use your browser instead", "Cancel"], why);
+    // Return, which may be meant for the system's window, lets go of nothing.
+    assert.equal(document.activeElement, form(), why);
+  }
+  await does(asks, [["Use your browser instead", { confirm: { home, in_browser: true } }], ["Cancel", { stop: {} }]]);
+  // It stands over the system's window whatever else there is to say: also of a keyring that is locked meanwhile.
+  const [row] = asks.homes as [Extract<HostPage, { page: "homes" }>["homes"][number]];
+  const { adding: _, ...listed } = asks;
+  shows({ t: "page", page: { ...listed, homes: [row, { ...row, home: "https://bob.example", state: "key_locked" }] } }, null);
+  assert.match(form().textContent, /^Let this computer in\?/);
+  // The page that it was pressed on offers the browser beside it, and only where there is another way.
+  const waits = of("the same where the system asks for the passkey itself");
+  await does(waits, [["Confirm with your passkey", { confirm: { home } }], ["Use your browser instead", { confirm: { home, in_browser: true } }]]);
+  const instead = of("one whose person is at their account's page, as the system had no passkey to give");
+  await does(instead, [["Open the page again", { confirm: { home, in_browser: true } }]]);
+  shows({ t: "page", page: instead }, null);
+  assert.match(form().textContent, /55d8This computer gave this app no passkey\. Confirm in your browser, and it opens here by itself\.Open the page againCancel/);
+});
+
 test("the page that adds a CYFR says what came of the last try in one shape: a sentence, what turns while the app tries again, and the rest under Details", () => {
   const { shows, form, labels } = surfaced();
   const adding = { home: "https://p1.example.net", name: "p1.example.net" };

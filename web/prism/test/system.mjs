@@ -135,14 +135,27 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "aside", why: "answered" });
   step("a card is answered once, by a mouse and by a key, and not before the host's guard is over, and is set aside by Later");
 
+  /** What a page says of the passkey the system asks for stands above the system's window, and what can be pressed may lie under it. */
+  const saidAbove = async (what) => {
+    const ends = await call(() => Math.max(...[...document.querySelectorAll("dialog[open] :is(h1, h2, h3, p, dt, dd)")].filter((said) => said.checkVisibility() && said.textContent.trim() !== "").map((said) => said.getBoundingClientRect().bottom)));
+    assert.ok(ends > 0 && ends <= limits.passkey_room_px, `${what} ends at ${ends}`);
+  };
+
   const { page: list } = pages.find(({ page }) => page.page === "homes");
   /** Goes on by the Tab key, as whoever has pasted something does. */
   const tab = async () => {
     for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
   };
+  const presses = (type, autoRepeat = false) => page.devtools("Input.dispatchKeyEvent", { type, autoRepeat, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  const escape = async () => {
+    await presses("keyDown");
+    await presses("keyUp");
+    await sleep(50);
+  };
   const types = (text) => page.type(text);
   const first = pages.find(({ why }) => why === "the list of whoever has no CYFR yet");
   const of = (said) => pages.find(({ why }) => why === said).page;
+  const asking = of("one that says what the system asks a passkey for");
   const lists = {
     "homes-first": first.page,
     "homes-trying": of("the page while a home is gone to from it, of which there is nothing to say yet"),
@@ -150,6 +163,12 @@ async function run(keep, pictures) {
     "homes-waiting": of("one whose home has the device wait for its person: it is theirs by now"),
     "homes-confirming": of("one whose person is at their account's page for that"),
     "homes-not-confirmed": of("one that did not take what they signed"),
+    "homes-waiting-here": of("the same where the system asks for the passkey itself"),
+    "homes-confirming-instead": of("one whose person is at their account's page, as the system had no passkey to give"),
+    "homes-asks": asking,
+    "homes-asks-back": of("the same of one in the list, at a long address, which its person had removed this device at"),
+    "homes-asks-widest": { ...asking, confirms: { ...asking.confirms, origin: `https://${"w".repeat(63)}.${"m".repeat(63)}.example` } },
+    "homes-asks-by-link": of("the same of one that is reached by a private link"),
     "homes-offered": of("a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person"),
     "homes-notes": of("what there is to say of a home"),
   };
@@ -186,6 +205,24 @@ async function run(keep, pictures) {
       assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button:disabled")].map((made) => made.textContent)), []);
       assert.equal(await call(() => document.querySelector("dialog[open]").getAttribute("data-held")), null);
       await picture(`${name}-details`);
+    }
+    if (page.confirms) {
+      await saidAbove(name);
+      // The end of an address is there however long it is.
+      const said = await call(() => document.querySelector("dialog[open] .asked dd").textContent);
+      assert.ok(page.confirms.by_link || page.confirms.origin.endsWith(said.replace("…", "")), said);
+      await press("Use your browser instead");
+      assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { confirm: { home: page.confirms.home, in_browser: true } } }, token }]);
+      // Whoever lets go of it, by the key or by Escape, has the page that they pressed on, and no list that closes.
+      for (const way of ["key", "escape"]) {
+        await says({ t: "close", token, why: "answered" });
+        token = `${name}-${way}`;
+        await says({ t: "page", showing: { token, seq: 3, home: null }, page });
+        await arms(token);
+        await (way === "key" ? press("Cancel") : escape());
+        await until("what was let go of", async () => (await asked()).at(-1)[1].token === token);
+        assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { stop: {} } }, token }]);
+      }
     }
     if (name === "homes-waiting") {
       await press("Confirm with your passkey");
@@ -225,7 +262,7 @@ async function run(keep, pictures) {
   await sleep(450);
   await dots(0);
   await call(() => document.querySelector("dialog[open] .manage[open] button").focus());
-  for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await escape();
   await sleep(50);
   assert.deepEqual([await menus(), await call(() => document.querySelector("dialog[open] h2").textContent), (await asked()).length], [[false, false], "Your CYFRs", asksBefore]);
   assert.equal(await call(() => document.activeElement === document.querySelector("dialog[open] .manage summary")), true, "the keyboard is on the three dots");
@@ -503,18 +540,13 @@ async function run(keep, pictures) {
   await says({ t: "ask", showing: { token: "ask", seq: 5, home: alice }, ask: "open_link", facts: [{ label: "Address", value: "example.com", untrusted: true }] });
   const stands = () => call(() => [...document.querySelectorAll("dialog[open]")].map((dialog) => [dialog.querySelector("h2").textContent, dialog.querySelectorAll("button:enabled").length]));
   // A browser closes a dialog at a second Escape whatever its page says.
-  for (let nth = 0; nth < 3; nth++) for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  for (let nth = 0; nth < 3; nth++) await escape();
   await sleep(50);
   assert.deepEqual([(await asked()).at(-1), await stands()], [["system_closed", { t: "closed", token: "ask" }], [["Open this in your browser?", 0]]]);
   await says({ t: "close", token: "ask", why: "answered" });
   assert.deepEqual(await stands(), []);
   step("a question that is closed before the host takes an answer stands until the host has it go");
 
-  /** What a page says of the passkey the system asks for stands above the system's window, and what can be pressed may lie under it. */
-  const saidAbove = async (what) => {
-    const ends = await call(() => Math.max(...[...document.querySelectorAll("dialog[open] :is(h1, h2, h3, p, dt, dd)")].filter((said) => said.checkVisibility() && said.textContent.trim() !== "").map((said) => said.getBoundingClientRect().bottom)));
-    assert.ok(ends > 0 && ends <= limits.passkey_room_px, `${what} ends at ${ends}`);
-  };
   const signIns = pages.filter(({ page }) => page.page === "sign_in");
   for (const [nth, { page: signIn }] of signIns.entries()) {
     const token = `sign-in-${nth}`;
@@ -582,12 +614,6 @@ async function run(keep, pictures) {
   await opens("secret", "Add a credential");
   await fills("Name", "Mine");
   const typed = (await asked()).length;
-  const presses = (type, autoRepeat = false) => page.devtools("Input.dispatchKeyEvent", { type, autoRepeat, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-  const escape = async () => {
-    await presses("keyDown");
-    await presses("keyUp");
-    await sleep(50);
-  };
   // Held for a second, and pressed twice at once: neither closes it.
   await presses("keyDown");
   for (let nth = 0; nth < 20; nth++) await presses("keyDown", true).then(() => sleep(50));

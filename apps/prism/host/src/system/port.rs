@@ -406,6 +406,8 @@ mod tests {
             adds: false,
             adding: None,
             offered: None,
+            passkey: false,
+            confirms: None,
         };
         let told = [
             ToSystem::Page {

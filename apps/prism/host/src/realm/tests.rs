@@ -102,6 +102,8 @@ struct App {
     through: Vec<(String, ByLink)>,
     /// What passkey the system was asked for last.
     asked: Option<Ask>,
+    /// The page that stood there as it was.
+    asked_over: Json,
     /// The last link that was asked where it leads, and its number.
     leads: Option<(u64, PlainLink, TunnelKey)>,
     /// By which key each home is held to have to show itself.
@@ -176,6 +178,7 @@ impl App {
             pages: Vec::new(),
             through: Vec::new(),
             asked: None,
+            asked_over: Json::Null,
             leads: None,
             knows: Vec::new(),
             sent: ["alice", "bob", "carol"]
@@ -345,6 +348,7 @@ impl App {
                 }
                 Act::Ask(ask) => {
                     self.asked = Some(ask);
+                    self.asked_over = self.shown["page"].clone();
                     "ask".to_owned()
                 }
                 Act::Unask => "unask".to_owned(),
