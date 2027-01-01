@@ -58,6 +58,36 @@ fn made(acts: &[Act]) -> Option<u64> {
     })
 }
 
+/// The system may say that its person is there while it is told to ask no more.
+#[test]
+fn nothing_is_signed_once_the_program_ends() {
+    let settles = |app: &App| {
+        let sent = app.sent["alice"].iter();
+        sent.filter(|it| it["op"] == "system.settle").count()
+    };
+    for is_signed_before in [false, true] {
+        let mut app = App::live();
+        app.card("alice", &confirmation("alice", 1));
+        app.takes_up();
+        app.verdict("sign");
+        if is_signed_before {
+            app.attends();
+        }
+        app.did();
+        let now = app.now();
+        let acts = app.homes.signs_no_more(now);
+        app.done(acts);
+        if is_signed_before {
+            assert!(app.did().is_empty());
+        } else {
+            assert_eq!(app.did(), ["end prompt", "say \"not_answered\""]);
+            app.attends();
+            assert!(app.did().is_empty());
+        }
+        assert_eq!(settles(&app), usize::from(is_signed_before));
+    }
+}
+
 fn says(leaving: &str, homes: &[&str]) -> Json {
     json!({"page": "unsent", "leaving": leaving, "homes": homes})
 }

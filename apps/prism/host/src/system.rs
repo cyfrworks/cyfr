@@ -2135,8 +2135,9 @@ impl Surface {
         self.advance(now)
     }
 
-    /// Nobody can sign any more, since the device or its key is locked. A
-    /// decision is over by that and nothing is signed: its card is shown again.
+    /// Nobody can sign any more, since the device or its key is locked or the
+    /// program ends. A decision is over by that and nothing is signed: its card
+    /// is shown again.
     pub fn undecided(&mut self, now: Steady) -> Vec<Act> {
         let decides = |shown: &mut Shown| matches!(shown.stage, Stage::Deciding(_));
         let Some(shown) = self.shown.take_if(decides) else {

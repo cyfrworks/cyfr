@@ -385,11 +385,27 @@ impl Shell {
 
     /// The program ends: its person quit, or was told why there is no window.
     pub fn quit(&self, code: i32) {
-        self.quit.store(true, Ordering::Release);
+        // Whatever the system says from now on meets no decision.
+        self.with(Homes::signs_no_more);
         notice::ends();
         #[cfg(target_os = "linux")]
         self.app.state::<crate::sandbox::Sandbox>().is_well();
-        self.app.exit(code);
+        let ends = move |app: &AppHandle| {
+            app.state::<Self>().quit.store(true, Ordering::Release);
+            app.exit(code);
+        };
+        // Windows leaves a question on the screen whose program is gone. It is
+        // seen to its end first, which takes the thread of the windows.
+        #[cfg(windows)]
+        {
+            let app = self.app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                prism_platform::asks_no_more();
+                ends(&app);
+            });
+        }
+        #[cfg(not(windows))]
+        ends(&self.app);
     }
 
     /// Ends the program, for the one that is in its place now to begin.
