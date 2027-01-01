@@ -18,9 +18,12 @@ jobs:
           t() { timeout 200 cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism-platform --lib presence 2>&1 | grep -E "^test |panicked|never|left:|right:|has been running|waited|no longer|test result|^error" || echo "not through"; }
           echo "== as it is"; for n in 1 2 3; do t; done
           p() { cp keep/question.rs keep/prompts.rs $D/; python -c "import sys; p=sys.argv[1]; s=open(p,encoding='utf8').read(); assert s.count(sys.argv[2]) == 1; open(p,'w',encoding='utf8',newline='').write(s.replace(sys.argv[2],sys.argv[3]))" "$D/$2" "$3" "$4"; echo "== planted: $1"; t; }
-          p "closed once alone" question.rs "            desk.closes(said);" "            if until - Instant::now() > D::GIVEN_UP - AGAIN / 2 { desk.closes(said); }"
+          p "closed once alone" question.rs "            desk.closes(said);" "            if left == D::GIVEN_UP { desk.closes(said); }"
           p "the next does not wait" question.rs "let _one = held(&line.one);" ""
-          p "never given up" question.rs " && Instant::now() < until {" " && until > Instant::now() - D::GIVEN_UP * 1000 {"
+          p "never given up" question.rs "left = left.saturating_sub(began.elapsed().min(D::GIVEN_UP / 3));" "left = left.saturating_sub(began.elapsed().min(D::GIVEN_UP / 3000));"
+          p "a sleep takes of its time" question.rs "began.elapsed().min(D::GIVEN_UP / 3)" "began.elapsed()"
+          p "its window is not given back" question.rs "            takes_presses(window);" "            let _ = takes_presses;"
+          p "its window is given back at once" question.rs "        let mut left = D::GIVEN_UP;" "        takes_presses(window); let mut left = D::GIVEN_UP;"
           p "the time it is heard of" question.rs "its.answers(answer.map(|()| now));" "let _ = now; its.answers(answer.map(|()| clock.now().steady));"
           p "asked though taken back" question.rs "if self.answer().is_some() || line" "if line"
           p "the end takes nothing back" question.rs "            question.takes_back();" "            drop(question);"
