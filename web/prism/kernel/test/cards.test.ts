@@ -130,8 +130,8 @@ test("the key that removes a device says which, by a name that is one name there
   const { layer, dialog } = layered();
   const name = `” and allow it. “${"m".repeat(40)}`;
   layer.take({ ...checklist, device: { key: "sha256:96aad24ea69f89ca", name } });
-  assert.match(dialog.querySelectorAll("button")[1]?.textContent ?? "", /^Remove “' and allow it\. 'm+…”$/);
-  assert.equal(dialog.querySelectorAll("button")[1]?.textContent.length, "Remove “”".length + 32);
+  assert.match(dialog.querySelectorAll("button")[1]?.textContent ?? "", /^Remove “' and allow it\. 'm*…”$/);
+  assert.equal(dialog.querySelectorAll("button")[1]?.textContent.length, "Remove “”".length + 20);
 });
 
 test("the device that news tells of is removed from there, by a signature that is asked next", async () => {

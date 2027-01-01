@@ -261,7 +261,7 @@ test("whoever removed a device hears where else one that is lost has to be shut 
   const device = "sha256:4985612640f088a1ffffffffffffffffffffffffffffffffffffffffffffffff";
   const done = { op: "pairing.remove", args: { device }, title: "Remove this device", ok: { removed: { device } } };
   const { form, press, answered, says, token } = await opened("security", { more: { done } });
-  const words = /It opens this CYFR no moreIs it lost, or in other hands\? Then shut it out everywhere:At accounts\.example, under “Your devices”, remove 4985 6126 40f0 88a1 too\. It then opens none of your CYFRs, usually within five minutes\.Sign it out of your Google or Apple account or password manager\. Your passkey may be in there, and would let it in again\./;
+  const words = /That device opens this CYFR no moreIs it lost, or in other hands\? Then shut it out everywhere:At accounts\.example, under “Your devices”, remove 4985 6126 40f0 88a1 too\. It then opens none of your CYFRs, usually within five minutes\.Sign it out of your Google or Apple account or password manager\. Your passkey may be in there, and would let it in again\./;
   assert.match(form().textContent, words);
   await press("Open “Your devices”");
   const visit = answered.at(-1)!;

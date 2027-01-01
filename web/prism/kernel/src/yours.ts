@@ -290,7 +290,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
       return { ...kept, address: sent };
     }
     const link = address({ required: "", placeholder: "https://…", ...(said ? { "aria-invalid": "true" } : {}) }, "Link");
-    void form.ask("Add a CYFR", page.offered && !said ? "You opened a link to a CYFR. Add it if you know who sent it." : "Paste the link you were given.", [link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "add", sends: "Add", closes: "Close", above: [aqua(), ...whom], below: [...(said ? [trouble(said)] : page.offered ? [] : [el("p", { class: "whom" }, IN_ALREADY)]), ...back, ways, ...out] });
+    void form.ask("Add a CYFR", page.offered && !said ? "You opened a link to a CYFR. Add it if you know who sent it." : "Paste the link you were given.", [link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "add", sends: "Add", closes: "Close", above: [aqua(), ...whom], below: [...(said ? [trouble(said)] : page.offered ? [] : [el("p", { class: "hint" }, IN_ALREADY)]), ...back, ways, ...out] });
     return { ...kept, address: link };
   }
 

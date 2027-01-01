@@ -98,7 +98,7 @@ export function howEnded({ state, verdict, answered_on: on, undone }: Pick<Card,
 const GOES = "Press Cancel again to throw away what you filled in.";
 
 /** The most letters of a name that stand on a key. */
-const MOST_ON_A_KEY = 32;
+const MOST_ON_A_KEY = 20;
 /** What is said of a card that is asked in the place of one that was signed. */
 const CHANGED = "Nothing was done: this request changed since you signed, or timed out. Here is how it stands now.";
 

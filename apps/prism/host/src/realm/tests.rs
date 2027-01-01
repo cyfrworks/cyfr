@@ -335,7 +335,14 @@ impl App {
                 Act::Save { name, .. } => format!("save {name}"),
                 Act::Write { bytes, .. } => format!("write {}", bytes.escape_ascii()),
                 Act::Pick { accept, many, .. } => format!("pick {accept:?} {many}"),
-                Act::Browse { page, .. } => format!("browse {}", page.as_str()),
+                Act::Browse { asker, page } => {
+                    // What the application asked for is answered by its test.
+                    if matches!(asker, Asker::Form(_)) {
+                        let acts = self.homes.replied(asker, Ok(Reply::Opened));
+                        self.done(acts);
+                    }
+                    format!("browse {}", page.as_str())
+                }
                 Act::Unread(unread) => format!("unread {unread}"),
                 Act::Calls(what) => {
                     self.called.push(what);

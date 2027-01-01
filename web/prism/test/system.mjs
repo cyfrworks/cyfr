@@ -79,6 +79,8 @@ async function run(keep, pictures) {
       const dialog = [...document.querySelectorAll("dialog")].find(({ open }) => open);
       return [dialog.offsetWidth, dialog.offsetHeight, dialog.scrollWidth <= dialog.clientWidth];
     }), [WINDOW.width, WINDOW.height, true], name);
+    // Its answers stand at its right, and what is too wide there would go out at the left, where nothing scrolls to it.
+    assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] .answers button")].filter((made) => made.checkVisibility() && made.getBoundingClientRect().left < 0).map((made) => made.textContent)), [], name);
     // A row's keys stand on one line, however many they are: none is left alone under the others. So do those of a CYFR in the list.
     assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] .row, dialog[open] .cyfr .beside")].filter((row) => new Set([...row.querySelectorAll(row.matches(".beside") ? ":scope > button" : "button")].map((made) => Math.round(made.getBoundingClientRect().top))).size > 1).map((row) => row.innerText)), [], name);
     if (!pictures) return;
@@ -616,7 +618,8 @@ async function run(keep, pictures) {
   await arms("removed");
   await picture("removed");
   const { card: news } = steps.find(({ card }) => card?.device);
-  await says({ t: "card", showing: { token: "news", seq: 33, home: alice }, card: news });
+  // The key that removes the device has its name, however long that is.
+  await says({ t: "card", showing: { token: "news", seq: 33, home: alice }, card: { ...news, device: { ...news.device, name: "m".repeat(64) } } });
   await arms("news");
   await picture("news");
   step("each of the kernel's forms fits the app's window");

@@ -679,7 +679,7 @@ export class Forms extends FormDialog {
       ...(accounts ? [`At ${accounts}, under “Your devices”, remove ${codeOf(kid)} too. It then opens none of your CYFRs, usually within five minutes.`] : []),
       "Sign it out of your Google or Apple account or password manager. Your passkey may be in there, and would let it in again.",
     ];
-    void this.ask("It opens this CYFR no more", "Is it lost, or in other hands? Then shut it out everywhere:", [el("ol", {}, ...steps.map((step) => el("li", {}, step)))], undefined, { next: accounts ? ["Open “Your devices”", () => this.home.devices()] : undefined });
+    void this.ask("That device opens this CYFR no more", "Is it lost, or in other hands? Then shut it out everywhere:", [el("ol", {}, ...steps.map((step) => el("li", {}, step)))], undefined, { next: accounts ? ["Open “Your devices”", () => this.home.devices()] : undefined });
   }
 
   /** The key that copies `text`, which its page shows this once, as what there is to do after that. What was copied is said of the page it was pressed on: another that is open by then is told nothing of it. */
