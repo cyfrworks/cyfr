@@ -579,14 +579,16 @@ async fn devices_are_told_a_new_link_before_the_old_one_ends() {
             later: usize::from(has_address),
             by_hand: usize::from(!has_address),
         };
-        // That she had the last one says nothing of this one, nor does it take
-        // anything back where she says so by a slower channel.
+        // That they had the last one says nothing of this one, nor does it take
+        // anything back where she says so by a slower channel. His says no more.
         let had = ways.told().await.unwrap().at;
         devices.has_ways(&device, had);
+        devices.has_ways(&his.caller, had);
         let says = async {
             changed.changed().await.unwrap();
             devices.has_ways(&device, ways.told().await.unwrap().at);
             devices.has_ways(&device, had);
+            devices.has_ways(&his.caller, had);
             // Nothing is to come but the end of the wait for his.
             tokio::time::pause();
             tokio::time::Instant::now()
