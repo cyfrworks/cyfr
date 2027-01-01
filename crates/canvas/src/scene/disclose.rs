@@ -2,25 +2,28 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a batch would put in front of others, written out for the one card
-//! its person is asked on: each operation as it was given, with the node, the
-//! kind and the name it is of, and everything that follows from it. Nothing
-//! of it is counted in place of being shown.
+//! its person is asked on: each operation in words, with the node, the kind and
+//! the name it is of, every property it gives, and everything that follows from
+//! it. Nothing of it is counted in place of being shown, or left out of it: the
+//! operation can be read back from its line.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
+use prima::Operation;
 use prima::canvas::NodeId;
 use sanctum::cards::{Fact, FactKind};
-use serde_json::Value as Json;
+use serde_json::{Map, Value as Json};
 
-use crate::ops::canvas::{Bring, Media, Op};
+use crate::ops::canvas::{Bring, CanvasApply, Media, Op};
 use crate::scene::batch::Done;
 use crate::scene::check::Checked;
 use crate::scene::doc::{Asset, Node};
-use crate::scene::{kinds, view};
+use crate::scene::kinds;
 
 /// The most characters one fact of a card shows.
 const PIECE: usize = 512;
-const LABEL: &str = "Draws";
+const LABEL: &str = "On the canvas";
 
 /// One line for each operation of `batch` and each thing that follows from
 /// it, in that order. `brought` are the files it brings in, in its order.
@@ -41,23 +44,28 @@ pub(crate) fn lines(batch: &Checked, done: &Done, brought: &[Asset]) -> Vec<Stri
         lines.push(match op {
             Op::Add(add) => {
                 said.insert((add.node.clone(), String::new()));
-                format!("add {}", whole["add"])
+                let (kind, own) = of_kind(&whole["add"]["is"]);
+                let gives = gives(own, &whole["add"]);
+                format!("add {} ({}){gives}", add.node, in_words(kind))
             }
             Op::Set(set) => {
                 said.extend(written(&set.node, &whole["set"]));
-                format!(
-                    "set {} {}",
-                    called(&set.node, stood(&set.node)),
-                    whole["set"]
-                )
+                let (kind, own) = of_kind(&whole["set"]["to"]);
+                let gives = gives(own, &whole["set"]);
+                // One that the same batch takes away again is known by this alone.
+                let named = match stood(&set.node) {
+                    None if !kind.is_empty() => format!("{} ({})", set.node, in_words(kind)),
+                    node => called(&set.node, node),
+                };
+                format!("change {named}{gives}")
             }
             Op::Place(place) => {
-                let named = called(&place.node, stood(&place.node));
-                format!("place {named} {}", whole["place"])
+                let gives = gives(None, &whole["place"]);
+                format!("move {}{gives}", called(&place.node, stood(&place.node)))
             }
             Op::Remove(id) => format!("remove {}", called(id, stood(id))),
-            Op::Bring(bring) => brings(bring, &whole["bring"], brought.next()),
-            Op::Undo(undone) => format!("undo {undone}"),
+            Op::Bring(bring) => brings(bring, brought.next()),
+            Op::Undo(undone) => format!("undo what was done at revision {undone}"),
         });
     }
     let is_undo = matches!(batch.ops(), [Op::Undo(_)]);
@@ -81,15 +89,13 @@ pub(crate) fn lines(batch: &Checked, done: &Done, brought: &[Asset]) -> Vec<Stri
                 let inside = now.inside.as_ref().map(|it| format!(" inside {it}"));
                 let inside = inside.unwrap_or_default();
                 let named = called(id.as_str(), Some(now));
-                lines.push(format!(
-                    "bring back {named}{inside} {}",
-                    view::props_as_json(now)
-                ));
+                let gives = gives(Some(now.props()), &Json::Null);
+                lines.push(format!("bring back {named}{inside}{gives}"));
             }
             (Some(was), Some(now)) => {
                 if is_undo && was.inside != now.inside {
-                    let inside = now.inside.as_ref().map_or("the board", NodeId::as_str);
-                    lines.push(format!("put {id} back inside {inside}"));
+                    let inside = now.inside.as_ref().map_or("the canvas", NodeId::as_str);
+                    lines.push(format!("put {id} back into {inside}"));
                 }
                 lines.extend(others(was, now, is_said));
             }
@@ -104,12 +110,17 @@ fn others(was: &Node, now: &Node, is_said: impl Fn(&str) -> bool) -> Vec<String>
     let mut lines = Vec::new();
     for (what, value) in kinds::each(now.props()) {
         if was.value(&what) != Some(value) && !is_said(&what) {
-            lines.push(format!("also set {} {what} to {value}", now.id));
+            let value = worded(name_of(&what), value);
+            lines.push(format!(
+                "also change {}: {}: {value}",
+                now.id,
+                property(&what)
+            ));
         }
     }
     for (what, _) in kinds::each(was.props()) {
         if now.value(&what).is_none() && !is_said(&what) {
-            lines.push(format!("also take {what} out of {}", now.id));
+            lines.push(format!("also clear {} of {}", property(&what), now.id));
         }
     }
     lines
@@ -148,34 +159,128 @@ fn called(id: &str, node: Option<&Node>) -> String {
     format!("{id} ({}{name})", kinds::word(node.kind))
 }
 
+/// The kind of an item that is `is` something, and what that holds.
+fn of_kind(is: &Json) -> (&str, Option<&Map<String, Json>>) {
+    let held = is.as_object().and_then(|it| it.iter().next());
+    held.map_or(("", None), |(kind, own)| (kind, own.as_object()))
+}
+
+/// Every property an item is given by the operation `whole`, each with its value:
+/// those of its kind, and then those that any item has.
+fn gives(own: Option<&Map<String, Json>>, whole: &Json) -> String {
+    let every = whole.as_object().into_iter().flatten();
+    let every = every.filter(|(name, _)| !matches!(name.as_str(), "node" | "is" | "to"));
+    let all: Vec<_> = own.into_iter().flatten().chain(every).map(member).collect();
+    if all.is_empty() {
+        return String::new();
+    }
+    format!(": {}", all.join(", "))
+}
+
+fn member((name, value): (&String, &Json)) -> String {
+    format!("{}: {}", in_words(name), worded(name, value))
+}
+
+/// The word of a property, a kind or one of a few values, as it is read.
+fn in_words(word: &str) -> String {
+    word.replace('_', " ")
+}
+
+/// The name of the property `what`, without which entry of it that is.
+fn name_of(what: &str) -> &str {
+    what.split_once('.').map_or(what, |(name, _)| name)
+}
+
+/// The property `what`, which names the entry of a list after a dot.
+fn property(what: &str) -> String {
+    match what.split_once('.') {
+        None => in_words(what),
+        Some((name, entry)) => format!("{} {}", in_words(name), Json::from(entry)),
+    }
+}
+
+/// The properties that are one of a few values, with those, as the catalog has
+/// them: such a value is the canvas's own word.
+static FEW: LazyLock<BTreeMap<String, BTreeSet<String>>> = LazyLock::new(|| {
+    fn finds(schema: &Json, few: &mut BTreeMap<String, BTreeSet<String>>) {
+        let properties = schema.get("properties").and_then(Json::as_object);
+        for (name, kind) in properties.into_iter().flatten() {
+            let values = kind.get("enum").and_then(Json::as_array);
+            let values = values.into_iter().flatten().filter_map(Json::as_str);
+            let values: Vec<_> = values.map(str::to_owned).collect();
+            if !values.is_empty() {
+                few.entry(name.clone()).or_default().extend(values);
+            }
+        }
+        match schema {
+            Json::Object(held) => held.values().for_each(|it| finds(it, few)),
+            Json::Array(held) => held.iter().for_each(|it| finds(it, few)),
+            Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
+        }
+    }
+    let mut few = BTreeMap::new();
+    let schema = CanvasApply::DECL.args_schema.unwrap_or_default();
+    finds(&serde_json::from_str(schema).unwrap_or_default(), &mut few);
+    few
+});
+
+/// Whether `value` is one of a few that the property `name` takes.
+pub(crate) fn is_word(name: &str, value: &str) -> bool {
+    FEW.get(name).is_some_and(|few| few.contains(value))
+}
+
+/// What the property `name` is given. A text stands between quotes, so that
+/// nobody's words read as the card's. Whatever holds others is in brackets.
+fn worded(name: &str, value: &Json) -> String {
+    match value {
+        Json::Null => "nothing".to_owned(),
+        Json::Bool(yes) => if *yes { "yes" } else { "no" }.to_owned(),
+        Json::String(what) if name == "without" => property(what),
+        Json::String(word) if is_word(name, word) => in_words(word),
+        Json::Number(_) | Json::String(_) => value.to_string(),
+        Json::Array(items) if items.is_empty() => "none".to_owned(),
+        Json::Array(items) => {
+            let items: Vec<_> = items.iter().map(|it| worded(name, it)).collect();
+            format!("({})", items.join(", "))
+        }
+        Json::Object(held) => {
+            let held: Vec<_> = held.iter().map(member).collect();
+            format!("({})", held.join(", "))
+        }
+    }
+}
+
 const fn media(media: Media) -> &'static str {
     match media {
-        Media::Glb => "glb",
-        Media::Vrm => "vrm",
-        Media::Png => "png",
-        Media::Jpeg => "jpeg",
-        Media::Webp => "webp",
-        Media::Ktx2 => "ktx2",
+        Media::Glb => "a 3D model (GLB)",
+        Media::Vrm => "an avatar (VRM)",
+        Media::Png => "a picture (PNG)",
+        Media::Jpeg => "a picture (JPEG)",
+        Media::Webp => "a picture (WebP)",
+        Media::Ktx2 => "a texture (KTX2)",
     }
 }
 
 /// A file by all that is known of it but what it looks like: its path, its
 /// kind, its size, its hash, how large its picture is, and what every part
 /// and movement of it is called.
-fn brings(bring: &Bring, whole: &Json, asset: Option<&Asset>) -> String {
+fn brings(bring: &Bring, asset: Option<&Asset>) -> String {
+    let Bring {
+        asset: id,
+        file,
+        seen,
+    } = bring;
+    let file = Json::from(&**file);
+    let mut line = format!("bring in your file {file} at revision {seen} as {id}");
     let Some(asset) = asset else {
-        return format!("bring {} {whole}", bring.asset);
+        return line;
     };
-    let mut line = format!(
-        "bring {whole} which is {} of {} bytes, {}",
-        media(asset.media),
-        asset.size,
-        asset.blob
-    );
+    let (media, size, blob) = (media(asset.media), asset.size, asset.blob);
+    line.push_str(&format!(": {media} of {size} bytes, {blob}"));
     if let Some((width, height)) = asset.edges {
         line.push_str(&format!(", {width} by {height} pixels"));
     }
-    let names = |names: Vec<&str>| Json::from(names).to_string();
+    let names = |names: Vec<&str>| worded("", &Json::from(names));
     if let Some(model) = &asset.model {
         let parts = asset.parts.iter();
         let parts = parts.filter_map(|at| asset.names().part(at)).collect();
