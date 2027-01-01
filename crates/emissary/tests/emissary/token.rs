@@ -203,6 +203,7 @@ async fn what_is_asked_each_time_is_allowed_by_no_chat_and_denied_by_any() {
             path: "data/notes/a.md".to_owned(),
             action: StorageAction::Delete,
             declared: "data/notes/".to_owned(),
+            writes: None,
         },
         operation("feed.delete"),
         operation("schedule.delete"),

@@ -412,6 +412,8 @@ pub enum Bound {
     Most(Measure, i128),
     /// A document that is no object.
     NotObject,
+    /// A text with a character that no bytes are written in.
+    NotBase64url,
     /// Neither visible message text nor an attachment.
     MessageEmpty,
 }
@@ -562,6 +564,23 @@ pub fn check_text(
         count(text.chars().count()),
         (count(min), count(max)),
     )
+}
+
+/// The bounds of a text that is bytes, written in base64url: none of its characters
+/// is another than those are written in.
+pub fn check_base64url(
+    field: &'static str,
+    text: &str,
+    min: usize,
+    max: usize,
+) -> Result<(), OutOfBounds> {
+    check_text(field, text, min, max)?;
+    let is_one = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+    if text.bytes().all(is_one) {
+        Ok(())
+    } else {
+        Err(OutOfBounds::of(field, Bound::NotBase64url))
+    }
 }
 
 /// Whether a message has a code point outside its declared blank ranges.
@@ -1123,6 +1142,20 @@ mod tests {
                 ..OutOfBounds::of("a", rule)
             };
             assert_eq!(each(&items), Err(out));
+        }
+        let encoded = |text| check_base64url("a", text, 1, 4);
+        assert_eq!(encoded("aZ-_"), Ok(()));
+        assert_eq!(encoded("").unwrap_err().rule, Bound::Least(Characters, 1));
+        assert_eq!(
+            encoded("a1b2c").unwrap_err().rule,
+            Bound::Most(Characters, 4)
+        );
+        for text in ["a+", "a/", "a=", "a b", "é", "\0"] {
+            assert_eq!(
+                encoded(text).unwrap_err().rule,
+                Bound::NotBase64url,
+                "{text}"
+            );
         }
         let check = |text| check_document("a", &Document::parse(text).unwrap(), 8);
         assert_eq!(check(r#"{"a":10}"#), Ok(()));

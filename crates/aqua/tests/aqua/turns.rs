@@ -246,6 +246,7 @@ async fn writes(
     use opus::ops::FileWrite;
     use opus::ops::file::FileWriteAnswer;
     use sanctum::asking::{About, Doing, Leave};
+    use sanctum::writes::{There, Writes};
     let home = sanctum.clone();
     let asks = move |call: sanctum::Admitted<FileWrite>| -> BoxFuture<'static, _> {
         Box::pin(async move {
@@ -259,6 +260,7 @@ async fn writes(
                         path,
                         action: sanctum::cards::StorageAction::Write,
                         folder: "notes/".to_owned(),
+                        writes: Some(Writes::all(b"", There::Nothing, "not text")),
                     },
                     facts: Vec::new(),
                 };

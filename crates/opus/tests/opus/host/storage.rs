@@ -26,7 +26,7 @@ use tokio::sync::oneshot;
 use super::children::guest;
 use super::questions::left;
 use super::*;
-use crate::support::{Folder, Served};
+use crate::support::{Folder, Served, raised};
 
 const KEEPER: &str = "r:local.keeper";
 
@@ -347,29 +347,53 @@ async fn an_outage_after_a_yes_was_used_up_has_failed() {
     assert_eq!(home.run(run).await.unwrap().uncertain_posts, []);
 }
 
+/// Does `spoils` to each file below `folder`, and says how many.
+fn each(folder: &Path, spoils: fn(&Path)) -> usize {
+    let items = std::fs::read_dir(folder).unwrap().map(Result::unwrap);
+    let spoilt = items.map(|item| {
+        if item.file_type().unwrap().is_dir() {
+            return each(&item.path(), spoils);
+        }
+        spoils(&item.path());
+        1
+    });
+    spoilt.sum()
+}
+
+const GONE: fn(&Path) = |file| std::fs::remove_file(file).unwrap();
+/// It is there, and no read of it comes to anything.
+const UNREADABLE: fn(&Path) = |file| {
+    GONE(file);
+    std::fs::create_dir(file).unwrap();
+};
+
+/// What takes the place of a file whose bytes do not come is asked about, and says
+/// that they did not. Its person's yes has it written.
+#[tokio::test]
+async fn a_file_that_cannot_be_read_is_written_over_by_whoever_is_allowed() {
+    for spoils in [GONE, UNREADABLE] {
+        let folder = Folder::new();
+        let path = "data/one.txt";
+        let (home, mut worker, browser) = live_keeper(&folder).await;
+        let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+        puts(&home, &browser, path, "one").await;
+        assert!(each(&folder.join("blobs"), spoils) > 0);
+        let over = brings(1, "write", path, b"two");
+        let card = asks(&home, run, &mut runner, &over).await;
+        let says = "The file that is there now couldn't be read, so it isn't shown. \
+                    There is no line break at its end.";
+        let shown = json!({ "beside": says, "parts": [part("new", "two")] });
+        assert_eq!(leaves(&home, &browser, card).await, shown);
+        allows(&home, &browser, card, "allow_once").await;
+        runner.call(Callback::Storage, &over).await.ok();
+    }
+}
+
 /// A file whose bytes are gone from the disk, or cannot be read from it, is no
 /// store that is busy: what reads it, an append behind it too, was begun and
 /// failed, and is not told as one to make again. What reads no bytes goes on.
 #[tokio::test]
 async fn what_reads_bytes_that_do_not_come_has_failed_and_was_not_refused() {
-    // Does `spoils` to each file below `folder`, and says how many.
-    fn each(folder: &Path, spoils: fn(&Path)) -> usize {
-        let items = std::fs::read_dir(folder).unwrap().map(Result::unwrap);
-        let spoilt = items.map(|item| {
-            if item.file_type().unwrap().is_dir() {
-                return each(&item.path(), spoils);
-            }
-            spoils(&item.path());
-            1
-        });
-        spoilt.sum()
-    }
-    const GONE: fn(&Path) = |file| std::fs::remove_file(file).unwrap();
-    // It is there, and no read of it comes to anything.
-    const UNREADABLE: fn(&Path) = |file| {
-        GONE(file);
-        std::fs::create_dir(file).unwrap();
-    };
     for (spoils, told) in [
         (GONE, "What was stored couldn't be read."),
         (
@@ -816,6 +840,234 @@ async fn a_write_is_over_the_file_its_person_was_asked_about() {
     allows(&home, &browser, card, "allow_once").await;
     runner.call(Callback::Storage, &adds).await.ok();
     assert_eq!(size(), "7");
+}
+
+/// What `card` shows its person that a run would leave in a file.
+async fn leaves(home: &Home, browser: &Caller, card: CardId) -> serde_json::Value {
+    json!(raised(&home.sanctum, browser, card).await.writes)
+}
+
+fn part(is: &str, text: &str) -> serde_json::Value {
+    json!({ "is": is, "text": text })
+}
+
+/// What a run writes is read on its card, whichever way it writes, beside what is
+/// there as it is asked. It is there for as long as that waits. The run is told
+/// nothing of what is there, and has not read it.
+#[tokio::test]
+async fn what_a_run_writes_is_read_on_its_card_while_that_waits() {
+    let folder = Folder::new();
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let path = "data/notes/a.md";
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
+    puts(&home, &browser, path, "call Tomas\npay\n").await;
+    let drew = format!("UPDATE opus_files SET source_scopes = '[\"{studio}\"]'");
+    by_hand(&folder, &drew);
+
+    let over = |ask_no: u64| brings(ask_no, "write", path, b"call Ann\npay\n");
+    let card = asks(&home, run, &mut runner, &over(1)).await;
+    let changes = |was: &str| json!({ "parts": [part("gone", was), part("new", "call Ann"), part("same", "pay")] });
+    let shown = leaves(&home, &browser, card).await;
+    assert_eq!(shown, changes("call Tomas"));
+    says(&home, &browser, card, "deny").await.unwrap();
+    home.settle(card, false).await;
+    let denied = runner.call(Callback::Storage, &over(1)).await;
+    assert_eq!(denied.refused().0, "line_denied");
+    let read = home.run(run).await.unwrap().read_scopes;
+    assert!(!read.contains(&studio), "{read:?}");
+
+    let adds = brings(2, "append", path, b"and then rest\n");
+    let card = asks(&home, run, &mut runner, &adds).await;
+    // Of what is added nothing is read that stands before it.
+    let beside = "Added at the end of the file, whatever it holds by then.";
+    let behind = json!({ "beside": beside, "parts": [part("new", "and then rest")] });
+    assert_eq!(leaves(&home, &browser, card).await, behind);
+    says(&home, &browser, card, "deny").await.unwrap();
+    home.settle(card, false).await;
+    let denied = runner.call(Callback::Storage, &adds).await;
+    assert_eq!(denied.refused().0, "line_denied");
+
+    // Another that was saved meanwhile is another question, which shows that.
+    let card = asks(&home, run, &mut runner, &over(3)).await;
+    puts(&home, &browser, path, "call Sam\npay\n").await;
+    allows(&home, &browser, card, "allow_once").await;
+    let again = asks(&home, run, &mut runner, &over(3)).await;
+    assert_ne!(again, card);
+    let shown = leaves(&home, &browser, again).await;
+    assert_eq!(shown, changes("call Sam"));
+    says(&home, &browser, again, "deny").await.unwrap();
+    home.settle(again, false).await;
+    let denied = runner.call(Callback::Storage, &over(3)).await;
+    assert_eq!(denied.refused().0, "line_denied");
+
+    reads(&home, &browser, (run, &mut runner), path).await;
+    let its = replaces(4, path, b"call Sam\npay\n", b"call Ann\npay\n");
+    let card = asks(&home, run, &mut runner, &its).await;
+    let shown = leaves(&home, &browser, card).await;
+    assert_eq!(shown, changes("call Sam"));
+    says(&home, &browser, card, "deny").await.unwrap();
+    home.settle(card, false).await;
+    home.closes().await;
+    for written in ["call Ann", "and then rest"] {
+        assert_eq!(super::cards::has(&folder, written), Vec::<String>::new());
+    }
+}
+
+/// What is compared is the very file that its person is asked about: where another is
+/// saved between the two, that is read and compared.
+#[tokio::test]
+async fn a_file_saved_while_it_is_compared_is_compared_as_it_was_saved() {
+    let folder = Folder::new();
+    let mut worker = Worker::serve();
+    let (hosts, custody) = (Hosts::default(), FakeCustody::default());
+    let (home, browser) = Home::within(&folder, &worker.runtime, hosts, custody).await;
+    holds_keeper(&home, &ALL).await;
+    let (path, papers) = ("data/notes/a.md", &home.papers);
+    papers.has(home.athanor, path, b"call Tomas\n", ScopeSet::new());
+    papers.has_once_shown(home.athanor, path, b"call Sam\n");
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let over = brings(1, "write", path, b"call Ann\n");
+    let card = asks(&home, run, &mut runner, &over).await;
+    let changes = json!({ "parts": [part("gone", "call Sam"), part("new", "call Ann")] });
+    assert_eq!(leaves(&home, &browser, card).await, changes);
+}
+
+/// What is there is read for a card that is raised and for nothing else. While that
+/// waits it is the card it was, a yes to it is used and nothing is read, and where its
+/// person always allows it nobody has to be shown anything, however often the file is
+/// another meanwhile.
+#[tokio::test]
+async fn what_is_there_is_read_for_a_card_and_for_nothing_else() {
+    let folder = Folder::new();
+    let mut worker = Worker::serve();
+    let (hosts, custody) = (Hosts::default(), FakeCustody::default());
+    let (home, browser) = Home::within(&folder, &worker.runtime, hosts, custody).await;
+    holds_keeper(&home, &ALL).await;
+    let (path, papers) = ("data/notes/a.md", &home.papers);
+    papers.has(home.athanor, path, b"theirs\n", ScopeSet::new());
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let over = |ask_no| brings(ask_no, "write", path, b"its own\n");
+    let card = asks(&home, run, &mut runner, &over(1)).await;
+    assert_eq!(papers.shown(), 1);
+    let waits = runner.call(Callback::Storage, &over(1)).await;
+    assert_eq!((waits.refused().0.as_str(), papers.shown()), ("asked", 1));
+    allows(&home, &browser, card, "allow_once").await;
+    runner.call(Callback::Storage, &over(1)).await.ok();
+    assert_eq!(papers.shown(), 1);
+
+    let card = asks(&home, run, &mut runner, &over(2)).await;
+    assert_eq!(papers.shown(), 2);
+    allows(&home, &browser, card, "allow_always").await;
+    papers.keeps_changing();
+    for write in [over(2), over(3), brings(4, "append", path, b"more\n")] {
+        runner.call(Callback::Storage, &write).await.ok();
+        assert_eq!(papers.shown(), 2);
+    }
+    // What is only added is asked about with nothing of what is there.
+    let adds = brings(5, "append", "data/one.txt", b"more\n");
+    asks(&home, run, &mut runner, &adds).await;
+    assert_eq!(papers.shown(), 2);
+}
+
+/// A write that is allowed is made over a file that somebody saves all the while.
+#[tokio::test]
+async fn an_allowed_write_is_made_whatever_is_saved_meanwhile() {
+    let folder = Folder::new();
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    let path = "data/notes/a.md";
+    puts(&home, &browser, path, "theirs").await;
+    let room = Room::of(&home).await;
+    room.is(1 << 20);
+    let home = home.held_to(room.clone());
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let over = |ask_no| brings(ask_no, "write", path, b"its own\n");
+    let card = asks(&home, run, &mut runner, &over(1)).await;
+    allows(&home, &browser, card, "allow_always").await;
+    let ((looks, looked), (go, goes)) = (oneshot::channel(), oneshot::channel());
+    room.slow.lock().unwrap().push_back((looks, goes));
+    let meanwhile = async {
+        looked.await.unwrap();
+        puts(&home, &browser, path, "theirs, longer").await;
+        go.send(()).unwrap();
+    };
+    let over = over(1);
+    let (told, ()) = tokio::join!(runner.call(Callback::Storage, &over), meanwhile);
+    let written = json!({ "path": path, "size": 8, "written": true });
+    assert_eq!(told.ok(), json_of(written));
+}
+
+/// A run that may only write is told the same of a file that is there, of none, and of
+/// one that somebody saves each time it is looked at, and has read none of them. Its
+/// person is asked in each case, and is told what is so.
+#[tokio::test]
+async fn a_run_that_may_only_write_learns_nothing_of_what_is_there() {
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
+    let path = "data/notes/a.md";
+    let over = brings(1, "write", path, b"its own\n");
+    let changing = "The file that is there now keeps changing, so it isn't shown.";
+    let mut told = Vec::new();
+    for (is_there, changes) in [(true, false), (false, false), (true, true)] {
+        let folder = Folder::new();
+        let mut worker = Worker::serve();
+        let (hosts, custody) = (Hosts::default(), FakeCustody::default());
+        let (home, browser) = Home::within(&folder, &worker.runtime, hosts, custody).await;
+        holds_keeper(&home, &["write"]).await;
+        if is_there {
+            let drew_on = ScopeSet::from_iter([studio]);
+            home.papers.has(home.athanor, path, b"theirs\n", drew_on);
+        }
+        if changes {
+            home.papers.keeps_changing();
+        }
+        let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+        let asked = runner.call(Callback::Storage, &over).await.refused();
+        let RunState::Parked(card) = home.run(run).await.unwrap().state else {
+            panic!("nobody was asked")
+        };
+        let shown = leaves(&home, &browser, card).await;
+        let parts = match (is_there, changes) {
+            (true, false) => json!([part("gone", "theirs"), part("new", "its own")]),
+            _ => json!([part("new", "its own")]),
+        };
+        assert_eq!(shown["parts"], parts);
+        assert_eq!(shown.get("beside"), changes.then_some(&json!(changing)));
+        allows(&home, &browser, card, "allow_always").await;
+        let written = runner.call(Callback::Storage, &over).await.ok();
+        told.push((asked, written));
+        let read = home.run(run).await.unwrap().read_scopes;
+        assert!(!read.contains(&studio), "{read:?}");
+    }
+    assert!(told[0] == told[1] && told[1] == told[2], "{told:?}");
+}
+
+/// A run that nobody watches is over as it asks. What it was to write is kept
+/// nowhere, and the next one, which writes something else there, is asked about on
+/// the card that waits.
+#[tokio::test]
+async fn what_a_run_nobody_watches_was_to_write_is_kept_nowhere() {
+    let folder = Folder::new();
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    for written in ["Tomas at nine", "Ann and Tomas at nine"] {
+        let who = (home.me, home.athanor);
+        let run = starts(&home.opus, who, Origin::Schedule, (KEEPER, "api#go"));
+        let run = run.await.unwrap();
+        let mut runner = attaches(&home, &mut worker).await;
+        let write = brings(1, "write", "data/notes/a.md", written.as_bytes());
+        let asked = runner.call(Callback::Storage, &write).await;
+        assert_eq!(asked.refused().0, "asked");
+        let lapsed = RunState::Ended(RunEnd::Lapsed);
+        assert_eq!(home.run(run).await.unwrap().state, lapsed);
+    }
+    let card = left(&home, &browser).await;
+    assert_eq!(json!(card.writes), json!(null));
+    let cards = read_by_hand(&folder, "SELECT 1 FROM sanctum_cards");
+    assert_eq!(cards.len(), 1);
+    home.closes().await;
+    assert_eq!(
+        super::cards::has(&folder, "Tomas at nine"),
+        Vec::<String>::new()
+    );
 }
 
 /// Its person lets it read what is under the same folder as `path`, now and

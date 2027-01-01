@@ -723,6 +723,12 @@ pub mod system {
         )]
         pub verdict: Option<Verdict>,
         pub verdicts: Vec<Verdict>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub writes: Option<::prima::json::Document>,
     }
     ::prima::object_only!(Card);
     impl ::std::fmt::Debug for Card {
@@ -780,13 +786,16 @@ pub mod system {
                 ::prima::op::check_text("sentence", value, 0, 400)?;
             }
             if let Some(value) = &self.signing {
-                ::prima::op::check_text("signing", value, 1, 16384)?;
+                ::prima::op::check_base64url("signing", value, 1, 16384)?;
             }
             ::prima::op::check_text("title", &self.title, 1, 300)?;
             if let Some(value) = &self.undone {
                 ::prima::op::check_text("undone", value, 1, 200)?;
             }
             ::prima::op::check_len("verdicts", self.verdicts.len(), 0, 6)?;
+            if let Some(value) = &self.writes {
+                ::prima::op::check_document("writes", value, 65536)?;
+            }
             Ok(())
         }
     }

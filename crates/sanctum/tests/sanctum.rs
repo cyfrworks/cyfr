@@ -973,6 +973,7 @@ fn every_kind() -> Vec<LineKind> {
             path: "data/a".to_owned(),
             action: StorageAction::Read,
             declared: "data/".to_owned(),
+            writes: None,
         },
         LineKind::Secret {
             need: "api_key".to_owned(),
