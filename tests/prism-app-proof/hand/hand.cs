@@ -137,14 +137,19 @@ static class Hand
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref Gui into);
     static void Press(int x, int y)
     {
-        var did = SetCursorPos(x, y);
-        mouse_event(1, 0, 0, 0, 0);
-        string At() { GetCursorPos(out var now); var on = WindowFromPoint(now); var kind = new StringBuilder(100); GetClassNameW(on, kind, 100); var info = new Gui { Size = Marshal.SizeOf<Gui>() }; GetWindowThreadProcessId(GetForegroundWindow(), out var id); var thread = GetWindowThreadProcessId(GetForegroundWindow(), out id); GetGUIThreadInfo(thread, ref info); return $"{now.X},{now.Y} on {kind} {on:x}, flags {info.Flags:x} capture {info.Capture:x} menu {info.Menu:x}"; }
-        var (one, two) = (At(), "");
-        if (Things("prism").Exists(it => it.Role == "menu item")) { Pictured(Path.Combine(Path.GetTempPath(), $"own-menu-{Environment.TickCount64}.png")); }
-        Thread.Sleep(100);
-        two = At();
-        Console.Error.WriteLine($"TRIAL press at {x},{y}: {did} {one}; then {two}");
+        // The pointer travels there, as a mouse has it do.
+        GetCursorPos(out var from);
+        var screen = System.Windows.Forms.SystemInformation.PrimaryMonitorSize;
+        const int Steps = 12;
+        for (var step = 1; step <= Steps; step++)
+        {
+            var (atX, atY) = (from.X + (x - from.X) * step / Steps, from.Y + (y - from.Y) * step / Steps);
+            mouse_event(0x8001, (atX * 65536 + screen.Width - 1) / screen.Width, (atY * 65536 + screen.Height - 1) / screen.Height, 0, 0);
+            Thread.Sleep(10);
+        }
+        Thread.Sleep(60);
+        GetCursorPos(out var now);
+        Console.Error.WriteLine($"TRIAL press at {x},{y}: from {from.X},{from.Y}, now {now.X},{now.Y}");
         mouse_event(2, 0, 0, 0, 0);
         Thread.Sleep(60);
         mouse_event(4, 0, 0, 0, 0);
