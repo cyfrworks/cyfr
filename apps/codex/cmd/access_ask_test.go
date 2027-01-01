@@ -352,7 +352,8 @@ func TestEnterKeepsTheDomainThatIs(t *testing.T) {
 // A domain asked for while another program holds port 80 or 443 says so
 // and offers the person's own proxy: yes makes that change, no changes
 // nothing. Confirmed by --yes it says so and goes on, as Docker decides.
-// CYFR's own Caddy on those ports is no such program.
+// CYFR's own Caddy on those ports is no such program. The private link comes with
+// either, as this CYFR has never started (defaultLink).
 func TestADomainWhosePortsAreTakenOffersTheProxy(t *testing.T) {
 	const said = "Port 443 is used by another program on this machine, and to serve a domain itself CYFR needs ports 80 and 443.\n"
 	for _, c := range []struct {
@@ -363,10 +364,10 @@ func TestADomainWhosePortsAreTakenOffersTheProxy(t *testing.T) {
 		said    bool
 		target  *access.Target
 	}{
-		{"a proxy of theirs", []string{"yes", "yes", "no"}, false, false, true, &access.Target{Browser: access.BrowserProxy, Domain: "cyfr.example.com", Hops: "1"}},
+		{"a proxy of theirs", []string{"yes", "yes", "no"}, false, false, true, &access.Target{Browser: access.BrowserProxy, Domain: "cyfr.example.com", Hops: "1", Link: access.LinkOn}},
 		{"something else", []string{"no"}, false, false, true, nil},
-		{"--yes", nil, true, false, true, &access.Target{Browser: access.BrowserDomain, Domain: "cyfr.example.com"}},
-		{"CYFR's own Caddy", []string{"yes"}, false, true, false, &access.Target{Browser: access.BrowserDomain, Domain: "cyfr.example.com"}},
+		{"--yes", nil, true, false, true, &access.Target{Browser: access.BrowserDomain, Domain: "cyfr.example.com", Link: access.LinkOn}},
+		{"CYFR's own Caddy", []string{"yes"}, false, true, false, &access.Target{Browser: access.BrowserDomain, Domain: "cyfr.example.com", Link: access.LinkOn}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newAccessProject(t)

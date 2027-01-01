@@ -156,7 +156,8 @@ func TestAccessShowsTheChangeAndSwitchesOnceConfirmed(t *testing.T) {
 
 // On a CYFR that never booted, no one is signed in or connected at the old
 // address: the preview lists nothing of it, and after the change the next
-// step is cyfr up and the setup link at the new address.
+// step is cyfr up and the setup link at the new address. The private link comes
+// with it, which the preview shows.
 func TestAccessListsNoConsequenceWhenNoOneIsSetUp(t *testing.T) {
 	s := newAccessProject(t)
 	s.addressChanges = []string{"Every browser signs in again.", "Update your OAuth apps."}
@@ -166,9 +167,11 @@ func TestAccessListsNoConsequenceWhenNoOneIsSetUp(t *testing.T) {
 	if err := runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, false, &out); err != nil {
 		t.Fatalf("cyfr access browser domain: %v\n%s", err, out.String())
 	}
-	want := "CYFR will be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.\n" +
+	const reached = "by the CYFR app, through its private link, and by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.\n"
+	want := "CYFR will be reached " + reached +
+		"  CYFR's private link: off → on\n" +
 		"Make this change? (yes/no) [no]: " +
-		"Done. CYFR is reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.\n" +
+		"Done. CYFR is reached " + reached +
 		addressShown(t, "https://cyfr.example.com") +
 		"Next: run cyfr up, which prints the link that sets up its first administrator.\n"
 	if out.String() != want {
@@ -775,6 +778,7 @@ func TestAccessTailnetServesAClosedHomeAgain(t *testing.T) {
 		t.Fatal("tailnet_https_off no longer says to run `cyfr access browser tailnet` again")
 	}
 	s := newAccessProject(t)
+	bootedHere(t)
 	s.joined[""] = access.Join{Name: "cyfr.tail1234.ts.net", NodeID: "nTESTNODE1CNTRL"}
 	if err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{}, true, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
