@@ -5082,9 +5082,20 @@ test("a turn that waits for its person says so, and is stopped only while it goe
   assert.deepEqual(stands(), [WAITS, true, false]);
   made.button("Hide messages").click();
   assert.equal(made.classed("pane-toggle")[0]?.getAttribute("title"), "Your Aqua is waiting for your answer");
-  // The answer takes it up.
-  kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 6);
+  // Another is asked meanwhile, and answered or not: that one waits still, and only what goes on is stopped.
+  made.classed("pane-toggle")[0]?.click();
+  kernel.says(THREAD, { turn: { id: "v", state: "working" } }, 7);
   assert.deepEqual(stands(), ["Your Aqua is working…", false, false]);
+  kernel.says(THREAD, { turn: { id: "v", state: "answered" } }, 9);
+  assert.deepEqual(stands(), [WAITS, true, false]);
+  kernel.says(THREAD, { turn: { id: "w", state: "failed", why: "told_to_wait" } }, 11);
+  assert.match(turn.textContent, /^Your Aqua could not answer\. .*Your Aqua is waiting for your answer\.Answer$/);
+  assert.equal(made.button("Stop").hidden, true);
+  // The answer takes it up, and once it is over nothing waits.
+  kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 12);
+  assert.deepEqual(stands(), ["Your Aqua is working…", false, false]);
+  kernel.says(THREAD, { turn: { id: "u", state: "answered" } }, 14);
+  assert.deepEqual(stands(), ["", true, true]);
 });
 
 test("each answer has the face of whoever gave it, and so has who is at work, with bubbles until they wait for their person", async () => {

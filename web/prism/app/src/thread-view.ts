@@ -163,7 +163,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** Whose face stands beside that: nobody's, where it is not known whose it is. */
   const faced = (item: Item, author: Author | undefined) => (signs(item, author) === "" ? undefined : people.faced(author, item.member));
   /** Who answers what was said here last. */
-  const answered = () => thread.state.turn?.member ?? "Your Aqua";
+  const answered = (turn = thread.state.turn) => turn?.member ?? "Your Aqua";
   /** The turn that failed for want of a key, and what was found then: where its model is asked and the keys that are shared with its person, where none of theirs goes there. Not found before it was looked for. */
   let keyless: { turn: string; found?: { asked: string; lent: Offered[] } | "none" } | undefined;
   /** Whether what is said of a turn is said anew as a name changes: it names whoever shares a key. */
@@ -484,9 +484,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     for (const way of [toggle, messagesTab]) {
       if (news) way.setAttribute("data-news", news);
       else way.removeAttribute("data-news");
-      unseen.of(way, news && NEWS[news](answered()));
+      unseen.of(way, news && NEWS[news](answered(thread.waits)));
     }
-    toggle.setAttribute("title", news ? NEWS[news](answered()) : (toggle.textContent ?? ""));
+    toggle.setAttribute("title", news ? NEWS[news](answered(thread.waits)) : (toggle.textContent ?? ""));
   }
 
   /** The messages may have come into sight or gone out of it: by a press, or because the window is a hand's now, or a desk's. */
@@ -914,8 +914,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // Where nothing is at fault, nothing says that they could not answer: neither while it is found out whether a key is shared with them.
     const unsaid = state.turn?.why === "key_missing" && failed === undefined;
     const did = failed?.whole ? failed.says : unsaid ? "" : [`${who} could not answer.`, failed?.says].filter(Boolean).join(" ");
-    const does = thread.waits ? `${NEWS.waiting(who)}.` : thread.working ? `${who} is working…` : state.turn?.state === "failed" ? did : "";
-    const isOnIt = thread.working || thread.waits;
+    // One that was answered since, or failed, takes nothing from what an older one waits for.
+    const { waits } = thread;
+    const does = [state.turn?.state === "failed" ? did : "", waits ? `${NEWS.waiting(answered(waits))}.` : thread.working ? `${who} is working…` : ""].filter(Boolean).join(" ");
+    const isOnIt = thread.working || waits !== undefined;
     const { asked } = desk;
     if (elsewhere?.of !== asked) attends(asked);
     // The list was read before the one it is with was retired, or brought back.
@@ -929,15 +931,15 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const noticeChanged = turnWords.textContent !== notice;
     if (noticeChanged) {
       turnWords.textContent = notice;
-      if (!asked) turnWay.replaceChildren(...(failed?.way ? [leads(failed.way)] : thread.waits ? [answers()] : []));
+      if (!asked) turnWay.replaceChildren(...(failed?.way ? [leads(failed.way)] : []), ...(waits ? [answers()] : []));
       // It stays as it is while other words come to stand before it, and keeps the keyboard.
       else if (turnWay.children[0] !== opens) turnWay.replaceChildren(opens);
     }
     turn.hidden = notice === "";
-    turn.setAttribute("data-standing", thread.waits ? "waiting" : "");
+    turn.setAttribute("data-standing", waits ? "waiting" : "");
     at.hidden = !isOnIt;
-    rises.toggleAttribute("hidden", thread.waits);
-    const of = state.turn?.member ?? SOUL;
+    rises.toggleAttribute("hidden", waits !== undefined);
+    const of = (waits ?? state.turn)?.member ?? SOUL;
     if (isOnIt && of !== turnOf) at.replaceChildren(face((turnOf = of)), rises);
     composes();
     stop.hidden = !thread.working;

@@ -158,9 +158,11 @@ export class Thread {
     return this.state.turn?.state === "working" || this.state.turn?.state === "waiting";
   }
 
-  /** Whether the last turn here waits for its person’s answer, be it over but for that or not. */
-  get waits(): boolean {
-    return this.state.turn?.state === "waiting" || this.state.turn?.state === "paused";
+  /** The turn here that waits for its person’s answer, be it over but for that or not: the one that goes on, or else the last that was left so, whatever was answered after it. */
+  get waits(): TurnChange | undefined {
+    const { turn } = this.state;
+    if (this.working) return turn?.state === "waiting" ? turn : undefined;
+    return this.#changes.findLast(({ turn: { state } }) => state === "paused")?.turn;
   }
 
   /** What became of the turn that answers what was said at `said`: the first that was begun since. Another may be asked and answered while that one waits for its person. */
