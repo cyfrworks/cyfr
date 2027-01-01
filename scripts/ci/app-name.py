@@ -9,14 +9,15 @@
 The name is a domain read backwards, and the app's package says it
 (apps/prism/shell/tauri.conf.json). Whatever else looks like one is another name of it, in
 either case of letters and with its dots escaped: so is what begins as the name
-and goes on after a dot or a hyphen, but for what SUFFIXES lists. So is the name
-that the app once had, whatever stands between its parts.
+and goes on after a dot or a hyphen, but for what SUFFIXES lists, and what ends as
+the name after a part or a letter of another's, but for Apple's word for a team. So
+is the name that the app once had, whatever stands between its parts.
 
 In what was built a program is read as it lies there, in the letters of ASCII and
 in Windows' of two bytes, and so are an installer of Windows' and the uninstaller
 in it, which are unpacked for it. A compiler lays texts side by side with nothing
-between them, so letters right after the name in a program may be the next text's,
-and are passed over. Everywhere else the name is compared whole.
+between them, so letters right before and after the name in a program's ASCII may be
+another text's, and are passed over. Everywhere else the name is compared whole.
 
 In the tree the app's own folder reads the name from the one place, and does not
 write it again, as a path neither.
@@ -47,10 +48,13 @@ LABELS = ("run.cyfr.folder", "run.cyfr.home", "run.cyfr.smoke", "run.cyfr.starte
 
 # The name's middle, which stands in few places, and what is around it: a domain
 # before it, and after it the rest of a name, each past a dot, a hyphen or a slash
-# that may be escaped.
+# that may be escaped, or past what else the name of before could be written with.
 MIDDLE = re.compile("cyfr", re.IGNORECASE)
-BEFORE = re.compile(r"([a-z0-9-]*?(run|works)?)\\*([./_-])\Z", re.IGNORECASE)
-AFTER = re.compile(r"\\*([./_-])([a-z0-9_-]+)((?:\\*\.[a-z0-9_-]+)*)", re.IGNORECASE)
+BEFORE = re.compile(r"([a-z0-9-]*?(run|works)?)\\*([./_: \\-]|%2e)\Z", re.IGNORECASE)
+AFTER = re.compile(r"\\*([./_: \\-]|%2e)([a-z0-9_-]+)((?:\\*\.[a-z0-9_-]+)*)", re.IGNORECASE)
+# What goes before a name without an end, and what Apple puts there: whose app it is.
+AHEAD = re.compile(r"(?:[a-z0-9-]+\\*\.)*[a-z0-9-]*\Z", re.IGNORECASE)
+TEAM = re.compile(r"[A-Z0-9]{10}\\*\.")
 # What an installer of Windows' has before all that it packs.
 PACKED = b"\xef\xbe\xad\xdeNullsoftInst"
 
@@ -68,8 +72,9 @@ def like(text, is_program=False):
             return last.startswith(words) if is_program else last in words
 
         # Of our domains it is any, and of another's what ends as ours does. As a
-        # path it is the name of before: a home has folders of its own there.
-        if ours and "/" not in (before[3], after[1]) or ours == "run" and ends_as("app"):
+        # path, or as words, it is the name of before: a home has folders of its own
+        # there, and one may run cyfr.
+        if ours and {before[3], after[1]} <= set("._-") or ours == "run" and ends_as("app"):
             yield before.start(2), after.end()
         elif before[1] and before[3] == after[1] == "." and ends_as("app", "prism"):
             yield before.start(1), after.end()
@@ -78,10 +83,11 @@ def like(text, is_program=False):
 def whole(text, also=()):
     """Each other name in `text`, where a name has an end."""
     for begins, ends in like(text):
-        said = text[begins:ends].replace("\\", "")
-        if said == NAME or said in also or said[: len(NAME)] == NAME and said[len(NAME) :] in SUFFIXES + REFUSED:
-            continue
-        yield begins, said
+        ahead = AHEAD.search(text, max(0, begins - 64), begins)[0]
+        said = re.sub(r"\\+(?=[./_-])", "", text[begins:ends])
+        is_right = said == NAME or said in also or said[: len(NAME)] == NAME and said[len(NAME) :] in SUFFIXES + REFUSED
+        if not is_right or ahead and not TEAM.fullmatch(ahead):
+            yield begins, ahead + said
 
 
 def glued(text):
@@ -176,7 +182,7 @@ def in_the_tree():
     for path in git("ls-files", "-z").split("\0"):
         wrong += [f"{path}: is called {said}" for _, said in whole(path)]
     # Git's own search is the quick way to the few files that have any.
-    for path in git("grep", "-lzIiE", r"cyfr[\]*[./_-]").split("\0")[:-1]:
+    for path in git("grep", "-lzIiE", r"cyfr([\]|%2e|[./_:-]| app)").split("\0")[:-1]:
         text = (ROOT / path).read_text(encoding="utf-8", errors="replace")
         found = {at: f"says {said}" for at, said in whole(text, (*LABELS, NAME.upper()))}
         if path.startswith(ITS) and path != CONF:

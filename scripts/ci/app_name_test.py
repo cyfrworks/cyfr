@@ -25,6 +25,10 @@ WRONG = {
     "that in capitals": OLD.upper(),
     "that with hyphens": "-".join(BEFORE),
     "that as a path": "/".join(BEFORE),
+    "that as a path of Windows'": "\\".join(BEFORE),
+    "that in an address": "%2E".join(BEFORE),
+    "that with colons": ":".join(BEFORE),
+    "that in words": " ".join(BEFORE),
     "another of the same domain": ".".join(("works", "cyfr", "other")),
     "the name with a dot behind it": f"{NAME}.app",
     "the name with a hyphen behind it": f"{NAME}-old",
@@ -95,6 +99,17 @@ class AppName(unittest.TestCase):
         self.finds(longer, self.built(text=f"{NAME} {longer}"))
         self.finds(longer, self.built(program=f"\0{NAME}\0".encode() + wide(longer)))
 
+    def test_what_stands_before_the_name_is_a_part_of_it_where_it_begins_nowhere_else(self):
+        for before in ("net", "my-", "2", "com.", "a.b.", "-", "abcde12345.", "ABCDE1234.", "x.ABCDE12345."):
+            with self.subTest(before):
+                self.finds(f"{before}{NAME}", self.built(text=f"{NAME} {before}{NAME}"))
+                self.finds(f"{before}{NAME}", self.built(program=f"\0{NAME}\0".encode() + wide(f"{before}{NAME}")))
+                self.finds(f"{before}{NAME}", self.tree(**{"README.md": f"{before}{NAME}"}))
+        # Whose app it is, as Apple says it.
+        text = f"ABCDE12345.{NAME} {NAME.join('/;')} ({NAME})"
+        self.assertEqual(self.built(text=text, program=b"\0" + wide(text)), (0, ""))
+        self.assertEqual(self.tree(**{"README.md": text}), (0, ""))
+
     def test_a_dot_stands_for_a_dot(self):
         self.finds(f"nothing there says {NAME}", self.built(text=NAME.replace(".", "X"), program=b"\0" + NAME.replace(".", "X").encode()))
 
@@ -123,7 +138,7 @@ class AppName(unittest.TestCase):
 
     def test_a_tree_that_says_the_name_alone_passes(self):
         labels = ".".join(("run", "cyfr", "folder")), ".".join(("works", "cyfr", "image-inputs"))
-        text = f"{NAME}:/oauth {NAME.replace('.', chr(92) + '.')} {NAME.upper()} {NAME}.evil {NAME}.policy\n{' '.join(labels)}\n/run/cyfr/teller.sock /run/cyfr-edge cyfrworks/cyfr/apps the-cyfr-app CYFR.app"
+        text = f"{NAME}:/oauth {NAME.replace('.', chr(92) + '.')} {NAME.upper()} {NAME}.evil {NAME}.policy\n{' '.join(labels)}\n/run/cyfr/teller.sock /run/cyfr-edge cyfrworks/cyfr/apps the-cyfr-app CYFR.app run cyfr up, run cyfr: app"
         self.assertEqual(self.tree(**{"README.md": text}), (0, ""))
 
     def test_another_name_is_found_in_the_tree(self):
