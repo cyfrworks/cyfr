@@ -167,7 +167,6 @@ export type ModelId = string;
 export type Name = string;
 
 export interface Open {
-  arguments?: Array<string>;
   columns: Columns;
   rows: Rows;
   sign_in?: Revision;

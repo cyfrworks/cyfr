@@ -20,13 +20,10 @@ async fn with_shell() -> Home {
 async fn a_terminal_is_opened_typed_at_sized_and_closed() {
     let home = with_shell().await;
     let speaks = home.speaks();
-    let args = json!({ "program": "shell", "act": { "open": {
-        "columns": 80, "rows": 24, "arguments": ["-l", "a b"],
-    } } });
-    let opened = home.acts(raw(&args)).await.unwrap();
+    let opened = home.acts(raw(&opening("shell"))).await.unwrap();
     let session = RunId::parse(opened["opened"]["session"].as_str().unwrap()).unwrap();
     let [(process, start)] = home.backends.running().try_into().unwrap();
-    assert_eq!(start.argv, ["-l", "a b"]);
+    assert!(start.argv.is_empty());
     assert_eq!(start.size, Some(Size { rows: 24, cols: 80 }));
     // Its folder is the program's own, and its person's athanor's.
     assert!(start.process.home_id.is_some());
@@ -183,14 +180,6 @@ async fn what_is_no_input_and_what_is_no_session_is_refused() {
         let no = home.gives(&args).await.unwrap_err();
         assert_eq!(no.class(), Class::InvalidArgument, "{base64:.8}");
     }
-    let argument = json!({ "columns": 1, "rows": 1, "arguments": ["a\u{1b}[2J"] });
-    let args = json!({ "program": "shell", "act": { "open": argument } });
-    let no = home.acts(raw(&args)).await.unwrap_err();
-    assert_eq!(
-        refused(&no),
-        (Class::InvalidArgument, "program_arguments_invalid")
-    );
-
     let other = json!({ "program": "other", "way": "terminal", "command": "the-shell",
         "folder": { "scratch": {} } });
     home.creates(&other).await.unwrap();

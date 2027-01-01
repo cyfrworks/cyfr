@@ -327,15 +327,12 @@ fn row(core: &Core, met: &Met) -> Result<DecisionRow, Refusal> {
         named,
         stream,
         scope,
-        digest: met.digest,
-        bytes: met.bytes as u64,
+        digest: met.once.then_some(met.digest),
         idem: met.idem.as_ref().map(|key| key.as_str().to_owned()),
-        keyed: false,
         admitted: false,
         refusal: None,
         at: core.store.now().0,
         ended_at: None,
-        answer_bytes: 0,
         came_to: None,
         read_scopes: None,
         more: 0,
@@ -440,7 +437,6 @@ fn once(
             Holder::By(earlier) => return Ok(again(core, &earlier, &row)),
         }
     }
-    row.keyed = met.once;
     rows.add_decision(&mut row)?;
     // At work before anyone else can read the row.
     let working = core.at_work.begin(RecordId(row.id));
@@ -597,7 +593,7 @@ impl Judge for Live {
             let reach = met.reach.unwrap_or(Reach::Unscoped);
             let whose = (reach, basis.found.athanor);
             let said = (self.unsaid(core, met).ok_or(NOBODY)?, met.if_changed);
-            let taking = Taking::new(row, met.once, whose, footing.clone(), said);
+            let taking = Taking::new(row, whose, footing.clone(), said);
             Ok(Recorded::Takes(Arc::new(taking)))
         })
     }
@@ -622,6 +618,7 @@ impl Judge for Live {
             // writes no text of their own choosing into the home.
             let row = DecisionRow {
                 idem: None,
+                digest: None,
                 admitted: refused.is_none(),
                 refusal: refused.and_then(written),
                 came_to,
@@ -636,6 +633,7 @@ impl Judge for Live {
     fn unsaid(&self, core: &Arc<Core>, met: &Met) -> Option<Unsaid> {
         let row = DecisionRow {
             idem: None,
+            digest: None,
             admitted: true,
             ..row(core, met).ok()?
         };
@@ -657,13 +655,12 @@ impl Judge for Live {
                 let Some(mut row) = rows.decision(record.0)? else {
                     return Ok(());
                 };
-                row.keyed = row.keyed && !ended.frees_key();
+                row.digest = row.digest.filter(|_| !ended.frees_key());
                 row.refusal = ended.refused.as_ref().and_then(written);
                 row.ended_at = Some(tx.now().0);
-                row.answer_bytes = ended.bytes as u64;
                 row.came_to = ended.came_to;
                 // Told to whoever makes the call again.
-                let read = row.keyed.then(|| serde_json::to_string(&ended.read).ok());
+                let read = row.digest.map(|_| serde_json::to_string(&ended.read).ok());
                 row.read_scopes = read.flatten();
                 rows.set_decision(&row).map_err(Refusal::from)
             })

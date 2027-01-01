@@ -804,14 +804,8 @@ $defs:
     properties:
       columns: { $ref: "#/$defs/Columns" }
       rows: { $ref: "#/$defs/Rows" }
-      # The words after its command.
-      arguments:
-        type: array
-        maxItems: 64
-        items: { type: string, maxLength: 4096 }
       # Its maker's own sign-in in its place, for one that your Aqua thinks
-      # with and that keeps a folder, as it was at this revision. No words go
-      # with it.
+      # with and that keeps a folder, as it was at this revision.
       sign_in: { $ref: "#/$defs/Revision" }
   Close:
     type: object

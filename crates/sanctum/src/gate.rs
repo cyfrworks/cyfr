@@ -15,7 +15,7 @@ use arca::{
 use prima::digest::Digest;
 use prima::json::{self, Members};
 use prima::op::{
-    Bound, Bounded, CameTo, Effect, IdempotencyKey, Measure, Misread, OutOfBounds, Reduces, Replay,
+    Bound, Bounded, CameTo, IdempotencyKey, Measure, Misread, OutOfBounds, Reduces, Replay,
     ScopeClass,
 };
 use prima::task::{BoxFuture, Canceller, Token};
@@ -505,11 +505,8 @@ pub(crate) struct Met {
     pub(crate) named: Named,
     /// None until its arguments have been read.
     pub(crate) reach: Option<Reach>,
-    /// Of the arguments as they came. None where nothing of them is kept
-    /// (`call_of`).
-    pub(crate) bytes: usize,
     /// Of the arguments' canonical form: the same call is one of the same
-    /// name and digest. Of nothing where nothing of them is kept.
+    /// name and digest.
     pub(crate) digest: Digest,
     /// None also of a call whose key is none (`KEY_UNREADABLE`).
     pub(crate) idem: Option<IdempotencyKey>,
@@ -595,25 +592,6 @@ impl Met {
         }
     }
 
-    /// A call of `O`. What is done and not recorded may bring a secret, as what
-    /// is typed into a program: where such a call is refused and that is
-    /// written down, nothing is of what it brought. Whoever reads the digest of
-    /// a short secret can try until they have it, and its size helps them.
-    fn call_of<O: Operation>(caller: &Caller, raw: &RawCall) -> Self {
-        let met = Self {
-            recorded: O::DECL.recorded,
-            ..Self::call(caller, O::NAME, raw)
-        };
-        if met.recorded || O::DECL.effect == Effect::Read {
-            return met;
-        }
-        Self {
-            bytes: 0,
-            digest: Digest::of(b""),
-            ..met
-        }
-    }
-
     fn subscription(caller: &Caller, name: StreamName, subject: &RawSubject) -> Self {
         Self::of(caller, Named::Stream(name), &subject.0)
     }
@@ -623,7 +601,6 @@ impl Met {
             caller: caller.clone(),
             named,
             reach: None,
-            bytes: args.get().len(),
             digest: digest(args),
             idem: None,
             once: false,
@@ -757,8 +734,6 @@ pub(crate) const ANSWERED: Refusal = Refusal::new(
 pub(crate) struct Ended {
     /// None when it was answered.
     pub(crate) refused: Option<Refusal>,
-    /// Of what it was answered.
-    pub(crate) bytes: usize,
     /// What it came to, if it was answered.
     pub(crate) came_to: Option<CameTo>,
     /// What the answer was read from, or the refusal told from.
@@ -1433,7 +1408,7 @@ impl Gate {
         caller: &Caller,
         raw: RawCall,
     ) -> Result<Admitted<O>, GateRejection> {
-        let met = Met::call_of::<O>(caller, &raw);
+        let met = Met::call(caller, O::NAME, &raw);
         match self.pass(caller, raw).await? {
             Passed::First(call) => Ok(call),
             // Nobody is here to say what the first was answered.
@@ -1446,7 +1421,8 @@ impl Gate {
         caller: &Caller,
         raw: RawCall,
     ) -> Result<Passed<O>, GateRejection> {
-        let mut met = Met::call_of::<O>(caller, &raw);
+        let mut met = Met::call(caller, O::NAME, &raw);
+        met.recorded = O::DECL.recorded;
         met.once = met.recorded && met.idem.is_some() && O::DECL.replay != Replay::Safe;
         met.if_changed = O::IF_CHANGED;
         if met.recorded {
@@ -1601,7 +1577,7 @@ impl Gate {
         first: impl FnOnce(Admitted<O>) -> BoxFuture<'static, Result<O::Answer, Refusal>>,
         repeat: impl FnOnce(Repeat<O>) -> BoxFuture<'static, Result<O::Answer, Refusal>>,
     ) -> Outcome {
-        let mut met = Met::call_of::<O>(caller, &raw);
+        let mut met = Met::call(caller, O::NAME, &raw);
         let mut call = match self.pass::<O>(caller, raw).await? {
             Passed::First(call) => call,
             // What it is answered is the first call's record, which has
@@ -1656,7 +1632,6 @@ impl Gate {
                 let ended = Ended {
                     refused: outcome.as_ref().err().cloned(),
                     shut_out: footing.shut_out(),
-                    bytes: outcome.as_ref().map_or(0, |answer| answer.get().len()),
                     came_to: came_to.filter(|_| outcome.is_ok()),
                     read: read.clone(),
                 };

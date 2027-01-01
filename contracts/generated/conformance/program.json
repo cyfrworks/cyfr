@@ -3922,19 +3922,6 @@
           "args": {
             "act": {
               "open": {
-                "arguments": {
-                  "$repeat": [
-                    [
-                      {
-                        "$repeat": [
-                          "a",
-                          4096
-                        ]
-                      }
-                    ],
-                    64
-                  ]
-                },
                 "columns": 1000,
                 "rows": 1000,
                 "sign_in": 9007199254740991
@@ -3983,19 +3970,6 @@
           "args": {
             "act": {
               "open": [
-                {
-                  "$repeat": [
-                    [
-                      {
-                        "$repeat": [
-                          "a",
-                          4096
-                        ]
-                      }
-                    ],
-                    64
-                  ]
-                },
                 1000,
                 1000,
                 9007199254740991
@@ -4005,156 +3979,6 @@
           },
           "expect": "refused",
           "why": "act open as a list of its members"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "accepted",
-          "why": "act open arguments left out"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "arguments": null,
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act open arguments null"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "arguments": [],
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "accepted",
-          "why": "act open arguments empty"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "arguments": {
-                  "$repeat": [
-                    [
-                      ""
-                    ],
-                    65
-                  ]
-                },
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act open arguments one item past its most"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "arguments": {},
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act open arguments an object"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "arguments": [
-                  ""
-                ],
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "accepted",
-          "why": "act open arguments with an item empty"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "arguments": [
-                  {
-                    "$repeat": [
-                      "a",
-                      4097
-                    ]
-                  }
-                ],
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act open arguments with an item one character past its most"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "arguments": [
-                  {
-                    "$repeat": [
-                      "a",
-                      4096
-                    ]
-                  }
-                ],
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "accepted",
-          "why": "act open arguments with an item at its most"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "arguments": [
-                  1
-                ],
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act open arguments with an item a number"
         },
         {
           "args": {

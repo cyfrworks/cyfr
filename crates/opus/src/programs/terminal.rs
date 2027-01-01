@@ -47,11 +47,6 @@ const NOT_TYPED: Refusal = Refusal::new(
     Reason::new("program_input_invalid"),
     "Nothing can be typed there so: it is base64 of 1 to 65,536 bytes.",
 );
-const WORDS: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("program_arguments_invalid"),
-    "A word after a program's command holds no character that is not shown, and none goes with its sign-in.",
-);
 
 /// What came of one act at a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,12 +55,6 @@ pub enum Acted {
     /// known.
     Opened(RunId, Option<u64>),
     Closed(RunId),
-}
-
-/// Whether a word reads as it is run: it holds nothing that controls a
-/// terminal.
-fn is_shown(word: &str) -> bool {
-    !word.chars().any(char::is_control)
 }
 
 /// The session a call names, as the terminal of the program it names.
@@ -84,21 +73,12 @@ impl Programs<'_> {
         let program = op.args().program.clone();
         match &op.args().act {
             program::Act::Open(open) => {
-                let mut argv = open.arguments.clone().unwrap_or_default();
-                if !argv.iter().all(|word| is_shown(word)) {
-                    return Err(WORDS);
-                }
-                if open.sign_in.is_some() {
-                    if !argv.is_empty() {
-                        return Err(WORDS);
-                    }
-                    argv.push(SIGN_IN_WORD.to_owned());
-                }
+                let signs_in = open.sign_in.map(|_| SIGN_IN_WORD.to_owned());
                 let wants = Wants {
                     program,
                     way: Way::Terminal,
                     key: None,
-                    argv,
+                    argv: signs_in.into_iter().collect(),
                     size: Some(Size {
                         rows: open.rows,
                         cols: open.columns,

@@ -1605,12 +1605,6 @@ pub mod program {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Open {
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub arguments: Option<Vec<String>>,
         pub columns: u64,
         pub rows: u64,
         #[serde(
@@ -1628,17 +1622,6 @@ pub mod program {
     }
     impl ::prima::op::Bounded for Open {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            if let Some(value) = &self.arguments {
-                ::prima::op::check_len("arguments", value.len(), 0, 64)?;
-                ::prima::op::check_each(
-                    "arguments",
-                    value,
-                    |item| {
-                        ::prima::op::check_text("arguments", item, 0, 4096)?;
-                        Ok(())
-                    },
-                )?;
-            }
             ::prima::op::check_integer("columns", i128::from(self.columns), 1, 1000)?;
             ::prima::op::check_integer("rows", i128::from(self.rows), 1, 1000)?;
             if let Some(value) = &self.sign_in {

@@ -273,9 +273,9 @@ arca::statements! { SanctumTables;
     SPEND_SETUP = update sanctum_setup set "spent_at = :spent_at" where "spent_at IS NULL";
     END_EVERY_SESSION = update sanctum_sessions set "ended = 1" where "ended = 0";
 
-    DECISION = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more, card_id FROM sanctum_decisions WHERE decision_id = :decision_id";
-    DECISION_OF = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more, card_id FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND keyed = 1";
-    DECISIONS_BEFORE = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more, card_id FROM sanctum_decisions WHERE person_id = :person_id AND stream = 0 AND place < :before AND (:named IS NULL OR named = :named) AND (:admitted IS NULL OR admitted = :admitted) AND NOT EXISTS (SELECT 1 FROM sanctum_cards c WHERE c.card_id = sanctum_decisions.card_id AND c.asked_of IS NOT :through AND (c.state = 'open' OR (c.state = 'settled' AND c.verdict = 'sign')) AND c.deadline > :now) ORDER BY place DESC LIMIT :limit";
+    DECISION = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, idem, admitted, refusal, at, ended_at, came_to, read_scopes, more, card_id FROM sanctum_decisions WHERE decision_id = :decision_id";
+    DECISION_OF = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, idem, admitted, refusal, at, ended_at, came_to, read_scopes, more, card_id FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND digest IS NOT NULL";
+    DECISIONS_BEFORE = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, idem, admitted, refusal, at, ended_at, came_to, read_scopes, more, card_id FROM sanctum_decisions WHERE person_id = :person_id AND stream = 0 AND place < :before AND (:named IS NULL OR named = :named) AND (:admitted IS NULL OR admitted = :admitted) AND NOT EXISTS (SELECT 1 FROM sanctum_cards c WHERE c.card_id = sanctum_decisions.card_id AND c.asked_of IS NOT :through AND (c.state = 'open' OR (c.state = 'settled' AND c.verdict = 'sign')) AND c.deadline > :now) ORDER BY place DESC LIMIT :limit";
     DECISIONS_OVER = query "SELECT decision_id FROM sanctum_decisions WHERE at <= :before ORDER BY at, decision_id LIMIT :most";
     // Under a person's id their own, and under none the home's.
     LAST_PLACE = query "SELECT last AS decision_id FROM sanctum_decision_places WHERE person_id = :person_id";
@@ -283,8 +283,8 @@ arca::statements! { SanctumTables;
     DECISIONS_AT = query "SELECT count(*) AS count FROM sanctum_decisions WHERE person_id = :person_id AND place = :place";
     ADD_PLACE = insert sanctum_decision_places (person_id, last);
     SET_PLACE = update sanctum_decision_places set "last = :last" where "person_id = :person_id";
-    ADD_DECISION = insert sanctum_decisions (decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more, card_id);
-    SET_DECISION = update sanctum_decisions set "keyed = :keyed, refusal = :refusal, ended_at = :ended_at, answer_bytes = :answer_bytes, came_to = :came_to, read_scopes = :read_scopes" where "decision_id = :decision_id";
+    ADD_DECISION = insert sanctum_decisions (decision_id, person_id, place, actor, named, stream, scope, digest, idem, admitted, refusal, at, ended_at, came_to, read_scopes, more, card_id);
+    SET_DECISION = update sanctum_decisions set "digest = :digest, refusal = :refusal, ended_at = :ended_at, came_to = :came_to, read_scopes = :read_scopes" where "decision_id = :decision_id";
     DROP_DECISION = delete sanctum_decisions where "decision_id = :decision_id";
 
     SETUP = query "SELECT token_hash, spent_at, at FROM sanctum_setup WHERE id = 1";
@@ -1090,15 +1090,12 @@ impl Record for DecisionRow {
             named: read.text("named")?.to_owned(),
             stream: read.flag("stream")?,
             scope: read.maybe_text("scope")?.map(str::to_owned),
-            digest: read.parsed("digest", Digest::parse)?,
-            bytes: read.number("bytes")?,
+            digest: read.maybe_parsed("digest", Digest::parse)?,
             idem: read.maybe_text("idem")?.map(str::to_owned),
-            keyed: read.flag("keyed")?,
             admitted: read.flag("admitted")?,
             refusal: read.maybe_text("refusal")?.map(str::to_owned),
             at: read.number("at")?,
             ended_at: read.maybe_number("ended_at")?,
-            answer_bytes: read.number("answer_bytes")?,
             came_to: read.maybe_parsed("came_to", |it| CameTo::parse(it).ok_or(()))?,
             read_scopes: read.maybe_text("read_scopes")?.map(str::to_owned),
             more: read.number("more")?,
@@ -1150,15 +1147,12 @@ fn decision(row: &DecisionRow) -> Binds {
         ("named", text(&row.named)),
         ("stream", flag(row.stream)),
         ("scope", maybe(row.scope.as_ref(), text)),
-        ("digest", text(row.digest)),
-        ("bytes", number(row.bytes)),
+        ("digest", maybe(row.digest, text)),
         ("idem", maybe(row.idem.as_ref(), text)),
-        ("keyed", flag(row.keyed)),
         ("admitted", flag(row.admitted)),
         ("refusal", maybe(row.refusal.as_ref(), text)),
         ("at", number(row.at)),
         ("ended_at", maybe(row.ended_at, number)),
-        ("answer_bytes", number(row.answer_bytes)),
         ("came_to", maybe(row.came_to, |it| text(it.as_str()))),
         ("read_scopes", maybe(row.read_scopes.as_ref(), text)),
         ("more", number(row.more)),
@@ -2921,10 +2915,9 @@ impl RowsMut<'_, '_> {
     pub(crate) fn set_decision(&self, row: &DecisionRow) -> Kept<()> {
         let names = [
             "decision_id",
-            "keyed",
+            "digest",
             "refusal",
             "ended_at",
-            "answer_bytes",
             "came_to",
             "read_scopes",
         ];

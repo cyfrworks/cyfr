@@ -19,7 +19,7 @@ const DAY_MS: u64 = 86_400_000;
 
 /// An owner that keeps what it answered, each under its call's key and once.
 #[derive(Clone, Default)]
-struct Owner(Arc<Mutex<BTreeMap<String, String>>>);
+pub(super) struct Owner(Arc<Mutex<BTreeMap<String, String>>>);
 
 impl Owner {
     /// Its kept answers have come to their age.
@@ -35,7 +35,13 @@ impl Owner {
 impl Home {
     /// Has `owner` do what the call says and keep its answer, or say what it
     /// answered before.
-    async fn asks_of(&self, owner: &Owner, caller: &Caller, raw: RawCall, answer: &str) -> Outcome {
+    pub(super) async fn asks_of(
+        &self,
+        owner: &Owner,
+        caller: &Caller,
+        raw: RawCall,
+        answer: &str,
+    ) -> Outcome {
         let (first, again, answer) = (owner.clone(), owner.clone(), answer.to_owned());
         let first = move |call: Admitted<Draw>| -> BoxFuture<'static, Result<String, Refusal>> {
             let key = call.key().unwrap().key().to_owned();
@@ -52,7 +58,7 @@ impl Home {
     }
 
     /// Alice in a session of today.
-    async fn today(&self) -> Caller {
+    pub(super) async fn today(&self) -> Caller {
         self.signs_in(&alice()).await.unwrap().0
     }
 
@@ -122,11 +128,12 @@ async fn a_call_is_answered_again_for_thirty_days_and_is_another_after() {
     assert_eq!(ended, [&Some(Ok(()))]);
 }
 
-/// What is typed into a program may be a password. Where such a call is
-/// refused, by the Gate or by its owner, its row says who made it and why, and
-/// neither what it brought, nor a digest of that, nor how long it was.
+/// The digest of what a call was asked with is there for as long as the call
+/// holds its key, and of no other: not of one without a key, nor of one that the
+/// Gate or its owner refused before it held one. None has a place for how large
+/// it was.
 #[tokio::test]
-async fn nothing_of_what_was_typed_is_in_the_row_of_a_refusal() {
+async fn a_row_has_the_digest_of_a_call_that_holds_its_key_and_of_no_other() {
     fn refuses<O: Operation<Answer = ()>>(
         _: Admitted<O>,
     ) -> BoxFuture<'static, Result<(), Refusal>> {
@@ -136,31 +143,39 @@ async fn nothing_of_what_was_typed_is_in_the_row_of_a_refusal() {
     let home = home_in_a_file();
     let me = home.alice().await;
     let gate = home.sanctum.gate();
-    let brings = || raw(json!({ "said": "hunter2" }));
-    let refused = gate.answer::<Typing>(&me, brings(), refuses, sanctum::unrepeatable);
+    let said = || json!({ "said": "hunter2" });
+    let more = || json!({ "said": "hunter2", "more": true });
+    assert!(
+        gate.admit::<Typing>(&me, keyed("typed", more()))
+            .await
+            .is_err()
+    );
+    let typed = keyed("typed", said());
+    let refused = gate.answer::<Typing>(&me, typed, refuses, sanctum::unrepeatable);
     assert!(refused.await.is_err());
-    let unshaped = raw(json!({ "said": "hunter2", "more": true }));
-    assert!(gate.admit::<Typing>(&me, unshaped).await.is_err());
-    // Of any other call there is what says which it was.
-    let refused = gate.answer::<Probe>(&me, brings(), refuses, sanctum::unrepeatable);
+    assert!(
+        gate.admit::<Probe>(&me, keyed("unread", more()))
+            .await
+            .is_err()
+    );
+    answer(done::<Probe>(gate, &me, raw(said())).await);
+    answer(done::<Probe>(gate, &me, keyed("held", said())).await);
+    // One that its owner refuses holds its key as well: it is refused so again.
+    let refused = keyed("refused", said());
+    let refused = gate.answer::<Probe>(&me, refused, refuses, sanctum::unrepeatable);
     assert!(refused.await.is_err());
 
     let folder = closed(home).await;
-    let sql = "SELECT named, digest, bytes FROM sanctum_decisions WHERE named LIKE 'test.%' ORDER BY decision_id";
+    let sql = "SELECT named, coalesce(digest, '') FROM sanctum_decisions
+        WHERE named LIKE 'test.%' ORDER BY decision_id";
     let rows = read_by_hand(&folder.0, sql).into_iter();
-    let rows: Vec<_> = rows
-        .map(|row| [0, 1, 2].map(|at| row[at].1.clone()))
-        .collect();
-    let text = r#"{"said":"hunter2"}"#;
-    let (nothing, probe) = (Digest::of(b""), Digest::of(text.as_bytes()));
-    assert_eq!(
-        rows,
-        [
-            ["test.typing", &nothing.to_string(), "0"],
-            ["test.typing", &nothing.to_string(), "0"],
-            ["test.probe", &probe.to_string(), &text.len().to_string()],
-        ]
-    );
+    let rows: Vec<_> = rows.map(|row| [0, 1].map(|at| row[at].1.clone())).collect();
+    let held = Digest::of(br#"{"said":"hunter2"}"#).to_string();
+    let (typing, probe) = (["test.typing", ""], ["test.probe", ""]);
+    let holds = ["test.probe", held.as_str()];
+    assert_eq!(rows, [typing, typing, probe, probe, holds, holds]);
+    let sizes = "SELECT name FROM pragma_table_info('sanctum_decisions') WHERE name LIKE '%bytes%'";
+    assert_eq!(read_by_hand(&folder.0, sizes).len(), 0);
 }
 
 /// A decision goes at its age whether or not its key is used again, and
