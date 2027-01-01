@@ -237,6 +237,7 @@ It sends no usage data and no crash reports, and it does not start with your com
 ### What only some need
 
 - **What stays after a removal** is what the app keeps for you, as in the table above, unless you tick **Delete the application data** on Windows. So does its cache, on a Mac in `~/Library/Caches/run.cyfr.app` and on Linux in `~/.cache/run.cyfr.app`. To be rid of it all, delete it, and remove the computer from [your devices](https://cyfr.run/account/devices).
+- **Giving the computer away?** First press **Sign out of this app** under **Security**, then **Forget this account**. That takes the app's key and the list of your CYFRs off it. Your passkey stays, in the browser or in the system. Sign the computer out of the Google or Apple account or the password manager that keeps it, or delete it there if it is on this computer alone. Then remove the app, and remove the computer from [your devices](https://cyfr.run/account/devices).
 - **A lost or stolen computer:** [shut it out](#if-a-computer-is-lost-or-stolen).
 - **The screen lockers `swaylock` and `hyprlock`** do not tell the app that the screen is locked: changes can be approved behind them.
 
