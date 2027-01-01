@@ -49,18 +49,24 @@
   ${If} $Held == ""
   ${AndIf} "${path}" != $EXEPATH
   ${AndIf} ${FileExists} "${path}"
-    ; To be written and to be removed, whatever others let it be shared for.
-    System::Call 'kernel32::CreateFile(t "${path}", i 0x40010000, i 7, p 0, i 3, i 0, p 0) p .r0'
+    ; One that is marked read-only is refused as such, open or not. NSIS takes the
+    ; mark off too before it writes or removes a file.
+    SetFileAttributes "${path}" NORMAL
+    ; To be written and to be removed, whatever others let it be shared for. Only
+    ; 32 is that it is open: what else is refused is NSIS's own to say.
+    System::Call 'kernel32::CreateFile(t "${path}", i 0x40010000, i 7, p 0, i 3, i 0, p 0) p .r0 ?e'
+    Pop $1
     ${If} $0 P<> -1
       System::Call 'kernel32::CloseHandle(p r0)'
-    ${Else}
+    ${ElseIf} $1 = 32
       StrCpy $Held "${path}"
       !insertmacro Asks "${path}"
     ${EndIf}
   ${EndIf}
 !macroend
 
-; Asks Windows who has `path` open, ends what runs from it, and notes another.
+; Asks Windows who has `path` open, ends what runs from it, and notes by what name
+; its person knows who has: one that has none goes by its file's.
 !macro Asks path
   !insertmacro RestartManager_StartSession $RestartManagerSession
   ${If} $RestartManagerSession != ""
@@ -86,10 +92,14 @@
         System::Call 'kernel32::QueryFullProcessImageName(p r4, i 0, t .r6, *i r7r7) i .r0'
         System::Call 'kernel32::CloseHandle(p r4)'
       ${EndIf}
+      System::Call 'shlwapi::StrTrim(t r5r5, t " ")'
+      ${If} $5 == ""
+      ${AndIf} $6 != ""
+        ${GetFileName} $6 $5
+      ${EndIf}
+      StrCpy $Holder $5
       ${If} $6 == "${path}"
         !insertmacro Ends $3
-      ${Else}
-        StrCpy $Holder $5
       ${EndIf}
     ${EndWhile}
     System::Free $1
@@ -104,7 +114,7 @@
   ${AndIf} $Held == "$INSTDIR\${MAINBINARYNAME}.exe"
     ${IfNot} ${Silent}
     ${AndIf} $PassiveMode <> 1
-    ${AndIf} ${Cmd} `MessageBox MB_OKCANCEL|MB_ICONQUESTION "${PRODUCTNAME} is open. It is closed for this. Go on?" IDCANCEL`
+    ${AndIf} ${Cmd} `MessageBox MB_OKCANCEL|MB_ICONQUESTION "${PRODUCTNAME} is open. Close it and go on?" IDCANCEL`
       !insertmacro GivesUp
     ${EndIf}
     StrCpy $Ended 1

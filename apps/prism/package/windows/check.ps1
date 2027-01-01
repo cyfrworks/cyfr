@@ -235,6 +235,8 @@ foreach ($one in $shortcuts) {
   ($link.Hotkey, $link.WindowStyle, $link.Description) = ("Alt+Ctrl+K", 3, "mine")
   $link.Save()
 }
+# As it is in a folder that was copied back from a disc.
+Set-ItemProperty -LiteralPath $app IsReadOnly $true
 $code = Run $Installer "/S"
 if ($code) { throw "the installer ended with $code" }
 Installed $Version
@@ -261,6 +263,7 @@ Refuses
 
 "is removed while it is open, with all it wrote"
 Set-Content $written "by this one"
+Set-ItemProperty -LiteralPath $app IsReadOnly $true
 Start-Process $app
 Until "no page was shown" 60 { Shown }
 $running = Dials
