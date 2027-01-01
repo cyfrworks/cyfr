@@ -404,6 +404,13 @@ func TestTheSiteOfAProxyThatIsNoMoreGoes(t *testing.T) {
 	}
 }
 
+// README.md shows the question as cyfr asks it.
+func TestTheReadmeAsksWhatCyfrAsks(t *testing.T) {
+	if !strings.Contains(string(repotest.File(t, "README.md")), "\n```\n"+waysAsked+"```\n") {
+		t.Errorf("README.md does not show the question as it is asked:\n%s", waysAsked)
+	}
+}
+
 // README.md's nginx block is nginx's site as cyfr fills it in for the
 // address the guide gives.
 func TestTheReadmesNginxSiteIsTheTemplates(t *testing.T) {
