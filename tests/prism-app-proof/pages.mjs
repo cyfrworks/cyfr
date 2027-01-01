@@ -39,6 +39,9 @@ export const SAYS = {
   live: (host) => `Connected · ${host}`,
   locked: (host) => `Locked · ${host}`,
   keyless: "Connect a program you have a plan for, or an API key, so your Aqua can reply",
+  /** The first step of what shows whoever is new at a home around, and each step after it as far as the one of the home's name, which the app alone has. */
+  around: "This is your Aqua",
+  aroundSteps: ["Today and your threads", "Entries, Automation, Files", "This is the CYFR you are in."],
   carries: (name) => `Take ${name} off`,
   sent: (name) => `${name},`,
   // Cards, by what they ask, and what is said of one that was signed.
@@ -78,6 +81,11 @@ export function pages(desk) {
     await desk.sees(SAYS.live(host));
     await desk.sees(SAYS.keyless);
   }
+  /** Leaves what shows them around, at whichever step of it they are. */
+  async function skips() {
+    await presses("Skip");
+    await until("the end of what shows them around", async () => !/^button: Skip$/m.test(await desk.shows()));
+  }
   const app = {
     /** Signs in as the app asks it: where it knows an account, by the key that names that. */
     async signsIn() {
@@ -112,6 +120,21 @@ export function pages(desk) {
       await desk.picture("all-homes");
       await presses("Close");
       await until("the list's end", async () => !(await desk.shows()).includes(SAYS.all));
+    },
+    /** Is shown around at a home they are new at, step by step as far as the one of the home's name, and leaves it there. */
+    async isShownAround() {
+      await desk.sees(SAYS.around);
+      for (const step of SAYS.aroundSteps) {
+        await presses("Next");
+        await desk.sees(step);
+      }
+      await desk.picture("shown-around");
+      await skips();
+    },
+    /** Leaves what shows them around, which stands beside the message box until they do. */
+    async leavesAround() {
+      await desk.sees(SAYS.around);
+      await skips();
     },
     /** Adds their first home, for which the app asks as they have none. */
     addsFirst: adds,
