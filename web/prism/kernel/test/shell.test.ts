@@ -286,6 +286,16 @@ test("a link's page says in the middle of it what the link does and where its pe
   nobody(stranger);
   assert.deepEqual([stranger.status.textContent, (stranger.stage.elements[0] as FakeElement).elements[0]?.textContent], ["This CYFR doesn’t let this account in.", "Sign in to this CYFR"]);
   stranger.end();
+  // A CYFR that nobody is in yet tells that to whoever signed in, with what whoever installed it opens, in this page's own words, which then stand once.
+  const [, refusal = ""] = readFileSync(new URL("../../../../crates/sanctum/src/people.rs", import.meta.url), "utf8").match(/const NOT_SET_UP: Refusal = [^;]*?\n\s*"([^"]*)"/) ?? [];
+  const message = refusal.replace(/\\\n\s*/g, "");
+  assert.match(message, /^This CYFR isn't set up yet\. /);
+  const empty = await document_({ store: (() => { const store = new FakeStore(); store.setItem("cyfr.handoff", JSON.stringify({ kind: "sign_in" })); return store; })(), page: "/login", fragment: "c2lnbmVk", refuses: { class: "setup_required", reason: "not_set_up", message, stage: "handler" } });
+  nobody(empty);
+  const installed = outside.elements.find(({ textContent }) => textContent.startsWith("Just installed it?"))?.textContent as string;
+  assert.ok(message.endsWith(` ${installed}`), message);
+  assert.deepEqual([empty.status.textContent, (empty.stage.elements[0] as FakeElement).elements.some(({ textContent }) => textContent === installed)], [message, false]);
+  empty.end();
   const inside = await document_();
   inside.home.greet();
   assert.deepEqual((inside.stage.elements.find(({ tagName }) => tagName === "section") as FakeElement).elements, []);

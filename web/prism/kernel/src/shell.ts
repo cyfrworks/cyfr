@@ -326,7 +326,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     signIn.hidden = browser.pages === "";
     // A link's page says in the middle of it what the link does, and has the way on there too.
     const opens = signIn.hidden ? undefined : OPENS[door.kind];
-    const [title = "", ...says] = opens ?? [];
+    const [title = "", ...all] = opens ?? [];
+    // What the home's own refusal tells already is not told twice.
+    const says = all.filter((one) => !said?.includes(one));
     outside.replaceChildren(...(opens ? [el("h2", {}, title), ...says.map((one) => el("p", {}, one)), el("p", {}, `You sign in with your account at ${new URL(browser.pages).host} and come back here.`), on] : []), ...(mends ? [el("a", { href: `${new URL(browser.pages).origin}/account/recover` }, "Use your recovery code")] : []));
     on.textContent = signIn.textContent;
     return layer;
