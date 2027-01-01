@@ -601,6 +601,23 @@ fn what_is_asked_within_the_half_minute_is_told_after_it() {
     assert_eq!(app.called, []);
 }
 
+/// A turn asks one thing after another of somebody who answers each and goes
+/// back to their work.
+#[test]
+fn whoever_came_and_went_is_called_for_the_next_at_once() {
+    let mut app = App::elsewhere();
+    for nth in 1..=3 {
+        app.called.clear();
+        app.card("bob", &line(nth));
+        assert_eq!(app.called, [Some(Calls::Card)], "{nth}");
+        app.homes.attended(true);
+        app.verdict("allow_once");
+        app.answers("bob", "system.settle", &json!({"ok": {}}));
+        app.homes.attended(false);
+        app.waits(5_000);
+    }
+}
+
 /// They pressed their way here, and no window of the app's had the keyboard.
 #[test]
 fn whoever_did_not_come_after_all_is_called_for_what_asks() {

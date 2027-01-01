@@ -236,8 +236,12 @@ impl Homes {
     /// person need not be told of: what they have before them.
     pub fn attended(&mut self, is: bool) {
         self.is_attended = is;
-        // What asks is before them as well.
-        self.calls_later &= !is;
+        // Whoever comes has before them what asks. They are called anew for what
+        // does once they went.
+        if is {
+            self.calls_later = false;
+            self.callers.clear();
+        }
     }
 
     /// Follows what may be new at a home, in the session that begins there.
@@ -583,7 +587,8 @@ impl Homes {
     /// is called once in half a minute at most for what one home asks: one that
     /// asks and takes that back, again and again, is told of no oftener. What
     /// they were called for before is taken back where it is so no more, and
-    /// they are called for what asks by then as that is over.
+    /// they are called for what asks by then as that is over. It ends before, as
+    /// they come (`attended`).
     pub(super) fn calls_for(&mut self, was: Option<Calls>, now: Now, acts: &mut Vec<Act>) {
         self.calls_later = false;
         let is_asked = matches!(self.called, Some(Calls::Card | Calls::Word));
