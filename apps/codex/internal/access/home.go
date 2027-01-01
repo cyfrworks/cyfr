@@ -98,7 +98,7 @@ const (
 var settings = slices.Concat(headKeys(), []string{
 	"CYFR_TRUSTED_PROXY_HOPS", "CYFR_TRUSTED_PROXY_CIDRS",
 	InstanceVar, directoryVar, RootsVar, privateVar, runtimeVar,
-	link.KeyVar, link.SecretVar,
+	link.KeyVar, link.SecretVar, link.RelayVar,
 	"CYFR_LOCUS_APPARMOR", "CYFR_LOCUS_KVM", "CYFR_LOCUS_TUN",
 	HTTPPortVar, HTTPSPortVar, "CYFR_RESTORE_INCOMPLETE",
 })
@@ -112,6 +112,11 @@ func checkSettings(values map[string]string, retired []string) error {
 	for _, name := range []string{HTTPPortVar, HTTPSPortVar} {
 		if value := strings.TrimSpace(values[name]); value != "" && portOf(value) == "" {
 			return fmt.Errorf("%s in .env is no port: it is a number from 1 to 65535, with an address of this machine and a colon before it where a domain is served on that address alone. Nothing started", name)
+		}
+	}
+	if relay := strings.TrimSpace(values[link.RelayVar]); relay != "" {
+		if _, ok := link.ParseRelay(relay); !ok {
+			return fmt.Errorf("%s in .env is not %s. Nothing started. `cyfr access link relay` sets it", link.RelayVar, link.RelayRule)
 		}
 	}
 	return unknownSettings(values, retired)

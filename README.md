@@ -401,6 +401,8 @@ Each asks before it makes the change; `--yes` does not ask. Without a terminal `
 
 By the private link, a new computer of somebody who is already in your CYFR can ask to be let in only during a ten-minute window. Under **Settings → Security** they press **Add another computer of yours** and then **Get a link**. An administrator can do it for them there, under **People**: **Let someone add a new computer**, then **Get a link**. On the server, `cyfr access link expect <their name>` (for example `alice`) prints the same link. They open it on that computer, and confirm it there with their passkey.
 
+**A relay of your own** takes the place of Tailscale's: `cyfr access link relay relay.example.com`. It has to run Tailscale's [`derper`](https://tailscale.com/docs/reference/derp-servers/custom-derp-servers), with a certificate that computers trust. One in your own network works too, and the app then reaches CYFR only from there. CYFR asks Tailscale and `tailcat.dev` for nothing from then on. That makes a new link, which the computers are told as with `rotate`: only your relay sees who connects once each of them has it, since one with the old link goes on asking Tailscale's. `cyfr access link relay tailscale` goes back.
+
 Where the private link is the only way, no account at Google or GitHub can be connected under **Settings → Credentials**: those send your browser back to a web address, and CYFR then has none.
 
 Choose a browser address once. Another one signs every browser out. Accounts and passkeys stay.

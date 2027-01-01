@@ -469,7 +469,7 @@ func relaysOf(l link.Link) ([]relay, error) {
 				continue
 			}
 			at, err := netip.ParseAddr(said.ip)
-			if err != nil || at.Is4() != said.is4 || at.Is4In6() || !mayLead(at) {
+			if err != nil || at.Is4() != said.is4 || at.Is4In6() || !link.MayLead(at) {
 				return nil, ErrRelay
 			}
 			it.at = append(it.at, at)
@@ -480,9 +480,8 @@ func relaysOf(l link.Link) ([]relay, error) {
 	for _, it := range relays {
 		said = append(said, it.at...)
 	}
-	isPublic := func(at netip.Addr) bool { return judge(at) == public }
-	isInside := slices.ContainsFunc(said, func(at netip.Addr) bool { return !isPublic(at) })
-	if len(relays) == 0 || isInside && (len(relays) > 1 || slices.ContainsFunc(said, isPublic)) {
+	isInside := slices.ContainsFunc(said, func(at netip.Addr) bool { return !link.IsPublic(at) })
+	if len(relays) == 0 || isInside && (len(relays) > 1 || slices.ContainsFunc(said, link.IsPublic)) {
 		return nil, ErrRelay
 	}
 	return relays, nil
@@ -492,7 +491,7 @@ func relaysOf(l link.Link) ([]relay, error) {
 var hostName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 
 // find is where r is. Of a name it is the public addresses the name has, or what
-// this computer's network has stand for them (mayName): a name that leads to this
+// this computer's network has stand for them (link.MayName): a name that leads to this
 // computer or into the person's own network leads nowhere.
 func (d *Dialer) find(ctx context.Context, r relay) ([]netip.Addr, error) {
 	if len(r.at) > 0 {
@@ -504,7 +503,7 @@ func (d *Dialer) find(ctx context.Context, r relay) ([]netip.Addr, error) {
 	}
 	var open []netip.Addr
 	for _, at := range all {
-		if at = at.Unmap(); mayName(at) {
+		if at = at.Unmap(); link.MayName(at) {
 			open = append(open, at)
 		}
 	}

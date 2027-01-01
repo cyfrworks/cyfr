@@ -89,7 +89,8 @@ const (
 	// restoredElsewhere is what a folder is told that held another CYFR than the
 	// snapshot's, or none: two of one CYFR have one key and one link.
 	restoredElsewhere = "The CYFR this snapshot is of must not run anywhere else from now on. If it does, stop it there with 'cyfr down'."
-	// restoredLinkStays is said where the snapshot has a tunnel key of before.
+	// restoredLinkStays is said where the snapshot has a tunnel key or a relay of
+	// before.
 	restoredLinkStays = "CYFR's private link stays the one it has now. The snapshot's was given up since."
 )
 
@@ -989,9 +990,10 @@ func (r *restorer) restoreDevices() error {
 // restoredEnv is the snapshot's .env with this machine's device settings
 // (restoreDevices) and this folder's own project, never the snapshot's, which is
 // the stack's it was taken of, every other line as the snapshot holds it. Where
-// the folder holds the same CYFR its tunnel key stays too: one that was given up
-// since the snapshot (`cyfr access link rotate`) may be in somebody's hands, and
-// the computers that are let in have the link that took its place.
+// the folder holds the same CYFR its tunnel key stays too, and the relay of the
+// operator's own, or none: one that was given up since the snapshot (`cyfr access
+// link rotate`) may be in somebody's hands, and the computers that are let in have
+// the link that took its place, which is of both.
 func (r *restorer) restoredEnv() ([]byte, error) {
 	env, err := os.ReadFile(r.snap.path(".env"))
 	if err != nil {
@@ -1003,10 +1005,16 @@ func (r *restorer) restoredEnv() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	var removed []string
 	if _, _, err := link.ParseKey(here[link.KeyVar]); err == nil && isSameCYFR(here, there) {
 		set[link.KeyVar] = here[link.KeyVar]
+		if relay := here[link.RelayVar]; relay != "" {
+			set[link.RelayVar] = relay
+		} else {
+			removed = append(removed, link.RelayVar)
+		}
 	}
-	out, err := access.EditEnv(env, set, nil)
+	out, err := access.EditEnv(env, set, removed)
 	return out, engineFailure(err)
 }
 
@@ -1047,7 +1055,7 @@ func (r *restorer) putConfigFiles() error {
 		return err
 	}
 	r.moved = !isSameCYFR(here, there)
-	if !r.moved && here[link.KeyVar] != there[link.KeyVar] {
+	if !r.moved && (here[link.KeyVar] != there[link.KeyVar] || here[link.RelayVar] != there[link.RelayVar]) {
 		fmt.Fprintln(r.out, restoredLinkStays)
 	}
 	barred, err := r.barred(r.snap.envFile(env))

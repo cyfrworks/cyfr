@@ -98,7 +98,7 @@ const (
   cyfr up --force`
 )
 
-// What `cyfr access link` says of its show and its rotate.
+// What `cyfr access link` says of its show, its rotate and its relay.
 const (
 	linkShowHow = `  show    prints the link, with its QR code at a terminal; cyfr setup-link makes the link that sets up a first person
 `
@@ -106,12 +106,17 @@ const (
 `
 	linkExpectHow = `  expect [name]  has a computer of somebody who is in this CYFR ask to be let in by the link, for ten minutes, and prints the link: for whoever has no computer yet that is let in, and so cannot open it themselves. Nobody is let in by this: only they can do that, on the new computer, with their passkey. Without a name it is of the one person there is
 `
+	linkRelayHow = `  relay <relay>  has the link go through a relay of your own, 'cyfr access link relay relay.example.com', and nobody else's: one that runs Tailscale's derper, with a certificate that computers trust (CYFR_LINK_RELAY). Of one whose name leads into your own network alone the link gives the address too, as derp.lan@10.0.0.5, and the CYFR app reaches it in that network alone. 'cyfr access link relay tailscale' takes Tailscale's again. The link names its relay, so it changes, and the computers that are let in are told as by rotate
+`
 )
+
+// toldOfNew is how the computers that are let in come by a new link.
+const toldOfNew = "Every computer that is let in stays let in. Those that are connected are told the new link first; one that is off needs another address of CYFR's, or the new link by hand."
 
 // rotateShown is what a new tunnel key changes and leaves, private among it,
 // the address on this computer.
 func rotateShown(private string) string {
-	return "This gives CYFR a new tunnel key, and with it a new link: the old one leads nowhere any more. Every computer that is let in stays let in. Those that are connected are told the new link first; one that is off needs another address of CYFR's, or the new link by hand. The addresses a browser opens CYFR at stay as they are, " + private + " on this computer among them."
+	return "This gives CYFR a new tunnel key, and with it a new link: the old one leads nowhere any more. " + toldOfNew + " The addresses a browser opens CYFR at stay as they are, " + private + " on this computer among them."
 }
 
 // linkTold is how many of the computers that are let in have the new link, get

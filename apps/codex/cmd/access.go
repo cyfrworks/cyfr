@@ -787,7 +787,7 @@ func init() {
 	addAccessFlags(accessBrowserCmd)
 	accessBrowserCmd.Flags().Bool("new-node", false, "Replace this machine's tailnet identity before joining, so CYFR can take another name")
 	accessBrowserCmd.Flags().Bool("yes", false, "Make the change without asking to confirm it")
-	accessLinkCmd.Flags().Bool("yes", false, "With on, off or rotate, make the change without asking to confirm it")
+	accessLinkCmd.Flags().Bool("yes", false, "With on, off, rotate or relay, make the change without asking to confirm it")
 	accessCmd.Flags().Bool("resume", false, "Finish an interrupted change under the lock and report what happened")
 	accessCmd.AddCommand(accessBrowserCmd, accessLinkCmd, accessStatusCmd)
 	rootCmd.AddCommand(accessCmd)
@@ -802,7 +802,7 @@ var accessCmd = &cobra.Command{
 
 Typed alone at a terminal, it says how CYFR is reached and whom each way lets through, and asks what the first 'cyfr up' asks: with the CYFR app by a private link, the same and in a browser with Tailscale, at your domain or through your own proxy, or not at all. What you choose is the whole of it, shown before it is made, and Enter changes nothing.
 
-'cyfr access browser <none|tailnet|domain|proxy>' chooses its browser address. 'cyfr access link <on|off|show|rotate|expect>' turns on or off its private link, by which the CYFR app reaches it, prints the link, gives it a new one, or expects somebody's computer by it. 'cyfr access status' shows how CYFR is reached and what runs, changing nothing. 'cyfr access --resume' finishes a change an interrupted command left, under the lock, and reports what happened; it is what to run after an interruption.`,
+'cyfr access browser <none|tailnet|domain|proxy>' chooses its browser address. 'cyfr access link <on|off|show|rotate|relay|expect>' turns on or off its private link, by which the CYFR app reaches it, prints the link, gives it a new one, has it go through a relay of your own, or expects somebody's computer by it. 'cyfr access status' shows how CYFR is reached and what runs, changing nothing. 'cyfr access --resume' finishes a change an interrupted command left, under the lock, and reports what happened; it is what to run after an interruption.`,
 	Example: `  cyfr access
   cyfr access browser tailnet
   cyfr access link show
@@ -815,7 +815,7 @@ Typed alone at a terminal, it says how CYFR is reached and whom each way lets th
 			return err
 		}
 		if resume, _ := cmd.Flags().GetBool("resume"); !resume && !askTerminal() {
-			return errors.New("name what to do: cyfr access browser none, tailnet, domain or proxy chooses the browser address, cyfr access link on, off, show, rotate or expect sets, prints or renews the link or expects somebody's computer by it, and cyfr access status shows how CYFR is reached")
+			return errors.New("name what to do: cyfr access browser none, tailnet, domain or proxy chooses the browser address, cyfr access link on, off, show, rotate, relay or expect sets, prints or renews the link or expects somebody's computer by it, and cyfr access status shows how CYFR is reached")
 		}
 		return nil
 	},
@@ -1300,7 +1300,7 @@ func runAccessAsk(ctx context.Context, out io.Writer) error {
 	}
 	words, err := e.Words()
 	printReached(out, words, err)
-	fmt.Fprint(out, "\n"+waysAsked)
+	fmt.Fprint(out, "\n"+ways())
 	in := bufio.NewReader(askInput)
 	chosen, err := askWay(ctx, in, out, "Choose, or press Enter to keep it as it is", "")
 	if err != nil || chosen == 0 {
