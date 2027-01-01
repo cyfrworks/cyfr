@@ -173,7 +173,7 @@ async function slice() {
 
   // ── what its Aqua thinks with ───────────────────────────────
   await stores(desk, "OpenAI", KEY, said);
-  said("a model's key is sealed in the app's own form, signed for once the desktop knows its person by their password, and stored; one press closes what says so");
+  said("a model's key is sealed in the app's own form; the desktop's question whether it is them is called off, which signs nothing, and asked again; known by their own, they have it stored, and one press closes what says so");
 
   // ── a turn, and its card ────────────────────────────────────
   await app.writes("Hello there");
@@ -235,9 +235,9 @@ async function slice() {
   assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);
   assert.deepEqual(await work.asked(), [], "the other home asked nobody anything");
   said("a card of the home that is not shown comes in the place of the menu that is open, says whose it is, is counted in the window's title while it is set aside, and its answer goes there");
-  // By the desktop's notice of what its Aqua answered there, where it shows any.
+  // By the desktop's notice of what its Aqua answered there, where it shows any, and by the menu elsewhere, which marks that home.
   if (desk.notices) await answered(desk, "home.test", said);
-  else await app.goes("home.test");
+  else await app.goes("home.test", SAYS.hasNews("home.test"));
   await desk.sees("run-start came to");
   for (const [one, other] of [[home, "work.test"], [work, "home.test"]]) {
     const folder = await one.folder();
