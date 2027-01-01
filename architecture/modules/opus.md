@@ -157,7 +157,7 @@ Opus runs seven outbox consumers:
 
 `Runs::start` accepts `Admitted<RunStart>` and nothing weaker. A single write transaction re-verifies the standing, resolves `compendium::Entries::runnable`, acquires budget holds, and inserts the run and its first attempt. Dispatch occurs only after the transaction commits.
 
-- **Written down for certain, or not at all.** A transaction that ran past its time was undone ([arca.md](arca.md) §4.2). The ones a run begins with are done again, five times at most and 100 ms apart, before whoever asked is refused: the Gate keeps what an owner refused, and the same key is refused so for good.
+- **Written down for certain, or not at all.** A transaction that ran past its time was undone ([arca.md](arca.md) §4.2). The ones a run begins with are done again (`arca::insists`), five times at most and 100 ms apart, before whoever asked is refused: the Gate keeps what an owner refused, and the same key is refused so for good.
 - **Single-person principal.** A run's principal is always one person in their own athanor—using their standing, vault, shares, and standing answers. Its cards go to that person regardless of what triggered the run.
 - **Initiator tracking.** `started_by` records who initiated the run: the principal, or a standing belonging to them.
 - **Defaults as they were.** The run's row keeps what its person had changed of the entry's defaults, and every host call of the run is held to that, its hosts included. A change made while it runs is of later runs. `run.get` shows it. The run has read what the defaults were written from before it does anything, and so has each child that starts with some.

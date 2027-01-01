@@ -60,7 +60,7 @@ pub use replica::{CopyStatus, Replica, Upkeep};
 pub use storage::{RowQuota, StorageAllowance, StorageCeiling};
 pub use store::{
     FileStanding, Lane, LeaseKeeper, LeaseLost, OpenError, Opening, ReserveState, Store, Waits,
-    WallTime,
+    WallTime, insists,
 };
 pub use tx::{
     AthanorRead, AthanorTx, Changed, EitherRead, HomeRead, HomeTx, Params, PurgeTx, Purged, ReadTx,

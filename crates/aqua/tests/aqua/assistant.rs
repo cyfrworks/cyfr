@@ -465,6 +465,53 @@ async fn what_is_attached_is_kept_with_its_message_and_told_of() {
     assert_eq!(refused.class(), Class::InvalidArgument);
 }
 
+/// A home throws no message back for having stood still a moment, or for
+/// saying one the first time, which takes it longer than ever after. Whichever
+/// transaction of saying it runs past its time, it is said once with what it
+/// attaches, and answered once. Where that one is the Gate's own, which decided
+/// nothing, its person asks again.
+#[tokio::test(start_paused = true)]
+async fn a_message_is_said_whichever_transaction_of_saying_it_runs_over() {
+    let (bytes, file) = attached("cat.png", 900);
+    let said = json!({ "body": "See this", "attachments": [file] });
+    for others in 0.. {
+        let home = home(Scripted::default().then(ended(&says("Hello."))));
+        let by = person(me());
+        let sends = || home.send(&by, "k1", said.clone());
+        let store = home.sanctum.store();
+        arca::testkit::runs_over(store, others);
+        let sent = match sends().await {
+            Ok(sent) => sent,
+            Err(why) => {
+                assert!(why.says_nothing(), "the one after {others}: {why:?}");
+                sends().await.unwrap()
+            }
+        };
+        let is_last = arca::testkit::none_ran_over(store);
+        let MessageSendAnswer::Sent {
+            thread, message, ..
+        } = sent;
+        home.carry().await;
+        let read = lines([
+            (1, "person: See this"),
+            (3, "aqua: Hello."),
+            (4, "Answered"),
+        ]);
+        assert_eq!(
+            home.read(me(), thread).await,
+            read,
+            "the one after {others}"
+        );
+        let kept = piece(&home, &by, (thread, message, 0), None).await;
+        assert_eq!(kept.unwrap().0, bytes, "the one after {others}");
+        assert_eq!(home.runs.started().len(), 1, "the one after {others}");
+        if is_last {
+            assert!(others > 2, "{others}");
+            break;
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_message_needs_words_or_an_attachment() {
     let home = home(Scripted::default().then(ended(&says("I got it."))));
@@ -514,7 +561,7 @@ const LARGEST: usize = 458_752 / 4 * 3;
 const PIECE: usize = 32 * 1024;
 
 /// A file of `size` bytes that are no text, as it is attached.
-fn attached(name: &str, size: usize) -> (Vec<u8>, Value) {
+pub(crate) fn attached(name: &str, size: usize) -> (Vec<u8>, Value) {
     let bytes: Vec<u8> = (0..size).map(|at| (at % 251) as u8 | 0x80).collect();
     let base64 = prima::b64::encode(&bytes);
     let file = json!({ "name": name, "media_type": "image/png", "base64": base64 });
@@ -539,11 +586,11 @@ async fn attaches(
     (thread, message)
 }
 
-type Piece = (Vec<u8>, Option<u64>, (String, String, u64));
+pub(crate) type Piece = (Vec<u8>, Option<u64>, (String, String, u64));
 
 /// The piece from `from` of the file at `index` of a message, as `who` is
 /// answered it: its bytes, where the next begins, and what the file is.
-async fn piece(
+pub(crate) async fn piece(
     home: &Home,
     who: &Caller,
     (thread, message, index): (ThreadRef, MessageId, u64),

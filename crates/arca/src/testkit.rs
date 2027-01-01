@@ -28,7 +28,7 @@ use crate::open::{self, Terms};
 use crate::points::ending;
 use crate::replica::{Pace, Replica};
 use crate::reserve::Marks;
-use crate::store::{OpenError, Opening, Store, WallTime, Workers};
+use crate::store::{BUDGET, OpenError, Opening, Store, WallTime, Workers};
 use crate::tx::{Tx, WriteTx};
 use crate::witness::{AthanorGrant, SeatCheck, SecurityCap, StandingRev};
 
@@ -290,6 +290,17 @@ pub fn committed(store: &Store) -> u64 {
 pub fn is_there(store: &Store, committed: u64) -> bool {
     let replica = store.0.replica.as_ref().expect("the home is kept there");
     replica.standing.has(committed)
+}
+
+/// Gives every transaction of `store` from here on the time one has in a home
+/// that is served, and no more. It is for the few tests that say of their home
+/// what that time is there for: a machine that is busy enough fails them.
+pub fn keeps_time(store: &Store) {
+    let Workers::Asker(held) = &*store.0.workers else {
+        panic!("it is a home of `opening_with_domains`")
+    };
+    let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+    held.as_mut().expect("the home is open").engine.budget = Some(BUDGET);
 }
 
 /// Which transaction of a store runs past its time: the one after so many

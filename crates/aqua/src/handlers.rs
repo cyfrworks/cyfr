@@ -176,6 +176,17 @@ impl Aqua {
         }
         Ok(staged)
     }
+
+    /// Says what `call` says, with what it attaches, in one transaction.
+    async fn says(
+        &self,
+        call: Arc<Admitted<MessageSend>>,
+    ) -> Result<(MessageSendAnswer, Option<Begun>), Refusal> {
+        let files = self.stages(&call).await?;
+        let engine = self.engine.clone();
+        let received = move |tx: &WriteTx<'_>| receive(&engine, tx, &call, files);
+        self.engine.store().write(Lane::Normal, received).await
+    }
 }
 
 impl MessageHandlers for Aqua {
@@ -225,10 +236,10 @@ impl MessageHandlers for Aqua {
     ) -> BoxFuture<'_, Result<MessageSendAnswer, Refusal>> {
         Box::pin(async move {
             let call = Arc::new(call);
-            let files = self.stages(&call).await?;
-            let engine = self.engine.clone();
-            let received = move |tx: &WriteTx<'_>| receive(&engine, tx, &call, files);
-            let (answer, turn) = self.engine.store().write(Lane::Normal, received).await?;
+            // A home throws no message back for having stood still a moment,
+            // or for saying one the first time. What is attached is staged
+            // anew each time, since what was staged went with what was undone.
+            let (answer, turn) = arca::insists(|| self.says(call.clone())).await?;
             if let Some(turn) = turn {
                 self.engine.start(turn);
             }

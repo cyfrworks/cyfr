@@ -11,7 +11,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use prima::{Activation, Generation, HomeId, Mark, PersonId, RestoreId, ScopeId, Seq};
 use rusqlite::types::ValueRef;
@@ -295,6 +295,18 @@ pub(crate) struct Faults {
     last: RefCell<HashMap<At, u64>>,
 }
 
+/// What the home's log says of a transaction that ran past its time: what it
+/// was, how long it took of the time it had, and the statement it came to
+/// last. Each is the code's own name or a duration, and none is of a row.
+fn ran_late(what: &str, (domain, statement): At, took: Duration, budget: Duration) -> String {
+    let (took, budget) = (took.as_millis(), budget.as_millis());
+    let at = match statement {
+        "" => "before its first statement".to_owned(),
+        _ => format!("at {domain}{statement}"),
+    };
+    format!("arca: {what} ran past its time: {took} ms of {budget} ms, {at}")
+}
+
 pub(crate) fn here(machine: &dyn Machine, locked: bool) -> Here {
     Here {
         boot_id: machine.boot_id().to_owned(),
@@ -464,7 +476,8 @@ impl Engine {
             }
             keep
         };
-        let kept = self.guarded(budget, worked).and_then(|keep| {
+        let what = format!("a write ({at:?}, {lane:?})");
+        let kept = self.guarded(&what, budget, worked).and_then(|keep| {
             if keep {
                 self.commit(at)?;
             }
@@ -498,18 +511,21 @@ impl Engine {
     /// Runs `work` on one snapshot.
     fn read(&self, work: &mut dyn FnMut(&ReadTx<'_>)) -> Result<(), StoreError> {
         self.begin("BEGIN DEFERRED")?;
-        let read = self.guarded(self.budget, || work(&ReadTx::begin(self)));
+        let read = self.guarded("a read", self.budget, || work(&ReadTx::begin(self)));
         self.rollback();
         read
     }
 
     /// Runs what a domain wrote, for as long as a transaction may. One that
-    /// panicked or was stopped comes to nothing, whatever it says.
+    /// panicked or was stopped comes to nothing, whatever it says. One that
+    /// ran past its time is said in the home's log, once (`ran_late`).
     fn guarded<T>(
         &self,
+        what: &str,
         budget: Option<Duration>,
         work: impl FnOnce() -> T,
     ) -> Result<T, StoreError> {
+        let began = Instant::now();
         self.db.limit(budget);
         self.faults.at.set(At::default());
         // What a panic left half done is rolled back, and nothing it had is
@@ -521,7 +537,13 @@ impl Engine {
         self.owns()?;
         match (done, self.broken.take()) {
             (Err(_), _) => Err(StoreError::Internal),
-            (Ok(_), Some(why)) => Err(why),
+            (Ok(_), Some(why)) => {
+                if let (StoreError::Timeout, Some(budget)) = (&why, budget) {
+                    let at = self.faults.at.get();
+                    eprintln!("{}", ran_late(what, at, began.elapsed(), budget));
+                }
+                Err(why)
+            }
             (Ok(done), None) => Ok(done),
         }
     }
@@ -1139,6 +1161,25 @@ mod tests {
     use super::*;
 
     const HEAD: Head = Head::new("note.changed");
+
+    /// The line of a transaction that ran past its time names what it was, by
+    /// how much, and the statement it came to last, or that it came to none.
+    #[test]
+    fn a_transaction_that_ran_over_is_told_by_what_it_was_and_how_long_it_took() {
+        let (took, budget) = (Duration::from_micros(312_900), Duration::from_millis(250));
+        let told = ran_late(
+            "a write (Write, Normal)",
+            ("aqua_", "ADD_TURN"),
+            took,
+            budget,
+        );
+        let line = "arca: a write (Write, Normal) ran past its time: 312 ms of 250 ms, at \
+                    aqua_ADD_TURN";
+        assert_eq!(told, line);
+        let told = ran_late("a read", At::default(), took, budget);
+        let line = "arca: a read ran past its time: 312 ms of 250 ms, before its first statement";
+        assert_eq!(told, line);
+    }
 
     fn scope(nth: u8) -> ScopeId {
         ScopeId::Shared(prima::SharedThreadId::mint(1, [nth; 10]))

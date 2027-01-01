@@ -155,6 +155,24 @@ async fn a_transaction_that_runs_too_long_is_stopped_and_undone() {
     opening.lease.release().await.unwrap();
 }
 
+/// A home of the kit lets a transaction take as long as it takes, until a
+/// test has it keep the time a home that is served has.
+#[tokio::test]
+async fn a_home_of_the_kit_keeps_time_once_a_test_asks_it_to() {
+    let store = testkit::opening(&testkit::clock()).store;
+    let slow = || {
+        store.write(Lane::Normal, |_| {
+            std::thread::sleep(Duration::from_millis(260));
+            Ok::<_, StoreError>(())
+        })
+    };
+    assert_eq!(slow().await, Ok(()));
+    testkit::keeps_time(&store);
+    assert_eq!(slow().await, Err(StoreError::Timeout));
+    let in_time = store.write(Lane::Normal, |_| Ok::<_, StoreError>(()));
+    assert_eq!(in_time.await, Ok(()));
+}
+
 #[tokio::test]
 async fn a_write_nobody_waits_for_any_more_is_still_done() {
     let folder = Folder::new();

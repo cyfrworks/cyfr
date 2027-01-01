@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use prima::{Activation, Generation, HomeId, Mark, RestoreId};
+use prima::{Activation, Generation, HomeId, Mark, Refusal, RestoreId};
 use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
@@ -21,7 +21,7 @@ use tokio::sync::{oneshot, watch};
 use crate::blob::{Blobs, Depot, Quota};
 use crate::domain::DomainSpec;
 use crate::engine::{Engine, Heads, Machine, Watch};
-use crate::error::StoreError;
+use crate::error::{StoreError, ran_over};
 use crate::event::Head;
 use crate::holding;
 use crate::lease::{Claim, LEASE_MS, MARGIN_MS};
@@ -36,12 +36,38 @@ use crate::witness::SecurityCap;
 
 /// How long a transaction may run. A renewal of the lease waits for one at
 /// most, and has many times as long.
-const BUDGET: Duration = Duration::from_millis(250);
+pub(crate) const BUDGET: Duration = Duration::from_millis(250);
 /// How long one may that says it needs longer.
 const LONGEST: Duration = Duration::from_secs(2);
 /// How often at least whoever renews the lease looks at the clock while it
 /// waits, and how long at most it waits before it tries again.
 const TICK: Duration = Duration::from_millis(250);
+/// How often at most something is done where each time before a transaction
+/// of it ran past its time, and how long after that.
+const TIMES: u32 = 5;
+const AGAIN_AFTER: Duration = Duration::from_millis(100);
+
+/// Does `work`, and does it again where a transaction of it ran past its
+/// time. That one was undone, and a machine that stood still for a moment, or
+/// does for the first time what it does faster ever after, is no reason why
+/// `work` cannot be done. Whoever asked for it is told that it took too long
+/// once it did each time.
+///
+/// `work` is what can begin anew: all that it keeps is in its rows, and what
+/// it took up before them it takes up again.
+pub async fn insists<T, F>(work: impl Fn() -> F) -> Result<T, Refusal>
+where
+    F: Future<Output = Result<T, Refusal>>,
+{
+    let mut times = 1;
+    loop {
+        match work().await {
+            Err(why) if ran_over(&why) && times < TIMES => times += 1,
+            done => return done,
+        }
+        tokio::time::sleep(AGAIN_AFTER).await;
+    }
+}
 
 /// Unix milliseconds, by the machine's clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
