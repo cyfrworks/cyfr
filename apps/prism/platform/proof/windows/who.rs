@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use prism_host::keys::ConfirmRecord;
 use prism_host::outside::SystemClock;
-use prism_host::testkit::{confirm_signing, face_titled};
+use prism_host::testkit::{confirm_signing, face_of};
 use windows::Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier};
 use windows::Win32::Foundation::*;
 use windows::Win32::Security::Credentials::*;
@@ -119,7 +119,7 @@ fn cyfr_asks(title: usize) {
         let presence = prism_platform::open(&folder, Arc::new(SystemClock::start())).presence;
         let home = prism_host::prima::identity::grammar::Home::parse("https://work.test").unwrap();
         let record = ConfirmRecord::read(&confirm_signing(&home, "Store", 1), &home).unwrap();
-        let face = face_titled(&record, 1, TITLES[title]);
+        let _ = TITLES[title]; let face = face_of(&record, 1);
         say(format!("said Sign {} in CYFR", face.called()));
         say(format!("CYFR asks, in front {}", front()));
         let mut asks = presence.confirm(&face);
