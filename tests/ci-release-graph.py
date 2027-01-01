@@ -838,7 +838,7 @@ DESKTOP_JOBS = {
 FOR_WINDOWS, FOR_LINUX = "${{ fromJSON(needs.web.outputs.windows) }}", "${{ fromJSON(needs.web.outputs.linux) }}"
 OTHERS = {
     "web": ([], None, None, ["python3 -I scripts/release/app.py systems | tee -a \"$GITHUB_OUTPUT\""]),
-    "dial": ([], None, None, ["python3 -I apps/prism/package/dial.py dial"]),
+    "dial": ([], None, None, ['python3 -I apps/prism/package/dial.py dial "$KIND"']),
     "mac-compile": (["web", "dial"], "needs.web.outputs.macos != '[]'", None, ["tauri.sh build"]),
     "windows-compile": (["web", "dial"], "needs.web.outputs.windows != '[]'", FOR_WINDOWS, ["tauri.sh build"]),
     "windows-sign": (["web", "dial", "windows-compile"], None, FOR_WINDOWS, [

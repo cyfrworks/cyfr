@@ -2,13 +2,16 @@
 # Copyright 2026 CYFR Works Inc.
 
 # What the desktop app reaches a CYFR by its link with, as the job `dial` of the
-# same run compiled it once for every system, in the folder `dial`. The caller
-# checks the repository out first.
+# same run compiled it for this machine's kind of system, in the folder `dial`.
+# The caller checks the repository out first.
 name: What reaches a CYFR by its link
-description: Take the run's one build of cyfr-dial, by its digest
+description: Take the run's build of cyfr-dial for this kind of system, by its digest
 inputs:
+  kind:
+    description: The kind of system, macos, windows or linux
+    required: true
   sha256:
-    description: The digest that the job `dial` gave
+    description: The digest that the job `dial` gave of it
     required: true
 runs:
   using: composite
@@ -16,7 +19,7 @@ runs:
     - name: Set out what reaches a CYFR by its link
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
-        name: dial
+        name: dial-${{ inputs.kind }}
 
     - name: Check that it is the one that was compiled
       shell: bash

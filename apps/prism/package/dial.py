@@ -4,12 +4,12 @@
 """Compiles cyfr-dial, by which the app reaches a CYFR by its link
 (apps/codex/cmd/cyfr-dial), for the systems the app is packed for:
 
-    python3 -I apps/prism/package/dial.py FOLDER [TARGET...]
+    python3 -I apps/prism/package/dial.py FOLDER [KIND]
 
 FOLDER then has `cyfr-dial-TARGET` for each, as Tauri calls a program that an
 app brings, and `cyfr-dial-TARGET.licences.txt`, which has the licence of
 everything that is linked into it and goes wherever it goes. A TARGET is Rust's
-name of a system; where none is given, it is every one of TARGETS.
+name of a system. KIND is macos, windows or linux, and none is all of them.
 
 It has the build tags that the pinned tailcat ships, as the service at a
 CYFR's end has (Dockerfile). Nothing of it is C, so that one machine compiles it
@@ -21,13 +21,11 @@ import json, os, re, subprocess, sys
 from pathlib import Path
 
 CODEX = Path(__file__).resolve().parents[2] / "codex"
-# As Rust calls each system, and as Go does.
-TARGETS = {
-    "aarch64-apple-darwin": ("darwin", "arm64"),
-    "x86_64-pc-windows-msvc": ("windows", "amd64"),
-    "aarch64-pc-windows-msvc": ("windows", "arm64"),
-    "x86_64-unknown-linux-gnu": ("linux", "amd64"),
-    "aarch64-unknown-linux-gnu": ("linux", "arm64"),
+# Each kind of system: as Rust calls each of it, and as Go does.
+KINDS = {
+    "macos": {"aarch64-apple-darwin": ("darwin", "arm64")},
+    "windows": {"x86_64-pc-windows-msvc": ("windows", "amd64"), "aarch64-pc-windows-msvc": ("windows", "arm64")},
+    "linux": {"x86_64-unknown-linux-gnu": ("linux", "amd64"), "aarch64-unknown-linux-gnu": ("linux", "arm64")},
 }
 TERMS = re.compile(r"(licen[cs]e|copying|notice|patents)([.-].*)?$", re.IGNORECASE)
 
@@ -67,18 +65,17 @@ def licences(listed):
 
 
 def main(argv):
-    if not argv or not set(argv[1:]) <= set(TARGETS):
+    if not 1 <= len(argv) <= 2 or not set(argv[1:]) <= set(KINDS):
         print(__doc__, file=sys.stderr)
         return 64
     folder = Path(argv[0]).resolve()
     folder.mkdir(parents=True, exist_ok=True)
     go("mod", "download")
     tags = Path(go("list", "-m", "-f", "{{.Dir}}", "github.com/tailscale/tailcat").strip(), "build-tags.txt").read_text().strip()
-    for target in argv[1:] or TARGETS:
-        system, processor = TARGETS[target]
+    for target, (system, processor) in [it for kind in argv[1:] or KINDS for it in KINDS[kind].items()]:
         its = {"GOOS": system, "GOARCH": processor}
         program = folder / f"cyfr-dial-{target}{'.exe' if system == 'windows' else ''}"
-        go("build", "-trimpath", "-ldflags=-s -w", "-tags", tags, "-o", str(program), "./cmd/cyfr-dial", **its)
+        go("build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-tags", tags, "-o", str(program), "./cmd/cyfr-dial", **its)
         listed = objects(go("list", "-deps", "-json=Dir,Module", "-tags", tags, "./cmd/cyfr-dial", **its))
         said = "cyfr-dial is CYFR's, under the Apache License 2.0. What follows is linked into it, each\nunder its own terms.\n\n" + "\n".join(licences(listed))
         (folder / f"cyfr-dial-{target}.licences.txt").write_text(said)
