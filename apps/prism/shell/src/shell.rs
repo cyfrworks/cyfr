@@ -270,18 +270,19 @@ impl Shell {
 
     /// Tells the host something, and does what it says.
     pub fn with(&self, then: impl FnOnce(&mut Homes, Now) -> Vec<Act>) {
-        let (late, aside) = {
+        let (late, waits, title) = {
             let mut homes = held(&self.homes);
             let now = self.clock.now();
             let acts = then(&mut homes, now);
             held(&self.acts).extend(acts);
             let late = held(&self.alarm).is_late_for(homes.due(now));
-            (late, homes.aside())
+            (late, homes.what_waits(), homes.title())
         };
         if late {
             self.changed.notify_one();
         }
-        menu::counts(&self.app, aside);
+        menu::says(&self.app, waits);
+        windows::titled(&self.app, title);
         self.carry_all();
     }
 
@@ -352,6 +353,7 @@ impl Shell {
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
             Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),
             Act::DestroySystem { instance } => self.unmake(SYSTEM, instance),
+            Act::Menu(offers) => menu::at::opens(&self.app, offers),
             Act::Quit { failed: true } => {
                 let why = if self.is_not_shut_in.load(Ordering::Acquire) {
                     format!(

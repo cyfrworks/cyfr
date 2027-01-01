@@ -49,10 +49,9 @@ await proof(async (keep) => {
   await page.call(KERNEL, click, "button", "Sign in");
   await sign();
   await page.waitFor(APP, "today's thread", () => document.querySelector(".page h1")?.textContent === "Today");
-  // The desktop app has no bar of its host's over the application: the host's own ways stand at the foot of the strip, with the cards that wait. The browser's bar is as high as the window is made higher by here.
+  // The desktop app has no bar of its host's over the application: the cards that wait stand over the pages in the strip. The browser's bar is as high as the window is made higher by here.
   const bar = await page.call(KERNEL, () => Math.round(document.querySelector("iframe").getBoundingClientRect().top));
   const asDesktop = () => {
-    document.querySelector(".host-ways").hidden = false;
     const waits = document.querySelector(".host-waits");
     waits.hidden = false;
     const words = document.createElement("span");
@@ -92,7 +91,7 @@ await proof(async (keep) => {
     await picture("strip", size);
     await away(size[0]);
   }
-  step("a thread with something new is in sight in the strip at each size, with a card that waits and the host's own ways below it");
+  step("a thread with something new is in sight in the strip at each size, with a card that waits below it");
 
   for (const [nth, title] of ["Garden", "Orchard", "Kitchen", "Cellar", "Attic", "Loft", "Roof"].entries()) home.shares({ thread: group(nth), title });
   await page.waitFor(APP, "the last of them", () => [...document.querySelectorAll(".thread-title")].some((made) => made.textContent === "Roof"));
