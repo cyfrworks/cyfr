@@ -3587,7 +3587,11 @@ async function beginning() {
     pending.resolve({ created: { thread: SHARED } });
     await on.turns();
   };
-  return { on, fold, title, answered };
+  const refused = async () => {
+    pending.resolve(undefined);
+    await on.turns();
+  };
+  return { on, fold, title, answered, refused };
 }
 
 test("a title that is typed while the home begins another thread stays, and its person stays at it", async () => {
@@ -3723,4 +3727,20 @@ test("a thread that is begun late with somebody takes nobody from where they wen
     assert.equal(on.heading(), "Automation", way);
     assert.ok(titles(on.body.classed("threads")[0] as Page).includes("Plans"), way);
   }
+});
+
+test("the form that begins a thread says why there was none beside the next title, and nothing once it was emptied for good", async () => {
+  const says = (fold: Page) => fold.classed("trouble")[0]?.textContent;
+  const typed = await beginning();
+  typed.title.value = "My second thread";
+  typed.title.dispatch("input");
+  await typed.refused();
+  assert.deepEqual([typed.title.value, says(typed.fold)], ["My second thread", "No shared_thread.create."]);
+  const { on, fold, title, refused } = await beginning();
+  on.home("signed_out");
+  await on.turns();
+  await refused();
+  on.home("live", { epoch: 2 });
+  await on.turns();
+  assert.deepEqual([title.value, fold.open, says(fold)], ["", false, ""]);
 });

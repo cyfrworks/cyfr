@@ -805,13 +805,13 @@ export class Threads {
     };
     kind.addEventListener("change", shows);
     const trouble = el("p", { class: "trouble", role: "alert" });
-    /** How often something was typed or chosen here. */
-    let edits = 0;
+    /** How often something was typed or chosen here, and how often it was all taken away. */
+    let [edits, emptied] = [0, 0];
     const begin = button("New thread", async () => {
       const called = title.value.trim();
       trouble.textContent = "";
       // The form stays theirs while the home answers: what they type for the next one is not this one's.
-      const [edited, opens] = [edits, this.opening()];
+      const [edited, was, opens] = [edits, emptied, this.opening()];
       const open = (thread: string, fresh?: true) => {
         if (edits !== edited) return;
         empties();
@@ -840,7 +840,8 @@ export class Threads {
         await this.read();
         return open(created.thread, true);
       } catch (error) {
-        trouble.textContent = why(error, "That thread could not be begun.");
+        // Of what was taken away since, as this computer was let in no more, nothing is said.
+        if (emptied === was) trouble.textContent = why(error, "That thread could not be begun.");
       } finally {
         begin.disabled = false;
       }
@@ -856,6 +857,7 @@ export class Threads {
     const empties = (this.#empties = () => {
       folded.open = false;
       edits++;
+      emptied++;
       title.value = trouble.textContent = "";
       crew.clear();
       faces();
