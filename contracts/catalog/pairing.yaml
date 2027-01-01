@@ -182,7 +182,8 @@ $defs:
     properties:
       browser: { type: string, minLength: 1, maxLength: 2048 }
       network: { type: string, minLength: 1, maxLength: 2048 }
-      # At most 1,024 bytes of link, and what it brings.
+      # The link by the page of the home's directory (link.json, `pages`): at
+      # most 1,024 bytes of link, and what it brings.
       app: { type: string, minLength: 1, maxLength: 2048 }
   # The id of the device's key, as the account's log names it.
   DeviceKey: { type: string, minLength: 1, maxLength: 71 }
