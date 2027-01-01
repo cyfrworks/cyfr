@@ -712,6 +712,15 @@ jobs:
           $access.AddAccessRule([Security.AccessControl.RegistryAccessRule]::new([Security.Principal.SecurityIdentifier]"S-1-5-32-545", "FullControl", "Allow"))
           Set-Acl -LiteralPath $policy.PSPath -AclObject $access
 
+      # For a CYFR that its person puts on another disk, which is nearly full.
+      - name: Give this Windows a small disk
+        shell: pwsh
+        run: |
+          Set-Content disk.txt "create vdisk file=$env:RUNNER_TEMP\small.vhd maximum=200 type=expandable", "attach vdisk", "create partition primary", "format fs=ntfs quick", "assign letter=V"
+          diskpart /s disk.txt
+          icacls V:\ /grant "*S-1-5-32-545:(OI)(CI)F" /Q
+          if (-not (Test-Path V:\)) { throw "there is no small disk" }
+
       - name: Check it, installed, updated and removed
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
@@ -726,7 +735,7 @@ jobs:
           # more than 1024 characters.
           { jq -er .identifier apps/prism/shell/tauri.conf.json; python3 -I scripts/release/app.py trusts; } >named
           pwsh "$here/as-person.ps1" "$here/check.ps1" package/*.exe "$SIGNER" \
-            "$version" "$ARCHITECTURE" older/*.exe named
+            "$version" "$ARCHITECTURE" older/*.exe named 'V:\'
           sha256sum package/*.exe | tee -a "$GITHUB_STEP_SUMMARY"
 
   windows-proof:

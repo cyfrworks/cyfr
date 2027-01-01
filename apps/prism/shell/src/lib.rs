@@ -46,8 +46,6 @@ use store::Store;
 /// Runs the program until it is quit.
 pub fn run() {
     prism_net::provide();
-    #[cfg(windows)]
-    update::finishes();
     #[cfg(target_os = "linux")]
     {
         // The witness is started as this program is, and goes no further.
@@ -60,6 +58,8 @@ pub fn run() {
         }
     }
     let context = tauri::generate_context!();
+    #[cfg(windows)]
+    prism_platform::finishes(&context.package_info().version.to_string());
     let installs = update::installs(&context);
     let app = tauri::Builder::default().manage(links::Early::new());
     // A Mac starts a program once by itself.

@@ -60,8 +60,13 @@ pub(crate) fn watch(app: AppHandle, by: Installs) {
         // Only what the look at the start finds is asked about by itself.
         let mut at_start = true;
         loop {
+            let newest = offered(by).await;
+            #[cfg(windows)]
+            if at_start {
+                clears_installers(&app);
+            }
             // The next look may tell more than one that did not come through.
-            if let Some(version) = offered(by).await {
+            if let Some(version) = newest {
                 app.state::<Shell>()
                     .with(|homes, now| homes.newer(version, at_start, now));
             }
@@ -279,30 +284,26 @@ fn flushed(at: &Path) -> std::io::Result<()> {
     fs::File::open(at)?.sync_all()
 }
 
-/// Ends what an installer that was cut off had begun, before anything of it is
-/// used. It lays all of the newer CYFR in a folder beside the older, and then
-/// this program in its place first, in one step (`package/windows/place.nsh`).
-/// So where that folder is there without this program, what is in it is this
-/// program's, and its place is here. With it nothing has changed yet, and what
-/// else lies there may be half of a file: the next installer does it over.
+/// Takes away the installers of the updates before, which the framework leaves where
+/// the system has what is for a while (`make_temp_dir` of its updater). Where one still
+/// runs, as it has just opened this app, its folder goes the next time.
 #[cfg(windows)]
-pub(crate) fn finishes() {
-    let Ok(own) = std::env::current_exe() else {
-        return;
-    };
-    let (Some(folder), Some(name)) = (own.parent(), own.file_name()) else {
-        return;
-    };
-    let next = folder.join("next");
-    if next.join(name).exists() {
-        return;
-    }
-    for it in fs::read_dir(&next).into_iter().flatten().flatten() {
-        if let Err(why) = fs::rename(it.path(), folder.join(it.file_name())) {
-            eprintln!("{} is not in its place yet: {why}", it.path().display());
+fn clears_installers(app: &AppHandle) {
+    let begins = format!("{}-", app.package_info().name);
+    for it in fs::read_dir(std::env::temp_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = it.file_name();
+        let is_one = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(&begins))
+            .is_some_and(|rest| rest.contains("-updater-"));
+        if is_one {
+            let _ = fs::remove_dir_all(it.path());
         }
     }
-    let _ = fs::remove_dir(next);
 }
 
 /// Begins the program that is in this one's place now, as this one ends. Only a
