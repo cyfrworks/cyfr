@@ -304,7 +304,10 @@ export async function run(doc, env) {
   accept.addEventListener("change", ready)
   ready()
 
-  if (request) showAsked(doc, "return-what", request)
+  if (request) {
+    showAsked(doc, "return-what", request)
+    $(doc, "continue").textContent = `Open ${request.audience}`
+  }
   // The name is the account's: the page's address is from here on the one its
   // new passkey is used at, so that loaded again it makes no second account.
   const finish = () => {

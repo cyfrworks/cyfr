@@ -298,6 +298,8 @@ async function hostile() {
   /** In the kernel: where the card stands once its browser has done with it. */
   const stands = async (selector) => {
     await new Promise((resolve) => setTimeout(resolve, 150));
+    // A card is put where it belongs as it is first drawn, which takes an engine longer the first time.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const dialog = document.querySelector(selector).closest("dialog");
     const { top, bottom } = dialog.querySelector("h2").getBoundingClientRect();
     const box = dialog.getBoundingClientRect();
@@ -312,8 +314,9 @@ async function hostile() {
     // Its reader goes down it, and its browser closes it: it is shown again where they were.
     await page.call(KERNEL, async (selector) => {
       const dialog = document.querySelector(selector).closest("dialog");
+      const scrolled = new Promise((resolve) => dialog.addEventListener("scroll", resolve, { once: true }));
       dialog.scrollTop = 120;
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await scrolled;
       dialog.close();
     }, CARD);
     assert.deepEqual(await page.call(KERNEL, stands, CARD), { longer: true, at: 120, title: false, focus: "Deny" }, `a long card that is shown again keeps its reader's place, ${width} wide`);
