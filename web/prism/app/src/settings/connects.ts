@@ -9,13 +9,14 @@
 import { button, comesBack, el, focuses } from "../dom.ts";
 import type { Brain } from "../gen/crew.ts";
 import type { Program } from "../gen/program.ts";
-import { type Keyed, goesThere, keyed, keysOf } from "../keyed.ts";
+import { type Keyed, astray, goesThere, keyed, keysOf } from "../keyed.ts";
 import { type Service, SERVICES, addable, isAquas, need, titleOf } from "../known.ts";
 import { type Ground, type Page, fills, inRow, isAt, metadata, onceFree, pill, row, turns } from "../parts.ts";
 import { setups } from "../setup.ts";
 import { type Act, type AquaStands, type Models, aquaStands, isReady } from "../standing.ts";
 import { away, stand } from "../standing-view.ts";
 import { standingsOf } from "../standings.ts";
+import { quoted } from "../../../shared/src/names.ts";
 import { KNOWN, knownOf } from "../../../shared/src/setups.ts";
 import { uses } from "./aqua.ts";
 
@@ -37,6 +38,8 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
   let aqua: { is: Keyed | undefined } | undefined;
   /** Whether a key of the person's own, or one that is shared with them, goes where each service is asked. */
   let has: { own: Set<Service>; lent: Set<Service> } = { own: new Set(), lent: new Set() };
+  /** Of each service that a key of the person's own seems to be meant for, and that none goes to: what there is instead. */
+  let instead = new Map<Service, string>();
 
   const used = () => (aqua?.is && "program" in aqua.is ? aqua.is.program : undefined);
 
@@ -90,7 +93,7 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
   /** A row for each program: those that CYFR knows, in its order, whether or not they are there, and any other that is. */
   function rows(): void {
     // What is there already stays, with whoever is at it.
-    const now = JSON.stringify([programs.map(({ program, revision }) => [program, revision]), used(), ...[has.own, has.lent].map((has) => [...has].map(({ title }) => title))]);
+    const now = JSON.stringify([programs.map(({ program, revision }) => [program, revision]), used(), ...[has.own, has.lent].map((has) => [...has].map(({ title }) => title)), [...instead.values()]]);
     if (now === drawn) return;
     drawn = now;
     const was = rowsOf.contains(document.activeElement) ? document.activeElement?.closest(".row")?.querySelector("strong")?.textContent : undefined;
@@ -112,7 +115,10 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
       const { title, host } = service;
       const adds = button("Add key", () => fills(page, () => kernel.form("secret_form"), () => reads()), { "aria-label": `Add a key for ${title}` });
       const isThere = has.own.has(service) || has.lent.has(service);
-      return row(`${title} key`, metadata(isThere && pill(has.own.has(service) ? "Key added" : "Shared with you", "good"), `An API key for the host ${host}`), !isThere && adds);
+      const made = row(`${title} key`, metadata(isThere && pill(has.own.has(service) ? "Key added" : "Shared with you", "good"), `An API key for the host ${host}`), !isThere && adds);
+      const says = isThere ? undefined : instead.get(service);
+      if (says) made.append(el("p", { class: "row-says quiet" }, says));
+      return made;
     }));
     if (was) focuses(inRow(rowsOf, was));
   }
@@ -254,6 +260,11 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
     if (keys) {
       const goes = (held: Parameters<typeof goesThere>[0]) => new Set(SERVICES.filter(({ host }) => goesThere(held, host)));
       has = { own: goes(keys.is.own), lent: goes(keys.is.offered) };
+      const { own } = keys.is;
+      instead = new Map(SERVICES.flatMap((service) => {
+        const all = astray(service, own).map(({ name, hosts }) => `Your key ${quoted(name)} is for ${hosts.join(" and ")}, not ${service.host}.`);
+        return all.length > 0 ? [[service, all.join(" ")] as const] : [];
+      }));
     }
     unread.textContent = !list || !is ? "How your Aqua is set up couldn’t be read." : keys ? "" : "Your keys couldn’t be read.";
     unknown.hidden = unread.textContent === "";

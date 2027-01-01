@@ -3570,6 +3570,24 @@ test("an install that has to wait for who is at the program leaves it as it was,
   }
 });
 
+test("an update that finds nothing newer says so in the program's row, and its window is about what is next", async () => {
+  const programs = [knownOne(), knownOne({ program: "work" })];
+  const { made, kernel, view } = await standing(programs, ({ program }: Json) => stood({ is: "available", version: "2.1.358", account: { is: "signed_out" } })({ program }));
+  kernel.answers["program.install"] = ({ program }: Json) => ({ done: { program, did: "unchanged", version: "2.1.358" } });
+  const row = rowOf(made, "Claude Code (work)");
+  row.button("Settings").click();
+  row.button("Update").click();
+  await turnsOf();
+  assert.deepEqual(standsIn(made, "Claude Code (work)"), ["Needs sign-in", "Sign in", "Claude Code (work) is up to date."]);
+  assert.equal(standsIn(made, "Claude Code (claude-code)")[2], "");
+  // Nothing of that stands in the way of the sign-in.
+  kernel.answers["program.session"] = new Promise(() => {});
+  row.tagged("button").find(({ textContent }) => textContent === "Sign in")?.click();
+  await turnsOf();
+  assert.deepEqual(stepsIn(made).map((step) => step?.[2]), ["", ""]);
+  view.end?.();
+});
+
 test("a program whose models are free is ready without a sign-in, and its window says so", async () => {
   const { made, kernel, held, sets, press, view } = await setting();
   kernel.answers["program.install"] = ({ program }: Json) => ((held.is = { is: "available", version: "2.6.6", account: { is: "unknown" } }), { done: { program, did: "installed" } });
@@ -3945,6 +3963,24 @@ test("an Aqua whose program does not answer now says why in a word, and stays se
   assert.equal(away.ready(), "Not ready");
   assert.match(away.made.textContent, /This CYFR can’t run programs right now\./);
   away.view.end?.();
+});
+
+test("a key that seems to be meant for a service and is for another host says so in the row of that service", async () => {
+  const says = (made: Page, title: string) => rowOf(made, title).classed("row-says")[0]?.textContent;
+  for (const [keys, openai, openrouter] of [
+    // By its domain, or by what it is called.
+    [[["work", "openai.com"]], "Your key “work” is for openai.com, not api.openai.com.", undefined],
+    [[["My OpenAI key", "gateway.example", "models.example"]], "Your key “My OpenAI key” is for gateway.example and models.example, not api.openai.com.", undefined],
+    [[["a", "openai.com"], ["b", "platform.openai.com"], ["c", "api.openrouter.ai"]], "Your key “a” is for openai.com, not api.openai.com. Your key “b” is for platform.openai.com, not api.openai.com.", "Your key “c” is for api.openrouter.ai, not openrouter.ai."],
+    // One that goes to another service is meant for that, and any other is for something else.
+    [[["OpenAI by OpenRouter", "openrouter.ai"], ["github", "api.github.com"]], undefined, undefined],
+    // Where one fits there is nothing to say.
+    [[["work", "openai.com"], ["right", "api.openai.com"]], undefined, undefined],
+  ] as [string[][], string | undefined, string | undefined][]) {
+    const { made, view } = await aquaPage({ keys: keys.map(([name, ...hosts], nth) => stored(nth + 2, name as string, { hosts })) });
+    assert.deepEqual([says(made, "OpenAI key"), says(made, "OpenRouter key")], [openai, openrouter], JSON.stringify(keys));
+    view.end?.();
+  }
 });
 
 test("whoever wants a key instead of a program is brought to where one is added", async () => {

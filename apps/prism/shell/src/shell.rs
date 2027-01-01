@@ -24,9 +24,11 @@ use prism_host::outside::{Alarm, Clock, Millis, Now, SystemDraw};
 use prism_host::passkeys::{Ask, Passkeys};
 use prism_host::prima::GateRejection;
 use prism_host::prima::identity::grammar::Address;
+use prism_host::realm::sight::Closes;
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
 use prism_host::signin::{Account, SignIn};
+use prism_host::system::page::Seen;
 use prism_host::transport::{Program, Telling, Transport as _};
 use prism_host::update::PAGE as RELEASES;
 use prism_net::{Dial, Network};
@@ -41,6 +43,7 @@ use crate::links::Early;
 use crate::rest::{copy, dialog, grants, open, pick, save};
 use crate::store::Store;
 use crate::update::Updates;
+use crate::windows::{By, Does, Turn};
 use crate::{computer, menu, notice, windows};
 
 pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -88,6 +91,20 @@ pub(crate) fn told_of(webview: &impl tauri::Manager<tauri::Wry>) -> Option<u64> 
     table.get::<Made>(told).ok().map(|made| made.0)
 }
 
+/// What is to be done next, in the order in which it came about.
+enum Next {
+    /// The host says it.
+    Act(Box<Act>),
+    /// The windows' part of what their person pressed.
+    Turn(Does),
+}
+
+impl From<Act> for Next {
+    fn from(act: Act) -> Self {
+        Self::Act(Box::new(act))
+    }
+}
+
 /// The shell, as whatever learns something tells it. Before there is one
 /// there is no host to be told: a device is watched and a network is there
 /// from before that.
@@ -125,9 +142,9 @@ pub struct Shell {
     homes: Mutex<Homes>,
     /// When the ticking sleeps to.
     alarm: Mutex<Alarm>,
-    /// What the host said and is not done yet. It is filled while the host's
-    /// state is held, so its order is the order things happened in.
-    acts: Mutex<VecDeque<Act>>,
+    /// What came about and is not done yet. It is filled while the host's state is
+    /// held, so its order is the order things happened in.
+    acts: Mutex<VecDeque<Next>>,
     /// Held by whoever carries them out.
     carrying: Mutex<()>,
     /// The generation under which there is a window of each label, from
@@ -237,7 +254,7 @@ impl Shell {
         let opened = tauri::async_runtime::spawn(async move {
             let shell = app.state::<Self>();
             match sessions.open(&at).await {
-                Some(link) => shell.returned(&link, true),
+                Some(link) => shell.returned(&link),
                 None => shell.with(|homes, now| homes.not_returned(&at, now)),
             }
         });
@@ -283,14 +300,22 @@ impl Shell {
         }));
     }
 
-    /// `link` came back. Whoever is behind it by a press counts as being here,
-    /// where the app waits for that link: a page may open any other.
-    pub(crate) fn returned(&self, link: &str, is_pressed: bool) {
-        let is_awaited = held(&self.homes).awaits(link, self.clock.now());
-        if is_pressed && is_awaited {
-            windows::comes_here(&self.app);
+    /// Whether the app sent its person to where `link` is from, and waits for it.
+    pub(crate) fn awaits(&self, link: &str) -> bool {
+        held(&self.homes).awaits(link, self.clock.now())
+    }
+
+    /// `link` came back by the system's own window for it. Its person, who pressed
+    /// there, comes back to the app where that waits for the link yet.
+    fn returned(&self, link: &str) {
+        if !self.awaits(link) {
+            return self.with(|homes, now| homes.returned(link, now));
         }
-        self.with(|homes, now| homes.returned(link, now));
+        self.pressed(By::Desktop(None), |homes, now| {
+            let mut acts = homes.reopens(now);
+            acts.extend(homes.returned(link, now));
+            (true, acts)
+        });
     }
 
     pub(crate) fn begin(&self, kept: Result<Kept, Unread>) {
@@ -332,11 +357,44 @@ impl Shell {
 
     /// Tells the host something, and does what it says.
     pub fn with(&self, then: impl FnOnce(&mut Homes, Now) -> Vec<Act>) {
+        self.comes(|homes, now| then(homes, now).into_iter().map(Next::from));
+    }
+
+    /// Tells it what its person does by a press for CYFR. They are here as the host
+    /// hears of that, and where it `then` leads to something they have that before
+    /// them by the press, once all the windows are there that come of it. Answers
+    /// whether it does.
+    pub(crate) fn pressed(
+        &self,
+        by: By,
+        then: impl FnOnce(&mut Homes, Now) -> (bool, Vec<Act>),
+    ) -> bool {
+        let mut is_led = false;
+        self.comes(|homes, now| {
+            homes.attended(true);
+            let (leads, acts) = then(homes, now);
+            is_led = leads;
+            windows::led(
+                Next::Turn(Box::new(windows::pressed)),
+                acts.into_iter().map(Next::from).collect(),
+                leads,
+                Next::Turn(Box::new(|turn| windows::brings(turn, by))),
+            )
+        });
+        is_led
+    }
+
+    /// Has `does` done after all that the host said so far.
+    pub(crate) fn after(&self, does: impl FnOnce(&Turn<'_>) + Send + 'static) {
+        self.comes(|_, _| [Next::Turn(Box::new(does))]);
+    }
+
+    fn comes<All: IntoIterator<Item = Next>>(&self, then: impl FnOnce(&mut Homes, Now) -> All) {
         let (late, waits, title) = {
             let mut homes = held(&self.homes);
             let now = self.clock.now();
-            let acts = then(&mut homes, now);
-            held(&self.acts).extend(acts);
+            let next = then(&mut homes, now);
+            held(&self.acts).extend(next);
             let late = held(&self.alarm).is_late_for(homes.due(now));
             (late, homes.what_waits(), homes.title())
         };
@@ -363,17 +421,26 @@ impl Shell {
         });
     }
 
-    /// The person quits. Answers whether the program ends by that: what they
-    /// wrote and did not send holds it back once, and says so. A desktop that
+    /// The person quits. Answers whether the program goes on for now: what they wrote
+    /// and did not send holds it back once, and says so before them. A desktop that
     /// ends their session waits for nobody.
-    pub(crate) fn quits(&self) -> bool {
-        let is_unsent = held(&self.homes).is_unsent();
-        if is_unsent && !prism_platform::session_ends() {
-            self.with(|homes, now| homes.quits(now));
-            return false;
+    pub(crate) fn quits(&self, by: By) -> bool {
+        let goes_on = !prism_platform::session_ends();
+        let mut is_kept = false;
+        self.pressed(by, |homes, now| {
+            is_kept = goes_on && homes.is_unsent();
+            let acts = if is_kept {
+                homes.quits(now)
+            } else {
+                Vec::new()
+            };
+            let ends = acts.iter().any(|it| matches!(it, Act::Quit { .. }));
+            (is_kept && !ends, acts)
+        });
+        if !is_kept {
+            self.quit(0);
         }
-        self.quit(0);
-        true
+        is_kept
     }
 
     /// The program ends: its person quit, or was told why there is no window.
@@ -422,8 +489,11 @@ impl Shell {
             let Ok(_carrying) = self.carrying.try_lock() else {
                 return;
             };
-            while let Some(act) = { held(&self.acts).pop_front() } {
-                self.carry(act);
+            while let Some(next) = { held(&self.acts).pop_front() } {
+                match next {
+                    Next::Act(act) => self.carry(*act),
+                    Next::Turn(does) => windows::then(&self.app, does),
+                }
             }
         }
     }
@@ -435,6 +505,8 @@ impl Shell {
             Act::CreateMain { generation, .. } => self.make(MAIN, generation),
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
             Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),
+            Act::HideMain => windows::then(&self.app, windows::hides),
+            Act::ShowMain => windows::then(&self.app, windows::shows_again),
             Act::DestroySystem { instance } => self.unmake(SYSTEM, instance),
             Act::Menu(offers) => menu::at::opens(&self.app, offers),
             Act::Quit { failed: true } => {
@@ -449,6 +521,7 @@ impl Shell {
                 dialog::says(&self.app, &why, |shell| shell.quit(1));
             }
             Act::Quit { failed: false } => self.quit(0),
+            Act::GiveWay => self.give_way(),
             Act::ToMain {
                 generation,
                 payload,
@@ -464,7 +537,9 @@ impl Shell {
                 self.send(SYSTEM, instance, InvokeResponseBody::Json(told.write()));
             }
             Act::Unread(unread) => windows::marks(&self.app, unread),
-            Act::Calls(what) => windows::calls(&self.app, what),
+            Act::Calls(what) => {
+                windows::then(&self.app, move |turn| windows::calls(turn, what));
+            }
             Act::Tells { place, title, says } => notice::gives(place, &title, &says),
             Act::TellsNoMore { place } => notice::takes_back(place),
             Act::Counts(count) => notice::counts(&self.app, count),
@@ -529,10 +604,9 @@ impl Shell {
     /// the last of that label is gone.
     fn make(&self, label: &'static str, generation: u64) {
         held(&self.made).insert(label, generation);
-        let app = self.app.clone();
-        let _ = self.app.run_on_main_thread(move || {
-            let shell = app.state::<Self>();
-            if let Err(why) = windows::make(&app, label, generation, Made(generation)) {
+        windows::then(&self.app, move |turn| {
+            let shell = turn.app().state::<Self>();
+            if let Err(why) = windows::make(turn, label, generation, Made(generation)) {
                 // The host decides when it is tried again, and it is never
                 // from here.
                 eprintln!("the {label} window could not be made: {why}");
@@ -549,7 +623,7 @@ impl Shell {
                 });
             }
             shell.tell_made(|_| ());
-            windows::arrange(&app);
+            windows::arrange(turn);
         });
     }
 
@@ -557,17 +631,16 @@ impl Shell {
     /// the time this is carried out the platform may have taken it away by
     /// itself, and another may have its label.
     fn unmake(&self, label: &'static str, generation: u64) {
-        let app = self.app.clone();
-        let _ = self.app.run_on_main_thread(move || {
-            let window = app.get_webview_window(label);
+        windows::then(&self.app, move |turn| {
+            let window = turn.app().get_webview_window(label);
             let its = window.filter(|window| told_of(window) == Some(generation));
-            if its.is_some_and(|window| windows::goes(&window.as_ref().window()).is_ok()) {
+            if its.is_some_and(|window| windows::goes(turn, &window.as_ref().window()).is_ok()) {
                 // It is there until the platform says otherwise.
                 return;
             }
             // It is not there, so nobody will. A host that was told already
             // is told nothing new.
-            app.state::<Self>().gone(label, generation);
+            turn.app().state::<Self>().gone(label, generation);
         });
     }
 
@@ -589,18 +662,31 @@ impl Shell {
     }
 
     /// The person is about to close the window of `label`. Answers whether it
-    /// stays, and says first what goes with it.
+    /// stays, and says first what goes with it. What has it stay is before them by
+    /// that press, which may have come from a desktop's list of windows.
     pub(crate) fn leaves(&self, label: &str) -> bool {
         let made = held(&self.made).get(label).copied();
         let mut stays = false;
         if let Some(generation) = made {
-            self.with(|homes, now| {
+            self.pressed(By::Desktop(None), |homes, now| {
                 let told = homes.system_leaves(generation, now);
                 stays = told.is_some();
-                told.unwrap_or_default()
+                (stays, told.unwrap_or_default())
             });
         }
         stays
+    }
+
+    /// The person closes the last window there is, or the application's: the host's,
+    /// where that `is_own`. The app is `seen` there without one.
+    pub(crate) fn closes(&self, is_own: bool, seen: Seen) -> Closes {
+        let mut closes = Closes::Ends;
+        self.pressed(By::Desktop(None), |homes, now| {
+            let acts;
+            (closes, acts) = homes.closes(is_own, seen, now);
+            (closes == Closes::Held, acts)
+        });
+        closes
     }
 
     /// The person closed the window of `label`, which goes now.
@@ -619,7 +705,7 @@ impl Shell {
     /// made after this.
     pub(crate) fn destroyed(&self, label: &str) {
         let made = self.tell_made(|made| made.remove_entry(label));
-        windows::arrange(&self.app);
+        windows::then(&self.app, windows::arrange);
         if let Some((label, generation)) = made {
             let app = self.app.clone();
             tauri::async_runtime::spawn(async move {
