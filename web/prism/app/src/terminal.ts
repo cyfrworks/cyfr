@@ -15,7 +15,7 @@ import { following } from "./following.ts";
 import type { Input } from "./gen/program.ts";
 import type { Kernel } from "./kernel.ts";
 import { reading } from "./reading.ts";
-import type { Drawing, Row, Screen, Size } from "./screen.ts";
+import type { Drawing, Piece, Row, Screen, Size } from "./screen.ts";
 
 /** What a terminal is where nothing says how much room there is. */
 const USUAL: Size = { columns: 80, rows: 24 };
@@ -65,6 +65,8 @@ export interface Shown {
 export interface Hears {
   /** Gives the program what its person typed. Resolves to nothing where it was not given, and says why itself. */
   gives(input: Input): Promise<unknown>;
+  /** Asks its person whether to open an address that the program wrote, which they pressed. */
+  opens(address: string): void;
   /** The program wrote no more, and its session is over. */
   over(): void;
 }
@@ -102,7 +104,7 @@ export function sizeIn(place: HTMLElement): Size {
 }
 
 /** Everything that tells one drawn row from another. */
-const keyOf = ({ pieces, joins }: Row): string => JSON.stringify([joins, pieces.map(({ text, as }) => [text, as])]);
+const keyOf = ({ pieces, joins }: Row): string => JSON.stringify([joins, pieces]);
 const wordsOf = ({ pieces }: Row): string => pieces.map(({ text }) => text).join("");
 /** The letters of a row, without what marks it or counts in it. */
 const lettersOf = (row: Row): string => wordsOf(row).replace(/\P{L}/gu, "");
@@ -178,7 +180,14 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     element: HTMLElement;
     row: Row;
     key: string;
+    /** Where the keyboard comes to an address in it. */
+    stops: HTMLElement[];
   }
+  /** Where each of those leads. */
+  const leads = new WeakMap<Element, string>();
+  /** Whether the program had the keyboard as somebody pressed on its screen. */
+  let isTypedTo = false;
+  log.addEventListener("pointerdown", () => void (isTypedTo = document.activeElement === field));
   let before: Drawn[] = [];
   let rows: Drawn[] = [];
   let drawnAt = 0;
@@ -186,14 +195,47 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
   let letter = { width: 0, height: 0 };
 
   /** A row as text: the browser breaks a line that goes on where the program's screen did, so whoever copies it has it whole. */
-  function fills(element: HTMLElement, row: Row, isFirst: boolean): void {
-    element.replaceChildren(...(isFirst || row.joins ? [] : ["\n"]), ...row.pieces.map(({ text, as }) => (as === "" ? text : el("span", { class: as }, text))));
+  function fills(drawn: Drawn, isFirst: boolean): void {
+    const { joins, pieces } = drawn.row;
+    drawn.stops = [];
+    let last: { of: Piece["address"]; element: HTMLElement } | undefined;
+    drawn.element.replaceChildren(...(isFirst || joins ? [] : ["\n"]), ...pieces.flatMap(({ text, as, address }) => {
+      const made = as === "" ? text : el("span", { class: as }, text);
+      if (!address) return [made];
+      // Its letters may look one way and another.
+      if (last && last.of === address) return last.element.append(made), [];
+      last = { of: address, element: leadsTo(drawn, address) };
+      last.element.append(made);
+      return [last.element];
+    }));
+  }
+  /** What is pressed of an address in one row. It stands in several where it is long: the keyboard comes to it once, at its beginning, which says all of it. */
+  function leadsTo(drawn: Drawn, { to, isFirst }: NonNullable<Piece["address"]>): HTMLElement {
+    const made = el("span", { class: "address", title: to, ...(isFirst ? { role: "link", tabindex: "0", "aria-label": to } : { "aria-hidden": "true" }) });
+    const opens = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      on.opens(to);
+    };
+    // Whoever marks some of it to copy it opens nothing, and whoever typed to the program goes on with that: a code is to be pasted there next.
+    made.addEventListener("click", (event) => {
+      if (isMarkedIn(log)) return;
+      if (isTypedTo) focuses(field, { preventScroll: true });
+      opens(event);
+    });
+    made.addEventListener("keydown", (event) => void (event.key === "Enter" && opens(event)));
+    if (isFirst) {
+      drawn.stops.push(made);
+      leads.set(made, to);
+    }
+    return made;
   }
   function draws(): void {
     isAsked = false;
     if (!screen || isEnded) return;
     drawnAt = performance.now();
     const drawing = screen.drawing(!isOver);
+    const at = document.activeElement;
     hears(drawing);
     follow.shortens(() => takes(drawing));
     drawing.rows.forEach((row, nth) => {
@@ -201,29 +243,38 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
       const key = `${isFirst}${keyOf(row)}`;
       const is = rows[nth];
       if (is?.key === key) return;
-      const element = is?.element ?? el("span");
-      fills(element, row, isFirst);
-      if (!is) now.append(element);
-      rows[nth] = { element, row, key };
+      const drawn = (rows[nth] = { element: is?.element ?? el("span"), row, key, stops: [] });
+      fills(drawn, isFirst);
+      if (!is) now.append(drawn.element);
     });
     for (const gone of rows.splice(drawing.rows.length)) gone.element.remove();
     places(drawing.caret);
     follow.grows();
+    // Whoever had come to an address is at it still, wherever it is drawn now.
+    const to = at && !at.isConnected ? leads.get(at) : undefined;
+    if (to !== undefined) focuses([...before, ...rows].flatMap(({ stops }) => stops).find((stop) => leads.get(stop) === to) ?? log, { preventScroll: true });
   }
   /** Puts the rows that left the screen over it, and lets go of those past keeping. */
-  function takes({ past: more, isAnew, kept }: Drawing): void {
+  function takes({ past: more, isAnew, again, kept }: Drawing): void {
     if (isAnew) {
       past.replaceChildren();
       before = [];
     }
+    again.forEach((row, nth) => {
+      const at = before.length - again.length + nth;
+      const drawn = before[at];
+      if (!drawn || keyOf(drawn.row) === keyOf(row)) return;
+      drawn.row = row;
+      fills(drawn, at === 0);
+    });
     const gone = Math.max(0, before.length + more.length - kept);
     for (const one of before.splice(0, gone)) one.element.remove();
     const first = before[0];
-    if (gone > 0 && first) fills(first.element, first.row, true);
+    if (gone > 0 && first) fills(first, true);
     const made = more.slice(Math.max(0, more.length - kept)).map((row, nth) => {
-      const element = el("span");
-      fills(element, row, before.length === 0 && nth === 0);
-      return { element, row, key: "" };
+      const drawn: Drawn = { element: el("span"), row, key: "", stops: [] };
+      fills(drawn, before.length === 0 && nth === 0);
+      return drawn;
     });
     past.append(...made.map(({ element }) => element));
     before.push(...made);

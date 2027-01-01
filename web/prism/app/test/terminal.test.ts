@@ -288,6 +288,100 @@ test("whoever scrolls up in a log is left where they read, and follows its end a
   assert.equal(follows(), false);
 });
 
+// ── the addresses on it ─────────────────────────────────────────
+
+/** Each address that can be opened on `rows`, with the letters that are pressed for it. */
+function addresses(rows: Row[]): [string, string][] {
+  const all: [string, string][] = [];
+  let last: object | undefined;
+  for (const { text, address } of rows.flatMap(({ pieces }) => pieces)) {
+    if (!address) continue;
+    if (address.isFirst && address !== last) all.push([address.to, ""]);
+    last = address;
+    (all.at(-1) as [string, string])[1] += text;
+  }
+  return all;
+}
+const addressesOf = ({ past, rows }: Drawing) => addresses([...past, ...rows]);
+
+test("the address that each sign-in ends in can be opened whole, however narrow the screen it was broken on", async () => {
+  for (const program of ["claude-code", "openai-codex", "antigravity", "opencode", "grok"]) {
+    // As it stands there, and not as OSC 8 claims it.
+    const written = login(program).replace(/\u001b\]8;[^\u0007]*\u0007/g, "");
+    const [whole] = /https:\/\/[^\s\u001b]+/.exec(written) ?? [];
+    assert.equal(whole === undefined, program === "opencode");
+    for (const columns of [200, 80, 40, 23]) {
+      const { writes, draws } = screen({ columns, rows: 24 });
+      await writes(login(program));
+      assert.deepEqual(addressesOf(draws()), whole ? [[whole, whole]] : [], `${program} at ${columns}`);
+    }
+  }
+});
+
+test("an address that its program broke itself is one, in a frame too, and what stands beneath it is none of it", async () => {
+  const whole = `https://claude.ai/oauth/authorize?code=true&state=${"abcdefghij".repeat(24)}_`;
+  const broken = (width: number) => whole.match(new RegExp(`.{1,${width}}`, "g")) as string[];
+  const on = async (lines: string[], columns = 80) => {
+    const { writes, draws } = screen({ columns, rows: 24 });
+    await writes(lines.join("\r\n"));
+    return addressesOf(draws());
+  };
+  assert.deepEqual(await on(["Open this:", "", ...broken(78).map((line) => ` ${line}`), "", " Paste the code here:"]), [[whole, whole]]);
+  assert.deepEqual(await on([...broken(78), "Paste the code here:"]), [[whole, whole]]);
+  const frame = (lines: string[]) => [`╭${"─".repeat(42)}╮`, ...lines.map((line) => `│ ${line.padEnd(40)} │`), `╰${"─".repeat(42)}╯`];
+  assert.deepEqual(await on(frame(["Go to", ...broken(40), "and come back with the code"])), [[whole, whole]]);
+  // One that ends where there is room for more goes on nowhere.
+  assert.deepEqual(await on(["https://a.example/one", "two"]), [["https://a.example/one", "https://a.example/one"]]);
+  assert.deepEqual(await on(frame(["https://a.example/one", "two"])), [["https://a.example/one", "https://a.example/one"]]);
+  const wide = `https://a.example/${"x".repeat(62)}`;
+  assert.deepEqual(await on([wide, "Paste the code here:"]), [[wide, wide]]);
+});
+
+test("an address is its letters to the next blank, without what closes a sentence, or it is none", async () => {
+  const { writes, draws } = screen({ columns: 200, rows: 5 });
+  const of = async (text: string) => (await writes(`\u001b[2J\u001b[H${text}`), addressesOf(draws()).map(([to, pressed]) => (to === pressed ? to : [to, pressed])));
+  for (const [text, is] of [
+    ["See https://a.example/b?c=d#e, or (https://f.example/g).", ["https://a.example/b?c=d#e", "https://f.example/g"]],
+    // A code may end in any of these.
+    ["https://a.example/?state=ab_ https://a.example/?state=ab- https://a.example/?state=ab==", ["https://a.example/?state=ab_", "https://a.example/?state=ab-", "https://a.example/?state=ab=="]],
+    ["\u001b[1mhttps://a\u001b[0m.exa\u001b[31mmple/\u001b[0m", ["https://a.example/"]],
+    ["HTTPS://A.example/B", [["https://a.example/B", "HTTPS://A.example/B"]]],
+  ] as const) assert.deepEqual(await of(text), is, text);
+  for (const text of [
+    // Another name before the host, letters of another script, signs that nobody sees, and what no address has.
+    "https://accounts.google.com@evil.example/", "https://accounts.google.com:443@evil.example/", "https://\u0430ccounts.google.com/", "https://accounts.google.com/\u200bevil", "https://accounts\u00ad.google.com/", "https://accounts.google.com\u2044evil.example/", "https://accounts.google.com\\@evil.example/", "https://a.example/\u0301",
+    "https://a.example\">a</a>", "https://a.example/`b`", "https://a.example/\u2026", "https://a.example/...", "https://", "https://?a",
+    // No page of somebody else's, or no address at all.
+    "http://a.example/", "http://localhost/", "javascript:alert(1)", "xhttps://a.example/", "a.example/b",
+    `https://a.example/${"x".repeat(2_048)}`,
+  ]) assert.deepEqual(await of(text), [], text);
+  // What a program hides is a blank, and where it would turn the letters they stand as they are read: what is pressed is what is seen.
+  assert.deepEqual(await of("https://good.example\u001b[8m.evil.example/\u001b[28m"), [["https://good.example/", "https://good.example"]]);
+  assert.deepEqual(await of("https://good.example/\u202eelpmaxe.live"), ["https://good.example/elpmaxe.live"]);
+  // What it claims an address to be is heard by nobody.
+  assert.deepEqual(await of("\u001b]8;;https://evil.example/\u0007https://good.example/\u001b]8;;\u0007 \u001b]8;;https://evil.example/\u0007Sign in\u001b]8;;\u0007"), ["https://good.example/"]);
+});
+
+test("an address of which some left the screen before the rest was written is whole there too", async () => {
+  const { writes, draws } = screen({ columns: 20, rows: 5 });
+  const whole = `https://a.example/${"0123456789".repeat(20)}`;
+  const rows: Row[] = [];
+  const draw = () => {
+    const { past, again, rows: now } = draws();
+    rows.splice(rows.length - again.length, again.length, ...again);
+    rows.push(...past);
+    return { again: again.length, all: addresses([...rows, ...now]) };
+  };
+  await writes(`Open\r\n${whole.slice(0, 130)}`);
+  assert.deepEqual(draw(), { again: 0, all: [[whole.slice(0, 130), whole.slice(0, 130)]] });
+  await writes(whole.slice(130));
+  assert.deepEqual(draw(), { again: 2, all: [[whole, whole]] });
+  await writes("\r\n\r\n\r\n\r\n\r\n\r\nDone");
+  assert.deepEqual(draw(), { again: 6, all: [[whole, whole]] });
+  await writes("!");
+  assert.deepEqual(draw(), { again: 0, all: [[whole, whole]] });
+});
+
 // ── what its person has before them ─────────────────────────────
 
 /** A terminal on a page, with a program in the place of its home. */
@@ -295,6 +389,7 @@ async function terminalOf(isNew = true, answers: (typed: string) => Promise<unkn
   page();
   const typed: string[] = [];
   const asked: object[] = [];
+  const opened: string[] = [];
   let on: any;
   let overs = 0;
   const kernel = {
@@ -308,6 +403,7 @@ async function terminalOf(isNew = true, answers: (typed: string) => Promise<unkn
       typed.push(text);
       return answers(text);
     },
+    opens: (address) => void opened.push(address),
     over: () => void overs++,
   });
   const element = made.element as unknown as Page;
@@ -321,7 +417,7 @@ async function terminalOf(isNew = true, answers: (typed: string) => Promise<unkn
     field.dispatch("keydown", { ...pressed(key), ...more, preventDefault: () => (isTaken = true) });
     return isTaken;
   };
-  return { made, element, field, typed, asked, writes, key, log: element.classed("screen")[0] as Page, stream: () => on, overs: () => overs };
+  return { made, element, field, typed, asked, opened, writes, key, log: element.classed("screen")[0] as Page, stream: () => on, overs: () => overs };
 }
 
 test("what is pressed goes to the program as it is pressed, Tab and Escape too, and there is one way out that is said", async () => {
@@ -479,6 +575,43 @@ test("a row is drawn once it is another, however many pieces a program writes, a
   await moment(400);
   assert.equal(rows()[0].length, 2_000);
   assert.ok(log.textContent.startsWith("y\ny\n"), "no row stands over the first that is kept");
+  made.end();
+});
+
+test("an address is pressed in any of its rows, and come to by the keyboard once, which stays there as its rows are drawn anew", async () => {
+  const { element, field, log, writes, typed, opened, made } = await terminalOf();
+  const whole = `https://claude.ai/oauth/authorize?state=${"0123456789".repeat(20)}`;
+  const parts = () => element.classed("address");
+  const stops = () => parts().filter((part) => part.getAttribute("tabindex") !== null);
+  const drawn = (text: string) => (writes(text), moment(100));
+  made.comes();
+  await drawn(`Open this:\r\n${whole}\r\nCode: `);
+  assert.deepEqual([parts().map(({ textContent }) => textContent).join(""), parts().length], [whole, 3]);
+  assert.deepEqual(stops().map((stop) => [stop.getAttribute("role"), stop.getAttribute("aria-label"), stop.getAttribute("title")]), [["link", whole, whole]]);
+  // Nothing opens without a press, and none of them is typed to the program, which keeps the keyboard it had.
+  assert.deepEqual(opened, []);
+  const presses = (part: Page) => {
+    log.dispatch("pointerdown");
+    // A browser gives the keyboard to what is pressed.
+    log.focus();
+    part.dispatch("click");
+  };
+  parts().forEach(presses);
+  assert.deepEqual([opened, typed, document.activeElement as unknown], [[whole, whole, whole], [], field]);
+
+  // By the keyboard it is where it was, whatever is drawn meanwhile.
+  const [stop] = stops() as [Page];
+  stop.focus();
+  await drawn("x\r\n".repeat(30));
+  const [again] = stops() as [Page];
+  assert.notEqual(again, stop);
+  assert.equal(document.activeElement as unknown, again);
+  again.dispatch("keydown", { key: "Enter" });
+  again.dispatch("keydown", { key: " " });
+  assert.equal(opened.length, 4);
+  // Where it is there no more, the screen has it.
+  await drawn("\u001b[3J\u001b[2J\u001b[H");
+  assert.deepEqual([stops().length, document.activeElement as unknown], [0, log]);
   made.end();
 });
 

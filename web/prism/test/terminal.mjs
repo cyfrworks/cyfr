@@ -3,8 +3,9 @@
 
 // A program's terminal in a real browser: the sign-ins that begin with a menu
 // are moved through by the keyboard, what goes on past the edge is one line for
-// whoever copies it, and a program that writes what it should not reaches
-// nothing but its own screen. The programs are in `app/test/menus.ts`.
+// whoever copies it, the address that a sign-in ends in is pressed and asked
+// about, and a program that writes what it should not reaches nothing but its
+// own screen. The programs are in `app/test/menus.ts`.
 //
 //   node build.mjs && [ENGINE=firefox|webkit] node test/terminal.mjs [folder for pictures]
 
@@ -94,6 +95,18 @@ await proof(async (keep) => {
     await page.call(APP, click, "button", "Close this terminal");
     await page.waitFor(APP, "its end", () => document.querySelector(".terminal-view") === null);
   };
+  /** The host asks about `address`, whole, and is told no: nothing opens, and the page has the keyboard again. */
+  const asks = async (address) => {
+    const question = `Open ${new URL(address).host} in a new tab?`;
+    await page.waitFor(KERNEL, question, (question) => document.querySelector("header aside")?.textContent.includes(question), question);
+    assert.equal(await page.call(KERNEL, () => document.querySelector("header aside a").href), address);
+    await page.call(KERNEL, click, "header aside button", "Cancel");
+    await page.waitFor(KERNEL, "the question gone", () => document.querySelector("header aside").hidden);
+  };
+  const addressed = (selector) => page.waitFor(APP, "the address", (selector) => {
+    document.querySelector(selector)?.scrollIntoView({ block: "center" });
+    return document.querySelector(selector) !== null;
+  }, selector);
   /** Presses the mouse there. */
   const presses = async (selector) => {
     const { x, y } = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().toJSON());
@@ -134,8 +147,38 @@ await proof(async (keep) => {
   await even("the address");
   step("a sign-in that begins with a menu is moved through by the arrow keys, the row they are on is read out, and the address that it ends in is copied whole");
 
-  // ── the keyboard ────────────────────────────────────────────
+  // ── the address ─────────────────────────────────────────────
   typed.length = 0;
+  const [START, LATER] = [".screen .address[role]", ".screen .address[aria-hidden]"];
+  assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".screen .address[role]")].map((one) => one.getAttribute("aria-label"))), [whole]);
+  assert.equal(await page.call(APP, () => [...document.querySelectorAll(".screen .address")].map(({ textContent }) => textContent).join("")), whole);
+  await presses(".screen");
+  await page.waitFor(APP, "the keyboard back", () => document.activeElement?.className === "types");
+  for (const part of [START, LATER]) {
+    await presses(part);
+    await asks(whole);
+    assert.equal((await see()).at, "types", "the program has the keyboard it had");
+  }
+  await shoot("address");
+  await page.key("Control+m");
+  await page.waitFor(APP, "the keyboard on the page", () => document.activeElement?.className === "screen");
+  await page.key("Tab");
+  assert.equal(await page.call(APP, () => document.activeElement.getAttribute("aria-label")), whole);
+  await page.key("Enter");
+  await asks(whole);
+  await page.waitFor(APP, "the keyboard at the address", (whole) => document.activeElement?.getAttribute("aria-label") === whole, whole);
+  // Whoever marks it to copy it opens nothing.
+  await page.call(APP, (START) => {
+    getSelection().selectAllChildren(document.querySelector(START));
+    document.querySelector(START).click();
+  }, START);
+  await sleep(300);
+  assert.equal(await page.call(KERNEL, () => document.querySelector("header aside").hidden), true);
+  await page.call(APP, () => getSelection().removeAllRanges());
+  assert.deepEqual(typed, []);
+  step("the address is pressed in any of its rows, and come to by the keyboard, and the host asks about it, whole, before anything opens");
+
+  // ── the keyboard ────────────────────────────────────────────
   await presses(".screen");
   await page.waitFor(APP, "the keyboard back", () => document.activeElement?.className === "types");
   await page.key("Tab");
@@ -144,7 +187,8 @@ await proof(async (keep) => {
   assert.equal((await see()).at, "types");
   await page.key("Control+m");
   await page.waitFor(APP, "the keyboard on the page", () => document.activeElement?.className === "screen");
-  await page.key("Tab");
+  // The address is first, and then what is beneath the screen.
+  for (let nth = 0; nth < 2; nth++) await page.key("Tab");
   const next = await page.call(APP, () => ({ isIn: document.querySelector(".typing").contains(document.activeElement), is: document.activeElement?.tagName }));
   assert.deepEqual(next, { isIn: false, is: "BUTTON" });
   assert.equal(typed.join(""), "\tab");
@@ -164,10 +208,25 @@ await proof(async (keep) => {
   await sleep(200);
   await even("a phone");
   await shoot("phone");
+  await addressed(LATER);
+  await presses(LATER);
+  await asks(whole);
   await page.resize(1100, 900);
   await until("the first size again", () => sizes.at(-1).columns === before.columns);
   await ends();
   step("its size follows the window, the program is told of it once it is still, and what it wrote is broken where its screen breaks it");
+
+  // ── the other sign-ins ──────────────────────────────────────
+  for (const [program, known] of [["claude-code", "https://claude.ai/oauth/authorize?"], ["openai-codex", "https://auth.openai.com/codex/device"], ["antigravity", "https://accounts.google.com/o/oauth2/auth?"]]) {
+    await opens("Open a terminal", ({ writes }) => void writes(login(program)));
+    await sees(program, known);
+    const [whole] = /https:\/\/[^\s\u001b]+/.exec(login(program).replace(/\u001b\]8;[^\u0007]*\u0007/g, ""));
+    await addressed(START);
+    await presses(START);
+    await asks(whole);
+    await ends();
+  }
+  step("so is the address of each other sign-in, by its letters and not by what the program says of them");
 
   // ── a longer menu, and one that is come back to ─────────────
   await opens("Open a terminal", (to) => opencode({ writes: (text) => to.writes(text) }));
@@ -194,6 +253,9 @@ await proof(async (keep) => {
   await sees("what it wrote", "safe exe.gnp");
   await sleep(300);
   assert.deepEqual(await page.call(APP, strangers), []);
+  for (const text of ["https://accounts.google.com@evil.example/", "https://\u0430ccounts.google.com/", "https://accounts.google.com/\u200bevil", "\u001b]8;;https://evil.example/\u0007Sign in\u001b]8;;\u0007"]) at.writes(`${text}\r\n`);
+  await sees("what is no address", "Sign in");
+  assert.deepEqual(await page.call(APP, strangers), [], "what is drawn to look like an address is the letters it is");
   assert.ok((await see()).now.includes('<img src=x onerror=alert(1)><script>alert(1)</script><a href="https://evil.example">a</a>'), "markup is letters");
   assert.deepEqual([await page.call(APP, () => document.title), await page.call(APP, () => globalThis.reached === true), typed], [title, false, []]);
   assert.doesNotMatch(await page.call(APP, marked), /hidden/);

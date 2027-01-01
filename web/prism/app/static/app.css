@@ -1091,6 +1091,8 @@ select + .filled { margin-block-start: var(--space-2); }
 .screen .underline { text-decoration: underline; }
 .screen .struck { text-decoration: line-through; }
 .screen .underline.struck { text-decoration: underline line-through; }
+.screen .address { border-radius: 2px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.screen .address:hover { background: var(--surface-overlay); }
 .screen .marked { background: var(--surface-overlay); }
 .screen .turned { background: var(--ink-primary); color: var(--surface-canvas); }
 .screen .caret { box-shadow: inset 0 0 0 1px var(--ink-muted); }

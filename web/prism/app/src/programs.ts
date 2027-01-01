@@ -537,6 +537,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     told = { program, read: owes };
     const shown = shows(kernel, { program, session, opened: size }, {
       gives: (input) => does(() => kernel.call("program.input", { program, session, input })),
+      opens: (address) => page.ground.asks.open(address),
       over() {
         owes();
         void list.again();

@@ -15,15 +15,19 @@
 import type { IBufferCell, IBufferLine, IMarker } from "@xterm/headless";
 import { Terminal } from "@xterm/headless/lib-headless/xterm-headless.mjs";
 
+import { withAddresses } from "./addresses.ts";
+import { URL_LENGTH } from "./markdown.ts";
+
 /** How large a screen is, in letters. */
 export interface Size {
   columns: number;
   rows: number;
 }
-/** Letters that look alike: `as` has the classes they are drawn by. */
+/** Letters that look alike: `as` has the classes they are drawn by. Those of an address that can be opened say which, and whether it begins with them. */
 export interface Piece {
   text: string;
   as: string;
+  address?: { to: string; isFirst: boolean } | undefined;
 }
 /** One row. `joins` the row above where the program wrote on past the edge: both are one line. */
 export interface Row {
@@ -35,6 +39,8 @@ export interface Drawing {
   /** The rows that went up out of the screen since, and whether those drawn before are gone. */
   past: Row[];
   isAnew: boolean;
+  /** The last of those drawn before as they are now, where an address goes on from them: there may be more of it since. */
+  again: Row[];
   /** How many of them are kept in all. */
   kept: number;
   rows: Row[];
@@ -248,14 +254,17 @@ export class Screen {
     // Those at the very top may be gone by now, and the last that was drawn with them.
     const isAnew = this.#isAnew || (this.#drawn?.isDisposed ?? false);
     const from = isAnew || !this.#drawn ? 0 : this.#drawn.line + 1;
-    const past = Array.from({ length: Math.max(0, baseY - from) }, (_, nth) => row(from + nth));
-    if (isAnew || past.length > 0) {
+    const caret = isTyped && this.#hasCaret ? column : undefined;
+    // An address may have begun as far up as the longest goes.
+    const top = Math.max(0, from - Math.ceil(URL_LENGTH / cols));
+    const read = Array.from({ length: baseY + rows - top }, (_, nth) => row(top + nth, top + nth === baseY + cursorY ? caret : undefined));
+    const { rows: all, from: first } = withAddresses(read, cols, from - top);
+    if (isAnew || baseY > from) {
       this.#drawn?.dispose();
       this.#drawn = baseY > 0 ? this.#terminal.registerMarker(-1 - cursorY) : undefined;
     }
     this.#isAnew = false;
-    const caret = isTyped && this.#hasCaret ? column : undefined;
-    return { past, isAnew, kept: baseY, rows: Array.from({ length: rows }, (_, nth) => row(baseY + nth, nth === cursorY ? caret : undefined)), caret: { row: cursorY, column } };
+    return { past: all.slice(from - top, baseY - top), isAnew, again: all.slice(first, from - top), kept: baseY, rows: all.slice(baseY - top), caret: { row: cursorY, column } };
   }
 
   /** What `text` that is pasted says to the program: it may have asked to be told that it was no typing. */
