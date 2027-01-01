@@ -737,7 +737,7 @@ export class Forms extends FormDialog {
     if (ends === undefined) return;
     // The page has the time: once that is up it says so by itself, and there is nothing left to call off. It is waited for no longer than the page stands.
     const up = setTimeout(() => {
-      stands.textContent = "The time is up: no new computer can ask to come in by this link now.";
+      stands.textContent = "The time you allowed for this is up.";
       closes.hidden = true;
     }, Math.min(Math.max(0, ends - Date.now()), 2 ** 31 - 1));
     // A page that nobody closes holds nothing up by waiting.
@@ -759,7 +759,7 @@ export class Forms extends FormDialog {
     const came = await this.does(op, { ...args, open: false }, () => this.open === form);
     if (this.open !== form) return undefined;
     if ("refusal" in came) return void (this.status.textContent = came.refusal.message), came;
-    void this.ask("Called off", `${whose === undefined ? "The link lets no new computer of yours ask any more." : `What administrators allowed for a new computer of ${whose} is taken back.`} One that has asked already still waits.`, []);
+    void this.ask("Called off", `${whose === undefined ? "What was allowed for a new computer of yours is taken back." : `What administrators allowed for a new computer of ${whose} is taken back.`} One that has asked already still waits.`, []);
     return came;
   }
 

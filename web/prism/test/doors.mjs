@@ -110,7 +110,7 @@ await proof(async (keep) => {
   await page.waitFor(KERNEL, "that it was copied", () => /Copied|Select it and copy it/.test(document.querySelector("dialog.form[open] .status")?.textContent ?? ""));
   await press("Call it off");
   await shown("Called off");
-  assert.deepEqual([(await looks()).says, asked("pairing.expect")], [["The link lets no new computer of yours ask any more. One that has asked already still waits."], [{ open: true }, { open: false }]]);
+  assert.deepEqual([(await looks()).says, asked("pairing.expect")], [["What was allowed for a new computer of yours is taken back. One that has asked already still waits."], [{ open: true }, { open: false }]]);
   await shoot("4-called-off");
   await press("Close");
   step("Security opens the door for another computer of one's own by the keys alone, shows the link and until when, copies it, and closes the door again");
