@@ -177,11 +177,14 @@ export async function run(doc, env) {
   const isAppOver =
     app &&
     untilOver(doc, env, app.expiresAt, () => {
+      const isLeft = doc.activeElement === $(doc, "have-link")
       for (const id of ["make-for", "have-way"]) $(doc, id).hidden = true
       say(doc, "over-note", "The sign-in in the CYFR app ran out of time. You can still add a passkey here, and then start it again there.")
       showWayToApp(doc, app)
       // Adding a passkey is the page's own way on until it is added.
       $(doc, "start-again").className = "button"
+      // The link that had the keyboard is gone: what is said of that has it.
+      if (isLeft) focusOn($(doc, "over-note"))
     })
   let recovery = null
   // What "I saved it" submits once a new code is shown.
@@ -255,6 +258,9 @@ export async function run(doc, env) {
       // The app takes no other account's: nothing of that one is changed for it.
       if (app?.account && opened.identifier !== app.account) refuse("code_of_another", {name: await shownName(place, app.account).catch(() => null)})
       recovery = opened
+      // By their code this is somebody else than who was here last, whose passkey the device page would ask for.
+      const memory = remembered(env.storage)
+      if (memory.account()?.identifier !== recovery.identifier) memory.drop()
       await goAhead()
       $(doc, "code-input").value = ""
     })

@@ -2427,6 +2427,40 @@ describe("the way back after a loss", () => {
     }
   })
 
+  test("by the code of somebody else than this browser remembers, the way back asks for any passkey, and by that one's own for theirs", async () => {
+    const net = world({policy: null})
+    const alice = await accountWithPasskey(net)
+    const bob = await accountWithPasskey(net, "bob")
+    for (const [{code}, offers] of [[alice, ["who", "other-way"]], [bob, ["new-way"]]]) {
+      const storage = memoryStorage()
+      remembered(storage).keep({identifier: alice.identifier, key: identity.keys.passkey_1})
+      const env = {...alice.env, storage}
+      const doc = documentFor("recover")
+      await recoveryRun(doc, {...env, location: {hash: `#device=${asks(identity.keys.device_1)}`}})
+      doc.getElementById("code-input").value = code
+      await doc.getElementById("enter-code").click()
+      const back = documentFor("device")
+      await deviceRun(back, {...env, location: {hash: doc.getElementById("have-link").href.replace("device", "")}})
+      assert.deepEqual(["who", "other-way", "new-way"].filter((id) => !back.getElementById(id).hidden), offers)
+    }
+  })
+
+  test("the keyboard goes to what is said of the time where the link that had it goes with that, and stays anywhere else", async (t) => {
+    t.mock.timers.enable({apis: ["setTimeout"]})
+    for (const [on, then] of [["have-link", "over-note"], ["make-passkey", "make-passkey"]]) {
+      const account = await accountWithPasskey(world())
+      const doc = documentFor("recover")
+      const at = (id) => doc.getElementById(id)
+      await recoveryRun(doc, {...account.env, location: {hash: `#device=${asks(identity.keys.device_1)}`}})
+      at("code-input").value = account.code
+      await at("enter-code").click()
+      at(on).focus()
+      account.env.clock.now += DAY
+      t.mock.timers.tick(DAY)
+      assert.equal(doc.activeElement, at(then), on)
+    }
+  })
+
   test("a passkey that is added with the code replaces none that the account lists, and where there is one already it is said to be there", async () => {
     const net = world()
     const account = await accountWithPasskey(net)

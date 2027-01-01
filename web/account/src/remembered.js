@@ -4,8 +4,8 @@
 // The account that was last signed in to here with a passkey, and which
 // passkey that was, kept in this browser's localStorage: so the device page can
 // say whose it is and ask that passkey once. It is a memory and proves nothing.
-// It goes as its person says that they are somebody else, and as the account
-// lists the passkey no more.
+// It goes as its person says that they are somebody else, by a press or by the
+// recovery code of another account, and as the account lists the passkey no more.
 
 import {isIdentifier, unb64} from "./encoding.js"
 
