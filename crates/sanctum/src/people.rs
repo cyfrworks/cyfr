@@ -30,6 +30,7 @@ use prima::identity::{Broken, Change, Entry, State, Unfollowed, Verifier};
 use prima::json::{self, Value};
 use prima::limits::CapacityCeiling;
 use prima::link::PeerKey;
+use prima::net::is_this_computer;
 use prima::secret::{Secret, eq_ct};
 use prima::task::{BoxFuture, Exit, Token};
 use prima::{
@@ -661,7 +662,7 @@ async fn read_again(
     let now = core.store.now().0;
     match read_now(core, person, began).await {
         Err(Unread::Refused(why)) if why.class == Class::Unavailable => {
-            let is_over = core.freshness.is_over(person, now) && !local(home);
+            let is_over = core.freshness.is_over(person, now) && !is_this_computer(home.host());
             if is_over || person.is_closed() {
                 return Err(DIRECTORY_UNREAD.into());
             }
@@ -676,18 +677,6 @@ async fn read_again(
         }
         answered => answered,
     }
-}
-
-/// Whether `home` is an address of the machine itself, which nobody else
-/// reaches.
-fn local(home: &Home) -> bool {
-    let host = home.host();
-    let address = host.trim_start_matches('[').trim_end_matches(']');
-    host == "localhost"
-        || host.ends_with(".localhost")
-        || address
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|address| address.is_loopback())
 }
 
 /// The account of `account` at `home`, whoever says they are of it. What
@@ -945,12 +934,12 @@ pub fn is_paused(why: &Refusal) -> bool {
 fn reached(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<Paused, Refusal> {
     for session in rows.sessions_of(person)? {
         let at = Home::parse(&session.address);
-        if now < session.expires_at && at.is_none_or(|home| !local(&home)) {
+        if now < session.expires_at && at.is_none_or(|home| !is_this_computer(home.host())) {
             return Ok(Paused::All);
         }
     }
     for device in rows.devices_of(person)? {
-        if devices::last_at(&device)?.is_some_and(|home| !local(&home)) {
+        if devices::last_at(&device)?.is_some_and(|home| !is_this_computer(home.host())) {
             return Ok(Paused::All);
         }
     }
