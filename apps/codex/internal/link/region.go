@@ -28,6 +28,13 @@ import (
 // one, every later start runs on it, whoever starts the service.
 const RegionFile = "/var/lib/cyfr-link/region"
 
+// RegionWord is the word by which cyfr-link says the region it keeps, and
+// RegionMarker begins the line it says it on.
+const (
+	RegionWord   = "region"
+	RegionMarker = "CYFR_LINK_REGION="
+)
+
 // RegionRefusal is a region file that does not read: the service does
 // not start, and cyfr-link exits 2 with its sentence. It never chooses
 // another region in its place.
@@ -64,6 +71,36 @@ func ReadRegion(path string) (tailcfg.DERPRegionID, error) {
 // writeRegion keeps region at path.
 func writeRegion(path string, region tailcfg.DERPRegionID) error {
 	return writeWhole(path, fmt.Appendf(nil, "%d\n", region))
+}
+
+// KeptRegion is the relay region of Tailscale's that a start of the service runs
+// on where it keeps one at path (Start), by the map such a start takes; nil where
+// none is kept, which the next start on Tailscale's relays chooses.
+func KeptRegion(ctx context.Context, path string, logf logger.Logf) (*tailcfg.DERPRegion, error) {
+	return keptRegion(ctx, path, tailcat.DefaultDERPMapURL, logf)
+}
+
+func keptRegion(ctx context.Context, path, mapURL string, logf logger.Logf) (*tailcfg.DERPRegion, error) {
+	kept, err := ReadRegion(path)
+	if err != nil || kept == 0 {
+		return nil, err
+	}
+	relays, err := keptRelayMap(path, logf).now(ctx, mapURL)
+	if err != nil {
+		return nil, err
+	}
+	return regionOf(ctx, tailcat.ConnInfo{RegionID: kept}, relays)
+}
+
+// regionOf is the relay region that ci names, by relays: one that has a relay.
+func regionOf(ctx context.Context, ci tailcat.ConnInfo, relays *tailcfg.DERPMap) (*tailcfg.DERPRegion, error) {
+	if err := ci.Expand(ctx, tailcat.ExpandForServer, relays); err != nil {
+		return nil, fmt.Errorf("choose the relay region: %w", err)
+	}
+	if !carries(ci.Region[0]) {
+		return nil, errors.New("choose the relay region: it has no relay")
+	}
+	return ci.Region[0], nil
 }
 
 // relayMap is the map of Tailscale's relays as a start was last given it, kept

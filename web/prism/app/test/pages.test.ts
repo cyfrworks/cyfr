@@ -9268,7 +9268,7 @@ test("the appearance is chosen from a picture of each theme, drawn in that theme
   const kept = made.classed("look-kept")[0] as Page;
   assert.deepEqual([pressed(), kept.textContent], [["CYFR Classic", "Studio (2D)"], ""]);
   // One athanor and no roles, here as anywhere: in what is read, and in what is only said aloud.
-  for (const words of [made.textContent, ...made.all.flatMap((part) => ["title", "aria-label", "aria-description"].flatMap((name) => part.getAttribute(name) ?? []))]) assert.doesNotMatch(words, /switch|workspace|role|owner|member/i);
+  for (const words of [made.textContent, ...made.all.flatMap((part) => ["title", "aria-label"].flatMap((name) => part.getAttribute(name) ?? []))]) assert.doesNotMatch(words, /switch|workspace|role|owner|member/i);
 
   looks[3]?.click();
   assert.deepEqual([pressed(), (document.documentElement as unknown as Page).getAttribute("data-theme")], [["Grand Line", "Studio (2D)"], "grand-line"]);

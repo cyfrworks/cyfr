@@ -251,7 +251,6 @@ impl Engine {
     /// for as long: it rests once the turn is answered, and ends with
     /// whatever else ends the carrying.
     async fn carry(&self, turn: &Arc<Carrying>, token: &Token) -> Result<(), Exit> {
-        let _leaves = Leaves(turn, &self.hand);
         let mut mind = None;
         let left = self.carries(turn, token, &mut mind).await;
         if let Some(mind) = mind {
@@ -353,9 +352,6 @@ impl Engine {
         mind: &mut Option<Mind>,
     ) -> Result<Left, Refusal> {
         loop {
-            if self.catches_up(turn).await?.is_none() {
-                return Ok(Left::Over);
-            }
             let id = turn.turn;
             let open = self.read(turn, move |_, rows| turns::open(rows, id));
             let open = match open.await? {
@@ -384,23 +380,6 @@ impl Engine {
                 None => return Ok(Left::Over),
             }
         }
-    }
-
-    /// Writes down what the turn has read by another session of its program's,
-    /// where that is still to be: before anything else is done for it, by
-    /// whoever takes it up, the first time or again. None when it has ended or
-    /// was taken over.
-    async fn catches_up(&self, turn: &Arc<Carrying>) -> Result<Option<()>, Refusal> {
-        if !turn.is_behind() {
-            return Ok(Some(()));
-        }
-        let id = turn.turn;
-        let written = self.write(turn, move |_, _, turns| turns.note_written_to(id));
-        let written = written.await?;
-        if written.is_some() {
-            turn.caught_up();
-        }
-        Ok(written)
     }
 
     /// Waits for the step under the turn's deadline. If a card renewed the
@@ -880,11 +859,10 @@ impl Engine {
             if began.uncertain.contains(&open.idem) {
                 posts.push(open.idem.clone());
             }
-            let (of, session) = (open.clone(), began.session.clone());
-            let (named, fresh) = (posts.clone(), mind.fresh);
+            let (of, began, named) = (open.clone(), began.clone(), posts.clone());
             let given = mind.brain.drew_on();
             let noted = self.write(turn, move |_, _, turns| {
-                turns.note_session(&of, &session, named, fresh, &given)
+                turns.note_session(&of, &began, named, &given)
             });
             let noted = match noted.await {
                 Err(why) if why == SESSION_LOST => return failed(why).await,
@@ -991,12 +969,10 @@ impl Engine {
                 }
             }
             mind.began = None;
-            turn.listens.store(true, Ordering::Relaxed);
             mind.at = Some(Thinking {
                 seq: open.seq,
                 hearing: mind.hearing(turn.turn),
                 has_it,
-                kept: None,
                 notice: None,
                 came: None,
             });
@@ -1020,22 +996,19 @@ impl Engine {
                 at.notice = None;
             }
             if let Some(came) = &at.came {
-                turn.listens.store(false, Ordering::Relaxed);
                 return Ok(Some(came.clone()));
             }
-            let said = match at.kept.take() {
-                Some(kept) => Some(kept),
-                None => mind.brain.next().await,
-            };
-            if let Some(told @ BrainSaid::Rests { from: Some(_), .. }) = &said {
-                // Whatever ends the turn from here on writes it down too, and
-                // whoever takes it up again does.
-                turn.falls_behind(&self.hand);
-                at.kept = Some(told.clone());
-                if self.catches_up(turn).await?.is_none() {
+            let mut said = mind.brain.next().await;
+            if let Some(told @ (BrainSaid::Woke | BrainSaid::Written)) = &said {
+                // Nobody has heard it until what the turn has read by it is
+                // written down, however it is left before that.
+                mind.brain.unhears(told.clone());
+                let id = turn.turn;
+                let noted = self.write(turn, move |_, _, turns| turns.note_written_to(id));
+                if noted.await?.is_none() {
                     return Ok(None);
                 }
-                at.kept = None;
+                said = mind.brain.next().await;
             }
             let events = match said {
                 None => Some(brain::over()),
@@ -1442,21 +1415,6 @@ impl Engine {
     }
 }
 
-/// Whoever leaves a turn while its program is listened to does not know what
-/// that said that they did not come to hear. So what the turn has read by it is
-/// still to be written, however they leave: whoever takes the turn up again
-/// goes on with the same session.
-struct Leaves<'c>(&'c Carrying, &'c Hand);
-
-impl Drop for Leaves<'_> {
-    fn drop(&mut self) {
-        let Self(turn, hand) = self;
-        if turn.listens.swap(false, Ordering::Relaxed) {
-            turn.falls_behind(hand);
-        }
-    }
-}
-
 /// How whoever carried a turn leaves it.
 enum Left {
     /// It has no step open, and may go on: it waits for its person.
@@ -1520,9 +1478,6 @@ struct Thinking {
     /// Whether the program took what this step posted, and that is still to
     /// be written down.
     has_it: bool,
-    /// What the program said last, until what follows from it for the turn is
-    /// written down: nothing it says after is heard before that.
-    kept: Option<BrainSaid>,
     /// A turned-down prompt that still needs to be written to the thread.
     notice: Option<&'static str>,
     /// What it came to, until that has landed.

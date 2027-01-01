@@ -13,11 +13,18 @@
 // paragraph is, which takes no `div`. Such a `span` is found here whether or
 // not the engine tells it where it stands: it leaves out some and not others
 // that are laid out alike.
+//
+// The same engine hands the words of an `aria-description` on to nobody,
+// whatever they are said of, and does hand on those of what something is
+// described by (`aria-describedby`), seen or not. So what is said of something
+// besides its name stands in an element of its own (`sayings`, in the
+// application), and is found here where it is an `aria-description`, or where
+// nothing that it names is in the page.
 
 /** Thrown as a proof's page closes, where something that was on it is not told. */
 export class UntoldError extends Error {}
 
-/** In a page: each `span` in `within` whose words are not told, by where it stands, with those words. */
+/** In a page: each run of words in `within` that is not told, by where it stands, with those words. */
 export function untold(within = document) {
   /** What is named by all that is in it, or reads all of it as its own text. */
   const NAMED = ':is(button, a[href], h1, h2, h3, h4, h5, h6, li, p, pre, summary, legend):not([role]), [role="button"], [role="link"], [role="option"], [role="tab"], [role="menuitem"], [role="heading"], [role="listitem"], [role="cell"]';
@@ -42,6 +49,16 @@ export function untold(within = document) {
     if (says(span) || span.closest('[aria-hidden="true"]') || span.closest(NAMED) || span.closest("label")?.control) continue;
     const said = words(span).replace(/\s+/g, " ").trim();
     if (said) found.push([where(span), said]);
+  }
+  const heard = (made) => !made.closest('[aria-hidden="true"]');
+  for (const made of within.querySelectorAll("[aria-description]")) {
+    const said = made.getAttribute("aria-description").replace(/\s+/g, " ").trim();
+    if (said && heard(made)) found.push([`${where(made)}[aria-description]`, said]);
+  }
+  for (const made of within.querySelectorAll("[aria-describedby]")) {
+    const names = made.getAttribute("aria-describedby").split(/\s+/).filter(Boolean);
+    // What is not shown, as a dialog that is closed, is described to nobody yet.
+    if (names.length > 0 && heard(made) && made.checkVisibility() && !names.some((id) => document.getElementById(id))) found.push([`${where(made)}[aria-describedby]`, `nothing is called ${names.join(" or ")}`]);
   }
   return found;
 }
