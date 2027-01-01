@@ -202,10 +202,10 @@ export async function run(doc, env) {
       for (const id of ["make-for", "have-way"]) $(doc, id).hidden = true
       if (app) showWayToApp(doc, app)
       else showWayBack(doc, request)
-      if (change) $(doc, "late-says").textContent = "The request ran out of time meanwhile. Go back and ask for it again:"
+      if (change) $(doc, "late-says").textContent = "This request timed out. Go back and try again:"
       if (isAdded) return addedLate()
-      const what = app ? "The sign-in in the CYFR app" : change ? "The request" : "The sign-in"
-      say(doc, "over-note", `${what} ran out of time. You can still add a passkey here, and then ${change ? "go back and ask for it again" : "start it again there"}.`)
+      const [what, then] = app ? ["The sign-in in the CYFR app", "start again in the app"] : change ? ["This request", "go back and try again"] : ["The sign-in", "go back and sign in again"]
+      say(doc, "over-note", `${what} timed out. You can still add a passkey here, then ${then}.`)
       // Adding a passkey is the page's own way on until it is added.
       $(doc, "start-again").className = "button"
       // The link that had the keyboard is gone: what is said of that has it.

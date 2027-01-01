@@ -2629,7 +2629,7 @@ describe("the way back after a loss", () => {
       const over = () => {
         account.env.clock.now += DAY
         t.mock.timers.tick(DAY)
-        assert.deepEqual([at("over-note").textContent, at("start-again").hidden, at("start-again").href.split("?")[0]], ["The sign-in in the CYFR app ran out of time. You can still add a passkey here, and then start it again there.", false, `${nativeSignIn.scheme}:/account/none`])
+        assert.deepEqual([at("over-note").textContent, at("start-again").hidden, at("start-again").href.split("?")[0]], ["The sign-in in the CYFR app timed out. You can still add a passkey here, then start again in the app.", false, `${nativeSignIn.scheme}:/account/none`])
         assert.deepEqual([at("make-for").hidden, at("have-way").hidden], [true, true], "nothing leads to the sign-in that is over")
         assert.equal(at("start-again").className, "button", "the page's own button is the one that adds a passkey")
       }
@@ -4281,7 +4281,7 @@ describe("/account/recover on the way to a CYFR", () => {
       await press("make-passkey")
       assert.equal(net.logs.get(identifier).length, 3, "the passkey is added all the same")
       assert.deepEqual(went, [], during)
-      assert.deepEqual([shown(), text("late-says")], [["added-late"], "The sign-in ran out of time meanwhile. Start it again with your new passkey:"], "no button for a request that takes no answer")
+      assert.deepEqual([shown(), text("late-says")], [["added-late"], "The sign-in timed out. Start it again with your new passkey:"], "no button for a request that takes no answer")
       assert.equal(doc.getElementById("start-again").hidden, false)
       assert.equal(doc.getElementById("start-again").href, request.return)
       assert.deepEqual(ceremonies(browser), asked)
@@ -4291,8 +4291,8 @@ describe("/account/recover on the way to a CYFR", () => {
   test("a request that runs out while somebody only looks is said to have, before the passkey is added and after it, and one is added all the same", async (t) => {
     t.mock.timers.enable({apis: ["setTimeout"]})
     const says = {
-      sign_in: ["The sign-in ran out of time. You can still add a passkey here, and then start it again there.", "The sign-in ran out of time meanwhile. Start it again with your new passkey:", "Start again at https://alice.example"],
-      confirm: ["The request ran out of time. You can still add a passkey here, and then go back and ask for it again.", "The request ran out of time meanwhile. Go back and ask for it again:", "Go back to https://alice.example"]
+      sign_in: ["The sign-in timed out. You can still add a passkey here, then go back and sign in again.", "The sign-in timed out. Start it again with your new passkey:", "Start again at https://alice.example"],
+      confirm: ["This request timed out. You can still add a passkey here, then go back and try again.", "This request timed out. Go back and try again:", "Go back to https://alice.example"]
     }
     for (const [name, [before, after, leads]] of Object.entries(says)) {
       const {env, went, request, shown, text, press, doc, net, identifier} = await recovering(name)
@@ -4698,7 +4698,7 @@ describe("ways on", () => {
     // The recovery page asks for no code for an app that waits no more.
     const recover = documentFor("recover")
     await recoveryRun(recover, {...env, location: {hash}})
-    assert.deepEqual([recover.getElementById("refused").hidden, recover.getElementById("refused-text").textContent, recover.getElementById("start-again").hidden], [false, "This sign-in ran out of time. Start it again in the CYFR app.", false])
+    assert.deepEqual([recover.getElementById("refused").hidden, recover.getElementById("refused-text").textContent, recover.getElementById("start-again").hidden], [false, "This sign-in timed out. Start it again in the CYFR app.", false])
   })
 
   test("the device page offers a new person an @name and everybody their recovery code, both carrying the app's request, which each refuses where it does not read", async () => {
@@ -4801,7 +4801,7 @@ describe("ways on", () => {
     for (const page of ["sign", "devices", "device", "publishing"]) {
       const ask = readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8").match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)[1]
       assert.equal(ask.match(/recovery code/g).length, 1, page)
-      const at = ask.search(/<p[^>]*>Is your passkey on your phone or tablet\? Press <strong>Use your passkey<\/strong> and choose it, if your browser offers that\. You scan a QR code, and both need Bluetooth on\.<\/p>\n<p[^>]*>No passkey you can use here\? <a href="recover"[^>]*>Use your recovery code<\/a>, but only on a computer or phone of your own\. If this one isn't yours, don't type the code here\.<\/p>/)
+      const at = ask.search(/<p[^>]*>Is your passkey on your phone or tablet\? Press <strong>Use your passkey<\/strong> and choose it, if your browser offers that\. Scan the QR code; both devices need Bluetooth on\.<\/p>\n<p[^>]*>No passkey you can use here\? <a href="recover"[^>]*>Use your recovery code<\/a>, only on your own computer or phone — never type it on someone else's\.<\/p>/)
       assert.ok(at > 0, page)
       const before = ask.slice(0, at)
       assert.match(before, /class="primary(?: wide)?"/, page)
@@ -4813,7 +4813,7 @@ describe("ways on", () => {
   test("the recovery page says what the code does before it is typed, and what replacing everything ends", () => {
     const read = readFileSync(new URL("../src/recover.html", import.meta.url), "utf8")
     const section = (id) => read.match(new RegExp(`<section id="${id}"[\\s\\S]*?</section>`))[0]
-    assert.ok(section("enter").indexOf("Type it only on a computer or phone of your own. If this one isn't yours, use a passkey, or wait until you are at one that is.</p>") < section("enter").indexOf("<textarea"), "before the code is typed")
+    assert.ok(section("enter").indexOf("Type it only on your own computer or phone. If this one isn't yours, use a passkey or wait until you're on your own device.</p>") < section("enter").indexOf("<textarea"), "before the code is typed")
     assert.match(section("enter"), /Type it only on[^]*With it you can add a passkey or remove one you lost, and it keeps working\. Replace everything ends it, with every passkey, device and publishing key\. If you lose the code and every passkey, nobody can bring your account back\./)
     assert.match(section("account"), /This ends every passkey, device, recovery code and publishing key of your account\./)
   })
@@ -4850,7 +4850,7 @@ describe("ways on", () => {
     const [, ways] = html.match(/<div class="ways" id="ways">([\s\S]*?)\n<\/div>\n<\/div>\n/)
     assert.deepEqual([...ways.matchAll(/<h2[^>]*>([^<]+)</g)].map(([, title]) => title), ["I have an @name", "I am new to CYFR"])
     assert.deepEqual([...ways.matchAll(/class="(?:button )?primary" id="([^"]+)"/g)].map(([, id]) => id), ["use-passkey", "new-link"])
-    assert.ok(ways.includes("<p>Your @name is your account for every CYFR. A passkey opens it: your fingerprint, face or PIN, no password.</p>\n<p>Get it first, then go on to this CYFR. It lets in its members, and anyone who came with its setup link or an invitation.</p>"))
+    assert.ok(ways.includes("<p>Your @name is your account for every CYFR. A passkey opens it: your fingerprint, face or PIN, no password.</p>\n<p>Get it first, then continue to this CYFR. Only members, or people with a setup link or invitation, can sign in.</p>"))
     assert.ok(html.indexOf(ways) < html.indexOf("No passkey you can use here?"))
     assert.ok(html.indexOf('id="ask-error"') < html.indexOf(ways), "what went wrong is said where both ways are in sight")
   })
@@ -4939,7 +4939,7 @@ describe("a page with a new recovery code that nobody saved yet", () => {
     await recoveryRun(doc, env)
     doc.getElementById("code-input").value = code(at)
     await doc.getElementById("enter-code").click()
-    assert.equal(doc.getElementById("enter-error").textContent, "No account was found for this recovery code. If you were still getting your @name, go back to “Get your @name” in the browser you began in and type the code there.")
+    assert.equal(doc.getElementById("enter-error").textContent, "No account was found for this recovery code. If you already pressed “I saved it” while getting your @name, go back to “Get your @name” in that browser to finish; otherwise start again.")
   })
 })
 
@@ -4947,7 +4947,7 @@ describe("a page with a new recovery code that nobody saved yet", () => {
 // service may know nothing of an account that is there: so nobody is told to
 // delete one, and no page does.
 test("a passkey that opens no account is said to open none, on each page that looks, and the one on hand for the @name is the way on", async () => {
-  const SAYS = "This passkey opens no account. If you have another one for your @name, use that. If not, get your @name again, or use your recovery code."
+  const SAYS = "This passkey isn't linked to an account. Use another passkey or your recovery code, or start over with “Get your @name” if you didn't finish creating it."
   const pages = [["device", deviceRun, `#${asks(identity.keys.device_1)}`, "use-passkey"], ["devices", devicesRun, "", "open"], ["publishing", publishingRun, "", "open"]]
   const errorAt = async (fetch) => {
     const said = []

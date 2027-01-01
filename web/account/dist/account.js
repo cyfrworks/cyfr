@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 4a6587cc7ff43ac1
+// Built from web/account/src by web/account/build.mjs: 0e6c45b1b05f0899
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "4a6587cc7ff43ac1";
+  var BUILD = "0e6c45b1b05f0899";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -1162,14 +1162,14 @@
     too_large: "This link does not work here.",
     invalid_fragment: "This link does not work here.",
     bad_link: "This link does not work here.",
-    sign_in_over: "This sign-in ran out of time. Start it again in the CYFR app.",
+    sign_in_over: "This sign-in timed out. Start it again in the CYFR app.",
     ends_too_late: "The CYFR app did not just make this link. Start again in the app. If you did not start there, close this page.",
     no_request: "The CYFR app opens this page when you sign in there.",
     bad_config: "This page is not set up correctly. Try again later.",
     gone: "This account no longer exists.",
     not_found: "This account is not known here.",
-    no_such_account: "This passkey opens no account. If you have another one for your @name, use that. If not, get your @name again, or use your recovery code.",
-    code_of_none: "No account was found for this recovery code. If you were still getting your @name, go back to \u201CGet your @name\u201D in the browser you began in and type the code there.",
+    no_such_account: "This passkey isn't linked to an account. Use another passkey or your recovery code, or start over with \u201CGet your @name\u201D if you didn't finish creating it.",
+    code_of_none: "No account was found for this recovery code. If you already pressed \u201CI saved it\u201D while getting your @name, go back to \u201CGet your @name\u201D in that browser to finish; otherwise start again.",
     no_account: "That passkey does not belong to an account here.",
     unverified: "This account cannot be used here: its list of keys does not check out.",
     spoiled: "This account was changed by a device alone, so it cannot be used as it is. Use your recovery code and replace everything.",
@@ -2797,10 +2797,10 @@
       for (const id of ["make-for", "have-way"]) $(doc, id).hidden = true;
       if (app) showWayToApp(doc, app);
       else showWayBack(doc, request);
-      if (change) $(doc, "late-says").textContent = "The request ran out of time meanwhile. Go back and ask for it again:";
+      if (change) $(doc, "late-says").textContent = "This request timed out. Go back and try again:";
       if (isAdded) return addedLate();
-      const what = app ? "The sign-in in the CYFR app" : change ? "The request" : "The sign-in";
-      say(doc, "over-note", `${what} ran out of time. You can still add a passkey here, and then ${change ? "go back and ask for it again" : "start it again there"}.`);
+      const [what, then] = app ? ["The sign-in in the CYFR app", "start again in the app"] : change ? ["This request", "go back and try again"] : ["The sign-in", "go back and sign in again"];
+      say(doc, "over-note", `${what} timed out. You can still add a passkey here, then ${then}.`);
       $(doc, "start-again").className = "button";
       if (isLeft) focusOn($(doc, "over-note"));
     });
