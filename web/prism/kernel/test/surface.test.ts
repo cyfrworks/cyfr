@@ -533,6 +533,9 @@ test("the list says what there is to know of a home in one sentence, keeps the r
     const [card] = form().all.filter((made) => made.getAttribute("class") === "cyfr") as [FakeElement];
     const [stands] = card.all.filter((made) => made.getAttribute("class") === "stands") as [FakeElement];
     assert.match(stands.textContent, sees, row.name);
+    // As with what went wrong, no `span`: a row without a key is read by what stands in it.
+    const sentence = stands.all.find((made) => made.tagName === "small" && made.getAttribute("class") === null);
+    assert.ok(sentence && stands.textContent.startsWith(sentence.textContent) && sees.test(stands.textContent), row.name);
     // It is named by where it is, as a person looks for it, and never by a scheme.
     assert.match(card.textContent, new RegExp(`^H?${row.name}${new URL(row.origin).host}`), row.name);
     // What the app goes on trying turns, and says so in words beside it.
