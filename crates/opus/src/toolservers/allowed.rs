@@ -64,8 +64,8 @@ enum Leave {
 pub(super) struct Using {
     pub(super) op: Arc<Admitted<ToolserverCall>>,
     pub(super) tool: Declared,
-    /// How often a run had been told a no to the same as this was first looked at. What
-    /// it was told since was of a use that this is not later than.
+    /// How many steps of a run that are the same had been refused as this was first
+    /// looked at: which step this is. One that was refused since may be this very one.
     began: OnceLock<u64>,
     /// The number of the answer it used, once it did.
     used: Arc<OnceLock<u64>>,
@@ -234,7 +234,11 @@ impl Using {
                 if let Some(run) = asked_by
                     && (is_unanswered || why.reason == sanctum::DENIED_BY_PERSON)
                 {
-                    crate::rows::refused(rows, run, digest, is_unanswered)?;
+                    // Once for the step, however many uses of it are told so.
+                    let refused = crate::rows::refusals(rows, run, digest)?;
+                    if self.began.get() == Some(&refused) {
+                        crate::rows::refused(rows, run, digest, is_unanswered)?;
+                    }
                 }
                 Ok(Leave::Refused(why))
             }

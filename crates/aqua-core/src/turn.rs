@@ -979,9 +979,11 @@ impl TurnState {
         }
     }
 
-    /// `call` is one step with `of`, another of its answer: that one is done, and this
-    /// one comes to what that does, or did already.
+    /// `call` is one step with `of`, another of its answer: the first of that step is
+    /// done, and this one comes to what that does, or did already.
     fn is_with(&mut self, call: CallId, of: CallId) {
+        let first = self.seconds.iter().find(|it| it.call == of);
+        let of = first.map_or(of, |it| it.of.clone());
         let came = self.transcript.last_calls().find(|(it, _)| it.id == of);
         if let Some(outcome) = came.and_then(|(_, came)| came.cloned()) {
             return self.comes_to(call, outcome);

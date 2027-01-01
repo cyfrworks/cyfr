@@ -1975,23 +1975,53 @@ mod of_the_homes_own {
         assert_eq!(home.runs.started().len(), 2);
     }
 
+    /// Whether each call of the last answer that `asked` tells the brain of has one
+    /// result there, and no result is of anything else.
+    fn each_call_has_its_result(asked: &prima::json::Value) -> bool {
+        let asked: serde_json::Value = serde_json::from_str(&prima::json::write(asked)).unwrap();
+        let messages = asked["request"]["messages"].as_array().unwrap();
+        let of = |message: &serde_json::Value, kind: &str, id: &str| -> Vec<String> {
+            let blocks = message["content"].as_array().unwrap().iter();
+            let ids = blocks.filter_map(|it| it.get(kind)?[id].as_str().map(str::to_owned));
+            ids.collect()
+        };
+        let made = |message: &serde_json::Value| of(message, "tool-call", "id");
+        let Some(last) = messages.iter().rposition(|it| !made(it).is_empty()) else {
+            return true;
+        };
+        let results = messages[last..].iter();
+        let mut results: Vec<_> = results
+            .flat_map(|it| of(it, "tool-result", "tool-call-id"))
+            .collect();
+        let mut calls = made(&messages[last]);
+        calls.sort();
+        results.sort();
+        calls == results
+    }
+
     /// As many files as `plan` has letters wait for her each on its own card,
     /// another question goes on beside them, and she stops that. Each letter is
     /// what she says of one file, in that order or from the last one on: once
     /// (`y`), always (`a`), no (`n`), or nothing in its time (`-`). Each may be asked
-    /// for `twice` in the one answer, which is no other step. What she always
+    /// for `more` than once in the one answer, in other words and in those again, which
+    /// is no other step. Whenever the turn goes on to its brain, each call of the last
+    /// answer has its one result. What she always
     /// allows is her answer to each card that waits by then, and she is asked none
     /// of those. The files she said yes to are written, each once, and no other,
     /// however late it is heard: by
     /// `mode` she stops at the end, after the first or at the beginning, and what
     /// she said is heard one by one, one by one with the work of it done between,
     /// all at the end, or the first alone before that work.
-    async fn is_as_she_said(plan: &str, backwards: bool, mode: u8, twice: bool) {
+    async fn is_as_she_said(plan: &str, backwards: bool, mode: u8, more: bool) {
         let n = plan.len();
-        let calls: Vec<_> = (0..if twice { 2 * n } else { n })
+        let calls: Vec<_> = (0..if more { 3 * n } else { n })
             .map(|at| {
-                let path = format!("notes/{}.md", at % n);
-                let file = json!({ "path": path, "content": { "text": "Milk" } });
+                let content = if at < n {
+                    json!({ "text": "Milk" })
+                } else {
+                    json!({ "base64": "TWlsaw==" })
+                };
+                let file = json!({ "path": format!("notes/{}.md", at % n), "content": content });
                 json!({ "tool-call": { "id": format!("c{at}"), "name": "file-write",
                     "arguments": file.to_string() } })
             })
@@ -2085,13 +2115,16 @@ mod of_the_homes_own {
             in_time(home.carry()).await;
         }
         yes.sort();
-        let what = format!("{plan} {backwards} {mode} {twice}");
+        let what = format!("{plan} {backwards} {mode} {more}");
         assert_eq!(home.files_written(), yes, "{what}");
         let mut events = home.events(&me, thread, None).await.unwrap();
         let read = waiting(&mut events).await;
         assert_eq!(read.last().unwrap().1, "Answered", "{what}: {read:?}");
         let asked = if yes.is_empty() { 2 } else { 3 };
         assert_eq!(home.runs.started().len(), asked, "{what}: {read:?}");
+        for run in home.runs.started() {
+            assert!(each_call_has_its_result(&run.input), "{what}");
+        }
         let notes: String = read.into_iter().map(|(_, said)| said).collect();
         let is_named = |nth: usize| notes.contains(&format!("notes/{nth}.md"));
         assert!(!yes.is_empty() || (0..n).all(is_named), "{what}: {notes}");

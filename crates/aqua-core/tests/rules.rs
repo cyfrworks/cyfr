@@ -1131,6 +1131,65 @@ fn two_calls_that_come_to_one_card_are_one_step() {
     assert!(each.iter().all(|it| refusals(&state).contains(it)));
 }
 
+/// Three calls of one answer are one step: the second is worded otherwise and comes to
+/// the card of the first, and the third is as the second. In whatever order the brain
+/// asks for them, the cards come and its person answers, it is asked what comes next
+/// once, with one result for each call.
+#[test]
+fn each_call_has_its_one_result_in_whatever_order_its_card_comes() {
+    let third = ToolCall {
+        id: id("c3"),
+        ..call("c2")
+    };
+    let shared = TurnEvent::CardShared {
+        call: id("c2"),
+        of: id("c1"),
+        read: scope(1),
+    };
+    // Each with what has to be before it.
+    let events = [
+        (TurnEvent::BrainToolCall(call("c1")), vec![]),
+        (TurnEvent::BrainToolCall(call("c2")), vec![0]),
+        (TurnEvent::BrainToolCall(third), vec![1]),
+        (asked_all(), vec![2]),
+        (raised("c1", 1), vec![0]),
+        (shared, vec![1, 4]),
+        (settled("c1", Settlement::Allowed), vec![4]),
+        (came("c1", scope(1)), vec![6]),
+    ];
+    let mut orders = vec![Vec::new()];
+    for _ in &events {
+        let goes_on = |order: Vec<usize>| {
+            let may = |at: &usize| {
+                !order.contains(at) && events[*at].1.iter().all(|it| order.contains(it))
+            };
+            let next: Vec<_> = (0..events.len()).filter(may).collect();
+            next.into_iter().map(move |at| [&order[..], &[at]].concat())
+        };
+        orders = orders.into_iter().flat_map(goes_on).collect();
+    }
+    assert_eq!(orders.len(), 90);
+    for order in orders {
+        let (state, decided) = after(asked(), order.iter().map(|at| events[*at].0.clone()));
+        let asks = decided
+            .iter()
+            .filter(|it| matches!(it, Decision::CallBrain(_)));
+        assert_eq!(asks.count(), 1, "{order:?}");
+        assert!(state.seconds.is_empty(), "{order:?}");
+        let told = state
+            .transcript
+            .0
+            .iter()
+            .filter_map(|message| match message {
+                Message::Tool { call, .. } => Some(call.clone()),
+                _ => None,
+            });
+        let mut told: Vec<_> = told.map(|it| it.0).collect();
+        told.sort();
+        assert_eq!(told, ["c1", "c2", "c3"], "{order:?}");
+    }
+}
+
 /// `ended`, as it is taken up again.
 fn idle_again(ended: TurnState) -> TurnState {
     TurnState {

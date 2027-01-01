@@ -125,7 +125,7 @@ impl Home {
     }
 
     /// Uses `server` as its person, who is never answered while this is kept.
-    async fn holds<'h>(
+    pub(super) async fn holds<'h>(
         &'h self,
         who: &'h Caller,
         server: &str,
