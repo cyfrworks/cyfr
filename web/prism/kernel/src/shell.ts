@@ -363,14 +363,15 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     for (const { dialog, whose: line } of [layer, forms]) dialog.style.scrollPaddingTop = `${(line.offsetHeight || 0) + FOCUS_PX}px`;
   }
 
-  /**
-   * Asks the home who is signed in. Only the newest asking of the session
-   * there is counts. Where the home did not say, or does not know their name
-   * yet, as of somebody who has only just come in, it is asked again in a
-   * while: sooner at first.
-   */
   /** The account of the session there is, once its home said it. */
   let whoseSession: { session: typeof session; account: string } | undefined;
+  /**
+   * Asks the home who is signed in: whose the session is, until it has said,
+   * and the name they hold. Only the newest asking of the session there is
+   * counts. Where the home did not say, or does not know their name yet, as
+   * of somebody who has only just come in, it is asked again in a while:
+   * sooner at first.
+   */
   async function who(): Promise<void> {
     const [mine, began] = [++reading, session];
     browser.clock.cancel(again);
@@ -381,10 +382,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (mine !== reading || began !== session) return;
     const told = said !== undefined && "ok" in said && isObject(said.ok) && isObject(said.ok.whose) ? said.ok.whose.account : undefined;
     if (typeof told === "string") whoseSession = { session: began, account: told };
-    // A home that does not answer who they are has not said who is signed in, whatever the session said before.
-    const athanor = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) ? me.ok.athanor : undefined;
-    const own = athanor && whoseSession?.session === began ? whoseSession.account : undefined;
-    const { name, name_read: isRead } = athanor ?? ({} as Record<string, unknown>);
+    // The account is the session's to say, and the name alone is the other answer's: without that one the name is not known yet.
+    const own = whoseSession?.session === began ? whoseSession.account : undefined;
+    const { name, name_read: isRead } = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) ? me.ok.athanor : ({} as Record<string, unknown>);
     const isNamed = typeof name === "string";
     whose(own === undefined ? UNSAID : { account: `${account(own, isNamed ? name : undefined)}${isNamed || isRead === true ? "" : UNNAMED}` });
     if (own !== undefined && (isNamed || isRead === true)) return void (soon = 0);
