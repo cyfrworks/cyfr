@@ -50,7 +50,7 @@ jobs:
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: always()
       with:
-        name: pictures-watch-x64-${{ matrix.planted }}
+        name: pictures-menu-x64-${{ matrix.planted }}
         path: pictures
     strategy:
       fail-fast: false
@@ -58,8 +58,7 @@ jobs:
         planted:
         - '1'
         - '2'
-        - '3'
-    name: watch-x64 ${{ matrix.planted }}
+    name: menu-x64 ${{ matrix.planted }}
 'on':
   push:
     branches:
