@@ -10,6 +10,7 @@
 #   hand.py shows PROGRAM                       what it shows, a line for each
 #   hand.py sees PROGRAM TEXT                   waits until it shows TEXT
 #   hand.py presses PROGRAM ROLE NAME           presses what is called NAME
+#   hand.py acts PROGRAM ROLE NAME              has it pressed by no hand, as a screen reader has it
 #   hand.py types PROGRAM ROLE NAME TEXT        presses it and types TEXT
 #   hand.py measures PROGRAM ROLE NAME          where what is called NAME begins, and how wide and high it is
 #   hand.py scrolls PROGRAM                     turns the wheel over its dialog, to its end
@@ -126,6 +127,14 @@ def main(does, name, *rest):
         until(f"{rest[0]!r} in {name}", lambda: any(rest[0] in text for _, _, text in lines(name)))
     elif does == "presses":
         presses(name, *rest)
+    elif does == "acts":
+        role, called = rest
+
+        def those():
+            return [it for it, is_, text in lines(name) if (is_, text) == (role, called)]
+
+        until(f"the {role} {called!r} of {name}", lambda: len(those()))
+        Atspi.Action.do_action(those()[0], 0)
     elif does == "measures":
         role, called = rest
 

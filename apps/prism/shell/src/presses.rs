@@ -26,10 +26,13 @@ thread_local! {
     /// The last one and when it was, until something comes for it. It is the
     /// thread's that the windows are of.
     static LAST: Cell<Option<(Instant, Press)>> = const { Cell::new(None) };
+    /// When the last one was, whatever it counted for.
+    static SEEN: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// The person pressed.
 fn is_one(press: Press) {
+    SEEN.set(Some(Instant::now()));
     #[cfg(not(target_os = "linux"))]
     if CLOSED.get().is_some_and(|at| at.elapsed() < CLOSING) {
         return;
@@ -64,6 +67,17 @@ pub(crate) fn takes() -> Option<Press> {
 fn still_counts<One>(last: Option<(Instant, One)>) -> Option<One> {
     last.filter(|(at, _)| at.elapsed() < COUNTS)
         .map(|(_, one)| one)
+}
+
+/// How long after a press its page may still ask for what came for it already, or
+/// for what it closed.
+const LATELY: Duration = Duration::from_secs(2);
+
+/// Whether the person pressed here lately, whatever that counted for. Somebody for
+/// whom an assistive program presses did not: no system says of that what a page
+/// cannot say as well.
+pub(crate) fn was_one_lately() -> bool {
+    SEEN.get().is_some_and(|at| at.elapsed() < LATELY)
 }
 
 /// Sees what is pressed in `window` from now, and nothing that was before.

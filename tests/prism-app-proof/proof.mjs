@@ -266,6 +266,14 @@ async function slice() {
   await sees("Add a CYFR…");
   await key("Escape");
   await until("the menu's end", async () => !(await shows()).includes("Add a CYFR…"));
+  // Whoever presses it by no hand comes to the list in CYFR's own window, a while after their last press by one.
+  await new Promise((done) => setTimeout(done, 2500));
+  await hand("prism", "acts", "button", "home.test, your CYFRs");
+  await sees("Your CYFRs");
+  assert.doesNotMatch(await shows(), /Add a CYFR…/, "no menu has the keyboard for a press that nobody saw");
+  await presses("button", "Close");
+  await until("the list's end", async () => !(await shows()).includes("Your CYFRs"));
+  said("the name leads on by the pointer and by a key, and to the list for somebody whose screen reader presses it");
   await chooses("home.test", "Add a CYFR…");
   await types("entry", "Link", work.setup);
   await presses("button", "Add");
