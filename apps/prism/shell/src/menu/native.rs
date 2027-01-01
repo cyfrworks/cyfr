@@ -11,7 +11,7 @@ use tauri::menu::{
 };
 use tauri::{AppHandle, LogicalPosition, Manager as _, Position, WebviewWindow, Wry};
 
-use super::{UNDER_THE_NAME, Waiting, chose, pressed_for};
+use super::{UNDER_THE_NAME, Waiting, chose, instead, pressed_for};
 use crate::presses;
 use crate::shell::held;
 
@@ -26,11 +26,15 @@ pub fn opens(app: &AppHandle, offers: Vec<Offer>) {
     let its = app.clone();
     let _ = app.run_on_main_thread(move || {
         prism_platform::later(move || {
-            if pressed_for(&its).is_some() {
-                let _ = shows(&its, offers);
-                presses::closed_a_menu();
-            }
-            chose(&its, None);
+            let comes_instead = match pressed_for(&its) {
+                Some(()) => {
+                    let _ = shows(&its, offers);
+                    presses::closed_a_menu();
+                    None
+                }
+                None => instead(&its),
+            };
+            chose(&its, comes_instead);
         });
     });
 }
