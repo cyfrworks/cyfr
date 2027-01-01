@@ -74,8 +74,6 @@
   --cap-snout: light-dark(#a87c3a, #a0763a);
   --hat: light-dark(#5f2e8f, #7e48b5);
   --hat-line: light-dark(#34184c, #3a1c55);
-  --liquid-1: light-dark(#6fc4b8, #4fa699);
-  --water-line: var(--accent);
 
   --overlay-shadow: 0 2px 5px light-dark(#2728200a, #00000021), 0 6px 22px light-dark(#27282014, #00000033);
 

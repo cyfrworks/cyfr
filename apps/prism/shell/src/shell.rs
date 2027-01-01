@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
+use std::io::ErrorKind;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -25,6 +26,7 @@ use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
 use prism_host::signin::{Account, SignIn};
 use prism_host::transport::{Program, Telling};
+use prism_host::update::PAGE as RELEASES;
 use prism_net::Network;
 use prism_platform::Platform;
 use semver::Version;
@@ -52,6 +54,13 @@ const GIVEN_UP: &str = "CYFR’s own window stopped again and again on this comp
      Nothing was answered for you.\n\nTry again, or open your CYFR in a browser.";
 const NO_WINDOW: &str = "CYFR cannot keep a window open on this computer, and closes.\n\n\
      Start it again, or open your CYFR in a browser.";
+/// The same, where the engine was not told what no page may do.
+const NOT_SHUT_IN: &str = if cfg!(windows) {
+    "CYFR cannot shut its pages in safely with the Microsoft Edge WebView2 on this computer, \
+     and closes."
+} else {
+    "CYFR cannot shut its pages in safely on this version of macOS, and closes."
+};
 
 /// The most a call waits for its WebView to be told which it is.
 const TOLD_WITHIN: Duration = Duration::from_secs(5);
@@ -114,6 +123,9 @@ pub struct Shell {
     /// The generation under which there is a window of each label, from
     /// before it is made until the platform says that it is gone.
     made: Mutex<BTreeMap<&'static str, u64>>,
+    /// Whether the last that could not be made was one whose engine cannot be
+    /// told what no page may do.
+    is_not_shut_in: AtomicBool,
     /// Told whenever that changes, or an instance learns which it is.
     told: Condvar,
     /// The channel each has handed over.
@@ -174,6 +186,7 @@ impl Shell {
             acts: Mutex::default(),
             carrying: Mutex::default(),
             made: Mutex::default(),
+            is_not_shut_in: AtomicBool::new(false),
             told: Condvar::new(),
             channels: Mutex::default(),
             changed: Notify::new(),
@@ -312,7 +325,17 @@ impl Shell {
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
             Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),
             Act::DestroySystem { instance } => self.unmake(SYSTEM, instance),
-            Act::Quit { failed: true } => dialog::says(&self.app, NO_WINDOW, |shell| shell.quit(1)),
+            Act::Quit { failed: true } => {
+                let why = if self.is_not_shut_in.load(Ordering::Acquire) {
+                    format!(
+                        "{NOT_SHUT_IN}\n\nA newer CYFR may be able to:\n{RELEASES}\n\n\
+                         Until then, open your CYFR in a browser."
+                    )
+                } else {
+                    NO_WINDOW.to_owned()
+                };
+                dialog::says(&self.app, &why, |shell| shell.quit(1));
+            }
             Act::Quit { failed: false } => self.quit(0),
             Act::ToMain {
                 generation,
@@ -394,6 +417,9 @@ impl Shell {
                 // The host decides when it is tried again, and it is never
                 // from here.
                 eprintln!("the {label} window could not be made: {why}");
+                let is_refused =
+                    matches!(&why, tauri::Error::Io(why) if why.kind() == ErrorKind::Unsupported);
+                shell.is_not_shut_in.store(is_refused, Ordering::Release);
                 shell.tell_made(|made| made.remove(label));
                 shell.with(|homes, now| {
                     if label == MAIN {
@@ -416,6 +442,9 @@ impl Shell {
         let _ = self.app.run_on_main_thread(move || {
             let window = app.get_webview_window(label);
             let its = window.filter(|window| told_of(window) == Some(generation));
+            if its.is_some() {
+                windows::lets_go(&app, label);
+            }
             if its.is_some_and(|window| window.destroy().is_ok()) {
                 // It is there until the platform says otherwise.
                 return;

@@ -5,6 +5,7 @@
 
 import { words } from "../catalog.ts";
 import { button, el, focuses, sure } from "../dom.ts";
+import { face } from "../faces.ts";
 import type { Brain, Member, Whole } from "../gen/crew.ts";
 import { Choices, type Control, type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, untilCancelled, when } from "../parts.ts";
 import { programChoices } from "../programs.ts";
@@ -316,6 +317,7 @@ export function aqua(ground: Ground, page: Page): void {
     (member, again) => {
       const { name, brain, retired, offered } = member;
       const made = row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), offered && pill("New words", "good"), thinksWith(brain)), button("Change", () => change(name, again)));
+      made.prepend(face(name, { large: true, retired }));
       made.append(later(member, again));
       return made;
     },

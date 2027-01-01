@@ -29,6 +29,17 @@ pub enum DeviceState {
     Unknown,
 }
 
+impl DeviceState {
+    /// Whether its person can be before it, which they can where only what
+    /// keeps its key is locked.
+    pub(crate) const fn is_open(self) -> bool {
+        match self {
+            Self::Unlocked | Self::KeyLocked => true,
+            Self::Locked | Self::Suspended | Self::Unknown => false,
+        }
+    }
+}
+
 /// The system takes no watch: what it said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WatchError(pub String);

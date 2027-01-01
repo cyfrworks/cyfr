@@ -84,6 +84,9 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "web/prism/shared/",
             // The providers each driver asks with a key, which its form offers.
             "apps/locus/keeper/internal/drivers/drivers.json",
+            // What the faces of a crew are drawn from, and what reads it.
+            "seed/entries/local/s/cyfr/",
+            "web/prism/drawings.mjs",
         ],
     ),
     // The native client, of a workspace apart. Its host is built of Prima and
@@ -100,7 +103,9 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "contracts/catalog/",
             "deny.toml",
             "rust-toolchain.toml",
+            "seed/entries/local/s/cyfr/",
             "web/prism/build.mjs",
+            "web/prism/drawings.mjs",
             "web/prism/kernel/static/system.html",
         ],
     ),
