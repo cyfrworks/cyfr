@@ -67,7 +67,7 @@ const CARDS: &str = "cards.changes";
 const INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("manifest_invalid"),
-    "The manifest is not one CYFR reads.",
+    "CYFR can't read this manifest.",
 );
 pub(crate) const TOO_LARGE: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -77,17 +77,17 @@ pub(crate) const TOO_LARGE: Refusal = Refusal::new(
 const MISNAMED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("manifest_misnamed"),
-    "The manifest names another entry than the one it is stored as.",
+    "The manifest names a different entry than this one.",
 );
 const PAST_CEILING: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("limit_past_ceiling"),
-    "The manifest asks for more than any entry may have.",
+    "The manifest asks for more than an entry can have.",
 );
 pub(crate) const NO_DEFAULT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("default_unknown"),
-    "This changes a default the version does not have.",
+    "This version has no such default to change.",
 );
 
 /// A credential an entry's manifest asks for.

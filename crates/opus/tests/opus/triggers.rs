@@ -968,31 +968,31 @@ async fn a_feed_that_is_not_one_is_refused_where_it_is_wrong() {
     for (args, said) in [
         (
             with("name", json!("Many")),
-            "“Called” takes small letters, digits and hyphens, such as page-title: 48 at most, and no hyphen first",
+            "“Name” can have lowercase letters, digits and hyphens, such as page-title: at most 48, and not starting with a hyphen",
         ),
         (
             with("every_minutes", json!(7)),
-            "“Every so many minutes”: it is none of those there are",
+            "“Every (minutes)”: it isn't one of the allowed values",
         ),
         (
             with("entry", json!("t:local.weather-lookup")),
-            "“Reagent”: it names no reagent, or one at a version",
+            "“Reagent”: it isn't a reagent, or it has a version",
         ),
         (
             with(
                 "shape",
                 json!({ "type": "object", "fields": { "n": { "type": "count" } } }),
             ),
-            "“Holds to”, at fields/n/type: there is no such type",
+            "“Expected result”, at fields/n/type: there is no such type",
         ),
         (
             with("shape", json!({ "type": "list" })),
-            "“Holds to”, at of: it is missing",
+            "“Expected result”, at of: it is missing",
         ),
     ] {
         let refused = feeds(&home, args).await.unwrap_err();
         assert_eq!(refused.class(), Class::InvalidArgument);
-        let expected = format!("The feed was not set. {said}.");
+        let expected = format!("The feed wasn't set up. {said}.");
         assert_eq!(refused.refusal().message, expected);
     }
     assert_eq!(home.opus.schedules().next_due().await, Ok(None));
@@ -1308,7 +1308,7 @@ async fn every_saved_trigger_has_a_place_a_finished_one_too() {
     assert!(
         refused
             .message
-            .contains("finished and paused ones included")
+            .contains("Finished and paused ones count too.")
     );
     ends_schedule(&home, id).await.unwrap();
     feeds(&home, counts("many")).await.unwrap();

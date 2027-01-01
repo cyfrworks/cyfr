@@ -35,7 +35,7 @@ impl App {
     }
 
     /// Its person closes the window that the surface is, whatever that shows.
-    fn closes_the_window(&mut self) -> bool {
+    pub(super) fn closes_the_window(&mut self) -> bool {
         let (instance, now) = (self.homes.surface.instance().unwrap(), self.now());
         if let Some(acts) = self.homes.system_leaves(instance, now) {
             self.done(acts);
@@ -133,6 +133,58 @@ fn whoever_quits_with_something_not_sent_is_told_first_and_leaves_at_the_next_pr
     app.quits();
     app.submits(&json!({"page": "unsent"}));
     assert_eq!(app.did(), ["quit"]);
+}
+
+/// A newer app lies in this one's place, and its person starts it: it begins at
+/// once, or they are asked where something is not sent.
+#[test]
+fn a_newer_app_is_held_back_by_what_is_not_sent_and_says_so() {
+    let starts = |app: &mut App| {
+        let now = app.now();
+        let acts = app.homes.gives_way(true, now);
+        app.done(acts);
+        app.did()
+    };
+    let mut app = App::live();
+    assert_eq!(starts(&mut app), ["give way"]);
+
+    // Started by nobody's press it gives way as well, but for what is not sent: there
+    // is nobody to be asked, however often that is.
+    let by_itself = |app: &mut App| {
+        let now = app.now();
+        let acts = app.homes.gives_way(false, now);
+        app.done(acts);
+        app.did()
+    };
+    assert_eq!(by_itself(&mut App::live()), ["give way"]);
+
+    let mut app = App::live();
+    app.writes("half a");
+    for _ in 0..3 {
+        assert!(by_itself(&mut app).is_empty());
+        app.pass(10_000);
+        assert!(app.homes.is_unsent());
+    }
+    assert!(starts(&mut app).is_empty());
+    assert_eq!(app.unsent(), says("newer", &["alice"]));
+    app.closes();
+    assert!(app.did().is_empty() && app.homes.is_unsent(), "they stay");
+    starts(&mut app);
+    app.submits(&json!({"page": "unsent"}));
+    assert_eq!(app.did(), ["give way"]);
+
+    // What is typed in a form goes with the app too, and is said beside it.
+    let mut app = App::live();
+    app.app(&host(1, "secret_form"));
+    assert_eq!(app.shown["page"]["page"], "form");
+    app.responds(Command::SystemCall, json!({"t": "typed", "is": true}));
+    assert_eq!(starts(&mut app), ["say \"unsent\""]);
+    assert!(app.homes.surface.is_open());
+    app.pass(READS_MS);
+    assert_eq!(starts(&mut app), ["give way"]);
+    let mut app = App::live();
+    app.app(&host(1, "secret_form"));
+    assert_eq!(starts(&mut app), ["give way"], "nothing is typed in it");
 }
 
 /// Two that are called the same are told apart here as they are in the menu.

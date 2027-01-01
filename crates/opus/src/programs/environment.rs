@@ -54,7 +54,8 @@ pub(super) const LEASE_MS: u64 = 15_000;
 const RUN_OUT: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_credential_run_out"),
-    "What this program was started with has run out. End what runs of it, and open it again.",
+    "A sign-in this program was started with has expired. Close its open sessions and open it \
+     again.",
 );
 
 /// What the service was given of a person's vault for the version `epoch` of

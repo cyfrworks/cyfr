@@ -118,7 +118,7 @@ export function person(page, kernel) {
     const stood = await page.call(kernel, watched, GUARD_MS);
     assert.ok(stood.frames >= 5, "the card was watched frame by frame");
     assert.deepEqual({ ...stood, frames: 0 }, { frames: 0, moved: false, hidden: false, inView: true, top: true }, "the card stood still, in sight and on top for its guard");
-    assert.equal(await page.call(kernel, says, CARD, card), true, "an approving click inside the guard is not taken");
+    assert.equal(await page.call(kernel, says, CARD, card), true, "an approving click inside the guard isn’t taken");
     await page.call(kernel, read);
     await page.waitFor(kernel, "the card read to its end", () => !document.querySelector("dialog.system").hasAttribute("data-unread"));
     await page.call(kernel, click, "dialog.system button", label);

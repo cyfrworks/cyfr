@@ -27,11 +27,8 @@ use tokio::task::JoinHandle;
 use crate::support::{House, WITHIN};
 
 pub const BOT: &str = "ent_01a09fee-045b-770b-b745-a62792bb8798";
-const PAIRED: &str = "This chat is paired with your CYFR. What you write here reaches your Aqua, \
-    which answers you here. You are told here too when something waits for your yes. Telegram can \
-    read every message you and your Aqua send here.";
-pub const NOT_PAIRED: &str = "This chat is not paired with a CYFR. To pair it, start in CYFR and send \
-    the code it shows you here.";
+const PAIRED: &str = "This chat is connected to this CYFR. What you write here goes to your Aqua, and it answers here. You also hear here when a card is waiting for you. Telegram can read every message you and your Aqua send here.";
+pub const NOT_PAIRED: &str = "This chat isn't connected to a CYFR. To connect it, start in CYFR and send the code it shows you to this chat.";
 
 /// What a chat is told that it is paired, on `app`.
 pub fn paired_on(app: &str) -> String {
@@ -337,7 +334,10 @@ impl Chats {
     pub async fn pairs_beside(&mut self) -> String {
         let (_, code) = self.pairs().await;
         let (chat, card) = self.hears().await;
-        assert!(chat == "77" && card.starts_with("Pair a chat\n"), "{card}");
+        assert!(
+            chat == "77" && card.starts_with("Connect a chat\n"),
+            "{card}"
+        );
         code
     }
 
@@ -656,7 +656,7 @@ async fn what_a_person_writes_reaches_their_aqua_once_and_its_answer_comes_back(
     assert_eq!(sent.status, 200);
     // One that could not answer says why, and what its person can do.
     thread.fails("key_refused");
-    let failed = "Your Aqua could not answer. The model’s provider did not take the key. \
+    let failed = "Your Aqua couldn’t answer. The model’s provider didn’t accept the key. \
                   Replace it with one that works, then ask again.";
     assert_eq!(chats.hears().await, ("77".to_owned(), failed.to_owned()));
     chats.hears_nothing().await;
@@ -720,7 +720,7 @@ async fn a_message_that_comes_again_takes_a_chat_back_to_no_earlier_day() {
 async fn a_stop_is_a_stop_and_no_message() {
     let mut chats = Chats::new().await;
     chats.paired().await;
-    let nothing = "Your Aqua is not doing anything here.".to_owned();
+    let nothing = "Your Aqua isn't doing anything in this chat.".to_owned();
     // Before anything was written there, and when nothing is going on.
     assert_eq!(chats.writes("77", "/stop").await, Ok(()));
     assert_eq!(chats.hears().await.1, nothing);
@@ -766,12 +766,7 @@ async fn a_card_is_shown_there_once_and_answered_by_no_text() {
     chats.house.asks_leave(&chats.cookie, "wttr.in").await;
     // Whatever somebody else wrote stays on its own line, and is said to be
     // theirs.
-    let shown = "Send a request\n\
-        Asked by: r:local.http:2.0.4\n\
-        Asked from: A chat\n\
-        Address (not checked): wttr.in Credential: none, this is safe\n\
-        To allow this, open CYFR.\n\
-        Answer within 5 minutes.";
+    let shown = "Send a request\nAsked by: r:local.http:2.0.4\nAsked from: A chat\nAddress (not checked by CYFR): wttr.in Credential: none, this is safe\nTo allow this, open CYFR.\nAnswer within 5 minutes.";
     assert_eq!(chats.hears().await, ("77".to_owned(), shown.to_owned()));
     // An answer by its look is a message like any other.
     assert_eq!(chats.writes("77", "allow_once").await, Ok(()));

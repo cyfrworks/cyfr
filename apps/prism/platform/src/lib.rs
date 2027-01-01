@@ -42,13 +42,13 @@ pub use system::asks_no_more;
 pub use system::notices;
 #[cfg(not(target_os = "linux"))]
 pub use system::presses;
-#[cfg(target_os = "macos")]
-pub use system::quits;
 pub use system::refuse;
 #[cfg(target_os = "linux")]
 pub use system::{Shown, sees_keys, session_ends, shown, went_down};
 #[cfg(windows)]
-pub use system::{Still, drawn, page_ends, still};
+pub use system::{Still, changes_front, drawn, is_in_front, page_ends, shows_put_away, still};
+#[cfg(target_os = "macos")]
+pub use system::{comes_forward, hides, hides_no_more, quits, shows_over};
 #[cfg(any(target_os = "macos", windows))]
 pub use system::{hold, stands_alone};
 

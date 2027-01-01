@@ -106,7 +106,13 @@ fn written_with(
 fn two_things_of_one_name_are_refused() {
     for (changes, said) in [
         (
-            &[("enum: [plain, LIST, to_do]", "enum: [to_1, to1, plain]")][..],
+            &[
+                ("enum: [plain, LIST, to_do]", "enum: [to_1, to1, plain]"),
+                (
+                    "          x-words: { plain: A plain one, LIST: A list, to_do: Something to do }\n",
+                    "",
+                ),
+            ][..],
             "two words of NoteWriteArgsKind are both To1",
         ),
         (

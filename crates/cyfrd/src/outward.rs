@@ -44,12 +44,12 @@ const CONNECTED_WITHIN: Duration = Duration::from_secs(10);
 const UNSENT: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("outward_unreachable"),
-    "The server cannot be reached just now.",
+    "The server can't be reached right now. Try again later.",
 );
 const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("outward_uncertain"),
-    "The request may or may not have been sent.",
+    "The request may or may not have been sent. Check before you send it again.",
 );
 
 /// Who is taken for who they say they are: whoever the public authorities

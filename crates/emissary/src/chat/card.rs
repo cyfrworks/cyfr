@@ -154,10 +154,7 @@ mod tests {
         assert_eq!(
             shown.body,
             format!(
-                "Send a request\nIt goes out.\nAsked by: r:local.http:2.0.4\n\
-                 Address (not checked): x.example Credential: none\n\
-                 Body (not checked): {long}\nTo allow this, open CYFR.\n\
-                 Answer within 5 minutes."
+                "Send a request\nIt goes out.\nAsked by: r:local.http:2.0.4\nAddress (not checked by CYFR): x.example Credential: none\nBody (not checked by CYFR): {long}\nTo allow this, open CYFR.\nAnswer within 5 minutes."
             )
         );
         assert_eq!((&*shown.chat, shown.link.as_deref()), ("77", Some(link)));

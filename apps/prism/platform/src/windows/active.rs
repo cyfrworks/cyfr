@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Which of the program's windows its person is at, by Windows' own word.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::io;
+use std::rc::Rc;
+
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, IsIconic, WM_ACTIVATE, WM_NCDESTROY,
+};
+
+/// What tells this from whatever else hears the window's messages.
+const THIS: usize = 0x6163_7476;
+
+thread_local! {
+    /// By the window that each is for.
+    static TELLS: RefCell<BTreeMap<isize, Rc<dyn Fn()>>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// Whether `window` has the keyboard: it is in front, and not put away.
+#[expect(
+    unsafe_code,
+    reason = "which window is in front is the system's to say"
+)]
+pub fn is_in_front(window: HWND) -> bool {
+    // SAFETY: it only looks.
+    let front = unsafe { GetForegroundWindow() };
+    // SAFETY: as above.
+    front == window && !unsafe { IsIconic(window) }.as_bool()
+}
+
+/// Has `tells` called each time that the program's own `window` is made the active
+/// one or is so no more. It is called on the thread that has the window, and so is
+/// `tells`, while the system is at it yet: what `is_in_front` says counts after that.
+#[expect(unsafe_code, reason = "Win32 is C")]
+pub fn changes_front(window: HWND, tells: impl Fn() + 'static) -> io::Result<()> {
+    let key = window.0 as isize;
+    TELLS.with_borrow_mut(|all| all.insert(key, Rc::new(tells)));
+    // SAFETY: the window is this thread's, and `hears` is there for as long as
+    // the program is.
+    match unsafe { SetWindowSubclass(window, Some(hears), THIS, 0) }.as_bool() {
+        true => Ok(()),
+        false => Err(io::Error::last_os_error()),
+    }
+}
+
+#[expect(unsafe_code, reason = "Win32 is C, and calls it by its own rules")]
+unsafe extern "system" fn hears(
+    window: HWND,
+    message: u32,
+    with: WPARAM,
+    of: LPARAM,
+    this: usize,
+    _: usize,
+) -> LRESULT {
+    let key = window.0 as isize;
+    match message {
+        WM_ACTIVATE => {
+            if let Some(tells) = TELLS.with_borrow(|all| all.get(&key).cloned()) {
+                tells();
+            }
+        }
+        WM_NCDESTROY => {
+            TELLS.with_borrow_mut(|all| all.remove(&key));
+            // SAFETY: it is this thread's window, and is there until it returns.
+            let _ = unsafe { RemoveWindowSubclass(window, Some(hears), this) };
+        }
+        _ => {}
+    }
+    // SAFETY: it is what Windows called this with.
+    unsafe { DefSubclassProc(window, message, with, of) }
+}

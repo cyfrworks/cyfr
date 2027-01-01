@@ -20,6 +20,8 @@ jobs:
       macos: ${{ steps.systems.outputs.macos }}
       windows: ${{ steps.systems.outputs.windows }}
       linux: ${{ steps.systems.outputs.linux }}
+      dial: ${{ steps.systems.outputs.dial }}
+      homes: ${{ steps.systems.outputs.homes }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -60,12 +62,12 @@ jobs:
         retention-days: ${{ env.KEPT_DAYS }}
   dial:
     name: What reaches a CYFR by its link, compiled (${{ matrix.kind }})
+    needs: web
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       matrix:
-        kind:
-        - windows
+        include: ${{ fromJSON(needs.web.outputs.dial) }}
     outputs:
       macos: ${{ steps.dial.outputs.macos }}
       windows: ${{ steps.dial.outputs.windows }}
@@ -83,9 +85,10 @@ jobs:
       id: dial
       env:
         KIND: ${{ matrix.kind }}
+        SYSTEMS: ${{ matrix.systems }}
       run: 'set -euo pipefail
 
-        python3 -I apps/prism/package/dial.py dial "$KIND" | tee -a "$GITHUB_STEP_SUMMARY"
+        python3 -I apps/prism/package/dial.py dial $SYSTEMS | tee -a "$GITHUB_STEP_SUMMARY"
 
         tar -cf dial.tar dial
 
@@ -107,9 +110,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch:
-        - amd64
-        - arm64
+        arch: ${{ fromJSON(needs.web.outputs.homes) }}
     runs-on: ubuntu-24.04${{ matrix.arch == 'arm64' && '-arm' || '' }}
     timeout-minutes: 40
     steps:
@@ -352,7 +353,9 @@ jobs:
         architecture: ${{ fromJSON(needs.web.outputs.windows) }}
         machine:
         - windows-11-arm
-        n: [1, 2]
+        n:
+        - 1
+        - 2
     defaults:
       run:
         shell: bash
@@ -413,7 +416,7 @@ jobs:
         required: true
       APPLE_CERTIFICATE_PASSWORD:
         required: true
-      APPLE_SIGNING_IDENTITY:
+      APPLE_PROVISIONING_PROFILE:
         required: true
       APPLE_TEAM_ID:
         required: true

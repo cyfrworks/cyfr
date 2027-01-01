@@ -40,23 +40,23 @@ const AGAIN_AT_MOST_MS: u64 = 60 * 60 * 1_000;
 const NO_ADDRESS: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("server_address_invalid"),
-    "A server is reached at an https address, whole and without a name or a password in it.",
+    "A server needs a complete https address, without a name or a password in it.",
 );
 const NOT_LOWER: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("server_address_not_lower"),
-    "Write the server's host in lower case.",
+    "Write the server's host in lowercase.",
 );
 const NOT_SECRET: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("server_address_names_secret"),
-    "Part of this address is named as a key or a password is, and an address is shown to \
-     whoever sees the server. Leave it out, and attach a credential of your vault instead.",
+    "Part of this address looks like a key or a password, and everyone who sees the server sees \
+     its address. Leave it out and attach a credential instead.",
 );
 const TOO_MANY_TOOLS: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_too_many_tools"),
-    "The server offers more tools than CYFR keeps of one. Say which of them it may offer.",
+    "The server offers more tools than CYFR can keep. Choose which of them it may offer.",
 );
 
 /// Whether `name` is one a server is called by: lowercase letters, digits
@@ -259,7 +259,8 @@ pub(crate) fn cut(mut text: String, most: usize) -> (String, bool) {
 
 /// As far as `text` is one line of a list of at most `most` characters.
 pub(crate) fn line(text: &str, most: usize) -> String {
-    let line = text.trim_start().lines().next().unwrap_or_default();
+    let ends = ['\n', '\r', '\u{2028}', '\u{2029}'];
+    let line = text.trim_start().split(ends).next().unwrap_or_default();
     line.chars().filter(|c| !is_unseen(*c)).take(most).collect()
 }
 

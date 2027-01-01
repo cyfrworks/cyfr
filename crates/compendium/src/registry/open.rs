@@ -19,7 +19,7 @@ const MAX_OPEN: usize = 4;
 const TOO_MANY: Refusal = Refusal::new(
     Class::RateLimited,
     Reason::new("pulls_open"),
-    "Several registries are still being asked. Wait for one to answer.",
+    "CYFR is still waiting for several registries. Try again in a moment.",
 );
 
 /// What of these the person of a pull can do something about.

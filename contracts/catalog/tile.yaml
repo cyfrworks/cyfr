@@ -55,7 +55,7 @@ operations:
     comes_to: { acted: done, refused: nothing }
     words:
       title: Use these tiles
-      labels: { thread: Thread, acts: What to do }
+      labels: { thread: Thread, acts: Changes }
 
   # Without a thread, a turn reads its own. What it reads of a tile it has
   # drawn on, with all the tile was written from.
@@ -133,7 +133,7 @@ operations:
           reason: { type: string, enum: [stale, no_link] }
     words:
       title: Open this link
-      labels: { thread: Thread, tile: Tile, revision: As read, url: Address }
+      labels: { thread: Thread, tile: Tile, revision: Seen at revision, url: Address }
 
 $defs:
   ThreadRef:

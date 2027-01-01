@@ -6,7 +6,7 @@ owner: aqua
 
 operations:
   thread.list:
-    summary: The threads that are yours, the newest first.
+    summary: Your own threads, the newest first.
     effect: read
     planes: [external, turn]
     turn_card: none
@@ -38,10 +38,10 @@ operations:
           next: { $ref: "#/$defs/ThreadId" }
     words:
       title: Threads
-      labels: { before: Before, archived: Put away }
+      labels: { before: Before, archived: Archived }
 
   thread.create:
-    summary: Begin a thread of your own, for some work or with one of your crew.
+    summary: Start a thread of your own, for some work or with one of your crew.
     effect: write
     planes: [external]
     caller: person
@@ -71,7 +71,7 @@ operations:
       labels: { title: Title, member: With }
 
   thread.update:
-    summary: Rename a thread of yours, or put it away.
+    summary: Rename or archive a thread of yours.
     effect: write
     planes: [external]
     caller: person
@@ -99,7 +99,7 @@ operations:
     comes_to: { updated: done }
     words:
       title: Change this thread
-      labels: { thread: Thread, title: Title, archived: Put away }
+      labels: { thread: Thread, title: Title, archived: Archived }
 
   thread.stop:
     summary: Stop what your Aqua is doing in a thread of yours.
@@ -139,7 +139,7 @@ operations:
   # Aqua is still at work on is not there before that is done. A page is in
   # the order of the threads' ids, and `more` says whether another follows.
   thread.unread:
-    summary: In which of your threads there is something you have not seen.
+    summary: Which of your threads have something you haven't seen.
     effect: read
     planes: [external]
     caller: person
@@ -173,7 +173,7 @@ operations:
   # It is kept for its person alone, and told to nobody else who sits there.
   # What was seen stays seen: an earlier place changes nothing.
   thread.seen:
-    summary: Say how far you have seen a thread.
+    summary: Mark how far you have read in a thread.
     effect: write
     planes: [external]
     caller: person
@@ -221,7 +221,7 @@ streams:
   # `thread.list`, `shared_thread.list` and `thread.unread`, by the right their
   # reader has then.
   thread.changes:
-    summary: That your threads, those you share, or what is unread there may not be as they were.
+    summary: Says when your threads, those you share, or what is unread in them may have changed.
     subject: { type: object, additionalProperties: false, properties: {} }
     item: { $ref: "#/$defs/Lists" }
     lane: interactive
@@ -433,6 +433,9 @@ $defs:
       member: { $ref: "#/$defs/Name" }
       # Of one that failed, and of no other.
       why: { $ref: "#/$defs/Unanswered" }
+      # What its person calls the program that is being installed, where that is
+      # why, and nowhere else.
+      program: { $ref: "#/$defs/Name" }
   # Why somebody's Aqua gave no answer. It thinks with a model, asked through
   # a reagent that sends a provider its key, or with a program.
   Unanswered:
@@ -466,6 +469,8 @@ $defs:
       - program_missing
       # The program is not installed, or not in a version that works.
       - program_not_ready
+      # It is being installed or brought up to date, and answers once it is.
+      - program_installing
       - program_signed_out
       # The program asked for something that nobody can allow in a turn.
       - program_denied

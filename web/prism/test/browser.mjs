@@ -99,7 +99,7 @@ export async function browser({ flags = [], windows = false } = {}) {
   let over = false;
   let late;
   const fails = new Promise((_, reject) => {
-    late = setTimeout(() => reject(new Error(`the browser runs, and did not open in ${OPEN_MS} ms`)), OPEN_MS);
+    late = setTimeout(() => reject(new Error(`the browser runs, and didn’t open in ${OPEN_MS} ms`)), OPEN_MS);
     void exited.then(() => reject(new Error("the browser ended as it started")));
   }).finally(() => (over = true));
   /** Lets go of the browser, and resolves once it and its folder are gone. */
@@ -329,7 +329,7 @@ async function driven(address, isOurs, finds, ends) {
       await ends();
       const said = [...unsaid].map(([where, words]) => `  ${where}: ${words}`);
       unsaid.clear();
-      if (said.length > 0) throw new UntoldError(`a screen reader on Linux is not told these (test/untold.mjs):\n${said.join("\n")}`);
+      if (said.length > 0) throw new UntoldError(`a screen reader on Linux isn’t told these (test/untold.mjs):\n${said.join("\n")}`);
     },
   };
 }

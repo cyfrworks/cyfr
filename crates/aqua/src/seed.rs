@@ -17,7 +17,7 @@ const MAX_TEXT_BYTES: u64 = 16 * 1024;
 const UNREADABLE: Refusal = Refusal::new(
     Class::Corrupt,
     Reason::new("aqua_seed_unreadable"),
-    "What this release ships of Aqua could not be read.",
+    "What this release ships of Aqua couldn't be read.",
 );
 const TOO_LARGE: Refusal = Refusal::new(
     Class::Corrupt,
