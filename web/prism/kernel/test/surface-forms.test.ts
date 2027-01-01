@@ -12,6 +12,7 @@ import { test } from "node:test";
 
 import { native } from "../../shared/src/native.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
+import { FILLED } from "../src/confirm.ts";
 import { GUARD_MS } from "../src/guard.ts";
 import { type FakeElement, type Json, until } from "./fakes.ts";
 import { ANSWERS, HELD } from "./held.ts";
@@ -74,7 +75,9 @@ async function opened(form: string, { more = {}, answers = {} }: { more?: Json; 
     await settle();
     surface.wait(GUARD_MS);
   };
-  return { ...surface, token, calls, fields, choose, types, press, silence: () => void (silent = true) };
+  /** What stands beside the keys of the form. */
+  const status = () => surface.form().all.find((made) => made.getAttribute("class") === "status")?.textContent;
+  return { ...surface, token, calls, fields, choose, types, press, status, silence: () => void (silent = true) };
 }
 const listing = { "vault.list": (args: Json) => ({ ok: LISTS(args) }) };
 
@@ -130,6 +133,11 @@ const WAYS: Record<string, () => Promise<Json[]>> = {
   },
 };
 
+test("what goes with a card that is cancelled is the same on both hosts: every change of a form that is filled in, and none of the Security page's", () => {
+  const changes = (is: boolean) => vectors.forms.filter(({ form }: Json) => (form !== "security") === is).flatMap(({ operations }: Json) => operations).filter((op: string) => FILLED.has(op));
+  assert.deepEqual([[...new Set(changes(true))].sort(), changes(false)], [[...FILLED].sort(), []]);
+});
+
 test("a form that asks many things at once reads them all of a host that takes each in a task of its own", async () => {
   const page = globalThis as { __TAURI_INTERNALS__?: unknown };
   const taken: number[] = [];
@@ -169,6 +177,8 @@ test("a secret is sealed in this window: the host is handed what is sealed and n
   const { types, press, says, calls, answered, form, token } = await opened("secret");
   types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
   const field = form().querySelectorAll("input").find((made) => made.getAttribute("type") === "password") as FakeElement;
+  // No browser is there that would offer to keep it.
+  assert.equal(field.getAttribute("autocomplete"), "off");
   await press("Continue");
   await until(() => calls.some(({ op }) => op === "vault.put"));
   await settle();
@@ -203,7 +213,7 @@ test("an account is connected by a page that brings its person back to the app, 
   assert.deepEqual([signed.answered.length, /Go on in/.test(signed.form().textContent)], [2, false]);
   signed.says({ t: "ret", token: signed.token, id: visit().id, ok: {} });
   await settle();
-  assert.match(signed.form().textContent, /Go on in your browser.*Your browser brings you back here after it\./);
+  assert.match(signed.form().textContent, /Go on in your browserAllow it at github\.com\. Your browser brings you back\./);
   signed.wait(GUARD_MS);
   await signed.press("Close");
   assert.deepEqual(signed.answered.at(-1), { t: "closed", token: signed.token });
@@ -276,7 +286,7 @@ test("a form says that it reads, is called off meanwhile, and says so where its 
   await reading.press("Cancel");
   assert.deepEqual([reading.answered.at(-1), reading.form().open], [{ t: "closed", token: reading.token }, true]);
   const none = await opened("pair", { answers: { "vault.list": () => refused("unavailable") } });
-  assert.match(none.form().textContent, /Your CYFR could not be read\./);
+  assert.match(none.form().textContent, /Couldn’t read your CYFR\. Close this and try again\./);
 });
 
 test("what a form began is asked under its own token, and of nobody once it is gone", async () => {
@@ -295,6 +305,124 @@ test("what a form began is asked under its own token, and of nobody once it is g
   assert.equal(JSON.stringify(answered).includes(KEY), false);
 });
 
+test("a form that holds what its person typed says so before it is closed, by its key and by Escape, and closes at the next", async () => {
+  const says = /Press Cancel again to throw away what you typed\./;
+  const closed = (answered: Json[]) => answered.filter(({ t }) => t === "closed").length;
+  for (const by of ["key", "Escape", "a browser"]) {
+    const { form, types, button, answered, wait } = await opened("secret");
+    const leaves = async () => {
+      if (by === "key") button("Cancel").click();
+      else if (by === "Escape") form().dispatch("cancel");
+      else form().close();
+      await settle();
+      wait(GUARD_MS);
+    };
+    types({ Name: "OpenAI", Secret: KEY });
+    await leaves();
+    assert.deepEqual([form().open, closed(answered)], [true, 0], by);
+    assert.match(form().textContent, says);
+    // What they type since is more than they were told of.
+    types({ Hosts: "api.openai.com" });
+    await leaves();
+    assert.deepEqual([form().open, closed(answered)], [true, 0], by);
+    await leaves();
+    assert.equal(closed(answered), 1, by);
+    assert.equal(form().querySelectorAll("input").every(({ value }) => value === ""), true);
+  }
+  // One that holds nothing, or nothing any more, closes at once.
+  const empty = await opened("secret");
+  empty.types({ Name: "O" });
+  empty.types({ Name: "" });
+  await empty.press("Cancel");
+  assert.equal(closed(empty.answered), 1);
+});
+
+test("two presses that are meant as one, and an Escape that is held, close no form that holds what its person typed", async () => {
+  const warning = "Press Cancel again to throw away what you typed.";
+  for (const by of ["a double click", "Escape twice", "Escape held", "a browser that closes at Escape all the same"]) {
+    const { form, status, types, button, answered, wait, hand } = await opened("secret");
+    types({ Name: "OpenAI" });
+    for (let nth = 0; nth < 20; nth++) {
+      if (by === "a double click" && nth < 2) button("Cancel").click();
+      else if (by === "Escape twice" && nth < 2) hand.escape(form());
+      else if (by.startsWith("Escape held") || by.startsWith("a browser")) hand.escape(form(), nth > 0);
+      if (by.startsWith("a browser")) form().close();
+      await settle();
+      wait(by === "a double click" || by === "Escape twice" ? (GUARD_MS - 1) / 20 : 50);
+    }
+    assert.deepEqual([status(), form().open, answered.some(({ t }) => t === "closed")], [warning, true, false], by);
+    // Let go of, and once the words have stood, one press closes it.
+    hand.release(form(), "Escape");
+    wait(GUARD_MS);
+    hand.escape(form());
+    await settle();
+    assert.equal(answered.some(({ t }) => t === "closed"), true, by);
+  }
+});
+
+test("a window that is closed with something typed in it says so first, and the host knows before it is whether there is anything to say", async () => {
+  const { form, status, types, says, token, press, answered, wait, looks } = await opened("secret");
+  const typed = () => {
+    looks();
+    return answered.filter(({ t }) => t === "typed").map(({ is }) => is);
+  };
+  assert.deepEqual(typed(), []);
+  types({ Name: "OpenAI" });
+  assert.deepEqual([typed(), typed()], [[true], [true]], "it is said once");
+  says({ t: "leaves", token });
+  assert.deepEqual([status(), form().open], ["Close this window again to throw away what you typed.", true]);
+  assert.deepEqual(typed(), [true, false], "they were told");
+  types({ Name: "OpenAI 2" });
+  assert.deepEqual([status(), typed()], ["", [true, false, true]]);
+  // Shown anew under another token the host knows nothing of it, and is told again.
+  says({ t: "page", showing: { token: "anew", seq: 9, home: alice }, page: { page: "form", form: "secret", accounts: ACCOUNTS } });
+  assert.deepEqual([typed(), answered.at(-1)], [[true, false, true, true], { t: "typed", is: true, token: "anew" }]);
+  // Whichever way they were told, either closes it from then on.
+  says({ t: "leaves", token: "anew" });
+  wait(GUARD_MS);
+  says({ t: "arm", token: "anew" });
+  await press("Cancel");
+  assert.equal(answered.at(-1)?.t, "closed");
+  // One in which nothing is typed any more has nothing to say.
+  const empty = await opened("secret");
+  empty.says({ t: "leaves", token: empty.token });
+  await settle();
+  assert.deepEqual(empty.answered.filter(({ t }) => t !== "call"), [{ t: "closed", token: empty.token }]);
+});
+
+test("whoever goes on with a form that they were about to close is told so no more, and told anew before the next press closes it", async () => {
+  const warning = "Press Cancel again to throw away what you typed.";
+  const busy = { class: "unavailable", reason: "busy", message: "Your CYFR is busy.", stage: "handler" };
+  const came: Json = { refusal: busy };
+  const { form, status, types, press, button, answered, calls } = await opened("secret", { answers: { "vault.put": () => came } });
+  const isClosed = () => answered.some(({ t }) => t === "closed");
+  types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
+  await press("Cancel");
+  assert.equal(status(), warning);
+  types({ Name: "OpenAI 2" });
+  assert.equal(status(), "", "the words go as they type on");
+  await press("Cancel");
+  assert.deepEqual([status(), isClosed()], [warning, false]);
+  // They send it after all, and it is refused: that is said, and stays as they mend what they typed.
+  button("Continue").click();
+  assert.equal(status(), "", "and as they send it");
+  await until(() => calls.some(({ op }) => op === "vault.put"));
+  await until(() => status() !== "");
+  types({ Name: "OpenAI 3" });
+  assert.equal(status(), busy.message);
+  // The words of the home are no warning: the next press gives one.
+  await press("Cancel");
+  assert.deepEqual([status(), isClosed(), form().open], [warning, false, true]);
+  // With everything taken out again there is nothing to be told of.
+  for (const field of form().querySelectorAll("input, textarea")) {
+    field.value = "";
+    field.dispatch("input");
+  }
+  assert.equal(status(), "");
+  await press("Cancel");
+  assert.equal(isClosed(), true);
+});
+
 test("a card takes the place of the form whose call it is for, and what was signed for is at work until it is said how it ended", async () => {
   const { types, press, says, token, card, form, shows, answered } = await opened("secret", { answers: { "vault.put": () => undefined } });
   types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
@@ -308,7 +436,7 @@ test("a card takes the place of the form whose call it is for, and what was sign
   await settle();
   assert.deepEqual([card.open, form().open, asked.open, asked.textContent], [true, false, false, ""]);
   shows({ t: "page", page: { page: "works" } });
-  assert.match(form().textContent, /Your CYFR is doing what you asked for.*How it ended is said once it is known\./);
+  assert.match(form().textContent, /Your CYFR is working on it….*You can close this\. You’ll see how it ended\./);
   shows({ t: "page", page: { page: "form", form: "secret", accounts: ACCOUNTS, done: { op: "vault.put", args: { name: "OpenAI" }, title: "Store this credential", ok: { stored: {} } } } });
   assert.match(form().textContent, /Stored.*OpenAI/);
   assert.equal(answered.some(({ t }) => t === "closed"), false);

@@ -103,7 +103,7 @@ This table mirrors `contracts/admission.json` (the machine-checked SSOT) and [AR
 - **Machine requests.** Authenticated machine ingress requires no `Origin` header: external channel tokens (`channel.create`), signed webhooks, signed chat pushes, link control, and the device channel all omit it.
 - **Machine requests carrying an `Origin`.** If an `Origin` header is present on `/api/v2/call`, `/sync`, or the device channel, it must match this home's exact origin or the request is refused. Only one credential is evaluated per request: when a bearer channel token is presented, any session cookie is ignored so neither lends the other its rights ([SECURITY.md](../SECURITY.md) §8.1).
 
-Each door follows the credential presented: with a bearer token, the cookie is ignored. Sign-out is the `session.end` operation. It names the session it ends, which may be any of its caller's own, so that one asked for again ends no other; its response clears the cookie where that session was the cookie's.
+Each door follows the credential presented: with a bearer token, the cookie is ignored. Sign-out is the `session.end` operation. It ends the session it is asked in and no other, and names it, so that one asked for again with another's cookie ends nothing; its response clears the cookie. What signs out another place, `session.revoke` and `session.revoke_others`, leaves the cookie it is asked with.
 
 ### 3.3 Owned tables
 

@@ -104,6 +104,16 @@ const fakeEnv = "CYFR_FAKE_CODEX"
 
 const stderrCanary = "FAKE-STDERR-CANARY Codex writes this to its stderr"
 
+// untilClosed reads nothing and ends once its input is closed. A signal ends a
+// wait too, and Go's runtime sends its own process some: it waits again.
+func untilClosed() {
+	for {
+		if _, err := unix.Poll([]unix.PollFd{{Fd: int32(os.Stdin.Fd())}}, 60_000); err != unix.EINTR {
+			return
+		}
+	}
+}
+
 func fakeCodex() int {
 	args := os.Args[1:]
 	if len(args) > 0 && args[len(args)-1] == "--version" {
@@ -666,7 +676,7 @@ func fakeCodex() int {
 				}
 				ok(map[string]any{"userAgent": "fake-codex/0.179.0", "codexHome": home})
 				if os.Getenv("FAKE_DEAF") == "full" {
-					_, _ = unix.Poll([]unix.PollFd{{Fd: int32(os.Stdin.Fd())}}, 60_000)
+					untilClosed()
 					return 0
 				}
 			case !initialized:

@@ -488,7 +488,7 @@ test("a call answered with another card once its person signed waits for that on
     if (!isShownFirst) first.shows();
     // The card speaks, and no form says that nothing came of it.
     assert.deepEqual([first.page.form.open, first.page.system.open], [false, true]);
-    assert.match(first.page.system.textContent, /Nothing was done: something changed since you signed, or too long passed\. This shows how it stands now\./);
+    assert.match(first.page.system.textContent, /Nothing was done: this request changed since you signed, or timed out\. Here is how it stands now\./);
     // What the card says it is called is kept with the call, whichever of the two is heard first.
     assert.deepEqual(JSON.parse(store.getItem("cyfr.waiting") ?? ""), { [NEXT]: { ...kept, again: true, title: shown.title } });
 
@@ -632,7 +632,7 @@ test("the application is told once that what its person signed for is done, and 
 });
 
 test("while what was signed for is at work its word stands over the page and in the bar until it has ended: nothing closes it, nothing is begun meanwhile, and how it ended takes its place", async () => {
-  const WORKS = ["Your CYFR is doing what you asked for", "How it ended is said here."];
+  const WORKS = ["Your CYFR is working on it…", "How it ended is said here."];
   const begins = async () => {
     const back = await comesBack({ from: "app1" });
     const app = application(back);
@@ -736,7 +736,7 @@ test("a publication that is at work says that it can take minutes and where its 
   const back = await comesBack({ op: "entry.publish", args, title: "Publish this", from: "app1" });
   application(back);
   const says = () => back.form.querySelectorAll("h2, p").map((made) => made.textContent).filter(Boolean);
-  assert.deepEqual(says(), ["Your CYFR is doing what you asked for", "How it ended is said here.", LONG]);
+  assert.deepEqual(says(), ["Your CYFR is working on it…", "How it ended is said here.", LONG]);
   back.home.last.heard.close();
   await settle();
   // Another tab does not reach the home either.
@@ -744,7 +744,7 @@ test("a publication that is at work says that it can take minutes and where its 
   back.clock.advance(250);
   back.home.greet("app1", "act_1", SESSION);
   await settle();
-  assert.deepEqual(says(), ["Your CYFR is doing what you asked for", "How it ended is said here.", LONG]);
+  assert.deepEqual(says(), ["Your CYFR is working on it…", "How it ended is said here.", LONG]);
   back.end();
   const other = await comesBack({ from: "app1" });
   application(other);
@@ -995,7 +995,7 @@ test("a card's time is the home's: where this device's clock is wrong it shows a
     kernel.home.greet();
     application(kernel);
     await settle();
-    const said = (name: string) => kernel.system.elements.find((made) => made.getAttribute("class") === name)?.textContent ?? "";
+    const said = (name: string) => kernel.system.all.find((made) => made.getAttribute("class") === name)?.textContent ?? "";
     kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: { ...line, deadline: now + 300_000 } });
     assert.match(said("time"), says);
     kernel.clock.advance(GUARD_MS);
@@ -1028,7 +1028,7 @@ test("whatever moves an answer has all wait anew, in the step that moved it: on 
   await settle();
   kernel.clock.advance(GUARD_MS);
   assert.equal(held(), "");
-  const above = kernel.system.elements.find((made) => made.getAttribute("class") === "status") as FakeElement;
+  const above = kernel.system.all.find((made) => made.getAttribute("class") === "status") as FakeElement;
   await changes(above, key(kernel.system, "Allow once"), 0);
   assert.equal(held(), "", "what is said and moves nothing holds nothing back");
   await changes(above, key(kernel.system, "Allow once"), 11);
@@ -2636,7 +2636,11 @@ test("a tab with no room for what was written keeps nothing older in its place, 
     field.dispatch("input");
   }
   assert.equal(JSON.stringify([...store.held.values()]).includes("not-a-real-key"), false);
-  kernel.form.querySelectorAll("button")[0]?.click();
+  // It holds what was typed, which is said before it goes.
+  for (let presses = 0; presses < 2; presses++) {
+    kernel.form.querySelectorAll("button")[0]?.click();
+    kernel.clock.advance(GUARD_MS);
+  }
   // The application that is loaded after the form has the newest words all the same.
   await until(() => kernel.frames().length === 1);
   assert.equal(await givenBack(kernel), "newer");

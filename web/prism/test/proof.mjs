@@ -160,6 +160,9 @@ async function slice() {
   await page.waitFor(KERNEL, "the socket back", () => document.querySelector("header p").textContent === "");
   await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Cancel");
+  await page.waitFor(KERNEL, "that what was filled in goes with it", () => document.querySelector("dialog.system .status").textContent === "Press Cancel again to throw away what you filled in.");
+  await sleep(GUARD_MS);
+  await page.call(KERNEL, click, "dialog.system button", "Cancel");
   await page.waitFor(KERNEL, "the card cancelled", () => !document.querySelector("dialog.system").open);
   assert.equal(home.opened.length, 2);
   step("back from the account's page without signing, the card is still answered: it is cancelled, and nothing is stored");
@@ -197,7 +200,7 @@ async function slice() {
   await page.waitFor(APP, "the turn working", () => document.querySelector(".turn").textContent.includes("working"));
   await answer("Send your OpenAI key?", "Allow once");
   await page.waitFor(APP, "the Aqua's answer", () => document.querySelectorAll(".said li").length === 2);
-  assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".said li")].map((said) => [said.className, said.textContent])), [
+  assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".said li")].map((said) => [["mine", "theirs"].find((whose) => said.classList.contains(whose)), said.textContent])), [
     ["mine", "What is the weather?"],
     ["theirs", "You said: What is the weather?"],
   ]);

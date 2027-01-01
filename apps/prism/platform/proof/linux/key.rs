@@ -94,6 +94,9 @@ pub fn proof(computer: &Computer) {
     computer.desktop_says_locked(true);
     let asks = heard(|| assert_eq!(holder.key(), Some(newest)));
     assert!(!contains(&asks, b"GetSecret") && contains(&asks, b"SearchItems"));
+    // GNOME's keyring may answer the first question of each visit amiss.
+    let first = |name: &[u8]| place(&asks, name).unwrap();
+    assert!(first(b"ReadAlias") < first(b"SearchItems"));
     let refused = heard(|| assert_eq!(app.signs_by(&newest), Err(HolderError::Locked)));
     assert!(!contains(&refused, b"GetSecret"));
     computer.desktop_says_locked(false);
@@ -195,5 +198,10 @@ fn heard(does: impl FnOnce()) -> Vec<u8> {
 }
 
 fn contains(all: &[u8], part: &[u8]) -> bool {
-    all.windows(part.len()).any(|it| it == part)
+    place(all, part).is_some()
+}
+
+/// Where the first `part` of `all` is.
+fn place(all: &[u8], part: &[u8]) -> Option<usize> {
+    all.windows(part.len()).position(|it| it == part)
 }

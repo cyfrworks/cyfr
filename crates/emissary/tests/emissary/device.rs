@@ -15,7 +15,7 @@ use prima::link::PeerKey;
 use prima::secret::Secret;
 use prima::testkit::{integer, text, vectors};
 use prima::{Ingress, OpName};
-use sanctum::testing::{Account, alice, bob};
+use sanctum::testing::{Account, alice, bob, carol};
 use serde_json::{Value, json};
 
 use crate::support::{
@@ -376,6 +376,24 @@ async fn a_device_of_someone_the_home_knows_waits_on_its_channel_until_they_answ
     }
 }
 
+/// The same through the link, where the invitation that let it knock is used up by
+/// somebody else meanwhile: it is no stranger by then.
+#[tokio::test]
+async fn a_device_that_waits_through_the_link_waits_on_once_nobody_new_may_come() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    let code = house.invites(&cookie).await;
+    let mut device = Device::opens_through(&house, alice(), peer(2)).await;
+    device.signs_in(None).await;
+    assert!(matches!(device.hears().await, FromHome::Waits(_)));
+    house.joins_by(&code, &carol()).await;
+    device.socket.hears_nothing().await;
+    let admit = json!({ "device": alice().device_kid(), "verdict": "admit" });
+    let settled = house.calls(&cookie, "pairing.settle", &admit).await;
+    assert_eq!(settled.status, 200, "{settled:?}");
+    device.admitted().await;
+}
+
 #[tokio::test]
 async fn a_channel_lets_in_nobody_the_home_does_not_and_reads_no_cookie() {
     let house = House::new();
@@ -437,6 +455,53 @@ async fn a_channel_lets_in_nobody_the_home_does_not_and_reads_no_cookie() {
     };
     let early = held.calls("int_0", "thread.stop", json!({ "thread": THREAD }));
     assert_eq!(early.await.unwrap_err()["class"], "unauthenticated");
+}
+
+/// A device that leaves without an answer may have been given another address
+/// by its person, and the home says at which it asked: once for each name and
+/// scheme, whatever ports strangers say, since those are theirs to choose.
+#[tokio::test]
+async fn an_address_no_device_signs_for_is_told_of_once_and_no_stranger_keeps_it_out() {
+    let house = House::new();
+    let token = house.sanctum.mint_setup_token().await.unwrap();
+    let mut device = Device::opens_behind(&house, alice(), Some("https")).await;
+    device.signs_in(Some(Admission::Setup(token))).await;
+    let (client, certificate) = device.admitted().await;
+    device.connects(&client, &certificate).await;
+    let mut unsigned = house.emissary.unsigned();
+    assert!(unsigned.borrow().is_empty());
+
+    // Strangers, whom the home has never seen.
+    for port in 1..=20 {
+        let ask = Kernel::asks_at("/device/websocket").host(&format!("proxied.example:{port}"));
+        let ask = ask.header("x-forwarded-proto", "https");
+        let mut gone = Device {
+            socket: Kernel::opens(&house, Ingress::Proxy, ask).await.unwrap(),
+            account: bob(),
+            home: BEHIND,
+        };
+        let hello = bob().device_hello("Laptop", None);
+        gone.says(FromDevice::Hello(Box::new(hello))).await;
+        assert!(matches!(gone.hears().await, FromHome::SignInRequest(_)));
+    }
+    let known = unsigned.wait_for(|known| !known.is_empty()).await.unwrap();
+    assert_eq!(known.len(), 1);
+    drop(known);
+
+    // The proxy says the scheme no more, to one that was let in before.
+    for _ in 0..2 {
+        let mut again = Device::opens_behind(&house, alice(), None).await;
+        let renews = FromDevice::Renew {
+            client_id: client.clone(),
+            certificate: None,
+        };
+        again.says(renews).await;
+        assert!(matches!(again.hears().await, FromHome::Challenge(_)));
+        drop(again);
+        let known = unsigned.wait_for(|known| known.len() > 1).await.unwrap();
+        assert_eq!(known.len(), 2);
+        assert_eq!(known[1].as_str(), "http://proxied.example");
+    }
 }
 
 /// What the CYFR application's first connection says, in its order: its

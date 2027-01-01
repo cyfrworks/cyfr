@@ -6,12 +6,13 @@
 import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
 import { type ThreadView, threadView } from "./thread-view.ts";
-import type { Handed, Home, Page as PageName, Transport } from "./bridge.ts";
+import { type Handed, type Home, isBrowsed, type Page as PageName, type Transport } from "./bridge.ts";
 import { type View, button, el, focused, focuses, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { files } from "./files.ts";
-import { type SymbolName, aquaFace, symbol } from "./icons.ts";
+import { aquaFace } from "../../shared/src/aqua.ts";
+import { type SymbolName, symbol } from "./icons.ts";
 import { Kernel, Refused } from "./kernel.ts";
 import { posture } from "./layout.ts";
 import type { Ground } from "./parts.ts";
@@ -78,7 +79,7 @@ export function workspace(transport: Transport): void {
   let origin = "";
   /** How many cards wait for their person, which is all the host says of them. */
   let cardsWait = 0;
-  /** Which of the strip's ways to the host's own was pressed, until the host is done with what that opened. */
+  /** Which way to the host's own was pressed, until the host is done with what that opened. */
   let pressed: HTMLElement | undefined;
   let shown: View | undefined;
   let threadShown: ThreadView | undefined;
@@ -118,8 +119,9 @@ export function workspace(transport: Transport): void {
       status.setAttribute("data-standing", home.state);
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
       heldUp.textContent = HELD_UP[home.state] ?? "";
-      // What was read is shown no more once the home began again, or lets this computer in no more.
+      // What was read is shown no more once the home began again, or lets this computer in no more: then nothing that was written is either.
       if (restarted || home.state === "signed_out") forgets(kernel);
+      if (home.state === "signed_out") putOut();
       appearance.reach(live, restarted);
       // What its person sent and is not said yet goes now, or waits and says so.
       drafts.reach(live, restarted);
@@ -133,7 +135,9 @@ export function workspace(transport: Transport): void {
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       if (page) first = entry === undefined ? placeOf(page) : { page: "entries", entry: unversioned(entry) };
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
-      if (signed || (live && (!wasLive || restarted))) rereads();
+      // Let in again, its person is where they were, on that page as it opens anew.
+      if (live && isOut && people.me) letIn(at ?? first);
+      else if (signed || (live && (!wasLive || restarted))) rereads();
       // A call that is handed back is said at the top of the page of the form it was sent from. Its person is taken there, unless they are there or typed something where they are: nothing of that is lost.
       const from = refused && FORMS[refused.op];
       if (!refused || !from) return;
@@ -151,15 +155,17 @@ export function workspace(transport: Transport): void {
       asking.hidden = !isOpen;
       cardsWait = waiting;
       ways();
-      // A browser forgets what had the keyboard on this page while the host asks. Whoever came there from the strip is back at what they pressed, or on the page where that is gone.
-      if (isDone && pressed) {
-        if ([null, pressed, document.body].includes(focused() as HTMLElement | null)) focuses(pressed.hidden ? main : pressed, { preventScroll: true });
-        pressed = undefined;
-      }
+      if (isDone) returns();
       const notice = waiting === 0 ? "CYFR has something open. Close it to go on here." : "Your CYFR is asking you something.";
       asking.replaceChildren(notice, ...(waiting > 1 ? [el("span", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
+  /** A browser forgets what had the keyboard on this page while the host asks. Whoever pressed a way to what is the host's own is back at that, or on the page where it is gone. */
+  function returns(): void {
+    if (!pressed) return;
+    if ([null, pressed, document.body].includes(focused() as HTMLElement | null)) focuses(pressed.hidden || !pressed.isConnected ? main : pressed, { preventScroll: true });
+    pressed = undefined;
+  }
   const appearance = new Appearance(kernel);
   const drafts = new Drafts(kernel, false);
   const trouble = el("p", { class: "trouble", role: "alert" });
@@ -177,6 +183,12 @@ export function workspace(transport: Transport): void {
       copy: (text) => void kernel.copy(text).catch(says),
     },
     go: (place) => go(place, true),
+    secures: (way) => {
+      const asked = kernel.form("security");
+      opens(way, asked);
+      // A host that shows it over this page says only by its answer that it is closed.
+      asked.then(returns, () => {});
+    },
     handed(op) {
       const kept = handed;
       if (kept?.op !== op) return undefined;
@@ -186,7 +198,7 @@ export function workspace(transport: Transport): void {
     get bar() {
       return hasBar;
     },
-    elsewhere: () => (hasBar || !origin ? undefined : () => ground.asks.open(origin)),
+    elsewhere: () => (hasBar || !isBrowsed(origin) ? undefined : () => ground.asks.open(origin)),
   };
   const threads = new Threads(ground, known);
   const listed = button("All threads", () => drawer(!threads.element.classList.contains("open"), true), {
@@ -235,7 +247,8 @@ export function workspace(transport: Transport): void {
     listed.hidden = place.page !== "thread";
     document.body.setAttribute("data-page", place.page);
     kernel.page(place.page === "settings" ? `settings.${place.section}` : place.page);
-    [at, isUsed] = [place, false];
+    // What is put among the files is put there once: the page that is read anew puts nothing.
+    [at, isUsed] = [place.page === "files" ? { page: "files", ...(place.path !== undefined && { path: place.path }) } : place, false];
     if (place.page === "thread") last = place.thread;
     shown = view(place);
     main.replaceChildren(shown.element);
@@ -292,7 +305,7 @@ export function workspace(transport: Transport): void {
       case "automation":
         return place.run ? run(ground, place.run) : automation(ground);
       case "files":
-        return files(ground, place.path);
+        return files(ground, place.path, place.puts);
       case "settings":
         return settings(ground, place.section);
     }
@@ -415,6 +428,37 @@ export function workspace(transport: Transport): void {
   });
   addEventListener("keydown", (event) => void (event.key === "Escape" && drawer(false, true)));
 
+  /** This computer is let in no more, and nothing its person wrote or read is shown since. */
+  let isOut = false;
+  /**
+   * The home lets this computer in no more. Nothing its person wrote or read
+   * stays on it: what they were writing and what did not go are forgotten,
+   * here and at the host, the page they were on is taken away with whatever
+   * was typed in it, and nothing in the strip is shown or pressed.
+   */
+  function putOut(): void {
+    drafts.forget();
+    handed = undefined;
+    if (isOut) return;
+    isOut = true;
+    document.body.setAttribute("data-out", "");
+    for (const part of pressable) part.inert = true;
+    drawer(false);
+    shown?.end?.();
+    shown = threadShown = threadHere = undefined;
+    trouble.textContent = "";
+    main.replaceChildren();
+    people.tidy();
+  }
+
+  /** Its person is let in, and the strip is theirs to press: they are shown `place`. */
+  function letIn(place: Place): void {
+    isOut = false;
+    document.body.removeAttribute("data-out");
+    for (const part of pressable) part.inert = false;
+    go(place);
+  }
+
   let beginning = false;
   /** The page the workspace opens on: the one its person was on, where the host says one. */
   let first: Place = { page: "thread" };
@@ -436,8 +480,9 @@ export function workspace(transport: Transport): void {
     } finally {
       beginning = false;
     }
-    for (const part of pressable) part.inert = false;
-    go(first);
+    // Put out again while that was read, nothing is opened.
+    if (isOut && !live) return;
+    letIn(first);
     threads.follow();
     void people.refresh();
   }

@@ -31,6 +31,7 @@
 <p><strong class="account" id="make-what"></strong></p>
 <dl class="facts" id="make-what-facts"></dl>
 <p class="account" id="make-what-by"></p>
+<p class="hint"><strong>Is a computer of yours lost or stolen?</strong> First sign it out of your Google or Apple account or password manager, or remove it there. A new passkey would reach it too.</p>
 <div class="actions"><button type="button" class="primary" id="make-passkey">Add a passkey</button></div>
 <p class="error" id="make-error" role="alert" hidden></p>
 </section>
@@ -46,11 +47,13 @@
 </section>
 <section id="account" hidden>
 <h1>Your account</h1>
+<p class="hint"><strong>Is a computer of yours lost or stolen?</strong> First sign it out of your Google or Apple account or password manager, or remove it there. A new passkey would reach it too.</p>
 <p id="spoiled" role="status" hidden></p>
 <div id="listed">
 <h2>Passkeys and devices</h2>
 <ul class="keys" id="keys"></ul>
 <p class="hint" id="no-keys" hidden>Your account has no passkey or device.</p>
+<p id="removed-note" role="status" hidden></p>
 </div>
 <div id="adding">
 <h2>Add a passkey</h2>
@@ -62,8 +65,15 @@
 <p class="hint">The one you have keeps working.</p>
 <div class="actions"><button type="button" id="add-code">Add another recovery code</button></div>
 </div>
-<p class="hint">Removes every passkey, device and recovery code, ends every publishing key, and gives you one new code.</p>
+<p class="hint">Replace everything if somebody else may have your recovery code, or a computer you are unsure of. You get a new code.</p>
 <div class="actions"><button type="button" class="danger" id="replace">Replace everything</button></div>
+<div id="replacing" hidden>
+<p id="replacing-text"><strong>Replace everything?</strong> This ends every passkey, device, recovery code and publishing key of your account. Every browser and CYFR app of yours is signed out, usually within five minutes. Nothing ends before you have saved the new code. Then add a passkey, and sign in again.</p>
+<div class="actions">
+<button type="button" class="danger" id="replace-yes">Replace everything</button>
+<button type="button" id="replace-no">Keep everything</button>
+</div>
+</div>
 <p class="error" id="account-error" role="alert" hidden></p>
 <p id="code-note" role="status" hidden></p>
 <div class="actions"><button type="button" class="primary" id="retry" hidden>Try again</button></div>
@@ -71,6 +81,7 @@
 <section id="show-code" hidden>
 <h1>Save your recovery code</h1>
 <p>If you lose your passkeys, this brings you back. Keep it somewhere safe.</p>
+<p id="old-code"></p>
 <p class="code" id="code"></p>
 <div class="actions">
 <button type="button" id="copy">Copy</button>

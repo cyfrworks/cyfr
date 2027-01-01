@@ -107,7 +107,7 @@ operations:
     comes_to: { removed: done }
     words:
       title: Remove this device
-      sentence: It is signed out here, and can confirm nothing for you until you let it back in.
+      sentence: It is signed out here, with every browser it opened, and can confirm nothing for you until you let it back in.
       labels: { device: Device }
 
   # A person answers a device of theirs that asked to be let in: it signed

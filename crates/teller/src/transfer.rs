@@ -63,7 +63,7 @@ impl Why {
     pub(crate) const OTHER_TRANSFER: Self = Self("other_transfer: --dir waits for another");
     pub(crate) const NOT_EMPTY: Self = Self("folder_not_empty: --dir has files of something else");
     pub(crate) const PENDING: Self = Self("import_pending: --dir waits for its files, and serves nobody before");
-    pub(crate) const NEVER_SERVED: Self = Self("never_served: --dir has no floor, and nothing to move");
+    pub(crate) const NEVER_SERVED: Self = Self("never_served: no teller has served from --dir, and nothing there opens a home");
     pub(crate) const UNREADABLE: Self = Self("custody_unreadable: a file in --dir is missing or does not read");
     pub(crate) const TOO_LARGE: Self = Self("custody_too_large: the files in --dir are too large to move");
     pub(crate) const NO_RECIPIENT: Self = Self("recipient_refused: what was handed in is no import key");
@@ -114,6 +114,17 @@ pub(crate) fn is_over(folder: &Folder) -> Result<(), Stop> {
     }
 }
 
+/// Fails where `folder` has nothing to say of what it keeps, since it waits for
+/// that. The keyring is written last, so without one nothing there opens a
+/// home. With one an import was cut off, and is to be done again.
+fn has_come(folder: &Folder) -> Result<(), Stop> {
+    let is_over = is_over(folder);
+    if is_over.is_err() && !has(folder, keyring::FILE)? {
+        return Err(Why::NEVER_SERVED.into());
+    }
+    is_over
+}
+
 /// Makes the key that files are to be sealed to on their way to `folder`, or
 /// says it again.
 fn import_key(folder: &Folder, of: Move<'_>) -> Result<IntakeKey, Stop> {
@@ -147,11 +158,14 @@ fn import_key(folder: &Folder, of: Move<'_>) -> Result<IntakeKey, Stop> {
 /// off anywhere, it is done again whole.
 fn import(folder: &Folder, of: Move<'_>, bundle: &[u8]) -> Result<Generation, Stop> {
     let Some(key) = pending(folder, of, Why::NO_IMPORT_KEY)? else {
-        let why = match has(folder, keyring::FILE)? {
-            true => Why::KEYRING_EXISTS,
-            false => Why::NO_IMPORT_KEY,
-        };
-        return Err(why.into());
+        if !has(folder, keyring::FILE)? {
+            return Err(Why::NO_IMPORT_KEY.into());
+        }
+        // Whoever asks takes this for an import that is over, and one that was
+        // ended last may not have seen to it that `import.json` stays away.
+        let settled = folder.settle();
+        settled.map_err(Stop::failed("writing --dir"))?;
+        return Err(Why::KEYRING_EXISTS.into());
     };
     let custody = Bundle::open(bundle, &key, of)?;
     let floor = Floor::load(folder).map_err(|_| Why::UNREADABLE)?;
@@ -205,7 +219,7 @@ async fn asks(dir: &Path, own: u32, asked: &Asked) -> Result<(), Stop> {
     loop {
         let (folder, held) = Folder::reach(dir, own)?;
         if held {
-            is_over(&folder)?;
+            has_come(&folder)?;
             let said = said(&Custody::read(&folder, asked.home)?, asked)?;
             return said.iter().try_for_each(|line| say(line));
         }

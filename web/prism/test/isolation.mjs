@@ -16,38 +16,20 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { stubHome } from "../kernel/test/stub-home.ts";
-import { browser, click, proof, until, within } from "./browser.mjs";
+import { click, proof, until, within } from "./browser.mjs";
+import { ENGINE, engine } from "./engines.mjs";
 import { FRAME_POLICY, applicationPolicy, deploymentPath } from "./frame-policy.mjs";
 import { APP, CARD, FORM, GUARD_MS, person } from "./person.mjs";
 import { planting } from "./planted.mjs";
 
 /** What differs by engine: whether a frame that navigates itself within the home's origin is sent the session's cookie. */
 const ENGINES = { chromium: { cookieOnSelfNavigation: false }, firefox: { cookieOnSelfNavigation: false }, webkit: { cookieOnSelfNavigation: true } };
-const ENGINE = process.env.ENGINE ?? "chromium";
 const expected = ENGINES[ENGINE];
 if (!expected) throw new Error(`no such engine: ${ENGINE}`);
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** A page of Playwright's `engine`, driven as browser.mjs drives Chrome: every frame is reached by the address of its page. */
-async function playwright(engine) {
-  const { [engine]: type } = await import("playwright");
-  const launched = await type.launch();
-  const page = await launched.newPage();
-  const framed = (where) => page.frames().find((frame) => where.test(frame.url()));
-  const run = (frame, fn, args) => within(frame.evaluate(`(${fn})(...${JSON.stringify(args)})`), "the answer of what was called in a page");
-  return {
-    goto: (url) => page.goto(url),
-    call: async (where, fn, ...args) => run(await until(`a page at ${where}`, () => framed(where)), fn, args),
-    waitFor: (where, what, fn, ...args) => until(`${what} at ${where}`, () => (framed(where) ? run(framed(where), fn, args).catch(() => false) : false)),
-    press: (x, y) => page.mouse.click(x, y),
-    type: (text) => page.keyboard.type(text, { delay: 40 }),
-    resize: (width, height) => page.setViewportSize({ width, height }),
-    close: () => launched.close(),
-  };
-}
 
 /**
  * In a page: asks for an address of its own under `/probe/<probe>/` in each
@@ -316,6 +298,8 @@ async function hostile() {
   /** In the kernel: where the card stands once its browser has done with it. */
   const stands = async (selector) => {
     await new Promise((resolve) => setTimeout(resolve, 150));
+    // A card is put where it belongs as it is first drawn, which takes an engine longer the first time.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const dialog = document.querySelector(selector).closest("dialog");
     const { top, bottom } = dialog.querySelector("h2").getBoundingClientRect();
     const box = dialog.getBoundingClientRect();
@@ -330,8 +314,9 @@ async function hostile() {
     // Its reader goes down it, and its browser closes it: it is shown again where they were.
     await page.call(KERNEL, async (selector) => {
       const dialog = document.querySelector(selector).closest("dialog");
+      const scrolled = new Promise((resolve) => dialog.addEventListener("scroll", resolve, { once: true }));
       dialog.scrollTop = 120;
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await scrolled;
       dialog.close();
     }, CARD);
     assert.deepEqual(await page.call(KERNEL, stands, CARD), { longer: true, at: 120, title: false, focus: "Deny" }, `a long card that is shown again keeps its reader's place, ${width} wide`);
@@ -428,10 +413,13 @@ async function hostile() {
   await page.waitFor(APP, "every payload shown", (count) => document.querySelectorAll(".said > li").length === count, PAYLOADS.length);
   await sleep(300);
   const drawn = await page.call(APP, () => {
-    const all = [...document.querySelectorAll(".said *")];
+    // The face at the head of each is the application's own: what is held to its letters is all the rest.
+    const faces = [...document.querySelectorAll(".said > li > .aqua-face:first-child")];
+    const all = [...document.querySelectorAll(".said *")].filter((made) => !faces.some((face) => face.contains(made)));
     const may = ["OL", "LI", "P", "BR", "BUTTON", "SPAN", "DIV", "PRE", "CODE"];
     return {
       ran: globalThis.ran ?? null,
+      faces: faces.length,
       tags: [...new Set(all.map(({ tagName }) => tagName))].filter((tag) => !may.includes(tag)),
       attributes: [...new Set(all.flatMap((made) => made.getAttributeNames()))].sort(),
       authors: all.filter((made) => made.hasAttribute("data-by")).map((made) => [made.matches(".said > li"), made.getAttribute("data-by")]),
@@ -443,7 +431,7 @@ async function hostile() {
   });
   const { day, time, ...of } = drawn;
   assert.deepEqual(of, {
-    ran: null, tags: [], attributes: ["aria-label", "class", "data-at", "data-by", "title", "type"],
+    ran: null, faces: PAYLOADS.length, tags: [], attributes: ["aria-label", "class", "data-at", "data-by", "title", "type"],
     authors: PAYLOADS.map(() => [true, "Your Aqua"]),
     times: PAYLOADS.map((_, nth) => [true, nth === 0 ? day : time]),
   });
@@ -520,6 +508,9 @@ async function hostile() {
   );
   await page.call(KERNEL, () => clearInterval(busy));
   await page.call(KERNEL, click, "dialog.form button", "Cancel");
+  await page.waitFor(KERNEL, "that what was typed goes with it", () => document.querySelector("dialog.form .status").textContent === "Press Cancel again to throw away what you typed.");
+  await sleep(GUARD_MS + 100);
+  await page.call(KERNEL, click, "dialog.form button", "Cancel");
   await page.waitFor(APP, "the application loaded anew, on the page its person was on", () => document.body.getAttribute("data-page") === "settings");
   assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.form").open), false);
   step(`the form for a secret is typed in from the moment it is there, with the kernel busy and the application taking the focus all the while: all ${LETTERS.length} letters are the kernel's, and the application comes back on the page its person was on`);
@@ -557,7 +548,7 @@ async function hostile() {
 await proof(async (keep) => {
   home = keep(await stubHome({ dist: at("../dist") }));
   // Chrome's own popup blocker would hide a frame that was let open one: the sandbox is what is tried here.
-  page = keep(ENGINE === "chromium" ? await browser({ flags: ["--disable-popup-blocking"] }) : await playwright(ENGINE));
+  page = keep(await engine({ flags: ["--disable-popup-blocking"] }));
   ({ sign } = person(page, KERNEL));
   const said = (why) => {
     console.error(`\nFAILED in ${ENGINE} after ${passed} steps`);
@@ -565,7 +556,7 @@ await proof(async (keep) => {
     throw why;
   };
   await isolated().catch(said);
-  const copy = keep(await planting({ "hostile-dep": HOSTILE_PACKAGE }));
+  const copy = keep(await planting({ "hostile-dep": HOSTILE_PACKAGE }, page.folder));
   await copy.build("app/src/main.ts", 'import "hostile-dep";', true);
   home = keep(await stubHome({ dist: copy.dist }));
   await hostile().catch(said);

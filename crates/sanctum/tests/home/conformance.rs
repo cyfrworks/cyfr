@@ -29,12 +29,12 @@ use sanctum::ops::{
     ChannelUpdate, DecisionHandlers, DecisionList, DoorAllow, DoorDemote, DoorDeny, DoorHandlers,
     DoorList, DoorPromote, InvitationCreate, InvitationHandlers, InvitationRevoke, PairingHandlers,
     PairingReadmit, PairingRemove, PairingSettle, PairingWaiting, SessionChanges, SessionEnd,
-    SessionHandlers, SessionList, SessionLock, SessionUnlock, SettingsGet, SettingsHandlers,
-    SettingsUpdate, ShareAudience, ShareCreate, ShareHandlers, ShareList, ShareRevoke,
-    SharedThreadAdd, SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers,
-    SharedThreadList, SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate,
-    SystemAnswers, SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize,
-    VaultList, VaultProviders, VaultRevoke, VaultUpdate,
+    SessionHandlers, SessionList, SessionLock, SessionRevoke, SessionRevokeOthers, SessionUnlock,
+    SettingsGet, SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate, ShareHandlers,
+    ShareList, ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadEveryone,
+    SharedThreadHandlers, SharedThreadList, SharedThreadPair, SharedThreadPeople,
+    SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden, SystemCard, SystemForget,
+    SystemReenable, VaultAuthorize, VaultList, VaultProviders, VaultRevoke, VaultUpdate,
 };
 use sanctum::testing::{
     CODE, Decision, Made, card_state, decisions, known, last_decision, lodger, numbered, signed_in,
@@ -127,6 +127,9 @@ struct Declared {
     /// recorded, nor of what only takes authority away, whose decision is
     /// made as something is taken.
     let_in: bool,
+    /// Whether it only takes authority away: its card is asked of whoever
+    /// began it, and of nobody else.
+    only_takes: bool,
 }
 
 impl Declared {
@@ -144,6 +147,7 @@ impl Declared {
             let_in: decl.recorded
                 && decl.reduces_authority != Reduces::Yes
                 && !["pairing.settle", "system.settle"].contains(&decl.name.as_str()),
+            only_takes: decl.reduces_authority == Reduces::Yes,
         }
     }
 
@@ -157,6 +161,7 @@ impl Declared {
             effect: "read".to_owned(),
             fresh: false,
             let_in: true,
+            only_takes: false,
         }
     }
 }
@@ -357,6 +362,8 @@ fn answered() -> Vec<Bound> {
         SessionEnd: SessionHandlers::end;
         SessionList: SessionHandlers::list;
         SessionLock: SessionHandlers::lock;
+        SessionRevoke: SessionHandlers::revoke / revoke_repeat;
+        SessionRevokeOthers: SessionHandlers::revoke_others / revoke_others_repeat;
         SessionUnlock: SessionHandlers::unlock;
         SettingsGet: SettingsHandlers::get;
         SettingsUpdate: SettingsHandlers::update;
@@ -417,6 +424,9 @@ struct Things {
     /// was removed from it.
     other: (PersonId, String),
     gone: String,
+    /// Another place where they are signed in, for an operation on one
+    /// (`Home::readies`).
+    elsewhere: SessionId,
     /// The device each operation on one is asked of, for those it was made
     /// for (`Home::readies`).
     devices: BTreeMap<&'static str, Digest>,
@@ -443,10 +453,12 @@ fn args(name: &str, of: &Things) -> Value {
         "athanor.erase" => json!({ "account": of.gone }),
         // Nobody's: whoever ends one says which it is (`asker`).
         "session.end" => json!({ "session": SessionId::mint(1, [9; 10]) }),
+        "session.revoke" => json!({ "session": of.elsewhere }),
         "athanor.get"
         | "channel.list"
         | "pairing.waiting"
         | "session.list"
+        | "session.revoke_others"
         | "session.unlock"
         | "settings.get"
         | "share.list"
@@ -899,6 +911,7 @@ impl Home {
             mate,
             other,
             gone,
+            elsewhere: SessionId::mint(1, [9; 10]),
             devices: BTreeMap::new(),
         }
     }
@@ -914,10 +927,19 @@ impl Home {
             things.confirmation = waits.unwrap_err().card().unwrap_or(things.card);
             return;
         }
+        let person = person_of(caller);
+        if name.starts_with("session.revoke") {
+            // One that no key of hers opened ends as she signs.
+            let other = match person == person_of(me) {
+                true => self.signs_in(&alice()).await.unwrap().0,
+                false => self.session_of(person).await,
+            };
+            things.elsewhere = other.session().unwrap().id();
+            return;
+        }
         let Some((name, stands)) = device_for(name) else {
             return;
         };
-        let person = person_of(caller);
         let device = if person == person_of(me) {
             testing::unhurried(&self.sanctum);
             let device = self.adds_device(alice(), "alice-recovery");
@@ -1345,7 +1367,11 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
     for (number, called) in (1..).zip(signers) {
         let caller = &find(called).caller;
         let mut things = home.things(admin, caller, number).await;
-        for (name, _) in OF_A_DEVICE {
+        for name in OF_A_DEVICE
+            .map(|it| it.0)
+            .into_iter()
+            .chain(["session.revoke"])
+        {
             home.readies(admin, caller, name, &mut things).await;
         }
         own.insert(person_of(caller), things);
@@ -1355,7 +1381,7 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
     let before = last_decision(sanctum).await;
     let (mut wrong, mut written) = (Vec::new(), Vec::new());
     let (mut said, mut texted) = (BTreeMap::new(), BTreeSet::new());
-    let mut waits: BTreeMap<(PersonId, String), BTreeSet<CardId>> = BTreeMap::new();
+    let mut waits: BTreeMap<_, BTreeSet<CardId>> = BTreeMap::new();
     let mut cells = 0;
     for (decl, asks) in offered(&home) {
         let named: &[Of] = match &*decl.scope {
@@ -1419,8 +1445,9 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                 if let (Some(card), Some(person)) =
                     (outcome.as_ref().err().and_then(GateRejection::card), person)
                 {
-                    let of_call = waits.entry((person, decl.name.clone())).or_default();
-                    of_call.insert(card);
+                    let alone = decl.only_takes.then_some(who.called);
+                    let of_call = waits.entry((person, decl.name.clone(), alone));
+                    of_call.or_default().insert(card);
                 }
                 // Nobody's call is written down nowhere.
                 let somebody = who.caller.person();
@@ -1465,7 +1492,8 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
 
     // One card waits for each change that was asked for, however often it
     // was and from wherever its person asked, under the row the tables give
-    // it.
+    // it. Of one that only takes away each sees what they began, and nothing of
+    // what was begun elsewhere.
     for called in signers {
         let caller = &find(called).caller;
         let person = person_of(caller);
@@ -1480,8 +1508,11 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                 confirmed.insert(named, BTreeSet::from([card.card]));
             }
         }
-        let theirs = waits.iter().filter(|((of, _), _)| *of == person);
-        let theirs: BTreeMap<_, _> = theirs.map(|(of, it)| (of.clone(), it.clone())).collect();
+        let theirs = waits
+            .iter()
+            .filter(|((of, _, alone), _)| *of == person && alone.is_none_or(|by| by == called));
+        let theirs = theirs.map(|((of, name, _), it)| ((*of, name.clone()), it.clone()));
+        let theirs: BTreeMap<_, _> = theirs.collect();
         assert_eq!(confirmed, theirs, "{called}");
         assert!(theirs.len() >= 5, "{called}");
     }
@@ -1900,6 +1931,9 @@ async fn a_right_that_ends_after_a_call_is_admitted_ends_the_call() {
         // Only the home's administrator signs here, so what is signed for is
         // asked in a session of theirs.
         let signed = decl.fresh.is_some();
+        // What only takes away is signed for by whoever began it, and done by
+        // them alone.
+        let alone = signed && decl.reduces_authority == Reduces::Yes;
         let by_chat = matches!(decl.caller, CallerClass::Any | CallerClass::Channel);
         let ways = [
             (Way::SignedOut, true),
@@ -1913,8 +1947,15 @@ async fn a_right_that_ends_after_a_call_is_admitted_ends_the_call() {
             let (mut caller, things, (ending, mut by, how)) =
                 home.ends_by(&me, way, name, number).await;
             let args = args(name, &things);
-            let card = home.signed_for(&signer, &me, name, &args).await;
-            if way == Way::SignedOut {
+            let mut token = None;
+            if alone {
+                // The very session that signs is the one that ends.
+                let (begins, its) = home.signs_in(&signer.0).await.unwrap();
+                (caller, by, token) = (begins.clone(), begins, Some(its));
+            }
+            let signs = if alone { &caller } else { &me };
+            let card = home.signed_for(&signer, signs, name, &args).await;
+            if way == Way::SignedOut && !alone {
                 // Another session of theirs. It is opened once they have
                 // signed: what is read of their account then ends every one
                 // that no key of it opened.
@@ -1927,7 +1968,9 @@ async fn a_right_that_ends_after_a_call_is_admitted_ends_the_call() {
             }
             let bound = answered().into_iter().find(|it| it.name.as_str() == ending);
             let held = sanctum.clone();
-            let token = by.session().map(|it| Secret::new(it.id().to_string()));
+            // The token of a session that `session_of` made is its id.
+            let made = || by.session().map(|it| Secret::new(it.id().to_string()));
+            let token = token.or_else(made);
             let between: Between = Box::pin(async move {
                 match bound {
                     Some(bound) => {
@@ -1950,10 +1993,15 @@ async fn a_right_that_ends_after_a_call_is_admitted_ends_the_call() {
             assert_eq!(why_not(&came).as_ref(), Some(should), "{name}, {way:?}");
             if let Some(card) = card {
                 assert_eq!(card_state(sanctum, card).await, "settled", "{name}");
-                // The same signature does it for whoever still may.
+                // The same signature does it for whoever still may, and that is
+                // nobody where it was asked of them alone.
                 home.helps(name);
                 let done = home.asks(&me, name, with(card, args)).await;
-                assert!(done.is_ok(), "{name}: {done:?}");
+                if alone {
+                    assert_ne!(asked(done), card, "{name}");
+                } else {
+                    assert!(done.is_ok(), "{name}: {done:?}");
+                }
             }
             // It was let in, and is written down as what it ended in, whether
             // or not a row said before that it was let in.
@@ -2023,7 +2071,7 @@ struct Bobs {
     laptop: (Account, Caller),
     phone: (Account, Caller),
     removed: (Value, CardId),
-    admitted: (Value, CardId),
+    admitted: Value,
     waiting: [Value; 2],
 }
 
@@ -2047,14 +2095,11 @@ impl Bobs {
         for device in [&admits, &refuses] {
             drop(home.waits(device).await);
         }
-        let signs = async |name: &str, device: &Account| {
-            let args = json!({ "device": device.device_kid() });
-            let card = asked(home.asks(&me, name, raw(args.clone())).await);
-            answer(home.signs(&me, &bob(), card).await);
-            (args, card)
-        };
-        let removed = signs("pairing.readmit", &removed).await;
-        let admitted = signs("pairing.remove", &phone).await;
+        let removed = json!({ "device": removed.device_kid() });
+        let signer = Signer(bob());
+        let card = home.signed_for(&signer, &me, "pairing.readmit", &removed);
+        let removed = (removed.clone(), card.await.unwrap());
+        let admitted = json!({ "device": phone.device_kid() });
         let waiting = [
             json!({ "device": admits.device_kid(), "verdict": "admit" }),
             json!({ "device": refuses.device_kid(), "verdict": "refuse" }),
@@ -2071,12 +2116,16 @@ impl Bobs {
     }
 
     /// Every change of a device, let on for `caller`, and the end of the
-    /// session they are in where they are in one.
+    /// session they are in where they are in one. A removal is signed for by
+    /// whoever asks for it.
     async fn asks_by(&self, caller: &Caller) -> Vec<LetOn> {
         let home = &self.home;
         testing::unhurried(&home.sanctum);
-        let signed = |(args, card): &(Value, CardId)| with(*card, args.clone());
-        let (removed, admitted) = (signed(&self.removed), signed(&self.admitted));
+        let (args, card) = &self.removed;
+        let removed = with(*card, args.clone());
+        let signer = Signer(bob());
+        let card = home.signed_for(&signer, caller, "pairing.remove", &self.admitted);
+        let admitted = with(card.await.unwrap(), self.admitted.clone());
         let [admit, refuse] = self.waiting.clone().map(raw);
         let mut all = vec![
             let_on!(
@@ -2186,9 +2235,10 @@ async fn nothing_of_a_device_is_written_once_the_right_it_was_asked_by_is_gone()
 
     // Nothing is done below, so what is asked for is there to do each time.
     let (mut bob, me) = Bobs::here().await;
-    let another = bob.home.session_of(person_of(&me)).await;
+    let (another, token) = bob.home.signs_in(&bob_and_device()).await.unwrap();
     let all = bob.asks_by(&another).await;
-    bob.home.signs_out(&another).await;
+    let people = bob.home.sanctum.people();
+    people.sign_out(&token, ORIGIN).await.unwrap();
     bob.is_refused(all, "he signed out").await;
 
     let all = bob.all_by(&bob.laptop).await;
@@ -2228,7 +2278,11 @@ async fn what_is_anothers_is_refused_as_what_is_not_there() {
     let (owner, _) = lodger(sanctum, 1_000, false).await;
     let owner = home.session_of(owner).await;
     let mut theirs = home.things(&me, &owner, 1).await;
-    for (name, _) in OF_A_DEVICE {
+    for name in OF_A_DEVICE
+        .map(|it| it.0)
+        .into_iter()
+        .chain(["session.revoke"])
+    {
         home.readies(&me, &owner, name, &mut theirs).await;
     }
     let nobodys = |(name, _)| (name, Digest::of(b"a device nobody has"));
@@ -2243,6 +2297,7 @@ async fn what_is_anothers_is_refused_as_what_is_not_there() {
         confirmation: CardId::mint(9, numbered(2)),
         answer: format!("ans_{}", "0".repeat(44)),
         thread: SharedThreadId::mint(9, numbered(1)),
+        elsewhere: SessionId::mint(9, numbered(1)),
         devices: OF_A_DEVICE.map(nobodys).into(),
         ..theirs.clone()
     };
@@ -2334,6 +2389,7 @@ async fn what_is_anothers_is_refused_as_what_is_not_there() {
         "pairing.readmit",
         "pairing.remove",
         "pairing.settle",
+        "session.revoke",
         "share.audience",
         "share.create",
         "share.list",

@@ -15,12 +15,17 @@ import { refused } from "./wire/rejection.ts";
 export const RECONNECTS = "Reconnecting…";
 
 /** What is said while something that was asked for is being done, and the page it was asked from is gone. */
-export const AT_WORK = "Your CYFR is doing what you asked for";
+export const AT_WORK = "Your CYFR is working on it…";
+
+/** What is said, after how, before a form is closed with what its person typed in it. */
+const GOES = "again to throw away what you typed.";
 
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement;
+/** How a page that stands is dressed: which of the desktop app's own it is, and what is over its title and under its words. */
+type Dressed = { face: string; above: () => HTMLElement[]; below: () => HTMLElement[] };
 
 let count = 0;
 /** `control` under what it is called. */
@@ -34,8 +39,12 @@ export const told = (label: string, control: HTMLElement, says: string) => {
 
 /** A field for one line of text, which nothing but its person fills in. */
 export const line = (attributes: Record<string, string> = {}) => el("input", { autocomplete: "off", ...attributes });
-/** A field for a secret: no keyboard learns it, and nothing checks how it is spelled. */
-export const hidden = () => line({ type: "password", required: "", autocorrect: "off", autocapitalize: "none", spellcheck: "false" });
+/**
+ * The one field for a secret: no keyboard learns it, nothing checks how it is spelled, and a screen reader hears that it
+ * is hidden. A browser offers to keep a password whatever else its field says, and never a code that is good for one
+ * time, so that is what this one is called there. The app's own window offers nothing (`inApp`).
+ */
+export const hidden = (inApp = false) => line({ type: "password", required: "", autocomplete: inApp ? "off" : "one-time-code", autocorrect: "off", autocapitalize: "none", spellcheck: "false" });
 
 export class FormDialog {
   readonly dialog = el("dialog", { class: "form", tabindex: "-1", "aria-labelledby": "form-title", "aria-describedby": "form-whose" });
@@ -49,9 +58,11 @@ export class FormDialog {
   /** A form is shown, now. */
   readonly #shown: () => void;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
-  #open: { form: HTMLFormElement; resolve(filled: Filled): void; says: boolean; kept?: true } | undefined;
+  #open: { form: HTMLFormElement; resolve(filled: Filled): void; says: boolean; kept?: true; /** What its person closes it by, and what they typed in it. */ closes: string; typed: Set<HTMLInputElement | HTMLTextAreaElement> } | undefined;
   /** What stands there of something that goes on and that its person closes by nothing, as it is said: it stays until whoever shows it has it go. */
   #stays: [title: string, ...sentences: string[]] | undefined;
+  /** How a page of the desktop app's own that stands so is dressed: which it is, and what is over its title and under its words, made anew each time it is shown. */
+  #dressed: Dressed | undefined;
 
   /** Hears that its person is done with what stands there, where that goes by another's word. */
   readonly #leaves: (() => void) | undefined;
@@ -68,36 +79,81 @@ export class FormDialog {
     // A second Escape closes a dialog whatever its page says: the word that something is at work comes straight back.
     this.dialog.addEventListener("close", () => {
       if (this.dialog.open) return;
-      if (this.#stays) return this.stands(...this.#stays);
-      const keeps = this.#keeps();
+      if (this.#stays) return this.#standsAs(this.#dressed, ...this.#stays);
+      const keeps = this.#keeps() || this.#tells();
       if (keeps || this.#left || (this.#leaves && this.#open)) this.dialog.showModal();
       if (!keeps && !this.#left) this.end();
     });
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
     this.dialog.addEventListener("cancel", (event) => {
-      const stays = this.#stays !== undefined || this.#unread();
+      // One that is held closes nothing more: each repeat of it comes here.
+      const stays = this.#stays !== undefined || this.guard.repeats || this.#unread() || this.#tells();
+      // A browser does not let every Escape be held back, and says that the dialog closed only later: what Escape came to is kept then, whatever the time is by then.
+      if (stays && this.#open) this.#open.kept = true;
       if (stays || this.#leaves) event.preventDefault();
       if (!stays) this.end();
     });
-    trapFocus(this.dialog, () => this.#controls().filter(({ disabled }) => !disabled));
+    trapFocus(this.dialog, () => this.#reached());
   }
 
   readonly #controls = () => [...this.dialog.querySelectorAll<Control>("input, select, textarea, button")];
+
+  /** What Tab goes round: each control that takes a press now, and what opens or closes a part of the page. Nothing of a part that is closed is among them. */
+  #reached(): HTMLElement[] {
+    const inSight = (it: HTMLElement) => {
+      const shut = it.closest("details:not([open])");
+      return !shut || (it.tagName.toLowerCase() === "summary" && it.parentElement === shut);
+    };
+    return [...this.dialog.querySelectorAll<HTMLElement>("input, select, textarea, button, summary")].filter((it) => !(it as Control).disabled && inSight(it));
+  }
 
   /**
    * Whether what stands there is a word of the kernel's that only just came: one with nothing to send, within the
    * guard's time of its coming. Nothing that was begun before it could be read closes it, by whatever key: not Escape
    * that was on its way to what stood there before, and not Enter or Space on its `Close`, which waits for the guard
-   * too. It may be all that is ever said of how something ended, or a token that is shown this once.
+   * too. It may be all that is ever said of how something ended, or a token that is shown this once. Nor does Escape
+   * that was meant for the system's own window close whatever stands here then.
    */
   #unread(): boolean {
-    const is = this.#open?.says === true && this.guard.holds;
-    // A browser does not let every Escape be held back, and says that the dialog closed only later: it is the word that Escape came to that is kept then, whatever the time is by then.
-    if (is && this.#open) this.#open.kept = true;
-    return is;
+    return this.#open !== undefined && (this.guard.lent || (this.#open.says && this.guard.holds));
   }
 
-  /** Whether the dialog that a browser closed is opened again: over a word that Escape came to before it had stood, once, or one that only just came. */
+  /** Whether the open form holds something its person typed. */
+  #isTyped(): boolean {
+    const open = this.#open;
+    return open !== undefined && [...open.typed].some((field) => open.form.contains(field) && field.value !== "");
+  }
+
+  /** Whether it stands there that what they typed goes with the form at the next press. */
+  #isTold(): boolean {
+    return this.status.textContent?.endsWith(GOES) === true;
+  }
+
+  /** Whether what its person typed would go with the form now, and they are not told so. */
+  get untold(): boolean {
+    return this.#isTyped() && !this.#isTold();
+  }
+
+  /** Tells its person that what they typed goes with the form they are about to close, and answers whether it stays. The next press closes it, once those words have stood for the guard's time: two that are meant as one do not. None closes it that does not find them there. */
+  #tells(how = `Press ${this.#open?.closes}`): boolean {
+    if (!this.#isTyped()) return false;
+    if (this.#isTold()) return this.guard.holds;
+    this.status.textContent = `${how} ${GOES}`;
+    this.guard.arm();
+    return true;
+  }
+
+  /** Its person goes on with the form: that the next press closes it is so no more, and is said no more. Whatever else is said there stands. */
+  #goesOn(): void {
+    if (this.#open && this.#isTold()) this.status.textContent = "";
+  }
+
+  /** Its person is about to close the window that the form stands in. */
+  leaves(): void {
+    if (this.#open && !this.#tells("Close this window")) this.end();
+  }
+
+  /** Whether the dialog that a browser closed is opened again: over what an Escape came to that was held back, once, or a word that only just came. */
   #keeps(): boolean {
     const kept = this.#open?.kept === true;
     if (this.#open) delete this.#open.kept;
@@ -115,12 +171,28 @@ export class FormDialog {
 
   /** Says something that goes on and that its person cannot call off. It has no key, a second Escape brings it straight back, and it stays until something else is shown or it is ended. */
   stands(title: string, ...sentences: string[]): void {
+    this.#standsAs(undefined, title, ...sentences);
+  }
+
+  /** The same, as a page of the desktop app's own: `face` says which, and what is drawn over its title and under its words says nothing and takes no press. */
+  standsAs(dressed: Dressed, title: string, ...sentences: string[]): void {
+    this.#standsAs(dressed, title, ...sentences);
+  }
+
+  #standsAs(dressed: Dressed | undefined, title: string, ...sentences: string[]): void {
     this.end("closed", false);
-    this.#stays = [title, ...sentences];
+    this.#faces(dressed?.face);
+    [this.#stays, this.#dressed] = [[title, ...sentences], dressed];
     this.dialog.setAttribute("aria-busy", "true");
-    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), ...sentences.map((sentence) => el("p", {}, sentence)), this.notice);
+    this.dialog.replaceChildren(this.whose, ...(dressed?.above() ?? []), el("h2", { id: "form-title" }, title), ...sentences.map((sentence) => el("p", { class: "lead" }, sentence)), ...(dressed?.below() ?? []), this.notice);
     if (!this.dialog.open) this.dialog.showModal();
     this.#shown();
+  }
+
+  /** Which page of the desktop app's own stands there, for how it is laid out: none, for any other form. */
+  #faces(face: string | undefined): void {
+    if (face) this.dialog.setAttribute("data-face", face);
+    else this.dialog.removeAttribute("data-face");
   }
 
   /** What was signed for is at work no longer, and nothing is said of how it ended. */
@@ -144,26 +216,38 @@ export class FormDialog {
    * called where that is said better than *Continue*, *Cancel* and *Close*. `onward` says that going on gives nothing
    * away, as what there is to do after something never does, and `callsOff` that closing it calls off what is under way,
    * as it does wherever a page with nothing to send has a word of its own for that. Where whoever asked for it calls it
-   * off (`called`), it closes.
+   * off (`called`), it closes. A page of the desktop app's own says which it is (`face`), for how it is laid out, may
+   * have something stand over its title (`above`) and after its answers (`below`), which comes after them for the
+   * keyboard too, and is one that is looked at before anything is typed in it where it says so (`reads`): the dialog
+   * has the focus then, and no field.
    */
-  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, { called, next, sends = "Continue", closes = submit ? "Cancel" : "Close", onward = next !== undefined, callsOff = !submit && closes !== "Close" }: { called?: AbortSignal | undefined; next?: [label: string, go: () => void] | undefined; sends?: string; closes?: string; onward?: boolean; callsOff?: boolean } = {}): Promise<Filled> {
+  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, { called, next, sends = "Continue", closes = submit ? "Cancel" : "Close", onward = next !== undefined, callsOff = !submit && closes !== "Close", face, above = [], below = [], reads = false }: { called?: AbortSignal | undefined; next?: [label: string, go: () => void] | undefined; sends?: string; closes?: string; onward?: boolean; callsOff?: boolean; face?: string; above?: HTMLElement[]; below?: HTMLElement[]; reads?: boolean } = {}): Promise<Filled> {
     this.end("closed", false);
+    this.#faces(face);
     this.#left = false;
     this.status.textContent = "";
     const live = () => this.#open?.form === form && this.dialog.open;
     called?.addEventListener("abort", () => void (live() && this.end()));
     // A page with nothing to send is only read, and may have the focus on a key as it comes: a key that was pressed at what stood there before presses neither, as Escape closes nothing then.
-    const close = this.guard.button(closes, () => void (live() && this.end()), { class: "safe" }, submit ? "nothing" : "guard");
+    const close = this.guard.button(closes, () => void (live() && !this.#tells() && this.end()), { class: "safe" }, submit ? "nothing" : "guard");
     const send = el("button", { type: "submit", class: "approve" }, sends);
     const more = next ? [this.guard.button(...next, { class: "approve" }, "guard")] : submit ? [send] : [];
     // What came of a press stands with the answers, which stay in sight however long the form is.
-    const form = el("form", { method: "dialog" }, ...fields, el("div", { class: "answers" }, this.status, close, ...more));
+    const form = el("form", { method: "dialog" }, ...fields, el("div", { class: "answers" }, this.status, close, ...more), ...below);
+    const typed = new Set<HTMLInputElement | HTMLTextAreaElement>();
+    form.addEventListener("input", ({ target }) => {
+      const field = target as HTMLInputElement | HTMLTextAreaElement;
+      if (field.tagName.toLowerCase() === "select" || field.getAttribute("type") === "checkbox") return;
+      typed.add(field);
+      if (live()) this.#goesOn();
+    });
     // A browser sends no form here: not for Enter that takes a word in a field, and not for anything else.
     form.addEventListener("submit", (event) => event.preventDefault());
     // A form is sent by a press of its key, or of Enter in one of its fields, where all it asks for is filled in, and by nothing else.
     this.guard.on(send, (event) => {
       event.preventDefault();
       if (!submit || send.disabled || !form.reportValidity()) return;
+      this.#goesOn();
       // What is sent is what was there as it was sent: nothing is changed until it is answered, and only Cancel is pressed.
       const held = [...form.querySelectorAll<Control>("input, select, textarea, button")].filter((it) => it !== close && !it.disabled);
       for (const it of held) it.disabled = true;
@@ -178,16 +262,17 @@ export class FormDialog {
         this.status.textContent = outcome.refusal.message;
       });
     }, "all", form);
-    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), ...(sentence ? [el("p", {}, sentence)] : []), form, this.notice);
+    this.dialog.replaceChildren(this.whose, ...above, el("h2", { id: "form-title" }, title), ...(sentence ? [el("p", { class: "lead" }, sentence)] : []), form, this.notice);
     if (!this.dialog.open) this.dialog.showModal();
     this.#shown();
     // The first field has the focus, also in a dialog that stood open, and also where a key stands before that field, which a browser would give it to.
-    const first = submit ? form.querySelectorAll<Control>("input, select, textarea")[0] : undefined;
+    const first = reads ? this.dialog : submit ? form.querySelectorAll<Control>("input, select, textarea")[0] : undefined;
     // With nothing to fill in the way on has it where that gives nothing away, and else what closes the page. What calls off something under way is pressed by nobody who only meant to go on: the dialog has it then.
     const key = onward ? more[0] : callsOff ? this.dialog : close;
+    // What is typed for the system's own window fills in nothing here and presses nothing: the dialog has it then.
     // It is not scrolled to: a page is read from its beginning.
-    (first ?? key ?? close).focus({ preventScroll: true });
-    return new Promise((resolve) => void (this.#open = { form, resolve, says: !submit }));
+    (this.guard.lent ? this.dialog : (first ?? key ?? close)).focus({ preventScroll: true });
+    return new Promise((resolve) => void (this.#open = { form, resolve, says: !submit, closes, typed }));
   }
 
   /** Ends the open form: whoever waits is told how, and what was typed is in no field any more, shown or not. */
@@ -196,7 +281,7 @@ export class FormDialog {
     this.guard.arm();
     this.#open?.resolve({ state });
     this.#open = undefined;
-    this.#stays = undefined;
+    [this.#stays, this.#dressed] = [undefined, undefined];
     this.dialog.removeAttribute("aria-busy");
     for (const field of this.dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) field.value = "";
     if (shut && this.#leaves && this.dialog.open) {

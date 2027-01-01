@@ -48,7 +48,7 @@ export const BUILT = { catalog: CATALOG_DIGEST, release: "2.0.0" };
 
 /** The home's end of `/sync`: every socket a kernel opened, and what it sent on each. */
 export class FakeHome {
-  readonly sockets: { heard: Heard; sent: Json[]; texts: string[]; closed: boolean; refused: Set<number> }[] = [];
+  readonly sockets: { heard: Heard; sent: Json[]; texts: string[]; closing: boolean; broken: boolean; closed: boolean; refused: Set<number> }[] = [];
   readonly #malformedCalls: readonly string[];
   /** Who this home says is signed in, to whoever asks who they are. A test that leaves it unset answers that itself. */
   who: Json | undefined;
@@ -70,10 +70,12 @@ export class FakeHome {
   }
 
   readonly dial: Dial = (heard) => {
-    const socket = { heard, sent: [] as Json[], texts: [] as string[], closed: false, refused: new Set<number>() };
+    const socket = { heard, sent: [] as Json[], texts: [] as string[], closing: false, broken: false, closed: false, refused: new Set<number>() };
     this.sockets.push(socket);
     return {
       send: (text) => {
+        if (socket.broken) throw new Error("InvalidStateError");
+        if (socket.closing) return false;
         const frame: Json = JSON.parse(text);
         socket.texts.push(text);
         socket.sent.push(frame);
@@ -85,6 +87,7 @@ export class FakeHome {
           const athanor = this.who;
           queueMicrotask(() => socket.closed || heard.message(JSON.stringify({ t: "ret", id: frame.id, ok: { athanor } })));
         }
+        return true;
       },
       close: () => void (socket.closed = true),
     };
@@ -203,7 +206,8 @@ type Listener = (event: Json) => void;
 export class FakeElement {
   readonly tagName: string;
   readonly attributes = new Map<string, string>();
-  readonly style: Record<string, string> = {};
+  /** What was set on the element itself, as a page's policy lets a script set it: by name, and never as text. */
+  readonly style: Record<string, string> & { setProperty(name: string, value: string): void } = Object.defineProperty({} as Record<string, string> & { setProperty(name: string, value: string): void }, "setProperty", { value(this: Record<string, string>, name: string, value: string) { this[name] = value; } });
   /** What was posted to a frame's window. */
   readonly posted: { data: unknown; origin: string; ports: MessagePort[] }[] = [];
   readonly contentWindow = {
@@ -329,6 +333,17 @@ export class FakeElement {
     return false;
   }
 
+  /** The nearest of this element and those it is in that is a part of the page which is closed, the one selector anything here asks by. */
+  closest(selector: string): FakeElement | null {
+    if (selector !== "details:not([open])") throw new Error(`closest("${selector}") is not faked`);
+    for (let at: FakeElement | undefined = this; at; at = at.parent) if (at.tagName === "details" && !at.attributes.has("open")) return at;
+    return null;
+  }
+
+  get parentElement(): FakeElement | undefined {
+    return this.parent;
+  }
+
   /** Elements under this one by tag: `"input, select, button"`. */
   querySelectorAll(tags: string): FakeElement[] {
     const wanted = tags.split(",").map((tag) => tag.trim());
@@ -341,12 +356,15 @@ export class FakeElement {
 
   /** Tells this element's listeners of an event, and resolves to the event. */
   dispatch(type: string, with_: Json = {}): Json {
-    const event = { type, defaultPrevented: false, preventDefault: () => void (event.defaultPrevented = true), ...with_ };
+    let stopped = false;
+    const event = { type, defaultPrevented: false, preventDefault: () => void (event.defaultPrevented = true), stopImmediatePropagation: () => void (stopped = true), ...with_ };
     const listeners = this.#listeners.get(type) ?? [];
     this.#listeners.set(type, listeners.filter(({ once }) => !once));
-    for (const { run } of listeners) run(event);
+    for (const { run } of listeners) if (!stopped) run(event);
     const handler = (this as unknown as Record<string, unknown>)[`on${type}`];
     if (typeof handler === "function") handler.call(this, event);
+    // What is typed in a field is heard of by whatever it is in.
+    if (type === "input") this.parent?.dispatch(type, { target: this, ...with_ });
     return event;
   }
 
@@ -413,6 +431,8 @@ export class FakeDocument {
     this.made.push(element);
     return element;
   };
+  /** A drawing's element is one as any other here. */
+  createElementNS = (_of: string, tag: string) => this.createElement(tag);
 }
 
 /**
@@ -464,10 +484,20 @@ export function hand(watched: FakeElement) {
       if (!went.defaultPrevented) clicks.dispatch("click", { pointerId: -1, detail: 0 });
       return went;
     },
+    /** A key that presses nothing goes down on `on` and comes up, as a letter does. */
+    types(on: FakeElement, letter: string): Json {
+      const went = key("keydown", on, letter, `Key${letter.toUpperCase()}`);
+      key("keyup", on, letter, `Key${letter.toUpperCase()}`);
+      return went;
+    },
+    /** Escape goes down in `dialog`, or is still down: a browser cancels the dialog at each. */
+    escape(dialog: FakeElement, repeat = false): void {
+      if (!key("keydown", dialog, "Escape", "Escape", repeat).defaultPrevented) dialog.dispatch("cancel");
+    },
     /** Space goes down on `on`, or is still down. */
     space: (on: FakeElement, repeat = false) => void key("keydown", on, " ", "Space", repeat),
     /** A key comes up over `on`. A browser clicks a button that Space comes up on. */
-    release(on: FakeElement, pressed: "Enter" | " ", code = pressed === " " ? "Space" : "Enter") {
+    release(on: FakeElement, pressed: "Enter" | " " | "Escape", code = pressed === " " ? "Space" : pressed) {
       const came = key("keyup", on, pressed, code);
       if (pressed === " " && on.tagName === "button" && !came.defaultPrevented) on.dispatch("click", { pointerId: -1, detail: 0 });
     },

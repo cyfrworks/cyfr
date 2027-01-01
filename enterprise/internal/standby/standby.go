@@ -977,7 +977,11 @@ func (e *Standbys) awaits(ctx context.Context, t *under, row store.Stand) (err e
 	}
 	var first *homes.Had
 	if row.Holds.Revision == "" {
-		first = &homes.Had{Node: row.Primary, Opening: max(row.Covers, 1)}
+		had, err := e.had(ctx, row)
+		if err != nil {
+			return err
+		}
+		first = &had
 	}
 	if row.KID != "" {
 		// One from before this process began. Where it is not to be had any more there
@@ -992,6 +996,31 @@ func (e *Standbys) awaits(ctx context.Context, t *under, row store.Stand) (err e
 	}
 	row.KID = t.key.KID
 	return e.is(t, row)
+}
+
+// had is who has a home that this node stands by for, by which opening at the least, and whether anything was
+// sent that is not taken in yet: that opens by the key that is here alone, and is of the opening that the
+// other node signed. A row that does not know which key was made here is no word that it was another.
+func (e *Standbys) had(ctx context.Context, row store.Stand) (homes.Had, error) {
+	had := homes.Had{Node: row.Primary, Opening: max(row.Covers, 1)}
+	sent, err := e.box.Kept.Read(ctx, row.ID, bundle)
+	if err != nil {
+		return had, err
+	}
+	if sent == nil {
+		had.Unsent = true
+		return had, nil
+	}
+	came, err := e.hears(ctx, row, bundle)
+	if err != nil || came == nil {
+		return had, err
+	}
+	if row.KID != "" && came.KID != row.KID {
+		had.Unsent = true
+		return had, nil
+	}
+	had.Opening = max(had.Opening, came.Generation)
+	return had, nil
 }
 
 // keyed is by which opening this node has the home, if what opens it is here, and else none. It is
@@ -1033,16 +1062,14 @@ func (e *Standbys) leaves(ctx context.Context, t *under, row store.Stand, why st
 		e.mu.Unlock()
 	}
 	over, told := e.parts(ctx, t, row)
-	had := homes.Had{Node: row.Primary, Opening: max(row.Covers, 1)}
-	had.Said = over != nil && over.Generation >= had.Opening && row.Restored == 0
-	if row.KID != "" { // What was sent, and is not taken in yet, opens by the key that is here alone.
-		sent, err := e.box.Kept.Read(ctx, row.ID, bundle)
-		if err != nil {
-			return errors.Join(err, told)
-		}
-		had.Sent = sent != nil
+	had, err := e.had(ctx, row)
+	if err != nil {
+		return errors.Join(err, told)
 	}
-	err := e.Homes.Withdraw(ctx, row.Home, had)
+	if over != nil && row.Restored == 0 {
+		had.Said = over.Generation
+	}
+	err = e.Homes.Withdraw(ctx, row.Home, had)
 	if err != nil && over != nil {
 		// Its operator reads there what is here still, and what ends that.
 		why := "not all of it is gone yet, and the rest goes by itself: " + letters.Printed(err.Error())

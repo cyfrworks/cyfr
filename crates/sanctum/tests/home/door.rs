@@ -364,8 +364,18 @@ async fn removing_someone_ends_what_they_had_and_letting_them_in_again_gives_non
     // An invitation is no way back either, and is still good for another.
     let (_, code) = invites(&home, &admin).await;
     let code = Secret::new(code);
+    // He hears that, and what is one.
     let by_code = people.join(signed(&home, &bob()).await, &code).await;
-    assert_eq!(told(by_code), said(REMOVED));
+    let (reason, words) = told(by_code);
+    assert_eq!(reason, REMOVED.0);
+    assert_eq!(
+        words,
+        format!(
+            "{} An invitation does not change that, and yours was not used. \
+             Ask them to press “Let back in” at your name, under People.",
+            REMOVED.1
+        )
+    );
     assert_eq!(
         door(&home, &admin, "invitations")
             .await

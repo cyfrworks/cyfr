@@ -201,7 +201,7 @@ pub mod pairing {
             args_schema: None,
             title: "Remove this device",
             sentence: Some(
-                "It is signed out here, and can confirm nothing for you until you let it back in.",
+                "It is signed out here, with every browser it opened, and can confirm nothing for you until you let it back in.",
             ),
         };
         type Args = PairingRemoveArgs;

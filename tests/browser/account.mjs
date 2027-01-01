@@ -170,7 +170,7 @@ export async function finishAccount(page, keys, begun, { timeoutMs = STEP_MS } =
   return { ...ended, code: begun.code };
 }
 
-// "Open your CYFR" on the new page's last section: the passkey asked
+// "Open <the CYFR's address>" on the new page's last section: the passkey asked
 // once more, and the browser sent to the request's return.
 export async function continueToCyfr(page, keys, home, { timeoutMs = STEP_MS } = {}) {
   await keys.attach(page);
@@ -185,15 +185,17 @@ export async function continueToCyfr(page, keys, home, { timeoutMs = STEP_MS } =
   return { label, ...left };
 }
 
-// The sign page the browser is on, its request signed with the passkey:
-// what the page asks ("Sign in to …", the change a confirmation names, a registry
-// operation in words) and whether it returned, or the error it says.
+// The sign page the browser is on, its request signed with the passkey: `what`
+// the page asks ("Sign in to …", the title of the change a confirmation names, a
+// registry operation in words), the `facts` below it, each its label and its
+// lines, and whether it returned, or the error it says.
 export async function usePasskey(page, keys, { timeoutMs = STEP_MS } = {}) {
   await page.waitForURL((url) => url.pathname === "/account/sign", { timeout: timeoutMs });
   await keys.attach(page);
   const asked = await settle(page, ["ask"], { timeoutMs });
-  if (asked.section !== "ask") return { what: null, returned: false, error: asked.error };
+  if (asked.section !== "ask") return { what: null, facts: [], returned: false, error: asked.error };
   const what = (await page.locator("#what").textContent()).trim();
+  const facts = await page.locator("#what-facts dt").evaluateAll((labels) => labels.map((label) => [label, ...label.nextElementSibling.children].map((said) => said.textContent)));
   await page.locator("#use-passkey").click();
   const outcome = await waitFor(async () => {
     if (new URL(page.url()).pathname !== "/account/sign") return { returned: true, error: null };
@@ -201,7 +203,7 @@ export async function usePasskey(page, keys, { timeoutMs = STEP_MS } = {}) {
     return now.error ? { returned: false, error: now.error } : null;
   }, { timeoutMs, stepMs: 100, what: "the sign page to return" });
   await keys.sync();
-  return { what, ...outcome };
+  return { what, facts, ...outcome };
 }
 
 // A sign-in at `home` from a browser whose passkey the browser refuses, as
@@ -296,8 +298,8 @@ export async function recoveryPage(page, keys, { directory, code, identifier, ti
     await keys.sync();
     return outcome;
   };
-  const drawn = async (button, secrets) => {
-    await page.locator(button).click();
+  const drawn = async (buttons, secrets) => {
+    for (const button of buttons) await page.locator(button).click();
     const fresh = await settle(page, ["show-code"], { timeoutMs });
     if (fresh.section !== "show-code") return { code: null, ...fresh };
     const next = await readShownCode(page, secrets);
@@ -306,8 +308,8 @@ export async function recoveryPage(page, keys, { directory, code, identifier, ti
   return {
     opened,
     keys: () => listed(page),
-    addCode: (secrets) => drawn("#add-code", secrets),
-    replace: (secrets) => drawn("#replace", secrets),
+    addCode: (secrets) => drawn(["#add-code"], secrets),
+    replace: (secrets) => drawn(["#replace", "#replace-yes"], secrets),
     removeKey: (kid) => submitted(() => removeRow(page, kid)),
     addPasskey: () => submitted(() => page.locator("#add-passkey").click()),
   };
@@ -406,16 +408,17 @@ async function asksToSign(page, home, request) {
 }
 
 // `request` signed on the account's page with the passkey, and `back` done with
-// what it sent the browser back with, on a page of `home`'s origin: what the
-// sign page asked and what `back` answers, or the error the sign page says.
+// what it sent the browser back with, on a page of `home`'s origin: `what` the
+// sign page asked, its `facts`, and what `back` answers, or the error the sign
+// page says.
 async function signsFor(page, keys, home, request, back, { timeoutMs }) {
   await asksToSign(page, home, request);
   return withEmptyReturn(page, home, async () => {
-    const { what, returned, error } = await usePasskey(page, keys, { timeoutMs });
-    if (!returned) return { what, error };
+    const { what, facts, returned, error } = await usePasskey(page, keys, { timeoutMs });
+    if (!returned) return { what, facts, error };
     const at = new URL(page.url());
-    if (!returnOf(home)(at)) return { what, error: `the sign page went to ${at.origin}${at.pathname}` };
-    return { what, ...(await back(at.hash.slice(1))) };
+    if (!returnOf(home)(at)) return { what, facts, error: `the sign page went to ${at.origin}${at.pathname}` };
+    return { what, facts, ...(await back(at.hash.slice(1))) };
   });
 }
 
@@ -434,13 +437,14 @@ async function comesIn(page, keys, home, { door = "sign_in", word, timeoutMs = S
 // in `session`, theirs at `home` (tests/lib/home.mjs `Home.session`), the
 // card it raises signed on the account's page, which `page` leaves for and comes
 // back from, and the very same call made again, naming the card. Answers what
-// the sign page asked, whether the change was `confirmed` and what it did, as
-// `answer`, or the `error`. One that raised no card is done, and asked nothing.
+// the sign page asked and its `facts`, whether the change was `confirmed` and
+// what it did, as `answer`, or the `error`. One that raised no card is done, and
+// asked nothing.
 export async function confirmHere(page, keys, home, session, op, args, { timeoutMs = STEP_MS } = {}) {
   const idem = randomUUID();
   let card;
   try {
-    return { what: null, confirmed: true, answer: await session.call(op, args, { idem }) };
+    return { what: null, facts: [], confirmed: true, answer: await session.call(op, args, { idem }) };
   } catch (why) {
     card = why.rejection?.class === "confirmation_required" ? why.rejection.card : null;
     if (!card) throw why;

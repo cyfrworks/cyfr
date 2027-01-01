@@ -8,8 +8,7 @@
 //   node build.mjs && node test/app.mjs
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -120,9 +119,9 @@ const losing = () => {
 
 await proof(async (keep) => {
   const home = keep(await stubHome({ dist: at("../dist") }));
-  const saved = await mkdtemp(join(tmpdir(), "prism-saved-"));
-  keep({ close: () => rm(saved, { recursive: true, force: true }) });
   const page = keep(await browser({ flags: ["--enable-unsafe-swiftshader"] }));
+  const saved = join(page.folder, "saved");
+  await mkdir(saved);
   await page.devtools("Page.setDownloadBehavior", { behavior: "allow", downloadPath: saved });
   const { sign, answer } = person(page, KERNEL);
   const enter = async () => {
@@ -175,7 +174,7 @@ await proof(async (keep) => {
   home.say({ message: { id: "a1", at: Date.now(), author: { aqua: ME }, body: `## Plan\n\nI read **all** of [the docs](${home.accounts}/probe/docs):\n\n- one\n- two\n\n\`\`\`\nconst a = 1;\n\`\`\`` } });
   home.say({ tile: { tile_kind: "question", title: "Move the blog where?", asks: "one", choices: ["Netlify", "Fly"] } });
   await page.waitFor(APP, "the message and the tile", () => document.querySelectorAll(".said > li").length === 2);
-  assert.deepEqual(await page.call(APP, () => [...document.querySelector(".said > li").children].map(({ tagName }) => tagName)), ["H4", "P", "UL", "DIV", "BUTTON"]);
+  assert.deepEqual(await page.call(APP, () => [...document.querySelector(".said > li").children].map(({ tagName }) => tagName)), ["svg", "H4", "P", "UL", "DIV", "BUTTON"]);
   await page.waitFor(APP, "what the tile that was put asks", () => document.querySelector(".said li.tile h3")?.textContent === "Move the blog where?" && document.querySelectorAll(".said li.tile .tile-choice").length === 2);
   await page.call(APP, () => document.querySelectorAll(".said li.tile .tile-choice input")[1].click());
   await press("Answer", ".said li.tile button");

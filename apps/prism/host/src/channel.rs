@@ -45,6 +45,7 @@ use crate::lock::Keys;
 use crate::outside::{Draw, Millis, Retry, Steady};
 use crate::proof::ProofRequest;
 use crate::sync::SILENCE_MS;
+use crate::transport::Unmet;
 use crate::wire::Text;
 
 /// How long the home may take over its next word, which may be to read the
@@ -79,9 +80,16 @@ pub enum Door {
     /// Somebody answers there whom nobody the system trusts vouches for, and
     /// was told nothing. It is tried again.
     Untrusted,
+    /// This computer does not reach the relay that the home's link goes
+    /// through. It is tried again.
+    Unrelayed,
     /// Somebody does, and this time the device did not come in, for what the
     /// home says of it where it says anything. It is tried again.
     Failed(Option<(Class, String)>),
+    /// The home takes itself to be at this address, which is not the one its
+    /// person gave: what is before it tells it so. A key signs for the address
+    /// it was asked at alone. It is tried again.
+    Elsewhere(Home),
     /// Whoever answers there is no home.
     NoHome,
     /// Its people have their accounts at another directory.
@@ -183,6 +191,8 @@ enum Brought {
 enum Unsigned {
     /// It is nothing the home may ask of this device here.
     Unasked,
+    /// It asks for another address than the one it was reached at.
+    Elsewhere(Home),
     Holder(HolderError),
 }
 
@@ -229,6 +239,10 @@ fn call_id(number: u64) -> Id {
 /// `challenge`, as `device` signs it for its home.
 fn proves(challenge: Challenge, device: &Device<'_>) -> Result<Proof, Unsigned> {
     let key = device.keys.key().ok_or(HolderError::SignedOut)?;
+    let asked = &challenge.binding().home;
+    if asked != device.home {
+        return Err(Unsigned::Elsewhere(asked.clone()));
+    }
     let request = ProofRequest::of(challenge, device.home, &key).ok_or(Unsigned::Unasked)?;
     let signature = device.keys.sign_unattended(Unattended::Proof(&request))?;
     Ok(request.answer(&signature))
@@ -237,6 +251,9 @@ fn proves(challenge: Challenge, device: &Device<'_>) -> Result<Proof, Unsigned> 
 /// The answer to the home's request to sign in there.
 fn signs_in(request: Request, device: &Device<'_>) -> Result<sign_in::DeviceAnswer, Unsigned> {
     let key = device.keys.key().ok_or(HolderError::SignedOut)?;
+    if request.audience != *device.home {
+        return Err(Unsigned::Elsewhere(request.audience));
+    }
     let request = SignInRequest::of(request, device.home).ok_or(Unsigned::Unasked)?;
     let signature = device.keys.sign_unattended(Unattended::SignIn(&request))?;
     Ok(request.answer(&key, &signature))
@@ -407,6 +424,10 @@ impl Channel {
     fn unsigned(&mut self, why: &Unsigned, now: Steady) -> Vec<Out> {
         match why {
             Unsigned::Unasked => self.give_up(0, now),
+            Unsigned::Elsewhere(home) => {
+                self.dial_later(0, now);
+                vec![Out::Close, Out::Door(Door::Elsewhere(home.clone()))]
+            }
             Unsigned::Holder(HolderError::Absent | HolderError::Unavailable) => {
                 self.give_up(LATER_MS, now)
             }
@@ -456,14 +477,20 @@ impl Channel {
         }
     }
 
-    /// Nobody the system trusts vouches for who answers, so no page is read
-    /// and no socket opens.
-    pub fn untrusted(&mut self, now: Steady) -> Vec<Out> {
+    /// Nobody is met there for this, so no page is read and no socket opens.
+    /// That nobody vouches for who answers is told of every home, and that the
+    /// relay is not reached of one that has not let the device in, as that
+    /// nobody answers is.
+    pub fn unmet(&mut self, why: Unmet, now: Steady) -> Vec<Out> {
         if !matches!(self.link, Link::Looking { .. } | Link::Proving { .. }) {
             return Vec::new();
         }
         self.dial_later(0, now);
-        vec![Out::Door(Door::Untrusted)]
+        let door = match why {
+            Unmet::Untrusted => Some(Door::Untrusted),
+            Unmet::Unrelayed => self.client.is_none().then_some(Door::Unrelayed),
+        };
+        door.map(Out::Door).into_iter().collect()
     }
 
     /// The socket is open.

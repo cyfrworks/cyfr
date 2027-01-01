@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -174,7 +175,7 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 		if err := b.node.Remove(t.Context(), "one"); err != nil {
 			t.Error(err)
 		}
-		b.did("row removed", "unmake, disks too", "row gone")
+		b.did("custody", "row removed", "unmake, disks too", "row gone")
 		if err := b.node.Remove(t.Context(), "one"); !errors.Is(err, ErrNoID) {
 			t.Errorf("it is there still: %v", err)
 		}
@@ -209,7 +210,7 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 				}
 			}
 		}
-		b.did("row removed", "recall", "unmake, disks too", "row gone")
+		b.did("custody", "row removed", "recall", "unmake, disks too", "row gone")
 		if err := b.node.Stop(t.Context()); err != nil {
 			t.Error(err)
 		}
@@ -256,7 +257,11 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 			if err := b.node.Remove(t.Context(), "one"); err != nil {
 				t.Errorf("%s: %v", what, err)
 			}
-			b.did("row removed", one.did, "row gone")
+			did := []string{"row removed", one.did, "row gone"}
+			if one.home.State == store.Barred { // Its keyring may be the last, and be known as none.
+				did = append([]string{"custody"}, did...)
+			}
+			b.did(did...)
 		})
 	}
 	for state, says := range map[store.State]string{store.Moving: errMoving.Error()} {
@@ -497,7 +502,7 @@ func TestAHomeThatIsNotMadeWholeIsInNobodysWay(t *testing.T) {
 		if err := b.node.Remove(t.Context(), "one"); err != nil {
 			t.Error(err)
 		}
-		b.did("row removed", "unmake, disks too", "row gone")
+		b.did("custody", "row removed", "unmake, disks too", "row gone")
 	})
 	// What is left of one that a transfer or a standby has is not its operator's to take
 	// away, nor what its programs keep: whose those are is another node's to say.
@@ -507,8 +512,30 @@ func TestAHomeThatIsNotMadeWholeIsInNobodysWay(t *testing.T) {
 		if err := b.node.Remove(t.Context(), "one"); err == nil {
 			t.Error("it was removed")
 		}
-		b.did("row removed")
+		b.did("custody", "row removed")
 	})
+}
+
+// A keyring that is whole, and that no teller serves by since its import was cut off, may be the last that
+// opens the home. Its operator is told so before it goes, however the home stands here, and also where that
+// import could be done again: whoever removes the home was not told that it could. By their second word it
+// goes, as it does once another node has said that it has the home.
+func TestAKeyringThatMayBeTheLastGoesByASecondWord(t *testing.T) {
+	for _, state := range []store.State{store.Barred, store.Removed} {
+		synctest.Test(t, func(t *testing.T) {
+			b := with(t, []store.Home{{ID: "one", Host: host, State: state}}, lives)
+			b.machine.custody = func(context.Context, string) error { return &CutOff{} }
+			if err := b.node.Remove(t.Context(), "one"); !errors.Is(err, ErrLast) || !strings.Contains(err.Error(), "deletes a keyring") || !strings.Contains(err.Error(), "node unbar") {
+				t.Errorf("it is told %v", err)
+			}
+			b.did("custody")
+			b.is(state)
+			if err := b.node.RemoveLast(t.Context(), "one"); err != nil {
+				t.Error(err)
+			}
+			b.did("row removed", "unmake, disks too", "row gone")
+		})
+	}
 }
 
 // An engine that answers nobody has nobody wait for ever, a node that stops
@@ -916,7 +943,7 @@ func TestOneHomeHoldsUpNoOtherAsAllAreDeclared(t *testing.T) {
 			return "rst_" + home.ID, nil
 		}
 		is, err := b.node.Unbar(t.Context())
-		if want := []Declared{{"2", "rst_2"}, {"4", "rst_4"}, {"5", "rst_5"}}; !slices.Equal(is.Declared, want) || !slices.Equal(is.Keyless, []string{"1"}) {
+		if want := []Declared{{"2", "rst_2"}, {"4", "rst_4"}, {"5", "rst_5"}}; !slices.Equal(is.Declared, want) || !slices.Equal(is.Keyless, []string{"1"}) || is.CutOff != nil || is.Fetched != nil {
 			t.Errorf("%+v", is)
 		}
 		if err == nil || err.Error() != "3: it is damaged" {
@@ -938,6 +965,125 @@ func TestOneHomeHoldsUpNoOtherAsAllAreDeclared(t *testing.T) {
 			t.Errorf("%+v, %v, asked %d times", is, err, times)
 		}
 	})
+}
+
+// Of a home that is this node's by its claim, and whose import was cut off, the restore is declared once that
+// is done again, by the one command that is typed for any home. Where it cannot be, the home stays barred, and
+// is told as one whose keyring is here: beside the others, or by its name.
+func TestAnImportThatWasCutOffIsOverAsTheRestoreIsDeclared(t *testing.T) {
+	for name, over := range map[string]error{"it is done again": nil, "what it came by is not here": &CutOff{Why: "it is lost"}} {
+		for _, named := range [][]string{nil, {"one"}} {
+			t.Run(fmt.Sprintf("%s, by its name: %t", name, named != nil), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					b := with(t, []store.Home{{ID: "one", Host: host, State: store.Barred, Held: true, Replicated: true}}, lives)
+					b.machine.whose = func(store.Home) (restored.Is, error) {
+						return restored.Is{What: restored.Ours, Claimed: true}, nil
+					}
+					b.machine.custody = func(_ context.Context, what string) error {
+						if what == "custody" {
+							return &CutOff{}
+						}
+						return over
+					}
+					b.machine.asks = func(context.Context, store.Home) (string, error) { return "rst_1", nil }
+					is, err := b.node.Unbar(t.Context(), named...)
+					if over == nil {
+						if err != nil || !slices.Equal(is.Declared, []Declared{{"one", "rst_1"}}) {
+							t.Errorf("%+v, %v", is, err)
+						}
+						b.did("custody", "finishes", "declare", "row declared")
+						b.is(store.Closed)
+						return
+					}
+					b.is(store.Barred)
+					said := ""
+					switch {
+					case named != nil && err != nil:
+						said = err.Error()
+					case named == nil && err == nil && len(is.CutOff) == 1 && is.CutOff[0].Home == "one":
+						said = is.CutOff[0].Why
+					}
+					if !strings.Contains(said, "the keyring of the home is here, and may be the last") || !strings.Contains(said, "it is lost") || strings.Contains(said, "nothing that opens the home is here") || is.Declared != nil || is.Keyless != nil {
+						t.Errorf("%+v, %v", is, err)
+					}
+				})
+			})
+		}
+	}
+}
+
+// The import is done again and is cut off once more, as where the disk is full. Its operator reads that, and not
+// that the home has no file here, which is so of every one that has yet to open: what they would do about that
+// is to remove it. Nor is a restore declared where a file is here: a home that is closed goes by one word, and
+// its keyring may be the last.
+func TestAnImportThatIsCutOffAgainIsWhyNoRestoreIsDeclared(t *testing.T) {
+	for _, lacks := range []bool{true, false} {
+		for _, named := range [][]string{nil, {"one"}} {
+			synctest.Test(t, func(t *testing.T) {
+				b := with(t, []store.Home{{ID: "one", Host: host, State: store.Barred, Held: true, Replicated: true}}, lives)
+				b.machine.lacks = lacks
+				b.machine.whose = func(store.Home) (restored.Is, error) {
+					return restored.Is{What: restored.Ours, Claimed: true}, nil
+				}
+				b.machine.custody = func(_ context.Context, what string) error {
+					if what == "custody" {
+						return &CutOff{}
+					}
+					return fmt.Errorf("%w: the disk is full", errUnfinished)
+				}
+				b.machine.asks = func(context.Context, store.Home) (string, error) {
+					if lacks {
+						return "", errors.New("there is no home in the folder")
+					}
+					return "rst_1", nil
+				}
+				is, err := b.node.Unbar(t.Context(), named...)
+				if !errors.Is(err, errUnfinished) || !strings.Contains(err.Error(), "the disk is full") || is.Declared != nil || is.Fetched != nil {
+					t.Errorf("without a file: %t: %+v, %v", lacks, is, err)
+				}
+				b.did("custody", "finishes")
+				b.is(store.Barred)
+			})
+		}
+	}
+}
+
+// A home that is this node's by its claim, and that its teller can open, has no file here that a restore could
+// be declared of, as where it came since the backup. It opens by what the object storage has of it, and no
+// restore of it is declared. One without its keys is not opened so, nor one that is in no object storage.
+func TestAHomeWithNoFileHereIsFetchedAndNotDeclared(t *testing.T) {
+	for name, one := range map[string]struct {
+		claimed bool
+		keys    error
+		fetched bool
+	}{"its teller has its keys": {true, nil, true}, "its teller has none": {true, ErrKeyless, false}, "it was here alone": {false, nil, false}} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b := with(t, []store.Home{{ID: "one", Host: host, State: store.Barred, Held: true, Replicated: one.claimed}}, lives)
+				b.machine.lacks = true
+				b.machine.whose = func(store.Home) (restored.Is, error) {
+					return restored.Is{What: restored.Ours, Claimed: one.claimed}, nil
+				}
+				b.machine.custody = func(context.Context, string) error { return one.keys }
+				b.machine.asks = func(context.Context, store.Home) (string, error) {
+					return "", errors.New("there is no home in the folder")
+				}
+				is, err := b.node.Unbar(t.Context())
+				if (err == nil) != one.claimed || slices.Equal(is.Fetched, []string{"one"}) != one.fetched || is.Declared != nil {
+					t.Errorf("%+v, %v", is, err)
+				}
+				if !one.fetched {
+					b.is(store.Barred)
+					return
+				}
+				b.is(store.Closed)
+				b.enter().Leave()
+				if err := b.node.Stop(t.Context()); err != nil {
+					t.Error(err)
+				}
+			})
+		})
+	}
 }
 
 // The files of a home that comes back are taken away first where a restore of them was declared,

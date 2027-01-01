@@ -53,7 +53,7 @@
     }},
     {"pins": "The machine and the link", "awaited_by": ["crates/cyfrd", "crates/prima"], "files": {
       "access": ["scripts/ci"],
-      "link": ["crates/emissary", "crates/prima"],
+      "link": ["crates/emissary", "crates/prima", "web/prism/app"],
       "release_manifest": ["scripts/release", "web/prism/kernel"],
       "restore_barrier": ["crates/cyfrd"]
     }},

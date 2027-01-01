@@ -11,12 +11,13 @@ import { type View, button, el, focuses, sure } from "./dom.ts";
 import type { FileAcceptAnswer, FileOffersAnswer } from "./gen/file.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { type Asks, drawn } from "./markdown.ts";
-import { Choices, type Ground, type Listing, Page, Rows, bytes, part, picker, pill, row, when } from "./parts.ts";
+import { Choices, type Ground, type Listing, Page, Rows, bytes, part, picker, pickers, pill, row, when } from "./parts.ts";
+import { nothingYet } from "./nothing.ts";
+import type { Puts } from "./places.ts";
 import { SHOWN, there } from "./there.ts";
 import { why } from "./thread.ts";
 import { seated, sharedChoices } from "./threads.ts";
-import { byWords } from "../../shared/src/lists.ts";
-import { quoted } from "../../shared/src/names.ts";
+import { type Choice, quoted } from "../../shared/src/names.ts";
 
 /** Where a person's files begin. */
 export const ROOT = "data/";
@@ -28,14 +29,37 @@ const PIECE = 180_000;
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/", path.length - 2) + 1);
 const parentOf = (path: string) => path.slice(0, path.lastIndexOf("/", path.length - 2) + 1);
 
-export function files(ground: Ground, at = ROOT): View {
-  return at.endsWith("/") ? folder(ground, at) : file(ground, at);
+/** The most files that are listed to choose from, and the most often that a folder is read for them. */
+const [MOST, READS] = [1_000, 50];
+
+export function files(ground: Ground, at = ROOT, puts?: Puts): View {
+  return at.endsWith("/") ? folder(ground, at, puts) : file(ground, at);
 }
 
-function folder(ground: Ground, at: string): View {
+/** The files in `folder` and in the folders of it, the nearest first, and whether those are all. */
+async function under(kernel: Kernel, folder: string): Promise<{ paths: string[]; isAll: boolean }> {
+  const paths: string[] = [];
+  const folders = [folder];
+  let reads = 0;
+  // Those that are found on the way are read after those that are nearer.
+  for (const at of folders) {
+    for (let after: string | undefined, more = true; more; more = after !== undefined) {
+      if (paths.length >= MOST || reads++ === READS) return { paths, isAll: false };
+      const { files } = await kernel.call("file.list", { folder: at, ...(after ? { after } : {}) });
+      for (const listed of files.files) {
+        if ("folder" in listed) folders.push(`${at}${listed.folder}/`);
+        else paths.push(`${at}${listed.file.name}`);
+      }
+      after = files.next;
+    }
+  }
+  return { paths, isAll: true };
+}
+
+function folder(ground: Ground, at: string, puts?: Puts): View {
   const { kernel, go } = ground;
   const page = new Page(ground, "Files", "Browse your files and offer copies in shared threads.", "Put files here for your Aqua and your reagents to work with. To give somebody a copy, choose a thread you share under Offered files.");
-  const list = page.list(
+  const list: Listing = page.list(
     async (after) => {
       const { files } = await kernel.call("file.list", { folder: at, ...(after ? { after } : {}) });
       return { items: files.files, next: files.next };
@@ -73,7 +97,7 @@ function folder(ground: Ground, at: string): View {
         isLook ? button("Change in Settings", () => go({ page: "settings", section: "appearance" })) : page.act("file.delete", { path, seen: revision }, again),
       );
     },
-    "This folder is empty.",
+    () => (at === ROOT ? nothingYet("No files yet", "Put some here for your Aqua and your reagents to work with. What they make for you is kept here too.", button("Put files here", () => put.click(), { class: "primary" })) : "This folder is empty."),
     (listed) => ("folder" in listed ? [`${listed.folder}/`, `${listed.folder}/`] : [listed.file.name, listed.file.name]),
   );
   /** What is at `path`. What is no text, or too long, is not shown: it says what it is, and is downloaded to be looked at. `anew` asks once more, about what is there by then. */
@@ -136,14 +160,16 @@ function folder(ground: Ground, at: string): View {
     page.feedback("");
     for (const file of files) {
       try {
-        if (!(await write(kernel, file))) await asks(file);
+        if (await write(kernel, file)) file.placed?.();
+        else await asks(file);
       } catch (error) {
         fails(file, error);
       }
     }
-    if (!left.signal.aborted) await list.again();
+    if (left.signal.aborted) return;
+    await Promise.all([list.again(), offered.again()]);
   };
-  const put = button("Put files here", async () => {
+  const put: HTMLButtonElement = button("Put files here", async () => {
     put.disabled = true;
     // A question about a page that was left is about nothing any more: it is taken back.
     const chosen = await page.does(() => kernel.pick({ accept: [], many: true }, left.signal), "Files could not be picked.");
@@ -151,6 +177,7 @@ function folder(ground: Ground, at: string): View {
     put.disabled = false;
   }, { class: "primary" });
   page.actions(put);
+  const offered = offers(ground, page, at, list, puts?.thread);
   page.add(
     el(
       "div",
@@ -176,9 +203,23 @@ function folder(ground: Ground, at: string): View {
           page.form("file.move", [{ name: "path", value: at }, { name: "to", value: at }], ({ path, to }) => ({ path, to }), () => list.again(), "Move or rename", undefined, { of: () => at }),
         ),
       ),
-      offers(ground, page, at, list),
+      offered.element,
     ),
   );
+  if (puts) {
+    const { files, thread } = puts;
+    const [them, are, it] = files.length === 1 ? [quoted(files[0]?.name ?? ""), "is", "it"] : [`${files.length} files`, "are", "them"];
+    let there = 0;
+    put.disabled = true;
+    void place(...files.map(({ name, bytes }) => {
+      const path = `${at}${name}`;
+      return { name, path, content: new Uint8Array(bytes), seen: 0, isPart: false, placed: () => (there++, offered.chooses(path)) };
+    })).finally(() => {
+      put.disabled = false;
+      if (there === files.length) page.feedback(`${them} ${are} in Files.${thread === undefined ? "" : ` Offer ${it} under Offered files.`}`);
+    });
+    page.feedback(`Putting ${them} in Files…`);
+  }
   return { element: page.element, anew: () => page.anew(), end: () => left.abort() };
 }
 
@@ -222,6 +263,8 @@ interface Placed {
   seen: number;
   /** What is there is a beginning of it. */
   isPart: boolean;
+  /** Told once all of it is there. */
+  placed?: () => void;
 }
 
 /** Writes `file` a piece behind the other, each behind the one this very upload wrote. Resolves to whether all of it is there: where it is not, what is there is another than was seen. */
@@ -241,10 +284,13 @@ async function write(kernel: Kernel, file: Placed): Promise<boolean> {
   return true;
 }
 
-/** What `whole`, the bytes of the file at `path`, looks like: its picture, its Markdown or its text. */
+/** What `whole`, the bytes of the file at `path`, looks like: its picture, its Markdown or its text. What is called a picture and is none is what else it is. */
 export function preview(whole: Uint8Array<ArrayBuffer>, path: string, pictures: Pictures, asks: Asks): HTMLElement[] {
   const type = pictureType(path);
-  if (type) return [pictures.show(whole, type, nameOf(path))];
+  return type ? [pictures.show(whole, type, nameOf(path), () => asText(whole, path, asks))] : asText(whole, path, asks);
+}
+
+function asText(whole: Uint8Array<ArrayBuffer>, path: string, asks: Asks): HTMLElement[] {
   const text = textOf(whole);
   if (text === undefined) return [el("p", {}, "It is no text and no picture this page shows.")];
   if (!/\.(?:md|markdown)$/i.test(path)) return [el("pre", {}, text)];
@@ -295,23 +341,25 @@ function file(ground: Ground, path: string): View {
 
 type Offers = Extract<FileOffersAnswer, { offers: unknown }>["offers"]["offers"];
 
-/** Copies offered in a shared thread: to someone, and to this person, who has them put in the folder `at`, whose list is `here`. */
-function offers(ground: Ground, page: Page, at: string, here: Listing): HTMLElement {
+/** What the list of offers does not show, and where that is. */
+const SENT = "Files sent with a message are not listed here: they are in the thread itself.";
+
+/** Copies offered in a shared thread: to someone, and to this person, who has them put in the folder `at`, whose list is `here`. The thread is chosen already where it is `named`. */
+function offers(ground: Ground, page: Page, at: string, here: Listing, named?: string): { element: HTMLElement; again(): Promise<void>; chooses(path: string): void } {
   const { kernel, people, go } = ground;
   const threads = new Choices("You share no threads.");
-  const whom = new Choices("Nobody else sits in this thread.", { ofPeople: true });
-  const thread = picker("Shared thread", threads, {
-    chose: () => {
-      // What is still being read is of the thread that was chosen before.
-      reading++;
-      offer.hidden = thread.read() === undefined;
-      reads();
-      if (offer.hidden) return shown.replaceChildren();
-      const chosen = thread.read() as string;
-      void whom.offer(() => seated(ground, chosen));
-      return read();
-    },
-  });
+  const whom = new Choices("Nobody else sits in this thread.", { ofPeople: true, takesOnly: true });
+  const selects = () => {
+    // What is still being read is of the thread that was chosen before.
+    reading++;
+    offer.hidden = thread.read() === undefined;
+    reads();
+    if (offer.hidden) return shown.replaceChildren();
+    const chosen = thread.read() as string;
+    void whom.offer(() => seated(ground, chosen));
+    return read();
+  };
+  const thread = picker("Shared thread", threads, { ...(named !== undefined && { value: named }), chose: selects });
   /** The thread that is chosen, whole: a narrow list shows the beginning alone, which another may have too. */
   const whole = el("p", { class: "quiet" });
   const reads = () => void (whole.textContent = threads.now.find(([of]) => of === thread.read())?.[1] ?? "");
@@ -354,7 +402,8 @@ function offers(ground: Ground, page: Page, at: string, here: Listing): HTMLElem
       found.push(...answer.offers.offers);
       before = answer.offers.next;
     }
-    if (found.length === 0) return shown.replaceChildren(el("p", { class: "quiet", role: "status" }, "No files are offered in this thread."));
+    // Offered and sent are two things: whoever looks here for what was sent with a message is told where that is.
+    if (found.length === 0) return shown.replaceChildren(el("p", { class: "quiet", role: "status" }, "No copy of a file was offered to you or by you in this thread. ", SENT), button("Open the thread", () => go({ page: "thread", thread: chosen })));
     const rows = new Rows<Offers[number]>(shown, ({ offer, from, to, state, expires_at }, what) => {
       const open = state === "offered";
       const mine = from === people.me?.person;
@@ -363,10 +412,35 @@ function offers(ground: Ground, page: Page, at: string, here: Listing): HTMLElem
     }, ({ offer, files }) => [offer, files.map(({ name, size }) => `${name} (${bytes(size)})`).join(", ")]);
     rows.set(found);
   };
-  const offer = page.form("file.offer", [{ name: "to", kind: "pick", choices: whom }, { name: "files", value: at }], ({ to, files }) => ({ thread: thread.read() as string, to, files: byWords.read(files) }), async () => {
+  // Nobody types a path: whoever offers a file chooses it of those that are here, each called as it is under the folder of all.
+  const paths = new Choices("No files are here.");
+  const more = el("span", { class: "quiet", role: "status" });
+  const put = new Set<string>();
+  const again = () => paths.again(async () => {
+    const { paths: found, isAll } = await under(kernel, at);
+    more.textContent = isAll ? "" : "There are more files here than are listed. Open a folder of them first, and offer them from there.";
+    return [...new Set([...put, ...found])].map((path): Choice => [path, path.slice(ROOT.length)]);
+  });
+  const chosen = pickers(words("file.offer").labels.files ?? "Files", paths);
+  const offer = page.form("file.offer", [
+    { name: "to", kind: "pick", choices: whom },
+    { name: "files", make: () => ({ ...chosen, element: el("span", {}, chosen.element, more), read: () => (chosen.read().length > 0 ? chosen.read() : undefined) }) },
+  ], ({ to, files }) => ({ thread: thread.read() as string, to, files }), async () => {
     await read();
     page.feedback("Offered.");
-  }, "Offer files to someone");
+  }, "Offer files to someone") as HTMLElement as HTMLDetailsElement;
+  offer.addEventListener("toggle", () => void (offer.open && again()));
   offer.hidden = true;
-  return part("Offered files", el("p", { class: "quiet" }, "Choose a shared thread to see the files offered in it, or to offer some."), thread.element, whole, shown, offer);
+  if (named !== undefined) {
+    void selects();
+    offer.open = true;
+  }
+  return {
+    element: part("Offered files", el("p", { class: "quiet" }, `Choose a shared thread to see the copies of files offered to you or by you in it, or to offer some. ${SENT}`), thread.element, whole, shown, offer),
+    again: async () => void (offer.open && (await again())),
+    chooses(path) {
+      put.add(path);
+      chosen.choose(path);
+    },
+  };
 }

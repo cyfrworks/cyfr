@@ -15,14 +15,14 @@ use prism_host::keys::{CardFace, Presence as _, PresenceError};
 use prism_host::lock::{DeviceState, Keys};
 use prism_host::outside::{Clock as _, Steady};
 use prism_host::sync::State;
-use prism_host::system::card::Card;
+use prism_host::system::card::{AnsweredOn, Card, On, Verdict};
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
 use prism_host::system::page::{
-    Fact, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note, Notice, Page,
-    SignInAct, SignInPage, Submit, UpdatePage,
+    Fact, Going, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note, Notice,
+    Over, Page, SignInAct, SignInPage, Submit, UpdatePage,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
-use prism_host::system::{Act, Asked, DECISION_MS, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES};
+use prism_host::system::{Act, Asked, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES, Waits};
 use prism_host::testkit::{
     FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakePresence, signed_in, wait_for,
 };
@@ -87,10 +87,17 @@ fn note(json: &Json) -> Note {
     let (name, of) = json.as_object().unwrap().iter().next().unwrap();
     let says = || string(&of["says"]);
     match name.as_str() {
-        "waits" => Note::Waits { says: says() },
+        "waits" => Note::Waits {
+            says: says(),
+            code: string(&of["code"]),
+        },
         "later" => Note::Later { says: says() },
         "untrusted" => Note::Untrusted {},
+        "elsewhere" => Note::Elsewhere { says: says() },
         "refused" => Note::Refused { says: says() },
+        "unreached" => Note::Unreached {},
+        "unrelayed" => Note::Unrelayed {},
+        "not_this_time" => Note::NotThisTime {},
         "ended" => Note::Ended {},
         "no_home" => Note::NoHome {},
         "other_directory" => Note::OtherDirectory {},
@@ -110,12 +117,19 @@ fn page_of(json: &Json) -> Page {
                 home: string(&it["home"]),
                 name: string(&it["name"]),
                 origin: string(&it["origin"]),
+                by_link: it.get("by_link").is_some(),
                 state: state(&it["state"]),
                 note: it.get("note").map(note),
                 waiting: spelled(&it["waiting"]),
                 shown: it["shown"].as_bool().unwrap(),
             }),
             account: json.get("account").map(account),
+            adding: json.get("adding").map(|it| Going {
+                home: it.get("home").map(string),
+                name: it.get("name").map(string),
+                by_link: it.get("by_link").is_some(),
+                note: it.get("note").map(note),
+            }),
         },
         "update" => {
             let names = |name: &str| each(&json[name], string);
@@ -127,12 +141,14 @@ fn page_of(json: &Json) -> Page {
                     older: names("older"),
                     unknown: names("unknown"),
                     why: json["why"].as_str().map(str::to_owned),
+                    notes: string(&json["notes"]),
                 },
                 "fetching" => UpdatePage::Fetching { newer },
                 "installing" => UpdatePage::Installing { newer },
                 "fetched" => UpdatePage::Fetched {
                     newer,
                     command: string(&json["command"]),
+                    copied: json.get("copied").is_some(),
                 },
                 other => panic!("{other}"),
             })
@@ -162,16 +178,36 @@ fn page_of(json: &Json) -> Page {
             later: json.get("later").is_some_and(|it| it == true),
         },
         "notice" => Page::Notice(match text(&json["notice"]) {
-            "card" => Notice::Card {
+            "card" => Notice::Card(Box::new(Over {
                 title: string(&json["title"]),
                 why: WHYS
                     .into_iter()
                     .find(|why| serde_json::to_value(why).unwrap() == json["why"])
                     .expect("a card ends so"),
-            },
+                verdict: json
+                    .get("verdict")
+                    .map(|it| Verdict::parse(text(it)).unwrap()),
+                answered_on: json.get("answered_on").map(|it| {
+                    let on = AnsweredOn {
+                        kind: match text(&it["kind"]) {
+                            "device" => On::Device,
+                            "browser" => On::Browser,
+                            "chat" => On::Chat,
+                            other => panic!("{other}"),
+                        },
+                        name: string(&it["name"]),
+                    };
+                    Box::new(on)
+                }),
+                undone: json.get("undone").map(string),
+            })),
             "late" => Notice::Late {
                 title: string(&json["title"]),
                 says: string(&json["says"]),
+            },
+            "lost" => Notice::Lost {
+                title: string(&json["title"]),
+                again: json["again"].as_bool().unwrap(),
             },
             "undone" => Notice::Undone {
                 title: string(&json["title"]),
@@ -179,6 +215,9 @@ fn page_of(json: &Json) -> Page {
             },
             "not_finished" => Notice::NotFinished,
             "not_kept" => Notice::NotKept,
+            "updated" => Notice::Updated {
+                version: string(&json["version"]),
+            },
             other => panic!("{other}"),
         }),
         "form" => Page::Form(Box::new(form::Shown {
@@ -229,6 +268,7 @@ fn submit_json(submit: &Submit) -> Json {
             HomesAct::Remove { home } => json!({"remove": {"home": home.as_str()}}),
             HomesAct::Browse { home } => json!({"browse": {"home": home.as_str()}}),
             HomesAct::Unlock => json!({"unlock": {}}),
+            HomesAct::Stop => json!({"stop": {}}),
             HomesAct::Guide => json!({"guide": {}}),
             HomesAct::SignOut => json!({"sign_out": {}}),
         }}),
@@ -298,7 +338,6 @@ fn a_host_counts_as_the_vector_says() {
     let limits = vectors.section("limits");
     let counts = json!({
         "guard_ms": GUARD_MS,
-        "decision_ms": DECISION_MS,
         "token_bytes": TOKEN_BYTES,
         "name_chars": MAX_NAME_CHARS,
         "address_chars": MAX_ADDRESS_CHARS,
@@ -368,6 +407,7 @@ fn what_was_typed_and_a_token_are_never_printed() {
         let showing = Showing {
             token: TOKEN.to_owned(),
             seq: 1,
+            rests: false,
             home: None,
         };
         let mut desk = Desk::new(&vectors());
@@ -612,7 +652,7 @@ impl Desk {
     }
 
     fn happens(&mut self, step: &'static Json) -> Vec<Act> {
-        const HAPPENS: [&str; 16] = [
+        const HAPPENS: [&str; 18] = [
             "card",
             "page",
             "ask",
@@ -624,7 +664,9 @@ impl Desk {
             "resumes",
             "own",
             "presence",
+            "reaches",
             "locks",
+            "leaves",
             "over",
             "answers",
             "changes",
@@ -685,18 +727,32 @@ impl Desk {
             ("own", card) => {
                 let home = Home::parse(text(&step["home"])).unwrap();
                 let card = CardId::parse(text(card)).unwrap();
-                let again = step.get("again").is_some();
-                self.surface.own(&home, card, again, now)
+                let waits = Waits {
+                    again: step.get("again").is_some(),
+                    filled: step.get("filled").is_some(),
+                };
+                self.surface.own(&home, card, waits, now)
             }
             ("presence", presence) => self.decided(presence),
+            ("reaches", is) => {
+                let home = Home::parse(text(&step["home"])).unwrap();
+                self.surface.reaches(&home, is.as_bool().unwrap(), now)
+            }
             ("locks", _) => {
                 self.watch.enter(DeviceState::Locked);
                 assert!(!self.keys.is_unlocked());
-                self.surface.locked(now)
+                let mut acts = self.surface.locked(true, now);
+                acts.extend(self.surface.undecided(now));
+                acts
+            }
+            ("leaves", stays) => {
+                let told = self.surface.leaves(self.instance, now);
+                assert_eq!(told.is_some(), stays.as_bool().unwrap());
+                told.unwrap_or_default()
             }
             ("over", home) => {
                 let home = Home::parse(text(home)).unwrap();
-                self.surface.over(&home, now)
+                self.surface.over(&home, step.get("ends").is_none(), now)
             }
             (_, _) => self.surface.withdraw(self.number, now),
         }

@@ -88,7 +88,7 @@ func TestRegionKeptThatTheMapLacksFailsTheStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.RegionFile = path
-	cfg.DERPMap = relay(t)
+	cfg.DERPMap, _ = relay(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	svc, err := Start(ctx, cfg)
@@ -176,11 +176,19 @@ func TestAStartWithoutAMapRunsByTheOneKept(t *testing.T) {
 
 	// A map that is one takes the kept one's place, though it has the region no
 	// more: that is then gone for a start that is given none, too.
-	other := says(spelled(&tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{2: {RegionID: 2, RegionCode: "other", Nodes: gave.Regions[1].Nodes}}}))
+	regions := map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{2: {RegionID: 2, RegionCode: "other", Nodes: gave.Regions[1].Nodes}}
+	other := says(spelled(&tailcfg.DERPMap{Regions: regions}))
+	regions[1] = &tailcfg.DERPRegion{RegionID: 1, RegionCode: "test"}
+	empty := says(spelled(&tailcfg.DERPMap{Regions: regions}))
 	for _, now := range []struct {
 		when  string
 		gives func(http.ResponseWriter)
-	}{{"given a map without the region", other}, {"given none after it", away}} {
+		why   string
+	}{
+		{"given a map without the region", other, "no such region exists"},
+		{"given none after it", away, "no such region exists"},
+		{"given a map with no relay in the region", empty, "it has no relay"},
+	} {
 		gives.Store(&now.gives)
 		cfg := first.cfg
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -190,7 +198,7 @@ func TestAStartWithoutAMapRunsByTheOneKept(t *testing.T) {
 			svc.Close()
 			t.Fatalf("%s, the service started on region %d", now.when, svc.Region())
 		}
-		if !strings.Contains(err.Error(), "choose the relay region") || !strings.Contains(err.Error(), "no such region exists") {
+		if !strings.Contains(err.Error(), "choose the relay region") || !strings.Contains(err.Error(), now.why) {
 			t.Errorf("%s, the start failed with %v", now.when, err)
 		}
 	}

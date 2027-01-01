@@ -95,6 +95,8 @@
     "session.end": {"additionalProperties":false,"properties":{"session":{"maxLength":40,"minLength":40,"pattern":"^(?:ses)_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$","type":"string"}},"required":["session"],"type":"object"},
     "session.list": {"additionalProperties":false,"properties":{"after":{"maxLength":71,"minLength":1,"type":"string"}},"required":[],"type":"object"},
     "session.lock": {"additionalProperties":false,"properties":{"proof":{"maxDocumentBytes":4096,"type":"object"}},"required":["proof"],"type":"object"},
+    "session.revoke": {"additionalProperties":false,"properties":{"session":{"maxLength":40,"minLength":40,"pattern":"^(?:ses)_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$","type":"string"}},"required":["session"],"type":"object"},
+    "session.revoke_others": {"additionalProperties":false,"properties":{},"required":[],"type":"object"},
     "session.unlock": {"additionalProperties":false,"properties":{"proof":{"maxDocumentBytes":4096,"type":"object"}},"required":[],"type":"object"},
     "settings.get": {"additionalProperties":false,"properties":{},"required":[],"type":"object"},
     "settings.update": {"additionalProperties":false,"properties":{"caps":{"additionalProperties":false,"properties":{"athanor_bytes":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"pairs_per_person":{"maximum":1000000,"minimum":0,"type":"integer"},"seats_per_thread":{"maximum":1000000,"minimum":2,"type":"integer"},"shared_threads_made":{"maximum":1000000,"minimum":0,"type":"integer"}},"required":[],"type":"object"},"revision":{"maximum":9007199254740991,"minimum":0,"type":"integer"}},"required":["caps","revision"],"type":"object"},
