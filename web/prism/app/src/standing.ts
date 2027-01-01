@@ -89,15 +89,24 @@ export interface Course {
   readonly acts?: number | undefined;
   /** It is to be asked once more, as soon as nothing goes on with it. */
   readonly isOwed: boolean;
-  /** The models it listed, or none, once the asking of this number came back. They go with how it stood: where it was asked that again since, they are of before. */
-  /** Whether it answered one of the crew, as far as the home said since it may have become another, and the asking for that which goes on. */
+  /** Of one that cannot say whether it is signed in, and of no other: whether it answered one of the crew, as far as the home said since it may have become another, and the asking for that which goes on. */
   readonly isAnswered?: boolean | undefined;
   readonly crew?: number | undefined;
+  /** The models it listed, or none, once the asking of this number came back. They go with how it stood: where it was asked that again since, they are of before. */
   readonly models?: { readonly asked: number; readonly lists?: Models | "none" | undefined; readonly isOld?: boolean } | undefined;
 }
 
 /** One of which nothing is known but that it is there. */
 export const listedAt = (revision: number): Course => ({ revision, isOwed: false });
+
+/** Has it stand so from here on. What the crew said is of the state it was said of: it goes with that, and with the version. */
+function standingAs(is: Course, stands: NonNullable<Course["stands"]>): Course {
+  const isSame = is.stands?.state === stands.state && is.stands.version === stands.version;
+  return { ...is, stands, ...(!(isSame && stands.state === "unknown") && { isAnswered: undefined, crew: undefined }) };
+}
+
+/** Nothing goes on with it, and nothing is to be asked of it: what is known of it is how it stands. */
+export const isAtRest = ({ looks, acts, crew, isOwed }: Course): boolean => looks === undefined && acts === undefined && crew === undefined && !isOwed;
 
 export function after(is: Course, step: Step): Course {
   // It may have become another: what was asked before counts for nothing, and it is asked anew.
@@ -109,19 +118,20 @@ export function after(is: Course, step: Step): Course {
   if ("looks" in step) return { ...is, looks: step.looks, isOwed: false };
   if ("acts" in step) return { ...is, ...anew, acts: step.acts, came: undefined };
   if ("did" in step) return step.did === is.acts ? { ...is, ...anew, acts: undefined, came: step.came } : is;
-  if ("crew" in step) return { ...is, crew: step.crew };
+  if ("crew" in step) return is.stands?.state === "unknown" ? { ...is, crew: step.crew } : is;
   if ("heard" in step) return step.heard === is.crew ? { ...is, crew: undefined, isAnswered: step.isAnswered ?? is.isAnswered } : is;
   if ("asks" in step) return { ...is, models: { ...is.models, asked: step.asks, isOld: is.models?.lists !== undefined } };
   if ("named" in step) {
     if (step.named !== is.models?.asked) return is;
     const { models, why } = step;
     // Asked for its models it may say what it could not as it was asked whether it is signed in.
-    const stands = why && is.stands?.state === "unknown" ? { ...is.stands, ...why } : is.stands;
-    return { ...is, stands, models: { asked: step.named, lists: models ?? "none" } };
+    const now = why && is.stands?.state === "unknown" ? standingAs(is, { ...is.stands, ...why }) : is;
+    return { ...now, models: { asked: step.named, lists: models ?? "none" } };
   }
   if (step.saw !== is.looks) return is;
   const { as } = step;
-  if (!as) return { ...is, looks: undefined };
+  // Nobody could ask it: it is to be asked still.
+  if (!as) return { ...is, looks: undefined, isOwed: true };
   const { stands, at, revision } = as;
   // It may be a later one than the list had: that is another program. Of an earlier one nothing is heard here any more, once the list has a later.
   const now = revision > is.revision ? after(is, { listed: revision }) : is;
@@ -129,7 +139,7 @@ export function after(is: Course, step: Step): Course {
   const { models } = now;
   const isSame = now.stands?.state === stands.state && now.stands.version === stands.version;
   const old = isSame && models?.lists !== undefined ? { ...models, isOld: true } : undefined;
-  return { ...now, stands: { ...stands, at }, looks: undefined, isOwed: is.isOwed, models: models && models.asked > step.saw ? models : old };
+  return { ...standingAs(now, { ...stands, at }), looks: undefined, isOwed: is.isOwed, models: models && models.asked > step.saw ? models : old };
 }
 
 /** How long what a program said is taken for how it stands: a sign-in may end at its maker's at any time. What its person has still to do for it they may have done elsewhere since. */

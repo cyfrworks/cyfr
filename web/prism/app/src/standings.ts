@@ -9,7 +9,8 @@
 
 import type { Program, ProgramInstallAnswer } from "./gen/program.ts";
 import { type Kernel, Refused } from "./kernel.ts";
-import { type Course, type Models, type Standing, type Step, after, cameOf, isStale, listedAt, standingOf, standsBy, unansweredBy } from "./standing.ts";
+import { isAquas } from "./known.ts";
+import { type Course, type Models, type Standing, type Step, after, cameOf, isAtRest, isStale, listedAt, standingOf, standsBy, unansweredBy } from "./standing.ts";
 import { why } from "./thread.ts";
 
 /** Why no program runs on a CYFR at all: nothing that runs them answers. */
@@ -44,6 +45,9 @@ export class Standings {
   readonly #programs = new Map<Name, Program>();
   /** In which order they are asked. */
   #order: Name[] = [];
+  /** The terminals that stood open as the list was read last, each with its program, and those that are known to have ended. */
+  #open = new Map<string, Name>();
+  readonly #over = new Set<string>();
   /** Looks, acts and askings are counted on, whatever is forgotten: none has the number of another. */
   #nth = 0;
   #isLooking = false;
@@ -77,6 +81,9 @@ export class Standings {
     const there = new Set(all.map(({ program }) => program));
     for (const name of [...this.#courses.keys()]) if (!there.has(name)) this.#forgets(name);
     for (const program of all) this.#has(program);
+    const was = this.#open;
+    this.#open = new Map(all.flatMap(({ program, sessions }) => sessions.filter(({ way }) => way === "terminal").map(({ session }) => [session, program] as const)));
+    for (const [session, name] of was) if (!this.#open.has(session)) void this.ended(name, session);
     this.#tells();
   }
 
@@ -107,7 +114,33 @@ export class Standings {
       this.#step(program.program, { changed: true, isBare });
     }
     this.asks(programs);
-    await Promise.all(programs.map(({ program }) => new Promise<void>((done) => (this.#waits.push({ name: program, done }), this.#rests()))));
+    await Promise.all(programs.map(({ program }) => this.#asked(program)));
+  }
+  /**
+   * The terminal `session` of the program called `name` ended. Every end goes through here: one that its program made, one
+   * that is made on a page, and one in another window, which the list tells by having it no more. Whoever was there may have
+   * signed in or out, or installed it: it is asked anew, once for each. Resolves as soon as it was, as `again` does.
+   */
+  ended(name: Name, session: string): Promise<void> {
+    if (!this.#over.has(session)) {
+      this.#over.add(session);
+      this.#step(name, { changed: true });
+      this.#begins(name);
+      void this.#works();
+    }
+    return this.#asked(name);
+  }
+  /** Something is done with `name` here: it is asked before any other after that, and whether any runs here is found out by it, where it is one that is asked. */
+  #begins(name: Name): void {
+    this.#order = [name, ...this.#order.filter((one) => one !== name)];
+    if (this.#isAskable(name)) this.#tries();
+    this.#tells();
+  }
+  #asked(name: Name): Promise<void> {
+    return new Promise((done) => {
+      this.#waits.push({ name, done });
+      this.#rests();
+    });
   }
 
   /** Installs `program`, or brings it up to date, which goes on whichever page is open. */
@@ -115,10 +148,9 @@ export class Standings {
     const { program: name } = program;
     this.#has(program);
     if (this.#courses.get(name)?.acts !== undefined) return;
+    this.#begins(name);
     const nth = ++this.#nth;
     this.#step(name, { acts: nth });
-    this.#order = [name, ...this.#order.filter((one) => one !== name)];
-    this.#tries();
     this.#tells();
     const came = await this.asItIs(program, ({ revision }) => this.#kernel.call("program.install", { program: name, seen: revision })).then(
       (answer: ProgramInstallAnswer) => (this.#ran(nth, true), "done" in answer ? undefined : cameOf(answer.not_done)),
@@ -157,7 +189,7 @@ export class Standings {
     this.#has(program);
     for (let tries = 0; tries < 3; tries++) {
       const is = this.#courses.get(name);
-      if (!is) return undefined;
+      if (!is || this.#hears.size === 0) return undefined;
       if (is.models?.lists !== undefined && !is.models.isOld) break;
       // One that is asked already says it to everybody.
       const going = this.#named.get(name);
@@ -166,17 +198,18 @@ export class Standings {
     const lists = this.#courses.get(name)?.models?.lists;
     return lists === "none" ? undefined : lists;
   }
-  /** Whether `program` listed a model as it was asked last. Where it was not since it was asked how it stands, it is now. */
+  /** Whether `program` listed a model as it was asked last. Where it was not since it was asked how it stands, it is now, unless that is still to be known. */
   listsAny(program: Program): boolean {
-    const { models } = this.#courses.get(program.program) ?? {};
-    if (!models || models.isOld) void this.models(program);
+    const is = this.#courses.get(program.program);
+    const models = is?.models;
+    if (is && isAtRest(is) && (!models || models.isOld)) void this.models(program);
     return models?.lists !== undefined && models.lists !== "none";
   }
 
-  /** Has the home say of those that cannot tell whether they are signed in which answered one of the crew. What it does not say stands as it was. */
+  /** Has the home say of those that cannot tell whether they are signed in which answered one of the crew, for as long as a page looks, and of none that is to be asked itself first. What it does not say stands as it was. */
   #hearsCrew(): void {
-    const names = [...this.#courses].filter(([, { stands }]) => stands?.state === "unknown").map(([name]) => name);
-    if (names.length === 0) return;
+    const names = [...this.#courses].filter(([, is]) => is.stands?.state === "unknown" && isAtRest({ ...is, crew: undefined })).map(([name]) => name);
+    if (names.length === 0 || this.#hears.size === 0) return;
     const nth = ++this.#nth;
     for (const name of names) this.#step(name, { crew: nth });
     void answered(this.#kernel).catch(() => undefined).then((those) => {
@@ -212,6 +245,8 @@ export class Standings {
   /** Forgets everything: it was of another session, or of the home as it ran before. What is still on its way is told to nobody. */
   forgets(): void {
     for (const name of [...this.#courses.keys()]) this.#forgets(name);
+    this.#open.clear();
+    this.#over.clear();
     this.#tries();
     this.#tells();
   }
@@ -259,9 +294,9 @@ export class Standings {
     if (nth >= this.#nowhere.asOf) this.#nowhere = { isSo: !isThere, asOf: nth };
     return !isThere;
   }
-  /** One is tried from here on, whatever was so before. */
+  /** One is tried from here on: nothing that began before says anything of that. */
   #tries(): void {
-    this.#nowhere = { isSo: false, asOf: this.#nth };
+    this.#nowhere = { isSo: false, asOf: ++this.#nth };
   }
 
   #tells(): void {
@@ -287,10 +322,10 @@ export class Standings {
       return is?.isOwed === true && is.acts === undefined && this.#isAskable(name);
     });
   }
-  /** One that keeps no folder has nothing to say: nothing of it is there to ask. */
+  /** One that no Aqua may use, or that keeps no folder, has nothing to say. */
   #isAskable(name: Name): boolean {
     const program = this.#programs.get(name);
-    return program !== undefined && "kept" in program.folder;
+    return program !== undefined && isAquas(program) && "kept" in program.folder;
   }
   async #works(): Promise<void> {
     if (this.#isLooking) return;
@@ -307,10 +342,14 @@ export class Standings {
       (answer) => (this.#ran(nth, true), "status" in answer ? { revision: answer.status.revision, stands: standsBy(answer.status) } : { revision, stands: unansweredBy(answer.unanswered) }),
       (error) => (this.#ran(nth, !isRefusedFor(error, NOWHERE)) ? undefined : { revision, stands: { state: "no_answer", why: why(error, "It couldn’t be asked.") } as const }),
     );
+    // Of one that counts for nothing any more nothing follows.
+    const isCurrent = this.#courses.get(name)?.looks === nth;
     this.#step(name, { saw: nth, as: as && { ...as, at: Date.now() } });
-    if (as?.stands.state === "unknown") this.#hearsCrew();
-    // It is another than the one that the pages have.
-    if (as && as.revision > (this.#programs.get(name)?.revision ?? Infinity)) for (const reads of this.#hears.values()) void reads();
+    if (isCurrent && as) {
+      if (as.stands.state === "unknown") this.#hearsCrew();
+      // It is another than the one that the pages have.
+      if (as.revision > (this.#programs.get(name)?.revision ?? Infinity)) for (const reads of this.#hears.values()) void reads();
+    }
     this.#tells();
   }
 }

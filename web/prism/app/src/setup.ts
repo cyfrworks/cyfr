@@ -11,7 +11,7 @@ import type { Program } from "./gen/program.ts";
 import { type Keyed, keyed } from "./keyed.ts";
 import { addsKnown, isAquas, thereOf, titleOf } from "./known.ts";
 import { type Ground, type Page, turns } from "./parts.ts";
-import { type Watched, watched } from "./session.ts";
+import { type Watched, closes as closesSession, watched } from "./session.ts";
 import { uses } from "./settings/aqua.ts";
 import { isReady, nextOf, says } from "./standing.ts";
 import { AWAY } from "./standing-view.ts";
@@ -165,7 +165,8 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
       at = undefined;
       was.shown.terminal.end();
       terminal.replaceChildren();
-      if (program && !said) void standings.again([program]);
+      // Whoever leaves it as it runs on may have signed in there too.
+      if (program && !said && !ends && !was.shown.terminal.isOver) void standings.again([program]);
     }
     draws();
     stays();
@@ -193,10 +194,9 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
     if (answer && "opened" in answer) {
       const { session } = answer.opened;
       if (isOpen && isMine()) {
-        const shown = watched(ground, page, { program: of.program, called: title, session, opened: size, over() {
-          if (at?.shown !== shown || isLeaving || !program) return;
+        const shown = watched(ground, page, { program: of.program, called: title, session, opened: size, over(asked) {
           // A sign-in that is done ends by itself: its program says so, and the steps are back.
-          void standings.again([program]).then(() => void (at?.shown === shown && isToSignIn && program && isReady(standings.of(program), program) && leaves(false, true)));
+          void asked.then(() => void (at?.shown === shown && isToSignIn && program && isReady(standings.of(program), program) && leaves(false, true)));
         } });
         at = { shown, isToSignIn };
         terminal.replaceChildren(shown.element);
@@ -204,7 +204,7 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
         shown.terminal.comes();
         return;
       }
-      if (isToSignIn) await kernel.call("program.session", { program: of.program, act: { close: { session } } }).catch(() => undefined);
+      if (isToSignIn) await closesSession(ground, (run) => run().catch(() => undefined), of.program, session);
     }
     draws();
     stays();
@@ -273,7 +273,7 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
     sign.disabled = doing === "opening";
     sign.textContent = doing === "opening" ? "Opening…" : "Sign in";
     sign.classList.toggle("primary", !isDone && state !== "unknown");
-    const unsure = state === "unknown" && !isFree ? `${title} can’t say whether it is signed in. Your Aqua’s first answer shows it.` : "";
+    const unsure = state === "unknown" && !isFree && !isAsked ? `${title} can’t say whether it is signed in. Your Aqua’s first answer shows it.` : "";
     // Free models answer without it: whoever has a provider of their own may sign in, and nobody has to.
     const isSigned = isDone && (!isFree || state === "signed_in" || state === "key");
     second.draws(isSigned ? "done" : isThere && !isFree ? "now" : "later", isFree && !isSigned ? "Optional" : isThere && is && program ? says(is, program).word : "", isThere ? trouble || (came?.says ?? unsure) : "", isThere && (!isDone || isFree) ? (state === "unsaid" ? again : sign) : undefined);
@@ -321,10 +321,10 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
     was?.shown.terminal.end();
     element.remove();
     if (!was || !program) return;
-    const of = program;
-    // Whoever looks at it next is told how it stands since.
-    if (was.isToSignIn && !was.shown.terminal.isOver && !isLeaving) void was.shown.ends().then(() => standings.again([of]));
-    else void standings.again([of]);
+    if (was.shown.terminal.isOver || isLeaving) return;
+    // Whoever looks at it next is told how it stands since, also where it runs on.
+    if (was.isToSignIn) void was.shown.ends();
+    else void standings.again([program]);
   };
   element.addEventListener("close", async () => {
     if (!isOpen) return;

@@ -35,6 +35,7 @@ function home() {
   };
 }
 const status = (program: string, is = "signed_in", revision = 1) => ({ status: { program, revision, is: "available", installs: false, updates: true, account: { is } } });
+const NOBODY = { crew: { members: [] } };
 const installing = (program: string) => ({ status: { program, revision: 1, is: "installing", installs: false, updates: false } });
 const AWAY = () => refusal("locus_unavailable", "Nothing can run just now.", "unavailable");
 
@@ -200,15 +201,24 @@ test("a program is asked for its models once, and once more after it may have be
   t.mock.method(Date, "now", () => now);
   const { standings, last, asked, stands } = home();
   const lists = (...models: string[]) => ({ models: { program: "a", revision: 1, models: models.map((model) => ({ model, name: model })) } });
+  /** It is asked how it stands, and the home says that it answered nobody. */
+  const unknown = async () => {
+    await last("program.status").says(status("a", "unknown"));
+    // Before the home said so, nobody asks it for its models: it may be known to be ready by then.
+    const times = asked().length;
+    standings.listsAny(named("a"));
+    assert.equal(asked().length, times);
+    await last("crew.list").says(NOBODY);
+  };
   standings.asks([named("a")]);
-  await last().says(status("a", "unknown"));
+  await unknown();
   assert.equal(standings.listsAny(named("a")), false);
   const both = Promise.all([standings.models(named("a")), standings.models(named("a"))]);
   const early = last("program.models");
   // Its person signs in before it answered: that was of before, and it is asked again for whoever waits.
   void standings.again([named("a")]);
   await early.says({ unanswered: { program: "a", why: "signed_out", says: "no" } });
-  await last("program.status").says(status("a", "unknown"));
+  await unknown();
   assert.equal(stands(named("a"))?.[0], "unknown");
   await last("program.models").says(lists("opus"));
   assert.deepEqual((await both).map((one) => one?.models.length), [1, 1]);
@@ -216,12 +226,12 @@ test("a program is asked for its models once, and once more after it may have be
   assert.deepEqual([standings.listsAny(named("a")), times()], [true, 2]);
   // Asked how it stands once more, and it stands the same: what it listed is there until it lists others.
   void standings.again([named("a")]);
-  await last("program.status").says(status("a", "unknown"));
+  await unknown();
   assert.deepEqual([standings.listsAny(named("a")), times()], [false, 3]);
   await last("program.models").says(lists("opus"));
   now = Date.now() + 60_000;
   standings.asks([named("a")]);
-  await last("program.status").says(status("a", "unknown"));
+  await unknown();
   assert.deepEqual([standings.listsAny(named("a")), standings.listsAny(named("a")), times()], [true, true, 4]);
   await last("program.models").says(lists());
   assert.deepEqual([standings.listsAny(named("a")), times()], [false, 4]);
@@ -255,4 +265,102 @@ test("one that cannot say whether it is signed in is ready once one of the crew 
   standings.asks([named("a")]);
   await last("crew.list").says(refusal("busy", "Not now.", "unavailable"));
   assert.deepEqual(stands(named("a")), ["answered", false, undefined]);
+});
+
+test("nothing that began before a sign-out or a Refresh says whether any program runs here since", async () => {
+  // The last thing that was tried in a session comes back after its person was signed out.
+  const gone = home();
+  gone.standings.asks([named("a")]);
+  const look = gone.last();
+  gone.standings.forgets();
+  await look.says(AWAY());
+  assert.equal(gone.standings.isAway, false);
+  // Somebody presses Refresh while it is asked: that it came to nothing is of before, and it is asked as they wanted.
+  const { standings, asked, last, stands } = home();
+  standings.asks([named("a")]);
+  const first = last();
+  void standings.again([named("a")]);
+  await first.says(AWAY());
+  assert.deepEqual([standings.isAway, asked()], [false, ["status a", "status a"]]);
+  await last().says(status("a"));
+  assert.deepEqual(stands(named("a")), ["signed_in", false, undefined]);
+});
+
+test("what was to be looked at while nothing ran programs is looked at once something does, however lately it was known", async () => {
+  const session = (session: string) => ({ session, way: "terminal", state: "open", opened_at: 1 }) as const;
+  for (const does of ["install", "terminal"]) {
+    const { standings, asked, last, stands } = home();
+    const a = named("a", 1, { sessions: [session("s1")] });
+    standings.lists([a, named("b")]);
+    standings.asks([a, named("b")]);
+    await last().says(status("a"));
+    await last().says(status("b"));
+    if (does === "install") {
+      void standings.install(a);
+      await last("program.install").says({ done: { program: "a", did: "updated" } });
+    } else void standings.ended("a", "s1");
+    await last().says(AWAY());
+    assert.deepEqual([standings.isAway, standings.of(a)], [true, undefined], does);
+    // Another one is tried, and runs. This one was ready a moment ago, and is no more.
+    void standings.again([named("b")]);
+    await last().says(status("b"));
+    assert.deepEqual(stands(a), ["signed_in", true, undefined], does);
+    await last().says(status("a", "signed_out"));
+    assert.deepEqual([stands(a), asked().slice(-3)], [["signed_out", false, undefined], ["status a", "status b", "status a"]], does);
+  }
+});
+
+test("every end of a terminal has its program asked anew, once, whoever tells of it", async () => {
+  const open = (program: string, sessions: string[], more: Partial<Program> = {}) => named(program, 1, { sessions: sessions.map((session) => ({ session, way: "terminal", state: "open", opened_at: 1 })), ...more });
+  const { standings, asked, last, stands } = home();
+  standings.lists([open("a", ["s1", "s2"]), named("b")]);
+  standings.asks([open("a", ["s1", "s2"]), named("b")]);
+  await last().says(status("a"));
+  await last().says(status("b"));
+  const times = () => asked().filter((op) => op === "status a").length;
+  // A page ends it, its stream says that it ended, and the list has it no more: that is one end.
+  let isAsked = false;
+  void standings.ended("a", "s1").then(() => (isAsked = true));
+  void standings.ended("a", "s1");
+  standings.lists([open("a", ["s2"]), named("b")]);
+  await turns();
+  assert.deepEqual([times(), stands(named("a")), isAsked], [2, ["signed_in", true, undefined], false]);
+  await last().says(status("a", "signed_out"));
+  assert.deepEqual([times(), stands(named("a")), isAsked], [2, ["signed_out", false, undefined], true]);
+  // One that was ended in another window is known by the list alone.
+  standings.lists([named("a"), named("b")]);
+  await last().says(status("a"));
+  assert.deepEqual([times(), stands(named("a"))], [3, ["signed_in", false, undefined]]);
+  // A brain that rests is at no terminal. One that no Aqua may use is not asked, and its end says nothing of whether any runs here.
+  const shell = open("shell", ["s3"], { way: "terminal", command: "bash" });
+  standings.lists([named("a", 1, { sessions: [{ session: "s4", way: "brain", state: "open", opened_at: 1 }] }), shell]);
+  void standings.again([named("a")]);
+  await last().says(AWAY());
+  const before = asked().length;
+  standings.lists([named("a"), shell]);
+  await standings.ended("shell", "s3");
+  assert.deepEqual([asked().length, standings.isAway], [before, true]);
+});
+
+test("the crew is asked by a look that counts alone, and nobody is asked anything for a page that was left", async () => {
+  const at = home();
+  const { standings, asked, last, leaves } = at;
+  const of = (op: string) => asked().filter((one) => one.startsWith(op)).length;
+  standings.asks([named("a")]);
+  const first = last();
+  void standings.again([named("a")]);
+  // It counts for nothing any more, and it is to be asked itself first.
+  await first.says(status("a", "unknown", 2));
+  assert.deepEqual([of("crew.list"), of("status"), at.reads], [0, 2, 0]);
+  await last().says(status("a", "unknown"));
+  assert.equal(of("crew.list"), 1);
+  await last().says(NOBODY);
+  void standings.again([named("a")]);
+  assert.equal(of("crew.list"), 1);
+  const look = last();
+  leaves();
+  await look.says(status("a", "unknown"));
+  standings.asks([named("a")]);
+  assert.equal(await standings.models(named("a")), undefined);
+  assert.deepEqual([of("crew.list"), of("status"), of("models")], [1, 3, 0]);
 });

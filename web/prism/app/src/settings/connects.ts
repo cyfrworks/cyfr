@@ -273,6 +273,9 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
     folded,
     again: reads,
     end() {
+      // What is still read is told to nobody.
+      latest();
+      last = undefined;
       unwatched();
       isLeft();
       window.ends();

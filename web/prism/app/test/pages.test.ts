@@ -3728,6 +3728,67 @@ test("the window is its page's: there is one at a time, none opens once the page
   }
 });
 
+test("whoever ends a terminal, wherever that is, finds on the page how its program stands since, and it is asked once for that", async () => {
+  const ENDS: Record<string, (made: Page, home: { sessions: Json[] }) => Promise<unknown>> = {
+    "its row": (made) => twice(made, `End the one opened ${when(1)}`),
+    "the page that watches it": async (made) => {
+      made.button(WATCH).click();
+      await turnsOf();
+      made.button("Close this terminal").click();
+    },
+    "another window": async (_made, home) => {
+      home.sessions = [];
+      comesToFront(false);
+      comesToFront(true);
+    },
+  };
+  for (const [where, ends] of Object.entries(ENDS)) {
+    const home = { sessions: [{ session: "s1", way: "terminal", state: "open", opened_at: 1 }] as Json[] };
+    let is: Json = { is: "available", account: { is: "signed_in" } };
+    const { made, kernel, view } = await standing([], (args: Json) => stood(is)(args), {
+      "program.list": () => ({ programs: { programs: [knownOne({ sessions: home.sessions })] } }),
+      "program.session": ({ act }: Json) => ((home.sessions = []), { closed: act.close }),
+    });
+    await turnsOf();
+    assert.deepEqual([standsIn(made, "Claude Code")[0], kernel.asked("program.status").length], ["Ready", 1], where);
+    rowOf(made, "Claude Code").button("Settings").click();
+    // They signed out there.
+    is = { is: "available", account: { is: "signed_out" } };
+    await ends(made, home);
+    await turnsOf();
+    assert.deepEqual([standsIn(made, "Claude Code"), kernel.asked("program.status").length], [["Needs sign-in", "Sign in", ""], 2], where);
+    view.end?.();
+  }
+  // The sign-in of the window is one too.
+  const { made, kernel, held, press, view } = await setting({}, [knownOne({ revision: 1 })]);
+  held.is = { is: "available", account: { is: "signed_out" } };
+  made.button("Refresh").click();
+  await turnsOf();
+  rowOf(made, "Claude Code").button("Sign in").click();
+  await turnsOf();
+  const before = kernel.asked("program.status").length;
+  held.is = { is: "available", account: { is: "signed_in" } };
+  await press("Close");
+  assert.deepEqual([stepsIn(made)[1]?.[1], kernel.asked("program.status").length], ["Ready", before + 1]);
+  view.end?.();
+});
+
+test("that a program can’t say whether it is signed in is said once the home said that it answered nobody", async () => {
+  for (const isAnswered of [true, false]) {
+    let says: (() => void) | undefined;
+    const crew = { crew: { members: [{ name: "aqua", text: "", tools: [], revision: 1, retired: false, shipped: true, brain: { program: { name: "antigravity" } }, ...(isAnswered && { answered_at: 1 }) }] } };
+    const { made, kernel, held, sets, press, view } = await setting({ "crew.list": () => new Promise((resolve) => (says = () => resolve(crew))) });
+    kernel.answers["program.install"] = ({ program }: Json) => ((held.is = { is: "available", account: { is: "unknown" } }), { done: { program, did: "installed" } });
+    await sets("Antigravity");
+    await press("Install");
+    assert.deepEqual(stepsIn(made)[1]?.slice(0, 3), ["now", "Checking…", ""]);
+    says?.();
+    await turnsOf();
+    assert.deepEqual(stepsIn(made)[1]?.slice(0, 3), isAnswered ? ["done", "Ready", ""] : ["now", "Sign-in unconfirmed", "Antigravity can’t say whether it is signed in. Your Aqua’s first answer shows it."]);
+    view.end?.();
+  }
+});
+
 test("nothing takes the keyboard from a terminal that stands open, and a sign-in is ended once however often that is pressed", async () => {
   let closes: (() => void) | undefined;
   const { made, kernel, press, sets, held, view } = await setting({ "program.session": ({ act }: Json) => ("open" in act ? { opened: { session: "s1", revision: 1 } } : new Promise((done) => (closes = () => done({ closed: act.close })))) });
