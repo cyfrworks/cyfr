@@ -64,7 +64,7 @@ const ENDS = /\.(?:delete|remove|revoke|deny|demote|erase|decline|withdraw|forge
 const failure = (error: unknown, otherwise: string): string =>
   error instanceof Refused && error.refusal.class === "confirmation_required"
     ? // The host keeps a call for as long as its card waits: one that comes back so was not signed.
-      "This was not signed, so nothing was done."
+      "It wasn’t signed, so nothing was done."
     : why(error, otherwise);
 
 type Value = unknown;
@@ -109,7 +109,7 @@ export interface Control {
 type Filled = Record<string, any>;
 
 /** What a picker says of itself where a choice stands: none of its choices reads as one of these. */
-const SAYS = { none: "None", choose: "Choose one", unfound: "None is called that", gone: "Not in this list any more", reading: "Loading…", unread: "This list could not be read." };
+const SAYS = { none: "None", choose: "Choose one", unfound: "No match", gone: "No longer in this list", reading: "Loading…", unread: "This list couldn’t be read." };
 /** Reads a list to choose from: as it is, or by what says what each is called whenever that is asked. */
 type Reads = () => Promise<readonly Choice[] | (() => readonly Choice[])>;
 
@@ -201,8 +201,8 @@ export class Choices {
   /** What stands in the way of choosing one of `chosen` from it, or nothing. */
   wants(chosen: readonly string[]): string | undefined {
     if (!this.isOfPeople || chosen.length === 0) return undefined;
-    if (this.state === "reading") return "Who there is to choose from is still being read. Wait a moment, and send it then.";
-    if (this.state === "unread") return "Who there is to choose from could not be read. Have it read again first.";
+    if (this.state === "reading") return "The list of people is still loading. Try again in a moment.";
+    if (this.state === "unread") return "The list of people couldn’t be read. Press Try again first.";
     return chosen.every((of) => this.now.some(([value]) => value === of)) ? undefined : "gone";
   }
 }
@@ -254,9 +254,9 @@ const sends = new WeakMap<Kernel, Sent>();
 /** How many endings are kept for whoever comes back. */
 const ENDINGS = 50;
 
-const CHANGED = "This was changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here.";
-const GONE = "What was here is gone. Nothing was saved, and what you filled in is still here.";
-const OPEN_AGAIN = "Open the page again to see it as it is now.";
+const CHANGED = "This changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here.";
+const GONE = "This is gone. Nothing was saved, and what you filled in is still here.";
+const OPEN_AGAIN = "Open the page again to see it now.";
 /** Which revision a thing is at, where an answer says that it is another than was seen and that nothing was done. */
 const changed = (answer: object) => ("changed" in answer ? (answer.changed as { revision: number }) : undefined);
 
@@ -351,7 +351,7 @@ export class Page implements View {
 
   /** Says that the host asks its person to sign for what they filled in, for as long as it does: what came of it is said there. */
   signs(): void {
-    const sentence = "Your CYFR asks you to sign for this. It is done once you do.";
+    const sentence = "Sign the card to finish this.";
     const isAsked = this.ground.kernel.asksNow(() => void (this.#feedback.textContent === sentence && this.feedback("")));
     if (isAsked) this.feedback(sentence);
   }
@@ -364,7 +364,7 @@ export class Page implements View {
   }
 
   /** Does something, and says why where it was not done. Resolves to what came of it, or nothing. */
-  async does<Made>(run: () => Promise<Made>, otherwise = "That could not be done.", say = (sentence: string) => this.say(sentence)): Promise<Made | undefined> {
+  async does<Made>(run: () => Promise<Made>, otherwise = "That couldn’t be done.", say = (sentence: string) => this.say(sentence)): Promise<Made | undefined> {
     this.#feedback.textContent = "";
     say("");
     try {
@@ -416,12 +416,12 @@ export class Page implements View {
       const isMine = this.#opening();
       // Whoever left the page finds the line there as they come back.
       const isWanted = () => isMine() && this.element.isConnected;
-      const unopened = await open(isWanted).catch((error: unknown) => failure(error, "It could not be read just now."));
+      const unopened = await open(isWanted).catch((error: unknown) => failure(error, "It couldn’t be read just now."));
       if (!isWanted()) return;
       if (unopened === undefined) ends();
       else said.textContent = unopened;
     });
-    this.#handed.replaceChildren(el("p", { class: "trouble" }, `Your change to ${what} was not made${why === "" ? "." : `: ${why}`}`), el("div", { class: "acts" }, again, button("Let it go", ends)), said);
+    this.#handed.replaceChildren(el("p", { class: "trouble" }, `Your change to ${what} wasn’t made${why === "" ? "." : `: ${why}`}`), el("div", { class: "acts" }, again, button("Discard", ends)), said);
     this.#handed.hidden = false;
   }
 
@@ -432,7 +432,7 @@ export class Page implements View {
   again(form: Form, sent?: { why: string; was: HTMLElement }): Form {
     form.setAttribute("open", "");
     if (sent) {
-      const says = el("div", { class: "handed", role: "status" }, el("p", {}, `${sent.why} Nothing of it is filled in. This is what you sent, to take over by hand:`), sent.was);
+      const says = el("div", { class: "handed", role: "status" }, el("p", {}, `${sent.why} The form is empty. This is what you sent:`), sent.was);
       (form.querySelector(".form-panel") ?? form).prepend(says);
       form.addEventListener("toggle", () => void ((form as unknown as HTMLDetailsElement).open || says.remove()));
     }
@@ -447,7 +447,7 @@ export class Page implements View {
       const answer = await this.does(() => this.ground.kernel.call(op, args));
       made.disabled = false;
       if (answer === undefined) return;
-      if (changed(answer)) this.say(`This was changed elsewhere since this page read it, and nothing was done. ${OPEN_AGAIN}`);
+      if (changed(answer)) this.say(`This changed elsewhere, so nothing was done. ${OPEN_AGAIN}`);
       else then(answer as Done<Name>);
     };
     const made = comes !== undefined || ENDS.test(op) ? sure(label, run, { comes }) : button(label, run);
@@ -476,7 +476,7 @@ export class Page implements View {
     then: (done: Done<Name>) => unknown = () => {},
     title = words(op).title,
     sentence = words(op).sentence,
-    { of = () => "", send: label = title, over, ended = () => "It is done." }: More<Name> = {},
+    { of = () => "", send: label = title, over, ended = () => "Done." }: More<Name> = {},
   ): Form {
     const { labels } = words(op);
     const made = fields.map((field) => {
@@ -508,8 +508,8 @@ export class Page implements View {
       // How it ended stays until this form is sent again, closed or for something else. That it waits is over once it does not.
       if (isLive || saidOf !== key || saysWaiting) late.textContent = "";
       saysWaiting = !isLive && waiting !== undefined;
-      if (saysWaiting) late.textContent = "What was sent for this before is not answered yet. It can be sent again once it is.";
-      else if (!isLive && ended !== undefined) late.textContent = `What was sent for this before: ${ended}`;
+      if (saysWaiting) late.textContent = "The last one you sent isn’t answered yet. Send again once it is.";
+      else if (!isLive && ended !== undefined) late.textContent = `The last one you sent: ${ended}`;
       saidOf = key;
       return { key, isShown: folded.isConnected, isRead: folded.open && folded.isConnected };
     };
@@ -561,7 +561,7 @@ export class Page implements View {
           const value = read();
           const wanted = wants?.();
           if (wanted !== undefined) throw new Missing(wanted);
-          if (value === undefined && !field.optional) throw new Missing(`${label} is missing, or cannot be read.`);
+          if (value === undefined && !field.optional) throw new Missing(`${label} is missing or can’t be read.`);
           if (value !== undefined) filled[field.name] = value;
         }
         const key = keyOf(filled);
@@ -590,14 +590,14 @@ export class Page implements View {
           throw says === undefined ? error : new Missing(says);
         });
         const isChanged = changed(answer) !== undefined;
-        if (isOver()) return answered(isChanged ? "It was changed elsewhere first, and nothing was done." : ended(answer as Done<Name>));
+        if (isOver()) return answered(isChanged ? "It changed elsewhere first, so nothing was done." : ended(answer as Done<Name>));
         answered();
         if (!isChanged) return answer as Done<Name>;
         stands(over ? CHANGED : `${CHANGED} ${OPEN_AGAIN}`);
         const there = over && (await look(filled, over).catch(() => undefined));
         if (isOver()) return undefined;
         if (there?.now) stands(there.now.says, there);
-        else if (over && !there) stands(`${CHANGED} What it is now could not be read. Send it again to look once more.`);
+        else if (over && !there) stands(`${CHANGED} It couldn’t be read as it is now. Send again to retry.`);
         return undefined;
       }, undefined, (sentence) => {
         if (isOver()) return answered(sentence);
@@ -748,7 +748,7 @@ export class Page implements View {
         });
       };
       let asked = !before;
-      message.textContent = before ? "Asking again…" : "";
+      message.textContent = before ? "Loading…" : "";
       more.disabled = retry.disabled = true;
       rows.setAttribute("aria-busy", "true");
       try {
@@ -783,7 +783,7 @@ export class Page implements View {
         failed = next;
         if (asked) asks = undefined;
         retry.hidden = false;
-        message.textContent = failure(error, "This list could not be read.");
+        message.textContent = failure(error, "This list couldn’t be read.");
         more.hidden = true;
         if (next === undefined) replaces(() => rows.replaceChildren());
       } finally {
@@ -1022,7 +1022,7 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
   return {
     element,
     read: () => (wants() === undefined ? value || undefined : undefined),
-    wants: () => (wants() === "gone" ? "Whoever you chose cannot be chosen any more. Choose again." : wants()),
+    wants: () => (wants() === "gone" ? "The one you chose is no longer in the list. Choose again." : wants()),
     clear() {
       begins();
       find.value = "";
@@ -1055,9 +1055,9 @@ export function object(typed: string, label: string): object {
   } catch {
     said = undefined;
   }
-  if (typeof said !== "object" || said === null || Array.isArray(said)) throw new Missing(`${label} cannot be read. It is a JSON object, like {"city": "Oslo"}.`);
+  if (typeof said !== "object" || said === null || Array.isArray(said)) throw new Missing(`${label} can’t be read. It must be a JSON object, like {"city": "Oslo"}.`);
   const other = lost(typed);
-  if (other !== undefined) throw new Missing(`${label} has the number ${other}, which this page cannot send as it is written.`);
+  if (other !== undefined) throw new Missing(`${label} has the number ${other}, which this page can’t send exactly.`);
   return said;
 }
 
@@ -1100,7 +1100,7 @@ export function pickers(label: string, choices: Choices): Omit<Control, "read" |
     // Fewer than were chosen are never taken for them without a word.
     wants: () => {
       const wants = choices.wants(chosen);
-      return wants === "gone" ? `Take off whoever says ${quoted(SAYS.gone)}, or choose again.` : wants;
+      return wants === "gone" ? `Remove anyone marked ${quoted(SAYS.gone)}, or choose again.` : wants;
     },
     clear() {
       chosen = [];
@@ -1145,6 +1145,6 @@ function control({ kind = "text", value, options = [], choices, optional, like, 
     tells?.(element.value);
   };
   // A browser has no text for digits it cannot read: they are no field that was left empty.
-  const wants = () => (kind === "number" && (element as HTMLInputElement).validity?.badInput ? `${label} cannot be read. Write it in digits.` : undefined);
+  const wants = () => (kind === "number" && (element as HTMLInputElement).validity?.badInput ? `${label} can’t be read. Write it in digits.` : undefined);
   return { element, read, clear, wants };
 }

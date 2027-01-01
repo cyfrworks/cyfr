@@ -138,7 +138,7 @@ export function run(ground: Ground, named: string): View {
     const at = isAsked ? document.activeElement : null;
     for (let from: number | undefined = 0; from !== undefined; ) {
       const start: number = from;
-      const answer = await page[isAsked ? "does" : "reads"](() => kernel.call("run.get", { run: named, ...(start > 0 ? { from: start } : {}) }), "That run couldn’t be loaded.");
+      const answer = await page[isAsked ? "does" : "reads"](() => kernel.call("run.get", { run: named, ...(start > 0 ? { from: start } : {}) }), "That run couldn’t be read.");
       if (current !== asked) return;
       if (!answer) {
         if (!shown) about.replaceChildren(button("Try again", asks));
