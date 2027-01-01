@@ -95,6 +95,12 @@ impl fmt::Debug for ToolCall {
 }
 
 impl ToolCall {
+    /// Whether both ask for the same to the letter.
+    fn asks_the_same_as(&self, other: &Self) -> bool {
+        let same = self.document().ok().zip(other.document().ok());
+        self.operation == other.operation && same.is_some_and(|(one, other)| one == other)
+    }
+
     /// Its arguments, if they are an object as a call's are.
     pub fn document(&self) -> Result<Document, Refusal> {
         const UNREADABLE: Refusal = Refusal::new(
@@ -651,6 +657,12 @@ const UNANSWERED: Refusal = Refusal::new(
     "Your person did not answer the card for this in time, so it was not done. That is not a no. \
      Tell them what is left undone, and do not ask again by yourself.",
 );
+const ASKED_TWICE: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("asked_twice"),
+    "You asked for the same twice at once. Your person is asked once, and it is done once at \
+     most: what came of it is told with the other call.",
+);
 const HELD_ALREADY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("write_already_held"),
@@ -683,6 +695,13 @@ impl TurnState {
     pub fn waits_at(&self, call: &CallId, card: CardId) -> bool {
         let mut out = self.pending.iter();
         out.any(|it| it.call.id == *call && it.card == Some(card) && it.settled.is_none())
+    }
+
+    /// Whether another call than `call` waits at `card`: both ask the same, and
+    /// that one is what the answer is for.
+    pub fn is_asked_already(&self, call: &CallId, card: CardId) -> bool {
+        let mut out = self.pending.iter();
+        out.any(|it| it.call.id != *call && it.card == Some(card))
     }
 
     /// Whether all that it does is wait for its person: nothing else of it is
@@ -981,12 +1000,29 @@ impl TurnState {
     /// of it, the turn has read what the card was raised from before anything
     /// else: it holds that whether they say yes, say no or never answer, and
     /// where nothing waits for a card any more.
+    ///
+    /// One question has one answer, and is carried out once: a call that asks the
+    /// same as the one that waits is told so, and is not made.
     fn raised(&mut self, call: &CallId, card: CardId, read: &ScopeSet) -> Vec<Decision> {
         self.read_scopes.absorb(read);
+        if self.is_asked_already(call, card) {
+            return self.result(call, ToolOutcome::Refused(ASKED_TWICE), &ScopeSet::new());
+        }
         let Some(waiting) = self.pending.iter_mut().find(|it| it.call.id == *call) else {
             return Vec::new();
         };
         waiting.card = Some(card);
+        let asked = waiting.call.clone();
+        let (same, out) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|it| it.card.is_none() && it.call.asks_the_same_as(&asked));
+        self.pending = out;
+        for it in same {
+            self.transcript.0.push(Message::Tool {
+                call: it.call.id,
+                outcome: ToolOutcome::Refused(ASKED_TWICE),
+            });
+        }
         if !self.watched {
             return self.end(EndReason::Waiting);
         }
@@ -1060,10 +1096,10 @@ impl TurnState {
     }
 
     /// A turn that ended at its cards goes on from what was said, now that one
-    /// of them is settled. A call whose person said no, or nothing, is told
-    /// the brain as that. Each other that waited is made again: it is done by
-    /// their yes, or waits at its card again. Whatever else was out then was
-    /// not done.
+    /// of them is settled. A call that its person said yes to is made again. One
+    /// they said no to, or nothing, is told the brain as that. Each other waits
+    /// at the card it has: nothing but what is said there is the answer to it.
+    /// Whatever else was out then was not done.
     fn taken_up(&mut self) -> Vec<Decision> {
         let waited = std::mem::take(&mut self.pending);
         let left: Vec<ToolCall> = self
@@ -1074,8 +1110,13 @@ impl TurnState {
             .collect();
         let mut again = Vec::new();
         for asked in left {
-            let made = match waited.iter().find(|it| it.call.id == asked.id) {
-                Some(it) => match it.settled.and_then(Settlement::refusal) {
+            let of_it = waited.iter().find(|it| it.call.id == asked.id);
+            let made = match of_it.map(|it| it.settled) {
+                Some(None) => {
+                    self.pending.extend(of_it.cloned());
+                    continue;
+                }
+                Some(Some(outcome)) => match outcome.refusal() {
                     Some(why) => Err(why),
                     None => self.decision(&asked),
                 },
@@ -1096,10 +1137,7 @@ impl TurnState {
                 }),
             }
         }
-        if again.is_empty() {
-            return self.ask();
-        }
-        self.phase = Phase::AwaitTool;
+        again.extend(self.goes_on());
         again
     }
 

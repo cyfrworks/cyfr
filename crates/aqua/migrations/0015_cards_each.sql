@@ -25,15 +25,20 @@ UPDATE aqua_turns SET (is_settled, state) = (
 ALTER TABLE aqua_turns DROP COLUMN settled_call;
 ALTER TABLE aqua_turns DROP COLUMN settled_as;
 
--- The places of the other messages a turn answers with the one at `asked`, as
--- a JSON list. None where that was not kept.
-ALTER TABLE aqua_turns ADD COLUMN asked_with TEXT;
+-- The places of the messages a turn began with before the one at `asked`, as a
+-- JSON list. None where that was not kept.
+ALTER TABLE aqua_turns ADD COLUMN began_with TEXT;
+-- The places of those up to `brain_heard` that its session was not told, as a
+-- JSON list.
+ALTER TABLE aqua_turns ADD COLUMN brain_missed TEXT NOT NULL DEFAULT '[]';
 
--- A card may have been settled by the end of what it asked about too.
+-- A card may have been settled by the end of what it asked about too. `record`
+-- is the place of its person's yes among the home's records.
 CREATE TABLE aqua_settled_next (
     athanor_id TEXT NOT NULL,
     card_id TEXT NOT NULL,
     settled_as TEXT NOT NULL CHECK (settled_as IN ('allowed', 'denied', 'unanswered', 'gone')),
+    record INTEGER,
     at INTEGER NOT NULL,
     PRIMARY KEY (athanor_id, card_id)
 ) STRICT, WITHOUT ROWID;

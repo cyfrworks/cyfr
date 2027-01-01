@@ -145,14 +145,14 @@ arca::statements! { AquaTables;
         turn_id, thread_id, person_id, seq, asked, fence, live, shown, state, member,
         standing_id, standing_rev, beside, read_scopes, ended, brain_program, brain_session,
         brain_began, brain_posts, brain_heard, brain_unheard, crew_revisions,
-        is_settled, asked_with, stopped_by, at, record, began_after
+        is_settled, began_with, brain_missed, stopped_by, at, record, began_after
     );
     SAVE_TURN = update aqua_turns
-        set "seq = :seq, asked = :asked, asked_with = :asked_with, fence = :fence,
+        set "seq = :seq, asked = :asked, began_with = :began_with, fence = :fence,
             live = :live, shown = :shown, state = :state, read_scopes = :read_scopes,
             ended = :ended, brain_session = :brain_session, brain_began = :brain_began,
             brain_posts = :brain_posts, brain_heard = :brain_heard,
-            brain_unheard = :brain_unheard, is_settled = :is_settled,
+            brain_unheard = :brain_unheard, brain_missed = :brain_missed, is_settled = :is_settled,
             stopped_by = :stopped_by, at = :at, record = :record, began_after = :began_after"
         where "turn_id = :turn";
     TURN = query "SELECT t.* FROM own_aqua_turns t WHERE t.turn_id = :turn";
@@ -175,6 +175,9 @@ arca::statements! { AquaTables;
     SETTLED_TURNS = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.live = 0 AND t.is_settled = 1
         ORDER BY t.asked";
+    ENDED_AT_CARDS = query "SELECT t.* FROM own_aqua_turns t
+        WHERE t.thread_id = :thread AND t.live = 0 AND t.ended = 'waiting'
+        ORDER BY t.asked";
     // Those that ended at a card which nobody has settled, the last first.
     TURNS_AT_CARDS = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.live = 0 AND t.ended = 'waiting'
@@ -189,6 +192,10 @@ arca::statements! { AquaTables;
         WHERE t.thread_id = :thread AND t.brain_program IS :program
             AND t.brain_session = :session AND t.brain_began IS NOT NULL
         ORDER BY t.asked DESC LIMIT 1";
+    // What the program of that session was told, as the turn left it that went on
+    // in it last.
+    TOLD_IN_SESSION = query "SELECT t.brain_heard, t.brain_missed FROM own_aqua_turns t
+        WHERE t.brain_began = :began ORDER BY t.seq DESC LIMIT 1";
     READ_IN_SESSION = query "SELECT DISTINCT t.read_scopes FROM own_aqua_turns t
         WHERE t.brain_began = :began";
     READ_BY_PROGRAMS = query "SELECT DISTINCT t.read_scopes FROM own_aqua_turns t
@@ -253,7 +260,7 @@ arca::statements! { AquaTables;
             AND s.card_id IS NULL AND s.run_id IS NULL
         LIMIT 1";
 
-    ADD_SETTLED = insert aqua_settled (card_id, settled_as, at);
+    ADD_SETTLED = insert aqua_settled (card_id, settled_as, record, at);
     SETTLED = query "SELECT s.* FROM own_aqua_settled s WHERE s.card_id = :card";
     DROP_SETTLED = delete aqua_settled where "card_id = :card";
     DROP_ALL_SETTLED = delete aqua_settled where "at >= 0";
@@ -663,9 +670,10 @@ pub(crate) struct TurnRow {
     pub(crate) person: PersonId,
     pub(crate) seq: Seq,
     pub(crate) asked: Seq,
-    /// The places of the other messages it answers with that one. None where
-    /// that was not kept.
-    pub(crate) asked_with: Option<Vec<Seq>>,
+    /// The places of the messages it began with before that one, the oldest
+    /// first: what was said before, and what it answers with it. None where that
+    /// was not kept.
+    pub(crate) began_with: Option<Vec<Seq>>,
     /// Of whoever carries it on.
     pub(crate) fence: Generation,
     pub(crate) live: bool,
@@ -691,6 +699,9 @@ pub(crate) struct TurnRow {
     /// Which of what this turn began with is the first that session was not
     /// told, counted from the oldest.
     pub(crate) unheard: u64,
+    /// The places of what was said up to `heard` and that session was not told,
+    /// since it was too long to be told at once.
+    pub(crate) missed: Vec<Seq>,
     /// The revisions of the crew it began with.
     pub(crate) crew: Pinned,
     /// The chat its person stopped it from, where it was one.
@@ -714,10 +725,10 @@ impl Record for TurnRow {
             person: parsed(row, "person_id")?,
             seq: Seq(number(row, "seq")?),
             asked: Seq(number(row, "asked")?),
-            asked_with: unless_null(row, "asked_with", || read_json(row, "asked_with"))?,
+            began_with: unless_null(row, "began_with", || read_json(row, "began_with"))?,
             fence: generation(row)?,
             live: flag(row, "live")?,
-            shown: row.text("shown")?.to_owned(),
+            shown: seen(row)?,
             state: read_json(row, "state")?,
             member: text(row, "member")?,
             via: via(row)?,
@@ -727,6 +738,7 @@ impl Record for TurnRow {
             posts: read_json(row, "brain_posts")?,
             heard: Seq(number(row, "brain_heard")?),
             unheard: number(row, "brain_unheard")?,
+            missed: read_json(row, "brain_missed")?,
             crew: read_json(row, "crew_revisions")?,
             stopped_by: unless_null(row, "stopped_by", || parsed(row, "stopped_by"))?,
             since: number(row, "at")?,
@@ -736,7 +748,29 @@ impl Record for TurnRow {
     }
 }
 
+/// What is seen of a turn that is over but for a card it left. In its row that
+/// is one which waits and does not go on.
+pub(crate) const PAUSED: &str = "paused";
+
+/// How the turn of `row` is seen from outside.
+fn seen(row: &Row<'_>) -> Result<String, StoreError> {
+    let shown = row.text("shown")?;
+    let is_over = shown == "waiting" && !flag(row, "live")?;
+    Ok(if is_over { PAUSED } else { shown }.to_owned())
+}
+
+/// What a row keeps of a turn that is seen as `shown`.
+pub(crate) fn stored(shown: &str) -> &str {
+    if shown == PAUSED { "waiting" } else { shown }
+}
+
 impl TurnRow {
+    /// The places of the other messages it answers with the one at `asked`. None
+    /// where that was not kept.
+    pub(crate) fn asked_with(&self) -> Option<&[Seq]> {
+        self.began_with.as_ref()?.get(self.state.history..)
+    }
+
     /// What asked for its person when they were not there, whichever revision
     /// of it did.
     pub(crate) fn standing(&self) -> Option<StandingId> {
@@ -795,7 +829,6 @@ pub(crate) struct ChangeRow {
     pub(crate) seq: Seq,
     pub(crate) turn: TurnId,
     pub(crate) shown: String,
-    pub(crate) live: bool,
     /// Who of the crew answers it. None is the person's Aqua itself.
     pub(crate) member: Option<String>,
 }
@@ -805,8 +838,7 @@ impl Record for ChangeRow {
         Ok(Self {
             seq: Seq(number(row, "seq")?),
             turn: parsed(row, "turn_id")?,
-            shown: row.text("shown")?.to_owned(),
-            live: flag(row, "live")?,
+            shown: seen(row)?,
             member: text(row, "member")?,
         })
     }
@@ -1087,12 +1119,34 @@ fn settlement(row: &Row<'_>) -> Result<Settlement, StoreError> {
     known.ok_or(StoreError::Internal)
 }
 
+/// What the program of a session was told (`TurnRow::heard`, `TurnRow::missed`).
+pub(crate) struct ToldRow {
+    pub(crate) heard: Seq,
+    pub(crate) missed: Vec<Seq>,
+}
+
+impl Record for ToldRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            heard: Seq(number(row, "brain_heard")?),
+            missed: read_json(row, "brain_missed")?,
+        })
+    }
+}
+
 /// How a card was settled before any step said it waits at it.
-pub(crate) struct SettledRow(pub(crate) Settlement);
+pub(crate) struct SettledRow {
+    pub(crate) outcome: Settlement,
+    /// The place of their yes among the home's records, where it was one.
+    pub(crate) said_yes: Option<Seq>,
+}
 
 impl Record for SettledRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        settlement(row).map(Self)
+        Ok(Self {
+            outcome: settlement(row)?,
+            said_yes: unless_null(row, "record", || number(row, "record"))?.map(Seq),
+        })
     }
 }
 

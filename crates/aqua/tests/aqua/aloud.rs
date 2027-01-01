@@ -901,3 +901,62 @@ async fn what_is_asked_beside_long_messages_is_answered_from_the_newest_of_them(
     assert!(told.contains("Not all that was said there last is told here"));
     assert!(told.contains("Summarize the last part"));
 }
+
+/// She asks beside a thread in which more was said than a turn is told of: it is
+/// told that there is more, however short each was.
+#[tokio::test]
+async fn that_more_was_said_beside_is_told_however_short_it_was() {
+    for (said, is_more) in [(20, false), (21, true)] {
+        let seated = seated(Scripted::default().then(ended(&says("Seen.")))).await;
+        for minute in 0..said {
+            let says = json!({ "body": format!("Minute {minute}."), "thread": seated.thread });
+            let key = format!("minute-{minute}");
+            seated.home.send(&seated.bob, &key, says).await.unwrap();
+        }
+        seated.asks("What did the first minute say").await;
+        let told = seated.told();
+        assert_eq!(told.contains("Minute 0."), !is_more);
+        assert!(told.contains("Minute 1.") && told.contains("Minute 19."));
+        let says_so = told.contains("Not all that was said there last is told here");
+        assert_eq!(says_so, is_more, "{said}");
+    }
+}
+
+/// What waits for Alice was chosen by a turn that had read a thread she sits in
+/// alone with Bob's neighbour, and she asks beside the one with Bob as it does.
+/// What is said there by then has read that other thread too: her Aqua was told
+/// what waits.
+#[tokio::test]
+async fn what_waits_for_her_brings_all_that_its_turn_had_read() {
+    let script = Scripted::default()
+        .then(ended(&calls(
+            "file-write",
+            r#"{"path":"notes/a.md","content":{"text":"A"}}"#,
+        )))
+        .then(ended(&says("Hello.")));
+    let seated = seated(script).await;
+    let told = json!({ "name": "aqua", "seen": 0, "tools": ["file.write"] });
+    let gate = seated.home.sanctum.gate();
+    let args = RawCall {
+        idem: Some("c1".to_owned()),
+        ..RawCall::new(to_raw_value(&told).unwrap().into())
+    };
+    let set = gate.admit::<aqua::ops::CrewSet>(&seated.alice, args).await;
+    let set = aqua::ops::CrewHandlers::set(&*seated.home.aqua, set.unwrap()).await;
+    set.unwrap();
+    seated.home.judges();
+    let other = SharedThreadId::mint(1, numbered(8));
+    testing::sits(&seated.home.sanctum, other, &[seated.person()]).await;
+    let aside = json!({ "body": "Write it down", "thread": other, "aside": true });
+    let sent = seated.home.send(&seated.alice, "other", aside).await;
+    sent.unwrap();
+    seated.home.carry().await;
+    assert!(seated.card().await.is_some(), "she is asked");
+
+    let own = seated.asks("Say hello").await;
+    assert!(seated.told().contains("is not finished"));
+    let read = seated.drew_on(&seated.alice, own).await;
+    for thread in [other, seated.thread] {
+        assert!(read.contains(&ScopeId::Shared(thread)), "{read:?}");
+    }
+}

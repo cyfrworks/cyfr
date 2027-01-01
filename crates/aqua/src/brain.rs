@@ -292,8 +292,8 @@ pub(crate) fn for_program(tools: &[Tool]) -> Result<Vec<BrainTool>, Refusal> {
 /// what its calls came to: what is longest ago is left out, which is said, and
 /// so is the end of what is too long.
 const MAX_TOLD_BYTES: usize = 262_144;
-const LEFT_OUT: &str = "The home said:\nWhat was said before this is left out here, as it is too \
-    long to be told at once. If your person asks about that, say that you were not given it.";
+const LEFT_OUT: &str = "The home said:\nWhat was said before this is left out here, as it is more \
+    than you can be told at once. If your person asks about that, say that you were not given it.";
 
 /// What a program is told next, and all that was said before it.
 pub(crate) struct Telling<'a> {
@@ -302,9 +302,8 @@ pub(crate) struct Telling<'a> {
     /// that.
     said: &'a Transcript,
     before: usize,
-    /// Which of those is the first a program that goes on with its session
-    /// was not told.
-    unheard: usize,
+    /// Which of those a program that goes on with its session was not told.
+    unheard: Vec<usize>,
     /// The picture that was looked at last, and the place of what the call
     /// that did came to.
     newest: Option<(usize, Look<'a>)>,
@@ -365,8 +364,13 @@ pub(crate) fn showing(idem: &str) -> String {
 
 /// What of `request` a program is to be told. `unheard` says which of what
 /// the turn began with is the first its session was not told, counted from
-/// the oldest: none once this turn has told it all of that.
-pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling<'_> {
+/// the oldest: none once this turn has told it that. `missed` are those from
+/// before that it was not told either.
+pub(crate) fn telling<'a>(
+    request: &'a BrainRequest,
+    unheard: Option<usize>,
+    missed: &[usize],
+) -> Telling<'a> {
     let said = &request.transcript.0;
     let newest = request.transcript.newest_picture();
     let newest = newest.map(|(at, call, picture)| {
@@ -385,7 +389,11 @@ pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling
     let called = said
         .iter()
         .rposition(|message| matches!(message, Message::Aqua { calls, .. } if !calls.is_empty()));
-    let unheard = |before: usize| unheard.map_or(before, |at| at.min(before));
+    let unheard = |before: usize| -> Vec<usize> {
+        let first = unheard.map_or(before, |at| at.min(before));
+        let missed = missed.iter().copied().filter(|at| *at < first);
+        missed.chain(first..before).collect()
+    };
     let Some(at) = called else {
         let asks = said.iter().rposition(Message::starts_exchange);
         let (before, question) = match asks {
@@ -422,6 +430,14 @@ pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling
     }
 }
 
+/// Which of what was said before a post of a turn told its program, and which it
+/// left out, counted from the oldest.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub(crate) struct Given {
+    pub(crate) told: Vec<usize>,
+    pub(crate) left_out: Vec<usize>,
+}
+
 /// How much of what was said before a program is told with what is next.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Past {
@@ -435,12 +451,12 @@ pub(crate) enum Past {
 }
 
 impl<'a> Telling<'a> {
-    /// The first of what was said before that `past` tells it.
-    fn since(&self, past: Past) -> usize {
+    /// What of all that was said before `past` tells it, the oldest first.
+    fn places(&self, past: Past) -> Vec<usize> {
         match past {
-            Past::Whole => 0,
-            Past::Unheard => self.unheard,
-            Past::Heard => self.before,
+            Past::Whole => (0..self.before).collect(),
+            Past::Unheard => self.unheard.clone(),
+            Past::Heard => Vec::new(),
         }
     }
 
@@ -449,7 +465,7 @@ impl<'a> Telling<'a> {
     /// it was shown then.
     pub(crate) fn looks(&self, past: Past) -> Option<&Look<'a>> {
         let (at, look) = self.newest.as_ref()?;
-        (*at >= self.since(past)).then_some(look)
+        (*at >= self.before || self.places(past).contains(at)).then_some(look)
     }
 
     /// What goes before what it is told next, of what `past` tells it, for a
@@ -457,8 +473,16 @@ impl<'a> Telling<'a> {
     /// besides, which count as if they were told, and `sight` how it sees the
     /// newest picture. What is longest ago is left out where that is too much,
     /// and it is told so.
-    pub(crate) fn context(&self, past: Past, beside: usize, sight: Sight) -> Vec<BrainBlock> {
-        let unheard = (self.since(past)..self.before).map(|at| {
+    ///
+    /// Which places that were, and which were left out, stands beside it.
+    pub(crate) fn context(
+        &self,
+        past: Past,
+        beside: usize,
+        sight: Sight,
+    ) -> (Vec<BrainBlock>, Given) {
+        let mut places = self.places(past);
+        let unheard = places.iter().map(|&at| {
             let newest = self.newest.as_ref().filter(|(newest, _)| *newest == at);
             read(self.said, at, newest.map_or(Sight::Older, |_| sight))
         });
@@ -474,11 +498,17 @@ impl<'a> Telling<'a> {
             })
             .map(BrainBlock::Text)
             .collect();
-        if told.len() < all {
+        let left_out = all - told.len();
+        if left_out > 0 {
             told.push(BrainBlock::Text(LEFT_OUT.to_owned()));
         }
         told.reverse();
-        told
+        let told_of = places.split_off(left_out);
+        let given = Given {
+            told: told_of,
+            left_out: places,
+        };
+        (told, given)
     }
 }
 
@@ -1032,7 +1062,7 @@ mod tests {
     #[test]
     fn a_program_is_shown_a_picture_as_it_is_told_of_it_and_not_again() {
         let mut asked = looks(request(&["Hi".to_owned()], ToolList::default()));
-        let shows = |asked: &BrainRequest, past| telling(asked, None).looks(past).is_some();
+        let shows = |asked: &BrainRequest, past| telling(asked, None, &[]).looks(past).is_some();
         for past in [Past::Whole, Past::Unheard, Past::Heard] {
             assert!(shows(&asked, past));
         }
@@ -1052,7 +1082,7 @@ mod tests {
         });
         assert!(shows(&asked, Past::Whole));
         assert!(!shows(&asked, Past::Unheard) && !shows(&asked, Past::Heard));
-        let told = telling(&asked, None);
+        let told = telling(&asked, None, &[]);
         let look = told.looks(Past::Whole).unwrap();
         let [
             BrainBlock::Text(words),
@@ -1065,7 +1095,7 @@ mod tests {
         assert_eq!((media_type.as_str(), &bytes[..]), ("image/png", &b"a"[..]));
         // What it is told before says how it sees it.
         let before = told.context(Past::Whole, 0, Sight::Beside);
-        let Some(BrainBlock::Text(came)) = before.get(2) else {
+        let Some(BrainBlock::Text(came)) = before.0.get(2) else {
             panic!("what the call came to")
         };
         assert!(came.contains("shown the picture itself"), "{came}");
@@ -1091,7 +1121,7 @@ mod tests {
             outcome: ToolOutcome::of(Value::from("nothing")),
         });
         let asked = looks(asked);
-        let told = telling(&asked, None);
+        let told = telling(&asked, None, &[]);
         let Next::Results(results) = &told.next else {
             panic!("results")
         };
@@ -1123,8 +1153,8 @@ mod tests {
             outcome: ToolOutcome::of(Value::from("nothing")),
         });
         let asked = looks(asked);
-        let told = telling(&asked, None);
-        let kept = |beside| texts(told.context(Past::Whole, beside, Sight::Beside));
+        let told = telling(&asked, None, &[]);
+        let kept = |beside| texts(told.context(Past::Whole, beside, Sight::Beside).0);
         let whole = kept(0);
         let [.., came, called] = &whole[..] else {
             panic!("what the call came to, and the next")
@@ -1139,7 +1169,7 @@ mod tests {
 
     /// What goes before what a program is told next, as it reads that.
     fn before(told: &Telling<'_>, past: Past) -> Vec<String> {
-        texts(told.context(past, 0, Sight::Older))
+        texts(told.context(past, 0, Sight::Older).0)
     }
 
     fn texts(blocks: Vec<BrainBlock>) -> Vec<String> {
@@ -1159,7 +1189,7 @@ mod tests {
             provider: None,
         };
         let asked = request(&["Hi".to_owned()], ToolList::default());
-        let told = telling(&asked, Some(0));
+        let told = telling(&asked, Some(0), &[]);
         assert!(matches!(&told.next, Next::Question(words) if words[..] == ["Hi"]));
         assert!(before(&told, Past::Whole).is_empty());
         let mut said = asked.transcript.0.clone();
@@ -1177,7 +1207,7 @@ mod tests {
             history: 0,
         };
         // Its turn has told it what it began with.
-        let told = telling(&asked, None);
+        let told = telling(&asked, None, &[]);
         let Next::Results(results) = &told.next else {
             panic!("results")
         };
@@ -1214,7 +1244,7 @@ mod tests {
             history: 0,
         };
         // It was told the first, and said the second itself.
-        let told = telling(&asked, Some(2));
+        let told = telling(&asked, Some(2), &[]);
         let Next::Question(words) = &told.next else {
             panic!("a question")
         };
@@ -1239,14 +1269,15 @@ mod tests {
             tools: ToolList::default(),
             history: 0,
         };
-        let told = telling(&asked, Some(0));
+        let told = telling(&asked, Some(0), &[]);
         let whole = before(&told, Past::Whole);
         assert_eq!(whole.len(), 3);
         assert_eq!(whole[0], LEFT_OUT);
         assert!(whole[1].ends_with('b'));
         // What it is shown beside that counts as if it were told.
-        let shown = told.context(Past::Whole, 100_000, Sight::Older);
+        let (shown, given) = told.context(Past::Whole, 100_000, Sight::Older);
         assert_eq!(texts(shown), [LEFT_OUT, &whole[2]]);
+        assert_eq!((given.told, given.left_out), (vec![2], vec![0, 1]));
     }
 
     /// What was said and held back is told to the program that goes on
@@ -1268,11 +1299,11 @@ mod tests {
             tools: ToolList::default(),
             history: 0,
         };
-        let since = before(&telling(&asked, Some(1)), Past::Unheard);
+        let since = before(&telling(&asked, Some(1), &[]), Past::Unheard);
         let unheard = ["Your person said:\nAnd tidy up", "You said:\nWatered."];
         assert_eq!(since, unheard);
         // One whose turn has told it all of that is told none of it again.
-        assert!(before(&telling(&asked, None), Past::Unheard).is_empty());
+        assert!(before(&telling(&asked, None, &[]), Past::Unheard).is_empty());
     }
 
     /// However a program divides what it says, it says no more in one answer

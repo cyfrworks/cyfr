@@ -2036,3 +2036,74 @@ async fn a_program_is_told_the_newest_of_a_thread_it_is_asked_beside() {
     assert!(beside.contains("Part 9.") && !beside.contains("Part 0."));
     assert!(beside.contains("Not all that was said there last is told here"));
 }
+
+/// A turn of hers waits at a card as she says something and stops it before her
+/// program is told. That turn goes on by her yes, which tells the program what
+/// came of its call and nothing else: what she had said is still to be told, and
+/// is with what she says next.
+#[tokio::test]
+async fn what_a_program_was_not_told_is_told_it_though_an_older_turn_went_on_since() {
+    use super::assistant::{asked_on, fires, hears, schedule, workspace};
+    let (home, program, _service) = thinking(listens()).await;
+    testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(&home).await;
+    let schedule = schedule(&home, thread, "What do I know?").await;
+    home.tool_says(&asked_on(card()), ScopeSet::new());
+    fires(&home, schedule, 1).await;
+    home.carry().await;
+    let held_back = "It is about tennis.";
+    let says = json!({ "body": held_back, "thread": thread });
+    home.send(&person(me()), "k1", says).await.unwrap();
+    let work = home.begun().expect("the next turn begins");
+    home.stop(me(), thread).await.unwrap();
+    drop(work);
+    assert_eq!(program.heard("post").len(), 1);
+
+    home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
+    testing::settle(&home.sanctum, me(), card(), true).await;
+    hears(&home, "aqua.card").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    asks_in(&home, thread, "And what else?").await;
+    asks_in(&home, thread, "Is that all?").await;
+    let posts = program.heard("post");
+    let told = |nth: usize| {
+        texts(&posts[nth]["context"])
+            .join("\n")
+            .matches(held_back)
+            .count()
+    };
+    assert_eq!((posts.len(), [told(1), told(2), told(3)]), (4, [0, 1, 0]));
+}
+
+/// More was held back by her stop than her program is told at once. It is told
+/// the newest of that with what she says next, and the rest with what she says
+/// after: each once.
+#[tokio::test]
+async fn what_was_too_much_to_be_told_at_once_is_told_next() {
+    let (home, program, _service) = thinking(|_| None).await;
+    let thread = home.say("k0", "Begin.").await;
+    home.carry().await;
+    for part in 1..=10 {
+        let body = format!("Part {part}: {}", "a".repeat(29_980));
+        home.say(&format!("k{part}"), &body).await;
+    }
+    let work = home.begun().expect("the first of them is answered");
+    home.stop(me(), thread).await.unwrap();
+    drop(work);
+    for body in ["And now?", "And then?", "And after that?"] {
+        asks_in(&home, thread, body).await;
+    }
+    let posts = program.heard("post");
+    let parts = |nth: usize| {
+        let told = texts(&posts[nth]["context"]).join("\n");
+        let parts = (1..=10).filter(|part| told.contains(&format!("Part {part}:")));
+        (
+            parts.collect::<Vec<u32>>(),
+            told.contains("is left out here"),
+        )
+    };
+    assert_eq!(parts(1), ((3..=10).collect(), true));
+    assert_eq!(parts(2), (vec![1, 2], false));
+    assert_eq!(parts(3), (vec![], false));
+}
