@@ -89,7 +89,9 @@ await proof(async (keep) => {
       sections++;
     }
     // What one of its rows opens is a page too.
-    if (await app.call(APP, click, ".row button", "Details")) await app.call(APP, still);
+    if (!(await app.call(APP, labels, ".row button")).includes("Details")) continue;
+    await app.call(APP, click, ".row button", "Details");
+    await app.call(APP, still);
   }
   assert.ok(pages.length >= 4 && sections >= 10 && rows >= 20, `${pages.length} pages, ${sections} settings, ${rows} rows`);
   const unsaid = await app.close().then(() => undefined, (why) => why);
