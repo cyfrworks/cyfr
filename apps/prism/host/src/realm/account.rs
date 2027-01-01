@@ -98,7 +98,7 @@ impl Homes {
         }
         self.kept = kept.unwrap_or_default();
         let pending = self.kept.pending.clone();
-        let mut acts = Vec::new();
+        let mut acts = self.follow_lock(now);
         let done = self.sign_in.started(pending, link, now.wall);
         self.signed(done, now, &mut acts);
         self.tries_key(now, &mut acts);
@@ -297,7 +297,11 @@ impl Homes {
                     }
                     Some(Returned::Again) => {}
                     Some(Returned::Redeem(_) | Returned::NotFinished) | None => {
-                        acts.extend(self.says(Notice::NotFinished, now));
+                        // Its session's end may have said so.
+                        let says_it = |page: &Page| *page == Page::Notice(Notice::NotFinished);
+                        if self.surface.page(says_it).is_none() {
+                            acts.extend(self.says(Notice::NotFinished, now));
+                        }
                     }
                 }
             }
@@ -392,6 +396,8 @@ impl Homes {
             self.leave_home(&home, now, &mut acts);
         }
         self.homes.clear();
+        let gone = self.surface.left(now.steady);
+        self.surfaced(gone, now, &mut acts);
         self.adding = None;
         self.leave(None, now, &mut acts);
         self.signed(done, now, &mut acts);

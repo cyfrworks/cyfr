@@ -706,7 +706,9 @@ impl Desk {
             ("locks", _) => {
                 self.watch.enter(DeviceState::Locked);
                 assert!(!self.keys.is_unlocked());
-                self.surface.locked(true, now)
+                let mut acts = self.surface.locked(true, now);
+                acts.extend(self.surface.undecided(now));
+                acts
             }
             ("leaves", stays) => {
                 let told = self.surface.leaves(self.instance, now);

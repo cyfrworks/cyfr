@@ -208,6 +208,21 @@ pub enum Page {
     Update(UpdatePage),
 }
 
+impl Page {
+    /// Whether it says how something ended that its person had asked for, and
+    /// so is theirs to close (`system`).
+    pub(crate) fn says_an_end(&self) -> bool {
+        match self {
+            // What could not be written is this computer's, whoever is signed in.
+            // A card whose home is out of reach is not over: it is asked again,
+            // and says itself that nobody answered.
+            Self::Notice(notice) => !matches!(notice, Notice::NotKept | Notice::Lost { .. }),
+            Self::Form(form) => form.says_an_end(),
+            Self::Homes { .. } | Self::SignIn(_) | Self::Works { .. } | Self::Update(_) => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HomesAct {
     Show {
