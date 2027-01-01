@@ -315,7 +315,7 @@ pub enum FromDevice {
     SignInAnswer(Box<DeviceAnswer>),
     /// Asks for what its person signs to let it in, while it waits for them
     /// (`FromHome::Waits`). Each is answered a request of its own, and the one
-    /// before is good no more.
+    /// before is good no more, whichever connection that was made on.
     LetIn,
     /// What they signed, with a passkey: their account's pages handed it to the
     /// app on this computer. It is answered `Admitted`, or refused as an answer
@@ -450,7 +450,7 @@ pub enum FromHome {
     SignInRequest(Box<Request>),
     /// What the device's person signs to let it in. The device opens their
     /// account's pages with it once it has held it to what it knows: the address
-    /// it went to, its account and its own key.
+    /// it went to and its own key.
     LetInRequest(Box<Request>),
     Admitted {
         client_id: Id,
@@ -845,7 +845,7 @@ impl FromHome {
                 holds(fields, &["request"], &[])?;
                 let of_one = |value: &Value| {
                     let request = Request::read(value).ok();
-                    request.filter(|it| matches!(it.purpose, Purpose::LetIn(_)))
+                    request.filter(|it| matches!(it.purpose, Purpose::LetIn { .. }))
                 };
                 Self::LetInRequest(Box::new(fields.need("request", of_one)?))
             }
