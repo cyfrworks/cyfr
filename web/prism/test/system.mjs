@@ -24,7 +24,7 @@ import { reads } from "../kernel/test/stub-roster.ts";
 import { browser, proof, until } from "./browser.mjs";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
-const { homes, exchanges, pages } = JSON.parse(await readFile(at("../../../contracts/vectors/system_port.json"), "utf8"));
+const { homes, exchanges, limits, pages } = JSON.parse(await readFile(at("../../../contracts/vectors/system_port.json"), "utf8"));
 const { intake } = JSON.parse(await readFile(at("../../../contracts/vectors/teller_intake.json"), "utf8"));
 const [alice] = homes;
 const card = exchanges[0].steps[0].card;
@@ -510,12 +510,18 @@ async function run(keep, pictures) {
   assert.deepEqual(await stands(), []);
   step("a question that is closed before the host takes an answer stands until the host has it go");
 
+  /** What a page says of the passkey the system asks for stands above the system's window, and what can be pressed may lie under it. */
+  const saidAbove = async (what) => {
+    const ends = await call(() => Math.max(...[...document.querySelectorAll("dialog[open] :is(h1, h2, h3, p, dt, dd)")].filter((said) => said.checkVisibility() && said.textContent.trim() !== "").map((said) => said.getBoundingClientRect().bottom)));
+    assert.ok(ends > 0 && ends <= limits.passkey_room_px, `${what} ends at ${ends}`);
+  };
   const signIns = pages.filter(({ page }) => page.page === "sign_in");
   for (const [nth, { page: signIn }] of signIns.entries()) {
     const token = `sign-in-${nth}`;
     await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
-    await picture(`sign-in-${signIn.step}${signIn.account ? "-again" : ""}${signIn.others ? "-others" : ""}`);
+    await picture(`sign-in-${signIn.step}${signIn.touch ? `-${signIn.touch}` : ""}${signIn.passkey ? "-here" : ""}${signIn.instead ? "-instead" : ""}${signIn.account ? "-again" : ""}${signIn.others ? "-others" : ""}`);
+    if (signIn.step === "passkey") await saidAbove(token);
     // Return begins a sign-in, and does not call one off that is under way.
     const before = (await asked()).length;
     await page.type("\n");

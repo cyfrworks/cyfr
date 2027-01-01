@@ -29,7 +29,19 @@ private let pressed: NSEvent.EventTypeMask = [
 /// answered before anything else can be.
 @MainActor private func isHeld(_ number: Int, _ asking: UInt) -> Bool {
   guard let window = NSApplication.shared.window(withWindowNumber: number) else { return false }
-  return address(window) != asking && !(window is NSSavePanel)
+  return !isOf(window, asking) && !(window is NSSavePanel)
+}
+
+/// Whether `window` is the one that asks or a sheet on it, or on a sheet there:
+/// so the system lays its own question for a passkey. A page can lay none on
+/// another window than its own.
+@MainActor private func isOf(_ window: NSWindow, _ asking: UInt) -> Bool {
+  address(under(window)) == asking
+}
+
+/// The window that `window` lies on as a sheet, or itself.
+@MainActor private func under(_ window: NSWindow) -> NSWindow {
+  sequence(first: window, next: \.sheetParent).reduce(window) { $1 }
 }
 
 /// Closes what belongs to a window that is held, such as the one a day is chosen
@@ -45,7 +57,7 @@ private let pressed: NSEvent.EventTypeMask = [
 }
 
 @MainActor private func belongsToWhatIsHeld(_ window: NSWindow, _ asking: UInt) -> Bool {
-  guard let owner = window.parent, address(window) != asking else { return false }
+  guard let owner = window.parent, !isOf(window, asking) else { return false }
   return address(owner) != asking && !(window is NSSavePanel)
 }
 
@@ -56,6 +68,14 @@ private let pressed: NSEvent.EventTypeMask = [
 
 /// The window that asks, by its address, or 0.
 @MainActor private var asks: UInt = 0
+
+/// The window that a window of the system's belongs to: the one that asks, and
+/// where none does the one in front. It is no sheet, which goes with what it asks.
+@MainActor func askingWindow() -> NSWindow {
+  let all = NSApplication.shared.windows
+  return all.first { address($0) == asks } ?? NSApplication.shared.keyWindow.map(under)
+    ?? all.first { $0.isVisible } ?? NSWindow()
+}
 
 /// When the window that asks was last pressed for a menu, as events tell the time.
 @MainActor private var pressedAt: TimeInterval = 0

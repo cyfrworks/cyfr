@@ -27,9 +27,11 @@ export type HomeRow = { home: string; name: string; origin: string; by_link?: tr
 
 /** What holds up the sign-in of whoever has done their part: the account's log cannot be read, or does not list this computer yet though its entry was sent. */
 export type Holdup = "unread" | "untaken";
+/** What the system asks for a passkey for: whose account it is, that its person is there where the account lists this computer, or to let this computer into the account. */
+export type Touch = "first" | "only" | "second";
 
 /** Why a sign-in ended without one. */
-export type Failure = "not_answered" | "expired" | "not_listed" | "held_up" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread" | "no_browser";
+export type Failure = "not_answered" | "expired" | "not_listed" | "unknown_passkey" | "held_up" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread" | "no_browser";
 
 /** The kernel's own forms, by the names the host has for them. */
 export type FormName = "secret" | "pair" | "share" | "security";
@@ -69,11 +71,13 @@ export type HostPage =
   | { page: "update"; step: "fetched"; newer: string; command: string; copied?: true }
   /** `offered` is a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person. `adding` is the home that is gone to from this page, where there is one, with what came of the last try: nothing while there is nothing to say of it yet, and no home before it is known where a link leads. `invited` where an invitation goes with what was given. */
   | { page: "homes"; homes: HomeRow[]; account?: AccountFace; adds?: true; adding?: { home?: string; name?: string; by_link?: true; invited?: true; note?: Note }; offered?: string }
-  /** `account` is the one this app has, where it has one, and `others` that CYFRs of any other are kept. */
-  | { page: "sign_in"; step: "start"; accounts: string; account?: AccountFace; others?: true }
-  | { page: "sign_in"; step: "waiting"; accounts: string }
+  /** `account` is the one this app has, where it has one, and `others` that CYFRs of any other are kept. With `passkey` the system asks for the passkey itself, and the browser is the other way. */
+  | { page: "sign_in"; step: "start"; accounts: string; passkey?: true; account?: AccountFace; others?: true }
+  | { page: "sign_in"; step: "passkey"; accounts: string; touch: Touch }
+  /** `instead` where the system had no passkey to give. */
+  | { page: "sign_in"; step: "waiting"; accounts: string; instead?: true }
   | { page: "sign_in"; step: "signing_in"; accounts: string; waits?: Holdup }
-  | { page: "sign_in"; step: "failed"; why: Failure; account?: AccountFace; others?: true };
+  | { page: "sign_in"; step: "failed"; why: Failure; passkey?: true; account?: AccountFace; others?: true };
 
 /** What the host asks before it does what the application asked for. */
 export type Question = "open_link" | "download";
@@ -101,7 +105,7 @@ export type ToSurface =
 /** What a page of the app's own sends. */
 export type Submission =
   | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { confirm: { home: string } } | { browse: { home: string } } | { unlock: object } | { stop: object } | { guide: object } | { sign_out: object } }
-  | { page: "sign_in"; act: { start: object } | { another: object } | { forget: object } | { forget_others: object } | { cancel: object } }
+  | { page: "sign_in"; act: { start: object } | { another: object } | { browse: object } | { forget: object } | { forget_others: object } | { cancel: object } }
   /** To begin the update or, once it is fetched for the system to install, to have its command on the clipboard. */
   | { page: "update" }
   | { page: "works"; act: { let_go: object } }

@@ -21,6 +21,7 @@ use prism_host::keys::Presence;
 use prism_host::links::Sessions;
 use prism_host::lock::Keys;
 use prism_host::outside::{Alarm, Clock, Millis, Now, SystemDraw};
+use prism_host::passkeys::{Ask, Passkeys};
 use prism_host::prima::GateRejection;
 use prism_host::prima::identity::grammar::Address;
 use prism_host::realm::{Act, Asker, Homes};
@@ -107,7 +108,9 @@ pub struct Shell {
     /// its prompt away.
     prompts: Mutex<BTreeMap<u64, JoinHandle<()>>>,
     sessions: Option<Arc<dyn Sessions>>,
-    /// The page that is open in the system's own window for it.
+    passkeys: Option<Arc<dyn Passkeys>>,
+    /// What a sign-in has open in a window of the system's own: a page, or its
+    /// question for a passkey.
     session: Mutex<Option<JoinHandle<()>>>,
     network: Network,
     store: Store,
@@ -168,7 +171,9 @@ impl Shell {
         }
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
         let directory = Address::parse(DIRECTORY).expect("an address");
+        let passkeys = prism_platform::passkeys(directory.home().host());
         let sign_in = SignIn::new(holder, directory.clone(), account);
+        let sign_in = sign_in.with_passkeys(passkeys.is_some());
         let runtime = tauri::async_runtime::handle().inner().clone();
         let dial = Dial {
             program: beside("cyfr-dial"),
@@ -189,6 +194,7 @@ impl Shell {
             presence,
             prompts: Mutex::default(),
             sessions,
+            passkeys,
             session: Mutex::default(),
             network,
             store,
@@ -226,10 +232,29 @@ impl Shell {
                 None => homes.not_returned(now),
             });
         });
-        if let Some(before) = held(&self.session).replace(opened) {
+        self.holds(Some(opened));
+        true
+    }
+
+    /// What a sign-in has open is this from now on, and what it had before is
+    /// taken away.
+    fn holds(&self, opened: Option<JoinHandle<()>>) {
+        if let Some(before) = std::mem::replace(&mut *held(&self.session), opened) {
             before.abort();
         }
-        true
+    }
+
+    /// Has the system ask for a passkey, and says what came.
+    fn asks(&self, ask: Ask) {
+        let Some(passkeys) = self.passkeys.clone() else {
+            return;
+        };
+        let app = self.app.clone();
+        self.holds(Some(tauri::async_runtime::spawn(async move {
+            let came = passkeys.ask(&ask).await;
+            app.state::<Self>()
+                .with(|homes, now| homes.given(&ask.challenge, came, now));
+        })));
     }
 
     pub(crate) fn begin(&self, kept: Result<Kept, Unread>) {
@@ -411,6 +436,8 @@ impl Shell {
                 self.with(|homes, now| homes.was_kept(is_kept, now));
             }
             Act::Open(address) => open::address(self, &address.0),
+            Act::Ask(ask) => self.asks(ask),
+            Act::Unask => self.holds(None),
             Act::Visit(home) => open::home(self, &home),
             Act::Guide => open::guide(self),
             Act::Read(account) => self.network.read(&account),

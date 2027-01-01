@@ -21,8 +21,7 @@ private enum Answer: Int32 {
 /// Which window the browser's own question belongs to.
 private final class Anchor: NSObject, ASWebAuthenticationPresentationContextProviding {
   func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-    NSApplication.shared.keyWindow ?? NSApplication.shared.windows.first { $0.isVisible }
-      ?? ASPresentationAnchor()
+    askingWindow()
   }
 }
 

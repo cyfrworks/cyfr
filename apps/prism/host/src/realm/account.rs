@@ -8,6 +8,7 @@
 //! caller can have something signed, or a home dialed, for a person who is
 //! signed out (rule 7).
 
+use prima::digest::Digest;
 use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 use prima::{Class, GateRejection};
@@ -19,25 +20,37 @@ use crate::keys::HolderError;
 use crate::links::{GrantState, Page as Address, Return};
 use crate::oauth::{Authorizing, Returned};
 use crate::outside::{Now, Steady, Tries};
+use crate::passkeys::{Given, Ungiven};
 use crate::refusals::refused;
-use crate::signin::{self, Account, Directory, Failure, Holdup, Step};
+use crate::signin::{self, Directory, Failure, Holdup, SignIn, Step, Touch};
 use crate::system::page::{Notice, Page, Passkey, SignInAct, SignInPage};
 use crate::system::port::AccountFace;
 use crate::update::is_newer;
 use crate::way::leads_to_a_home;
 use crate::wire::Raw;
 
-/// What a step is on the page, in an app that is `account`'s and has homes of
-/// `others` too or not. A failure is said by its name: the page has the words.
-fn page_of(step: Step, accounts: String, account: Option<&Account>, others: bool) -> SignInPage {
-    let account = account.map(AccountFace::from);
+/// What a step of `sign_in` is on the page, in an app that has homes of `others`
+/// than its account or not. A failure is said by its name: the page has the
+/// words.
+fn page_of(step: Step, sign_in: &SignIn, others: bool) -> SignInPage {
+    let (accounts, passkey) = (sign_in.accounts(), sign_in.has_passkeys());
+    let account = sign_in.account().map(AccountFace::from);
     match step {
         Step::Start => SignInPage::Start {
             accounts,
+            passkey,
             account,
             others,
         },
-        Step::Waiting => SignInPage::Waiting { accounts },
+        Step::Passkey(touch) => SignInPage::Passkey {
+            accounts,
+            touch: match touch {
+                Touch::First => "first",
+                Touch::Only => "only",
+                Touch::Second => "second",
+            },
+        },
+        Step::Waiting { instead } => SignInPage::Waiting { accounts, instead },
         Step::SigningIn(holdup) => SignInPage::SigningIn {
             accounts,
             waits: holdup.map(|it| match it {
@@ -51,6 +64,7 @@ fn page_of(step: Step, accounts: String, account: Option<&Account>, others: bool
                 Failure::Expired => "expired",
                 Failure::HeldUp => "held_up",
                 Failure::NotListed => "not_listed",
+                Failure::UnknownPasskey => "unknown_passkey",
                 Failure::NotTrusted => "not_trusted",
                 Failure::Unreachable => "unreachable",
                 Failure::NoKey => "no_key",
@@ -62,6 +76,7 @@ fn page_of(step: Step, accounts: String, account: Option<&Account>, others: bool
                 Failure::NoBrowser => "no_browser",
             }
             .to_owned(),
+            passkey,
             account,
             others,
         },
@@ -199,12 +214,7 @@ impl Homes {
             Some(_) => Step::Failed(Failure::LockUnwatched),
             None => self.step.clone(),
         };
-        Page::SignIn(page_of(
-            step,
-            self.sign_in.accounts(),
-            self.sign_in.account(),
-            self.kept.has_others(),
-        ))
+        Page::SignIn(page_of(step, &self.sign_in, self.kept.has_others()))
     }
 
     /// What the sign-in says is to be done. The keys follow it whatever it
@@ -240,6 +250,13 @@ impl Homes {
                     self.keeps(|kept| kept.account = Some(account), acts);
                 }
                 signin::Act::Open(address) => acts.push(Act::Open(address)),
+                // Behind a lock there is nobody to read what it is for.
+                signin::Act::Ask(ask) if !self.stands.is_open() => self.unasked = Some(ask),
+                signin::Act::Ask(ask) => acts.push(Act::Ask(ask)),
+                signin::Act::Unask => {
+                    self.unasked = None;
+                    acts.push(Act::Unask);
+                }
                 signin::Act::Read(account) => acts.push(Act::Read(account)),
                 signin::Act::Append(account, entry) => acts.push(Act::Append(account, entry)),
             }
@@ -258,7 +275,11 @@ impl Homes {
 
     /// What the person sent from the sign-in's page.
     pub(super) fn signs_in(&mut self, act: SignInAct, now: Now, acts: &mut Vec<Act>) {
-        let begins = matches!(act, SignInAct::Start | SignInAct::Another);
+        let begins = match act {
+            SignInAct::Start | SignInAct::Another => true,
+            SignInAct::Browse => !self.sign_in.is_under_way(),
+            SignInAct::Forget | SignInAct::ForgetOthers | SignInAct::Cancel => false,
+        };
         if begins && !self.trial.is_over {
             // What is begun names the key of this device where it opens, and
             // whoever was out for that alone need not begin.
@@ -273,8 +294,9 @@ impl Homes {
         }
         let done = match act {
             // An account would list a key that signs nothing.
-            SignInAct::Start | SignInAct::Another if self.keys.fault().is_some() => Vec::new(),
+            _ if begins && self.keys.fault().is_some() => Vec::new(),
             SignInAct::Start => self.sign_in.start(&*self.draw, now.wall),
+            SignInAct::Browse => self.sign_in.browse(&*self.draw, now.wall),
             SignInAct::Another => self.sign_in.start_another(&*self.draw, now.wall),
             SignInAct::Forget => {
                 if let Err(why) = self.sign_in.drops_keys() {
@@ -393,6 +415,19 @@ impl Homes {
         let mut acts = Vec::new();
         self.signed(done, now, &mut acts);
         self.confirms_no_more(Some(Passkey::NoBrowser {}), now, &mut acts);
+        acts
+    }
+
+    /// What came of the system's asking for a passkey over `challenge`.
+    pub fn given(
+        &mut self,
+        challenge: &Digest,
+        came: Result<Given, Ungiven>,
+        now: Now,
+    ) -> Vec<Act> {
+        let done = self.sign_in.given(challenge, came, now.wall);
+        let mut acts = Vec::new();
+        self.signed(done, now, &mut acts);
         acts
     }
 

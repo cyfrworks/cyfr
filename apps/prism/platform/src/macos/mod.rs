@@ -2,10 +2,10 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! macOS: a key sealed under one of the Secure Enclave's, the session's
-//! lock, Touch ID or the Mac's password, the browser's window for a page
-//! that a person signs in at, a window that is held while another asks, and
-//! whoever quits in the Dock. What the system offers to Swift alone is called
-//! in `swift/`.
+//! lock, Touch ID or the Mac's password, its window for a passkey, the
+//! browser's for a page that a person signs in at, a window that is held while
+//! another asks, and whoever quits in the Dock. What the system offers to Swift
+//! alone is called in `swift/`.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -19,6 +19,7 @@ mod clipboard;
 mod enclave;
 mod hold;
 mod later;
+mod passkey;
 mod presence;
 mod presses;
 mod prompt;
@@ -32,6 +33,7 @@ mod session;
 pub use clipboard::copy;
 pub use hold::hold;
 pub(crate) use later::calls_back;
+pub use passkey::passkeys;
 pub use presses::presses;
 pub use publish::{NO_LINKS, move_new};
 pub use quarantine::came_from_elsewhere;

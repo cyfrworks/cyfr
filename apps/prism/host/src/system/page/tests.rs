@@ -95,21 +95,35 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
     };
     let start = |account| SignInPage::Start {
         accounts: "account.example".into(),
+        passkey: false,
         account,
+        others: false,
+    };
+    let here = SignInPage::Start {
+        accounts: "account.example".into(),
+        passkey: true,
+        account: None,
         others: false,
     };
     let beside = SignInPage::Start {
         accounts: "account.example".into(),
+        passkey: false,
         account: None,
         others: true,
     };
-    let failed = |account| SignInPage::Failed {
+    let failed = |account, passkey| SignInPage::Failed {
         why: "expired".into(),
+        passkey,
         account,
         others: false,
     };
+    let asks = SignInPage::Passkey {
+        accounts: "account.example".into(),
+        touch: "first",
+    };
     let waiting = SignInPage::Waiting {
         accounts: "account.example".into(),
+        instead: true,
     };
     let back = |waits: Option<&str>| SignInPage::SigningIn {
         accounts: "account.example".into(),
@@ -118,6 +132,7 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
     let acts = [
         json!({"start": {}}),
         json!({"another": {}}),
+        json!({"browse": {}}),
         json!({"forget": {}}),
         json!({"forget_others": {}}),
         json!({"cancel": {}}),
@@ -125,9 +140,12 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
     for (step, offers) in [
         (start(None), &["start"][..]),
         (start(Some(alice.clone())), &["start", "another", "forget"]),
+        (here, &["start", "browse"]),
         (beside, &["start", "forget_others"]),
-        (failed(None), &["start"]),
-        (failed(Some(alice)), &["start", "another", "forget"]),
+        (failed(None, false), &["start"]),
+        (failed(None, true), &["start", "browse"]),
+        (failed(Some(alice), false), &["start", "another", "forget"]),
+        (asks, &["browse", "cancel"]),
         (waiting, &["cancel"]),
         (back(None), &["cancel"]),
         (back(Some("untaken")), &["cancel"]),

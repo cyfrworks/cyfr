@@ -50,6 +50,7 @@ use crate::links::{GrantState, Page as Address};
 use crate::lock::{DeviceState, Keys};
 use crate::oauth::{self, Grants, Redeem};
 use crate::outside::{Draw, Millis, Now, Retry, Steady, Tries};
+use crate::passkeys::Ask;
 use crate::refusals::{Fault, refused};
 use crate::routes::{Places, Route, Routes};
 use crate::saving::Saving;
@@ -134,6 +135,11 @@ pub enum Act {
     /// Opens the account pages, in the window the system has for a sign-in or
     /// else in its browser.
     Open(Text),
+    /// Has the system ask for a passkey, in the place of whatever a sign-in has
+    /// open. `Homes::given` is told what came.
+    Ask(Ask),
+    /// Takes that away, where it is there still.
+    Unask,
     /// Opens the home itself in the system's browser.
     Visit(Home),
     /// Opens `links::GUIDE` there, and nothing a page said.
@@ -601,6 +607,8 @@ pub struct Homes {
     keys: Keys,
     /// How the device stood when that was last acted on.
     stands: DeviceState,
+    /// What the system is asked for a passkey once the device is open again.
+    unasked: Option<Ask>,
     sign_in: SignIn,
     /// What the next start finds.
     kept: Kept,
@@ -707,6 +715,7 @@ impl Homes {
             room,
             homes: Vec::new(),
             stands: keys.state(),
+            unasked: None,
             keys,
             sign_in,
             sign_in_page: None,
@@ -2312,6 +2321,7 @@ impl Homes {
         if self.stands == DeviceState::Unlocked {
             self.tries_key_anew(now, &mut acts);
             acts.extend(self.wake(now));
+            acts.extend(self.unasked.take().map(Act::Ask));
         } else {
             // A prompt goes for that, and not for a home that is left for it.
             acts.extend(self.on_surface(now, |surface| surface.undecided(now.steady)));

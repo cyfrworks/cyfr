@@ -184,18 +184,31 @@ pub struct Going {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum SignInPage {
-    /// `accounts` is the host of the account pages, which the browser opens
-    /// at, `account` the one this app has, where it has one, and `others`
-    /// whether homes are kept of any other.
+    /// `accounts` is the host of the account pages, `account` the one this app
+    /// has, where it has one, and `others` whether homes are kept of any other.
+    /// It begins in the browser, or by a `passkey` that the system asks for, and
+    /// then the browser is the other way.
     Start {
         accounts: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        passkey: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         others: bool,
     },
-    /// The page is open at `accounts`.
-    Waiting { accounts: String },
+    /// The system asks for the passkey of `accounts`, for this `touch`.
+    Passkey {
+        accounts: String,
+        touch: &'static str,
+    },
+    /// The page is open at `accounts`, `instead` of what the system asks: it had
+    /// no passkey to give.
+    Waiting {
+        accounts: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        instead: bool,
+    },
     /// Its person is back from there, and what they signed is on its way.
     /// `waits` says what of `accounts` is waited for, where it does not come.
     SigningIn {
@@ -205,6 +218,8 @@ pub enum SignInPage {
     },
     Failed {
         why: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        passkey: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -411,6 +426,9 @@ pub enum SignInAct {
     Start,
     /// With another than that.
     Another,
+    /// In the browser, and not by a passkey that the system asks for. What the
+    /// system asks for goes on there.
+    Browse,
     /// Nothing is kept here of the account this app has, its key included.
     Forget,
     /// Nor of any other account.
@@ -602,11 +620,20 @@ fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
         | SignInPage::Failed {
             account, others, ..
         } => (true, account.is_some(), *others),
-        SignInPage::Waiting { .. } | SignInPage::SigningIn { .. } => (false, false, false),
+        SignInPage::Passkey { .. } | SignInPage::Waiting { .. } | SignInPage::SigningIn { .. } => {
+            (false, false, false)
+        }
     };
+    let has_other_way = matches!(
+        step,
+        SignInPage::Start { passkey: true, .. }
+            | SignInPage::Failed { passkey: true, .. }
+            | SignInPage::Passkey { .. }
+    );
     Some(match act {
         "start" if begins && is_nothing(held) => SignInAct::Start,
         "another" if has_one && is_nothing(held) => SignInAct::Another,
+        "browse" if has_other_way && is_nothing(held) => SignInAct::Browse,
         "forget" if has_one && is_nothing(held) => SignInAct::Forget,
         "forget_others" if has_others && is_nothing(held) => SignInAct::ForgetOthers,
         "cancel" if !begins && is_nothing(held) => SignInAct::Cancel,

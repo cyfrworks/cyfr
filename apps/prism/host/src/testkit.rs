@@ -31,6 +31,7 @@ use crate::keys::{
 use crate::links::AttemptId;
 use crate::lock::{DeviceState, Keys, LockWatch, WatchError};
 use crate::outside::{Clock, Draw, Millis, Now, Wall};
+use crate::passkeys::Given;
 use crate::realm::Homes;
 use crate::routes::Route;
 use crate::signin::{Account, Attempt, SignIn};
@@ -637,6 +638,21 @@ impl FakeLog {
         }
     }
 
+    /// What a system that has the passkey hands on of it.
+    pub fn gives(&self, challenge: &Digest) -> Given {
+        let user_id = prima::b64::decode_url(&self.account().user_id());
+        Given {
+            credential_id: CREDENTIAL.to_vec(),
+            user_id: user_id.expect("it is encoded"),
+            assertion: self.asserts(challenge),
+        }
+    }
+
+    /// The name of the passkey's key in the log.
+    pub fn passkey_kid(&self) -> Digest {
+        Digest::of(&self.point())
+    }
+
     /// The entry that the pages have the passkey sign to list `key`. Nobody has
     /// put it in the log yet (`takes`).
     pub fn signs(&self, key: PublicKey) -> Entry {
@@ -645,7 +661,7 @@ impl FakeLog {
             prev: Some(head),
             seq: seq + 1,
             at: 1,
-            signer: Signer::Key(Digest::of(&self.point())),
+            signer: Signer::Key(self.passkey_kid()),
             change: Change::AddKey {
                 key: Key::Device { public: key.0 },
                 aaguid: None,

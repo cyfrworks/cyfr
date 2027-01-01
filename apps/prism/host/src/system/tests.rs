@@ -955,6 +955,7 @@ fn a_surface_is_made_only_once_the_last_is_gone() {
     let page = || {
         Page::SignIn(SignInPage::Start {
             accounts: "account.example".into(),
+            passkey: false,
             account: None,
             others: false,
         })
@@ -1140,6 +1141,7 @@ fn a_window_its_person_closes_is_a_way_out() {
     let start = || {
         Page::SignIn(SignInPage::Start {
             accounts: "account.example".into(),
+            passkey: false,
             account: None,
             others: false,
         })
@@ -1174,6 +1176,7 @@ fn a_page_that_is_closed_is_over() {
     let mut desk = Desk::new();
     desk.page(Page::SignIn(SignInPage::Start {
         accounts: "account.example".into(),
+        passkey: false,
         account: None,
         others: false,
     }));
@@ -1621,6 +1624,7 @@ fn a_page_that_says_something_else_is_presented_anew() {
     let mut desk = Desk::new();
     let number = desk.page(Page::SignIn(SignInPage::Start {
         accounts: "account.example".into(),
+        passkey: false,
         account: None,
         others: false,
     }));
@@ -1629,6 +1633,7 @@ fn a_page_that_says_something_else_is_presented_anew() {
     let before = desk.token.clone();
     let waiting = Page::SignIn(SignInPage::Waiting {
         accounts: "account.example".into(),
+        instead: false,
     });
     let now = desk.now();
     let acts = desk.surface.replace_page(number, waiting, now);
@@ -1783,6 +1788,7 @@ fn a_request_that_is_given_up_takes_its_page_away() {
     let mut desk = Desk::new();
     let number = desk.page(Page::SignIn(SignInPage::Start {
         accounts: "account.example".into(),
+        passkey: false,
         account: None,
         others: false,
     }));
@@ -1830,6 +1836,7 @@ fn a_surface_that_was_there_first_is_made_again() {
     let mut desk = Desk::new();
     let number = desk.page(Page::SignIn(SignInPage::Start {
         accounts: "account.example".into(),
+        passkey: false,
         account: None,
         others: false,
     }));

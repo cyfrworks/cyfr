@@ -14,6 +14,7 @@ use prism_host::commands::Command;
 use prism_host::keys::{CardFace, Presence as _, PresenceError};
 use prism_host::lock::{DeviceState, Keys};
 use prism_host::outside::{Clock as _, Steady};
+use prism_host::passkeys::ROOM_PX;
 use prism_host::sync::State;
 use prism_host::system::card::{AnsweredOn, Card, On, Verdict};
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
@@ -182,11 +183,20 @@ fn page_of(json: &Json) -> Page {
         "sign_in" => Page::SignIn(match text(&json["step"]) {
             "start" => SignInPage::Start {
                 accounts: string(&json["accounts"]),
+                passkey: json.get("passkey").is_some(),
                 account: json.get("account").map(account),
                 others: json.get("others").is_some(),
             },
+            "passkey" => SignInPage::Passkey {
+                accounts: string(&json["accounts"]),
+                touch: ["first", "only", "second"]
+                    .into_iter()
+                    .find(|it| json["touch"] == *it)
+                    .expect("it is for one of these"),
+            },
             "waiting" => SignInPage::Waiting {
                 accounts: string(&json["accounts"]),
+                instead: json.get("instead").is_some(),
             },
             "signing_in" => SignInPage::SigningIn {
                 accounts: string(&json["accounts"]),
@@ -194,6 +204,7 @@ fn page_of(json: &Json) -> Page {
             },
             "failed" => SignInPage::Failed {
                 why: string(&json["why"]),
+                passkey: json.get("passkey").is_some(),
                 account: json.get("account").map(account),
                 others: json.get("others").is_some(),
             },
@@ -314,6 +325,7 @@ fn submit_json(submit: &Submit) -> Json {
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
             SignInAct::Start => json!({"start": {}}),
             SignInAct::Another => json!({"another": {}}),
+            SignInAct::Browse => json!({"browse": {}}),
             SignInAct::Forget => json!({"forget": {}}),
             SignInAct::ForgetOthers => json!({"forget_others": {}}),
             SignInAct::Cancel => json!({"cancel": {}}),
@@ -380,6 +392,7 @@ fn a_host_counts_as_the_vector_says() {
         "address_chars": MAX_ADDRESS_CHARS,
         "listed": MAX_LISTED,
         "form_calls": MAX_FORM_CALLS,
+        "passkey_room_px": ROOM_PX,
     });
     assert_eq!(*limits, counts);
 

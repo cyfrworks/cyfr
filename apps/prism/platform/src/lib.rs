@@ -17,6 +17,7 @@ use prism_host::keys::{Holder, Presence};
 use prism_host::links::Sessions;
 use prism_host::lock::LockWatch;
 use prism_host::outside::Clock;
+use prism_host::passkeys::Passkeys;
 
 #[cfg(not(target_os = "linux"))]
 mod later;
@@ -61,6 +62,19 @@ pub struct Platform {
 pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
     own::all_in(folder);
     system::open(folder, clock)
+}
+
+/// The system's own window for a passkey of `site`, where it gives this program
+/// those. A Mac does to one that was signed for the site (`package/mac`), and
+/// asks that in its time: where it then gives none, the browser opens.
+pub fn passkeys(site: &str) -> Option<Arc<dyn Passkeys>> {
+    #[cfg(target_os = "macos")]
+    return system::passkeys(site);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = site;
+        None
+    }
 }
 
 /// Whether the person's session at the computer is ending. A Mac and Windows
