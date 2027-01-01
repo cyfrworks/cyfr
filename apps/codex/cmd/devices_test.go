@@ -213,7 +213,7 @@ func TestADeviceThisMachineLacksIsNotPassedToDocker(t *testing.T) {
 	if err := os.WriteFile(".env", []byte("CYFR_BROWSER=none\n"+deviceLines("/dev/kvm", "/dev/net/tun")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	want := kvmEnv + " in .env is not a device this machine has for CYFR, so nothing was started. Run `cyfr update`, which writes what this machine has, then run `cyfr up` again"
+	want := kvmEnv + " in .env names a device that this machine does not have, so nothing was started. Run `cyfr update`, which corrects it, then run `cyfr up` again"
 	if err := refuseDevices("cyfr up"); err == nil || err.Error() != want {
 		t.Fatalf("a .env naming devices this machine lacks answered %v, want %q", err, want)
 	}
@@ -302,8 +302,8 @@ func TestUpdateWritesTheDevicesThisMachineHas(t *testing.T) {
 // together, and said at once, whatever the update is then answered.
 func TestUpdateSaysWhatItDoesToTheDevices(t *testing.T) {
 	const on, off, neither = "on", "off", ""
-	strayKVM := kvmEnv + " in .env was not a device this machine has for CYFR, so cyfr emptied it.\n"
-	strayTun := tunEnv + " in .env was not a device this machine has for CYFR, so cyfr emptied it.\n"
+	strayKVM := kvmEnv + " in .env named a device that this machine does not have, so cyfr cleared it.\n"
+	strayTun := tunEnv + " in .env named a device that this machine does not have, so cyfr cleared it.\n"
 	for name, c := range map[string]struct {
 		has  bool
 		env  string
@@ -343,7 +343,7 @@ func TestUpdateSaysWhatItDoesToTheDevices(t *testing.T) {
 				closing, left = "Nothing else changed", scenarioEnv+deviceLines("", "")
 			}
 			if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{}); err != nil || !strings.HasPrefix(out.String(), c.emptied) ||
-				!strings.HasSuffix(out.String(), "Update your CYFR? (yes/no) [no]: "+closing+". Run cyfr update again when you want this release.\n") {
+				!strings.HasSuffix(out.String(), "Update your CYFR? (yes/no) [no]: "+closing+". Run 'cyfr update' again when you want this release.\n") {
 				t.Fatalf("a declined update answered %v:\n%s", err, out.String())
 			}
 			if got := said(out.String()); got != c.says {
@@ -370,8 +370,8 @@ func TestUpdateSaysWhatItDoesToTheDevices(t *testing.T) {
 			if err != nil {
 				t.Fatalf("an update on its release answered %v:\n%s", err, got)
 			}
-			first := "This CYFR is on release 0.9.0 already, so there is nothing to switch; cyfr update starts it and waits for every service of its stack.\n"
-			want := c.emptied + "Verifying the manifest of release 0.9.0...\n" + map[string]string{
+			first := "Your CYFR is on release 0.9.0 already. cyfr update starts it and waits until all of it runs.\n"
+			want := c.emptied + "Checking the signature of release 0.9.0...\n" + map[string]string{
 				on:      "This CYFR is on release 0.9.0 already, so there is nothing to switch; cyfr update writes this machine's devices to .env, starts it and waits for every service of its stack.\n" + devicesSignInAgain + "\n",
 				off:     first,
 				neither: first,
@@ -401,10 +401,10 @@ func TestADeclinedUpdateStillEmptiesADeviceThisMachineDoesNotHave(t *testing.T) 
 	}{
 		"a machine that lost the devices, at the switch": {false, shippedCompose, deviceLines("/dev/kvm", "/dev/net/tun"),
 			devicesGone("update") + "\n", "Update your CYFR? (yes/no) [no]: ",
-			"Nothing else changed. Run cyfr update again when you want this release.\n"},
+			"Nothing else changed. Run 'cyfr update' again when you want this release.\n"},
 		"a value cyfr does not write, on its release": {true, func(t *testing.T) []byte { return switched(shippedCompose(t)) }, deviceLines("/dev/null", ""),
-			kvmEnv + " in .env was not a device this machine has for CYFR, so cyfr emptied it.\n", devicesSignInAgain + "\nUpdate your CYFR? (yes/no) [no]: ",
-			"Nothing else changed. Run cyfr update again when you want each person's programs in a computer of their own.\n"},
+			kvmEnv + " in .env named a device that this machine does not have, so cyfr cleared it.\n", devicesSignInAgain + "\nUpdate your CYFR? (yes/no) [no]: ",
+			"Nothing else changed. Run 'cyfr update' again when you want each person's programs in a virtual machine of their own.\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			devicesHere(t, c.has)
@@ -525,7 +525,7 @@ func TestAnUpdateRefusedBeforeItsQuestionStillEmptiesADeviceThisMachineDoesNotHa
 // it writes them and starts. One on its release with nothing to give asks
 // nothing.
 func TestAnUpdateOnItsReleaseAsksBeforeItFirstGivesTheDevices(t *testing.T) {
-	text := "Verifying the manifest of release 0.9.0...\nThis CYFR is on release 0.9.0 already, so there is nothing to switch; cyfr update writes this machine's devices to .env, starts it and waits for every service of its stack.\n" + devicesSignInAgain + "\n"
+	text := "Checking the signature of release 0.9.0...\nYour CYFR is on release 0.9.0 already. cyfr update writes this machine's devices to .env, starts CYFR and waits until all of it runs.\n" + devicesSignInAgain + "\n"
 	for name, c := range map[string]struct {
 		terminal bool
 		answer   string
@@ -534,8 +534,8 @@ func TestAnUpdateOnItsReleaseAsksBeforeItFirstGivesTheDevices(t *testing.T) {
 		out      string
 		given    bool
 	}{
-		"declined":     {true, "no\n", false, "", text + "Update your CYFR? (yes/no) [no]: Nothing changed. Run cyfr update again when you want each person's programs in a computer of their own.\n", false},
-		"no terminal":  {false, "", false, "Nothing changed: there is no terminal to confirm the update on. Run it again with --yes to make it, or at a terminal", text, false},
+		"declined":     {true, "no\n", false, "", text + "Update your CYFR? (yes/no) [no]: Nothing changed. Run 'cyfr update' again when you want each person's programs in a virtual machine of their own.\n", false},
+		"no terminal":  {false, "", false, "Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes to update without asking", text, false},
 		"answered yes": {true, "yes\n", false, "", text + "Update your CYFR? (yes/no) [no]: Starting release 0.9.0...\n", true},
 		"--yes":        {false, "", true, "", text + "Starting release 0.9.0...\n", true},
 	} {

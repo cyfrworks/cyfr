@@ -371,7 +371,7 @@ func TestScaffoldDownloadFailure(t *testing.T) {
 	}
 
 	transport := errors.New("checksums.txt: download https://example.invalid/checksums.txt: HTTP 503")
-	want := "CYFR's files for release 1.2.3 could not be downloaded (checksums.txt: download https://example.invalid/checksums.txt: HTTP 503), so nothing was started. This is most often the network: check that this computer reaches github.com, then run `cyfr up` again"
+	want := "CYFR's files for release 1.2.3 could not be downloaded (checksums.txt: download https://example.invalid/checksums.txt: HTTP 503), so nothing was started. This is usually the network: check that this computer can reach github.com, then run `cyfr up` again"
 	if err := scaffoldDownloadFailure("1.2.3", transport, "cyfr up"); err == nil || err.Error() != want {
 		t.Errorf("a failed download ends with %v, want %q", err, want)
 	}

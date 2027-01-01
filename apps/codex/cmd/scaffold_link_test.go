@@ -148,7 +148,7 @@ func TestTheFirstRunStopsOnAFolderLinkedOutside(t *testing.T) {
 	outsideWit(t)
 	refusal := witRelease(t).Write(false)
 	err := scaffoldDownloadFailure("0.9.0", fmt.Errorf("extract: %w", refusal), "cyfr up")
-	if !errors.Is(err, scaffold.ErrLinkNotFollowed) || !strings.HasSuffix(err.Error(), "; no scaffold file was written") {
+	if !errors.Is(err, scaffold.ErrLinkNotFollowed) || !strings.HasSuffix(err.Error(), "; none of the release's files was written") {
 		t.Fatalf("the first run answered %v", err)
 	}
 }

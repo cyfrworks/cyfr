@@ -82,8 +82,7 @@ func upHere(t *testing.T) error {
 	return err
 }
 
-const otherSchemaBuilt = "This CYFR's database was built from schema a0a0a0a0a0a0…, and release 0.9.0 runs only on a database built from schema 5e5e5e5e5e5e…: there is no upgrade path between them, so nothing was stopped or changed.\n" +
-	"This CYFR works as it did. To keep it, put its own cyfr command back: run 'cyfr update --version 0.8.0'"
+const otherSchemaBuilt = "Your CYFR's database has the layout a0a0a0a0a0a0…, and release 0.9.0 runs only on one with the layout 5e5e5e5e5e5e…. A database cannot be moved from one to the other, so nothing was stopped or changed.\nThis CYFR works as it did. To keep it, put its own cyfr command back: run 'cyfr update --version 0.8.0'"
 
 const filesFirst = "The files in it are on its Files page: download the ones you want before you start over.\n"
 
@@ -185,10 +184,10 @@ func TestUpForceOfItsOwnSchemaGoesOn(t *testing.T) {
 			s.answer("cyfrps.exit", "1")
 			s.answer("cyfrps.err", noDaemon)
 		}},
-		{"a schema that does not read", "cyfr up --force could not read which schema this CYFR's database was built from (0 lines starting CYFR_SCHEMA=, want one), and release 0.9.0 runs only on a database built from its own schema; nothing was stopped or changed. Fix the cause and run 'cyfr up --force' again", func(s *updateScenario) {
+		{"a schema that does not read", "cyfr up --force could not read which layout your CYFR's database has (0 lines begin with CYFR_SCHEMA=, instead of one), and release 0.9.0 runs only on its own; nothing was stopped or changed. Fix the cause and run 'cyfr up --force' again", func(s *updateScenario) {
 			s.answer("schema.out", "booting\n")
 		}},
-		{"no manifest", "cyfr up --force needs network access to release 0.9.0's manifest: offline; nothing was changed", func(*updateScenario) {
+		{"no manifest", "cyfr up --force could not download release 0.9.0's signed manifest: offline; nothing was changed", func(*updateScenario) {
 			fetchManifest = func(context.Context, string) (*release.Manifest, error) { return nil, errors.New("offline") }
 		}},
 	} {

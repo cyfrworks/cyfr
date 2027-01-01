@@ -250,12 +250,12 @@ func TestUpdateInstallsOnlyANewerRelease(t *testing.T) {
 		installs        bool
 		says            string
 	}{
-		{"0.9.0", "0.9.0", false, "cyfr 0.9.0 is the newest release."},
-		{"0.9.1", "0.8.7", false, "cyfr 0.9.1 is newer than the newest release, 0.8.7, so it stays."},
+		{"0.9.0", "0.9.0", false, "The cyfr command is 0.9.0, the newest release."},
+		{"0.9.1", "0.8.7", false, "The cyfr command is 0.9.1, which is newer than the newest release, 0.8.7, so it stays."},
 		{"0.6.0-alpha.1", "0.5.8", false, "cyfr 0.6.0-alpha.1 is newer than the newest release, 0.5.8"},
-		{"dev", "0.9.0", false, "This cyfr is a development build (dev), which cyfr update does not replace."},
-		{"0.9.0", "0.10.0", true, "Updating cyfr from 0.9.0 to 0.10.0..."},
-		{"0.6.0-alpha.1", "0.6.0", true, "Updating cyfr from 0.6.0-alpha.1 to 0.6.0..."},
+		{"dev", "0.9.0", false, "This cyfr command is a development build (dev), which cyfr update does not replace."},
+		{"0.9.0", "0.10.0", true, "Updating the cyfr command from 0.9.0 to 0.10.0..."},
+		{"0.6.0-alpha.1", "0.6.0", true, "Updating the cyfr command from 0.6.0-alpha.1 to 0.6.0..."},
 	} {
 		t.Run(c.current+" to "+c.latest, func(t *testing.T) {
 			s := newProgramScenario(t, c.current, c.latest)
@@ -273,7 +273,7 @@ func TestUpdateInstallsOnlyANewerRelease(t *testing.T) {
 				s.unchanged()
 				return
 			}
-			if !strings.Contains(out, "cyfr "+c.latest+" is installed at "+resolvedPath(t, s.self)+".") {
+			if !strings.Contains(out, "The cyfr command "+c.latest+" is installed at "+resolvedPath(t, s.self)+".") {
 				t.Errorf("cyfr update did not say where it installed:\n%s", out)
 			}
 			if strings.Contains(out, "No CYFR") {
@@ -295,11 +295,11 @@ func TestUpdateVersionInstallsExactlyThatRelease(t *testing.T) {
 		installs         bool
 		says             string
 	}{
-		{"0.9.0", "0.10.0-rc.1", true, "Updating cyfr from 0.9.0 to 0.10.0-rc.1..."},
-		{"0.9.0", "0.8.0", true, "Installing cyfr 0.8.0, older than this cyfr's 0.9.0, as --version asks..."},
+		{"0.9.0", "0.10.0-rc.1", true, "Updating the cyfr command from 0.9.0 to 0.10.0-rc.1..."},
+		{"0.9.0", "0.8.0", true, "Installing the cyfr command 0.8.0, which is older than the 0.9.0 you have, as --version asks..."},
 		{"0.6.0", "0.6.0-alpha.1", true, "Installing cyfr 0.6.0-alpha.1, older than this cyfr's 0.6.0"},
-		{"dev", "0.9.0", true, "Updating cyfr from dev to 0.9.0..."},
-		{"0.9.0", "0.9.0", false, "This cyfr is release 0.9.0 already."},
+		{"dev", "0.9.0", true, "Updating the cyfr command from dev to 0.9.0..."},
+		{"0.9.0", "0.9.0", false, "The cyfr command is release 0.9.0 already."},
 	} {
 		t.Run(c.current+" to "+c.version, func(t *testing.T) {
 			s := newProgramScenario(t, c.current, "1.0.0")
@@ -345,7 +345,7 @@ func TestUpdateRefusesBeforeAnyRequest(t *testing.T) {
 	s = newProgramScenario(t, "0.6.0-alpha.1", "")
 	s.latestErr = release.ErrNoRelease
 	out, err := s.run(updateOptions{})
-	if err != nil || !strings.Contains(out, "No newer release of CYFR is published, so this cyfr (0.6.0-alpha.1) stays.\n") || !strings.Contains(out, programOnlyHere(t)) {
+	if err != nil || !strings.Contains(out, "There is no newer release, so the cyfr command stays at 0.6.0-alpha.1.\n") || !strings.Contains(out, programOnlyHere(t)) {
 		t.Errorf("no published release answered %v:\n%s", err, out)
 	}
 	s.unchanged()
@@ -535,7 +535,7 @@ func TestUpdateLeavesAPackagesProgramToThePackage(t *testing.T) {
 				again += " --version " + c.options.version
 			}
 			_, err := s.run(c.options)
-			want := "This cyfr, " + s.self + ", belongs to the package cyfr-other, which cyfr update does not change; nothing was changed. Update it with the system's package tool, then run '" + again + "'"
+			want := "The cyfr command, " + s.self + ", belongs to the package cyfr-other, which cyfr update does not change; nothing was changed. Update it with your system's package manager, then run '" + again + "'"
 			if err == nil || err.Error() != want {
 				t.Errorf("cyfr update answered %v, want %q", err, want)
 			}
@@ -611,7 +611,7 @@ func TestUpdateHandsOverForReal(t *testing.T) {
 	if status != 7 {
 		t.Fatalf("the update exited %d, want the new program's 7:\n%s\n%s", status, stdout, stderr)
 	}
-	for _, line := range []string{"Updating cyfr from 0.9.0 to 0.10.0...", "cyfr 0.10.0 is installed at " + self + ".", "the new program ran"} {
+	for _, line := range []string{"Updating the cyfr command from 0.9.0 to 0.10.0...", "The cyfr command 0.10.0 is installed at " + self + ".", "the new program ran"} {
 		if !strings.Contains(stdout, line) {
 			t.Errorf("the output lacks %q:\n%s", line, stdout)
 		}

@@ -265,7 +265,7 @@ func TestAnUpdateThatNobodyConfirmsLeavesAStoppedCYFRStopped(t *testing.T) {
 	if err := runHomeUpdate(t.Context(), &out, io.Discard, updateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if want := "This CYFR is on release " + testVersion + " already, so there is nothing to update; 'cyfr up' starts it if it is stopped.\n"; !strings.HasSuffix(out.String(), want) {
+	if want := "Your CYFR is on release " + testVersion + " already, so there is nothing to update. 'cyfr up' starts it if it is stopped.\n"; !strings.HasSuffix(out.String(), want) {
 		t.Errorf("the update said %q, want %q at its end", out.String(), want)
 	}
 	s.nothingStopped()

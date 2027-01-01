@@ -241,7 +241,7 @@ func longScenario(t *testing.T, home string, late bool) (*updateScenario, string
 
 // tooLong is the refusal of folders holding a name no restore can write
 // back, the person named by the keeper's record.
-const tooLong = `the programs' folders hold a path too long for a restore to put back, in the programs' folder of athanor "athanor-of-the-person"; remove it, or reset that program's folder (Reset folder on its program), then run 'cyfr %s' again`
+const tooLong = `the programs' folders hold a path that is too long to be restored, in the programs' folder of athanor "athanor-of-the-person". Remove it, or choose Reset folder on that program, then run 'cyfr %s' again`
 
 // noPartialSnapshot fails if any snapshot folder is there.
 func (s *updateScenario) noPartialSnapshot() {
@@ -353,7 +353,7 @@ func TestABackupRefusesAVolumeItCannotLookFor(t *testing.T) {
 	s.answer("volume.exit", "1")
 	s.answer("volume.err", "Error response from daemon: the daemon could not be reached\n")
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+projectName(s.project)+"_homes, which holds the programs' folders, is there (exit status 1); its programs' own lines are in ") ||
+	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+projectName(s.project)+"_homes, which holds the programs' folders, is there (exit status 1); the details are in ") ||
 		!strings.HasSuffix(err.Error(), "; nothing was stopped") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}

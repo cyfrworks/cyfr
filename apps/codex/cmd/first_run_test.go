@@ -207,7 +207,7 @@ func TestAFirstRunThatWritesNothingLeavesNoFolder(t *testing.T) {
 	}{
 		{"an interrupt at sudo's prompt for Docker's install", "cyfr", "", func(*standIn) {}, goOn(dockerStoppedAtSudo, "cyfr up --no-pull")},
 		{"a refused password", "cyfr", "", func(s *standIn) { s.authErr = errors.New("exit status 1") }, "The password was not accepted, so nothing was changed. Run `cyfr up --no-pull` again to try again"},
-		{"an account outside the sudo group", "cyfr", "", func(s *standIn) { s.administrator, s.member = nil, []string{"users"} }, "Nothing was changed. Run `cyfr up --no-pull` again once they have"},
+		{"an account outside the sudo group", "cyfr", "", func(s *standIn) { s.administrator, s.member = nil, []string{"users"} }, "Nothing was changed. Run `cyfr up --no-pull` again afterwards"},
 		{"an interrupt at sudo's prompt for the AppArmor profile", "cyfr", "", func(s *standIn) { s.reachable, s.appArmor = true, true }, goOn(stoppedAtSudo, "cyfr up --no-pull")},
 		{"an interrupt at sudo's prompt for Docker and the AppArmor profile", "cyfr", "", func(s *standIn) { s.appArmor = true }, goOn("Interrupted; neither Docker nor the AppArmor profile was installed, so nothing was changed.", "cyfr up --no-pull")},
 	} {
@@ -383,7 +383,7 @@ func TestAFirstRunWhoseFilesCannotBeHadStartsNothingAndLeavesNoFolder(t *testing
 		says string
 	}{
 		{"refused", fmt.Errorf("signature refused: %w", release.ErrUnverified), "failed verification, so nothing was extracted"},
-		{"not downloaded", errors.New("checksums.txt: download https://example.invalid/checksums.txt: HTTP 503"), "could not be downloaded (checksums.txt: download https://example.invalid/checksums.txt: HTTP 503), so nothing was started. This is most often the network: check that this computer reaches github.com, then run `cyfr up` again"},
+		{"not downloaded", errors.New("checksums.txt: download https://example.invalid/checksums.txt: HTTP 503"), "could not be downloaded (checksums.txt: download https://example.invalid/checksums.txt: HTTP 503), so nothing was started. This is usually the network: check that this computer can reach github.com, then run `cyfr up` again"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			engine := useFakeEngine(t)
@@ -813,7 +813,7 @@ func TestTheFirstRunRefusesTheAccountsFolderAndADockerElsewhere(t *testing.T) {
 		for _, dir := range []string{own, link} {
 			before, _ := os.ReadDir(own)
 			err := firstRun(t.Context(), dir, initOptions{}, io.Discard, io.Discard)
-			want := "CYFR cannot be set up in " + dir + " itself, because your account keeps its own CYFR files there. Nothing was changed. Set CYFR_FOLDER to a folder inside it, or remove it to use the folder " + filepath.Join(own, "cyfr")
+			want := "CYFR cannot be set up directly in your home folder, " + dir + ". Nothing was changed. Set CYFR_FOLDER to a folder inside it, or unset it to use the folder " + filepath.Join(own, "cyfr")
 			if err == nil || err.Error() != want {
 				t.Errorf("the first run in %s answered %v, want %q", dir, err, want)
 			}

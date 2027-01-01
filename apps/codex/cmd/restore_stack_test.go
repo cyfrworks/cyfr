@@ -39,7 +39,7 @@ func TestARestoreWhoseWriteStallsIsEnded(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 	r.engine.owner = func() error { r.writesStall(); return nil }
 	out, err := r.restore(true)
-	if err == nil || !strings.Contains(err.Error(), "the stack's write of its data made no progress for 300ms, so it was ended") {
+	if err == nil || !strings.Contains(err.Error(), "CYFR's write of its data made no progress for 300ms, so it was ended") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	r.barred()
@@ -59,7 +59,7 @@ func TestRestorePullsTheSnapshotsImageWhenItIsNotThere(t *testing.T) {
 		if err != nil {
 			t.Fatalf("restore: %v\n%s", err, out)
 		}
-		if !strings.Contains(out, "The snapshot's image "+locusImage+" is not on this machine; pulling it...") {
+		if !strings.Contains(out, "The backup's image "+locusImage+" is not on this machine. Pulling it...") {
 			t.Errorf("the restore did not say it pulls:\n%s", out)
 		}
 		log := r.namedLog()
@@ -167,7 +167,7 @@ func TestARestoreRemovesTheWriteAnEarlierOneLeft(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "Removed cyfr-restore-write-0123456789ab, the container an earlier restore's write left.") {
+	if !strings.Contains(out, "Removed cyfr-restore-write-0123456789ab, a container that an earlier restore left.") {
 		t.Errorf("the restore did not say it removed the container:\n%s", out)
 	}
 	log := r.log()

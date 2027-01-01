@@ -62,7 +62,7 @@ func TestSavingEnvTakesNoBarAway(t *testing.T) {
 				if err == nil || strings.Contains(err.Error(), stillBarred) || !strings.HasSuffix(err.Error(), "but for .env, which someone changed since and which stays so. Start CYFR again with 'cyfr up'") {
 					t.Fatalf("live %t: cyfr restore answered %v", live, err)
 				}
-				if !live && !strings.Contains(err.Error(), "somebody saved .env while the restore worked") {
+				if !live && !strings.Contains(err.Error(), "someone saved .env during the restore") {
 					t.Errorf("cyfr restore answered %v", err)
 				}
 				if got := read(t, ".env"); got != saved {
@@ -136,7 +136,7 @@ func TestSavingEnvTakesNoBarAway(t *testing.T) {
 				if err != nil {
 					t.Fatalf("cyfr restore answered %v\n%s", err, out)
 				}
-				if !strings.Contains(out, "Somebody saved .env while the restore worked. That is left as it is, and is not the backup's.\n") {
+				if !strings.Contains(out, "Someone saved .env during the restore. It stays as they saved it, and not as in the backup.\n") {
 					t.Errorf("the restore said\n%s", out)
 				}
 				if got := read(t, ".env"); got != saved {

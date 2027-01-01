@@ -32,9 +32,7 @@ import (
 // appSetup is how a first start says its setup link, with token, for the CYFR
 // app, by the private link l.
 func appSetup(l link.Link, token string) string {
-	return "\nIn the CYFR app, on any computer, paste this under Add a CYFR to set up its first administrator:\n\n" + l.String() + "/setup#" + token +
-		"\n\nIt is a key: whoever uses it first administers this CYFR, from anywhere. It is good for an hour.\n" +
-		"The app: https://github.com/cyfrworks/cyfr#the-cyfr-app\n\nOr, in a browser:\n"
+	return "\nIn the CYFR app, on any computer, paste this under Add a CYFR to set up its first administrator:\n\n" + l.String() + "/setup#" + token + "\n\nIt is a key: whoever uses it first administers this CYFR, from anywhere. It is good for an hour.\nThe app: https://github.com/cyfrworks/cyfr#the-cyfr-app\n\nOr, in a browser:\n"
 }
 
 // Each answer to the question of a CYFR's first start is what it starts with:

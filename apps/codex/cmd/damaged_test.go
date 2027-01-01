@@ -89,7 +89,7 @@ func TestARestoreOverADamagedDatabaseSetsItAside(t *testing.T) {
 			}
 			for _, says := range []string{
 				"CYFR's database, data/home/home.db, is damaged (cyfrd: " + unreadSaid + ").\n",
-				"The damaged database, and all that was beside it, is in data/" + filepath.Base(asides[0]) + ". Once you need it no more, remove it with:\n",
+				"The damaged database and the files beside it are in data/" + filepath.Base(asides[0]) + ". Delete them once you no longer need them:\n",
 			} {
 				if !strings.Contains(out, says) {
 					t.Errorf("the restore does not say %q:\n%s", says, out)
@@ -524,7 +524,7 @@ func TestABackupWhoseStartDoesNotEndWell(t *testing.T) {
 		s.engine.startErr = access.ErrWaitStopped
 		s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfrd-1", State: "restarting"}, {Service: "teller", Name: "p-teller-1", State: "running"}, {Service: "locus", Name: "p-locus-1", State: "exited"}}}
 		out, err := s.backup()
-		const want = "Interrupted. The backup is complete. CYFR was started again, and cyfr waits no more for it to open. What runs now: cyfrd (restarting), teller (running). `cyfr access status` shows it again, and `cyfr up` waits for it."
+		const want = "Interrupted. The backup is complete. CYFR was started again, and may still be starting. What runs now: cyfrd (restarting), teller (running). `cyfr access status` shows it again, and `cyfr up` waits until it is up."
 		if err == nil || err.Error() != want || ExitStatus(err) != exitInterrupted {
 			t.Fatalf("cyfr backup answered %v (exit %d), want %q\n%s", err, ExitStatus(err), want, out)
 		}
@@ -540,7 +540,7 @@ func TestABackupWhoseStartDoesNotEndWell(t *testing.T) {
 		t.Cleanup(func() { leftWithin = saved })
 		leftWithin = 10 * time.Millisecond
 		_, err := s.backup()
-		const want = "Interrupted. The backup is complete. CYFR was started again, and cyfr waits no more for it to open. `cyfr access status` shows what runs, and `cyfr up` waits for it."
+		const want = "Interrupted. The backup is complete. CYFR was started again, and may still be starting. `cyfr access status` shows what runs, and `cyfr up` waits until it is up."
 		if err == nil || err.Error() != want || ExitStatus(err) != exitInterrupted {
 			t.Errorf("cyfr backup answered %v (exit %d), want %q", err, ExitStatus(err), want)
 		}

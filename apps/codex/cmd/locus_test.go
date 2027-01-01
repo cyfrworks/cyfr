@@ -167,7 +167,7 @@ func TestAnUpdateEndsAtOnceWhereLocusRefuses(t *testing.T) {
 	s.stackAnswer(map[string]string{"locus": "restarting/starting"})
 	began := time.Now()
 	out, err := s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "locus (restarting) did not come up. "+refusing.Why()) || strings.Contains(err.Error(), "within") {
+	if err == nil || !strings.Contains(err.Error(), "locus (restarting) did not start. "+refusing.Why()) || strings.Contains(err.Error(), "within") {
 		t.Errorf("the update answered %v\n%s", err, out)
 	}
 	if took := time.Since(began); took > stackHealthWindow/2 {

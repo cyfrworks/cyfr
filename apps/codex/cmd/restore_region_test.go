@@ -107,7 +107,7 @@ func TestRestoreRefusesARegionItCannotPutBack(t *testing.T) {
 			}
 		}
 	}
-	unreadable := "its link-region does not hold a relay region's number, so the link could not run on it; nothing was changed"
+	unreadable := "its link-region does not hold the number of a relay region, so the private link could not use it; nothing was changed"
 	for name, c := range map[string]struct {
 		edit func(*restoreScenario)
 		want string
@@ -122,7 +122,7 @@ func TestRestoreRefusesARegionItCannotPutBack(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(r.dir, "compose"), []byte(compose), 0600); err != nil {
 				t.Fatal(err)
 			}
-		}, "it holds the link's relay region (link-region), but its compose file declares no link service to put it back for; nothing was changed"},
+		}, "it holds the relay region of the private link (link-region), but its compose file has no link service for it; nothing was changed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := regionScenario(t)
@@ -166,7 +166,7 @@ func TestARestoreRefusedOrCutShortLeavesTheMachinesRegion(t *testing.T) {
 		r.linkRegion("3\n")
 		r.answer("link-write.exit", "1")
 		out, err := r.restore(true)
-		if err == nil || !strings.Contains(err.Error(), "Putting the backup back failed: the link's relay region could not be written"+regionUnwritten+"") || !strings.Contains(err.Error(), "run `"+restoreCommand(r.dir)+"` again") {
+		if err == nil || !strings.Contains(err.Error(), "Putting the backup back failed: the link's relay region could not be written"+regionUnwritten) || !strings.Contains(err.Error(), "run `"+restoreCommand(r.dir)+"` again") {
 			t.Fatalf("restore answered %v\n%s", err, out)
 		}
 		if got := read(t, r.machineRegion()); got != "3\n" {

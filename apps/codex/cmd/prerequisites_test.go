@@ -134,9 +134,7 @@ func TestInitInstallsDockerAndTheProfileUnderOneLogin(t *testing.T) {
 		said    string
 	}{
 		"both lacking": {nil, [][]string{docker, profile}, [][]byte{nil, apparmor.Profile},
-			"CYFR needs Docker on this machine.\n" +
-				"The part of CYFR that runs reagents and programs needs the AppArmor profile " + apparmor.ProfileName + ", which is not loaded on this machine.\n" +
-				"These commands install what is missing, as root. The last two read the profile from the cyfr command:\n"},
+			"CYFR needs Docker on this machine.\nThe part of CYFR that runs reagents and programs needs the AppArmor profile " + apparmor.ProfileName + ", which is not loaded on this machine.\nThese commands install what is missing, as root. The last two read the profile from the cyfr command:\n"},
 		"only Docker lacking": {[]string{apparmor.ProfileName}, [][]string{docker}, [][]byte{nil},
 			"CYFR needs Docker on this machine.\nThese commands install what is missing, as root:\n"},
 	} {
@@ -206,7 +204,7 @@ func TestInitSaysWhatIsInPlaceAfterTheOneStepFails(t *testing.T) {
 				return fail
 			}
 			continued, out, err := prepare(t)
-			want := "Installing the requirements failed: " + c.said + ". Fix what is shown above, then run `cyfr up --no-pull` again"
+			want := "Installing what CYFR needs failed: " + c.said + ". Fix what is shown above, then run `cyfr up --no-pull` again"
 			if continued || err == nil || err.Error() != want {
 				t.Fatalf("continued %t, answered %v, want %q\n%s", continued, err, want, out)
 			}
@@ -337,7 +335,7 @@ func TestInitRunsTheRealSudo(t *testing.T) {
 		verdict, err string
 		ran          bool
 	}{
-		"accepted, the install failing": {"0", "Installing the requirements failed. Fix what is shown above, then run `cyfr up --no-pull` again", true},
+		"accepted, the install failing": {"0", "Installing what CYFR needs failed. Fix what is shown above, then run `cyfr up --no-pull` again", true},
 		"refused":                       {"1", "The password was not accepted, so nothing was changed. Run `cyfr up --no-pull` again to try again", false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -489,12 +487,10 @@ func TestInitTellsAnAccountOutsideTheSudoGroups(t *testing.T) {
 	t.Chdir(t.TempDir())
 	var out bytes.Buffer
 	err := firstRunHere(context.Background(), initOptions{}, &out, &out)
-	if err == nil || err.Error() != "Nothing was changed. Run `cyfr up` again once they have" {
+	if err == nil || err.Error() != "Nothing was changed. Run `cyfr up` again afterwards" {
 		t.Fatalf("err = %v\n%s", err, out.String())
 	}
-	want := "CYFR needs Docker on this machine.\n" +
-		"Your account, " + account + ", is not in the sudo or admin group, so CYFR does not run commands as root for it. Whoever administers this machine can run this for you:\n" +
-		"  sudo sh -c " + shellQuote([]string{"apt-get update &&\n" +
+	want := "CYFR needs Docker on this machine.\nYour account, " + account + ", is not in the sudo or admin group, so cyfr cannot run commands as root. Ask an administrator of this machine to run this:\n  sudo sh -c " + shellQuote([]string{"apt-get update &&\n" +
 		"    apt-get install -y -o DPkg::Lock::Timeout=-1 --no-install-recommends docker.io docker-compose-v2 apparmor &&\n" +
 		"    systemctl enable --now docker &&\n" +
 		"    usermod -aG docker " + account}) + "\n"
@@ -517,18 +513,14 @@ func TestInitTellsAnAccountOutsideTheSudoGroupsBothCommands(t *testing.T) {
 	s.administrator, s.member = nil, []string{"users"}
 	account := currentAccount(t)
 	_, out, err := prepare(t)
-	if err == nil || err.Error() != "Nothing was changed. Run `cyfr up --no-pull` again once they have" {
+	if err == nil || err.Error() != "Nothing was changed. Run `cyfr up --no-pull` again afterwards" {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
 	target := apparmor.Target(apparmor.ProfileName)
-	want := "CYFR needs Docker on this machine.\n" +
-		"The part of CYFR that runs reagents and programs needs the AppArmor profile " + apparmor.ProfileName + ", which is not loaded on this machine.\n" +
-		"Your account, " + account + ", is not in the sudo or admin group, so CYFR does not run commands as root for it. Whoever administers this machine can run this for you:\n" +
-		"  sudo sh -c " + shellQuote([]string{"apt-get update &&\n" +
+	want := "CYFR needs Docker on this machine.\nThe part of CYFR that runs reagents and programs needs the AppArmor profile " + apparmor.ProfileName + ", which is not loaded on this machine.\nYour account, " + account + ", is not in the sudo or admin group, so cyfr cannot run commands as root. Ask an administrator of this machine to run this:\n  sudo sh -c " + shellQuote([]string{"apt-get update &&\n" +
 		"    apt-get install -y -o DPkg::Lock::Timeout=-1 --no-install-recommends docker.io docker-compose-v2 apparmor &&\n" +
 		"    systemctl enable --now docker &&\n" +
-		"    usermod -aG docker " + account}) + " &&\n" +
-		"  cyfr apparmor-profile | sudo sh -c 'cat > " + target + " && apparmor_parser -r -W " + target + "'\n"
+		"    usermod -aG docker " + account}) + " &&\n  cyfr apparmor-profile | sudo sh -c 'cat > " + target + " && apparmor_parser -r -W " + target + "'\n"
 	if out != want {
 		t.Errorf("printed:\n%s\nwant:\n%s", out, want)
 	}
@@ -709,7 +701,7 @@ func TestInitInstallFails(t *testing.T) {
 	s := standInMachine(t)
 	s.applyErr = errors.New("exit status 100")
 	continued, _, err := prepare(t)
-	if continued || err == nil || err.Error() != "Installing the requirements failed. Fix what is shown above, then run `cyfr up --no-pull` again" {
+	if continued || err == nil || err.Error() != "Installing what CYFR needs failed. Fix what is shown above, then run `cyfr up --no-pull` again" {
 		t.Fatalf("continued %t, err %v", continued, err)
 	}
 	if s.forgotten != 1 {
@@ -899,7 +891,7 @@ func TestEveryCommandThatStartsTheStackRefusesADeviceThisMachineLacks(t *testing
 							}
 							return
 						}
-						want := d.env + " in .env is not a device this machine has for CYFR, so nothing was started. Run `cyfr update`, which writes what this machine has, then run `" + commandSaid(again) + "` again"
+						want := d.env + " in .env names a device that this machine does not have, so nothing was started. Run `cyfr update`, which corrects it, then run `" + commandSaid(again) + "` again"
 						if err == nil || err.Error() != want {
 							t.Fatalf("err %v, want %q", err, want)
 						}

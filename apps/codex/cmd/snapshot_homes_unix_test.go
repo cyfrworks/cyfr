@@ -66,7 +66,7 @@ func TestAFailedExtractionKeepsItsLinesInAFileBesideTheSnapshot(t *testing.T) {
 	})
 	out, err := r.restore(false)
 	logged := filepath.Join(filepath.Dir(r.dir), "restore-"+filepath.Base(r.dir)+".log")
-	if err == nil || !strings.Contains(err.Error(), "the stack's write of the programs' folders through its image "+readerImage+" failed (exit status 2); its programs' own lines are in "+logged) {
+	if err == nil || !strings.Contains(err.Error(), "CYFR's write of the programs' folders through the image "+readerImage+" failed (exit status 2); the details are in "+logged) {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if strings.Contains(out+err.Error(), "private.fifo") || strings.Contains(out+err.Error(), "0a1b") {
@@ -85,7 +85,7 @@ func TestAFailedExtractionKeepsItsLinesInAFileBesideTheSnapshot(t *testing.T) {
 	if _, err := r.restore(false); err == nil {
 		t.Fatal("the second restore did not fail")
 	}
-	if n := strings.Count(read(t, logged), "== the stack's write of the programs' folders"); n != 2 {
+	if n := strings.Count(read(t, logged), "== CYFR's write of the programs' folders"); n != 2 {
 		t.Errorf("%s holds %d sections after two failed restores, want 2", logged, n)
 	}
 }

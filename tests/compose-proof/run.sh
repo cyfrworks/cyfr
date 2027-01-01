@@ -1796,7 +1796,7 @@ interrupt_case() {
 
 backup_take() {
   cli_ok "$1" backup
-  grep -qxF "The stack runs again." "$WORK/$1.log" || fail "cyfr backup did not restart stack: $(redact_log "$WORK/$1.log" | tail -n 20)"
+  grep -qxF "CYFR runs again." "$WORK/$1.log" || fail "cyfr backup did not restart stack: $(redact_log "$WORK/$1.log" | tail -n 20)"
   printed_restore "$1"
   await_open
 }
@@ -2132,7 +2132,7 @@ kept_folder_round_trip() {
   status=0
   cli_run homes-long backup || status=$?
   [ "$status" -ne 0 ] || fail "backup accepted 4096-byte path"
-  grep -qF "the folders programs keep hold a path too long for a restore to put back, in a folder the keeper has no record of" "$WORK/homes-long.log" &&
+  grep -qF "the programs' folders hold a path that is too long to be restored, in a folder that CYFR has no record of" "$WORK/homes-long.log" &&
     grep -qF "; nothing was stopped or changed" "$WORK/homes-long.log" ||
     fail "unexpected 4096-byte refusal: $(tail -n 20 "$WORK/homes-long.log")"
   ! grep -q 'llllllll\|dddddddd' "$WORK/homes-long.log" || fail "refusal leaked kept path name"
@@ -2322,9 +2322,9 @@ update_refused_case() {
   status=0
   cli_run refused update --continue-as "$NEW_VERSION" --yes || status=$?
   [ "$status" -ne 0 ] || fail "update to mismatched schema exited 0"
-  for said in "This CYFR's database was built from schema" \
-    "there is no upgrade path between them, so nothing was stopped, and nothing else was changed (cyfr itself is now release $NEW_VERSION)." \
-    "To keep it, put its own cyfr back: run 'cyfr update --version $TREE_VERSION', then 'cyfr up --force'."; do
+  for said in "Your CYFR's database has the layout" \
+    "A database cannot be moved from one to the other, so nothing was stopped, and nothing else was changed (the cyfr command is now release $NEW_VERSION)." \
+    "To keep it, put its own cyfr command back: run 'cyfr update --version $TREE_VERSION', then 'cyfr up --force'."; do
     grep -qF -- "$said" "$WORK/refused.log" || fail "missing '$said': $(tail -n 20 "$WORK/refused.log")"
   done
   ! grep -qw stop "$FAULTS/calls" || fail "refused update made a stop"
@@ -2341,8 +2341,8 @@ update_fail_case() {
   status=0
   cli_run fail update --continue-as "$NEW_VERSION" --yes || status=$?
   [ "$status" -ne 0 ] || fail "update with failing boot exited 0"
-  for said in "Release $NEW_VERSION did not start" "the stack is left stopped." \
-    "A service refused to boot, and its log says why:" \
+  for said in "Release $NEW_VERSION did not start" "CYFR is left stopped." \
+    "A part of CYFR refused to start, and its log says why:" \
     "cyfrd: the description at /srv/cyfr/home/missing.json cannot be read"; do
     grep -qF -- "$said" "$WORK/fail.log" || fail "missing '$said': $(tail -n 20 "$WORK/fail.log")"
   done
@@ -2373,7 +2373,7 @@ update_interrupt_case() {
   wait "$job" || status=$?
   rm -f "$FAULTS/paused"
   [ "$status" -ne 0 ] || fail "interrupted update exited 0"
-  for said in "cyfr update was interrupted during the offline roster read" "The old stack was started again"; do
+  for said in "cyfr update was interrupted while it checked that nothing else uses the database" "CYFR was started again as it was"; do
     grep -qF -- "$said" "$WORK/int-stopped.log" || fail "missing '$said': $(tail -n 20 "$WORK/int-stopped.log")"
   done
   [ "$(project_state)" = "$before" ] || fail "interrupted update changed project state"

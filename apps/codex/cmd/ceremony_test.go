@@ -70,7 +70,7 @@ func TestAnUpdateSnapshotsAStoppedHomeBeforeItSwitches(t *testing.T) {
 	if got := read(t, "docker-compose.yml"); got != string(switched(shippedCompose(t))) {
 		t.Errorf("docker-compose.yml is not the release's:\n%s", got)
 	}
-	if !strings.Contains(out, "Scaffold files updated (wit/).\n") {
+	if !strings.Contains(out, "Updated the release's files in wit/.\n") {
 		t.Errorf("the update does not say which files it wrote:\n%s", out)
 	}
 }
@@ -196,7 +196,7 @@ func TestNoSnapshotIsLeftThatARestoreWouldRefuse(t *testing.T) {
 				s.lose(c.at)
 				s.edit(c.at, c.content)
 				out, err := takes(s)
-				if err == nil || !strings.HasPrefix(err.Error(), "The backup failed: a restore would refuse what was copied, since "+c.says) {
+				if err == nil || !strings.HasPrefix(err.Error(), "The backup failed: the copy could not be restored, because "+c.says) {
 					t.Fatalf("cyfr %s answered %v, want it to say %q\n%s", command, err, c.says, out)
 				}
 				if _, err := os.Lstat(filepath.Join(s.snapshotDir(), "snapshot.json")); !errors.Is(err, fs.ErrNotExist) {
@@ -273,7 +273,7 @@ func TestARestorePutsTheHomeAndItsKeysBack(t *testing.T) {
 		t.Error("the declared restore stays barred")
 	}
 	inOrder(t, r.log(), "stop cyfrd", testOffline+testLive, "--entrypoint rm", "--entrypoint tar", testOffline+testMark, "ENGINE start restore")
-	if !strings.Contains(out, "Declared restore "+testDeclared+"; "+restoreTakesAway+".\n") {
+	if !strings.Contains(out, "Restored ("+testDeclared+"). CYFR's "+restoreTakesAway+".\n") {
 		t.Errorf("the restore does not say what it declared:\n%s", out)
 	}
 }
@@ -346,19 +346,19 @@ func TestARestoreRefusesASnapshotThatWouldNotOpen(t *testing.T) {
 		spoil func(t *testing.T, r *restoreScenario)
 		says  string
 	}{
-		"another CYFR's home":        {write("home/home.json", `{"version":1,"home_id":"anotheranotheran"}`), `its home is CYFR "anotheranotheran", and its .env names CYFR "scenarioscenario" (CYFR_INSTANCE_ID)`},
+		"another CYFR's home":        {write("home/home.json", `{"version":1,"home_id":"anotheranotheran"}`), `its data is of the CYFR "anotheranotheran", and its .env names the CYFR "scenarioscenario" (CYFR_INSTANCE_ID)`},
 		"a description that is none": {write("home/home.json", "{"), "its home's description does not read"},
 		"no database":                {remove("home/home.db"), "the database does not read"},
 		"a database that is none":    {write("home/home.db", "text"), "the database is not a SQLite file"},
-		"no keyring":                 {remove("teller/keyring.json"), "its teller folder holds no keyring.json, without which nothing in its database is read again"},
-		"no floor":                   {remove("teller/floor"), "its teller folder holds no floor, without which nothing in its database is read again"},
+		"no keyring":                 {remove("teller/keyring.json"), "its folder teller has no keyring.json, without which its credentials cannot be opened"},
+		"no floor":                   {remove("teller/floor"), "its folder teller has no floor, without which its credentials cannot be opened"},
 		"an empty floor":             {write("teller/floor", ""), "its teller folder holds no floor"},
 		"a list without the keys' part": {manifest(func(m *snapshotManifest) {
 			m.Parts = slices.DeleteFunc(m.Parts, func(p string) bool { return p == "teller" })
-		}), "snapshot.json does not list the part teller"},
+		}), "snapshot.json does not list teller"},
 		"a list without the kept part": {manifest(func(m *snapshotManifest) {
 			m.Parts = slices.DeleteFunc(m.Parts, func(p string) bool { return p == "homes" })
-		}), "snapshot.json does not list the part homes"},
+		}), "snapshot.json does not list homes"},
 		"a home that is not on the host": {manifest(func(m *snapshotManifest) { m.StorageAdapter = "s3" }), "snapshot.json's storage adapter is s3"},
 	}
 	for name, c := range spoiledTellers {
@@ -401,7 +401,7 @@ func TestARestoreRefusesAStackItCannotWrite(t *testing.T) {
 		"a CYFR that takes no bar": {func(r *restoreScenario) { r.answer("config.nobar", "") },
 			"the cyfrd service takes CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env"},
 		"no teller": {func(r *restoreScenario) { r.editService("teller", nil) },
-			"the stack's configuration has no teller service"},
+			"docker-compose.yml has no teller service"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, nil)
@@ -450,7 +450,7 @@ func TestARestoreThatIsNotDeclaredStaysBarred(t *testing.T) {
 			r.answer("mark.err", "cyfrd: the home's keyring is older than its floor\n")
 			r.answer("mark.exit", "1")
 		}, "the home's keyring is older than its floor"},
-		"cyfrd names no restore": {func(r *restoreScenario) { r.answer("mark.out", "CYFR_RESTORE_DECLARED=1\n") }, `did not answer a declaration (it counts "1" declarations and printed 0)`},
+		"cyfrd names no restore": {func(r *restoreScenario) { r.answer("mark.out", "CYFR_RESTORE_DECLARED=1\n") }, `did not answer a declaration (it counts "1" and printed 0)`},
 		"cyfrd declares it for no home": {func(r *restoreScenario) { r.answer("mark.out", "CYFR_RESTORE_DECLARED=0\n") },
 			"cyfrd admin restore-declare declared the restore of no CYFR, and it is to be declared in the one CYFR of the backup"},
 		"cyfrd declares it for another home": {func(r *restoreScenario) {

@@ -94,7 +94,7 @@ func TestABareRestoreListsTheSnapshots(t *testing.T) {
 	t.Setenv(folderVar, s.project)
 	layRecord(t, s.project, "20261227T225658Z", taken("0.9.0", "2026-12-27T22:56:58Z"))
 	err := runCommandLine(t, "restore")
-	if err == nil || !strings.HasPrefix(err.Error(), "Name the backup to restore: cyfr restore <backup>. Nothing was changed.\nThe backups in backups/, newest first:\n  20261227T225658Z  release 0.9.0, taken at ") {
+	if err == nil || !strings.HasPrefix(err.Error(), "Name the backup to restore: cyfr restore <backup>. Nothing was changed.\nThe backups in backups/, newest first:\n  20261227T225658Z  release 0.9.0, made ") {
 		t.Fatalf("cyfr restore answered %v", err)
 	}
 	s.nothingStopped()

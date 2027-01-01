@@ -110,7 +110,7 @@ func TestMissingCertificatesAreBackBeforeTheStop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cyfr restore answered %v\n%s", err, out)
 	}
-	if got := read(t, "roots.pem"); got != theirRoots() || !strings.Contains(out, "Put roots.pem back, the certificates CYFR_CERTIFICATE_ROOTS names, which were not there.\n") {
+	if got := read(t, "roots.pem"); got != theirRoots() || !strings.Contains(out, "Restored roots.pem, the certificates that CYFR_CERTIFICATE_ROOTS names, which were missing.\n") {
 		t.Errorf("the certificates are %q, and the restore said\n%s", got, out)
 	}
 }
@@ -145,7 +145,7 @@ func TestARefusedRestoreTakesTheMissingCertificatesAwayAgain(t *testing.T) {
 			if err == nil || !strings.Contains(out, "Put own/certs/roots.pem back") {
 				t.Fatalf("cyfr restore answered %v, or did not put the certificates back first\n%s", err, out)
 			}
-			if !strings.Contains(out, "Took the certificates CYFR_CERTIFICATE_ROOTS names away again: they were not there before.\n") {
+			if !strings.Contains(out, "Removed the certificates that CYFR_CERTIFICATE_ROOTS names again, because they were missing before.\n") {
 				t.Errorf("it does not say that they are gone again:\n%s", out)
 			}
 			if after := treeOf(t, r.project); !maps.Equal(before, after) {
@@ -535,7 +535,7 @@ func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, err := restore(r, secret)
-		if err != nil || !strings.Contains(out, "Put the certificates CYFR_CERTIFICATE_ROOTS names back, which were not there.\n") || read(t, secret) != theirRoots() {
+		if err != nil || !strings.Contains(out, "Restored the certificates that CYFR_CERTIFICATE_ROOTS names, which were missing.\n") || read(t, secret) != theirRoots() {
 			t.Errorf("cyfr restore answered %v\n%s", err, out)
 		}
 		if strings.Contains(out, first) || strings.Contains(out, second) {

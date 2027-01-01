@@ -114,7 +114,7 @@ func TestTheSnapshotRefusesAStreamThatLeavesItsFolder(t *testing.T) {
 		}
 		s.answer("tar.out", archive(t, entries...))
 		out, err := s.backup()
-		if err != nil || !strings.Contains(out, "Skipped /"+storageAt+"/pipe, neither a file, a directory nor a link.\n") {
+		if err != nil || !strings.Contains(out, "Skipped /"+storageAt+"/pipe, which is not a file, a folder or a link.\n") {
 			t.Fatalf("cyfr backup answered %v:\n%s", err, out)
 		}
 		if _, err := os.Lstat(filepath.Join(s.snapshotDir(), storagePart, "pipe")); !errors.Is(err, fs.ErrNotExist) {
@@ -176,7 +176,7 @@ func TestAStalledStackReadIsEnded(t *testing.T) {
 		return func() {}
 	}
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "the stack's read of its data made no progress for 300ms, so it was ended") || !strings.Contains(err.Error(), "CYFR was started again") {
+	if err == nil || !strings.Contains(err.Error(), "CYFR's read of its data made no progress for 300ms, so it was ended") || !strings.Contains(err.Error(), "CYFR was started again") {
 		t.Fatalf("cyfr backup answered %v:\n%s", err, out)
 	}
 	s.removedTheStorageRead(t)

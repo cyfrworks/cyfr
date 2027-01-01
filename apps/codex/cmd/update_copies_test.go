@@ -66,7 +66,7 @@ func TestAnUpdateRemovesNoCopyAndNoImage(t *testing.T) {
 			backups + held + "\n" +
 			"CYFR is running on release " + updated + ".\n"
 	}
-	if end, want := s.updated(), closing("0.9.0", "0.8.0", "20261016T120000Z", " holds 1 copy (1 MiB). No update removes it, so remove it once you do not need it."); end != want {
+	if end, want := s.updated(), closing("0.9.0", "0.8.0", "20261016T120000Z", " holds 1 backup (1 MiB). No update deletes it, so delete it when you no longer need it."); end != want {
 		t.Errorf("the first update ended on\n%s\nwant\n%s", end, want)
 	}
 	taken := s.snapshotDir()
@@ -113,7 +113,7 @@ func TestAnUpdateRemovesNoCopyAndNoImage(t *testing.T) {
 
 	s.nextRelease()
 	s.edit(dataFolder+"/compendium/big", strings.Repeat("b", 3<<20))
-	if end, want := s.updated(), closing("0.10.0", "0.9.0", "20261017T120000Z", " holds 8 copies (4 MiB). No update removes them, so remove the ones you do not need."); end != want {
+	if end, want := s.updated(), closing("0.10.0", "0.9.0", "20261017T120000Z", " holds 8 backups (4 MiB). No update deletes them, so delete the ones you no longer need."); end != want {
 		t.Errorf("the second update ended on\n%s\nwant\n%s", end, want)
 	}
 	after := treeOf(t, backups)

@@ -377,7 +377,7 @@ func TestAnUpdateTakenBackLeavesWhatWasSavedInEnv(t *testing.T) {
 		if strings.Contains(env, appArmorEnv) != strings.Contains(scenarioEnv, appArmorEnv) || strings.Contains(env, "=new") {
 			t.Errorf("a setting the update wrote stays:\n%s", env)
 		}
-		if said := ".env is left as somebody saved it after the update had changed it; the settings the update wrote in it are as they were before, except for LOCUS_LATER, which they set themselves.\n"; !strings.Contains(out, said) {
+		if said := ".env stays as someone saved it after the update had changed it. The settings that the update wrote there are back as they were, except for LOCUS_LATER, which they set themselves.\n"; !strings.Contains(out, said) {
 			t.Errorf("it does not say %q:\n%s", said, out)
 		}
 	})

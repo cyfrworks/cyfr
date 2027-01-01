@@ -667,7 +667,7 @@ func TestUpdateClosesServeBeforeTheStopAfterAFailedStart(t *testing.T) {
 	u := &updater{ctx: context.Background(), version: "0.9.0", oldRelease: "0.8.0", snapshot: "backups/snapshot", out: io.Discard, errOut: io.Discard, engine: observedEngine{e, docker},
 		head: access.Head{Browser: access.BrowserTailnet, Host: "cyfr.tail1234.ts.net", NodeID: "nAAAAAAAAACNTRL", PublicURL: "https://cyfr.tail1234.ts.net", Port: 4000, Profiles: []string{access.BrowserTailnet}}}
 	err = u.stopAfterSwitch(errors.New("Serve configuration directory sync failed"))
-	want := "Release 0.9.0 did not start (Serve configuration directory sync failed); the stack is left stopped.\nThe snapshot of release 0.8.0 is backups/snapshot; restore it with:\n  CYFR_FOLDER=" + s.project + " cyfr restore backups/snapshot"
+	want := "Release 0.9.0 did not start (Serve configuration directory sync failed); CYFR is left stopped.\nThe backup of release 0.8.0 is backups/snapshot. Restore it with:\n  CYFR_FOLDER=" + s.project + " cyfr restore backups/snapshot"
 	if err == nil || err.Error() != want {
 		t.Errorf("the failure cleanup answered %v, want %q", err, want)
 	}
@@ -699,7 +699,7 @@ func TestUpdateStopsNothingAfterAFailedStartWhileServeDoesNotClose(t *testing.T)
 		engine: closeServeFails{observedEngine{e, docker}, errors.New("no space left on device")},
 		head:   access.Head{Browser: access.BrowserTailnet, Host: "cyfr.tail1234.ts.net", NodeID: "nAAAAAAAAACNTRL", PublicURL: "https://cyfr.tail1234.ts.net", Port: 4000, Profiles: []string{access.BrowserTailnet}}}
 	err = u.stopAfterSwitch(errors.New("cyfr did not become healthy"))
-	want := "Release 0.9.0 did not start (cyfr did not become healthy), and Tailscale Serve could not be closed (no space left on device), so nothing was stopped, and CYFR may still run and be reached through Tailscale; stop it with 'cyfr down'.\nThe snapshot of release 0.8.0 is backups/snapshot; restore it with:\n  CYFR_FOLDER=" + s.project + " cyfr restore backups/snapshot"
+	want := "Release 0.9.0 did not start (cyfr did not become healthy), and Tailscale Serve could not be closed (no space left on device), so nothing was stopped, and CYFR may still run and be reached through Tailscale; stop it with 'cyfr down'.\nThe backup of release 0.8.0 is backups/snapshot. Restore it with:\n  CYFR_FOLDER=" + s.project + " cyfr restore backups/snapshot"
 	if err == nil || err.Error() != want {
 		t.Errorf("the failure cleanup answered %v, want %q", err, want)
 	}

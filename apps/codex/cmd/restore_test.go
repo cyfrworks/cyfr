@@ -100,7 +100,7 @@ func TestRestoreOfASnapshotOnTheDefaultNetworkRemovesTheProjectsOthers(t *testin
 			t.Errorf("the restore ran %q", line)
 		}
 	}
-	if said := "Removed this project's networks the backup's docker-compose.yml does not use: locus.\n"; strings.Count(out, said) != 1 {
+	if said := "Removed CYFR's networks that the backup's docker-compose.yml does not use: locus.\n"; strings.Count(out, said) != 1 {
 		t.Errorf("the restore did not say once %q:\n%s", said, out)
 	}
 }
@@ -319,7 +319,7 @@ func scaffoldLinkRefused(t *testing.T, link string) {
 	}
 	compose := read(t, filepath.Join(r.project, "docker-compose.yml"))
 	out, err := r.restore(true)
-	want := r.dir + " cannot be restored: the directory of its scaffold file " + first + " does not lie in this project ("
+	want := r.dir + " cannot be restored: the directory of its scaffold file " + first + " is not in CYFR's folder ("
 	if first == "" || err == nil || !strings.HasPrefix(err.Error(), want) || !strings.HasSuffix(err.Error(), "path escapes from parent); nothing was changed") || out != "" {
 		t.Fatalf("restore answered %v and printed %q, want %q…", err, out, want)
 	}
@@ -346,7 +346,7 @@ func (r *restoreScenario) refusedAtTheStart(dir string) {
 	r.t.Helper()
 	before := read(r.t, filepath.Join(r.project, "docker-compose.yml"))
 	out, err := r.restore(true)
-	want := "cyfr restore cannot put the backup back: this account may not write " + dir + ": permission denied; nothing was changed"
+	want := "cyfr restore cannot restore the backup, because this account may not write " + dir + ": permission denied; nothing was changed"
 	if err == nil || err.Error() != want || out != "" {
 		r.t.Fatalf("restore answered %v and printed %q, want %q and nothing printed", err, out, want)
 	}
@@ -439,7 +439,7 @@ func TestRestoreStopsNothingAfterAFailedStartWhileServeDoesNotClose(t *testing.T
 	}
 	out, err := r.restore(true)
 	log := r.log()
-	want := "The restored stack did not start (cyfr did not become healthy (docker compose up: exit status 1)), and Tailscale Serve could not be closed (no space left on device), so nothing was stopped, and CYFR may still run and be reached through Tailscale; stop it with 'cyfr down'.\nThe restore " + testDeclared + " is declared and the next start takes it; read its log with `" + composeSaid("logs cyfrd") + "`, fix the cause and run 'cyfr up'"
+	want := "The restored CYFR did not start (cyfr did not become healthy (docker compose up: exit status 1)), and Tailscale Serve could not be closed (no space left on device), so nothing was stopped, and CYFR may still run and be reached through Tailscale. Stop it with 'cyfr down'.\nThe restore itself is done (" + testDeclared + "). Read CYFR's log with `" + composeSaid("logs cyfrd") + "`, fix the cause and run 'cyfr up'"
 	if err == nil || err.Error() != want {
 		t.Fatalf("restore answered %v, want %q\n%s\n%s", err, want, out, strings.Join(log, "\n"))
 	}
@@ -695,7 +695,7 @@ func TestRestoreOfABuildsSnapshotSaysTheBuildsAreNotStarted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore: %v\n%s", err, out)
 	}
-	said := "\nThese services are not started, since .env selects none of their profiles: builder, builder-guard; `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them.\n"
+	said := "\nThese services were not started, because .env selects none of their profiles: builder, builder-guard. `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them.\n"
 	if !strings.HasSuffix(out, said) || strings.Count(out, said) != 1 {
 		t.Errorf("the restore did not end saying once %q:\n%s", said, out)
 	}
@@ -716,7 +716,7 @@ func TestARestoreLeftStoppedSaysTheBuildsAreNotStarted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore: %v\n%s", err, out)
 	}
-	said := "CYFR is left stopped (--no-start). Start it with 'cyfr up'.\nThese services are not started, since .env selects none of their profiles: builder, builder-guard; `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them.\n"
+	said := "CYFR is left stopped (--no-start). Start it with 'cyfr up'.\nThese services were not started, because .env selects none of their profiles: builder, builder-guard. `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them.\n"
 	if !strings.HasSuffix(out, said) || strings.Count(out, said) != 1 {
 		t.Errorf("the restore did not end saying once %q:\n%s", said, out)
 	}

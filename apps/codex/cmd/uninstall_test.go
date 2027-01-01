@@ -480,11 +480,11 @@ func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T
 					t.Errorf("%s is gone, though the folder holds it or its target", path)
 				}
 			}
-			want := "CYFR is uninstalled. These stay as they were:\n  every file in " + s.dir + ", CYFR's data among them, which this command removes:\n    " + folderRemoval(s.dir) + "\n"
+			want := "CYFR is uninstalled. These stay as they were:\n  every file in " + s.dir + ", with CYFR's data. This command deletes it:\n    " + folderRemoval(s.dir) + "\n"
 			if place == "with the program inside the folder" {
-				want += "  " + s.self + ", " + s.link + ", which resolve into that folder\n"
+				want += "  " + s.self + ", " + s.link + ", which lead into that folder\n"
 			} else if place == "with the program a link in the folder to one outside it" {
-				want += "  " + stays[0] + ", which resolve into that folder\n"
+				want += "  " + stays[0] + ", which lead into that folder\n"
 			}
 			if !exists(filepath.Join(home, ".cyfr", "other.json")) {
 				t.Errorf("the other file in %s is gone", home)
@@ -565,11 +565,10 @@ func TestUninstallChecksTheAccountAndThePasswordFirst(t *testing.T) {
 		s.notAdministrator = true
 		before := listing(t, s.dir)
 		out, err := s.run(true)
-		if err == nil || err.Error() != "Nothing was changed. Run `cyfr uninstall` again once they have" {
+		if err == nil || err.Error() != "Nothing was changed. Run `cyfr uninstall` again afterwards" {
 			t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 		}
-		want := "Your account, " + currentAccount(t) + ", is not in the sudo or admin group, so CYFR does not run commands as root for it. Whoever administers this machine can run this for you:\n" +
-			"  sudo sh -c " + shellQuote([]string{linkRemoval()}) + "\n"
+		want := "Your account, " + currentAccount(t) + ", is not in the sudo or admin group, so cyfr cannot run commands as root. Ask an administrator of this machine to run this:\n  sudo sh -c " + shellQuote([]string{linkRemoval()}) + "\n"
 		if out != want {
 			t.Errorf("cyfr uninstall printed:\n%s\nwant:\n%s", out, want)
 		}
@@ -653,8 +652,7 @@ func (s *uninstallScenario) plan() (shown, removed string) {
 	p.volumes = []string{"cyfr_homes", "cyfr_tailscale"}
 	var b strings.Builder
 	p.show(&b)
-	removed = "Stopping CYFR...\nRemoved CYFR's containers.\nRemoved the link " + s.link + ".\nRemoved CYFR's networks.\nRemoved CYFR's images.\nRemoved the cyfr command.\nRemoved the cyfr command's note of the newest release.\n" +
-		p.left(p.volumes)
+	removed = "Stopping CYFR...\nRemoved CYFR's containers.\nRemoved the link " + s.link + ".\nRemoved CYFR's networks.\nRemoved CYFR's images.\nRemoved the cyfr command.\nRemoved the cyfr command's note of the newest release.\n" + p.left(p.volumes)
 	return b.String(), removed
 }
 
@@ -959,7 +957,7 @@ func TestAProgramWindowsKeepsWhileItRunsIsNamedAtTheEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 	}
-	if want := "Windows keeps a program while it runs, so this one, " + s.self + ", is still there. Once this command has ended, this one removes it:\n    " + removal(s.self, false) + "\n"; !strings.HasSuffix(out, want) || strings.Contains(out, "Removed the cyfr command.") {
+	if want := "Windows cannot delete a program while it runs, so " + s.self + " is still there. After this command has ended, delete it with:\n    " + removal(s.self, false) + "\n"; !strings.HasSuffix(out, want) || strings.Contains(out, "Removed the cyfr command.") {
 		t.Errorf("cyfr uninstall ended\n%s\nwant\n%s", out, want)
 	}
 	if !exists(s.self) || exists(filepath.Join(s.home, ".cyfr", "version-check.json")) {
@@ -1009,12 +1007,12 @@ func TestUninstallLeavesAPackagesProgramToThePackage(t *testing.T) {
 			switch c.dpkg {
 			case "owns":
 				lines = []string{
-					"  the cyfr command, " + runs + ", which the package cyfr-other installed: remove it with the system's package tool ('sudo apt remove cyfr-other')\n",
+					"  the cyfr command, " + runs + ", which the package cyfr-other installed. Remove it with 'sudo apt remove cyfr-other'\n",
 					"  the cyfr command's link " + s.link + "\n",
-					"  the cyfr command, " + runs + ", which goes with the package cyfr-other:\n    sudo apt remove cyfr-other\n",
+					"  the cyfr command, " + runs + ". Remove it with its package, cyfr-other:\n    sudo apt remove cyfr-other\n",
 				}
 			case "fails":
-				lines = []string{"  the cyfr command, " + runs + ", since this system's package records could not tell whether a package installed it (dpkg-query --search " + s.self + ": exit status 2)\n"}
+				lines = []string{"  the cyfr command, " + runs + ", because cyfr could not tell whether a package installed it (dpkg-query --search " + s.self + ": exit status 2)\n"}
 			}
 			for _, line := range lines {
 				if !strings.Contains(out, line) {
@@ -1060,7 +1058,7 @@ func TestUninstallRemovesWhatHoldsNothingOfThePersonsAndNamesTheRest(t *testing.
 				said = "the cyfr command's link " + own + ", to " + target
 			}
 			plan, _ := s.plan()
-			if line := "  " + said + ", and the cyfr command's note of the newest release in it, " + cache + ", which is all it holds\n"; !strings.Contains(plan, line) || strings.Index(plan, line) > strings.Index(plan, "It leaves") {
+			if line := "  " + said + ", with the cyfr command's note of the newest release, " + cache + ", which is all it holds\n"; !strings.Contains(plan, line) || strings.Index(plan, line) > strings.Index(plan, "It leaves") {
 				t.Errorf("the plan does not remove %q:\n%s", line, plan)
 			}
 			out, err := s.run(true)
@@ -1079,7 +1077,7 @@ func TestUninstallRemovesWhatHoldsNothingOfThePersonsAndNamesTheRest(t *testing.
 			if !slices.Contains(s.docker.calls, "network rm n1 n2 j1") {
 				t.Errorf("the tailnet join's network j1 was not removed:\n%s", strings.Join(s.docker.calls, "\n"))
 			}
-			if line := "  every file in " + s.dir + ", CYFR's data among them, which this command removes:\n    sudo rm -rf -- '" + s.dir + "'\n"; !strings.Contains(out, line) {
+			if line := "  every file in " + s.dir + ", with CYFR's data. This command deletes it:\n    sudo rm -rf -- '" + s.dir + "'\n"; !strings.Contains(out, line) {
 				t.Errorf("the uninstall did not name CYFR's folder with its removal:\n%s", out)
 			}
 			machine.system = func() string { return "darwin" }
@@ -1133,12 +1131,12 @@ func TestUninstallTakesTheProgramOffWithNoCYFR(t *testing.T) {
 				t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 			}
 			for _, says := range []string{
-				"No CYFR is set up in the folder " + folder + ", so there is no stack to stop.\ncyfr uninstall removes:\n  the cyfr command, " + s.self + ", and its link " + s.link + "\n",
+				"No CYFR is set up in the folder " + folder + ", so there is nothing to stop.\ncyfr uninstall removes:\n  the cyfr command, " + s.self + ", and its link " + s.link + "\n",
 				"Removed the link " + s.link + ".\n", "Removed the cyfr command.\n",
-				"  a CYFR set up in another folder: CYFR_FOLDER=<that folder> cyfr uninstall takes it off\n",
+				"  a CYFR in another folder: CYFR_FOLDER=<that folder> cyfr uninstall removes it\n",
 				"  the CYFR app, the package cyfr\n",
 				"  the CYFR app, the package cyfr, which this command removes:\n    sudo apt-get remove cyfr\n",
-				"Done. These stay as they were:\n  Docker, and a CYFR set up in another folder than " + folder + "\n",
+				"Done. These stay as they were:\n  Docker, and any CYFR in another folder than " + folder + "\n",
 			} {
 				if !strings.Contains(out, says) {
 					t.Errorf("cyfr uninstall does not say %q:\n%s", says, out)

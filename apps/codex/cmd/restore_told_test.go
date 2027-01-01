@@ -140,7 +140,7 @@ func TestARestoreSaysWhatIsSoOnceItHasStoppedTheStack(t *testing.T) {
 		"another compose file that appeared": {last(func(r *restoreScenario, _ func()) error { r.edit("compose.yaml", "services: {}\n"); return nil }),
 			[]string{"cannot be restored: the project holds compose.yaml and docker-compose.yml", asItWas}, again, false, false},
 		"a file that somebody saved": {last(func(r *restoreScenario, _ func()) error { r.edit(".env", "A=1\n"); return nil }),
-			[]string{"somebody saved .env while the restore worked" + asItWas + ", except for .env, which someone changed since and which stays so"}, again, false, false},
+			[]string{"someone saved .env during the restore" + asItWas + ", except for .env, which someone changed since and which stays so"}, again, false, false},
 		"what the program answered": {as("eval", "x"), []string{asItWas}, again, false, false},
 		"a file that does not go back": {last(func(r *restoreScenario, _ func()) error {
 			inTheWay(r, "keeper.seccomp.json")
@@ -171,7 +171,7 @@ func TestARestoreSaysWhatIsSoOnceItHasStoppedTheStack(t *testing.T) {
 		"it does not start": {as("up", "x"), []string{"The restored stack did not start (", "); it is left stopped.\nThe " + declared + " and the next start takes it"}, "fix the cause and run 'cyfr up'", false, false},
 		"the start is refused": {func(r *restoreScenario, _ func()) {
 			r.engine.startErr = access.Refuse("compose_env_refused", map[string]string{"line": "3"})
-		}, []string{"The restored stack did not start (Line 3 of `.env` does not read as Docker Compose reads it, so cyfr cannot read or change .env as compose would. Correct that line, then run the command again.); it is left stopped.\nThe " + declared}, "fix the cause and run 'cyfr up'", false, false},
+		}, []string{"The restored CYFR did not start (Line 3 of `.env` does not read as Docker Compose reads it, so cyfr cannot read or change .env as compose would. Correct that line, then run the command again.). It is left stopped.\nThe " + declared}, "fix the cause and run 'cyfr up'", false, false},
 		"it does not start, nor stop": {func(r *restoreScenario, _ func()) {
 			r.engine.startErr = errors.New("no")
 			at(" --no-deps ", func(r *restoreScenario, _ func()) { as("stop-all", "x")(r, nil) })(r, nil)
