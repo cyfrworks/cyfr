@@ -15,7 +15,7 @@ jobs:
         with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
   wall:
     needs: documents
-    strategy: { fail-fast: false, matrix: { on: [macos-latest, macos-15, windows-2025, windows-11-arm, ubuntu-24.04] } }
+    strategy: { fail-fast: false, matrix: { on: [macos-latest, macos-15, windows-2025, windows-11-arm] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -39,17 +39,25 @@ jobs:
           sudo apt-get update -q; sudo apt-get install -y -q $(grep -v '^#' apps/prism/webview-packages.txt)
           sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
           npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
-      - run: rustup component add clippy && cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism -p prism-platform --all-targets -- -D warnings
-        continue-on-error: true
       - run: |
           set +e; set +o pipefail
-          M=apps/prism/Cargo.toml; A="what CYFR asks takes nothing from who goes elsewhere while it is made"; Q="what waits comes by a press on an application that was made behind"
-          cargo test --manifest-path $M --locked -p prism --test wall --no-run --message-format json 2>err >json; grep -A9 "^error" err | head -40
+          M=apps/prism/Cargo.toml; A="what CYFR asks takes nothing from who goes elsewhere while it is made"; Q="what waits comes by a press on an application that was made behind"; E="what CYFR asks by itself waits while they are elsewhere"
+          cargo test --manifest-path $M --locked -p prism --test wall --no-run --message-format json 2>err >json; grep -A9 "^error" err | head -60
           B=$(jq -r 'select(.target.name? == "wall") | .executable // empty' json | tr '\\' / | tail -1); echo "$B"
-          whole() { grep -E ": (ok|FAILED)" out | sed 's/^/== /'; grep -A4 "panicked" err | sed 's/^/== err: /' | head -60; }
-          if [ "$RUNNER_OS" = Linux ]; then
-            for n in 1 2; do echo "== the whole wall, $n"; PRISM_WALL="$B" tests/prism-app-proof/tries.sh >out 2>err; whole; tail -n 3 err; done
+          cd apps/prism/shell
+          tells() { awk -v q="TRACE-TRY" 'index($0,"TRACE-TRY"){p=index($0,"made behind")||index($0,"while it is made")} p' err | grep -E "TRACE|panicked|did not|waits for|press on" | sed 's/^/== t: /'; }
+          one() { echo "== $1"; shift; "$@" >out 2>err; grep -E ": (ok|FAILED)$" out | grep -E "made" | sed 's/^/== /'; }
+          if [ "$RUNNER_OS" = Windows ]; then
+            one "whole wall" "$B"; tells
+            for n in 1 2; do
+              one "K2 alone by the wall, $n" env ONLY="$Q" "$B"; tells
+              one "K1 and K2 by the wall, $n" env ONLY="$A|$Q" "$B"; tells
+              one "elsewhere and K2 by the wall, $n" env ONLY="$E|$Q" "$B"; tells
+              one "K2 by itself, $n" env PRISM_WALL_TRY="$Q" "$B"; echo "== ended"; tells
+            done
           else
-            echo "== the whole wall"; (cd apps/prism/shell && "$B" >../../../out 2>../../../err); whole
-            for T in "$A" "$Q"; do for n in 1 2 3 4; do if (cd apps/prism/shell && PRISM_WALL_TRY="$T" "$B") 2>err; then echo "== $n $T: ok"; else echo "== $n $T: RED $(grep -A3 panicked err | tr '\n' ' ' | cut -c1-300)"; fi; done; done
+            one "hand" env ONLY=none "$B"
+            for w in activate ax all click; do for T in "$A" "$Q"; do for n in 1 2 3; do
+              if env WAY=$w PRISM_WALL_TRY="$T" "$B" 2>err; then echo "== $w $n $T: ok"; else echo "== $w $n $T: RED"; fi; [ $n = 3 ] || tells
+            done; done; done
           fi

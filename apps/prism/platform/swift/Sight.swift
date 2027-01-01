@@ -87,5 +87,9 @@ func anotherInFront() -> Bool {
   let all = CGWindowListCopyWindowInfo(asked, kCGNullWindowID) as? [[CFString: Any]] ?? []
   // From the front to the back. Bars, menus and the Dock lie on layers of their own.
   let front = all.first { $0[kCGWindowLayer] as? Int == 0 }
+  let seen = all.filter { $0[kCGWindowLayer] as? Int == 0 }.prefix(3).map { "\($0[kCGWindowOwnerPID] ?? 0)/\($0[kCGWindowNumber] ?? 0)" }
+  MainActor.assumeIsolated {
+    FileHandle.standardError.write(Data("TRACE   me \(getpid()) windows \(seen) active \(NSApp.isActive) key \(NSApp.keyWindow?.windowNumber ?? -1) front \(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1)\n".utf8))
+  }
   return front.map { $0[kCGWindowOwnerPID] as? pid_t != getpid() } ?? false
 }
