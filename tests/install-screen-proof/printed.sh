@@ -31,6 +31,10 @@
 #       is said in a sentence or at another indent either, and no printed
 #       command removes anything else of the person's, however it is written
 #       (rm, find -delete, unlink, shred) or wherever it is printed.
+#   says_none PROGRAM TEXT WORDS...
+#       Whether the file TEXT has none of the WORDS, each of which the program
+#       PROGRAM has in it to say. Words that it says no more fail too: that a
+#       text lacks those shows nothing.
 
 setup_token() {
   local text links
@@ -68,4 +72,14 @@ printed_removals() {
     printed_once "    sudo rm -rf -- '$folder'" &&
     [ "$(printf '%s\n' "$printed" | grep -cE "^    docker volume rm '[A-Za-z0-9_.-]+'( '[A-Za-z0-9_.-]+')*$")" = 1 ] &&
     printed_once "    sudo sh -c 'apparmor_parser -R $target && rm $target'"
+}
+
+says_none() {
+  local program=$1 text words
+  text=$(cat "$2") || return 1
+  shift 2
+  [ -n "$text" ] && [ "$#" -gt 0 ] || return 1
+  for words in "$@"; do
+    grep -qaF -- "$words" "$program" && ! grep -qF -- "$words" <<<"$text" || return 1
+  done
 }
