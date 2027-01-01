@@ -238,9 +238,12 @@ async function slice() {
   assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);
   assert.deepEqual(await work.asked(), [], "the other home asked nobody anything");
   said("a card of the home that is not shown comes in the place of the menu that is open, says whose it is, is counted in the window's title while it is set aside, and its answer goes there");
-  // By the desktop's notice of what its Aqua answered there, where it shows any.
+  // By the desktop's notice of what its Aqua answered there, where it shows any, and else by the menu, where that home is marked.
   if (desk.notices) await answered(desk, "home.test", said);
-  else await app.goes("home.test");
+  else {
+    await until("the title saying that something is new", () => isCalled(`work.test · ${SAYS.newElsewhere}`));
+    await app.goes("home.test", SAYS.isNew);
+  }
   await desk.sees("run-start came to");
   for (const [one, other] of [[home, "work.test"], [work, "home.test"]]) {
     const folder = await one.folder();
