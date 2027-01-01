@@ -5,6 +5,7 @@
 //! lists may be another, and nothing of what; and what of them they have not
 //! seen.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use aqua::ops::thread::{Lists, Unread};
