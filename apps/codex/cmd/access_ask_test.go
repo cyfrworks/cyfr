@@ -39,11 +39,11 @@ func appSetup(l link.Link, token string) string {
 // setupAgain is how cyfr setup-link says the setup link, with token, for the CYFR
 // app, by the private link l.
 func setupAgain(l link.Link, token string) string {
-	return strings.NewReplacer("set up its first administrator", "become an administrator of this CYFR", throughTailscale+"\n", "").Replace(strings.TrimPrefix(appSetup(l, token), "\n"))
+	return strings.Replace(strings.TrimPrefix(appSetup(l, token), "\n"), "set up its first administrator", "become an administrator of this CYFR", 1)
 }
 
-// throughTailscale is what a first start says of a link through Tailscale's
-// relays.
+// throughTailscale is what is said, beside the setup link, of a private link
+// through Tailscale's relays.
 const throughTailscale = "The private link goes through Tailscale's relays, which see who connects and from where, but never what. Turn it off with `cyfr access link off`."
 
 // Each answer to the question of a CYFR's first start is what it starts with,

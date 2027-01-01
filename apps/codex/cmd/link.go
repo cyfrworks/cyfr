@@ -303,39 +303,6 @@ type expected struct {
 	Here  []string `json:"here"`
 }
 
-// askExpected asks the CYFR at head, which runs with its link on, to expect a computer
-// of whoever is named, "" for the one person there is.
-func askExpected(ctx context.Context, e stackEngine, head access.Head, named string) (expected, error) {
-	var is expected
-	ask := append([]string{"exec", "-T", endpointService, access.Cyfrd}, access.Ask(linkExpect)...)
-	if named != "" {
-		ask = append(ask, "--whose", named)
-	}
-	answer, err := composeRead(ctx, e, head, ask...)
-	if err != nil {
-		return is, fmt.Errorf("CYFR did not answer (%v), so no computer is expected. `cyfr up` starts CYFR if it is stopped.", err)
-	}
-	text, err := markedLine(answer, expectMarker)
-	if err == nil {
-		err = json.Unmarshal([]byte(text), &is)
-	}
-	if err != nil {
-		return is, fmt.Errorf("CYFR's answer could not be read: %v", err)
-	}
-	return is, nil
-}
-
-// nobodysName is a name that no person and no account can have.
-const nobodysName = "."
-
-// hasMembers is whether the CYFR at head, which runs with its link on, says that
-// somebody is a member of it, its administrator first of all. Asked for a computer of
-// nobodysName it expects none, and answers with who is here.
-func hasMembers(ctx context.Context, e stackEngine, head access.Head) bool {
-	is, err := askExpected(ctx, e, head, nobodysName)
-	return err == nil && len(is.Here) > 0
-}
-
 // runLinkExpect is `cyfr access link expect [name]`: under the lock, the running
 // CYFR has a computer of whoever is named ask to be let in by its link for a
 // while, and the link is printed. It lets nobody in.
@@ -352,9 +319,21 @@ func runLinkExpect(ctx context.Context, named string, out io.Writer) error {
 	if !head.Link() {
 		return errors.New("CYFR's private link is off, so no computer can ask to be let in by it. `cyfr access link on` turns it on.")
 	}
-	is, err := askExpected(ctx, e, head, named)
+	ask := append([]string{"exec", "-T", endpointService, access.Cyfrd}, access.Ask(linkExpect)...)
+	if named != "" {
+		ask = append(ask, "--whose", named)
+	}
+	answer, err := composeRead(ctx, e, head, ask...)
 	if err != nil {
-		return err
+		return fmt.Errorf("CYFR did not answer (%v), so no computer is expected. `cyfr up` starts CYFR if it is stopped.", err)
+	}
+	var is expected
+	text, err := markedLine(answer, expectMarker)
+	if err == nil {
+		err = json.Unmarshal([]byte(text), &is)
+	}
+	if err != nil {
+		return fmt.Errorf("CYFR's answer could not be read: %v", err)
 	}
 	if is.Whose == "" {
 		if len(is.Here) == 0 {

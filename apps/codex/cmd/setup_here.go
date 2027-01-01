@@ -38,20 +38,15 @@ func beforeBrowser(app string) string {
 // setupInApp is how the CYFR app, on any computer, is brought to do what the
 // setup link this run holds is for, by the private link l, as readyLink
 // answered it with err. Whoever has that text gets in from anywhere, so it
-// ends by itself, and is said to be a key. first is a CYFR that has no
-// administrator yet: whoever sets it up is told what that link goes through
-// (relaySaid), which came with the way they chose (defaultLink).
-func setupInApp(l link.Link, err error, to string, first bool) string {
-	said := fmt.Sprintf("CYFR's private link is not ready yet (%v), so there is no setup link for the CYFR app. Once `cyfr access link show` prints the link, `cyfr setup-link` makes one.", err)
-	if err == nil {
-		l.Role, l.Secret = link.Setup, setupMinted
-		said = "In the CYFR app, on any computer, paste this under Add a CYFR to " + to + ":\n\n" + l.String() +
-			"\n\nKeep it to yourself: the first person to use it becomes an administrator of this CYFR, from anywhere. It is good for an hour.\nThe app: " + appPage
+// ends by itself, and is said to be a key. It ends on what that link goes
+// through (relaySaid).
+func setupInApp(l link.Link, err error, to string) string {
+	if err != nil {
+		return fmt.Sprintf("CYFR's private link is not ready yet (%v), so there is no setup link for the CYFR app. Once `cyfr access link show` prints the link, `cyfr setup-link` makes one.\n", err) + relaySaid()
 	}
-	if first {
-		said += "\n" + relaySaid()
-	}
-	return said
+	l.Role, l.Secret = link.Setup, setupMinted
+	return "In the CYFR app, on any computer, paste this under Add a CYFR to " + to + ":\n\n" + l.String() +
+		"\n\nKeep it to yourself: the first person to use it becomes an administrator of this CYFR, from anywhere. It is good for an hour.\nThe app: " + appPage + "\n" + relaySaid()
 }
 
 // relaySaid is what the private link of the CYFR in the working directory goes

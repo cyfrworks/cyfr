@@ -204,39 +204,21 @@ func TestSetupLinkMakesOneOfAStoppedCYFR(t *testing.T) {
 	}
 }
 
-// membersSaid is what CYFR answers who asks it for somebody it does not know: who
-// its members are.
-func membersSaid(here string) string { return expectMarker + `{"here":[` + here + "]}\n" }
-
 // With the private link on, the link made is said for the CYFR app first, by
-// that link and as the key it is; where the link is not ready yet it says what
-// makes one. While CYFR has no administrator, or does not say, what the link goes
-// through is said with it, and not once it has one.
+// that link and as the key it is, with what the link goes through; where the link
+// is not ready yet it says what makes one.
 func TestSetupLinkIsSaidForTheAppToo(t *testing.T) {
-	for name, c := range map[string]struct {
-		ready   bool
-		members string
-		first   bool
-	}{
-		"ready":                       {true, membersSaid(`"alice"`), false},
-		"not ready":                   {false, membersSaid(`"alice"`), false},
-		"ready, nobody there yet":     {true, membersSaid(""), true},
-		"not ready, nobody there yet": {false, membersSaid(""), true},
-		"ready, and not said":         {true, "", true},
-	} {
+	for name, ready := range map[string]bool{"ready": true, "not ready": false} {
 		t.Run(name, func(t *testing.T) {
 			s := setupLinkScenario(t, "running")
 			s.edit(".env", scenarioEnv+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
 			l := serverLink(t)
 			want := setupAgain(l, madeToken)
-			if c.ready {
-				s.answer("rpc.out", linkText(l)+c.members)
+			if ready {
+				s.answer("rpc.out", linkText(l))
 			} else {
-				s.answer("rpc.out", linkMarker+"\n"+c.members)
-				want = "CYFR's private link is not ready yet (it is not connected yet), so there is no setup link for the CYFR app. Once `cyfr access link show` prints the link, `cyfr setup-link` makes one.\n\nOr, in a browser:\n"
-			}
-			if c.first {
-				want = strings.Replace(want, "\n\nOr, in a browser:\n", "\n"+throughTailscale+"\n\nOr, in a browser:\n", 1)
+				s.answer("rpc.out", linkMarker+"\n")
+				want = "CYFR's private link is not ready yet (it is not connected yet), so there is no setup link for the CYFR app. Once `cyfr access link show` prints the link, `cyfr setup-link` makes one.\n" + throughTailscale + "\n\nOr, in a browser:\n"
 			}
 			var out bytes.Buffer
 			if err := runSetupLink(t.Context(), true, &out); err != nil || !strings.HasSuffix(out.String(), "Starting CYFR...\n"+want+madeLink) {
@@ -420,12 +402,12 @@ func TestASetupLinkOfACYFROnThisMachineAloneOpensHere(t *testing.T) {
 }
 
 // setupLinkTellsOfTheRelays has the CYFR of s, whose first start ended without
-// saying what its private link goes through, run without an administrator: cyfr
-// setup-link, which that end names, says it.
+// saying what its private link goes through, run: cyfr setup-link,
+// which that end names, says it.
 func setupLinkTellsOfTheRelays(t *testing.T, s *updateScenario) {
 	t.Helper()
 	bootedHere(t)
-	s.answer("rpc.out", linkText(serverLink(t))+membersSaid(""))
+	s.answer("rpc.out", linkText(serverLink(t)))
 	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfrd-1", State: "running"}}}
 	var out bytes.Buffer
 	if err := runSetupLink(t.Context(), true, &out); err != nil || strings.Count(out.String(), throughTailscale+"\n") != 1 {
