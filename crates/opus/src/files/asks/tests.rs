@@ -223,6 +223,27 @@ async fn what_a_turn_writes_is_read_on_its_card_while_that_waits() {
     assert_eq!(home.shows(card).await, Value::Null);
 }
 
+/// What is compared is the very file that its person is asked about: where another is
+/// saved between the two, that is read and compared.
+#[tokio::test]
+async fn a_file_saved_while_it_is_compared_is_compared_as_it_was_saved() {
+    let (home, turn) = turn().await;
+    let at = "data/notes/a.md";
+    home.puts(home.sender, at, b"call Tomas\n").await;
+    // There is room to be found between the two.
+    let waits = home.rooms.holds_next();
+    let meanwhile = async {
+        waits.came.await.unwrap();
+        home.puts(home.sender, at, b"call Sam\n").await;
+        waits.go.send(()).unwrap();
+    };
+    let over = writes(at, "call Ann\n");
+    let (card, ()) = tokio::join!(home.is_asked(&turn, "file.write", over), meanwhile);
+    let part = |is: &str, text: &str| json!({ "is": is, "text": text });
+    let changes = [part("gone", "call Sam"), part("new", "call Ann")];
+    assert_eq!(home.shows(card).await, json!({ "parts": changes }));
+}
+
 /// As much as a card has room for, of a file as long as one may be, and the rest is
 /// counted.
 #[tokio::test]

@@ -69,6 +69,8 @@ pub struct Papers {
     held: Option<Arc<Semaphore>>,
     /// How many acts were asked for.
     asked: Arc<Mutex<Vec<String>>>,
+    /// What is saved right after somebody was shown what is there.
+    saved: Arc<Mutex<Option<((AthanorId, String), Paper)>>>,
 }
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -83,6 +85,7 @@ impl Papers {
             refuses: Arc::default(),
             held: None,
             asked: Arc::default(),
+            saved: Arc::default(),
         }
     }
 
@@ -107,6 +110,13 @@ impl Papers {
     pub fn has(&self, athanor: AthanorId, path: &str, bytes: &[u8], drew_on: ScopeSet) {
         let bytes = bytes.to_vec();
         lock(&self.shelf).insert((athanor, path.to_owned()), Paper::new(bytes, drew_on));
+    }
+
+    /// `path` of `athanor` has these bytes as soon as what is there now was read to
+    /// be shown.
+    pub fn has_once_shown(&self, athanor: AthanorId, path: &str, bytes: &[u8]) {
+        let paper = Paper::new(bytes.to_vec(), ScopeSet::new());
+        *lock(&self.saved) = Some(((athanor, path.to_owned()), paper));
     }
 
     /// What `path` of `athanor` has now, and what that was written from.
@@ -183,13 +193,15 @@ impl Tree for Papers {
 
     /// It is no act of the run's, and is neither noted nor refused.
     fn was<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<Was, Refusal>> {
-        let (by, at, shelf) = (by.clone(), path.to_owned(), self.shelf.clone());
+        let (by, at, papers) = (by.clone(), path.to_owned(), self.clone());
         let looked = self.store.write(Lane::Normal, move |tx| {
             let at = (by.enter(tx)?.athanor(), at);
-            let was = lock(&shelf).get(&at).map(|paper| Was {
+            let mut shelf = lock(&papers.shelf);
+            let was = shelf.get(&at).map(|paper| Was {
                 revision: paper.revision,
                 file: Read::Bytes(paper.bytes.clone()),
             });
+            shelf.extend(lock(&papers.saved).take());
             Ok(was.unwrap_or(Was::NOTHING))
         });
         Box::pin(looked)

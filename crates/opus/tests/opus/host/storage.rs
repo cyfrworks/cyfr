@@ -914,22 +914,16 @@ async fn what_a_run_writes_is_read_on_its_card_while_that_waits() {
 #[tokio::test]
 async fn a_file_saved_while_it_is_compared_is_compared_as_it_was_saved() {
     let folder = Folder::new();
-    let (home, mut worker, browser) = live_keeper(&folder).await;
-    let path = "data/notes/a.md";
-    puts(&home, &browser, path, "call Tomas\n").await;
-    let room = Room::of(&home).await;
-    room.is(1 << 20);
-    let ((looks, looked), (go, goes)) = (oneshot::channel(), oneshot::channel());
-    room.slow.lock().unwrap().push_back((looks, goes));
-    let home = home.held_to(room.clone());
+    let mut worker = Worker::serve();
+    let (hosts, custody) = (Hosts::default(), FakeCustody::default());
+    let (home, browser) = Home::within(&folder, &worker.runtime, hosts, custody).await;
+    holds_keeper(&home, &ALL).await;
+    let (path, papers) = ("data/notes/a.md", &home.papers);
+    papers.has(home.athanor, path, b"call Tomas\n", ScopeSet::new());
+    papers.has_once_shown(home.athanor, path, b"call Sam\n");
     let (run, mut runner) = begins(&home, &mut worker, &browser).await;
-    let meanwhile = async {
-        looked.await.unwrap();
-        puts(&home, &browser, path, "call Sam\n").await;
-        go.send(()).unwrap();
-    };
     let over = brings(1, "write", path, b"call Ann\n");
-    let (card, ()) = tokio::join!(asks(&home, run, &mut runner, &over), meanwhile);
+    let card = asks(&home, run, &mut runner, &over).await;
     let changes = json!({ "parts": [part("gone", "call Sam"), part("new", "call Ann")] });
     assert_eq!(leaves(&home, &browser, card).await, changes);
 }
