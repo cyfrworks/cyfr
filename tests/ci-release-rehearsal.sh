@@ -125,9 +125,10 @@ listed() { curl -fsS ${1:+-H "$1"} "$site/repos/cyfrworks/cyfr/releases"; }
 git init -q --bare "$RUN/origin"
 commit=$(git -C "$RUN/origin" -c user.name=a -c user.email=a@b commit-tree -m one "$(git -C "$RUN/origin" mktree </dev/null)")
 git -C "$RUN/origin" update-ref "refs/tags/$VERSION" "$commit"
+theirs=$(git -C "$ROOT" remote get-url origin)
 publish() {
-  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$RUN/origin.insteadOf" GIT_CONFIG_VALUE_0=$(git -C "$ROOT" remote get-url origin) \
-    GITHUB_API_URL=$site GH_TOKEN=may-write python3 -I "$ROOT/scripts/release/publish.py" "$@"
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$RUN/origin.insteadOf" GIT_CONFIG_VALUE_0=$theirs \
+    GITHUB_API_URL=$site GH_TOKEN=may-write RETRY_PAUSE=0.1 python3 -I "$ROOT/scripts/release/publish.py" "$@"
 }
 may='Authorization: Bearer may-write'
 drafted() {
@@ -135,7 +136,7 @@ drafted() {
     goreleaser release --config "$RUN/release.yml" --clean --skip=validate --release-notes "$RUN/notes.md")
 }
 if ! out=$(drafted 2>&1 && drafted 2>&1); then
-  fail "draft: GoReleaser failed: ${out: -2000}"
+  fail "draft: GoReleaser failed: $(tail -c 2000 <<<"$out")"
 else
   printf '{}' | tee "$RUN/checksums.txt.attestation.json" > "$RUN/multiple.intoto.jsonl"
   out=$(publish add "$VERSION" "$commit" "$RUN/checksums.txt.attestation.json" "$RUN/multiple.intoto.jsonl" 2>&1) || fail "draft: nothing is added: $out"
