@@ -29,6 +29,12 @@ export interface AnsweredOn {
   name: string;
 }
 
+/** What a file is written with, as a home shows it: parts of the text, each with what becomes of it, and what is said of it beside them. */
+export interface Writes {
+  parts: { is: (typeof becomes)[number]; text: string }[];
+  beside?: string;
+}
+
 /** One item of `system.cards`. A restore's checklist lists what was suspended as its facts. */
 export interface Card {
   card: string;
@@ -54,10 +60,13 @@ export interface Card {
   line?: string;
   /** What exactly would be done, as it would be sent: text of an outsider's. */
   payload?: string;
+  /** What a file would be written with. */
+  writes?: Writes;
   /** The device that news is of, by its key and the name its person knows it by: they may have it removed from there. */
   device?: { key: string; name: string };
 }
 
+const becomes = ["new", "gone", "same", "left_out"] as const;
 const words: Record<Verdict, string> = { deny: "Deny", cancel: "Cancel", dismiss: "Dismiss", allow_once: "Allow once", allow_always: "Always allow", sign: "Sign" };
 const safe = (verdict: Verdict) => verdict === "deny" || verdict === "cancel" || verdict === "dismiss";
 const said = (value: unknown) => typeof value === "string" && value !== "";
@@ -106,10 +115,52 @@ const MOST_ON_A_KEY = 20;
 /** What is said of a card that is asked in the place of one that was signed. */
 const CHANGED = "Nothing was done: this request changed after you signed, or timed out. This is how it stands now.";
 
+/** The most of what a file is written with that a card brings: all of it in bytes, as it is sent, its parts, and the characters of what is said beside them (`limits` of `system_cards.json`). */
+export const MOST = { bytes: 65_536, parts: 600, beside: 600 } as const;
+const isWrites = (value: unknown): boolean =>
+  isObject(value) &&
+  Object.keys(value).every((name) => name === "parts" || name === "beside") &&
+  (value.beside === undefined || (said(value.beside) && [...(value.beside as string)].length <= MOST.beside)) &&
+  Array.isArray(value.parts) &&
+  value.parts.length <= MOST.parts &&
+  value.parts.every((part) => isObject(part) && Object.keys(part).length === 2 && becomes.includes(part.is as never) && typeof part.text === "string") &&
+  new TextEncoder().encode(JSON.stringify(value)).length <= MOST.bytes;
+
+/** How much of a file stands on its card until its person asks for all of it, and how much of that at most are lines that only surround what changes. */
+const FIRST = { lines: 10, letters: 800 };
+const AROUND = { lines: 4, letters: 300 };
+/** The first parts of what a file is written with, and how many lines are not whole among them. A few lines more than it are no reason to ask. What changes comes before what surrounds it: a line of that which has no room waits for the whole. */
+export function firsts(parts: Writes["parts"]): { first: Writes["parts"]; more: number } {
+  const lines = parts.flatMap(({ is, text }, at) => text.split("\n").map((line) => ({ is, at, letters: [...line] })));
+  const letters = lines.reduce((all, line) => all + line.letters.length, 0);
+  if (lines.length <= FIRST.lines + 2 && letters <= FIRST.letters) return { first: parts, more: 0 };
+  const first: Writes["parts"] = [];
+  const around = { ...AROUND };
+  let [left, room, whole, last] = [FIRST.letters, FIRST.lines, 0, -1];
+  for (const { is, at, letters: line } of lines) {
+    if (is === "same" || is === "left_out") {
+      if (around.lines === 0 || line.length > around.letters) continue;
+      around.lines--;
+      around.letters -= line.length;
+    }
+    if (room-- === 0) break;
+    const text = line.slice(0, left).join("");
+    const part = first.at(-1);
+    if (at === last && part) part.text += `\n${text}`;
+    else first.push({ is, text });
+    last = at;
+    if (line.length > left) break;
+    whole++;
+    left -= line.length;
+    if (left === 0) break;
+  }
+  return { first, more: lines.length - whole };
+}
+
 /** `value` as a card, or nothing when it is none. */
 export function readCard(value: unknown): Card | undefined {
   if (!isObject(value)) return undefined;
-  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, deadline, signing, line, payload, device, asked_at, answered_on: on, undone } = value;
+  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, deadline, signing, line, payload, writes, device, asked_at, answered_on: on, undone } = value;
   const known = typeof kind === "string" && Object.hasOwn(kinds, kind);
   const may: readonly unknown[] = known ? kinds[kind as Kind] : [];
   const whole =
@@ -122,6 +173,7 @@ export function readCard(value: unknown): Card | undefined {
     [sentence, line, payload, undone].every((text) => text === undefined || typeof text === "string") &&
     (on === undefined || (isObject(on) && ["device", "browser", "chat"].includes(on.kind as string) && said(on.name))) &&
     (deadline === undefined || Number.isSafeInteger(deadline)) &&
+    (writes === undefined || isWrites(writes)) &&
     Array.isArray(offered) &&
     offered.every((verdict) => may.includes(verdict)) &&
     // A card to sign that names nothing to sign is none. Neither is an ask that does not show what would be done.
@@ -229,7 +281,10 @@ export class CardDialog {
       el("dl", {}, ...facts),
       // What would be sent is read in the card's own length, down to its end, and a line too wide for the card is broken.
       ...(card.payload ? [el("pre", { class: "untrusted" }, card.payload)] : []),
+      ...(card.writes?.parts.length ? [this.#written(card.writes.parts)] : []),
       ...(runsOut(card) === undefined ? [] : [el("p", { class: "time", translate: "no", "data-room": OVER }, this.#time)]),
+      // What is not shown of it, or not seen in what is, is the last that is read before it is answered.
+      ...(card.writes?.beside ? [el("p", { class: "unseen" }, card.writes.beside)] : []),
       el("div", { class: "answers" }, this.#status, ...buttons, ...later, this.#more),
       this.notice,
     ];
@@ -237,10 +292,39 @@ export class CardDialog {
     this.#show(0);
   }
 
-  /** Nothing is asked any more. */
+  /** What a file is written with: its first lines, and all of it once its person asks for that, which is read to its end as any card is. It is the letters the home sent and nothing else, and no browser translates it. */
+  #written(parts: Writes["parts"]): HTMLElement {
+    const isNew = parts.every(({ is }) => is === "new");
+    const drawn = ({ is, text }: Writes["parts"][number]) =>
+      el("div", { class: is }, ...(isNew || (is !== "new" && is !== "gone") ? [] : [el("p", { class: "becomes" }, is === "new" ? "New" : "Removed")]), is === "left_out" ? el("p", {}, text) : el("pre", {}, text));
+    const { first, more } = firsts(parts);
+    const file = el("div", { class: isNew ? "file" : "file changes", translate: "no" }, ...first.map(drawn));
+    const made = el("section", { class: "writes", "aria-labelledby": "card-writes" }, el("h3", { id: "card-writes" }, isNew ? "What is written" : "What changes"), file);
+    if (more === 0) return made;
+    const closed = `Show what is written (${more.toLocaleString("en-GB")} more line${more === 1 ? "" : "s"})`;
+    let isWhole = false;
+    const { guard } = this.#asker;
+    const shows = guard.button(closed, () => {
+      isWhole = !isWhole;
+      file.replaceChildren(...(isWhole ? parts : first).map(drawn));
+      shows.textContent = isWhole ? "Show less" : closed;
+      this.#read = false;
+      guard.arm();
+      this.#reads();
+      if (!this.#read) this.dialog.setAttribute("data-long", "");
+    }, { class: "shows" }, "nothing");
+    made.append(shows);
+    return made;
+  }
+
+  /** Nothing is asked any more, and nothing that the card said stays in the page. What the kernel says of itself is no part of it, and does. */
   shut(): void {
     this.#card = undefined;
+    this.#made = [];
+    this.#status = el("p");
+    this.#time.textContent = "";
     if (this.dialog.open) this.dialog.close();
+    this.dialog.replaceChildren(this.notice);
   }
 
   /** Puts an open card over what the kernel itself opened since, the one thing that ever stands over a card. Uncovered, its approving answers wait anew. */

@@ -74,6 +74,7 @@ mod conformance;
 mod consumers;
 mod devices;
 mod flow;
+pub mod orders;
 mod outside;
 mod rates;
 mod reactions;

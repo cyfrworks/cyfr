@@ -139,6 +139,7 @@ impl Answering {
                 path: "data/notes/a.txt".to_owned(),
                 action: StorageAction::Delete,
                 declared: "data/notes/".to_owned(),
+                writes: None,
             },
             Asked::LineSecret => LineKind::Secret {
                 need: "Shown".to_owned(),

@@ -233,6 +233,7 @@ export function workspace(transport: Transport): void {
       opens({ page: "thread", thread });
     },
     secures: (way) => leads(way, "security"),
+    answers: (way) => opens(way, kernel.cards()),
     handed(op) {
       const kept = handed;
       if (kept?.op !== op) return undefined;
@@ -272,7 +273,7 @@ export function workspace(transport: Transport): void {
     opens(way, asked);
     asked.then(returns, () => {});
   };
-  const waits: HTMLElement = button("", () => opens(waits, kernel.cards()), { class: "host-waits", hidden: "" });
+  const waits: HTMLElement = button("", () => ground.answers(waits), { class: "host-waits", hidden: "" });
   // Where the host has no bar of its own, it has a menu of its person's CYFRs come up at the name of this one. What stands in it is the host's to know. It says of itself that it is a button and no more: WebKit calls one with a menu a list to choose from, on Linux.
   const homes: HTMLElement = button("", () => leads(homes, "homes"), { class: "home-way" });
   // The strip: whose CYFR it is, the threads, and the pages at its foot. In a hand its parts stand apart.

@@ -73,6 +73,7 @@ mod vault;
 mod ways;
 mod whose;
 mod witness;
+pub mod writes;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -95,7 +96,9 @@ pub use custody::{
     ANSWER_TOO_LARGE, ANSWER_UNMASKABLE, Attach, Attached, Custody, Disclosed, Floor, GrantCode,
     GrantStep, MacScheme, Masked, PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
 };
-pub use deck::{CARD_SETTLED, CardAnswer, CardSettled, TURN_USE_MS, UNANSWERED, WAITS_MS};
+pub use deck::{
+    CARD_SETTLED, CardAnswer, CardSettled, DENIED_BY_PERSON, TURN_USE_MS, UNANSWERED, WAITS_MS,
+};
 pub use devices::{
     ANSWERS_WITHIN, Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Settled, Stands,
     Waits,
