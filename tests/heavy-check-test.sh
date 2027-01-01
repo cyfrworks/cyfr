@@ -157,10 +157,12 @@ quarters_free() {
 }
 host_free() { until_true 30 quarters_free; }
 registries() { find "$TMPDIR" -maxdepth 1 -name 'contain-registry.*' | wc -l | tr -d ' '; }
-# A check killed outright, or one whose survivors outlived KILL, leaves
-# its registry file and its holder record, which stays until its run is
-# finished (its pid, group and watchdog gone) and its quarter's next holder
-# replaces it; nothing else.
+# A check killed outright while it runs, or one whose survivors outlived
+# KILL, leaves its registry file and its holder record, which stays until
+# its run is finished (its pid, group and watchdog gone) and its quarter's
+# next holder replaces it; nothing else. One killed while it waits leaves
+# its ticket, which the next check's scan removes: a case that kills one so
+# has a later check.
 run_finished() {
   local line pid group watchdog
   line=$(head -n 1 "$1")
@@ -1680,7 +1682,10 @@ t_await_reused() {
   reused
   "${hc[@]}" -- sleep 120 >>"$scratch/task" 2>&1 &
   p=$!; started+=("$p")
-  until_true 10 has_line "^_START=$p\$" "$scratch/task" || fail 'the producer did not start'
+  # It is killed once it runs. One killed while it waits leaves its ticket
+  # for the next check's scan, and no check comes after this one.
+  until_true 10 has_line "^_START=$p\$" "$scratch/task" && until_true 10 has_line '^==> heavy-check: running' "$scratch/task" ||
+    fail 'the producer did not start'
   kill -KILL "$p"; wait "$p" 2>/dev/null || :
   [ "$(AWAIT_POLL_SECONDS=1 AWAIT_PID=$p await "$scratch/task" '' 60)" = 3 ] || fail "a reused file's old 0 answered a run that died"
   host_free || fail "the killed producer's command kept the host"
