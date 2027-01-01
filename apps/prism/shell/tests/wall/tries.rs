@@ -1125,6 +1125,15 @@ fn makes(app: &AppHandle, label: &'static str, comes: bool, most: Duration) {
     until("its page", || {
         asks(app, label, "document.readyState").as_deref() == Some(r#""complete""#)
     });
+    // An engine drops a press on a page that it has not painted yet, and may be
+    // later with that than with the document. CYFR's own is empty here, and has
+    // nothing to paint.
+    if label == MAIN {
+        until("its first picture", || {
+            let painted = "performance.getEntriesByType('paint').length > 0";
+            asks(app, label, painted).as_deref() == Some("true")
+        });
+    }
     says(
         app,
         label,
