@@ -100,7 +100,8 @@ impl Sandbox {
     }
 }
 
-/// How long a page's process may take to end, once it has begun to.
+/// How long a page's process may take to end, once it has begun to. On a busy
+/// computer that is a good part of a second.
 const ENDS: Duration = Duration::from_secs(5);
 
 /// Lets a page be given something, once every page's process is shut in. Where
@@ -157,7 +158,9 @@ impl Process {
             name: of("Name:")?.to_owned(),
             parent: of("PPid:")?.parse().ok()?,
             is_filtered: of("Seccomp:")? == "2",
-            is_over: of("VmSize:").is_none() && of("Threads:")? == "1",
+            is_over: of("VmSize:").is_none()
+                && of("State:")?.starts_with(['Z', 'X'])
+                && of("Threads:")? == "1",
         })
     }
 }
@@ -297,7 +300,11 @@ mod tests {
     use super::*;
 
     fn process(name: &str, parent: u32) -> Process {
-        running(name, parent, "VmSize:\t9 kB\nThreads:\t4\n")
+        running(
+            name,
+            parent,
+            "State:\tS (sleeping)\nVmSize:\t9 kB\nThreads:\t4\n",
+        )
     }
 
     fn running(name: &str, parent: u32, how: &str) -> Process {
@@ -322,9 +329,14 @@ mod tests {
         assert_eq!(pages_of(10, &all), [13]);
         assert!(pages_of(14, &all).is_empty());
         assert!(all[&13].is_filtered);
-        // One whose first thread ended is a page for as long as another goes on.
-        for (threads, pages) in [("Threads:\t2\n", &[2][..]), ("Threads:\t1\n", &[])] {
-            let page = running("WebKitWebProces", 1, threads);
+        // One that is ending is a page, and so is one whose first thread ended,
+        // for as long as another goes on.
+        for (how, pages) in [
+            ("State:\tR (running)\nThreads:\t1\n", &[2][..]),
+            ("State:\tZ (zombie)\nThreads:\t2\n", &[2]),
+            ("State:\tZ (zombie)\nThreads:\t1\n", &[]),
+        ] {
+            let page = running("WebKitWebProces", 1, how);
             assert_eq!(pages_of(1, &HashMap::from([(2, page)])), pages);
         }
         assert!(Process::read("Name:\tprism\n").is_none());
