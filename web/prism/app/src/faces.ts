@@ -4,7 +4,7 @@
 // The faces of a crew. Each is put together from CYFR's own drawings: as its
 // person chose it, which the home keeps (`avatar` of `crew.set`), and else by
 // the name of whoever wears it, the same on every page and every computer.
-// Aqua's own is a drawing of its own (`icons.ts`).
+// Aqua's own is a drawing of its own (`shared/src/aqua.ts`).
 //
 // A face reaches the page as a picture, in which nothing runs and nothing is
 // fetched. It says nothing to whoever does not see it: the name stands beside

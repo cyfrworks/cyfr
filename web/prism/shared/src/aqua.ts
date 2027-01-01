@@ -72,7 +72,7 @@ function capybara(isAsleep: boolean): SVGElement[] {
 
 /** Aqua's face, as a symbol among others, or by the class it is to have. Under 24 pixels its eyes are lost: it is shown no smaller. */
 export function aquaFace(look = "glyph"): SVGSVGElement {
-  const svg = drawing("36 38 122 122", `${look} aqua-face`);
+  const svg = drawing("36 32 126 126", `${look} aqua-face`);
   svg.append(...capybara(false));
   return svg;
 }
