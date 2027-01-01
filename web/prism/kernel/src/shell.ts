@@ -274,7 +274,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const bar = new Bar(guard, () => layer.open || forms.dialog.open, () => gives());
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
-    removes: ({ device }) => confirmations.call("pairing.remove", { device }),
+    removes: ({ device }) => confirmations.call("pairing.remove", { device: device?.key }),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
     isFilled: ({ card }) => confirmations.isFilled(card),

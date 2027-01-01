@@ -252,8 +252,9 @@ $defs:
         maxItems: 6
         items: { $ref: "#/$defs/Verdict" }
       deadline: { type: integer, minimum: 0, maximum: 9007199254740991 }
-      # When it was asked, of one that was left for its person: they were not
-      # there.
+      # When it was asked, of one that was left for its person, who was not
+      # there, and of news, when that came. It is a time and no fact, so that
+      # each reads it by their own clock.
       asked_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
       # What a settled card was answered, and where its person was as they
       # answered it.
@@ -272,9 +273,17 @@ $defs:
       # long as it waits. An outsider's text, of 4,096 characters at most, with
       # what nobody would see in it spelled out.
       payload: { type: string, minLength: 1, maxLength: 6144 }
-      # The device that news is of, by its key, where its person is who may
-      # answer it: they may have it removed from there, by `pairing.remove`.
-      device: { type: string, minLength: 1, maxLength: 71 }
+      # The device that news is of, where its person is who may answer it: they
+      # may have it removed from there, by `pairing.remove`.
+      device: { $ref: "#/$defs/NewsDevice" }
+  # A device by its key, and by the name its person knows it by.
+  NewsDevice:
+    type: object
+    additionalProperties: false
+    required: [key, name]
+    properties:
+      key: { type: string, minLength: 1, maxLength: 71 }
+      name: { type: string, minLength: 1, maxLength: 64 }
   # A device by the name its person let it in by, a browser by the address it
   # was at, a chat by what it is called.
   AnsweredOn:
