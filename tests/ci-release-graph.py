@@ -1583,9 +1583,21 @@ _SCRATCH = []
 _LOCALE = []
 
 
+# Puts a run's folder away once the run is over, which closes what it reads: the
+# system does that for whoever is ended too. Something may still write there then,
+# so it is tried more than once.
+PUTS_AWAY = """trap '' HUP INT TERM
+cat
+for _ in 1 2 3 4 5; do rm -rf -- "$1" && exit; sleep 1; done"""
+
+
 def scratch():
+    """The run's folder, which goes with the run however that ends (main). Who
+    puts it away is in a session of its own, where nothing that ends the run
+    ends it."""
     if not _SCRATCH:
-        _SCRATCH.append(tempfile.mkdtemp(prefix="ci-release-graph."))
+        path = tempfile.mkdtemp(prefix="ci-release-graph.")
+        _SCRATCH.extend([path, subprocess.Popen(["sh", "-c", PUTS_AWAY, "sh", path], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)])
     return _SCRATCH[0]
 
 
@@ -2254,6 +2266,17 @@ def helper_origin(repo):
     return repo + "-origin.git"
 
 
+def judged_alone(judges, scripts, declared, what):
+    """judges(repo, what) in a helper_repo of its own, which goes once it is
+    judged: a run has hundreds of them."""
+    repo = helper_repo(scripts, declared)
+    try:
+        return judges(repo, what)
+    finally:
+        for path in (repo, helper_origin(repo)):
+            shutil.rmtree(path, ignore_errors=True)
+
+
 def run_in(repo, script, args, extra_env=None):
     """A script of repo's, run in it with nothing on its standard input,
     under helper_env(repo) and extra_env. Returns (status, output)."""
@@ -2306,8 +2329,7 @@ def helper_failure(script):
     accepted, refused = version_vectors()
     at = "0.6.0-alpha.1"
 
-    def tags(version):
-        repo = helper_repo({RELEASE_SH: script}, version)
+    def tags(repo, version):
         # A file git does not track is nobody's version.
         write(os.path.join(repo, "notes.txt"), "not committed\n")
         head = helper_git(repo, "rev-parse", "HEAD")
@@ -2319,9 +2341,8 @@ def helper_failure(script):
             return f"release.sh of {version!r} without --push pushed the tag, or does not say how to: {output.strip()[-300:]}"
         return tag_note_failure(repo, version)
 
-    def refuses(case):
+    def refuses(repo, case):
         what, said, change, given = case
-        repo = helper_repo({RELEASE_SH: script}, at)
         if change:
             change(repo)
         before, ran = helper_state(repo), repo + "-advisories-read"
@@ -2368,7 +2389,8 @@ def helper_failure(script):
         ("no run of full.yml", "nothing proves it", None, {"env": {"GH_FULL_RUNS": full_runs()}}),
         ("another workflow's red run", "is not proved green on GitHub", None, {"env": {"GH_CHECK_RUNS": HELPER_GREEN_RUNS.replace("success", "failure")}}),
     ]
-    reason = next((r for r in together(tags, accepted) + together(refuses, cases) if r), None)
+    reason = next((r for r in together(lambda version: judged_alone(tags, {RELEASE_SH: script}, version, version), accepted)
+                   + together(lambda case: judged_alone(refuses, {RELEASE_SH: script}, at, case), cases) if r), None)
     if reason:
         return reason
     for manifest in ("Cargo.toml", "apps/prism/Cargo.toml"):
@@ -2439,8 +2461,7 @@ def bump_failure(script):
     def holds(repo, version):
         return all(read_text(os.path.join(repo, path)) == text for path, text in helper_version_files(version).items())
 
-    def writes(version):
-        repo = helper_repo({BUMP_SH: script}, "0.0.1" if version == HELPER_BASE else HELPER_BASE)
+    def writes(repo, version):
         status, output = run_in(repo, BUMP_SH, [version])
         if status != 0 or not holds(repo, version):
             return f"bump.sh of {version!r} exits {status}, or did not write it: {output.strip()[-300:]}"
@@ -2449,13 +2470,16 @@ def bump_failure(script):
             return f"bump.sh of {version!r} committed, tagged or changed another file: {changed}"
         return None
 
-    def refuses(version):
-        repo = helper_repo({BUMP_SH: script}, HELPER_BASE)
+    def refuses(repo, version):
         before = helper_state(repo)
         status, output = run_in(repo, BUMP_SH, [version])
         return None if status != 0 and helper_state(repo) == before else f"bump.sh of {version!r} exits {status} or changed a file: {output.strip()[-300:]}"
 
-    reason = next((r for r in together(writes, accepted) + together(refuses, [*refused, '0.1.0" # ']) if r), None)
+    def other_than(version):
+        return "0.0.1" if version == HELPER_BASE else HELPER_BASE
+
+    reason = next((r for r in together(lambda version: judged_alone(writes, {BUMP_SH: script}, other_than(version), version), accepted)
+                   + together(lambda version: judged_alone(refuses, {BUMP_SH: script}, HELPER_BASE, version), [*refused, '0.1.0" # ']) if r), None)
     if reason:
         return reason
     for args in ([], ["0.1.0", "0.2.0"]):
@@ -3573,13 +3597,12 @@ def graph_mode():
 
 
 def main(argv):
-    if argv:
-        return manifest_mode(argv)
     try:
-        return graph_mode()
+        return manifest_mode(argv) if argv else graph_mode()
     finally:
-        for path in _SCRATCH:
-            shutil.rmtree(path, ignore_errors=True)
+        for puts_away in _SCRATCH[1:]:
+            puts_away.stdin.close()
+            puts_away.wait()
 
 
 if __name__ == "__main__":
