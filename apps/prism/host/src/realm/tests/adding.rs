@@ -326,6 +326,28 @@ fn a_home_that_is_known_is_given_a_while_before_it_is_said_not_to_answer() {
     assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
 }
 
+/// One that let this computer in and cannot now has answered: its person reads
+/// what it said, and looks for no home that does not run.
+#[test]
+fn a_home_that_is_known_and_cannot_now_is_told_of_by_its_own_words() {
+    let mut app = App::live();
+    app.doors.get_mut("https://alice.example").unwrap().lets = Lets::Later;
+    app.hangs_up("alice", Close::Renew);
+    app.lists();
+    for _ in 0..8 {
+        app.pass(10_000);
+        app.hangs_up("alice", Close::TryAgain);
+        let note = app.row("https://alice.example")["note"].clone();
+        let says = "Your account could not be read just now.";
+        assert_eq!(note, json!({"later": {"says": says}}));
+    }
+    // Nothing of that is said once it is there again.
+    app.doors.get_mut("https://alice.example").unwrap().lets = Lets::In;
+    app.pass(10_000);
+    app.reconnects("alice", ACT, 2);
+    assert!(app.row("https://alice.example").get("note").is_none());
+}
+
 #[test]
 fn what_is_not_added_is_said_on_the_page_and_leaves_nothing() {
     let elsewhere = Address::parse("https://accounts.example").unwrap();

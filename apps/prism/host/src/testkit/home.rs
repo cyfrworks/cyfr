@@ -236,12 +236,10 @@ impl FakeHome {
                     }
                     Lets::Wait => vec![FromHome::Waits("Let it in under Security.".to_owned())],
                     Lets::Nobody => refuses(Class::Forbidden, "This CYFR lets nobody in."),
-                    Lets::Later => {
-                        let says = "Your account could not be read just now.";
-                        refuses(Class::Unavailable, says)
-                    }
+                    Lets::Later => vec![self.cannot_now()],
                 }
             }
+            FromDevice::Renew { .. } if self.lets == Lets::Later => vec![self.cannot_now()],
             FromDevice::Renew { client_id, .. } => {
                 // It asks for the key that the name is of, whoever says it.
                 let is_its = |key: &&PublicKey| client_of(key) == client_id;
@@ -274,6 +272,14 @@ impl FakeHome {
             }
         };
         said.iter().map(written).collect()
+    }
+
+    /// Its word for a device that it lets in another time.
+    fn cannot_now(&self) -> FromHome {
+        FromHome::Refused {
+            class: Class::Unavailable,
+            message: "Your account could not be read just now.".to_owned(),
+        }
     }
 
     fn called(&mut self, intent: &Intent) -> Value {
