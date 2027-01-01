@@ -162,6 +162,12 @@ pub fn make<R: Resource>(
     generation: u64,
     made: R,
 ) -> tauri::Result<()> {
+    // Before there is anything to lie over: it takes the engine a while to make
+    // a window, and `arrange` comes after that.
+    #[cfg(windows)]
+    if label == SYSTEM {
+        hold(app, true)?;
+    }
     let document = document_of(label).unwrap_or_default();
     let mut window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(document.into()))
         .title(TITLE)
@@ -330,6 +336,18 @@ fn dying(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     })
 }
 
+/// Has the application's page given no leave for a menu, for as long as the host
+/// `asks`.
+#[cfg(windows)]
+fn hold(app: &AppHandle, asks: bool) -> tauri::Result<()> {
+    match app.get_webview_window(MAIN).filter(|_| asks) {
+        Some(main) => tell(&main, |webview| {
+            prism_platform::hold(Some(&webview.controller()))
+        }),
+        None => Ok(prism_platform::hold(None)?),
+    }
+}
+
 /// Has `does` done to the engine of a window, and says how it went. Here, on
 /// the thread that made it, that is before this returns.
 #[cfg(windows)]
@@ -441,6 +459,8 @@ pub fn lets_go(app: &AppHandle, label: &str) {
 pub fn arrange(app: &AppHandle) {
     let system = app.get_webview_window(SYSTEM);
     let main = app.get_webview_window(MAIN);
+    #[cfg(windows)]
+    let _ = hold(app, system.is_some());
     #[cfg(target_os = "macos")]
     prism_platform::hold(system.as_ref().and_then(|it| it.ns_window().ok()));
     #[cfg(target_os = "linux")]
