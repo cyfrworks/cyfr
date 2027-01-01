@@ -40,8 +40,8 @@ export type ToHost =
   | { t: "cancel"; id: number }
   /** What its person has not sent yet, for the host to hold. */
   | { t: "draft"; draft: string }
-  /** Which of its pages its person is on, for the host to hold. */
-  | { t: "page"; page: Page }
+  /** Which of its pages its person is on, and in which thread, where that is one's page and not today's, for the host to hold. */
+  | ({ t: "page" } & Place)
   /** Whether something is there that its person has not seen, and never what: the tab says so in its title. */
   | { t: "unread"; unread: boolean }
   | { t: "host"; id: number; act: "secret_form"; arg?: string }
@@ -59,6 +59,8 @@ export const PAGES = [
   "settings.appearance", "settings.credentials", "settings.shares", "settings.chats", "settings.devices", "settings.aqua", "settings.servers", "settings.registries", "settings.usage", "settings.people", "settings.home",
 ] as const;
 export type Page = (typeof PAGES)[number];
+/** Where in the application its person is: on which page, and in which thread. */
+export type Place = { page: Page; thread?: string };
 
 /** What a person saves: a file of their own, or one attached to a message. */
 export type Saved = { kind: "file"; path: string } | { kind: "attachment"; thread: string; message: string; index: number };
@@ -79,7 +81,7 @@ export type Refused = { op: string; args: Record<string, unknown>; why: string }
 export type FromHost =
   | { epoch: number; msg: ToApp }
   /** Whenever anything of the home changes. A draft it held comes with the first alone, and so do the page its person was on and that this host has a bar of its own. */
-  | { t: "home"; home: Home; bar?: true; draft?: string; page?: Page; entry?: string; signed?: true; refused?: Refused }
+  | { t: "home"; home: Home; bar?: true; draft?: string; page?: Page; thread?: string; entry?: string; signed?: true; refused?: Refused }
   /** That the host is asking, and how many cards wait: never what one says. */
   | { t: "sys_state"; open: boolean; waiting: number };
 
@@ -92,7 +94,7 @@ const FAULTS = {
   number_reused: ["invalid_argument", "That number was used before."],
   epoch_over: ["stale", "The session this was asked in is over."],
   too_large: ["invalid_argument", "That is more than this page takes at once."],
-  busy: ["rate_limited", "Too much is being asked at once. Try again in a moment."],
+  busy: ["rate_limited", "Too much at once. Try again in a moment."],
   card_open: ["conflict", "Answer what your CYFR asks you first."],
   form_open: ["conflict", "Finish what is open first."],
   question_open: ["conflict", "Answer what the bar at the top asks you first."],
@@ -182,9 +184,13 @@ export function readToHost(data: unknown, epoch: number): ToHost | Fault {
   return msg.t === "draft" && utf8(msg.draft as string).length > LIMITS.draft_bytes ? "too_large" : (msg as ToHost);
 }
 
+/** Whether `held` is a place, and nothing else but what is named `besides`. */
+export const isPlace = (held: Held, ...besides: string[]): boolean =>
+  only(held, ...besides, "page", "thread") && (PAGES as readonly unknown[]).includes(held.page) && (held.thread === undefined || (held.page === "thread" && isThread(held.thread)));
+
 function isToHost(m: Held): boolean {
   if (m.t === "draft") return only(m, "t", "draft") && typeof m.draft === "string";
-  if (m.t === "page") return only(m, "t", "page") && (PAGES as readonly unknown[]).includes(m.page);
+  if (m.t === "page") return isPlace(m, "t");
   if (m.t === "unread") return only(m, "t", "unread") && typeof m.unread === "boolean";
   if (!count(m.id)) return false;
   switch (m.t) {

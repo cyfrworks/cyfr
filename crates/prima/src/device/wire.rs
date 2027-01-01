@@ -65,7 +65,8 @@ pub const MAX_ARGS_BYTES: usize = 65_536;
 
 const MAX_NAMES: usize = 64;
 const MAX_CAPABILITY_BYTES: usize = 32;
-const MAX_DISPLAY_NAME_BYTES: usize = 64;
+/// The most bytes of a device's name.
+pub const MAX_DISPLAY_NAME_BYTES: usize = 64;
 const MAX_PROJECTED_BYTES: usize = 128;
 const MAX_SUBJECT_BYTES: usize = 128;
 const SETUP_TOKEN_DIGITS: usize = 64;

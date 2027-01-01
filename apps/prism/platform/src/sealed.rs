@@ -8,7 +8,7 @@
 //! A file starts with the digest of the rest, and one that was damaged is
 //! never handed to the system.
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,6 +21,8 @@ use prism_host::lock::{DeviceState, LockWatch};
 use prism_host::outside::SystemDraw;
 use prism_host::prima::digest::Digest;
 use prism_host::signin::Attempt;
+
+use crate::own;
 
 /// How a system seals a seed, so that this device alone opens it.
 pub trait Seal: Send + Sync {
@@ -72,18 +74,14 @@ impl<S: Seal> Files<S> {
     /// before.
     fn write(&self, name: &str, key: PublicKey, sealed: &[u8]) -> io::Result<()> {
         let rest = [&key.0, sealed].concat();
-        fs::create_dir_all(&self.folder)?;
+        own::folder(&self.folder)?;
         let path = self.folder.join(name);
         if let Err(why) = fs::remove_file(&path)
             && why.kind() != io::ErrorKind::NotFound
         {
             return Err(why);
         }
-        let mut new = OpenOptions::new();
-        new.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut new, 0o600);
-        let mut file = new.open(path)?;
+        let mut file = own::file(&path)?;
         file.write_all(Digest::of(&rest).as_bytes())?;
         file.write_all(&rest)?;
         file.sync_all()

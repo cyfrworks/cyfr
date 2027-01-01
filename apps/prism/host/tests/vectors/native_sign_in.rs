@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! `native_sign_in.json`: `cyfr-native-sign-in/v1`, and what signs an app in.
+//! `native_sign_in.json`: `cyfr-native-sign-in/v2`, and what signs an app in.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use prima::b64;
-use prima::device::wire::is_name;
 use prima::digest::Digest;
 use prima::identity::Identifier;
 use prima::identity::grammar::Address;
@@ -17,11 +16,11 @@ use prima::testkit::{Vectors, integer, own_vectors, text};
 use prism_host::keys::{
     Attended, ConfirmRecord, Holder, HolderError, HolderKind, PublicKey, Signature, Unattended,
 };
-use prism_host::links::Return;
+use prism_host::links::{AttemptId, Return};
 use prism_host::outside::Draw;
 use prism_host::signin::{
-    ATTEMPT_MS, Account, Act, Attempt, Called, Directory, Failure, KEPT_MS, Pending, Reconciled,
-    SignIn, Step, code_of, device_name, reconcile,
+    ATTEMPT_MS, Account, Act, Attempt, Called, Directory, Failure, Holdup, KEPT_MS, Pending,
+    Reconciled, SignIn, Signed, Step, reconcile,
 };
 use prism_host::testkit;
 use serde_json::{Value as Json, json};
@@ -50,15 +49,13 @@ struct Held {
 
 /// A holder that makes the keys the vectors say, in their order.
 struct Scripted {
-    kind: HolderKind,
     offers: Mutex<VecDeque<PublicKey>>,
     held: Mutex<Held>,
 }
 
 impl Scripted {
-    fn new(kind: HolderKind, own: Option<PublicKey>, offers: Vec<PublicKey>) -> Arc<Self> {
+    fn new(own: Option<PublicKey>, offers: Vec<PublicKey>) -> Arc<Self> {
         Arc::new(Self {
-            kind,
             offers: Mutex::new(offers.into()),
             held: Mutex::new(Held { own, pending: None }),
         })
@@ -67,7 +64,7 @@ impl Scripted {
 
 impl Holder for Scripted {
     fn kind(&self) -> HolderKind {
-        self.kind
+        HolderKind::Chip
     }
 
     fn key(&self) -> Option<PublicKey> {
@@ -142,11 +139,16 @@ fn directory(vectors: &Vectors, log: &Json, name: Option<&Json>) -> Directory {
 fn step_json(step: &Step) -> Json {
     match step {
         Step::Start => json!("start"),
-        Step::Waiting { name, code } => json!({"waiting": {"name": name, "code": code}}),
-        Step::ConfirmAccount(account) => json!({"confirm_account": account.handle}),
+        Step::Waiting => json!("waiting"),
+        Step::SigningIn(None) => json!("signing_in"),
+        Step::SigningIn(Some(why)) => json!({"signing_in": match why {
+            Holdup::Unread => "unread",
+            Holdup::Untaken => "untaken",
+        }}),
         Step::Failed(why) => json!({"failed": match why {
             Failure::NotAnswered => "not_answered",
             Failure::Expired => "expired",
+            Failure::HeldUp => "held_up",
             Failure::NotListed => "not_listed",
             Failure::NotTrusted => "not_trusted",
             Failure::Unreachable => "unreachable",
@@ -156,6 +158,7 @@ fn step_json(step: &Step) -> Json {
             Failure::Unread => "unread",
             Failure::KeyLocked => "key_locked",
             Failure::LockUnwatched => "lock_unwatched",
+            Failure::NoBrowser => "no_browser",
         }}),
     }
 }
@@ -168,8 +171,13 @@ fn act_json(act: &Act) -> Json {
         Act::Remember(account) => json!({"remember": written(&account.to_json())}),
         Act::Open(_) => json!({"open": true}),
         Act::Read(account) => json!({"read": account.to_string()}),
+        Act::Append(account, entry) => {
+            json!({"append": {"account": account.to_string(), "entry": entry.hash().to_string()}})
+        }
         Act::Show(step) => json!({"show": step_json(step)}),
-        Act::SignedIn(account) => json!({"signed_in": account.to_string()}),
+        Act::SignedIn { account, is_new } => {
+            json!({"signed_in": {"account": account.to_string(), "is_new": is_new}})
+        }
     }
 }
 
@@ -181,11 +189,10 @@ fn a_code_is_the_first_of_its_keys_name() {
         "version",
         "limits",
         "account",
-        "codes",
-        "names",
-        "no_names",
+        "keys",
         "requests",
         "ends",
+        "asked",
         "returns",
         "refused",
         "logs",
@@ -193,26 +200,29 @@ fn a_code_is_the_first_of_its_keys_name() {
         "exchanges",
     ];
     vectors.assert_sections(&read, &[]);
-    assert_eq!(vectors.section("protocol"), "cyfr-native-sign-in/v1");
+    assert_eq!(vectors.section("protocol"), "cyfr-native-sign-in/v2");
     let limits = vectors.section("limits");
     assert_eq!(limits["attempt_ms"], ATTEMPT_MS);
     assert_eq!(limits["kept_ms"], KEPT_MS);
     assert_eq!(limits["attempt_bytes"], 32);
-    let longest = usize::try_from(integer(&limits["name_bytes"])).unwrap();
-    assert!(is_name(&"x".repeat(longest)) && !is_name(&"x".repeat(longest + 1)));
-    for case in vectors.cases("names") {
-        let sent = text(&case["sent"]);
-        assert_eq!(device_name(text(&case["written"])), sent, "{}", case["why"]);
-        assert!(is_name(sent), "{}", case["why"]);
+    for case in vectors.cases("keys") {
+        assert_eq!(PublicKey(bytes(&case["key"])).kid(), kid(&case["kid"]));
     }
-    for case in vectors.cases("no_names") {
-        assert!(!is_name(text(&case["name"])), "{}", case["why"]);
-    }
-    for case in vectors.cases("codes") {
-        let key = PublicKey(bytes(&case["key"]));
-        assert_eq!(key.kid(), kid(&case["kid"]));
-        assert_eq!(code_of(&key.kid()), case["code"]);
-        assert_eq!(text(&case["shown"]).replace(' ', ""), case["code"]);
+}
+
+/// What the passkey signs to say that it was used for an attempt, as the test's
+/// own account has it (`FakeLog::proves`).
+#[test]
+fn a_proof_is_over_the_attempt_and_its_key() {
+    for case in vectors().cases("asked") {
+        let challenge = kid(&case["challenge"]);
+        assert_eq!(Digest::of(text(&case["text"]).as_bytes()), challenge);
+        let attempt = AttemptId::parse(text(&case["attempt"])).unwrap();
+        let mut log = testkit::FakeLog::new(1);
+        log.passkey();
+        let proof = log.proves(&attempt, &kid(&case["kid"]));
+        let client: Json = serde_json::from_slice(&proof.assertion.client_data).unwrap();
+        assert_eq!(client["challenge"], b64::encode_url(challenge.as_bytes()));
     }
 }
 
@@ -223,17 +233,12 @@ fn the_account_pages_are_opened_with_one_request() {
         let (why, request) = (&case["why"], &case["request"]);
         assert_eq!(request["v"], *vectors.section("version"), "{why}");
         // The key it holds is known by its name alone here, so it is one of
-        // `codes`.
+        // `keys`.
         let known = request.get("known").map(|kid| {
-            let mut keys = vectors.cases("codes").iter();
+            let mut keys = vectors.cases("keys").iter();
             PublicKey(bytes(&keys.find(|it| it["kid"] == *kid).unwrap()["key"]))
         });
-        let kind = match text(&request["holder_kind"]) {
-            "chip" => HolderKind::Chip,
-            "software" => HolderKind::Software,
-            other => panic!("{other}"),
-        };
-        let holder = Scripted::new(kind, known, vec![PublicKey(bytes(&request["key"]))]);
+        let holder = Scripted::new(known, vec![PublicKey(bytes(&request["key"]))]);
         let account = case["signed_out_of"].as_str().map(|account| Account {
             identifier: Identifier::parse(account).unwrap(),
             handle: Some("alice".to_owned()),
@@ -244,13 +249,18 @@ fn the_account_pages_are_opened_with_one_request() {
         let directory = Address::parse(text(&case["origin"])).unwrap();
         let mut sign_in = SignIn::new(holder, directory, account);
         let draw = Drawn::new([bytes(&request["attempt"])]);
-        let (written, at) = (text(&request["name"]), integer(&case["at"]));
+        let at = integer(&case["at"]);
         let acts = if case["another"] == true {
-            sign_in.start_another(written, &draw, at)
+            sign_in.start_another(&draw, at)
         } else {
-            sign_in.start(written, &draw, at)
+            sign_in.start(&draw, at)
         };
-        let [Act::Keep(kept), Act::Show(shown), Act::Open(address)] = &acts[..] else {
+        let [
+            Act::Keep(kept),
+            Act::Show(Step::Waiting),
+            Act::Open(address),
+        ] = &acts[..]
+        else {
             panic!("{why}: {acts:?}");
         };
         assert_eq!(address.0, text(&case["address"]), "{why}");
@@ -258,7 +268,6 @@ fn the_account_pages_are_opened_with_one_request() {
         assert_eq!(parse_fragment(fragment).unwrap(), value(request), "{why}");
         assert_eq!(kept.to_json(), value(&case["kept"]), "{why}");
         assert_eq!(Pending::read(&kept.to_json()).as_ref(), Ok(kept));
-        assert_eq!(step_json(shown), json!({"waiting": case["shown"]}), "{why}");
         assert_eq!(integer(&request["expires_at"]), at + ATTEMPT_MS, "{why}");
     }
     // A page reads what this host opens it with, whichever of their clocks is
@@ -278,9 +287,16 @@ fn a_link_is_one_of_two_endings_or_is_none() {
             Some(Return::Done {
                 attempt,
                 account,
-                kid,
-            }) => json!({"done": {"attempt": attempt.encoded(),
-                "account": account.to_string(), "kid": kid.to_string()}}),
+                signed,
+            }) => {
+                let (named, carried) = match signed {
+                    Signed::Entry(entry) => ("entry", entry.to_json()),
+                    Signed::Proof(proof) => ("proof", proof.to_json()),
+                };
+                let carried: Json = serde_json::from_str(&prima::json::write(&carried)).unwrap();
+                json!({"done": {"attempt": attempt.encoded(),
+                    "account": account.to_string(), named: carried}})
+            }
             Some(Return::None { attempt }) => json!({"none": {"attempt": attempt.encoded()}}),
             other => panic!("{}: {other:?}", case["why"]),
         };
@@ -312,7 +328,7 @@ fn a_log_settles_which_key_the_device_holds() {
         let outcome = match came {
             Reconciled::Listed(_) => "listed",
             Reconciled::ListedAsKnown(_) => "listed_as_known",
-            Reconciled::Absent => "absent",
+            Reconciled::Absent(_) => "absent",
             Reconciled::Closed => "closed",
             Reconciled::NotTrusted => "not_trusted",
             Reconciled::Unreachable => "unreachable",
@@ -322,8 +338,15 @@ fn a_log_settles_which_key_the_device_holds() {
         read.extend(case["log"].as_str());
     }
     assert_eq!(outcomes.len(), 5, "{outcomes:?}");
+    for exchange in vectors.cases("exchanges") {
+        read.extend(exchange["device"]["log"].as_str());
+        for (_, step) in steps(exchange) {
+            read.extend(step.get("directory").and_then(Json::as_str));
+        }
+    }
     let logs = vectors.section("logs").as_object().unwrap();
-    assert!(logs.keys().map(String::as_str).eq(read), "each log is read");
+    let unread = logs.keys().filter(|it| !read.contains(it.as_str()));
+    assert_eq!(unread.collect::<Vec<_>>(), [""; 0], "each log is read");
 }
 
 /// A device and its app, and what the app keeps between its processes.
@@ -344,7 +367,7 @@ impl Device {
             PublicKey(bytes(&it["key"]))
         });
         let own = device["known"].as_str().map(|kid| {
-            let mut keys = vectors.cases("codes").iter();
+            let mut keys = vectors.cases("keys").iter();
             PublicKey(bytes(&keys.find(|it| it["kid"] == kid).unwrap()["key"]))
         });
         // The last entry of the log its account was seen at.
@@ -360,7 +383,7 @@ impl Device {
                 signed_in: false,
             }
         });
-        let holder = Scripted::new(HolderKind::Chip, own, offers.collect());
+        let holder = Scripted::new(own, offers.collect());
         let attempts = prima::testkit::cases(&device["attempts"]).iter().map(bytes);
         Self {
             draw: Drawn::new(attempts),
@@ -374,8 +397,9 @@ impl Device {
     /// Another process of the app, started with `link`.
     fn restarted(&mut self, link: Option<&str>, at: u64) -> Vec<Act> {
         let account = self.sign_in.account().cloned();
+        let begun = self.sign_in.begun().to_vec();
         self.sign_in = SignIn::new(self.holder.clone(), testkit::directory(), account);
-        self.sign_in.started(self.kept.clone(), link, at)
+        self.sign_in.started(self.kept.clone(), begun, link, at)
     }
 
     /// How the device is left.
@@ -387,12 +411,11 @@ impl Device {
     }
 }
 
-const HAPPENS: [&str; 9] = [
+const HAPPENS: [&str; 8] = [
     "starts",
     "starts_another",
     "link",
     "directory",
-    "confirms",
     "cancels",
     "signs_out",
     "ticks",
@@ -400,9 +423,9 @@ const HAPPENS: [&str; 9] = [
 ];
 
 #[test]
-fn an_app_is_signed_in_by_its_person_and_by_nothing_else() {
+fn an_app_is_signed_in_by_what_a_passkey_signed_and_by_nothing_else() {
     let vectors = vectors();
-    let mut confirmed = 0;
+    let mut signed_in = 0;
     for exchange in vectors.cases("exchanges") {
         let mut device = Device::new(&vectors, &exchange["device"]);
         for (why, step) in steps(exchange) {
@@ -411,14 +434,13 @@ fn an_app_is_signed_in_by_its_person_and_by_nothing_else() {
             let (happens, held) = kind_of(step, &HAPPENS);
             let sign_in = &mut device.sign_in;
             let acts = match happens {
-                "starts" => sign_in.start(text(held), &device.draw, at),
-                "starts_another" => sign_in.start_another(text(held), &device.draw, at),
+                "starts" => sign_in.start(&device.draw, at),
+                "starts_another" => sign_in.start_another(&device.draw, at),
                 "link" => sign_in.returned(&Return::parse(text(held)).expect(&why), at),
                 "directory" => {
                     let of = device.asked.expect(&why);
                     sign_in.read(&of, &directory(&vectors, held, step.get("name")), at)
                 }
-                "confirms" => sign_in.confirm(at),
                 "cancels" => sign_in.cancel(at),
                 "signs_out" => sign_in.sign_out(),
                 "ticks" => sign_in.tick(at),
@@ -428,7 +450,7 @@ fn an_app_is_signed_in_by_its_person_and_by_nothing_else() {
                 match act {
                     Act::Keep(pending) => device.kept = Some(pending.clone()),
                     Act::Forget => device.kept = None,
-                    Act::Read(account) => device.asked = Some(*account),
+                    Act::Read(account) | Act::Append(account, _) => device.asked = Some(*account),
                     _ => {}
                 }
             }
@@ -438,10 +460,10 @@ fn an_app_is_signed_in_by_its_person_and_by_nothing_else() {
             // A pending key and its record are there together.
             assert_eq!(device.kept.is_some(), step["stands"]["pending"], "{why}");
             if !before && device.sign_in.is_signed_in() {
-                assert_eq!(happens, "confirms", "{why}");
-                confirmed += 1;
+                assert_eq!(happens, "directory", "the log has the last word: {why}");
+                signed_in += 1;
             }
         }
     }
-    assert!(confirmed > 0);
+    assert!(signed_in > 0);
 }

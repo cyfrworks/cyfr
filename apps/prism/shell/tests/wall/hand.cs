@@ -93,8 +93,8 @@ static class Hand {
         }
         return 0;
       case "key":
-        // The one that has the A.
-        foreach (var what in new uint[] { 0, 2 }) keybd_event(0x41, 0, what, UIntPtr.Zero);
+        var key = said[1] == "enter" ? (byte)0x0D : (byte)0x41;
+        foreach (var what in new uint[] { 0, 2 }) keybd_event(key, 0, what, UIntPtr.Zero);
         return 0;
       case "close":
         // What the button in its corner says to a window that has one.
@@ -107,7 +107,7 @@ static class Hand {
           foreach (var page in Children(engine, "--type=renderer")) Process.GetProcessById((int)page).Kill();
         return 0;
       default:
-        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key, close PID or end PID");
+        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key a or enter, close PID or end PID");
         return 2;
     }
   }

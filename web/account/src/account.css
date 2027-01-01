@@ -2,30 +2,10 @@
 /* Copyright 2026 CYFR Works Inc. */
 
 /* The account pages' one stylesheet: plain, readable on a phone, light or
-   dark as the system is, and a printout that holds the recovery code alone. */
+   dark as the system is, and a printout that holds the recovery code alone.
+   What they look like is what CYFR's own pages do, by the same roles. */
 
-:root {
-  color-scheme: light dark;
-  --text: #16181d;
-  --muted: #5b6270;
-  --surface: #ffffff;
-  --line: #d6d9e0;
-  --accent: #127a8a;
-  --accent-text: #ffffff;
-  --danger: #b42318;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #e8eaee;
-    --muted: #a2a9b6;
-    --surface: #111317;
-    --line: #2c313a;
-    --accent: #3fb6c6;
-    --accent-text: #0b1316;
-    --danger: #f97066;
-  }
-}
+@import "../../prism/kernel/src/tokens.css";
 
 * {
   box-sizing: border-box;
@@ -33,14 +13,14 @@
 
 body {
   margin: 0;
-  background: var(--surface);
-  color: var(--text);
-  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--surface-ground);
+  color: var(--ink-primary);
+  font: 16px/1.5 var(--font-sans);
 }
 
 header {
   padding: 16px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border-default);
 }
 
 .mark {
@@ -80,15 +60,15 @@ select,
 textarea {
   width: 100%;
   padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: transparent;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
   color: inherit;
   font: inherit;
 }
 
 textarea {
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: var(--font-mono);
 }
 
 .name {
@@ -112,7 +92,7 @@ textarea {
 }
 
 .facts dt {
-  color: var(--muted);
+  color: var(--ink-muted);
 }
 
 .facts dd {
@@ -123,16 +103,6 @@ textarea {
 .facts bdi {
   display: block;
   white-space: pre-wrap;
-}
-
-/* The name stands within its quotation marks. */
-.facts #device-name {
-  display: inline;
-}
-
-.facts code {
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 1.05rem;
 }
 
 /* On a narrow page a label stands above its values, which have all of it. */
@@ -171,24 +141,54 @@ footer {
 }
 
 main a:not(.button) {
-  color: var(--accent);
+  color: inherit;
+  text-decoration-color: var(--border-strong);
 }
 
 footer a {
-  color: var(--muted);
+  color: var(--ink-muted);
+}
+
+/* What a page says until it has what it shows, which an account service that
+   does not answer keeps it from: after a moment, so that it does not flash on a
+   page that opens at once. */
+#opening {
+  color: var(--ink-muted);
+  animation: opening 0s 0.6s backwards;
+}
+
+@keyframes opening {
+  from {
+    visibility: hidden;
+  }
+}
+
+/* Who alone is to go on, over what they press. */
+.care {
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--status-warn) 24%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--status-warn-soft);
+}
+
+/* Between a page's own way on and the others. */
+hr {
+  margin: 24px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border-default);
 }
 
 .hint {
-  color: var(--muted);
+  color: var(--ink-muted);
   font-size: 0.92rem;
 }
 
 .code {
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 1.05rem;
   padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
   overflow-wrap: normal;
   word-break: normal;
 }
@@ -198,8 +198,8 @@ footer a {
   overflow-y: auto;
   margin-top: 16px;
   padding: 0 14px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
   font-size: 0.92rem;
   overflow-wrap: anywhere;
 }
@@ -216,8 +216,8 @@ footer a {
 .terms blockquote {
   margin: 10px 0;
   padding-left: 12px;
-  border-left: 3px solid var(--line);
-  color: var(--muted);
+  border-left: 3px solid var(--border-default);
+  color: var(--ink-muted);
 }
 
 .actions {
@@ -240,8 +240,8 @@ footer a {
   display: flex;
   flex-direction: column;
   padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
 }
 
 .ways > div:has(+ [hidden]) {
@@ -251,22 +251,6 @@ footer a {
 
 .ways h2 {
   margin: 0;
-}
-
-/* The first way with a Cancel after it: one alone has its button beside that. */
-.choice:has(.ways > div + [hidden]) {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: 8px;
-}
-
-.choice .ways:has(> div + [hidden]),
-.choice .ways:has(> div + [hidden]) > div:first-child {
-  display: contents;
-}
-
-.choice .ways:has(> div + [hidden]) p {
-  flex: 0 0 100%;
 }
 
 .ways p {
@@ -286,10 +270,10 @@ a.button {
   box-sizing: border-box;
   overflow-wrap: anywhere;
   text-decoration: none;
-  padding: 10px 16px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: transparent;
+  padding: 10px 18px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
   color: inherit;
   font: inherit;
   cursor: pointer;
@@ -297,24 +281,34 @@ a.button {
 
 button.primary,
 a.button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-text);
+  background: var(--action-bg);
+  border-color: var(--action-bg);
+  color: var(--action-ink);
   font-weight: 600;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The one thing a page is for. */
+button.wide {
+  width: 100%;
 }
 
 /* A small way beside the page's own. */
 button.text {
   padding: 0;
+  background: none;
   border: 0;
   border-radius: 0;
-  color: var(--accent);
-  text-decoration: underline;
+  text-decoration: underline var(--border-strong);
 }
 
 button.danger {
-  border-color: var(--danger);
-  color: var(--danger);
+  border-color: var(--status-bad);
+  color: var(--status-bad);
 }
 
 button:disabled,
@@ -324,7 +318,7 @@ button[aria-disabled="true"] {
 }
 
 .error {
-  color: var(--danger);
+  color: var(--status-bad);
 }
 
 .keys {
@@ -340,23 +334,13 @@ button[aria-disabled="true"] {
   align-items: center;
   gap: 12px;
   padding: 10px 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border-default);
 }
 
 /* A key's row: its words take what its buttons leave, or a line of their own. */
 .keys li span {
   flex: 1 1 12rem;
   overflow-wrap: anywhere;
-}
-
-/* What a device called itself, on a line of its own over what the page says of it. */
-.keys .calls {
-  display: block;
-}
-
-.keys q {
-  font-weight: 600;
-  quotes: "\201c" "\201d";
 }
 
 /* Words with a question under them, which has the buttons beside it. */

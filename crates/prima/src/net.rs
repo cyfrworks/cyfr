@@ -8,6 +8,20 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 
+use crate::link::is_private_host;
+
+/// Whether `host`, as an address has it in lower case and without its port, is
+/// the computer itself, which nobody reaches from elsewhere (RFC 6761). The
+/// name a home has by its link is written as one of these and is none: whoever
+/// comes by it comes from anywhere, and whoever goes there finds another than
+/// that home.
+pub fn is_this_computer(host: &str) -> bool {
+    let address = host.trim_start_matches('[').trim_end_matches(']');
+    let is_loopback = address.parse().is_ok_and(|at: IpAddr| at.is_loopback());
+    let is_named = host == "localhost" || host.ends_with(".localhost") && !is_private_host(host);
+    is_loopback || is_named
+}
+
 /// What is asked of `judge` besides the address.
 #[derive(Debug, Clone, Copy)]
 pub struct Reach<'a> {
@@ -380,6 +394,34 @@ mod tests {
                 private_host,
             },
         )
+    }
+
+    #[test]
+    fn a_homes_name_by_its_link_is_no_name_of_this_computer() {
+        for here in [
+            "localhost",
+            "alice.localhost",
+            "h-one.localhost",
+            "127.0.0.1",
+            "127.8.0.1",
+            "[::1]",
+        ] {
+            assert!(is_this_computer(here), "{here}");
+        }
+        let links = vectors("link");
+        let linked = links.cases("names").iter();
+        let linked = linked.map(|case| format!("{}.localhost", text(&case["name"])));
+        let others = [
+            "alice.example",
+            "localhost.example",
+            "10.0.0.1",
+            "0.0.0.0",
+            "[2001:db8::1]",
+            "",
+        ];
+        for other in linked.chain(others.map(str::to_owned)) {
+            assert!(!is_this_computer(&other), "{other}");
+        }
     }
 
     #[test]

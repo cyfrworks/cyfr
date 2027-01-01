@@ -56,9 +56,9 @@ case "reads":
     all += its(one, kAXChildrenAttribute) as? [AXUIElement] ?? []
   }
 case "key":
-  // The one that has the A.
+  let key: CGKeyCode = said.last == "enter" ? 36 : 0
   for isDown in [true, false] {
-    posts(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: isDown))
+    posts(CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: isDown))
   }
 case "close":
   let program = AXUIElementCreateApplication(pid_t(numbers[0]))
@@ -69,5 +69,5 @@ case "close":
     AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button)
     if let button { AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) }
   }
-default: fatalError("windows PID, press X Y, menu X Y, key, reads PID or close PID")
+default: fatalError("windows PID, press X Y, menu X Y, key a or enter, reads PID or close PID")
 }

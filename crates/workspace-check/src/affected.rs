@@ -84,6 +84,9 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "web/prism/shared/",
             // The providers each driver asks with a key, which its form offers.
             "apps/locus/keeper/internal/drivers/drivers.json",
+            // What the faces of a crew are drawn from, and what reads it.
+            "seed/entries/local/s/cyfr/",
+            "web/prism/drawings.mjs",
         ],
     ),
     // The native client, of a workspace apart. Its host is built of Prima and
@@ -100,7 +103,9 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "contracts/catalog/",
             "deny.toml",
             "rust-toolchain.toml",
+            "seed/entries/local/s/cyfr/",
             "web/prism/build.mjs",
+            "web/prism/drawings.mjs",
             "web/prism/kernel/static/system.html",
         ],
     ),
@@ -168,8 +173,8 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "web/prism/kernel/static/index.html",
         ],
     ),
-    // The account pages: their source and its build, the vectors their tests
-    // read, and what they say of a home.
+    // The account pages: their source and its build, the colours they have from
+    // Prism, the vectors their tests read, and what they say of a home.
     (
         "account",
         true,
@@ -177,6 +182,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "crates/sanctum/src/people.rs",
             "scripts/account.sh",
             "web/account/",
+            "web/prism/kernel/src/tokens.css",
         ],
     ),
     // What is shipped as seed, and what its reagents and its built tinctures
@@ -1048,6 +1054,11 @@ mod tests {
             (
                 "web/prism/kernel/src/shell.ts",
                 "desktop homes prism-kernel prism-rings update",
+            ),
+            // The account pages have their colours from it.
+            (
+                "web/prism/kernel/src/tokens.css",
+                "account desktop homes prism-kernel prism-rings update",
             ),
             (
                 "web/prism/kernel/src/gen/allow/thread.ts",

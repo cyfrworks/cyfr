@@ -299,13 +299,13 @@ pub enum NotUpdated {
 impl NotUpdated {
     pub fn why(&self) -> String {
         match self {
-            Self::NotFetched => "It could not be fetched. Nothing was changed.".to_owned(),
-            Self::NotOurs => "What the release has is not signed as this version of CYFR. It was not taken, and nothing was changed.".to_owned(),
-            Self::NoRoom => "There is not enough room on this computer’s disk. Nothing was changed.".to_owned(),
-            Self::NotInstalled if cfg!(target_os = "macos") => "Your Mac did not let it be put in this app’s place. Open CYFR from Applications, and allow the change if you are asked. Nothing was changed.".to_owned(),
-            Self::NotInstalled if cfg!(target_os = "linux") => "It could not be kept on this computer. Nothing was changed.".to_owned(),
-            Self::NotInstalled => "Windows did not start the installer. Nothing was changed.".to_owned(),
-            Self::Moved(to) => format!("It could not be installed, and this app is no longer in its place. It is at {} now: move it back from there.", to.display()),
+            Self::NotFetched => "Couldn’t download it. Nothing was changed.".to_owned(),
+            Self::NotOurs => "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.".to_owned(),
+            Self::NoRoom => "Not enough room on this disk. Nothing was changed.".to_owned(),
+            Self::NotInstalled if cfg!(target_os = "macos") => "Your Mac didn’t allow the update. Open CYFR from Applications and allow it if asked. Nothing was changed.".to_owned(),
+            Self::NotInstalled if cfg!(target_os = "linux") => "Couldn’t save the download. Nothing was changed.".to_owned(),
+            Self::NotInstalled => "Windows didn’t start the installer. Nothing was changed.".to_owned(),
+            Self::Moved(to) => format!("Couldn’t install it. CYFR is at {} now: move it back.", to.display()),
         }
     }
 }

@@ -36,6 +36,8 @@ import { gzipSync } from "node:zlib";
 
 import { build as bundle, transform } from "esbuild";
 
+import { drawings } from "./drawings.mjs";
+
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 
 /** The most the application may be, gzipped: what a page reads as it opens, and what waits until 3D is drawn. */
@@ -72,6 +74,16 @@ const gathered = {
       const imports = names.map((name, nth) => `import * as m${nth} from ${JSON.stringify(`./${name}`)};`);
       return { resolveDir: path, loader: "js", contents: `${imports.join("\n")}\nexport default [${names.map((_, nth) => `m${nth}`)}];` };
     });
+  },
+};
+
+/** What the faces of a crew are drawn from: `drawings:`, read from the seed (`drawings.mjs`). */
+const DRAWN = "drawings:seed";
+const drawn = {
+  name: "drawings",
+  setup(build) {
+    build.onResolve({ filter: /^drawings:$/ }, () => ({ path: "seed", namespace: "drawings" }));
+    build.onLoad({ filter: /.*/, namespace: "drawings" }, async () => ({ loader: "json", contents: JSON.stringify(await drawings()) }));
   },
 };
 
@@ -143,14 +155,14 @@ const markup = (from, text) => (MARKUP.exec(text) ?? []).map((name) => `${from} 
 
 /**
  * What a ring holds that it may not. A ring is made of its own files and of
- * what both share, and the application of npm packages beside: whatever else
+ * what both share, and the application of npm packages and of the seed's drawings beside: whatever else
  * was bundled, by whichever way it was named, is wrong. What is imported for its types
  * alone is in no bundle, and is read from the source.
  */
 async function strays(root, ring, metafile) {
   const isApp = ring === "app";
   const isIts = (file) => file.startsWith(`${ring}/src/`) || file.startsWith(SHARED);
-  const mayHold = (file) => isIts(file) || (isApp && file.startsWith("node_modules/"));
+  const mayHold = (file) => isIts(file) || (isApp && (file === DRAWN || file.startsWith("node_modules/")));
   const wrong = Object.keys(metafile.inputs)
     .map((file) => (file.startsWith("gathered:") ? relative(root, file.slice("gathered:".length)) : file))
     .filter((file) => !mayHold(file))
@@ -194,7 +206,7 @@ async function kernelScript(root, entry) {
  */
 async function application(root) {
   const naming = new Map();
-  const { outputFiles, metafile } = await bundle({ ...BUNDLED, absWorkingDir: root, entryPoints: { app: "app/src/main.ts" }, outdir: "app/out", format: "esm", splitting: true, chunkNames: "[name]-[hash]", loader: { ".wasm": "binary" }, define: { ...marked, CYFR_RELEASE: JSON.stringify(RELEASE) }, plugins: [makers(root, naming)] });
+  const { outputFiles, metafile } = await bundle({ ...BUNDLED, absWorkingDir: root, entryPoints: { app: "app/src/main.ts" }, outdir: "app/out", format: "esm", splitting: true, chunkNames: "[name]-[hash]", loader: { ".wasm": "binary" }, define: { ...marked, CYFR_RELEASE: JSON.stringify(RELEASE) }, plugins: [makers(root, naming), drawn] });
   const wrong = await strays(root, "app", metafile);
   const named = (path) => path.slice(path.lastIndexOf("/") + 1);
   const files = Object.fromEntries(outputFiles.map(({ path, contents }) => [named(path), contents]));

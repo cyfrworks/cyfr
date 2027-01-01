@@ -17,6 +17,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -27,10 +28,13 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/tailscale/tailcat"
+	"tailscale.com/envknob"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
+	"tailscale.com/tsd"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
+	"tailscale.com/wgengine"
 )
 
 // The rest of the link service's environment, beside KeyVar: the key to
@@ -104,19 +108,23 @@ type Config struct {
 	// RegionFile is where the relay region is kept (cyfr-link's is
 	// RegionFile): Start runs on the region it holds, and when it holds
 	// none, chooses one and keeps it there before the endpoint is sent
-	// the link. Empty keeps none.
+	// the link. The relay map is kept beside it (relayMap). Empty keeps
+	// neither.
 	RegionFile string
 	// Region is the relay region's number while RegionFile keeps none;
 	// zero picks the nearest.
 	Region tailcfg.DERPRegionID
 	// DERPMap is the relay regions to pick from; nil is tailcat's,
 	// fetched from tailcat.DefaultDERPMapURL (https://tailcat.dev/derpmap.json)
-	// at every start, the region set or not.
+	// at every start, the region set or not, and the one kept beside
+	// RegionFile where none is given.
 	DERPMap *tailcfg.DERPMap
 	// Logf is where the service says what it does; nil is log.Printf.
 	Logf logger.Logf
 
 	clock clock
+	// mapURL, a test's, is where the relay map is fetched from.
+	mapURL string
 }
 
 var secretText = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -136,13 +144,22 @@ func ValidSecret(text string) bool { return secretText.MatchString(text) }
 // quoted by the library, before any address or key exists.
 const debugAddrVar = "TS_DEBUG_ADDR"
 
+// Unprinted refuses an environment in which tailcat prints the link's address
+// (debugAddrVar).
+func Unprinted(getenv func(string) string) error {
+	if getenv(debugAddrVar) != "" {
+		return errors.New(debugAddrVar + " is set: with it tailcat prints the link's address, pre-shared key and all, so nothing starts")
+	}
+	return nil
+}
+
 // ConfigFromEnv reads the service's configuration from getenv. Every
 // value is required; a refusal names the variable and what it must be,
 // never its value.
 func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	var c Config
-	if getenv(debugAddrVar) != "" {
-		return c, errors.New(debugAddrVar + " is set: with it tailcat prints the link's address, pre-shared key and all, so cyfr-link does not start")
+	if err := Unprinted(getenv); err != nil {
+		return c, err
 	}
 	private, psk, err := ParseKey(getenv(KeyVar))
 	if err != nil {
@@ -207,8 +224,7 @@ type Service struct {
 	// tailcat adds a client only after the hook returns,
 	// so a drop in between leaves it holding a key the service dropped.
 	// Its Status cannot stand in for the set, since the WireGuard engine
-	// keeps reporting a peer it has had a session with after the server
-	// forgot it.
+	// can enter a peer as the server forgets it.
 	admitted map[key.NodePublic]bool
 	// parting is the keys dropped within the last partingWithin, whose
 	// tunnels are still to be cut.
@@ -218,6 +234,12 @@ type Service struct {
 	afterYes func(key.NodePublic)
 }
 
+// tellsNoOwnAddress has the library name no address of an interface here to
+// those it lets in, the container's own among them: they are told the one the
+// relay sees. It is the library's setting for a whole process, and cyfr-dial's
+// is another.
+var tellsNoOwnAddress = sync.OnceFunc(func() { envknob.Setenv("TS_DEBUG_OMIT_LOCAL_ADDRS", "true") })
+
 // Start starts the tailcat server on cfg's relay region, serves the
 // tunnel port and opens the control channel, which it keeps reopening
 // while the service runs. ctx bounds the start alone.
@@ -226,12 +248,17 @@ type Service struct {
 // or the nearest, which is then kept before anything listens, so the
 // endpoint is never sent a link whose region a later start could choose
 // differently. A region file that does not read is a RegionRefusal, before
-// anything else. A kept region the relay map no longer holds fails every
-// start, as any region set beforehand does: the service never chooses
-// another by itself, since that would change the link; it serves again
-// once the map holds the region, or once the file is removed, with a new
-// link to give out.
+// anything else. A kept region the relay map no longer holds, or holds with no
+// relay in it, fails every start, as any region set beforehand does: the
+// service never chooses another by itself, since that would change the link; it
+// serves again once the map has a relay there, or once the file is removed,
+// with a new link to give out.
+//
+// The relay map is the one tailcat.dev gives, which is then kept beside the
+// region's file. A start that is given none, or one without a relay, runs by the
+// one kept, since its relays serve without tailcat.dev.
 func Start(ctx context.Context, cfg Config) (*Service, error) {
+	tellsNoOwnAddress()
 	kept := tailcfg.DERPRegionID(0)
 	if cfg.RegionFile != "" {
 		var err error
@@ -266,15 +293,23 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 	s.gate.now = s.clock.Now
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	ci := tailcat.ConnInfo{RegionID: cmp.Or(kept, cfg.Region, -1)}
-	opts := []any{tailcat.ExpandForServer}
-	if cfg.DERPMap != nil {
-		opts = append(opts, cfg.DERPMap)
+	relays := cfg.DERPMap
+	if relays == nil {
+		var err error
+		if relays, err = keptRelayMap(cfg.RegionFile, s.logf).now(ctx, cmp.Or(cfg.mapURL, tailcat.DefaultDERPMapURL)); err != nil {
+			s.cancel()
+			return nil, failed(fmt.Errorf("choose the relay region: %w", err))
+		}
 	}
-	if err := ci.Expand(ctx, opts...); err != nil {
+	if err := ci.Expand(ctx, tailcat.ExpandForServer, relays); err != nil {
 		s.cancel()
 		return nil, failed(fmt.Errorf("choose the relay region: %w", err))
 	}
 	reg := ci.Region[0]
+	if !carries(reg) {
+		s.cancel()
+		return nil, failed(errors.New("choose the relay region: it has no relay"))
+	}
 	s.region = reg.RegionID
 	if cfg.RegionFile != "" && kept == 0 {
 		if err := writeRegion(cfg.RegionFile, s.region); err != nil {
@@ -446,8 +481,26 @@ func (s *Service) cut(k key.NodePublic) {
 	defer s.mu.Unlock()
 	delete(s.parting, k)
 	if s.ctx.Err() == nil && !s.admitted[k] {
-		s.srv.DisconnectClient(k)
+		s.forget(k)
 	}
+}
+
+// forget has the tailcat server forget k whole, under s.mu, so that k is not
+// let in meanwhile. DisconnectClient alone leaves k in the WireGuard device,
+// with the way there that it had: everything sent to k would take the relay
+// from then on, however often k is let in again. The device is asked whether or
+// not the server knew k: it enters k a moment after it looked up who that is,
+// and a cut can fall between the two. The next sweep finds it then.
+func (s *Service) forget(k key.NodePublic) {
+	s.srv.DisconnectClient(k)
+	engineOf(s.srv).SyncDevicePeer(k)
+}
+
+// engineOf is the WireGuard engine of srv, which has started. Tailcat has no
+// word for it.
+func engineOf(srv *tailcat.Server) wgengine.Engine {
+	sys := reflect.ValueOf(srv).Elem().FieldByName("lb").Elem().FieldByName("sys")
+	return (*tsd.System)(sys.Addr().UnsafePointer()).Engine.Get()
 }
 
 // dropAll drops every peer once the channel has been down for DownGrace,
@@ -617,7 +670,7 @@ func (s *Service) sweep() {
 	defer s.mu.Unlock()
 	for k := range status {
 		if !s.admitted[k] && !s.parting[k] {
-			s.srv.DisconnectClient(k)
+			s.forget(k)
 		}
 	}
 }
@@ -921,7 +974,7 @@ func (l *peerListener) Accept() (net.Conn, error) {
 		l.s.mu.Lock()
 		if !l.s.admitted[k] {
 			if !l.s.parting[k] {
-				l.s.srv.DisconnectClient(k)
+				l.s.forget(k)
 			}
 			l.s.mu.Unlock()
 			c.Close()
