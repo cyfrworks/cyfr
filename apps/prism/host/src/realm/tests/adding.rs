@@ -802,7 +802,7 @@ fn whoever_signs_out_sees_none_of_theirs_and_finds_them_again() {
     // They sign in again, on the same page as the first time.
     app.homes.sign_in = following(&app.holder, true);
     let (mut acts, now) = (Vec::new(), app.now());
-    app.homes.come_back(now, &mut acts);
+    app.homes.comes_in(false, now, &mut acts);
     app.done(acts);
     assert!(app.homes.at(&origin("carol")).is_some());
 }
@@ -1683,4 +1683,26 @@ fn a_home_with_a_long_address_is_kept_as_one_that_is_read_back() {
     let (name, _) = app.keeps().pop().unwrap();
     assert_eq!(name.chars().count(), MAX_NAME_CHARS);
     assert!(name.starts_with('…') && name.ends_with(&format!(".{second}.example")));
+}
+
+/// Whoever signed in to an account that the app was not of and has opened none of
+/// its homes is asked to by the list still, once the program was started again:
+/// none of them has heard of this device by then.
+#[test]
+fn no_home_of_another_account_is_gone_to_by_a_start_before_its_person_opens_one() {
+    let mut app = after_two();
+    app.carol().heard.clear();
+    app.carol().lets = Lets::Wait;
+    app.signs_in("another", &mut FakeLog::new(1), "alice");
+    for _ in 0..2 {
+        assert_eq!(app.shown["page"]["account"]["name"], "alice");
+        assert!(app.carol().heard.is_empty());
+        app.starts_again();
+    }
+    app.submits(&json!({"page": "homes", "act": {"show": {"home": CAROL}}}));
+    assert!(app.carol().heard.contains(&"hello".to_owned()));
+    // From then on a start goes there.
+    app.carol().heard.clear();
+    app.starts_again();
+    assert!(app.carol().heard.contains(&"hello".to_owned()));
 }

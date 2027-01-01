@@ -659,8 +659,6 @@ pub struct Homes {
     /// Whether the last page of the host's own that there was closed, and
     /// nothing was sent from it.
     dismissed: bool,
-    /// Whether the homes that were kept wait for their person to open one.
-    unopened: bool,
     /// How many cards asked of the person, and how many pages, when that was
     /// last looked at.
     waited: (usize, usize),
@@ -763,7 +761,6 @@ impl Homes {
             step: Step::Start,
             trial: Trial::default(),
             dismissed: false,
-            unopened: false,
             leaving: None,
             waited: (0, 0),
             called: None,
@@ -2404,7 +2401,8 @@ impl Homes {
         if self.at(home).is_none() || self.shown() == Some(home) {
             return;
         }
-        if std::mem::take(&mut self.unopened) {
+        if self.kept.unopened {
+            self.keeps(|kept| kept.unopened = false, acts);
             for home in self.origins() {
                 acts.extend(self.connect(&home, None, now).unwrap_or_default());
             }

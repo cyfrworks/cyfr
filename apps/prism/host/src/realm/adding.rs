@@ -205,12 +205,24 @@ impl Homes {
         self.key().as_ref().map(shown_code).unwrap_or_default()
     }
 
+    /// The person is signed in, to an account that `is_new` to this app or to the
+    /// one it is of. Whoever was new and opened no home yet is so still, also
+    /// after the program was started again.
+    pub(super) fn comes_in(&mut self, is_new: bool, now: Now, acts: &mut Vec<Act>) {
+        if is_new || self.kept.unopened {
+            self.arrives(now, acts);
+        } else {
+            self.come_back(now, acts);
+        }
+    }
+
     /// The person signed in to an account that this app was not of. The list
     /// says whose it is before anything else, and no home that is kept here of
     /// that account is gone to before its person opens one (`switch`).
-    pub(super) fn arrives(&mut self, now: Now, acts: &mut Vec<Act>) {
+    fn arrives(&mut self, now: Now, acts: &mut Vec<Act>) {
         self.enrolls(&mut Vec::new());
-        self.unopened = !self.homes.is_empty();
+        let unopened = !self.homes.is_empty();
+        self.keeps(|kept| kept.unopened = unopened, acts);
         acts.extend(self.open_switcher(now));
     }
 
@@ -234,7 +246,7 @@ impl Homes {
 
     /// The person is signed in to the account this app is of: the homes that
     /// were kept for it are gone to, and the one they were at last is shown.
-    pub(super) fn come_back(&mut self, now: Now, acts: &mut Vec<Act>) {
+    fn come_back(&mut self, now: Now, acts: &mut Vec<Act>) {
         let mut here = Vec::new();
         self.enrolls(&mut here);
         for home in here {
@@ -820,7 +832,7 @@ impl Homes {
             name: it.name.clone(),
             origin: it.is_told_at().as_str().to_owned(),
             by_link: is_private_host(it.is_told_at().host()),
-            state: (!self.unopened).then(|| self.state_of(at)),
+            state: (!self.kept.unopened).then(|| self.state_of(at)),
             note: it.note.clone().or_else(|| {
                 let is_given_up = self.is_given_up(&it.home);
                 is_given_up.then_some(Note::Stopped {})

@@ -116,7 +116,7 @@ impl Homes {
         self.tries_key(now, &mut acts);
         self.check_account(now, &mut acts);
         if self.is_signed_in() {
-            self.come_back(now, &mut acts);
+            self.comes_in(false, now, &mut acts);
         }
         self.ask_to_sign_in(now, &mut acts);
         // A grant is of the session that asked for it, and that ended with
@@ -222,11 +222,7 @@ impl Homes {
                     if let Some(page) = self.sign_in_page.take() {
                         self.close_page(page, FormEnd::Done, now, acts);
                     }
-                    if is_new {
-                        self.arrives(now, acts);
-                    } else {
-                        self.come_back(now, acts);
-                    }
+                    self.comes_in(is_new, now, acts);
                 }
                 signin::Act::Keep(pending) => {
                     let begun = self.sign_in.begun().to_vec();
