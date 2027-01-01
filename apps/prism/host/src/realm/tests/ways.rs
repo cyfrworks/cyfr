@@ -163,6 +163,11 @@ fn a_home_that_is_found_nowhere_is_told_of_once() {
     assert!(app.homes.surface.is_open());
     assert!(app.row(ALICE)["note"].get("another").is_some());
     assert_eq!(app.went(), [ALICE, NEW]);
+    // That it was asked for is kept, though nobody came in there.
+    let kept = app.homes.kept.clone();
+    let account = account();
+    let alice = kept.homes_of(&account).next().unwrap();
+    assert_eq!(alice.places.asked.len(), 1);
 }
 
 /// What stands before a home at one address tells it another: nothing is signed
@@ -516,6 +521,43 @@ fn a_home_that_took_what_it_was_brought_has_its_other_ways_again() {
     app.comes_to_nothing(&origin("alice"), Unmet::Another);
     app.pass(STEP_MS);
     assert_eq!(app.went(), [ALICE, NEW]);
+}
+
+/// A home that has the device wait is waited with by the way it does: another
+/// would have its person begin anew.
+#[test]
+fn a_home_that_waits_is_gone_to_again_by_the_same_way() {
+    let mut app = App::with_two_ways();
+    app.is_told(5, &[NEW], None);
+    app.is_put_out_by("alice");
+    for it in [ALICE, NEW] {
+        app.doors.get_mut(it).unwrap().lets = Lets::Wait;
+    }
+    app.lists();
+    app.adds(ALICE);
+    for _ in 0..3 {
+        app.hangs_up("alice", Close::TryAgain);
+        app.pass(10_000);
+        assert!(app.row(ALICE)["note"].get("waits").is_some());
+    }
+    let went = app.went();
+    assert!(went.iter().all(|it| it == ALICE), "{went:?}");
+}
+
+/// A row that waited under an address of its own goes once it is known whose it
+/// is.
+#[test]
+fn a_row_that_waited_joins_the_one_that_is_here() {
+    let mut app = App::with_two_ways();
+    app.doors.get_mut(NEW).unwrap().lets = Lets::Wait;
+    app.lists();
+    app.adds(NEW);
+    assert_eq!(app.keeps().len(), 3, "{:?}", app.keeps());
+    app.doors.get_mut(NEW).unwrap().lets = Lets::In;
+    app.hangs_up("new", Close::TryAgain);
+    app.pass(10_000);
+    assert_eq!(app.keeps().len(), 2, "{:?}", app.keeps());
+    assert_eq!(app.homes.homes.len(), 2);
 }
 
 /// A home that is found at another address and had not let the device in by the
