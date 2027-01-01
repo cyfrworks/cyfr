@@ -74,6 +74,12 @@
   --cap-snout: light-dark(#a87c3a, #a0763a);
   --hat: light-dark(#5f2e8f, #7e48b5);
   --hat-line: light-dark(#34184c, #3a1c55);
+  --water: light-dark(#a9d8cf, #1f4a45);
+  --water-line: light-dark(#0b655f, #78d5c8);
+  --steam: light-dark(#8f8477, #85755f);
+  --yuzu: light-dark(#f5c63c, #f6cc4c);
+  --yuzu-line: light-dark(#4a3222, #8f5f16);
+  --leaf: light-dark(#5e8c3a, #9ccb5e);
 
   --overlay-shadow: 0 2px 5px light-dark(#2728200a, #00000021), 0 6px 22px light-dark(#27282014, #00000033);
 

@@ -38,6 +38,7 @@ const FAILED: Record<Failure, string> = {
   other_account: "Your browser came back with another account than this one. Try again with this one, or use another.",
   key_unopened: "This app’s key does not open on this computer, as after you moved to a new one. Sign in again, and it gets a new key.",
   unread: "What this app kept on this computer could not be read. Sign in again, then add your CYFRs again.",
+  no_browser: "No browser opened. Set a default browser, then try again.",
 };
 /** What the waiting page says beside the check: how long there is, and what to do where the sign-in was called off in the browser, of which nothing tells the app. */
 const CALLED_OFF = `Finish there within ${SIGN_IN_LASTS}. Called it off in the browser? Press Cancel here too.`;
