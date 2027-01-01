@@ -48,7 +48,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void } {
   return {
     again,
     element: runs
-      ? welcome(stands, add, opens)
+      ? welcome(people, stands, add, opens)
       : el("div", { class: "first" }, aquaFace(), el("strong", {}, "Welcome"), el("p", {}, TODAY), stands, el("div", { class: "acts" }, add, opens)),
   };
 }

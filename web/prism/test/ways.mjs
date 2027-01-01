@@ -218,7 +218,7 @@ await proof(async (keep) => {
   // ── nothing was said yet, and its Aqua has no key ─────────
   const LENT = "It has no key for api.openai.com, where its model is asked. “Studio’s model”, which @bob shares with you, is for models.studio.test. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
   const FIRST = {
-    runs: ["Welcome to CYFR,your secure personal foundry.", "Add a model key so your Aqua can reply, or choose another model under Your Aqua.", "Add a key"],
+    runs: ["Welcome, @me.", "Add a model key so your Aqua can reply, or choose another model under Your Aqua.", "Add a key"],
     guest: ["Welcome", "It begins on an OpenAI model and needs a key for that. Whoever runs this CYFR can share one with you, or you can add your own.", "Add a credential"],
     lent: ["Welcome", `${LENT} Then write below.`, "Add a credential"],
   };

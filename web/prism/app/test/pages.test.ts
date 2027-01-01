@@ -600,7 +600,7 @@ test("a page that holds nothing yet says what comes there and has the first thin
     [(on) => settings(on, "shares"), "Nothing shared yet", "Share a credential", "share_form"],
     [(on) => settings(on, "chats"), "No chats yet", "Pair a chat", "pair_form"],
     [(on) => settings(on, "servers"), "No tool servers yet", "Connect a server"],
-    [(on) => settings(on, "usage"), "Nothing used yet", undefined],
+    [(on) => settings(on, "usage"), "Nothing used in the last 30 days", undefined],
   ];
   for (const [make, title, way] of views) {
     const { ground: on } = await ground(none);
@@ -623,7 +623,7 @@ test("a page that holds nothing yet says what comes there and has the first thin
   const view = automation(on);
   const made = await shown(view);
   // Over what else there is to start, it is one sentence.
-  assert.deepEqual([made.classed("nothing-yet").length, made.classed("empty")[0]?.textContent], [0, "Nothing has run yet. What your Aqua, a schedule or a webhook starts is listed here."]);
+  assert.deepEqual([made.classed("nothing-yet").length, made.classed("empty")[0]?.textContent], [0, "There are no runs. What your Aqua, a schedule or a webhook starts is listed here for up to 30 days."]);
   const looks = made.tagged("input").find((one) => one.getAttribute("aria-label") === "Filter runs by reagent") as Page;
   looks.value = "weather";
   looks.dispatch("change");

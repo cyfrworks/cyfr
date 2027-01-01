@@ -6,16 +6,14 @@
 
 import { aquaFace } from "../../shared/src/aqua.ts";
 import { el } from "./dom.ts";
+import type { People } from "./people.ts";
 
 /** What their Aqua lacks before it has a key. */
 export const KEYLESS = "Add a model key so your Aqua can reply, or choose another model under Your Aqua.";
 
-/** `stands` says how it is with their Aqua, and `ways` lead on from there. */
-export const welcome = (stands: HTMLElement, ...ways: HTMLElement[]): HTMLElement =>
-  el("div", { class: "first welcome" },
-    aquaFace(),
-    el("p", {}, "Dear Alchemist…"),
-    el("h2", {}, "Welcome to CYFR,", el("br"), "your secure personal foundry."),
-    stands,
-    el("div", { class: "acts" }, ...ways),
-  );
+/** Greets them by the name that everyone here reads, once the home has one. `stands` says how it is with their Aqua, and `ways` lead on from there. */
+export function welcome(people: People, stands: HTMLElement, ...ways: HTMLElement[]): HTMLElement {
+  const greets = el("h2", {});
+  people.says(greets, () => void (greets.textContent = people.mine === undefined ? "Welcome." : `Welcome, ${people.mine}.`));
+  return el("div", { class: "first welcome" }, aquaFace(), greets, el("p", {}, "This is your own CYFR."), stands, el("div", { class: "acts" }, ...ways));
+}

@@ -285,6 +285,20 @@ test("a page that is read anew keeps its person where they had scrolled to, and 
   assert.equal(main.children[0], second);
 });
 
+test("the first of a list is there as soon as it was signed for, though the button that it was begun by has the keyboard, which is on the page then", async () => {
+  let entries: Json[] = [];
+  const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings.credentials" });
+  const button = on.body.classed("nothing-yet")[0]?.button("Add a credential") as Page;
+  button.focus();
+  button.click();
+  await on.turns();
+  entries = [{ entry: `ent_${THREAD.slice(4)}`, name: "cyfr.run key", kind: "registry", state: "live", hosts: ["registry.example"] }];
+  on.home("live", { signed: true });
+  await on.turns();
+  assert.deepEqual([on.body.classed("nothing-yet").length, on.body.textContent.includes("cyfr.run key")], [0, true]);
+  assert.equal((document.activeElement as unknown as Page) === on.body.classed("page")[0], true, "the keyboard is on the page");
+});
+
 test("the page a person is on is read anew once what they signed for was answered, and nothing they typed there meanwhile is lost for it", async () => {
   let entries: Json[] = [];
   const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings.credentials" });
@@ -525,8 +539,8 @@ test("whoever has said nothing here yet is welcomed, and told what their Aqua la
       const lent = offered !== undefined && offered.length > 0;
       const blank = () => at.body.classed("message-empty")[0] as Page;
       const told = blank().classed("first")[0] as Page;
-      assert.deepEqual([blank().hidden, told.tagged("strong", "h2")[0]?.textContent, told.tagged("p").map(({ textContent }) => textContent)], [false, runs ? "Welcome to CYFR,your secure personal foundry." : "Welcome", [
-        runs ? "Dear Alchemist…" : "Today is your thread with your Aqua, a new one each day.",
+      assert.deepEqual([blank().hidden, told.tagged("strong", "h2")[0]?.textContent, told.tagged("p").map(({ textContent }) => textContent)], [false, runs ? "Welcome, @me." : "Welcome", [
+        runs ? "This is your own CYFR." : "Today is your thread with your Aqua, a new one each day.",
         // Said by who reads it: whoever runs it adds a key, and anybody else is told who can share one.
         lent
           ? `${LENT} Then write below.`
