@@ -1415,6 +1415,16 @@ async fn where_a_link_leads_is_the_programs_to_say() {
     assert!(house.asked().is_empty(), "nobody is gone to for that");
 }
 
+/// Whether the system has a process of this number, by this name.
+#[cfg(unix)]
+fn is_listed(number: &str, name: &str) -> bool {
+    let lists = std::process::Command::new("ps")
+        .args(["-p", number])
+        .output();
+    let listed = String::from_utf8(lists.unwrap().stdout).unwrap();
+    listed.contains(name)
+}
+
 /// The process itself, by programs that every such system has.
 #[cfg(unix)]
 #[tokio::test]
@@ -1432,11 +1442,7 @@ async fn a_process_is_started_bare_and_ends_with_its_pipe() {
     let came = leads(&by("/bin/cat"), &by_link()).await;
     assert_eq!(came, Err(Unled::NotStarted));
     let ended = STARTED.load(Ordering::SeqCst).to_string();
-    let lists = std::process::Command::new("ps")
-        .args(["-p", &ended])
-        .output();
-    let listed = String::from_utf8(lists.unwrap().stdout).unwrap();
-    assert!(!listed.contains("cat"), "{listed}");
+    assert!(!is_listed(&ended, "cat"));
 
     // It is told of its environment what it needs, and of no argument.
     let mut running = by("/usr/bin/env").starts().unwrap();
@@ -1447,6 +1453,40 @@ async fn a_process_is_started_bare_and_ends_with_its_pipe() {
 
     let none = leads(&by("/nowhere/cyfr-dial"), &by_link()).await;
     assert_eq!(none, Err(Unled::NotStarted));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_process_has_its_time_to_end_and_no_more() {
+    // A shell does what its first line says.
+    let shell = Dial {
+        program: "/bin/sh".into(),
+        ties: |_| Ok(()),
+    };
+    let left = std::env::temp_dir().join(format!("prism-net-left-{}", std::process::id()));
+    let leaves = format!(
+        "while read -r it; do :; done; /bin/sleep 0.3; echo left > '{}'\n",
+        left.display()
+    );
+    let Running { mut pipe, ends } = shell.starts().unwrap();
+    pipe.write_all(leaves.as_bytes()).await.unwrap();
+    drop(pipe);
+    ends.await;
+    let did = std::fs::read_to_string(&left);
+    assert_eq!(did.unwrap(), "left\n", "it ends by itself");
+    std::fs::remove_file(left).unwrap();
+
+    // One that stays is made to end.
+    let Running { mut pipe, ends } = shell.starts().unwrap();
+    let stays = b"echo $$; exec /bin/sleep 600\n";
+    pipe.write_all(stays).await.unwrap();
+    let mut number = String::new();
+    while !number.ends_with('\n') {
+        number.push(pipe.read_u8().await.unwrap().into());
+    }
+    drop(pipe);
+    timeout(WITHIN, ends).await.unwrap();
+    assert!(!is_listed(number.trim(), "sleep"));
 }
 
 #[test]
