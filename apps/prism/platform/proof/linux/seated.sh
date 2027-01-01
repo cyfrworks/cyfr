@@ -4,12 +4,12 @@
 #
 # Seats ada at the screen, opens their keyring with their password as a sign-in
 # does, and runs the program given as their desktop starts one: under their own
-# service manager, and of no session.
+# service manager, and of no session. The screen is an X server's, or what the
+# program that SCREEN names begins.
 set -eu
 of_ada() { systemd-run --quiet --user --machine=ada@.host --collect "$@"; }
 systemctl start session@ada
-of_ada --unit=screen Xvfb :7 -screen 0 1280x900x24
-of_ada --pipe --wait dbus-update-activation-environment --systemd DISPLAY=:7 GDK_BACKEND=x11
+"${SCREEN:-/x11.sh}"
 of_ada --unit=polkit-window /usr/libexec/polkit-mate-authentication-agent-1
 of_ada --unit=keyring sh -c \
   'printf lovelace | gnome-keyring-daemon --unlock --foreground --components=secrets'

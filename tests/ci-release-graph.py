@@ -802,8 +802,8 @@ def handed_on(step, name, path):
 
 # Every check says itself that it passed, but one of a system that was not made:
 # a check that is cut off by its bound is cancelled, and has not failed.
-CHECKED = [f"(needs.web.outputs.{kind} == '[]' || needs.{check}.result == 'success')" for kind, check in (
-    ("macos", "mac-check"), ("windows", "windows-check"), ("linux", "linux-check"))]
+CHECKED = [f"(needs.web.outputs.{kind} == '[]' || needs.{its}-check.result == 'success' && needs.{its}-proof.result == 'success')" for kind, its in (
+    ("macos", "mac"), ("windows", "windows"), ("linux", "linux"))]
 # The job that signs for macOS, the one that checks what it signed, and the one
 # that takes every system's packages: exactly these and what is in each.
 DESKTOP_JOBS = {
@@ -823,7 +823,7 @@ DESKTOP_JOBS = {
              "run": 'set -euo pipefail\napps/prism/package/mac/check.sh package/*.dmg "$APPLE_TEAM_ID"\n'
                     'shasum -a 256 package/*.dmg | tee -a "$GITHUB_STEP_SUMMARY"\n'}]},
     "packages": {
-        "needs": ["web", "mac-sign", "mac-check", "windows-sign", "windows-check", "linux-package", "linux-check"],
+        "needs": ["web", "mac-sign", "mac-check", "mac-proof", "windows-sign", "windows-check", "windows-proof", "linux-package", "linux-check", "linux-proof"],
         "if": " && ".join(["!cancelled()", *CHECKED, f"({REVIEWED})"]), "runs-on": "ubuntu-24.04",
         "outputs": {"packages": "${{ steps.packages.outputs.artifact-id }}"}, "steps": [
             BARE_CHECKOUT, by_number(", ".join("${{ needs." + one + " }}" for one in (
@@ -838,6 +838,7 @@ DESKTOP_JOBS = {
 FOR_WINDOWS, FOR_LINUX = "${{ fromJSON(needs.web.outputs.windows) }}", "${{ fromJSON(needs.web.outputs.linux) }}"
 OTHERS = {
     "web": ([], None, None, ["python3 -I scripts/release/app.py systems | tee -a \"$GITHUB_OUTPUT\""]),
+    "homes": (["web"], None, ["amd64", "arm64"], ["machine/build.sh"]),
     "mac-compile": (["web"], "needs.web.outputs.macos != '[]'", None, ["tauri.sh build"]),
     "windows-compile": (["web"], "needs.web.outputs.windows != '[]'", FOR_WINDOWS, ["tauri.sh build"]),
     "windows-sign": (["web", "windows-compile"], None, FOR_WINDOWS, [
@@ -848,6 +849,24 @@ OTHERS = {
     "linux-compile": (["web"], "needs.web.outputs.linux != '[]'", FOR_LINUX, ["tauri.sh build"]),
     "linux-package": (["web", "linux-compile"], None, FOR_LINUX, ["sha256sum -c", "linux/package.sh"]),
     "linux-check": (["web", "linux-package"], None, FOR_LINUX, ["linux/check.sh"]),
+    # Each takes the very package its system's check does.
+    "mac-proof": (["mac-sign", "homes"], None, None, ["proof.mjs package/*.dmg beside pictures"]),
+    "windows-proof": (["web", "windows-sign", "homes"], None, FOR_WINDOWS, ["proof.mjs package/*.exe beside pictures"]),
+    "linux-proof": (["web", "linux-package", "linux-compile", "homes"], None, FOR_LINUX, ['proof.mjs package/*."$PACKAGE" beside pictures']),
+}
+
+
+def proof(number, runs, **env):
+    return by_number("${{ needs." + number + " }}", "package"), {"run": f"node tests/prism-app-proof/proof.mjs {runs}", "env": env}
+
+
+# What a system is let into a release by. Each proof is given the very package
+# that goes out, by its number, and runs as it is written here: on Linux with
+# the package and at the screen that its job is for.
+PROOFS = {
+    "mac-proof": proof("mac-sign.outputs.package", "package/*.dmg beside pictures", PROOF_MACHINE="homes/machine"),
+    "windows-proof": proof("windows-sign.outputs[format('package-{0}', matrix.architecture)]", "package/*.exe beside pictures", PROOF_MACHINE="homes/machine"),
+    "linux-proof": proof("linux-package.outputs[matrix.arch]", 'package/*."$PACKAGE" beside pictures "--$SCREEN"', RELEASE_BOOT_IMAGE="cyfr:ci", PACKAGE="${{ matrix.package }}", SCREEN="${{ matrix.screen }}"),
 }
 # What an expression reads of the secrets: any of them, by whatever spelling,
 # since GitHub reads names in any case, and all of them at once.
@@ -900,6 +919,21 @@ def check_desktop(desktop, workflows):
         for key in ("environment", "permissions", "env", "container", "services"):
             if key in job:
                 return f"desktop.yml's {name} has {key} of its own"
+    for name, (package, runs) in PROOFS.items():
+        steps = desktop["jobs"][name]["steps"]
+        # Windows' own shell goes on past a failure. Everywhere else it is the one that is there.
+        shell, want = desktop["jobs"][name].get("defaults"), {"run": {"shell": "bash"}} if name == "windows-proof" else None
+        if shell != want:
+            return f"desktop.yml's {name} runs its steps by {shell}, not by {want}"
+        taken = [step for step in steps if (step.get("with") or {}).get("path") == "package"]
+        proves = [step for step in steps if "proof.mjs" in str(step.get("run"))]
+        for its, want in ((taken, package), (proves, runs)):
+            reason = step_differs(its[0], want) if len(its) == 1 else f"is there {len(its)} times, not once: {want}"
+            if reason:
+                return f"desktop.yml's {name}'s step {reason}"
+    its = {key: value for key, value in desktop["jobs"]["linux-proof"]["strategy"]["matrix"].items() if key != "arch"}
+    if its != {"package": ["deb", "rpm"], "screen": ["x11", "wayland"]}:
+        return f"desktop.yml's linux-proof is of {its}, not of both packages at both kinds of a Linux screen"
     for name, job in desktop["jobs"].items():
         if "timeout-minutes" not in job or "continue-on-error" in job:
             return f"desktop.yml's {name} has no bound, or may fail"
@@ -3170,14 +3204,33 @@ DESKTOP_MUTANTS = [
     ("a package taken that another job put there", desktop_step("packages", "download-artifact", lambda s, _: s.update({"with": {"pattern": "cyfr-*", "path": "app", "merge-multiple": True}}))),
     ("packages of another run", desktop_step("packages", "download-artifact", lambda s, _: s["with"].update({"run-id": "1"}))),
     ("a system that is not checked", in_desktop(lambda d: d["jobs"]["packages"]["needs"].remove("windows-check"))),
+    # Nor does one go on that was not held to its wall and its lock.
+    ("a proof of Linux at one kind of screen alone", in_desktop(lambda d: d["jobs"]["linux-proof"]["strategy"]["matrix"].update(screen=["x11"]))),
+    ("a proof of Linux of one package alone", in_desktop(lambda d: d["jobs"]["linux-proof"]["strategy"]["matrix"].update(package=["deb"]))),
+    ("a proof of Linux that passes over one of its desktops", in_desktop(lambda d: d["jobs"]["linux-proof"]["strategy"]["matrix"].update(exclude=[{"package": "rpm"}]))),
+    ("a proof of Linux of the same package, whatever its job is for", desktop_step("linux-proof", "proof.mjs", lambda s, _: s["env"].update(PACKAGE="deb"))),
+    *[mutant for system in ("mac", "windows", "linux") for mutant in (
+        (f"a proof of {system}'s that nobody waits for", in_desktop(lambda d, job=f"{system}-proof": d["jobs"]["packages"]["needs"].remove(job))),
+        (f"packages whatever {system}'s proof said", in_desktop(lambda d, word=f" && needs.{system}-proof.result == 'success'": d["jobs"]["packages"].update(
+            {"if": " ".join(d["jobs"]["packages"]["if"].split()).replace(word, "")}))),
+        (f"a proof of {system}'s that does nothing", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update(run="true"))),
+        (f"a proof of {system}'s that is passed over", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update({"if": False}))),
+        (f"a proof of {system}'s with no app beside it", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update(run=s["run"].replace("beside pictures", "package pictures")))))],
+    *[(f"a proof of {system}'s on a package that another job put there", desktop_step(f"{system}-proof", '"path": "package"', lambda s, _: s.update({"with": {"name": "beside", "path": "package"}})))
+      for system in ("mac", "windows", "linux")],
+    ("a proof of Linux at an X server's screen, whatever its job is for", desktop_step("linux-proof", "proof.mjs", lambda s, _: s["env"].update(SCREEN="x11"))),
+    ("a proof that says nothing of its screen", desktop_step("linux-proof", "proof.mjs", lambda s, _: s.update(run=s["run"].replace(' "--$SCREEN"', "")))),
+    *[(f"a proof of {system}'s by a shell that runs nothing", in_desktop(lambda d, system=system: d["jobs"][f"{system}-proof"].update(defaults={"run": {"shell": "true {0}"}})))
+      for system in ("mac", "windows", "linux")],
+    ("a proof whose failure is the script's own to pass over", desktop_step("mac-proof", "proof.mjs", lambda s, _: s.update(run=f"set +e\n{s['run']}\nexit 0"))),
     ("packages whatever the checks said", in_desktop(lambda d: d["jobs"]["packages"].update({"if": f"always() && ({REVIEWED})"}))),
     ("packages of a check that was cut off by its bound", in_desktop(lambda d: d["jobs"]["packages"].update({"if": f"!failure() && !cancelled() && ({REVIEWED})"}))),
     *[(f"packages of what {check} was cut off from", in_desktop(lambda d, one=one: d["jobs"]["packages"].update(
         {"if": " ".join(d["jobs"]["packages"]["if"].split()).replace(one, one.replace("== 'success'", "!= 'failure'"))})))
-      for check, one in zip(("mac-check", "windows-check", "linux-check"), CHECKED)],
+      for check, one in zip(("the Mac's checks", "Windows' checks", "Linux's checks"), CHECKED)],
     *[(f"packages without {check}'s own word", in_desktop(lambda d, one=one: d["jobs"]["packages"].update(
         {"if": " ".join(d["jobs"]["packages"]["if"].split()).replace(one + " && ", "")})))
-      for check, one in zip(("mac-check", "windows-check", "linux-check"), CHECKED)],
+      for check, one in zip(("the Mac's checks", "Windows' checks", "Linux's checks"), CHECKED)],
     ("packages that nothing holds to what a release has", desktop_step("packages", "app.py packed", lambda s, steps: steps.remove(s))),
     ("something else handed on", desktop_step("packages", "upload-artifact", lambda s, _: s["with"].update(path="other/*"))),
     ("the number of something else handed on", in_desktop(lambda d: d["jobs"]["packages"]["outputs"].update(packages="${{ needs.mac-sign.outputs.package }}"))),

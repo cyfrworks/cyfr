@@ -165,6 +165,8 @@ async function driven(address, isOurs, finds, ends) {
   const drops = (session) => {
     for (const [id, { by }] of under) if (by === session) under.delete(id);
   };
+  /** Each address that the page itself had its browser go to, in order, one that no page is at too. */
+  const went = [];
   /** What each origin that no server has answers with. */
   const served = new Map();
   const send = (method, params = {}, sessionId) =>
@@ -217,6 +219,7 @@ async function driven(address, isOurs, finds, ends) {
       const responseHeaders = [{ name: "content-type", value: "text/html; charset=utf-8" }];
       send("Fetch.fulfillRequest", { requestId: params.requestId, responseCode: 200, responseHeaders, body }, sessionId).catch(() => {});
     }
+    else if (method === "Page.frameRequestedNavigation") went.push(params.url);
     else if (method === "Network.requestWillBeSent") under.set(params.requestId, { by: sessionId, url: params.request.url });
     else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") under.delete(params.requestId);
     else if (method === "Network.webSocketFrameSent") carried.push({ sent: true, text: params.response.payloadData });
@@ -265,6 +268,7 @@ async function driven(address, isOurs, finds, ends) {
     address,
     troubles,
     carried,
+    went,
     /** How many requests to `path` are under way. */
     asking: (path) => [...under.values()].filter(({ url }) => new URL(url).pathname === path).length,
     /** Asks the browser itself something of the page. */
