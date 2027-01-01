@@ -50,6 +50,25 @@ static WAS_HANDED_ON: AtomicBool = AtomicBool::new(false);
 /// itself: the one made in its place does not come up by itself either.
 static WAS_PUT_AWAY: AtomicBool = AtomicBool::new(false);
 
+/// Whether the menu at the name is open. It has the keyboard then, which is
+/// CYFR's though none of its windows says so.
+#[cfg(target_os = "linux")]
+static IN_MENU: AtomicBool = AtomicBool::new(false);
+
+/// The menu at the name comes up, or a line of it was chosen.
+#[cfg(target_os = "linux")]
+pub(crate) fn has_menu(is_open: bool) {
+    IN_MENU.store(is_open, Ordering::Release);
+}
+
+/// The menu at the name is gone, and nothing was chosen of it: its person is
+/// back at the application, or went to another program past it.
+#[cfg(target_os = "linux")]
+pub(crate) fn left_menu(app: &AppHandle) {
+    has_menu(false);
+    looks(app, MAIN);
+}
+
 /// The program was started by nobody's press: its person is elsewhere.
 #[cfg(target_os = "linux")]
 pub(crate) fn starts_unasked() {
@@ -89,18 +108,26 @@ fn focused(app: &AppHandle, label: &'static str, has: bool) {
         }
     } else if *keyboard == Keyboard::In(label) {
         *keyboard = Keyboard::Left(label);
-        // Asked from another thread, it is looked at after whatever the
-        // windows have to say now.
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            let _ = app.clone().run_on_main_thread(move || stays(&app, label));
-        });
+        looks(app, label);
     }
+}
+
+/// Has it looked at where the keyboard went from the window of `label`. Asked
+/// from another thread, that is after whatever the windows have to say now.
+fn looks(app: &AppHandle, label: &'static str) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = app.clone().run_on_main_thread(move || stays(&app, label));
+    });
 }
 
 /// The window of `label` lost the keyboard and is there still: its person is
 /// at another program.
 fn stays(app: &AppHandle, label: &'static str) {
+    #[cfg(target_os = "linux")]
+    if IN_MENU.load(Ordering::Acquire) {
+        return;
+    }
     let mut keyboard = held(&KEYBOARD);
     if *keyboard == Keyboard::Left(label) && app.get_webview_window(label).is_some() {
         *keyboard = Keyboard::Elsewhere;

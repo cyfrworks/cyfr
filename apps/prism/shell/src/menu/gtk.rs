@@ -8,7 +8,8 @@
 //! the windows, and a card would wait until its person closed the menu. This
 //! one is only shown, and the program goes on under it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{CheckMenuItem, Menu, MenuItem, SeparatorMenuItem, gdk};
@@ -17,10 +18,12 @@ use prism_host::system::menu::{Choice, Offer};
 use tauri::{AppHandle, Manager as _};
 
 use super::{UNDER_THE_NAME, chose};
+use crate::windows;
 
 thread_local! {
-    /// The menu that is open. It is the thread's that the windows are of.
-    static OPEN: RefCell<Option<Menu>> = const { RefCell::new(None) };
+    /// The menu that is open, and whether it has no more to say as it goes. It
+    /// is the thread's that the windows are of.
+    static OPEN: RefCell<Option<(Menu, Rc<Cell<bool>>)>> = const { RefCell::new(None) };
 }
 
 /// Has the menu come up with `offers`, in the place of one that is open.
@@ -42,6 +45,7 @@ fn shows(app: &AppHandle, offers: Vec<Offer>) -> Option<()> {
     let (x, y) = UNDER_THE_NAME;
     let (left, above) = page.translate_coordinates(&window, x, y)?;
     let menu = Menu::new();
+    let is_over = Rc::new(Cell::new(false));
     for Offer {
         choice,
         label,
@@ -58,32 +62,52 @@ fn shows(app: &AppHandle, offers: Vec<Offer>) -> Option<()> {
         } else {
             MenuItem::with_label(&label)
         };
-        let its = app.clone();
-        line.connect_activate(move |_| chose(&its, Some(choice.clone())));
+        let (its, over) = (app.clone(), Rc::clone(&is_over));
+        line.connect_activate(move |_| {
+            over.set(true);
+            windows::has_menu(false);
+            chose(&its, Some(choice.clone()));
+        });
         menu.append(&line);
     }
     menu.set_attach_widget(Some(&window));
     menu.show_all();
     // It goes before it says what was chosen of it.
-    let its = app.clone();
+    let (its, over) = (app.clone(), Rc::clone(&is_over));
     menu.connect_deactivate(move |_| {
-        let its = its.clone();
-        gtk::glib::idle_add_local_once(move || chose(&its, None));
+        let (its, over) = (its.clone(), Rc::clone(&over));
+        gtk::glib::idle_add_local_once(move || {
+            if !over.get() {
+                windows::left_menu(&its);
+                chose(&its, None);
+            }
+        });
     });
     let place = gdk::Rectangle::new(left, above, 0, 0);
     let corner = gdk::Gravity::NorthWest;
-    menu.popup_at_rect(&window.window()?, &place, corner, corner, None);
-    if let Some(before) = OPEN.replace(Some(menu)) {
-        before.popdown();
-    }
+    let over = window.window()?;
+    takes_down();
+    windows::has_menu(true);
+    menu.popup_at_rect(&over, &place, corner, corner, None);
+    OPEN.set(Some((menu, is_over)));
     Some(())
+}
+
+/// Takes the menu down that is open, where one is, and says nothing of it.
+fn takes_down() -> bool {
+    let Some((menu, is_over)) = OPEN.take() else {
+        return false;
+    };
+    is_over.set(true);
+    windows::has_menu(false);
+    menu.popdown();
+    true
 }
 
 /// Something of the host's own comes: the menu goes, and nothing is chosen of
 /// it.
 pub(crate) fn closes(app: &AppHandle) {
-    if let Some(menu) = OPEN.take() {
-        menu.popdown();
+    if takes_down() {
         chose(app, None);
     }
 }

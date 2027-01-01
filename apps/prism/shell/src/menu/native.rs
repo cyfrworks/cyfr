@@ -6,7 +6,9 @@
 
 use prism_host::commands::MAIN;
 use prism_host::system::menu::{Choice, Offer};
-use tauri::menu::{CheckMenuItem, ContextMenu as _, IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{
+    CheckMenuItem, ContextMenu as _, IsMenuItem, Menu, MenuItem, PredefinedMenuItem,
+};
 use tauri::{AppHandle, LogicalPosition, Manager as _, Wry};
 
 use super::{UNDER_THE_NAME, Waiting, chose};
@@ -39,7 +41,14 @@ fn shows(app: &AppHandle, offers: Vec<Offer>) -> tauri::Result<()> {
         let label = offer.label.replace('&', "&&");
         lines.push(if offer.is_shown {
             let is_marked = true;
-            Box::new(CheckMenuItem::with_id(app, id, label, true, is_marked, None::<&str>)?)
+            Box::new(CheckMenuItem::with_id(
+                app,
+                id,
+                label,
+                true,
+                is_marked,
+                None::<&str>,
+            )?)
         } else {
             Box::new(MenuItem::with_id(app, id, label, true, None::<&str>)?)
         });
