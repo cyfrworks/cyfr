@@ -610,7 +610,7 @@ func (e *Engine) Start(ctx context.Context, cause string) (Receipt, error) {
 // ErrWaitStopped is the answer of a start whose wait for CYFR's health ended
 // with its ctx: everything of h is started, and what follows its health (a
 // tailnet's Serve) is not done.
-var ErrWaitStopped = errors.New("the wait for CYFR to open was stopped")
+var ErrWaitStopped = errors.New("waiting for CYFR was stopped")
 
 // StartWithin is Start with its own wait for CYFR's health, for a start
 // that may take longer, as an update's migrations do. An end of ctx ends that

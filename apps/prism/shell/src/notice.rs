@@ -97,8 +97,10 @@ pub(crate) fn is_enough() -> bool {
     desktop::is_enough()
 }
 
-/// Has the app's icon say `count`, and nothing where it is none.
+/// Has the app's icon say `count`, and nothing where it is none. Its picture says
+/// that something waits.
 pub(crate) fn counts(app: &AppHandle, count: usize) {
+    crate::tray::waits(app, count > 0);
     #[cfg(target_os = "linux")]
     {
         let _ = app;

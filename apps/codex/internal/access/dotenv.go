@@ -73,7 +73,7 @@ type statement struct {
 type dotenvError struct{ at int }
 
 func (e *dotenvError) Error() string {
-	return "access: .env does not read at byte " + strconv.Itoa(e.at)
+	return "access: .env could not be read at byte " + strconv.Itoa(e.at)
 }
 
 // scanDotenv reads the statements of src, stopping at the first it cannot

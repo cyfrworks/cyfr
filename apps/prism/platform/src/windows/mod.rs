@@ -12,6 +12,7 @@ use prism_host::outside::Clock;
 use crate::Platform;
 use crate::sealed::Files;
 
+mod active;
 mod clipboard;
 mod drawn;
 mod ended;
@@ -24,18 +25,21 @@ mod presses;
 mod publish;
 mod refuse;
 mod seal;
+mod still;
 mod tie;
 mod zone;
 
+pub use active::{changes_front, is_in_front, page_hears};
 pub use clipboard::copy;
 pub use drawn::drawn;
 pub use ended::page_ends;
-pub use front::{front, stands_alone};
+pub use front::{front, shows_put_away, stands_alone};
 pub(crate) use later::calls_back;
 pub use presence::asks_no_more;
 pub use presses::presses;
 pub use publish::{NO_LINKS, move_new};
 pub use refuse::{hold, refuse};
+pub use still::{Still, still};
 pub use tie::ends_with_this;
 pub use zone::came_from_elsewhere;
 

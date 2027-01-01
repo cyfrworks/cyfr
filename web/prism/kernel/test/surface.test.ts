@@ -418,6 +418,7 @@ test("each step of a sign-in says what to do and sends what the host takes of it
     assert.doesNotMatch(said, /The page is in your browser/);
     assert.deepEqual([keys, calls], [["Cancel"], of("signing_in").get("cancel")]);
   }
+  assert.match((await step({ step: "failed", why: "account_newer" }, "Close"))[0], /This app has to be updated before this account can be used here\./);
   assert.match((await step({ step: "failed", why: "held_up" }, "Close"))[0], /did not take this computer in within the time, though you did your part\. Try again in a while\./);
   const [why, all, anew] = await step({ step: "failed", why: "not_listed" }, "Try again");
   assert.match(why, /does not list this computer/);
@@ -1364,6 +1365,29 @@ test("a card that stands for one its person signed says that nothing was done", 
   assert.deepEqual(labels(), ["Cancel", "Sign"]);
 });
 
+test("an app that goes on without its window says so once, where it is seen and how it is ended, and its person may quit there", async () => {
+  const { shows, form, button, answered, labels, document } = surfaced();
+  const says = {
+    dock: "Closing the window keeps CYFR in the Dock, so notifications still reach you. Choose Quit in the Dock, or Quit CYFR in the menu bar, to stop it.",
+    clock: "Closing the window keeps CYFR beside the clock (look under the ^ arrow if hidden), so notifications still reach you. Right-click its icon and choose Quit CYFR to stop it.",
+    panel: "Closing the window keeps CYFR’s icon in the panel, so notifications still reach you. Open its menu and choose Quit CYFR to stop it.",
+    nowhere: "Closing the window keeps CYFR running in the background, so notifications still reach you. Nothing on this desktop shows that it runs. To stop it, open CYFR from your apps and choose Quit CYFR in its menu.",
+  };
+  for (const [seen, sentence] of Object.entries(says)) {
+    const token = shows({ t: "page", page: { page: "stays", seen } }, null);
+    assert.equal(form().textContent, `CYFR keeps running${sentence}To have closing the window quit CYFR, turn off “Keep running when the window is closed” in the CYFR menu.Quit CYFROK`);
+    // It is only read, and its key that says so has the focus.
+    assert.deepEqual([labels(), document.activeElement?.textContent], [["Quit CYFR", "OK"], "OK"]);
+    button("OK").click();
+    await settle();
+    assert.deepEqual(answered.at(-1), { t: "closed", token });
+  }
+  const token = shows({ t: "page", page: { page: "stays", seen: "dock" } }, null);
+  button("Quit CYFR").click();
+  await settle();
+  assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "stays" }, token });
+});
+
 test("an update is asked with the CYFRs it would not open, and shown while it is fetched and put in place", async () => {
   const { shows, form, button, answered, labels, document } = surfaced();
   const update = { t: "submit", submit: { page: "update" } };
@@ -1448,6 +1472,9 @@ test("whoever leaves with something not sent is told where it is and when it goe
   button("Cancel").click();
   await settle();
   assert.deepEqual(answered.at(-1), { t: "closed", token: signs });
+  shows({ t: "page", page: { page: "unsent", leaving: "newer", homes: ["Alice"] } }, null);
+  assert.match(form().textContent, /Start the newer CYFR\?You wrote something in “Alice” that is not sent yet\. It is gone once the newer CYFR starts\./);
+  assert.deepEqual([labels(), document.activeElement], [["Cancel", "Start"], button("Cancel")]);
 });
 
 test("a sign-out that goes by itself counts the time there is to stay", (t) => {
@@ -1643,4 +1670,21 @@ test("from a page that is looked at first, Tab goes to the first of what can be 
     form().dispatch("keydown", { key: "Tab", shiftKey });
     assert.ok(document.activeElement === inSight.at(at));
   }
+});
+
+test("whoever comes in by an invitation is told whose computer a CYFR is on before they add it, and nobody else is", async () => {
+  const { shows, form } = surfaced();
+  const none = vectors.pages.find(({ why }: Json) => why === "the list of whoever has no CYFR yet");
+  const RUNS = "Whoever runs the computer this CYFR is on could read what you keep here.";
+  const code = "ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A0";
+  shows({ t: "page", page: none.page }, null);
+  const [link] = form().querySelectorAll("input") as [FakeElement];
+  for (const [address, is] of [[`https://carol.example/invite#${code}`, true], [`cyfr://link/1/4030/tcAA/key/invite#${code}`, true], [`https://cyfr.run/open#1/4030/tcAA/key/invite/${code}`, true], ["https://cyfr.run/open#1/4030/tcAA/key", false], ["https://carol.example", false], ["", false]] as const) {
+    link.value = address;
+    link.dispatch("input");
+    assert.equal(form().textContent.includes(RUNS), is, address);
+  }
+  // A link that was pressed elsewhere stands there from the first.
+  shows({ t: "page", page: { ...none.page, offered: `https://cyfr.run/open#1/4030/tcAA/key/invite/${code}` } }, null);
+  assert.equal(form().textContent.includes(RUNS), true);
 });

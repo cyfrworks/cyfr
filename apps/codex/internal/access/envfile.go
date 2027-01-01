@@ -76,22 +76,15 @@ func headKeys() []string {
 	return keys
 }
 
-// keysOf are the values head h writes for every head key, "" for one it
-// removes.
-func keysOf(h Head) map[string]string {
-	m := map[string]string{}
-	for _, k := range envKeys {
-		m[k.name] = k.value(h)
-	}
-	return m
-}
-
 // keys are the settings a switch to d writes, each its value or "" for
-// one it removes: its head's keys, and the trust in a proxy's forwarded
+// one it removes: the head's keys as d assigns them, and the trust in a proxy's forwarded
 // headers only when d states one, so a switch that states none leaves
 // .env's trust as it is written, before, during and after.
 func (d Derivation) keys() map[string]string {
-	m := keysOf(d.Head)
+	m := map[string]string{}
+	for _, name := range headKeys() {
+		m[name] = d.Assignments[name]
+	}
 	maps.Copy(m, d.Trust)
 	return m
 }

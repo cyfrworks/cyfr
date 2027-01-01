@@ -16,7 +16,7 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::process::CommandExt as _;
 use std::process::Command;
 
-use gtk::gio::{self, AppInfo};
+use gtk::gio::{self, AppInfo, prelude::AppLaunchContextExt as _};
 use gtk::prelude::{GtkWindowExt as _, ObjectExt as _};
 
 /// Where a start has it: Wayland's name for it, and X11's.
@@ -48,6 +48,25 @@ pub(crate) fn begin() {
     let (Ok(why) | Err(why)) = again;
     // It goes on as one that nobody pressed for.
     eprintln!("the program could not start itself again: {why}");
+}
+
+/// Has `program` start by `press`, or by nobody's.
+pub(crate) fn gives(program: &mut Command, press: Option<&str>) {
+    for name in GIVEN {
+        match press {
+            Some(press) => program.env(name, press),
+            None => program.env_remove(name),
+        };
+    }
+}
+
+/// The press that was this program's last, for another that it starts. It is of
+/// the thread that has the windows.
+pub(crate) fn hands_on() -> Option<String> {
+    let press = gtk::gdk::Display::default()?.app_launch_context()?;
+    let flags = gio::AppInfoCreateFlags::SUPPORTS_STARTUP_NOTIFICATION;
+    let its = AppInfo::create_from_commandline("cyfr", Some("CYFR"), flags).ok()?;
+    press.startup_notify_id(Some(&its), &[]).map(Into::into)
 }
 
 /// Whether this start has a press among its arguments.

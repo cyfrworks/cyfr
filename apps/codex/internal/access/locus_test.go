@@ -26,7 +26,7 @@ const (
 // anything else for its limit; what it answers says how Locus stood and the
 // fault it last logged.
 func TestAWaitForLocusEndsWhereItIsUpOrRefuses(t *testing.T) {
-	refused := "Its Locus refuses to start: " + refusalSaid
+	refused := "The part that runs them, locus, refuses to start: " + refusalSaid
 	for name, c := range map[string]struct {
 		// looks are how its container stands look after look, the last from
 		// then on; logged is its log.
@@ -41,12 +41,12 @@ func TestAWaitForLocusEndsWhereItIsUpOrRefuses(t *testing.T) {
 		"soon up":                      {[]string{locusBegins, locusBegins, locusHealthy}, "", LocusDeadline, "", 2 * time.Second},
 		"up after it failed":           {[]string{locusFaults, locusBegins, locusHealthy}, "", LocusDeadline, "", 2 * time.Second},
 		"refuses":                      {[]string{locusBegins, locusRefuses}, "[cyfr-locus] info: a line\n" + aRefusal + "\n", LocusDeadline, refused, time.Second},
-		"refuses and does not say why": {[]string{locusRefuses}, "", LocusDeadline, "Its Locus refuses to start, and `docker logs " + locusName + "` shows why", 0},
+		"refuses and does not say why": {[]string{locusRefuses}, "", LocusDeadline, "The part that runs them, locus, refuses to start, and `docker logs " + locusName + "` shows why", 0},
 		"seen as it refuses":           {[]string{locusBegins}, aRefusal + "\n", 0, refused, 0},
-		"stopped":                      {[]string{`{"Status":"exited","ExitCode":137,"StartedAt":"now"}`}, "", LocusDeadline, "Its Locus ended with status 137, and `docker logs " + locusName + "` shows what it did", 0},
-		"never up":                     {[]string{locusBegins}, "[Locus] FATAL: no port.\n", LocusDeadline, "Its Locus is still starting, and last said: no port", LocusDeadline},
-		"does not answer":              {[]string{`{"Status":"running","StartedAt":"now","Health":{"Status":"unhealthy"}}`}, "", LocusDeadline, "A part of its Locus does not answer, and `docker logs " + locusName + "` shows what it did", LocusDeadline},
-		"one look":                     {[]string{locusBegins}, "", 0, "Its Locus is still starting, and `docker logs " + locusName + "` shows what it did", 0},
+		"stopped":                      {[]string{`{"Status":"exited","ExitCode":137,"StartedAt":"now"}`}, "", LocusDeadline, "The part that runs them, locus, ended with status 137, and `docker logs " + locusName + "` shows what it did", 0},
+		"never up":                     {[]string{locusBegins}, "[Locus] FATAL: no port.\n", LocusDeadline, "The part that runs them, locus, is still starting, and last said: no port", LocusDeadline},
+		"does not answer":              {[]string{`{"Status":"running","StartedAt":"now","Health":{"Status":"unhealthy"}}`}, "", LocusDeadline, "A part of locus, which runs them, does not answer, and `docker logs " + locusName + "` shows what it did", LocusDeadline},
+		"one look":                     {[]string{locusBegins}, "", 0, "The part that runs them, locus, is still starting, and `docker logs " + locusName + "` shows what it did", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHome(t)
@@ -79,9 +79,9 @@ func TestAWaitForLocusEndsWhereItIsUpOrRefuses(t *testing.T) {
 				t.Errorf("it answered %+v\nsays %q\nwant %q", down, says, c.says)
 			}
 			// Nothing can run only where Locus itself does not.
-			leaves := "CYFR is running, but nothing can run in it yet"
+			leaves := "CYFR is running, but no reagents, programs or builds can run in it yet"
 			if strings.Contains(c.says, "still starting") || strings.Contains(c.says, "A part of") {
-				leaves = "CYFR is running, but not everything can run in it yet"
+				leaves = "CYFR is running, but not all reagents, programs and builds can run in it yet"
 			}
 			if down != nil && down.Leaves() != leaves {
 				t.Errorf("it leaves %q, want %q", down.Leaves(), leaves)

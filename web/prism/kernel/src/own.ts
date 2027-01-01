@@ -13,8 +13,7 @@ import { codeOf } from "../../shared/src/code.ts";
 import { el } from "./dom.ts";
 import type { Filled } from "./form.ts";
 import { CHATS, type Forms, isOwn, timed } from "./forms.ts";
-import { type Ways, readList, readWays } from "./home.ts";
-import type { Outcome } from "./outcome.ts";
+import { type Home, type Ways, administers, readList, readWays } from "./home.ts";
 import { isObject } from "./wire/port.ts";
 import { isByLink } from "../../shared/src/address.ts";
 import { apart, quoted, titled } from "../../shared/src/names.ts";
@@ -48,17 +47,68 @@ function turns(channel: unknown, state: unknown, reason: unknown, paired: boolea
 /** Whether `one` starts something once, at a time that has passed: it starts nothing any more. */
 const isOver = ({ when }: Record<string, unknown>) => isObject(when) && typeof when.at === "number" && when.at <= Date.now();
 
-/** What is paused of the schedules, feeds and webhooks `listed`, and has something left to start, as rows of `row`. No list says why: whatever paused one, a signature has it act again. */
-function paused(kind: string, listed: readonly Record<string, unknown>[] | undefined, row: (of: unknown, name: unknown, stands: string, acts: Act[]) => Row): Row[] {
-  return (listed ?? []).filter((one) => one.state === "paused" && !isOver(one)).map((one) => row(one[kind], quoted(String(one.title ?? one.label)), ` ${kind}, paused`, [["Use again", "system.reenable", { item: one[kind] }]]));
+/** A list of the home's as it was read, or nothing where it could not be. */
+type Listed = Record<string, unknown>[] | undefined;
+
+/** All that the page shows of the home, as one reading finds it. What could not be read is none of it. */
+interface All {
+  /** Who waits to be let in, and whether a door stands open for one (`expected`). */
+  asking: { devices: Record<string, unknown>[]; expected: unknown } | undefined;
+  /** The devices that were let in or put out. */
+  known: Listed;
+  /** Where its person is signed in. */
+  sessions: Listed;
+  /** What they always allow. */
+  answers: Listed;
+  chats: Listed;
+  schedules: Listed;
+  feeds: Listed;
+  webhooks: Listed;
+  credentials: Listed;
+  isAdministrator: boolean | undefined;
+  /** How others reach the home, as it tells an administrator alone: none to anybody else. */
+  ways: Ways | "none" | undefined;
 }
 
-/** What is read of the devices: who waits to be let in, whether a door stands open for one (`expected`), and those that were let in or put out. What could not be read is none of it. */
-interface Read {
-  waiting: Record<string, unknown>[] | undefined;
-  expected: unknown;
-  known: Record<string, unknown>[] | undefined;
+/** Reads all of it: nothing that the page shows of the home is read anywhere else. */
+async function readAll(home: Home): Promise<All> {
+  const held = (op: string, name: string, list: string) => home.call(op, {}).then((answer) => {
+    const whole = "ok" in answer && isObject(answer.ok) ? answer.ok[name] : undefined;
+    const items = isObject(whole) ? whole[list] : undefined;
+    return isObject(whole) && Array.isArray(items) ? { whole, items: items.filter(isObject) } : undefined;
+  });
+  const administrator = home.call("athanor.get", {}).then((me) => ("refusal" in me ? undefined : administers(me)));
+  const [asking, known, signedIn, answers, chats, schedules, feeds, webhooks, credentials, isAdministrator, ways] = await Promise.all([
+    held("pairing.waiting", "waiting", "devices"),
+    readList(home, "session.list", "listed", "device", "devices"),
+    held("session.list", "listed", "sessions"),
+    readList(home, "system.answers", "answers", "answer"),
+    readList(home, "channel.list", "channels", "channel"),
+    readList(home, "schedule.list", "schedules", "schedule"),
+    readList(home, "feed.list", "feeds", "name"),
+    readList(home, "webhook.list", "webhooks", "webhook"),
+    readList(home, "vault.list", "entries", "entry"),
+    administrator,
+    readWays(home, administrator.then((is) => is === true)),
+  ]);
+  return { asking: asking && { devices: asking.items, expected: asking.whole.expected }, known, sessions: signedIn?.items, answers, chats, schedules, feeds, webhooks, credentials, isAdministrator, ways: isAdministrator === false ? "none" : ways };
 }
+
+/** Whether something of it could not be read. */
+const isMissing = (all: All): boolean => Object.values(all).includes(undefined);
+/** The ways that were told of. */
+const told = ({ ways }: All): Ways | undefined => (ways === "none" ? undefined : ways);
+
+/** What was read `now`, and of what was not what was read `before`. A device that waited and is listed since, or the other way round, is what the newer list says, and never both. */
+function joined(now: All, before: All): All {
+  const without = (list: Record<string, unknown>[], others: Listed) => list.filter(({ device }) => !others?.some((other) => other.device === device));
+  const all = { ...before, ...Object.fromEntries(Object.entries(now).filter(([, read]) => read !== undefined)) };
+  const { asking, known } = all;
+  return now.known ? { ...all, asking: asking && { ...asking, devices: without(asking.devices, known) } } : { ...all, known: known && without(known, asking?.devices) };
+}
+
+/** What is said where not all of it could be read as the page was opened. */
+const NOT_ALL = "Not all of this could be read. Open this page again.";
 
 /** One thing of the page: its id, its name, and what makes its row with what it is called among those beside it. */
 type Row = { of: unknown; name: unknown; made: (called: string) => HTMLElement };
@@ -96,9 +146,6 @@ function another(ways: Ways | undefined, origin: string, opens: () => unknown, g
   return [el("div", { class: "row" }, el("p", {}, says), gives("Add another computer of yours", opens))];
 }
 
-/** Which sign-ins these are, by their ids. */
-const idsOf = (sessions: readonly Record<string, unknown>[] | undefined): string => (sessions ?? []).map(({ session }) => session).join();
-
 /** What there is under `title`, each called so that whoever ends one knows which: by its name as that is `seen`, where that is not as any name is. What of it was `unread` is said, and is never taken for nothing. */
 function part(title: string, rows: readonly Row[], none: string, unread: readonly (string | false)[], seen?: (words: string) => string): HTMLElement[] {
   const names = apart(rows.map(({ of, name }) => [String(of), String(name)]), [], seen);
@@ -109,10 +156,14 @@ function part(title: string, rows: readonly Row[], none: string, unread: readonl
 /** Reads how all of it stands and shows it, if `may` still says so by then and whoever asked did not call it off. */
 export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSignal): Promise<Filled> {
   const { home } = forms;
-  /** What the key of a row does, and to what: a row that is drawn anew has others for the same. */
+  /** What a key does, and to what: what is drawn anew has others for the same. */
   const does = new WeakMap<Element, string>();
   /** A button that changes something: a press that was on its way before the page was there changes nothing, and neither does one before the kernel's line says who is signed in, but where it only takes something away. */
-  const gives = (label: string, run: () => unknown, takes?: "takes") => forms.guard.button(label, () => void run(), {}, takes ? "guard" : "all");
+  const gives = (label: string, run: () => unknown, takes?: "takes") => {
+    const key = forms.guard.button(label, () => void run(), {}, takes ? "guard" : "all");
+    does.set(key, label);
+    return key;
+  };
   /** One thing, how it stands, and what its person can do about it. What somebody called it is `quoted`, since what is said of it goes on in the same sentence. Of its name the first `most` letters are the ones it is found by, or all of them. Where it is found by a `code`, that is first and apart: its name is its own to choose, and may hold another. */
   const row = (of: unknown, name: unknown, stands: string, acts: Act[], { most = Infinity, code }: { most?: number; code?: string } = {}): Row => ({ of, name, made: (called) => {
     const keys = el("div", { class: "beside" });
@@ -126,12 +177,11 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
         const outcome = await forms.does(op, args, live);
         // Its page was closed meanwhile, and what stands there now is another.
         if (!live()) return;
-        key.disabled = false;
-        // What it says now moves the rows beneath it under the pointer.
-        forms.guard.arm();
-        if (!("refusal" in outcome)) made.replaceChildren(line(": done."));
+        // What was done is read, as all else that the page shows: no row says it by itself.
+        if (!("refusal" in outcome)) await readsAgain();
         // A change to sign for is asked by the home's card, over this page.
         else if (outcome.refusal.class !== "confirmation_required") forms.status.textContent = outcome.refusal.message;
+        key.disabled = false;
       }, takes);
       does.set(key, JSON.stringify([op, args]));
       keys.append(key);
@@ -139,90 +189,64 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     return made;
   } });
 
-  const readDevices = async (): Promise<Read> => {
-    const [asking, known] = await Promise.all([home.call("pairing.waiting", {}), readList(home, "session.list", "listed", "device", "devices")]);
-    const asks = "ok" in asking && isObject(asking.ok) && isObject(asking.ok.waiting) ? asking.ok.waiting : undefined;
-    return { waiting: Array.isArray(asks?.devices) ? asks.devices.filter(isObject) : undefined, expected: asks?.expected, known };
-  };
-  const [read, answers, entries, chats, schedules, feeds, webhooks, signedIn, me, ways] = await Promise.all([
-    readDevices(),
-    readList(home, "system.answers", "answers", "answer"),
-    readList(home, "vault.list", "entries", "entry"),
-    readList(home, "channel.list", "channels", "channel"),
-    readList(home, "schedule.list", "schedules", "schedule"),
-    readList(home, "feed.list", "feeds", "name"),
-    readList(home, "webhook.list", "webhooks", "webhook"),
-    home.call("session.list", {}),
-    home.call("athanor.get", {}),
-    readWays(home),
-  ]);
+  let all = await readAll(home);
   if (called?.aborted || !may()) return { state: "closed" };
-  const isWhole = read.waiting !== undefined && read.known !== undefined;
-  /** What was `read` of the devices now, and of what was not what was read `before`. One that waited and is listed since, or the other way round, is what the newer list says, and never both. */
-  const joined = (read: Read, before: Read): Read => {
-    const without = (list: Read["known"], others: Read["known"]) => list?.filter(({ device }) => !others?.some((other) => other.device === device));
-    const { waiting, expected } = read.waiting ? read : before;
-    return read.known ? { waiting: without(waiting, read.known), expected, known: read.known } : { waiting, expected, known: without(before.known, waiting) };
-  };
-  let { waiting, expected, known } = joined(read, read);
+  all = joined(all, all);
   /** What a device calls itself since its person let it in by the name it has here. */
   const since = (now: unknown) => {
     const seen = typeof now === "string" ? titled(now) : undefined;
     return seen === undefined ? "" : `, which calls itself ${quoted(seen)} now,`;
   };
-  const listedIn = (answer: Outcome) => ("ok" in answer && isObject(answer.ok) && isObject(answer.ok.listed) && Array.isArray(answer.ok.listed.sessions) ? answer.ok.listed.sessions.filter(isObject) : undefined);
-  const listed = listedIn(signedIn);
+  /** The parts of the page that say how something stands at the home. */
+  const areas: { element: HTMLElement; shows(): void }[] = [];
+  /** A part that says what is taken `of` all that was read, and is drawn anew where that is another: of that alone its rows are made. When a device was here last makes none. */
+  const area = <Part>(of: (all: All) => Part, draws: (part: Part) => HTMLElement[]): HTMLElement => {
+    const key = (part: Part) => JSON.stringify(part, (name, value) => (name === "here_at" ? undefined : value));
+    let part = of(all);
+    const element = el("div", {}, ...draws(part));
+    areas.push({
+      element,
+      shows() {
+        const now = of(all);
+        if (key(now) === key(part)) return;
+        part = now;
+        moves(() => element.replaceChildren(...draws(now)));
+      },
+    });
+    return element;
+  };
+
   /** The device that opened the sign-in this page is in, where one did. */
-  const own = listed?.find(({ here }) => here === true)?.device;
-  const devices = () => [
+  const ownOf = ({ sessions }: All) => sessions?.find(({ here }) => here === true)?.device;
+  const devices = (waiting: Listed, known: Listed, own: unknown) => [
     ...(waiting ?? []).map(({ device, name }) => row(device, quoted(String(name)), ", asks to sign in as you", [["Refuse", "pairing.refuse", { device }, "takes"]], { code: codeOf(String(device)) })),
     ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself) || ","} put out by a restore`, [["Remove", "pairing.remove", { device }, "takes"]], { code: codeOf(String(device)) })),
     ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself, at, here_at }) => row(device, quoted(String(name)), `${device === own ? `, this computer${since(calls_itself) || ","}` : since(calls_itself)} is paired, and opens this CYFR as you. Let in ${timed(at)}. ${device === own ? "Here now" : `Last here ${timed(here_at)}`}`, [["Remove", "pairing.remove", { device }, "takes"]], { code: codeOf(String(device)) })),
     ...(known ?? []).filter(({ state }) => state === "key_gone").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself) || ","} out since its key or its passkey was taken off your account; it may ask to come back`, [["Remove", "pairing.remove", { device }, "takes"]], { code: codeOf(String(device)) })),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself) || ","} removed`, [], { code: codeOf(String(device)) })),
   ];
-  /** The paired device that opened a session, by the name it has here. */
-  const by = (opened: unknown) => {
-    const name = opened === undefined ? undefined : known?.find(({ device }) => device === opened)?.name;
-    return opened === undefined ? "" : `, opened by ${typeof name === "string" ? quoted(name) : "a paired device"}`;
-  };
   /** Whether a paired device opened a session. The home ends those of a device with the device, so it is paired still, whatever this page has read of it. Signed out, it is in again within seconds, so its row offers no such key: what shuts it out is removing the device, and the row says so. */
   const comesBack = (opened: unknown) => opened !== undefined;
-  /** Where its person is signed in, as the home `listed` it. */
-  const places = (listed: readonly Record<string, unknown>[] | undefined): HTMLElement[] => {
-    const sessions = (listed ?? []).map(({ session, address, opened_at, here, device }) =>
-      row(session, `Signed in ${timed(opened_at)}`, `${isByLink(String(address)) ? " by the private link" : ` at ${address}`}${by(device)}${here === true ? `, this ${home.shownIn}` : comesBack(device) ? COMES_BACK : ""}`, comesBack(device) ? [] : [here === true ? ["Sign out", "session.end", { session }, "takes"] : ["Sign out", "session.revoke", { session }, "takes"]]));
-    const isElsewhere = (listed ?? []).some(({ here, device }) => here !== true && !comesBack(device));
+  /** Where its person is signed in, each with the device that opened it `by` the name it has here. */
+  const places = (sessions: (Record<string, unknown> & { by: unknown })[] | undefined): HTMLElement[] => {
+    const rows = (sessions ?? []).map(({ session, address, opened_at, here, device, by }) =>
+      row(session, `Signed in ${timed(opened_at)}`, `${isByLink(String(address)) ? " by the private link" : ` at ${address}`}${comesBack(device) ? `, opened by ${typeof by === "string" ? quoted(by) : "a paired device"}` : ""}${here === true ? `, this ${home.shownIn}` : comesBack(device) ? COMES_BACK : ""}`, comesBack(device) ? [] : [here === true ? ["Sign out", "session.end", { session }, "takes"] : ["Sign out", "session.revoke", { session }, "takes"]]));
+    const isElsewhere = (sessions ?? []).some(({ here, device }) => here !== true && !comesBack(device));
     const all = "Everywhere else";
     return [
-      ...part("Where you are signed in", sessions, "Nowhere.", [!listed && "Your sign-ins"]),
+      ...part("Where you are signed in", rows, "Nowhere.", [!sessions && "Your sign-ins"]),
       ...(!isElsewhere ? [] : [row("others", all, " you are signed in", [["Sign out everywhere else", "session.revoke_others", {}, "takes"]]).made(all)]),
-      ...(sessions.length < MOST_SIGN_INS ? [] : [el("p", {}, "You may be signed in at more places, longer ago than these. Sign out here what you do not need, then open this page again to see them.")]),
+      ...(rows.length < MOST_SIGN_INS ? [] : [el("p", {}, "You may be signed in at more places, longer ago than these. Sign out here what you do not need, then open this page again to see them.")]),
     ];
   };
-  const signIns = el("div", {}, ...places(listed));
-  const adds = another(ways, home.origin, () => forms.addComputer(ways?.app === true || isByLink(home.origin)), gives);
-  /** Who waits and who is paired. Whoever waits to be let in is first: it is what this page is mostly opened for. */
-  const callsOff = gives("Call it off", () => forms.callsOff(), "takes");
-  const shownNow = () => [
-    ...part("Devices", devices(), "None is paired, and none waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
-    ...opened(expected, callsOff),
-    ...adds,
-    ...(waiting?.length || known?.some(({ state }) => state !== "admitted") ? [el("p", {}, "To let one in, confirm with your passkey in the CYFR app there, which shows the same code.")] : []),
-  ];
-  const computers = el("div", {}, ...shownNow());
-  /** What of them the page says, but for when each was here last. */
-  const says = () => JSON.stringify([waiting?.map(({ device, name }) => [device, name]), expected, known?.map(({ device, name, calls_itself, state }) => [device, name, calls_itself, state])]);
   const { signOut } = forms;
   const signsOut = async () => {
     const came = await signOut?.();
     if (came && "refusal" in came) forms.status.textContent = came.refusal.message;
   };
-  /** Those that stand there, by their ids. */
-  let stand = idsOf(listed);
-  /** Which reading of them is the last. */
+  /** Which reading of it all is the last. */
   let reads = 0;
-  /** Said beneath them while it is not known whether they are so now. */
+  /** Said while it is not known whether all of it is so now. */
   const old = el("div", { role: "status" });
   /** Has `change` move what stands beneath it, under the pointer. The keyboard stays at the key it was at, or at the one that does the same now, and is the page's where there is none. */
   const moves = (change: () => void) => {
@@ -238,57 +262,68 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   };
   const isOld = (is: boolean) => {
     if (is === old.children.length > 0) return;
-    moves(() => old.replaceChildren(...(is ? [el("p", {}, "This list may be out of date."), gives("Try again", () => following.again())] : [])));
+    moves(() => old.replaceChildren(...(is ? [el("p", {}, "This page may be out of date."), gives("Try again", () => following.again())] : [])));
+  };
+  /** Whether nothing is heard of what changes, for now. */
+  let isLost = false;
+  /** Reads all of it again, and shows it where no later reading was begun by then: what one before it still brings is of before. */
+  const readsAgain = async () => {
+    const mine = ++reads;
+    const now = await readAll(home);
+    if (mine !== reads) return;
+    const isPart = isMissing(now);
+    isOld(isPart || isLost);
+    if (!isPart && forms.status.textContent === NOT_ALL) forms.status.textContent = "";
+    all = joined(now, all);
+    for (const { shows } of areas) shows();
   };
   const following = home.follows("session.changes", {
-    /** They may be others than stand there, and a device that waited may have come in by one: both are read again, and drawn again where they are others. */
-    async heard() {
-      const mine = ++reads;
-      const [read, now] = await Promise.all([readDevices(), home.call("session.list", {}).then(listedIn)]);
-      if (mine !== reads) return;
-      isOld(!now || !read.waiting || !read.known);
-      const before = says();
-      ({ waiting, expected, known } = joined(read, { waiting, expected, known }));
-      if (says() !== before) moves(() => computers.replaceChildren(...shownNow()));
-      if (!now || idsOf(now) === stand) return;
-      stand = idsOf(now);
-      moves(() => signIns.replaceChildren(...places(now)));
+    /** Any of it may be another since this was last heard of: a device that waited may have come in, and a window that heard nothing for a while missed whatever was done in another. */
+    heard() {
+      isLost = false;
+      void readsAgain();
     },
     lost() {
       reads++;
+      isLost = true;
       isOld(true);
     },
   });
-  const answered = (answers ?? []).map(({ answer, caller, about, may_be_for_any }) => {
-    const broaden: Act[] = may_be_for_any === true ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
-    const forget: Act = ["Forget", "system.forget", { answer }, "takes"];
-    // An answer has no name: whom it is for and what about tells it from any other.
-    return row(answer, `${caller} always allowed: ${about}`, "", [forget, ...broaden], { most: String(caller).length });
-  });
-  const reaching = (chats ?? []).filter(({ state }) => state !== "revoked").map(({ channel, platform, label, chat, state, reason, allow_once }) => {
-    const once: Act = allow_once === true ? ["Stop it allowing once", "channel.update", { channel, allow_once: false }, "takes"] : ["Let it allow once", "channel.update", { channel, allow_once: true }];
-    const stands = state === "active" ? "active" : (SUSPENDED.get(reason) ?? "suspended");
-    return row(channel, typeof label === "string" ? quoted(label) : (CHATS[String(platform)]?.[0] ?? "Another chat app"), ` ${[chat, stands, allow_once === true && "may allow something once"].filter(Boolean).join(", ")}`, [once, ...turns(channel, state, reason, platform === "external" || Boolean(chat))]);
-  });
-  const suspended = (entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(entry, quoted(String(name)), " suspended", [["Use again", "system.reenable", { item: entry }]]));
-  const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
+  /** What is paused of the schedules, feeds and webhooks `listed`, and has something left to start, by the id and the name of each. */
+  const paused = (listed: Listed, id: string) => listed?.filter((one) => one.state === "paused" && !isOver(one)).map((one) => ({ of: one[id], name: String(one.title ?? one.label) }));
+  /** No list says why one is paused: whatever paused it, a signature has it act again. */
+  const rests = (kind: string, listed: ReturnType<typeof paused>) => (listed ?? []).map(({ of, name }) => row(of, quoted(name), ` ${kind}, paused`, [["Use again", "system.reenable", { item: of }]]));
   const filled = forms.ask("Security", "What may act for you here.", [
-    computers,
-    signIns,
+    // Whoever waits to be let in is first: it is what this page is mostly opened for.
+    area((all) => ({ waiting: all.asking?.devices.map(({ device, name }) => ({ device, name })), expected: all.asking?.expected, known: all.known, own: ownOf(all), ways: told(all) }), ({ waiting, expected, known, own, ways }) => [
+      ...part("Devices", devices(waiting, known, own), "None is paired, and none waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
+      ...opened(expected, gives("Call it off", () => forms.callsOff(), "takes")),
+      ...another(ways, home.origin, () => forms.addComputer(ways?.app === true || isByLink(home.origin)), gives),
+      ...(waiting?.length || known?.some(({ state }) => state !== "admitted") ? [el("p", {}, "To let one in, confirm with your passkey in the CYFR app there, which shows the same code.")] : []),
+    ]),
+    area(({ sessions, known }) => sessions?.map(({ session, address, opened_at, here, device }) => ({ session, address, opened_at, here, device, by: known?.find((one) => one.device === device)?.name })), places),
     old,
     el("p", {}, `Each is one browser at one address, or a paired device. Signing out a browser closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on.${home.accounts && ` A passkey on that computer can still sign in again. Removing the passkey at ${home.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`}`),
     ...(home.shownIn === "browser" ? [el("p", {}, `Signing out another place, or removing a device, takes your passkey. Without one here, do it in the CYFR app${home.accounts && `, or use your recovery code at ${home.accounts}`}.`)] : []),
-    ...(known?.some(({ state }) => state === "admitted") === false ? [] : [el("p", {}, STAYS_PAIRED)]),
+    area(({ known }) => known?.some(({ state }) => state === "admitted") === false, (isNone) => (isNone ? [] : [el("p", {}, STAYS_PAIRED)])),
     ...(signOut ? [el("h3", {}, "This app"), el("div", { class: "row" }, el("p", {}, "You are signed in on this computer. Signing out closes every CYFR in this app, and drops what you wrote in them and did not send."), gives("Sign out of this app", signsOut, "takes"))] : []),
     // The home spells out what an answer is about, as on the card: every space of it counts.
-    ...part("Answered for good", answered, "Nothing: you are asked each time.", [!answers && "Your answers"], (words) => words),
-    ...part("Chats", reaching, "None reaches your Aqua.", [!chats && "Your chats"]),
-    ...part("Schedules, feeds and webhooks that are paused", [...paused("schedule", schedules, row), ...paused("feed", feeds, row), ...paused("webhook", webhooks, row)], "None.", [!schedules && "Your schedules", !feeds && "Your feeds", !webhooks && "Your webhooks"]),
-    ...part("Credentials a restore suspended", suspended, "None.", [!entries && "Your credentials"]),
-    ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite()), ...(ways?.app ? [gives("Let someone add a new computer", () => forms.expects())] : [])] : []),
+    area(({ answers }) => answers, (answers) => part("Answered for good", (answers ?? []).map(({ answer, caller, about, may_be_for_any }) => {
+      const broaden: Act[] = may_be_for_any === true ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
+      const forget: Act = ["Forget", "system.forget", { answer }, "takes"];
+      // An answer has no name: whom it is for and what about tells it from any other.
+      return row(answer, `${caller} always allowed: ${about}`, "", [forget, ...broaden], { most: String(caller).length });
+    }), "Nothing: you are asked each time.", [!answers && "Your answers"], (words) => words)),
+    area(({ chats }) => chats?.filter(({ state }) => state !== "revoked").map(({ channel, platform, label, chat, state, reason, allow_once }) => ({ channel, platform, label, chat, state, reason, allow_once })), (chats) => part("Chats", (chats ?? []).map(({ channel, platform, label, chat, state, reason, allow_once }) => {
+      const once: Act = allow_once === true ? ["Stop it allowing once", "channel.update", { channel, allow_once: false }, "takes"] : ["Let it allow once", "channel.update", { channel, allow_once: true }];
+      const stands = state === "active" ? "active" : (SUSPENDED.get(reason) ?? "suspended");
+      return row(channel, typeof label === "string" ? quoted(label) : (CHATS[String(platform)]?.[0] ?? "Another chat app"), ` ${[chat, stands, allow_once === true && "may allow something once"].filter(Boolean).join(", ")}`, [once, ...turns(channel, state, reason, platform === "external" || Boolean(chat))]);
+    }), "None reaches your Aqua.", [!chats && "Your chats"])),
+    area(({ schedules, feeds, webhooks }) => ({ schedules: paused(schedules, "schedule"), feeds: paused(feeds, "feed"), webhooks: paused(webhooks, "webhook") }), ({ schedules, feeds, webhooks }) => part("Schedules, feeds and webhooks that are paused", [...rests("schedule", schedules), ...rests("feed", feeds), ...rests("webhook", webhooks)], "None.", [!schedules && "Your schedules", !feeds && "Your feeds", !webhooks && "Your webhooks"])),
+    area(({ credentials }) => credentials?.filter(({ state }) => state === "suspended").map(({ entry, name }) => ({ entry, name })), (credentials) => part("Credentials a restore suspended", (credentials ?? []).map(({ entry, name }) => row(entry, quoted(String(name)), " suspended", [["Use again", "system.reenable", { item: entry }]])), "None.", [!credentials && "Your credentials"])),
+    area((all) => ({ isAdministrator: all.isAdministrator, isLinked: told(all)?.app }), ({ isAdministrator, isLinked }) => (isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite()), ...(isLinked ? [gives("Let someone add a new computer", () => forms.expects())] : [])] : [])),
   ], undefined, { called });
-  // What could not be read is said where it would stand, and what to do about it here.
-  if (!isWhole || !answers || !entries || !chats || !schedules || !feeds || !webhooks || !listed || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
+  if (isMissing(all)) forms.status.textContent = NOT_ALL;
   return filled.finally(() => {
     reads++;
     following.end();

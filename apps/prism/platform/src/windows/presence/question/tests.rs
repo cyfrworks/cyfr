@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::task::{Context, Poll, Waker};
 
 use prism_host::outside::Now;
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 
 use super::*;
 
@@ -24,6 +25,15 @@ impl Clock for Looks {
 /// What a desk of no screen was told, in its order.
 type Told = Arc<Mutex<Vec<String>>>;
 
+/// What a desk says whose window takes presses while it is asked over.
+const GIVEN_BACK: &str = "its window takes presses";
+
+#[expect(unsafe_code, reason = "a window has no safe way in")]
+fn is_enabled(window: HWND) -> bool {
+    // SAFETY: it only looks, and one that is none is not.
+    unsafe { IsWindowEnabled(window) }.as_bool()
+}
+
 /// A desk whose prompts are no windows. What its person does comes by `does`,
 /// and a prompt that is told to close does so at the `closes_at`th time.
 struct Tried {
@@ -31,6 +41,11 @@ struct Tried {
     person: Mutex<Option<Receiver<Came>>>,
     does: Sender<Came>,
     closes_at: usize,
+    on_close: Came,
+    /// How long the computer sleeps as the first is told to close.
+    sleeps: Duration,
+    /// The window that it asks over, or none.
+    over: isize,
     closed: AtomicUsize,
     refuses: Option<PresenceError>,
 }
@@ -43,6 +58,9 @@ impl Tried {
             person: Mutex::new(Some(person)),
             does,
             closes_at,
+            on_close: Came::Canceled,
+            sleeps: Duration::ZERO,
+            over: 0,
             closed: AtomicUsize::new(0),
             refuses: None,
         }
@@ -73,13 +91,20 @@ impl Desk for Tried {
         }
         let person = held(&self.person).take().expect("it is asked once");
         let prompt = IAsyncOperation::spawn(move || person.recv().map_err(|_| Error::empty()));
-        Ok((HWND::default(), prompt))
+        Ok((HWND(self.over as *mut _), prompt))
     }
 
     fn closes(&self, said: &str) {
         self.says(&format!("closes {said}"));
-        if self.closed.fetch_add(1, Ordering::SeqCst) + 1 == self.closes_at {
-            self.does.send(Came::Canceled).unwrap();
+        if is_enabled(HWND(self.over as *mut _)) {
+            self.says(GIVEN_BACK);
+        }
+        let before = self.closed.fetch_add(1, Ordering::SeqCst);
+        if before == 0 {
+            sleep(self.sleeps);
+        }
+        if before + 1 == self.closes_at {
+            self.does.send(self.on_close).unwrap();
         }
     }
 }
@@ -225,6 +250,49 @@ fn the_next_waits_for_the_end_of_one_that_was_taken_back() {
     assert!(closes.iter().all(|it| it == "closes a"), "{closes:?}");
 }
 
+/// A computer that sleeps meanwhile takes none of the time that a question has
+/// to close.
+#[test]
+fn a_question_is_seen_to_its_end_after_a_sleep() {
+    let (line, told) = (line(), Told::default());
+    let mut desk = Tried::new(&told, 3);
+    desk.sleeps = 3 * Tried::GIVEN_UP;
+    lets_go(line, desk, "a", "asks a");
+    rests(line);
+    assert_eq!(*held(&told), ["asks a", "closes a", "closes a", "closes a"]);
+}
+
+/// The window that it was asked over takes presses again once it is given up,
+/// though Windows Hello still holds it, and not before.
+#[test]
+#[expect(unsafe_code, reason = "a window has no safe way in")]
+fn the_window_of_one_that_was_given_up_takes_presses() {
+    let (line, told) = (line(), Told::default());
+    let window = Window::new(None).unwrap();
+    // SAFETY: it is this thread's own window.
+    let _ = unsafe { EnableWindow(window.0, false) };
+    let mut desk = Tried::new(&told, usize::MAX);
+    desk.over = window.0.0 as isize;
+    let clock = Arc::new(Looks::default());
+    let mut waits = Box::pin(asked(line, desk, "a".to_owned(), clock));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(waits.as_mut().poll(&mut context).is_pending());
+    // What is done to the window waits until its own thread hears of it.
+    let signal = Signal::new().unwrap();
+    let hears = |is_so: &dyn Fn() -> bool| {
+        (0..400).any(|_| {
+            signal.rests(10).unwrap();
+            is_so()
+        })
+    };
+    assert!(hears(&|| held(&told).iter().any(|it| it == "asks a")));
+    drop(waits);
+    assert!(hears(&|| is_enabled(window.0)), "nobody gave it back");
+    assert!(hears(&|| line.one.try_lock().is_ok()), "it never ended");
+    let told = held(&told);
+    assert!(!told.iter().any(|it| it == GIVEN_BACK), "{told:?}");
+}
+
 #[test]
 fn one_that_is_taken_back_before_its_turn_is_never_asked() {
     let (line, told) = (line(), Told::default());
@@ -250,7 +318,11 @@ fn nothing_is_asked_once_the_line_has_ended() {
     let mut context = Context::from_waker(Waker::noop());
     assert!(waits.as_mut().poll(&mut context).is_pending());
     until(&told, "asks a");
-    line.ends();
+    let ends = IAsyncAction::spawn(move || {
+        line.ends();
+        Ok(())
+    });
+    assert_eq!(comes(ends.into_future()), Some(Ok(())), "it never ended");
     assert_eq!(*held(&told), ["asks a", "closes a", "closes a"]);
     assert_eq!(comes(waits), Some(Err(PresenceError::Cancelled)));
     let next = asked(line, Tried::new(&told, 0), "b".to_owned(), clock);
@@ -268,4 +340,38 @@ fn a_signal_is_there_for_who_waits_next() {
     signal.rests(100).unwrap();
     assert!(began.elapsed() < Duration::from_secs(5));
     assert!(began.elapsed() >= Duration::from_millis(90), "once each");
+}
+
+/// Hello can recognise a face after the program has taken back the question,
+/// before the word to close reaches its window. The caller still waits for it.
+#[test]
+fn a_yes_that_comes_as_the_program_ends_is_none() {
+    let (line, told) = (line(), Told::default());
+    let mut desk = Tried::new(&told, 1);
+    desk.on_close = Came::Verified;
+    let clock = Arc::new(Looks::default());
+    let mut waits = Box::pin(asked(line, desk, "a".to_owned(), clock));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(waits.as_mut().poll(&mut context).is_pending());
+    until(&told, "asks a");
+    line.ends();
+    assert!(held(&told).iter().any(|it| it == "closes a"));
+    assert_eq!(comes(waits), Some(Err(PresenceError::Cancelled)));
+}
+
+/// It was there already, and its caller had not come round to it.
+#[test]
+fn a_yes_that_nobody_has_heard_of_goes_with_the_end() {
+    let (line, told) = (line(), Told::default());
+    let one = held(&line.one);
+    let desk = Tried::done(&told, Came::Verified);
+    let clock = Arc::new(Looks::default());
+    let mut waits = Box::pin(asked(line, desk, "a".to_owned(), clock));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(waits.as_mut().poll(&mut context).is_pending());
+    drop(one);
+    until(&told, "asks a");
+    rests(line);
+    line.ends();
+    assert_eq!(comes(waits), Some(Err(PresenceError::Cancelled)));
 }

@@ -32,7 +32,7 @@ func TestStartIsRefusedWhileAJoinWaits(t *testing.T) {
 	mark := len(h.fake.calls())
 	rc, err := h.e.Start(bg, "up")
 	until := rec.Deadline.UTC().Format(time.RFC3339)
-	want := "A tailnet join (`" + rec.JoinID + "`) is still waiting for this machine's approval, until `" + until + "` at the latest. Nothing was changed. Approve the machine with the link that join printed, or wait until then, and run this command again."
+	want := "A tailnet join (`" + rec.JoinID + "`) is still waiting for this machine's approval, until `" + until + "` at the latest. Nothing was changed. Approve the machine with the link that the join printed, or wait until then, and run this command again."
 	if refusalCode(err) != "access_busy" || rc.State != "rejected" || !mapsEqual(rc.Payload, map[string]string{"join_id": rec.JoinID, "until": until}) || err.(*Refusal).Message() != want {
 		t.Fatalf("start answered %+v, %v", rc, err)
 	}

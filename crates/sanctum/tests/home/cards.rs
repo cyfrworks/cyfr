@@ -2892,3 +2892,27 @@ async fn a_confirmation_ends_as_its_call_is_refused() {
     }
     assert_eq!(stands(other).await, ("open", 0));
 }
+
+#[tokio::test]
+async fn a_late_answer_is_told_the_choice_by_the_words_on_the_card() {
+    for (verdict, words) in [
+        ("allow_always", "Always allow"),
+        ("allow_once", "Allow once"),
+    ] {
+        let (home, me) = home_that_asks().await;
+        let line = asks(&me, 1, "code", ask("save_note", "Keep a note", "Milk"));
+        let card = asked_card(home.checks(line).await);
+        let revision = home.card(&me, card).await.revision;
+        answer(home.says(&me, card, verdict).await);
+        let late = home
+            .settle(
+                &me,
+                raw(json!({"card":card,"revision":revision,"verdict":"deny"})),
+            )
+            .await
+            .unwrap_err();
+        let refusal = late.refusal();
+        assert_eq!(refusal.reason.as_str(), "card_settled");
+        assert!(refusal.message.contains(words), "{}", refusal.message);
+    }
+}

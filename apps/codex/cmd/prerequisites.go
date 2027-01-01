@@ -252,9 +252,9 @@ func mayAdminister(forThem string, out io.Writer, again string) error {
 	if err != nil || administers {
 		return err
 	}
-	fmt.Fprintf(out, "Your account, %s, is not in the sudo or admin group, so CYFR does not run commands as root for it. Whoever administers this machine can run this for you:\n", account)
+	fmt.Fprintf(out, "Your account, %s, is not in the sudo or admin group, so cyfr cannot run commands as root. Ask an administrator of this machine to run this:\n", account)
 	fmt.Fprintf(out, "  %s\n", forThem)
-	return fmt.Errorf("Nothing was changed. Run `%s` again once they have", again)
+	return fmt.Errorf("Nothing was changed. Run `%s` again afterwards", again)
 }
 
 // rootLine is commands as the one line a person runs them by as root: one
@@ -317,7 +317,7 @@ func rootStep(ctx context.Context, out io.Writer, about string, commands []strin
 // which says what was left as it was, then the command that goes on,
 // again, the one the person gave.
 func interruptedStep(sentence, again string) error {
-	return interruption{fmt.Errorf("%s Run `%s` again to go on.", sentence, again)}
+	return interruption{fmt.Errorf("%s Run `%s` again to continue.", sentence, again)}
 }
 
 // sudoLogin is unlockSudo, saying rootStepStop after whose password sudo
@@ -462,11 +462,11 @@ func refuseSELinux(ctx context.Context, command string) error {
 	if on, err := machine.selinux(ctx); err != nil || !on {
 		return nil
 	}
-	return fmt.Errorf(`CYFR does not run in this Docker, because Docker's own setting selinux-enabled is on. Nothing was changed.
-Turn that setting off where it is set. SELinux itself may stay enforcing:
-  Fedora's own Docker (moby-engine) sets it in its service: run `+"`sudo systemctl edit --full docker.service`"+` and take the line with --selinux-enabled out.
-  Any other Docker has it as "selinux-enabled" in /etc/docker/daemon.json: take it out there.
-Then run `+"`sudo systemctl restart docker`, and `%s`"+` again. SELinux then no longer keeps this Docker's other containers apart; where you need that, give CYFR a Docker of its own`, command)
+	return fmt.Errorf(`CYFR does not run while Docker's own setting selinux-enabled is on. Nothing was changed.
+Turn that setting off. SELinux itself may stay enforcing:
+  Fedora's own Docker (moby-engine) has it in its service: run `+"`sudo systemctl edit --full docker.service`"+` and remove the line with --selinux-enabled.
+  Any other Docker has it as "selinux-enabled" in /etc/docker/daemon.json: remove it there.
+Then run `+"`sudo systemctl restart docker`, and `%s`"+` again. SELinux then no longer separates this Docker's other containers. If you need that, give CYFR a Docker of its own`, command)
 }
 
 // requirementCommands are the commands that give account what this machine
@@ -555,13 +555,13 @@ func prepareMachine(ctx context.Context, again continuation, out, errOut io.Writ
 // profile is in place (inPlace).
 func installRequirements(ctx context.Context, out io.Writer, account string, commands []string, again string) error {
 	profile := appArmorNeeded()
-	about, interrupted := "Installing what it lacks with these commands, as root:", "Interrupted; Docker was not installed, so nothing was changed."
+	about, interrupted := "These commands install what is missing, as root:", "Interrupted; Docker was not installed, so nothing was changed."
 	shown := commands
 	fmt.Fprintln(out, "CYFR needs Docker on this machine.")
 	if profile {
 		fmt.Fprintln(out, appArmorLacking+".")
 		shown = append(slices.Clone(commands), appArmorCommands(apparmor.ProfileName)...)
-		about = "Installing what it lacks with these commands, as root, the profile built into this cyfr as the input of the last two:"
+		about = "These commands install what is missing, as root. The last two read the profile from the cyfr command:"
 		interrupted = "Interrupted; neither Docker nor the AppArmor profile was installed, so nothing was changed."
 	}
 	if err := mayAdminister(rootLine(commands, profile), out, again); err != nil {
@@ -573,9 +573,9 @@ func installRequirements(ctx context.Context, out io.Writer, account string, com
 	}
 	failed := func() error {
 		if !profile {
-			return fmt.Errorf("Installing the requirements failed. Fix what is shown above, then run `%s` again", again)
+			return fmt.Errorf("Installing what CYFR needs failed. Fix what is shown above, then run `%s` again", again)
 		}
-		return fmt.Errorf("Installing the requirements failed: %s. Fix what is shown above, then run `%s` again", inPlace(account), again)
+		return fmt.Errorf("Installing what CYFR needs failed: %s. Fix what is shown above, then run `%s` again", inPlace(account), again)
 	}
 	if machine.apply(out, commands) != nil {
 		return failed()
@@ -653,9 +653,9 @@ func awaitDockerDesktop(ctx context.Context, system string, out io.Writer) (bool
 		}
 		fmt.Fprintln(out, dockerDesktopPrompts[system])
 	} else {
-		fmt.Fprintln(out, "Docker Desktop is installed and does not answer yet: start it.")
+		fmt.Fprintln(out, "Docker Desktop is installed but does not answer yet. Start it.")
 	}
-	fmt.Fprintln(out, "CYFR goes on when Docker answers. Nothing is written until then; Ctrl+C stops here.")
+	fmt.Fprintln(out, "Setup continues when Docker answers. Nothing is written until then. Ctrl+C stops here.")
 	if err := os.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+bin); err != nil {
 		return false, err
 	}
@@ -668,7 +668,7 @@ func awaitDockerDesktop(ctx context.Context, system string, out io.Writer) (bool
 		case <-tick.C:
 		}
 	}
-	fmt.Fprintln(out, "Docker answers. Going on.")
+	fmt.Fprintln(out, "Docker answers. Continuing.")
 	return false, nil
 }
 
@@ -880,7 +880,7 @@ func continueWithGroup(ctx context.Context, c continuation, account string, out,
 	again := "Then run `" + commandSaid(c.said) + "` again"
 	self, err := os.Executable()
 	if err != nil {
-		return true, fmt.Errorf("cyfr could not find its own program to go on with the docker group (%v). Run `newgrp docker`, or log out and in again. %s", err, again)
+		return true, fmt.Errorf("cyfr could not restart itself with the docker group (%v). Run `newgrp docker`, or log out and in again. %s", err, again)
 	}
 	cmd, err := groupRun(sgProgram, self, c.run)
 	if err != nil {
@@ -892,7 +892,7 @@ func continueWithGroup(ctx context.Context, c continuation, account string, out,
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, errOut
 	if err := cmd.Start(); err != nil {
-		return true, fmt.Errorf("cyfr could not go on with the docker group (%v). Run `newgrp docker`, or log out and in again. %s", err, again)
+		return true, fmt.Errorf("cyfr could not continue with the docker group (%v). Run `newgrp docker`, or log out and in again. %s", err, again)
 	}
 	done := make(chan struct{})
 	go func() {
@@ -912,7 +912,7 @@ func continueWithGroup(ctx context.Context, c continuation, account string, out,
 		}
 		return true, handedOver{exit.ExitCode()}
 	case err != nil:
-		return true, fmt.Errorf("cyfr could not go on with the docker group (%v). Run `newgrp docker`, or log out and in again. %s", err, again)
+		return true, fmt.Errorf("cyfr could not continue with the docker group (%v). Run `newgrp docker`, or log out and in again. %s", err, again)
 	}
 	return true, nil
 }
@@ -969,7 +969,7 @@ func takeGroupRun(args []string) ([]string, bool, error) {
 		return nil, false, nil
 	}
 	if !set {
-		return nil, true, errors.New("cyfr was asked to go on with the docker group, but was given no command to go on with")
+		return nil, true, errors.New("cyfr was asked to continue with the docker group, but was given no command")
 	}
 	data, err := base64.RawURLEncoding.DecodeString(value)
 	var argv []string
@@ -977,7 +977,7 @@ func takeGroupRun(args []string) ([]string, bool, error) {
 		err = json.Unmarshal(data, &argv)
 	}
 	if err != nil {
-		return nil, true, fmt.Errorf("cyfr was asked to go on with the docker group, but the command it was given is unreadable (%v)", err)
+		return nil, true, fmt.Errorf("cyfr was asked to continue with the docker group, but the command it was given could not be read (%v)", err)
 	}
 	return argv, true, nil
 }

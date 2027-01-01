@@ -45,7 +45,7 @@ func TestASocketIsLeftOutAsACountAndItsNameIsNotSaid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "Left out 1 socket of the folders programs keep, which no snapshot holds.") || strings.Contains(out, "agent.sock") || strings.Contains(out, "0a1b") {
+	if !strings.Contains(out, "Left out 1 socket in the programs' folders, which no backup can hold.") || strings.Contains(out, "agent.sock") || strings.Contains(out, "0a1b") {
 		t.Errorf("the backup said\n%s", out)
 	}
 }
@@ -66,7 +66,7 @@ func TestAFailedExtractionKeepsItsLinesInAFileBesideTheSnapshot(t *testing.T) {
 	})
 	out, err := r.restore(false)
 	logged := filepath.Join(filepath.Dir(r.dir), "restore-"+filepath.Base(r.dir)+".log")
-	if err == nil || !strings.Contains(err.Error(), "the stack's write of the folders programs keep through its image "+readerImage+" failed (exit status 2); its programs' own lines are in "+logged) {
+	if err == nil || !strings.Contains(err.Error(), "CYFR's write of the programs' folders through the image "+readerImage+" failed (exit status 2); the details are in "+logged) {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if strings.Contains(out+err.Error(), "private.fifo") || strings.Contains(out+err.Error(), "0a1b") {
@@ -79,13 +79,13 @@ func TestAFailedExtractionKeepsItsLinesInAFileBesideTheSnapshot(t *testing.T) {
 		t.Errorf("%s is %v (%v), want mode 0600", logged, info, err)
 	}
 	if _, err := readSnapshot(r.dir); err != nil {
-		t.Errorf("the snapshot no longer reads after the failed restore: %v", err)
+		t.Errorf("the backup no longer reads after the failed restore: %v", err)
 	}
 	// A second failed restore adds its lines to the same file.
 	if _, err := r.restore(false); err == nil {
 		t.Fatal("the second restore did not fail")
 	}
-	if n := strings.Count(read(t, logged), "== the stack's write of the folders programs keep"); n != 2 {
+	if n := strings.Count(read(t, logged), "== CYFR's write of the programs' folders"); n != 2 {
 		t.Errorf("%s holds %d sections after two failed restores, want 2", logged, n)
 	}
 }
@@ -110,7 +110,7 @@ func TestTheKeptLinesFileFollowsNoLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := r.restore(false)
-	if err == nil || !strings.Contains(err.Error(), "its programs' own lines could not be kept") {
+	if err == nil || !strings.Contains(err.Error(), "the details could not be saved") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if got := read(t, elsewhere); got != "another's" {
@@ -135,7 +135,7 @@ func TestAHomesPartThatDoesNotOpenLeavesTheFoldersAsTheyAre(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(part, 0o600) })
 	out, err := r.restore(false)
-	if err == nil || !strings.Contains(err.Error(), "its homes does not read (") || !strings.Contains(err.Error(), "nothing was changed") {
+	if err == nil || !strings.Contains(err.Error(), "its homes could not be read (") || !strings.Contains(err.Error(), "nothing was changed") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	r.nothingStopped()
@@ -162,7 +162,7 @@ func TestABackupRefusesAKeptBindItCannotLookFor(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(parent, 0o755) })
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "cyfr backup cannot tell whether the folder "+kept+", which holds the folders programs keep, is there (") ||
+	if err == nil || !strings.Contains(err.Error(), "cyfr backup cannot tell whether "+kept+", which holds the programs' folders, is there (") ||
 		!strings.HasSuffix(err.Error(), "; nothing was stopped or changed") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
@@ -207,7 +207,7 @@ func TestTheKeptLinesFileNeverWaitsOnAFifo(t *testing.T) {
 	}()
 	select {
 	case a := <-done:
-		if a.err == nil || !strings.Contains(a.err.Error(), "its programs' own lines could not be kept") {
+		if a.err == nil || !strings.Contains(a.err.Error(), "the details could not be saved") {
 			t.Fatalf("restore answered %v\n%s", a.err, a.out)
 		}
 	case <-time.After(30 * time.Second):
@@ -233,7 +233,7 @@ func TestTheKeptLinesFileHasOneName(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := r.restore(false)
-	if err == nil || !strings.Contains(err.Error(), "its programs' own lines could not be kept") {
+	if err == nil || !strings.Contains(err.Error(), "the details could not be saved") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if got := read(t, other); got != "another file" {
