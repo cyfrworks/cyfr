@@ -2474,8 +2474,8 @@ func (u *updater) revertScaffold(reason error) error {
 // CYFR and refuses one other than the release's: the release runs only on
 // a database its own schema built, and there is no upgrade path between
 // schemas. An answer that cannot be read refuses too, never reads as a
-// match. The refusal says how to keep this CYFR, where this cyfr is
-// not its own, before how to start over.
+// match. The refusal says that this CYFR can stay as it is, and how, where
+// this cyfr is not its own, before what starting over deletes.
 //
 // It is asked by the two commands that put this release's files over a CYFR,
 // cyfr update, first of the release it would install (goesOn), and cyfr up
@@ -2515,7 +2515,7 @@ func (u *updater) readSchema(image string) error {
 		schema, err = markedLine(output, "CYFR_SCHEMA=")
 	}
 	if err == nil && !schemaFingerprint.MatchString(schema) {
-		err = fmt.Errorf("the answer %q is no fingerprint of a database layout", schema)
+		err = fmt.Errorf("the answer %q names no database schema", schema)
 	}
 	if err != nil {
 		// What docker says passes the engine's redaction, .env's values
@@ -2526,7 +2526,7 @@ func (u *updater) readSchema(image string) error {
 			redaction = u.engine.Redactor()
 		}
 		err = redaction.Err(err)
-		return fmt.Errorf("cyfr %s could not read which layout your CYFR's database has (%v), and release %s runs only on its own; %s. Fix the cause and run 'cyfr %s' again", u.command, err, u.version, u.unchanged(nothingWasStopped), u.command)
+		return fmt.Errorf("cyfr %s could not tell whether release %s can use the database of your CYFR (%v); %s. Fix the cause and run 'cyfr %s' again", u.command, u.version, err, u.unchanged(nothingWasStopped), u.command)
 	}
 	if u.manifest == nil {
 		if err := u.fetchManifest(); err != nil {
@@ -2535,21 +2535,25 @@ func (u *updater) readSchema(image string) error {
 	}
 	u.leaving, err = markedLine(output, "CYFR_RELEASE=")
 	if schema != u.manifest.SchemaFingerprint {
-		keep := ""
+		own := u.leaving
+		stays := "on release " + own
+		if !release.IsVersion(own) {
+			own, stays = "<its release>", "as it is"
+		}
+		keep := "Nothing in your CYFR has changed, and it can stay " + stays + ": you do not have to do anything."
 		// Where this cyfr is its own there is nothing to put back.
 		if u.leaving != version.Version {
-			own := u.leaving
-			if !release.IsVersion(own) {
-				own = "<its release>"
-			}
-			keep = " To keep it, put its own cyfr command back: run '" + putBack(own) + "'"
+			again := "To have the cyfr command of your CYFR's own release again, run '" + putBack(own) + "'"
 			if release.IsVersion(u.leaving) && release.IsVersion(named) && named != u.leaving {
-				// Its own cyfr update takes the file's word and refuses.
-				keep += ", then 'cyfr up --force'"
+				// A start takes the release the files name, which is not the one that
+				// runs, and its own cyfr update takes their word and refuses.
+				again += ", then 'cyfr up --force', which replaces docker-compose.yml and Caddyfile with that release's. Copy any edits of yours first"
+			} else {
+				again = "It can still start, stop, back up and restore your CYFR. " + again
 			}
-			keep += "."
+			keep += " The cyfr command is of another release. " + again + "."
 		}
-		return fmt.Errorf("%s, so %s.\nYour CYFR works as it did.%s\nIts files are on its Files page: download the ones you want before you start over.\n%s", schemasDiffer(schema, "release "+u.version, u.manifest.SchemaFingerprint), u.unchanged(nothingWasStopped), keep, startOver(u.version))
+		return fmt.Errorf("Release %s cannot use the database of your CYFR, so %s.\n%s\n%s", u.version, u.unchanged(nothingWasStopped), keep, startOver(u.version))
 	}
 	if err != nil {
 		return fmt.Errorf("cyfr %s could not read which release your CYFR runs (%v); %s. Fix the cause and run 'cyfr %s' again", u.command, err, u.unchanged(nothingWasStopped), u.command)
@@ -2557,23 +2561,21 @@ func (u *updater) readSchema(image string) error {
 	return nil
 }
 
-// schemasDiffer is the one wording of a database another schema built than
-// the one rel, a release as a sentence names it, runs on.
-func schemasDiffer(built, rel, wants string) string {
-	return fmt.Sprintf("Your CYFR's database has the layout %s, and %s runs only on one with the layout %s. A database cannot be moved from one to the other", shortFingerprint(built), rel, shortFingerprint(wants))
-}
-
 // putBack is the command that puts release rel's cyfr in this one's place.
 func putBack(rel string) string { return "cyfr update --version " + rel }
 
-// startOver is how a person starts over on release rel.
+// startOver is what starting over on release rel deletes, what can be kept of it
+// and how it is done.
 func startOver(rel string) string {
-	return fmt.Sprintf("To start over on release %s, keeping nothing of this CYFR: run 'cyfr uninstall', delete CYFR's folder by hand (with sudo, because CYFR's containers own data/), remove the volumes it names, then install release %s with: %s | CYFR_VERSION=%s sh", rel, rel, installScript, rel)
+	return fmt.Sprintf(`Starting over on release %[1]s deletes everything in your CYFR: what is yours, and what everyone you invited has in it, their private threads and files too. Before you start over:
+- While CYFR runs, everyone can download their own files, on their Files page. Threads cannot be downloaded.
+- If you may want to go back, run 'cyfr backup', then move backups/ out of CYFR's folder: everything in that folder is deleted. A backup leads back to the release it was made on, not to release %[1]s.
+Then run 'cyfr uninstall' and the commands it prints for CYFR's folder and its volumes, and install release %[1]s with: %[2]s | CYFR_VERSION=%[1]s sh`, rel, installScript)
 }
 
 // errNothingToAsk is readRunningSchema's answer where no cyfr runs and
 // nothing stopped is to be asked.
-var errNothingToAsk = errors.New("there is no CYFR to ask for its database layout")
+var errNothingToAsk = errors.New("there is no CYFR to ask about its database")
 
 // schemaContainerName names one offline read's container; a variable so
 // a test names it.
@@ -2610,15 +2612,6 @@ var schemaDocker = func(ctx context.Context, env []string, args ...string) (stri
 
 // schemaFingerprint is a schema fingerprint as `cyfrd admin schema` prints it.
 var schemaFingerprint = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
-// shortFingerprint shortens a schema fingerprint to its first 12 hex
-// digits, for reading.
-func shortFingerprint(fingerprint string) string {
-	if len(fingerprint) > 12 {
-		return fingerprint[:12] + "…"
-	}
-	return fingerprint
-}
 
 // rosterSlot is one live slot as the roster and the offline read answer it:
 // Instance is the CYFR whose file it holds.

@@ -244,16 +244,28 @@ func administrator() (string, bool, error) {
 }
 
 // mayAdminister refuses, before anything asks, runs or is written, an
-// account outside Ubuntu's sudo and admin groups: it says what was checked
-// and shows forThem, one sudo line (rootLine), for whoever administers the
-// machine, again being the command to run once they have.
-func mayAdminister(forThem string, out io.Writer, again string) error {
+// account outside Ubuntu's sudo and admin groups (notAdministrator), with the one
+// sudo line (rootLine) of commands, and of the profile's load where withProfile.
+func mayAdminister(commands []string, withProfile bool, out io.Writer, again string) error {
 	account, administers, err := administrator()
 	if err != nil || administers {
 		return err
 	}
-	fmt.Fprintf(out, "Your account, %s, is not in the sudo or admin group, so cyfr cannot run commands as root. Ask an administrator of this machine to run this:\n", account)
-	fmt.Fprintf(out, "  %s\n", forThem)
+	return notAdministrator(out, account, rootLine(commands, withProfile), withProfile, again)
+}
+
+// notAdministrator refuses account, which is outside Ubuntu's sudo and admin
+// groups: it says what was checked and shows forThem, one line for whoever
+// administers the machine, again being the command to run once they have. A line
+// that runs cyfr (loadAppArmor) runs their own, which they are told to install: this
+// account's is in its own home, which they may not reach, and is no file that root
+// takes a profile from.
+func notAdministrator(out io.Writer, account, forThem string, runsCyfr bool, again string) error {
+	theirs := ""
+	if runsCyfr {
+		theirs = "install the cyfr command for their own account, then "
+	}
+	fmt.Fprintf(out, "Your account, %s, is not in the sudo or admin group, so cyfr cannot run commands as root. Ask an administrator of this machine to %srun this:\n  %s\n", account, theirs, forThem)
 	return fmt.Errorf("Nothing was changed. Run `%s` again afterwards", again)
 }
 
@@ -564,7 +576,7 @@ func installRequirements(ctx context.Context, out io.Writer, account string, com
 		about = "These commands install what is missing, as root. The last two read the profile from the cyfr command:"
 		interrupted = "Interrupted; neither Docker nor the AppArmor profile was installed, so nothing was changed."
 	}
-	if err := mayAdminister(rootLine(commands, profile), out, again); err != nil {
+	if err := mayAdminister(commands, profile, out, again); err != nil {
 		return err
 	}
 	defer machine.forget()

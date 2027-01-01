@@ -945,21 +945,33 @@ func startsWith(svc *yaml.Node, profiles []string) bool {
 // ask prompts on out (askedAt) and reads a line from r: def answers an empty line,
 // and a line that Enter does not end, cut off by the end of the input or a
 // failed read, is no answer, "";
-// ctx's error once ctx ends before a line arrives. Main's handler catches
-// Ctrl-C, so a read of the terminal never ends on it, nor can it be
+// ctx's error once ctx ends before a line arrives. Without Enter the question's
+// line is ended here, so that what is said next begins one of its own. Main's
+// handler catches Ctrl-C, so a read of the terminal never ends on it, nor can it be
 // cancelled: the read runs in a goroutine of its own, which the process's
 // exit ends, and the question ends with ctx.
 func ask(ctx context.Context, r *bufio.Reader, out io.Writer, question, def string) (string, error) {
 	at, done := askedAt(out)
+	defer done()
 	askQuestion(at, question, def)
-	done()
-	answered := make(chan string, 1)
-	go func() { answered <- readAnswer(r, def) }()
+	type reading struct {
+		line string
+		err  error
+	}
+	read := make(chan reading, 1)
+	go func() {
+		line, err := r.ReadString('\n')
+		read <- reading{line, err}
+	}()
 	select {
-	case answer := <-answered:
-		return answer, nil
+	case it := <-read:
+		if it.err != nil {
+			fmt.Fprintln(at)
+			return "", nil
+		}
+		return cmp.Or(strings.TrimSpace(it.line), def), nil
 	case <-ctx.Done():
-		fmt.Fprintln(out)
+		fmt.Fprintln(at)
 		return "", ctx.Err()
 	}
 }
@@ -992,15 +1004,6 @@ func askQuestion(out io.Writer, question, def string) {
 	} else {
 		fmt.Fprintf(out, "%s: ", question)
 	}
-}
-
-// readAnswer reads ask's answer from r.
-func readAnswer(r *bufio.Reader, def string) string {
-	line, err := r.ReadString('\n')
-	if err != nil {
-		return ""
-	}
-	return cmp.Or(strings.TrimSpace(line), def)
 }
 
 var upCmd = &cobra.Command{
