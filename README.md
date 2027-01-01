@@ -190,7 +190,7 @@ It is CYFR's if it says `Verified OK`, and then the name of your file and `OK`. 
 - **Ubuntu:** open it, and press **Install** twice. App Center says of every package from a file "Unknown publisher", "Potentially unsafe", and that it "may threaten your system and personal data".
 - **Debian,** or Ubuntu's terminal: `sudo apt install ~/Downloads/CYFR-*.deb`
 - **Fedora:** `sudo dnf install ~/Downloads/CYFR-*.rpm`
-- **Windows:** open it. It says "Windows protected your PC": press **More info** and **Run anyway**. Where there is no **Run anyway**, leave the protection on and use CYFR in your browser.
+- **Windows:** open it. It says "Windows protected your PC": press **More info** and **Run anyway**. Where there is no **Run anyway**, leave the protection on and use CYFR in your browser. A few computers with Windows 10 have no Microsoft Edge WebView2, which the app needs: the installer then says so and opens Microsoft's page. Install it from there, come back, and press **Retry**.
 
 ### Sign in
 
@@ -231,7 +231,7 @@ It sends no usage data and no crash reports, and it does not start with your com
 | System | It installs | It keeps for you |
 |---|---|---|
 | macOS | `CYFR.app`, where you drag it | `~/Library/Application Support/run.cyfr.app`, with its key, which only this Mac can open |
-| Windows | `%LOCALAPPDATA%\CYFR`, shortcuts in the start menu and on the desktop, and its entries in your part of the registry. It needs no administrator. Where WebView2 is missing, it installs that from Microsoft | `%LOCALAPPDATA%\run.cyfr.app`, with its key, sealed by the computer's TPM chip if it has one |
+| Windows | `%LOCALAPPDATA%\CYFR`, shortcuts in the start menu and on the desktop, and its entries in your part of the registry. It needs no administrator | `%LOCALAPPDATA%\run.cyfr.app`, with its key, sealed by the computer's TPM chip if it has one |
 | Linux | `/usr/bin/prism`, an entry in the menu, and `/usr/share/polkit-1/actions/run.cyfr.app.policy`. On Ubuntu and Debian also `/etc/apparmor.d/run.cyfr.app` | `~/.local/share/run.cyfr.app`, and its key in your keyring, as "CYFR: the key of this device" |
 
 - **Links that begin with `run.cyfr.app:`** open the app. By them your browser brings you back to it, as after a sign-in.
