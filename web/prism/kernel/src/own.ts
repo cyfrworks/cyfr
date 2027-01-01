@@ -175,7 +175,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   /** What a device calls itself since its person let it in by the name it has here. */
   const since = (now: unknown) => {
     const seen = typeof now === "string" ? titled(now) : undefined;
-    return seen === undefined ? "" : `, calls itself ${quoted(seen)},`;
+    return seen === undefined ? "" : `, calls itself now ${quoted(seen)},`;
   };
   const listedIn = (answer: Outcome) => ("ok" in answer && isObject(answer.ok) && isObject(answer.ok.listed) && Array.isArray(answer.ok.listed.sessions) ? answer.ok.listed.sessions.filter(isObject) : undefined);
   const listed = listedIn(signedIn);

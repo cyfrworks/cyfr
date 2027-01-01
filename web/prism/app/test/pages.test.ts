@@ -514,7 +514,7 @@ test("what a paired device calls itself now is said between marks, and one that 
   const device = (nth: number, calls_itself?: string) => ({ device: `k${nth}`, name: `Laptop ${nth}`, state: "admitted", at: 1, here_at: 1, ...(calls_itself === undefined ? {} : { calls_itself }) });
   const { ground: on } = await ground({ "session.list": { listed: { more: false, sessions: [], devices: [device(1, ENDS), device(2, "\u200b"), device(3)] } } });
   const rows = (await shown(settings(on, "devices"))).classed("row").map(({ textContent }) => textContent);
-  assert.deepEqual(rows.slice(0, 3).map((row) => /Calls itself .*”/.exec(row)?.[0]), [`Calls itself ${SAID}`, undefined, undefined]);
+  assert.deepEqual(rows.slice(0, 3).map((row) => /Calls itself now .*”/.exec(row)?.[0]), [`Calls itself now ${SAID}`, undefined, undefined]);
 });
 
 test("of two paired devices of one name one is said to be this computer, and each when it came and was last here", async () => {
