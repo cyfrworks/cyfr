@@ -7,6 +7,7 @@
 // browser's host hands over one port; a native host offers one command and
 // one channel (`host/tauri.ts`). The messages are the same on both.
 
+import { isByLink } from "../../shared/src/address.ts";
 import type { Refusal, Saved } from "./kernel.ts";
 import { SECTIONS } from "./places.ts";
 
@@ -23,8 +24,8 @@ export interface Home {
   state: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out";
 }
 
-/** Whether a browser has a way to the home at `origin`: not to one under the name that only its private link leads to (`prima::link::is_private_host`). */
-export const isBrowsed = (origin: string): boolean => origin !== "" && !/^h-[a-z2-7]{26}\.localhost$/.test(new URL(origin).hostname);
+/** Whether a browser has a way to the home at `origin`: not to one under the name that only its private link leads to. */
+export const isBrowsed = (origin: string): boolean => origin !== "" && !isByLink(origin);
 
 export type ToHost =
   | { t: "op"; id: number; op: string; args: object; idem: string }

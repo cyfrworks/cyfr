@@ -8,12 +8,13 @@
 // where its person has to sign.
 
 import type { Guard } from "./guard.ts";
-import { type Home, readList } from "./home.ts";
+import { type Home, readList, readWays } from "./home.ts";
 import { el } from "./dom.ts";
 import { type Filled, FormDialog, field, hidden, line, told } from "./form.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
 import { AT_WORK, type Asked, DONE_BEFORE, DONE_ELSEWHERE, NOT_COPIED, OVER, PUBLISHED, SHOWN_NO_MORE, type Outcome, cardOf, undone, unreadable } from "./outcome.ts";
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
+import { isByLink } from "../../shared/src/address.ts";
 import { misdirected } from "../../shared/src/destinations.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
 import { type Choice, type Names, type Sits, apart, called as calledHere, lendable, quoted, sharedThreads } from "../../shared/src/names.ts";
@@ -39,19 +40,24 @@ const KINDS: Record<Credential["kind"] | "oauth", [label: string, methods?: stri
   oauth_client: ["Client at a provider, for everyone here"],
 };
 
-/** What becomes of a credential of each kind at a home, as the card that is signed for it says it too. `seen` is whether code may see a key. */
-function becomes(of: keyof typeof KINDS, seen: boolean, { origin }: Home): string {
+/** What is said of a provider where it has no address to send a browser back to. */
+const NO_WAY_BACK = "A provider sends the browser back to this CYFR, which has no address that one opens. “cyfr access browser” gives it one.";
+/** And of a script or a chat app, which has none to write to. */
+const NO_ADDRESS = "This CYFR has no address that a script or a chat app reaches. “cyfr access browser” gives it one.";
+
+/** What becomes of a credential of each kind at a home, as the card that is signed for it says it too. `seen` is whether code may see a key, and `at` where a browser opens the home: undefined where none does, and null until the home has said it. */
+function becomes(of: keyof typeof KINDS, seen: boolean, at: string | undefined | null): string {
   switch (of) {
     case "bundle":
       return "It is for code to see. Code that you allow on a card can send it anywhere it may reach. CYFR sends it nowhere itself.";
     case "signing":
       return "CYFR compares signatures with it and sends it nowhere. Nobody can read it back.";
     case "oauth":
-      return "You sign in at the provider. What it allows is used at the addresses you name. The card shows where its tokens come from.";
+      return `You sign in at the provider. What it allows is used at the addresses you name. The card shows where its tokens come from.${at === undefined ? ` ${NO_WAY_BACK}` : ""}`;
     case "registry":
       return "CYFR sends it to the registry you name and nowhere else. One that only gets entries goes with GET and HEAD. A publishing key, which a registry makes for one namespace, goes with POST and PUT too: tick that below. Nobody can read it back.";
     case "oauth_client":
-      return `Everyone in this CYFR connects their accounts at this provider with it. Only an administrator stores one. Give the provider this address to send people back to: ${origin}/auth/oauth/callback`;
+      return `Everyone in this CYFR connects their accounts at this provider with it. Only an administrator stores one.${at === undefined ? ` ${NO_WAY_BACK}` : at === null ? "" : ` Give the provider this address to send people back to: ${at}/auth/oauth/callback`}`;
     default:
       return seen
         ? "CYFR sends it to the addresses you name. Code that you allow on a card sees it, and can send it anywhere it may reach."
@@ -181,8 +187,11 @@ const ONE = "It lets in one person: whoever signs in with it first. Anyone who h
 const NOT_BACK = "Whoever was removed does not come back by it: press “Let back in” at their name, under People.";
 /** Whether `host` leads whoever opens it to their own computer: `localhost` and every name under it, that of a private link too, and the loopback addresses. */
 const isOwn = (host: string): boolean => host === "localhost" || host.endsWith(".localhost") || /^127(\.\d+){3}$/.test(host) || host === "[::1]";
-/** That, wherever an invitation is made or shown at such an address. */
-const warned = ({ origin }: Home): HTMLElement[] => (isOwn(new URL(origin).hostname) ? [el("p", { class: "warning" }, LOCAL)] : []);
+/** That, where an invitation is made or shown whose link leads there. */
+const LEADS_HOME = (): HTMLElement => el("p", { class: "warning" }, LOCAL);
+/** Where the link of an invitation opens that is no address of everybody's. */
+const BY_APP = "It opens in the CYFR app. Whoever does not have that yet is told there where to get it.";
+const BY_NETWORK = "It opens only for people in the Tailscale network this CYFR is in.";
 /** What the forms have of the page they are in. */
 export interface Host {
   /** Takes the application down, so that nothing of it is there while a secret is typed. */
@@ -237,6 +246,25 @@ export class Forms extends FormDialog {
       this.frees();
     }
     return outcome;
+  }
+
+  /** Tells `says` the address at which whoever is not in the app reaches the home, or that there is none: at once where this page is at it, and where the app came by the private link once the home has said it. */
+  #address(says: (at: string | undefined) => void): void {
+    const { origin } = this.home;
+    if (!isByLink(origin)) return says(origin);
+    void readWays(this.home).then((ways) => says(ways?.browser ?? ways?.network));
+  }
+
+  /** What a script or a chat app is given, each by its name: a word, or what is made of the home's address. */
+  #given(rows: readonly (readonly [name: string, value: string | ((at: string) => string)])[]): HTMLElement[] {
+    const [list, none] = [el("dl"), el("p", { class: "warning", hidden: "" }, NO_ADDRESS)];
+    const draws = (at?: string) => list.replaceChildren(...rows.flatMap(([name, value]) => (typeof value === "string" ? [el("dt", {}, name), el("dd", {}, value)] : at ? [el("dt", {}, name), el("dd", {}, value(at))] : [])));
+    draws();
+    this.#address((at) => {
+      draws(at);
+      none.hidden = at !== undefined;
+    });
+    return [list, none];
   }
 
   /** Something of the kernel's may have gone: what waited for that is said. */
@@ -307,7 +335,12 @@ export class Forms extends FormDialog {
     const more = this.guard.button("Add another", another, {}, "nothing");
     const rest = el("div");
     const chosen = () => held?.kind ?? (kind.value as keyof typeof KINDS);
-    const says = () => void (note.textContent = becomes(chosen(), seen.checked, this.home));
+    let back: string | undefined | null = null;
+    const says = () => void (note.textContent = becomes(chosen(), seen.checked, back));
+    this.#address((at) => {
+      back = at;
+      says();
+    });
     /** Why what is typed is no place for it in a request, or nothing. */
     const noPlace = () => (isPlaced(chosen()) ? misplaced(placementOf(placement.value), chosen()) : undefined);
     /** The place that fits what is typed so far, until its person says one: then why that is none, as they type it. */
@@ -604,14 +637,13 @@ export class Forms extends FormDialog {
       if (outcome.refusal.reason === OVER || outcome.refusal.reason === DONE_ELSEWHERE) return void this.ask(outcome.refusal.message, "", []);
       return void this.ask(...undone(outcome.refusal), first, undefined, { next: isLost && anew ? ["Start again", anew] : undefined });
     }
-    const { origin } = this.home;
     const [given = {}] = isObject(outcome.ok) ? Object.values(outcome.ok).filter(isObject) : [];
     if (asked?.op === "vault.authorize") {
       const url = String(given.url);
       if (!URL.canParse(url) || new URL(url).protocol !== "https:") return this.done(asked, { refusal: unreadable() });
       return void this.ask(`Sign in at ${asked.args.provider}`, `Allow there what you asked for, at ${new URL(url).host}. You come back here after it.`, [], undefined, { next: ["Continue", () => this.home.visit(url)] });
     }
-    if (asked?.op === "invitation.create" && typeof given.code === "string") return this.#invited(given.code, given.expires_at);
+    if (asked?.op === "invitation.create" && typeof given.code === "string") return this.#invited(given.code, given.expires_at, isObject(given.links) ? given.links : {});
     const said: Record<string, [title: string, what: unknown]> = {
       "vault.put": ["Stored", asked?.args.name],
       "share.create": ["Shared", "It can be used from now on. What you share is listed in Settings under Shares, and you can end it there."],
@@ -625,13 +657,13 @@ export class Forms extends FormDialog {
     const posts = word
       ? [
           el("p", {}, "First give the chat app these two. They are shown once."),
-          el("dl", {}, el("dt", {}, "Address"), el("dd", {}, `${origin}/chat/${asked?.args.platform}/${channel}`), el("dt", {}, "Verify token"), el("dd", {}, String(word))),
+          ...this.#given([["Address", (at) => `${at}/chat/${asked?.args.platform}/${channel}`], ["Verify token", String(word)]]),
         ]
       : token
         ? [
             el("p", {}, LETS),
             el("p", {}, "What it writes, and your Aqua's answer, stand in your Daily thread of today. CYFR's README has a script that asks and hears the answer, under “A script of yours”."),
-            el("dl", {}, el("dt", {}, "Writes to"), el("dd", {}, `${origin}/api/v2/call/message.send`), el("dt", {}, "Hears at"), el("dd", {}, `${origin.replace("http", "ws")}/sync`)),
+            ...this.#given([["Writes to", (at) => `${at}/api/v2/call/message.send`], ["Hears at", (at) => `${at.replace("http", "ws")}/sync`]]),
           ]
         : asked?.op === "channel.pair" && Number.isSafeInteger(until)
           ? [el("p", {}, `It works for ten minutes, until ${new Date(until as number).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.`)]
@@ -648,19 +680,25 @@ export class Forms extends FormDialog {
     }];
   }
 
-  /** Shows an invitation's link, once: with what limits it, and a key that copies it. */
-  #invited(code: string, until: unknown): void {
-    const link = `${this.home.origin}/invite#${code}`;
+  /** Shows an invitation's link, once: with what limits it, and a key that copies it. Of the `links` the home has for it, it is the one that most people open: an address of everybody's, then the private link, then an address in its operator's own network. A home that has none is reached from its own computer alone. */
+  #invited(code: string, until: unknown, links: Record<string, unknown>): void {
+    const { browser, app, network } = links;
+    const [given, where] = browser ? [browser, []] : app ? [app, [el("p", {}, BY_APP)]] : network ? [network, [el("p", {}, BY_NETWORK)]] : [undefined, isOwn(new URL(this.home.origin).hostname) ? [LEADS_HOME()] : []];
+    const link = String(given ?? `${this.home.origin}/invite#${code}`);
     const day = Number.isSafeInteger(until) ? ` It works until ${new Date(until as number).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}.` : "";
-    void this.ask("Send them this link", "It is shown once.", [el("p", { class: "link" }, link), el("p", {}, `${ONE}${day}`), ...warned(this.home)], undefined, { next: this.#copies(link) });
+    void this.ask("Send them this link", "It is shown once.", [el("p", { class: "link" }, link), el("p", {}, `${ONE}${day}`), ...where], undefined, { next: this.#copies(link) });
   }
 
   /** Asks who an invitation is for, and says its link once. */
   async invite(): Promise<void> {
     const label = el("input", { required: "", maxlength: "80", autocomplete: "off" });
+    // At an address that leads to one's own computer, the home says whether it has another.
+    const warning = LEADS_HOME();
+    warning.hidden = true;
+    if (isOwn(new URL(this.home.origin).hostname)) void readWays(this.home).then((ways) => void (warning.hidden = ways !== undefined && (ways.app || ways.browser !== undefined || ways.network !== undefined)));
     let invited: Outcome | undefined;
     const send = async (live: () => boolean) => (invited = await this.does("invitation.create", { label: label.value.trim() }, live));
-    const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE} ${NOT_BACK}`, [field("Who it is for", label), ...warned(this.home)], send);
+    const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE} ${NOT_BACK}`, [field("Who it is for", label), warning], send);
     if (state === "done" && invited) this.done({ op: "invitation.create", args: {}, idem: "" }, invited);
   }
 }
