@@ -10,7 +10,6 @@
 
 import assert from "node:assert/strict";
 
-import { SAYS } from "./pages.mjs";
 import { until } from "./waits.mjs";
 import { run } from "../slice-proof/stack.mjs";
 
@@ -58,13 +57,13 @@ export async function x11({ name, root, ada, text, hand, notices, unit, locker: 
     }),
     /**
      * Chrome hands on no press where the desktop is X11's, so the app is not in
-     * front as its link comes, and its person hears from the desktop that it is
-     * ready, beside the `before` notices there were. They go there, as by a
+     * front as its link comes, and its person hears from the desktop what
+     * `tells`, beside the `before` notices there were. They go there, as by a
      * desktop's list of windows, and the notice goes.
      */
-    async comesBack(before) {
+    async comesBack(before, tells) {
       const ready = await until("a notice that the app is ready", async () => (await notices.told()).gives[before]);
-      assert.deepEqual([ready.title, ready.text], ["CYFR", SAYS.ready]);
+      assert.deepEqual([ready.title, ready.text], ["CYFR", tells]);
       await screen.activates();
       await until("that notice gone", async () => (await notices.told()).takes.includes(ready.number));
     },

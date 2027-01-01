@@ -185,6 +185,7 @@ fn page_of(json: &Json) -> Page {
                 accounts: string(&json["accounts"]),
                 account: json.get("account").map(account),
                 others: json.get("others").is_some(),
+                offered: json.get("offered").is_some(),
             },
             "waiting" => SignInPage::Waiting {
                 accounts: string(&json["accounts"]),
@@ -513,7 +514,7 @@ struct Desk {
     /// The last thing a form asked for.
     asked: Option<Asked>,
     /// The last card that was to be settled, and the last prompt.
-    settling: Option<CardId>,
+    settling: Option<(Home, CardId)>,
     prompt: Option<CardFace>,
 }
 
@@ -602,7 +603,7 @@ impl Desk {
                 Act::Open(_) => continue,
                 Act::Tell(told) => json!({"tell": self.told(&told)}),
                 Act::Settle(settle) => {
-                    self.settling = Some(settle.card);
+                    self.settling = Some((settle.home.clone(), settle.card));
                     json!({"settle": settle_json(&settle)})
                 }
                 Act::Prompt(face) => {
@@ -752,8 +753,8 @@ impl Desk {
             }
             ("says", _) => self.says(step),
             ("settled", with) => {
-                let card = self.settling.expect("a card was to be settled");
-                self.surface.settled(card, came(with), now)
+                let (home, card) = self.settling.as_ref().expect("a card was to be settled");
+                self.surface.settled(home, *card, came(with), now)
             }
             ("finished", with) => match came(with) {
                 Ok(()) => self.surface.close(self.number, now),

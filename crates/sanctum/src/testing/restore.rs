@@ -151,6 +151,7 @@ fn new_card(at: u8, athanor: AthanorId, state: CardState) -> CardRow {
         seq: 0,
         asked_of: None,
         kept_from: None,
+        put_away: Vec::new(),
         answered_on: None,
     }
 }
@@ -455,6 +456,7 @@ fn things(
             state,
             suspended: at == 4,
             at: 2,
+            here_at: 2,
             ended_by: None,
         })?;
     }

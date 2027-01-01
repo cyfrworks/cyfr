@@ -74,8 +74,10 @@
 #                by themselves, and the connection that had gone by the relay
 #                goes on or is closed, and does not stall
 #   changed      cyfr access link rotate: the computer that is connected hears the
-#                new link before the old one ends, and the command says how many
-#                did and how many were off; the old link leads nowhere, and by the
+#                new link before the old one ends and says that it has it, and the
+#                command says how many do and how many were off, the one among them
+#                that stopped a moment before and that the home still has a channel
+#                of; the old link leads nowhere, and by the
 #                new one each computer is let in as it was, by the same name of the
 #                home and the same key of its own, and nobody has to answer for it
 #   direct       the routers changed for ones that keep a port, as most at home
@@ -722,18 +724,27 @@ both_used
 step "changed: whoever is connected hears the new link first, each computer stays let in by it, and the old one leads nowhere"
 does "$NEAR" bob follow >"$WORK/follow.out" &
 follows=$!
+does "$FAR" alice follow >"$WORK/stops.out" 2>&1 &
+stops=$!
 is_following() { grep -q follows "$WORK/follow.out" || ! kill -0 "$follows" 2>/dev/null; }
 await "bob's device to stand and hear how the home is reached" 60 is_following
+is_standing() { grep -q follows "$WORK/stops.out" || ! kill -0 "$stops" 2>/dev/null; }
+await "alice's device to stand and hear it" 60 is_standing
+kill -0 "$stops" 2>/dev/null || fail "alice's device does not stand: $(tail -n 5 "$WORK/stops.out")"
+# Her computer stops as if it was switched off, and its channel is not closed.
+docker pause "$FAR" >/dev/null || fail "alice's computer was not stopped"
 cyfr_cli access link rotate --yes </dev/null >"$WORK/rotate.log" 2>&1 || fail "cyfr access link rotate failed: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/rotate.log" | tail -n 30)"
 another_link() { local now; now="$(held_link)" && [ -n "$now" ] && [ "$now" != "$link" ]; }
 await "cyfrd to hold another link" 90 another_link
 link="$(held_link)"
+docker unpause "$FAR" >/dev/null || fail "alice's computer did not go on"
+wait "$stops" || true
 wait "$follows" || fail "bob's device was told no new link"
 [ "$(json "$(tail -n 1 "$WORK/follow.out")" link)" = "$link" ] || fail "bob's device was told another link than the one the home has now"
 for says in "1 computer has the new link." "1 computer was off and has no other way to CYFR: open the new link in the CYFR app there."; do
   grep -qxF -- "$says" "$WORK/rotate.log" || fail "cyfr access link rotate does not say: $says"
 done
-ok "bob's device, which was connected, heard the new link before the old one ended, and the command says so, and that alice's was off"
+ok "bob's device, which was connected, has the new link before the old one ended, and the command says so, and that alice's, which stopped a moment before, was off"
 both unlisted
 was="$HOSTPORT"
 tunnel_host "$link"

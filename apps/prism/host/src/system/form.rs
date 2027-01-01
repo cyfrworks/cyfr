@@ -25,6 +25,9 @@ pub const MAX_FORM_CALLS: usize = 32;
 /// The operation whose answer names a provider's page.
 pub(crate) const AUTHORIZE: &str = "vault.authorize";
 
+/// The operation that shuts a device of its person's out of a home.
+pub(crate) const REMOVE: &str = "pairing.remove";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Form {
@@ -68,10 +71,13 @@ impl Form {
                 "athanor.get",
                 "channel.list",
                 "channel.update",
+                "door.expect",
+                "door.list",
                 "feed.list",
                 "invitation.create",
+                "pairing.expect",
                 "pairing.refuse",
-                "pairing.remove",
+                REMOVE,
                 "pairing.waiting",
                 "schedule.list",
                 "session.end",

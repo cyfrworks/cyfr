@@ -48,7 +48,8 @@ export const SAYS = {
   asks: "Your CYFR is asking you something.",
   notFinished: "Account not connected",
   // Notices, which say no more than this.
-  ready: "CYFR has something to tell you.",
+  word: "CYFR has something to tell you.",
+  ready: "CYFR is ready.",
   answered: "New message.",
   // An update.
   update: "Update to CYFR ",

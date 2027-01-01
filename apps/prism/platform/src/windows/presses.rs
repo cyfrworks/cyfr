@@ -11,7 +11,7 @@ use std::cell::Cell;
 use std::io;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetAsyncKeyState};
 use windows::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
     RIDEV_INPUTSINK, RIDEV_REMOVE, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
@@ -30,6 +30,9 @@ const PRESSING: [u16; 2] = [0x0D, 0x20];
 
 thread_local! {
     static TELLS: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
+    /// The key that went down last, until it comes up. One that is held says
+    /// again and again that it goes down, and is one press.
+    static DOWN: Cell<Option<u16>> = const { Cell::new(None) };
 }
 
 /// Has `tells` called each time that a person presses in the program's own
@@ -70,7 +73,8 @@ unsafe extern "system" fn hears(
             false
         }
         WM_PARENTNOTIFY => [WM_LBUTTONDOWN, WM_POINTERDOWN].contains(&what),
-        // It says too whether the key was this program's.
+        // It says too whether the key was this program's. One that was typed in
+        // another is passed over, and it is not looked at which it is.
         WM_INPUT => what == RIM_INPUT && is_pressing(HRAWINPUT(of.0 as _)),
         WM_NCDESTROY => {
             // SAFETY: it is this thread's window, and is there until it returns.
@@ -87,10 +91,15 @@ unsafe extern "system" fn hears(
 }
 
 /// Has the keyboard tell `window` of each key, or no window any more. It is
-/// asked for while that window is the program's active one: then it is in front,
-/// or about to be.
+/// asked for while that window is the program's active one. Such a one may stand
+/// behind another program, and is told of what is typed there as well (`hears`).
 #[expect(unsafe_code, reason = "Win32 is C")]
 fn asks_for_keys(window: Option<HWND>) {
+    // What is held as the window comes was pressed elsewhere. The highest bit
+    // says that a key is down.
+    // SAFETY: it only looks.
+    let is_down = |key: &u16| unsafe { GetAsyncKeyState((*key).into()) } < 0;
+    DOWN.set(PRESSING.into_iter().find(is_down));
     let keyboard = RAWINPUTDEVICE {
         usUsagePage: 1,
         usUsage: 6,
@@ -106,7 +115,8 @@ fn asks_for_keys(window: Option<HWND>) {
     let _ = unsafe { RegisterRawInputDevices(&[keyboard], size_of::<RAWINPUTDEVICE>() as u32) };
 }
 
-/// Whether what the keyboard says at `said` is one of `PRESSING` going down.
+/// Whether what the keyboard says at `said` is one of `PRESSING` going down, and
+/// was not down before.
 #[expect(unsafe_code, reason = "Win32 is C")]
 fn is_pressing(said: HRAWINPUT) -> bool {
     let mut one = RAWINPUT::default();
@@ -122,5 +132,12 @@ fn is_pressing(said: HRAWINPUT) -> bool {
     // SAFETY: it is a keyboard's, by its head.
     let key = unsafe { one.data.keyboard };
     // The lowest bit says that it came up.
-    key.Flags & 1 == 0 && PRESSING.contains(&key.VKey)
+    if key.Flags & 1 == 1 {
+        if DOWN.get() == Some(key.VKey) {
+            DOWN.take();
+        }
+        return false;
+    }
+    let is_held = DOWN.replace(Some(key.VKey)) == Some(key.VKey);
+    !is_held && PRESSING.contains(&key.VKey)
 }

@@ -79,8 +79,8 @@ const whose = watched(desk, ["home.test", "work.test", ACCOUNTS]);
 /** Whether the app has a window before its person that is called `title`. */
 const isCalled = async (title) => (await desk.shows()).split("\n").includes(`frame: ${title}`);
 
-/** Signs in from where the app asks for it, by the passkey `held`, until the app shows `then`. Returns the passkey as it is after that. */
-async function signsIn(held, then) {
+/** Signs in from where the app asks for it, by the passkey `held`, until the app shows `then`, as the desktop `tells` whoever is at the browser. Returns the passkey as it is after that. */
+async function signsIn(held, then, tells) {
   await app.signsIn();
   const DEVICE = at("/account/device");
   const { page, passkeys } = await desk.signsIn(DEVICE, held);
@@ -92,7 +92,7 @@ async function signsIn(held, then) {
   const written = await page.call(DEVICE, () => document.documentElement.outerHTML + location.href + JSON.stringify({ ...localStorage }));
   assert.doesNotMatch(written, /signature|client_data|run\.cyfr\.app/, "what was signed stands nowhere in the browser's page");
   const after = await passkeys();
-  await desk.comesBack(page, DEVICE);
+  await desk.comesBack(page, tells);
   await desk.sees(then);
   // The next sign-in has a page of its own at the same address.
   await page.goto("about:blank");
@@ -105,7 +105,7 @@ async function signsOut(host, held) {
   await until("the home's window gone", async () => !(await desk.shows()).includes(host));
   await desk.picture("signed-out");
   await desk.opens();
-  await signsIn(held, SAYS.live(host));
+  await signsIn(held, SAYS.live(host), SAYS.ready);
   await desk.picture("signed-in-again");
   said("signed out with a home open, the app asks its person to sign in, which a start of it leads to, and is at that home again once they have");
 }
@@ -150,7 +150,7 @@ async function slice() {
   await desk.sees(SAYS.signIn);
   await desk.picture("asks-to-sign-in");
   said("the app opens and asks its person to sign in");
-  const again = await signsIn(held, SAYS.first);
+  const again = await signsIn(held, SAYS.first, SAYS.word);
   assert.match(await desk.shows(), SAYS.signedIn(NAME));
   await desk.picture("add-a-cyfr");
   said("one touch later the browser hands what was signed to the app, which writes it and says whose account it is, over the page that adds a home");

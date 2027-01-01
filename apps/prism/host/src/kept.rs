@@ -266,6 +266,9 @@ pub struct Kept {
     pub stays: Option<bool>,
     /// Where they were told last that it is seen then, if they ever were.
     pub told_stays: Option<Seen>,
+    /// Whether the app came to be of this account and its person has opened none
+    /// of the homes yet that were kept for it. None is gone to before.
+    pub unopened: bool,
     homes: Vec<KeptHome>,
 }
 
@@ -290,6 +293,7 @@ impl Kept {
                 "hushed",
                 "stays",
                 "told_stays",
+                "unopened",
             ],
         )?;
         fields.need("v", |it| (it.as_integer()? == VERSION).then_some(()))?;
@@ -307,6 +311,7 @@ impl Kept {
             hushed: fields.may("hushed", Value::as_bool)?.unwrap_or_default(),
             stays: fields.may("stays", Value::as_bool)?,
             told_stays: fields.may("told_stays", |it| Seen::named(it.as_text()?))?,
+            unopened: fields.may("unopened", Value::as_bool)?.unwrap_or_default(),
             homes: Vec::new(),
         };
         for home in fields.need("homes", Value::as_list)? {
@@ -355,6 +360,9 @@ impl Kept {
         }
         if let Some(seen) = self.told_stays {
             members.insert("told_stays".to_owned(), seen.name().into());
+        }
+        if self.unopened {
+            members.insert("unopened".to_owned(), Value::Bool(true));
         }
         json::write(&Value::Object(members))
     }
@@ -421,6 +429,7 @@ impl Kept {
     pub fn leave_account(&mut self) {
         if let Some(account) = self.account.take() {
             self.begun.clear();
+            self.unopened = false;
             self.retain(|it| it.account != account.identifier);
         }
     }

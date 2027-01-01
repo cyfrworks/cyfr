@@ -5,12 +5,14 @@ package cmd
 
 import (
 	"cmp"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"strings"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/link"
 )
 
 // setupNext is how the first person of the CYFR at head, whose words are
@@ -19,8 +21,39 @@ import (
 // with what brings that to the person's own (tunnelled), and at its browser
 // address beside it where it has one: that one may not answer yet, as a proxy
 // of theirs that is still to serve it. On this computer it is at its browser
-// address, or at the one here where it has none.
-func setupNext(out io.Writer, head access.Head, words access.Words) string {
+// address, or at the one here where it has none. app is how it is done in the
+// CYFR app (setupInApp), which comes first; "" where the private link is off.
+func setupNext(out io.Writer, head access.Head, words access.Words, app string) string {
+	return beforeBrowser(app) + setupInBrowser(out, head, words)
+}
+
+// beforeBrowser is app, how something is done in the CYFR app, with what leads
+// from it to how a browser does it; "" for no app.
+func beforeBrowser(app string) string {
+	if app == "" {
+		return ""
+	}
+	return app + "\n\nOr, in a browser:\n"
+}
+
+// setupInApp is how the CYFR app, on any computer, is brought to do what the
+// setup link this run holds is for, by the private link l, as readyLink
+// answered it with err. Whoever has that text gets in from anywhere, so it
+// ends by itself, and is said to be a key.
+func setupInApp(l link.Link, err error, to string) string {
+	if err != nil {
+		return fmt.Sprintf("CYFR's private link is not ready yet (%v), so there is no setup link for the CYFR app. `cyfr setup-link` makes one once `cyfr access link show` prints the link.", err)
+	}
+	l.Role, l.Secret = link.Setup, setupMinted
+	return "In the CYFR app, on any computer, paste this under Add a CYFR to " + to + ":\n\n" + l.String() +
+		"\n\nIt is a key: whoever uses it first administers this CYFR, from anywhere. It is good for an hour.\nThe app: " + appPage
+}
+
+// appPage is where a person gets the CYFR app.
+const appPage = "https://github.com/cyfrworks/cyfr#the-cyfr-app"
+
+// setupInBrowser is setupNext in a browser alone.
+func setupInBrowser(out io.Writer, head access.Head, words access.Words) string {
 	if words.Browser == "" {
 		return setupHere(out, words)
 	}
@@ -43,11 +76,12 @@ func setupHere(out io.Writer, words access.Words) string {
 }
 
 // setupHereAlone is setupHere for a CYFR that started on this computer alone,
-// its tailnet not ready to serve it: the setup link here, which opens, and
-// what makes the one there once it does. Whatever kept it says what to do for
+// its tailnet not ready to serve it: how the CYFR app does it, which the
+// private link leads here all the same (app, as in setupNext), the setup link
+// here, which opens, and what makes the one there once it does. Whatever kept it says what to do for
 // that itself (startedLocally).
-func setupHereAlone(out io.Writer, words access.Words) string {
-	return setupHere(out, words) + "\nIt opens at this address alone. Once your tailnet serves CYFR, `cyfr setup-link` makes one that opens there."
+func setupHereAlone(out io.Writer, words access.Words, app string) string {
+	return beforeBrowser(app) + setupHere(out, words) + "\nA browser opens it at this address alone. Once your tailnet serves CYFR, `cyfr setup-link` makes one that opens there."
 }
 
 // openHere is what opens the setup link this run holds at words' private

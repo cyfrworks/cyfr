@@ -113,8 +113,9 @@ struct App {
     prompts: Vec<CardFace>,
     /// What a form was told of its calls, and of what it follows.
     heard: Vec<Json>,
-    /// What was last to be kept.
+    /// What was last to be kept, and whether the disk has no room for more.
     kept: Option<Kept>,
+    is_full: bool,
     /// What else there was to do, each in a word.
     did: Vec<String>,
     /// The words of what the surface was last told is refused.
@@ -189,6 +190,7 @@ impl App {
             prompts: Vec::new(),
             heard: Vec::new(),
             kept: None,
+            is_full: false,
             did: Vec::new(),
             said: String::new(),
             copies: None,
@@ -315,7 +317,13 @@ impl App {
                 }
                 Act::Unmade { webview } => format!("unmade {webview}"),
                 Act::Keep(kept) => {
-                    let before = self.kept.replace((*kept).clone()).unwrap_or_default();
+                    let before = self.kept.clone().unwrap_or_default();
+                    if !self.is_full {
+                        self.kept = Some((*kept).clone());
+                    }
+                    let now = self.now();
+                    let acts = self.homes.was_kept(!self.is_full, now);
+                    self.done(acts);
                     match of_the_account(&before, &kept) {
                         Some(word) => word,
                         None => continue,
@@ -348,7 +356,14 @@ impl App {
                 Act::Save { name, .. } => format!("save {name}"),
                 Act::Write { bytes, .. } => format!("write {}", bytes.escape_ascii()),
                 Act::Pick { accept, many, .. } => format!("pick {accept:?} {many}"),
-                Act::Browse { page, .. } => format!("browse {}", page.site()),
+                Act::Browse { asker, page } => {
+                    // What the application asked for is answered by its test.
+                    if matches!(asker, Asker::Form(_)) {
+                        let acts = self.homes.replied(asker, Ok(Reply::Opened));
+                        self.done(acts);
+                    }
+                    format!("browse {}", page.as_str())
+                }
                 Act::Unread(unread) => format!("unread {unread}"),
                 Act::Calls(what) => {
                     self.called.push(what);
@@ -1579,8 +1594,8 @@ fn a_device_is_removed_from_the_card_that_tells_of_it() {
     let mut app = App::live();
     let device = json!({"device": "sha256:x"});
     let news = json!({"card": card_id(7).to_string(), "revision": 0, "kind": "news",
-        "state": "open", "title": "A computer was let in with your passkey", "facts": [],
-        "verdicts": ["dismiss"], "device": "sha256:x"});
+        "state": "open", "title": "Another device, not this one, was let in with your passkey", "facts": [],
+        "verdicts": ["dismiss"], "device": {"key": "sha256:x", "name": "edda-pc"}});
     app.card("alice", &news);
     app.responds(Command::SystemCall, json!({"t": "removes"}));
     let asked = app.answers("alice", "pairing.remove", &needs(1));
@@ -1599,6 +1614,52 @@ fn a_device_is_removed_from_the_card_that_tells_of_it() {
             "ok": {"removed": device}})
     );
     assert!(is_told_signed(&mut app));
+    // From there they go on to their account's devices, which lists it still: the
+    // page has no address, and names none.
+    app.did();
+    app.responds(Command::SystemCall, json!({"t": "visit", "id": 1}));
+    assert_eq!(
+        app.did(),
+        ["browse https://account.example/account/devices"]
+    );
+    assert_eq!(app.heard.pop().unwrap()["ok"], json!({}));
+}
+
+/// Whoever removes one in the application's own list hears the same of it, and
+/// the application is told as of any call of its. So do they whose page was loaded
+/// anew meanwhile, which nobody answers any more.
+#[test]
+fn a_device_that_the_application_had_removed_is_told_of_like_any() {
+    let device = json!({"device": "sha256:x"});
+    let removed = json!({"ok": {"removed": device}});
+    for is_past in [false, true] {
+        let mut app = App::live();
+        let mut asks = op(1, "pairing.remove");
+        asks["args"] = device.clone();
+        app.app(&asks);
+        app.answers("alice", "pairing.remove", &needs(1));
+        app.signs(1);
+        if is_past {
+            app.listens();
+        }
+        app.told.clear();
+        app.answers("alice", "pairing.remove", &removed);
+        assert_eq!(app.shown["page"]["form"], "security", "{is_past}");
+        let done = &app.shown["page"]["done"];
+        assert_eq!(
+            (&done["op"], &done["args"]),
+            (&json!("pairing.remove"), &device)
+        );
+        let is_ret = |it: &Json| it["msg"]["t"] == "ret" && it["msg"]["id"] == 1;
+        assert_eq!(app.told().iter().any(is_ret), !is_past);
+    }
+    // What came to nothing is the application's to say, as ever.
+    let mut app = App::live();
+    let mut asks = op(1, "pairing.remove");
+    asks["args"] = device;
+    app.app(&asks);
+    app.answers("alice", "pairing.remove", &refuses("device_not_found"));
+    assert!(!app.homes.surface.is_open());
 }
 
 /// A call that asks for another card as it is made again has that one asked
@@ -2162,7 +2223,7 @@ fn a_link_is_opened_once_its_person_said_yes() {
     let mut app = App::live();
     open(&mut app);
     app.responds(Command::SystemAnswer, json!({"t": "answer", "yes": true}));
-    assert_eq!(app.did(), ["browse example.com"]);
+    assert_eq!(app.did(), ["browse https://example.com/a"]);
     let generation = app.homes.generation;
     let asker = Asker::App {
         generation,

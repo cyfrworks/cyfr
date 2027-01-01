@@ -26,7 +26,7 @@ use prima::link::PlainLink;
 use prima::secret::Secret;
 use prima::{Generation, Ingress, Seq};
 use rustix::process::geteuid;
-use sanctum::{Foundation, Knock, Link, Notice};
+use sanctum::{ANSWERS_WITHIN, Foundation, Knock, Link, Notice};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
@@ -45,9 +45,11 @@ use crate::{USAGE, process, serve};
 /// Which release this is.
 pub(crate) const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
-/// How long the home takes to tell, and how long whoever asks waits.
+/// How long the home takes to hear what is asked, and again to answer, and how
+/// long whoever asks waits. To `LINK_MOVES` the home's devices answer first.
 const TELLS_WITHIN: Duration = Duration::from_secs(2);
 const WAITS: Duration = Duration::from_secs(10);
+const _: () = assert!(2 * TELLS_WITHIN.as_secs() + ANSWERS_WITHIN.as_secs() < WAITS.as_secs());
 /// The most that is read of what is asked: a word, and a number of a record, a
 /// name or a tunnel's address.
 const MAX_ASKED: u64 = 2 * 1024;
@@ -55,7 +57,8 @@ const MAX_ASKED: u64 = 2 * 1024;
 /// first. It is said how many there are.
 const LISTED: usize = 20;
 
-/// Of one that hung up on whoever asked, as on who waits past `TELLS_WITHIN`.
+/// Of one that hung up on whoever asked, as on who says nothing for
+/// `TELLS_WITHIN`.
 const UNANSWERED: &str = "the home did not answer";
 
 const ROSTER: &str = "roster";
@@ -313,7 +316,7 @@ impl Socket {
             };
             let who = stream.peer_cred().map(|peer| peer.uid());
             if who.is_ok_and(|uid| uid == geteuid().as_raw()) {
-                let _ = timeout(TELLS_WITHIN, tells(stream, &view)).await;
+                let _ = tells(stream, &view).await;
             }
         }
     }
@@ -322,8 +325,18 @@ impl Socket {
 async fn tells(mut stream: UnixStream, view: &View) -> std::io::Result<()> {
     let mut asked = String::new();
     let mut asks = BufReader::new((&mut stream).take(MAX_ASKED));
-    asks.read_line(&mut asked).await?;
-    let told = match asked.trim_end() {
+    timeout(TELLS_WITHIN, asks.read_line(&mut asked)).await??;
+    let others = if asked.starts_with(LINK_MOVES) {
+        ANSWERS_WITHIN
+    } else {
+        Duration::ZERO
+    };
+    let answers = answers(stream, asked.trim_end(), view);
+    timeout(TELLS_WITHIN + others, answers).await?
+}
+
+async fn answers(mut stream: UnixStream, asked: &str, view: &View) -> std::io::Result<()> {
+    let told = match asked {
         ROSTER => view.roster(),
         DUMP => view.dump(),
         LINK_TEXT => view.link_text(),

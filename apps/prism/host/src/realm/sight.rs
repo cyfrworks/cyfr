@@ -108,9 +108,7 @@ impl Homes {
             && !self.surface.is_unmade()
             && let Some((page, shown)) = self.surface.page_first(Page::Stays { seen }, now.steady)
         {
-            self.opened.insert(page, Opened::Stays);
-            self.dismissed = false;
-            self.surfaced(shown, now, &mut acts);
+            self.presented((page, Opened::Stays), shown, now, &mut acts);
             closes = Closes::Held;
         } else {
             if let Some(instance) = self.surface.instance().filter(|_| is_own) {

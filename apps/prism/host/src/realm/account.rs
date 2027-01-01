@@ -27,15 +27,22 @@ use crate::update::is_newer;
 use crate::way::leads_to_a_home;
 use crate::wire::Raw;
 
-/// What a step is on the page, in an app that is `account`'s and has homes of
-/// `others` too or not. A failure is said by its name: the page has the words.
-fn page_of(step: Step, accounts: String, account: Option<&Account>, others: bool) -> SignInPage {
+/// What a step is on the page, in an app that is `account`'s, has homes of
+/// `others` too or not, and was `offered` a link that waits or not. A failure is
+/// said by its name: the page has the words.
+fn page_of(
+    step: Step,
+    accounts: String,
+    account: Option<&Account>,
+    (others, offered): (bool, bool),
+) -> SignInPage {
     let account = account.map(AccountFace::from);
     match step {
         Step::Start => SignInPage::Start {
             accounts,
             account,
             others,
+            offered,
         },
         Step::Waiting => SignInPage::Waiting { accounts },
         Step::SigningIn(holdup) => SignInPage::SigningIn {
@@ -116,7 +123,7 @@ impl Homes {
         self.tries_key(now, &mut acts);
         self.check_account(now, &mut acts);
         if self.is_signed_in() {
-            self.come_back(now, &mut acts);
+            self.comes_in(false, now, &mut acts);
         }
         self.ask_to_sign_in(now, &mut acts);
         // A grant is of the session that asked for it, and that ended with
@@ -203,7 +210,7 @@ impl Homes {
             step,
             self.sign_in.accounts(),
             self.sign_in.account(),
-            self.kept.has_others(),
+            (self.kept.has_others(), self.offered.is_some()),
         ))
     }
 
@@ -222,11 +229,8 @@ impl Homes {
                     if let Some(page) = self.sign_in_page.take() {
                         self.close_page(page, FormEnd::Done, now, acts);
                     }
-                    if is_new {
-                        self.arrives(now, acts);
-                    } else {
-                        self.come_back(now, acts);
-                    }
+                    self.comes_in(is_new, now, acts);
+                    self.calls_as_ready(acts);
                 }
                 signin::Act::Keep(pending) => {
                     let begun = self.sign_in.begun().to_vec();
@@ -243,6 +247,15 @@ impl Homes {
                 signin::Act::Read(account) => acts.push(Act::Read(account)),
                 signin::Act::Append(account, entry) => acts.push(Act::Append(account, entry)),
             }
+        }
+    }
+
+    /// The page of the sign-in follows what there is to say on it, where it is
+    /// open: it is shown anew as it comes to say something else.
+    pub(super) fn follow_step(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let step = self.sign_in_step();
+        if self.sign_in_page.is_some() && self.surface.page(|page| *page == step).is_none() {
+            self.present_step(now, acts);
         }
     }
 
@@ -294,7 +307,10 @@ impl Homes {
                 self.keeps(Kept::leave_others, acts);
                 Vec::new()
             }
-            SignInAct::Cancel => self.sign_in.cancel(now.wall),
+            SignInAct::Cancel => {
+                self.offered = None;
+                self.sign_in.cancel(now.wall)
+            }
         };
         let answers =
             |act: &signin::Act| matches!(act, signin::Act::Show(_) | signin::Act::SignedIn { .. });
@@ -464,7 +480,7 @@ impl Homes {
 
     fn signed_out(&mut self, done: Vec<signin::Act>, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
-        self.leaving = None;
+        let asked = self.leaving.take().and_then(|it| it.page());
         self.keys.follow(&self.sign_in);
         for home in self.origins() {
             self.leave_home(&home, now, &mut acts);
@@ -482,8 +498,9 @@ impl Homes {
             self.keeps(Kept::leave_account, &mut acts);
         }
         self.ask_to_sign_in(now, &mut acts);
-        // Nobody is signed in whose homes a list would be of.
-        if let Some(page) = self.switcher_page() {
+        // Nobody is signed in whose homes a list would be of, or who would lose
+        // what they wrote.
+        for page in self.switcher_page().into_iter().chain(asked) {
             self.close_page(page, FormEnd::Closed, now, &mut acts);
         }
         // They are called once for all of it, and for that.

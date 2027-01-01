@@ -78,6 +78,8 @@ struct Desk {
     shown: Json,
     /// Every prompt that was asked for.
     prompts: Vec<CardFace>,
+    /// Whose card it was that was answered last.
+    answered: Option<Home>,
 }
 
 impl Desk {
@@ -97,6 +99,7 @@ impl Desk {
             token: String::new(),
             shown: Json::Null,
             prompts: Vec::new(),
+            answered: None,
         }
     }
 
@@ -147,6 +150,7 @@ impl Desk {
                 },
                 Act::Open(_) => continue,
                 Act::Settle(settle) => {
+                    self.answered = Some(settle.home.clone());
                     let signed = if settle.signed.is_some() {
                         " signed"
                     } else {
@@ -285,7 +289,8 @@ impl Desk {
 
     fn settled(&mut self, nth: u8, came: Result<(), GateRejection>) -> Vec<String> {
         let now = self.now();
-        let acts = self.surface.settled(card_id(nth), came, now);
+        let of = self.answered.clone().unwrap_or_else(|| home("alice"));
+        let acts = self.surface.settled(&of, card_id(nth), came, now);
         self.heard(acts)
     }
 
@@ -957,6 +962,7 @@ fn a_surface_is_made_only_once_the_last_is_gone() {
             accounts: "account.example".into(),
             account: None,
             others: false,
+            offered: false,
         })
     };
     let mut surface = Surface::new(Arc::new(FakeDraw::default()));
@@ -1142,6 +1148,7 @@ fn a_window_its_person_closes_is_a_way_out() {
             accounts: "account.example".into(),
             account: None,
             others: false,
+            offered: false,
         })
     };
     for works in [false, true] {
@@ -1176,6 +1183,7 @@ fn a_page_that_is_closed_is_over() {
         accounts: "account.example".into(),
         account: None,
         others: false,
+        offered: false,
     }));
     let heard = desk.closed();
     assert_eq!(heard, ["unanswered", "closed answered", "destroyed"]);
@@ -1470,7 +1478,9 @@ fn a_card_this_app_waits_for_is_not_set_aside() {
     // Another home's card of that number is its own.
     assert!(desk.card("bob", line(1)).is_empty());
     desk.verdict("deny");
-    let acts = desk.surface.settled(card_id(1), Ok(()), desk.now());
+    let acts = desk
+        .surface
+        .settled(&home("alice"), card_id(1), Ok(()), desk.now());
     let [_, _, Act::Open(true), Act::Tell(told)] = &acts[..] else {
         panic!("the next card is shown: {acts:?}");
     };
@@ -1623,6 +1633,7 @@ fn a_page_that_says_something_else_is_presented_anew() {
         accounts: "account.example".into(),
         account: None,
         others: false,
+        offered: false,
     }));
     desk.arm();
     desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));
@@ -1785,6 +1796,7 @@ fn a_request_that_is_given_up_takes_its_page_away() {
         accounts: "account.example".into(),
         account: None,
         others: false,
+        offered: false,
     }));
     let now = desk.now();
     let (behind, acts) = desk.surface.queue_page(
@@ -1832,6 +1844,7 @@ fn a_surface_that_was_there_first_is_made_again() {
         accounts: "account.example".into(),
         account: None,
         others: false,
+        offered: false,
     }));
     assert_eq!(owned(&mut desk), ["destroyed", "shown"]);
     desk.arm();
@@ -2284,4 +2297,26 @@ fn a_page_that_ended_for_a_card_stands_until_the_card_is_here() {
     let (alice, came) = (home("alice"), Next::Page(number));
     let acts = desk.surface.comes_of(&alice, card_id(1), came, now);
     assert_eq!(desk.heard(acts), ["shown"]);
+}
+
+/// Two homes have a card of one id, which each draws for itself. What came of
+/// the one is nothing of the other, which waits for its own home's word.
+#[test]
+fn what_came_of_a_card_is_of_its_own_home_alone() {
+    let mut desk = Desk::showing(line(1));
+    desk.arm();
+    desk.verdict("deny");
+    // Her home says on its stream that it is over before it answers.
+    let over = json!({"state": "settled", "verdicts": [], "verdict": "deny"});
+    desk.card("alice", card_of(1, over));
+    desk.card("bob", line(1));
+    desk.arm();
+    desk.verdict("deny");
+    let busy = refused(Class::Unavailable, "storage_depleted", "Not now.");
+    for late in [Ok(()), Err(busy)] {
+        let now = desk.now();
+        let acts = desk.surface.settled(&home("alice"), card_id(1), late, now);
+        assert!(desk.heard(acts).is_empty());
+    }
+    assert_eq!(desk.settled(1, Ok(())), ["closed answered", "destroyed"]);
 }

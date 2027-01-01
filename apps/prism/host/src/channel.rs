@@ -825,6 +825,11 @@ impl Channel {
         self.is_in().then(|| says(&FromDevice::Tunnel(own)))
     }
 
+    /// Says that the device has the home's ways of this time.
+    pub fn has_ways(&self, at: u64) -> Option<Out> {
+        self.is_in().then(|| says(&FromDevice::HasWays(at)))
+    }
+
     /// The home is gone to by another way from now on. The session was of the one
     /// before, where its home has it end.
     pub fn moves(&mut self) {

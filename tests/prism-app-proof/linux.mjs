@@ -348,11 +348,11 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     },
     /** The page that the app had the system's browser open. */
     signsIn: (where, credentials) => desk.tab(where, credentials),
-    /** The browser came in front with its page. It asks whether to open the app, and they say yes. */
-    async comesBack() {
+    /** The browser came in front with its page. It asks whether to open the app, and they say yes. Where that does not bring them there, the desktop has what `tells` them. */
+    async comesBack(_, tells) {
       const { gives } = await notices.told();
       await desk.presses("button", "Open CYFR", "Google Chrome");
-      await screen.comesBack?.(gives.length);
+      await screen.comesBack?.(gives.length, tells);
     },
     isRunning,
     /** Whose window is in front, and whose lies where they pressed last. */

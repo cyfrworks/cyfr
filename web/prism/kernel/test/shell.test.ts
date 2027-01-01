@@ -615,9 +615,9 @@ async function comesBack(kept: Json, session = SESSION) {
 
 test("the application is told once that what its person signed for is done, and of no other ending: another card, one that is not known, and one that is still at work", async () => {
   const cases: [from: string | undefined, outcome: Json, isDone: boolean, isHanded: boolean, says: string[]][] = [
-    ["app1", { ok: { removed: {} } }, true, false, ["Remove this device", "It was removed."]],
+    ["app1", { ok: { removed: {} } }, true, false, ["That device can’t open this CYFR anymore", "Is it lost, or in other hands? Then shut it out everywhere:"]],
     // What the kernel asked for itself, as a credential that is stored, is on the application's pages too.
-    [undefined, { ok: { removed: {} } }, true, false, ["Remove this device", "It was removed."]],
+    [undefined, { ok: { removed: {} } }, true, false, ["That device can’t open this CYFR anymore", "Is it lost, or in other hands? Then shut it out everywhere:"]],
     ["app1", { refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: OTHER_CARD } }, false, false, []],
     ["app1", { refusal: { class: "uncertain", reason: "answer_lost", message: "What was asked may or may not have happened.", stage: "once" } }, false, false, ["That may have been done", "What was asked may or may not have happened."]],
     ["app1", { refusal: { class: "conflict", reason: "confirmation_used", message: "Used.", stage: "handler" } }, false, false, ["This was done in another window."]],
@@ -675,7 +675,7 @@ test("while what was signed for is at work its word stands over the page and in 
   }
   assert.deepEqual(done.stands(), [true, WORKS, "true", "Working…"]);
   await done.ends({ ok: { removed: {} } });
-  const ENDED = [true, ["Remove this device", "It was removed."], null, ""];
+  const ENDED = [true, ["That device can’t open this CYFR anymore", "Is it lost, or in other hands? Then shut it out everywhere:"], null, ""];
   assert.deepEqual(done.stands(), ENDED);
   // Escape that was on its way to the word of something at work, which nothing closes, does not close how it ended: not the first, and not a second, which closes a dialog whatever its page says.
   assert.deepEqual([done.form.dispatch("cancel").defaultPrevented, ...done.stands()], [true, ...ENDED]);
@@ -698,7 +698,7 @@ test("while what was signed for is at work its word stands over the page and in 
   // That is so once. Now that it has stood, Escape closes it as ever, held back or not.
   assert.equal(done.form.dispatch("cancel").defaultPrevented, false);
   await settle();
-  assert.deepEqual([done.form.open, done.form.textContent.includes("It was removed.")], [false, false]);
+  assert.deepEqual([done.form.open, done.form.textContent.includes("That device can’t open this CYFR anymore")], [false, false]);
   done.end();
   // A word that Escape came to and that went with its session is not what a late closing brings back.
   const next = await begins();
@@ -710,7 +710,7 @@ test("while what was signed for is at work its word stands over the page and in 
   await settle();
   next.form.dispatch("close");
   await settle();
-  assert.deepEqual([next.form.open, next.form.textContent.includes("It was removed.")], [false, false]);
+  assert.deepEqual([next.form.open, next.form.textContent.includes("That device can’t open this CYFR anymore")], [false, false]);
   next.end();
   // A lost connection has its own word in the bar. The call goes on once it is back, and so does its word.
   const lost = await begins();
@@ -775,13 +775,13 @@ test("a card that somebody else raises while what was signed for is at work stan
   assert.deepEqual([back.system.open, back.form.open], [true, true]);
   back.home.say({ t: "ret", id: back.calls()[1]?.id, ok: { removed: {} } });
   await settle();
-  assert.deepEqual([back.system.open, back.said()], [true, ["Remove this device", "It was removed."]]);
+  assert.deepEqual([back.system.open, back.said()], [true, ["That device can’t open this CYFR anymore", "Is it lost, or in other hands? Then shut it out everywhere:"]]);
   back.clock.advance(GUARD_MS);
   back.system.querySelectorAll("button").find((made) => made.textContent === "Deny")?.click();
   await settle();
   back.home.say({ t: "ret", id: back.home.sent.at(-1)?.id, ok: {} });
   await settle();
-  assert.deepEqual([back.system.open, back.form.open, back.said()], [false, true, ["Remove this device", "It was removed."]]);
+  assert.deepEqual([back.system.open, back.form.open, back.said()], [false, true, ["That device can’t open this CYFR anymore", "Is it lost, or in other hands? Then shut it out everywhere:"]]);
   back.end();
 });
 
@@ -1092,7 +1092,7 @@ test("back with a signature, the kernel says that what was signed for is done, w
   assert.deepEqual([again.op, again.idem, again.confirmation], ["pairing.remove", "k1", CARD]);
   kernel.home.say({ t: "ret", id: again.id, ok: { removed: { device: "key-1" } } });
   await settle();
-  assert.deepEqual([kernel.form.open, kernel.said()], [true, ["Remove this device", "It was removed."]]);
+  assert.deepEqual([kernel.form.open, kernel.said()], [true, ["That device can’t open this CYFR anymore", "Is it lost, or in other hands? Then shut it out everywhere:"]]);
   kernel.end();
 });
 
@@ -1746,6 +1746,7 @@ test("while a dialog of the kernel's is open something of it has the focus: wher
   const READS: Record<string, Json> = {
     "pairing.waiting": { waiting: { devices: [] } },
     "session.list": { listed: { more: false, devices: [], sessions: [] } },
+    "settings.ways": { ways: { app: false } },
     "vault.list": { entries: { entries: [], more: false } },
     "channel.list": { channels: { channels: [channel], more: false } },
     "schedule.list": { schedules: { schedules: [] } },
@@ -2794,6 +2795,7 @@ function keeps(kernel: Awaited<ReturnType<typeof document_>>) {
   const READS: Record<string, Json> = {
     "pairing.waiting": { waiting: { devices: [] } },
     "session.list": { listed: { more: false, devices: [], sessions: [] } },
+    "settings.ways": { ways: { app: false } },
     "vault.list": { entries: { entries: [], more: false } },
     "channel.list": { channels: { channels: [{ channel: fixtureId("std", 1), platform: "discord", state: "active", allow_once: false, chat: "general" }], more: false } },
     "schedule.list": { schedules: { schedules: [] } },

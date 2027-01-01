@@ -10,7 +10,9 @@
 //! of theirs. One that is let in has a certificate, and proves its key on
 //! every connection. What it may do ends in the commit that ends the device.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use arca::{Head, Lane, Store, WallTime, WriteTx};
 use ed25519_dalek::SigningKey;
@@ -34,6 +36,8 @@ use prima::words::abridged;
 use prima::{
     AthanorId, Class, Ingress, OpDecl, Operation, PersonId, Reason, Refusal, SessionId, Stage,
 };
+use tokio::sync::watch;
+use tokio::time::timeout;
 
 use crate::called::quoted;
 use crate::cards::{Also, Arguments};
@@ -76,14 +80,6 @@ pub(crate) const NOT_LET_IN: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("device_not_let_in"),
     "This CYFR does not let this device in.",
-);
-/// Said after a restore to any device of a person's until the home has read their
-/// account since: its key, or the passkey they would let it in by, may have been
-/// taken away meanwhile.
-pub(crate) const UNREAD_SINCE: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("account_unread_since"),
-    "This CYFR was restored and has not read your account since. This device waits until it has.",
 );
 /// What a device that waits shows its person: why it is not in, and what lets it
 /// in. Its app shows the first `MAX_SAID_CHARS` of that, and what lets it in is
@@ -248,9 +244,20 @@ fn binding(
     })
 }
 
-/// The connections that go on, for whoever ends a device to end them.
+/// How long the devices that are connected have to say that they have what they
+/// were just told: one may be asleep behind a slow network, and one that was
+/// switched off looks connected until a ping of its home's goes unanswered.
+pub const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
+
+/// The connections that go on, for whoever ends a device to end them, and what
+/// was said by them.
 #[derive(Default)]
-pub(crate) struct Connections(Mutex<Vec<Connection>>);
+pub(crate) struct Connections {
+    held: Mutex<Vec<Connection>>,
+    /// The time of the home's ways that each device said last that it has, since
+    /// this opening began.
+    ways: watch::Sender<HashMap<Digest, u64>>,
+}
 
 impl Connections {
     /// Keeps `connection` until its certificate's end, by the commit of the
@@ -259,7 +266,7 @@ impl Connections {
     pub(crate) fn begin(self: &Arc<Self>, tx: &WriteTx<'_>, connection: Connection) {
         let (connections, now) = (self.clone(), tx.now());
         tx.after_commit(move || {
-            let mut held = lock(&connections.0);
+            let mut held = lock(&connections.held);
             held.retain(|it| !it.going.is_over(now));
             held.push(connection);
         });
@@ -267,16 +274,29 @@ impl Connections {
 
     /// Whether the device `kid` is connected.
     pub(crate) fn has(&self, kid: &Digest) -> bool {
-        let held = lock(&self.0);
+        let held = lock(&self.held);
         held.iter()
             .any(|it| it.kid == *kid && !it.going.revoked.is_cancelled())
+    }
+
+    /// How many of the devices `kids` say that they have the home's ways of `at`,
+    /// once each of them that is connected does, or `ANSWERS_WITHIN` is over.
+    pub(crate) async fn have_ways(&self, kids: &[Digest], at: u64) -> usize {
+        let mut ways = self.ways.subscribe();
+        let all = ways.wait_for(|ways| {
+            kids.iter()
+                .all(|kid| ways.get(kid) == Some(&at) || !self.has(kid))
+        });
+        let _ = timeout(ANSWERS_WITHIN, all).await;
+        let ways = self.ways.borrow();
+        kids.iter().filter(|kid| ways.get(kid) == Some(&at)).count()
     }
 
     /// Whether `connection` was the last of its device at its address, now
     /// that it is over.
     fn close(&self, connection: &Connection) -> bool {
         connection.going.over.cancel();
-        let mut held = lock(&self.0);
+        let mut held = lock(&self.held);
         held.retain(|it| !Arc::ptr_eq(&it.going, &connection.going));
         !held
             .iter()
@@ -287,11 +307,14 @@ impl Connections {
     fn end(self: &Arc<Self>, tx: &WriteTx<'_>, kid: Digest) {
         let connections = self.clone();
         tx.after_commit(move || {
-            lock(&connections.0).retain(|it| {
+            lock(&connections.held).retain(|it| {
                 if it.kid == kid {
                     it.going.over.cancel();
                 }
                 it.kid != kid
+            });
+            connections.ways.send_modify(|ways| {
+                ways.remove(&kid);
             });
         });
     }
@@ -913,6 +936,7 @@ fn connected(
         expires_at: terms.expires_at,
     };
     let connection = Connection::of(key, home.clone(), WallTime(terms.expires_at));
+    core.rows_mut(tx).set_device_here(&device.kid, tx.now().0)?;
     core.connections.begin(tx, connection.clone());
     Ok(LetIn {
         caller: PersonCaller {
@@ -1047,12 +1071,11 @@ impl Devices {
     /// unless it is let in already: then it has another certificate.
     ///
     /// A device a declared restore suspended waits for its person, whichever way
-    /// it comes and whatever it brings. Until the account was read since the
-    /// restore no device of that person's even waits. The installation a suspended
-    /// one said hello through before is kept for it, and is theirs as it was once
-    /// they let it back in. Nobody else, and no other device of theirs, is let in
-    /// through that key by anything: what somebody new brought, as an invitation,
-    /// is good at another.
+    /// it comes and whatever it brings. The installation it said hello through
+    /// before is kept for it, and is theirs as it was once they let it back in.
+    /// Nobody else, and no other device of theirs, is let in through that key by
+    /// anything: what somebody new brought, as an invitation, is good at
+    /// another.
     pub async fn answer(&self, asking: Asking, answer: &DeviceAnswer) -> Result<Greeted, Refusal> {
         let core = &self.core;
         let brought = match (&asking.invitation, &asking.setup) {
@@ -1119,6 +1142,7 @@ impl Devices {
                 state: DeviceState::Waiting,
                 suspended: false,
                 at: now.0,
+                here_at: now.0,
                 ended_by: None,
             });
             if device.person != id {
@@ -1131,9 +1155,6 @@ impl Devices {
                 && !link::hears(&held, &rows, peer, (&person.account, id), now.0)?
             {
                 return Err(NOT_LET_IN);
-            }
-            if person.unread {
-                return Err(UNREAD_SINCE);
             }
             // Its person knows it by the name they let it in by, and whatever it
             // calls itself later is told beside that.
@@ -1493,6 +1514,17 @@ impl Devices {
         listed.await
     }
 
+    /// Hears that the device of `caller` has the home's ways of `at`
+    /// (`ways::Ways::told`).
+    pub fn has_ways(&self, caller: &PersonCaller, at: u64) {
+        let device = caller.device();
+        if let Some(device) = device.filter(|it| !it.going.revoked.is_cancelled()) {
+            self.core.connections.ways.send_modify(|ways| {
+                ways.insert(device.kid, at);
+            });
+        }
+    }
+
     /// Says that the channel of `caller`'s device closed. With the last of
     /// a device's channels at an address, the sessions it unlocked there end.
     pub async fn closed(&self, caller: &PersonCaller) -> Result<(), Refusal> {
@@ -1502,6 +1534,7 @@ impl Devices {
         let (core, person) = (self.core.clone(), caller.person());
         let closed = self.core.store.write(Lane::Control, move |tx| {
             if core.connections.close(&device) {
+                core.rows_mut(tx).set_device_here(&device.kid, tx.now().0)?;
                 core.unlocking.end(tx, device.kid, None);
                 end_sessions_where(&core, tx, person, |it| device.unlocked(it))?;
             }

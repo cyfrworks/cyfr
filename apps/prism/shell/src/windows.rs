@@ -529,7 +529,8 @@ pub(crate) fn calls(app: &AppHandle, what: Option<Calls>) {
     let app = app.clone();
     // In the order in which the windows are made and go.
     let _ = app.clone().run_on_main_thread(move || {
-        crate::tray::asks(&app, what.is_some());
+        // What is ready waits for nobody.
+        crate::tray::asks(&app, what.is_some_and(|it| it != Calls::Ready));
         let Some(what) = what else {
             return crate::notice::asks_no_more();
         };

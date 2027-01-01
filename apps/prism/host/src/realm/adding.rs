@@ -45,17 +45,18 @@ use prima::link::{PeerKey, PlainLink, is_private_host};
 use prima::net::is_this_computer;
 use prima::words::titled;
 
-use super::{Act, Enrolled, Homes, Unenrolled};
+use super::{Act, Enrolled, Homes, Offered, Unenrolled};
 use crate::bridge::FormEnd;
 use crate::by_link::{ByLink, TunnelKey, Unled};
 use crate::channel::{Door, Known};
 use crate::kept::{Client, Kept, KeptHome};
 use crate::lock::DeviceState;
-use crate::outside::{Millis, Now};
+use crate::outside::{Millis, Now, Wall};
 use crate::refusals::refused;
 use crate::routes::{Places, Route};
+use crate::signin::ATTEMPT_MS;
 use crate::sync::{Older, State};
-use crate::system::page::{Going, HomeRow, Note, Notice, Page, Passkey};
+use crate::system::page::{Going, HomeRow, MAX_NAME_CHARS, Note, Notice, Page, Passkey};
 use crate::way::{Astray, To, Way};
 
 /// A home that is gone to for the page of this number.
@@ -116,13 +117,18 @@ fn is_invitation(admission: Option<&Admission>) -> bool {
 pub(super) const QUIET_MS: Millis = 30_000;
 
 /// What a home is called before its person names it. The name that a home has
-/// in its tunnel says nothing to anybody.
+/// in its tunnel says nothing to anybody, and a host that is longer than a name
+/// may be is called by its end, which says whose it is.
 fn called(home: &Home) -> String {
     let host = home.host();
+    let over = host.chars().count().saturating_sub(MAX_NAME_CHARS);
     if is_this_computer(host) {
         "This computer".to_owned()
     } else if is_private_host(host) {
         "CYFR".to_owned()
+    } else if over > 0 {
+        let end: String = host.chars().skip(over + 1).collect();
+        format!("…{end}")
     } else {
         host.to_owned()
     }
@@ -167,8 +173,25 @@ impl Homes {
         let before = self.kept.clone();
         change(&mut self.kept);
         if self.kept != before {
-            acts.push(Act::Keep(Box::new(self.kept.clone())));
+            self.writes(acts);
         }
+    }
+
+    fn writes(&mut self, acts: &mut Vec<Act>) {
+        self.writes.0 += 1;
+        acts.push(Act::Keep(Box::new(self.kept.clone())));
+    }
+
+    /// The write by which the next start finds what is kept now: one that is done,
+    /// one that is on its way, or the next where the last could not be done.
+    pub(super) fn is_written_by(&self) -> u64 {
+        let (handed, told) = self.writes;
+        handed + u64::from(handed == told && self.unkept.is_some())
+    }
+
+    /// Whether the next start finds what that `write` was to keep.
+    pub(super) fn is_written(&self, write: u64) -> bool {
+        self.unkept.is_none() && write <= self.writes.1
     }
 
     /// Whether what was last to be kept could be written. Where it could not
@@ -176,7 +199,11 @@ impl Homes {
     pub fn was_kept(&mut self, is_kept: bool, now: Now) -> Vec<Act> {
         let is_known = self.unkept.is_some();
         self.unkept = (!is_kept).then(|| now.steady + KEEP_AGAIN_MS);
-        if is_kept || is_known {
+        self.writes.1 = self.writes.0.min(self.writes.1 + 1);
+        if is_kept {
+            return self.says_what_it_has();
+        }
+        if is_known {
             return Vec::new();
         }
         self.says_first(Notice::NotKept, now)
@@ -186,7 +213,7 @@ impl Homes {
     pub(super) fn keeps_again(&mut self, now: Now, acts: &mut Vec<Act>) {
         if let Some(at) = self.unkept.as_mut().filter(|at| now.steady >= **at) {
             *at = now.steady + KEEP_AGAIN_MS;
-            acts.push(Act::Keep(Box::new(self.kept.clone())));
+            self.writes(acts);
         }
     }
 
@@ -200,13 +227,25 @@ impl Homes {
         self.key().as_ref().map(shown_code).unwrap_or_default()
     }
 
+    /// The person is signed in, to an account that `is_new` to this app or to the
+    /// one it is of. Whoever was new and opened no home yet is so still, also
+    /// after the program was started again.
+    pub(super) fn comes_in(&mut self, is_new: bool, now: Now, acts: &mut Vec<Act>) {
+        if is_new || self.kept.unopened {
+            self.arrives(now, acts);
+        } else {
+            self.come_back(now, acts);
+        }
+    }
+
     /// The person signed in to an account that this app was not of. The list
     /// says whose it is before anything else, and no home that is kept here of
     /// that account is gone to before its person opens one (`switch`).
-    pub(super) fn arrives(&mut self, now: Now, acts: &mut Vec<Act>) {
+    fn arrives(&mut self, now: Now, acts: &mut Vec<Act>) {
         self.enrolls(&mut Vec::new());
-        self.unopened = !self.homes.is_empty();
-        acts.extend(self.open_switcher(now));
+        let unopened = !self.homes.is_empty();
+        self.keeps(|kept| kept.unopened = unopened, acts);
+        self.lists_homes(now, acts);
     }
 
     /// The homes that were kept for the account are here, each once and no more
@@ -229,7 +268,7 @@ impl Homes {
 
     /// The person is signed in to the account this app is of: the homes that
     /// were kept for it are gone to, and the one they were at last is shown.
-    pub(super) fn come_back(&mut self, now: Now, acts: &mut Vec<Act>) {
+    fn come_back(&mut self, now: Now, acts: &mut Vec<Act>) {
         let mut here = Vec::new();
         self.enrolls(&mut here);
         for home in here {
@@ -240,11 +279,11 @@ impl Homes {
         match last.or(first) {
             Some(home) => self.switch(&home, now, acts),
             // There is no application to add one from.
-            None => acts.extend(self.open_switcher(now)),
+            None => self.lists_homes(now, acts),
         }
         // A link was pressed before its person was signed in.
-        if self.offered.is_some() && self.switcher_page().is_none() {
-            acts.extend(self.open_switcher(now));
+        if self.offered.is_some() {
+            self.lists_homes(now, acts);
         }
     }
 
@@ -366,17 +405,25 @@ impl Homes {
     /// shown in the field that it would be pasted into, and its person sends it
     /// or not: whoever had them press it is trusted no more than what they type.
     pub(super) fn was_pressed(&mut self, link: &str, now: Now, acts: &mut Vec<Act>) {
-        self.offered = Some(link.to_owned());
-        if !self.is_signed_in() {
+        // While its person is in their browser nobody would see one take the
+        // place of another.
+        let is_seen = self.is_signed_in() || !self.sign_in.is_under_way();
+        if !is_seen && self.offered.is_some() {
             return;
+        }
+        self.offered = Some(Offered {
+            link: link.to_owned(),
+            at: now.wall,
+        });
+        if !self.is_signed_in() {
+            // It is kept until they are, and the page that asks them to says so.
+            return self.follow_step(now, acts);
         }
         // The page is not that of another home any more, whose person went on.
         if let Some(page) = self.switcher_page() {
             self.adds_no_more(page, now, acts);
-            self.show_rows(now, acts);
-        } else {
-            acts.extend(self.open_switcher(now));
         }
+        self.lists_homes(now, acts);
     }
 
     /// Goes to a home for the page that asked, by the way its person gave: to the
@@ -577,13 +624,15 @@ impl Homes {
                     self.keeps_home(home, |it| it.client = client, acts);
                 }
                 let home = twin.as_ref().unwrap_or(home);
-                let is_first = self.shown().is_none();
-                if let Some(adding) = adding {
-                    self.close_page(adding.page, FormEnd::Done, now, acts);
-                    self.switch(home, now, acts);
-                } else if is_first && let Some(page) = self.switcher_page() {
+                // One that comes in by itself is shown where its person is at none
+                // and does nothing else with the list.
+                let is_first = self.goes_to_show().is_none();
+                let is_idle = is_first && self.offered.is_none() && self.adding.is_none();
+                let idle = || self.switcher_page().filter(|_| is_idle);
+                if let Some(page) = adding.map(|it| it.page).or_else(idle) {
                     self.close_page(page, FormEnd::Done, now, acts);
                     self.switch(home, now, acts);
+                    self.calls_as_ready(acts);
                 } else {
                     self.show_rows(now, acts);
                 }
@@ -815,7 +864,7 @@ impl Homes {
             name: it.name.clone(),
             origin: it.is_told_at().as_str().to_owned(),
             by_link: is_private_host(it.is_told_at().host()),
-            state: (!self.unopened).then(|| self.state_of(at)),
+            state: (!self.kept.unopened).then(|| self.state_of(at)),
             note: it.note.clone().or_else(|| {
                 let is_given_up = self.is_given_up(&it.home);
                 is_given_up.then_some(Note::Stopped {})
@@ -847,7 +896,7 @@ impl Homes {
             account: account.map(Into::into),
             adds: self.adds,
             adding: self.adding.as_ref().map(going),
-            offered: self.offered.clone(),
+            offered: self.offered.as_ref().map(|it| it.link.clone()),
         }
     }
 
@@ -866,6 +915,20 @@ impl Homes {
             .surface
             .replace_page(number, self.switcher(), now.steady);
         self.surfaced(shown, now, acts);
+    }
+
+    /// When a link that waits for its person to be signed in is let go, by the
+    /// wall: it waits as long as a sign-in lasts.
+    pub(super) fn offer_ends_at(&self) -> Option<Wall> {
+        let waits = self.offered.as_ref().filter(|_| !self.is_signed_in());
+        waits.map(|it| it.at + ATTEMPT_MS)
+    }
+
+    pub(super) fn offer_is_over(&mut self, now: Now, acts: &mut Vec<Act>) {
+        if self.offer_ends_at().is_some_and(|at| now.wall >= at) {
+            self.offered = None;
+            self.follow_step(now, acts);
+        }
     }
 
     /// The list follows how each home stands, where it is open: it is shown
@@ -899,10 +962,11 @@ impl Homes {
         if let Some(account) = self.sign_in.account().map(|it| it.identifier) {
             self.keeps(|kept| kept.remove(&account, home), &mut acts);
         }
+        self.adding.take_if(|it| it.is_of(home));
         self.leave_home(home, now, &mut acts);
-        let shown = self.shown() == Some(home);
+        let is_before_them = self.goes_to_show() == Some(home);
         self.homes.retain(|it| it.home != *home);
-        if shown {
+        if is_before_them {
             let next = self.listed().next().map(|(_, it)| it.home.clone());
             self.keeps(|kept| kept.shown.clone_from(&next), &mut acts);
             self.leave(next, now, &mut acts);
@@ -911,7 +975,7 @@ impl Homes {
         self.tell(&mut acts);
         if self.listed().next().is_none() {
             // There is no application to add one from.
-            acts.extend(self.open_switcher(now));
+            self.lists_homes(now, &mut acts);
         }
         acts
     }

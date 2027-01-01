@@ -13,7 +13,7 @@
 # The systems' own tools make them, and not Tauri's bundler: into every package
 # it lays a library, compiled elsewhere, for a scheme that this app has off.
 # Neither package is signed: whoever fetches one holds it to the release's
-# checksums.txt.
+# checksums.txt, and that to its signature.
 #
 # It needs appstream, desktop-file-utils, dpkg-dev, jq, libgdk-pixbuf2.0-bin,
 # rpm and what apps/prism/webview-packages.txt names, on the oldest Ubuntu the

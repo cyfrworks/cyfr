@@ -41,7 +41,7 @@ pub use system::notices;
 pub use system::presses;
 pub use system::refuse;
 #[cfg(target_os = "linux")]
-pub use system::{Shown, session_ends, shown};
+pub use system::{Shown, sees_keys, session_ends, shown, went_down};
 #[cfg(windows)]
 pub use system::{drawn, page_ends};
 #[cfg(target_os = "macos")]

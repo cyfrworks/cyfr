@@ -25,7 +25,7 @@ use prima::{Actor, CardId, Class, PersonId, Reason, Refusal};
 use crate::Core;
 use crate::cards::FactKind;
 use crate::deck::{self, ShownFact};
-use crate::devices::{Devices, NOT_LET_IN, UNREAD_SINCE, Waits, admit, key_of};
+use crate::devices::{Devices, NOT_LET_IN, Waits, admit, key_of};
 use crate::entropy;
 use crate::people::{Signed, held_of, make_athanor, signed_by};
 use crate::rates::{Counted, Kind, Tried};
@@ -38,7 +38,7 @@ pub(crate) const LET_IN: (&str, &str) = ("device.let_in", "Let this device in");
 
 /// Who raises what a person is told of a device of theirs.
 const TELLS: &str = "device";
-const TITLE: &str = "A computer was let in with your passkey";
+const TITLE: &str = "Another device, not this one, was let in with your passkey";
 /// How long that waits to be read, for whoever is signed in nowhere else.
 const TOLD_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 
@@ -146,9 +146,6 @@ impl Devices {
         let let_in = core.store.write(Lane::Normal, move |tx| {
             let (rows, now) = (held.rows_mut(tx), tx.now().0);
             let (person, mut device) = still_theirs(&rows, of, &kid)?;
-            if person.unread {
-                return Err(UNREAD_SINCE);
-            }
             // It was asked as the device stood then. What lets in a new one says
             // nothing of one that its person sent away since.
             let removed = device.is_out();
@@ -225,7 +222,6 @@ fn tells(
     let facts = vec![
         fact("Code", shown_code(&device.kid), false),
         fact("Calls itself", device.name.clone(), true),
-        fact("At", prima::words::time(now), false),
         fact(
             "Was it not you?",
             "Remove it here, and take the passkey that was used off your account.".to_owned(),
