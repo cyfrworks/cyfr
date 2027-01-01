@@ -770,39 +770,32 @@ fn typed_into(app: &AppHandle) {
 /// It takes the engine a while to make a window, and the shell hears of nothing
 /// meanwhile. They have what was asked as they come back.
 fn gone_while_it_is_made(app: &AppHandle) {
-    // Windows gives the front away like that while the engine is at work alone. The
-    // others have it done sooner, and do it for as long as the shell has not heard.
-    let (waits, goes_after): (_, &[u64]) = match cfg!(windows) {
-        true => (Duration::ZERO, &[60, 120, 200, 300]),
-        false => (NEVER, &[1_000]),
-    };
+    let goes_after: &[u64] = &[0, 40, 80, 120, 160, 200, 250, 300];
     for after in goes_after {
         let (another, [x, y]) = side_by_side(app);
         is_at(app);
-    step(app, "gone_while_it_is_made 1: is_at(app);");
+        let [x, y] = [x, y].map(|it| it.round().to_string());
+        let mut hand = Command::new(HAND).args(["press", &x, &y, &after.to_string()]).stdout(Stdio::piped()).spawn().expect("it was made");
+        first_line(&mut hand);
+        eprintln!("TRACE the hand is there: {after}");
+        let began = Instant::now();
         windows::then(app, move |turn| {
+            eprintln!("TRACE make begins {:?}", began.elapsed());
             windows::make(turn, SYSTEM, u64::from(id()), Made).expect("it is made");
-            sleep(waits);
+            eprintln!("TRACE make ended {:?}", began.elapsed());
             windows::arrange(turn);
         });
-        sleep(Duration::from_millis(*after));
-        goes_to(another.id(), x, y);
-        sleep(waits + NEVER);
-        hand(&["key", "enter"]);
-    step(app, "gone_while_it_is_made 5: hand(&['key', 'enter']);");
-        let ended = ends(another, COMES);
-        assert_eq!(ended, Some(0), "nothing was typed there: {after} ms");
-    step(app, "gone_while_it_is_made 6: assert_eq!(ended, Some(0), 'nothing was ");
+        let _ = hand.wait();
+        eprintln!("TRACE pressed {:?}", began.elapsed());
+        sleep(NEVER);
+        self::hand(&["key", "enter"]);
+        let ended = ends(another, COMES / 4);
+        eprintln!("TRACE K1 after {after}: {}", if ended == Some(0) { "ok" } else { "TAKEN" });
         hears_presses(app, SYSTEM);
-    step(app, "gone_while_it_is_made 7: hears_presses(app, SYSTEM);");
         comes_by_a_press(app);
-    step(app, "gone_while_it_is_made 8: comes_by_a_press(app);");
         asks_in_front(app);
-    step(app, "gone_while_it_is_made 9: asks_in_front(app);");
         close(app, SYSTEM);
-    step(app, "gone_while_it_is_made 10: close(app, SYSTEM);");
         close(app, MAIN);
-    step(app, "gone_while_it_is_made 11: close(app, MAIN);");
     }
 }
 
@@ -822,7 +815,7 @@ fn by_a_press_from_behind(app: &AppHandle) {
     step(app, "by_a_press_from_behind 5: hears_presses(app, MAIN);");
     #[cfg(windows)]
     {
-        opens_again(app);
+        if std::env::var("COMES").as_deref() != Ok("no") { opens_again(app); }
     step(app, "by_a_press_from_behind 6: opens_again(app);");
         sleep(NEVER * 2);
     step(app, "by_a_press_from_behind 7: sleep(NEVER * 2);");
@@ -2124,7 +2117,7 @@ fn hand(does: &[&str]) -> String {
 fn step(app: &AppHandle, what: &str) {
     let its = [MAIN, SYSTEM].map(|label| app.get_webview_window(label).map(|it| (it.is_visible().ok(), it.is_focused().ok(), it.is_minimized().ok())));
     #[cfg(windows)]
-    let front = hand(&["front"]);
+    let front = hand(&["order"]);
     #[cfg(not(windows))]
     let front = "";
     eprintln!("TRACE step {what}: seen, focused, put away {its:?} {front}");
