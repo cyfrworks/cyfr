@@ -144,7 +144,7 @@ const STEPS: readonly Step[] = [
     tells: true,
     says: ({ stands, lent }) =>
       stands === "set_up"
-        ? ["Your Aqua is set up", "Change what it uses here, and look here if it ever doesn’t answer. Write to it in Today."]
+        ? ["Your Aqua is set up", "It is one of your crew. Make another your Aqua here, or look here if it ever doesn’t answer."]
         : stands === "unread"
           ? ["Your Aqua’s own page", "This says whether your Aqua can answer, and what it needs if it can’t."]
           : ["Set up your Aqua", lent ?? "Connect a program or a key here. One is enough."],

@@ -49,8 +49,7 @@ function saysOf(found: Read, standings: Standings, called: (person: string) => s
     case "unread":
       return undefined;
     case "unset":
-      // Whoever has a key that goes elsewhere is told that, and not to have one shared.
-      return is && "asked" in is && is.lent.length > 0 ? { says: `${lent(is.asked, is.lent, called).says} Then write below.`, lacks: true } : undefined;
+      return undefined;
     case "own":
       return { says: "Write to your Aqua below.", lacks: false };
     case "away":
@@ -58,8 +57,10 @@ function saysOf(found: Read, standings: Standings, called: (person: string) => s
     case "asking":
       return { says: `Your Aqua uses ${its}. Checking it…`, lacks: false };
     case "cannot":
-      // As it is asked once more it is said as it was.
-      return { says: `Your Aqua can’t reply yet. ${its}: ${stands && program ? says({ ...stands, isAsked: false }, program).word : aqua.word}`.replace(/…?$/, "."), lacks: true };
+      // A model that no key goes to: whoever has one that goes elsewhere is told that, and not to have one shared.
+      if (is && "asked" in is) return { says: is.lent.length > 0 ? `${lent(is.asked, is.lent, called).says} Then write below.` : `Your Aqua can’t reply yet. It has no key for ${is.asked}.`, lacks: true };
+      // As its program is asked once more it is said as it was.
+      return { says: `Your Aqua can’t reply yet. ${its || "Its program"}: ${stands && program ? says({ ...stands, isAsked: false }, program).word : aqua.word}`.replace(/…?$/, "."), lacks: true };
     case "ready":
     case "unsure":
       // Whether a key that goes there is taken is known once it is asked: the answer says so then.

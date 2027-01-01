@@ -268,12 +268,12 @@ export function nextOf({ state, isInstallable, came }: Standing, program: Pick<P
 /**
  * How an Aqua stands, which every page says in its own words:
  * - `unread`: what it uses was not read yet, and nothing is said of it.
- * - `unset`: it has nothing to answer by: no key goes to its model, or its program is not there.
+ * - `unset`: nobody of the crew is it yet.
  * - `own`: its model is asked where nobody here knows, which its person set up themselves.
  * - `ready`: a key goes to its model, or its program said that it answers.
  * - `away`: no program runs on this CYFR now.
  * - `asking`: its program is asked how it stands, and nothing is known of it yet.
- * - `cannot`: its program answers nobody as it stands.
+ * - `cannot`: what it uses answers nobody as it stands: its program, or a model that no key goes to.
  * - `unsure`: its program may answer, and cannot say.
  */
 export type AquaIs = "unread" | "unset" | "own" | "ready" | "away" | "asking" | "cannot" | "unsure";
@@ -297,8 +297,9 @@ export function aquaStands(uses: { is: Keyed | undefined } | undefined, program:
   const { is } = uses;
   if (!is) return { is: "own", word: "" };
   if ("nobody" in is) return no;
-  if (!("program" in is)) return is.fits ? { is: "ready", word: "Ready", tone: "good" } : no;
-  if (!program) return no;
+  // Whoever is the Aqua has it set up, whether or not what they use answers now: a key that is gone, or a program that is.
+  if (!("program" in is)) return is.fits ? { is: "ready", word: "Ready", tone: "good" } : { is: "cannot", word: "No key", tone: "warn" };
+  if (!program) return { is: "cannot", word: "Program removed", tone: "warn" };
   if (!stands) return { is: "away", word: "Not ready", tone: "warn" };
   const can = answers(stands, program);
   const { word, tone } = says(stands, program);

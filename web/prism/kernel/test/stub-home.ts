@@ -44,7 +44,7 @@ export interface Options {
   /** It is known where their Aqua's model is asked, and so that no key of theirs goes there. */
   keyless?: boolean;
   /** The crew that a home with programs of its own begins with, the first of them the person's Aqua. */
-  members?: { name: string; brain: Json }[];
+  members?: { name: string; title: string; brain: Json }[];
   /** Its person's programs, in place of the roster's one, each of which is installed, signed in to and asked as a home's are. */
   programs?: StubProgram[];
   /** Begins what its person's program `claude` does at each terminal that is opened, which `writes` there and may end. */
@@ -298,7 +298,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   /** What each of the crew wears whose person chose it, and the revision that left them at. */
   const faces = new Map<string, { revision: number; avatar?: Json }>();
   /** The crew of a home whose programs are its own: each member by name, and who of them is the person's Aqua. The first that is added is. */
-  const crewed = new Map<string, { revision: number; brain: Json; text: string; tools?: string[]; avatar?: Json; retired: boolean }>((options.members ?? []).map(({ name, brain }) => [name, { revision: 1, brain, text: "", retired: false }]));
+  const crewed = new Map<string, { revision: number; title: string; brain: Json; text: string; tools?: string[]; avatar?: Json; retired: boolean }>((options.members ?? []).map(({ name, title, brain }) => [name, { revision: 1, title, brain, text: "", retired: false }]));
   const role = { revision: 1, is: options.members?.[0]?.name as string | undefined };
   /** The person's own threads, today's first. */
   const today = (): Json => ({ id: thread, kind: "daily", title: "", day, archived: false, at: Date.now() });
@@ -633,7 +633,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         const [one] = listed.crew.members;
         const wears = (name: string) => (faces.has(name) ? { avatar: faces.get(name)?.avatar, revision: faces.get(name)?.revision } : {});
         const aqua = { text: "You are Aqua.", tools: [], revision: role.revision, shipped: true };
-        if (programs) return { ok: { crew: { aqua: { ...aqua, ...(role.is !== undefined && { is: role.is }) }, members: [...crewed].map(([name, { text, tools = [], ...member }]) => ({ ...member, name, text, tools, shipped: false })) } } };
+        if (programs) return { ok: { crew: { aqua: { ...aqua, ...(role.is !== undefined && { is: role.is }) }, members: [...crewed].map(([name, { text, tools = [], ...member }]) => ({ ...member, name, text, tools })) } } };
         return { ok: options.crew ? { crew: { aqua: { ...aqua, is: options.crew[0] }, members: options.crew.map((name, nth) => ({ ...one, name, retired: nth === (options.crew?.length ?? 0) - 1 && nth > 0, ...wears(name) })) } } : listed };
       }
       // A face that was chosen is kept, as a home keeps it: each choice is a revision.
@@ -655,7 +655,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
           if (args.seen !== (member?.revision ?? 0)) return { ok: { changed: { revision: member?.revision ?? 0 } } };
           if (!args.brain) return { refusal: refusal("invalid_argument", "crew_brain_needed", "Choose what they use.", "handler") };
           const revision = (member?.revision ?? 0) + 1;
-          crewed.set(args.name, { revision, brain: args.brain, text: args.text ?? "", tools: args.tools, avatar: args.avatar, retired: args.retired ?? false });
+          crewed.set(args.name, { revision, title: args.title ?? member?.title ?? args.name, brain: args.brain, text: args.text ?? "", tools: args.tools, avatar: args.avatar, retired: args.retired ?? false });
           // The first that is added has the role by itself.
           role.is ??= args.name;
           return { ok: { set: { revision } } };
