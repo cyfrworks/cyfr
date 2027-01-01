@@ -866,8 +866,8 @@ async fn what_was_under_way_for_somebody_who_went_is_over_when_they_are_back() {
         // As it is sent: whether what was allowed may be attached still.
         let goes = async |allowed| {
             let (cards, store) = (home.sanctum.cards(), home.sanctum.store());
-            let read = store.write(Lane::Normal, move |tx| cards.stands(tx, &allowed));
-            read.await
+            let read = store.write(Lane::Normal, move |tx| cards.stands(tx, allowed));
+            read.await.map(drop)
         };
         assert_eq!(goes(allowed().await).await, Ok(()));
         let before = allowed().await;

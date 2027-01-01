@@ -1430,6 +1430,38 @@ async fn leave_ends_as_an_account_is_renewed_to_do_something_else() {
     assert_eq!(home.sends(anew.unwrap()).await.envelope.0, "tokens 3");
 }
 
+/// Between the renewal and the sending the service's own address is looked up, and
+/// another call may renew the account meanwhile. What goes out is what it was renewed
+/// to, if it may do what it might as leave was given, and nothing if it may not.
+#[tokio::test]
+async fn what_is_handed_over_is_the_account_as_leave_was_given_for_it() {
+    for (scopes, goes) in [
+        (["mail.read", "mail.send"], Ok("tokens 2")),
+        (["mail.read", "files.read"], Err("revision_not_next")),
+    ] {
+        let home = home();
+        let ends = home.now() + 2 * MINUTE_MS;
+        let me = home.connected(Some(ends)).await;
+        let (vault, pins) = (home.sanctum.vault(), Pins::default());
+        let [one, other] = [home.attaches(&me, 1).await, home.attaches(&me, 2).await];
+        // The first has its token, and goes to look its service up.
+        let one = vault.renewed(one, &pins).await.unwrap();
+        home.clock.advance_ms(MINUTE_MS);
+        home.tells(tokens("tokens 2", None, Some(&scopes)));
+        drop(vault.renewed(other, &pins).await);
+        assert_eq!(home.whole(&me, ACCOUNT).await["revision"], 2);
+
+        let (cards, store) = (home.sanctum.cards(), home.sanctum.store());
+        let handed = store.write(Lane::Normal, move |tx| cards.stands(tx, one));
+        let handed = match handed.await {
+            Ok(allowed) => Ok(home.sends(allowed).await.envelope.0),
+            Err(why) => Err(why.reason.as_str().to_owned()),
+        };
+        let goes = goes.map(ToOwned::to_owned).map_err(ToOwned::to_owned);
+        assert_eq!(handed, goes);
+    }
+}
+
 /// The client that an account was signed for through has to serve the home as
 /// the account is written, and not only as its code was traded: one that ended
 /// or changed meanwhile would never renew it.

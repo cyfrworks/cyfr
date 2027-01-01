@@ -642,18 +642,18 @@ impl Opus {
             // That transaction is the one that holds the home's lease.
             // It is written down there as sent, since it is from here on that
             // nobody can take it back: a home that goes away meanwhile finds
-            // it so. The credential is held to be there still, as it was
-            // allowed.
+            // it so. The credential is held to be there still, with all that
+            // it was allowed for.
             let (at, post, unsent_as) = (of.clone(), post.clone(), call_id.clone());
             let still = self.step(move |tx| {
                 let live = at.live(tx, false)?;
-                match at.sanctum.cards().stands(tx, &allowed) {
-                    Ok(()) => {}
+                let allowed = match at.sanctum.cards().stands(tx, allowed) {
+                    Ok(allowed) => allowed,
                     Err(why) if matches!(why.class, Class::NotFound | Class::Stale) => {
                         return answered(unsent(&unsent_as, why));
                     }
                     Err(why) => return Err(why.into()),
-                }
+                };
                 rows::posted(&live.rows, at.run, &post, Known::Sent)?;
                 Ok(allowed)
             });

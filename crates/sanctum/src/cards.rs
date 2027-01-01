@@ -1252,18 +1252,20 @@ impl Cards {
         Ok(row.is_some_and(|row| deck::waits(&row) && !deck::late(&row, tx.now().0)))
     }
 
-    /// Fails where what `allowed` attaches may be attached no more. The
-    /// credential ended, or waits for its person: it is not found. Its person
-    /// entered, authorized or narrowed it since: that is another one, and this
-    /// is stale. Or it is somebody else's, and the share it was allowed by
-    /// ended, is with others by now, or lost either of its two seats: that is
-    /// not found either, and no other share is taken for it.
+    /// `allowed` as it is handed over now, or why what it attaches may be
+    /// attached no more. The credential ended, or waits for its person: it is
+    /// not found. Its person entered, authorized or narrowed it since, or its
+    /// provider lets it do something else: that is another one, and this is
+    /// stale. Or it is somebody else's, and the share it was allowed by ended,
+    /// is with others by now, or lost either of its two seats: that is not found
+    /// either, and no other share is taken for it. An account that another call
+    /// renewed meanwhile, as the same, goes out with what it was renewed to.
     ///
     /// Whoever sends a request asks this in the transaction that writes down
     /// that it is sent: what was allowed may be over since, and from there on
     /// nobody takes it back. A use of a share was counted as it was allowed,
     /// and is not counted here.
-    pub fn stands(&self, tx: &WriteTx<'_>, allowed: &Allowed) -> Result<(), Refusal> {
+    pub fn stands(&self, tx: &WriteTx<'_>, allowed: Allowed) -> Result<Allowed, Refusal> {
         let judge = &self.core.judge;
         judge.stands_still(&self.core, tx, allowed)
     }
@@ -1693,10 +1695,13 @@ pub(crate) trait Asking: Send + Sync {
         is_watched: bool,
     ) -> Result<Checked, Refusal>;
 
-    /// Whether what `allowed` attaches may be attached still
-    /// (`Cards::stands`).
-    fn stands_still(&self, core: &Core, tx: &WriteTx<'_>, allowed: &Allowed)
-    -> Result<(), Refusal>;
+    /// What `allowed` attaches, if it may be attached still (`Cards::stands`).
+    fn stands_still(
+        &self,
+        core: &Core,
+        tx: &WriteTx<'_>,
+        allowed: Allowed,
+    ) -> Result<Allowed, Refusal>;
 
     /// Leaves a card nobody watches for its person (`Cards::leave`).
     fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal>;
@@ -1870,8 +1875,8 @@ impl Asking for Live {
         &self,
         core: &Core,
         tx: &WriteTx<'_>,
-        allowed: &Allowed,
-    ) -> Result<(), Refusal> {
+        allowed: Allowed,
+    ) -> Result<Allowed, Refusal> {
         deck::stands(core, tx, allowed)
     }
 

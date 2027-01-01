@@ -354,7 +354,11 @@ pub(crate) fn same(
 /// `entry` as it is now, for whoever was given leave to use it as it stood
 /// then: `bound` says how that was (`deck::bound`). One that stands otherwise,
 /// by its person or by its provider, is not what they were let use.
-fn as_bound(rows: &Rows<'_, '_>, entry: EntryId, bound: Digest) -> Result<EntryRow, Refusal> {
+pub(crate) fn as_bound(
+    rows: &Rows<'_, '_>,
+    entry: EntryId,
+    bound: Digest,
+) -> Result<EntryRow, Refusal> {
     let row = rows.entry(entry)?.filter(EntryRow::live);
     let row = row.ok_or(NO_ENTRY)?;
     (deck::bound(&row)? == bound).then_some(row).ok_or(NOT_NEXT)

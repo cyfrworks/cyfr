@@ -65,9 +65,9 @@ impl Asking for Allow {
         &self,
         _core: &Core,
         _tx: &WriteTx<'_>,
-        _allowed: &Allowed,
-    ) -> Result<(), Refusal> {
-        Ok(())
+        allowed: Allowed,
+    ) -> Result<Allowed, Refusal> {
+        Ok(allowed)
     }
 
     fn leave(&self, _core: &Core, _tx: &WriteTx<'_>, _card: CardId) -> Result<(), Refusal> {
@@ -276,8 +276,8 @@ impl Asking for Refuse {
         &self,
         _core: &Core,
         _tx: &WriteTx<'_>,
-        _allowed: &Allowed,
-    ) -> Result<(), Refusal> {
+        _allowed: Allowed,
+    ) -> Result<Allowed, Refusal> {
         Err(self.why.clone())
     }
 

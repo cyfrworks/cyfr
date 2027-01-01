@@ -2779,25 +2779,33 @@ fn attaching(
     })
 }
 
-/// Fails where what `allowed` attaches may be attached no more
+/// What `allowed` attaches as it is now, if it may be attached still
 /// (`Cards::stands`).
-pub(crate) fn stands(core: &Core, tx: &WriteTx<'_>, allowed: &Allowed) -> Result<(), Refusal> {
+pub(crate) fn stands(core: &Core, tx: &WriteTx<'_>, allowed: Allowed) -> Result<Allowed, Refusal> {
     let Some(held) = &allowed.credential else {
-        return Ok(());
+        return Ok(allowed);
     };
-    let of = &held.binding;
-    let same = grants::same(&core.rows(tx), of.entry, of.revision);
-    same.map_err(|why| if why == NO_ENTRY { NO_CREDENTIAL } else { why })?;
-    let Some(Lent {
+    let rows = core.rows(tx);
+    let entry = grants::as_bound(&rows, held.binding.entry, held.bound);
+    let entry = entry.map_err(|why| if why == NO_ENTRY { NO_CREDENTIAL } else { why })?;
+    if let Some(Lent {
         share,
         revision,
         by,
     }) = allowed.lent
-    else {
-        return Ok(());
+        && shares::stands(core, tx, by, share)? != Some(revision)
+    {
+        return Err(NO_CREDENTIAL);
+    }
+    let credential = if entry.revision == held.binding.revision {
+        allowed.credential
+    } else {
+        Some(Box::new(attachable(core, &rows, &entry)?))
     };
-    let is_same = shares::stands(core, tx, by, share)? == Some(revision);
-    is_same.then_some(()).ok_or(NO_CREDENTIAL)
+    Ok(Allowed {
+        credential,
+        ..allowed
+    })
 }
 
 /// Permission for the one call `line`, answered in `way`. A secret's is
