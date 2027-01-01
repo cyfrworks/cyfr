@@ -19,11 +19,13 @@ use std::time::Duration;
 use arca::testkit::read_by_hand;
 use prima::SharedThreadId;
 use prima::device::MAX_SAID_CHARS;
+use prima::device::wire::Admission;
 use prima::task::Exit;
-use sanctum::Reach;
 use sanctum::testing::{Inline, carol};
+use sanctum::{Greeted, Reach};
 
 use super::restore::{Row, kept};
+use super::sessions::{bob_and_device, device_of, home_of_both};
 use super::setup::peer;
 use super::*;
 
@@ -1379,6 +1381,42 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
     assert_eq!(who["athanor"]["state"], "live");
     assert_eq!(person_of(&back), person);
     assert_eq!(shown().await[..2], [json!("live"), json!(true)]);
+}
+
+/// Of whoever was erased the home knows no more which computers they had removed.
+/// So none begins for them as they are let in again, whatever it brings: each
+/// waits for their passkey, and they have no athanor before one of theirs signs.
+#[tokio::test]
+async fn no_computer_begins_again_for_somebody_who_was_erased() {
+    let home = home_of_both();
+    let admin = home.alice().await;
+    let bob = bob_and_device();
+    let him = home.bob_comes(&admin).await;
+    drop(home.lets_device_in(&bob).await);
+    home.removes_device(&him, &bob).await;
+    keeps_out(&home, &admin, &bob).await;
+    home.clock.advance_ms(KEPT_MS);
+    let admin = comes(&home, &alice()).await;
+    erases_all(&home, &admin, &bob).await;
+    while testing::erase(&home.sanctum).await.unwrap() != Delivery::Idle {}
+    answer(allows(&home, &admin, &bob).await);
+
+    let token = Admission::Setup(home.sanctum.mint_setup_token().await.unwrap());
+    let greeted = home.says_hello(&bob, ORIGIN, Some(token)).await.unwrap();
+    let Greeted::Waits(mut waits) = greeted else {
+        panic!("the computer he had removed is let in on its own key")
+    };
+    assert!(waits.message.starts_with("This device is new here."));
+    let state = async || stands(&home, &admin, &bob).await["state"].clone();
+    assert_eq!(state().await, "erased", "it began nothing for him");
+
+    // He begins again as he signs there, and administers nothing by its token.
+    home.confirms(&waits, &bob).await.unwrap();
+    let let_in = home.came_in(&mut waits).await;
+    assert_eq!(state().await, "live");
+    let administers = stands(&home, &admin, &bob).await["administrator"].clone();
+    assert_eq!(administers, false);
+    assert!(asks(&home, &device_of(&let_in)).await.is_ok());
 }
 
 /// Every row of every table that is an athanor's, or its person's by what

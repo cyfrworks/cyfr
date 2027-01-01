@@ -26,7 +26,7 @@ use crate::cards::FactKind;
 use crate::deck::{self, ShownFact};
 use crate::devices::{Devices, NOT_LET_IN, UNREAD_SINCE, Waits, admit, key_of};
 use crate::entropy;
-use crate::people::{Signed, held_of, signed_by};
+use crate::people::{Signed, held_of, make_athanor, signed_by};
 use crate::rates::{Counted, Kind, Tried};
 use crate::rows::{AthanorRow, DecisionRow, DeviceRow, DeviceState, Kept, Through};
 use crate::tables::RowsMut;
@@ -123,7 +123,7 @@ impl Devices {
         // other, where the device came again meanwhile.
         let home = &waits.home;
         let signer = signed_by(core, of, home, &request, &Signed::Passkey(answer)).await?;
-        let (held, home) = (core.clone(), home.clone());
+        let (held, home, drawn) = (core.clone(), home.clone(), entropy::bytes()?);
         let let_in = core.store.write(Lane::Normal, move |tx| {
             let (rows, now) = (held.rows_mut(tx), tx.now().0);
             let person = rows.person(of)?.filter(|person| person.admitted);
@@ -139,6 +139,10 @@ impl Devices {
             }
             if device.state == DeviceState::Admitted {
                 return Ok(());
+            }
+            // What they kept here before was erased: they begin again.
+            if rows.athanor_of(of)?.is_none() {
+                make_athanor(&rows, of, now, drawn)?;
             }
             admit(&held, &rows, &person, &mut device, (signer, &home), now)?;
             let athanor = rows.athanor_of(of)?.ok_or(NOT_LET_IN)?;
