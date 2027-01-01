@@ -9,7 +9,10 @@
 // NETWORK_MS, each under its address without the fragment, which may hold
 // a request. Nothing else is touched: config.json, the directory's log and
 // the registry always go to the network. What it keeps is of its own build
-// alone, whose mark every file has in it and the store in its name.
+// alone, whose mark every file has in it and the store in its name. It is the
+// whole set or none: where one file does not come the worker is not installed,
+// so the one before stays with its set, and the browser tries again at the next
+// visit.
 
 import {BUILD} from "./build_mark.js"
 
@@ -19,22 +22,22 @@ const NETWORK_MS = 3000
 
 const kept = (url) => url.origin === self.location.origin && FILES.some((file) => new URL(file, self.registration.scope).pathname === url.pathname)
 
-/** Keeps `response` in `cache` under `address`, where it is whole and of this build. */
+/** Keeps `response` in `cache` under `address`, where it is whole and of this build. Answers whether it is. */
 async function keep(cache, address, response) {
-  if (!response.ok || response.redirected) return
-  const text = await response.clone().text()
-  if (text.includes(BUILD)) await cache.put(address, response)
+  if (!response.ok || response.redirected || !(await response.clone().text()).includes(BUILD)) return false
+  await cache.put(address, response)
+  return true
 }
 
 self.addEventListener("install", (event) => {
   const fetched = async (cache, file) => {
     const {href} = new URL(file, self.registration.scope)
-    await keep(cache, href, await fetch(href))
+    if (!(await keep(cache, href, await fetch(href)))) throw new Error(`not of this build: ${file}`)
   }
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => Promise.all(FILES.map((file) => fetched(cache, file).catch(() => {}))))
+      .then((cache) => Promise.all(FILES.map((file) => fetched(cache, file))))
       .then(() => self.skipWaiting())
   )
 })

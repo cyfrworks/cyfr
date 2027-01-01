@@ -3100,13 +3100,21 @@ test("the service worker keeps each page of its own build under its address alon
   }
   try {
     await import("../src/sw.js")
-    // One file of another build, one that is not there and one that never came: the rest is kept.
-    globalThis.fetch = async (url) => {
-      if (url.endsWith("/sign")) throw new TypeError("network")
-      return answers(url.endsWith("/new") ? "of another build" : `${BUILD} ${url}`, url.endsWith("/recover") ? {ok: false} : {})
+    // One file of another build, one that is not there or one that never comes, and the worker of before stays with its set.
+    const all = ["new", "sign", "device", "recover", "devices", "publishing", "account.js", "account.css"]
+    const never = () => {
+      throw new TypeError("network")
     }
+    for (const lacks of [() => answers("of another build"), () => answers(BUILD, {ok: false}), () => answers(BUILD, {redirected: true}), never]) {
+      for (const file of all) {
+        globalThis.fetch = async (url) => (url.endsWith(`/${file}`) ? lacks() : answers(`${BUILD} ${url}`))
+        await assert.rejects(done("install"), file)
+      }
+    }
+    kept.clear()
+    globalThis.fetch = async (url) => answers(`${BUILD} ${url}`)
     await done("install")
-    assert.deepEqual([...kept.keys()], ["device", "devices", "publishing", "account.js", "account.css"].map((file) => scope + file))
+    assert.deepEqual([...kept.keys()], all.map((file) => scope + file))
     await done("activate")
     assert.deepEqual(names, [`cyfr-account-${BUILD}`, "another's"])
     kept.clear()
