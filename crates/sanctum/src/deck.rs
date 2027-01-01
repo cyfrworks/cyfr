@@ -53,7 +53,8 @@ use crate::ops::system::{self, AnsweredOn, AnsweredOnKind as On, SystemSettleArg
 use crate::people::{Belief, RETURN_PATH};
 use crate::ports::BegunBy;
 use crate::rows::{
-    AnswerRow, CardEvent, CardKind, CardRow, CardState, Carried, EntryRow, Kept, Through,
+    AnswerRow, AthanorRow, CardEvent, CardKind, CardRow, CardState, Carried, EntryRow, Kept,
+    Through,
 };
 use crate::shares;
 use crate::standings;
@@ -556,7 +557,7 @@ fn asked_as(catalog: &Catalog, row: &CardRow) -> authority::Card {
         CardKind::Line => asked_on(catalog, row.line.as_deref().unwrap_or_default()),
         CardKind::Ask => authority::Card::Ask,
         CardKind::Fresh => authority::Card::FreshConfirmation,
-        CardKind::RestoreChecklist => authority::Card::RestoreChecklist,
+        CardKind::News => authority::Card::News,
     }
 }
 
@@ -750,6 +751,42 @@ pub(crate) fn made(rows: &RowsMut<'_, '_>, id: CardId) -> Result<(), Refusal> {
 /// person waits for them, and no deadline ends it.
 pub(crate) fn late(row: &CardRow, now: u64) -> bool {
     row.state == CardState::Open && lapsed(row, now)
+}
+
+/// A new card that only tells its person something, as `asker` has it: what it
+/// is called, and its facts.
+pub(crate) fn news(
+    id: CardId,
+    athanor: &AthanorRow,
+    asker: &str,
+    (title, facts): (&str, Vec<ShownFact>),
+) -> Kept<CardRow> {
+    let shown = Shown::of(title.to_owned(), facts);
+    let shown = serde_json::to_string(&shown).map_err(|_| StoreError::Internal)?;
+    Ok(CardRow {
+        id,
+        athanor: athanor.id,
+        kind: CardKind::News,
+        asker: asker.to_owned(),
+        number: None,
+        digest: Digest::of(shown.as_bytes()),
+        manifest: None,
+        tool: None,
+        line: None,
+        entry: None,
+        stood: None,
+        shown,
+        thread: None,
+        audience_rev: None,
+        revision: 0,
+        state: CardState::Open,
+        verdict: None,
+        deadline: None,
+        seq: 0,
+        asked_of: None,
+        kept_from: None,
+        answered_on: None,
+    })
 }
 
 /// Keeps a new card, and its raising as the first change to it.
@@ -1030,7 +1067,7 @@ pub(crate) fn item(
     let mut undone = None;
     let (kind, title, sentence, facts, signing) = match row.kind {
         // Each keeps its words and its facts in the same shape.
-        CardKind::Line | CardKind::Ask | CardKind::RestoreChecklist => {
+        CardKind::Line | CardKind::Ask | CardKind::News => {
             let mut shown = shown_of(row)?;
             let sentence = sentence_of_line(catalog, row);
             if waiting && surface.is_told(row) {
@@ -1056,7 +1093,7 @@ pub(crate) fn item(
             payload = shown.payload.filter(|_| waiting);
             let kind = match row.kind {
                 CardKind::Ask => system::CardKind::Ask,
-                CardKind::RestoreChecklist => system::CardKind::RestoreChecklist,
+                CardKind::News => system::CardKind::News,
                 CardKind::Line | CardKind::Fresh => system::CardKind::Line,
             };
             (kind, shown.title, sentence, facts, None)
@@ -1092,6 +1129,11 @@ pub(crate) fn item(
         payload = None;
     }
     let of_line = row.line.as_deref().filter(|_| row.kind == CardKind::Line);
+    // News of a device is kept from it, and from nobody else.
+    let device = match row.kept_from {
+        Some(Through::Device(kid)) if may.contains(&Verdict::Dismiss) => Some(kid.to_string()),
+        Some(Through::Device(_) | Through::Session(_)) | None => None,
+    };
     Ok(system::Card {
         answered_on: row
             .answered_on
@@ -1100,6 +1142,7 @@ pub(crate) fn item(
         asked_at: (row.state == CardState::Left).then(|| row.id.minted_at()),
         card: row.id,
         deadline: row.deadline,
+        device,
         facts,
         kind,
         line: of_line.and_then(line_of),
@@ -1147,7 +1190,7 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
             authority::Card::Line
             | authority::Card::LineOnce
             | authority::Card::FreshConfirmation
-            | authority::Card::RestoreChecklist => None,
+            | authority::Card::News => None,
         }
     };
     let over = "The run that asked has ended, so this was not done.";
@@ -1285,9 +1328,11 @@ impl Signing<'_> {
 /// Whether `row` is asked of whoever `found` is. A change that only takes away
 /// is its beginner's alone to sign for or to call off, whatever else its person
 /// is signed in by: that may be the very thing that is to go, or something it
-/// let in. To anybody else there is no such card.
+/// let in. And no device is told what its person is told of it, or could put
+/// that away. To anybody else there is no such card.
 pub(crate) fn is_asked_of(row: &CardRow, found: &Found) -> bool {
-    row.asked_of.is_none() || row.asked_of == found.through
+    let is_kept = row.kept_from.is_some() && row.kept_from == found.through;
+    !is_kept && (row.asked_of.is_none() || row.asked_of == found.through)
 }
 
 /// Whether `row` is a confirmation of one call: of the operation `asker`, with
@@ -1513,6 +1558,7 @@ fn is_confirmed(
         deadline: Some(deadline),
         seq: 0,
         asked_of: found.through.filter(|_| only_takes(decl)),
+        kept_from: None,
         answered_on: None,
     };
     raise(&rows, &mut row).map_err(read)?;
@@ -3203,6 +3249,7 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
         deadline,
         seq: 0,
         asked_of: None,
+        kept_from: None,
         answered_on: None,
     };
     if !is_watched && let Some(card) = waits_already(&rows, &row)? {
@@ -3484,7 +3531,7 @@ pub(crate) fn leave(core: &Core, tx: &WriteTx<'_>, id: CardId) -> Result<(), Ref
     let left = |row: &CardRow| {
         let asked = match row.kind {
             CardKind::Line | CardKind::Ask => true,
-            CardKind::Fresh | CardKind::RestoreChecklist => false,
+            CardKind::Fresh | CardKind::News => false,
         };
         asked && row.state == CardState::Open
     };

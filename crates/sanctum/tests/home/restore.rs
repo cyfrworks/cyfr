@@ -267,7 +267,7 @@ fn assert_restored(before: &Kept, now: &Kept, athanors: &[String]) {
         .values()
         .map(|card| (card["kind"].as_str(), card["state"].as_str()))
         .collect();
-    assert_eq!(given, vec![("restore_checklist", "open"); athanors.len()]);
+    assert_eq!(given, vec![("news", "open"); athanors.len()]);
     let mut whose: Vec<_> = cards
         .values()
         .map(|card| card["athanor_id"].clone())
@@ -715,7 +715,7 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
     let ([mine], [theirs]) = (waiting(&home, &me).await, waiting(&home, &other).await);
     let (mine, theirs) = (&mine, &theirs);
     for card in [mine, theirs] {
-        assert_eq!(card.kind, CardKind::RestoreChecklist);
+        assert_eq!(card.kind, CardKind::News);
         assert_eq!((card.deadline, card.signing.as_ref()), (None, None));
     }
     // The denied one is not let in, and the idle one is. Nobody here has a name.
@@ -918,7 +918,7 @@ async fn a_checklist_waits_for_whoever_may_come_back_and_tells_them_only_what_is
     let restored = restores(&folder.0, declared()).await;
     assert_eq!(restored, Ok(Restored { checklists: 2 }));
     let mut cards = rows(&folder.0, "sanctum_cards");
-    cards.retain(|card| card["kind"] == "restore_checklist");
+    cards.retain(|card| card["kind"] == "news");
     let labels = |card: &Row| -> Vec<String> {
         let shown: Value = serde_json::from_str(&card["shown"]).unwrap();
         let facts = shown["facts"].as_array().unwrap().iter();

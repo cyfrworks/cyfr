@@ -34,7 +34,7 @@ use tokio::time::timeout;
 
 use crate::devices::Waits;
 use crate::people::everyone;
-use crate::rows::{DeviceState, Kept, LinkPeerRow, PersonRow};
+use crate::rows::{DeviceRow, DeviceState, Kept, LinkPeerRow, PersonRow};
 use crate::tables::Rows;
 use crate::{Core, door};
 
@@ -81,7 +81,7 @@ const JOINING_FULL: Refusal = Refusal::new(
 const WAITING_FULL: Refusal = Refusal::new(
     Class::RateLimited,
     Reason::new("waiting_full"),
-    "Too many of your devices wait to be let in. Answer for them under Security, and try again.",
+    "Too many of your devices wait to be let in at once. Close the CYFR app on one of them, and try again.",
 )
 .at(Stage::Surface);
 const ASKING_TOO_OFTEN: Refusal = Refusal::new(
@@ -426,7 +426,7 @@ pub(crate) fn waits_at(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
     peer: &PeerKey,
-    (person, kid, waited): (&PersonRow, Digest, bool),
+    (person, device, waited): (&PersonRow, &DeviceRow, bool),
 ) -> Kept<()> {
     let rows = core.rows_mut(tx);
     let known = rows.link_peer(peer)?;
@@ -434,17 +434,17 @@ pub(crate) fn waits_at(
         rows.put_link_peer(&LinkPeerRow {
             key: *peer,
             person: person.id,
-            device: Some(kid),
+            device: Some(device.kid),
             suspended: false,
             at: tx.now().0,
         })?;
-        rows.drop_link_peers_by(&kid, Some(peer))?;
+        rows.drop_link_peers_by(&device.kid, Some(peer))?;
     }
     // The computer that was expected has come. One that has its place here, its
     // own or the one it had under another key, comes again and again for as long
-    // as it waits, and is none that was.
-    let comes_again = known.is_some_and(|row| waited || row.device == Some(kid));
-    if !comes_again {
+    // as it waits, and is none that was. Nor is one that its person removed.
+    let comes_again = known.is_some_and(|row| waited || row.device == Some(device.kid));
+    if !comes_again && !device.is_out() {
         core.link.expects_no_more(tx, &person.account, None);
     }
     Ok(())

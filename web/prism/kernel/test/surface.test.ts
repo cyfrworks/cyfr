@@ -36,6 +36,16 @@ test("a card is asked under its home's own line, and an answer goes back by the 
   assert.deepEqual([card.open, form().open], [false, false]);
 });
 
+test("the device that a card tells of is removed from there, which the host is told once", () => {
+  const { shows, button, answered, labels } = surfaced();
+  const news = vectors.exchanges.flatMap(({ steps }: Json) => steps).find(({ card }: Json) => card?.device).card;
+  const token = shows({ t: "card", card: news });
+  assert.deepEqual(labels(), ["Dismiss", "Remove", "Later"]);
+  button("Remove").click();
+  button("Remove").click();
+  assert.deepEqual(answered, [{ t: "removes", token }]);
+});
+
 test("a card is set aside by Later once the host takes an answer, and one this app waits for cannot be", () => {
   const { shows, says, wait, card, button, answered, labels, form } = surfaced();
   says({ t: "card", showing: { token: "t", seq: 1, home: alice }, card: line });

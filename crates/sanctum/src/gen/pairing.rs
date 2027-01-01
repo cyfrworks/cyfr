@@ -59,7 +59,9 @@ pub mod pairing {
             summary: "Add another computer of yours, or call that off.",
             args_schema: None,
             title: "Add another computer",
-            sentence: Some("It asks to be let in as you, and you let it in here."),
+            sentence: Some(
+                "It asks to be let in as you, and you confirm that there with your passkey.",
+            ),
         };
         type Args = PairingExpectArgs;
         type Answer = PairingExpectAnswer;
@@ -71,20 +73,20 @@ pub mod pairing {
             None
         }
     }
-    /// Let a device of yours back in.
-    pub struct PairingReadmit;
+    /// Refuse a device of yours that asks to be let in.
+    pub struct PairingRefuse;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct PairingReadmitArgs {
+    pub struct PairingRefuseArgs {
         pub device: String,
     }
-    ::prima::object_only!(PairingReadmitArgs);
-    impl ::std::fmt::Debug for PairingReadmitArgs {
+    ::prima::object_only!(PairingRefuseArgs);
+    impl ::std::fmt::Debug for PairingRefuseArgs {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            f.write_str("PairingReadmitArgs")
+            f.write_str("PairingRefuseArgs")
         }
     }
-    impl ::prima::op::Bounded for PairingReadmitArgs {
+    impl ::prima::op::Bounded for PairingRefuseArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("device", &self.device, 1, 71)?;
             Ok(())
@@ -92,18 +94,18 @@ pub mod pairing {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
-    pub enum PairingReadmitAnswer {
-        #[serde(rename = "readmitted")]
-        Readmitted { device: String },
+    pub enum PairingRefuseAnswer {
+        #[serde(rename = "refused")]
+        Refused { device: String },
     }
-    ::prima::object_only!(PairingReadmitAnswer);
-    impl ::std::fmt::Debug for PairingReadmitAnswer {
+    ::prima::object_only!(PairingRefuseAnswer);
+    impl ::std::fmt::Debug for PairingRefuseAnswer {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            f.write_str("PairingReadmitAnswer")
+            f.write_str("PairingRefuseAnswer")
         }
     }
-    impl ::prima::Operation for PairingReadmit {
-        const NAME: ::prima::OpName = ::prima::OpName::declared("pairing.readmit");
+    impl ::prima::Operation for PairingRefuse {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("pairing.refuse");
         const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
             name: Self::NAME,
             owner: "sanctum",
@@ -114,9 +116,9 @@ pub mod pairing {
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: true,
             door: ::prima::op::Door::Sync,
-            fresh: Some(::prima::op::Fresh::PairingReadmission),
+            fresh: None,
             replay: ::prima::op::Replay::Keyed,
-            reduces_authority: ::prima::op::Reduces::No,
+            reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "device",
@@ -125,15 +127,13 @@ pub mod pairing {
             labels: &[("device", "Device")],
             whether: &[],
             as_written: &[],
-            summary: "Let a device of yours back in.",
+            summary: "Refuse a device of yours that asks to be let in.",
             args_schema: None,
-            title: "Let this device back in",
-            sentence: Some(
-                "It can sign in as you again, and what it confirms counts as confirmed by you.",
-            ),
+            title: "Refuse this device",
+            sentence: None,
         };
-        type Args = PairingReadmitArgs;
-        type Answer = PairingReadmitAnswer;
+        type Args = PairingRefuseArgs;
+        type Answer = PairingRefuseAnswer;
         const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
@@ -142,7 +142,7 @@ pub mod pairing {
             None
         }
     }
-    impl ::prima::op::Keyed for PairingReadmit {}
+    impl ::prima::op::Keyed for PairingRefuse {}
     /// Remove a device of yours.
     pub struct PairingRemove;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -201,7 +201,7 @@ pub mod pairing {
             args_schema: None,
             title: "Remove this device",
             sentence: Some(
-                "It is signed out here, with every browser it opened, and can confirm nothing for you until you let it back in.",
+                "It is signed out here, with every browser it opened, and can confirm nothing for you until you let it back in there with your passkey.",
             ),
         };
         type Args = PairingRemoveArgs;
@@ -215,96 +215,6 @@ pub mod pairing {
         }
     }
     impl ::prima::op::Keyed for PairingRemove {}
-    /// Let a device that waits in, or refuse it.
-    pub struct PairingSettle;
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        Eq,
-        PartialEq,
-        ::serde::Deserialize,
-        ::serde::Serialize
-    )]
-    #[serde(remote = "Self")]
-    pub enum PairingSettleArgsVerdict {
-        #[serde(rename = "admit")]
-        Admit,
-        #[serde(rename = "refuse")]
-        Refuse,
-    }
-    ::prima::name_only!(PairingSettleArgsVerdict);
-    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct PairingSettleArgs {
-        pub device: String,
-        pub verdict: PairingSettleArgsVerdict,
-    }
-    ::prima::object_only!(PairingSettleArgs);
-    impl ::std::fmt::Debug for PairingSettleArgs {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            f.write_str("PairingSettleArgs")
-        }
-    }
-    impl ::prima::op::Bounded for PairingSettleArgs {
-        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("device", &self.device, 1, 71)?;
-            Ok(())
-        }
-    }
-    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(remote = "Self", deny_unknown_fields)]
-    pub enum PairingSettleAnswer {
-        #[serde(rename = "admitted")]
-        Admitted { device: String },
-        #[serde(rename = "refused")]
-        Refused { device: String },
-    }
-    ::prima::object_only!(PairingSettleAnswer);
-    impl ::std::fmt::Debug for PairingSettleAnswer {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            f.write_str("PairingSettleAnswer")
-        }
-    }
-    impl ::prima::Operation for PairingSettle {
-        const NAME: ::prima::OpName = ::prima::OpName::declared("pairing.settle");
-        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
-            name: Self::NAME,
-            owner: "sanctum",
-            effect: ::prima::op::Effect::Write,
-            planes: &[::prima::Plane::External],
-            turn_card: None,
-            caller: ::prima::op::CallerClass::Person,
-            scope: ::prima::op::ScopeClass::Athanor,
-            kernel_only: true,
-            door: ::prima::op::Door::Sync,
-            fresh: None,
-            replay: ::prima::op::Replay::Keyed,
-            reduces_authority: ::prima::op::Reduces::ByArguments,
-            recorded: true,
-            resource: Some(::prima::op::Resource {
-                arg: "device",
-                kind: "device",
-            }),
-            labels: &[("device", "Device"), ("verdict", "Answer")],
-            whether: &[],
-            as_written: &[],
-            summary: "Let a device that waits in, or refuse it.",
-            args_schema: None,
-            title: "Answer a device that waits",
-            sentence: None,
-        };
-        type Args = PairingSettleArgs;
-        type Answer = PairingSettleAnswer;
-        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
-        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
-            Some(::prima::op::CameTo::Done)
-        }
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
-    }
-    impl ::prima::op::Keyed for PairingSettle {}
     /// Your devices that ask to be let in here.
     pub struct PairingWaiting;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -486,22 +396,16 @@ pub mod pairing {
             &self,
             call: ::sanctum::Admitted<PairingExpect>,
         ) -> ::prima::task::BoxFuture<'_, Result<PairingExpectAnswer, ::prima::Refusal>>;
-        /// Let a device of yours back in.
-        fn readmit(
+        /// Refuse a device of yours that asks to be let in.
+        fn refuse(
             &self,
-            call: ::sanctum::Admitted<PairingReadmit>,
-        ) -> ::prima::task::BoxFuture<
-            '_,
-            Result<PairingReadmitAnswer, ::prima::Refusal>,
-        >;
-        /// What `readmit` answered the same call before, from the caller's own rows.
-        fn readmit_repeat(
+            call: ::sanctum::Admitted<PairingRefuse>,
+        ) -> ::prima::task::BoxFuture<'_, Result<PairingRefuseAnswer, ::prima::Refusal>>;
+        /// What `refuse` answered the same call before, from the caller's own rows.
+        fn refuse_repeat(
             &self,
-            call: ::sanctum::Repeat<PairingReadmit>,
-        ) -> ::prima::task::BoxFuture<
-            '_,
-            Result<PairingReadmitAnswer, ::prima::Refusal>,
-        >;
+            call: ::sanctum::Repeat<PairingRefuse>,
+        ) -> ::prima::task::BoxFuture<'_, Result<PairingRefuseAnswer, ::prima::Refusal>>;
         /// Remove a device of yours.
         fn remove(
             &self,
@@ -512,16 +416,6 @@ pub mod pairing {
             &self,
             call: ::sanctum::Repeat<PairingRemove>,
         ) -> ::prima::task::BoxFuture<'_, Result<PairingRemoveAnswer, ::prima::Refusal>>;
-        /// Let a device that waits in, or refuse it.
-        fn settle(
-            &self,
-            call: ::sanctum::Admitted<PairingSettle>,
-        ) -> ::prima::task::BoxFuture<'_, Result<PairingSettleAnswer, ::prima::Refusal>>;
-        /// What `settle` answered the same call before, from the caller's own rows.
-        fn settle_repeat(
-            &self,
-            call: ::sanctum::Repeat<PairingSettle>,
-        ) -> ::prima::task::BoxFuture<'_, Result<PairingSettleAnswer, ::prima::Refusal>>;
         /// Your devices that ask to be let in here.
         fn waiting(
             &self,
@@ -535,15 +429,14 @@ pub mod pairing {
     pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
         catalog
             .with::<PairingExpect>()
-            .with::<PairingReadmit>()
+            .with::<PairingRefuse>()
             .with::<PairingRemove>()
-            .with::<PairingSettle>()
             .with::<PairingWaiting>()
     }
 }
 pub use pairing::{
     PairingExpect, PairingExpectAnswer, PairingExpectArgs, PairingHandlers,
-    PairingReadmit, PairingReadmitAnswer, PairingReadmitArgs, PairingRemove,
-    PairingRemoveAnswer, PairingRemoveArgs, PairingSettle, PairingSettleAnswer,
-    PairingSettleArgs, PairingWaiting, PairingWaitingAnswer, PairingWaitingArgs,
+    PairingRefuse, PairingRefuseAnswer, PairingRefuseArgs, PairingRemove,
+    PairingRemoveAnswer, PairingRemoveArgs, PairingWaiting, PairingWaitingAnswer,
+    PairingWaitingArgs,
 };

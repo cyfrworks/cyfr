@@ -129,7 +129,7 @@ async function restored({ alice, hosts, cards }) {
   await assert.rejects(stale.call("athanor.get", {}), (e) => e.status === 401);
   const previous = asChannel(created.token);
   await assert.rejects(previous.call("message.send", { body: "stale" }), (e) => e.status === 401);
-  const card = await cards.until((it) => it.kind === "restore_checklist" && it.state === "open" ? it : undefined);
+  const card = await cards.until((it) => it.kind === "news" && it.state === "open" ? it : undefined);
   assert.deepEqual(card.verdicts, ["dismiss"]);
   assert.deepEqual(expected(card.kind, "channel"), []);
   const suspended = async () => {

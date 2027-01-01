@@ -167,6 +167,12 @@ pub enum Act {
     SignOut {
         asked: Asked,
     },
+    /// Its person has the device `device` of theirs removed at this home, of
+    /// which a card told them: they sign for that.
+    Remove {
+        home: Home,
+        device: String,
+    },
     /// A question was answered.
     Answered {
         number: u64,
@@ -482,6 +488,7 @@ impl Shown {
             | FromSystem::Submit { .. }
             | FromSystem::Answer { .. }
             | FromSystem::Closed { .. }
+            | FromSystem::Removes { .. }
             | FromSystem::Typed { .. } => return None,
         };
         Some(match taken {
@@ -1887,6 +1894,22 @@ impl Surface {
                 self.set_aside(shown.item);
                 self.closed(&shown.token, Why::Answered, now)
             }
+            // The card that tells of a device waits beside the one by which its
+            // person signs that it goes: where they do not, it told them still.
+            FromSystem::Removes { .. } if armed => {
+                let device = shown.item.card().and_then(Card::device);
+                let (Some(device), Some(place)) = (device, &shown.item.place) else {
+                    return Vec::new();
+                };
+                let home = place.home.clone();
+                let Some(shown) = self.shown.take() else {
+                    return Vec::new();
+                };
+                self.set_aside(shown.item);
+                let mut acts = vec![Act::Remove { home, device }];
+                acts.extend(self.closed(&shown.token, Why::Answered, now));
+                acts
+            }
             FromSystem::Closed { .. } => {
                 let Some(shown) = self.shown.take() else {
                     return Vec::new();
@@ -1900,9 +1923,10 @@ impl Surface {
                     }
                 }
             }
-            FromSystem::Verdict { .. } | FromSystem::Submit { .. } | FromSystem::Answer { .. } => {
-                Vec::new()
-            }
+            FromSystem::Verdict { .. }
+            | FromSystem::Submit { .. }
+            | FromSystem::Answer { .. }
+            | FromSystem::Removes { .. } => Vec::new(),
             FromSystem::Call { .. }
             | FromSystem::Copy { .. }
             | FromSystem::Visit { .. }

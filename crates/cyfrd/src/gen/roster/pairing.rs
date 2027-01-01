@@ -21,20 +21,20 @@ pub(super) mod pairing {
             });
         table
             .keyed::<
-                ::sanctum::ops::PairingReadmit,
+                ::sanctum::ops::PairingRefuse,
             >(
                 {
                     let owner = owner.clone();
                     move |call| {
                         let owner = owner.clone();
-                        Box::pin(async move { owner.readmit(call).await })
+                        Box::pin(async move { owner.refuse(call).await })
                     }
                 },
                 {
                     let owner = owner.clone();
                     move |call| {
                         let owner = owner.clone();
-                        Box::pin(async move { owner.readmit_repeat(call).await })
+                        Box::pin(async move { owner.refuse_repeat(call).await })
                     }
                 },
             );
@@ -58,25 +58,6 @@ pub(super) mod pairing {
                 },
             );
         table
-            .keyed::<
-                ::sanctum::ops::PairingSettle,
-            >(
-                {
-                    let owner = owner.clone();
-                    move |call| {
-                        let owner = owner.clone();
-                        Box::pin(async move { owner.settle(call).await })
-                    }
-                },
-                {
-                    let owner = owner.clone();
-                    move |call| {
-                        let owner = owner.clone();
-                        Box::pin(async move { owner.settle_repeat(call).await })
-                    }
-                },
-            );
-        table
             .operation::<
                 ::sanctum::ops::PairingWaiting,
             >({
@@ -90,9 +71,8 @@ pub(super) mod pairing {
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::sanctum::ops::PairingExpect>().await;
-        held.operation::<::sanctum::ops::PairingReadmit>().await;
+        held.operation::<::sanctum::ops::PairingRefuse>().await;
         held.operation::<::sanctum::ops::PairingRemove>().await;
-        held.operation::<::sanctum::ops::PairingSettle>().await;
         held.operation::<::sanctum::ops::PairingWaiting>().await;
     }
 }

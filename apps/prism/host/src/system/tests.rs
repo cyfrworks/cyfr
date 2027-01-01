@@ -163,6 +163,7 @@ impl Desk {
                 Act::Copy { .. } => "copy".to_owned(),
                 Act::Visit { .. } => "visit".to_owned(),
                 Act::SignOut { .. } => "sign out".to_owned(),
+                Act::Remove { device, .. } => format!("remove {device}"),
                 Act::Answered { yes, .. } => format!("answered {yes}"),
                 Act::Closed { .. } => "unanswered".to_owned(),
                 Act::Anew { .. } => continue,
@@ -716,7 +717,7 @@ fn a_card_is_signed_for_the_home_that_asks_alone() {
 #[test]
 fn a_card_that_offers_no_answer_here_is_not_asked() {
     let mut desk = Desk::new();
-    let unanswerable = |nth| card_of(nth, json!({"kind": "restore_checklist", "verdicts": []}));
+    let unanswerable = |nth| card_of(nth, json!({"kind": "news", "verdicts": []}));
     assert!(desk.card("alice", unanswerable(1)).is_empty());
     assert_eq!(desk.surface.waiting(&home("alice")), 0);
     // Nor any longer, once it offers none.

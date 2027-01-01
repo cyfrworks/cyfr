@@ -610,11 +610,11 @@ async function run(keep, pictures) {
   step("each of the kernel's forms fits the app's window");
 
   const security = await opens("security", "Sign out of this app");
-  const key = "Let back in";
+  const key = "Remove";
   await call((label) => [...document.querySelectorAll("dialog[open] .row button")].find((made) => made.textContent === label).scrollIntoView({ block: "center" }), key);
   await sleep(450);
   await press(key);
-  await until("what the row asks", async () => (await asked()).at(-1)[1].op === "pairing.readmit");
+  await until("what the row asks", async () => (await asked()).at(-1)[1].op === "pairing.remove");
   // Its home wants a signature: the host has the form go, whose call is answered to nobody, and asks the card.
   const { card: signs } = exchanges.flatMap(({ steps }) => steps).find(({ card }) => card?.kind === "fresh_confirmation");
   await says({ t: "close", token: security, why: "answered" });

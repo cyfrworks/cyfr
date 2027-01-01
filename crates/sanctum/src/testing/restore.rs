@@ -149,6 +149,7 @@ fn new_card(at: u8, athanor: AthanorId, state: CardState) -> CardRow {
         deadline: None,
         seq: 0,
         asked_of: None,
+        kept_from: None,
         answered_on: None,
     }
 }

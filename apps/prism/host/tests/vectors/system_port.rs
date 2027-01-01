@@ -601,6 +601,7 @@ impl Desk {
                     self.asked = Some(asked);
                     json!({"sign_out": true})
                 }
+                Act::Remove { device, .. } => json!({"remove": device}),
                 Act::Answered { yes, .. } => json!({"answer": yes}),
                 Act::Closed { .. } => json!({"unanswered": true}),
                 Act::Anew { .. } => continue,
