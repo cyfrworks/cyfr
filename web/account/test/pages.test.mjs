@@ -2308,8 +2308,32 @@ describe("the way back after a loss", () => {
     await until(() => page.entries() > before && !page.at("saved")["aria-disabled"])
     assert.deepEqual([stands(), page.at("no-keys").hidden], [[true, false, false], false])
     assert.equal(page.at("added-note").textContent, "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey.")
-    const [, asks] = readFileSync(new URL("../src/recover.html", import.meta.url), "utf8").match(/<p id="replacing-text">([\s\S]*?)<\/p>/)
+    await presses(page.at, "add-passkey")
+    await until(() => page.at("added-note").textContent.startsWith("Your passkey is added."))
+    assert.equal(page.at("added-note").textContent, "Your passkey is added. Now sign in again on each computer, and confirm with it once for each CYFR. If you lost a computer and have not removed it in your CYFR, do that as soon as you are in.")
+    const [, asks] = readFileSync(new URL("../src/recover.html", import.meta.url), "utf8").match(/<div id="replacing-text">([\s\S]*?)<\/div>/)
     for (const ends of ["passkey", "device", "recovery code", "publishing key", "CYFR app", "usually within five minutes"]) assert.ok(asks.includes(ends), ends)
+    for (const then of ["Then add a passkey and sign in again. Each CYFR asks for your new passkey once on each computer.</p>", "<p><strong>If you lost a computer, remove it in your CYFR too:</strong> then it stays out.</p>"]) assert.ok(asks.includes(then), then)
+  })
+
+  test("loaded again after everything was replaced, the page says what is left by the account's log, until there is a passkey", async () => {
+    const page = await opened()
+    await presses(page.at, "replace")
+    const code = page.code()
+    page.at("saved").click()
+    await until(() => page.at("added-note").textContent.startsWith("Everything is replaced."))
+    const again = async () => {
+      const doc = documentFor("recover")
+      await recoveryRun(doc, page.env)
+      doc.getElementById("code-input").value = code
+      await doc.getElementById("enter-code").click()
+      return (id) => doc.getElementById(id)
+    }
+    const at = await again()
+    assert.equal(at("added-note").textContent, page.at("added-note").textContent)
+    await at("add-passkey").click()
+    assert.match(at("added-note").textContent, /^Your passkey is added\. Now sign in again on each computer/)
+    assert.equal((await again())("added-note").hidden, true)
   })
 
   test("Copied is said of a code only while that one is on the clipboard, however late the writing of another ends", async () => {
