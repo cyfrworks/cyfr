@@ -2324,8 +2324,8 @@ update_refused_case() {
   cli_run refused update --continue-as "$NEW_VERSION" --yes || status=$?
   [ "$status" -ne 0 ] || fail "update to mismatched schema exited 0"
   for said in "Release $NEW_VERSION cannot use the database of your CYFR, so nothing was stopped, and nothing else was changed (the cyfr command is now release $NEW_VERSION)." \
-    "To use it with your CYFR again, run 'cyfr update --version $TREE_VERSION', then 'cyfr up --force'," \
-    "Move backups/ out of CYFR's folder, or your backups are deleted with it."; do
+    "To have the cyfr command of your CYFR's own release again, run 'cyfr update --version $TREE_VERSION', then 'cyfr up --force'," \
+    "If you may want to go back, run 'cyfr backup', then move backups/ out of CYFR's folder: everything in that folder is deleted."; do
     grep -qF -- "$said" "$WORK/refused.log" || fail "missing '$said': $(tail -n 20 "$WORK/refused.log")"
   done
   ! grep -qw stop "$FAULTS/calls" || fail "refused update made a stop"

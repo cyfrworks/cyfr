@@ -83,14 +83,17 @@ func upHere(t *testing.T) error {
 }
 
 // otherSchemaBuilt is how this cyfr refuses a CYFR of release 0.8.0, as far as the
-// command that puts its own cyfr back, and startsOver what it says last.
+// command that puts its own cyfr back, and otherFiles the same where
+// docker-compose.yml names another release than runs; startsOver is what it says last.
 const (
-	otherSchemaBuilt = "Release 0.9.0 cannot use the database of your CYFR, so nothing was stopped or changed.\nYour CYFR works as it did, and can stay on release 0.8.0. The cyfr command is of another release. To use it with your CYFR again, run 'cyfr update --version 0.8.0'"
-	filesBack        = ", then 'cyfr up --force', which puts that release's files back into CYFR's folder"
+	otherSchemaBuilt = otherSchema080 + " It can still start, stop, back up and restore your CYFR." + ownCyfrAgain
+	otherFiles       = otherSchema080 + ownCyfrAgain + ", then 'cyfr up --force', which replaces docker-compose.yml and Caddyfile with that release's. Copy any edits of yours first"
+	otherSchema080   = "Release 0.9.0 cannot use the database of your CYFR, so nothing was stopped or changed.\nNothing in your CYFR has changed, and it can stay on release 0.8.0: you do not have to do anything. The cyfr command is of another release."
+	ownCyfrAgain     = " To have the cyfr command of your CYFR's own release again, run 'cyfr update --version 0.8.0'"
 	startsOver       = `Starting over on release 0.9.0 deletes everything in your CYFR: what is yours, and what everyone you invited has in it, their private threads and files too. Before you start over:
-- Everyone can download their own files, on their Files page. Threads cannot be downloaded.
-- Move backups/ out of CYFR's folder, or your backups are deleted with it. A backup leads back to the release it was made on, not to release 0.9.0.
-Then run 'cyfr uninstall', delete CYFR's folder by hand (with sudo, because CYFR's containers own data/), remove the volumes it names, and install release 0.9.0 with: curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | CYFR_VERSION=0.9.0 sh`
+- While CYFR runs, everyone can download their own files, on their Files page. Threads cannot be downloaded.
+- If you may want to go back, run 'cyfr backup', then move backups/ out of CYFR's folder: everything in that folder is deleted. A backup leads back to the release it was made on, not to release 0.9.0.
+Then run 'cyfr uninstall' and the commands it prints for CYFR's folder and its volumes, and install release 0.9.0 with: curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | CYFR_VERSION=0.9.0 sh`
 )
 
 // upForced is cyfr up --force in CYFR's folder.
@@ -107,8 +110,8 @@ func upForced(t *testing.T) error {
 func TestUpForceRefusesARunningCYFRAnotherSchemaBuilt(t *testing.T) {
 	for name, c := range map[string]struct{ compose, says string }{
 		"its own file":                       {composeOf("0.8.0", digestOld, shippedCompose(t)), otherSchemaBuilt + ".\n" + startsOver},
-		"this release's file":                {composeOf(testVersion, digestCyfr, shippedCompose(t)), otherSchemaBuilt + filesBack + ".\n" + startsOver},
-		"this release's tag, another digest": {composeOf(testVersion, digestOld, shippedCompose(t)), otherSchemaBuilt + filesBack + ".\n" + startsOver},
+		"this release's file":                {composeOf(testVersion, digestCyfr, shippedCompose(t)), otherFiles + ".\n" + startsOver},
+		"this release's tag, another digest": {composeOf(testVersion, digestOld, shippedCompose(t)), otherFiles + ".\n" + startsOver},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := olderFolder(t)

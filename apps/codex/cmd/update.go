@@ -2536,19 +2536,22 @@ func (u *updater) readSchema(image string) error {
 	u.leaving, err = markedLine(output, "CYFR_RELEASE=")
 	if schema != u.manifest.SchemaFingerprint {
 		own := u.leaving
-		stays := "can stay on release " + own
+		stays := "on release " + own
 		if !release.IsVersion(own) {
-			own, stays = "<its release>", "can stay as it is"
+			own, stays = "<its release>", "as it is"
 		}
-		keep := "Your CYFR works as it did, and " + stays + "."
+		keep := "Nothing in your CYFR has changed, and it can stay " + stays + ": you do not have to do anything."
 		// Where this cyfr is its own there is nothing to put back.
 		if u.leaving != version.Version {
-			keep += " The cyfr command is of another release. To use it with your CYFR again, run '" + putBack(own) + "'"
+			again := "To have the cyfr command of your CYFR's own release again, run '" + putBack(own) + "'"
 			if release.IsVersion(u.leaving) && release.IsVersion(named) && named != u.leaving {
-				// Its own cyfr update takes the file's word and refuses.
-				keep += ", then 'cyfr up --force', which puts that release's files back into CYFR's folder"
+				// A start takes the release the files name, which is not the one that
+				// runs, and its own cyfr update takes their word and refuses.
+				again += ", then 'cyfr up --force', which replaces docker-compose.yml and Caddyfile with that release's. Copy any edits of yours first"
+			} else {
+				again = "It can still start, stop, back up and restore your CYFR. " + again
 			}
-			keep += "."
+			keep += " The cyfr command is of another release. " + again + "."
 		}
 		return fmt.Errorf("Release %s cannot use the database of your CYFR, so %s.\n%s\n%s", u.version, u.unchanged(nothingWasStopped), keep, startOver(u.version))
 	}
@@ -2565,9 +2568,9 @@ func putBack(rel string) string { return "cyfr update --version " + rel }
 // and how it is done.
 func startOver(rel string) string {
 	return fmt.Sprintf(`Starting over on release %[1]s deletes everything in your CYFR: what is yours, and what everyone you invited has in it, their private threads and files too. Before you start over:
-- Everyone can download their own files, on their Files page. Threads cannot be downloaded.
-- Move backups/ out of CYFR's folder, or your backups are deleted with it. A backup leads back to the release it was made on, not to release %[1]s.
-Then run 'cyfr uninstall', delete CYFR's folder by hand (with sudo, because CYFR's containers own data/), remove the volumes it names, and install release %[1]s with: %[2]s | CYFR_VERSION=%[1]s sh`, rel, installScript)
+- While CYFR runs, everyone can download their own files, on their Files page. Threads cannot be downloaded.
+- If you may want to go back, run 'cyfr backup', then move backups/ out of CYFR's folder: everything in that folder is deleted. A backup leads back to the release it was made on, not to release %[1]s.
+Then run 'cyfr uninstall' and the commands it prints for CYFR's folder and its volumes, and install release %[1]s with: %[2]s | CYFR_VERSION=%[1]s sh`, rel, installScript)
 }
 
 // errNothingToAsk is readRunningSchema's answer where no cyfr runs and

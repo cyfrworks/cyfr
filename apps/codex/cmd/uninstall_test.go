@@ -482,7 +482,7 @@ func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T
 					t.Errorf("%s is gone, though the folder holds it or its target", path)
 				}
 			}
-			want := "CYFR is uninstalled. These stay as they were:\n  every file in " + s.dir + ", with CYFR's data. This command deletes it:\n    " + folderRemoval(s.dir) + "\n"
+			want := "CYFR is uninstalled. These stay as they were:\n  every file in " + s.dir + ", with CYFR's data. This command deletes all of it:\n    " + (&uninstallPlan{dir: s.dir}).folderRemoval() + "\n"
 			if place == "with the program inside the folder" {
 				want += "  " + s.self + ", " + s.link + ", which lead into that folder\n"
 			} else if place == "with the program a link in the folder to one outside it" {
@@ -852,7 +852,7 @@ func TestUninstallLeavesAndNamesTheInstalledParts(t *testing.T) {
 					what = "the CYFR app's own data, in " + data
 					c.parts = append(c.parts, [2]string{"the CYFR app's key, \"CYFR: the key of this device\" in this desktop's keyring", ", which you remove in the desktop's own app for passwords and keys. " + lost + "\n"})
 				}
-				part := [2]string{what, ". " + lost + " This command removes it:\n    " + removal(data, false) + "\n"}
+				part := [2]string{what, ". " + lost + " This command removes it:\n    " + removal(false, data) + "\n"}
 				c.parts = append(c.parts, part)
 				if c.system != "windows" {
 					cache, err := machine.localCache()
@@ -861,7 +861,7 @@ func TestUninstallLeavesAndNamesTheInstalledParts(t *testing.T) {
 					}
 					cache = filepath.Join(cache, appData)
 					s.write(filepath.Join(cache, "contexts", "salt"), "salt")
-					c.parts = append(c.parts, [2]string{"the CYFR app's cache, in " + cache, removes(removal(cache, false))})
+					c.parts = append(c.parts, [2]string{"the CYFR app's cache, in " + cache, removes(removal(false, cache))})
 				}
 			}
 			parts := installedParts(c.system, machine.there)
@@ -918,7 +918,7 @@ func TestUninstallTouchesNoInstalledPart(t *testing.T) {
 	if !exists(filepath.Join(data, "device.pub")) {
 		t.Error("the app's data is gone")
 	}
-	if !strings.Contains(out, "sudo apt-get remove cyfr\n") || !strings.Contains(out, removal(data, false)) {
+	if !strings.Contains(out, "sudo apt-get remove cyfr\n") || !strings.Contains(out, removal(false, data)) {
 		t.Errorf("the uninstall did not say how the parts are removed:\n%s", out)
 	}
 }
@@ -930,7 +930,7 @@ func TestTheInstalledPartsAreNamedWhateverBecameOfTheUninstall(t *testing.T) {
 	const app = "  the CYFR app, the package cyfr, which this command removes:\n    sudo apt-get remove cyfr\n"
 	parts := func(s *uninstallScenario) string {
 		s.installed = []string{appPackage}
-		return removal(s.appData(), false) + "\n"
+		return removal(false, s.appData()) + "\n"
 	}
 	t.Run("nothing to remove", func(t *testing.T) {
 		s := newUninstallScenario(t)
@@ -962,7 +962,7 @@ func TestTheInstalledPartsAreNamedWhateverBecameOfTheUninstall(t *testing.T) {
 			if !strings.Contains(out, app) || !strings.Contains(out, data) {
 				t.Errorf("a failed uninstall does not say how the parts are removed:\n%s", out)
 			}
-			if strings.Contains(out, folderRemoval(s.dir)) || strings.Contains(out, "docker volume rm") {
+			if strings.Contains(out, (&uninstallPlan{dir: s.dir}).folderRemoval()) || strings.Contains(out, "docker volume rm") {
 				t.Errorf("a failed uninstall says how CYFR's data is removed:\n%s", out)
 			}
 		})
@@ -982,7 +982,7 @@ func TestAProgramWindowsKeepsWhileItRunsIsNamedAtTheEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 	}
-	if want := "Windows cannot delete a program while it runs, so " + s.self + " is still there. After this command has ended, delete it with:\n    " + removal(s.self, false) + "\n"; !strings.HasSuffix(out, want) || strings.Contains(out, "Removed the cyfr command.") {
+	if want := "Windows cannot delete a program while it runs, so " + s.self + " is still there. After this command has ended, delete it with:\n    " + removal(false, s.self) + "\n"; !strings.HasSuffix(out, want) || strings.Contains(out, "Removed the cyfr command.") {
 		t.Errorf("cyfr uninstall ended\n%s\nwant\n%s", out, want)
 	}
 	if !exists(s.self) || exists(filepath.Join(s.home, ".cyfr", "version-check.json")) {
@@ -1102,16 +1102,54 @@ func TestUninstallRemovesWhatHoldsNothingOfThePersonsAndNamesTheRest(t *testing.
 			if !slices.Contains(s.docker.calls, "network rm n1 n2 j1") {
 				t.Errorf("the tailnet join's network j1 was not removed:\n%s", strings.Join(s.docker.calls, "\n"))
 			}
-			if line := "  every file in " + s.dir + ", with CYFR's data. This command deletes it:\n    sudo rm -rf -- '" + s.dir + "'\n"; !strings.Contains(out, line) {
+			if line := "  every file in " + s.dir + ", with CYFR's data. This command deletes all of it:\n    sudo rm -rf -- '" + s.dir + "'\n"; !strings.Contains(out, line) {
 				t.Errorf("the uninstall did not name CYFR's folder with its removal:\n%s", out)
 			}
 			machine.system = func() string { return "darwin" }
-			if got, want := folderRemoval(s.dir), "rm -rf -- '"+s.dir+"'"; got != want {
+			if got, want := removal(false, s.link, s.dir), "rm -rf -- '"+s.link+"' '"+s.dir+"'"; got != want {
 				t.Errorf("a Mac removes the folder with %q, want %q", got, want)
 			}
 			machine.system = func() string { return "windows" }
-			if got, want := folderRemoval(s.dir), "Remove-Item -LiteralPath '"+s.dir+"' -Recurse -Force"; got != want {
+			if got, want := removal(false, s.link, s.dir), "Remove-Item -LiteralPath '"+s.link+"', '"+s.dir+"' -Recurse -Force"; got != want {
 				t.Errorf("Windows removes the folder with %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// Where CYFR's folder is given by a link, the uninstall names the folder it leads
+// to, and the command it prints deletes that and the link. Deleted alone, the link
+// would leave the keys and everyone's files where nobody looks for them.
+func TestUninstallNamesTheFolderALinkLeadsTo(t *testing.T) {
+	for name, linked := range map[string]bool{"a link": true, "no link": false} {
+		t.Run(name, func(t *testing.T) {
+			s := newUninstallScenario(t)
+			openRealEngine(s.docker)
+			folder, err := filepath.EvalSymlinks(s.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			given, words, paths := folder, "every file in "+folder+", with CYFR's data", "'"+folder+"'"
+			if linked {
+				given = filepath.Join(t.TempDir(), "cyfr")
+				if err := os.Symlink(folder, given); err != nil {
+					t.Fatal(err)
+				}
+				words += ", and " + given + ", the link to that folder"
+				paths = "'" + given + "' " + paths
+			}
+			t.Setenv(folderVar, given)
+			out, err := runCommand(t, t.Context(), "uninstall", "--yes")
+			if err != nil {
+				t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
+			}
+			for _, want := range []string{
+				"It leaves these as they are:\n  " + words + "\n",
+				"These stay as they were:\n  " + words + ". This command deletes all of it:\n    sudo rm -rf -- " + paths + "\n",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("cyfr uninstall does not say\n%s\nit said\n%s", want, out)
+				}
 			}
 		})
 	}
@@ -1129,7 +1167,7 @@ func TestUninstallQuotesAPathForPowerShell(t *testing.T) {
 		`C:\Users\o'neil\cyfr`:              `'C:\Users\o''neil\cyfr'`,
 		"C:\\x\u2018\u2019\u201a\u201b$(y)": "'C:\\x\u2018\u2018\u2019\u2019\u201a\u201a\u201b\u201b$(y)'",
 	} {
-		if got, want := removal(path, false), "Remove-Item -LiteralPath "+want+" -Recurse -Force"; got != want {
+		if got, want := removal(false, path), "Remove-Item -LiteralPath "+want+" -Recurse -Force"; got != want {
 			t.Errorf("removal(%q) = %q, want %q", path, got, want)
 		}
 	}

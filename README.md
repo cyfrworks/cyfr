@@ -15,7 +15,7 @@ CYFR is a workspace for working with AI, on a machine of your own. You talk ther
   <img src="https://img.shields.io/badge/status-alpha-orange" alt="Status: alpha" />
 </p>
 
-CYFR works end to end and is tested hard, but it is still in alpha. A newer release may not be able to use the database of your CYFR: you then stay on the release you have, or start over and lose everything in it, also what everyone you invited has there, their private threads and files too. Behaviour changes without a compatibility layer, and there is no support promise. Read the release notes before you update.
+CYFR works end to end and is tested hard, but it is still in alpha. A newer release may not be able to use the database of your CYFR: you then stay on the release you have, or start over and lose everything in your CYFR, also what everyone you invited has in it, their private threads and files too. Behaviour changes without a compatibility layer, and there is no support promise. Read the release notes before you update.
 
 ## Prompts aren't permissions
 
@@ -611,10 +611,10 @@ At the switch, `cyfr update` removes settings declared by the old release's veri
 
 `docker-compose.yml` and `Caddyfile` are replaced by the release's; yours are in the backup. If the new release does not start, the command says how to restore the backup.
 
-**If the new release cannot use the database of your CYFR,** `cyfr update` says so and refuses before anything stops. Your CYFR works as it did, and can stay on its release. Starting over on the new one deletes everything in your CYFR: what is yours, and what everyone you invited has in it, their private threads and files too. Before you start over:
+**If the new release cannot use the database of your CYFR,** `cyfr update` says so and refuses before anything stops. Nothing in your CYFR has changed, and it can stay on its release: you do not have to do anything. Starting over on the new one deletes everything in your CYFR: what is yours, and what everyone you invited has in it, their private threads and files too. Before you start over:
 
-- Everyone can download their own files, on their **Files** page. Threads cannot be downloaded.
-- Move `backups/` out of CYFR's folder, or your backups are deleted with it. A backup leads back to the release it was made on, not to the new one.
+- While CYFR runs, everyone can download their own files, on their **Files** page. Threads cannot be downloaded.
+- If you may want to go back, run `cyfr backup`, then move `backups/` out of CYFR's folder: everything in that folder is deleted. A backup leads back to the release it was made on, not to the new one.
 
 ### Uninstalling
 
