@@ -266,7 +266,7 @@ func TestTheLinkOfACYFRWhoseTailnetIsNotReadyIsSaid(t *testing.T) {
 			s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfrd-1", State: "running"}}}
 			s.engine.startReceipt = startedLocalFor("start", "tailnet_https_off", unservedHTTPSOff())
 			s.answer("setup-link.out", "http://localhost/setup#"+madeToken+"\n")
-			s.answer("rpc.out", linkText(l))
+			s.answer("rpc.out", linkText(l)+membersSaid(`"alice"`))
 			askTerminal = func() bool { return false }
 			saved := machine.remote
 			t.Cleanup(func() { machine.remote = saved })

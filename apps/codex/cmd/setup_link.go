@@ -125,7 +125,7 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 	setupMinted = token
 	if running && head.Link() {
 		l, err := readyLink(ctx, e, head, linkWait, out)
-		fmt.Fprint(out, beforeBrowser(setupInApp(l, err, "become an administrator of this CYFR")))
+		fmt.Fprint(out, beforeBrowser(setupInApp(l, err, "become an administrator of this CYFR", !hasMembers(ctx, e, head))))
 	}
 	link, _ := setupLink(address)
 	if address == words.Private && machine.remote() {

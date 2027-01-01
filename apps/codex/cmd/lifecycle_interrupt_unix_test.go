@@ -77,10 +77,13 @@ func TestUpInterruptHoldsTheLockUntilComposeEnds(t *testing.T) {
 // An interrupt once CYFR has begun to start, on a CYFR no one is set up on,
 // lets the start run to its end, and its last line is what a person needs
 // next there: the command that gives the setup link the interrupt kept from
-// being said.
+// being said, and with it what the private link goes through.
 func TestUpInterruptedOnACYFRNoOneIsSetUpOnNamesTheSetupLink(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.edit(".env", scenarioEnv+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
+	s.answer("setup-link.out", "http://localhost/setup#"+madeToken+"\n")
 	s.fresh()
+	sel := headSelection(t, s)
 	s.answer("up.block", "")
 	result := make(chan error, 1)
 	t.Cleanup(func() {
@@ -93,7 +96,7 @@ func TestUpInterruptedOnACYFRNoOneIsSetUpOnNamesTheSetupLink(t *testing.T) {
 	// Cobra keeps the context of the command's last run, another test's.
 	upCmd.SetContext(context.Background())
 	go func() { result <- upCmd.RunE(upCmd, nil) }()
-	for deadline := time.Now().Add(5 * time.Second); !s.hasCall(profiles + "up -d"); {
+	for deadline := time.Now().Add(5 * time.Second); !s.hasCall(sel + "up -d"); {
 		if time.Now().After(deadline) {
 			t.Fatal("cyfr up did not reach docker compose up")
 		}
@@ -123,6 +126,7 @@ func TestUpInterruptedOnACYFRNoOneIsSetUpOnNamesTheSetupLink(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("cyfr up did not end after compose")
 	}
+	setupLinkTellsOfTheRelays(t, s)
 }
 
 // A signal that arrives after the reads, during the AppArmor profile's
