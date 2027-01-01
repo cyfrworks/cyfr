@@ -860,6 +860,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (isOver) kept.changed({ over: true });
   }
 
+  /** Whether its person wrote here since it was opened: what comes from then on is new to them. */
+  let wrote = false;
   /** What came was not drawn yet. */
   let isDue = false;
   /** Draws all that comes until the screen is drawn next at once: a thread that opens is told of each thing in it by itself. Where no screen is drawn, as in a window behind another, it waits no longer than `UNSEEN_MS`. */
@@ -892,7 +894,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // What its person sent from here is shown to them as it comes, wherever they had scrolled to: what others say meanwhile leaves the view where it is.
     const own = [...now].filter(([place, { item }]) => !shown.has(place) && "said" in item && item.said.mine).length;
     const isSent = sending > 0 && own > 0;
-    if (isSent) sending = Math.max(0, sending - own);
+    if (isSent) [sending, wrote] = [Math.max(0, sending - own), true];
+    const [old, newest] = [[...shown.keys()].at(-1) ?? 0, [...now.keys()].at(-1) ?? 0];
+    const came = wrote && follows && own === 0 ? [...now].find(([place, { item }]) => place > old && "said" in item) : undefined;
     for (const [place, held] of shown) {
       if (now.get(place) === held) continue;
       held.element.remove();
@@ -964,6 +968,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // Read while it is at its end, a thread stays there, also as the turn notice takes up room. One that was scrolled back stays where it is.
     if (isSent || (follows && (isNew || noticeChanged))) toEnd();
     else takesPlace();
+    // An answer that is longer than there is room for is read from its beginning.
+    if (came && came[1].element.getBoundingClientRect().top < said.getBoundingClientRect().top) {
+      reads = { place: came[0], below: 0, last: newest };
+      takesPlace();
+    }
     tellBelow();
     sees();
   }

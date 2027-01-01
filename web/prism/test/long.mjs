@@ -380,5 +380,29 @@ await proof(async (keep) => {
   assert.equal(await page.call(APP, isWhole), true);
   home.late = 0;
   step("whoever sends a picture sees all of it, whatever goes from above the box as it comes");
+
+  // ── what answers them is longer than there is room for ──────
+  const replies = async (body) => {
+    const had = await page.call(APP, () => document.querySelectorAll(".said > li").length);
+    home.say({ message: { id: `msg_reply_${had}`, at: Date.now(), author: { aqua: ME }, body } }, SHORT);
+    await page.waitFor(APP, "the reply", (lines) => document.querySelectorAll(".said > li").length === lines, had + 1);
+    await sleep(200);
+  };
+  /** How far the line that is `back` from the last begins below the edge of the messages. */
+  const begins = (back) => Math.round([...document.querySelectorAll(".said > li")].at(-1 - back).getBoundingClientRect().top - document.querySelector(".said").getBoundingClientRect().top);
+  await replies("In a word: yes.");
+  assert.deepEqual(await page.call(APP, end), { at: true, seen: true }, "a short one is read at the end");
+  await replies(Array.from({ length: 60 }, (_, nth) => `${nth + 1}. One more thing that I can do for you.`).join("\n"));
+  assert.ok(Math.abs(await page.call(APP, begins, 0)) <= 2, `it begins ${await page.call(APP, begins, 0)} px below the edge`);
+  assert.deepEqual([(await page.call(APP, end)).at, await page.call(APP, isMore)], [false, true]);
+  await replies("And one thing more.");
+  assert.ok(Math.abs(await page.call(APP, begins, 1)) <= 2, "what comes then leaves it where it is");
+  await page.call(APP, () => document.querySelector(".composer textarea").focus());
+  await page.type("Thank you");
+  await page.call(APP, () => document.querySelector(".composer .send").click());
+  await page.waitFor(APP, "what they said", () => document.querySelector(".said > li:last-child").textContent.includes("Thank you"));
+  await sleep(200);
+  assert.deepEqual(await page.call(APP, end), { at: true, seen: true });
+  step("an answer that is longer than there is room for is read from its beginning, and what its person says next brings them to the end");
   console.log(`\n${passed} steps passed in ${ENGINE}`);
 });

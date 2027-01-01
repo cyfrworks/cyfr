@@ -707,7 +707,7 @@ test("of a CYFR that is reached by a private link no browser is offered, and no 
     shows({ t: "page", page: { page: "homes", homes: [{ ...row, note }] } }, null);
     const [is] = Object.keys(note ?? {});
     const [card] = form().all.filter((made) => made.getAttribute("class") === "cyfr") as [FakeElement];
-    assert.match(card.textContent, /^CCYFRPrivate link …nxcp/, is);
+    assert.match(card.textContent, /^CCYFRnxcp, by private link/, is);
     assert.ok(!keys().some((label) => /browser/i.test(label)), is);
     assert.doesNotMatch(card.textContent.replace(/“.*”/, ""), /browser|localhost/i, is);
     // It is found there by its code all the same, wherever it is not let in.
@@ -724,12 +724,12 @@ test("of a CYFR that is reached by a private link no browser is offered, and no 
   // One that is at an address too is named by the way that is signed for, as the account's page names it.
   const both = vectors.pages.find(({ why }: Json) => String(why).startsWith("one of a home that is at an address, and has the device wait by its private link")).page;
   shows({ t: "page", page: both }, null);
-  assert.match(form().textContent, /^Waiting to be let inHHarbourPrivate link …nxcpThis computer’s code/);
+  assert.match(form().textContent, /^Waiting to be let inHHarbournxcp, by private linkThis computer’s code/);
   shows({ t: "page", page: { ...both, adding: undefined } }, null);
-  assert.match((form().all.find((made) => made.getAttribute("class") === "cyfr") as FakeElement).textContent, /^HHarbourPrivate link …nxcp/);
+  assert.match((form().all.find((made) => made.getAttribute("class") === "cyfr") as FakeElement).textContent, /^HHarbournxcp, by private link/);
 
   let token = shows({ t: "page", page }, null);
-  assert.match(form().textContent, /^Waiting to be let inCCYFRPrivate link …nxcpThis computer’s code7f3a 09c4 e1b2 55d8Let this computer in with your passkey\. It opens here then\.DetailsIt says: “This computer is new here\. Confirm with your passkey, on this device, to let it in\.”Confirm with your passkeyCancelClose/);
+  assert.match(form().textContent, /^Waiting to be let inCCYFRnxcp, by private linkThis computer’s code7f3a 09c4 e1b2 55d8Let this computer in with your passkey\. It opens here then\.DetailsIt says: “This computer is new here\. Confirm with your passkey, on this device, to let it in\.”Confirm with your passkeyCancelClose/);
   wait(GUARD_MS);
   button("Cancel").click();
   await settle();
@@ -759,7 +759,7 @@ test("over the system's own window the page says which CYFR lets in which comput
     ["one that says what the system asks a passkey for", `Let this computer in?CYFRcarol.exampleCode7f3a 09c4 e1b2 55d8${then}`],
     // Of an address that has no room the end is there: what is before it may say anything.
     ["the same of one in the list, at a long address, which its person had removed this device at", `Let this removed computer back in?CYFR…ody-else-whose-name-is-as-long-as-this.example:8443Code7f3a 09c4 e1b2 55d8${then}`],
-    ["the same of one that is reached by a private link", `Let this computer in?CYFRPrivate link …nxcpCode7f3a 09c4 e1b2 55d8${then}`],
+    ["the same of one that is reached by a private link", `Let this computer in?CYFRnxcp, by private linkCode7f3a 09c4 e1b2 55d8${then}`],
   ] as const) {
     shows({ t: "page", page: of(why) }, null);
     assert.equal(form().textContent, sees, why);
@@ -1023,7 +1023,7 @@ test("whoever has no CYFR yet has the page that adds one: a title, one sentence,
   assert.deepEqual(form().all.filter((made) => (made.getAttribute("class") ?? "").includes("aqua-face")).map((made) => [made.getAttribute("class"), made.parentNode?.parentNode?.getAttribute("aria-hidden")]), [["whole aqua-face", "true"]]);
   assert.equal(form().getAttribute("data-face"), "add");
   const [link] = form().querySelectorAll("input") as [FakeElement];
-  assert.deepEqual([link.getAttribute("aria-label"), link.getAttribute("placeholder"), document.activeElement], ["Link", "https://…", link]);
+  assert.deepEqual([link.getAttribute("aria-label"), link.getAttribute("placeholder"), document.activeElement], ["Link", "https://… or cyfr://…", link]);
   // The key says no address: which page opens is the host's own to know.
   assert.deepEqual(labels(), ["Close", "Add", "Set up your own", "Sign out"]);
   wait(GUARD_MS);

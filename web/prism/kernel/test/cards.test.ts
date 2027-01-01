@@ -198,7 +198,7 @@ test("the key that removes a device says which, by a name that is one name there
 test("the device that news tells of is removed from there, by a signature that is asked next", async () => {
   const { layer, dialog, button, home, wait } = layered();
   const device = "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4";
-  const news: Card = { ...checklist, card: "card_01a09fee-045b-770b-b745-a62792bb8718", title: "Another device, not this one, was let in with your passkey", device: { key: device, name: "edda-pc" } };
+  const news: Card = { ...checklist, card: "card_01a09fee-045b-770b-b745-a62792bb8718", title: "A device of yours was let in with your passkey", device: { key: device, name: "edda-pc" } };
   layer.take(news);
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Dismiss", "Remove “edda-pc”", "Later"]);
   const calls = () => home.sent.filter(({ t }) => t === "call");
@@ -221,7 +221,7 @@ test("the device that news tells of is removed from there, by a signature that i
   layer.take({ ...fresh, title: "Remove this device" });
   assert.match(dialog.textContent, /Remove this device/);
   layer.take({ ...fresh, state: "settled", verdict: "cancel", verdicts: [], signing: undefined, revision: fresh.revision + 1 });
-  assert.match(dialog.textContent, /Another device, not this one, was let in with your passkey/);
+  assert.match(dialog.textContent, /A device of yours was let in with your passkey/);
   // The home takes it back once the device is gone.
   layer.take({ ...news, state: "withdrawn", verdicts: [], device: undefined, revision: news.revision + 1 });
   assert.equal(dialog.open, false);

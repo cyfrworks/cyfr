@@ -114,7 +114,7 @@ CYFR does not bundle a free model; Aqua calls a model provider or coding program
 
 **Settings → Your Aqua** leads you in two steps until your Aqua has something to answer with:
 
-1. **Connect a program or a key.** One is enough. Press **Set up** beside a program: you sign once to add it, CYFR installs it, and you sign in on its maker's own page. Or press **Add key** beside a service: give the key a name, choose **API key**, paste it, and name the host it may be sent to, `api.openai.com` or `openrouter.ai`.
+1. **Connect a program or a key.** One is enough. Press **Set up** beside a program: you sign once to add it, CYFR installs it, and you sign in on its maker's own page. Or press **Add key** beside a service: give the key a name, choose **API key**, paste it, and name the host it may be sent to, `api.openai.com` or `openrouter.ai`. For another service that works like OpenAI's, read on below first.
 2. **Choose what your Aqua uses:** what you connected, and which of its models.
 
 CYFR asks you to sign for what you add: in a browser with your passkey, and you come back to the same page; in the app as you unlock your computer.
@@ -286,7 +286,7 @@ Open CYFR's address in a browser, or open it in the app. Your threads and the pa
 - **Automation** shows every run and what it returned. Below it are schedules, feeds and webhooks. A schedule starts a reagent, or writes your Aqua a note: in one thread, or in that day's **Today**.
 - **Files** holds your files. You can offer a copy to someone you share a thread with.
 - **Settings** is a list of pages. The first is **Security**, which in a browser is also in the bar at the top. Then come how CYFR looks, credentials, shares, connected chats, devices, your Aqua with its crew, their faces, memory and notes, programs, tool servers, registries and usage; and **This CYFR**, with who you are here and what was decided. An administrator also has its limits there, and **People**.
-- **?** beside a page's title says what to do there first.
+- **?** beside a page's title, where there is one, says what to do there first.
 
 **Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. When it asks about writing a file, the card shows what would be written, or what would change in the file that is already there. You answer no, once, or always. Always applies to that reagent and what the card names, in each version you choose from the same maker. A reagent of the same name from another registry, or signed with another key, is a different reagent, and CYFR asks again. If you go back to an older version, a later one asks for everything again until you choose it again. A card waits five minutes for you, and says until when. If you don't answer in time, what it asked about isn't done, but nothing is refused permanently: your Aqua says what was not done, and you can ask it again when you are back. A run's own time limit is paused while it waits for you.
 
