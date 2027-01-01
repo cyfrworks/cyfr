@@ -574,6 +574,8 @@ button, input:not([type="checkbox"], [type="radio"], [type="range"]), select, te
 button { cursor: pointer; border-radius: var(--radius-pill); font-weight: var(--weight-medium); }
 button:hover:enabled { background: var(--surface-subtle); }
 button:is(:disabled, [aria-disabled=true]) { color: var(--ink-muted); border-color: var(--border-default); background: var(--surface-subtle); cursor: default; }
+/* A key that waits for what it was pressed for. What comes at once shows nothing of the wait. */
+button[aria-busy=true] { opacity: 0.6; cursor: progress; transition: opacity 0s 200ms; }
 input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: var(--accent); }
 textarea { resize: vertical; }
 :is(input, textarea)::placeholder { color: var(--ink-muted); opacity: 1; }
@@ -1031,7 +1033,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .thread-head .help { margin-inline: var(--space-1) auto; }
 /* The walkthrough (walkthrough.ts): a ring round one thing and a box beside it that says what the thing is, over the page and under every card of CYFR's own. Each frame writes where
  * they stand, and until one has neither is drawn. Both are in ink: teal is the keyboard's focus, and purple says that something waits. */
-.walkthrough { display: contents; }
+.walkthrough, .walkthrough-drawn { display: contents; }
 .walkthrough-ring, .walkthrough-box { position: fixed; z-index: 8; inset: 0 auto auto 0; box-sizing: border-box; }
 :is(.walkthrough-ring, .walkthrough-box):not([data-placed]) { visibility: hidden; }
 .walkthrough-ring { border: 3px solid var(--ink-primary); border-radius: 1.125rem; pointer-events: none; }

@@ -14,17 +14,20 @@ declare const CYFR_RELEASE: string;
 
 /** What shows a person around is called, on its button here and on the steps it leads to. */
 export const AROUND = "Show me around";
-/** What that begins: the walkthrough says so as it is mounted. */
-let begins: (() => void) | undefined;
+/** What that begins, by the press of a key: the walkthrough says so as it is mounted. It is done once the first step is shown. */
+let begins: ((key: HTMLElement) => Promise<void>) | undefined;
 /** Has the help of every page lead to what shows its person around. */
-export const showsAroundBy = (run: () => void): void => void (begins = run);
+export const showsAroundBy = (run: (key: HTMLElement) => Promise<void>): void => void (begins = run);
 
 export function help({ asks }: Pick<Ground, "asks">, says: string): View["element"] {
-  return floating(el("details", { class: "help" },
+  // The help is in the way of what it began: it closes as the first step stands.
+  const around: HTMLButtonElement = button(AROUND, () => begins?.(around).then(() => void (fold.open = false)));
+  const fold: HTMLDetailsElement = floating(el("details", { class: "help" },
     el("summary", { title: "Help", "aria-label": "Help" }, "?"),
     el("div", { class: "form-panel", tabindex: "-1" },
       el("p", {}, says),
-      el("div", { class: "acts" }, button(AROUND, () => begins?.()), button("The whole guide", () => asks.open(`https://github.com/cyfrworks/cyfr/blob/${CYFR_RELEASE}/README.md`))),
+      el("div", { class: "acts" }, around, button("The whole guide", () => asks.open(`https://github.com/cyfrworks/cyfr/blob/${CYFR_RELEASE}/README.md`))),
     ),
   ));
+  return fold;
 }

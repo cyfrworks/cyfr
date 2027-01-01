@@ -6,7 +6,8 @@
 // they choose shows at once, whether or not the file can be written, and a
 // choice that is not written yet outlasts whatever is read meanwhile. How
 // far they were shown around is kept with it, so that it goes with them to
-// another browser.
+// another browser; that they are done with it is the end of it, which no
+// step is written over.
 
 import { fromBase64, joined, textOf } from "./blobs.ts";
 import type { FileListAnswer } from "./gen/file.ts";
@@ -64,6 +65,8 @@ export class Appearance {
   #chosen: Partial<Look> = {};
   /** Which choice of each this is: a write settles only the one it carried. */
   readonly #nth: Record<keyof Look, number> = { theme: 0, lens: 0, around: 0 };
+  /** Whether the step that is not written yet is of a walk they began anew: that alone stands over "done". */
+  #anew = false;
   /** The revision the file was last read or written at: 0 where there is none. */
   #seen: number | undefined;
   #live: boolean;
@@ -91,8 +94,11 @@ export class Appearance {
     this.#choose({ lens });
   }
 
-  setAround(around: Around): void {
-    if (around !== this.#look.around) this.#choose({ around });
+  /** Keeps how far they were shown around. That they are done with it is kept for good, here and in the file: a step is kept after it only where it begins the walk `anew`, by their own press. */
+  setAround(around: Around, anew = false): void {
+    if (around === this.#look.around || (this.#look.around === "done" && !anew)) return;
+    this.#anew = around !== "done" && (anew || (this.#anew && "around" in this.#chosen));
+    this.#choose({ around });
   }
 
   /** Hears of each change of the look, and of how the file stands. Returns what ends the hearing. */
@@ -127,6 +133,15 @@ export class Appearance {
     this.#show({ ...this.#look, ...change });
     if (this.#live) void this.#settle();
     else this.#stands("away");
+  }
+
+  /** What was chosen here and stands over what the file says, as `read`. A step does not stand over "done", which came from another window or device of theirs: it is chosen no more. */
+  #over(read: Look): Partial<Look> {
+    if (read.around === "done" && typeof this.#chosen.around === "number" && !this.#anew) {
+      const { around: _, ...rest } = this.#chosen;
+      this.#chosen = rest;
+    }
+    return this.#chosen;
   }
 
   #show(look: Look): void {
@@ -201,13 +216,14 @@ export class Appearance {
     return false;
   }
 
-  /** Reads the file. What was chosen here and is not written stands over what it says. One that is not read whole changes nothing, and is written over by nothing. */
+  /** Reads the file. What was chosen here and is not written stands over what it says, but for a step where it says they are done. One that is not read whole changes nothing, and is written over by nothing. */
   async #read(): Promise<boolean> {
     this.#stale = false;
     try {
       const { text, revision } = (await this.#isThere()) ? await this.#whole() : { text: "", revision: 0 };
       this.#seen = revision;
-      this.#show({ ...lookIn(text), ...this.#chosen });
+      const read = lookIn(text);
+      this.#show({ ...read, ...this.#over(read) });
     } catch (error) {
       if (!isMissing(error)) {
         // It is asked for again once the home is back, or a person chooses.
@@ -239,6 +255,8 @@ export class Appearance {
         }
         if (!("changed" in answer)) break;
         if (!(await this.#read())) return false;
+        // What it read may have left nothing to write.
+        if (!this.#isWaiting) return true;
       } catch {
         break;
       }

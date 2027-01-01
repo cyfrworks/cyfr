@@ -7,8 +7,11 @@
 // points at and never over it, with the ring round that, on a desk and at a
 // phone's width; it is moved by keys, kept with its person, gone while a card
 // of CYFR's own is asked, and drawn without motion for whoever asked for less.
-// Both ways through are walked: whoever runs the CYFR, and somebody who was invited and
-// has no key. Who is done with it starts it again where a page's help is.
+// Every way through is walked: whoever runs the CYFR, somebody who was invited and
+// has no key, and somebody with a key that is shared with them and goes elsewhere. Who is
+// done with it starts it again where a page's help is, and is shown nothing before it is read
+// how their Aqua stands, on a home that answers late too. Done in one window, it is
+// gone in another, and no step is kept over that.
 //
 //   node build.mjs && node test/walkthrough.mjs [folder for pictures]
 
@@ -33,8 +36,9 @@ const THREADS = ["Today and your threads", [".thread-rows", ".drawer"]];
 const CANVAS = ["Every thread has a canvas", [".board", ".tabs", ".canvas-way"]];
 const PAGES = ["Entries, Automation, Files", [".rail"]];
 const SECURITY = ["Security", [".secures", ".settings-sections-toggle"]];
+const LENT = "It has no key for api.openai.com, the address of its model. “Studio’s model”, which @bob shares with you, is for models.studio.test. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
 /**
- * The two ways through, by whom the stub home has there: the steps each is shown, what the first says and what the last says, on which page the walk
+ * The ways through, by whom the stub home has there: the steps each is shown, what the first says and what the last says, on which page the walk
  * ends, and what is kept of each step that a press came to, by its place among all the steps there are. Neither has said anything yet, so the thread has
  * no canvas, and no step for one.
  */
@@ -42,7 +46,7 @@ const WAYS = [
   {
     name: "own",
     home: { bare: true, unused: true, keyless: true },
-    first: "Your assistant. You write to it here once it is set up, at the end of this tour.",
+    first: "Your assistant. You write to it here once it is set up. The last step shows you where.",
     steps: [FIRST, THREADS, PAGES, SECURITY, ["Set up your Aqua", ["#aqua-connect"]]],
     last: "Connect a program or a key here. One is enough.",
     ends: "settings",
@@ -52,10 +56,20 @@ const WAYS = [
     name: "invited",
     home: { bare: true, unused: true, keyless: true, guest: true },
     first: "Your assistant. Ask @bob to share a key, or connect one of your own, and it answers here.",
-    steps: [FIRST, THREADS, PAGES, ["Your Aqua needs a key", [".its-aqua .acts button"]]],
+    steps: [FIRST, THREADS, PAGES, ["Your Aqua isn’t set up yet", [".its-aqua .acts button"]]],
     last: "Ask @bob to share a key with you, or connect one of your own in Settings.",
     ends: "thread",
     kept: [1, 3, 7],
+  },
+  {
+    // They are told what today's thread tells them, at the first step and where it is mended, and to ask nobody.
+    name: "lent",
+    home: { bare: true, unused: true, lent: true, guest: true },
+    first: LENT,
+    steps: [FIRST, THREADS, PAGES, SECURITY, ["Set up your Aqua", ["#aqua-connect"]]],
+    last: LENT,
+    ends: "settings",
+    kept: [1, 3, 5, 6],
   },
 ];
 const SIZES = [["desk", 1280, 800], ["phone", 390, 844]];
@@ -67,7 +81,7 @@ function stands(targets) {
     const { left, top, right, bottom } = made.getBoundingClientRect();
     return { left, top, right, bottom };
   };
-  const root = document.querySelector(".walkthrough");
+  const root = document.querySelector(".walkthrough-drawn");
   const [frame, ring] = [".walkthrough-box", ".walkthrough-ring"].map((part) => root.querySelector(part));
   const drawn = (part) => !root.hidden && getComputedStyle(part).visibility === "visible";
   const at = document.activeElement;
@@ -83,7 +97,9 @@ function stands(targets) {
     target: box(targets.flatMap((selector) => [...document.querySelectorAll(selector)]).find((made) => made.checkVisibility())),
     keyboard: at === document.body || at === null ? "nowhere" : frame.contains(at) ? at.textContent : "elsewhere",
     firstKey: frame.contains(first) ? first.textContent : "elsewhere",
-    said: frame.querySelector("[role=status]")?.textContent,
+    said: document.querySelector(".walkthrough > [role=status]").textContent,
+    help: document.querySelector(".help")?.open ?? false,
+    busy: [...document.querySelectorAll("button[aria-busy=true]")].map((made) => made.textContent),
     moves: getComputedStyle(frame).animationName,
     tip: frame.querySelector(".walkthrough-tip").getAttribute("data-side"),
     page: document.body.getAttribute("data-page"),
@@ -164,7 +180,8 @@ await proof(async (keep) => {
       holds(is, "the offer");
       assert.equal(is.keyboard, "nowhere", "it took no keyboard");
       assert.equal(is.firstKey, "Skip", "whoever moves by the keyboard meets the step first");
-      assert.equal(is.said, `${is.title}${is.words}`, "what it says is a status");
+      assert.equal(is.said, `${is.title}. ${is.words}`, "what it says is said by a status");
+      if (way.name === "lent") assert.equal(await page.call(APP, () => document.querySelector(".its-aqua p:nth-of-type(2)").textContent), `${LENT} Then write below.`, "as the page under it says it");
       assert.deepEqual(writes(), [], "nothing is kept of a step that nobody pressed");
       step(`${way.name}, ${size}: whoever is new is offered it beside the message box, and it takes no keyboard`);
       await shoot("1");
@@ -174,10 +191,10 @@ await proof(async (keep) => {
         // A card of CYFR's own is asked: the walkthrough is not there, and is back once the card is answered.
         const answered = home.raise({ title: "Read this file?", kind: "line", verdicts: ["deny", "allow_once"] });
         await page.waitFor(KERNEL, "the card", says, CARD, "Read this file?");
-        await page.waitFor(APP, "the walkthrough gone", () => document.querySelector(".walkthrough").hidden);
+        await page.waitFor(APP, "the walkthrough gone", () => document.querySelector(".walkthrough-drawn").hidden);
         await answer("Read this file?", "Allow once");
         assert.equal(await answered, "allow_once");
-        await page.waitFor(APP, "the walkthrough back", () => !document.querySelector(".walkthrough").hidden);
+        await page.waitFor(APP, "the walkthrough back", () => !document.querySelector(".walkthrough-drawn").hidden);
         holds(await comes(`1 of ${of}`, FIRST[1]), "back from the card");
         step("it lies over no card of CYFR's own");
       }
@@ -203,7 +220,7 @@ await proof(async (keep) => {
       assert.deepEqual([is.words, is.keys, is.page], [way.last, ["Back", "Done"], way.ends]);
       // Done by the keyboard: it is gone, that is kept, and the keyboard is on the page.
       await page.type("\n");
-      await page.waitFor(APP, "the walkthrough gone", () => document.querySelector(".walkthrough").hidden);
+      await page.waitFor(APP, "the walkthrough gone", () => document.querySelector(".walkthrough-drawn").hidden);
       assert.equal(writes().at(-1), "done");
       assert.equal(await page.call(APP, () => document.activeElement?.tagName), "MAIN");
       step(`${way.name}, ${size}: the walk ends ${way.ends === "thread" ? "on today's thread, at whom to ask" : "at what sets their Aqua up"}, and Done ends it for good`);
@@ -211,26 +228,53 @@ await proof(async (keep) => {
       if (way.name === "own" && size === "desk") {
         // Opened again, nothing is offered. Show me around starts it again, and Escape in the step leaves it.
         await page.goto(`${home.origin}/`);
-        // It opens where its person was: on their Aqua's page, in Settings, whose help has the way to be shown around again.
+        // It opens where its person was: on their Aqua's page, in Settings.
         await page.waitFor(APP, "the page's help", () => document.querySelector(".help summary") !== null);
         await sleep(500);
         assert.equal((await at()).hidden, true);
-        await page.call(APP, () => document.querySelector(".help summary").click());
+        // Started from the help of today's thread, which the first step is on: the page stays as it is.
+        await page.call(APP, click, ".thread-link", "Today");
+        await page.waitFor(APP, "today's thread and its help", () => document.querySelector(".composer textarea") !== null && document.querySelector(".thread-head .help summary") !== null);
+        await page.call(APP, () => document.querySelector(".thread-head .help summary").click());
         await page.waitFor(APP, "Show me around", () => [...document.querySelectorAll(".help button")].some((made) => made.textContent === "Show me around" && made.checkVisibility()));
         await shoot("help");
-        await page.call(APP, () => {
-          const starts = [...document.querySelectorAll(".help button")].find((made) => made.textContent === "Show me around");
-          starts.focus();
-          starts.click();
-        });
+        // By the keyboard alone: Enter at the key.
+        await page.call(APP, () => [...document.querySelectorAll(".help button")].find((made) => made.textContent === "Show me around").focus());
+        await page.type("\n");
         is = await comes(`1 of ${of}`, FIRST[1]);
-        assert.deepEqual([is.title, is.keyboard], ["This is your Aqua", "Next"]);
+        assert.deepEqual([is.title, is.keyboard, is.help, is.page], ["This is your Aqua", "Next", false, "thread"], "the help is closed, and the keyboard is at the step's main key");
         holds(is, "started again");
+        assert.equal(writes().at(-1), 0, "begun anew, over “done”");
         await page.devtools("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
         await page.devtools("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-        await page.waitFor(APP, "the walkthrough gone", () => document.querySelector(".walkthrough").hidden);
-        assert.equal(await page.call(APP, () => document.querySelector(".help")?.open ?? false), false, "the help it was pressed in is closed");
-        step("who is done with it is offered nothing, starts it again from a page's help, and leaves it by Escape");
+        await page.waitFor(APP, "the walkthrough gone", () => document.querySelector(".walkthrough-drawn").hidden);
+        step("who is done with it is offered nothing, starts it again from the help of the page it begins on, with the keyboard in its box, and leaves it by Escape");
+      }
+      if (way.name === "invited" && size === "desk") {
+        // Started again on a home that answers late: nothing is said of them before it is read how their Aqua stands, and the key that was pressed is busy until then.
+        await page.call(APP, () => document.querySelector(".thread-head .help summary").click());
+        await page.waitFor(APP, "Show me around", () => [...document.querySelectorAll(".help button")].some((made) => made.textContent === "Show me around" && made.checkVisibility()));
+        home.late = 500;
+        await page.call(APP, () => {
+          // Every sentence that a box was drawn with, from the press on.
+          globalThis.drawn = [];
+          const box = document.querySelector(".walkthrough-box");
+          const looks = () => {
+            const words = box.querySelector("p").textContent;
+            if (!document.querySelector(".walkthrough-drawn").hidden && getComputedStyle(box).visibility === "visible" && !globalThis.drawn.includes(words)) globalThis.drawn.push(words);
+            requestAnimationFrame(looks);
+          };
+          looks();
+          [...document.querySelectorAll(".help button")].find((made) => made.textContent === "Show me around").click();
+        });
+        await page.waitFor(APP, "the key busy", () => document.querySelector(".help button[aria-busy=true]") !== null);
+        is = await at();
+        assert.deepEqual([is.hidden, is.busy, is.help], [true, ["Show me around"], true]);
+        is = await comes(`1 of ${of}`, FIRST[1]);
+        home.late = 0;
+        assert.deepEqual([is.words, is.keyboard, is.help, is.busy], [way.first, "Next", false, []]);
+        assert.deepEqual(await page.call(APP, () => globalThis.drawn), [way.first], "no other sentence was drawn meanwhile");
+        step("on a home that answers late, the key that starts it again is busy until it is read whom the steps are said to, and nothing else is said first");
       }
       await page.close();
       await home.close();
@@ -278,7 +322,42 @@ await proof(async (keep) => {
       assert.deepEqual([is.title, is.target !== null && is.ring !== null], [title, true], `step ${nth + 1}`);
       await shoot(`${nth + 1}`);
     }
-    assert.deepEqual([is.words, is.keys], ["This says whether it can answer. Write to it in Today.", ["Back", "Done"]]);
-    step("one whose Aqua is set up is told so, is promised nothing at the first step, and has a step for the canvas of a thread that has one");
+    assert.deepEqual([is.words, is.keys, is.keyboard, is.help], ["Look here if it ever doesn’t answer. Write to it in Today.", ["Back", "Done"], "Done", false]);
+    step("one whose Aqua is set up is told so, and has a step for the canvas of a thread that has one");
+    await page.close();
+    await home.close();
+  }
+  {
+    // Two windows of one person, both at the offer. Skip in the first is for good: a step that the second presses after it is not kept over it, and the walk ends there too.
+    const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), ...WAYS[0].home }));
+    const opens = async () => {
+      const page = keep(await browser());
+      await page.resize(1280, 800);
+      await page.goto(`${home.origin}/login`);
+      await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
+      await page.call(KERNEL, click, "button", "Sign in");
+      await person(page, KERNEL).sign();
+      await page.waitFor(APP, "the offer", () => getComputedStyle(document.querySelector(".walkthrough-box")).visibility === "visible");
+      return page;
+    };
+    const [first, second] = [await opens(), await opens()];
+    const kept = () => home.heard.map((text) => JSON.parse(text)).filter(({ t, op }) => t === "call" && op === "file.write").map(({ args }) => JSON.parse(args.content.text).around);
+    await first.call(APP, click, ".walkthrough-box button", "Skip");
+    await first.waitFor(APP, "the walkthrough gone", () => document.querySelector(".walkthrough-drawn").hidden);
+    await sleep(500);
+    assert.deepEqual(kept(), ["done"]);
+    assert.equal((await second.call(APP, stands, [])).count, "1 of 5", "the second has not heard of it");
+    await second.call(APP, click, ".walkthrough-box button", "Next");
+    await second.waitFor(APP, "the walkthrough gone in the second", () => document.querySelector(".walkthrough-drawn").hidden);
+    await sleep(500);
+    // The home was asked to keep the step once, over a file that had changed since it was read, and did not: what the file says then is not written over.
+    assert.deepEqual(kept(), ["done", 1]);
+    for (const page of [first, second]) {
+      await page.goto(`${home.origin}/`);
+      await page.waitFor(APP, "the page again", () => document.querySelector(".composer textarea") !== null);
+      await sleep(800);
+      assert.equal((await page.call(APP, stands, [])).hidden, true, "nothing is offered in either, opened again");
+    }
+    step("Skip in one window is for good: a step pressed in another after it is not kept, and that one's walk ends too");
   }
 });

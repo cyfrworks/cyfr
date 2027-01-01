@@ -7,14 +7,18 @@
 // what its first step points at is before them, and started again by "Show me
 // around", which stands where a page's help does. How far its person came is
 // kept with them (`Appearance`), so another browser continues from there, and
-// "done" once they left it or finished.
+// "done" once they left it or finished: then it is gone in every window of
+// theirs, and only "Show me around" begins it again.
 //
 // `STEPS` holds every step whole, each word a person reads among them. The
-// first and the last say how their Aqua stands. Whoever runs this CYFR ends
-// at their Aqua's own page, where it is set up. Somebody who was invited and
-// has no key is told at the first step what to do, is led to no page of
-// Settings, and ends on today's thread, at what the page has them ask
-// whoever invited them.
+// first and the last say how their Aqua stands, and no step that says so is
+// shown before that is read: the key that was pressed for it is busy until
+// then. Whoever sets their Aqua up themselves ends at its own page, where
+// that is done. Somebody who was invited and has no key is told at the first
+// step what to do, is led to no page of Settings, and ends on today's
+// thread, at what the page has them ask whoever invited them. Somebody with a
+// key that is shared with them and goes to another address is told what
+// today's thread tells them (`lent`).
 //
 // While a step shows, what it points at is measured with each frame in which
 // the page scrolled, was another size or was drawn again, and a few times a
@@ -30,6 +34,7 @@ import { AROUND, showsAroundBy } from "./help.ts";
 import { keyed } from "./keyed.ts";
 import type { Ground } from "./parts.ts";
 import type { Place } from "./places.ts";
+import { lent } from "./unanswered.ts";
 
 /** How their Aqua stands as a step is come to: it has a key for its model, it has none, or that is not known here: it could not be read, or a program answers for it, and its own page says how that stands. */
 type Stands = "set_up" | "unset" | "unread";
@@ -41,14 +46,16 @@ export interface Told {
   /** Who invited them, by name, where that one is here still: whom they ask for a key. */
   invited?: string;
   stands: Stands;
+  /** What stands between their Aqua and a key that is shared with them, where one is and goes to another address than its model is asked at: as today's thread says it. */
+  lent?: string;
   /** Whether the host has a bar of its own: then this CYFR's name opens nothing. */
   bar: boolean;
   /** Whether the thread that is open has a canvas, or the way to one. */
   canvas: boolean;
 }
 
-/** Whether they are a guest whose Aqua has no key: whoever runs the CYFR sets theirs up themselves. */
-const asks = ({ runs, stands }: Told): boolean => !runs && stands === "unset";
+/** Whether they are a guest whose Aqua has no key: whoever runs the CYFR sets theirs up themselves, and so does whoever was given a key already. */
+const asks = ({ runs, stands, lent }: Told): boolean => !runs && stands === "unset" && lent === undefined;
 /** What a thread's canvas is, or the way to one that nothing is on yet. */
 const CANVAS = [".board", ".tabs", ".canvas-way"];
 
@@ -61,6 +68,8 @@ interface Step {
   /** What the step's box stays off beside that, if it can: something to read or to press with it. */
   keeps?: readonly string[];
   says(told: Told): readonly [title: string, words: string];
+  /** It says how their Aqua stands: that is read anew before it is shown. */
+  tells?: true;
   /** Whom it is shown to, where that is not everyone. */
   only?(told: Told): boolean;
 }
@@ -82,13 +91,18 @@ const STEPS: readonly Step[] = [
     targets: () => [".composer"],
     // What a first page has its person do first.
     keeps: [".first .acts"],
+    tells: true,
+    // Where it is not known how it stands, what is so for everybody, and no promise of an answer.
     says: (told) => [
       "This is your Aqua",
-      told.stands !== "unset"
+      told.stands === "set_up"
         ? "Your assistant. Write to it here: it answers, remembers and makes things for you."
-        : asks(told)
-          ? `Your assistant. Ask ${told.invited ?? "an administrator"} to share a key, or connect one of your own, and it answers here.`
-          : "Your assistant. You write to it here once it is set up, at the end of this tour.",
+        : told.stands === "unread"
+          ? "Your assistant. You write to it here."
+          : (told.lent ??
+            (asks(told)
+              ? `Your assistant. Ask ${told.invited ?? "an administrator"} to share a key, or connect one of your own, and it answers here.`
+              : "Your assistant. You write to it here once it is set up. The last step shows you where.")),
     ],
   },
   {
@@ -120,12 +134,13 @@ const STEPS: readonly Step[] = [
     to: (at) => (at?.page === "settings" && at.section === "aqua" ? undefined : { page: "settings", section: "aqua" }),
     only: (told) => !asks(told),
     targets: ({ stands }) => [stands === "unset" ? "#aqua-connect" : "#aqua-ready"],
-    says: ({ stands }) =>
+    tells: true,
+    says: ({ stands, lent }) =>
       stands === "set_up"
-        ? ["Your Aqua is set up", "This says whether it can answer. Write to it in Today."]
+        ? ["Your Aqua is set up", "Look here if it ever doesn’t answer. Write to it in Today."]
         : stands === "unread"
           ? ["Your Aqua’s own page", "This says whether your Aqua can answer, and what it needs if it can’t."]
-          : ["Set up your Aqua", "Connect a program or a key here. One is enough."],
+          : ["Set up your Aqua", lent ?? "Connect a program or a key here. One is enough."],
   },
   {
     to: thread,
@@ -133,7 +148,8 @@ const STEPS: readonly Step[] = [
     // What the page of a thread that nothing was said in has them do first: ask whoever invited them, or what it shows in that one's place. Where something was said, the thread's own line of an Aqua that couldn't answer, if there is one. Never the box: what is written there goes to the Aqua that has no key.
     targets: () => [".its-aqua .acts button", ".turn"],
     keeps: [".composer"],
-    says: ({ invited }) => ["Your Aqua needs a key", `Ask ${invited ?? "an administrator of this CYFR"} to share a key with you, or connect one of your own in Settings.`],
+    tells: true,
+    says: ({ invited }) => ["Your Aqua isn’t set up yet", `Ask ${invited ?? "an administrator of this CYFR"} to share a key with you, or connect one of your own in Settings.`],
   },
 ];
 
@@ -216,19 +232,21 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
   const title = el("h2", {});
   const words = el("p", {});
   const count = el("div", { class: "walkthrough-count" });
-  const back = button("Back", () => moves(at === undefined ? 0 : at - 1));
+  const back: HTMLButtonElement = button("Back", () => turns(back, -1));
   const skip = button("Skip", () => leaves());
-  const next = button("Next", () => (at === undefined || at + 1 >= list().length ? leaves() : moves(at + 1)), { class: "primary" });
+  const next: HTMLButtonElement = button("Next", () => turns(next, 1), { class: "primary" });
   const there = button("Take me there", () => goes(), { class: "primary", hidden: "" });
   const tip = el("i", { class: "walkthrough-tip", "aria-hidden": "true" });
-  // What it says is said as it comes and as it changes, to whoever does not see it: nothing of it takes the keyboard.
-  const says = el("div", { class: "walkthrough-says", role: "status" }, el("div", { class: "walkthrough-head" }, aquaFace(), title), words);
-  const box = el("section", { class: "walkthrough-box", "aria-label": AROUND }, tip, says, el("footer", {}, count, back, skip, next, there));
+  const box = el("section", { class: "walkthrough-box", "aria-label": AROUND }, tip, el("div", { class: "walkthrough-head" }, aquaFace(), title), words, el("footer", {}, count, back, skip, next, there));
   const ring = el("div", { class: "walkthrough-ring", "aria-hidden": "true" });
-  const element = el("div", { class: "walkthrough", hidden: "" }, box, ring);
+  const drawn = el("div", { class: "walkthrough-drawn", hidden: "" }, box, ring);
+  // What a step says is said as its box is drawn, to whoever does not see it: nothing of it takes the keyboard. A status is heard as its words change and
+  // not as it comes with them, so this one stands in the page from the first, before any step does.
+  const said = el("p", { class: "unseen", role: "status" });
+  const element = el("div", { class: "walkthrough" }, said, drawn);
 
-  /** The step that is shown, by its place among those of this person. Nothing while none is. */
-  let at: number | undefined;
+  /** The step that is shown. Nothing while none is. */
+  let on: Step | undefined;
   /** Whether it came by itself, and nobody has pressed anything of it: then it is drawn only where what it points at is. */
   let isOffer = false;
   /** Whom the steps are said to, as far as that is known. */
@@ -239,53 +257,80 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
   let reveals = false;
   /** Whether what is pointed at is on the page, in sight or not. */
   let isThere = false;
-  /** The key of the box that a press is owed the keyboard at, while the box is not drawn yet. */
+  /** The key of the box that a press is owed the keyboard at, while the box is not drawn yet, and what had the keyboard as it was pressed. */
   let owed: HTMLElement | undefined;
+  let from: Element | null = null;
   /** Whether the next frame looks again, and what has one do so while nothing else does. */
   let isDue = false;
   let beat: ReturnType<typeof setInterval> | undefined;
+  /** What is read of their Aqua by now, and which reading of it that is. */
+  let read: Promise<void> = Promise.resolve();
   let reading = 0;
+  /** Counts what was pressed: what one press waited for is nothing to the page once another came. */
+  let pressed = 0;
   let isAsked = false;
 
   const list = () => steps(told);
   const inBox = () => box.contains(document.activeElement);
+  const puts = (part: HTMLElement, text: string) => void (part.textContent !== text && (part.textContent = text));
+  const hides = (part: HTMLElement, hidden: boolean) => void (part.hidden !== hidden && (part.hidden = hidden));
 
   /** Writes what the box says: the words of its step as they are for this person now. */
   function draws(): void {
+    if (!on) return;
     const all = list();
-    const step = at === undefined ? undefined : all[at];
-    if (!step || at === undefined) return;
-    const [named, said] = step.says(told);
-    if (title.textContent !== named) title.textContent = named;
-    if (words.textContent !== said) words.textContent = said;
-    count.textContent = `${at + 1} of ${all.length}`;
+    // What was read since may have taken this step from their way: they are at the one that stands in its place.
+    if (!all.includes(on)) on = reached(STEPS.indexOf(on));
+    const [named, stated] = on.says(told);
+    const at = all.indexOf(on);
     const isLast = at === all.length - 1;
-    back.hidden = at === 0;
-    skip.hidden = isLast;
-    next.textContent = isLast ? "Done" : "Next";
+    puts(title, named);
+    puts(words, stated);
+    puts(count, `${at + 1} of ${all.length}`);
+    // A key that goes with its step hands the keyboard to the one that stays.
+    const had = [back, skip].find((key) => key === document.activeElement);
+    hides(back, at === 0);
+    hides(skip, isLast);
+    puts(next, isLast ? "Done" : "Next");
+    if (had?.hidden) focuses(next, { preventScroll: true });
     looks();
   }
+
+  /** The step of their way that stands where the one at `index` of all of them does: that one, or the first after it, or their last. */
+  const reached = (index: number): Step => {
+    const all = list();
+    return all.find((step) => STEPS.indexOf(step) >= index) ?? (all.at(-1) as Step);
+  };
 
   /** Reads anew how their Aqua stands and whom they ask: the first and the last step say it. It is done once that is known, as far as it can be. */
   function reads(): Promise<void> {
     const mine = ++reading;
-    const is = { runs: people.me?.administrator === true, bar: ground.bar, canvas: told.canvas };
-    told = { ...told, ...is };
-    const stands = keyed(ground).then((found): Stands => (found === undefined || "program" in found ? "unread" : found.fits ? "set_up" : "unset"), (): Stands => "unread");
-    const asks = inviter(ground).then((by) => by && people.name(by), () => undefined);
-    return Promise.all([stands, asks]).then(([stands, invited]) => {
-      if (mine !== reading) return;
-      told = { ...is, canvas: told.canvas, stands, ...(invited && { invited }) };
+    const is = { runs: people.me?.administrator === true, bar: ground.bar };
+    const asked = keyed(ground).catch(() => undefined);
+    const by = inviter(ground).then((by) => by && people.name(by), () => undefined);
+    read = Promise.all([asked, by]).then(([found, invited]) => {
+      // One that was asked for since knows more.
+      if (mine !== reading) return read;
+      const stands = found === undefined || "program" in found ? "unread" : found.fits ? "set_up" : "unset";
+      const shared = found !== undefined && "lent" in found && found.lent.length > 0 && { lent: lent(found.asked, found.lent, (person) => people.name(person)).says };
+      told = { ...is, canvas: told.canvas, stands, ...(invited && { invited }), ...shared };
       draws();
     });
+    return read;
+  }
+
+  /** Reads that, and has `key` be busy until it is known: what was pressed waits for what it leads to. */
+  async function awaits(key: HTMLElement): Promise<void> {
+    key.setAttribute("aria-busy", "true");
+    await reads().finally(() => key.removeAttribute("aria-busy"));
   }
 
   /** Shows `step`, which nobody pressed for where it `offers` itself. */
-  function comes(step: number, offers: boolean): void {
+  function comes(step: Step, offers: boolean): void {
     // Its tip points at what the step before it was of, until this one's own thing is found.
-    if (step !== at) tip.removeAttribute("data-side");
-    [at, isOffer, until] = [step, offers, now() + LOST_MS];
-    element.hidden = false;
+    if (step !== on) tip.removeAttribute("data-side");
+    [on, isOffer, until] = [step, offers, now() + LOST_MS];
+    drawn.hidden = false;
     draws();
     if (beat !== undefined) return;
     beat = setInterval(looks, BEAT_MS);
@@ -295,7 +340,7 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
 
   /** Has the next frame look again where the ring and the box stand. Nothing is measured while nothing asks for it. */
   function looks(): void {
-    if (isDue || at === undefined) return;
+    if (isDue || !on) return;
     isDue = true;
     requestAnimationFrame(() => {
       isDue = false;
@@ -303,39 +348,63 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
     });
   }
 
-  /** A press moved to `step`: that is kept, its place is gone to, and the keyboard stays with the box it was pressed in. */
-  function moves(step: number): void {
+  /** The step `by` one from the one that is shown, in their way as it is known by now. */
+  const beside = (by: 1 | -1): Step | undefined => {
+    const at = on ? STEPS.indexOf(on) : -1;
+    return by > 0 ? list().find((step) => STEPS.indexOf(step) > at) : list().findLast((step) => STEPS.indexOf(step) < at);
+  };
+
+  /** A press of `key` goes on `by` one step, or leaves after the last. Where the step to come says how their Aqua stands, that is read first: they may have set it up meanwhile, and are on another way then. */
+  async function turns(key: HTMLElement, by: 1 | -1): Promise<void> {
+    if (!on || key.getAttribute("aria-busy") === "true") return;
+    const mine = ++pressed;
+    if (beside(by)?.tells) await awaits(key);
+    if (mine !== pressed || !on) return;
+    const to = beside(by);
+    if (to) moves(to);
+    else if (by > 0) leaves();
+  }
+
+  /** A press moved to `step`, or began there `anew`: that is kept, its place is gone to, and the keyboard is with the box. */
+  function moves(step: Step, anew = false): void {
     comes(step, false);
     // Kept by its place among all the steps there are: a host that shows one more, or one fewer, continues at the same thing.
-    appearance.setAround(STEPS.indexOf(list()[step] as Step));
-    // They may have set their Aqua up meanwhile.
-    if (step === 0 || step === list().length - 1) void reads();
+    appearance.setAround(STEPS.indexOf(step), anew);
     goes();
   }
 
   /** Goes to where the step's thing stands, as the person's own press of that page does, and has it be brought in sight. */
   function goes(): void {
-    const step = at === undefined ? undefined : list()[at];
+    const step = on;
     if (!step) return;
-    // A page that is gone to takes the keyboard: it is back at what was pressed, or at the box's main button where that is gone.
-    const pressed = [back, next].find((made) => made === document.activeElement && !made.hidden) ?? next;
+    // A page that is gone to takes the keyboard: it is back at what was pressed, or at the box's main key where that is gone or was pressed elsewhere.
+    from = document.activeElement;
+    const key = [back, next].find((made) => made === from && !made.hidden) ?? next;
     const place = step.to(shows.at());
     if (place) ground.go(place);
-    [until, reveals, owed] = [now() + GOING_MS, true, pressed];
-    focuses(pressed, { preventScroll: true });
-    looks();
+    [until, reveals, owed] = [now() + GOING_MS, true, key];
+    focuses(key, { preventScroll: true });
+    // The ring and the words move in one frame: the one that is painted next.
+    follows();
   }
 
-  /** Leaves the walkthrough for good. Whoever had the keyboard in the box has it on the page. */
-  function leaves(): void {
+  /** Ends it here: nothing of it is drawn or said, and whoever had the keyboard in the box has it on the page. */
+  function ends(): void {
     const had = inBox();
-    at = owed = undefined;
+    on = owed = undefined;
+    pressed++;
     clearInterval(beat);
     beat = undefined;
-    element.hidden = true;
+    drawn.hidden = true;
+    said.textContent = "";
     for (const part of [box, ring]) part.removeAttribute("data-placed");
-    appearance.setAround("done");
     if (had) focuses(document.body.querySelector<HTMLElement>("main"), { preventScroll: true });
+  }
+
+  /** Leaves the walkthrough for good. */
+  function leaves(): void {
+    ends();
+    appearance.setAround("done");
   }
 
   /** What the screen shows of itself, above the keyboard a phone raised. */
@@ -366,14 +435,17 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
     if (part.getAttribute(name) !== value) part.setAttribute(name, value);
   };
 
+  /** Has what the box says be said: once it is drawn, and again as its words change. */
+  const states = () => puts(said, box.hasAttribute("data-placed") ? `${title.textContent}. ${words.textContent}` : "");
+
   /** Puts the ring and the box where they stand by now. */
   function follows(): void {
-    const step = at === undefined ? undefined : list()[at];
+    const step = on;
     if (!step) return;
     // Under a card of CYFR's own it is not there at all.
     const isCovered = shows.isCovered();
-    if (element.hidden !== isCovered) element.hidden = isCovered;
-    if (isCovered) return;
+    hides(drawn, isCovered);
+    if (isCovered) return puts(said, "");
     // Whether the thread has a canvas is looked at for as long as its step is still to come, and then stays as it was found.
     const isAhead = STEPS.indexOf(step) < STEPS.indexOf(OF_CANVAS) && shows.at()?.page === "thread";
     const canvas = isAhead ? CANVAS.some((selector) => [...document.body.querySelectorAll<HTMLElement>(selector)].some((found) => found.checkVisibility())) : told.canvas;
@@ -402,7 +474,10 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
       writes(ring, "width", px(round.right - round.left));
       writes(ring, "height", px(round.bottom - round.top));
     }
-    if (waits) return void (isOffer && flags(box, "data-placed", undefined));
+    if (waits) {
+      if (isOffer) flags(box, "data-placed", undefined);
+      return states();
+    }
     const { width, height } = box.getBoundingClientRect();
     const clear = (step.keeps ?? []).flatMap((selector) => [...document.body.querySelectorAll<HTMLElement>(selector)]).flatMap((kept) => (kept.checkVisibility() ? [kept.getBoundingClientRect()] : []));
     const placed = boxPlace({ ring: round, clear, width, height, view: seen, hand: ground.posture() === "hand" });
@@ -413,11 +488,14 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
     writes(tip, "top", placed.tip !== undefined && isTall ? px(placed.tip) : "");
     writes(tip, "left", placed.tip !== undefined && !isTall ? px(placed.tip) : "");
     flags(box, "data-placed", "");
-    // The box of a step that a press began takes the keyboard once it can, from the page that the press went to and from nothing else.
+    states();
+    // The box of a step that a press began takes the keyboard once it can: from what was pressed for it, from the page that the press went to, and from
+    // nothing that its person went to since.
     const key = owed;
     owed = undefined;
     const has = document.activeElement;
-    if (key && !key.hidden && !inBox() && (has === document.body || has?.tagName === "MAIN")) focuses(key, { preventScroll: true });
+    const isFree = has === from || has === document.body || has?.tagName === "MAIN" || !(has as HTMLElement | null)?.checkVisibility();
+    if (key && !key.hidden && !inBox() && isFree) focuses(key, { preventScroll: true });
   }
 
   // Escape leaves it from within the box, and is nothing to it elsewhere.
@@ -427,7 +505,15 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
     event.stopPropagation();
     leaves();
   });
-  showsAroundBy(() => moves(0));
+  // Begun anew by the press of `key`, which waits for what the first step says of its person.
+  showsAroundBy(async (key) => {
+    if (key.getAttribute("aria-busy") === "true") return;
+    const mine = ++pressed;
+    await awaits(key);
+    if (mine === pressed) moves(STEPS[0] as Step, true);
+  });
+  // They are done with it in another window, or on another device: it is gone from this one too.
+  appearance.subscribe(({ around }) => void (around === "done" && on && ends()));
   // What may move what is pointed at: the page scrolls, is another size, or is drawn again.
   addEventListener("resize", looks);
   addEventListener("scroll", looks, true);
@@ -444,11 +530,7 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
         if (appearance.kept !== "current" && appearance.kept !== "saved") return false;
         const { around } = appearance.get();
         if (around === "done") return true;
-        void reads().then(() => {
-          if (at !== undefined) return;
-          const reached = list().findIndex((step) => STEPS.indexOf(step) >= (around ?? 0));
-          comes(reached < 0 ? list().length - 1 : reached, around === undefined);
-        });
+        void reads().then(() => void (on ?? comes(reached(around ?? 0), around === undefined)));
         return true;
       };
       if (isRead()) return;

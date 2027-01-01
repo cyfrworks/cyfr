@@ -786,7 +786,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { athanor: { ...athanor, administrator: !options.guest, ...(options.guest && { invited_by: OTHER_PERSON }) } } };
       }
     }
-    const ok = (options.bare ? nothing[op] : undefined) ?? lent(op, args) ?? reads(op, args);
+    // What is shared with its person is theirs in a home that holds nothing else of theirs too.
+    const ok = lent(op, args) ?? (options.bare ? nothing[op] : undefined) ?? reads(op, args);
     return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "This CYFR can't do that.", "known") };
   }
 
