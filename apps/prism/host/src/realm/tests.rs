@@ -2151,7 +2151,7 @@ fn the_window_is_called_by_its_home_and_says_what_waits_elsewhere() {
     app.card("bob", &line(2));
     assert_eq!(app.homes.title(), "alice · CYFR", "it is asked just now");
     app.closes();
-    let waits = "alice · CYFR · 1 card waiting elsewhere";
+    let waits = "alice · CYFR · 1 card waiting in another CYFR";
     assert_eq!(app.homes.title(), waits);
     app.shows("bob");
     assert_eq!(app.homes.title(), waits.replace("alice", "bob"));

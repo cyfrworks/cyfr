@@ -534,7 +534,7 @@ fn what_is_new_at_another_home_is_marked_wherever_a_card_of_it_is() {
     };
     assert_eq!(menu(&mut app), ["* alice", "bob"]);
     app.is_new("bob", &[row(SHARED, 7)]);
-    assert_eq!(app.homes.title(), "alice · CYFR · Something new elsewhere");
+    assert_eq!(app.homes.title(), "alice · CYFR · New in another CYFR");
     assert_eq!(menu(&mut app), ["* alice", "bob · New"]);
     // Its row in the list of them, which follows as that is before them.
     app.lists();
@@ -551,7 +551,7 @@ fn what_is_new_at_another_home_is_marked_wherever_a_card_of_it_is() {
     app.is_new("bob", &[row(SHARED, 8)]);
     app.card("bob", &line(1));
     app.closes();
-    let both = "alice · CYFR · 1 card waiting and something new elsewhere";
+    let both = "alice · CYFR · 1 card waiting · New in another CYFR";
     assert_eq!(app.homes.title(), both);
     // Of the home that is shown its own page says what is new.
     app.shows("bob");

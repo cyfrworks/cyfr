@@ -114,9 +114,9 @@ impl Waits {
         };
         match (cards, self.is_new_elsewhere) {
             (None, false) => "CYFR".to_owned(),
-            (None, true) => "CYFR · Something new elsewhere".to_owned(),
-            (Some(cards), false) => format!("CYFR · {cards} elsewhere"),
-            (Some(cards), true) => format!("CYFR · {cards} and something new elsewhere"),
+            (None, true) => "CYFR · New in another CYFR".to_owned(),
+            (Some(cards), false) => format!("CYFR · {cards} in another CYFR"),
+            (Some(cards), true) => format!("CYFR · {cards} · New in another CYFR"),
         }
     }
 }
@@ -200,14 +200,14 @@ mod tests {
         };
         assert_eq!(labels(&waits)[2..4], ["1 card waiting", "Update to 2.2.0…"]);
         assert_eq!(live(&waits), [true; 7]);
-        assert_eq!(waits.head(), "CYFR · 1 card waiting elsewhere");
+        assert_eq!(waits.head(), "CYFR · 1 card waiting in another CYFR");
         (waits.aside, waits.elsewhere) = (12, 11);
         assert_eq!(labels(&waits)[2], "12 cards waiting");
-        assert_eq!(waits.head(), "CYFR · 11 cards waiting elsewhere");
+        assert_eq!(waits.head(), "CYFR · 11 cards waiting in another CYFR");
         waits.is_new_elsewhere = true;
-        let both = "CYFR · 11 cards waiting and something new elsewhere";
+        let both = "CYFR · 11 cards waiting · New in another CYFR";
         assert_eq!(waits.head(), both);
         waits.elsewhere = 0;
-        assert_eq!(waits.head(), "CYFR · Something new elsewhere");
+        assert_eq!(waits.head(), "CYFR · New in another CYFR");
     }
 }
