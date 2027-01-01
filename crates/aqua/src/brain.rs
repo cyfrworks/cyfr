@@ -420,7 +420,7 @@ fn read(said: &Transcript, at: usize, sight: Sight) -> String {
     match &said.0[at] {
         it @ Message::Person { .. } => format!("Your person said:\n{}", it.said().join("\n\n")),
         it @ (Message::Note { .. } | Message::Context { .. }) => {
-            format!("The home said:\n{}", it.said().join("\n\n"))
+            format!("CYFR said:\n{}", it.said().join("\n\n"))
         }
         Message::Aqua { body, calls } => {
             let mut said = format!("You said:\n{body}");

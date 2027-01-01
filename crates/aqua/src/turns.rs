@@ -841,10 +841,10 @@ impl<'x> Turns<'_, '_, 'x> {
         let mut said = messages::latest(&rows, ThreadRef::Shared(beside), BESIDE)?;
         said.reverse();
         let mut note = String::from(
-            "This is asked beside a shared thread. Its person reads your answer alone, and \
-             everyone seated there reads what you say there. The last that was said there, \
-             each message a line of JSON that names who said it, and what they pointed at on \
-             that thread's canvas where they did:",
+            "This is asked beside a shared thread. Only your person reads your answer, and \
+             everyone in that thread reads what you say there. Here are the latest messages of \
+             it, each a line of JSON that names who wrote it, and what they pointed at on that \
+             thread's canvas if they did:",
         );
         turn.state.read_scopes.insert(ScopeId::Shared(beside));
         for message in said {
@@ -852,7 +852,7 @@ impl<'x> Turns<'_, '_, 'x> {
             let who = match message.author {
                 Author::Person => message.person.to_string(),
                 Author::Aqua => format!("the Aqua of {}", message.person),
-                Author::Home => "the home".to_owned(),
+                Author::Home => "CYFR".to_owned(),
             };
             let body = model_body(&rows, message.id, message.body)?;
             let mut line = serde_json::json!({ "by": who, "said": body });
@@ -1179,7 +1179,7 @@ impl<'x> Turns<'_, '_, 'x> {
     fn unsure(&self, turn: &TurnRow, seq: u64, call: &ToolCall) -> Result<(), Refusal> {
         let what = quoted(self.title(call));
         let body =
-            format!("It is not known whether {what} was done. Look before you ask for it again.");
+            format!("It isn't known whether {what} was done. Check before you ask for it again.");
         self.notice(turn, &format!("{}:{seq}:unsure", turn.id), &body)
     }
 

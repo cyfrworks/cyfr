@@ -404,8 +404,8 @@ pub fn tools(beside: bool) -> Vec<Tool> {
         tools.push(tool(
             SAY_ALOUD,
             "Say something in the shared thread this was asked beside, as your person's Aqua. \
-             Everyone seated there reads it. Your person is asked first if it draws on what \
-             someone there could not read.",
+             Everyone in that thread reads it. Your person is asked first if it uses anything \
+             that someone there couldn't read.",
             r#"{"type":"object","additionalProperties":false,"required":["body"],"properties":{"body":{"type":"string"}}}"#,
         ));
     }

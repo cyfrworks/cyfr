@@ -499,7 +499,7 @@ impl Consumer for Fill {
         subscribes: &[ATHANOR_MADE, ATHANOR_FOLLOW],
         cursors: "compendium_outbox_cursors",
         parked: "compendium_parked",
-        undone: "An athanor may lack entries that this release brings until the home is next opened.",
+        undone: "An athanor may lack entries that this release brings until CYFR is started again.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
