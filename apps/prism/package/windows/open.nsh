@@ -140,6 +140,7 @@
 ; ended itself for an update, or was ended here.
 !macro GivesUp
   ${If} $Ended = 1
+    !insertmacro HandsOnFront
     nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
   ${EndIf}
   SetErrorLevel 2
