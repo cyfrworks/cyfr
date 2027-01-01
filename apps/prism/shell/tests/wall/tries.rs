@@ -108,6 +108,18 @@ const TRIES: &[Try] = &[
         no_menu_of_the_window,
     ),
     (
+        "the application and what CYFR asks come back together from where they were put away",
+        both_come_back,
+    ),
+    (
+        "what CYFR asks while the application is put away comes with it",
+        what_is_asked_late_comes_with_it,
+    ),
+    (
+        "what CYFR asked while the application was put away is put away as that goes",
+        what_waited_outlives_it,
+    ),
+    (
         "a window that is closed is out of sight, and there again as it was",
         out_of_sight_and_back,
     ),
@@ -119,6 +131,13 @@ const TRIES: &[Try] = &[
     (
         "no window is put away by itself where the app is closed",
         nothing_put_away_once_closed,
+    ),
+    #[cfg(windows)]
+    ("both come by a press in the taskbar", both_by_the_taskbar),
+    #[cfg(windows)]
+    (
+        "the app presses no key to come to the front",
+        no_key_for_the_front,
     ),
     #[cfg(not(target_os = "macos"))]
     (
@@ -584,18 +603,29 @@ fn comes_back(app: &AppHandle) {
 /// The person goes to another program and types there, once this one `does`
 /// something: a `key`, or one that goes `down` and is held. It comes to that one.
 fn types_elsewhere(app: &AppHandle, label: &str, how: &str, does: impl FnOnce(&AppHandle)) {
+    let another = goes_elsewhere(app, label);
+    does(app);
+    hand(&[how, "enter"]);
+    assert_eq!(ends(another, COMES), Some(0), "nothing was typed there");
+}
+
+/// The person is at another program, which lies over the window of `label`.
+fn goes_elsewhere(app: &AppHandle, label: &str) -> Child {
     let mut another = Command::new(std::env::current_exe().expect("this program"))
         .env(TRY, ANOTHER)
         .stdout(Stdio::piped())
         .spawn()
         .expect("it starts");
-    let says = another.stdout.take().expect("it says so");
-    let said = BufReader::new(says).lines().next();
-    assert_eq!(said.expect("it says so").expect("it can be read"), ANOTHER);
+    assert_eq!(first_line(&mut another), ANOTHER);
     press(app, label);
-    does(app);
-    hand(&[how, "enter"]);
-    assert_eq!(ends(another, COMES), Some(0), "nothing was typed there");
+    another
+}
+
+/// What `child` says first.
+fn first_line(child: &mut Child) -> String {
+    let says = child.stdout.take().expect("it says so");
+    let said = BufReader::new(says).lines().next();
+    said.expect("it says so").expect("it can be read")
 }
 
 /// The other program, which stands over this one until its person types.
@@ -1084,6 +1114,91 @@ fn no_window_without_a_page(app: &AppHandle) {
     });
 }
 
+/// Its person puts the application's window away.
+fn puts_away(app: &AppHandle) {
+    there(app, |app| {
+        let main = app.get_webview_window(MAIN).expect("it is open");
+        main.minimize().expect("it is put away");
+    });
+}
+
+/// What CYFR asks has the keyboard, and takes the next press.
+fn asks_in_front(app: &AppHandle) {
+    let asking = app.get_webview_window(SYSTEM).expect("it is open");
+    until("the keyboard at what asks", || {
+        asking.is_focused().unwrap_or(false)
+    });
+    // An engine drops a press on a page that is not drawn yet.
+    sleep(NEVER / 2);
+    press(app, SYSTEM);
+    until("the press", || heard(app, SYSTEM) == r#"["pointerdown"]"#);
+}
+
+fn both_come_back(app: &AppHandle) {
+    let nothing = on_screen(id());
+    open(app, MAIN);
+    open(app, SYSTEM);
+    says(
+        app,
+        SYSTEM,
+        "const it = (globalThis.it = document.createElement('input'));
+         document.body.append(it);
+         it.value = 'half a word';
+         it.focus();
+         it.setSelectionRange(6, 6);",
+    );
+    puts_away(app);
+    until("an empty screen", || since(&nothing).is_empty());
+    opens_again(app);
+    until("both", || since(&nothing).len() == 2);
+    let typed = "[document.activeElement === it, it.value, it.selectionStart]";
+    let typed = asks(app, SYSTEM, typed);
+    assert_eq!(typed.as_deref(), Some(r#"[true,"half a word",6]"#));
+    asks_in_front(app);
+}
+
+fn what_is_asked_late_comes_with_it(app: &AppHandle) {
+    let nothing = on_screen(id());
+    open(app, MAIN);
+    puts_away(app);
+    until("an empty screen", || since(&nothing).is_empty());
+    open(app, SYSTEM);
+    sleep(NEVER);
+    assert_eq!(since(&nothing), [""; 0], "it waits for its person");
+    opens_again(app);
+    until("both", || since(&nothing).len() == 2);
+    asks_in_front(app);
+
+    // And by its window in the Dock, which is the Mac's to bring back.
+    #[cfg(target_os = "macos")]
+    {
+        close(app, SYSTEM);
+        puts_away(app);
+        until("an empty screen", || since(&nothing).is_empty());
+        open(app, SYSTEM);
+        sleep(NEVER);
+        assert_eq!(since(&nothing), [""; 0], "it waits for its person");
+        let main = app.get_webview_window(MAIN).expect("it is open");
+        main.unminimize().expect("it is brought back");
+        until("both", || since(&nothing).len() == 2);
+        asks_in_front(app);
+    }
+}
+
+fn what_waited_outlives_it(app: &AppHandle) {
+    let nothing = on_screen(id());
+    open(app, MAIN);
+    puts_away(app);
+    until("an empty screen", || since(&nothing).is_empty());
+    open(app, SYSTEM);
+    close(app, MAIN);
+    sleep(NEVER);
+    assert_eq!(since(&nothing), [""; 0], "nobody pressed for it");
+    opens_again(app);
+    until("what is asked", || since(&nothing).len() == 1);
+    asks_in_front(app);
+}
+
 /// Its person opens the app again, by its picture.
 fn opens_again(app: &AppHandle) {
     there(app, |app| windows::comes(app, None));
@@ -1161,6 +1276,50 @@ fn nothing_put_away_once_closed(app: &AppHandle) {
     assert!(!asking.is_minimized().expect("it says how it is"));
 }
 
+/// Whether what CYFR asks was there before or came meanwhile.
+#[cfg(windows)]
+fn both_by_the_taskbar(app: &AppHandle) {
+    let nothing = on_screen(id());
+    open(app, MAIN);
+    for is_late in [false, true] {
+        if !is_late {
+            open(app, SYSTEM);
+        }
+        puts_away(app);
+        until("an empty screen", || since(&nothing).is_empty());
+        if is_late {
+            open(app, SYSTEM);
+            sleep(NEVER);
+        }
+        hand(&["taskbar", &id().to_string()]);
+        until("both", || since(&nothing).len() == 2);
+        asks_in_front(app);
+        close(app, SYSTEM);
+    }
+}
+
+/// Windows lets no program take the front from another that is being used, but for
+/// one that presses a key.
+#[cfg(windows)]
+fn no_key_for_the_front(app: &AppHandle) {
+    open(app, MAIN);
+    let mut another = goes_elsewhere(app, MAIN);
+    let main = app.get_webview_window(MAIN).expect("it is open");
+    windows::hides(app);
+    until("it is out of sight", || !main.is_visible().unwrap_or(true));
+    let mut listens = Command::new(HAND)
+        .args(["listens", "3000"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("it was made");
+    let mut says = BufReader::new(listens.stdout.take().expect("it says so")).lines();
+    assert!(matches!(says.next(), Some(Ok(said)) if said == "listening"));
+    opens_again(app);
+    let pressed: Vec<_> = says.map_while(Result::ok).collect();
+    let _ = (listens.wait(), another.kill(), another.wait());
+    assert_eq!(pressed, [""; 0], "{}", hand(&["front"]));
+}
+
 /// Where nothing shows any more that the app runs its window comes back, and a card
 /// that waited with it. A Mac's Dock has the app while it runs.
 #[cfg(not(target_os = "macos"))]
@@ -1180,6 +1339,9 @@ fn nothing_taken_as_it_comes_back(app: &AppHandle) {
         sleep(NEVER);
         let is_away = main.is_minimized().expect("it says how it is");
         assert_eq!(is_away, cfg!(windows), "X11 has it come without the front");
+        let asks = app.get_webview_window(SYSTEM).expect("it is open");
+        let is_seen = asks.is_visible().expect("it says how it is");
+        assert_eq!(is_seen, !cfg!(windows), "and what asks with it");
     });
     opens_again(app);
     until("both, as they come", || since(&nothing).len() == 2);
@@ -1519,7 +1681,7 @@ fn make_hand() {
         command.args(["-NoProfile", "-Command"]).arg(format!(
             "$ErrorActionPreference = 'Stop'; Add-Type -Path '{HERE}/hand.cs' \
              -OutputType ConsoleApplication -OutputAssembly '{HAND}' \
-             -ReferencedAssemblies System.Management"
+             -ReferencedAssemblies System.Management, UIAutomationClient, UIAutomationTypes, WindowsBase"
         ));
         command
     } else {

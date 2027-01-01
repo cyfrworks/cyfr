@@ -12,6 +12,7 @@ use prism_host::outside::Clock;
 use crate::Platform;
 use crate::sealed::Files;
 
+mod active;
 mod clipboard;
 mod drawn;
 mod ended;
@@ -27,6 +28,7 @@ mod seal;
 mod tie;
 mod zone;
 
+pub use active::active_in_vain;
 pub use clipboard::copy;
 pub use drawn::drawn;
 pub use ended::page_ends;
