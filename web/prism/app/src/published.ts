@@ -19,7 +19,7 @@ export function got(page: Page, done: EntryPullAnswer): void {
   if (!("pulled" in done)) return;
   const { entry } = done.pulled;
   const [name, version] = [unversioned(entry), entry.split(":")[2]];
-  page.arrived(`You have ${name}${version === undefined ? "" : ` ${version}`} now. To use it, choose that version on its page.`, button(`Open ${name}`, () => page.ground.go({ page: "entries", entry: name }), { class: "link" }));
+  page.arrived(`You have ${name}${version === undefined ? "" : ` ${version}`} now. Choose that version on its page to use it.`, button(`Open ${name}`, () => page.ground.go({ page: "entries", entry: name }), { class: "link" }));
 }
 
 /** What the registries of this person and of this CYFR have, as a part of `page`. `then` follows once an entry was got. */
@@ -31,10 +31,10 @@ export function published(page: Page, then: () => unknown): HTMLElement {
     if (!answer) return shown.replaceChildren(button("Try again", () => read(true)));
     const { registries, defaults } = answer.registries;
     const known = [...new Set([...registries.map(({ address }) => address), ...defaults.registries])];
-    if (known.length === 0) return shown.replaceChildren(empty("No registry is chosen. Add one in Settings, under Registries, to see what it has."));
+    if (known.length === 0) return shown.replaceChildren(empty("No registry is chosen. Add one in Settings, under Registries."));
     const where = el("select", { "aria-label": "Registry to look in" }, ...known.map((address) => el("option", { value: address }, address)));
     where.value = known[0] ?? "";
-    const text = el("input", { type: "search", placeholder: "Search what it has…", "aria-label": "Search what it has" });
+    const text = el("input", { type: "search", placeholder: "Search this registry…", "aria-label": "Search this registry" });
     const found = el("div");
     const look = (words: string) => found.replaceChildren(list(page, where.value, words, then));
     const search = () => look(text.value.trim());
@@ -46,8 +46,8 @@ export function published(page: Page, then: () => unknown): HTMLElement {
     });
     look("");
     shown.replaceChildren(
-      el("p", { class: "quiet" }, "The registry named here is asked when this page is read and when you choose it, and is sent the words you search for. A credential chosen for it goes along where it may. What you get is kept, and runs once you choose it."),
-      el("div", { class: "acts filter-bar", role: "group", "aria-label": "Search what you can get" }, where, text, button("Search", search)),
+      el("p", { class: "quiet" }, "This registry sees what you search for, and the credential chosen for it. What you get runs only once you choose its version."),
+      el("div", { class: "acts filter-bar", role: "group", "aria-label": "Search entries you can get" }, where, text, button("Search", search)),
       found,
     );
   };
