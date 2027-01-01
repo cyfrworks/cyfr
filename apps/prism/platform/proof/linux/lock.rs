@@ -129,7 +129,7 @@ pub fn proof(computer: &Computer) {
     until("it is waited for no more", || !is_waited_for());
     assert_eq!(app.signs_by(&key), Err(HolderError::Locked));
     app.is(DeviceState::Unlocked);
-    assert!(is_waited_for());
+    until("it is waited for again", is_waited_for);
     assert_eq!(app.told(), [DeviceState::Suspended, DeviceState::Unlocked]);
 
     step("a desktop that locked for the sleep is locked after it");

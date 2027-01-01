@@ -18,7 +18,7 @@ use prima::confirm::{Detail, Record};
 use prima::device::cert::{Certificate, Held, Terms};
 use prima::device::proof::{Binding, Challenge, NONCE_BYTES, Proof, Purpose};
 use prima::device::unlock::{SESSION_LIFETIME_MS, TICKET_BYTES, Ticket, Unredeemed};
-use prima::device::wire::{Admission, Hello, Standing, is_name};
+use prima::device::wire::{Admission, Hello, MAX_DISPLAY_NAME_BYTES, Standing, is_name};
 use prima::device::{Id, shown_code};
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
@@ -28,6 +28,7 @@ use prima::json;
 use prima::link::PeerKey;
 use prima::secret::Secret;
 use prima::task::Token;
+use prima::words::abridged;
 use prima::{
     AthanorId, Class, Ingress, OpDecl, Operation, PersonId, Reason, Refusal, SessionId, Stage,
 };
@@ -660,13 +661,19 @@ fn lasting(ms: u64) -> String {
     format!("{many} {of}{}", if many == 1 { "" } else { "s" })
 }
 
-/// Why `device` is let in no more, and how its person lets it back in, for
-/// whoever has just proved its key.
-fn let_out(device: &DeviceRow) -> Refusal {
+/// Why a device that `ended` so is let in no more, and how its person lets it
+/// back in, for whoever has just proved its key. Its app shows the first
+/// `MAX_SAID_CHARS` of that: an address in it takes no more room than a name
+/// may, so that the way back is always whole.
+fn let_out(ended: Option<&EndedBy>) -> Refusal {
     const BACK: &str = "Open Security in a browser or on another device, and press “Let back in”.";
-    let why = match &device.ended_by {
+    let why = match ended {
         None => "This device is let in here no more.".to_owned(),
-        Some(EndedBy::Person(on)) => format!("This device was removed here, {}.", place(on)),
+        Some(EndedBy::Person(on)) => {
+            let name = abridged(&on.name, MAX_DISPLAY_NAME_BYTES);
+            let on = place(&AnsweredOn { name, ..on.clone() });
+            format!("This device was removed here, {on}.")
+        }
         Some(EndedBy::Key(None)) => {
             "The passkey that let this device in is gone from your account.".to_owned()
         }
@@ -710,8 +717,8 @@ pub(crate) fn is(
     }
 }
 
-/// The code of the device that a call of `decl` is on, first on its card: its
-/// person has just compared it, wherever that device is listed. The whole key
+/// The code of the device that a call of `decl` is on, first on its card: by it
+/// its person finds one that is not let in, and its app shows it. The whole key
 /// stands under it. Its detail is not named `code`: what is named so may open
 /// something, and no card shows it (`prima::confirm`).
 pub(crate) fn code(decl: &OpDecl, asked: Arguments<'_>) -> Option<Also> {
@@ -1243,7 +1250,7 @@ impl Devices {
                 return Err(NOT_LET_IN);
             }
             if device.state == DeviceState::Removed && !returns {
-                return Err(let_out(&device));
+                return Err(let_out(device.ended_by.as_ref()));
             }
             // Its person knows it by the name they let it in by, and whatever it
             // calls itself later is told beside that.
@@ -1574,5 +1581,38 @@ impl Devices {
             Ok(())
         });
         closed.await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use prima::device::MAX_SAID_CHARS;
+
+    use super::*;
+
+    #[test]
+    fn an_app_shows_the_way_back_whole_whatever_stands_before_it() {
+        let name = "n".repeat(MAX_DISPLAY_NAME_BYTES);
+        let address = format!("https://begins.{}ends.example:65535", "a.".repeat(112));
+        let on = |kind, name: &String| {
+            let name = name.clone();
+            Some(EndedBy::Person(AnsweredOn { kind, name }))
+        };
+        for (ended, says) in [
+            (on(AnsweredOnKind::Device, &name), name.as_str()),
+            (on(AnsweredOnKind::Browser, &address), "https://begins.a."),
+            (
+                on(AnsweredOnKind::Browser, &address),
+                "a.ends.example:65535.",
+            ),
+            (Some(EndedBy::Key(Some(name.clone()))), name.as_str()),
+            (Some(EndedBy::Key(None)), "The passkey"),
+            (None, "no more"),
+        ] {
+            let told = let_out(ended.as_ref()).message;
+            assert!(told.chars().count() <= MAX_SAID_CHARS, "{told}");
+            assert!(told.contains(says), "{told}");
+            assert!(told.ends_with("press “Let back in”."), "{told}");
+        }
     }
 }

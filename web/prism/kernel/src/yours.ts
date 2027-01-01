@@ -61,18 +61,21 @@ const NOT_IN = "It answered, but this computer did not get in this time.";
 const OTHER_ACCOUNTS = "Its accounts are at another service than this app’s.";
 const own = (says: string | undefined) => (says ? `It says: ${quoted(says, says.length)}` : "");
 
-/** The note `note` has, by its name, the CYFR's own words where it has any, and the code of this computer's key where it waits. */
+/** The note `note` has, by its name, the CYFR's own words where it has any, and the code of this computer's key where it is found by that there. */
 function noted(note: Note): [is: string, says: string | undefined, code: string | undefined] {
   const [is = "", of] = Object.entries(note)[0] ?? [];
   const { says, code } = (of ?? {}) as { says?: string; code?: string };
   return [is, says, code];
 }
 
+/** What is `said`, with the `code` its person finds this computer by, where there is one. */
+const found = (said: Said | undefined, code: string | undefined): Said | undefined => said && (code ? { ...said, code } : said);
+
 /** What a row says of its CYFR beside how it is connected. Of one that is reached `byLink` no browser is offered. */
 function ofRow(note: Note, byLink?: true): Said | undefined {
   const [is, says, code] = noted(note);
   const rows: Record<string, Said> = {
-    waits: { says: "Waiting for you to let this computer in.", ...(code ? { code } : {}), more: own(says), does: ["browser"] },
+    waits: { says: "Waiting for you to let this computer in.", more: own(says), does: ["browser"] },
     later: { says: "Can’t let you in right now.", tries: true, more: own(says) },
     unreached: { says: "Couldn’t connect.", tries: true, more: NOT_RUNNING, away: true },
     unrelayed: { says: "Couldn’t connect.", tries: true, more: NO_RELAY, away: true },
@@ -90,16 +93,16 @@ function ofRow(note: Note, byLink?: true): Said | undefined {
     stopped: { says: "Keeps stopping on this computer.", does: ["open", "browser"] },
   };
   const linked: Record<string, Said> = {
-    waits: { says: "Waiting for you to let this computer in.", ...(code ? { code } : {}), more: "On another device of yours that is let in, open its Security and press Let in beside the same code.", does: ["again"] },
+    waits: { says: "Waiting for you to let this computer in.", more: "On another device of yours that is let in, open its Security and press Let in beside the same code.", does: ["again"] },
     ended: { says: "No longer lets this computer in. To come back: on another device of yours, open its Security and press Let back in.", does: ["again"], no: true },
   };
   const said = (byLink && linked[is]) || rows[is];
-  return byLink && said?.does ? { ...said, does: said.does.filter((it) => it !== "browser") } : said;
+  return found(byLink && said?.does ? { ...said, does: said.does.filter((it) => it !== "browser") } : said, code);
 }
 
 /** What the page that adds a CYFR says of the one at `host` that it goes to, which answers at `home`. */
 function ofAdding(note: Note, host: string, home: string): Said | undefined {
-  const [is, says] = noted(note);
+  const [is, says, code] = noted(note);
   const adding: Record<string, Said> = {
     later: { says: `${host} can’t let you in right now.`, tries: true, more: own(says) },
     unreached: { says: `Couldn’t connect to ${host}. Check the link.`, tries: true, more: NOT_RUNNING },
@@ -110,12 +113,12 @@ function ofAdding(note: Note, host: string, home: string): Said | undefined {
     no_home: { says: `No CYFR at ${host}. Check the link.` },
     other_directory: { says: `This app can’t sign in at ${host}. Open it in your browser.`, more: OTHER_ACCOUNTS },
   };
-  return adding[is];
+  return found(adding[is], code);
 }
 
 /** The same of one that a private link leads to, whose address says nothing to anybody. */
 function ofLinked(note: Note): Said | undefined {
-  const [is, says] = noted(note);
+  const [is, says, code] = noted(note);
   const adding: Record<string, Said> = {
     later: { says: "That CYFR can’t let you in right now.", tries: true, more: own(says) },
     unreached: { says: "Couldn’t connect to that CYFR.", tries: true, more: NOT_BY_LINK },
@@ -126,7 +129,7 @@ function ofLinked(note: Note): Said | undefined {
     no_home: { says: "No CYFR at that link. Ask for it again." },
     other_directory: { says: "This app can’t sign in at that CYFR.", more: OTHER_ACCOUNTS },
   };
-  return adding[is];
+  return found(adding[is], code);
 }
 
 /** The colour of a CYFR's tile, by its address: the same wherever it is listed. */
@@ -177,9 +180,12 @@ const ARROW = "M12 4.8V14.6M7.6 10.2L12 14.6L16.4 10.2M5.5 15.4V17.1C5.5 18.3 6.
 /** A round mark over a page's title, of what the page is about. */
 export const medal = (of: "lock" | "update") => el("div", { class: "mark", "aria-hidden": "true" }, el("div", { class: `medal ${of}` }, stroke(of === "lock" ? LOCK : ARROW)));
 
-/** What went wrong, in one shape wherever it is said: one sentence, something that turns while the app tries again by itself, and the rest under Details. The sentence is a paragraph: WebKitGTK gives a screen reader nothing of a `span` that the style lays out in a row or a grid. */
-export function trouble({ says, tries, more: rest }: Said): HTMLElement {
-  return el("div", { class: "trouble", role: "status" }, el("div", { class: "head" }, stroke(ALERT), el("p", { class: "msg" }, says)), ...(tries ? [goesOn()] : []), ...(rest ? [more(rest)] : []));
+/** What this computer is found by at a CYFR, on a line of its own under what is said of it. It stands in a `div`, but in a key, which takes only a `span` and is named by all that is in it. */
+const coded = (code: string, part: "div" | "span" = "div") => el(part, { class: "code" }, `Code ${code}`);
+
+/** What went wrong, in one shape wherever it is said: one sentence, the code this computer is found by where its person is to look for it, something that turns while the app tries again by itself, and the rest under Details. The sentence is a paragraph: WebKitGTK gives a screen reader nothing of a `span` that the style lays out in a row or a grid. */
+export function trouble({ says, code, tries, more: rest }: Said): HTMLElement {
+  return el("div", { class: "trouble", role: "status" }, el("div", { class: "head" }, stroke(ALERT), el("p", { class: "msg" }, says)), ...(code ? [coded(code)] : []), ...(tries ? [goesOn()] : []), ...(rest ? [more(rest)] : []));
 }
 
 /** The tile of the CYFR at `origin` that is called `name`. Where it stands in a line of words its letters are `drawn` and no text of that line. */
@@ -289,7 +295,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     const part = press ? "span" : "div";
     // What waits for its person is marked as that, and what the home refused as not well. What the app goes on trying turns, and says so in words.
     const stands = said
-      ? [said.tries ? spin() : el("span", { class: `dot ${said.no ? "bad" : note && "waits" in note ? "waits" : "rests"}`, "aria-hidden": "true" }), el(part, {}, said.says), ...(said.code ? [el(part, { class: "code" }, `Code ${said.code}`)] : []), ...(said.tries ? [el(part, { class: "tries" }, "Trying again…")] : [])]
+      ? [said.tries ? spin() : el("span", { class: `dot ${said.no ? "bad" : note && "waits" in note ? "waits" : "rests"}`, "aria-hidden": "true" }), el(part, {}, said.says), ...(said.code ? [coded(said.code, part)] : []), ...(said.tries ? [el(part, { class: "tries" }, "Trying again…")] : [])]
       : state === undefined
         ? []
         : [state === "lost" ? spin() : el("span", { class: `dot ${state === "live" ? "live" : "rests"}`, "aria-hidden": "true" }), el(part, {}, STANDS[state]), ...(waiting > 0 ? [el(part, { class: "badge" }, `${waiting} waiting for you`)] : [])];

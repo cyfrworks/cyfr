@@ -305,46 +305,20 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     said.scrollTop = said.scrollHeight;
     [follows, top] = [true, said.scrollTop];
   }
-  /** Looks where they are. They leave the end by going up alone: a line may grow between a scroll and the word of it, and is then what moved the end. Where the messages are not shown they are where they were. */
+  /** Looks where they are. Away from the end they follow it only where the thread itself put them, and a line has grown since: from any other place somebody went there. Where the messages are not shown they are where they were. */
   function looksWhere(): void {
-    if (said.clientHeight > 0) [follows, top] = [isAtEnd() || (follows && said.scrollTop >= top), said.scrollTop];
+    if (said.clientHeight > 0) [follows, top] = [isAtEnd() || (follows && Math.abs(said.scrollTop - top) <= 1), said.scrollTop];
   }
   function scrolled(): void {
     looksWhere();
     sees();
     tellBelow();
   }
-  /** How wide the thread was when its lines were last laid out. */
-  let wide = 0;
-  /**
-   * Hears of each line, and of the thread itself, that it has another size, before that is on the screen. A line that was
-   * laid out is so no more while it is out of sight, and is as high as the browser remembers it: a long thread would take
-   * longer with each line. No height is guessed, so nobody's place moves as they come to it. In another width each is laid out anew.
-   */
-  const sizes: ResizeObserver = new ResizeObserver((changed) => {
-    const width = changed.find(({ target }) => target === said)?.contentRect.width;
-    if (width && width !== wide) {
-      wide = width;
-      // What the lines say now is of before.
-      relays();
-    } else {
-      // Nothing has a height where the messages are not shown.
-      for (const { target, contentRect: { height } } of changed) if (target !== said && height > 0) target.classList.add("laid");
-    }
+  /** Hears of each line, and of the thread itself, that it has another size, before that is on the screen. */
+  const sizes = new ResizeObserver(() => {
     if (follows) toEnd();
   });
   sizes.observe(said);
-  /** Has a line be laid out once more, and be heard of anew whether or not it is as high as before: something in it, or around it, is another. */
-  function relay(line: HTMLElement): void {
-    line.classList.remove("laid");
-    sizes.unobserve(line);
-    sizes.observe(line);
-  }
-  const relays = () => {
-    for (const { element } of shown.values()) relay(element);
-  };
-  // The page's own letters may come after the first lines were laid out in others.
-  document.fonts?.addEventListener("loadingdone", relays);
 
   /** The last of what was said when the end of the thread was last in view. */
   let ended = 0;
@@ -709,22 +683,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const what = hasWords ? (isMarkdown(message) ? drawn(message.body, ground.asks) : [message.body]) : [];
     const line = el("li", { class: cls }, by, ...what, ...files.map(({ element }) => element), hasWords && copyButton("Copy", () => ground.asks.copy(message.body)));
     let whole = when(at);
-    /** Who it was said by, as it stands there. */
-    let called: string | undefined;
     /** Whose face stands there. */
     let wears: { of: string; face: Element } | undefined;
     const named = () => {
       const who = mine ? "You" : signs(item, author);
       const of = mine ? undefined : faced(item, author);
-      const wore = wears?.of;
-      if (of !== wore) {
+      if (of !== wears?.of) {
         wears?.face.remove();
         wears = of === undefined ? undefined : { of, face: face(of) };
         if (wears) line.prepend(wears.face);
       }
-      // A name or a face that comes late may take a line more.
-      if (line.classList.contains("laid") && (who !== called || of !== wore)) relay(line);
-      called = who;
       if (by) by.textContent = who;
       else line.setAttribute("data-by", who);
       line.setAttribute("title", [who, whole].filter(Boolean).join(", "));
@@ -1023,7 +991,6 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       for (const seen of SEEN) removeEventListener(seen, moved);
       tools?.reach(false, false);
       sizes.disconnect();
-      document.fonts?.removeEventListener("loadingdone", relays);
       thread.end();
       elsewhere?.thread.end();
       tiles?.end();

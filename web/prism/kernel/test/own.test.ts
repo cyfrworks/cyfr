@@ -88,7 +88,7 @@ test("the page says who acts for its person and how each stands, every page of i
       ["Code k1, called “<b>Phone”, asks to sign in as you", ["Refuse", "Let in"]],
       ["Code k4, called “Tablet”, which calls itself “Kitchen” now, put out by a restore, and waits for you", ["Remove", "Let back in"]],
       ["“Laptop” is paired, and opens this CYFR as you", ["Remove"]],
-      ["“Old laptop” removed", ["Let back in"]],
+      ["Code k2, called “Old laptop”, removed", ["Let back in"]],
       [`${signedIn(OPENED)} at https://home.example, this browser`, ["Sign out"]],
       [`${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`, ["Sign out"]],
       ["Everywhere else you are signed in", ["Sign out everywhere else"]],
@@ -171,7 +171,7 @@ test("a device that waits to be let in, or back in, is found by its code, which 
   const other = `sha256:${"ab12".repeat(16)}`;
   const waits = (waiting: Json[], known: Json[] = []) =>
     shown({ "pairing.waiting": { ok: { waiting: { devices: waiting } } }, "session.list": { ok: { listed: { more: false, sessions: [], devices: known } } } });
-  const how = "A device that waits for you shows its code itself, in its list of your CYFRs. Let it in only where both are the same.";
+  const how = "A device that is not let in shows its code itself, in its list of your CYFRs. Let it in only where both are the same.";
   // What stands first and apart is the page's own, whatever the device calls itself.
   const first = ({ rows }: Awaited<ReturnType<typeof shown>>) => [rows()[0]?.querySelectorAll("strong").map(({ textContent }) => textContent), rows()[0]?.querySelectorAll("p")[0]?.textContent];
   const asks = await waits([{ at: 1, device: other, name: "wren-pc, with the code 7f3a 09c4 e1b2 55d8" }]);
@@ -181,6 +181,10 @@ test("a device that waits to be let in, or back in, is found by its code, which 
   const back = await waits([], [{ at: 1, device, name: "wren-pc", state: "suspended" }]);
   assert.deepEqual(first(back), [["Code 7f3a 09c4 e1b2 55d8"], "Code 7f3a 09c4 e1b2 55d8, called “wren-pc”, put out by a restore, and waits for you"]);
   assert.ok(back.page.textContent.includes(how));
+  // One that was removed is turned away with its code, and is let back in by it.
+  const gone = await waits([], [{ at: 1, device, name: "wren-pc", calls_itself: "code ab12 ab12 ab12 ab12", state: "removed" }]);
+  assert.deepEqual(first(gone), [["Code 7f3a 09c4 e1b2 55d8"], "Code 7f3a 09c4 e1b2 55d8, called “wren-pc”, which calls itself “code ab12 ab12 ab12 ab12” now, removed"]);
+  assert.ok(gone.page.textContent.includes(how));
   const none = await waits([], [{ at: 1, device, name: "wren-pc", state: "admitted" }]);
   assert.equal(none.page.textContent.includes(how), false);
 });
@@ -370,11 +374,11 @@ test("what a device calls itself ends no sentence of the page's", async () => {
   const nth = (name: string) => rows().findIndex(isOf(name));
   assert.equal(says(nth("Laptop”, "))?.textContent, `“Laptop”, which calls itself ${said} now, is paired, and opens this CYFR as you`);
   assert.equal(says(nth("Signed in "))?.textContent, `${signedIn(OPENED)} at https://home.example, opened by ${said}. It signs in again by itself: to shut it out, remove it under Devices.`);
-  // Its row begins with it, and goes on in the same sentence, before and after something was done with it.
+  // Its row goes on after it in the same sentence, before and after something was done with it.
   const removed = nth("Laptop'");
-  assert.deepEqual([says(removed)?.querySelectorAll("strong")[0]?.textContent, says(removed)?.textContent], [said, `${said} removed`]);
+  assert.deepEqual([says(removed)?.querySelectorAll("strong")[0]?.textContent, says(removed)?.textContent], ["Code k2", `Code k2, called ${said}, removed`]);
   await press("Laptop'", "Let back in");
-  assert.deepEqual([says(removed)?.querySelectorAll("strong")[0]?.textContent, says(removed)?.textContent], [said, `${said}: done.`]);
+  assert.deepEqual([says(removed)?.querySelectorAll("strong")[0]?.textContent, says(removed)?.textContent], ["Code k2", `Code k2, called ${said}: done.`]);
 });
 
 test("whoever is not let in yet says nothing in the page's own words", async () => {
@@ -404,7 +408,7 @@ test("a row that changed holds back the next, which slid under the pointer", asy
 test("what was done is said, what was refused says why, and what waits for a signature is left to its card", async () => {
   const done = await shown();
   await done.press("Old laptop", "Let back in");
-  assert.deepEqual(done.rows()[3]?.textContent, "“Old laptop”: done.");
+  assert.deepEqual(done.rows()[3]?.textContent, "Code k2, called “Old laptop”: done.");
   const refusal = { class: "conflict", reason: "gone", message: "That is not removed any more.", stage: "handler" };
   const refused = await shown({ "pairing.readmit": { refusal } });
   await refused.press("Old laptop", "Let back in");

@@ -8,8 +8,6 @@ use std::cell::Cell;
 
 use prima::SessionId;
 use prima::confirm::Reference;
-use prima::device::MAX_SAID_CHARS;
-use prima::device::wire::MAX_DISPLAY_NAME_BYTES;
 use sanctum::Greeted;
 use sanctum::ops::system::AnsweredOnKind;
 use sanctum::ops::{DecisionHandlers, DecisionList, SystemCard};
@@ -816,9 +814,6 @@ async fn a_device_that_was_shut_out_is_told_why_and_how_it_comes_back() {
         "\u{201c}{STOLEN}\u{201d} let this device in, and its key is gone from your account."
     );
     assert!(told.starts_with(&with) && told.ends_with(back), "{told}");
-    // Its app shows all of it, however long that name is.
-    let longest = told.chars().count() - STOLEN.len() + MAX_DISPLAY_NAME_BYTES;
-    assert!(longest <= MAX_SAID_CHARS, "{longest}");
 }
 
 /// Of a device that it does not know why it is out, the home says how it comes

@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use super::card::{AnsweredOn, Verdict};
 use super::form;
+use crate::outside::Wall;
 use crate::sync::State;
 use crate::system::port::{AccountFace, Why};
 use crate::wire::{Fields, Unfit, case, is_nothing, text};
@@ -44,7 +45,8 @@ fn state_name<S: serde::Serializer>(state: &State, serializer: S) -> Result<S::O
 #[serde(rename_all = "snake_case")]
 pub enum Note {
     /// It waits for its person to let this device in, and says where they do.
-    /// There it is listed with `code`, which is the one of this device's key.
+    /// There it is listed with `code`, which is the one of this device's key, as
+    /// it is where it is let in no more.
     Waits {
         says: String,
         code: String,
@@ -72,9 +74,12 @@ pub enum Note {
     /// It did not let this device in.
     Refused {
         says: String,
+        code: String,
     },
     /// It lets this device in no more.
-    Ended {},
+    Ended {
+        code: String,
+    },
     /// What answers there is no home.
     NoHome {},
     /// Its people have their accounts at another directory.
@@ -232,6 +237,9 @@ pub enum UpdatePage {
         older: Vec<String>,
         /// Those that have not said of which they are.
         unknown: Vec<String>,
+        /// Those something is written for that is not sent, which is gone as
+        /// the app starts anew.
+        unsent: Vec<String>,
         /// Why it came to nothing before.
         why: Option<String>,
         /// Where it stands what the newer one brings.
@@ -252,6 +260,14 @@ pub enum UpdatePage {
     },
 }
 
+/// What ends what its person wrote in a thread that is not sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Leaving {
+    Quit,
+    SignOut,
+}
+
 /// A page, from the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "page", rename_all = "snake_case")]
@@ -264,7 +280,7 @@ pub enum Page {
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        adding: Option<Going>,
+        adding: Option<Box<Going>>,
     },
     SignIn(SignInPage),
     Form(Box<form::Shown>),
@@ -277,6 +293,15 @@ pub enum Page {
     },
     Notice(Notice),
     Update(UpdatePage),
+    /// Something is written in threads of `homes`, by their names, and not
+    /// sent. It is gone once its person is `leaving`, who says so here, or is
+    /// gone at `deadline`, where there is one, without a word.
+    Unsent {
+        leaving: Leaving,
+        homes: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        deadline: Option<Wall>,
+    },
 }
 
 impl Page {
@@ -289,7 +314,11 @@ impl Page {
             // and says itself that nobody answered.
             Self::Notice(notice) => !matches!(notice, Notice::NotKept | Notice::Lost { .. }),
             Self::Form(form) => form.says_an_end(),
-            Self::Homes { .. } | Self::SignIn(_) | Self::Works { .. } | Self::Update(_) => false,
+            Self::Homes { .. }
+            | Self::SignIn(_)
+            | Self::Works { .. }
+            | Self::Update(_)
+            | Self::Unsent { .. } => false,
         }
     }
 }
@@ -351,6 +380,10 @@ pub enum Submit {
     Update,
     /// What cannot be done just now is not asked again.
     LetGo,
+    /// They leave, and what they did not send goes.
+    Leave {
+        leaving: Leaving,
+    },
 }
 
 /// Which page it is of, and nothing that was typed.
@@ -361,6 +394,7 @@ impl std::fmt::Debug for Submit {
             Self::SignIn(_) => "a step of a sign-in",
             Self::Update => "an update",
             Self::LetGo => "that something is let go of",
+            Self::Leave { .. } => "that they leave",
         })
     }
 }
@@ -410,6 +444,11 @@ impl Submit {
                 of("update")?;
                 fields.only("submit", &["page"], &[])?;
                 Ok(Self::Update)
+            }
+            Page::Unsent { leaving, .. } => {
+                of("unsent")?;
+                fields.only("submit", &["page"], &[])?;
+                Ok(Self::Leave { leaving: *leaving })
             }
             // While it goes on the page takes nothing: it is only closed.
             Page::Update(_) => Err(Unfit("page")),

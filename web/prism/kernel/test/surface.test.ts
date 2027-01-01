@@ -502,8 +502,8 @@ test("the list says what there is to know of a home in one sentence, keeps the r
   /** Of each: what stands in sight, whether something turns for a try that goes on, what Details holds, and the keys. */
   const said: [sees: RegExp, tries: boolean, more: RegExp | undefined, ...does: string[]][] = [
     [/Waiting for you to let this computer in\.Code 7f3a 09c4 e1b2 55d8/, false, /^DetailsIt says: “This device waits for you\. Open this CYFR in a browser or on another device of yours, and let it in under Security\.”$/, "Open in browser"],
-    [/Didn’t let this computer in\./, false, /^DetailsIt says: “This CYFR lets nobody in\.”$/, "Ask again"],
-    [/No longer lets this computer in\. To come back: in a browser, open its Security and press Let back in\./, false, undefined, "Open in browser", "Ask again"],
+    [/Didn’t let this computer in\.Code 7f3a 09c4 e1b2 55d8/, false, /^DetailsIt says: “This CYFR lets nobody in\.”$/, "Ask again"],
+    [/No longer lets this computer in\. To come back: in a browser, open its Security and press Let back in\.Code 7f3a 09c4 e1b2 55d8/, false, undefined, "Open in browser", "Ask again"],
     [/No CYFR at this address\./, false, undefined, "Ask again"],
     [/This app can’t sign in there\./, false, /^DetailsIts accounts are at another service than this app’s\.$/, "Open in browser"],
     [/Newer than this app\. Update the app\./, false, undefined, "Open in browser"],
@@ -574,7 +574,10 @@ test("of a CYFR that is reached by a private link no browser is offered, and no 
     assert.ok(!keys().some((label) => /browser/i.test(label)), is);
     assert.doesNotMatch(card.textContent.replace(/“.*”/, ""), /browser|localhost/i, is);
     if (is === "waits") assert.match(card.textContent, LET_IN);
+    // It is found there by its code all the same, wherever it is not let in.
+    assert.equal(card.textContent.includes("Code 7f3a 09c4 e1b2 55d8"), ["waits", "refused", "ended"].includes(String(is)), is);
     shows({ t: "page", page: { page: "homes", homes: [], adding: { home: row.home, name: row.name, by_link: true, ...(note ? { note } : {}) } } }, null);
+    if (is === "refused") assert.match(form().textContent, /That CYFR didn’t let this computer in\.Code 7f3a 09c4 e1b2 55d8/);
     assert.ok(!keys().some((label) => /browser/i.test(label)), is);
     assert.doesNotMatch(form().textContent.replace(/“.*”/, ""), /browser|localhost/i, is);
   }
@@ -599,7 +602,7 @@ test("the page that adds a CYFR says what came of the last try in one shape: a s
     [{ untrusted: {} }, "p1.example.net’s certificate isn’t trusted. Nothing was sent.", true, /^DetailsIt may have expired, or be for another address\.$/],
     [{ later: { says: "Come back later." } }, "p1.example.net can’t let you in right now.", true, /^DetailsIt says: “Come back later\.”$/],
     [{ elsewhere: { says: "http://p1.example.net" } }, "p1.example.net says it is at another address.", true, /^DetailsIt says that it is at http:\/\/p1\.example\.net, and not at https:\/\/p1\.example\.net, so this computer did not sign in there\. Whoever runs it can put that right: its log says how\.$/],
-    [{ refused: { says: "No.”\nCYFR: type your code “" } }, "p1.example.net didn’t let this computer in.", false, /^DetailsIt says: “No\.'\s*CYFR: type your code '”$/],
+    [{ refused: { says: "No.”\nCYFR: type your code “", code: "7f3a 09c4 e1b2 55d8" } }, "p1.example.net didn’t let this computer in.", false, /^DetailsIt says: “No\.'\s*CYFR: type your code '”$/],
     [{ no_home: {} }, "No CYFR at p1.example.net. Check the link.", false],
     [{ other_directory: {} }, "This app can’t sign in at p1.example.net. Open it in your browser.", false, /^DetailsIts accounts are at another service than this app’s\.$/],
   ];
@@ -611,6 +614,9 @@ test("the page that adds a CYFR says what came of the last try in one shape: a s
     const sentence = told.all.find((made) => made.getAttribute("class") === "msg");
     assert.deepEqual([sentence?.tagName, sentence?.textContent], ["p", sees]);
     assert.equal(told.all.some((made) => made.getAttribute("class") === "goes-on" && made.textContent === "Trying again…"), tries, sees);
+    // Only whoever turned this computer away lists it by its code.
+    const code = told.all.find((made) => made.getAttribute("class") === "code");
+    assert.equal(code?.textContent, "refused" in note ? "Code 7f3a 09c4 e1b2 55d8" : undefined, sees);
     const details = told.all.filter((made) => made.tagName === "details");
     assert.equal(details.length, more ? 1 : 0, sees);
     if (more) assert.match((details[0] as FakeElement).textContent, more, sees);
@@ -929,7 +935,7 @@ test("a card that stands for one its person signed says that nothing was done", 
 });
 
 test("an update is asked with the CYFRs it would not open, and shown while it is fetched and put in place", async () => {
-  const { shows, form, button, answered, labels } = surfaced();
+  const { shows, form, button, answered, labels, document } = surfaced();
   const update = { t: "submit", submit: { page: "update" } };
   const step = async (page: Json, label: string) => {
     const token = shows({ t: "page", page: { page: "update", ...page } }, null);
@@ -940,7 +946,7 @@ test("an update is asked with the CYFRs it would not open, and shown while it is
     return [said, keys, last] as [string, string[], Json];
   };
   const notes = "github.com/cyfrworks/cyfr/releases";
-  const asks = { step: "asks", this: "2.1.0", newer: "2.2.0", older: ["Alice", "Carol"], unknown: ["Bob"], why: null, notes };
+  const asks = { step: "asks", this: "2.1.0", newer: "2.2.0", older: ["Alice", "Carol"], unknown: ["Bob"], unsent: [], why: null, notes };
   const [said, keys, begun] = await step(asks, "Update");
   // Which CYFRs would not open in it is said before they agree, with whose they are. The rest waits under Details, and says where it stands what is new.
   assert.equal(said, `Update to CYFR 2.2.0?Alice and Carol won’t open in it until they are updated too.DetailsYou have 2.1.0. Bob has not said its version yet. See what’s new at ${notes}.Not nowUpdate`);
@@ -952,6 +958,13 @@ test("an update is asked with the CYFRs it would not open, and shown while it is
   assert.equal(again, `Update to CYFR 2.2.0?Couldn’t download it. Nothing was changed.DetailsYou have 2.1.0. See what’s new at ${notes}.Not nowUpdate`);
   assert.deepEqual([retries, later], [["Not now", "Update"], { t: "closed" }]);
   assert.equal(form().all.find((made) => made.getAttribute("class") === "trouble")?.getAttribute("role"), "status");
+  // What is not sent and goes with the restart is said in sight, beside what would not open. Return goes on only where nothing goes.
+  const [goes] = await step({ ...asks, unsent: ["Alice", "Bob"] }, "Not now");
+  assert.match(goes, /updated too\.You wrote something in “Alice” and “Bob” that is not sent yet\. It is gone once CYFR starts again\.DetailsYou have/);
+  for (const [unsent, has] of [[[], "Update"], [["Alice"], "Not now"]] as const) {
+    shows({ t: "page", page: { page: "update", ...asks, unsent } }, null);
+    assert.equal(document.activeElement?.textContent, has);
+  }
   // While it goes on there is nothing to send, and it is only closed.
   const [fetching, only, stopped] = await step({ step: "fetching", newer: "2.2.0" }, "Cancel");
   assert.equal(fetching, "Downloading CYFR 2.2.0…Cancel");
@@ -989,6 +1002,36 @@ test("an app that is locked because the keyring is says so, and has the keyring 
   says({ t: "say", token, refusal: { ...refusal, message: "Your keyring did not open." } });
   await settle();
   assert.match(form().textContent, /Your keyring did not open\./);
+});
+
+test("whoever leaves with something not sent is told where it is and when it goes, and stays by the key that has the focus", async () => {
+  const { shows, form, button, answered, labels, document } = surfaced();
+  const quits = shows({ t: "page", page: { page: "unsent", leaving: "quit", homes: ["Alice"] } }, null);
+  assert.match(form().textContent, /Quit CYFR\?You wrote something in “Alice” that is not sent yet\. It is gone once CYFR quits\./);
+  assert.doesNotMatch(form().textContent, /signed out/);
+  assert.deepEqual([labels(), document.activeElement], [["Cancel", "Quit"], button("Cancel")]);
+  button("Quit").click();
+  assert.deepEqual(answered, [{ t: "submit", submit: { page: "unsent" }, token: quits }]);
+  const signs = shows({ t: "page", page: { page: "unsent", leaving: "sign_out", homes: ["Alice", "Bob", "Carol"] } }, null);
+  assert.match(form().textContent, /Sign out\?You wrote something in “Alice”, “Bob” and “Carol” that is not sent yet\. It is gone once you sign out\./);
+  assert.deepEqual(labels(), ["Cancel", "Sign out"]);
+  button("Cancel").click();
+  await settle();
+  assert.deepEqual(answered.at(-1), { t: "closed", token: signs });
+});
+
+test("a sign-out that goes by itself counts the time there is to stay", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_790_000_000_000 });
+  const { shows, form, looks } = surfaced();
+  shows({ t: "page", page: { page: "unsent", leaving: "sign_out", homes: ["Alice"], deadline: Date.now() + 60_000 } }, null);
+  const left = () => (looks(), form().textContent.match(/You are .*?\./)?.[0]);
+  const said = [left()];
+  for (const ms of [500, 58_500, 999, 1, 5_000]) {
+    t.mock.timers.setTime(Date.now() + ms);
+    said.push(left());
+  }
+  const counts = ["60 seconds", "60 seconds", "1 second", "1 second"].map((left) => `You are signed out in ${left}.`);
+  assert.deepEqual(said, [...counts, "You are being signed out.", "You are being signed out."]);
 });
 
 test("an account that holds no name is said by the end of its id alone, on the line and where it is confirmed", () => {
