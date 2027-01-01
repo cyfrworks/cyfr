@@ -151,11 +151,21 @@ export function holdFor(doc, buttons, errorId, error) {
   }, wait * 1000)
 }
 
-/** Whether `button` is held for a server's wait: a press says in the element `errorId` how much of it is left. */
+/**
+ * Whether `button` is held for a server's wait: a press says in the element
+ * `errorId` how much of it is left. One whose wait is over is free at the
+ * press: a browser runs no timer while the computer sleeps.
+ */
 export function stillWaits(doc, button, errorId) {
   const held = waiting.get(button)
   if (!held) return false
-  say(doc, errorId, tooMany(Math.max(1, Math.ceil((held.until - Date.now()) / 1000))))
+  const left = held.until - Date.now()
+  if (left <= 0) {
+    waiting.delete(button)
+    button.removeAttribute("aria-disabled")
+    return false
+  }
+  say(doc, errorId, tooMany(Math.ceil(left / 1000)))
   waitSaid.set($(doc, errorId), held)
   return true
 }

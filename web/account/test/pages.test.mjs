@@ -2468,6 +2468,24 @@ describe("/account/publishing", () => {
     assert.deepEqual([page.at("list-error").textContent, net.sent.length, page.at("look").hidden], ["That took too long. Try again.", sent, true])
   })
 
+  test("a wait that ended while the computer slept, whose timer has not run, holds nothing", async (t) => {
+    const {net, page} = await publishing()
+    await page.at("open").click()
+    t.mock.timers.enable({apis: ["Date", "setTimeout"], now: 1790000000000})
+    try {
+      net.refuseOnce("/v1/tokens/mint", 60)
+      await page.make("laptop")
+      t.mock.timers.setTime(1790000000000 + 59_000)
+      await page.make("laptop")
+      assert.deepEqual([page.at("list-error").textContent, page.at("make-key")["aria-disabled"]], ["Too many tries. Try again in 1 second.", "true"])
+      t.mock.timers.setTime(1790000000000 + 60_000)
+      await page.make("laptop")
+      assert.deepEqual([shown(page.doc), page.at("make-key")["aria-disabled"]], [["made"], undefined])
+    } finally {
+      t.mock.timers.reset()
+    }
+  })
+
   test("as many keys as the registry makes in an hour says so, and holds the button that long", async (t) => {
     const {net, page} = await publishing()
     await page.at("open").click()
