@@ -644,6 +644,17 @@ jobs:
           Export-Certificate -Cert $signer -FilePath trial.cer | Out-Null
           Import-Certificate trial.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 
+      # As an installer looks for it. The app finds it all the same. Which one a
+      # company's programs take is for the check to say, which is no administrator.
+      - name: Have this Windows be one without WebView2
+        shell: pwsh
+        run: |
+          Remove-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" pv
+          $policy = New-Item -Force "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\BrowserExecutableFolder"
+          $access = $policy.GetAccessControl()
+          $access.AddAccessRule([Security.AccessControl.RegistryAccessRule]::new([Security.Principal.SecurityIdentifier]"S-1-5-32-545", "FullControl", "Allow"))
+          Set-Acl -LiteralPath $policy.PSPath -AclObject $access
+
       - name: Check it, installed, updated and removed
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
