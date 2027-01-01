@@ -221,7 +221,7 @@ test("what somebody pressed on a page is answered there, though the page is told
 });
 
 test("whoever signed for a program on the account's page goes on with it where they were: its window is open again, and installs it, once", async () => {
-  for (const page of ["settings.programs"]) {
+  for (const page of ["settings.programs", "settings.aqua"]) {
     const program = { program: "claude-code", way: "brain", command: "cyfr-claude-code claude", revision: 1, folder: { kept: { megabytes: 5120 } }, environment: [], keys: [], sessions: [], ended: [] };
     const on = await opened(1200, {
       "program.list": { programs: { programs: [program] } },

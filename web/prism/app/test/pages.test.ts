@@ -3494,6 +3494,122 @@ test("a program whose models are free is ready without a sign-in, and its window
   view.end?.();
 });
 
+/** The page of an Aqua that uses `brain`, or the model CYFR comes with, over `programs` and `keys`. */
+async function aquaPage({ programs = [], is = {}, brain, keys = [], offered = [], more = {}, toKeys = false }: { programs?: Json[]; is?: Record<string, Json>; brain?: Json; keys?: Json[]; offered?: Json[]; more?: Json; toKeys?: boolean } = {}) {
+  const uses: { brain?: Json | undefined } = { brain };
+  const release = { revision: 1, text: "You are Aqua.", tools: [], brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } };
+  const held = { keys };
+  const { ground: on, kernel, gone } = await ground({
+    "program.list": { programs: { programs } },
+    "program.status": ({ program }: Json) => stood(is[program] ?? { is: "available", account: { is: "signed_in" } })({ program }),
+    "program.models": ({ program }: Json) => ({ models: { program, revision: 3, models: [{ model: "opus", name: "Opus" }, { model: "sonnet", name: "Sonnet" }], default: "opus" } }),
+    "crew.list": () => ({ crew: { members: [{ name: "aqua", text: "", tools: [], revision: 1, retired: false, shipped: true, brain: uses.brain ?? release.brain }] } }),
+    "crew.inspect": ({ name }: Json) => ({ crew: { crew: { name, revision: 1, retired: false, offered: false, release, ...(uses.brain && { brain: uses.brain }) } } }),
+    "crew.set": ({ brain }: Json) => ((uses.brain = brain), { set: { revision: 2 } }),
+    "entry.inspect": ({ entry: of }: Json) => ({ entry: { ...(reads("entry.inspect", { entry: of }) as Json).entry, described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: of.endsWith("openai") ? "https://api.openai.com" : "https://openrouter.ai/api/v1" } } } } }),
+    "vault.list": () => vault(held.keys)({}),
+    "share.list": { shares: { more: false, yours: [], offered } },
+    ...more,
+  });
+  const view = settings(on, "aqua", toKeys);
+  const made = await shown(view);
+  await turnsOf();
+  const ready = () => made.all.find((one) => one.getAttribute("id") === "aqua-ready")?.textContent;
+  const part = (id: string) => made.all.find((one) => one.getAttribute("id") === id) as Page;
+  return { made, kernel, gone, view, held, ready, part };
+}
+/** What a person can choose between in the step that says what their Aqua uses. */
+const offeredTo = (made: Page) => made.classed("choice")[0]?.tagged("select")[0]?.tagged("option").map(({ textContent }) => textContent);
+
+test("the page of an Aqua that nothing answers for leads in two steps, and the second waits until something is connected", async () => {
+  const { made, ready, part, view } = await aquaPage();
+  assert.equal(ready(), "Not set up");
+  const [connect, choose] = [part("aqua-connect"), part("aqua-crew")];
+  assert.match(connect.textContent, /^1Connect a program or a keyOne is enough\./);
+  assert.deepEqual(connect.classed("row").map((row) => [row.tagged("strong")[0]?.textContent, row.tagged("button")[0]?.textContent]), [["Claude Code", "Set up"], ["OpenAI Codex", "Set up"], ["Antigravity", "Set up"], ["OpenCode", "Set up"], ["Grok Build", "Set up"], ["OpenAI key", "Add key"], ["OpenRouter key", "Add key"]]);
+  assert.deepEqual([choose.getAttribute("data-stands"), made.classed("choice")[0]?.hidden, made.classed("fold")[0]?.hidden], ["later", true, true]);
+  assert.equal(made.button("Ask Aqua").hidden, true);
+  view.end?.();
+});
+
+test("what is connected is there to choose in the second step, with the models that a program lists, and then the Aqua is ready", async () => {
+  const codex = knownOne({ program: "openai-codex", command: "cyfr-codex codex" });
+  const { made, kernel, ready, part, view, gone } = await aquaPage({
+    programs: [knownOne(), codex, knownOne({ program: "antigravity", command: "cyfr-antigravity agy" })],
+    // One that is not signed in is none, and one that cannot say is one only where it lists a model.
+    is: { "openai-codex": { is: "available", account: { is: "signed_out" } }, antigravity: { is: "available", account: { is: "unknown" } } },
+    more: { "program.models": ({ program }: Json) => (program === "antigravity" ? { unanswered: { program, says: "sign in first" } } : { models: { program, revision: 3, models: [{ model: "opus", name: "Opus" }, { model: "sonnet", name: "Sonnet" }], default: "opus" } }) },
+  });
+  assert.deepEqual([ready(), offeredTo(made), part("aqua-crew").getAttribute("data-stands")], ["Not set up", ["Claude Code"], "now"]);
+  const [, model] = (made.classed("choice")[0] as Page).tagged("select") as [Page, Page];
+  assert.deepEqual(model.tagged("option").map(({ textContent }) => textContent), ["Its default model, Opus", "Opus", "Sonnet"]);
+  model.value = "sonnet";
+  made.button("Save").click();
+  await turnsOf();
+  assert.deepEqual(kernel.asked("crew.set"), [{ name: "aqua", seen: 1, release: 1, brain: { program: { name: "claude-code", model: "sonnet" } } }]);
+  assert.match(made.classed("feedback").map(({ textContent }) => textContent).join(""), /^Your Aqua uses Claude Code from your next message\.$/);
+  // Then the page is of the crew, and what is connected is folded after it.
+  assert.deepEqual([ready(), made.classed("steps")[0]?.hidden, part("aqua-connect").tagName, part("aqua-crew").tagged("h2")[0]?.textContent], ["Ready", true, "details", "Crew"]);
+  assert.match(part("aqua-connect").textContent, /^Programs and keysClaude Code connected/);
+  made.button("Ask Aqua").click();
+  assert.deepEqual(gone, [{ page: "thread" }]);
+  view.end?.();
+});
+
+test("a key that goes where a service is asked connects it, a shared one too, and one that is added is seen at once", async () => {
+  const openai = stored(2, "openai", { hosts: ["api.openai.com"] });
+  const own = await aquaPage({ keys: [openai] });
+  // CYFR's own default asks there already: nothing has to be chosen.
+  assert.deepEqual([own.ready(), own.made.classed("steps")[0]?.hidden], ["Ready", true]);
+  own.view.end?.();
+  const other = await aquaPage();
+  other.made.tagged("button").find((one) => one.getAttribute("aria-label") === "Add a key for OpenRouter")?.click();
+  other.held.keys = [stored(3, "router", { hosts: ["openrouter.ai"] })];
+  await turnsOf();
+  assert.deepEqual(other.kernel.hosted.map(([act]) => act), ["secret_form"]);
+  assert.match(rowOf(other.made, "OpenRouter key").textContent, /Key added/);
+  assert.deepEqual([other.ready(), offeredTo(other.made)], ["Not set up", ["OpenRouter key"]]);
+  other.made.button("Save").click();
+  await turnsOf();
+  assert.deepEqual(other.kernel.asked("crew.set").at(-1)?.brain, { model: { reagent: "r:local.openrouter", model: "openai/gpt-5.2" } });
+  assert.equal(other.ready(), "Ready");
+  other.view.end?.();
+  const lent = await aquaPage({ offered: [{ share: fixtureId("shr", 1), name: "Studio", kind: "api_key", hosts: ["api.openai.com"], owner: OTHER_PERSON }] });
+  assert.deepEqual([lent.ready(), /Shared with you/.test(rowOf(lent.made, "OpenAI key").textContent)], ["Ready", true]);
+  lent.view.end?.();
+});
+
+test("an Aqua whose program does not answer now says why in a word, and stays set up", async () => {
+  const brain = { program: { name: "claude-code" } };
+  for (const [is, word, canAsk] of [
+    [{ is: "available", account: { is: "signed_out" } }, "Needs sign-in", false],
+    [{ is: "outdated" }, "Needs an update", false],
+    // Whether it is signed in only its answer shows.
+    [{ is: "available", account: { is: "unknown" } }, "Sign-in unconfirmed", true],
+  ] as [Json, string, boolean][]) {
+    const on = await aquaPage({ programs: [knownOne()], is: { "claude-code": is }, brain });
+    assert.deepEqual([on.ready(), on.made.button("Ask Aqua").disabled, on.made.classed("steps")[0]?.hidden], [word, !canAsk, true]);
+    on.view.end?.();
+  }
+  // One that is gone answers for nobody: the page leads again.
+  const gone = await aquaPage({ brain });
+  assert.deepEqual([gone.ready(), gone.made.classed("steps")[0]?.hidden], ["Not set up", false]);
+  gone.view.end?.();
+  const away = await aquaPage({ programs: [knownOne()], brain, more: { "program.status": refusal("locus_unavailable", "Nothing can run just now.", "unavailable") } });
+  assert.equal(away.ready(), "Not ready");
+  assert.match(away.made.textContent, /This CYFR can’t run programs right now\./);
+  away.view.end?.();
+});
+
+test("whoever wants a key instead of a program is brought to where one is added", async () => {
+  const { made, view, part } = await aquaPage({ toKeys: true, programs: [knownOne()], brain: { program: { name: "claude-code" } } });
+  await turnsOf();
+  assert.equal(part("aqua-connect").open, true);
+  assert.equal((document.activeElement as unknown as Page).getAttribute("aria-label"), "Add a key for OpenAI");
+  assert.ok(made);
+  view.end?.();
+});
+
 test("a program for thinking is installed from its row, and what came of it is said", async () => {
   const { made, kernel, end } = await programming(undefined, { kept: { megabytes: 64 } });
   kernel.answers["program.status"] = stood({ is: "missing" });
@@ -6743,8 +6859,8 @@ test("what is said of a draft once it was kept is not said where another editor 
   let reads!: (one: Json) => void;
   const { ground: on } = await ground({
     "crew.list": { crew: { members: [{ ...CAME, ...aqua, shipped: false }] } },
-    // It is read as it is opened, and once more as its words were taken.
-    "crew.inspect": ({ name }: Json) => (name !== "aqua" ? { crew: { crew: whole(name, 1, {}, { text: "Be kind." }) } } : ++looks === 1 ? { crew: { crew: aqua } } : new Promise((resolve) => (reads = (one) => resolve({ crew: { crew: one } })))),
+    // It is read with its page and as it is opened, and once more as its words were taken.
+    "crew.inspect": ({ name }: Json) => (name !== "aqua" ? { crew: { crew: whole(name, 1, {}, { text: "Be kind." }) } } : ++looks <= 2 ? { crew: { crew: aqua } } : new Promise((resolve) => (reads = (one) => resolve({ crew: { crew: one } })))),
     "crew.set": { set: { revision: 3 } },
   });
   const made = await shown(settings(on, "aqua"));

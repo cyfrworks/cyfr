@@ -9,8 +9,10 @@ import { face, wears } from "../faces.ts";
 import type { Brain, Member, Whole } from "../gen/crew.ts";
 import { Choices, type Control, type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, untilCancelled, when } from "../parts.ts";
 import { programChoices } from "../programs.ts";
+import { titleOf } from "../standing.ts";
 import { reagentAt } from "../starting.ts";
 import { byWords } from "../../../shared/src/lists.ts";
+import { connects } from "./connects.ts";
 import { wardrobe } from "./wardrobe.ts";
 
 /** Where something remembered was learned. */
@@ -22,7 +24,7 @@ const RULES = "rules";
 /** What stands in the place of what nobody chose. */
 const AS_IT_COMES = "CYFR’s default";
 
-const thinksWith = (brain: Brain) => ("model" in brain ? `${brain.model.model}, through ${brain.model.reagent}` : `the program ${brain.program.name}`);
+const thinksWith = (brain: Brain, titles?: Map<string, string>) => ("model" in brain ? `${brain.model.model}, through ${brain.model.reagent}` : (titles?.get(brain.program.name) ?? `the program ${brain.program.name}`));
 /** The same, with all that was chosen of a program. */
 const thinksWhole = (brain: Brain) => {
   if ("model" in brain) return thinksWith(brain);
@@ -99,7 +101,7 @@ function chosen({ thinks, reagent, model, program }: Record<string, any>, isWrit
   return { brain: { program: { name: program, ...(its ? { model: its } : {}), ...(effort ? { effort } : {}), ...(access ? { access } : {}) } } };
 }
 
-export function aqua(ground: Ground, page: Page): void {
+export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false): () => void {
   const { kernel } = ground;
   const look = async (name: string): Promise<Whole> => (await kernel.call("crew.inspect", { name })).crew.crew;
   /** Whoever is called `name` now, for the form that would write over them, told apart from `was` where that was opened on them. */
@@ -325,16 +327,19 @@ export function aqua(ground: Ground, page: Page): void {
     // Not at what saves a face: at the first of what there is to change, which changes nothing by itself.
     focuses(made.querySelector(".wardrobe-things button"));
   };
+  /** What their makers call the programs there are, by the names they have here. */
+  let titles = new Map<string, string>();
   const crew = page.list(
     async (after) => {
-      const { crew } = await kernel.call("crew.list", after ? { after } : {});
+      const [{ crew }, programs] = await Promise.all([kernel.call("crew.list", after ? { after } : {}), kernel.call("program.list", {}).catch(() => undefined)]);
+      titles = new Map(programs?.programs.programs.map((one) => [one.program, titleOf(one)]));
       return { items: crew.members, next: crew.next };
     },
     (member, again) => {
       const { name, brain, retired, offered, avatar } = member;
       // The list is what the home says each of them wears.
       if (name !== SOUL) wears(name, avatar);
-      const made = row(name, el("div", { class: "setting-meta" }, retired && pill("Retired"), offered && pill("New words", "good"), thinksWith(brain)), name !== SOUL && button("Change avatar", () => dress(name, again, made), { "aria-label": `Change the avatar of ${name}` }), button("Change", () => change(name, again)));
+      const made = row(name, el("div", { class: "setting-meta" }, retired && pill("Retired"), offered && pill("New words", "good"), thinksWith(brain, titles)), name !== SOUL && button("Change avatar", () => dress(name, again, made), { "aria-label": `Change the avatar of ${name}` }), button("Change", () => change(name, again)));
       made.prepend(face(name, { large: true, retired }));
       made.append(later(member, again));
       return made;
@@ -372,7 +377,10 @@ export function aqua(ground: Ground, page: Page): void {
     ({ memory, text }) => [memory, text],
   );
   about.addEventListener("change", () => void memory.again());
-  page.add(part("Crew", crew.element, rules.element, changing, add), part("Memory", el("div", { class: "acts" }, about), memory.element), part("Notes", notes.element, page.form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body }), () => notes.again())));
+  const members = part("Crew", crew.element, rules.element, changing, add);
+  const connected = connects(ground, page, { crew: members, changed: () => crew.again(), keys });
+  page.add(connected.leads, members, connected.folded, part("Memory", el("div", { class: "acts" }, about), memory.element), part("Notes", notes.element, page.form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body }), () => notes.again())));
+  return connected.end;
 }
 
 /** Has the person's Aqua use `brain`, with all else of it as it is. Resolves to whether it does: it may have been changed by somebody else just then. */
