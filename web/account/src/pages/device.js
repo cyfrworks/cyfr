@@ -147,6 +147,8 @@ export async function run(doc, env) {
     }
     for (const id of ["who", "other-way"]) $(doc, id).hidden = own === null
     $(doc, "new-way").hidden = own !== null || request.account !== undefined
+    // The one passkey that is asked for may be another than the phone's.
+    $(doc, "phone-way").hidden = own !== null
   }
   const forgets = () => {
     memory.drop()

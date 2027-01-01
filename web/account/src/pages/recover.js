@@ -9,8 +9,9 @@
 // - with `request=`, a CYFR's request the sign page sent along, which the
 //   page names: a passkey is made in this browser, and that one alone, for
 //   that account, answers the request, a sign-in at once, and a change
-//   once the person presses for it, under what it signs. A request that
-//   runs out meanwhile leaves the passkey added;
+//   once the person presses for it, under what it signs. Once it runs out the
+//   page says so by itself, and a passkey is added all the same, and said to
+//   be, with the way back to the CYFR;
 // - with `device=`, the CYFR app's request that the device page sent along: a
 //   passkey is made in this browser, which then goes back there with it. Once
 //   the app's request is over the page says so, and a passkey is added all the
@@ -44,17 +45,19 @@ import {appendOnce, here, listedPasskeys, listing, newPasskey, shownName, untilO
 import {goToDevice, isOver, readDevice, showWayToApp} from "./device.js"
 import {goBack, readSigned, showAsked, sign} from "./sign.js"
 import {named} from "../sign_in.js"
-import {$, attempt, focusOn, copiesCode, drawCode, keyRow, only, say, showRows, stillWaits, tell} from "../view.js"
+import {$, attempt, focusOn, copiesCode, drawCode, keyRow, only, say, showRows, showWayBack, stillWaits, tell} from "../view.js"
 
 /** What is left to do where everything was replaced and a passkey was added. A computer that was lost is removed then by whoever could not do it before, as where it was their only one. */
 const AGAIN = "Now sign in again on each computer, and confirm with it once for each CYFR. If you lost a computer and have not removed it in your CYFR, do that as soon as you are in."
 
 export class Recovery {
-  /** The account a typed code recovers; throws `not_a_code`, `typo` or `code_replaced`. */
+  /** The account a typed code recovers; throws `not_a_code`, `typo`, `code_replaced` or, where there is none, as before its person finished getting their @name, `code_of_none`. */
   static async open(env, place, text) {
     const {identifier, key} = await readCode(text)
     const recovery = new Recovery(env, place, identifier, key)
-    await recovery.reread({mending: true})
+    await recovery.reread({mending: true}).catch((error) => {
+      throw error.reason === "not_found" ? new Refusal("code_of_none") : error
+    })
     return recovery
   }
 
@@ -184,14 +187,25 @@ export async function run(doc, env) {
     return
   }
   only(doc, "enter")
-  // The app's request is over: what is done to the account here is not.
-  const isAppOver =
-    app &&
-    untilOver(doc, env, app.expiresAt, () => {
+  // Whether the passkey that the page was opened for is added, and said to be.
+  let isAdded = false
+  const addedLate = () => {
+    say(doc, "over-note", "")
+    only(doc, "added-late")
+    $(doc, "start-again").className = "button primary"
+  }
+  // The request is over: what is done to the account here is not.
+  const isLate =
+    (app || request) &&
+    untilOver(doc, env, app ? app.expiresAt : request.expires_at, () => {
       const isLeft = doc.activeElement === $(doc, "have-link")
       for (const id of ["make-for", "have-way"]) $(doc, id).hidden = true
-      say(doc, "over-note", "The sign-in in the CYFR app ran out of time. You can still add a passkey here, and then start it again there.")
-      showWayToApp(doc, app)
+      if (app) showWayToApp(doc, app)
+      else showWayBack(doc, request)
+      if (change) $(doc, "late-says").textContent = "The request ran out of time meanwhile. Go back and ask for it again:"
+      if (isAdded) return addedLate()
+      const what = app ? "The sign-in in the CYFR app" : change ? "The request" : "The sign-in"
+      say(doc, "over-note", `${what} ran out of time. You can still add a passkey here, and then ${change ? "go back and ask for it again" : "start it again there"}.`)
       // Adding a passkey is the page's own way on until it is added.
       $(doc, "start-again").className = "button"
       // The link that had the keyboard is gone: what is said of that has it.
@@ -304,9 +318,13 @@ export async function run(doc, env) {
 
   const go = $(doc, "continue")
   const goOn = () =>
-    attempt(doc, go, "return-error", () =>
-      goBack(request, env, () => sign(request, env, {identifier: recovery.identifier, key: recovery.landed.key}))
-    )
+    attempt(doc, go, "return-error", async () => {
+      try {
+        await goBack(request, env, () => sign(request, env, {identifier: recovery.identifier, key: recovery.landed.key}))
+      } catch (error) {
+        if (!isLate()) throw error
+      }
+    })
   go.addEventListener("click", goOn)
 
   const make = $(doc, "make-passkey")
@@ -314,10 +332,10 @@ export async function run(doc, env) {
     await attempt(doc, make, "make-error", () => (recovery.pending ? recovery.submit() : recovery.addPasskey()))
     if (recovery.landed?.kind !== "add_key") return
     remembered(env.storage).keep({identifier: recovery.identifier, key: recovery.landed.key})
-    if (app && !isAppOver()) return goToDevice(env, device)
-    say(doc, "over-note", "")
-    only(doc, app ? "added-late" : "added")
-    if (app) return void ($(doc, "start-again").className = "button primary")
+    if (isLate()) return addedLate()
+    if (app) return goToDevice(env, device)
+    isAdded = true
+    only(doc, "added")
     if (request.purpose === "sign_in") await goOn()
   })
 
