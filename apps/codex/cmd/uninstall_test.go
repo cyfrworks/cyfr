@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ import (
 	"testing"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/repotest"
 	"github.com/cyfr/codex/internal/scaffold"
 )
 
@@ -775,6 +777,17 @@ func TestUninstallKeepsAnImageInUse(t *testing.T) {
 
 // removes is the ending of a part that one command removes.
 func removes(command string) string { return ", which this command removes:\n    " + command + "\n" }
+
+// The app's folders are found by its name, which its package says.
+func TestTheAppIsCalledAsItsPackageCallsIt(t *testing.T) {
+	var conf struct{ Identifier string }
+	if err := json.Unmarshal(repotest.File(t, "apps/prism/shell/tauri.conf.json"), &conf); err != nil {
+		t.Fatal(err)
+	}
+	if appData != conf.Identifier {
+		t.Errorf("the app is called %q, and uninstall looks for %q", conf.Identifier, appData)
+	}
+}
 
 // What else of CYFR's a computer holds, the CYFR app with its own data and
 // what shows CYFR on a machine's screen, is never removed: the plan names each

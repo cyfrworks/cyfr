@@ -675,6 +675,8 @@ jobs:
           SIGNER: ${{ needs.windows-sign.outputs.signer }}
         run: |
           set -euo pipefail
+          # What it installs, and the uninstaller in it, as they lie there.
+          python3 -I scripts/ci/app-name.py package/*.exe
           version=$(scripts/release/version.sh)
           here=apps/prism/package/windows
           # In a file, since Windows starts nothing as another person by a line of

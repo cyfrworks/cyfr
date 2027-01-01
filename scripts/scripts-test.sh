@@ -17,6 +17,7 @@ tests=(
   'bash github-check-test.sh'
   'bash seed-test.sh'
   'bash world-checks-test.sh'
+  'python3 -I ci/app_name_test.py'
   'python3 -I measure/measure_test.py'
   'python3 -I measure/budget_track_test.py'
   'python3 -I release/release_test.py'

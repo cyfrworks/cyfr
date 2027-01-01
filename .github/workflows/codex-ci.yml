@@ -24,6 +24,7 @@ on:
       - 'apps/codex/**'
       - 'apps/locus/keeper/internal/stage/confinement_linux.go'
       - 'apps/locus/keeper/seccomp/container.json'
+      - 'apps/prism/shell/tauri.conf.json'
       - 'contracts/**'
       - 'crates/arca/src/**'
       - 'crates/prima/**'
