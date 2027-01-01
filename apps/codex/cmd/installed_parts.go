@@ -32,7 +32,7 @@ const (
 	appPackage    = "cyfr"
 	appBundle     = "/Applications/CYFR.app"
 	appExecutable = "CYFR/prism.exe"
-	appData       = "run.cyfr.app"
+	appData       = "works.cyfr.prism"
 	keyringItem   = "CYFR: the key of this device"
 )
 

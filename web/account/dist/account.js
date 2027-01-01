@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 4efc927674885d17
+// Built from web/account/src by web/account/build.mjs: 2372662fc6bbce3c
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "4efc927674885d17";
+  var BUILD = "2372662fc6bbce3c";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -677,7 +677,7 @@
   }
 
   // ../../../contracts/vectors/native_sign_in.json
-  var native_sign_in_default = { limits: { attempt_ms: 6e5, clock_ms: 3e5, kept_ms: 864e5, attempt_bytes: 32 }, scheme: "run.cyfr.app" };
+  var native_sign_in_default = { limits: { attempt_ms: 6e5, clock_ms: 3e5, kept_ms: 864e5, attempt_bytes: 32 }, scheme: "works.cyfr.prism" };
 
   // native_sign_in.js
   var PROTOCOL3 = "cyfr-native-sign-in/v2";

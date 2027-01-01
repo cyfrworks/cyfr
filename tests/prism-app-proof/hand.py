@@ -69,7 +69,7 @@ def nodes(node, depth=0):
 
 # What the app's windows say whose they are. Its person's hands know it by its
 # program's name, as on every system.
-APP = "run.cyfr.app"
+APP = "works.cyfr.prism"
 
 
 def program(name):

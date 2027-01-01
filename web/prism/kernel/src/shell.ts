@@ -119,7 +119,7 @@ const MOST_SILENT_MS = 60_000;
 const UNREACHED = "Your CYFR could not be reached.";
 const isLink = (left: Handoff | undefined): left is Link => left?.kind === "setup" || left?.kind === "invite";
 /** By which scheme the app is come back to: its own name, as its package has it (`apps/prism/shell/tauri.conf.json`), which a home's image is not built with. */
-const APP = "run.cyfr.app";
+const APP = "works.cyfr.prism";
 /** This page's own release, which the build gives it. */
 declare const CYFR_RELEASE: string;
 const VERSION = /^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}(-(0|[1-9]\d*|\d*[a-z-][\da-z-]*)(\.(0|[1-9]\d*|\d*[a-z-][\da-z-]*))*)?$/i;
