@@ -245,6 +245,7 @@ fn the_account_pages_are_opened_with_one_request() {
             seq: 0,
             head: Digest::of(b"seen"),
             signed_in: false,
+            taken: None,
         });
         let directory = Address::parse(text(&case["origin"])).unwrap();
         let mut sign_in = SignIn::new(holder, directory, account);
@@ -381,6 +382,7 @@ impl Device {
                 seq: last.seq,
                 head: last.hash(),
                 signed_in: false,
+                taken: None,
             }
         });
         let holder = Scripted::new(own, offers.collect());

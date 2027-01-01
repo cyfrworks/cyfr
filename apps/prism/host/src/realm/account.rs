@@ -36,10 +36,12 @@ fn page_of(
     account: Option<&Account>,
     (others, offered): (bool, bool),
 ) -> SignInPage {
+    let taken = account.and_then(|it| it.taken).map(Into::into);
     let account = account.map(AccountFace::from);
     match step {
         Step::Start => SignInPage::Start {
             accounts,
+            taken,
             account,
             others,
             offered,
@@ -100,6 +102,13 @@ impl Homes {
         self.sign_in.is_signed_in()
     }
 
+    /// Whose the app is while they are signed in, for what the shell keeps of
+    /// one person and hands to no other.
+    pub fn whose(&self) -> Option<Identifier> {
+        let account = self.sign_in.account().filter(|it| it.signed_in);
+        account.map(|it| it.identifier)
+    }
+
     /// The process started, with what the one before `kept` and the link it
     /// was started with. Whoever is signed out is asked to sign in,
     /// and told so where that is because nothing that was kept reads.
@@ -110,6 +119,7 @@ impl Homes {
         let is_read = kept.is_ok();
         self.kept = kept.unwrap_or_default();
         let (pending, begun) = (self.kept.pending.clone(), self.kept.begun.clone());
+        self.sign_in.clears_keys();
         let mut acts = self.follow_lock(now);
         // The program is another release than it last ran as. A newer one is
         // said once, below. What could not be read is not written over for it.
@@ -123,7 +133,7 @@ impl Homes {
         self.tries_key(now, &mut acts);
         self.check_account(now, &mut acts);
         if self.is_signed_in() {
-            self.come_back(now, &mut acts);
+            self.comes_in(false, now, &mut acts);
         }
         self.ask_to_sign_in(now, &mut acts);
         // A grant is of the session that asked for it, and that ended with
@@ -229,11 +239,8 @@ impl Homes {
                     if let Some(page) = self.sign_in_page.take() {
                         self.close_page(page, FormEnd::Done, now, acts);
                     }
-                    if is_new {
-                        self.arrives(now, acts);
-                    } else {
-                        self.come_back(now, acts);
-                    }
+                    self.comes_in(is_new, now, acts);
+                    self.calls_as_ready(acts);
                 }
                 signin::Act::Keep(pending) => {
                     let begun = self.sign_in.begun().to_vec();
@@ -244,7 +251,11 @@ impl Homes {
                 }
                 signin::Act::Forget => self.keeps(|kept| kept.pending = None, acts),
                 signin::Act::Remember(account) => {
-                    self.keeps(|kept| kept.account = Some(account), acts);
+                    let begun = self.sign_in.begun().to_vec();
+                    self.keeps(
+                        |kept| (kept.account, kept.begun) = (Some(account), begun),
+                        acts,
+                    );
                 }
                 signin::Act::Open(address) => acts.push(Act::Open(address)),
                 signin::Act::Read(account) => acts.push(Act::Read(account)),
@@ -293,13 +304,13 @@ impl Homes {
             SignInAct::Start => self.sign_in.start(&*self.draw, now.wall),
             SignInAct::Another => self.sign_in.start_another(&*self.draw, now.wall),
             SignInAct::Forget => {
-                if let Err(why) = self.sign_in.drops_keys() {
+                if let Err(why) = self.sign_in.drops_key() {
                     if let Some(page) = self.sign_in_page {
                         let why = not_forgotten(why);
                         let shown = self.surface.finish(page, why, now.steady);
                         self.surfaced(shown, now, acts);
                     }
-                    let done = self.sign_in.check_anyway();
+                    let done = self.sign_in.check_to_forget();
                     return self.signed(done, now, acts);
                 }
                 let done = self.sign_in.removed();
@@ -439,7 +450,8 @@ impl Homes {
     }
 
     /// An account's log came, or it did not. One that lists this device no
-    /// more signs its person out, and is forgotten here.
+    /// more signs its person out, and its homes stay for them. What was held back of
+    /// a home until it was read is said then.
     pub fn account_read(
         &mut self,
         account: &Identifier,
@@ -454,6 +466,7 @@ impl Homes {
         }
         let mut acts = Vec::new();
         self.signed(done, now, &mut acts);
+        self.says_held_back(now, &mut acts);
         acts
     }
 
@@ -483,7 +496,7 @@ impl Homes {
 
     fn signed_out(&mut self, done: Vec<signin::Act>, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
-        self.leaving = None;
+        let asked = self.leaving.take().and_then(|it| it.page());
         self.keys.follow(&self.sign_in);
         for home in self.origins() {
             self.leave_home(&home, now, &mut acts);
@@ -501,10 +514,13 @@ impl Homes {
             self.keeps(Kept::leave_account, &mut acts);
         }
         self.ask_to_sign_in(now, &mut acts);
-        // Nobody is signed in whose homes a list would be of.
-        if let Some(page) = self.switcher_page() {
+        // Nobody is signed in whose homes a list would be of, or who would lose
+        // what they wrote.
+        for page in self.switcher_page().into_iter().chain(asked) {
             self.close_page(page, FormEnd::Closed, now, &mut acts);
         }
+        // A page that stands before theirs names no home of theirs any more.
+        acts.extend(self.newer_again(now));
         // They are called once for all of it, and for that.
         let mut goes = acts.split_off(before_any_window);
         goes.retain(|act| !matches!(act, Act::Calls(_)));
