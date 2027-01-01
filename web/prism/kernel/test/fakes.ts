@@ -252,6 +252,8 @@ export class FakeElement {
   }
 
   setAttribute(name: string, value: string): void {
+    // The desktop app's engine on Linux hands these words on to nobody (`test/told.json`), so no page is given them.
+    if (name === "aria-description") throw new Error(`"${value}" as an aria-description is told to nobody on Linux: an element that it is described by says it`);
     this.attributes.set(name, value);
   }
 
