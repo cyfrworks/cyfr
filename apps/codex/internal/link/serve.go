@@ -17,6 +17,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -29,8 +30,10 @@ import (
 	"github.com/tailscale/tailcat"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
+	"tailscale.com/tsd"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
+	"tailscale.com/wgengine"
 )
 
 // The rest of the link service's environment, beside KeyVar: the key to
@@ -458,8 +461,25 @@ func (s *Service) cut(k key.NodePublic) {
 	defer s.mu.Unlock()
 	delete(s.parting, k)
 	if s.ctx.Err() == nil && !s.admitted[k] {
-		s.srv.DisconnectClient(k)
+		s.forget(k)
 	}
+}
+
+// forget has the tailcat server forget k whole, under s.mu, so that k is not
+// let in meanwhile. DisconnectClient alone leaves k in the WireGuard device,
+// with the way there that it had: everything sent to k would take the relay
+// from then on, however often k is let in again.
+func (s *Service) forget(k key.NodePublic) {
+	if s.srv.DisconnectClient(k) {
+		engineOf(s.srv).SyncDevicePeer(k)
+	}
+}
+
+// engineOf is the WireGuard engine of srv, which has started. Tailcat has no
+// word for it.
+func engineOf(srv *tailcat.Server) wgengine.Engine {
+	sys := reflect.ValueOf(srv).Elem().FieldByName("lb").Elem().FieldByName("sys")
+	return (*tsd.System)(sys.Addr().UnsafePointer()).Engine.Get()
 }
 
 // dropAll drops every peer once the channel has been down for DownGrace,
@@ -629,7 +649,7 @@ func (s *Service) sweep() {
 	defer s.mu.Unlock()
 	for k := range status {
 		if !s.admitted[k] && !s.parting[k] {
-			s.srv.DisconnectClient(k)
+			s.forget(k)
 		}
 	}
 }
@@ -933,7 +953,7 @@ func (l *peerListener) Accept() (net.Conn, error) {
 		l.s.mu.Lock()
 		if !l.s.admitted[k] {
 			if !l.s.parting[k] {
-				l.s.srv.DisconnectClient(k)
+				l.s.forget(k)
 			}
 			l.s.mu.Unlock()
 			c.Close()

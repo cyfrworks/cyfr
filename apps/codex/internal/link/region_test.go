@@ -88,7 +88,7 @@ func TestRegionKeptThatTheMapLacksFailsTheStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.RegionFile = path
-	cfg.DERPMap = relay(t)
+	cfg.DERPMap, _ = relay(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	svc, err := Start(ctx, cfg)

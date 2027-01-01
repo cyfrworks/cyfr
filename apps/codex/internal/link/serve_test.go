@@ -289,6 +289,36 @@ func TestServiceDrop(t *testing.T) {
 	}
 }
 
+// Who was dropped and is let in again is spoken to directly as before: once a
+// direct path stands, the relay may go.
+func TestADroppedPeerLetInAgainNeedsNoRelay(t *testing.T) {
+	t.Parallel()
+	clk := newFakeClock()
+	r := start(t, clk)
+	k := key.NewNode()
+	direct := func(c *tailcat.Client) {
+		r.ep.list(c.PublicKey())
+		r.admitted(t, c)
+		waitUntil(t, "a direct path to the client", func() bool {
+			is := r.svc.srv.Status().Peer[c.PublicKey()]
+			return r.served(c) && is != nil && is.CurAddr != ""
+		})
+	}
+	before := r.client(t, k)
+	direct(before)
+	before.Close()
+	r.ep.list()
+	r.ep.send(t, endpointMessage{Type: "drop", Key: hexKey(k.Public())})
+	r.ep.await(t, "peers without the client", func() bool { return !r.ep.lastPeersHas(hexKey(k.Public())) })
+	clk.Advance(partingWithin)
+	clk.Advance(RefusalMemory)
+
+	again := r.client(t, k)
+	direct(again)
+	r.noRelay()
+	waitUntil(t, "an answer without the relay", func() bool { return r.served(again) })
+}
+
 // What the endpoint takes of the service is shared out by the number it says,
 // and leaves the control channel a place whatever that is.
 func TestConnectionsAreSharedOut(t *testing.T) {
@@ -796,6 +826,7 @@ type rig struct {
 	ep      *endpoint
 	secret  string
 	keyText string
+	noRelay func()
 	logs    *syncBuffer
 }
 
@@ -813,7 +844,7 @@ func start(t *testing.T, clk clock) *rig {
 // relay region 1 with no region file, and its endpoint made.
 func startWith(t *testing.T, clk clock, prepare func(*rig)) *rig {
 	t.Helper()
-	dm := relay(t)
+	dm, noRelay := relay(t)
 	dir, err := os.MkdirTemp("", "link")
 	if err != nil {
 		t.Fatal(err)
@@ -824,7 +855,7 @@ func startWith(t *testing.T, clk clock, prepare func(*rig)) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{secret: strings.Repeat("5e", 32), keyText: keyText, logs: &syncBuffer{}}
+	r := &rig{secret: strings.Repeat("5e", 32), keyText: keyText, logs: &syncBuffer{}, noRelay: noRelay}
 	r.ep = newEndpoint(r.secret)
 
 	r.cfg, err = ConfigFromEnv(env(map[string]string{KeyVar: keyText, SecretVar: r.secret, SocketVar: socket, PortVar: fmt.Sprint(testPort)}, nil))
@@ -967,7 +998,7 @@ func isTimeout(err error) bool {
 // because this map is the only one the service and its clients are given:
 // the service fetches none, and this build compiles in neither captive
 // portal detection nor a port mapper.
-func relay(t *testing.T) *tailcfg.DERPMap {
+func relay(t *testing.T) (_ *tailcfg.DERPMap, ends func()) {
 	t.Helper()
 	d := derpserver.New(key.NewNode(), logger.Discard)
 	srv := httptest.NewUnstartedServer(derpserver.Handler(d))
@@ -975,19 +1006,20 @@ func relay(t *testing.T) *tailcfg.DERPMap {
 	srv.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){}
 	srv.StartTLS()
 	stun, stunDone := stuntest.ServeWithPacketListener(t, nettype.Std{})
-	t.Cleanup(func() {
+	ends = sync.OnceFunc(func() {
 		srv.CloseClientConnections()
 		srv.Close()
 		d.Close()
 		stunDone()
 	})
+	t.Cleanup(ends)
 	return &tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{
 		1: {RegionID: 1, RegionCode: "test", Nodes: []*tailcfg.DERPNode{{
 			Name: "t1", RegionID: 1, HostName: "127.0.0.1", IPv4: "127.0.0.1", IPv6: "none",
 			STUNPort: stun.Port, DERPPort: srv.Listener.Addr().(*net.TCPAddr).Port,
 			InsecureForTests: true, STUNTestIP: "127.0.0.1",
 		}}},
-	}}
+	}}, ends
 }
 
 // endpoint is a stub of the server's tunnel listener: it answers admits
