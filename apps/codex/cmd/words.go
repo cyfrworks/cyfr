@@ -136,7 +136,11 @@ func (t linkTold) says(at string) string {
 		lines = append(lines, computers(t.Told, "has the new link.", "have the new link."))
 	}
 	if t.Later > 0 {
-		lines = append(lines, computers(t.Later, "was off and gets it when it next comes by ", "were off and get it when they next come by ")+at+".")
+		where := "; where it cannot, open the new link there."
+		if t.Later > 1 {
+			where = "; where one cannot, open the new link there."
+		}
+		lines = append(lines, computers(t.Later, "was off and gets it when it next comes by ", "were off and get it when they next come by ")+at+where)
 	}
 	if t.ByHand > 0 {
 		lines = append(lines, computers(t.ByHand, "was off and has no other way to CYFR: open the new link in the CYFR app there.", "were off and have no other way to CYFR: open the new link in the CYFR app on each."))

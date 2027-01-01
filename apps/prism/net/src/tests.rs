@@ -432,7 +432,10 @@ impl Program for App {
         while let Some(act) = acts.pop_front() {
             match act {
                 Act::Net { home, net } => net.carry(&home, self.network.get().unwrap()),
-                Act::Keep(kept) => *held(&self.kept) = *kept,
+                Act::Keep(kept) => {
+                    *held(&self.kept) = *kept;
+                    acts.extend(homes.was_kept(true, now));
+                }
                 Act::CreateSystem { instance } => {
                     acts.extend(homes.system_listen(instance, now));
                 }
