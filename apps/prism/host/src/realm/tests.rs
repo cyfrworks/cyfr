@@ -1702,13 +1702,58 @@ fn each_line_of_the_menu_leads_to_its_own_page() {
     app.chooses(Some(Choice::All));
     assert_eq!(app.shown["page"].get("adds"), None);
     app.closes();
-    let now = app.now();
-    let acts = app.homes.newer(version("2.2.0"), false, now);
-    app.done(acts);
-    app.app(&host(2, "homes"));
-    assert_eq!(app.offers()[4], "Update to 2.2.0…");
-    app.chooses(Some(Choice::Update));
-    assert_eq!(app.update()["newer"], "2.2.0");
+}
+
+/// Nobody is told of a release that is found while the program runs, nor again
+/// of one they said "not now" to: from then on both menus name it, and a press
+/// in either brings its page, as often as its person asks.
+#[test]
+fn a_release_that_waits_is_reached_from_both_menus() {
+    for at_start in [false, true] {
+        let mut app = App::live();
+        // What the shell draws of the program's menu, and what it hands on of a
+        // press there.
+        let entry = Entry::of("update").unwrap();
+        let drawn = |app: &App| {
+            let waits = app.homes.what_waits();
+            (entry.label(&waits), entry.is_live(&waits))
+        };
+        let named = ("Update to 2.2.0…".to_owned(), true);
+        assert_eq!(drawn(&app), ("No update waiting".to_owned(), false));
+        app.app(&host(1, "homes"));
+        assert_eq!(
+            app.offers(),
+            ["* alice", "bob", "Add a CYFR…", "Your CYFRs…"]
+        );
+        app.chooses(None);
+        let found = |app: &mut App, at_start| {
+            let now = app.now();
+            let acts = app.homes.newer(version("2.2.0"), at_start, now);
+            app.done(acts);
+        };
+        found(&mut app, at_start);
+        if at_start {
+            assert_eq!(app.update()["newer"], "2.2.0");
+            app.puts_away();
+        }
+        for press in 2..4 {
+            // The look of the next day finds the same one.
+            found(&mut app, false);
+            app.pass(1);
+            assert_eq!(app.shown, Json::Null, "it does not come by itself");
+            assert_eq!(drawn(&app), named);
+            let now = app.now();
+            let acts = app.homes.pressed(entry, now);
+            app.done(acts);
+            assert_eq!(app.update()["newer"], "2.2.0");
+            app.puts_away();
+            app.app(&host(press, "homes"));
+            assert_eq!(app.offers().last(), Some(&named.0));
+            app.chooses(Some(Choice::Update));
+            assert_eq!(app.update()["newer"], "2.2.0");
+            app.puts_away();
+        }
+    }
 }
 
 #[test]
