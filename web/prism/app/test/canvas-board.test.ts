@@ -336,14 +336,14 @@ test("a note that was not written stays as it was typed, with why", async () => 
   const away = await canvas([]);
   away.made.reach(false);
   const { field, why } = await adds(away.root, "Order the rooms");
-  assert.deepEqual([away.home.asked("canvas.apply").length, field.value, why()], [0, "Order the rooms", "Your CYFR can’t be reached. Nothing was changed."]);
+  assert.deepEqual([away.home.asked("canvas.apply").length, field.value, why()], [0, "Order the rooms", "This CYFR can’t be reached. Nothing was changed."]);
 
   // The canvas is read anew before the home answers: whether it was written is not known, and that is said.
   const slow = await canvas([], { answers: { "canvas.apply": () => later<unknown>().promise } });
   const waits = await adds(slow.root, "Order the rooms");
   slow.home.says("canvas.changes", { reread: true });
   await settle(8);
-  assert.deepEqual([waits.field.value, waits.why(), waits.add.disabled], ["Order the rooms", "Your CYFR didn’t say whether your change was made. Check whether it is there.", false]);
+  assert.deepEqual([waits.field.value, waits.why(), waits.add.disabled], ["Order the rooms", "This CYFR didn’t say whether your change was made. Check whether it is there.", false]);
 });
 
 test("what is typed while a note is on its way is kept whole, whatever it begins with", async () => {
@@ -775,7 +775,7 @@ test("a control whose last act is not read yet, or cannot be, says how many used
 test("who used a control last says so when it could not be read, or was in no page, and is read again when asked", async () => {
   const pressed: Acted = { person: "per_ben", revision: 3, at: 1_800_000_000_000, did: { switched: true } };
   const light = view("light", { toggle: { label: "Lights" } }, { ...at(40, 40, 240, 40), face: fixtureDigest(1), acted: { people: 1, last: 3 } });
-  let acts: unknown = Object.assign(new Error("Your CYFR is busy."), { name: "Refused" });
+  let acts: unknown = Object.assign(new Error("This CYFR is busy."), { name: "Refused" });
   const { home, node } = await canvas([light], { answers: { "canvas.read": ({ of }: { of?: { acts?: string } }) => (of?.acts ? acts : paged(4, [light])) } });
   await settle();
   const unread = [["Used by 1 person"], ["Who used it last couldn’t be read."]];
@@ -813,7 +813,7 @@ const UNREAD = "Its parts couldn’t be read. Choose this to try again.";
 
 test("a model's parts say so when they could not be read, or not all of them came, and are read again when asked", async () => {
   const both = [{ node_index: 0, part_name: "plate" }, { node_index: 3 }];
-  let answer: unknown = Object.assign(new Error("Your CYFR is busy."), { name: "Refused" });
+  let answer: unknown = Object.assign(new Error("This CYFR is busy."), { name: "Refused" });
   const { rows, again } = await listed(model({}, { parts: 2 }), () => answer);
   assert.deepEqual(rows(), [UNREAD]);
   // The home lists nothing of a file it holds no more, and the model has two parts all the same.
@@ -1111,7 +1111,7 @@ test("when the home goes out of reach every other screen is cleared at once, and
   assert.deepEqual([made.presence.others.length, made.store.away, words(root, "cv-standing")], [0, true, ["Out of reach. You see what was here last."]]);
   made.store.write([{ remove: "a" }]);
   await settle();
-  assert.deepEqual([home.asked("canvas.apply"), root.classed("cv-notices")[0]?.textContent], [[], "Your CYFR can’t be reached. Nothing was changed."]);
+  assert.deepEqual([home.asked("canvas.apply"), root.classed("cv-notices")[0]?.textContent], [[], "This CYFR can’t be reached. Nothing was changed."]);
 });
 
 const pointer = (stage: Page, type: string, x: number, y: number, more: object = {}) => stage.dispatch(type, { pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: y, target: stage, ...more });
@@ -1704,7 +1704,7 @@ test("a picture that is looked at again while the home is out of reach says so, 
   assert.doesNotMatch(root.textContent, /isn’t drawn/, "what is held is still drawn");
   await looksAt(made, 70_000);
   await looksAt(made, 500);
-  assert.deepEqual([words(root, "cv-placeholder"), home.asked("asset").length], [["“Picture 0” isn’t drawn: its picture can’t be read while your CYFR is out of reach."], 1]);
+  assert.deepEqual([words(root, "cv-placeholder"), home.asked("asset").length], [["“Picture 0” isn’t drawn: its picture can’t be read while this CYFR is out of reach."], 1]);
   made.reach(true);
   await settle(8);
   await wall.finish();

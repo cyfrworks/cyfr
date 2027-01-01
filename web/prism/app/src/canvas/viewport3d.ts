@@ -760,7 +760,7 @@ export class Viewports {
       } catch (error) {
         if (stale()) return;
         if (assetInterrupted(error)) shown.retry = true;
-        for (const other of models) blobOf(other.node) === blob && skipped.set(other.node, "Its file couldn’t be read from your CYFR.");
+        for (const other of models) blobOf(other.node) === blob && skipped.set(other.node, "Its file couldn’t be read from this CYFR.");
       }
     }
     const pictures = new Map<Blob, Picture>();

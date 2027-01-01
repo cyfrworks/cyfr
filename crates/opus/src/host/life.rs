@@ -35,17 +35,17 @@ use crate::{Opus, rows};
 const TOO_LARGE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("output_too_large"),
-    "What it returned is larger than it may return.",
+    "Its result was too large.",
 );
 const UNMASKED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("output_unmasked"),
-    "It was shown a credential, and what it returned could not be kept without it.",
+    "It had read a credential, and its result couldn't be kept without showing it.",
 );
 const GUEST_FAILED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("run_failed"),
-    "It did not finish.",
+    "It didn't finish.",
 );
 const OUT_OF_TIME: Refusal = Refusal::new(
     Class::Timeout,
@@ -78,7 +78,7 @@ fn failed_saying(error: &str) -> Refusal {
     }
     let quoted = json::write(&said.as_str().into());
     Refusal {
-        message: format!("{} What was said of it: {quoted}", why.message).into(),
+        message: format!("{} It reported: {quoted}", why.message).into(),
         ..why
     }
 }

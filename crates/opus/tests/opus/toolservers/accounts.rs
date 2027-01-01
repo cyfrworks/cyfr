@@ -107,6 +107,14 @@ impl Home {
     /// The person of `who` signs in at the provider again, for an account
     /// whose token ends at `expires_at` and that may be sent to `hosts`.
     async fn signs_in(&self, who: &Caller, revision: u64, hosts: &[&str], expires_at: u64) {
+        let came = self.goes_to_sign_in(who, revision, hosts).await;
+        self.tells(granted("tokens", expires_at));
+        let vault = self.sanctum.vault();
+        vault.connect(who, came, &There).await.unwrap();
+    }
+
+    /// The same up to where they come back from the provider.
+    async fn goes_to_sign_in(&self, who: &Caller, revision: u64, hosts: &[&str]) -> CameBack {
         let args = json!({
             "entry": ACCOUNT, "revision": revision, "name": "Tools", "provider": "example",
             "destination": only_there(hosts), "placement": "authorization: Bearer {}",
@@ -121,13 +129,10 @@ impl Home {
         let begun = self.authorizes(who, signed).await.unwrap();
         let url = begun["authorizing"]["url"].as_str().unwrap().to_owned();
         let state = url.split("&state=").nth(1).unwrap();
-        let came = CameBack {
+        CameBack {
             state: state.split('&').next().unwrap().to_owned(),
             code: GrantCode("a code".to_owned()),
-        };
-        self.tells(granted("tokens", expires_at));
-        let vault = self.sanctum.vault();
-        vault.connect(who, came, &There).await.unwrap();
+        }
     }
 
     /// A home whose `github` is reached with an account whose token ends in
@@ -194,6 +199,59 @@ impl Home {
         let from = self.custody.asked().len();
         let came = self.call(who, uses(None, "get", json!({}))).await;
         (came, self.did(from))
+    }
+}
+
+/// Whoever connects an account again is told that a server goes on with it, and that it
+/// stops where the account may not be sent to it any more.
+#[tokio::test]
+async fn the_card_of_an_account_says_whether_a_server_goes_on_with_it() {
+    let (home, who) = Home::with_an_account().await;
+    for (host, label) in [
+        (HOST, "Keeps working with the new one"),
+        ("elsewhere.example", "Stops until you set it up again"),
+    ] {
+        let args = json!({
+            "entry": ACCOUNT, "revision": 2, "name": "Tools", "provider": "example",
+            "destination": only_there(&[host]), "placement": "authorization: Bearer {}",
+            "returns": "browser",
+        });
+        let waits = home.authorizes(&who, raw(None, &args)).await;
+        let card = waits.unwrap_err().card().expect("it is signed for");
+        let facts = raised(&home.sanctum, &who, card).await.facts;
+        let its = facts
+            .iter()
+            .find(|it| it.value.contains("Tool server github: "));
+        assert_eq!(its.map(|it| &*it.label), Some(label), "{facts:?}");
+    }
+}
+
+/// Whoever signed for an account to go on with a server signed for that server as it was:
+/// one that offers other tools by the time they are back is not given it by that.
+#[tokio::test]
+async fn an_account_is_given_to_no_server_that_was_changed_while_its_person_signed_in() {
+    let hour = 60 * MINUTE_MS;
+    for is_changed in [false, true] {
+        let (home, who) = Home::with_an_account().await;
+        let came = home.goes_to_sign_in(&who, 2, &[HOST]).await;
+        if is_changed {
+            let args = json!({
+                "server": "github", "seen": 1, "at": with_account(), "tools": ["get"],
+            });
+            let waits = home.update(&who, raw(None, &args)).await;
+            let signed = home.signs_for(&who, waits, &args).await;
+            home.update(&who, signed).await.unwrap();
+        }
+        home.tells(granted("tokens", home.now() + hour));
+        let vault = home.sanctum.vault();
+        let connected = vault.connect(&who, came, &There).await;
+        assert_eq!(connected.is_err(), is_changed);
+        // The server has the account that it had, or the new one. What the provider would
+        // have said was not asked for where it is the one before, and so is the answer.
+        home.answers(json!({ "content": [] }));
+        let (came, did) = home.uses_get(&who).await;
+        let sent = if is_changed { 1 } else { 2 };
+        assert_eq!((came.is_ok(), did), (!is_changed, vec![Sends(sent)]));
     }
 }
 

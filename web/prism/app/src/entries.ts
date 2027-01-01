@@ -9,7 +9,7 @@ import { words } from "./catalog.ts";
 import { type Found, type View, button, copyButton, el, focuses, sure } from "./dom.ts";
 import { replaced, whole } from "./entry-files.ts";
 import { preview } from "./files.ts";
-import type { Kind, Origin } from "./gen/entry.ts";
+import type { Follows, Kind, Origin } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
 import { type Ground, Missing, Page, bytes, facts, isAt, onceFree, part, pill, row, turns, when } from "./parts.ts";
 import { got, published, unversioned } from "./published.ts";
@@ -32,6 +32,8 @@ const LOCAL_STAYS = "An entry named local stays on this CYFR. To publish it, mak
 /** What each kind of entry is, said once where the page begins. */
 const KINDS = "A reagent is a small program CYFR runs. A scroll is instructions your Aqua reads. A tincture is a page; CYFR can’t open these yet.";
 /** Where a version of an entry came from. */
+/** Which version an entry is at from now on, in words. */
+const FOLLOWS: Record<Follows, string> = { release: "each release of CYFR", pinned: "the version you chose" };
 const CAME: Record<Origin, string> = { seed: "came with CYFR", built: "built here", pulled: "from a registry", forked: "copied from another" };
 /** A part of a name. */
 const IS_LABEL = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
@@ -43,10 +45,10 @@ const KEYS = "cyfr.run/account/publishing";
 const GUIDE = { entry: "s:local.cyfr", file: "skills/builder/references/reagent-guide.md" };
 /** What publishing is refused for, in a publisher's words where a reason is told otherwise to whoever gets an entry, or is in no catalog. */
 const UNPUBLISHED: Record<string, string> = {
-  destination_mismatch: "The credential chosen for this registry can’t publish. Add a publishing key under Credentials, as a registry login that is a publishing key, and choose it in Settings → Registries.",
+  destination_mismatch: "The credential chosen for this registry can’t publish. Add a publishing key in Settings → Credentials, as a registry login that is a publishing key, and choose it in Settings → Registries.",
   // The same call again, where the first is still at work or its answer was kept nowhere: what became of it is the registry's to say.
   answer_lost: "It isn’t known whether this was published. Check whether the registry has this version before you publish it again.",
-  call_in_progress: "Your CYFR is still publishing this. Check the registry in a minute before you publish it again.",
+  call_in_progress: "This CYFR is still publishing this. Check the registry in a minute before you publish it again.",
   done_elsewhere: "Another window published this, and shows the result. Check whether the registry has this version before you publish it again.",
   signature_missing: "Paste the signature first: this namespace has a signing key here.",
   signature_refused: "This signature isn’t from the namespace’s signing key, or isn’t for this digest. Sign the digest shown here with that key.",
@@ -59,7 +61,7 @@ const signs = (digest: string): string =>
   `printf '%s' '{"_type":"https://in-toto.io/Statement/v1","subject":[{"digest":{"sha256":"${digest.replace(/^sha256:/, "")}"}}],"predicateType":"https://sigstore.dev/cosign/sign/v1","predicate":{}}' > release.json\ncosign attest-blob --key cosign.key --statement release.json --bundle release.sigstore.json --new-bundle-format --use-signing-config=false --tlog-upload=false --yes`;
 
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
-const SWITCHED_OFF = "It is no longer used until you choose a version again, unless something names one of its versions exactly, and anything that starts it automatically is paused. What you always allowed it is removed for good. A version you choose again stays: newer ones are offered, and no release changes it automatically.";
+const SWITCHED_OFF = "It is no longer used until you choose a version again, unless something names one of its versions exactly, and anything that starts it automatically is paused. What you always allowed it is removed for good, and so is every Always allow to choose a version of it. A version you choose again stays: newer ones are offered, and no release changes it automatically.";
 /** What goes with an entry that is removed, and with one of which no version was ever stored. */
 const REMOVED = "Removes every version of this entry, its source, its builds and everything you allowed it. Anything that starts it automatically is paused.";
 const REMOVED_UNBUILT = "Removes its source, its builds and everything you allowed it.";
@@ -154,12 +156,12 @@ export function entries(ground: Ground): View {
       return "toolchains" in said ? { items: said.toolchains.toolchains } : { items: [], says: "Listed while something of yours builds or runs, and shortly after. You can build at any time." };
     },
     ({ name, digest }) => row(name, el("code", { title: digest }, `${digest.slice(0, 19)}…`)),
-    "This CYFR has no build toolchains.",
+    "This CYFR has no build tools.",
   );
   const pull = page.form("entry.pull", [{ name: "entry", like: "r:yourname.thing:1.0.0" }, { name: "registry", optional: true, like: "https://registry.example" }], ({ entry, registry }) => ({ entry, ...(registry ? { registry } : {}) }), (done) => (got(page, done), found.again()), "Get an entry from a registry");
   pull.classList.add("primary");
   const own = ({ kind, name }: Record<string, string>) => {
-    if (/[.:@]/.test(name ?? "")) throw new Missing("Give the last part alone: it is called local.my-thing. For a name of your own, build it first, then use Make your own on its page.");
+    if (/[.:@]/.test(name ?? "")) throw new Missing("Give the last part alone: it is called local.my-thing. For a name of your own, build it first, then use Make your own copy on its page.");
     if (!IS_LABEL.test(name ?? "")) throw new Missing("A name has lowercase letters, digits and hyphens, as in my-thing.");
     return `${kind}:local.${name}`;
   };
@@ -204,7 +206,7 @@ export function entries(ground: Ground): View {
         part("Installed entries", el("p", { class: "quiet" }, button("How to write a reagent", () => go({ page: "entries", ...GUIDE }), { class: "link" })), el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter entries" }, text, kind), found.element),
         published(page, () => found.again()),
       ),
-      part("Toolchains", toolchains.element),
+      part("Build tools", toolchains.element),
     ),
   );
   return { element: page.element, anew: () => page.anew(), end: () => clearTimeout(waits) };
@@ -314,8 +316,8 @@ export function entry(ground: Ground, named: string, file?: string): View {
         const made = inspected.versions.find(({ version, origin }) => isMine(origin) && !known.has(version));
         unbuilt.hidden = made !== undefined;
         news.replaceChildren(part(made ? "Built" : "Changed",
-          el("p", { class: "quiet", role: "status" }, `${made ? `Version ${made.version} is built.` : "This entry changed."} It shows once you close what you have open. Show it closes that now.`),
-          el("div", { class: "acts" }, button("Show it", shows))));
+          el("p", { class: "quiet", role: "status" }, `${made ? `Version ${made.version} is built.` : "This entry changed."} It shows once you close what you have open. Show now closes that.`),
+          el("div", { class: "acts" }, button("Show now", shows))));
       }
       onceFree(isHeld, draw);
     } else if (!shown) {
@@ -340,7 +342,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
     keyless.replaceChildren(el("p", { role: "status" },
       "Publishing needs a publishing key. For registry.cyfr.run, make one at ",
       button(KEYS, () => ground.asks.open(`https://${KEYS}`), { class: "link" }),
-      "; for another registry, make it there. Add it under Credentials as a registry login that is a publishing key, and choose it in Settings → Registries."));
+      "; for another registry, make it there. Add it in Settings → Credentials as a registry login that is a publishing key, and choose it in Settings → Registries."));
     keyless.scrollIntoView({ block: "nearest" });
   };
   /**
@@ -386,7 +388,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
       }
       if (signed && signed.digest !== digest) return { instead: () => asks(digest, `Version ${version} is a different release now${pasted === "" ? "" : ", so what you pasted signed the earlier one and was removed"}. Sign this one with the namespace’s signing key, on your own computer:`) };
       if (to_sign && pasted === "") return { instead: () => asks(digest, `Version ${version} has to be signed before it is published: this namespace has a signing key here. Sign it with that key, on your own computer:`) };
-      const comes = `Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with the signature you pasted, which is checked before anything is sent" : ", unsigned"}. That is the release’s digest. ${words("entry.publish").sentence} Your CYFR asks you to sign for it on a card that says the same. ${PUBLIC[named.charAt(0)]}${to_sign ? "" : " To publish it signed, give your namespace a signing key first, in Settings → Registries."}`;
+      const comes = `Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with the signature you pasted, which is checked before anything is sent" : ", unsigned"}. That is the release’s digest. ${words("entry.publish").sentence} This CYFR asks you to sign for it on a card that says the same. ${PUBLIC[named.charAt(0)]}${to_sign ? "" : " To publish it signed, give your namespace a signing key first, in Settings → Registries."}`;
       return { label: "Make it public", seen: { registry, digest, ...(to_sign ? { signature: pasted } : {}) }, comes };
     };
     const run = async ({ registry, digest, signature: signed }: Shown) => {
@@ -440,7 +442,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
     const parts: HTMLElement[] = [news, ...(isUnbuilt ? [unbuilt] : [
       part(
         "Version in use",
-        facts({ version: active ?? "—", newer: offered, follows, where_from: origin && CAME[origin] }),
+        facts({ version: active ?? "—", newer: offered, follows: follows && FOLLOWS[follows], where_from: origin && CAME[origin] }),
         offered !== undefined && uses(offered, `Use ${offered}`),
       ),
       // A scroll asks for nothing, so nothing was allowed it.

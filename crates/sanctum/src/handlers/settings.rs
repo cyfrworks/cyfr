@@ -18,7 +18,7 @@ use crate::{Admitted, Sanctum};
 const CHANGED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("settings_changed"),
-    "Someone changed the settings meanwhile. Look again.",
+    "Someone else changed the settings in the meantime. Look at them again.",
 );
 
 impl SettingsHandlers for Sanctum {

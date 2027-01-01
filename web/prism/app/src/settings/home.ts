@@ -6,6 +6,7 @@
 import { button, el } from "../dom.ts";
 import type { Decision } from "../gen/decision.ts";
 import { type Ground, Missing, type Page, bytes, facts, part, pill, row, when } from "../parts.ts";
+import { RUNS } from "../../../shared/src/runs.ts";
 import type { Me } from "../people.ts";
 import { type Drawn, type Viewer, viewed } from "./viewer.ts";
 
@@ -84,7 +85,7 @@ function reached({ kernel }: Ground, page: Page): HTMLElement {
     const { app, browser, network } = answer.ways;
     const at = browser ?? network;
     ways.replaceChildren(el("div", { class: "rows" },
-      way("The CYFR app, by a private link", app, "Only members and the people they invite get through."),
+      way("The CYFR app, by a private link", app, "Only members and people who were invited get through."),
       way(at === undefined ? "A browser" : `A browser, at ${URL.canParse(at) ? new URL(at).host : at}`, at !== undefined, browser !== undefined ? "Anyone can open the page. Only members can sign in." : "Only people in this CYFR’s Tailscale network can open the page."),
     ));
   });
@@ -99,7 +100,7 @@ function standing(ground: Ground, page: Page, me: Me): Drawn {
   const { people } = ground;
   const called = el("p", { class: "quiet" });
   people.says(called, () => void (called.textContent = people.mine === undefined ? "You have no name here yet." : `Others here see you as ${people.mine}.`));
-  const yours = part("Your account", called, facts({ Administrator: me.administrator ? "Yes" : "No", "Storage used": bytes(me.bytes), Status: STANDS[me.state] }));
+  const yours = part("Your account", called, facts({ Administrator: me.administrator ? "Yes" : "No", "Storage used": bytes(me.bytes), Status: STANDS[me.state] }), el("p", { class: "quiet" }, RUNS));
   return { parts: [yours, me.administrator && reached(ground, page), me.administrator && limits(ground, page)] };
 }
 
@@ -121,7 +122,7 @@ export function home(ground: Ground, page: Page, viewer: Viewer): void {
       }
     },
     decision,
-    "No decisions yet.",
+    "No activity yet.",
   );
-  page.add(stands.element, part("Who else is here", others.element), part("Decisions", el("p", { class: "quiet" }, "Which file, person or page it was about isn’t kept here."), decisions.element));
+  page.add(stands.element, part("Who else is here", others.element), part("Activity", el("p", { class: "quiet" }, "Which file, person or page it was about isn’t kept here."), decisions.element));
 }

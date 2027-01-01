@@ -305,35 +305,12 @@ if [ -n "$missing" ]; then
   echo "$missing"
   fail=1
 fi
-# The CYFR app has one name to every system, a domain read backwards, and its
-# package says it (apps/prism/shell/tauri.conf.json). Whatever else looks like
-# one is another spelling of it, in any tracked file, with its dots escaped too,
-# but for what Docker's labels are called, which are of a home and its images. In
-# the app's own tree it is written in that one place, and read from there,
-# whatever stands between its parts.
-conf=apps/prism/shell/tauri.conf.json
-app="$(sed -n 's/^  "identifier": "\([a-z0-9.]*\)",$/\1/p' "$conf")"
-[ -n "$app" ] || { echo "::error::$conf does not say what the app is called"; fail=1; app=none; }
-status=0
-hits="$(git grep -IinoE '(run|works)\\*[._-]cyfr\\*[._-][a-z0-9_-]+(\\*\.[a-z0-9_-]+)*' -- . ':(exclude)scripts/ci/vocabulary.sh')" || status=$?
-if [ "$status" -ne 0 ]; then
-  echo "::error::the app's name could not be searched for (git grep exited $status)"; fail=1
-fi
-hits="$hits
-$(git ls-files | grep -iE '(run|works)[._-]cyfr[._-]' || true)"
-hits="$(printf '%s\n' "$hits" | APP="$app" awk '
-  { name = tolower($0); sub(/^.*:/, "", name); gsub(/\\/, "", name) }
-  $0 == "" || name == ENVIRON["APP"] || index(name, ENVIRON["APP"] ".") == 1 { next }
-  name ~ /^run\.cyfr\.(folder|home|smoke|started-with)$/ || name == "works.cyfr.image-inputs" { next }
-  { print }')"
-if [ -n "$hits" ]; then
-  echo "::error::the app is called $app ($conf), and by no other name"
-  echo "$hits"
-  fail=1
-fi
-if hits="$(git grep -IinE '(^|[^a-z0-9])(run|works)\\*[./_-]cyfr\\*[./_-][a-z]' -- apps/prism ":(exclude)$conf")"; then
-  echo "::error::the app's name is read from $conf, and not written again beside it"
-  echo "$hits"
+# The CYFR app has one name to every system, which its package says
+# (apps/prism/shell/tauri.conf.json). Every other is another name of it, and how
+# one looks is said in app-name.py, by which what was built is held too.
+if ! said="$(python3 -I scripts/ci/app-name.py --tree)"; then
+  echo "::error::the app goes by another name, or writes its own again"
+  echo "$said"
   fail=1
 fi
 # The assistant is written Aqua wherever it is written, in every tracked
@@ -462,7 +439,7 @@ def found(where, text):
                 print(f"::error::{where} says {name}: {line.strip()}")
                 bad = True
     return bad
-files = ["README.md", "seed/entries/local/s/cyfr/1.2.6/skills/builder/references/reagent-guide.md"]
+files = ["README.md", "seed/entries/local/s/cyfr/1.2.7/skills/builder/references/reagent-guide.md"]
 bad = False
 for path in files:
     data = open(path, "rb").read()
@@ -491,15 +468,15 @@ others = re.compile(r"graphics cards?(?:'s)?|card'?s? of the (?:home|kernel)'s|(
 none = ["web/prism/app/src/tiles.ts", "web/prism/app/src/thread.ts", "web/prism/app/src/thread-view.ts", "web/prism/app/src/canvas",
         "contracts/catalog/tile.yaml", "contracts/catalog/tiles.yaml", "crates/aqua-core/src/tiles.rs", "crates/aqua-core/src/parse.rs",
         "crates/aqua/src/tiles.rs", "crates/aqua/src/canvas.rs", "crates/canvas/src/scene/kinds.rs",
-        "seed/entries/local/s/cyfr/1.2.6/skills/planner", "seed/entries/local/s/cyfr/1.2.6/skills/canvas"]
+        "seed/entries/local/s/cyfr/1.2.7/skills/planner", "seed/entries/local/s/cyfr/1.2.7/skills/canvas"]
 said = {
-    ("web/prism/app/src/entries.ts", r'''`Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with the signature you pasted, which is checked before anything is sent" : ", unsigned"}. That is the release’s digest. ${words("entry.publish").sentence} Your CYFR asks you to sign for it on a card that says the same. ${PUBLIC[named.charAt(0)]}${to_sign ? "" : " To publish it signed, give your namespace a signing key first, in Settings → Registries."}`'''),
+    ("web/prism/app/src/entries.ts", r'''`Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with the signature you pasted, which is checked before anything is sent" : ", unsigned"}. That is the release’s digest. ${words("entry.publish").sentence} This CYFR asks you to sign for it on a card that says the same. ${PUBLIC[named.charAt(0)]}${to_sign ? "" : " To publish it signed, give your namespace a signing key first, in Settings → Registries."}`'''),
     ("web/prism/app/src/bridge.ts", r'''"cards"'''),
     ("web/prism/app/src/kernel.ts", r'''"cards"'''),
     ("web/prism/app/src/workspace.ts", r'''"1 card waiting"'''),
     ("web/prism/app/src/workspace.ts", r'''`${cardsWait} cards waiting`'''),
     ("web/prism/app/src/unanswered.ts", r'''"It needed your answer to a card and didn’t get one. Ask again, and answer the card."'''),
-    ("web/prism/app/src/workspace.ts", r'''"A card from your CYFR is open."'''),
+    ("web/prism/app/src/workspace.ts", r'''"A card from this CYFR is open."'''),
     ("web/prism/app/src/settings/chats.ts", r'''"can allow a card once"'''),
     ("web/prism/app/src/workspace.ts", r'''` ${waiting} cards waiting.`'''),
 }

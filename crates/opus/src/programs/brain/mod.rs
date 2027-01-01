@@ -45,39 +45,39 @@ use crate::ops::program::Way;
 pub(super) const NO_BRAIN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_no_brain"),
-    "The program is not one Aqua can think with.",
+    "Aqua can't use this program.",
 );
 const OUTDATED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_outdated"),
-    "The program is older than what can be used here. Update it.",
+    "This version of the program is too old. Update it.",
 );
 /// Its file is not there, for the most part. What else keeps it from being
 /// made is no more its person's to wait for.
 const UNRUNNABLE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_unrunnable"),
-    "The program is not installed, or cannot be started here. Install it.",
+    "The program isn't installed, or can't be started here. Install it.",
 );
 const NOT_BEGUN: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("brain_not_begun"),
-    "The program did not take the work it was given.",
+    "The program didn't accept the work it was given.",
 );
 const UNFIT: Refusal = invalid(
     "brain_words_unfit",
-    "The program cannot be told this: a name or a kind of file is none it reads.",
+    "The program can't read this: it doesn't support a name or a type of file in it.",
 );
 const TOO_MANY_TOOLS: Refusal = invalid(
     "brain_tools_too_large",
-    "These are more tools than the program takes.",
+    "These are more tools than the program supports.",
 );
 
 /// A turn cannot provide the input or permission its program asks for.
 pub const PROGRAM_PERMISSION_DENIED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("program_permission_denied"),
-    "The program asked for input or permission that CYFR cannot provide during a turn.",
+    "The program asked for input or permission that it can't get while it answers.",
 );
 
 /// The refusal of whatever is asked of a driver that ended so. It looks at its

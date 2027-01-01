@@ -117,7 +117,7 @@ func TestARestoreBringsBackTheFoldersProgramsKeep(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(volume, keptHome, "0a1b")); err != nil {
 		t.Fatal(err)
 	}
-	keptFile(t, volume, "since/written", "after the snapshot")
+	keptFile(t, volume, "since/written", "after the backup")
 
 	out, err := r.restore(false)
 	if err != nil {
@@ -137,7 +137,7 @@ func TestARestoreBringsBackTheFoldersProgramsKeep(t *testing.T) {
 		t.Errorf("the keeper's record reads %q after the restore", got)
 	}
 	if _, err := os.Lstat(filepath.Join(volume, "since")); !os.IsNotExist(err) {
-		t.Errorf("what was written since the snapshot is still there (%v)", err)
+		t.Errorf("what was written since the backup is still there (%v)", err)
 	}
 	head := func(capabilities string) string {
 		return "run --ulimit core=1:1 --rm --name NAME --label cyfr.restore-write=" + projectName(r.project) +
@@ -149,7 +149,7 @@ func TestARestoreBringsBackTheFoldersProgramsKeep(t *testing.T) {
 		head("--cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add FSETID") + " -i --entrypoint tar" + mount + " -x -f - -C " + keptRoot + " --numeric-owner --same-owner --same-permissions",
 	}
 	if got := slices.DeleteFunc(r.stackWrites(), func(l string) bool { return !strings.Contains(l, "target="+keptRoot) }); !slices.Equal(got, want) {
-		t.Errorf("the folders programs keep were written with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		t.Errorf("the programs' folders were written with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
@@ -163,13 +163,13 @@ func TestABackupWithoutTheRoomStopsNothing(t *testing.T) {
 	keptFile(t, volume, signIn, "token-of-the-program")
 	s.answer("du.out", "4611686018427387904\t/app/data\n4611686018427387904\ttotal\n")
 	out, err := s.backup()
-	if err == nil || !strings.HasPrefix(err.Error(), "The snapshot needs about ") ||
-		!strings.Contains(err.Error(), "and the disk that holds backups/ has ") ||
+	if err == nil || !strings.HasPrefix(err.Error(), "The backup needs about ") ||
+		!strings.Contains(err.Error(), "and that disk has ") ||
 		!strings.Contains(err.Error(), "free; nothing was stopped or changed. Free at least ") ||
 		!strings.Contains(err.Error(), "there and run 'cyfr backup' again") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
-	if !strings.Contains(err.Error(), "(the folders programs keep 4294967296.0 GiB, the storage root 4294967296.0 GiB)") {
+	if !strings.Contains(err.Error(), "(the programs' folders 4294967296.0 GiB, CYFR's data 4294967296.0 GiB)") {
 		t.Errorf("the refusal does not say what each part needs: %v", err)
 	}
 	s.nothingStopped()
@@ -203,7 +203,7 @@ func TestTheReadsOfTheFoldersProgramsKeepMountThemAloneReadOnly(t *testing.T) {
 		head + " --entrypoint tar" + mount + " --sparse --numeric-owner --format=posix -C " + keptRoot + " -cf - .",
 	}
 	if got := s.keptReads(); !slices.Equal(got, want) {
-		t.Errorf("the folders programs keep were read with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		t.Errorf("the programs' folders were read with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
@@ -241,7 +241,7 @@ func longScenario(t *testing.T, home string, late bool) (*updateScenario, string
 
 // tooLong is the refusal of folders holding a name no restore can write
 // back, the person named by the keeper's record.
-const tooLong = `the folders programs keep hold a path too long for a restore to put back, in the kept folder of athanor "athanor-of-the-person"; remove it, or reset that program's folder (Reset folder on its program), then run 'cyfr %s' again`
+const tooLong = `the programs' folders hold a path that is too long to be restored, in the programs' folder of athanor "athanor-of-the-person". Remove it, or choose Reset folder on that program, then run 'cyfr %s' again`
 
 // noPartialSnapshot fails if any snapshot folder is there.
 func (s *updateScenario) noPartialSnapshot() {
@@ -281,7 +281,7 @@ func TestABackupRefusesANameTooLongBeforeTheStop(t *testing.T) {
 func TestABackupRefusesANameTooLongAfterTheStopAndStartsTheStackAgain(t *testing.T) {
 	s, _ := longScenario(t, keptHome, true)
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "backup")) || !strings.Contains(err.Error(), "The stack was started again") {
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "backup")) || !strings.Contains(err.Error(), "CYFR was started again") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
 	s.noPartialSnapshot()
@@ -331,8 +331,8 @@ func TestAPersonsFolderIsToldByItsPlace(t *testing.T) {
 func TestAnUpdateRefusedAfterTheStopStartsTheOldStackAgain(t *testing.T) {
 	s, _ := longScenario(t, keptHome, true)
 	out, err := s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "update")+"; no snapshot directory was made, and nothing was changed") ||
-		!strings.Contains(err.Error(), "The old stack was started again; docker-compose.yml is unchanged") {
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "update")+"; no backup folder was made, and nothing was changed") ||
+		!strings.Contains(err.Error(), "CYFR was started again as it was; docker-compose.yml is unchanged") {
 		t.Fatalf("cyfr update answered %v\n%s", err, out)
 	}
 	if log := s.log(); !slices.Equal(log[len(log)-2:], started("update")) {
@@ -353,7 +353,7 @@ func TestABackupRefusesAVolumeItCannotLookFor(t *testing.T) {
 	s.answer("volume.exit", "1")
 	s.answer("volume.err", "Error response from daemon: the daemon could not be reached\n")
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+projectName(s.project)+"_homes, which holds the folders programs keep, is there (exit status 1); its programs' own lines are in ") ||
+	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+projectName(s.project)+"_homes, which holds the programs' folders, is there (exit status 1); the details are in ") ||
 		!strings.HasSuffix(err.Error(), "; nothing was stopped") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
@@ -375,7 +375,7 @@ func TestARestoreRefusesAVolumeItCannotLookFor(t *testing.T) {
 	r.answer("volume.exit", "1")
 	r.answer("volume.err", "Error response from daemon: the daemon could not be reached\n")
 	out, err := r.restore(false)
-	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+projectName(r.project)+"_homes, which holds the folders programs keep, is there") {
+	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+projectName(r.project)+"_homes, which holds the programs' folders, is there") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if got := read(t, filepath.Join(volume, filepath.FromSlash(signIn))); got != "signed in again since" {
@@ -418,7 +418,7 @@ func TestARoomThatCannotBeMeasuredIsSaidAndTheBackupGoesOn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "cyfr backup could not measure the room the snapshot needs (") || !strings.Contains(out, "so it goes on without that check.") || strings.Contains(out, "a-person-s-folder") || strings.Contains(out, "never ran") {
+	if !strings.Contains(out, "cyfr backup could not measure how much room the backup needs (") || !strings.Contains(out, "so it continues without that check.") || strings.Contains(out, "a-person-s-folder") || strings.Contains(out, "never ran") {
 		t.Errorf("the backup said\n%s", out)
 	}
 	logs, _ := filepath.Glob(filepath.Join(s.project, "backups", "cyfr-backup-*.log"))
@@ -447,7 +447,7 @@ func TestAKeptVolumeNotThereYetIsNeitherMeasuredNorMade(t *testing.T) {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
 	if reads := s.keptReads(); len(reads) != 0 {
-		t.Errorf("the backup ran on the folders programs keep:\n%s", strings.Join(reads, "\n"))
+		t.Errorf("the backup ran on the programs' folders:\n%s", strings.Join(reads, "\n"))
 	}
 	if _, err := os.Lstat(volume); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the kept-homes volume was made (%v)", err)
@@ -490,7 +490,7 @@ func TestARestoreChecksAndMakesAKeptBind(t *testing.T) {
 	r2.addLocusBind(r2.project)
 	before := read(t, filepath.Join(r2.project, databaseAt))
 	out, err := r2.restore(false)
-	if err == nil || !strings.Contains(err.Error(), "the folders programs keep are on the host "+resolvedOr(r2.project)+", which holds the project or the snapshot, so they cannot be emptied and written back") {
+	if err == nil || !strings.Contains(err.Error(), "the programs' folders are in "+resolvedOr(r2.project)+", which also holds CYFR's folder or the backup, so they cannot be emptied and restored") {
 		t.Fatalf("restore over a bind holding the project answered %v\n%s", err, out)
 	}
 	if got := read(t, filepath.Join(r2.project, databaseAt)); got != before {
@@ -569,7 +569,7 @@ func TestARefusalSaysNoAthanorAnEditedRecordChose(t *testing.T) {
 			keptNameMax = len("./" + keptHome + ".disks/" + folder + ".json")
 			keptFile(t, volume, keptHome+folder+"/work/past-the-limit-name", "kept")
 			out, err := s.backup()
-			if err == nil || !strings.Contains(err.Error(), "a path too long for a restore to put back, in a folder the keeper has no record of;") {
+			if err == nil || !strings.Contains(err.Error(), "a path that is too long to be restored, in a folder that CYFR has no record of.") {
 				t.Fatalf("cyfr backup answered %.400v\n%.400s", err, out)
 			}
 			for _, said := range []string{"curl", "RED", "555-0100", "aaaa", "athanor-of-the-person"} {

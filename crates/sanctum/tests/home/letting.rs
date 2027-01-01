@@ -279,11 +279,11 @@ async fn a_persons_other_places_are_told_of_a_device_that_was_let_in() {
     // When it was is a time, which each place says by its own clock.
     assert_eq!(told.asked_at, Some(at));
     let code = shown_code(&alice.device_kid());
-    let says = "Remove it here, and take the passkey that was used off your account.";
+    let says = "Remove the device here, and remove the passkey that was used from your account.";
     let expected = [
         ("Code", &*code),
         ("Calls itself", PHONE),
-        ("Was it not you?", says),
+        ("If it wasn't you", says),
     ];
     assert_eq!(facts, expected);
     for its in [&device, &in_session] {

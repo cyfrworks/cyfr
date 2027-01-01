@@ -330,19 +330,19 @@ const UNCHARGED: Refusal = Refusal::new(
 pub(crate) const OVER_QUOTA: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("storage_quota_reached"),
-    "There is no room left in this person's storage.",
+    "This person's storage is full. Delete what isn't needed, then try again.",
 );
 
 const NOT_THERE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("blob_not_found"),
-    "This is not stored any more.",
+    "This is no longer stored.",
 );
 
 const NO_PIECE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("blob_piece_unknown"),
-    "What is stored ends before that.",
+    "That is past the end of what is stored.",
 );
 
 /// Its bytes are there, and no row says what their pieces hash to: they were
@@ -350,13 +350,13 @@ const NO_PIECE: Refusal = Refusal::new(
 const NOT_IN_PIECES: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("blob_not_in_pieces"),
-    "This is read whole, and not in pieces.",
+    "This can only be read whole, not in pieces.",
 );
 
 const UNREADABLE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("store_unavailable"),
-    "The home could not read that just now.",
+    "This CYFR couldn't read that right now. Try again in a moment.",
 );
 
 fn read_refusal(why: StoreError) -> Refusal {

@@ -133,13 +133,13 @@ func TestKeptFilesAreNeverUsedToStart(t *testing.T) {
 // overrideSets is compose_override_refused's sentence for a head key a
 // compose file assigns, word for word.
 func overrideSets(file, service, key string) string {
-	return "`" + file + "` sets `" + key + "` in the `" + service + "` service's environment, where it would override how .env says CYFR is reached. Nothing started. Remove `" + key + "` from `" + file + "`; .env alone holds it, and `cyfr access` writes it."
+	return "`" + file + "` sets `" + key + "` in the `" + service + "` service's environment, where it would override how .env says CYFR is reached. Nothing was started. Remove `" + key + "` from `" + file + "`. It belongs only in .env, where `cyfr access` writes it."
 }
 
 // overrideNames is compose_override_refused's sentence for a name
 // written with `$` in a service's environment, word for word.
 func overrideNames(file, service, key string) string {
-	return "`" + file + "` names `" + key + "` in the `" + service + "` service's environment, a name with `$` in it, which cyfr cannot check before Docker Compose reads it. Nothing started. Write the name in `" + file + "` without `$`."
+	return "`" + file + "` names `" + key + "` in the `" + service + "` service's environment, a name with `$` in it, which cyfr cannot check. Nothing was started. Write the name in `" + file + "` without `$`."
 }
 
 // Provenance, before anything is flattened: a head key in CYFR's own

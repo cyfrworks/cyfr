@@ -166,7 +166,8 @@ opens
 until_so app >/dev/null
 grep -qx 'Threads:[[:space:]]*2' "/proc/$(page)/status" || fails "nothing of it goes on"
 until_so eval '! app >/dev/null'
-grep -qF 'The web engine doesn’t use one here.' "$said" || fails "it does not say why"
+# What says why outlives the app.
+until_so grep -qF 'The web engine doesn’t use one here.' "$said"
 alone
 closes
 echo "proved"

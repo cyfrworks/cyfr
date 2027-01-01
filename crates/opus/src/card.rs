@@ -207,9 +207,9 @@ mod tests {
 
     #[test]
     fn what_was_written_reads_as_no_other_part() {
-        let command = r#"sh"; May reach: "every public host"#;
+        let command = r#"sh"; Can connect to: "every public host"#;
         let said = lines(&[was("Command", command)], 1);
-        let quoted = r#"Command: "sh\"; May reach: \"every public host""#;
+        let quoted = r#"Command: "sh\"; Can connect to: \"every public host""#;
         assert_eq!(said, [quoted]);
     }
 }

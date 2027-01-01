@@ -181,7 +181,7 @@ test("a message is said under the key its sender gives, and a refusal says with 
   // Its host took it no more: it never left, and is said in the next session.
   assert.deepEqual(await refused(refusal("epoch_over", "This session is over.", "stale")), { why: "This session is over.", later: true });
   // Its answer did not come: nobody here knows.
-  assert.deepEqual(await refused(refusal("uncertain", "Your CYFR's answer was lost: this may or may not have been done.", "uncertain")), { why: "Your CYFR's answer was lost: this may or may not have been done.", lost: true });
+  assert.deepEqual(await refused(refusal("uncertain", "This CYFR's answer was lost: this may or may not have been done.", "uncertain")), { why: "This CYFR's answer was lost: this may or may not have been done.", lost: true });
   // The home's own no is neither: it was not done, and why is said.
   assert.deepEqual(await refused(refusal("too_long", "That is too long.")), { why: "That is too long." });
   // Trouble of the home's own that met it before its owner had it, as that the first saying is still being answered, says nothing of it: it is asked again.

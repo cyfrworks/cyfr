@@ -342,6 +342,19 @@ export function painted(): void {
   for (const run of due) run(performance.now());
 }
 
+/** `element` is scrolled, and the screen is drawn of it. Nothing of it is measured as that is told: WebKit would hold no line in it from then on. */
+export function scrolled(element: Page): void {
+  const own = ["scrollTop", "scrollHeight", "clientHeight"].map((name) => [name, Object.getOwnPropertyDescriptor(element, name)] as const);
+  let measured: string | undefined;
+  for (const [name, is] of own) {
+    Object.defineProperty(element, name, { configurable: true, get: () => ((measured ??= name), is?.get ? is.get.call(element) : is?.value), set: (to) => (is?.set ? is.set.call(element, to) : is && (is.value = to)) });
+  }
+  element.dispatch("scroll");
+  for (const [name, is] of own) is ? Object.defineProperty(element, name, is) : delete (element as unknown as Record<string, unknown>)[name];
+  if (measured) throw new Error(`its ${measured} is read as its scroll is told`);
+  painted();
+}
+
 /** Makes `document` one of these, in a window that is listened to as one of them is, and returns its body. */
 export function page(): Page {
   const [body, defaultView, itself] = [new Page("body"), new Page("window"), new Page("document")];

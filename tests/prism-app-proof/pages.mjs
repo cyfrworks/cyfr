@@ -36,9 +36,9 @@ export const SAYS = {
   all: "Your CYFRs",
   /** What is at the head of the strip, by which its person goes to another. */
   named: (host) => `${host}, your CYFRs`,
-  live: (host) => `Live · ${host}`,
+  live: (host) => `Connected · ${host}`,
   locked: (host) => `Locked · ${host}`,
-  keyless: "Add a model key so your Aqua can reply",
+  keyless: "Add an API key so your Aqua can reply",
   carries: (name) => `Take ${name} off`,
   sent: (name) => `${name},`,
   // Cards, by what they ask, and what is said of one that was signed.
@@ -47,7 +47,7 @@ export const SAYS = {
   request: "Send a request",
   store: "Store this credential",
   stored: "Stored",
-  notDone: "That was not done",
+  notDone: "That wasn’t done",
   // What a home says that did not do in time what was asked of it.
   tooSlow: "That took too long.",
   // Notices of what CYFR asks or says itself, which say no more than this.
@@ -155,9 +155,9 @@ export function pages(desk) {
     },
 
     looksAtSettings: () => presses("Settings"),
-    /** Fills in the form for the credential `name`, and sends it. What leads there is called `by`. */
-    async asksToStore(name, secret, by = "Add a credential") {
-      await presses(by);
+    /** Fills in the form for the credential `name`, and sends it. */
+    async asksToStore(name, secret) {
+      await presses("Add a credential");
       await desk.types("entry", "Name", name);
       await desk.types("password text", "Secret", secret);
       await desk.types("entry", "Hosts it may be sent to", "api.openai.com");

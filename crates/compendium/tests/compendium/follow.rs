@@ -544,7 +544,7 @@ async fn an_athanor_that_was_given_up_on_shuts_that_opening_and_catches_up_at_th
     assert_eq!(open.follows().await, Err(gave_up.clone()));
     assert_eq!(
         gave_up.to_string(),
-        format!("compendium.fill could not bring this release to {hers}: why: No.")
+        format!("compendium.fill couldn't bring this release to {hers}: why: No.")
     );
     // What she was owed as her athanor was made, and what this opening owed.
     let parked = open.sanctum.store().parked().await.unwrap();

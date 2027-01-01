@@ -2117,8 +2117,9 @@ impl Surface {
         acts
     }
 
-    /// Nobody can sign any more, since the device or its key is locked. A
-    /// decision is over by that and nothing is signed: its card is shown again.
+    /// Nobody can sign any more, since the device or its key is locked or the
+    /// program ends. A decision is over by that and nothing is signed: its card
+    /// is shown again.
     pub fn undecided(&mut self, now: Steady) -> Vec<Act> {
         let decides = |shown: &mut Shown| matches!(shown.stage, Stage::Deciding(_));
         let Some(shown) = self.shown.take_if(decides) else {
@@ -2349,7 +2350,7 @@ fn unattended(error: PresenceError, origin: &str) -> GateRejection {
         ),
         PresenceError::LockedOut => (
             "locked_out",
-            "Too many tries. Your computer takes no more for now. Nothing was signed.",
+            "Too many tries. Your computer won’t take any more for now. Nothing was signed.",
         ),
         // No browser has the way of a private link.
         PresenceError::Unavailable if !is_browsed => (
@@ -2360,7 +2361,7 @@ fn unattended(error: PresenceError, origin: &str) -> GateRejection {
         PresenceError::Unavailable => (
             "no_presence",
             "This computer has no way to ask if it’s you. Nothing was signed. \
-             Open this CYFR in your browser and do it there.",
+             Open this CYFR in your browser and start it there.",
         ),
     };
     refused(Class::Unavailable, reason, message)

@@ -26,7 +26,7 @@ use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use prima::placement::Placement;
 use prima::teller::{Binding, Envelope, SessionOwner};
-use prima::words::{is_unseen, shortened};
+use prima::words::{self, is_unseen, shortened};
 use prima::{
     Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, HomeId, OpDecl, OpName,
     Operation, PersonId, Reason, Refusal, ShareId, Stage, StandingId,
@@ -48,12 +48,12 @@ use crate::{Admitted, Core};
 const UNSIGNED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("signature_missing"),
-    "This is confirmed with a signature, and none came.",
+    "This has to be confirmed, and it wasn't.",
 );
 const NO_SESSION: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("confirmation_needs_session"),
-    "Sign in to this home to confirm this.",
+    "Sign in to this CYFR to confirm this.",
 );
 
 /// What a guarded call is about to do: one for each kind of line.
@@ -452,7 +452,7 @@ impl Fact {
 }
 
 /// What is said behind a text that is spelled otherwise than it is shown.
-const OTHERWISE: &str = " (in another spelling, …";
+const OTHERWISE: &str = " (spelled differently than shown, …";
 
 /// `text` as a card shows it, whoever wrote it: in the usual spelling of its
 /// letters (NFC), with what nobody would see in it spelled out, as `\u{a}` for
@@ -589,7 +589,7 @@ impl Allowed {
 const RAN_OUT: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("account_ran_out"),
-    "The account's sign-in ran out before this was sent. Try again.",
+    "The account's sign-in expired before this was sent. Try again.",
 );
 
 /// A credential as it was last entered or narrowed: one that was since is
@@ -779,6 +779,8 @@ pub struct Program {
 /// A credential that is attached to a program's requests to one provider.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ProgramKey {
+    /// What its card calls the provider.
+    pub provider: &'static str,
     pub entry: EntryId,
     /// The provider's base address, as its person was shown it. It is attached
     /// to nothing that is not there or below it.
@@ -795,6 +797,9 @@ pub struct ProgramKey {
 pub struct ProviderAsk {
     pub method: Method,
     pub path: &'static str,
+    /// Whether it asks a model. Whatever else a program asks is beside that, and a key
+    /// for nothing but it is of no use.
+    pub is_of_model: bool,
 }
 
 impl ProviderAsk {
@@ -816,9 +821,11 @@ impl fmt::Debug for ProgramKey {
     }
 }
 
-/// One field of one credential.
+/// A variable of a program's environment that holds one field of one credential.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryField {
+    /// What the variable is called.
+    pub variable: String,
     pub entry: EntryId,
     /// The field as it was named. Of a credential that has one value it need
     /// not be.
@@ -826,10 +833,12 @@ pub struct EntryField {
 }
 
 impl EntryField {
-    /// The field that is shown: where none was named, the one that whatever is
-    /// no bundle is disclosed by.
+    /// What whatever is no bundle is disclosed by.
+    pub(crate) const UNNAMED: &str = "value";
+
+    /// The field that is shown: where none was named, that one.
     pub fn field(&self) -> &str {
-        self.named.as_deref().unwrap_or("value")
+        self.named.as_deref().unwrap_or(Self::UNNAMED)
     }
 }
 
@@ -852,6 +861,30 @@ impl fmt::Debug for Program {
 pub enum Definition {
     ToolServer(ToolServer),
     Program(Program),
+}
+
+impl Definition {
+    pub(crate) fn defined(&self) -> Defined<'_> {
+        match self {
+            Self::ToolServer(it) => Defined::ToolServer(&it.name),
+            Self::Program(it) => Defined::Program(&it.server),
+        }
+    }
+
+    /// Who asks by what was signed for with it.
+    pub(crate) fn caller(&self) -> Digest {
+        let (Self::ToolServer(ToolServer { definition, .. })
+        | Self::Program(Program { definition, .. })) = self;
+        self.defined().caller(definition)
+    }
+
+    /// What kind of thing it is, as its person reads that, and what they call it.
+    pub(crate) fn called(&self) -> (&'static str, &str) {
+        match self {
+            Self::ToolServer(it) => ("Tool server", &it.name),
+            Self::Program(it) => ("Program", &it.name),
+        }
+    }
 }
 
 /// The same by what its owner keeps it by, whatever its definition is.
@@ -880,11 +913,11 @@ impl Defined<'_> {
         }
     }
 
-    /// What a program is known as that an answer names by `word`, or none for another
-    /// thing.
-    pub(crate) fn program_of(word: &str) -> Option<&str> {
-        let (family, server) = word.split_once(':')?;
-        (family == Defined::Program("").family()).then_some(server)
+    /// What an answer names by `word`, if that is one of these.
+    pub(crate) fn of(word: &str) -> Option<Defined<'_>> {
+        let (family, its) = word.split_once(':')?;
+        let each = [Defined::ToolServer(its), Defined::Program(its)];
+        each.into_iter().find(|it| it.family() == family)
     }
 
     /// Who asks by such an answer: this at the definition `digest`, and no
@@ -924,6 +957,30 @@ pub(crate) enum Says {
     NameAndId(String),
     /// Each by itself.
     Each(Vec<String>),
+}
+
+/// One thing of several that a card says under one label: what it is called there,
+/// and what it `says` of it.
+pub fn one_of_several(called: &str, says: &str) -> String {
+    format!("{called}: {says}")
+}
+
+/// What a card says of the credential that something is shown, which is `called`
+/// so there: which field of it, where one is named. A signature gives a program
+/// what its card said in these very words, and nothing else (`Cards::define`).
+pub fn credential_shown(called: &str, field: Option<&str>) -> String {
+    match field {
+        None => format!("credential {called}"),
+        Some(field) => {
+            let field = words::in_words(&field.into());
+            format!("field {field} of credential {called}")
+        }
+    }
+}
+
+/// The same of one that is attached to what goes to `url` and below it.
+pub fn credential_sent(called: &str, url: &str) -> String {
+    format!("credential {called}, sent to {url}")
 }
 
 /// Something a card shows of a change that no argument of the call spells:
@@ -1017,6 +1074,7 @@ pub(crate) fn preview(
     let mut labels = Vec::new();
     let words = Words {
         labels: decl.labels,
+        worded: decl.worded,
         as_written: decl.as_written,
         called,
         said: first.iter().map(|it| it.name).collect(),
@@ -1075,12 +1133,23 @@ fn said(value: &Value) -> Option<String> {
     }
 }
 
+/// `value`, which is one of a few or a list of some, in the `words` for each.
+fn in_words(words: &[(&str, &str)], value: &Value) -> Value {
+    if let Some(items) = value.as_list() {
+        return Value::List(items.iter().map(|it| in_words(words, it)).collect());
+    }
+    let said = words.iter().find(|(of, _)| value.as_text() == Some(of));
+    said.map_or_else(|| value.clone(), |(_, said)| (*said).into())
+}
+
 /// What a card says the arguments of its call in.
 struct Words<'a> {
     /// The catalog's label of each argument, and of what one holds by its path:
     /// `destination.paths`.
     labels: &'a [(&'static str, &'static str)],
-    /// What is said as JSON writes it, by its path.
+    /// The words for each value of what is one of a few, by its path.
+    worded: &'a [(&'static str, &'static [(&'static str, &'static str)])],
+    /// What is its caller's own and said whole, by its path.
     as_written: &'a [&'static str],
     called: &'a Called,
     /// What the owner of the thing says itself, by what its detail is named.
@@ -1103,7 +1172,10 @@ impl Words<'_> {
             Some(Says::Each(each)) => {
                 Value::List(each.iter().map(|it| it.as_str().into()).collect())
             }
-            None => value.clone(),
+            None => match self.worded.iter().find(|(of, _)| *of == path) {
+                Some((_, words)) => in_words(words, value),
+                None => value.clone(),
+            },
         })
     }
 
@@ -1159,7 +1231,7 @@ impl Words<'_> {
             }
             // An item that is no line of its own is shown as it is written.
             Value::List(items) => {
-                let line = |item: &Value| said(item).unwrap_or_else(|| json::write(item));
+                let line = |item: &Value| said(item).unwrap_or_else(|| words::in_words(item));
                 Detail::List(items.iter().map(line).collect())
             }
             Value::Text(_) | Value::Bool(_) | Value::Integer(_) | Value::Float(_) => {
@@ -1172,7 +1244,7 @@ impl Words<'_> {
 }
 
 /// Shows `value`, which stands `at`, as it is written: every member under its name
-/// after what holds it, and whatever holds no other as JSON writes it, so that
+/// after what holds it, and whatever holds no other in words, so that
 /// nothing at all, an empty one, a yes and the text of one each read as what
 /// they are. Two that a card could not tell apart have one name in its preview,
 /// which does not read.
@@ -1185,19 +1257,13 @@ fn written(
     let members = value.as_object().map(|members| members.iter());
     let mut members = members.into_iter().flatten().peekable();
     if members.peek().is_none() {
-        details.insert(at.name(), Detail::Text(json::write(value)));
+        details.insert(at.name(), Detail::Text(words::in_words(value)));
         labels.push((at.name(), at.label.clone()));
     }
     for (member, value) in members {
-        let is_plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-');
-        let name = if !member.is_empty() && member.bytes().all(is_plain) {
-            member.to_owned()
-        } else {
-            json::write(&member.into())
-        };
         let held = At {
             path: format!("{}.{member}", at.path),
-            label: format!("{}: {name}", at.label),
+            label: format!("{}: {}", at.label, words::named(member)),
         };
         written(&held, value, details, labels);
     }
@@ -1214,12 +1280,16 @@ impl At {
 /// sign for what they cannot see.
 pub(crate) fn unshowable(why: &Unconfirmable) -> Refusal {
     let message = match why {
-        Unconfirmable::TooLong(_) => "This is too long to be shown before it is confirmed.",
-        Unconfirmable::NotShown(_) => "This holds characters that cannot be shown.",
+        Unconfirmable::TooLong(_) => {
+            "This is too long to show on a card, so it can't be confirmed."
+        }
+        Unconfirmable::NotShown(_) => "This contains characters that can't be shown.",
         Unconfirmable::Invalid(_)
         | Unconfirmable::InvalidRpId
         | Unconfirmable::PreviewMismatch
-        | Unconfirmable::SecretInPreview => "This cannot be shown before it is confirmed.",
+        | Unconfirmable::SecretInPreview => {
+            "This can't be shown on a card, so it can't be confirmed."
+        }
     };
     Refusal::new(
         Class::InvalidArgument,
@@ -1885,7 +1955,7 @@ fn registry_asker<'x, O: Operation>(
     const NOT_ITS_PERSON: Refusal = Refusal::new(
         Class::Forbidden,
         Reason::new("registry_not_its_person"),
-        "Only its person can do this.",
+        "Only the person it belongs to can do this.",
     );
     let owner = call.enter(tx)?;
     let leave = call.goes_with();
@@ -2116,7 +2186,10 @@ mod tests {
             assert_eq!(one, usual);
             let digest = Digest::of(other.as_bytes()).to_string();
             let end = &digest[digest.len() - 12..];
-            assert_eq!(two, format!("{usual} (in another spelling, …{end})"));
+            assert_eq!(
+                two,
+                format!("{usual} (spelled differently than shown, …{end})")
+            );
             // Whoever calls something as that reads is told from it.
             assert_ne!(spelled(&two), two);
         }

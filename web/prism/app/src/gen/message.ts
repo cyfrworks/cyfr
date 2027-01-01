@@ -12,7 +12,7 @@ export interface MessageAttachmentArgs {
 }
 export type MessageAttachmentAnswer = { piece: { base64: string; media_type: string; name: string; next?: Bytes; size: Bytes } };
 
-/** Send words, attachments, or both to a thread. In your own, your Aqua answers. */
+/** Send a message, attachments, or both to a thread. In your own, your Aqua answers. */
 export interface MessageSendArgs {
   aside?: boolean;
   attachments?: Array<Attachment>;
@@ -70,12 +70,12 @@ export const operations = {
     "replay": "keyed",
     "words": {
       "labels": {
-        "aside": "To your Aqua alone",
-        "attachments": "Attached",
+        "aside": "Only to your Aqua",
+        "attachments": "Attachments",
         "body": "Message",
         "pointing": "Pointing at",
         "thread": "Thread",
-        "zone": "Your clock"
+        "zone": "Time zone"
       },
       "sentence": "Write a message, attach a file, or do both.",
       "title": "Send a message"

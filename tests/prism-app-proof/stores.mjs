@@ -10,13 +10,12 @@ import { pages, SAYS } from "./pages.mjs";
  * Has it stored: asked for, signed for, and said to be done. A home gives each
  * change a quarter of a second, which one whose processors are emulated may
  * not keep to the first time. There its person does it again, as they are told.
- * It is the first thing they do there, which the page before them leads to.
  */
 export async function stores(desk, name, secret, said) {
   const app = pages(desk);
   const ends = new RegExp(`^heading: (${SAYS.stored}|${SAYS.notDone})$`, "m");
   for (let tries = 1; ; tries++) {
-    await app.asksToStore(name, secret, "Add a key");
+    await app.asksToStore(name, secret);
     await app.signs();
     await desk.isThere();
     const [, how] = await until("how it ended", async () => ends.exec(await desk.shows()));

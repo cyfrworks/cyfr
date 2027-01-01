@@ -74,12 +74,12 @@ const MAX_INTENTS: usize = 16;
 const UNPROVEN: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("device_unproven"),
-    "The device has not proven its key on this connection",
+    "The device hasn't proven its key on this connection",
 );
 const NO_CARD: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("confirmation_unreadable"),
-    "That is no confirmation.",
+    "That isn't a confirmation.",
 );
 
 /// Where a device's channel reached the home, and by what.

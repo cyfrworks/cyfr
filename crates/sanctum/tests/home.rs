@@ -20,6 +20,7 @@ use std::task::{Context, Poll, Waker};
 use arca::testkit::{Clock, opening_in};
 use arca::{AthanorRead, Delivery, DomainSpec, Head, Lane, ScopedRead};
 use prima::chat::Platform;
+use prima::confirm::Detail;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
 use prima::op::{
@@ -35,7 +36,8 @@ use prima::{
     StandingId, Stream, ThreadRef, TurnId,
 };
 use sanctum::cards::{
-    Checked, Code, Defining, Definition, Fact, FactKind, Line, LineKind, Program, To, ToolVersion,
+    Also, Checked, Code, Defined, Defining, Definition, Fact, FactKind, Line, LineKind, To,
+    ToolVersion, credential_sent, credential_shown, one_of_several,
 };
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
 use sanctum::ops::{
@@ -46,10 +48,10 @@ use sanctum::testing::{
     self, Account, AllowGate, Directory, FakeCustody, LiveGate, Parts, Rights, alice, bob,
 };
 use sanctum::{
-    Admitted, Attach, BegunBy, Caller, Definitions, Dispatch, EntryFacts, Event, Execution,
-    ExecutionFences, Foundation, Freshness, Gate, Handlers, Outcome, Paired, Place, RawCall,
-    RawSubject, Repeat, RunClaim, Sanctum, Session, SessionToken, SignInAnswer, Source, Subscribe,
-    Subscription, ToolFacts, ToolProxy, TurnClaim, Writer, Written,
+    Admitted, Attach, BegunBy, Caller, Credentials, Definitions, Dispatch, EntryFacts, Event,
+    Execution, ExecutionFences, Foundation, Freshness, Gate, Handlers, Outcome, Paired, Place,
+    RawCall, RawSubject, Repeat, RunClaim, Sanctum, Session, SessionToken, SignInAnswer, Source,
+    Subscribe, Subscription, ToolFacts, ToolProxy, TurnClaim, Writer, Written,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -121,7 +123,7 @@ const REAGENT: &str = "r:local.http:2.0.4";
 /// The same, whichever version of it.
 const TOOL: &str = "r:local.http";
 /// What a card says beside what is always allowed to it.
-const VERSIONS: &str = "In every version of r:local.http that you use from the same maker";
+const VERSIONS: &str = "Every version of r:local.http you use from the same maker";
 /// What a test's teller seals a secret into.
 const SEALED: &str = "sealed-by-the-teller";
 
@@ -171,6 +173,7 @@ const fn declared(
         recorded: true,
         resource,
         labels: &[],
+        worded: &[],
         as_written: &[],
         whether: &[],
         summary: "",
@@ -333,7 +336,7 @@ struct Open {
     /// What began whatever asks from here on, where a test says.
     begun_by: Arc<Mutex<Option<BegunBy>>>,
     /// Each program that a test has its person sign for, by what it is known as.
-    programs: Arc<Mutex<BTreeMap<String, Program>>>,
+    signed: Arc<Mutex<BTreeMap<(bool, String), Definition>>>,
     /// What each schedule, webhook and feed that a test names is called.
     called: Arc<Mutex<BTreeMap<StandingId, String>>>,
 }
@@ -371,24 +374,79 @@ impl ExecutionFences for Open {
     }
 }
 
+/// What the owner of a program says on its card of what it is given, in Sanctum's
+/// own words for that.
+fn of_a_program(args: &Value, named: &dyn Fn(EntryId) -> String) -> Vec<Also> {
+    let called = |of: &Value| named(EntryId::parse(of["entry"].as_str().unwrap()).unwrap());
+    let listed = |name: &'static str, label: &'static str, said: &dyn Fn(&Value) -> String| {
+        let items = args[name].as_array().into_iter().flatten().map(said);
+        let value = Detail::List(items.collect());
+        Also { name, label, value }
+    };
+    let variable = |it: &Value| {
+        let (name, shown) = (it["name"].as_str().unwrap(), &it["is"]["credential"]);
+        let says = credential_shown(&called(shown), shown["field"].as_str());
+        one_of_several(name, &says)
+    };
+    let key = |it: &Value| {
+        let says = credential_sent(&called(it), it["url"].as_str().unwrap());
+        one_of_several(it["provider"].as_str().unwrap(), &says)
+    };
+    let lists = [
+        listed("environment", "Environment variables", &variable),
+        listed("keys", "Provider keys", &key),
+    ];
+    let is_any = |also: &Also| matches!(&also.value, Detail::List(items) if !items.is_empty());
+    lists.into_iter().filter(is_any).collect()
+}
+
+/// The same of a tool server.
+fn of_a_server(args: &Value, named: &dyn Fn(EntryId) -> String) -> Vec<Also> {
+    let says = |name, label, value: String| Also {
+        name,
+        label,
+        value: Detail::Text(value),
+    };
+    let at = &args["at"]["url"];
+    let url = at["url"]
+        .as_str()
+        .map(|url| says("at", "Address", url.to_owned()));
+    let entry = at["attached"]["entry"].as_str();
+    let entry = entry.map(|it| named(EntryId::parse(it).unwrap()));
+    let entry = entry.map(|it| says("at_entry", "Credential", it));
+    url.into_iter().chain(entry).collect()
+}
+
 impl Definitions for Open {
     fn shows(
         &self,
         _rows: &AthanorRead<'_, '_>,
-        _operation: &OpName,
-        _args: &str,
-        _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
-        _fits: &dyn Fn(&Definition) -> Result<Vec<String>, Refusal>,
+        operation: &OpName,
+        args: &str,
+        credentials: &Credentials<'_>,
     ) -> Result<Defining, Refusal> {
-        Ok(Defining::default())
+        let args: Value = serde_json::from_str(args).unwrap();
+        let first = match operation.as_str() {
+            "program.create" => of_a_program(&args, credentials.named),
+            "toolserver.create" => of_a_server(&args, credentials.named),
+            _ => Vec::new(),
+        };
+        Ok(Defining {
+            first,
+            ..Defining::default()
+        })
     }
 
-    fn program(
+    fn signed(
         &self,
         _rows: &AthanorRead<'_, '_>,
-        server: &str,
-    ) -> Result<Option<Program>, Refusal> {
-        Ok(self.programs.lock().unwrap().get(server).cloned())
+        named: Defined<'_>,
+    ) -> Result<Option<Definition>, Refusal> {
+        let named = match named {
+            Defined::ToolServer(name) => (false, name.to_owned()),
+            Defined::Program(server) => (true, server.to_owned()),
+        };
+        Ok(self.signed.lock().unwrap().get(&named).cloned())
     }
 
     fn called(
@@ -1617,7 +1675,7 @@ async fn a_credential_is_stored_once_its_person_signed_for_it() {
     assert_eq!(facts[at("On").unwrap()].1, on);
     assert!(at("Name") < at("On"), "{facts:?}");
     assert_eq!(
-        at("Fingerprint of the limits sealed with this secret"),
+        at("Fingerprint of what this secret is limited to"),
         Some(facts.len() - 1),
         "{facts:?}"
     );
@@ -1768,7 +1826,7 @@ async fn a_confirmation_waits_only_so_long_and_a_cancelled_one_confirms_nothing(
                 (too_late.class, too_late.reason.as_str()),
                 (Class::Conflict, "card_settled")
             );
-            assert!(too_late.message.contains("expired"), "{too_late}");
+            assert!(too_late.message.contains("timed out"), "{too_late}");
             assert_eq!(home.owed(), ended);
         }
         late = asked(home.put(&me, raw(args.clone())).await);
@@ -1806,7 +1864,7 @@ async fn a_chat_is_paired_by_the_one_code_its_person_was_shown() {
     // What is signed for says, by the chat app's own name, who else reads
     // what is said there.
     let shown = home.card(&me, card).await;
-    assert_eq!(shown.title, "Pair a chat");
+    assert_eq!(shown.title, "Connect a chat");
     let sentence = shown.sentence.unwrap();
     assert!(
         sentence.contains("can talk to your Aqua as you"),
@@ -2111,10 +2169,10 @@ async fn a_line_is_asked_once_and_answered_by_its_person() {
         ("Asked by", REAGENT),
         ("Address", "example.com"),
         (
-            "Always allows",
-            "Reach example.com over https, for GET requests",
+            "Always allow covers",
+            "Send GET requests to example.com over https",
         ),
-        ("Always means", VERSIONS),
+        ("Always allow counts for", VERSIONS),
     ];
     assert_eq!(facts, asked);
     let ends = home.sanctum.store().now().0 + 5 * MINUTE_MS;
@@ -2135,7 +2193,7 @@ async fn a_line_is_asked_once_and_answered_by_its_person() {
         (later.class, later.reason.as_str()),
         (Class::Conflict, "card_settled")
     );
-    assert!(later.message.contains("allow_once"), "{later}");
+    assert!(later.message.contains("allowed once"), "{later}");
     // Allowed, once.
     assert!(matches!(home.checks(line(1)).await, Checked::Allowed(_)));
     assert_eq!(refused(home.checks(line(1)).await), "line_denied");
@@ -2332,9 +2390,7 @@ async fn a_credential_bound_to_less_than_a_manifest_asks_for_fits_what_it_covers
             panic!("a key that only writes was used to read")
         };
         let said = format!(
-            "No credential here fits this request. It needs one for GET at {at}, sent as \
-             authorization: Bearer {{}}. Add one under Credentials in Settings, or replace yours \
-             there."
+            "No credential you can use fits this request. It needs one for GET at {at}, sent as authorization: Bearer {{}}. Add one under Settings → Credentials, or replace yours there."
         );
         assert_eq!(why.message, said);
     }
@@ -3478,7 +3534,7 @@ async fn a_credentials_card_shows_what_its_secret_is_bound_to() {
     let bound = |card: &Card| {
         let facts = card.facts.iter();
         let fact =
-            facts.filter(|fact| fact.label == "Fingerprint of the limits sealed with this secret");
+            facts.filter(|fact| fact.label == "Fingerprint of what this secret is limited to");
         let said: Vec<_> = fact.map(|fact| fact.value.clone()).collect();
         assert_eq!(said.len(), 1, "{:?}", card.facts);
         said[0].clone()

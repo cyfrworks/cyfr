@@ -97,6 +97,12 @@ export function titleOf(program: Program, all: readonly Program[]): string {
   const isOnly = all.every((one) => one.program === program.program || makersTitle(one) !== title);
   return isOnly || title === program.program ? title : `${title} (${program.program})`;
 }
+/** What the person's program `name` is called in a sentence: what its maker calls it, or else what they do, between marks. */
+export async function calledOf({ kernel }: Pick<Ground, "kernel">, name: string): Promise<string> {
+  const all = await kernel.call("program.list", {}).then(({ programs }) => programs.programs, () => []);
+  const program = all.find(({ program }) => program === name);
+  return program && isAquas(program) && knownOf(program.command) ? titleOf(program, all) : quoted(name);
+}
 /** The one of `programs` that is `known`, where an Aqua may use it. */
 export const thereOf = (known: Known, programs: readonly Program[]): Program | undefined => programs.find((one) => isAquas(one) && knownOf(one.command) === known);
 /** Why a program is not added by a name that another has by then. */

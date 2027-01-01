@@ -19,6 +19,7 @@ pub(crate) mod run;
 pub(crate) mod session;
 pub(crate) mod shape;
 pub(crate) mod storage;
+pub(crate) mod told;
 pub(crate) mod tools;
 pub(crate) mod unsaid;
 mod url;

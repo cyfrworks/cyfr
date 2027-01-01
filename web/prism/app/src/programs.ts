@@ -15,18 +15,20 @@ import { type Column, type NamedWords, type Picks, type Row, has, named, rows } 
 import type { Size } from "./screen.ts";
 import { type Watched, watched } from "./session.ts";
 import { type Opener, type Sets, setsUp } from "./setup.ts";
-import { type Request, Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
+import { Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
 import { type Step, addable, aquasProgram, away, isAquas, stand, standingsOf, titleOf } from "./standing.ts";
 import { sizeIn } from "./terminal.ts";
 import { type Choice, apart } from "../../shared/src/names.ts";
 
-const AS_OPENAI: readonly Request[] = [["POST", "/responses"], ["POST", "/responses/compact"], ["POST", "/chat/completions"], ["GET", "/models"]];
-/** Where each provider is asked, unless its key is one of another address, where in a request it reads a key (`Provider::placed`), and what a program asks there, past that address (`Provider::asks`). */
-const PROVIDERS: Record<string, { url: string; placement: string; asks: readonly Request[] }> = {
-  anthropic: { url: "https://api.anthropic.com", placement: "x-api-key: {}", asks: [["POST", "/v1/messages"], ["POST", "/v1/messages/count_tokens"], ["GET", "/v1/models"]] },
-  openai: { url: "https://api.openai.com/v1", placement: "authorization: Bearer {}", asks: AS_OPENAI },
-  xai: { url: "https://api.x.ai/v1", placement: "authorization: Bearer {}", asks: AS_OPENAI },
+const AS_OPENAI = ["/responses", "/chat/completions"];
+/** Where each provider is asked, unless its key is one of another address, where in a request it reads a key (`Provider::placed`), and by which paths past that address a model is asked there (`Provider::asks`). */
+const PROVIDERS: Record<string, { name: string; url: string; placement: string; models: readonly string[] }> = {
+  anthropic: { name: "Anthropic", url: "https://api.anthropic.com", placement: "x-api-key: {}", models: ["/v1/messages"] },
+  openai: { name: "OpenAI", url: "https://api.openai.com/v1", placement: "authorization: Bearer {}", models: AS_OPENAI },
+  xai: { name: "xAI", url: "https://api.x.ai/v1", placement: "authorization: Bearer {}", models: AS_OPENAI },
 };
+/** What a provider is called. */
+const providerName = (provider: string): string => PROVIDERS[provider]?.name ?? provider;
 /** What a program is used as and its command, as far as they are filled in. */
 interface Runs {
   way: string;
@@ -85,7 +87,7 @@ const variables = (stored: Stored): Column[] => [
 /** Where the key of a row goes. */
 const urlOf = ({ provider = "", url = "" }: Row) => url.trim() || (PROVIDERS[provider]?.url ?? "");
 const keys = (stored: Stored, runs: Runs): Column[] => [
-  { name: "provider", label: "Provider", options: () => askedBy(runs).providers.map((provider) => [provider, provider]) },
+  { name: "provider", label: "Provider", options: () => askedBy(runs).providers.map((provider) => [provider, providerName(provider)]) },
   {
     name: "entry",
     label: "Credential",
@@ -103,16 +105,16 @@ const keys = (stored: Stored, runs: Runs): Column[] => [
   { name: "url", label: "Its address", like: "the provider's own" },
 ];
 const isSameKey = (one: Row, other: Row) => one.provider === other.provider && one.entry === other.entry && urlOf(one) === urlOf(other);
-/** What is asked of a provider is posted to it. */
+/** A model is asked by what is posted to its provider. */
 const posted = (key: Row) => {
   const its = PROVIDERS[key.provider ?? ""];
-  return { url: urlOf(key), methods: ["POST"], ...(its && { oneOf: its.asks }), as: its?.placement ?? "" };
+  return { url: urlOf(key), methods: ["POST"], ...(its && { oneOf: its.models }), as: its?.placement ?? "" };
 };
 /** Why the driver of a program that `runs` so does not take `key`, or nothing where it does. */
 function untaken({ provider = "" }: Row, runs: Runs): string | undefined {
   const { providers, none } = askedBy(runs);
   if (providers.includes(provider)) return undefined;
-  return none ? `${none} Remove this key.` : `${driverOf(runs.command)} uses a key for ${providers.join(" or ")}, not ${provider}. Choose another provider, or remove this key.`;
+  return none ? `${none} Remove this key.` : `${driverOf(runs.command)} uses a key for ${providers.map(providerName).join(" or ")}, not ${providerName(provider)}. Choose another provider, or remove this key.`;
 }
 
 /** The environment that was filled in, beside the one that `is`. */
@@ -158,7 +160,7 @@ const isSeen = (element: HTMLElement): boolean => {
 };
 
 /** What a program is used as, in words. */
-const WAYS: [NonNullable<Program["way"]>, string][] = [["terminal", "In its terminal"], ["mcp", "A tool server"], ["brain", "The program your Aqua uses"]];
+const WAYS: [NonNullable<Program["way"]>, string][] = [["terminal", "A terminal you open"], ["mcp", "A tool server"], ["brain", "The program your Aqua uses"]];
 /** The programs of this page's person: how each stands and what is next about it, its terminal, and those to add. */
 export function programs(ground: Ground, page: Page): () => void {
   const { kernel } = ground;
@@ -448,7 +450,7 @@ export function programs(ground: Ground, page: Page): () => void {
         // What is said under it is of now, too.
         given.follows();
         if (says !== undefined) throw new Missing(says);
-        if (!entry) throw new Missing(`Choose the credential for ${provider}, or remove the key.`);
+        if (!entry) throw new Missing(`Choose the credential for ${providerName(provider)}, or remove the key.`);
         asked.push({ provider, entry, url: urlOf(key) } as Keys[number]);
       }
       return {
@@ -518,8 +520,8 @@ export function programs(ground: Ground, page: Page): () => void {
       ...(way === undefined ? {} : { used: WAYS.find(([of]) => of === way)?.[1] ?? way }),
       command,
       environment: environment.map(({ name, is }) => `${name} = ${"text" in is ? is.text : `${called(is.credential.entry)}${is.credential.field ? `, ${is.credential.field}` : ""}`}`).join("; ") || "Nothing",
-      keys: keys.map(({ provider, entry, url }) => `${provider}: ${called(entry)}, at ${url}`).join("; ") || "None",
-      folder: "kept" in folder ? `${folder.kept.megabytes} megabytes kept` : "None kept",
+      keys: keys.map(({ provider, entry, url }) => `${providerName(provider)}: ${called(entry)}, at ${url}`).join("; ") || "None",
+      folder: "kept" in folder ? `${folder.kept.megabytes} megabyte${folder.kept.megabytes === 1 ? "" : "s"} kept` : "None kept",
       may_reach: hosts ? hosts.join(", ") || "No host" : "Every public host",
     });
   /** Why nothing is opened over a form that stands open: what its person filled in there is theirs to send or to leave first. */

@@ -99,7 +99,7 @@ export function viewed(page: Page, viewer: Viewer, draws: (me: Me) => Drawn | un
   page.refused = ({ refusal }) => {
     if (refusal.reason !== NOT_THEIRS || drawn === undefined) return false;
     viewer.refused();
-    if (isDoubted) unknown("Your CYFR didn’t say what you may see here.");
+    if (isDoubted) unknown("This CYFR didn’t say what you may see here.");
     else {
       isDoubted = true;
       clears();

@@ -23,9 +23,9 @@ const isPicked = ({ kind, provider }: { kind: string; provider?: string | undefi
 const replaces = (kind: string) => (kind === "oauth" ? "Connect again" : "Replace");
 
 /** What each kind of credential is called. */
-const KINDS = { api_key: "API key", oauth: "Account", oauth_client: "Provider client", bundle: "Bundle of secrets", registry: "Registry login", chat: "Chat bot token", signing: "Signing secret" } as const satisfies Record<EntryKind, string>;
+const KINDS = { api_key: "API key", oauth: "Account you sign in to", oauth_client: "Client at a provider", bundle: "Bundle of secrets", registry: "Registry login", chat: "Chat bot token", signing: "Signing secret" } as const satisfies Record<EntryKind, string>;
 /** How a credential that is not in use stands, in words. */
-const STATES = { suspended: "Suspended", revoked: "Ended" } as const satisfies Record<Exclude<EntryState, "live">, string>;
+const STATES = { suspended: "Suspended", revoked: "Deleted" } as const satisfies Record<Exclude<EntryState, "live">, string>;
 
 /** The kinds that go in requests, each in the one place it says. */
 const PLACED = ["api_key", "oauth", "registry", "chat"];
@@ -73,19 +73,17 @@ function placeOf(address: string): { scheme: string; host: string; port: number;
 }
 export const hostOf = (address: string): string | undefined => placeOf(address)?.host;
 
-/** One kind of request: its method, and its path past the address it is asked at. */
-export type Request = readonly [method: string, past: string];
-/** What is asked with a credential: at `url`, by each of `methods`, and all of it below `path` of that address, where it has to go there for certain. Of `oneOf` it has to go to one at least. */
+/** What is asked with a credential: at `url`, by each of `methods`, and all of it below `path` of that address, where it has to go there for certain. Of `oneOf`, paths past that address, it has to go to one at least. */
 export interface Asked {
   url: string;
   methods: readonly string[];
   path?: string;
-  oneOf?: readonly Request[];
+  oneOf?: readonly string[];
   /** Where in a request it is read. */
   as: string;
 }
 /** Said beside one that was chosen and could not be looked into. */
-export const UNREAD = "Where this one may be sent couldn’t be read. Your CYFR checks it when you send this.";
+export const UNREAD = "Where this one may be sent couldn’t be read. This CYFR checks it when you send this.";
 
 /** Why the credential `is` cannot be used for what is `asked`, or nothing where it can: its home says the same once it is sent. */
 export function misfit({ name: named, destination, placement }: Entry, { url, methods, path, oneOf, as }: Asked): string | undefined {
@@ -101,11 +99,8 @@ export function misfit({ name: named, destination, placement }: Entry, { url, me
   if (paths.length === 0) return undefined;
   const base = to.path.replace(/\/$/, "");
   if (oneOf) {
-    const there = oneOf.filter(([, past]) => paths.some((of) => `${base}${past}/`.startsWith(`${of.replace(/\/$/, "")}/`)));
-    if (there.some(([method]) => (destination.methods as string[]).includes(method))) return undefined;
-    // What is asked along its paths is asked by other methods than it is sent with.
-    if (there.length > 0) return `${name} is sent with ${destination.methods.join(", ")}, and this uses ${[...new Set(there.map(([method]) => method))].join(" and ")}. ${instead}`;
-    return `${name} may only be sent to ${paths.join(", ")}, and a program asks ${to.host} at ${oneOf.map(([, past]) => `${base}${past}`).join(", ")}. ${instead}`;
+    const goes = oneOf.some((past) => paths.some((of) => `${base}${past}/`.startsWith(`${of.replace(/\/$/, "")}/`)));
+    return goes ? undefined : `${name} may only be sent to ${paths.join(", ")}, and a program asks a model of ${to.host} at ${oneOf.map((past) => `${base}${past}`).join(" or ")}. ${instead}`;
   }
   if (path === undefined) return undefined;
   const below = `${base}${path}`;
@@ -231,7 +226,7 @@ export function credentials(ground: Ground, page: Page): void {
         state !== "revoked" && button(replaces(kind), () => fills(page, () => kernel.replace(entry), again)),
         state !== "revoked" && page.act("vault.revoke", { entry }, () => (details.ended(entry), again())),
       ),
-    () => nothingYet("No credentials yet", "A credential lets your Aqua use a service with your key. Nobody is shown the key itself, not even your Aqua.", asks(ground, page, "Add a credential", "secret_form", list)),
+    () => nothingYet("No credentials yet", "A credential lets your Aqua use a service with your key. Nobody can read the key itself unless you allow it.", asks(ground, page, "Add a credential", "secret_form", list)),
     ({ entry, name }) => [entry, name],
   );
   const change = async (entry: string, called: string, again: () => unknown) => {
@@ -242,12 +237,12 @@ export function credentials(ground: Ground, page: Page): void {
     // It was ended since its row was read: what is open for another stays.
     if (state === "revoked") {
       details.ended(entry);
-      page.say(`${quoted(called)} was ended and can no longer be changed.`);
+      page.say(`${quoted(called)} was deleted and can no longer be changed.`);
       return void again();
     }
     const form = page.form(
       "vault.update",
-      [{ name: "name", value: name }, ...(isPicked({ kind, provider }) ? [{ name: "default", kind: "check", label: "Default. It takes the place of any other default for the same hosts", ...(kind === "oauth_client" ? {} : { about: "What you always allowed with another credential may ask again with this one." }), value: first } as const] : []), ...(destination ? [{ name: "hosts", label: "Hosts it may be sent to", about: HOSTS, value: byWords.shown(destination.hosts) }, { name: "paths", kind: "long", label: "Paths, one on each line", about: PATHS, optional: true, value: byLines.shown(destination.paths) } as const] : []), ...(disclosable && kind === "api_key" ? [{ name: "disclosable", kind: "check", label: "Entries may read it", value: true } as const] : [])],
+      [{ name: "name", value: name }, ...(isPicked({ kind, provider }) ? [{ name: "default", kind: "check", label: `Default. It takes the place of any other default ${provider ? `for ${provider}` : "for the same hosts"}`, ...(kind === "oauth_client" ? {} : { about: "What you always allowed with another credential may ask again with this one." }), value: first } as const] : []), ...(destination ? [{ name: "hosts", label: "Hosts it may be sent to", about: HOSTS, value: byWords.shown(destination.hosts) }, { name: "paths", kind: "long", label: "Paths, one on each line", about: PATHS, optional: true, value: byLines.shown(destination.paths) } as const] : []), ...(disclosable && kind === "api_key" ? [{ name: "disclosable", kind: "check", label: "Reagents and programs can read it", value: true } as const] : [])],
       (filled) => {
         const narrowed = destination && { ...destination, hosts: byWords.read(filled.hosts, destination.hosts), paths: byLines.read(filled.paths ?? "", destination.paths) };
         if (narrowed?.paths.length === 0 && destination && destination.paths.length > 0) throw new Missing("One path has to stay. With none, it could be sent anywhere on those hosts.");

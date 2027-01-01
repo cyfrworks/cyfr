@@ -57,7 +57,7 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 		s.edit("Caddyfile", edited)
 		askWith(t, false, strings.NewReader(""))
 		out, err := s.run(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "Caddyfile") || !strings.Contains(err.Error(), "--yes does not answer this question") {
+		if err == nil || !strings.Contains(err.Error(), "Caddyfile") || !strings.Contains(err.Error(), "--yes does not answer that question") {
 			t.Fatalf("update answered %v, want Caddyfile unasked refusal\n%s", err, out)
 		}
 		if !strings.Contains(out, "\n  + line 6: header\n") || strings.Contains(out, "mine") {
@@ -79,7 +79,7 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 		if err != nil {
 			t.Fatalf("accepted update failed: %v\n%s", err, out)
 		}
-		if !strings.Contains(out, "Replace Caddyfile with release 0.9.0's and update this CYFR? (yes/no)") {
+		if !strings.Contains(out, "Replace Caddyfile with release 0.9.0's and update your CYFR? (yes/no)") {
 			t.Errorf("prompt did not name Caddyfile:\n%s", out)
 		}
 		if got := read(t, filepath.Join(s.project, "Caddyfile")); got != newCaddy {
@@ -134,7 +134,7 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 		s.caddyfiles = map[string]string{"0.8.0": "", "0.9.0": newCaddy}
 		askWith(t, false, strings.NewReader(""))
 		out, err := s.run(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "Caddyfile is not the file release 0.8.0 shipped") || !strings.Contains(out, "Release 0.8.0 shipped no Caddyfile, so cyfr update cannot tell whose the one here is.") {
+		if err == nil || !strings.Contains(err.Error(), "Caddyfile is not the one that release 0.8.0 came with") || !strings.Contains(out, "Release 0.8.0 came with no Caddyfile, so cyfr update cannot tell whether the one here is yours.") {
 			t.Fatalf("the update answered %v\n%s", err, out)
 		}
 		s.nothingStopped()
@@ -145,7 +145,7 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 		s.caddyfiles = map[string]string{"0.9.0": ""}
 		askWith(t, false, strings.NewReader(""))
 		out, err := s.run(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "Release 0.9.0's scaffold carries no Caddyfile; the running stack was not touched") {
+		if err == nil || !strings.Contains(err.Error(), "Release 0.9.0 has no Caddyfile; CYFR was not stopped") {
 			t.Fatalf("the update answered %v\n%s", err, out)
 		}
 		s.nothingStopped()
@@ -204,7 +204,7 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 			t.Helper()
 			before := treeOf(t, r.project)
 			out, err := r.restore(true)
-			if err == nil || !strings.Contains(err.Error(), "CYFR's folder holds Caddyfile and the snapshot has none") {
+			if err == nil || !strings.Contains(err.Error(), "CYFR's folder has Caddyfile and the backup has none") {
 				t.Fatalf("cyfr restore answered %v\n%s", err, out)
 			}
 			r.nothingStopped()
@@ -294,7 +294,7 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.lose("Caddyfile") })
 			r.edit(".env.locus", theCaddyfile)
 			r.chmod(".env.locus", r.mode("Caddyfile"))
-			if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "CYFR's folder holds .env.locus and the snapshot has none") {
+			if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "CYFR's folder has .env.locus and the backup has none") {
 				t.Fatalf("cyfr restore answered %v\n%s", err, out)
 			}
 		})
@@ -403,7 +403,7 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 			t.Fatalf("the update laid %q", got)
 		}
 		r.edit("Caddyfile", edited)
-		if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "CYFR's folder holds Caddyfile and the snapshot has none") {
+		if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "CYFR's folder has Caddyfile and the backup has none") {
 			t.Fatalf("cyfr restore answered %v\n%s", err, out)
 		}
 		r.nothingStopped()

@@ -54,24 +54,24 @@ const NOT_FOUND: Refusal = Refusal::new(
 const NOT_REACHED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("tool_server_address_refused"),
-    "The server is at an address CYFR does not send to.",
+    "CYFR doesn't send anything to the server's address.",
 );
 const IN_THE_CLEAR: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("tool_server_in_the_clear"),
-    "Without https, a server is asked only at a private address of a host that this CYFR's \
-     operator listed. Give its https address.",
+    "Without https, CYFR only connects to a server at a private address that an administrator \
+     listed. Use its https address.",
 );
 const NOT_IN_TIME: Refusal = Refusal::new(
     Class::Timeout,
     Reason::new("tool_server_not_asked_in_time"),
-    "The server could not be asked in time.",
+    "The server couldn't be reached in time.",
 );
 /// Whoever sends it has the request, and has not said what came of it.
 const UNHEARD: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("send_uncertain"),
-    "The request may or may not have been sent.",
+    "The request may or may not have been sent. Check before you send it again.",
 );
 
 /// On whose behalf a server is asked something.

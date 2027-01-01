@@ -53,9 +53,9 @@ const DIRECTORY: &str = "https://cyfr.run";
 /// What the person is told as what the host asks can be shown no more: beside
 /// the application, and where there is no window at all.
 const GIVEN_UP: &str = "CYFR’s own window keeps stopping on this computer. \
-     Nothing was answered for you.\n\nTry again, or open your CYFR in a browser.";
+     Nothing was answered for you.\n\nTry again, or open this CYFR in a browser.";
 const NO_WINDOW: &str = "CYFR can’t keep a window open on this computer, so it will close.\n\n\
-     Start it again, or open your CYFR in a browser.";
+     Start it again, or open this CYFR in a browser.";
 /// The same, where the engine was not told what no page may do.
 const NOT_SHUT_IN: &str = if cfg!(windows) {
     "CYFR can’t run its pages safely with the Microsoft Edge WebView2 on this computer, \
@@ -378,11 +378,27 @@ impl Shell {
 
     /// The program ends: its person quit, or was told why there is no window.
     pub fn quit(&self, code: i32) {
-        self.quit.store(true, Ordering::Release);
+        // Whatever the system says from now on meets no decision.
+        self.with(Homes::signs_no_more);
         notice::ends();
         #[cfg(target_os = "linux")]
         self.app.state::<crate::sandbox::Sandbox>().is_well();
-        self.app.exit(code);
+        let ends = move |app: &AppHandle| {
+            app.state::<Self>().quit.store(true, Ordering::Release);
+            app.exit(code);
+        };
+        // Windows leaves a question on the screen whose program is gone. It is
+        // seen to its end first, which takes the thread of the windows.
+        #[cfg(windows)]
+        {
+            let app = self.app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                prism_platform::asks_no_more();
+                ends(&app);
+            });
+        }
+        #[cfg(not(windows))]
+        ends(&self.app);
     }
 
     /// Ends the program, for the one that is in its place now to begin.
@@ -425,7 +441,7 @@ impl Shell {
                 let why = if self.is_not_shut_in.load(Ordering::Acquire) {
                     format!(
                         "{NOT_SHUT_IN}\n\nA newer CYFR may be able to:\n{RELEASES}\n\n\
-                         Until then, open your CYFR in a browser."
+                         Until then, open this CYFR in a browser."
                     )
                 } else {
                     NO_WINDOW.to_owned()

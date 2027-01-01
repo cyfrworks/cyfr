@@ -30,12 +30,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use arca::{AthanorGrant, Lane, ScopedRead, WriteTx};
+use arca::{AthanorGrant, Lane, ScopedRead, StoreError, WriteTx};
 use prima::json;
 use prima::placement::Placement;
 use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
 use sanctum::cards::{self, Also, Confirmed, Defined, Defining};
-use sanctum::{Admitted, Execution, Repeat, ToolFacts};
+use sanctum::{Admitted, Credentials, Execution, Repeat, ToolFacts};
 use tokio::time::Instant;
 
 use crate::card::{Listed, Stands, said, text};
@@ -61,88 +61,88 @@ use rows::{Ask, Definition, Server};
 const NAME_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("server_name_invalid"),
-    "A server is called by lowercase letters, digits and hyphens.",
+    "A server's name has lowercase letters, digits and hyphens.",
 );
 const PATTERN_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("server_tools_invalid"),
-    "Each tool is named whole, or by its beginning with a * behind it.",
+    "Write each tool's full name, or its beginning followed by a *.",
 );
 const HEADER_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("server_header_invalid"),
-    "The credential cannot be sent in that header, or as that is written.",
+    "The credential can't be sent in that header or in that form.",
 );
 const NAME_TAKEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("server_exists"),
-    "You have a server of this name already.",
+    "You already have a server with this name.",
 );
 const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("server_limit"),
-    "You have as many servers as you may. Disconnect one first.",
+    "You have as many servers as you can have. Disconnect one first.",
 );
 const CHANGED_SINCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("server_changed"),
-    "The server was changed meanwhile. Look at it again.",
+    "The server was changed in the meantime. Look at it again.",
 );
 const NO_SERVER: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("server_not_found"),
-    "You have no server of this name.",
+    "You have no server with this name.",
 );
 const NO_TOOL: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("tool_not_offered"),
-    "The server offers no such tool, or not to you.",
+    "The server has no such tool, or you left that tool out.",
 );
 const TOOL_ELSEWHERE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("tool_without_server"),
-    "Say which server's tools you mean, and one of them or those after one.",
+    "Say which server you mean, and either one of its tools or the tools after one.",
 );
 const DECLARED_UNSAID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("tool_declared_unsaid"),
-    "Look at the tool first, and say which declaration of it you mean.",
+    "Look at the tool first, and say which version of it you mean.",
 );
 const TOOL_CHANGED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("tool_changed"),
-    "The tool is no longer as its server declared it. Look at it again.",
+    "The server has changed this tool. Look at it again.",
 );
 const NOT_ASKED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_not_asked"),
-    "The server has not said yet what it offers. Try again shortly.",
+    "The server hasn't said what it offers yet. Try again shortly.",
 );
 const BUSY: Refusal = Refusal::new(
     Class::RateLimited,
     Reason::new("tool_server_busy"),
-    "Several uses of this server are still under way. Wait for one to end.",
+    "This server is still busy with several requests. Wait for one to finish.",
 );
 const GREETED_IN_VAIN: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_forgets"),
-    "The server does not know CYFR from one request to the next.",
+    "The server loses its session with CYFR between requests.",
 );
 const SESSION_OVER: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_session_over"),
-    "The server had ended its session with CYFR, and did not do this. Ask for it again.",
+    "The server had ended its session with CYFR, so this wasn't done. Ask for it again.",
 );
 const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("tool_use_uncertain"),
-    "The server may or may not have done this: its answer was lost.",
+    "The server may or may not have done this: its response was lost.",
 );
 /// It answered, with more than says anything here.
 const UNREAD: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("tool_use_unread"),
-    "The server may or may not have done this: it answered more than CYFR reads.",
+    "The server may or may not have done this: its response was too large to read.",
 );
 
 /// The most servers of one person: a list of them is one answer.
@@ -300,24 +300,36 @@ pub(crate) fn declared(
     }))
 }
 
+/// The server `name` as its person signed for it, if it is given any credential.
+pub(crate) fn signed(
+    rows: &impl ScopedRead,
+    name: &str,
+) -> Result<Option<cards::ToolServer>, StoreError> {
+    let server = rows::server(rows, name)?;
+    Ok(server.map(|it| it.as_signed()).transpose()?.flatten())
+}
+
 /// What a confirmation of a server shows first, and the credential the server
 /// is given. Each tool the change lets in is named whole, apart from those that
 /// were let in before it, and every tool is said where none is named. Of each
-/// part that is another than it was, what it was stands beside it. `lost` says
-/// whether the server is not given its credential any more: one that its person
-/// took back is given again by a change that names it. It is the server they
-/// looked at, and `update` changes no other. What would be refused once they
-/// had signed is refused here, by the same rules: how it is said, an address
-/// that `egress` lets nothing go to, and a credential that it cannot be given,
-/// as `fits` says.
+/// part that is another than it was, what it was stands beside it. A credential
+/// that its person took back is given again by a change that names it
+/// (`Credentials::lost`). It is the server they looked at, and `update` changes
+/// no other. What would be refused once they had signed is refused here, by the
+/// same rules: how it is said, an address that `egress` lets nothing go to, and
+/// a credential that it cannot be given.
 pub(crate) fn shows(
     egress: &EgressPolicy,
     rows: &impl ScopedRead,
     operation: &OpName,
     args: &str,
-    lost: &dyn Fn(&cards::Definition) -> Result<Vec<EntryId>, Refusal>,
-    fits: &dyn Fn(&cards::Definition) -> Result<Vec<String>, Refusal>,
+    credentials: &Credentials<'_>,
 ) -> Result<Option<Defining>, Refusal> {
+    let Credentials {
+        lost,
+        fits,
+        named: credential,
+    } = credentials;
     let named = Listed {
         name: "tools",
         label: "Tool",
@@ -358,7 +370,7 @@ pub(crate) fn shows(
             None => vec![every()],
             Some(patterns) => tools(patterns, &|_| true),
         };
-        shown.extend(place(&args.at));
+        shown.extend(place(&args.at, credential));
         return Ok(Some(gives(&args.at, shown)));
     }
     if *operation != ToolserverUpdate::NAME {
@@ -379,14 +391,17 @@ pub(crate) fn shows(
     if args.tools != was.patterns {
         let was = was.patterns.as_deref();
         let was = was.map_or("Every tool it offered".to_owned(), tools::shortened);
-        shown.push(text("until_now_tools", "Tools until now", &was));
+        shown.push(text("until_now_tools", "Until now: tools", &was));
     }
-    shown.extend(place(&args.at));
+    shown.extend(place(&args.at, credential));
     let ((at, attached), (at_was, attached_was)) = (reached(&args.at), reached(&was.at));
     if at != at_was {
         shown.push(text("until_now_at", at_was.until_now, at_was.named));
     }
-    let (is, before) = (placement(attached), placement(attached_was));
+    let (is, before) = (
+        placement(attached, credential),
+        placement(attached_was, credential),
+    );
     let again = match (attached, attached_was, was.as_signed()?) {
         (Some(now), Some(then), Some(server)) if now.entry == then.entry => {
             !lost(&cards::Definition::ToolServer(server))?.is_empty()
@@ -395,10 +410,10 @@ pub(crate) fn shows(
     };
     if again {
         let before =
-            format!("{before}. You took it back, or changed it, since: this gives it again");
-        shown.push(text("until_now_sent", "Credential until now", &before));
+            format!("{before}. You took it back or changed it since. This gives it again.");
+        shown.push(text("until_now_sent", "Until now: credential", &before));
     } else if is != before {
-        shown.push(text("until_now_sent", "Credential until now", &before));
+        shown.push(text("until_now_sent", "Until now: credential", &before));
     }
     if attached.is_none() && attached_was.is_some() {
         shown.push(text("sent", "Credential", "None"));
@@ -454,7 +469,7 @@ fn reached(at: &At) -> (Reached<'_>, Option<&Attached>) {
         At::Program(program) => {
             let at = Reached {
                 label: "Program",
-                until_now: "Program until now",
+                until_now: "Until now: program",
                 named: program,
             };
             (at, None)
@@ -462,7 +477,7 @@ fn reached(at: &At) -> (Reached<'_>, Option<&Attached>) {
         At::Url(Address { url, attached }) => {
             let at = Reached {
                 label: "Address",
-                until_now: "Address until now",
+                until_now: "Until now: address",
                 named: url,
             };
             (at, attached.as_ref())
@@ -472,7 +487,7 @@ fn reached(at: &At) -> (Reached<'_>, Option<&Attached>) {
 
 /// All that the argument `at` says, each part of it under a name of its own
 /// that begins with the argument's.
-fn place(at: &At) -> Vec<Also> {
+fn place(at: &At, credential: &dyn Fn(EntryId) -> String) -> Vec<Also> {
     let (reached, attached) = reached(at);
     let mut shown = vec![text("at", reached.label, reached.named)];
     if let Some(it) = attached {
@@ -482,8 +497,8 @@ fn place(at: &At) -> Vec<Also> {
             header,
             template: _,
         } = it;
-        let around = surrounds(it).unwrap_or("Alone, with nothing around it");
-        shown.push(text("at_entry", "Credential", &entry.to_string()));
+        let around = surrounds(it).unwrap_or("On its own, with nothing added");
+        shown.push(text("at_entry", "Credential", &credential(*entry)));
         shown.push(text("at_header", "Sent in the header", header));
         shown.push(text("at_template", "Sent as", around));
     }
@@ -496,14 +511,14 @@ fn surrounds(attached: &Attached) -> Option<&str> {
 }
 
 /// Which credential a server is given, and how, for its person to read.
-fn placement(attached: Option<&Attached>) -> String {
+fn placement(attached: Option<&Attached>, credential: &dyn Fn(EntryId) -> String) -> String {
     let Some(it) = attached else {
         return "None".to_owned();
     };
-    let header = it.header.to_ascii_lowercase();
+    let (header, entry) = (it.header.to_ascii_lowercase(), credential(it.entry));
     match surrounds(it) {
-        Some(around) => format!("{} in {header}, as \"{around}\"", it.entry),
-        None => format!("{} in {header}, alone", it.entry),
+        Some(around) => format!("{entry} in {header}, as \"{around}\""),
+        None => format!("{entry} in {header}, on its own"),
     }
 }
 
@@ -998,17 +1013,17 @@ struct Found {
 /// Why a server is not used now, for whoever would use it.
 fn not_now(reason: Option<FailingFor>) -> Refusal {
     let message = match reason {
-        Some(FailingFor::Unreachable) => "Nothing answers at the server's address.",
-        Some(FailingFor::Troubled) => "The server says that it cannot answer now.",
-        Some(FailingFor::Credential) => "The server does not take the credential it is sent.",
-        Some(FailingFor::Address) => "The server is at an address CYFR does not send to.",
-        Some(FailingFor::Moved) => "The server sends whoever asks it to another address.",
-        Some(FailingFor::Unreadable) => "The server answers something CYFR does not read.",
-        Some(FailingFor::TooMany) => "The server offers more tools than CYFR keeps of one.",
-        Some(FailingFor::TooLong) => "The server's list of tools is longer than CYFR reads.",
-        Some(FailingFor::Starting) => "The program that the server is has not started yet.",
-        Some(FailingFor::Program) => "The program that the server is does not run.",
-        None => "The server does not answer as it should.",
+        Some(FailingFor::Unreachable) => "Nothing responds at the server's address.",
+        Some(FailingFor::Troubled) => "The server says it can't respond right now.",
+        Some(FailingFor::Credential) => "The server doesn't accept the credential.",
+        Some(FailingFor::Address) => "CYFR doesn't send anything to the server's address.",
+        Some(FailingFor::Moved) => "The server redirects to another address.",
+        Some(FailingFor::Unreadable) => "The server sends responses CYFR can't read.",
+        Some(FailingFor::TooMany) => "The server offers more tools than CYFR can keep.",
+        Some(FailingFor::TooLong) => "The server's list of tools is too long for CYFR.",
+        Some(FailingFor::Starting) => "The program behind this server hasn't started yet.",
+        Some(FailingFor::Program) => "The program behind this server isn't running.",
+        None => "The server gives unexpected responses.",
     };
     let reason = Reason::new("tool_server_failing");
     Refusal::new(Class::Unavailable, reason, message)

@@ -10,6 +10,7 @@
 
 use arca::{ScopedRead, WriteTx};
 use prima::digest::Digest;
+use prima::words::counted;
 use prima::{CardId, Operation, Refusal};
 use sanctum::asking::{About, Doing, Leave};
 use sanctum::cards::{Fact, StorageAction};
@@ -28,10 +29,7 @@ pub(crate) enum Came<T> {
 }
 
 fn bytes(size: u64) -> String {
-    match size {
-        1 => "1 byte".to_owned(),
-        size => format!("{size} bytes"),
-    }
+    counted(size, "byte")
 }
 
 /// A write that a turn asks for.
@@ -67,8 +65,11 @@ impl Writing {
         } = self;
         let (path, revision) = (path.as_str(), there.revision);
         let now = match (revision, is_behind) {
-            (0, _) => Fact::said("There now", "Nothing"),
-            (_, true) => Fact::said("Goes behind", bytes(there.size)),
+            (0, _) => Fact::said("There now", "No file"),
+            (_, true) => {
+                let after = format!("the {} already there", bytes(there.size));
+                Fact::said("Added after", after)
+            }
             (_, false) => Fact::said("Replaces", bytes(there.size)),
         };
         About {

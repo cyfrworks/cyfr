@@ -212,19 +212,19 @@ async fn what_a_card_shows_is_every_word_that_would_be_drawn() {
     let facts = facts(&home, &card).await;
     let shown: String = facts
         .iter()
-        .filter(|it| it.0 == "Draws")
+        .filter(|it| it.0 == "On the canvas")
         .map(|it| it.1.as_str())
         .collect();
     assert!(
-        shown.contains("add {\"is\":{\"note\":{\"text\":\"One two three\"}},\"node\":\"a\"}"),
+        shown.contains("add a (note): text: \"One two three\""),
         "{shown}"
     );
     assert!(
-        shown.contains("set b (note \"Bob's\") {\"node\":\"b\",\"rect\":{\"x\":12,\"y\":345}}"),
+        shown.contains("change b (note \"Bob's\"): rect: (x: 12, y: 345)"),
         "{shown}"
     );
     let labels: Vec<_> = facts.iter().map(|it| it.0.as_str()).collect();
-    assert_eq!(labels[..4], ["Asked by", "In", "Read by", "Draws on"]);
+    assert_eq!(labels[..4], ["Asked by", "In", "Read by", "Based on"]);
 }
 
 /// What the card `card` shows, by its labels and values.

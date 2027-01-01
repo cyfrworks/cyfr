@@ -42,6 +42,7 @@ import (
 	protocommon "github.com/sigstore/protobuf-specs/gen/pb-go/common/v1"
 	protorekor "github.com/sigstore/protobuf-specs/gen/pb-go/rekor/v1"
 	"github.com/sigstore/rekor/pkg/util"
+	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore/pkg/signature"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -570,7 +571,7 @@ func TestFetchManifest(t *testing.T) {
 		t.Run("version "+version, func(t *testing.T) {
 			srv, requests := serveRelease(t, valid)
 			useFixtureRelease(t, srv, trusted)
-			if _, err := FetchManifest(context.Background(), version); err == nil || !strings.Contains(err.Error(), "not a release build") {
+			if _, err := FetchManifest(context.Background(), version); err == nil || !strings.Contains(err.Error(), "a development build") {
 				t.Errorf("FetchManifest(%q) = %v, want a refusal naming the build", version, err)
 			}
 			if n := requests.Load(); n != 0 {
@@ -824,9 +825,12 @@ type testSigstore struct {
 	tsaKey     *ecdsa.PrivateKey
 	rekorKey   *ecdsa.PrivateKey
 	ctKey      *ecdsa.PrivateKey
+	// commit is what a certificate says its workflow ran at; "" says nothing.
+	commit string
 }
 
 const (
+	testCommit    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	testFulcioURI = "https://fulcio.test.invalid"
 	testTSAURI    = "https://timestamp.test.invalid"
 	testRekorURL  = "https://rekor.test.invalid"
@@ -856,7 +860,7 @@ func issue(tmpl, parent *x509.Certificate, pub any, signer crypto.Signer) (*x509
 // newTestSigstore makes an instance whose certificate authorities are valid
 // from an hour before at for lifetime.
 func newTestSigstore(at time.Time, lifetime time.Duration) (*testSigstore, error) {
-	s := &testSigstore{at: at}
+	s := &testSigstore{at: at, commit: testCommit}
 	var err error
 	ca := func(cn string, eku x509.ExtKeyUsage, parent *x509.Certificate, parentKey crypto.Signer) (*x509.Certificate, *ecdsa.PrivateKey, error) {
 		key, err := newKey()
@@ -1002,6 +1006,13 @@ func (s *testSigstore) leafCert(identity, issuer string, pub *ecdsa.PublicKey, w
 			{Id: oidIssuerV1, Value: []byte(issuer)},
 			{Id: oidIssuerV2, Value: issuerV2},
 		},
+	}
+	if s.commit != "" {
+		of, err := asn1.MarshalWithParams(s.commit, "utf8")
+		if err != nil {
+			return nil, err
+		}
+		tmpl.ExtraExtensions = append(tmpl.ExtraExtensions, pkix.Extension{Id: certificate.OIDSourceRepositoryDigest, Value: of})
 	}
 	// The precertificate is the certificate without its SCT list; the
 	// list goes last, so removing it gives back exactly the TBS the log

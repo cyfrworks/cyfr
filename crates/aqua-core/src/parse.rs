@@ -41,8 +41,8 @@ pub(crate) const THREAD: &str = "thread";
 const BESIDE: &str = "beside";
 /// What a brain is told of that: of what everyone there reads, of an offer, which
 /// is told to its two alone, and of what is listed.
-const BESIDE_FORM: &str = r#"{"type":"boolean","description":"true: in the shared thread this was asked beside, where everyone seated there reads it"}"#;
-const BESIDE_OFFER: &str = r#"{"type":"boolean","description":"true: in the shared thread this was asked beside. Of those seated there only your person and whoever an offer is to are told of it"}"#;
+const BESIDE_FORM: &str = r#"{"type":"boolean","description":"true: in the shared thread this was asked beside, where everyone in it reads it"}"#;
+const BESIDE_OFFER: &str = r#"{"type":"boolean","description":"true: in the shared thread this was asked beside. Of the people in it, only your person and the one an offer is to are told of it"}"#;
 const BESIDE_LIST: &str = r#"{"type":"boolean","description":"true: those of the shared thread this was asked beside, with no thread named"}"#;
 
 /// The most bytes a call's name, and the arguments of a call, may be.
@@ -57,7 +57,7 @@ const NO_SUCH_TOOL: Refusal = Refusal::new(
 const MALFORMED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("arguments_malformed"),
-    "The call's arguments do not read.",
+    "The call's arguments couldn't be read.",
 );
 const TOO_LONG: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -404,8 +404,8 @@ pub fn tools(beside: bool) -> Vec<Tool> {
         tools.push(tool(
             SAY_ALOUD,
             "Say something in the shared thread this was asked beside, as your person's Aqua. \
-             Everyone seated there reads it. Your person is asked first if it draws on what \
-             someone there could not read.",
+             Everyone in that thread reads it. Your person is asked first if it uses anything \
+             that someone there couldn't read.",
             r#"{"type":"object","additionalProperties":false,"required":["body"],"properties":{"body":{"type":"string"}}}"#,
         ));
     }
@@ -657,11 +657,11 @@ mod tests {
             let beside = told.value().get("properties").unwrap().get(BESIDE);
             json::write(beside.unwrap())
         };
-        let everyone = "everyone seated there reads it";
+        let everyone = "everyone in it reads it";
         assert!(said(CANVAS_APPLY).contains(everyone));
         for offer in [FILE_OFFER, FILE_WITHDRAW] {
             let said = said(offer);
-            assert!(!said.contains(everyone) && said.contains("whoever an offer is to"));
+            assert!(!said.contains(everyone) && said.contains("the one an offer is to"));
         }
     }
 }

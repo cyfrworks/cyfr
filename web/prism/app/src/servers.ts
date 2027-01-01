@@ -52,9 +52,9 @@ const FAILING: Record<FailingFor, string> = {
   credential: "It refused its credential, or the credential can no longer be used. Check it under Credentials, then press Change to choose one that works.",
   address: "This CYFR doesn’t send to its address. Press Change to give its https address, or ask an administrator to allow the address.",
   moved: "It redirects to another address. If you trust that one, press Change to enter it.",
-  unreadable: "Your CYFR couldn’t read its answer: it isn’t a tool server’s, or it is too large. Check that its address, or its program’s command, is the one its maker gives for a tool server (MCP).",
+  unreadable: "This CYFR couldn’t read its answer: it isn’t a tool server’s, or it is too large. Check that its address, or its program’s command, is the one its maker gives for a tool server (MCP).",
   too_many: "It has more tools than one server may offer. Press Change to choose the ones it may.",
-  too_long: "Its list of tools is too long for your CYFR to read, whichever you choose. Ask its maker for an address, or a command, that offers fewer.",
+  too_long: "Its list of tools is too long for this CYFR to read, whichever you choose. Ask its maker for an address, or a command, that offers fewer.",
   starting: "Its program is still starting. A first start can take minutes, and CYFR tries again automatically.",
   program: "Its program didn’t start, stopped, or gave no answer. See how it ended under Programs.",
 };

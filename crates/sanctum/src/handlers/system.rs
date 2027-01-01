@@ -31,7 +31,7 @@ use crate::{Admitted, Core, Event, Grant, Repeat, Sanctum, Source, ops};
 const NOT_SUSPENDED: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("nothing_suspended"),
-    "There is nothing suspended here by that name.",
+    "Nothing suspended has that name.",
 );
 
 /// One thing of a person's that can be suspended, as `system.reenable`

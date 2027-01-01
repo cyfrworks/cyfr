@@ -8,8 +8,9 @@ use opus::testkit::locus::backends::Operation;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use prima::placement::Placement;
 use prima::teller::CredentialKind;
-use sanctum::VaultEntry;
+use sanctum::ops::{VaultHandlers, VaultPut};
 use sanctum::testing::{answers_kept, enters_anew, neighbour, revokes, store};
+use sanctum::{VaultEntry, unrepeatable};
 
 use super::*;
 use crate::support::Folder;
@@ -447,7 +448,7 @@ impl Home {
         let card = asked.unwrap_err().card();
         let card = card.unwrap_or_else(|| panic!("no card asks for {args}"));
         let facts = raised(&self.sanctum, &self.who, card).await.facts;
-        let first = facts.into_iter().take_while(|fact| fact.label != "Called");
+        let first = facts.into_iter().take_while(|fact| fact.label != "Name");
         first.map(|fact| (fact.label, fact.value)).collect()
     }
 }
@@ -456,12 +457,15 @@ impl Home {
 /// program asks, and of one that may nothing is said.
 #[tokio::test]
 async fn a_program_s_card_says_what_a_key_is_only_good_for() {
-    let label = "A key that may not ask all of it";
+    let label = "Key that can't make every request";
     for (paths, says) in [
         (vec![], None),
         (
-            vec!["/v1/messages/count_tokens", "/v1/files"],
-            Some("Use “Key 7” at api.example, only for requests to /v1/messages/count_tokens"),
+            vec!["/v1/messages", "/v1/files"],
+            Some(
+                "Use “Key 7” at api.example, only for requests to \
+                 /v1/messages and /v1/messages/count_tokens",
+            ),
         ),
     ] {
         let home = Home::live().await;
@@ -480,8 +484,40 @@ async fn a_program_s_card_says_what_a_key_is_only_good_for() {
         assert_eq!(said.map(|(_, value)| &**value), says);
         // What its person signed for is what is kept of it.
         home.signs_for(&args, false).await;
+        // Another key in its place is for what the program asks by then.
+        for (paths, label) in [
+            (json!([]), "Keeps working with the new one"),
+            (json!(["/v1/messages/count_tokens", "/v1/models"]), STOPS),
+        ] {
+            let put = json!({
+                "entry": entry, "revision": 2, "name": "Key 7", "kind": "api_key",
+                "disclosable": true, "placement": "x-api-key: {}",
+                "destination": {
+                    "hosts": ["api.example"], "scheme": "https", "port": 443,
+                    "methods": ["GET", "POST"], "paths": paths,
+                },
+                "sealed": {
+                    "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40)
+                },
+            });
+            let vault = home.sanctum.clone();
+            let asked = home.sanctum.gate().answer::<VaultPut>(
+                &home.who,
+                raw(&put),
+                move |call| Box::pin(async move { VaultHandlers::put(&*vault, call).await }),
+                unrepeatable,
+            );
+            let card = asked.await.unwrap_err().card().unwrap();
+            let facts = raised(&home.sanctum, &home.who, card).await.facts;
+            let its = facts
+                .iter()
+                .find(|it| it.value.contains("Program claude: "));
+            assert_eq!(its.map(|it| &*it.label), Some(label), "{facts:?}");
+        }
     }
 }
+
+const STOPS: &str = "Stops until you set it up again";
 
 /// Whoever signs for a program is told what it runs and where it may reach,
 /// also where they named no host, and of a change what is new, before all that
@@ -493,9 +529,9 @@ async fn a_card_says_what_a_change_of_a_program_adds_and_how_it_was() {
         let owned = |(label, said): &(&str, &str)| ((*label).to_owned(), (*said).to_owned());
         said.iter().map(owned).collect()
     };
-    const EVERY: (&str, &str) = ("May reach", "Every public host");
+    const EVERY: (&str, &str) = ("Can connect to", "Every public host");
     const RUNS: (&str, &str) = ("Command", "the-shell");
-    const NO_VARIABLE: (&str, &str) = ("Environment", "None");
+    const NO_VARIABLE: (&str, &str) = ("Environment variables", "None");
     const NO_KEY: (&str, &str) = ("Provider keys", "None");
     const KEPT: (&str, &str) = ("Folder", "Kept, up to 64 megabytes");
     let bare = [RUNS, NO_VARIABLE, NO_KEY, EVERY, KEPT];
@@ -503,12 +539,12 @@ async fn a_card_says_what_a_change_of_a_program_adds_and_how_it_was() {
     let mut named = shell();
     named["hosts"] = json!(["a.example"]);
     named["environment"] = json!([{ "name": "TZ", "is": { "text": "UTC" } }]);
-    let zone = r#"{"is":{"text":"UTC"},"name":"TZ"}"#;
+    let zone = r#"TZ: "UTC""#;
     let whole = [
         RUNS,
-        ("Environment", zone),
+        ("Environment variables", zone),
         NO_KEY,
-        ("May reach", "a.example"),
+        ("Can connect to", "a.example"),
         KEPT,
     ];
     assert_eq!(home.shows_first(&named).await, facts(&whole));
@@ -516,41 +552,41 @@ async fn a_card_says_what_a_change_of_a_program_adds_and_how_it_was() {
 
     let was = home.inspects("shell").await.unwrap()["program"].clone();
     let entry = home.keeps_a_key(1).await;
-    let key = format!(r#"{{"is":{{"credential":{{"entry":"{entry}"}}}},"name":"KEY"}}"#);
+    let key = format!("KEY: credential “Key 1” ({entry})");
     let given = json!([
         named["environment"][0],
-        serde_json::from_str::<Value>(&key).unwrap()
+        { "name": "KEY", "is": { "credential": { "entry": entry } } }
     ]);
     let changes: Vec<(Value, Vec<(&str, &str)>)> = vec![
         (json!({}), whole.to_vec()),
         (
             json!({ "hosts": ["b.example", "a.example"] }),
             vec![
-                ("May reach from now on", "b.example"),
+                ("Can now connect to", "b.example"),
                 RUNS,
                 whole[1],
                 NO_KEY,
                 whole[3],
                 KEPT,
-                ("Until now", "May reach: a.example"),
+                ("Until now", "Can connect to: a.example"),
             ],
         ),
         (
             json!({ "hosts": null }),
             vec![
-                ("May reach from now on", "Every public host"),
+                ("Can now connect to", "Every public host"),
                 RUNS,
                 whole[1],
                 NO_KEY,
                 KEPT,
-                ("Until now", "May reach: a.example"),
+                ("Until now", "Can connect to: a.example"),
             ],
         ),
         (
             json!({ "command": "sh", "environment": given }),
             vec![
-                ("Command from now on", "sh"),
-                ("New in its environment", &key),
+                ("New command", "sh"),
+                ("New environment variables", &key),
                 whole[1],
                 NO_KEY,
                 whole[3],
@@ -568,7 +604,7 @@ async fn a_card_says_what_a_change_of_a_program_adds_and_how_it_was() {
                 whole[3],
                 (
                     "Until now",
-                    "Also in its environment: TZ; Folder: 64 megabytes kept",
+                    "Also had the environment variables: TZ; Folder: 64 megabytes kept",
                 ),
             ],
         ),
@@ -578,8 +614,7 @@ async fn a_card_says_what_a_change_of_a_program_adds_and_how_it_was() {
             vec![
                 (
                     "Folder",
-                    "None from now on. Everything in the one it keeps is erased, what it installed \
-                     and signed in to there too.",
+                    "None from now on. The folder it has is deleted with everything in it, also what it installed and its sign-in.",
                 ),
                 RUNS,
                 whole[1],
@@ -615,8 +650,9 @@ async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
     let kinds = [
         (CredentialKind::Bundle, None),
         (CredentialKind::ApiKey, Some("x-api-key: {}")),
+        (CredentialKind::Bundle, None),
     ];
-    for (entry, (kind, placed)) in [one, model].into_iter().zip(kinds) {
+    for (entry, (kind, placed)) in [one, model, other].into_iter().zip(kinds) {
         let entry = VaultEntry {
             entry,
             revision: 1,
@@ -630,7 +666,6 @@ async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
         };
         store(&home.sanctum, home.me, kind, entry).await;
     }
-    home.keeps_a_key(3).await;
     let holds = |name: &str, entry: EntryId| json!({ "name": name, "is": { "credential": { "entry": entry, "field": "a; b" } } });
     let zone = |of: &str| json!({ "name": "TZ", "is": { "text": of } });
     let key =
@@ -653,25 +688,37 @@ async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
         args["seen"] = 1.into();
         home.shows_first(&args).await
     };
-    // A row as a card has it: its members in the order of their names.
-    let row = |row: Value| serde_json::to_string(&row).unwrap();
+    let called = |entry: EntryId| format!("credential “Its {entry}” ({entry})");
+    let of_its = |it: &Value| called(EntryId::parse(it["entry"].as_str().unwrap()).unwrap());
+    let variable = |it: Value| {
+        let (name, is) = (it["name"].as_str().unwrap(), &it["is"]);
+        match is.get("credential") {
+            None => format!("{name}: {}", is["text"]),
+            Some(shown) => format!("{name}: field \"a; b\" of {}", of_its(shown)),
+        }
+    };
+    let goes = |it: Value| {
+        let url = it["url"].as_str().unwrap();
+        format!("Anthropic: {}, sent to {url}", of_its(&it))
+    };
+    let (ones, models) = (called(one), called(model));
     let fact = |label: &str, value: String| (label.to_owned(), value);
     let runs = fact("Command", "cyfr-claude-code claude".to_owned());
-    let reach = fact("May reach", "a.example".to_owned());
+    let reach = fact("Can connect to", "a.example".to_owned());
     let folder = fact(
         "Folder",
-        "None: what it writes is gone as each session ends".to_owned(),
+        "None: what it writes is deleted as each session ends".to_owned(),
     );
 
     let (moved, renewed) = (key(model, far), holds("TOKEN", other));
     let shown = shows(json!([zone("CET"), renewed]), json!([moved])).await;
-    let new = format!("{}, {}", row(zone("CET")), row(renewed.clone()));
+    let new = format!("{}, {}", variable(zone("CET")), variable(renewed.clone()));
     let was = format!(
-        r#"TZ: "UTC"; TOKEN: {one}, its field "a; b"; The key for anthropic: {model} at {near}"#
+        r#"TZ: "UTC"; TOKEN: {ones}, its field "a; b"; The key for Anthropic: {models}, sent to {near}"#
     );
     let expected = [
-        fact("New in its environment", new),
-        fact("New provider keys", row(moved.clone())),
+        fact("New environment variables", new),
+        fact("New provider keys", goes(moved.clone())),
         runs.clone(),
         reach.clone(),
         folder.clone(),
@@ -685,21 +732,23 @@ async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
     let renamed = holds("API_TOKEN", one);
     let new = holds("OTHER", other);
     let shown = shows(json!([zone("UTC"), renamed, new]), json!([moved])).await;
-    let again = "Given again in its environment, after you took it back or changed it";
+    let again = "Environment variables given again, after you took them back or changed them";
     let expected = [
-        fact("New in its environment", row(new.clone())),
-        fact(again, row(renamed.clone())),
+        fact("New environment variables", variable(new.clone())),
+        fact(again, variable(renamed.clone())),
         fact(
             "Provider keys given again, after you took them back or changed them",
-            row(moved.clone()),
+            goes(moved.clone()),
         ),
         runs.clone(),
-        fact("Environment", row(zone("UTC"))),
+        fact("Environment variables", variable(zone("UTC"))),
         reach.clone(),
         folder.clone(),
         fact(
             "Until now",
-            format!("Also in its environment: TOKEN; The key for anthropic: {model} at {near}"),
+            format!(
+                "Also had the environment variables: TOKEN; The key for Anthropic: {models}, sent to {near}"
+            ),
         ),
     ];
     assert_eq!(shown, expected);
@@ -708,13 +757,13 @@ async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
     let shown = shows(json!([zone("UTC")]), json!([])).await;
     let expected = [
         runs,
-        fact("Environment", row(zone("UTC"))),
+        fact("Environment variables", variable(zone("UTC"))),
         fact("Provider keys", "None".to_owned()),
         reach,
         folder,
         fact(
             "Until now",
-            "Also in its environment: TOKEN; Also a key for: anthropic".to_owned(),
+            "Also had the environment variables: TOKEN; Also had a key for: Anthropic".to_owned(),
         ),
     ];
     assert_eq!(shown, expected);
@@ -807,6 +856,10 @@ async fn a_program_with_a_credential_that_does_not_fit_is_refused_before_anybody
         (asks(1, "https://localhost"), "program_key_address_refused"),
         // Which of its secrets a program is given is said, or none is.
         (of_bundle(&bundled), "credential_field_unsaid"),
+        (
+            of_bundle(&json!({ "entry": EntryId::mint(1, [1; 10]), "field": "token" })),
+            "credential_field_unknown",
+        ),
     ];
     for (given, expected) in hidden.into_iter().chain(unsent).chain(elsewhere) {
         let no = home.creates(&adds("other", &given)).await.unwrap_err();
@@ -879,7 +932,11 @@ async fn the_longest_change_of_a_program_is_shown_whole() {
     made["hosts"] = json!(hosts("a"));
     home.signs_for(&made, false).await;
     for number in 10..17 {
-        home.keeps_a_key(number).await;
+        let kept = VaultEntry {
+            placement: None,
+            ..readable(number)
+        };
+        store(&home.sanctum, home.me, CredentialKind::Bundle, kept).await;
     }
     let shown = (10..17).map(|n: u8| {
         let shown = json!({ "entry": EntryId::mint(1, [n; 10]), "field": "f".repeat(64) });
@@ -892,8 +949,8 @@ async fn the_longest_change_of_a_program_is_shown_whole() {
     });
     let facts = home.shows_first(&args).await;
     let whole = |label: &str| facts.iter().filter(|(of, _)| of == label).count();
-    assert_eq!(whole("New in its environment"), environment.len());
-    assert_eq!(whole("May reach from now on"), 12);
+    assert_eq!(whole("New environment variables"), environment.len());
+    assert_eq!(whole("Can now connect to"), 12);
     // With its command, that it has no key, its folder and its name that is 30.
     assert_eq!(whole("Until now"), 2);
 }
@@ -937,7 +994,7 @@ async fn what_fits_a_card_once_fits_it_as_it_is_given_again() {
     let facts = home.shows_first(&args).await;
     let again = facts
         .iter()
-        .filter(|(label, _)| label.starts_with("Given again"));
+        .filter(|(label, _)| label.starts_with("Environment variables given again"));
     assert_eq!(again.count(), 9);
     home.signs_for(&args, true).await;
 }
@@ -1006,8 +1063,8 @@ async fn a_program_is_given_what_its_person_signed_for_and_nothing_since() {
     let facts = raised(&home.sanctum, &home.who, another).await.facts;
     let again = facts
         .iter()
-        .find(|fact| fact.label.starts_with("Given again"));
-    let token = format!(r#"{{"is":{{"credential":{{"entry":"{key}"}}}},"name":"TOKEN"}}"#);
+        .find(|fact| fact.label.starts_with("Environment variables given again"));
+    let token = format!("TOKEN: credential “GitHub” ({key})");
     assert_eq!(again.map(|fact| &fact.value), Some(&token));
     home.signs_for(&changed, true).await;
     assert_eq!(answers_kept(&home.sanctum, home.me).await, 1);
