@@ -291,7 +291,7 @@ let drawings = 0;
 export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, placed, brief }: Shown): TileView {
   const shared = isShared(tiles.thread);
   const head = el("div", { class: "tile-head" });
-  const by = el("span", { class: "by" });
+  const by = el("div", { class: "by" });
   const named = () => void (by.textContent = shown ? aqua(shown.by) : (placed?.by() ?? ""));
   const form = el("div", { class: "tile-form", hidden: "" });
   const said = el("p", { class: "tile-said quiet", role: "status" });

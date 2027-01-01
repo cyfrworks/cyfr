@@ -8942,7 +8942,7 @@ test("a version of one's own is published by a second press at its button, to th
   const made = await shown(entry(on, "r:alice.weather"));
   assert.equal(offered(made), 1);
   // Two digests stand there, and each says what it is of.
-  assert.deepEqual(made.tagged("span").map(({ textContent }) => textContent).filter((said) => said.startsWith("Stored here as")), [`Stored here as ${stored.slice(0, 19)}…`, `Stored here as ${stored.slice(0, 19)}…`]);
+  assert.deepEqual(made.tagged("div").map(({ textContent }) => textContent).filter((said) => said.startsWith("Stored here as")), [`Stored here as ${stored.slice(0, 19)}…`, `Stored here as ${stored.slice(0, 19)}…`]);
   assert.deepEqual([made, domain, local].map(({ textContent }) => textContent.includes("What you publish has another digest of its own.")), [true, true, false]);
   const publish = made.tagged("button").find(({ textContent }) => textContent === "Publish this") as Page;
   const note = () => made.classed("asks").map(({ textContent }) => textContent).join("");

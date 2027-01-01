@@ -77,13 +77,13 @@ export function shares(ground: Ground, page: Page): void {
       await read();
       const { yours, others } = await all();
       const theirs = new Map(apart(others.map(({ share, name }) => [share, name])));
-      offered.replaceChildren(...(others.length > 0 ? [] : [noOffers]), ...others.map(({ share, owner, kind, hosts }) => row(theirs.get(share), el("span", { class: "setting-meta" }, people.shows(owner, (called) => `of ${called}`), ` · ${KINDS[kind]} · sent to ${hosts.join(", ")}`))));
+      offered.replaceChildren(...(others.length > 0 ? [] : [noOffers]), ...others.map(({ share, owner, kind, hosts }) => row(theirs.get(share), el("div", { class: "setting-meta" }, el("div", {}, people.shows(owner, (called) => `of ${called}`), ` · ${KINDS[kind]} · sent to ${hosts.join(", ")}`)))));
       return { items: yours };
     },
     ({ share, subject, audience, caps, state, used_today }, again, made) =>
       row(
         names === undefined ? "A credential that could not be read" : (names.get(subject) ?? "A credential you do not have any more"),
-        el("span", { class: "setting-meta" }, pill(state === "live" ? "Live" : "Revoked"), whom(audience), ` · ${limits(caps)} · ${made} · ${usesToday(used_today)}`),
+        el("div", { class: "setting-meta" }, pill(state === "live" ? "Live" : "Revoked"), el("div", {}, whom(audience), ` · ${limits(caps)} · ${made} · ${usesToday(used_today)}`)),
         button("Who used it", () => look(share)),
         state === "live" && page.act("share.revoke", { share }, again),
       ),
