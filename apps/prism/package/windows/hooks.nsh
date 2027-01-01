@@ -101,20 +101,6 @@ Var Tries
       Call DesktopShortcutStands
     ${EndIf}
   ${EndIf}
-  ; The newer app is opened right after this, by Tauri's last step.
-  ${If} $UpdateMode = 1
-    !insertmacro HandsOnFront
-  ${EndIf}
-!macroend
-
-; Has the app that is opened next come before its person, whose press in the older one
-; began this. Windows has this installer have the front by that, and let another come
-; to it, for as long as its person presses nowhere else. Another is known to it by the
-; number of its process, and that of the app is known to none here: Windows' own shell
-; opens it, and says none. So it is whichever asks first, from this moment and not
-; from when the installer began.
-!macro HandsOnFront
-  System::Call 'user32::AllowSetForegroundWindow(i -1)'
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
