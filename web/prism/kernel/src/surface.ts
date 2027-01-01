@@ -9,7 +9,7 @@
 
 import { KEYRING_LOCKED, account, idEnd, quoted } from "../../shared/src/names.ts";
 import { Asking } from "./asking.ts";
-import { CardDialog } from "./card.ts";
+import { CardDialog, secondsTo } from "./card.ts";
 import { el } from "./dom.ts";
 import { AT_WORK, FormDialog, field, line } from "./form.ts";
 import { Forms, SHARE } from "./forms.ts";
@@ -101,6 +101,13 @@ const NOT_FINISHED = ["That account was not connected", "Connect it again under 
 const NOT_KEPT = ["Your last change was not saved", "This app could not write it on this computer, whose disk may be full. It tries again while it is open. If that fails too, the change is gone the next time you open it."] as const;
 
 
+/** That what its person wrote in threads of `homes` is not sent, and is gone `once` that is so. */
+function notSent(homes: string[], once: string): string {
+  const names = homes.map((name) => quoted(name));
+  const where = [names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ");
+  return `You wrote something in ${where} that is not sent yet. It is gone once ${once}.`;
+}
+
 /** What is asked of whoever leaves with something not sent, when that is gone, and the yes. */
 const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], sign_out: ["Sign out?", "you sign out", "Sign out"] } as const;
 
@@ -129,6 +136,8 @@ interface Presented {
   taken?: ((outcome: Outcome) => void) | undefined;
   /** Who waits for a call, by its number. */
   calls: Map<number, (outcome: Outcome) => void>;
+  /** Says how long there is yet, as time passes. */
+  passes?: () => void;
   /** Hears of what the form follows. */
   hears?: { heard(): void; lost(): void } | undefined;
 }
@@ -332,12 +341,19 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     void form.ask(title, sentence, [el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title))]);
   }
 
-  /** What its person wrote and did not send holds back once that they leave. */
-  function unsent(mine: Presented, form: FormDialog, { leaving, homes }: Extract<HostPage, { page: "unsent" }>): void {
+  /** What its person wrote that is not sent holds back once that they leave. */
+  function unsent(mine: Presented, form: FormDialog, { leaving, homes, deadline }: Extract<HostPage, { page: "unsent" }>): void {
     const [title, once, yes] = LEAVING[leaving];
-    const names = homes.map((name) => quoted(name));
-    const where = [names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ");
-    void form.ask(title, `You wrote something in ${where} and did not send it. It is gone once ${once}.`, [], () => sends(mine, { page: "unsent" }), { sends: yes, closes: "Cancel" });
+    const left = el("p", {});
+    if (deadline !== undefined) {
+      mine.passes = () => {
+        const seconds = secondsTo(deadline);
+        const says = seconds > 0 ? `You are signed out in ${seconds} second${seconds === 1 ? "" : "s"}.` : "You are being signed out.";
+        if (left.textContent !== says) left.textContent = says;
+      };
+      mine.passes();
+    }
+    void form.ask(title, notSent(homes, once), deadline === undefined ? [] : [left], () => sends(mine, { page: "unsent" }), { sends: yes, closes: "Cancel" });
   }
 
   /** A newer release of the app: its person says whether the app becomes it, and sees it fetched and put in place. Which CYFRs would not open in it is said before they agree. */
@@ -349,8 +365,9 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
         return void form.ask("Update CYFR?", `Version ${page.newer} is ready. You have ${page.this}.`, [
           ...named(page.older, "It may not open these until they are updated:"),
           ...named(page.unknown, "These have not said their version yet:"),
+          ...(page.unsent.length > 0 ? [el("p", {}, notSent(page.unsent, "CYFR starts again"))] : []),
           ...(page.why ? [el("p", { class: "warning" }, page.why)] : []),
-        ], begins, { sends: "Update", closes: "Not now", onward: true });
+        ], begins, { sends: "Update", closes: "Not now", onward: page.unsent.length === 0 });
       case "fetching":
         return void form.ask(`Fetching CYFR ${page.newer}…`, "Cancel, and nothing is changed.", [], undefined, { closes: "Cancel" });
       case "installing":
@@ -445,6 +462,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   return {
     looks() {
       asked.passes();
+      now?.passes?.();
       asking.looks();
       // The window's own close is the host's to hear, which has to know by then whether something would go unsaid.
       const typed = now?.form?.untold === true;

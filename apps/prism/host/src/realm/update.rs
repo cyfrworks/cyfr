@@ -6,7 +6,8 @@
 //! It is one page of the host's own, which opens only while nothing else is
 //! up, and stays until the app starts anew or its person closes it. So there
 //! is one update at a time, and no card, form or prompt is taken from
-//! anybody by a program that ends.
+//! anybody by a program that ends. What they wrote that is not sent goes with
+//! it, so nothing begins or is put in place before the page has said so.
 
 use prima::GateRejection;
 use semver::Version;
@@ -24,6 +25,8 @@ pub(super) struct Newer {
     command: Option<String>,
     /// Why it came to nothing before.
     why: Option<String>,
+    /// Its person agreed where it stood there that what is not sent goes.
+    told: bool,
     step: Step,
     /// What the page says, which has this number.
     shown: Option<(u64, Page)>,
@@ -67,6 +70,7 @@ impl Homes {
             version,
             command: None,
             why: None,
+            told: false,
             step: Step::Asks,
             shown,
         });
@@ -74,8 +78,13 @@ impl Homes {
     }
 
     /// It is fetched and verified. Whether it is put in place now: not where
-    /// its person closed the page meanwhile.
+    /// its person closed the page meanwhile, or wrote something since that is
+    /// not sent. They are asked again then.
     pub fn installs(&mut self, now: Now) -> (bool, Vec<Act>) {
+        if self.is_unsent() && self.newer.as_ref().is_some_and(|it| !it.told) {
+            let (_, asks) = self.update_goes_on(Step::Fetches, Step::Asks, None, now);
+            return (false, asks);
+        }
         self.update_goes_on(Step::Fetches, Step::Installs, None, now)
     }
 
@@ -113,12 +122,18 @@ impl Homes {
     }
 
     pub(super) fn update_begins(&mut self, page: u64, now: Now, acts: &mut Vec<Act>) {
+        let is_unsent = self.is_unsent();
         let Some(newer) = &mut self.newer else {
             return;
         };
         if let (Step::Fetched, Some(command)) = (newer.step, newer.command.clone()) {
             acts.push(Act::CopyCommand { page, command });
             return;
+        }
+        newer.told = matches!(&newer.shown, Some((_, Page::Update(UpdatePage::Asks { unsent, .. })))
+            if !unsent.is_empty());
+        if is_unsent && !newer.told {
+            return acts.extend(self.newer_again(now));
         }
         newer.step = Step::Fetches;
         newer.why = None;
@@ -230,6 +245,7 @@ impl Homes {
             newer: version,
             older: named(&|of| of.is_some_and(|of| is_newer(&newer.version, of))),
             unknown: named(&|of| of.is_none()),
+            unsent: self.unsent(),
             why: newer.why.clone(),
         }
     }

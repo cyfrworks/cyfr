@@ -127,6 +127,7 @@ fn page_of(json: &Json) -> Page {
                     newer,
                     older: names("older"),
                     unknown: names("unknown"),
+                    unsent: names("unsent"),
                     why: json["why"].as_str().map(str::to_owned),
                 },
                 "fetching" => UpdatePage::Fetching { newer },
@@ -168,6 +169,7 @@ fn page_of(json: &Json) -> Page {
                 .find(|it| serde_json::to_value(it).unwrap() == json["leaving"])
                 .expect("a person leaves so"),
             homes: cases(&json["homes"]).iter().map(string).collect(),
+            deadline: json["deadline"].as_u64(),
         },
         "notice" => Page::Notice(match text(&json["notice"]) {
             "card" => Notice::Card {

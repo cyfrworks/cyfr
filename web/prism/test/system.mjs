@@ -299,7 +299,7 @@ async function run(keep, pictures) {
   step("an app that is locked because the keyring is names it, and has it asked again at a press");
 
   const updates = [
-    ["asks", { this: "2.1.0", newer: "2.2.0", older: ["Alice"], unknown: ["Bob"], why: null }],
+    ["asks", { this: "2.1.0", newer: "2.2.0", older: ["Alice"], unknown: ["Bob"], unsent: ["Alice"], why: null }],
     ["fetching", { newer: "2.2.0" }],
     ["installing", { newer: "2.2.0" }],
     ["fetched", { newer: "2.2.0", command: "sudo apt install /home/alice/.cache/run.cyfr.app/cyfr_2.2.0_amd64.deb" }],
@@ -318,7 +318,7 @@ async function run(keep, pictures) {
 
   for (const leaving of ["quit", "sign_out"]) {
     const token = `unsent-${leaving}`;
-    await says({ t: "page", showing: { token, seq: 5, home: null }, page: { page: "unsent", leaving, homes: ["Alice", "Bob"] } });
+    await says({ t: "page", showing: { token, seq: 5, home: null }, page: { page: "unsent", leaving, homes: ["Alice", "Bob"], ...(leaving === "sign_out" ? { deadline: Date.now() + 60_000 } : {}) } });
     await arms(token);
     await picture(token);
     // Return stays: what is not sent goes by a press of its own.

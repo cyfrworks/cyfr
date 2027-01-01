@@ -13,6 +13,7 @@ use prima::json::Value;
 use serde::Serialize;
 
 use super::form;
+use crate::outside::Wall;
 use crate::sync::State;
 use crate::system::port::{AccountFace, Why};
 use crate::wire::{Fields, Unfit, case, is_nothing, text};
@@ -173,6 +174,9 @@ pub enum UpdatePage {
         older: Vec<String>,
         /// Those that have not said of which they are.
         unknown: Vec<String>,
+        /// Those something is written for that is not sent, which is gone as
+        /// the app starts anew.
+        unsent: Vec<String>,
         /// Why it came to nothing before.
         why: Option<String>,
     },
@@ -185,7 +189,7 @@ pub enum UpdatePage {
     Fetched { newer: String, command: String },
 }
 
-/// What ends what its person wrote in a thread and did not send.
+/// What ends what its person wrote in a thread that is not sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Leaving {
@@ -215,10 +219,13 @@ pub enum Page {
     Notice(Notice),
     Update(UpdatePage),
     /// Something is written in threads of `homes`, by their names, and not
-    /// sent. It is gone once its person is `leaving`, who says so here.
+    /// sent. It is gone once its person is `leaving`, who says so here, or is
+    /// gone at `deadline`, where there is one, without a word.
     Unsent {
         leaving: Leaving,
         homes: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        deadline: Option<Wall>,
     },
 }
 

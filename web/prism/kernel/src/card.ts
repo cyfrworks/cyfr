@@ -59,9 +59,11 @@ export function lasts(deadline: number): string | undefined {
     const [day, at] = [new Date(deadline), new Date(deadline).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })];
     return `until ${day.toDateString() === new Date().toDateString() ? "" : `${day.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, `}${at}`;
   }
-  const seconds = Math.ceil(left / 1_000);
+  const seconds = secondsTo(deadline);
   return seconds > 0 ? `for ${seconds} more second${seconds === 1 ? "" : "s"}` : undefined;
 }
+/** How many seconds there are to `deadline`, by this browser's clock, with the one that has begun. */
+export const secondsTo = (deadline: number): number => Math.max(0, Math.ceil((deadline - Date.now()) / 1_000));
 /** Until when `card` may be answered, where it runs out at a time there is: what a home says may be any number. */
 export const runsOut = ({ deadline }: Card): number | undefined => (deadline === undefined || Number.isNaN(new Date(deadline).getTime()) ? undefined : deadline);
 /** The longest that `lasts` says of each kind. What it stands in keeps room for them, so that nothing moves as one takes the place of another. */

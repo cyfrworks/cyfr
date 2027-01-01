@@ -690,7 +690,7 @@ test("a card that stands for one its person signed says that nothing was done", 
 });
 
 test("an update is asked with the CYFRs it would not open, and shown while it is fetched and put in place", async () => {
-  const { shows, form, button, answered, labels } = surfaced();
+  const { shows, form, button, answered, labels, document } = surfaced();
   const update = { t: "submit", submit: { page: "update" } };
   const step = async (page: Json, label: string) => {
     const token = shows({ t: "page", page: { page: "update", ...page } }, null);
@@ -700,15 +700,20 @@ test("an update is asked with the CYFRs it would not open, and shown while it is
     const { token: _, ...last } = answered.findLast((answer) => answer.token === token) ?? {};
     return [said, keys, last] as [string, string[], Json];
   };
-  const asks = { step: "asks", this: "2.1.0", newer: "2.2.0", older: ["Alice", "Carol"], unknown: ["Bob"], why: null };
+  const asks = { step: "asks", this: "2.1.0", newer: "2.2.0", older: ["Alice", "Carol"], unknown: ["Bob"], unsent: ["Alice"], why: null };
   const [said, keys, begun] = await step(asks, "Update");
-  assert.match(said, /Update CYFR\?Version 2\.2\.0 is ready\. You have 2\.1\.0\.It may not open these until they are updated: Alice, Carol\.These have not said their version yet: Bob\./);
+  assert.match(said, /Update CYFR\?Version 2\.2\.0 is ready\. You have 2\.1\.0\.It may not open these until they are updated: Alice, Carol\.These have not said their version yet: Bob\.You wrote something in “Alice” that is not sent yet\. It is gone once CYFR starts again\./);
   assert.deepEqual([keys, begun], [["Not now", "Update"], update]);
   // Where every CYFR is of it, none is named, and what came of it before is said.
-  const [again, , later] = await step({ ...asks, older: [], unknown: [], why: "It could not be fetched. Nothing was changed." }, "Not now");
-  assert.doesNotMatch(again, /may not open|have not said/);
+  const [again, , later] = await step({ ...asks, older: [], unknown: [], unsent: [], why: "It could not be fetched. Nothing was changed." }, "Not now");
+  assert.doesNotMatch(again, /may not open|have not said|not sent/);
   assert.match(again, /It could not be fetched\. Nothing was changed\./);
   assert.deepEqual(later, { t: "closed" });
+  // Return goes on where that loses nothing, and stays where something is not sent.
+  for (const [unsent, has] of [[[], "Update"], [["Alice"], "Not now"]] as const) {
+    shows({ t: "page", page: { page: "update", ...asks, unsent } }, null);
+    assert.equal(document.activeElement?.textContent, has);
+  }
   // While it goes on there is nothing to send, and it is only closed.
   const [fetching, only, stopped] = await step({ step: "fetching", newer: "2.2.0" }, "Cancel");
   assert.match(fetching, /Fetching CYFR 2\.2\.0….*nothing is changed/);
@@ -746,16 +751,31 @@ test("an app that is locked because the keyring is says so, and has the keyring 
 test("whoever leaves with something not sent is told where it is and when it goes, and stays by the key that has the focus", async () => {
   const { shows, form, button, answered, labels, document } = surfaced();
   const quits = shows({ t: "page", page: { page: "unsent", leaving: "quit", homes: ["Alice"] } }, null);
-  assert.match(form().textContent, /Quit CYFR\?You wrote something in “Alice” and did not send it\. It is gone once CYFR quits\./);
+  assert.match(form().textContent, /Quit CYFR\?You wrote something in “Alice” that is not sent yet\. It is gone once CYFR quits\./);
+  assert.doesNotMatch(form().textContent, /signed out/);
   assert.deepEqual([labels(), document.activeElement], [["Cancel", "Quit"], button("Cancel")]);
   button("Quit").click();
   assert.deepEqual(answered, [{ t: "submit", submit: { page: "unsent" }, token: quits }]);
   const signs = shows({ t: "page", page: { page: "unsent", leaving: "sign_out", homes: ["Alice", "Bob", "Carol"] } }, null);
-  assert.match(form().textContent, /Sign out\?You wrote something in “Alice”, “Bob” and “Carol” and did not send it\. It is gone once you sign out\./);
+  assert.match(form().textContent, /Sign out\?You wrote something in “Alice”, “Bob” and “Carol” that is not sent yet\. It is gone once you sign out\./);
   assert.deepEqual(labels(), ["Cancel", "Sign out"]);
   button("Cancel").click();
   await settle();
   assert.deepEqual(answered.at(-1), { t: "closed", token: signs });
+});
+
+test("a sign-out that goes by itself counts the time there is to stay", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_790_000_000_000 });
+  const { shows, form, looks } = surfaced();
+  shows({ t: "page", page: { page: "unsent", leaving: "sign_out", homes: ["Alice"], deadline: Date.now() + 60_000 } }, null);
+  const left = () => (looks(), form().textContent.match(/You are .*?\./)?.[0]);
+  const said = [left()];
+  for (const ms of [500, 58_500, 999, 1, 5_000]) {
+    t.mock.timers.setTime(Date.now() + ms);
+    said.push(left());
+  }
+  const counts = ["60 seconds", "60 seconds", "1 second", "1 second"].map((left) => `You are signed out in ${left}.`);
+  assert.deepEqual(said, [...counts, "You are being signed out.", "You are being signed out."]);
 });
 
 test("an account that holds no name is said by the end of its id alone, on the line and where it is confirmed", () => {

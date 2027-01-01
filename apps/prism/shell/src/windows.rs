@@ -274,7 +274,8 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
         // By now the window's label is free for the next.
         WindowEvent::Destroyed => shell.destroyed(label),
         // What its person typed goes with the host's window, and they were not
-        // told so: it stays, and says that first.
+        // told so: it stays, and says that first. It stays too while the key is
+        // held down yet that had it come.
         WindowEvent::CloseRequested { api, .. } if label == SYSTEM && shell.leaves(label) => {
             api.prevent_close();
         }

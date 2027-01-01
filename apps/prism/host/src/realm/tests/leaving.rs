@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What its person wrote and did not send, as they quit or sign out.
+//! What its person wrote that is not sent, as they quit or sign out.
 
 use super::*;
+use crate::realm::leaving::ANSWERS_MS;
 
 impl App {
     /// The person writes `words` in a thread of the home that is shown.
@@ -26,8 +27,26 @@ impl App {
         self.did()
     }
 
-    fn unsent(&self) -> &Json {
-        &self.shown["page"]
+    /// The page that says so, but for how long it waits.
+    fn unsent(&self) -> Json {
+        let mut page = self.shown["page"].clone();
+        page.as_object_mut().unwrap().remove("deadline");
+        page
+    }
+
+    /// Its person closes the window that the surface is, whatever that shows.
+    fn closes_the_window(&mut self) -> bool {
+        let (instance, now) = (self.homes.surface.instance().unwrap(), self.now());
+        if let Some(acts) = self.homes.system_leaves(instance, now) {
+            self.done(acts);
+            return false;
+        }
+        for closes in [Homes::system_dismissed, Homes::system_gone] {
+            let acts = closes(&mut self.homes, instance, now);
+            self.done(acts);
+        }
+        self.shown = Json::Null;
+        true
     }
 }
 
@@ -50,12 +69,15 @@ fn whoever_quits_with_something_not_sent_is_told_first_and_leaves_at_the_next_pr
     app.writes("half a");
     assert!(app.homes.is_unsent());
     assert!(app.quits().is_empty());
-    assert_eq!(*app.unsent(), says("quit", &["alice"]));
-    // Presses that are meant as one leave them the time to read it.
+    assert_eq!(app.unsent(), says("quit", &["alice"]));
+    // Presses that are meant as one leave them the time to read it, and so does
+    // a key that is held down, for as long as it is.
+    for _ in 0..30 {
+        assert!(app.quits().is_empty());
+        app.pass(GUARD_MS - 1);
+    }
     assert!(app.quits().is_empty());
-    app.pass(GUARD_MS - 1);
-    assert!(app.quits().is_empty());
-    app.pass(1);
+    app.pass(GUARD_MS);
     assert_eq!(app.quits(), ["quit"]);
 
     // Or they say so there.
@@ -72,7 +94,7 @@ fn whoever_stays_has_what_they_wrote_and_is_told_again_the_next_time() {
     app.writes("half a");
     for _ in 0..2 {
         assert!(app.quits().is_empty());
-        assert_eq!(*app.unsent(), says("quit", &["alice"]));
+        assert_eq!(app.unsent(), says("quit", &["alice"]));
         app.closes();
         assert!(app.did().is_empty() && !app.homes.surface.is_open());
         app.shown = Json::Null;
@@ -82,11 +104,11 @@ fn whoever_stays_has_what_they_wrote_and_is_told_again_the_next_time() {
     app.shows("bob");
     app.did();
     app.quits();
-    assert_eq!(*app.unsent(), says("quit", &["alice"]));
+    assert_eq!(app.unsent(), says("quit", &["alice"]));
     app.closes();
     app.writes("to bob");
     app.quits();
-    assert_eq!(*app.unsent(), says("quit", &["alice", "bob"]));
+    assert_eq!(app.unsent(), says("quit", &["alice", "bob"]));
 }
 
 #[test]
@@ -103,7 +125,7 @@ fn whoever_signs_out_is_told_the_same() {
     let mut app = App::live();
     app.writes("half a");
     assert!(app.signs_out().is_empty());
-    assert_eq!(*app.unsent(), says("sign_out", &["alice"]));
+    assert_eq!(app.unsent(), says("sign_out", &["alice"]));
     app.pass(GUARD_MS);
     let did = app.signs_out();
     signed_out(&mut app, &did);
@@ -116,7 +138,7 @@ fn whoever_signs_out_is_told_the_same() {
             app.app(&host(1, "homes"));
         }
         app.submits(&json!({"page": "homes", "act": {"sign_out": {}}}));
-        assert_eq!(*app.unsent(), says("sign_out", &["alice"]));
+        assert_eq!(app.unsent(), says("sign_out", &["alice"]));
         assert!(app.homes.is_signed_in());
         app.did();
         if stays {
@@ -135,10 +157,10 @@ fn whoever_signs_out_is_told_the_same() {
     app.quits();
     app.pass(GUARD_MS);
     assert!(app.signs_out().is_empty());
-    assert_eq!(*app.unsent(), says("sign_out", &["alice"]));
+    assert_eq!(app.unsent(), says("sign_out", &["alice"]));
     app.pass(GUARD_MS);
     assert!(app.quits().is_empty());
-    assert_eq!(*app.unsent(), says("quit", &["alice"]));
+    assert_eq!(app.unsent(), says("quit", &["alice"]));
 }
 
 /// What stands there is there again after it. A form's document has what is
@@ -150,7 +172,7 @@ fn it_is_said_before_whatever_stands_there() {
     app.card("alice", &line(1));
     assert_eq!(app.shown["card"]["title"], "Send a request");
     assert!(app.quits().is_empty());
-    assert_eq!(*app.unsent(), says("quit", &["alice"]));
+    assert_eq!(app.unsent(), says("quit", &["alice"]));
     app.closes();
     assert_eq!(app.shown["card"]["title"], "Send a request");
 
@@ -164,10 +186,189 @@ fn it_is_said_before_whatever_stands_there() {
     app.pass(GUARD_MS - 1);
     assert!(app.quits().is_empty());
     // Whoever goes on with the form is told once more, later.
-    app.pass(10_000);
+    app.pass(10_001);
     assert_eq!(app.quits(), ["say \"unsent\""]);
     app.pass(GUARD_MS);
     assert_eq!(app.quits(), ["quit"]);
+}
+
+/// A card that is being signed gives way to nothing: it is said beside it, and
+/// the system goes on asking.
+#[test]
+fn it_is_said_beside_a_card_that_is_being_signed() {
+    let mut app = App::live();
+    app.writes("half a");
+    app.card("alice", &confirmation("alice", 1));
+    app.takes_up();
+    app.verdict("sign");
+    app.did();
+    assert_eq!(app.quits(), ["say \"unsent\""]);
+    assert_eq!(app.shown["card"]["title"], "Store this credential");
+    app.pass(GUARD_MS);
+    assert_eq!(app.quits(), ["quit"]);
+}
+
+/// Whoever closes the page's own window was told, whatever that showed them,
+/// and has not said that they stay. So whoever leaves by nothing but the
+/// windows' own close gets out.
+#[test]
+fn whoever_closes_the_window_that_says_it_leaves_at_the_next_press() {
+    // Its page is there, and may hang.
+    for leaves in [App::quits, App::signs_out] {
+        let mut app = App::live();
+        app.writes("half a");
+        assert!(leaves(&mut app).is_empty());
+        app.pass(5_000);
+        assert!(app.closes_the_window());
+        assert!(app.did().is_empty() && !app.homes.surface.is_open());
+        // That is no press of its own yet.
+        assert!(leaves(&mut app).is_empty());
+        app.pass(GUARD_MS);
+        assert!(!leaves(&mut app).is_empty());
+    }
+    // Later it is said again, and by then nothing had gone by itself.
+    for (leaves, says) in [
+        (
+            App::quits as fn(&mut App) -> Vec<String>,
+            says("quit", &["alice"]),
+        ),
+        (App::signs_out, says("sign_out", &["alice"])),
+    ] {
+        let mut app = App::live();
+        app.writes("half a");
+        leaves(&mut app);
+        app.pass(5_000);
+        assert!(app.closes_the_window());
+        app.pass(ANSWERS_MS);
+        assert!(app.did().is_empty() && app.homes.is_signed_in());
+        assert!(leaves(&mut app).is_empty());
+        assert_eq!(app.unsent(), says);
+    }
+    // A key that is held down closes one window, and not the next with it.
+    let mut app = App::live();
+    app.writes("half a");
+    app.quits();
+    for _ in 0..30 {
+        app.pass(33);
+        assert!(!app.closes_the_window());
+    }
+    assert_eq!(app.unsent(), says("quit", &["alice"]));
+    app.pass(GUARD_MS);
+    assert!(app.closes_the_window());
+
+    // A window that stays blank.
+    let mut app = App::live();
+    app.writes("half a");
+    let quits = |app: &mut App| {
+        let now = app.now();
+        app.homes.quits(now)
+    };
+    let [Act::CreateSystem { instance }] = quits(&mut app)[..] else {
+        panic!("it is asked for");
+    };
+    app.clock.pass(4_000);
+    let now = app.now();
+    assert!(app.homes.system_leaves(instance, now).is_none());
+    app.homes.system_dismissed(instance, now);
+    app.homes.system_gone(instance, now);
+    app.clock.pass(500);
+    assert!(matches!(quits(&mut app)[..], [Act::Quit { failed: false }]));
+}
+
+/// Whoever signs out and walks away is signed out, and nobody finds the page
+/// there later. Whoever quits is waited for.
+#[test]
+fn a_sign_out_that_nobody_answers_goes_by_itself() {
+    let is_out = |app: &App| !app.homes.is_signed_in() && app.shown["page"]["page"] == "sign_in";
+    let mut app = App::live();
+    app.writes("half a");
+    let begun = app.now().wall;
+    app.signs_out();
+    assert_eq!(app.shown["page"]["deadline"], begun + ANSWERS_MS);
+    app.pass(ANSWERS_MS - 1);
+    assert!(app.did().is_empty() && app.homes.is_signed_in());
+    let now = app.now();
+    assert!(app.homes.due(now).is_some_and(|at| at <= now.steady + 1));
+    app.pass(1);
+    assert!(is_out(&app), "{}", app.shown);
+    // It is over by then: whoever signs in next is not signed out by it.
+    assert_eq!(app.homes.leaves_at(), None);
+
+    // Also where the computer is locked meanwhile, or its page never came.
+    let mut app = App::live();
+    app.writes("half a");
+    app.signs_out();
+    app.watch.enter(DeviceState::Locked);
+    let now = app.now();
+    let acts = app.homes.device(DeviceState::Locked, now);
+    app.done(acts);
+    app.pass(ANSWERS_MS);
+    assert!(!app.homes.is_signed_in());
+    let mut app = App::live();
+    app.writes("half a");
+    let now = app.now();
+    app.homes.pressed(Entry::SignOut, now);
+    app.clock.pass(ANSWERS_MS);
+    let now = app.now();
+    app.homes.tick(now);
+    assert!(!app.homes.is_signed_in());
+
+    // Whoever says that they stay does, and whoever quits is waited for.
+    let mut app = App::live();
+    app.writes("half a");
+    app.signs_out();
+    app.closes();
+    app.pass(ANSWERS_MS);
+    assert!(app.homes.is_signed_in() && app.homes.is_unsent());
+    assert!(app.quits().is_empty());
+    assert!(app.shown["page"].get("deadline").is_none());
+    app.pass(10 * ANSWERS_MS);
+    assert!(app.did().is_empty());
+    assert_eq!(app.unsent(), says("quit", &["alice"]));
+}
+
+/// Beside a form there is no page to stay by: whoever sends the form or closes
+/// it is there, and stays. One that is left open goes.
+#[test]
+fn a_sign_out_beside_a_form_goes_by_itself_unless_its_person_goes_on() {
+    let begun = || {
+        let mut app = App::live();
+        app.writes("half a");
+        opens(&mut app, "secret_form");
+        app.did();
+        assert_eq!(app.signs_out(), ["say \"unsent\""]);
+        app
+    };
+    let mut app = begun();
+    // What the form reads by itself is no word of theirs.
+    app.calls(1, "vault.list", &json!({}));
+    app.pass(ANSWERS_MS);
+    assert!(!app.homes.is_signed_in());
+    let goes_on: [fn(&mut App); 2] = [
+        |app| app.calls(1, "vault.put", &json!({"name": "a"})),
+        App::closes,
+    ];
+    for goes_on in goes_on {
+        let mut app = begun();
+        goes_on(&mut app);
+        app.pass(ANSWERS_MS);
+        assert!(app.homes.is_signed_in());
+    }
+}
+
+/// Security signs out at once, and with that nothing is left to go by itself:
+/// whoever signs in within that minute stays.
+#[test]
+fn a_sign_out_from_security_ends_what_was_held_back() {
+    let mut app = App::live();
+    app.writes("half a");
+    opens(&mut app, "security");
+    app.did();
+    assert_eq!(app.signs_out(), ["say \"unsent\""]);
+    assert!(app.homes.leaves_at().is_some());
+    app.responds(Command::SystemCall, json!({"t": "sign_out", "id": 1}));
+    assert!(!app.homes.is_signed_in());
+    assert_eq!(app.homes.leaves_at(), None);
 }
 
 /// Nobody is kept by a window that does not come.
@@ -183,9 +384,11 @@ fn a_program_that_cannot_say_it_is_left() {
     // Its window is asked for, and nothing is heard of it.
     let asked = quits(&mut app);
     assert!(matches!(asked[..], [Act::CreateSystem { .. }]), "{asked:?}");
-    app.clock.pass(2_999);
+    app.clock.pass(2_999 - GUARD_MS);
     assert!(quits(&mut app).is_empty());
-    app.clock.pass(1);
+    app.clock.pass(GUARD_MS);
+    assert!(quits(&mut app).is_empty());
+    app.clock.pass(GUARD_MS);
     assert!(
         quits(&mut app)
             .iter()

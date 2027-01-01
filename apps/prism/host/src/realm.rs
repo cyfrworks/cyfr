@@ -1766,8 +1766,7 @@ impl Homes {
     /// Takes a page or a question off the list of what is open, with whatever
     /// it followed.
     fn unopen(&mut self, number: u64, now: Now, acts: &mut Vec<Act>) -> Option<Opened> {
-        // Whoever closed it stays.
-        self.leaving = self.leaving.filter(|it| it.page != Some(number));
+        self.stays_by(number);
         self.outlasts_page(number);
         let opened = self.opened.remove(&number)?;
         if let Opened::Form(open) = &opened
@@ -2004,9 +2003,9 @@ impl Homes {
         text: Zeroizing<String>,
         now: Now,
     ) -> Vec<Act> {
-        self.on_surface(now, |surface| {
-            surface.respond(instance, command, text, now.steady)
-        })
+        let done = self.surface.respond(instance, command, text, now.steady);
+        self.goes_on_beside(&done);
+        self.on_surface(now, |_| done)
     }
 
     /// The surface of `instance` could not be made.
@@ -2019,12 +2018,18 @@ impl Homes {
     /// The person closes the window of the surface of `instance` itself.
     /// `system_gone` is told next.
     pub fn system_dismissed(&mut self, instance: u64, now: Now) -> Vec<Act> {
-        self.on_surface(now, |surface| surface.dismissed(instance, now.steady))
+        let done = self.surface.dismissed(instance, now.steady);
+        self.closes_by_window(&done, now);
+        self.on_surface(now, |_| done)
     }
 
     /// The person is about to close it, and it stays: what they typed in it
-    /// goes with it, which its document says first. None where it goes.
+    /// goes with it, which its document says first, or they press yet what had
+    /// it come. None where it goes.
     pub fn system_leaves(&mut self, instance: u64, now: Now) -> Option<Vec<Act>> {
+        if !self.may_close(now) {
+            return Some(Vec::new());
+        }
         let told = self.surface.leaves(instance, now.steady)?;
         Some(self.on_surface(now, |_| told))
     }
@@ -2806,12 +2811,14 @@ impl Homes {
         };
         // An attempt ends at a time by the wall.
         let sign_in = self.sign_in.due().map(|at| now.steady_at(at));
+        let leaves = self.leaves_at().map(|at| now.steady_at(at));
         homes
             .flatten()
             .chain(self.surface.due())
             .chain(broker)
             .chain(main)
             .chain(sign_in)
+            .chain(leaves)
             .chain(self.trial.again)
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
@@ -2830,6 +2837,7 @@ impl Homes {
             self.tries_key(now, &mut acts);
         }
         self.keeps_again(now, &mut acts);
+        self.leaves_unanswered(now, &mut acts);
         for home in self.origins() {
             acts.extend(self.at_the_door(&home, now, |channel, device| {
                 channel.tick(device, now.steady)

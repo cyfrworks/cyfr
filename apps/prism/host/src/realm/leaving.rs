@@ -1,40 +1,73 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What its person wrote in threads and did not send, as they leave.
+//! What its person wrote in threads that is not sent, as they leave.
 //!
 //! It is held in memory alone, so it is gone once they quit or sign out. The
 //! first press of either is held back for that, and says what would go. The
 //! next goes, or the page's own key does, once those words have been before
-//! them. Nobody is kept in a program that cannot say it.
+//! them. Nobody is kept in a program that cannot say it: the page has a while
+//! to come, and whoever closes its window was told, whatever that showed them.
+//!
+//! **Whoever signs out and walks away means it.** So that goes by itself after
+//! a while that the page counts, and nobody who finds it there later can call
+//! it off.
 
 use super::{Act, Homes};
-use crate::outside::{Millis, Now, Steady};
+use crate::outside::{Millis, Now, Steady, Wall};
 use crate::refusals::refused;
-use crate::system::GUARD_MS;
 use crate::system::page::{Leaving, Page};
+use crate::system::{self, GUARD_MS};
 use prima::{Class, GateRejection};
 
 /// How long the page has to come. A surface that does not show it by then
 /// holds nobody.
 const COMES_MS: Millis = 3_000;
 
-/// For how long what was said beside a form counts as said.
+/// For how long what was said and stands on no page counts as said.
 const STANDS_MS: Millis = 10_000;
+
+/// How long a sign-out waits for its person, who may be gone by then.
+pub(super) const ANSWERS_MS: Millis = 60_000;
 
 /// What was held back, and since when.
 #[derive(Clone, Copy)]
 pub(super) struct Held {
     leaving: Leaving,
-    /// The page that says so. None where a form stands, beside whose answers
-    /// it was said.
-    pub(super) page: Option<u64>,
+    /// The page that says so. None where it was said beside a form, or its
+    /// window was closed.
+    page: Option<u64>,
     at: Steady,
+    /// When they pressed last for it. A key that is held down goes on pressing.
+    pressed: Steady,
+    /// When it goes by itself, where nobody answers.
+    deadline: Option<Wall>,
+}
+
+impl Held {
+    /// Whether a press now is one with the press before it.
+    fn is_same_press(&mut self, now: Steady) -> bool {
+        let before = std::mem::replace(&mut self.pressed, now);
+        now < before + GUARD_MS
+    }
+}
+
+/// Whether `act` comes of what its person sent, answered or closed.
+fn is_theirs(act: &system::Act) -> bool {
+    use system::Act::{Answered, Call, Closed, Settle, Submitted};
+    match act {
+        Submitted { .. } | Settle(_) | Answered { .. } | Closed { .. } => true,
+        Call { op, .. } => {
+            let operation = crate::catalog::Catalog::GENERATED.operation(op);
+            operation.is_some_and(|it| !it.reads)
+        }
+        _ => false,
+    }
 }
 
 impl Homes {
     /// The homes something is written for and not sent, by their names.
-    fn unsent(&self) -> Vec<String> {
+    pub(super) fn unsent(&self) -> Vec<String> {
         let homes = self.homes.iter();
         let unsent = homes.filter(|it| it.draft.as_ref().is_some_and(|it| !it.is_empty()));
         unsent.map(|it| it.name.clone()).collect()
@@ -54,6 +87,56 @@ impl Homes {
     /// The person signs out where nothing says what that drops.
     pub(super) fn asks_to_sign_out(&mut self, now: Now) -> Vec<Act> {
         self.asks_to_leave(Leaving::SignOut, now)
+    }
+
+    /// Its person may close the surface's window now: not by a key that is held
+    /// down since it had them leave.
+    pub(super) fn may_close(&mut self, now: Now) -> bool {
+        let said = self.leaving.as_mut().filter(|it| it.page.is_some());
+        !said.is_some_and(|it| it.is_same_press(now.steady))
+    }
+
+    /// They closed the window of the page that says so, by `acts`. That is no
+    /// word that they stay, and the page may have shown them nothing: they were
+    /// told, and the next press goes. Somebody is there, so nothing goes by
+    /// itself.
+    pub(super) fn closes_by_window(&mut self, acts: &[system::Act], now: Now) {
+        let closes = |page| {
+            let is_it = |act: &system::Act| matches!(act, system::Act::Closed { number } if *number == page);
+            acts.iter().any(is_it)
+        };
+        if let Some(held) = &mut self.leaving
+            && held.page.is_some_and(closes)
+        {
+            (held.page, held.deadline) = (None, None);
+            (held.at, held.pressed) = (now.steady, now.steady);
+        }
+    }
+
+    /// Their document says what comes to `acts`. Whoever goes on with the form
+    /// beside which a sign-out was said is there, and stays.
+    pub(super) fn goes_on_beside(&mut self, acts: &[system::Act]) {
+        let is_beside = |it: &Held| it.page.is_none() && it.deadline.is_some();
+        if self.leaving.as_ref().is_some_and(is_beside) && acts.iter().any(is_theirs) {
+            self.leaving = None;
+        }
+    }
+
+    /// The page `number` is closed: they stay.
+    pub(super) fn stays_by(&mut self, number: u64) {
+        self.leaving = self.leaving.filter(|it| it.page != Some(number));
+    }
+
+    /// When a sign-out that nobody answers goes by itself.
+    pub(super) fn leaves_at(&self) -> Option<Wall> {
+        self.leaving.as_ref()?.deadline
+    }
+
+    /// It goes by itself once it is time.
+    pub(super) fn leaves_unanswered(&mut self, now: Now, acts: &mut Vec<Act>) {
+        if self.leaves_at().is_some_and(|at| now.wall >= at) {
+            self.leaves(Leaving::SignOut, now, acts);
+        }
     }
 
     fn asks_to_leave(&mut self, leaving: Leaving, now: Now) -> Vec<Act> {
@@ -82,16 +165,27 @@ impl Homes {
         if homes.is_empty() || self.surface.is_unmade() {
             return false;
         }
-        let before = self.leaving;
-        if let Some(held) = before.filter(|it| it.leaving == leaving) {
+        if let Some(held) = self.leaving.as_mut().filter(|it| it.leaving == leaving) {
+            if held.is_same_press(now.steady) {
+                return true;
+            }
             let passed = now.steady.saturating_sub(held.at);
             match held.page {
                 Some(page) => return !self.surface.stood(page, now.steady) && passed < COMES_MS,
-                None if passed < STANDS_MS => return passed < GUARD_MS,
+                None if passed < STANDS_MS => return false,
                 None => {}
             }
         }
-        let says = Page::Unsent { leaving, homes };
+        let before = self.leaving;
+        let deadline = match leaving {
+            Leaving::Quit => None,
+            Leaving::SignOut => Some(now.wall + ANSWERS_MS),
+        };
+        let says = Page::Unsent {
+            leaving,
+            homes,
+            deadline,
+        };
         let page = if let Some(page) = before.and_then(|it| it.page) {
             let shown = self.surface.replace_page(page, says, now.steady);
             self.surfaced(shown, now, acts);
@@ -108,6 +202,8 @@ impl Homes {
             leaving,
             page,
             at: now.steady,
+            pressed: now.steady,
+            deadline,
         });
         true
     }
@@ -117,10 +213,11 @@ impl Homes {
 fn unsent(leaving: Leaving) -> GateRejection {
     let message = match leaving {
         Leaving::Quit => {
-            "You wrote something in a thread and did not send it. Quit once more, and it is gone."
+            "You wrote something in a thread that is not sent yet. Quit once more, and it is gone."
         }
         Leaving::SignOut => {
-            "You wrote something in a thread and did not send it. Sign out once more, and it is gone."
+            "You wrote something in a thread that is not sent yet. \
+             Sign out once more, or leave this open for a minute, and it is gone."
         }
     };
     refused(Class::Conflict, "unsent", message)
