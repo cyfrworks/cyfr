@@ -10,9 +10,10 @@
 // "done" once they left it or finished.
 //
 // `STEPS` holds every card whole, each word a person reads among them. The
-// cards are the same for everyone but the first and the last, which say how
-// their Aqua stands: to whoever runs this CYFR, and to somebody who was
-// invited and has no key, who is told whom to ask.
+// first and the last say how their Aqua stands. Whoever runs this CYFR ends
+// at their Aqua's own page, where it is set up. Somebody who was invited and
+// has no key is told so at once, is led to no page of Settings, and ends on
+// today's thread, at what the page has them ask whoever invited them.
 //
 // While a card shows, what it points at is measured with each frame in which
 // the page scrolled, was another size or was drawn again, and a few times a
@@ -41,7 +42,14 @@ export interface Told {
   stands: Stands;
   /** Whether the host has a bar of its own: then this CYFR's name opens nothing. */
   bar: boolean;
+  /** Whether the thread that is open has a canvas, or the way to one. */
+  canvas: boolean;
 }
+
+/** Whether they are a guest whose Aqua has no key: whoever runs the CYFR sets theirs up themselves. */
+const asks = ({ runs, stands }: Told): boolean => !runs && stands === "unset";
+/** What a thread's canvas is, or the way to one that nothing is on yet. */
+const CANVAS = [".board", ".tabs", ".canvas-way"];
 
 /** One card. */
 interface Step {
@@ -59,19 +67,27 @@ interface Step {
 /** On any thread. Today's is opened for whoever is elsewhere. */
 const thread = (at: Place | undefined): Place | undefined => (at?.page === "thread" ? undefined : { page: "thread" });
 
+/** The card of a thread's canvas. A thread that nothing was said in has neither the canvas nor the way to it, and a ring round its empty head would show nothing. */
+const OF_CANVAS: Step = {
+  to: thread,
+  only: ({ canvas }) => canvas,
+  targets: () => CANVAS,
+  says: () => ["Every thread has a canvas", "Your Aqua puts what it makes there. It opens once something is on it."],
+};
+
 const STEPS: readonly Step[] = [
   {
     to: thread,
     targets: () => [".composer"],
     // What a first page has its person do first.
     keeps: [".first .acts"],
-    says: ({ stands, runs }) => [
+    says: (told) => [
       "This is your Aqua",
-      stands !== "unset"
+      told.stands !== "unset"
         ? "Your assistant. Write to it here: it answers, remembers and makes things for you."
-        : runs
-          ? "Your assistant. You write to it here once it is set up, at the end of this tour."
-          : "Your assistant. It answers here once it has a key: the end of this tour says whom to ask.",
+        : asks(told)
+          ? "Your assistant. It answers here once it has a key."
+          : "Your assistant. You write to it here once it is set up, at the end of this tour.",
     ],
   },
   {
@@ -80,12 +96,7 @@ const STEPS: readonly Step[] = [
     targets: () => [".thread-rows", ".drawer"],
     says: () => ["Today and your threads", "Today is your thread with your Aqua, a new one each day. Your other threads are listed with it, and the ones you share with people here."],
   },
-  {
-    to: thread,
-    // The canvas itself, or the way to one that nothing is on yet, or the head of a thread that has none so far, where that way comes to stand.
-    targets: () => [".board", ".tabs", ".canvas-way", ".thread-head"],
-    says: () => ["Every thread has a canvas", "Your Aqua puts what it makes there. It opens once something is on it."],
-  },
+  OF_CANVAS,
   {
     to: thread,
     targets: () => [".rail"],
@@ -99,21 +110,29 @@ const STEPS: readonly Step[] = [
   },
   {
     to: (at) => (at?.page === "settings" ? undefined : { page: "settings", section: "devices" }),
+    only: (told) => !asks(told),
     // In a hand the sections are behind their button.
     targets: () => [".secures", ".settings-sections-toggle"],
     says: () => ["Security", "Your devices and where you are signed in. Remove a device you no longer have, or sign out a browser."],
   },
   {
     to: (at) => (at?.page === "settings" && at.section === "aqua" ? undefined : { page: "settings", section: "aqua" }),
+    only: (told) => !asks(told),
     targets: ({ stands }) => [stands === "unset" ? "#aqua-connect" : "#aqua-ready"],
-    says: ({ stands, runs, invited }) =>
+    says: ({ stands }) =>
       stands === "set_up"
         ? ["Your Aqua is set up", "This says whether it can answer. Write to it in Today."]
         : stands === "unread"
           ? ["Your Aqua’s own page", "This says whether your Aqua can answer, and what it needs if it can’t."]
-          : runs
-            ? ["Set up your Aqua", "Connect a program or a key here. One is enough."]
-            : ["Your Aqua needs a key", `Ask ${invited ?? "an administrator of this CYFR"} to share one with you, or connect a program or a key of your own here.`],
+          : ["Set up your Aqua", "Connect a program or a key here. One is enough."],
+  },
+  {
+    to: thread,
+    only: asks,
+    // What the page of a thread that nothing was said in has them do first: ask whoever invited them, or what it shows in that one's place. Where something was said, the box they write in.
+    targets: () => [".its-aqua .acts button", ".composer"],
+    keeps: [".composer"],
+    says: ({ invited }) => ["Your Aqua needs a key", `Ask ${invited ?? "an administrator of this CYFR"} to share a key with you, or connect one of your own in Settings.`],
   },
 ];
 
@@ -212,7 +231,7 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
   /** Whether it came by itself, and nobody has pressed anything of it: then it is drawn only where what it points at is. */
   let isOffer = false;
   /** Whom the cards are said to, as far as that is known. */
-  let told: Told = { runs: false, stands: "unread", bar: true };
+  let told: Told = { runs: false, stands: "unread", bar: true, canvas: false };
   /** Until when what is pointed at is waited for before it is said to be elsewhere. */
   let until = 0;
   /** Whether what is pointed at is still to be brought in sight, as after a press that goes to it. */
@@ -249,13 +268,13 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
   /** Reads anew how their Aqua stands and whom they ask: the first and the last card say it. It is done once that is known, as far as it can be. */
   function reads(): Promise<void> {
     const mine = ++reading;
-    const is = { runs: people.me?.administrator === true, bar: ground.bar };
+    const is = { runs: people.me?.administrator === true, bar: ground.bar, canvas: told.canvas };
     told = { ...told, ...is };
     const stands = keyed(ground).then((found): Stands => (found === undefined || "program" in found ? "unread" : found.fits ? "set_up" : "unset"), (): Stands => "unread");
     const asks = inviter(ground).then((by) => by && people.name(by), () => undefined);
     return Promise.all([stands, asks]).then(([stands, invited]) => {
       if (mine !== reading) return;
-      told = { ...is, stands, ...(invited && { invited }) };
+      told = { ...is, canvas: told.canvas, stands, ...(invited && { invited }) };
       draws();
     });
   }
@@ -327,7 +346,7 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
 
   /** What the step points at, where enough of it is in sight: the box of the ring round it. Nothing for what is out of sight, and for what its page does not have. */
   function pointed(step: Step, seen: Box): Box | undefined {
-    const target = step.targets(told).map((selector) => document.body.querySelector<HTMLElement>(selector)).find((found) => found?.checkVisibility());
+    const target = step.targets(told).flatMap((selector) => [...document.body.querySelectorAll<HTMLElement>(selector)]).find((found) => found.checkVisibility());
     isThere = target !== undefined;
     if (!target) return undefined;
     if (reveals) {
@@ -354,6 +373,13 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
     const isCovered = shows.isCovered();
     if (element.hidden !== isCovered) element.hidden = isCovered;
     if (isCovered) return;
+    // Whether the thread has a canvas is looked at for as long as its card is still to come, and then stays as it was found.
+    const isAhead = STEPS.indexOf(step) < STEPS.indexOf(OF_CANVAS) && shows.at()?.page === "thread";
+    const canvas = isAhead ? CANVAS.some((selector) => [...document.body.querySelectorAll<HTMLElement>(selector)].some((found) => found.checkVisibility())) : told.canvas;
+    if (canvas !== told.canvas) {
+      told = { ...told, canvas };
+      draws();
+    }
     const seen = view();
     const round = pointed(step, seen);
     if (round) until = now() + LOST_MS;

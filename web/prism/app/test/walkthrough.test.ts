@@ -27,16 +27,18 @@ const turns = async () => {
 };
 const box = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
 
-/** Everyone the cards are said to: who runs the CYFR or not, with their Aqua in each state, in a browser and in the app. */
+/** Everyone the cards are said to: who runs the CYFR or not, with their Aqua in each state, in a browser and in the app, on a thread with a canvas and on one without. */
 const EVERYONE: Told[] = [true, false].flatMap((runs) =>
-  (["set_up", "unset", "unread"] as const).flatMap((stands) => [true, false].flatMap((bar) => [{ runs, stands, bar }, { runs, stands, bar, invited: "Mira" }])),
+  (["set_up", "unset", "unread"] as const).flatMap((stands) => [true, false].flatMap((bar) => [true, false].flatMap((canvas) => [{ runs, stands, bar, canvas }, { runs, stands, bar, canvas, invited: "Mira" }]))),
 );
 
 test("nobody is shown more than seven cards, and each is a title and a sentence or two", () => {
   for (const told of EVERYONE) {
     const cards = steps(told);
-    // The name of a CYFR opens its person's others in the app alone.
-    assert.equal(cards.length, told.bar ? 6 : 7, JSON.stringify(told));
+    // The name of a CYFR opens its person's others in the app alone, and a thread that nothing was said in has no canvas to point at. A guest without a key has one card in the place of the two in Settings.
+    const isGuest = !told.runs && told.stands === "unset";
+    assert.equal(cards.length, (isGuest ? 4 : 5) + Number(told.canvas) + Number(!told.bar), JSON.stringify(told));
+    assert.ok(cards.length <= 7);
     for (const card of cards) {
       const [title, words] = card.says(told);
       assert.ok(title.length <= 28 && !/[.:]$/.test(title), title);
@@ -51,24 +53,27 @@ test("nobody is shown more than seven cards, and each is a title and a sentence 
 test("the first and the last card say how their Aqua stands: to whoever runs this CYFR, and to somebody who was invited, who is told whom to ask", () => {
   const ends = (told: Told) => {
     const cards = steps(told);
-    return { first: cards[0]!.says(told), last: cards.at(-1)!.says(told), at: cards.at(-1)!.targets(told) };
+    return { first: cards[0]!.says(told), last: cards.at(-1)!.says(told), at: cards.at(-1)!.targets(told), places: cards.map((card) => card.to({ page: "thread" })?.page ?? "thread") };
   };
-  const own = ends({ runs: true, stands: "unset", bar: true });
+  const own = ends({ runs: true, stands: "unset", bar: true, canvas: true });
   assert.match(own.first[1], /once it is set up, at the end of this tour/);
   assert.deepEqual([own.last, own.at], [["Set up your Aqua", "Connect a program or a key here. One is enough."], ["#aqua-connect"]]);
-  const guest = ends({ runs: false, stands: "unset", bar: true, invited: "Mira" });
-  assert.match(guest.first[1], /once it has a key: the end of this tour says whom to ask/);
-  assert.deepEqual(guest.last, ["Your Aqua needs a key", "Ask Mira to share one with you, or connect a program or a key of your own here."]);
+  assert.deepEqual(own.places.slice(-2), ["settings", "settings"]);
+  // A guest is told at once, is led to no page of Settings, and ends at what today's thread has them ask, or at the box where that is gone.
+  const guest = ends({ runs: false, stands: "unset", bar: true, canvas: true, invited: "Mira" });
+  assert.equal(guest.first[1], "Your assistant. It answers here once it has a key.");
+  assert.deepEqual([guest.last, guest.at], [["Your Aqua needs a key", "Ask Mira to share a key with you, or connect one of your own in Settings."], [".its-aqua .acts button", ".composer"]]);
+  assert.ok(guest.places.every((page) => page === "thread"));
   // Whoever invited them is gone, or nobody did.
-  assert.match(ends({ runs: false, stands: "unset", bar: true }).last[1], /^Ask an administrator of this CYFR to share one with you/);
+  assert.match(ends({ runs: false, stands: "unset", bar: true, canvas: true }).last[1], /^Ask an administrator of this CYFR to share a key with you/);
   // One that is set up is said to be, to either, and the card points at what says whether it can answer.
   for (const runs of [true, false]) {
-    const ready = ends({ runs, stands: "set_up", bar: true, invited: "Mira" });
+    const ready = ends({ runs, stands: "set_up", bar: true, canvas: true, invited: "Mira" });
     assert.deepEqual([ready.last[0], ready.at], ["Your Aqua is set up", ["#aqua-ready"]]);
     assert.doesNotMatch(`${ready.first[1]} ${ready.last[1]}`, /key|set it up|Ask /);
   }
   // Where that cannot be read nothing is promised, and nothing asked for.
-  const unread = ends({ runs: false, stands: "unread", bar: true });
+  const unread = ends({ runs: false, stands: "unread", bar: true, canvas: true });
   assert.deepEqual([unread.last[0], unread.at], ["Your Aqua’s own page", ["#aqua-ready"]]);
 });
 
@@ -144,9 +149,15 @@ function shown({ file, unset = false, keyed = false, me = { administrator: true 
     connect: part("aqua-step", box(480, 160, 600, 200), "aqua-connect"),
     ready: part("pill", box(700, 60, 80, 24), "aqua-ready"),
   };
+  // What the page of a thread that nothing was said in has a guest do first: ask whoever invited them, which is there once it is known who did, or set their Aqua up.
+  const [asks, sets] = [Object.assign(el("button", {}, "Ask Mira for one") as unknown as Page, { rect: box(560, 480, 150, 36) }), Object.assign(el("button", {}, "Set up your Aqua") as unknown as Page, { rect: box(720, 480, 150, 36) })];
+  const acts = Object.assign(el("div", { class: "acts" }) as unknown as Page, { rect: box(560, 480, 310, 36) });
+  acts.append(asks, sets);
+  const first = el("div", { class: "its-aqua" }) as unknown as Page;
+  first.append(acts);
   const main = el("main", { tabindex: "-1" }) as unknown as Page;
   const element = around.element as unknown as Page;
-  body.append(element, ...Object.values(parts), main);
+  body.append(element, ...Object.values(parts), first, main);
   const [card, ring] = [element.classed("walkthrough-card")[0]!, element.classed("walkthrough-ring")[0]!];
   card.rect = box(0, 0, 352, 150);
   const reads = async () => {
@@ -155,7 +166,7 @@ function shown({ file, unset = false, keyed = false, me = { administrator: true 
     await turns();
   };
   return {
-    body, kernel, appearance, around, element, card, ring, parts, main, went, reads,
+    body, kernel, appearance, around, element, card, ring, parts, asks, main, went, reads,
     title: () => card.tagged("h2")[0]!.textContent,
     words: () => card.tagged("p")[0]!.textContent,
     count: () => card.classed("walkthrough-count")[0]!.textContent,
@@ -257,12 +268,35 @@ test("Skip, and Escape in the card, leave it for good", async () => {
   }
 });
 
-test("somebody who was invited and has no key is told whom to ask, by name", async () => {
+test("somebody who was invited and has no key is told so at once, and ends on today's thread at what has them ask whoever invited them", async () => {
   const on = shown({ unset: true, me: { administrator: false, invited_by: "usr_mira" } });
   await on.reads();
-  assert.match(on.words(), /the end of this tour says whom to ask/);
-  for (let card = 1; card < 6; card++) await on.press("Next");
-  assert.deepEqual([on.title(), on.words()], ["Your Aqua needs a key", "Ask Mira to share one with you, or connect a program or a key of your own here."]);
+  assert.deepEqual([on.words(), on.count()], ["Your assistant. It answers here once it has a key.", "1 of 5"]);
+  const titles = [on.title()];
+  for (let card = 1; card < 5; card++) {
+    await on.press("Next");
+    titles.push(on.title());
+  }
+  assert.deepEqual(titles, ["This is your Aqua", "Today and your threads", "Every thread has a canvas", "Entries, Automation, Files", "Your Aqua needs a key"]);
+  assert.deepEqual([on.words(), on.keys(), on.went], ["Ask Mira to share a key with you, or connect one of your own in Settings.", ["Back", "Done"], []], "no page of Settings is opened for them");
+  // The ring is round the key that asks whoever invited them.
+  assert.deepEqual([on.ring.style.left, on.ring.style.width], ["555px", "160px"]);
+  // Whoever invited them is gone: the ring is round what the page shows in that key's place.
+  on.asks.hidden = true;
+  await turns();
+  assert.deepEqual([on.ring.style.left, on.ring.style.width], ["715px", "160px"]);
+});
+
+test("a thread that has no canvas, and no way to one, has no card for it", async () => {
+  const on = shown({ bar: false });
+  on.parts.canvas.hidden = true;
+  await on.reads();
+  assert.equal(on.count(), "1 of 6");
+  await on.press("Next");
+  await on.press("Next");
+  assert.deepEqual([on.title(), on.count()], ["Entries, Automation, Files", "3 of 6"]);
+  // What was reached is kept by the card it is, so another screen continues at the same thing.
+  assert.equal(on.kept(), 3);
 });
 
 test("the last card says that an Aqua is set up only where a key of its person's goes to its model: of one that a program answers for, its own page says how it stands", async () => {
@@ -284,7 +318,8 @@ test("a page opened again continues from the card that was reached, and what is 
   assert.deepEqual([on.isDrawn(), on.ring.hasAttribute("data-placed")], [false, false], "it is waited for first");
   on.passes(700);
   await turns();
-  assert.deepEqual([on.isDrawn(), on.title(), on.count(), on.keys()], [true, "Security", "5 of 6", ["Back", "Skip", "Next", "Take me there"]]);
+  // Whether that thread has a canvas was never looked at: its card is behind them.
+  assert.deepEqual([on.isDrawn(), on.title(), on.count(), on.keys()], [true, "Security", "4 of 5", ["Back", "Skip", "Next", "Take me there"]]);
   assert.deepEqual([on.card.style.left, on.card.style.top, on.went], ["912px", "634px", []], "in the corner, and nothing is gone to by itself");
   assert.equal(document.activeElement, on.body as unknown);
   on.parts.secures.hidden = false;

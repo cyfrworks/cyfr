@@ -27,18 +27,36 @@ let passed = 0;
 const step = (what) => console.log(`ok  ${++passed}  ${what}`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Each card of a browser's six but the last, by its title and what it points at, the first of these that is on the screen. */
-const CARDS = [
-  ["This is your Aqua", [".composer"]],
-  ["Today and your threads", [".thread-rows", ".drawer"]],
-  ["Every thread has a canvas", [".board", ".tabs", ".canvas-way", ".thread-head"]],
-  ["Entries, Automation, Files", [".rail"]],
-  ["Security", [".secures", ".settings-sections-toggle"]],
-];
-/** The two ways through, by whom the stub home has there, and what the first and the last card say to them. */
+/** The cards there are in a browser, each by its title and what it points at: the first of these that is on the screen. */
+const FIRST = ["This is your Aqua", [".composer"]];
+const THREADS = ["Today and your threads", [".thread-rows", ".drawer"]];
+const CANVAS = ["Every thread has a canvas", [".board", ".tabs", ".canvas-way"]];
+const PAGES = ["Entries, Automation, Files", [".rail"]];
+const SECURITY = ["Security", [".secures", ".settings-sections-toggle"]];
+/**
+ * The two ways through, by whom the stub home has there: the cards each is shown, what the first says and what the last says, on which page the walk
+ * ends, and what is kept of each card that a press came to, by its place among all the cards there are. Neither has said anything yet, so the thread has
+ * no canvas, and no card for one.
+ */
 const WAYS = [
-  { name: "own", home: { bare: true, unused: true, keyless: true }, first: /once it is set up, at the end of this tour\.$/, last: ["Set up your Aqua", "Connect a program or a key here. One is enough.", ["#aqua-connect"]] },
-  { name: "invited", home: { bare: true, unused: true, keyless: true, guest: true }, first: /once it has a key: the end of this tour says whom to ask\.$/, last: ["Your Aqua needs a key", "Ask @bob to share one with you, or connect a program or a key of your own here.", ["#aqua-connect"]] },
+  {
+    name: "own",
+    home: { bare: true, unused: true, keyless: true },
+    first: "Your assistant. You write to it here once it is set up, at the end of this tour.",
+    cards: [FIRST, THREADS, PAGES, SECURITY, ["Set up your Aqua", ["#aqua-connect"]]],
+    last: "Connect a program or a key here. One is enough.",
+    ends: "settings",
+    kept: [1, 3, 5, 6],
+  },
+  {
+    name: "invited",
+    home: { bare: true, unused: true, keyless: true, guest: true },
+    first: "Your assistant. It answers here once it has a key.",
+    cards: [FIRST, THREADS, PAGES, ["Your Aqua needs a key", [".its-aqua .acts button"]]],
+    last: "Ask @bob to share a key with you, or connect one of your own in Settings.",
+    ends: "thread",
+    kept: [1, 3, 7],
+  },
 ];
 const SIZES = [["desk", 1280, 800], ["phone", 390, 844]];
 
@@ -62,12 +80,13 @@ function stands(targets) {
     keys: [...card.querySelectorAll("button")].filter((made) => !made.hidden).map((made) => made.textContent),
     card: drawn(card) ? box(card) : null,
     ring: drawn(ring) ? box(ring) : null,
-    target: box(targets.map((selector) => document.querySelector(selector)).find((made) => made?.checkVisibility())),
+    target: box(targets.flatMap((selector) => [...document.querySelectorAll(selector)]).find((made) => made.checkVisibility())),
     keyboard: at === document.body || at === null ? "nowhere" : card.contains(at) ? at.textContent : "elsewhere",
     firstKey: card.contains(first) ? first.textContent : "elsewhere",
     said: card.querySelector("[role=status]")?.textContent,
     moves: getComputedStyle(card).animationName,
     tip: card.querySelector(".walkthrough-tip").getAttribute("data-side"),
+    page: document.body.getAttribute("data-page"),
     view: { left: 0, top: 0, right: innerWidth, bottom: innerHeight },
   };
 }
@@ -139,9 +158,9 @@ await proof(async (keep) => {
       await page.waitFor(APP, "today's thread", () => document.querySelector(".composer textarea") !== null);
 
       // The offer.
-      let is = await card("1 of 6", CARDS[0][1]);
-      assert.deepEqual([is.title, is.keys], ["This is your Aqua", ["Skip", "Next"]]);
-      assert.match(is.words, way.first);
+      const of = way.cards.length;
+      let is = await card(`1 of ${of}`, FIRST[1]);
+      assert.deepEqual([is.title, is.words, is.keys], ["This is your Aqua", way.first, ["Skip", "Next"]]);
       holds(is, "the offer");
       assert.equal(is.keyboard, "nowhere", "it took no keyboard");
       assert.equal(is.firstKey, "Skip", "whoever moves by the keyboard meets the card first");
@@ -159,40 +178,35 @@ await proof(async (keep) => {
         await answer("Read this file?", "Allow once");
         assert.equal(await answered, "allow_once");
         await page.waitFor(APP, "the walkthrough back", () => !document.querySelector(".walkthrough").hidden);
-        holds(await card("1 of 6", CARDS[0][1]), "back from the card");
+        holds(await card(`1 of ${of}`, FIRST[1]), "back from the card");
         step("it lies over no card of CYFR's own");
       }
 
       // By the keyboard: Enter on Next, which keeps the keyboard.
       await page.call(APP, () => [...document.querySelectorAll(".walkthrough-card button")].find((made) => made.textContent === "Next").focus());
-      for (let nth = 1; nth < CARDS.length; nth++) {
+      for (let nth = 1; nth < of; nth++) {
         await page.type("\n");
-        const [title, targets] = CARDS[nth];
-        is = await card(`${nth + 1} of 6`, targets);
-        assert.deepEqual([is.title, is.keyboard], [title, "Next"], `card ${nth + 1}`);
+        const [title, targets] = way.cards[nth];
+        const isLast = nth === of - 1;
+        is = await card(`${nth + 1} of ${of}`, targets);
+        assert.deepEqual([is.title, is.keyboard], [title, isLast ? "Done" : "Next"], `card ${nth + 1}`);
         assert.ok(is.target, `card ${nth + 1}: what it points at is on the screen`);
         holds(is, `card ${nth + 1}`);
+        // A guest is led to no page of Settings.
+        if (way.ends === "thread") assert.equal(is.page, "thread", `card ${nth + 1}`);
         await shoot(`${nth + 1}`);
       }
-      // By its place among all the cards there are: the fifth of them is of the app alone.
-      assert.deepEqual(writes(), [1, 2, 3, 5], "each card that was reached is kept with its person");
+      assert.deepEqual(writes(), way.kept, "each card that was reached is kept with its person");
       step(`${way.name}, ${size}: each card is come to by the keyboard, stands beside what it points at, and is kept with its person`);
 
-      // The last card is of their Aqua's own page, at what leads them to set it up.
-      await page.type("\n");
-      const [title, words, targets] = way.last;
-      is = await card("6 of 6", targets);
-      assert.deepEqual([is.title, is.words, is.keys, is.keyboard], [title, words, ["Back", "Done"], "Done"]);
-      assert.ok(is.target, "the last card: what it points at is on the page");
-      holds(is, "the last card");
-      assert.equal(await page.call(APP, () => document.body.getAttribute("data-page")), "settings");
-      await shoot("6");
+      // The last card says how their Aqua stands: at what sets it up on its own page, or at what today's thread has a guest ask whoever invited them.
+      assert.deepEqual([is.words, is.keys, is.page], [way.last, ["Back", "Done"], way.ends]);
       // Done by the keyboard: it is gone, that is kept, and the keyboard is on the page.
       await page.type("\n");
       await page.waitFor(APP, "the walkthrough gone", () => document.querySelector(".walkthrough").hidden);
       assert.equal(writes().at(-1), "done");
       assert.equal(await page.call(APP, () => document.activeElement?.tagName), "MAIN");
-      step(`${way.name}, ${size}: the last card says how their Aqua stands, and Done ends it for good`);
+      step(`${way.name}, ${size}: the walk ends ${way.ends === "thread" ? "on today's thread, at whom to ask" : "at what sets their Aqua up"}, and Done ends it for good`);
 
       if (way.name === "own" && size === "desk") {
         // Opened again, nothing is offered. Show me around starts it again, and Escape in the card leaves it.
@@ -209,7 +223,7 @@ await proof(async (keep) => {
           starts.focus();
           starts.click();
         });
-        is = await card("1 of 6", CARDS[0][1]);
+        is = await card(`1 of ${of}`, FIRST[1]);
         assert.deepEqual([is.title, is.keyboard], ["This is your Aqua", "Next"]);
         holds(is, "started again");
         await page.devtools("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
@@ -248,22 +262,23 @@ await proof(async (keep) => {
         await writeFile(join(pictures, `set-up-desk-${name}-${scheme}.png`), await page.screenshot());
       }
     };
+    // Their thread has the way to its canvas, so there is a card for that too.
+    const cards = [FIRST, THREADS, CANVAS, PAGES, SECURITY, ["Your Aqua is set up", ["#aqua-ready"]]];
     await shown("1 of 6");
     await sleep(300);
-    let is = await page.call(APP, stands, CARDS[0][1]);
-    assert.deepEqual([is.title, is.words], ["This is your Aqua", "Your assistant. Write to it here: it answers, remembers and makes things for you."]);
-    assert.equal(await page.call(APP, () => document.body.getAttribute("data-page")), "thread", "the press led to the thread's page");
+    let is = await page.call(APP, stands, FIRST[1]);
+    assert.deepEqual([is.title, is.words, is.page], ["This is your Aqua", "Your assistant. Write to it here: it answers, remembers and makes things for you.", "thread"]);
     await shoot("1");
-    for (let nth = 2; nth <= CARDS.length; nth++) {
+    for (let nth = 1; nth < cards.length; nth++) {
       await page.call(APP, click, ".walkthrough-card button", "Next");
-      await shown(`${nth} of 6`);
+      await shown(`${nth + 1} of 6`);
+      await sleep(300);
+      const [title, targets] = cards[nth];
+      is = await page.call(APP, stands, targets);
+      assert.deepEqual([is.title, is.target !== null && is.ring !== null], [title, true], `card ${nth + 1}`);
+      await shoot(`${nth + 1}`);
     }
-    await page.call(APP, click, ".walkthrough-card button", "Next");
-    await page.waitFor(APP, "the last card", () => document.querySelector(".walkthrough-count")?.textContent === "6 of 6" && document.querySelector(".walkthrough-card h2").textContent === "Your Aqua is set up");
-    await sleep(2500);
-    is = await page.call(APP, stands, ["#aqua-ready"]);
-    assert.deepEqual([is.title, is.words, is.keys], ["Your Aqua is set up", "This says whether it can answer. Write to it in Today.", ["Back", "Done"]]);
-    await shoot("6");
-    step("one whose Aqua is set up is told so, and is promised nothing at the first card");
+    assert.deepEqual([is.words, is.keys], ["This says whether it can answer. Write to it in Today.", ["Back", "Done"]]);
+    step("one whose Aqua is set up is told so, is promised nothing at the first card, and has a card for the canvas of a thread that has one");
   }
 });
