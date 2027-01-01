@@ -663,8 +663,8 @@ async fn what_goes_on_with_a_call_is_neither_counted_nor_written_down() {
         ..raw(json!({}))
     };
     for _ in 0..CALLS {
-        asked(done::<GoOn>(gate, &me, raw(json!({}))).await);
-        asked(done::<GoOn>(gate, &me, keyed()).await);
+        answer(done::<GoOn>(gate, &me, raw(json!({}))).await);
+        answer(done::<GoOn>(gate, &me, keyed()).await);
     }
     assert_eq!(written().await, before);
     // All of what its effect may be done is left.
@@ -673,7 +673,7 @@ async fn what_goes_on_with_a_call_is_neither_counted_nor_written_down() {
     }
     let started = gate.admit::<Start>(&me, raw(json!({}))).await;
     assert_eq!(started.err().unwrap().class(), Class::RateLimited);
-    asked(done::<GoOn>(gate, &me, raw(json!({}))).await);
+    answer(done::<GoOn>(gate, &me, raw(json!({}))).await);
 
     let before = written().await;
     let why = not_so(Class::Conflict, "session_ended", "It has ended.");
