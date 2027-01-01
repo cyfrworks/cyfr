@@ -259,7 +259,8 @@ pub enum UpdatePage {
     Asks {
         this: String,
         newer: String,
-        /// The homes of an older release than the newer one, by their names.
+        /// The homes of an older release than the newer one, by their names as
+        /// they are told apart.
         older: Vec<String>,
         /// Those that have not said of which they are.
         unknown: Vec<String>,

@@ -90,7 +90,7 @@ function folder(ground: Ground, at: string, puts?: Puts): View {
       const isLook = path === APPEARANCE_PATH;
       return row(
         called,
-        el("span", { class: "metadata numeric" }, el("span", {}, bytes(size)), el("span", {}, when(written_at)), isLook && el("span", { class: "metadata-detail" }, "Your theme and thread view, as you chose them in Settings")),
+        el("div", { class: "metadata numeric" }, el("div", {}, bytes(size)), el("div", {}, when(written_at)), isLook && el("div", { class: "metadata-detail" }, "Your theme and thread view, as you chose them in Settings")),
         button("Show", () => go({ page: "files", path })),
         button("Download", () => page.does(() => kernel.download({ kind: "file", path }))),
         // Without it a person's Prism would look another way everywhere: that is chosen where they chose it.
@@ -407,7 +407,7 @@ function offers(ground: Ground, page: Page, at: string, here: Listing, named?: s
     const rows = new Rows<Offers[number]>(shown, ({ offer, from, to, state, expires_at }, what) => {
       const open = state === "offered";
       const mine = from === people.me?.person;
-      const context = el("span", { class: "metadata" }, pill(state), el("span", {}, people.shows(from), " to ", people.shows(to)), open && el("span", { class: "numeric" }, `Until ${when(expires_at)}`));
+      const context = el("div", { class: "metadata" }, pill(state), el("div", {}, people.shows(from), " to ", people.shows(to)), open && el("div", { class: "numeric" }, `Until ${when(expires_at)}`));
       return row(what, context, open && !mine && page.act("file.accept", { ...of, offer, folder: at }, taken), open && !mine && page.act("file.decline", { ...of, offer }, read), open && mine && page.act("file.withdraw", { ...of, offer }, read));
     }, ({ offer, files }) => [offer, files.map(({ name, size }) => `${name} (${bytes(size)})`).join(", ")]);
     rows.set(found);

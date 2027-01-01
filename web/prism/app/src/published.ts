@@ -67,8 +67,8 @@ function list(page: Page, registry: string, text: string, then: () => unknown): 
         el("span", { class: "mono" }, entry),
         metadata(
           deprecated !== undefined && pill("Deprecated", "warn"),
-          deprecated !== undefined && deprecated !== "" && el("span", {}, deprecated),
-          description !== "" && el("span", { class: "metadata-detail" }, description),
+          deprecated !== undefined && deprecated !== "" && el("div", {}, deprecated),
+          description !== "" && el("div", { class: "metadata-detail" }, description),
         ),
         page.act("entry.pull", { entry, registry }, (done) => {
           got(page, done);
