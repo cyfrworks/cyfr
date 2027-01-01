@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 79bd86e9a99fd2ac
+// Built from web/account/src by web/account/build.mjs: 6b5da818e71fb6aa
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "79bd86e9a99fd2ac";
+  var BUILD = "6b5da818e71fb6aa";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -686,6 +686,9 @@
   var KEY_BYTES2 = 32;
   var FIELDS = ["v", "attempt", "key", "expires_at"];
   var LONGEST_MS = native_sign_in_default.limits.attempt_ms + native_sign_in_default.limits.clock_ms;
+  function endsInTime(expiresAt, now) {
+    if (!(expiresAt - now <= LONGEST_MS)) refuse("ends_too_late");
+  }
   async function readRequest2(map, now) {
     if (!isObject(map)) invalid("request");
     fields(map, FIELDS, ["account", "known"]);
@@ -695,7 +698,7 @@
     check(map, "expires_at", isMs);
     if (Object.hasOwn(map, "account")) check(map, "account", isIdentifier);
     if (Object.hasOwn(map, "known")) check(map, "known", isDigest);
-    if (!(map.expires_at - now <= LONGEST_MS)) refuse("ends_too_late");
+    endsInTime(map.expires_at, now);
     return { attempt: map.attempt, device, expiresAt: map.expires_at, account: map.account, known: map.known };
   }
   var asked = ({ attempt: attempt2, device: { kid: kid2 } }) => sha256(utf8(jcs({ protocol: PROTOCOL3, attempt: attempt2, kid: kid2 })));
@@ -1100,6 +1103,10 @@
     return date.toLocaleString(locale, seconds ? { ...FORM, second: "2-digit" } : FORM);
   }
 
+  // browser_asks.js
+  var ASKS = "If you have the app, let your browser open it. On Linux it may ask about \u201Cxdg-open\u201D instead of CYFR.";
+  var ASKS_WITH_SIGNED = `${ASKS} If the app is not on this computer, press Cancel.`;
+
   // view.js
   var WORDS = {
     unreachable: "CYFR could not be reached. Check your connection and try again.",
@@ -1372,7 +1379,7 @@
     const back = $(doc, "return");
     back.addEventListener("click", () => env2.navigate(link2));
     back.hidden = false;
-    $(doc, "opens").hidden = section !== "signed";
+    say(doc, "opens", section === "signed" ? ASKS_WITH_SIGNED : "");
     only(doc, section);
     back.focus();
   }
@@ -1776,6 +1783,7 @@
   var letInLink = (signed3) => `run.cyfr.app:/account/let-in?answer=${fragment(signed3)}`;
   var calledHome = (audience) => BY_LINK.test(audience) ? "A CYFR that you reach by its private link" : audience;
   async function letsIn(doc, env2, request) {
+    endsInTime(request.expires_at, env2.now());
     const none = noneLink({ attempt: request.challenge });
     const isOver2 = () => env2.now() >= request.expires_at;
     const ends = (section, link2) => endsAt(doc, env2, "sign", section, link2);

@@ -36,21 +36,23 @@ var (
 		"with no intake key":           strings.Replace(scenarioRing, `"intake"`, `"previous"`, 1),
 		"with another's intake key":    strings.Replace(scenarioRing, intakeOf(scenarioRing), intakeOf(tellerRing("k1", scenarioMaster, 2)), 1),
 		"with an empty one before":     strings.Replace(scenarioRing, `"since"`, `"previous":{},"since"`, 1),
+		"of a short key of the home's": strings.Replace(scenarioRing, `"since"`, `"home_key":"`+scenarioMaster[:20]+`","since"`, 1),
 		"since no time":                strings.Replace(scenarioRing, `"since":1798000000`, `"since":-1`, 1),
 	}
 	brokenFloors = map[string]string{
-		"a number":                 "7",
-		"cut short":                scenarioFloor[:len(scenarioFloor)-1],
-		"of no opening":            strings.Replace(scenarioFloor, ":7", ":0", 1),
-		"of no whole opening":      strings.Replace(scenarioFloor, ":7", ":7.5", 1),
-		"of an opening in words":   strings.Replace(scenarioFloor, ":7", `:"7"`, 1),
-		"of no home":               strings.Replace(scenarioFloor, `"home":"scenarioscenario",`, "", 1),
-		"of a home that is none":   strings.Replace(scenarioFloor, "scenarioscenario", "Scenario-1", 1),
-		"with a member of no name": strings.Replace(scenarioFloor, `"home"`, `"x":1,"home"`, 1),
-		"of reductions below none": strings.Replace(scenarioFloor, ":7", `:7,"authority_rev":-1`, 1),
-		"of no reductions at all":  strings.Replace(scenarioFloor, ":7", `:7,"authority_rev":null`, 1),
-		"with more after it":       scenarioFloor + scenarioFloor,
-		"that is not UTF-8":        strings.Replace(scenarioFloor, "scenarioscenario", "scenarioscenari\xff", 1),
+		"a number":                    "7",
+		"cut short":                   scenarioFloor[:len(scenarioFloor)-1],
+		"of no opening":               strings.Replace(scenarioFloor, ":7", ":0", 1),
+		"of no whole opening":         strings.Replace(scenarioFloor, ":7", ":7.5", 1),
+		"of an opening in words":      strings.Replace(scenarioFloor, ":7", `:"7"`, 1),
+		"of no home":                  strings.Replace(scenarioFloor, `"home":"scenarioscenario",`, "", 1),
+		"of a home that is none":      strings.Replace(scenarioFloor, "scenarioscenario", "Scenario-1", 1),
+		"with a member of no name":    strings.Replace(scenarioFloor, `"home"`, `"x":1,"home"`, 1),
+		"of reductions below none":    strings.Replace(scenarioFloor, ":7", `:7,"authority_rev":-1`, 1),
+		"of no reductions at all":     strings.Replace(scenarioFloor, ":7", `:7,"authority_rev":null`, 1),
+		"of an answer that is no key": strings.Replace(scenarioFloor, ":7", `:7,"vouched":7`, 1),
+		"with more after it":          scenarioFloor + scenarioFloor,
+		"that is not UTF-8":           strings.Replace(scenarioFloor, "scenarioscenario", "scenarioscenari\xff", 1),
 	}
 )
 
@@ -78,6 +80,7 @@ func TestTheTellersFilesAreReadAsTheTellerReadsThem(t *testing.T) {
 		"a new one":                scenarioRing,
 		"one with a key before it": strings.Replace(scenarioRing, `"since"`, `"previous":`+one+`,"since"`, 1),
 		"one with none before it":  strings.Replace(scenarioRing, `"since"`, `"previous":null,"since"`, 1),
+		"one that knows its home":  strings.Replace(scenarioRing, `"since"`, `"home_key":"`+scenarioMaster+`","since"`, 1),
 		"one of no known age":      strings.Replace(scenarioRing, `,"since":1798000000`, "", 1),
 	} {
 		if err := checkKeyring([]byte(ring), ""); err != nil {
@@ -95,7 +98,8 @@ func TestTheTellersFilesAreReadAsTheTellerReadsThem(t *testing.T) {
 		}
 	}
 	reduced := strings.Replace(scenarioFloor, ":7", `:7,"authority_rev":42`, 1)
-	for _, floor := range []string{scenarioFloor, reduced} {
+	vouched := strings.Replace(reduced, ":42", `:42,"vouched":"`+scenarioMaster+`"`, 1)
+	for _, floor := range []string{scenarioFloor, reduced, vouched} {
 		if err := checkFloor([]byte(floor), "scenarioscenario"); err != nil {
 			t.Errorf("a floor the teller writes is refused: %s: %v", floor, err)
 		}

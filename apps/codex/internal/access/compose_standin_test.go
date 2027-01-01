@@ -22,7 +22,7 @@ import (
 // person's own compose file may, and standInReady those by which it runs and
 // says that it is open.
 const (
-	standInEnv = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n" + linkLine +
+	standInEnv = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n" +
 		InstanceVar + "=" + testInstance + "\n" + runtimeVar + "=" + testRoot + "\n"
 	givenEnv = "    env_file: .env\n"
 )

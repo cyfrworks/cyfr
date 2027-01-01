@@ -41,7 +41,8 @@ async fn goes_on(home: &Home, caller: &Caller, what: &str) {
 async fn is_let_in(home: &Home, account: &Account) -> bool {
     match home.says_hello_as(account, "Laptop").await {
         Ok(Greeted::LetIn(_)) => true,
-        Ok(Greeted::Waits(_)) => panic!("the home knows it"),
+        // Its key is listed: it is out until its person signs there.
+        Ok(Greeted::Waits(_)) => false,
         Err(why) => {
             assert_eq!(why.reason.as_str(), "device_not_let_in");
             false
@@ -71,7 +72,7 @@ async fn a_key_that_is_listed_again_ended_what_it_had_opened() {
     for of_device in [false, true] {
         let home = home();
         let me = home.alice().await;
-        let device = device_of(&home.lets_device_in(&me, &alice()).await);
+        let device = device_of(&home.lets_device_in(&alice()).await);
         let log = if of_device {
             alice().with_its_device_again()
         } else {
@@ -96,7 +97,7 @@ async fn a_key_that_is_listed_again_ended_what_it_had_opened() {
         goes_on(&home, &again, "a session after").await;
         // A device is out until its person lets it back in.
         assert!(!is_let_in(&home, &alice()).await);
-        home.readmits_device(&again, &alice()).await;
+        drop(home.lets_device_in(&alice()).await);
         assert!(is_let_in(&home, &alice()).await);
         testing::follow_all(&home.sanctum).await;
         assert!(is_let_in(&home, &alice()).await);
@@ -109,7 +110,7 @@ async fn a_key_that_is_listed_again_ended_what_it_had_opened() {
 async fn a_recovered_account_ends_all_it_had_opened_whichever_keys_it_lists() {
     let home = home();
     let me = home.alice().await;
-    let device = device_of(&home.lets_device_in(&me, &alice()).await);
+    let device = device_of(&home.lets_device_in(&alice()).await);
     home.directory
         .serve(&alice().identifier, alice().recovered());
     // By whoever signs in next, and by no reading of the home's own.
@@ -193,7 +194,7 @@ async fn an_account_that_is_closed_ends_all_it_had_opened_at_once() {
     for by_sign_in in [false, true] {
         let home = home();
         let me = home.alice().await;
-        let device = device_of(&home.lets_device_in(&me, &alice()).await);
+        let device = device_of(&home.lets_device_in(&alice()).await);
         let (_, code) = invites(&home, &me).await;
         let bob = comes_at(&home, &bob(), ORIGIN, Some(code)).await;
         let person = person_of(&me);
@@ -630,7 +631,7 @@ async fn a_reading_that_begins_before_a_closing_commits_opens_nothing_after_it()
 async fn an_account_whose_log_is_served_again_is_open_and_begins_anew() {
     let home = home();
     let me = home.alice().await;
-    let device = device_of(&home.lets_device_in(&me, &alice()).await);
+    let device = device_of(&home.lets_device_in(&alice()).await);
     let person = person_of(&me);
     let chat = testing::chat_of(&home.sanctum, person).await;
     let by_chat = testing::channel(chat, person);
@@ -647,7 +648,7 @@ async fn an_account_whose_log_is_served_again_is_open_and_begins_anew() {
     let again = home.alice().await;
     goes_on(&home, &again, "the session after").await;
     assert!(!is_let_in(&home, &alice()).await);
-    home.readmits_device(&again, &alice()).await;
+    drop(home.lets_device_in(&alice()).await);
     assert!(is_let_in(&home, &alice()).await);
 }
 

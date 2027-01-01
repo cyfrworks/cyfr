@@ -28,6 +28,7 @@ import {account as called} from "../../prism/shared/src/names.ts"
 
 const read = (name) => JSON.parse(readFileSync(new URL(`../../../contracts/vectors/${name}`, import.meta.url), "utf8"))
 const signIn = read("sign_in.json")
+const nativeSignIn = read("native_sign_in.json")
 const identity = read("identity.json")
 
 // The fragment the CYFR app opens /account/device with for the vectors' key `device`.
@@ -414,6 +415,17 @@ describe("/account/sign", () => {
     }
   })
 
+  test("asks for no passkey for a request to let a computer in that ends later than any the app opens it with", async () => {
+    const {request} = signIn.requests.let_in
+    const {attempt_ms, clock_ms} = nativeSignIn.limits
+    const text = signIn.fragments.requests.let_in
+    const last = request.expires_at - attempt_ms - clock_ms
+    assert.deepEqual((await lettingIn(text, undefined, last)).shown(), ["ask"])
+    const late = await lettingIn(text, undefined, last - 1)
+    assert.deepEqual([late.shown(), late.went], [["refused"], []])
+    assert.match(late.doc.getElementById("refused-text").textContent, /^The CYFR app did not just make this link\./)
+  })
+
   test("lets a computer in on no other page, and says what went wrong with a passkey", async () => {
     const text = signIn.fragments.requests.let_in
     assert.throws(() => readSigned(text, now), {reason: "bad_link"})
@@ -762,14 +774,16 @@ describe("/account/device and /account/devices", () => {
   })
 
   // Chrome on Linux asks to open "xdg-open" where no program is there for the link, and that may hand it to a browser that shows it.
-  test("whoever is asked by their browser to open anything but CYFR is told to say no, under what they press, and once something was signed", async () => {
-    const html = readFileSync(new URL("../src/device.html", import.meta.url), "utf8")
-    const says = "If your browser asks to open CYFR, say yes. If it names anything else, such as “xdg-open”, press Cancel: the app is not on this computer."
-    assert.ok(html.indexOf(says) > html.indexOf('id="return"'), "the browser's question lies over what stands above it")
+  // A Chromium that is a Snap or a Flatpak asks so where the app is there too.
+  test("whoever is asked by their browser is told to go by whether they have the app, under what they press, and once something was signed", async () => {
+    for (const name of ["device", "sign"]) {
+      const html = readFileSync(new URL(`../src/${name}.html`, import.meta.url), "utf8")
+      assert.ok(html.indexOf('id="opens"') > html.indexOf('id="return"'), "the browser's question lies over what stands above it")
+    }
     const page = await openedByApp(asks(offered))
     assert.equal(page.at("opens").hidden, true)
     await page.press()
-    assert.equal(page.at("opens").hidden, false)
+    assert.deepEqual([page.at("opens").hidden, page.at("opens").textContent], [false, "If you have the app, let your browser open it. On Linux it may ask about “xdg-open” instead of CYFR. If the app is not on this computer, press Cancel."])
     assert.equal((await openedByApp(asks(offered, {expires_at: 1790000000000}))).at("opens").hidden, true, "nothing is handed over by one that is late")
   })
 

@@ -582,9 +582,16 @@ impl<'a> Stream<'a> {
 
     /// What is held once the text stopped short, as a program's output does
     /// when its process ends: whether a form followed is never known, so
-    /// what began one is masked.
-    pub fn cut(self) -> Vec<u8> {
-        if self.settled == self.came {
+    /// what began one is masked, in one mask for all that the end would have
+    /// let out. Where that is nothing, since the mask that is out covers all
+    /// that came, there is no second one.
+    pub fn cut(mut self) -> Vec<u8> {
+        // No longer than this, so what began a form is in no buffer that
+        // was let go of unzeroed.
+        let most = self.held.len() + self.whole.len() * MASK.len();
+        let mut rest = Zeroizing::new(Vec::with_capacity(most));
+        self.settle(None, &mut rest);
+        if rest.is_empty() {
             Vec::new()
         } else {
             MASK.as_bytes().to_vec()
@@ -973,12 +980,26 @@ mod tests {
         out
     }
 
+    /// What the rule says a text ends in that stopped short at the end of
+    /// `text`: one mask for all that would have been let out of it were it
+    /// over, and nothing where that is nothing, as where the mask that is
+    /// out covers all that came.
+    fn cut_by_the_rule(forms: &[Vec<u8>], text: &[u8]) -> &'static [u8] {
+        let so_far = by_the_rule(forms, text, false);
+        if by_the_rule(forms, text, true).len() > so_far.len() {
+            MASK.as_bytes()
+        } else {
+            b""
+        }
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(4_000))]
 
         /// Of forms that begin, hold and overlap one another and
         /// themselves, whatever the pieces: each lets out what the rule says
-        /// of the text so far, and no less.
+        /// of the text so far, and no less, and a text that stopped short
+        /// there ends as the rule says.
         #[test]
         fn each_piece_lets_out_what_the_rule_says_of_the_text_so_far(
             credentials in vec("[ab]{1,3}|[ab]{4,12}", 0..5),
@@ -993,6 +1014,10 @@ mod tests {
                 out.extend(stream.push(piece.as_bytes()));
                 prop_assert_eq!(&out, &rule(&text, false), "after {:?}", text);
                 prop_assert_eq!(stream.has_found(), !text.as_bytes().starts_with(&out));
+                let mut short = forms.stream();
+                short.push(text.as_bytes());
+                let end = cut_by_the_rule(forms.forms(), text.as_bytes());
+                prop_assert_eq!(short.cut(), end, "stopped short after {:?}", text);
             }
             let whole = rule(&text, true);
             prop_assert!(whole.starts_with(&out));
@@ -1401,6 +1426,71 @@ mod tests {
             masked(&forms, "\\u00e9\\/\u{7f}k \\u00e9\\/\\u007fk"),
             "[REDACTED] \\u00e9\\/\\u007fk"
         );
+    }
+
+    /// The mask that is out covers what is held where forms run into each
+    /// other up to the text's last byte: a text that stopped short there
+    /// ends in no second one, which would say that something more was there.
+    #[test]
+    fn a_text_that_stopped_short_under_a_mask_ends_in_no_second_one() {
+        // Each `""` begins within the one before, so four quotes are one
+        // mask, and the last two still begin the longer credential.
+        let forms = Forms::of_credentials(&["\"\" ", "\"\""]);
+        let mut stream = forms.stream();
+        assert_eq!(stream.push(b"\"\"\"\""), MASK.as_bytes());
+        assert!(stream.cut().is_empty());
+        // A quote behind what the mask covers begins one anew, and is masked.
+        let mut stream = forms.stream();
+        assert_eq!(stream.push(b"\"\"\"\" \""), MASK.as_bytes());
+        assert_eq!(stream.cut(), MASK.as_bytes());
+    }
+
+    /// Every text of `letters` of up to `longest` of them, the empty one
+    /// first.
+    fn every_text(letters: &str, longest: usize) -> Vec<String> {
+        let mut texts = vec![String::new()];
+        let mut from = 0;
+        for _ in 0..longest {
+            let until = texts.len();
+            let longer: Vec<String> = texts[from..until]
+                .iter()
+                .flat_map(|text| letters.chars().map(move |letter| format!("{text}{letter}")))
+                .collect();
+            texts.extend(longer);
+            from = until;
+        }
+        texts
+    }
+
+    /// Every two credentials of up to three of two letters, an empty and a
+    /// blank one among them, in every text of up to six: one that holds the
+    /// other, that begins where the other ends, that runs into itself or is
+    /// there twice. Each text is another's beginning, so each is cut in the
+    /// middle of every form. What a stream lets out of it is what the rule
+    /// says so far, stopped short it ends as the rule says, and over it is
+    /// the rule's whole. Kept back, it is masked as that rule says.
+    #[test]
+    fn every_small_text_of_every_two_small_credentials_is_masked_as_the_rules_say() {
+        let (credentials, texts) = (every_text("a ", 3), every_text("a ", 6));
+        for first in &credentials {
+            for second in &credentials {
+                let forms = Forms::of_credentials(&[first, second]);
+                for text in &texts {
+                    let said = format!("{first:?} and {second:?} in {text:?}");
+                    let text = text.as_bytes();
+                    let mut stream = forms.stream();
+                    let out = stream.push(text);
+                    assert_eq!(out, by_the_rule(forms.forms(), text, false), "{said}");
+                    let end = cut_by_the_rule(forms.forms(), text);
+                    assert_eq!(stream.cut(), end, "{said}, stopped short");
+                    let over = streamed(&forms, text.chunks(1));
+                    assert_eq!(over, by_the_rule(forms.forms(), text, true), "{said}");
+                    let kept_back = lagged(&forms, text.chunks(1)).concat();
+                    let covered = covered(forms.forms(), text, text.len());
+                    assert_eq!(kept_back, covered, "{said}, kept back");
+                }
+            }
+        }
     }
 
     #[test]

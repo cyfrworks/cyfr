@@ -7,12 +7,19 @@
 //	link-proof relay --out DIR --names MAP,RELAY --region N --next M
 //	    tailcat.dev as the link service meets it, and the relay its map
 //	    names (relay.go)
-//	link-proof hold --link FILE --host HOST
-//	    the installations of the CYFR application the proof connects
-//	    through the link, held across the proof's steps (hold.go)
+//	link-proof router --house ADDRESS/BITS --ports anew|kept
+//	    the router of one house, between its network and the street
+//	    (router.go)
+//	link-proof hold --link FILE
+//	    one computer with the CYFR application: its installations, each
+//	    with the real cyfr-dial (app.go), held across the proof's steps
+//	    (hold.go)
 //	link-proof ask OP [NAME=VALUE...]
 //	    one step of the running hold, its lines printed; exit 1 when the
 //	    step fails
+//	link-proof through NAME
+//	    a connection of the running hold's installation NAME to the CYFR, on
+//	    the standard input and output
 //	link-proof dial PATH
 //	    opens the Unix socket PATH: exit 0 once it opens, 3 when it is
 //	    refused for permission, 1 for any other failure
@@ -51,6 +58,10 @@ func main() {
 		err = ask(os.Args[2:])
 	case "dial":
 		err = dial(os.Args[2:])
+	case "through":
+		err = carries(os.Args[2:])
+	case "router":
+		err = router(os.Args[2:])
 	case "probe":
 		err = probe(os.Args[2:])
 	default:
@@ -63,7 +74,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: link-proof relay|hold|ask|dial|probe ...")
+	fmt.Fprintln(os.Stderr, "usage: link-proof relay|router|hold|ask|through|dial|probe ...")
 	os.Exit(2)
 }
 

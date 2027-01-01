@@ -585,8 +585,8 @@ pub mod system {
         Ask,
         #[serde(rename = "fresh_confirmation")]
         FreshConfirmation,
-        #[serde(rename = "restore_checklist")]
-        RestoreChecklist,
+        #[serde(rename = "news")]
+        News,
     }
     ::prima::name_only!(CardKind);
     #[derive(
@@ -663,6 +663,12 @@ pub mod system {
             skip_serializing_if = "Option::is_none"
         )]
         pub deadline: Option<u64>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub device: Option<String>,
         pub facts: Vec<Fact>,
         pub kind: CardKind,
         #[serde(
@@ -739,6 +745,9 @@ pub mod system {
                     0,
                     9007199254740991,
                 )?;
+            }
+            if let Some(value) = &self.device {
+                ::prima::op::check_text("device", value, 1, 71)?;
             }
             ::prima::op::check_len("facts", self.facts.len(), 0, 32)?;
             ::prima::op::check_each(

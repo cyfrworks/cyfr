@@ -49,7 +49,7 @@ prism=$root/web/prism
 [ "$prism/node_modules/.package-lock.json" -nt "$prism/package-lock.json" ] ||
   in_playwright --volume "$prism:/prism" --workdir /prism "$image" npm ci --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null
 scroll=seed/entries/local/s/cyfr
-in_playwright --volume "$prism:/checkout/web/prism" --volume "$root/Cargo.toml:/checkout/Cargo.toml:ro" --volume "$root/$scroll:/checkout/$scroll:ro" \
+in_playwright --volume "$prism:/checkout/web/prism" --volume "$root/Cargo.toml:/checkout/Cargo.toml:ro" --volume "$root/LICENSES:/checkout/LICENSES:ro" --volume "$root/$scroll:/checkout/$scroll:ro" \
   --workdir /checkout/web/prism "$image" node build.mjs >/dev/null
 # Chrome's own sandbox needs a namespace no container gives it. What is
 # proved is what an engine lets a page ask for, and not what its process may.

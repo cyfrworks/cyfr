@@ -21,9 +21,10 @@ use crate::oauth::{Authorizing, Returned};
 use crate::outside::{Now, Steady, Tries};
 use crate::refusals::refused;
 use crate::signin::{self, Account, Directory, Failure, Holdup, Step};
-use crate::system::page::{Notice, Page, SignInAct, SignInPage};
+use crate::system::page::{Notice, Page, Passkey, SignInAct, SignInPage};
 use crate::system::port::AccountFace;
 use crate::update::is_newer;
+use crate::way::leads_to_a_home;
 use crate::wire::Raw;
 
 /// What a step is on the page, in an app that is `account`'s and has homes of
@@ -122,8 +123,14 @@ impl Homes {
         // its process.
         match link.and_then(Return::parse) {
             Some(Return::Grant { .. }) => acts.extend(self.says(Notice::NotFinished, now)),
+            // What a home asked for is gone with the process it asked.
+            Some(Return::LetIn(_)) => self.says_unasked(now, &mut acts),
             Some(back) => self.unasked(&back, now, &mut acts),
-            None => {}
+            None => {
+                if let Some(link) = link.filter(|it| leads_to_a_home(it)) {
+                    self.was_pressed(link, now, &mut acts);
+                }
+            }
         }
         if before.is_some_and(|before| is_newer(&self.release, &before)) {
             let version = self.release.to_string();
@@ -298,6 +305,16 @@ impl Homes {
         }
     }
 
+    /// Whether this app waits for `link`: it sent its person to the page that
+    /// the link comes from, and that is open still. Anybody may write another.
+    pub fn awaits(&self, link: &str, now: Now) -> bool {
+        Return::parse(link).is_some_and(|back| {
+            self.grants.awaits(&back, now.wall)
+                || self.sign_in.awaits(&back, now.wall)
+                || self.awaits_confirmed(&back)
+        })
+    }
+
     /// A link brought the person back from the system's browser.
     pub fn returned(&mut self, link: &str, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
@@ -331,13 +348,18 @@ impl Homes {
                     }
                 }
             }
+            Some(Return::LetIn(answer)) => self.confirmed(*answer, now, &mut acts),
+            // The page that a home's request was open on handed nothing over.
+            Some(Return::None { attempt }) if self.not_confirmed(&attempt, now, &mut acts) => {}
             Some(back) => {
                 self.unasked(&back, now, &mut acts);
                 let done = self.sign_in.returned(&back, now.wall);
                 self.signed(done, now, &mut acts);
             }
+            None if leads_to_a_home(link) => self.was_pressed(link, now, &mut acts),
             None => {}
         }
+        self.tell(&mut acts);
         acts
     }
 
@@ -345,9 +367,13 @@ impl Homes {
     /// ask for: somebody else's link may have had them sign it.
     fn unasked(&mut self, back: &Return, now: Now, acts: &mut Vec<Act>) {
         if self.sign_in.is_unasked(back, now.wall) {
-            let accounts = self.sign_in.accounts();
-            acts.extend(self.says_first(Notice::Unasked { accounts }, now));
+            self.says_unasked(now, acts);
         }
+    }
+
+    pub(super) fn says_unasked(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let accounts = self.sign_in.accounts();
+        acts.extend(self.says_first(Notice::Unasked { accounts }, now));
     }
 
     /// `home` took the code of the grant with `state`, or it did not. The
@@ -371,22 +397,25 @@ impl Homes {
     }
 
     /// The system opened no browser for the account pages: a sign-in that
-    /// waits for one ends, and says so.
+    /// waits for one ends, and says so, as a home does that has this device wait.
     pub fn not_opened(&mut self, now: Now) -> Vec<Act> {
         let done = self.sign_in.unopened(now.wall);
         let mut acts = Vec::new();
         self.signed(done, now, &mut acts);
+        self.confirms_no_more(Some(Passkey::NoBrowser {}), now, &mut acts);
         acts
     }
 
     /// Their person closed the window that the system had open for the
-    /// account pages: a sign-in that waits is cancelled.
+    /// account pages: a sign-in that waits is cancelled, and a device that waits
+    /// to be let in waits on.
     pub fn not_returned(&mut self, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         if self.sign_in.is_under_way() {
             let done = self.sign_in.cancel(now.wall);
             self.signed(done, now, &mut acts);
         }
+        self.confirms_no_more(None, now, &mut acts);
         acts
     }
 
@@ -443,7 +472,9 @@ impl Homes {
         self.homes.clear();
         let gone = self.surface.left(now.steady);
         self.surfaced(gone, now, &mut acts);
-        self.adding = None;
+        // Nothing of theirs is the next one's, a link that they were sent neither.
+        (self.adding, self.offered) = (None, None);
+        self.confirmed.clear();
         let before_any_window = acts.len();
         self.leave(None, now, &mut acts);
         self.signed(done, now, &mut acts);

@@ -143,6 +143,7 @@ pub async fn lodger(sanctum: &Sanctum, number: u64, administrator: bool) -> (Per
             read_at: tx.now().0,
             paused: crate::rows::Paused::No,
             closed_after: None,
+            unread: false,
         })?;
         rows.add_athanor(&AthanorRow {
             id: athanor_of(id),

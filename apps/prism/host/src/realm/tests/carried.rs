@@ -1700,8 +1700,8 @@ fn whoever_closes_a_form_that_asks_hears_how_it_ended() {
     opens(&mut app, "security");
     let [(op, args, gives), _] = plain();
     app.calls(1, op, &args);
-    app.calls(2, "pairing.readmit", &json!({"device": "x"}));
-    app.answers("alice", "pairing.readmit", &needs(1));
+    app.calls(2, "pairing.remove", &json!({"device": "x"}));
+    app.answers("alice", "pairing.remove", &needs(1));
     app.answers("alice", op, &json!({"ok": gives}));
     // The form stands for its card, and for nothing else: what the other came
     // to is said once the form is over.
