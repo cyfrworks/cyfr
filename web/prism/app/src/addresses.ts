@@ -15,7 +15,7 @@ const CLOSES = ".,;:!?)]>\"'";
 const RUN = /(?<![a-z0-9\ufffd])https:\/\/[^\s\u2500-\u257f]+/gi;
 const FRAMES = /[\u2500-\u257f]/g;
 /** The letters that an address has (RFC 3986). */
-const LETTERS = /^[!#-;=?-[\]_a-z~]+$/i;
+const LETTERS = /^[a-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+$/i;
 /** How far from its edge a program may end its lines that breaks them itself: of the screen, or of a frame of its own. */
 const ROOM = 4;
 
