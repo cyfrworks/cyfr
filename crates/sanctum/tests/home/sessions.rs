@@ -783,8 +783,8 @@ async fn a_device_of_a_name_that_cannot_be_shown_is_removed_by_its_key() {
     let kid = alice.device_kid();
     let card = asked(home.asks_removal(&me, raw(json!({ "device": kid }))).await);
     let shown = home.card(&me, card).await;
-    let facts: Vec<_> = shown.facts.iter().map(|fact| &fact.value).collect();
-    assert!(facts.iter().all(|it| **it == kid.to_string()) && !facts.is_empty());
+    let facts: Vec<_> = shown.facts.iter().map(|fact| fact.value.clone()).collect();
+    assert_eq!(facts, [prima::device::shown_code(&kid), kid.to_string()]);
     home.removes_device(&me, &alice).await;
     assert!(!home.acts(&device).await);
 }

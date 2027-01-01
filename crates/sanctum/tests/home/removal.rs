@@ -819,14 +819,23 @@ async fn a_device_that_was_shut_out_is_told_why_and_how_it_comes_back() {
     // Its app shows all of it, however long that name is.
     let longest = told.chars().count() - STOLEN.len() + MAX_DISPLAY_NAME_BYTES;
     assert!(longest <= MAX_SAID_CHARS, "{longest}");
-    // Of one that the home does not know why, it says how it comes back all the
-    // same.
-    let of_before = home.adds_device(alice(), "alice-recovery");
-    let person = person_of(&it.browser);
-    testing::has_device(&home.sanctum, person, &of_before, "removed").await;
-    let told = turned_away(home, &of_before).await;
-    let no_more = "This device is let in here no more.";
-    assert!(told.starts_with(no_more) && told.ends_with(back), "{told}");
+}
+
+/// Of a device that it does not know why it is out, the home says how it comes
+/// back all the same.
+#[tokio::test]
+async fn a_device_that_is_out_for_no_known_reason_is_told_how_it_comes_back() {
+    let home = home_in_a_file();
+    let (me, alice) = (home.alice().await, alice());
+    home.lets_device_in(&me, &alice).await;
+    home.removes_device(&me, &alice).await;
+    let (folder, _) = home.file.as_ref().unwrap();
+    arca::testkit::by_hand(&folder.0, "UPDATE sanctum_devices SET ended_by = NULL");
+    let told = turned_away(&home, &alice).await;
+    assert_eq!(
+        told,
+        "This device is let in here no more. Open Security in a browser or on another device, and press \u{201c}Let back in\u{201d}."
+    );
 }
 
 /// The card says which devices the one that is to go had let in, since they stay,
