@@ -27,7 +27,7 @@ pub(crate) mod value;
 
 /// The wire's version. A driver names its own in its first line, and one of
 /// another version is never written to.
-pub(crate) const VERSION: u64 = 21;
+pub(crate) const VERSION: u64 = 22;
 /// The most bytes of one line, either way.
 pub(crate) const MAX_LINE_BYTES: usize = 1_048_576;
 /// The most values of one line, either way.

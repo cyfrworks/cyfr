@@ -675,7 +675,8 @@ impl Hearing {
             | BrainSaid::Unasked(_)
             | BrainSaid::Used(_)
             | BrainSaid::Background(_)
-            | BrainSaid::Woke => None,
+            | BrainSaid::Woke
+            | BrainSaid::Written => None,
         }
     }
 }
@@ -1229,7 +1230,6 @@ mod tests {
         let rests = BrainSaid::Rests {
             answered: vec!["p".to_owned()],
             stop: BrainStop::EndTurn,
-            from: None,
         };
         let half = MAX_SAID_BYTES / 2;
         for ends in [calls, rests] {
@@ -1263,11 +1263,7 @@ mod tests {
             message: "m".to_owned(),
             text: text.to_owned(),
         };
-        let rests = |answered: Vec<String>, stop| BrainSaid::Rests {
-            answered,
-            stop,
-            from: None,
-        };
+        let rests = |answered: Vec<String>, stop| BrainSaid::Rests { answered, stop };
         let posted = || vec![format!("{turn}:1")];
         let mut hearing = Hearing::of(posted(), None);
         assert!(hearing.hears(says("About the first.")).is_none());

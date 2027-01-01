@@ -314,14 +314,6 @@ fn of_type(wire: &Vectors, of: &str) -> (Vec<Value>, Vec<Value>) {
             let bad = vec![json!([of(&fewer)]), json!([of(&more)]), json!([counts])];
             (list(of(&counts), 3), bad)
         }
-        "from" => (
-            vec![json!({"name": "Docs", "text": ""})],
-            vec![
-                json!({"name": "", "text": ""}),
-                json!({"name": "Docs"}),
-                json!("Docs"),
-            ],
-        ),
         "keys" => (
             vec![json!([]), json!(["anthropic"]), json!(["xai", "openai"])],
             vec![

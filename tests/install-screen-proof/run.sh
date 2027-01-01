@@ -284,12 +284,14 @@ requirements_refused() {
 
 # cyfr up on the machine without Docker. The images the scaffold names are on
 # no registry, so it ends before anything starts, by warmPull's refusal
-# (apps/codex/cmd/lifecycle.go).
+# (apps/codex/cmd/lifecycle.go). Its one question is how this CYFR is reached
+# from other devices (waysAsked, apps/codex/cmd/access_ask.go): not at all, so
+# that nothing here asks for a relay.
 first_run() {
   step "cyfr up's first run on a machine without Docker: it installs Docker at sudo's prompt, and its start is refused for images no registry holds"
-  pane_step init 'cyfr up' 1500 "$SUDO_PROMPT" @password
+  pane_step init 'cyfr up' 1500 "$SUDO_PROMPT" @password '^Choose \[1\]:' 5
   check "the first run exits 1, its start refused (it exited $PANE_STATUS)" test "$PANE_STATUS" = 1
-  check "it asks no question" asks_nothing init
+  check "it asks its one question once (asked ${PANE_ANSWERED[1]})" test "${PANE_ANSWERED[1]}" = 1
   check "it says CYFR needs Docker and the AppArmor profile, and installs what it lacks" says_both_needed init
   check "sudo asks one password, for Docker and the AppArmor profile together (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
   check "cyfr says whose password, then that Ctrl-C stops, on the lines before sudo's first prompt" says_stop_before_sudo init
@@ -307,18 +309,19 @@ first_run() {
 
 # cyfr up once more, in the terminal that started before the docker group. The
 # lines are runUp's (apps/codex/cmd/lifecycle.go), said to whoever sits at
-# this machine: its private address, and the setup link there.
+# this machine: its private address, and the setup link there. CYFR never
+# started, so it asks how it is reached again.
 SETUP_TOKEN=""
 starts() {
-  step "cyfr up in the terminal that started before the group: CYFR starts, gives its setup link once, and its question's first answer adds no other way in"
+  step "cyfr up in the terminal that started before the group: CYFR starts, gives its setup link once, and is reached from this computer alone, as its question is answered"
   LINK_SHOWN=1
-  pane_step up 'cyfr up' 900 '^Choose \[1\]:' 1
+  pane_step up 'cyfr up' 900 '^Choose \[1\]:' 5
   check "cyfr up exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
   check "it asks its one question once (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
   check "it says CYFR is running, and where" sh -c 'grep -qxF "CYFR is running." "$1" && grep -qxF "  Prism on this computer: $2/" "$1"' sh "$GUEST_DIR/transcript-up.txt" "$HOME_AT"
   SETUP_TOKEN=$(printf '%s\n' "$PANE_SCREEN" | setup_token "$HOME_AT") || SETUP_TOKEN=""
   check "it gives one setup link, at $HOME_AT" test -n "$SETUP_TOKEN"
-  check "it speaks of no app and of no link but that one" sh -c '! grep -qE "CYFR app|cyfr://" "$1"' sh "$GUEST_DIR/transcript-up.txt"
+  check "once it starts it speaks of no app and of no link but that one" sh -c '! sed "1,/^Choose /d" "$1" | grep -qE "CYFR app|cyfr://"' sh "$GUEST_DIR/transcript-up.txt"
   pane_step_end up || fail "the terminal was not cleared"
   LINK_SHOWN=""
   [ -n "$SETUP_TOKEN" ] || fail "cyfr up gave no setup link, so nobody can set this CYFR up ($GUEST_DIR/transcript-up.txt)"

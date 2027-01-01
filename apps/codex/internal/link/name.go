@@ -12,13 +12,15 @@
 //   - at every start, a GET of https://tailcat.dev/derpmap.json, Tailscale's
 //     relay regions, with the header Tailcat-Mode: server (a DNS lookup;
 //     HTTPS_PROXY is honoured); where it gives none, or one that names no relay,
-//     the start runs by the map it last gave;
+//     the start runs by the map it last gave; none where the operator has a
+//     relay of their own (RelayVar), which is then the chosen region below and
+//     the only one;
 //   - at a start with no region kept (RegionFile), STUN over IPv4 and
 //     IPv6 to every region, falling back to an HTTPS /derp/latency-check
 //     and an ICMP echo per region;
-//   - while it runs, the chosen region alone: its relay on 443, STUN every
-//     20 to 26 seconds while a peer is connected, and a network check every
-//     5 minutes and on a network change;
+//   - while it runs, the chosen region alone: its relay on 443 or the port it
+//     gives, STUN every 20 to 26 seconds while a peer is connected, and a
+//     network check every 5 minutes and on a network change;
 //   - after a failed DNS lookup alone, a cloud resolver fallback that can
 //     ask 169.254.169.254 on Azure, Hyper-V or old GCP.
 //
