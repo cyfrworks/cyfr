@@ -34,6 +34,7 @@ const WORDS = {
   typo: "That recovery code has a typo. Check each group.",
   code_replaced: "That recovery code no longer works.",
   other_code: "That recovery code is for another account.",
+  codes_full: "Your account has 8 recovery codes, the most it can have. To start again with one, press Replace everything.",
   stale_head: "Your account changed meanwhile. Start again.",
   duplicate_key: "That is already on your account.",
   cancelled: "The passkey was not used. Try again.",

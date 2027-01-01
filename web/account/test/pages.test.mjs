@@ -2141,6 +2141,30 @@ describe("the way back after a loss", () => {
     }
   })
 
+  test("an account with as many recovery codes as it can have is offered no more, and one that was shown before that is not to be made again", async () => {
+    const FULL = "Your account has 8 recovery codes, the most it can have. To start again with one, press Replace everything."
+    const page = await opened()
+    const elsewhere = await Recovery.open(page.env, await here(page.env), page.accountCode)
+    const makes = async (count) => {
+      for (let made = 0; made < count; made++) await elsewhere.addCode((await elsewhere.drawCode()).key)
+    }
+    await makes(6)
+    await page.at("add-code").click()
+    assert.deepEqual([page.at("show-code").hidden, page.at("account-error").textContent], [false, ""], "the eighth")
+    await makes(1)
+    const before = page.entries()
+    await page.at("saved").click()
+    await until(() => !page.at("account-error").hidden && !page.at("saved")["aria-disabled"])
+    assert.deepEqual([page.at("account-error").textContent, page.at("code-note").textContent, page.at("retry").hidden], [FULL, "Your new recovery code does not work.", true])
+    await page.at("add-code").click()
+    assert.deepEqual([page.at("show-code").hidden, page.code(), page.at("account-error").textContent, page.entries()], [true, "", FULL, before])
+    await presses(page.at, "replace")
+    await page.at("saved").click()
+    await until(() => page.entries() === before + 1 && !page.at("added-note").hidden)
+    await page.at("add-code").click()
+    assert.equal(page.at("show-code").hidden, false, "there is room again")
+  })
+
   test("whoever removes a passkey or a device is told that a recovery code lost with it still opens the account, and where that ends", async () => {
     const page = await opened()
     assert.equal(page.at("removed-note").hidden, true)

@@ -32,7 +32,7 @@
 
 import {Refusal, refuse} from "../encoding.js"
 import {Unreachable} from "../network.js"
-import {next, signWith} from "../identity.js"
+import {MAX_RECOVERY, next, signWith} from "../identity.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {remembered} from "../remembered.js"
 import {appendOnce, here, listedPasskeys, listing, newPasskey, shownName} from "./common.js"
@@ -104,8 +104,14 @@ export class Recovery {
     return {code, key}
   }
 
-  async addCode(key) {
+  /** The log read again, which must have room for one more code: throws `codes_full`. */
+  async roomForCode() {
     await this.reread()
+    if (this.state.recovery.length >= MAX_RECOVERY) refuse("codes_full")
+  }
+
+  async addCode(key) {
+    await this.roomForCode()
     return this.submit(await this.sign("add_recovery", {recovery: [...this.state.recovery, key.pubText]}))
   }
 
@@ -214,7 +220,7 @@ export async function run(doc, env) {
           retry.hidden = !recovery.pending && !unsent
           if (unfinished) {
             if (retry.hidden) unfinished = null
-            say(doc, "code-note", unfinished ? "Keep both recovery codes until this is done. The new one may not work yet." : "Your new recovery code does not work. Make another.")
+            say(doc, "code-note", unfinished ? "Keep both recovery codes until this is done. The new one may not work yet." : `Your new recovery code does not work.${error.reason === "codes_full" ? "" : " Make another."}`)
           }
           throw error
         }
@@ -276,7 +282,15 @@ export async function run(doc, env) {
     only(doc, "show-code")
   }
   const addCode = $(doc, "add-code")
-  addCode.addEventListener("click", () => retryFirst() || attempt(doc, addCode, "account-error", () => showCode((key) => recovery.addCode(key), "Your old code keeps working.")))
+  addCode.addEventListener(
+    "click",
+    () =>
+      retryFirst() ||
+      attempt(doc, addCode, "account-error", async () => {
+        await recovery.roomForCode()
+        await showCode((key) => recovery.addCode(key), "Your old code keeps working.")
+      })
+  )
   const replace = $(doc, "replace")
   replace.addEventListener("click", () => {
     if (retryFirst()) return
