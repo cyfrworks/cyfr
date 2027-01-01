@@ -582,14 +582,7 @@ impl BrainStart {
     }
 
     pub(super) fn offers(&self) -> Option<Vec<Tool>> {
-        let tools = self.tools.iter().map(|tool| {
-            Some(Tool {
-                name: ToolName::new(tool.name.as_str())?,
-                description: tool.description.clone(),
-                parameters: tool.parameters.clone(),
-            })
-        });
-        tools.collect()
+        tools(&self.tools)
     }
 
     /// Whether the program that was started so, on the session this goes on
@@ -598,6 +591,17 @@ impl BrainStart {
     pub(super) fn serves(&self, next: &Self) -> bool {
         self.goes_on.is_some() && self == next
     }
+}
+
+pub(super) fn tools(tools: &[BrainTool]) -> Option<Vec<Tool>> {
+    let tools = tools.iter().map(|tool| {
+        Some(Tool {
+            name: ToolName::new(tool.name.as_str())?,
+            description: tool.description.clone(),
+            parameters: tool.parameters.clone(),
+        })
+    });
+    tools.collect()
 }
 
 pub(super) fn blocks(blocks: &[BrainBlock]) -> Option<Vec<Block>> {

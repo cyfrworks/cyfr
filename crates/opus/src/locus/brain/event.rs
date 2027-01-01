@@ -408,8 +408,6 @@ words! {
         Unreadable = "unreadable",
         /// The program does not take the model, the effort or the access.
         Unfit = "unfit",
-        /// The start's tools are past what the program takes whole.
-        TooManyTools = "too_many_tools",
         /// The program has a sign-in of its own, which it uses before the key
         /// it was started with.
         SignedIn = "signed_in",

@@ -134,13 +134,20 @@ var antigravity = &profile{
 	args:  []string{"acp"},
 	program: brainwire.Program{Word: drivers.Named("cyfr-antigravity").Program, Install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
 		Update: []string{"update"}, VersionWords: []string{"--version"}, VersionLine: "%s", Floor: [3]int{1, 5, 16},
-		// Seen in Antigravity 1.6.1: a Google page, opened on any machine,
-		// and its code, or the address landed on, pasted into the terminal.
-		SignIn: []string{"acp", "--login"}},
+		// Its sign-in is its own start, which its documentation has beside
+		// `acp --login`: that one leaves out what it asks first. Seen in
+		// Antigravity 1.6.7: how to sign in, a Google page, opened on any
+		// machine, and its code pasted into the terminal; then its colours, its
+		// terms and whether it trusts its folder. What is answered already it
+		// does not ask again, and it then waits for a message.
+	},
 	steers: true,
-	// Beside a server of its name the program renames CYFR's and tells no
-	// client the name it gave (1.5.26, 1.6.1). A call is CYFR's by exactly the
-	// name this process gave (mcpCall).
+	// From this version on it shows its model a client's tools by name and has
+	// it read each as it needs it, so a list of any length is whole; an earlier
+	// one dropped tools from a long one without a word. Beside a server of its
+	// name it renames CYFR's and tells no client the name it
+	// gave (1.5.26, 1.6.1). A call is CYFR's by exactly the name this process gave
+	// (mcpCall).
 	binds:   [3]int{1, 5, 26},
 	removal: agyRemoval,
 	forgets: [3]int{1, 5, 19},

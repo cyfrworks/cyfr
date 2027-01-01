@@ -29,7 +29,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
-	"github.com/cyfr/locus/keeper/internal/drivers"
 	"github.com/cyfr/locus/keeper/internal/drivertest"
 	"github.com/cyfr/locus/keeper/internal/toolsock"
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
@@ -1364,58 +1363,6 @@ func TestAStartSetsItsConfigOptionsAndRefusesWhatIsNotOffered(t *testing.T) {
 	}
 }
 
-// toolsOf are n tools whose compact {name, description, parameters}
-// together take exactly total bytes, as Antigravity counts a list, each
-// description filled with fill, ASCII, repeated.
-func toolsOf(t *testing.T, n, total int, fill string) []any {
-	t.Helper()
-	tools := make([]any, 0, n)
-	for i := range n {
-		name := fmt.Sprintf("tool%d", i)
-		size := total / n
-		if i == n-1 {
-			size = total - (n-1)*(total/n)
-		}
-		bare, err := json.Marshal(brainwire.Tool{Name: name, Parameters: json.RawMessage(`{"type":"object"}`)})
-		if err != nil || size < len(bare) || size-len(bare) > brainwire.MaxToolsBytes {
-			t.Fatalf("no tool %s of %d bytes: %v", name, size, err)
-		}
-		pad := size - len(bare)
-		tools = append(tools, map[string]any{"name": name, "description": strings.Repeat(fill, pad/len(fill)+1)[:pad], "parameters": map[string]any{"type": "object"}})
-	}
-	return tools
-}
-
-// Antigravity drops whole tools from a list past its budget and says
-// nothing, so a start whose tools sum past what is declared of it ends the
-// driver with too_many_tools before the program runs, and a list at the
-// budget starts. `<`, `>` and `&` count one byte each, as Antigravity
-// counts them, never the six of an HTML escape.
-func TestAToolListPastAntigravitysBudgetEndsTheStart(t *testing.T) {
-	// A list of four is its tools, two brackets and three commas.
-	budget := antigravity.tools.MaxBytes - 5
-	for _, fill := range []string{"x", "<>&x"} {
-		t.Run(fill, func(t *testing.T) {
-			s := startDriver(t)
-			s.expect("hello")
-			s.send(startCommand("", map[string]any{}, toolsOf(t, 4, budget+1, fill)...))
-			if why := s.why(); why != "too_many_tools" {
-				t.Fatalf("a list past the budget ends too_many_tools: %v", why)
-			}
-			if status := s.exit(); status != 2 || strings.Contains(s.output(), `"started"`) {
-				t.Fatalf("it ends the driver with 2 before anything starts: %d %q", status, s.stderr.String())
-			}
-
-			s = startDriver(t)
-			s.expect("hello")
-			s.send(startCommand("", map[string]any{}, toolsOf(t, 4, budget, fill)...))
-			if started := s.expect("started"); started["fresh"] != true {
-				t.Fatalf("a list at the budget starts: %v", started)
-			}
-		})
-	}
-}
-
 // A start is `started` only once the program's own settings show every
 // option asked for: one it answers with its settings as they were, or that a
 // later one undid, ends the start unfit, as does an access whose mode the
@@ -1456,8 +1403,8 @@ func TestAStartIsStartedOnlyAsTheProgramConfirmsIt(t *testing.T) {
 // Antigravity's models are those a session of its own offers, each with the
 // thinking levels it offers once selected, all by its own option's values,
 // so that a start can ask for any of them. The session made to list them is
-// gone, by the program's own removal, before the listing answers, and one
-// that is not is no listing.
+// removed then, by the program's own removal; one that is not takes nothing
+// from the listing.
 func TestAntigravitysModelsAreItsSessionsChoices(t *testing.T) {
 	s := startDriver(t)
 	s.expect("hello")
@@ -1471,9 +1418,7 @@ func TestAntigravitysModelsAreItsSessionsChoices(t *testing.T) {
 			!reflect.DeepEqual(listing["access"], []any{map[string]any{"id": "full-access", "name": "Default"}}) {
 			t.Fatalf("the listing names each model, its levels and the access by its mode: %v", listing)
 		}
-		if made := fakeSessions(s.home); len(made) != kept {
-			t.Fatalf("the listing's session is gone: %v", made)
-		}
+		waitForCloseFixture(t, func() bool { return len(fakeSessions(s.home)) == kept })
 	}
 	list("mdl_1", 0)
 	s.send(startCommand("", map[string]any{"model": "fake-flash", "effort": "medium"}, filesTool))
@@ -1488,8 +1433,8 @@ func TestAntigravitysModelsAreItsSessionsChoices(t *testing.T) {
 	k := startDriverWith(t, antigravity, s.home)
 	k.expect("hello")
 	k.send(map[string]any{"t": "models", "id": "mdl_3"})
-	if e := k.expect("refused"); e["why"] != "uncertain" {
-		t.Fatalf("a listing whose session stays says so: %v", e)
+	if e := k.expect("models"); !reflect.DeepEqual(e["models"], want) {
+		t.Fatalf("a listing whose session stays names the models all the same: %v", e)
 	}
 	k.end()
 	// The start of an id could be another session's.
@@ -1498,10 +1443,11 @@ func TestAntigravitysModelsAreItsSessionsChoices(t *testing.T) {
 	p := startDriver(t)
 	p.expect("hello")
 	p.send(map[string]any{"t": "models", "id": "mdl_6"})
-	if e := p.expect("refused"); e["why"] != "uncertain" || len(fakeSessions(p.home)) != 1 {
-		t.Fatalf("no command is run on what is no full id, and the session may still be there: %v", e)
-	}
+	p.expect("models")
 	p.end()
+	if left := fakeSessions(p.home); len(left) != 1 {
+		t.Fatalf("no command is run on what is no full id: %v", left)
+	}
 	t.Setenv("FAKE_VERSION", "1.5.18")
 	o := startDriver(t)
 	o.expect("hello")
@@ -1736,11 +1682,8 @@ func TestAListingNotHandedDoesNotStart(t *testing.T) {
 	t.Setenv(fakeEnv, "1")
 	t.Setenv("FAKE_NO_LIST", "1")
 	// A listing past what the socket holds, which a client that never reads
-	// cannot be handed, and past Antigravity's budget: the profile is held
-	// to none here, so the start reaches its listing.
-	unbudgeted := *antigravity
-	unbudgeted.tools = drivers.Tools{}
-	s := startDriverWith(t, &unbudgeted, home, func(d *driver) { d.listWait = 300 * time.Millisecond })
+	// cannot be handed.
+	s := startDriverWith(t, antigravity, home, func(d *driver) { d.listWait = 300 * time.Millisecond })
 	s.expect("hello")
 	big := map[string]any{"name": "big", "description": strings.Repeat("d", 900_000), "parameters": map[string]any{"type": "object"}}
 	s.send(startCommand("", map[string]any{}, big))

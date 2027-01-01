@@ -5,3 +5,8 @@
 //! `FakeBackends`.
 
 pub mod brain;
+
+/// The word of each driver whose program does not take `tools` whole.
+pub fn takes_not(tools: &[crate::BrainTool]) -> Vec<&'static str> {
+    crate::programs::brain::takes_not(tools)
+}
