@@ -305,6 +305,8 @@ pub enum Failure {
     /// The device does not say when it is locked, so its key would sign
     /// nothing.
     LockUnwatched,
+    /// The system opened no browser for the account pages.
+    NoBrowser,
 }
 
 impl From<HolderError> for Failure {
@@ -680,6 +682,18 @@ impl SignIn {
     fn destroys(&self) -> Vec<Act> {
         let _ = self.holder.destroy_pending();
         vec![Act::Forget]
+    }
+
+    /// The system says that it opened no browser: an attempt that waits for
+    /// one is over, and its person is told why.
+    pub fn unopened(&mut self, now: Wall) -> Vec<Act> {
+        match self.phase {
+            Phase::Waiting(_) => self.ends(Step::Failed(Failure::NoBrowser), now),
+            Phase::Idle
+            | Phase::Checking { .. }
+            | Phase::Reading { .. }
+            | Phase::Confirming { .. } => Vec::new(),
+        }
     }
 
     /// The person cancels.
