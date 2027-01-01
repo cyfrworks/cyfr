@@ -137,7 +137,7 @@ func TestARestoreSaysWhatIsSoOnceItHasStoppedTheStack(t *testing.T) {
 		}),
 			[]string{"CYFR's folder has docker-compose.override.yml and the backup has none, so the restored CYFR would use it. Rename it", asItWas}, again, false, false},
 		"another compose file that appeared": {last(func(r *restoreScenario, _ func()) error { r.edit("compose.yaml", "services: {}\n"); return nil }),
-			[]string{"cannot be restored: the project holds compose.yaml and docker-compose.yml", asItWas}, again, false, false},
+			[]string{"cannot be restored: CYFR's folder has compose.yaml and docker-compose.yml", asItWas}, again, false, false},
 		"a file that somebody saved": {last(func(r *restoreScenario, _ func()) error { r.edit(".env", "A=1\n"); return nil }),
 			[]string{"someone saved .env during the restore" + asItWas + ", except for .env, which someone changed since and which stays so"}, again, false, false},
 		"what the program answered": {as("eval", "x"), []string{asItWas}, again, false, false},
