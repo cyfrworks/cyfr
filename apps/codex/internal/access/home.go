@@ -522,7 +522,10 @@ var homeID = regexp.MustCompile(`^[a-z2-7]{16}$`)
 var lowerKey = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // linkName is the name the CYFR app calls the server by through its link,
-// which its tunnel key names.
+// which its tunnel key names. It is the tunnel's listener's alone, and the only
+// one that has: the home takes whoever comes to this machine's own names for
+// somebody who is at it (crates/prima/src/net.rs, is_this_computer), and whoever
+// comes by the link for somebody who may be anywhere.
 func linkName(public link.Public) string { return public.Name() + ".localhost" }
 
 // privateHosts are the names and addresses text lists, by commas, each once.
