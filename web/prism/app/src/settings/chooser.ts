@@ -2,10 +2,10 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The one choice of what one of the crew uses to answer: a program that is
-// ready, a service that a key goes to, a reagent of their person's own, or
-// what CYFR comes with. A person's Aqua has it on its own page, where it
-// stays, and every other of the crew in their form. What is in use is always
-// among what is offered, whether or not it answers now.
+// ready, a service that a key goes to, or a reagent of their person's own.
+// Each of the crew has it in their form, and so has the form that adds one.
+// What is in use is always among what is offered, whether or not it answers
+// now.
 
 import { el } from "../dom.ts";
 import type { Brain } from "../gen/crew.ts";
@@ -61,10 +61,10 @@ export function offering(): Offering {
 }
 
 /** What is chosen, by what it is told apart by. */
-const [OWN, RELEASE] = ["own", "release"];
+const OWN = "own";
 const idOf = (one: Offer) => ("program" in one ? `program ${one.program.program}` : `key ${one.service.reagent}`);
 const serviceOf = (reagent: string) => SERVICES.find((service) => service.reagent === reagent);
-const idOfBrain = (brain: Brain | undefined) => (!brain ? RELEASE : "program" in brain ? `program ${brain.program.name}` : serviceOf(brain.model.reagent) ? `key ${brain.model.reagent}` : OWN);
+const idOfBrain = (brain: Brain | undefined) => (!brain ? "" : "program" in brain ? `program ${brain.program.name}` : serviceOf(brain.model.reagent) ? `key ${brain.model.reagent}` : OWN);
 const sameAs = (one: Brain | undefined, other: Brain | undefined) => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
 
 export interface Chooser extends Control {
@@ -121,7 +121,7 @@ export function chooser(ground: Ground, offers: Offers, is: { brain?: Brain | un
       const id = `key ${service.reagent}`;
       return all.some((one) => idOf(one) === id) || (id === used && !isOffered) ? [[id, `${service.title} key`]] : [];
     });
-    return [...there, ...gone, ...keys, [OWN, "A reagent of your own"], [RELEASE, release ? `${AS_IT_COMES}: ${thinksWith(release)}` : AS_IT_COMES]];
+    return [...there, ...gone, ...keys, [OWN, "A reagent of your own"]];
   };
   /** Has the fields be those of what is chosen, filled in as what is in use says where that is the same thing. */
   function fills(): void {
@@ -129,7 +129,7 @@ export function chooser(ground: Ground, offers: Offers, is: { brain?: Brain | un
     const id = which.value;
     const program = programOf(id);
     const isProgram = id.startsWith("program ");
-    [model.hidden, named.hidden, models.hidden, reagentOf.hidden] = [!isProgram, isProgram, id === RELEASE, id !== OWN];
+    [model.hidden, named.hidden, reagentOf.hidden] = [!isProgram, isProgram, id !== OWN];
     const same = idOfBrain(base) === id ? base : undefined;
     // A reagent of their own begins as the one that asks the model in use, with that model.
     const asked = id === OWN && base && "model" in base ? base.model : same && "model" in same ? same.model : undefined;
@@ -162,9 +162,10 @@ export function chooser(ground: Ground, offers: Offers, is: { brain?: Brain | un
     const chosen = which.value;
     which.replaceChildren(...all.map(([id, title]) => el("option", { value: id }, title)));
     // Where nothing answers yet, the first thing that is connected is what its person came for.
-    const first = leads && !isTouched ? offers.connected()[0] : undefined;
+    const first = (leads || !base) && !isTouched ? offers.connected()[0] : undefined;
     const wanted = first ? idOf(first) : chosen || idOfBrain(base);
-    which.value = all.some(([id]) => id === wanted) ? wanted : idOfBrain(base);
+    // Somebody new uses the first thing there is, until their person chooses.
+    which.value = all.some(([id]) => id === wanted) ? wanted : (all[0]?.[0] ?? "");
     if (which.value !== chosen) fills();
   }
   which.addEventListener("change", () => {
@@ -177,7 +178,6 @@ export function chooser(ground: Ground, offers: Offers, is: { brain?: Brain | un
 
   const chosen = (): { brain: Brain | null } | { wants: string } => {
     const id = which.value;
-    if (id === RELEASE) return { brain: null };
     const asked = named.value.trim();
     if (id.startsWith("program ")) {
       const name = id.slice("program ".length);
@@ -205,7 +205,6 @@ export function chooser(ground: Ground, offers: Offers, is: { brain?: Brain | un
     title() {
       const is = chosen();
       // A reagent of their own is called by what it asks, and what CYFR comes with by that alone.
-      if (which.value === RELEASE) return AS_IT_COMES;
       if (which.value === OWN && "brain" in is && is.brain) return thinksWith(is.brain);
       return choices().find(([id]) => id === which.value)?.[1] ?? "";
     },

@@ -12,8 +12,9 @@ import type { Ground } from "./parts.ts";
 import { SOUL } from "./settings/aqua.ts";
 import { goesTo, hostOf, listed } from "./settings/credentials.ts";
 
-/** How one of the crew stands with a key: it thinks with a program, which needs none here, or with a model. */
+/** How one of the crew stands with a key: it thinks with a program, which needs none here, or with a model. Of the person's Aqua: nobody of the crew is it yet. */
 export type Keyed =
+  | { nobody: true }
   | { program: string }
   | {
       /** Where its model is asked. */
@@ -45,9 +46,26 @@ export function astray({ title, host }: Service, keys: readonly Key[]): Key[] {
   return keys.filter((key) => isMeant(key) && !SERVICES.some(({ host }) => goesThere([key], host)));
 }
 
-/** What `name` of the crew uses, the person's own Aqua where none is named: what their person chose, and what their release has. */
-export async function usedBy({ kernel }: Pick<Ground, "kernel">, name: string = SOUL): Promise<{ brain?: Brain; release?: Brain }> {
-  const { brain, release } = (await kernel.call("crew.inspect", { name })).crew.crew;
+/** What the role of the person's Aqua is, as the list of the crew says it apart from its members: its own words and tools, and who of the crew has it. */
+export interface Role {
+  text: string;
+  tools: string[];
+  revision: number;
+  shipped: boolean;
+  offered?: boolean;
+  /** The member who is the Aqua. Nobody is before the first member is added. */
+  is?: string;
+}
+/** Who of the crew is the person's Aqua, by name, or nobody. */
+export async function aquaIs({ kernel }: Pick<Ground, "kernel">): Promise<string | undefined> {
+  return ((await kernel.call("crew.list", {})).crew as { aqua?: Role }).aqua?.is;
+}
+
+/** What `name` of the crew uses, whoever is the person's Aqua where none is named: what their person chose, and what their release has. Nothing of an Aqua that nobody is. */
+export async function usedBy({ kernel }: Pick<Ground, "kernel">, name: string = SOUL): Promise<{ brain?: Brain; release?: Brain; nobody?: true }> {
+  const who = name === SOUL ? await aquaIs({ kernel }) : name;
+  if (who === undefined) return { nobody: true };
+  const { brain, release } = (await kernel.call("crew.inspect", { name: who })).crew.crew;
   return { ...(brain && { brain }), ...(release.brain && { release: release.brain }) };
 }
 
@@ -60,8 +78,8 @@ export async function aquasProgram(ground: Pick<Ground, "kernel">): Promise<stri
 
 /** How `name` of the crew, the person's own Aqua where none is named, stands with a key. Nothing where that cannot be read. */
 export async function keyed(ground: Pick<Ground, "kernel">, name: string = SOUL): Promise<Keyed | undefined> {
-  const { brain, release } = await usedBy(ground, name);
-  return keyedAs(ground, brain ?? release);
+  const { brain, release, nobody } = await usedBy(ground, name);
+  return nobody ? { nobody } : keyedAs(ground, brain ?? release);
 }
 
 /** How whoever uses `brain` stands with a key. */

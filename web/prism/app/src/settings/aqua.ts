@@ -6,9 +6,11 @@
 import { words } from "../catalog.ts";
 import { button, el, focuses, sure } from "../dom.ts";
 import { face, wears } from "../faces.ts";
+import type { Role } from "../keyed.ts";
+import { aquaFace } from "../../../shared/src/aqua.ts";
 import type { Brain, Member, Whole } from "../gen/crew.ts";
 import { type Control, type Field, type Ground, type Page, type There, facts, part, pill, row, untilCancelled, when } from "../parts.ts";
-import { titleOf } from "../known.ts";
+import { SERVICES, titleOf } from "../known.ts";
 import { byWords } from "../../../shared/src/lists.ts";
 import { AS_IT_COMES, type Chooser, type Offers, chooser, offering, thinksWith } from "./chooser.ts";
 import { connects } from "./connects.ts";
@@ -36,6 +38,13 @@ const told = ({ name, text, tools, brain, retired }: Whole): [label: string, val
   const { labels } = words("crew.set");
   const said: [string, string] = [labels.text ?? "", text ?? AS_IT_COMES];
   return name === RULES ? [said] : [said, [labels.tools ?? "", tools?.join(", ") ?? AS_IT_COMES], [labels.brain ?? "", brain ? thinksWhole(brain) : AS_IT_COMES], [labels.retired ?? "", retired ? "Yes" : "No"]];
+};
+
+/** What one of the crew uses, as their row says it: the program by its maker's name or the service of a key, and the model. */
+const usesOf = (brain: Brain, titles: Map<string, string>) => {
+  if ("program" in brain) return `${titles.get(brain.program.name) ?? brain.program.name} · ${brain.program.model ?? "its default model"}`;
+  const service = SERVICES.find(({ reagent }) => reagent === brain.model.reagent);
+  return service ? `${service.title} · ${brain.model.model}` : thinksWith(brain);
 };
 
 /** What comes of a change, as it is said before it is made. */
@@ -323,34 +332,58 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
     // Not at what saves a face: at the first of what there is to change, which changes nothing by itself.
     focuses(made.querySelector(".wardrobe-things button"));
   };
-  /** Whether the person's Aqua has anything to answer by, once that is known: until it has, what CYFR would ask by itself stands for nothing. */
-  let isSet: boolean | undefined;
-  let shows = () => {};
+  /** The role of the person's Aqua, as the list of the crew said it last: its own words, and who of the crew has it. */
+  let role: Role | undefined;
   /** What their makers call the programs there are, by the names they have here. */
   let titles = new Map<string, string>();
+  /** Gives the role to `name`, in one press. Where somebody else has it by now, that is said and nothing is done. */
+  const makes = async (name: string, again: () => unknown) => {
+    const answer = await page.does(() => kernel.call("crew.make_aqua" as never, { name, ...(role?.is !== undefined && { was: role.is }) } as never) as Promise<{ made: object } | { changed: { is?: string } }>);
+    if (!answer) return;
+    if ("made" in answer) page.feedback(`${name} is your Aqua from your next message.`);
+    else page.say("Your Aqua was changed elsewhere just now, so nothing was done.");
+    void connected.again();
+    again();
+  };
   const crew = page.list(
     async (after) => {
       const [{ crew }, programs] = await Promise.all([kernel.call("crew.list", after ? { after } : {}), kernel.call("program.list", {}).catch(() => undefined)]);
       titles = new Map(programs?.programs.programs.map((one, _, all) => [one.program, titleOf(one, all)]));
+      role = (crew as { aqua?: Role }).aqua;
+      connected.fresh();
       return { items: crew.members, next: crew.next };
     },
     (member, again) => {
       const { name, brain, retired, offered, avatar } = member;
       // The list is what the home says each of them wears.
-      if (name !== SOUL) wears(name, avatar);
-      const says = el("div", {}, thinksWith(brain, titles));
-      if (name === SOUL) {
-        shows = () => void says.replaceChildren(...(isSet === undefined ? [] : isSet ? [thinksWith(brain, titles)] : [pill("Not set up")]));
-        shows();
-      }
-      // What the Aqua uses is shown elsewhere on the page too.
-      const anew = name === SOUL ? () => (void connected.again(), again()) : again;
-      const made = row(who(name), el("div", { class: "setting-meta" }, retired && pill("Retired"), offered && pill("New words", "good"), says), name !== SOUL && button("Change avatar", () => dress(name, again, made), { "aria-label": `Change the avatar of ${name}` }), button("Change", () => change(name, anew)));
+      wears(name, avatar);
+      const isAqua = name === role?.is;
+      // What they use, and how that stands with the one thing that is next about it.
+      const stands = connected.standOf(brain);
+      const anew = () => (void connected.again(), again());
+      const made = row(
+        name,
+        el("div", { class: "setting-meta" }, isAqua && pill("Aqua", "good"), retired && pill("Retired"), offered && pill("New words", "good"), el("div", {}, usesOf(brain, titles)), stands.state),
+        stands.next,
+        !isAqua && !retired && button("Make Aqua", () => makes(name, again), { "aria-label": `Make ${name} your Aqua` }),
+        button("Change avatar", () => dress(name, again, made), { "aria-label": `Change the avatar of ${name}` }),
+        button("Change", () => change(name, anew), { "aria-label": `Change ${name}` }),
+      );
       made.prepend(face(name, { large: true, retired }));
-      made.append(later(member, anew));
+      made.append(stands.why, later(member, anew));
       return made;
     },
-    "There is no crew.",
+    "Nobody is in your crew yet.",
+  );
+  /** What the Aqua is told and may use, whoever of the crew it is: the role's own, which stays as it goes from one to another. */
+  const own = page.list(
+    async () => ({ items: [await look(SOUL)] }),
+    ({ text, tools, offered }, again) => {
+      const made = row("Your Aqua", el("div", { class: "setting-meta" }, offered && pill("New words", "good"), `Instructions: ${text === undefined ? AS_IT_COMES : "your own words"}. May use: ${tools === undefined ? AS_IT_COMES : tools.join(", ") || "nothing"}.`), button("Change", () => change(SOUL, again), { "aria-label": "Change your Aqua" }));
+      made.prepend(aquaFace());
+      return made;
+    },
+    "What your Aqua is told couldn’t be read.",
   );
   const rules = page.list(
     async () => ({ items: [await look(RULES)] }),
@@ -359,7 +392,7 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
   );
   /** The choices of what a new one uses, which the form to add one made. */
   const adding: Chooser[] = [];
-  const add = page.form("crew.set", [{ name: "name", names: true }, { name: "text", kind: "long" }, using(ground, offers, {}, (made) => void adding.push(made)), { name: "tools", optional: true }], (filled, over = 0) => ({ name: filled.name, seen: over, text: filled.text, ...(filled.brain ? { brain: filled.brain as Brain } : {}), ...(filled.tools ? { tools: byWords.read(filled.tools) } : {}) }), () => crew.again(), "Add a crew member", undefined, { of: ({ name }) => name ?? "", over: { there: ({ name }) => there(name) } });
+  const add = page.form("crew.set", [{ name: "name", names: true }, using(ground, offers, {}, (made) => void adding.push(made)), { name: "text", kind: "long", optional: true }, { name: "tools", optional: true }], (filled, over = 0) => ({ name: filled.name, seen: over, text: filled.text ?? "", ...(filled.brain ? { brain: filled.brain as Brain } : {}), ...(filled.tools ? { tools: byWords.read(filled.tools) } : {}) }), () => (void connected.again(), crew.again()), "Add a crew member", undefined, { of: ({ name }) => name ?? "", over: { there: ({ name }) => there(name) } });
   const notes = page.list(
     async (before) => {
       const { notes } = await kernel.call("note.list", before ? { before } : {});
@@ -385,19 +418,44 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
     ({ memory, text }) => [memory, text],
   );
   about.addEventListener("change", () => void memory.again());
-  const members = part("Crew", crew.element, rules.element, changing, add);
-  const connected = connects(ground, page, { crew: members, offers, changed: () => crew.again(), stands: (now) => void (now !== isSet && ((isSet = now), shows())), keys });
+  const adds = el("div", { class: "adds" }, add);
+  const members = part("Crew", el("p", { class: "quiet" }, "Each has a program or a key, and a model. One of them is your Aqua, and answers in Today."), crew.element, changing);
+  const connected = connects(ground, page, { crew: members, adds, offers, changed: () => crew.again(), keys });
   page.also(() => connected.again());
-  page.add(connected.leads, members, part("Memory", el("div", { class: "acts" }, about), memory.element), part("Notes", notes.element, page.form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body }), () => notes.again())));
+  // While nobody is in the crew, what adds the first one stands open and filled in: called as what is connected first, which it uses.
+  const named = add.querySelector("input");
+  let isNamed = false;
+  named?.addEventListener("input", () => void (isNamed = true));
+  const offered = offers.watch(() => {
+    const [first] = offers.connected();
+    if (!named || isNamed || !first || crew.element.querySelector(".row")) return;
+    named.value = "program" in first ? first.program.program : first.service.title.toLowerCase();
+    add.setAttribute("open", "");
+  });
+  page.add(connected.leads, members, part("Aqua", el("p", { class: "quiet" }, "What your Aqua is told and may use stays with it, whoever of your crew it is."), own.element, rules.element), part("Memory", el("div", { class: "acts" }, about), memory.element), part("Notes", notes.element, page.form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body }), () => notes.again())));
   return () => {
     for (const one of adding) one.end();
+    offered();
     connected.end();
   };
 }
 
-/** Has the person's Aqua use `brain`, or what CYFR comes with where that is nothing, with all else of it as it is. Resolves to whether it does: it may have been changed by somebody else just then. */
-export async function uses({ kernel }: Pick<Ground, "kernel">, brain: Brain | undefined): Promise<boolean> {
-  const { revision, release, text, tools, avatar } = (await kernel.call("crew.inspect", { name: SOUL })).crew.crew;
-  const answer = await kernel.call("crew.set", { name: SOUL, seen: revision, ...(text === undefined ? { release: release.revision } : { text }), ...(tools ? { tools } : {}), ...(avatar ? { avatar } : {}), ...(brain && { brain }) });
-  return "set" in answer;
+/** What somebody new of the crew is called who uses the program `called`, beside `all`: by that, and by a number after it where one has the name. */
+const freeName = (called: string, all: readonly { name: string }[]): string => {
+  for (let nth = 2, free = called; ; free = `${called}-${nth++}`) if (!all.some(({ name }) => name === free)) return free;
+};
+
+/**
+ * Has whoever of the crew uses `brain` be the person's Aqua, in one press: one that uses it already is made it, and else
+ * one is added, called `called`, who has the role by themselves where they are the first. Resolves to whether it is so.
+ */
+export async function uses({ kernel }: Pick<Ground, "kernel">, brain: Brain, called: string): Promise<boolean> {
+  const { members, aqua } = (await kernel.call("crew.list", {})).crew as { members: Member[]; aqua?: Role };
+  const makes = async (name: string) => "made" in ((await kernel.call("crew.make_aqua" as never, { name, ...(aqua?.is !== undefined && { was: aqua.is }) } as never)) as object);
+  const there = members.find((one) => !one.retired && JSON.stringify(one.brain) === JSON.stringify(brain));
+  if (there) return there.name === aqua?.is || makes(there.name);
+  const name = freeName(called, members);
+  const answer = await kernel.call("crew.set", { name, seen: 0, text: "", brain });
+  if (!("set" in answer)) return false;
+  return aqua?.is === undefined || makes(name);
 }

@@ -296,6 +296,7 @@ export function aquaStands(uses: { is: Keyed | undefined } | undefined, program:
   if (!uses) return { is: "unread", word: "" };
   const { is } = uses;
   if (!is) return { is: "own", word: "" };
+  if ("nobody" in is) return no;
   if (!("program" in is)) return is.fits ? { is: "ready", word: "Ready", tone: "good" } : no;
   if (!program) return no;
   if (!stands) return { is: "away", word: "Not ready", tone: "warn" };
