@@ -54,6 +54,9 @@ case "press", "menu":
   for kind in [.mouseMoved] + kinds {
     posts(CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: at, mouseButton: button))
   }
+case "goes":
+  // To a program, by its process, as by the Dock.
+  NSRunningApplication(processIdentifier: pid_t(numbers[0]))?.activate()
 case "reads":
   // As a screen reader presses the list that is in a program's windows, by no
   // pointer and no key.
