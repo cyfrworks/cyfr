@@ -125,24 +125,6 @@ func TestUpEnterpriseNamesWhatAMachineOfManyRuns(t *testing.T) {
 	}
 }
 
-// What a program of the stack ends with when it refuses to start is said as
-// it said it, whichever program that was.
-func TestARefusalToStartIsSaidAsItsProgramSaidIt(t *testing.T) {
-	for _, said := range []string{
-		"cyfrd: /srv/cyfr/home/home.json: the cyfr command writes to it, and a home is told by one it cannot",
-		"cyfr-teller: the keyring is older than its floor",
-		"[Locus] FATAL: LOCUS_RUNTIME_BIND is no address of this server's.",
-	} {
-		s := newUpdateScenario(t, shippedCompose(t), nil)
-		s.answer("up.exit", "1")
-		s.answer("logs.out", "starting\n"+said+"\n")
-		err := upHere(t)
-		if err == nil || !strings.HasSuffix(err.Error(), "\nA part of CYFR refused to start, and its log says why:\n  "+said) {
-			t.Errorf("cyfr up answered %v, want %q", err, said)
-		}
-	}
-}
-
 // A CYFR whose folders cyfr would not write is none it can copy: each of its
 // programs has its folder where a start makes it.
 func TestAStackWithItsFoldersElsewhereIsRefused(t *testing.T) {

@@ -109,7 +109,7 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		if local := (startedLocally{}); errors.As(started, &local) {
 			onlyHere = true
 		} else if started != nil {
-			started = withBootFatal(ctx, e, head, started)
+			started = withItsReason(ctx, e, started)
 			if minted == nil {
 				fmt.Fprintf(out, "The link is made, and it opens once CYFR runs: %s\n", words.Shared()+"/setup#"+token)
 			}

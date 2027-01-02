@@ -3347,14 +3347,15 @@ func (u *updater) composeAsRead() string {
 // on: the new release may have migrated the database, so old code never
 // starts over it. The snapshot restores the old release.
 func (u *updater) stopAfterSwitch(reason error) error {
+	ended := partEnded(u.ctx, u.engine, reason)
 	ctx, cancel := u.detached(stopTimeout)
 	defer cancel()
 	message := fmt.Sprintf("Release %s did not start (%v); CYFR is left stopped.", u.version, reason)
 	if err := u.stopFailedStart(ctx); err != nil {
 		message = fmt.Sprintf("Release %s did not start (%v), and %v; stop it with 'cyfr down'.", u.version, reason, err)
-	} else if fatal := bootFatal(ctx, u.engine, u.head); fatal != "" {
-		// A stop keeps the container, so its log is still there to read.
-		message += "\n" + fatal
+	}
+	if ended != "" {
+		message += "\n" + ended
 	}
 	return fmt.Errorf("%s\nThe backup of release %s is %s. Restore it with:\n  %s", message, u.oldRelease, u.snapshot, u.restoreInstructions())
 }

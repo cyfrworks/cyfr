@@ -16,7 +16,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -27,7 +26,6 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
-	"github.com/cyfr/codex/internal/repotest"
 )
 
 // bootSentence is the sentence the access settings of the .env text env are
@@ -69,40 +67,31 @@ func TestUpRefusesAnIncoherentEnvBeforeAnythingStarts(t *testing.T) {
 	}
 }
 
-// A start that fails says what a program of the stack last refused to start
-// with, read from the services' logs through the engine, rather than a bare
-// failed start; a log that holds no refusal leaves the start's own failure.
-func TestUpSurfacesTheBootRefusal(t *testing.T) {
-	const refused = "cyfrd: the description: locus: address is no host and port"
+// A start that fails says what a part of the stack ended with (EndedSaying), once:
+// where none ended, and where the start says it already, its own failure is all.
+func TestUpSaysWhatAPartEndedWith(t *testing.T) {
+	const own = "cyfr did not become healthy (docker compose up: exit status 1)"
+	why := "the description: locus: address is no host and port"
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.answer("up.exit", "1")
-	s.answer("logs.out", "starting\ncyfrd: an earlier start's refusal\nstarting\n"+refused+"\n")
-	err := runUp(context.Background(), &bytes.Buffer{}, false)
-	if err == nil || !strings.HasSuffix(err.Error(), "\nA part of CYFR refused to start, and its log says why:\n  "+refused) {
-		t.Fatalf("cyfr up answered %v, want the boot's refusal", err)
-	}
-	want := []string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack", "ENGINE start up", profiles + "up -d", profiles + "logs --no-color --no-log-prefix --tail 200"}
-	if log := s.log(); !slices.Equal(log, want) {
-		t.Errorf("cyfr up ran\n%s\nwant\n%s", strings.Join(log, "\n"), strings.Join(want, "\n"))
-	}
-
-	// What a home that is open says of its Locus is no refusal, whichever way
-	// it says so: Locus's own is what is told.
-	ofLocus := regexp.MustCompile(`eprintln!\(\s*"(cyfrd: [^"]*)"`).FindAllSubmatch(repotest.File(t, "crates/cyfrd/src/locus.rs"), -1)
-	if len(ofLocus) == 0 {
-		t.Fatal("crates/cyfrd/src/locus.rs says nothing of a home's Locus")
-	}
-	for _, line := range ofLocus {
-		s.answer("logs.out", "[Locus] FATAL: its own words\n"+string(line[1])+"\n")
-		if err := runUp(context.Background(), &bytes.Buffer{}, false); err == nil || !strings.HasSuffix(err.Error(), "\n  [Locus] FATAL: its own words") {
-			t.Errorf("beside %q cyfr up answered %v", line[1], err)
+	up := func() string {
+		t.Helper()
+		err := runUp(context.Background(), &bytes.Buffer{}, false)
+		if err == nil {
+			t.Fatal("cyfr up started")
 		}
+		return err.Error()
 	}
-
-	s.answer("logs.out", "starting\n")
-	err = runUp(context.Background(), &bytes.Buffer{}, false)
-	if err == nil || strings.Contains(err.Error(), "refused to start") || !strings.Contains(err.Error(), "cyfr did not become healthy") {
-		t.Errorf("cyfr up answered %v", err)
+	if said := up(); said != own {
+		t.Errorf("with nothing ended cyfr up answered %q, want %q", said, own)
+	}
+	s.engine.ended.service, s.engine.ended.why = access.CyfrService, why
+	if said, want := up(), own+"\nA part of CYFR refused to start, and its log says why:\n  cyfrd: "+why; said != want {
+		t.Errorf("cyfr up answered %q, want %q", said, want)
+	}
+	s.engine.startErr = errors.New("cyfrd ends each time it is started, saying \"" + why + "\"")
+	if said := up(); said != s.engine.startErr.Error() {
+		t.Errorf("cyfr up answered %q, want %q", said, s.engine.startErr)
 	}
 }
 

@@ -65,6 +65,7 @@ type stackEngine interface {
 	ForgetJoin() error
 	Start(ctx context.Context, cause string) (access.Receipt, error)
 	StartWithin(ctx context.Context, cause string, health time.Duration) (access.Receipt, error)
+	EndedSaying(ctx context.Context) (service, why string)
 	Stop(ctx context.Context, cause string, all bool) (access.Receipt, error)
 	CloseServe(ctx context.Context) error
 }

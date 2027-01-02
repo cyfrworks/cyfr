@@ -128,20 +128,24 @@ func (e *Engine) locusStands(ctx context.Context) (down *LocusDown, since string
 	return down, st.StartedAt, settled, nil
 }
 
-// The beginnings of the lines Locus says a fault on: its keeper's, and those of
-// a role that refuses to start. refusing is how the keeper's own refusal goes on.
+// The beginnings of the lines Locus says a fault on: its keeper's, its guard's,
+// and those of a role that refuses to start. refusing is how the keeper's own
+// refusal goes on.
 const (
 	keeperFault = "[cyfr-locus] error: "
+	guardFault  = "[cyfr-guard] error: "
 	roleFault   = "[Locus] FATAL: "
 	refusing    = "refusing to start: "
 )
 
 // locusFault reads what a line of Locus's log says is wrong.
 func locusFault(line string) (string, bool) {
-	if why, ok := strings.CutPrefix(line, keeperFault); ok {
-		return why, true
+	for _, begins := range []string{keeperFault, guardFault, roleFault} {
+		if why, ok := strings.CutPrefix(line, begins); ok {
+			return why, true
+		}
 	}
-	return strings.CutPrefix(line, roleFault)
+	return "", false
 }
 
 // removeEndedLocus removes a Locus that Docker is starting again after its last

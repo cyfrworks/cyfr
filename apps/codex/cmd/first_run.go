@@ -137,8 +137,3 @@ func sayUnusedSetup(out io.Writer, head access.Head, words access.Words, app app
 	}
 	fmt.Fprintln(out, "\nThis CYFR has no administrator yet. Once it runs and you can reach it, `cyfr setup-link` makes its setup link.")
 }
-
-// bootFatalMarker matches the start of the line a program of the stack ends
-// with when it refuses to start: cyfrd's and the teller's own names, and
-// Locus's `[Locus] FATAL:`.
-var bootFatalMarker = regexp.MustCompile(`\[Locus\] FATAL:|^cyfrd: |^cyfr-teller: `)

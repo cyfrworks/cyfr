@@ -61,6 +61,8 @@ type fakeStack struct {
 	holdErr, releaseErr  error
 	startReceipt         access.Receipt
 	startErr             error
+	// ended is the service that ended in the last start, and what it said.
+	ended struct{ service, why string }
 	// stalls is a Docker that lists no container until it is waited for no more.
 	stalls bool
 	// started, when set, is called once a start has brought the stack up.
@@ -803,6 +805,12 @@ func (e *fakeEngine) StartWithin(ctx context.Context, cause string, health time.
 		}
 	}
 	return receiptAnswered(rc)
+}
+
+// EndedSaying is kept in the log, since a stop ends every service.
+func (e *fakeEngine) EndedSaying(ctx context.Context) (service, why string) {
+	e.s.logLine("ended-saying")
+	return e.s.ended.service, e.s.ended.why
 }
 
 // opened leaves a new home the database its first opening makes.

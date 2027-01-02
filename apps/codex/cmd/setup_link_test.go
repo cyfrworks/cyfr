@@ -327,7 +327,7 @@ func TestSetupLinkStartsCYFRAgainWhateverHappens(t *testing.T) {
 	t.Run("CYFR does not start", func(t *testing.T) {
 		s := setupLinkScenario(t, "running")
 		s.answer("up.exit", "1")
-		s.answer("logs.out", "cyfrd: the home's folder is another user's\n")
+		s.engine.ended.service, s.engine.ended.why = access.CyfrService, "the home's folder is another user's"
 		var out bytes.Buffer
 		err := runSetupLink(t.Context(), true, &out)
 		if err == nil || !strings.Contains(err.Error(), "cyfrd: the home's folder is another user's") {

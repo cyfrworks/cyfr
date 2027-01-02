@@ -1226,7 +1226,7 @@ func startUp(ctx context.Context, o initOptions, out io.Writer) error {
 	}
 	startErr := answerFailure(e.Start(context.WithoutCancel(ctx), "up"))
 	if local := (startedLocally{}); startErr != nil && !errors.As(startErr, &local) {
-		startErr = withBootFatal(ctx, e, head, startErr)
+		startErr = withItsReason(ctx, e, startErr)
 	}
 	firstStart := startErr == nil && setupMinted != ""
 	// CYFR is open before its Locus is, and stays open where that refuses to
@@ -1320,38 +1320,24 @@ func startedLink(ctx context.Context, e stackEngine, head access.Head, out io.Wr
 	return appWay{}
 }
 
-// withBootFatal is a failed start with the refusal a boot of the stack
-// last logged (bootFatal), which a start that failed on a database that does
-// not read says already.
-func withBootFatal(ctx context.Context, e stackEngine, head access.Head, startErr error) error {
-	if unreadIn(startErr) {
-		return startErr
-	}
-	if fatal := bootFatal(ctx, e, head); fatal != "" {
-		return fmt.Errorf("%w\n%s", startErr, fatal)
+// withItsReason is a failed start with what a part of CYFR said as it ended
+// (partEnded).
+func withItsReason(ctx context.Context, e stackEngine, startErr error) error {
+	if said := partEnded(ctx, e, startErr); said != "" {
+		return fmt.Errorf("%w\n%s", startErr, said)
 	}
 	return startErr
 }
 
-// bootFatal is the refusal a boot of the stack last logged, said for a
-// failed start, read from its services' logs: a description or a database
-// CYFR does not open is refused there, and the start alone sees no more than
-// an unhealthy container. It is "" when the log holds none or cannot be read.
-func bootFatal(ctx context.Context, e stackEngine, head access.Head) string {
-	res, err := stackLog(ctx, e, head)
-	if err != nil {
+// partEnded is what a part of CYFR said as it ended in the start that failed with
+// startErr, "" where none did or startErr says it already. A stop ends every part,
+// so it is asked before one.
+func partEnded(ctx context.Context, e stackEngine, startErr error) string {
+	service, why := e.EndedSaying(context.WithoutCancel(ctx))
+	if why == "" || strings.Contains(startErr.Error(), why) {
 		return ""
 	}
-	fatal := ""
-	for _, line := range strings.Split(string(res.Stdout)+"\n"+string(res.Stderr), "\n") {
-		if loc := bootFatalMarker.FindStringIndex(line); loc != nil && !access.SaysOfItsLocus(strings.TrimSpace(line)) {
-			fatal = strings.TrimSpace(line[loc[0]:])
-		}
-	}
-	if fatal == "" {
-		return ""
-	}
-	return "A part of CYFR refused to start, and its log says why:\n  " + e.Redactor().Text(fatal)
+	return "A part of CYFR refused to start, and its log says why:\n  " + service + ": " + why
 }
 
 // composeCyfrImage is the image the compose file at path names for its cyfr
@@ -1366,19 +1352,6 @@ func composeCyfrImage(path string) string {
 		return node.Value
 	}
 	return ""
-}
-
-// stackLog is every service's last 200 log lines, read through the
-// engine's compose selection and Docker runner: each program that refuses to
-// start says so in its own container's log (bootFatalMarker).
-func stackLog(ctx context.Context, e stackEngine, head access.Head) (access.Result, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), composeRunTimeout)
-	defer cancel()
-	args, err := e.ComposeArgs(ctx, head, "logs", "--no-color", "--no-log-prefix", "--tail", "200")
-	if err != nil {
-		return access.Result{}, err
-	}
-	return e.Docker().Run(ctx, access.Call{Args: args, Deadline: composeRunTimeout})
 }
 
 var downCmd = &cobra.Command{

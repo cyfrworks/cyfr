@@ -61,6 +61,7 @@ const (
 
 const (
 	locusService  = "locus"
+	guardService  = "locus-guard"
 	tellerService = "teller"
 	defaultLocus  = "wrk_locus"
 
@@ -775,18 +776,51 @@ func TellsUnread(text string) bool {
 // whether or not it has one (crates/cyfrd/src/locus.rs).
 var ofItsLocus = regexp.MustCompile(`^` + CyfrService + `: (the home is on its Locus$|no Locus is reached: |its Locus )`)
 
-// SaysOfItsLocus is whether a line of cyfrd's log tells of its Locus, and so is
-// never why it ended.
-func SaysOfItsLocus(line string) bool { return ofItsLocus.MatchString(line) }
+// cyfrdFault reads what a line of cyfrd's log says it ends with. What it says of
+// its Locus is never that.
+func cyfrdFault(line string) (string, bool) {
+	why, ok := strings.CutPrefix(line, CyfrService+": ")
+	return why, ok && !ofItsLocus.MatchString(line)
+}
 
-// lastFault is what the container name of cyfrd ended with in its run from began
-// to ended, as its log has it, without the program's name; "" where the log says
-// nothing of that run. A run that Docker has begun since is another.
-func (e *Engine) lastFault(ctx context.Context, name, began, ended string) string {
-	return e.lastSaid(ctx, name, []string{"--since", began, "--until", ended}, func(line string) (string, bool) {
-		why, ok := strings.CutPrefix(line, CyfrService+": ")
-		return why, ok && !SaysOfItsLocus(line)
-	})
+// tellerFault reads what a line of the teller's log says it ends with.
+func tellerFault(line string) (string, bool) { return strings.CutPrefix(line, "cyfr-teller: ") }
+
+// saysWhy are the services whose programs say why they end, each with how a line
+// of its log does, one that another cannot start without before that one.
+var saysWhy = []struct {
+	service string
+	fault   func(line string) (string, bool)
+}{{tellerService, tellerFault}, {CyfrService, cyfrdFault}, {guardService, locusFault}, {locusService, locusFault}}
+
+// EndedSaying is the service that ended since this engine's last start began, and
+// why by its own log: the reason of a start that failed, which sees no more of it
+// than a container that does not run. Docker may have started it again since. Both
+// are "" where none ended, or none said why. No line of a service that runs on is
+// a reason, however it reads.
+func (e *Engine) EndedSaying(ctx context.Context) (service, why string) {
+	cs, err := e.observe(ctx)
+	if err != nil {
+		return "", ""
+	}
+	for _, of := range saysWhy {
+		name, ok := containerOf(cs, of.service)
+		if !ok {
+			continue
+		}
+		st, err := e.containerState(ctx, name)
+		if err != nil {
+			continue
+		}
+		if ended, err := time.Parse(time.RFC3339Nano, st.FinishedAt); err != nil || ended.Before(e.began) {
+			continue
+		}
+		when := []string{"--since", e.began.UTC().Format(time.RFC3339Nano), "--until", st.FinishedAt}
+		if why := e.lastSaid(ctx, name, when, of.fault); why != "" {
+			return of.service, e.redactor().text(strings.TrimPrefix(why, refusing))
+		}
+	}
+	return "", ""
 }
 
 // lastSaid is the last of the lines the container name logged within when that
@@ -870,7 +904,8 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 				}
 				said := ""
 				if st.ExitCode == exitFaulted {
-					said = e.lastFault(ctx, name, st.StartedAt, st.FinishedAt)
+					// Of that run alone: Docker may have begun another since.
+					said = e.lastSaid(ctx, name, []string{"--since", st.StartedAt, "--until", st.FinishedAt}, cyfrdFault)
 				}
 				if said == "" || said != fault.said {
 					fault.times = 0
