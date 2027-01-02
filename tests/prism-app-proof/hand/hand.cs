@@ -176,14 +176,17 @@ static class Hand
         }
     }
 
-    /// Keys by their names, each with what is held beside it: `alt+F4`.
+    /// Keys by their names, each with what is held beside it, for as many as follow: `alt+F4`, `alt+Tab+Tab`.
     static void Keys(IEnumerable<string> names)
     {
         foreach (var name in names)
         {
             var parts = name.Split('+');
-            byte key = parts[^1] switch { "Return" => 0x0D, "Escape" => 0x1B, "Tab" => 0x09, "F4" => 0x73, var one => (byte)VkKeyScanW(one[0]) };
-            Key(key, parts.Contains("alt") ? [0x12] : parts.Contains("win") ? [0x5B] : []);
+            byte[] held = parts[0] switch { "alt" => [0x12], "win" => [0x5B], _ => [] };
+            foreach (var one in held) keybd_event(one, 0, 0, 0);
+            foreach (var part in parts[held.Length..]) Key(part switch { "Return" => 0x0D, "Escape" => 0x1B, "Tab" => 0x09, "F4" => 0x73, _ => (byte)VkKeyScanW(part[0]) });
+            foreach (var one in held) keybd_event(one, 0, 2, 0);
+            Thread.Sleep(20);
         }
     }
 
@@ -198,7 +201,7 @@ static class Hand
     }
 
     /// Has it pressed by no hand, as Narrator has it.
-    static void Acts(string name, string role, string called)
+    static long Acts(string name, string role, string called)
     {
         var what = $"the {role} \"{called}\" of {name}";
         Until(what, () => Things(name).Find(it => it.Role == role && it.Text == called));
@@ -207,8 +210,10 @@ static class Hand
         foreach (AutomationElement window in Windows())
         {
             if (!programs.Contains(window.Current.ProcessId) || window.FindFirst(TreeScope.Descendants, its) is not { } found) continue;
-            ((InvokePattern)found.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
-            return;
+            var press = (InvokePattern)found.GetCurrentPattern(InvokePattern.Pattern);
+            var clock = Stopwatch.StartNew();
+            press.Invoke();
+            return clock.ElapsedMilliseconds;
         }
         throw new Never($"a press of {what} by no hand");
     }
@@ -406,7 +411,7 @@ static class Hand
             case "shows": return Shows(rest[0]);
             case "sees": Until($"\"{rest[1]}\" in {rest[0]}", () => Things(rest[0]).Exists(it => it.Text.Contains(rest[1])) ? "it" : null); break;
             case "presses": Presses(rest[0], rest[1], rest[2]); break;
-            case "acts": Acts(rest[0], rest[1], rest[2]); break;
+            case "acts": return Acts(rest[0], rest[1], rest[2]);
             case "types": Presses(rest[0], rest[1], rest[2]); Writes(rest[3]); break;
             case "measures":
                 var of = Until($"the {rest[1]} \"{rest[2]}\" of {rest[0]}", () => Things(rest[0]).Find(it => it.Role == rest[1] && it.Text == rest[2]));
