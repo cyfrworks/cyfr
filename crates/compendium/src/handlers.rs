@@ -32,7 +32,7 @@ use crate::ops::{
     SourceWriteAnswer, build, entry, registry,
 };
 use crate::registry::{Changed, Published, Stands, published, would_release};
-use crate::rows::{self, CORRUPT, Held, NOT_ACTIVE, NOT_FOUND};
+use crate::rows::{self, CORRUPT, Held, NOT_ACTIVE, NOT_FOUND, UNUSABLE};
 use crate::scroll::{SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, SourceWritten, TREE_BOUNDS};
 use crate::started::{self, DELIVERY_ARGUMENT, Start, takes_delivery};
@@ -240,8 +240,13 @@ fn described(
     let source = sources::find(rows, &name)?;
     let held = match core.held(rows, asked) {
         Ok(held) => Some(held),
-        // It may be written and not built, or run at no version.
-        Err(why) if (why == NOT_FOUND || why == NOT_ACTIVE) && asked.version().is_none() => None,
+        // It may be written and not built, or run at no version or at one that can't
+        // be used.
+        Err(why)
+            if [NOT_FOUND, NOT_ACTIVE, UNUSABLE].contains(&why) && asked.version().is_none() =>
+        {
+            None
+        }
         Err(why) => return Err(why),
     };
     let versions = rows::versions(rows, &name)?;
@@ -278,8 +283,10 @@ fn described(
         (Some(activated), Some(changes)) => {
             let versions = rows::manifests(rows, &name)?;
             let uses = |it: &&Manifest| it.entry.version() == Some(&*activated.active.version);
-            let uses = versions.iter().find(uses).ok_or(CORRUPT)?;
-            uses.unused(&versions, &changes.text)?
+            match versions.iter().find(uses) {
+                Some(uses) => uses.unused(&versions, &changes.text)?,
+                None => Vec::new(),
+            }
         }
         _ => Vec::new(),
     };
@@ -376,9 +383,12 @@ async fn inspect(
         let asked = &call.args().entry;
         if let Some(build) = call.args().log {
             let row = builds::build(&rows, build)?;
+            // That it is of another entry is told of it as well.
+            if let Some(row) = &row {
+                has_read(&call, &row.drew_on);
+            }
             let row = row.filter(|row| row.view.entry.unversioned() == asked.unversioned());
             let row = row.ok_or(NO_BUILD)?;
-            has_read(&call, &row.drew_on);
             return Ok(Read::Log(build, row.log));
         }
         if let Some(path) = &call.args().file {
@@ -392,8 +402,7 @@ async fn inspect(
                 let archive = held.blob(&rows);
                 return Ok(Read::Held(version.to_owned(), path.clone(), archive));
             }
-            let tree = sources::needed(&rows, asked)?;
-            has_read(&call, &tree.drew_on);
+            let tree = of.source_for(&call, &rows, asked)?;
             return Ok(Read::File(path.clone(), tree));
         }
         if call.args().functions == Some(true) {
@@ -666,9 +675,9 @@ impl BuildHandlers for Compendium {
             let (named, core) = (entry.clone(), self.core.clone());
             let read = core.store().read(move |tx| {
                 let rows = tx.athanor(&call.enter(tx)?);
-                let tree = sources::needed(&rows, &named)?;
                 // It may be told that its version is stored already.
                 has_read(&call, &entries::drew_on(&rows, &named)?);
+                let tree = sources::needed(&rows, &named)?;
                 Ok::<_, Refusal>((tree, rows::versions(&rows, &named)?))
             });
             let (tree, versions) = read.await?;

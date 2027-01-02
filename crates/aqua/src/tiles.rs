@@ -321,6 +321,23 @@ impl Reach {
         let id = tile.to_string();
         Ok(rows.one(TILE, [("tile", Value::Text(&id))])?)
     }
+
+    /// Adds to `read` what those of `named` that are there were written from, and
+    /// each that one is inside of: what is told of either is told of all of them.
+    fn found_in(
+        &self,
+        rows: &impl ScopedRead,
+        named: impl IntoIterator<Item = TileId>,
+        read: &mut ScopeSet,
+    ) -> Result<(), Refusal> {
+        for tile in named.into_iter().filter_map(|it| self.get(it)) {
+            for of in std::iter::once(tile).chain(self.around(tile)) {
+                let of = self.whole(rows, of.id)?.ok_or(NO_TILE)?;
+                read.absorb(&of.source_scopes);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A tile as it is after it was written.
@@ -342,9 +359,15 @@ pub(crate) enum Put {
         at: usize,
         tile: TileId,
         revision: u64,
+        /// What the tiles that this was found in were written from.
+        read: ScopeSet,
     },
     /// The entry at `at` cannot be written, and nothing was.
-    Refused { at: usize, why: Refusal },
+    Refused {
+        at: usize,
+        why: Refusal,
+        read: ScopeSet,
+    },
 }
 
 /// What acting on tiles came to.
@@ -389,23 +412,37 @@ impl Tiles {
         let mut seq = threads::next(rows, thread)?;
         let mut names = BTreeMap::new();
         let mut tiles: Vec<(TileRow, bool)> = Vec::new();
+        // Whoever is told why nothing was written has read what that was found in.
+        let mut found_in = ScopeSet::new();
         for (at, edit) in edits.iter().enumerate() {
             let tile = match &edit.of {
                 TileOf::Known { tile, base } => {
                     let Some(known) = reach.get(*tile) else {
-                        return Ok(Put::Refused { at, why: NO_TILE });
+                        return Ok(Put::Refused {
+                            at,
+                            why: NO_TILE,
+                            read: found_in,
+                        });
                     };
+                    let whole = reach.whole(rows, *tile)?.ok_or(NO_TILE)?;
+                    found_in.absorb(&whole.source_scopes);
                     if known.revision != *base {
                         return Ok(Put::Stale {
                             at,
                             tile: *tile,
                             revision: known.revision,
+                            read: found_in,
                         });
                     }
                     if reach.is_dismissed(known) {
-                        return Ok(Put::Refused { at, why: DISMISSED });
+                        reach.found_in(rows, [*tile], &mut found_in)?;
+                        return Ok(Put::Refused {
+                            at,
+                            why: DISMISSED,
+                            read: found_in,
+                        });
                     }
-                    (reach.whole(rows, *tile)?.ok_or(NO_TILE)?, false)
+                    (whole, false)
                 }
                 TileOf::New { name } => {
                     let tile = TileId::mint(now.0, threads::random()?);
@@ -449,11 +486,22 @@ impl Tiles {
             tile.source_scopes.absorb(read);
             tile.is_changed_from(standing);
             if let Err(why) = edited(tile, edit, &names, now) {
-                return Ok(Put::Refused { at, why });
+                return Ok(Put::Refused {
+                    at,
+                    why,
+                    read: found_in,
+                });
             }
         }
         if let Some((at, why)) = unlinked(&reach, &tiles) {
-            return Ok(Put::Refused { at, why });
+            let (tile, _) = &tiles[at];
+            let named = tile.follows.iter().chain(&tile.inside);
+            reach.found_in(rows, named.copied(), &mut found_in)?;
+            return Ok(Put::Refused {
+                at,
+                why,
+                read: found_in,
+            });
         }
         let mut done = Vec::new();
         for (tile, is_new) in &mut tiles {

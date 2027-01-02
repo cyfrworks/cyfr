@@ -192,6 +192,23 @@ impl Core {
         held
     }
 
+    /// The source of `entry` for `call`, whose caller has read what that was written
+    /// from, as of a version (`held_for`): one that there is none of is told so of
+    /// what there is of the entry.
+    fn source_for<O: prima::Operation>(
+        &self,
+        call: &Admitted<O>,
+        rows: &impl arca::ScopedRead,
+        entry: &EntryRef,
+    ) -> Result<sources::Tree, Refusal> {
+        let tree = sources::needed(rows, entry);
+        match &tree {
+            Ok(tree) => asking::has_read(call, &tree.drew_on),
+            Err(_) => asking::has_read(call, &entries::drew_on(rows, entry)?),
+        }
+        tree
+    }
+
     /// What the person of `rows` changed of the defaults of `entry`, which is
     /// of every version of it.
     fn changes(

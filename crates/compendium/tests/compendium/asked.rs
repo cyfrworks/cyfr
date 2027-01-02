@@ -1988,6 +1988,24 @@ async fn whoever_is_told_that_there_is_more_or_of_a_version_has_read_what_that_i
         .await;
     assert_eq!(home.reads("entry.search", &found).await, told);
 
+    // So has whoever is told that it has no source, or no such build.
+    let of = json!({ "entry": "r:alice.n50" });
+    let file = json!({ "entry": "r:alice.n50", "file": "no-such-file" });
+    for (at, (op, args)) in [
+        ("build.compile", of.clone()),
+        ("build.validate", of),
+        ("entry.inspect", file),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let refused = home
+            .answers(&home.turn, op, args, format!("sourceless-{at}"))
+            .await;
+        let refused = refused.map(drop).unwrap_err();
+        assert!(refused.read().contains(&shared), "{op}: {refused}");
+    }
+
     // Its person writes a source for it that is from nowhere.
     let text = manifest("n50", "1.0.0").replace("local", "alice");
     let writes = json!({

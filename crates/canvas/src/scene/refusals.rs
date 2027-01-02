@@ -4,10 +4,11 @@
 //! Why a batch is refused, in fixed words. None of these says what is on a
 //! canvas, not a name, a value, a count or a revision, but for three: that an
 //! asset has a name already, that one is of another kind than it is to be
-//! shown as, and that a revision is somebody else's. Of the asset a turn is
-//! told with its sources. What depends on a node that is stored is an answer
-//! (`changed`), and never one of these, but for a bound that is passed, for a
-//! row that is new to its table, and for a change that says nothing.
+//! shown as, and that a revision is somebody else's. What depends on a node
+//! that is stored is an answer (`changed`), and never one of these, but for a
+//! bound that is passed, for a row that is new to its table, and for a change
+//! that says nothing. A turn is told each with the sources of what it may have
+//! been found in (`apply`).
 
 use prima::{Class, Reason, Refusal};
 
@@ -138,9 +139,15 @@ pub(crate) const DISCLOSURE_TOO_LONG: Refusal = Refusal::new(
 
 /// A bound of §4.4, by its fixed limit and never by how much there is.
 macro_rules! bounds {
-    ($($name:ident, $reason:literal, $message:literal;)+) => {$(
-        pub(crate) const $name: Refusal = no($reason, $message);
-    )+};
+    ($($name:ident, $reason:literal, $message:literal;)+) => {
+        $(pub(crate) const $name: Refusal = no($reason, $message);)+
+
+        /// Whether `why` is that a bound is passed, which can depend on all there is
+        /// on a canvas.
+        pub(crate) fn is_a_bound(why: &Refusal) -> bool {
+            [$($reason),+].contains(&why.reason.as_str())
+        }
+    };
 }
 
 bounds! {

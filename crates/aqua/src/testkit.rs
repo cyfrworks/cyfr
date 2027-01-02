@@ -246,7 +246,9 @@ pub fn put_tiles(
             crate::tiles::Put::Stale { at, revision, .. } => {
                 Err(format!("{at}: stale at {revision}"))
             }
-            crate::tiles::Put::Refused { at, why } => Err(format!("{at}: {}", why.reason.as_str())),
+            crate::tiles::Put::Refused { at, why, .. } => {
+                Err(format!("{at}: {}", why.reason.as_str()))
+            }
         },
     )
 }
@@ -788,6 +790,16 @@ impl ThreadHandlers for ScriptedThreads {
             Ok(ThreadStopAnswer::Idle {})
         };
         Box::pin(self.store.write(Lane::Normal, stopped))
+    }
+
+    fn stop_repeat(
+        &self,
+        call: Repeat<ThreadStop>,
+    ) -> BoxFuture<'_, Result<ThreadStopAnswer, Refusal>> {
+        Box::pin(self.store.read(move |tx| {
+            drop(call.read(tx)?);
+            Ok(ThreadStopAnswer::Idle {})
+        }))
     }
 
     /// Nothing that is scripted is news.

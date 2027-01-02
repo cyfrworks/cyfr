@@ -222,11 +222,12 @@ impl RunHandlers for Opus {
                 most: AT_ONCE + 1,
             };
             let mut views = rows::views(&rows, &listed)?;
-            let more = views.len() as u64 > AT_ONCE;
-            views.truncate(AT_ONCE as usize);
+            // Of one past the end it is told that it is there.
             for view in &views {
                 drew_on!(call, view);
             }
+            let more = views.len() as u64 > AT_ONCE;
+            views.truncate(AT_ONCE as usize);
             let next = views.last().filter(|_| more).map(|view| view.id);
             let runs = views.into_iter().map(|view| {
                 let input = input(&call, &rows, view.id)?;

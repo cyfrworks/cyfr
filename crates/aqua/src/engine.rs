@@ -1543,10 +1543,20 @@ const NOT_SEATED: Refusal = Refusal::new(
 
 /// What a write of the turn's own came to: one answer, and its members.
 fn done<const N: usize>(call: &CallId, answer: &str, members: [(&str, Value); N]) -> TurnEvent {
+    found(call, ScopeSet::new(), answer, members)
+}
+
+/// The same of an answer that was found in what had been written from `read`.
+fn found<const N: usize>(
+    call: &CallId,
+    read: ScopeSet,
+    answer: &str,
+    members: [(&str, Value); N],
+) -> TurnEvent {
     TurnEvent::ToolResult {
         call: call.clone(),
         result: ToolOutcome::of(object([(answer, object(members))])),
-        read: ScopeSet::new(),
+        read,
     }
 }
 
@@ -1568,8 +1578,10 @@ fn put_down(call: &CallId, put: Put) -> TurnEvent {
             at: entry,
             tile,
             revision,
-        } => done(
+            read,
+        } => found(
             call,
+            read,
             "stale",
             [
                 ("at", at(entry)),
@@ -1577,8 +1589,13 @@ fn put_down(call: &CallId, put: Put) -> TurnEvent {
                 ("revision", revision.into()),
             ],
         ),
-        Put::Refused { at: entry, why } => done(
+        Put::Refused {
+            at: entry,
+            why,
+            read,
+        } => found(
             call,
+            read,
             "refused",
             [("at", at(entry)), ("why", (&*why.message).into())],
         ),
