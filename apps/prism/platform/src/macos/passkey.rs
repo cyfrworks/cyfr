@@ -112,15 +112,26 @@ fn parts<const MANY: usize>(mut bytes: &[u8]) -> Option<[Vec<u8>; MANY]> {
     bytes.is_empty().then_some(parts)
 }
 
-/// What came of the window, as Swift says it. An answer that is not whole is none.
-fn came<const MANY: usize>(word: i32, with: &[u8]) -> Result<[Vec<u8>; MANY], Ungiven> {
+/// What came of the window, as Swift says it. An answer that is not whole is none, and
+/// one that lacks a part is not, but for what `may_lack` names by its place.
+fn came<const MANY: usize>(
+    word: i32,
+    with: &[u8],
+    may_lack: Option<usize>,
+) -> Result<[Vec<u8>; MANY], Ungiven> {
     match word {
-        0 => parts(with).ok_or(Ungiven::Nothing),
+        0 => {
+            let parts = parts(with).ok_or(Ungiven::Nothing)?;
+            let mut each = parts.iter().enumerate();
+            let is_whole = each.all(|(at, part)| !part.is_empty() || may_lack == Some(at));
+            is_whole.then_some(parts).ok_or(Ungiven::Nothing)
+        }
         1 => Err(Ungiven::Closed),
         _ => Err(Ungiven::Nothing),
     }
 }
 
+/// A passkey may keep nothing of whose it is.
 fn given(word: i32, with: &[u8]) -> Result<Given, Ungiven> {
     let [
         credential_id,
@@ -128,7 +139,7 @@ fn given(word: i32, with: &[u8]) -> Result<Given, Ungiven> {
         authenticator_data,
         client_data,
         signature,
-    ] = came(word, with)?;
+    ] = came(word, with, Some(1))?;
     Ok(Given {
         credential_id,
         user_id,
@@ -141,11 +152,7 @@ fn given(word: i32, with: &[u8]) -> Result<Given, Ungiven> {
 }
 
 fn made(word: i32, with: &[u8]) -> Result<Made, Ungiven> {
-    let parts = came::<3>(word, with)?;
-    if parts.iter().any(Vec::is_empty) {
-        return Err(Ungiven::Nothing);
-    }
-    let [credential_id, attestation, client_data] = parts;
+    let [credential_id, attestation, client_data] = came(word, with, None)?;
     Ok(Made {
         credential_id,
         attestation,
@@ -203,11 +210,20 @@ mod tests {
         assert_eq!(read.credential_id, b"id");
         assert_eq!(read.attestation, long);
         assert_eq!(read.client_data, b"client");
-        // The Mac may have none of it to give, which is no passkey to keep.
-        for missing in 0..3 {
-            let mut parts: [&[u8]; 3] = [b"id", b"made", b"client"];
-            parts[missing] = b"";
-            assert_eq!(made(0, &of(&parts)), Err(Ungiven::Nothing), "{missing}");
+    }
+
+    /// The Mac may have none of it to give, which is no passkey to go by.
+    #[test]
+    fn an_answer_that_lacks_a_part_is_none() {
+        for missing in 0..5 {
+            let mut signed: [&[u8]; 5] = [b"id", b"whose", b"data", b"client", b"sig"];
+            signed[missing] = b"";
+            assert_eq!(given(0, &of(&signed)).is_ok(), missing == 1, "{missing}");
+            let mut new: [&[u8]; 3] = [b"id", b"made", b"client"];
+            if let Some(part) = new.get_mut(missing) {
+                *part = b"";
+                assert_eq!(made(0, &of(&new)), Err(Ungiven::Nothing), "{missing}");
+            }
         }
     }
 
