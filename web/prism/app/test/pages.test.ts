@@ -24,11 +24,12 @@ import { Choices, type Ground, Page as Lists, picker, when } from "../src/parts.
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import type { PickedFile } from "../src/kernel.ts";
-import { SERVICES } from "../src/known.ts";
+import { SERVICES, need } from "../src/known.ts";
+import { FREE_WAY, UNSET } from "../src/welcome.ts";
 import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
-import { uses } from "../src/settings/aqua.ts";
+import { madeAqua, uses } from "../src/settings/aqua.ts";
 import { standingsOf } from "../src/standings.ts";
 import { fitting, misfit } from "../src/settings/credentials.ts";
 import { BUILT_NOTHING } from "../src/reasons.ts";
@@ -2876,6 +2877,16 @@ test("a key that is not sent as its provider is asked is said to be, as it is ch
 
 /** The drivers Locus ships. */
 const DRIVERS = JSON.parse(readFileSync(new URL("../../../../apps/locus/keeper/internal/drivers/drivers.json", import.meta.url), "utf8")).drivers as { driver: string; name: string; title: string; program: string; sign_in: string; keys: { providers: string[] } }[];
+test("the first page names the program that answers free and without an account, as CYFR knows it, and speaks of no plan", () => {
+  const free = KNOWN.filter(({ isFree }) => isFree);
+  assert.deepEqual(free.map(({ title }) => title), ["OpenCode"]);
+  assert.equal(UNSET, "Connect a program or an API key so your Aqua can reply. OpenCode is free and needs no account.");
+  assert.doesNotMatch(UNSET, /plan|subscription/);
+  assert.equal(FREE_WAY, "OpenCode is free and needs no account");
+  // Its row on the page of the Aqua says the same of it, and each other that its person's own plan is what it takes.
+  assert.deepEqual(KNOWN.map((known) => [known.title, need(known)]), [["Claude Code", "Your own plan"], ["OpenAI Codex", "Your own plan"], ["Antigravity", "Your own plan"], ["OpenCode", "Free models, no sign-in needed"], ["Grok Build", "Your own plan"]]);
+});
+
 test("the programs that CYFR knows are those of the drivers Locus ships, and the services it has a key for are those of its reagents", () => {
   // What a driver says of its program. What CYFR says of its sign-in is its own, and of the one whose sign-in begins with a choice.
   assert.deepEqual(KNOWN.map(({ signIn: _, ...known }) => known), DRIVERS.map(({ driver, name, title, program, sign_in, keys }) => ({ driver, name, title, command: `${driver} ${program}`, isFree: sign_in === "optional", asks: keys.providers })));
@@ -3436,7 +3447,8 @@ test("a program that CYFR knows is added, installed and signed in to in one wind
   await press("Use it");
   assert.deepEqual([kernel.asked("crew.inspect")[0], kernel.asked("crew.set"), kernel.asked("crew.make_aqua")], [{ name: "claude-code" }, [{ name: "claude-code", title: "Claude Code", seen: 0, text: "", brain: { program: { name: "claude-code" } } }], []]);
   // Who has the role by that press is said by name, in the words that Make Aqua has.
-  assert.equal(windowOn(made).classed("window-asks")[0]?.tagged("p")[0]?.textContent, "Claude Code is your Aqua from your next message.");
+  // They were asked for no name, and are called as the program: where that is changed is said once, here.
+  assert.equal(windowOn(made).classed("window-asks")[0]?.tagged("p")[0]?.textContent, "Claude Code is your Aqua from your next message. You can change that name under Settings → Your Aqua.");
   // Every page hears of the crew at that press: the line one writes into names who answers with nothing loaded anew.
   assert.equal(aquaCalled(), "Claude Code");
   assert.equal(document.activeElement, windowOn(made).button("Ask Aqua") as unknown);
@@ -4032,18 +4044,21 @@ test("the role and who has it are apart: what the Aqua is told has no name and u
 test("one press gives the role to another of the crew and back, what is next about each stands in their row, and who is made it elsewhere meanwhile is not written over", async () => {
   const codex = knownOne({ program: "openai-codex", command: "cyfr-codex codex" });
   const is: Record<string, Json> = { "openai-codex": { is: "available", account: { is: "signed_out" } } };
-  const { made, kernel, held, ready, rows, view } = await aquaPage({ programs: [knownOne(), codex], is, brain: { program: { name: "claude-code", model: "sonnet" } }, crew: [member("codex", "Codex", { program: { name: "openai-codex" } }), member("old", "Old", { program: { name: "claude-code" } }, { retired: true })] });
+  const { made, kernel, held, ready, rows, view } = await aquaPage({ programs: [knownOne(), codex], is, brain: { program: { name: "claude-code", model: "sonnet" } }, crew: [member("codex", "Codex", { program: { name: "openai-codex" } }, { text: "You write code." }), member("old", "Old", { program: { name: "claude-code" } }, { retired: true })] });
   const marks = () => rows().map(([title, pills, , keys]) => [title, pills, (keys as string[]).filter((key) => !/^Change/.test(key))]);
   // Whoever is the Aqua has no key for that, each other has one, and nobody who is retired.
   assert.deepEqual([ready(), marks()], ["Ready", [["Tom Hagen", ["Aqua", "Ready"], []], ["Codex", ["Needs sign-in"], ["Sign in", "Make Aqua"]], ["Old", ["Retired", "Ready"], []]]]);
   rowOf(made, "Codex").button("Make Aqua").click();
   await turnsOf();
   assert.deepEqual([kernel.asked("crew.make_aqua"), ready(), marks()], [[{ name: "codex", was: "tom" }], "Needs sign-in", [["Tom Hagen", ["Ready"], ["Make Aqua"]], ["Codex", ["Aqua", "Needs sign-in"], ["Sign in"]], ["Old", ["Retired", "Ready"], []]]]);
-  assert.match(made.classed("feedback").map(({ textContent }) => textContent).join(""), /^Codex is your Aqua from your next message\.$/);
+  // Codex has instructions of their own, which are not the Aqua's: that is said with who it is, since nothing else would.
+  const said = () => made.classed("feedback").map(({ textContent }) => textContent).join("");
+  assert.equal(said(), "Codex is your Aqua from your next message. When Codex answers as your Aqua, your Aqua’s instructions apply, not Codex’s own.");
   assert.equal(made.button("Ask Aqua").disabled, true);
-  // And back.
+  // And back, to one who has none of their own: nothing more is to be said.
   rowOf(made, "Tom Hagen").button("Make Aqua").click();
   await turnsOf();
+  assert.equal(said(), "Tom Hagen is your Aqua from your next message.");
   assert.deepEqual([kernel.asked("crew.make_aqua").at(-1), ready(), marks()[0]], [{ name: "tom", was: "codex" }, "Ready", ["Tom Hagen", ["Aqua", "Ready"], []]]);
   // Another was made it in another window: nothing is done here, which is said, and the page shows who is.
   held.is = "codex";
@@ -6154,20 +6169,27 @@ test("whoever uses a program or a key is found by that alone: the Aqua stays, th
   const tom = one("tom", "Tom Hagen", { program: { name: "claude-code", model: "sonnet" } });
   const luca = one("luca", "Luca", { program: { name: "openai-codex", model: "gpt-5.2", effort: "high", access: "full" } });
   // The Aqua uses it, with a model of their own: nothing changes, and nobody is added beside them.
-  assert.deepEqual(await press([tom, luca], "tom", CLAUDE, "Claude Code"), [{ title: "Tom Hagen", isNew: false }, [], []]);
+  assert.deepEqual(await press([tom, luca], "tom", CLAUDE, "Claude Code"), [{ title: "Tom Hagen", isNew: false, hasOwn: false, isAdded: false }, [], []]);
   // One of the crew uses it, with a model, an effort and an access of their own: they are made the Aqua as they are.
-  assert.deepEqual(await press([tom, luca], "tom", CODEX, "OpenAI Codex"), [{ title: "Luca", isNew: true }, [], [{ name: "luca", was: "tom" }]]);
+  assert.deepEqual(await press([tom, luca], "tom", CODEX, "OpenAI Codex"), [{ title: "Luca", isNew: true, hasOwn: false, isAdded: false }, [], [{ name: "luca", was: "tom" }]]);
   // Where two do, it is the first of them, and the one who is the Aqua before any other.
   const sonny = one("sonny", "Sonny", CODEX);
-  assert.deepEqual(await press([tom, luca, sonny], "tom", CODEX, "OpenAI Codex"), [{ title: "Luca", isNew: true }, [], [{ name: "luca", was: "tom" }]]);
-  assert.deepEqual(await press([tom, luca, sonny], "sonny", CODEX, "OpenAI Codex"), [{ title: "Sonny", isNew: false }, [], []]);
+  assert.deepEqual(await press([tom, luca, sonny], "tom", CODEX, "OpenAI Codex"), [{ title: "Luca", isNew: true, hasOwn: false, isAdded: false }, [], [{ name: "luca", was: "tom" }]]);
+  assert.deepEqual(await press([tom, luca, sonny], "sonny", CODEX, "OpenAI Codex"), [{ title: "Sonny", isNew: false, hasOwn: false, isAdded: false }, [], []]);
   // A key is the key of its reagent, whichever model and version one of them has.
   const ada = one("ada", "Ada", { model: { reagent: "r:local.openai:2.0.3", model: "gpt-5.2-mini" } });
-  assert.deepEqual(await press([tom, ada], "tom", { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, "OpenAI"), [{ title: "Ada", isNew: true }, [], [{ name: "ada", was: "tom" }]]);
-  assert.deepEqual((await press([tom, ada], "tom", { model: { reagent: "r:local.openrouter", model: "x" } }, "OpenRouter")).slice(0, 2), [{ title: "OpenRouter", isNew: true }, [["openrouter", "OpenRouter"]]]);
+  assert.deepEqual(await press([tom, ada], "tom", { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, "OpenAI"), [{ title: "Ada", isNew: true, hasOwn: false, isAdded: false }, [], [{ name: "ada", was: "tom" }]]);
+  assert.deepEqual((await press([tom, ada], "tom", { model: { reagent: "r:local.openrouter", model: "x" } }, "OpenRouter")).slice(0, 2), [{ title: "OpenRouter", isNew: true, hasOwn: false, isAdded: true }, [["openrouter", "OpenRouter"]]]);
   // Whoever is retired uses nothing, and only where nobody else does is one added: the first of all has the role by that.
-  assert.deepEqual(await press([tom, one("luca", "Luca", CODEX, { retired: true })], "tom", CODEX, "OpenAI Codex"), [{ title: "OpenAI Codex", isNew: true }, [["openai-codex", "OpenAI Codex"]], [{ name: "openai-codex", was: "tom" }]]);
-  assert.deepEqual(await press([], undefined, CODEX, "OpenAI Codex"), [{ title: "OpenAI Codex", isNew: true }, [["openai-codex", "OpenAI Codex"]], []]);
+  assert.deepEqual(await press([tom, one("luca", "Luca", CODEX, { retired: true })], "tom", CODEX, "OpenAI Codex"), [{ title: "OpenAI Codex", isNew: true, hasOwn: false, isAdded: true }, [["openai-codex", "OpenAI Codex"]], [{ name: "openai-codex", was: "tom" }]]);
+  assert.deepEqual(await press([], undefined, CODEX, "OpenAI Codex"), [{ title: "OpenAI Codex", isNew: true, hasOwn: false, isAdded: true }, [["openai-codex", "OpenAI Codex"]], []]);
+  // Whoever is found has a name of their person's choosing, and may have instructions of their own: what is said after the press goes by both.
+  const own = one("luca", "Luca", CODEX, { text: "You write code." });
+  const [given] = await press([tom, own], "tom", CODEX, "OpenAI Codex");
+  assert.deepEqual(given, { title: "Luca", isNew: true, hasOwn: true, isAdded: false });
+  assert.equal(madeAqua("Luca", given as never), "Luca is your Aqua from your next message. When Luca answers as your Aqua, your Aqua’s instructions apply, not Luca’s own.");
+  assert.equal(madeAqua("OpenAI Codex", { hasOwn: false, isAdded: true }), "OpenAI Codex is your Aqua from your next message. You can change that name under Settings → Your Aqua.");
+  assert.equal(madeAqua("Luca"), "Luca is your Aqua from your next message.");
 });
 
 test("whoever comes to set their Aqua up with something connected is at the second step, with the keyboard in its form, and nobody else is", async () => {
