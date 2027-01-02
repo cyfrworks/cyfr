@@ -57,3 +57,9 @@ pub fn in_dock(window: *const c_void) -> InDock {
 pub fn comes_forward() {
     prism_program_comes_forward();
 }
+
+/// Whether another program is in front, which nobody is known to be: as a click brings
+/// this one back, a Mac names the one before it for a moment longer.
+pub fn is_another_in_front() -> bool {
+    false
+}

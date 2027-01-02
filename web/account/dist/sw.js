@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: b51feb155a4318fd
+// Built from web/account/src by web/account/build.mjs: cdc58a8911d00356
 (() => {
   // build_mark.js
-  var BUILD = "b51feb155a4318fd";
+  var BUILD = "cdc58a8911d00356";
 
   // sw.js
   var CACHE = `cyfr-account-${BUILD}`;

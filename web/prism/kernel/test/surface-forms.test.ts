@@ -638,8 +638,9 @@ test("a card takes the place of the form whose call it is for, and what was sign
   shows({ t: "page", page: { page: "works" } });
   assert.match(form().textContent, /This CYFR is working on it….*You can close this\. You’ll see how it ended\./);
   shows({ t: "page", page: { page: "form", form: "secret", accounts: ACCOUNTS, done: { op: "vault.put", args: { name: "OpenAI" }, title: "Store this credential", ok: { stored: {} } } } });
-  assert.match(form().textContent, /Stored.*OpenAI/);
-  assert.equal(answered.some(({ t }) => t === "closed"), false);
+  // That it is stored has no page of its own: the form is done with, and the host is told that nothing stands there.
+  assert.doesNotMatch(form()?.textContent ?? "", /Stored/);
+  assert.equal(answered.some(({ t }) => t === "closed"), true);
 });
 
 test("an invitation that runs out while its page stands says so, by itself and where its link is about to be copied", async (t) => {

@@ -46,7 +46,6 @@ pub use system::asks_no_more;
 pub use system::notices;
 #[cfg(not(target_os = "linux"))]
 pub use system::presses;
-pub use system::refuse;
 #[cfg(target_os = "macos")]
 pub use system::{
     InDock, comes_forward, exchange, exchanges, hears_of_the_dock, hides, hides_no_more, in_dock,
@@ -55,9 +54,13 @@ pub use system::{
 #[cfg(target_os = "linux")]
 pub use system::{Shown, sees_keys, session_ends, shown, went_down};
 #[cfg(windows)]
-pub use system::{Still, active_in_vain, drawn, hands_on_front, page_ends, shows_put_away, still};
+pub use system::{
+    Still, changes_front, drawn, goes_from_front, hands_on_front, is_in_front, page_ends,
+    page_hears, shows_put_away, still,
+};
 #[cfg(any(target_os = "macos", windows))]
 pub use system::{hold, stands_alone};
+pub use system::{is_another_in_front, refuse};
 
 /// What the program is given of the device it runs on.
 pub struct Platform {

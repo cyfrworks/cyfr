@@ -105,20 +105,21 @@ Run that on your own computer, leave it open, and open the link in your browser 
 
 ### 4. Give Aqua a model
 
-CYFR does not bundle a free model; Aqua calls a model provider or coding program of your choice:
+CYFR does not include a model. Aqua uses a coding program or model provider of your choice, including a free option that needs no account:
 
+- **OpenCode (free, no account):** a coding program whose free models work without signing in, within its maker's limits and terms. CYFR installs it.
+- **A coding program you already have a subscription or account for:** Claude Code, OpenAI Codex, Antigravity or Grok Build. CYFR installs it, and you sign in to it with your own plan. You can also sign in to OpenCode with your own provider account.
 - **OpenAI (`r:local.openai`, paid):** billed per token by OpenAI through your API key for `api.openai.com`.
 - **OpenRouter (`r:local.openrouter`, paid and free-tier models):** one API key for the models of many providers, [free ones](https://openrouter.ai/docs/guides/routing/model-variants/free) among them, within OpenRouter's limits and terms.
-- **A coding program you already have a subscription or account for:** Claude Code, OpenAI Codex, Antigravity, OpenCode or Grok Build. CYFR installs it, and you sign in to it with your own plan.
 
-**Settings → Your Aqua** leads you in two steps until your Aqua has something to answer with:
+A crew member is an assistant with a name you choose, a program or an API key, and a model. Aqua is the role one of them has. **Settings → Your Aqua** leads you in two steps until somebody is your Aqua:
 
-1. **Connect a program or a key.** One is enough. Press **Set up** beside a program: you sign once to add it, CYFR installs it, and you sign in on its maker's own page. Or press **Add key** beside a service: give the key a name, choose **API key**, paste it, and name the host it may be sent to, `api.openai.com` or `openrouter.ai`. For another service that works like OpenAI's, read on below first.
-2. **Choose what your Aqua uses:** what you connected, and which of its models.
+1. **Connect a program or a key.** One is enough. Press **Set up** beside a program: you sign once to add it, CYFR installs it, and you sign in on its maker's own page. OpenCode needs no sign-in. Or press **Add key** beside a service: give the key a name, choose **API key**, paste it, and name the host it may be sent to, `api.openai.com` or `openrouter.ai`. For another service that works like OpenAI's, read on below first.
+2. **Add your first crew member:** a name, what you connected, and which of its models. The first one is your Aqua.
 
 CYFR asks you to sign for what you add: in a browser with your passkey, and you come back to the same page; in the app as you unlock your computer.
 
-The word at the top of that page then says **Ready**, and **Ask Aqua** takes you to **Today**. With a key, a card asks the first time whether it may be used. With **Always allow** you are not asked again for that use. A program that can't tell whether it is signed in says **Sign-in unconfirmed**: your Aqua's first answer shows it.
+The word at the top of that page then says **Ready**, and **Ask Aqua** takes you to **Today**. From then on the page lists your crew. Each row shows what that member uses and its status, with **Sign in**, **Update** or **Install** beside it when it needs one of them. **Add a crew member** adds another, **Change** changes one, and **Make Aqua** gives the role to another in one press. What your Aqua is told and may use stays with the role. In a thread, an answer carries the name of the member who wrote it. With a key, a card asks the first time whether it may be used. With **Always allow** you are not asked again for that use. A program that can't tell whether it is signed in says **Sign-in unconfirmed**: your Aqua's first answer shows it.
 
 **With an OpenRouter key,** type the model's full ID under **Model**. [OpenRouter's free models](https://openrouter.ai/models?max_price=0) end in `:free`.
 
@@ -131,7 +132,8 @@ To talk to a crew member, press **New thread** and choose **With one of your cre
 | Word | What it is |
 |---|---|
 | **Athanor** | One person's own place in a CYFR: their threads, files, credentials, schedules and Aqua. No one else reads it through CYFR, its administrators included. Anyone who runs the computer it is on, or has [a backup of it](#backup-and-restore), has all of it, so you trust them |
-| **Aqua** | Your assistant. Each person has one, and it works for that person alone |
+| **Aqua** | Your assistant: the role one member of your crew has. Each person has one, and it works for that person alone |
+| **Crew member** | An assistant with a name you choose, a program or an API key, and a model. It can have its own instructions and tools |
 | **Thread** | Where people and their Aquas write. Some are your own, and some you share with other people |
 | **Canvas** | The page each thread has beside its messages: text, tables, charts, controls, drawings and 3D scenes. What lies on it is an item |
 | **Entry** | Something that comes with CYFR, or that you build or get from a registry, in versions. You choose the version you use. The next two are its kinds |
@@ -221,6 +223,10 @@ If it says **Waiting to be let in**, that CYFR knows you, but not this computer 
 
 The name of your CYFR is at the top left. Press it to go to another of your CYFRs, or to add one.
 
+As you sign out, the app asks whether your CYFRs stay on this computer for the next time. Its first page does not say who was signed in.
+
+**On a Mac** the computer asks for your passkey itself, to sign in and to confirm, and your browser opens only if the Mac does not have it or you press **Use your browser instead**.
+
 **On Linux** the app needs your desktop's keyring to sign you in, and polkit, which lets the system ask for your password, to approve a change. If one is missing the app says so, and you can use your browser instead.
 
 ### Update it
@@ -262,7 +268,7 @@ It sends no usage data and no crash reports, and it does not start with your com
 ### What only some need
 
 - **What stays after a removal** is what the app keeps for you, as in the table above, unless you tick **Delete the application data** on Windows. So does its cache, on a Mac in `~/Library/Caches/works.cyfr.prism` and on Linux in `~/.cache/works.cyfr.prism`. To delete all of it, delete these folders too, and remove the computer from [your devices](https://cyfr.run/account/devices).
-- **Giving the computer away?** First press **Sign out of this app** in **Settings → Security**. On the page that comes, press **Remove this account**. That deletes the app's key and the list of your CYFRs from it. Your passkey stays, in the browser or in the system. Sign the computer out of the Google or Apple account or the password manager that keeps it, or delete it there if it is only on this computer. Then remove the app, and remove the computer from [your devices](https://cyfr.run/account/devices).
+- **Giving the computer away?** First press **Sign out of this app** in **Settings → Security**, then **Sign out and remove everything from this computer**. That deletes the app's key and its list of CYFRs, those of anyone else who signed in there too. Signed out already? Sign in once more for it. Your passkey stays, in the browser or in the system. Sign the computer out of the Google or Apple account or the password manager that keeps it, or delete it there if it is only on this computer. Then remove the app, and remove the computer from [your devices](https://cyfr.run/account/devices).
 - **A computer that is lost, or that somebody else had:** [what to do](#if-a-computer-is-lost-or-stolen).
 - **The screen lockers `swaylock` and `hyprlock`** do not tell the app that the screen is locked: changes can be approved behind them.
 
@@ -274,7 +280,7 @@ Open CYFR's address in a browser, or open it in the app. Your threads and the pa
 
 - **Today** is your daily thread with Aqua, one a day. Aqua is told when you wrote, by the clock of the device you write on. For a message from a connected chat or a script it is told the time in UTC, so say there which time zone you mean.
 - **Your threads** are for one piece of work each. **New thread** makes one.
-- **With your crew**: a crew member is another assistant beside Aqua, with instructions, tools and a model of its own. Press **New thread** and choose **With one of your crew** to begin a thread with one, and it is listed here from then on.
+- **With your crew**: a crew member is an assistant with a name you choose, a program or an API key, and a model; Aqua is the role one of them has. Press **New thread** and choose **With one of your crew** to begin a thread with one, and it is listed here from then on. In that thread it follows its own instructions; in **Today** and **Your threads**, the member serving as Aqua follows Aqua's.
 - **Shared threads** are for talking with other people, in a pair or a group. Everyone in one is equal: each can rename it and draw on its canvas, and in a group each can add or remove people. A pair stays the two of you. Someone who is added can read everything in the thread, including what was said before. No Aqua answers there. You can ask yours about a shared thread without anyone else there seeing it. It answers in **Today**, where only you read it. When Aqua would put something there that someone in the thread could not read before, CYFR asks you first.
 - On a canvas, **Remove** above an item takes it off, and **Undo** takes back what you or your Aqua did there since you opened it, the last change first.
 - A dot beside a thread, and before CYFR in the browser tab's title, means that there is something you have not seen.
@@ -370,7 +376,7 @@ Under **Settings** on the program's row, end a session with **End the one opened
 
 ### Reagents
 
-A CYFR ships five: `r:local.http` reads the web, `r:local.files` finds, reads and changes your files, `r:local.github-actions` shows the state of a build on GitHub, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.2.7/skills/builder/references/reagent-guide.md) is the full guide.
+A CYFR ships five: `r:local.http` reads the web, `r:local.files` finds, reads and changes your files, `r:local.github-actions` shows the state of a build on GitHub, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.2.8/skills/builder/references/reagent-guide.md) is the full guide.
 
 ### Tool servers
 
@@ -540,6 +546,8 @@ What `cyfr up` starts:
 | `caddy` or `tailscale` | HTTPS, for a domain or a tailnet address |
 
 CYFR is published on `127.0.0.1` only. `GET /api/health/ready` says whether it is ready. Its logs are in `docker compose logs cyfrd`, run in CYFR's folder. Start, stop and change CYFR with `cyfr`, not with `docker compose up`: `cyfr` checks first, and holds a lock so that two commands never run at once. `cyfr down` stops it.
+
+If CYFR was running when the computer restarts, it starts again as soon as Docker runs. On Linux, enable the service with `sudo systemctl enable docker`; on macOS and Windows, turn on **Start Docker Desktop when you sign in to your computer** in Docker Desktop's settings.
 
 If a part of CYFR fails at something ten times in a row, it gives up on it and continues with the next. The log then says that it `gave up on a record`, why, and what was not done because of it. In CYFR's folder:
 
@@ -740,7 +748,7 @@ To restore one CYFR while the others keep running, run `cyfr-hostd node bar <id 
 
 | Document | For |
 |---|---|
-| [The reagent guide](seed/entries/local/s/cyfr/1.2.7/skills/builder/references/reagent-guide.md) | Building a reagent |
+| [The reagent guide](seed/entries/local/s/cyfr/1.2.8/skills/builder/references/reagent-guide.md) | Building a reagent |
 | [architecture/README.md](architecture/README.md) | The design: what each part owns, how the parts talk, and what is not built yet |
 | [architecture/SECURITY.md](architecture/SECURITY.md) | What CYFR protects, how, and what it does not |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Working on CYFR: building it, checking it, sending a change |

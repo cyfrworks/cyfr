@@ -106,9 +106,11 @@ impl Homes {
 
     /// It is fetched and verified. Whether it is put in place now: not where
     /// its person closed the page meanwhile, or wrote something since that is
-    /// not sent. They are asked again then.
+    /// not sent, nor while everything may be removed by the next start, as they were
+    /// told (`owed`). They are asked again then.
     pub fn installs(&mut self, now: Now) -> (bool, Vec<Act>) {
-        if self.is_unsent() && self.newer.as_ref().is_some_and(|it| !it.told) {
+        let is_told = self.newer.as_ref().is_none_or(|it| it.told);
+        if self.owes.is_unsettled() || self.is_unsent() && !is_told {
             let (_, asks) = self.update_goes_on(Step::Fetches, Step::Asks, None, now);
             return (false, asks);
         }
@@ -198,6 +200,14 @@ impl Homes {
                 self.tell(&mut acts);
                 acts
             }
+        }
+    }
+
+    /// Its person wrote something that is not sent since they agreed: that was of less.
+    /// They are asked again before it is put in place.
+    pub(super) fn agrees_no_more(&mut self) {
+        if let Some(newer) = &mut self.newer {
+            newer.told = false;
         }
     }
 

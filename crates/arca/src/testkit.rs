@@ -21,14 +21,15 @@ use prima::{
 
 use crate::aside::{self, Holder};
 use crate::domain::{DomainSpec, Statements, TableScope};
-use crate::engine::Machine;
+use crate::engine::{Machine, is_only_slow};
 use crate::error::StoreError;
 use crate::event::{Consumer, ConsumerSpec, Delivered, Delivery, OutboxRecord, Reaction};
+use crate::log::Log;
 use crate::open::{self, Terms};
 use crate::points::ending;
 use crate::replica::{Pace, Replica};
 use crate::reserve::Marks;
-use crate::store::{OpenError, Opening, Store, WallTime, Workers};
+use crate::store::{BUDGET, OpenError, Opening, Store, WallTime, Workers};
 use crate::tx::{Tx, WriteTx};
 use crate::witness::{AthanorGrant, SeatCheck, SecurityCap, StandingRev};
 
@@ -290,6 +291,52 @@ pub fn committed(store: &Store) -> u64 {
 pub fn is_there(store: &Store, committed: u64) -> bool {
     let replica = store.0.replica.as_ref().expect("the home is kept there");
     replica.standing.has(committed)
+}
+
+/// Gives every transaction of `store` from here on the time one has in a home
+/// that is served, and no more: a statement of it that still runs a quarter
+/// of a second after it began is stopped, and it is at its end by two. It is
+/// for the few tests that say of their home what those times are there for: a
+/// machine that is busy enough fails them.
+pub fn keeps_time(store: &Store) {
+    let Workers::Asker(held) = &*store.0.workers else {
+        panic!("it is a home of `opening_with_domains`")
+    };
+    let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+    held.as_mut().expect("the home is open").engine.budget = Some(BUDGET);
+}
+
+/// Has each statement of `store` take `by` longer from here on, as on a
+/// machine that is slow all through: a transaction of many is late by many
+/// times as much, and no statement of it by more than `by`.
+pub fn slows(store: &Store, by: Duration) {
+    let Workers::Asker(held) = &*store.0.workers else {
+        panic!("it is a home of `opening_with_domains`")
+    };
+    let held = held.lock().unwrap_or_else(PoisonError::into_inner);
+    held.as_ref().expect("the home is open").engine.slow.set(by);
+}
+
+/// Has `store` say what it says of the home's log to `sink` from here on, a
+/// line at a time, as it says it to the process's standard error elsewhere.
+pub fn says_to(store: &Store, sink: impl std::io::Write + Send + 'static) {
+    let Workers::Asker(held) = &*store.0.workers else {
+        panic!("it is a home of `opening_with_domains`")
+    };
+    let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+    held.as_mut().expect("the home is open").engine.log = Log::to(sink);
+}
+
+/// What a program `said` but that a transaction of its store was slow: it took
+/// longer than it had and did all it was to, as on a disk that is busy. It is
+/// for a test that holds a program to what it says, or to saying nothing. Each
+/// line that is left out is in the test's own output.
+pub fn besides_slowness(said: &str) -> String {
+    let lines = said.split_inclusive('\n');
+    let (slow, others): (Vec<_>, Vec<_>) =
+        lines.partition(|line| is_only_slow(line.trim_end_matches('\n')));
+    slow.iter().for_each(|line| eprint!("{line}"));
+    others.concat()
 }
 
 /// Which transaction of a store runs past its time: the one after so many

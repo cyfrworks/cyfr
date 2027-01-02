@@ -85,21 +85,25 @@ LOOKUP = ("const dns = require('dns'); for (const name of process.argv.slice(1))
 INNER = ("console.log(Object.values(require('os').networkInterfaces()).flat()"
          ".find((a) => a.family === 'IPv4' && !a.internal).address)")
 
-# One DNS query (example.com, A) from a UDP socket bound to a chosen port,
-# printing `reply=yes` once answered, `reply=no` after 3 s, or the code the
-# send was refused with.
+# One DNS query (example.com, A) from a UDP socket bound to a chosen port, as a
+# resolver sends it: under a number of its own, since 1.1.1.1 answers none that
+# is numbered 0x1234, and again each second, since the network may lose one:
+# prints `reply=yes` once answered, `reply=no` after 10 s, or the code a send
+# was refused with.
 UDP_REUSE_PROBE = r"""
 const dgram = require("dgram");
 const [port, host, dport] = process.argv.slice(process.argv.indexOf("reuse") + 1);
-const query = Buffer.from("123401000001000000000000076578616d706c6503636f6d0000010001", "hex");
+const query = Buffer.concat([require("crypto").randomBytes(2), Buffer.from("01000001000000000000076578616d706c6503636f6d0000010001", "hex")]);
 const socket = dgram.createSocket({ type: "udp4", reuseAddr: true });
 let done = false;
 const finish = (line) => { if (!done) { done = true; console.log(line); try { socket.close(); } catch (e) {} } };
 socket.on("error", (e) => finish("error=" + (e.code || String(e))));
 socket.on("message", () => finish("reply=yes"));
 socket.bind(Number(port), () => {
-  socket.send(query, Number(dport), host, (e) => { if (e) finish("send=" + (e.code || String(e))); });
-  setTimeout(() => finish("reply=no"), 3000);
+  const asks = () => { if (!done) socket.send(query, Number(dport), host, (e) => { if (e) finish("send=" + (e.code || String(e))); }); };
+  asks();
+  setInterval(asks, 1000).unref();
+  setTimeout(() => finish("reply=no"), 10000).unref();
 });
 """
 REUSE_PORT = "45000"

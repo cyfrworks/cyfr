@@ -15,6 +15,12 @@ import { until } from "./waits.mjs";
 /** How long a press by a hand counts (`COUNTS` in `shell/src/presses.rs`), and a while more: one by none counts after that. */
 const SEEN_MS = 11_000;
 
+/**
+ * Whether what the app `shows` says that it is at the home at `host`: that it is connected there, or, under a card or a
+ * page of CYFR's own, by its window's title. The page under one takes nothing and says nothing but that something is open.
+ */
+export const isAt = (shows, host) => shows.includes(SAYS.live(host)) || (shows.includes(`frame: ${host} · `) && (shows.includes(SAYS.asks) || shows.includes(SAYS.stands)));
+
 /** What a page or a card says by which it is known. */
 export const SAYS = {
   /** The window's title at the home at `host`, as long as nothing there is new to its person. */
@@ -25,10 +31,13 @@ export const SAYS = {
   newElsewhere: "CYFR · New in another CYFR",
   /** What that one's line of the menu says after its name. */
   isNew: " · New",
-  signIn: "Sign in to CYFR",
+  /** The app's first page, by its title: the same for whoever is new and whoever signed out. */
+  signIn: "Welcome to CYFR",
+  /** The way on of the page that asks whoever signs out how, which leaves nothing of theirs there: the page is known by it, whatever its title says of what is not sent. */
+  removes: "Sign out and remove everything from this computer",
   browser: "Continue in your browser",
-  /** Whose account it is: by its name, and by the end of what it is known by. */
-  signedIn: (name) => new RegExp(`Signed in as @${name} \\(…[0-9a-f]{8}\\)`),
+  /** Whose account it is: by its name, which is all that a foot says of one that has a name. */
+  signedIn: (name) => new RegExp(`Signed in as @${name}`),
   first: "Add a CYFR",
   /** A line of the menu at the name of the home that is shown, which it has whatever homes there are. */
   another: "Add a CYFR…",
@@ -38,7 +47,11 @@ export const SAYS = {
   named: (host) => `${host}, your CYFRs`,
   live: (host) => `Connected · ${host}`,
   locked: (host) => `Locked · ${host}`,
-  keyless: "Connect a program you have a plan for, or an API key, so your Aqua can reply",
+  keyless: "Connect a program or an API key so your Aqua can reply",
+  /** What Today says to whoever has a key and nobody in their crew yet, the one press for it, and what it says once somebody is their Aqua by that. */
+  keyed: "You have a key for OpenAI. Use it, and your Aqua can reply.",
+  usesKey: "Use your key",
+  ready: "Your Aqua is ready. Write below.",
   /** The first step of what shows whoever is new at a home around, and each step after it as far as the one of the home's name, which the app alone has. */
   around: "This is your Aqua",
   aroundSteps: ["Today and your threads", "Entries, Automation, Files", "This is the CYFR you are in."],
@@ -49,23 +62,30 @@ export const SAYS = {
   use: "Use a credential",
   request: "Send a request",
   store: "Store this credential",
-  stored: "Stored",
+  unanswered: "Your computer got no answer from you, so nothing was signed.",
+  /** What stands in the app's own window while what was signed for is done. */
+  atWork: "This CYFR is working on it…",
   notDone: "That wasn’t done",
   // What a home says that did not do in time what was asked of it.
   tooSlow: "That took too long.",
   // The app that goes on once its window is closed, and how it ends.
   keepsRunning: "CYFR keeps running",
   keeps: "Keep running when the window is closed",
-  quits: "Quit CYFR?",
-  newer: "Start the new version of CYFR?",
+  // What asks whoever leaves with something not sent, by the line that says when it is lost: the title says only that it is not sent.
+  quits: "It’ll be lost when CYFR quits.",
+  newer: "It’ll be lost when the new version starts.",
   // What its application says while the host asks something, and the host of a way back that leads to nothing.
   asks: "A card from this CYFR is open.",
+  /** The same of something of CYFR's own that is no card of this home. */
+  stands: "CYFR has something open. Close it to continue here.",
   notFinished: "Account not connected",
   // Notices of what CYFR asks or says itself, which say no more than this.
   word: "CYFR has something to tell you.",
   signedInAgain: "You’re signed in.",
   // An update.
-  update: "Update to CYFR ",
+  /** The page that asks whether the app becomes a newer one, by its title: of whichever version, and of one. */
+  update: /^heading: CYFR \S+ is ready$/m,
+  updateTo: (version) => `CYFR ${version} is ready`,
   notTaken: "The download wasn’t CYFR’s: it wasn’t signed as this version. Nothing was changed.",
   install: "Install CYFR ",
   updated: (version) => `CYFR is now ${version}`,
@@ -87,16 +107,24 @@ export function pages(desk) {
     await until("the end of what shows them around", async () => !/^button: Skip$/m.test(await desk.shows()));
   }
   const app = {
-    /** Signs in as the app asks it: where it knows an account, by the key that names that. */
     async signsIn() {
-      await presses(await until("the key that signs in", async () => /^button: (Sign in( as @.+)?)$/m.exec(await desk.shows())?.[1]));
+      await presses("Sign in");
       await desk.sees(SAYS.browser);
     },
-    /** Signs out, in the list of their homes. */
-    async signsOut() {
+    /** Has their Aqua use the key they stored, in one press on Today: that adds the first of their crew, who is their Aqua by that. */
+    async usesKey() {
+      await desk.sees(SAYS.keyed);
+      await presses(SAYS.usesKey);
+      await desk.sees(SAYS.ready);
+    },
+    /** Signs out, in the list of their homes, and says `how` as the app asks. Its first page names nobody then. */
+    async signsOut(how = "Sign out") {
       await app.looksAtHomes();
       await desk.presses("menu item", "Your CYFRs…");
       await presses("Sign out");
+      await desk.sees(SAYS.removes);
+      await desk.picture("asks-how-they-sign-out");
+      await presses(how);
       await desk.sees(SAYS.signIn);
     },
 
@@ -118,7 +146,17 @@ export function pages(desk) {
       await desk.sees(SAYS.all);
       assert.ok(!(await desk.shows()).includes(SAYS.another), "a menu came for a press that nobody saw");
       await desk.picture("all-homes");
-      await presses("Close");
+      // No key of the list only closes it. They leave it by Escape, which does what the window's own button does.
+      await app.leaves();
+      await until("the list's end", async () => !(await desk.shows()).includes(SAYS.all));
+    },
+    /** Comes to the list of them all by the menu at the name of the home that is shown, at `host`, and leaves it by the row of that very home, which says Back: the way back for whoever came there by mistake. */
+    async goesBackByRow(host) {
+      await app.looksAtHomes();
+      await desk.presses("menu item", "Your CYFRs…");
+      await desk.sees(SAYS.all);
+      const row = new RegExp(`^button: (.*${host.replaceAll(".", "\\.")}.*\\bBack\\b.*)$`, "m");
+      await presses(await until("the row of the home that is open", async () => row.exec(await desk.shows())?.[1]));
       await until("the list's end", async () => !(await desk.shows()).includes(SAYS.all));
     },
     /** Is shown around at a home they are new at, step by step as far as the one of the home's name, and leaves it there. */
@@ -209,8 +247,10 @@ export function pages(desk) {
       await desk.presses("menu", SAYS.elsewhere);
       await desk.presses("menu item", "1 card waiting");
     },
-    /** Puts away what the app only tells them. */
+    /** Puts away what a CYFR's form only tells them, by the key that says so. */
     closes: () => presses("Close"),
+    /** Leaves a page of the app's own, which has no key that only closes it: by Escape, which does what the window's own button does. */
+    leaves: () => desk.keys("Escape"),
 
     /** Has read that the app keeps running once its window is closed. */
     takesIt: () => presses("OK"),
@@ -222,7 +262,7 @@ export function pages(desk) {
     /** Reads that the app is of `version` now, which it says once, and puts that away. */
     async isUpdated(version) {
       await desk.sees(SAYS.updated(version));
-      await app.closes();
+      await app.takesIt();
     },
   };
   return app;

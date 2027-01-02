@@ -25,6 +25,7 @@ mod event;
 mod guard;
 mod holding;
 mod lease;
+mod log;
 mod objects;
 mod open;
 mod parked;

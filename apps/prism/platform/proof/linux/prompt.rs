@@ -168,6 +168,7 @@ impl Desk {
             panic!("{acts:?}");
         };
         desk.instance = instance;
+        desk.surface.has_front(true, now);
         let acts = desk.surface.listen(instance, now);
         assert_eq!(desk.hears(&acts), ["card"]);
         desk
@@ -206,7 +207,7 @@ impl Desk {
         let armed = self.surface.tick(now);
         assert_eq!(self.hears(&armed), ["arm"]);
         let press = format!(
-            r#"{{"t": "verdict", "token": "{}", "verdict": "sign"}}"#,
+            r#"{{"t": "verdict", "token": "{}", "arm": 1, "verdict": "sign"}}"#,
             self.token
         );
         let press = Zeroizing::new(press);

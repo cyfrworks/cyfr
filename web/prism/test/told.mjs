@@ -99,4 +99,4 @@ await proof(async (keep) => {
   const unsaid = await app.close().then(() => undefined, (why) => why);
   assert.equal(unsaid, undefined, String(unsaid?.message));
   console.log(`ok  each of the application's ${pages.length} pages and ${sections} settings is opened with its rows, and nothing on them goes untold`);
-}, 300_000);
+});

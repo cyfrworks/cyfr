@@ -139,8 +139,18 @@ pub(crate) async fn up_to(home: &Home, me: &Caller, thread: ThreadId, said: &str
 pub(crate) async fn signs_in(home: &Home, account: &Account) -> (Caller, SessionToken) {
     let session = sanctum::testing::signs_in(&home.sanctum, account, ORIGIN);
     let (people, token) = (home.sanctum.people(), session.await.unwrap().token);
-    let caller = people.session(&token, ORIGIN, Ingress::Loopback).await;
-    (caller.unwrap().into(), token)
+    let caller: Caller = people
+        .session(&token, ORIGIN, Ingress::Loopback)
+        .await
+        .unwrap()
+        .into();
+    // Each has an Aqua that is somebody, as most of whoever talks to theirs do.
+    let athanor = sanctum::testing::athanor_kept(&home.sanctum, caller.person().unwrap()).await;
+    let has = home.sanctum.store().write(Lane::Normal, move |tx| {
+        aqua::testkit::has_first(&tx.athanor(&arca::testkit::athanor(tx, athanor)))
+    });
+    has.await.unwrap();
+    (caller, token)
 }
 
 fn raw(args: &Value) -> RawCall {

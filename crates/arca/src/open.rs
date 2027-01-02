@@ -32,6 +32,7 @@ use crate::error::StoreError;
 use crate::guard::Names;
 use crate::holding;
 use crate::lease::{self, Claim, Denied, Lease};
+use crate::log::Log;
 use crate::objects::Objects;
 use crate::plan::Plans;
 use crate::points::Point;
@@ -391,6 +392,9 @@ impl Parts {
             depot,
             reserve,
             budget: terms.budget,
+            log: Log::stderr(),
+            #[cfg(feature = "testkit")]
+            slow: Cell::default(),
             folder,
             replica,
             tail,

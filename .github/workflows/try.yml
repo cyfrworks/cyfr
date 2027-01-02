@@ -1,52 +1,19 @@
-name: The menu that hears the mouse, tried
+name: What is heard and not seen, tried
 on: { push: { branches: ["try/na-proof-win*"] } }
-permissions: { contents: read }
+permissions: { contents: read, actions: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
+env: { RUN: "53298083887" }
 jobs:
-  documents:
-    runs-on: ubuntu-latest
+  narrator:
+    strategy: { fail-fast: false, matrix: { ends: [keys, kill], nth: [1, 2, 3] } }
+    runs-on: windows-11-arm
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with: { node-version: 26 }
-      - run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund && npm run build --prefix web/prism
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
-  wall:
-    needs: documents
-    strategy: { fail-fast: false, matrix: { on: [windows-11-arm], part: [1, 2, 3] } }
-    runs-on: ${{ matrix.on }}
-    timeout-minutes: 45
-    steps:
-      - if: matrix.on == 'windows-11-arm'
-        shell: pwsh
+        with: { node-version: 26, package-manager-cache: false }
+      - env: { ENDS: "${{ matrix.ends }}" }
         run: |
-          $wsl = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
-          New-Item -Path $wsl -Force | Out-Null
-          Set-ItemProperty -Path $wsl -Name Debugger -Value 'none.exe'
-          Stop-Process -Name WWAHost, StartMenuExperienceHost, wsl, OneDrive -Force -ErrorAction SilentlyContinue
-      - if: runner.os == 'Windows'
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: native-documents, path: web/prism }
-      - if: runner.os == 'Linux'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with: { node-version: 26 }
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q; sudo apt-get install -y -q $(grep -v '^#' apps/prism/webview-packages.txt)
-          sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
-          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
-      - run: |
-          set +e; set +o pipefail
-          M=apps/prism/Cargo.toml; A="what CYFR asks takes nothing from who goes elsewhere while it is made"; Q="what waits comes by a press on an application that was made behind"; E="what CYFR asks by itself waits while they are elsewhere"
-          cargo test --manifest-path $M --locked -p prism --test wall --no-run --message-format json 2>err >json; grep -A9 "^error" err | head -60
-          B=$(jq -r 'select(.target.name? == "wall") | .executable // empty' json | tr '\\' / | tail -1); echo "$B"
-          cd apps/prism/shell
-          HANDONLY=1 "$B" >/dev/null 2>&1; T="each press has CYFR's menu come, wherever the one before was let go"; ok=0; bad=0
-          for n in $(seq 1 60); do
-            if PRISM_WALL_TRY="$T" "$B" >/dev/null 2>err; then ok=$((ok+1)); else bad=$((bad+1)); echo "== RED $n"; [ $((bad-ok)) -gt 6 ] && { cat err | tr -d "\000\r" | head -20; break; }; tr -d '\000\r' <err | grep -a -E "NOTE|did not" | sed 's/^/== t: /'; fi
-          done
-          echo "== $ok green, $bad red"; tr -d "\000\r" <err | grep -a NOTE | sed "s/^/== last: /"
+          dotnet build tests/prism-app-proof/hand --configuration Release --output handout --nologo | grep -E 'error|Elapsed' | sed 's/^/== b: /'
+          timeout 300 node narrator.mjs 2>&1 | tr -d '\r' || echo "== ended badly"

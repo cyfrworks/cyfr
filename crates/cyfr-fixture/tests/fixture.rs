@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use arca::testkit::read_by_hand;
+use arca::testkit::{besides_slowness, read_by_hand};
 use serde_json::{Value, json};
 
 const DIRECTORY: &str = "https://dir.test";
@@ -81,7 +81,7 @@ impl Drop for Place {
 }
 
 /// How the program ends that is asked `command` with `said` on its standard
-/// input: its exit, and what it wrote to either.
+/// input: its exit, and what it wrote to either, but that its disk was slow.
 fn runs(command: &[&str], said: &str) -> (i32, String, String) {
     let mut runs = Command::new(env!("CARGO_BIN_EXE_cyfr-fixture"));
     let runs = runs.args(command).stdin(Stdio::piped());
@@ -97,7 +97,7 @@ fn runs(command: &[&str], said: &str) -> (i32, String, String) {
     (
         ended.status.code().unwrap(),
         text(ended.stdout),
-        text(ended.stderr),
+        besides_slowness(&text(ended.stderr)),
     )
 }
 

@@ -14,7 +14,7 @@ use prima::digest::Digest;
 use serde_json::Value as Json;
 
 use crate::ops::CanvasApplyArgs;
-use crate::ops::canvas::{Bring, Kind, Op, Spot, VoxelsFillsItem};
+use crate::ops::canvas::{Bring, Kind, Op, Spot, TableRowsItem, VoxelsFillsItem};
 use crate::scene::bounds::{Known, MAX_ASSETS, MAX_FILL_ROWS};
 use crate::scene::kinds::{self, KINDS, is_keyed, key_of};
 use crate::scene::needs;
@@ -141,6 +141,7 @@ fn one<'a>(op: &'a Op, added: &mut BTreeSet<&'a str>) -> Result<(), Refusal> {
             }
             let has_rect = add.rect.is_some() || add.align_to.is_some();
             says_of_one(&add.node, Some(&add.is), has_rect)?;
+            has_cells(Some(&add.is), |row| row.cells.is_some())?;
             is_beside(&add.node, add.align_to.as_ref().map(|it| &it.node))?;
             is_put(&add.node, add.at.as_ref())?;
             let kind = kinds::untyped(&add.is).map(|(kind, _)| kind);
@@ -152,6 +153,9 @@ fn one<'a>(op: &'a Op, added: &mut BTreeSet<&'a str>) -> Result<(), Refusal> {
         Op::Set(set) => {
             let has_rect = set.rect.is_some() || set.align_to.is_some();
             says_of_one(&set.node, set.to.as_ref(), has_rect)?;
+            // A change may say of a row that is there what it is about, alone.
+            let says = |row: &TableRowsItem| row.cells.is_some() || row.about.is_some();
+            has_cells(set.to.as_ref(), says)?;
             is_beside(&set.node, set.align_to.as_ref().map(|it| &it.node))?;
             let kind = set.to.as_ref().and_then(kinds::untyped);
             let kind = kind.map(|(kind, _)| kind);
@@ -190,6 +194,18 @@ fn says_of_one(node: &str, is: Option<&Kind>, has_rect: bool) -> Result<(), Refu
         return Err(no::HOLDS_ITSELF);
     }
     needs::goes_together(is)
+}
+
+/// Fails unless each row that `is` gives says what it is `said` to.
+fn has_cells(is: Option<&Kind>, said: impl Fn(&TableRowsItem) -> bool) -> Result<(), Refusal> {
+    let Some(Kind::Table(table)) = is else {
+        return Ok(());
+    };
+    let rows = table.rows.iter().flatten();
+    if rows.into_iter().all(said) {
+        return Ok(());
+    }
+    Err(no::ROW)
 }
 
 fn is_beside(node: &str, beside: Option<&String>) -> Result<(), Refusal> {

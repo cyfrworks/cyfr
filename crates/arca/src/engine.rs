@@ -11,7 +11,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use prima::{Activation, Generation, HomeId, Mark, PersonId, RestoreId, ScopeId, Seq};
 use rusqlite::types::ValueRef;
@@ -26,6 +26,7 @@ use crate::error::StoreError;
 use crate::event::{Head, OutboxRecord, RECORDS_KEPT};
 use crate::guard::{Mode, Reach};
 use crate::lease::{Claim, Here, Lease};
+use crate::log::Log;
 use crate::parked::LOG_KEPT;
 use crate::plan::{Plan, Plans, Purge};
 use crate::points::Point;
@@ -241,6 +242,11 @@ pub(crate) struct Engine {
     pub(crate) reserve: Arc<Reserve>,
     /// How long a transaction may run.
     pub(crate) budget: Option<Duration>,
+    /// Where it says a line of the home's log.
+    pub(crate) log: Log,
+    /// How much longer each statement takes, on a test's slow machine.
+    #[cfg(feature = "testkit")]
+    pub(crate) slow: Cell<Duration>,
     /// The writer's alone, unless its rows are of this process.
     pub(crate) folder: Option<Folder>,
     /// The claim of a home that is kept in object storage as well.
@@ -293,6 +299,48 @@ pub(crate) struct Faults {
     now: Cell<bool>,
     /// When since the machine started one last did at each statement.
     last: RefCell<HashMap<At, u64>>,
+}
+
+/// What came of a transaction that did all it was to, and was not stopped or
+/// lost. Of any other it is why not.
+const WRITTEN: &str = "written";
+const REFUSED: &str = "undone, as it answered";
+const ANSWERED: &str = "answered";
+
+/// What the home's log says of a transaction that took longer than the time
+/// it had: what it was, how long it took of that time, the last statement of
+/// its own that it began, and what `came` of it. Each is the code's own name
+/// or a duration, and none is of a row.
+fn took_longer(
+    what: &str,
+    (domain, statement): At,
+    times: (Duration, Duration),
+    came: &str,
+) -> String {
+    let (took, budget) = (times.0.as_millis(), times.1.as_millis());
+    let at = match statement {
+        "" => "before its first statement".to_owned(),
+        _ => format!("at {domain}{statement}"),
+    };
+    format!("arca: {what} took {took} ms of {budget} ms, {at}: {came}")
+}
+
+/// Whether `line` is what `took_longer` says of one that was only slow.
+#[cfg(feature = "testkit")]
+pub(crate) fn is_only_slow(line: &str) -> bool {
+    let what = ["arca: a write (", "arca: a read took "];
+    let came = [WRITTEN, REFUSED, ANSWERED];
+    let took = line.split_once(" took ").map(|(_, took)| took);
+    let took = took.and_then(|took| took.split_once(" ms, "));
+    what.iter().any(|what| line.starts_with(what))
+        && took.is_some_and(|(times, rest)| {
+            let times = times.split_once(" ms of ");
+            let is_number = |it: &str| it.parse::<u128>().is_ok();
+            times.is_some_and(|(took, budget)| is_number(took) && is_number(budget))
+                && rest
+                    .split_once(": ")
+                    .is_some_and(|(_, it)| came.contains(&it))
+        })
 }
 
 pub(crate) fn here(machine: &dyn Machine, locked: bool) -> Here {
@@ -448,29 +496,48 @@ impl Engine {
         let tx = WriteTx::begin(self, lane);
         let worked = || {
             let keep = work(&tx);
+            let own = Cell::new(self.faults.at.get());
             // The disk may have filled up since it began.
             let settled = || {
                 tx.ends()?;
+                own.set(self.faults.at.get());
                 self.settled(&tx.claimed())?;
                 self.takes(lane)
             };
             if keep && let Err(why) = settled() {
                 self.broken.replace(Some(why));
             }
-            // What it did between two statements took time as well, whatever
-            // it says that came of it.
+            // One that took longer than it had is told by the last statement
+            // of its own, and not by what the writer did after it.
+            self.faults.at.set(own.get());
+            // What it did between two statements took time as well. One that
+            // is at its end within the longest time a transaction may take is
+            // what it says: nothing is gained by undoing what is done, and
+            // the lease has room for that long.
             if self.db.late() {
                 self.broken.replace(Some(StoreError::Timeout));
             }
             keep
         };
-        let kept = self.guarded(budget, worked).and_then(|keep| {
+        let began = Instant::now();
+        let kept = self.guarded(budget, worked);
+        let last = self.faults.at.get();
+        let kept = kept.and_then(|keep| {
             if keep {
                 self.commit(at)?;
             }
             Ok(keep)
         });
         self.rollback();
+        // With its commit: one that a slow disk held is said as well.
+        self.tells((began.elapsed(), budget), last, || {
+            let came = match &kept {
+                Ok(true) => WRITTEN.to_owned(),
+                Ok(false) => REFUSED.to_owned(),
+                Err(why) => format!("undone, {why}"),
+            };
+            (format!("a write ({at:?}, {lane:?})"), came)
+        });
         if kept? {
             let (told, raised) = tx.owed();
             for tell in told {
@@ -498,9 +565,34 @@ impl Engine {
     /// Runs `work` on one snapshot.
     fn read(&self, work: &mut dyn FnMut(&ReadTx<'_>)) -> Result<(), StoreError> {
         self.begin("BEGIN DEFERRED")?;
+        let began = Instant::now();
         let read = self.guarded(self.budget, || work(&ReadTx::begin(self)));
         self.rollback();
+        self.tells((began.elapsed(), self.budget), self.faults.at.get(), || {
+            let came = match &read {
+                Ok(()) => ANSWERED.to_owned(),
+                Err(why) => format!("not answered, {why}"),
+            };
+            ("a read".to_owned(), came)
+        });
         read
+    }
+
+    /// Says in the home's log what came of a transaction that took longer
+    /// than a statement has, its commit or its undoing included, once that
+    /// is so. The line goes through a thread of the log's own (`Log`), so
+    /// nothing that becomes of it holds up the writer or changes an answer.
+    fn tells(
+        &self,
+        (took, budget): (Duration, Option<Duration>),
+        last: At,
+        came: impl FnOnce() -> (String, String),
+    ) {
+        if let Some(budget) = budget.filter(|budget| took > *budget) {
+            let (what, came) = came();
+            let line = took_longer(&what, last, (took, budget), &came);
+            self.log.says(line);
+        }
     }
 
     /// Runs what a domain wrote, for as long as a transaction may. One that
@@ -626,8 +718,13 @@ impl Engine {
         }
     }
 
-    /// Fails once nothing more can come of the transaction that is open.
+    /// Fails once nothing more can come of the transaction that is open: a
+    /// statement of it was stopped, or it is not at its end by the longest
+    /// time one may take, and begins no statement after that.
     fn going(&self) -> Result<(), StoreError> {
+        if self.db.late() {
+            self.broken.replace(Some(StoreError::Timeout));
+        }
         self.broken.borrow().clone().map_or(Ok(()), Err)
     }
 
@@ -683,6 +780,8 @@ impl Engine {
     ) -> Result<T, StoreError> {
         self.going()?;
         self.faults.at.set((ARCA, statement));
+        #[cfg(feature = "testkit")]
+        std::thread::sleep(self.slow.get());
         run(&self.db).map_err(|why| self.broke(statement, &why))
     }
 
@@ -702,6 +801,8 @@ impl Engine {
                 "this home was opened without its domain",
             ));
         };
+        // A statement that is not begun is none that it came to.
+        self.going()?;
         self.faults.at.set((domain, plan.statement.name));
         self.run(plan, place, params, each)
     }
@@ -722,6 +823,8 @@ impl Engine {
         let bound = bind(plan, place, params)?;
         let scope = place.scope().map(|scope| scope.to_string());
         let mut stopped = None;
+        #[cfg(feature = "testkit")]
+        std::thread::sleep(self.slow.get());
         let ran = self.db.under(plan.mode.clone(), scope.as_deref(), |conn| {
             let mut prepared = conn.prepare_cached(&plan.sql)?;
             for (at, value) in (1..).zip(&bound) {
@@ -1139,6 +1242,57 @@ mod tests {
     use super::*;
 
     const HEAD: Head = Head::new("note.changed");
+
+    /// The line of a transaction that took longer than it had names what it
+    /// was, by how much, the last statement of its own that it began, or that
+    /// it began none, and what came of it.
+    #[test]
+    fn a_transaction_that_took_longer_is_told_by_what_it_was_and_what_came_of_it() {
+        let times = (Duration::from_micros(312_900), Duration::from_millis(250));
+        let write = "a write (Write, Normal)";
+        let told = took_longer(write, ("aqua_", "ADD_TURN"), times, "written");
+        let line = "arca: a write (Write, Normal) took 312 ms of 250 ms, at aqua_ADD_TURN: written";
+        assert_eq!(told, line);
+        let came = format!("not answered, {}", StoreError::Timeout);
+        let told = took_longer("a read", At::default(), times, &came);
+        let line = "arca: a read took 312 ms of 250 ms, before its first statement: not \
+                    answered, the transaction ran past its time";
+        assert_eq!(told, line);
+    }
+
+    /// Whoever holds a program to saying nothing leaves out the line of a
+    /// transaction that was only slow, and no other line of the store or of
+    /// anybody else.
+    #[cfg(feature = "testkit")]
+    #[test]
+    fn only_the_line_of_one_that_was_slow_is_left_out() {
+        use crate::testkit::besides_slowness;
+        let times = (Duration::from_millis(312), Duration::from_millis(250));
+        let of = |what: &str, came: &str| took_longer(what, ("aqua_", "ADD_TURN"), times, came);
+        let (read, write) = ("a read", "a write (Write, Normal)");
+        let slow = [of(write, WRITTEN), of(write, REFUSED), of(read, ANSWERED)];
+        let slow = [
+            &slow[..],
+            &[took_longer(read, At::default(), times, ANSWERED)],
+        ]
+        .concat();
+        let lost = format!("undone, {}", StoreError::Timeout);
+        let others = [
+            of(write, &lost),
+            of(read, &format!("not answered, {}", StoreError::Timeout)),
+            "arca: aqua_ADD_TURN: it is no statement".to_owned(),
+            format!("cyfrd: {}", of(write, WRITTEN)),
+            "arca: a write (Write, Normal) took long: written".to_owned(),
+            "cyfrd: nobody knows".to_owned(),
+            String::new(),
+        ];
+        assert_eq!(besides_slowness(&format!("{}\n", slow.join("\n"))), "");
+        for other in others {
+            let said = format!("{}\n{other}\n{}", slow[0], slow[1]);
+            assert_eq!(besides_slowness(&said), format!("{other}\n"));
+        }
+        assert_eq!(besides_slowness("no end of a line"), "no end of a line");
+    }
 
     fn scope(nth: u8) -> ScopeId {
         ScopeId::Shared(prima::SharedThreadId::mint(1, [nth; 10]))

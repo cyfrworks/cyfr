@@ -11,17 +11,18 @@
 #
 # One that hangs is ended, with all that it started, and counts as failed: some do for
 # as long as they are let, and apt has with a limit of its own for a silent server. A
-# try has five minutes, several times what the longest here takes. Past that it goes on
-# for as long as this machine still receives something, so a slow download comes to its
-# end; where that cannot be read, as on a Mac, the five minutes are all it has. What
-# is asked of `sudo` is ended by root, as nobody else may.
+# try has RETRY_WITHIN seconds, or five minutes, several times what the longest here
+# takes. Past that it goes on for as long as this machine still receives something, so a
+# slow download comes to its end; where that cannot be read, as on a Mac, that time is
+# all it has. What is asked of `sudo` is ended by root, as nobody else may.
 #
 # Exit status is CMD's last, 143 where that one was ended and 137 where it did not heed
 # that, 64 with no command.
 set -uo pipefail
 
 [ "$#" -gt 0 ] || { echo "usage: $0 CMD [ARGS...]" >&2; exit 64; }
-if [ "$1" = sudo ]; then shift; exec sudo "$0" "$@"; fi
+within=${RETRY_WITHIN:-300}
+if [ "$1" = sudo ]; then shift; exec sudo env RETRY_WITHIN="$within" "$0" "$@"; fi
 
 # What this machine has received so far, in bytes, but from itself.
 received() {
@@ -33,15 +34,16 @@ received() {
 }
 
 # Ends the process group of CMD once it hangs: $1 is its number, $2 what it is called.
-# Nothing comes where it is less than 100 kB in 20 seconds: a machine of GitHub's that
-# does nothing at all receives up to half of that.
+# Nothing comes where it is less than 5 kB a second: a machine of GitHub's that does
+# nothing at all receives up to half of that. Its clock is the system's own by its whole
+# path, since who tests a script that tries again has a `sleep` on PATH that does not wait.
 watches() {
-  local before
-  sleep 300
-  while before=$(received); sleep 20; [ $(($(received) - before)) -ge 100000 ]; do :; done
+  local before look=$((within / 15 + 1))
+  /bin/sleep "$within" || return
+  while before=$(received); /bin/sleep "$look"; [ $(($(received) - before)) -ge $((5000 * look)) ]; do :; done
   echo "==> $2 hangs, and is ended" >&2
   kill -TERM -- "-$1"
-  sleep 10
+  /bin/sleep $((within / 30 + 1))
   kill -KILL -- "-$1"
 }
 

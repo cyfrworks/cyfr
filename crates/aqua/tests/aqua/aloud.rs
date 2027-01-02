@@ -352,6 +352,12 @@ async fn what_was_said_aloud_is_read_as_the_threads_by_whoever_answers_it_there(
     seated.answers_as(&seated.bob, "allow_once").await;
     seated.home.carry().await;
     assert_eq!(seated.read().await, ["aqua: Hello, all."; 2]);
+    // What either calls their crew is nobody else's to read, nor their own there.
+    for who in [&seated.alice, &seated.bob] {
+        let there = super::role::by_whom(&seated.home, who, seated.thread).await;
+        assert_eq!(there.len(), 2);
+        assert!(there.iter().all(|(_, by, _)| by.is_null()), "{there:?}");
+    }
     let bob = seated.bob.person().unwrap();
     let own = testing::athanor_kept(&seated.home.sanctum, bob).await;
     let drawn = seated.drew_on(&seated.bob, his).await;

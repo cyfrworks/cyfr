@@ -37,6 +37,13 @@ export function icon(name: string, picture: SymbolName, run: () => unknown): HTM
   return made;
 }
 
+/** The drop of water beside whoever of the crew is the Aqua, where a list of them stands. "Aqua" is its word, for whoever hears the page and as one points at it. */
+export function aquaMark(): HTMLElement {
+  const made = el("span", { class: "aqua-mark", role: "img", "aria-label": "Aqua", title: "Aqua" });
+  made.append(symbol("drop"));
+  return made;
+}
+
 /** A copy affordance whose icon is drawn by the application stylesheet. */
 export const copyButton = (name: string, run: () => unknown): HTMLButtonElement =>
   button("", run, { class: "icon copy", title: name });

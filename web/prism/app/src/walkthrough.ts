@@ -13,12 +13,12 @@
 // `STEPS` holds every step whole, each word a person reads among them. The
 // first and the last say how their Aqua stands, and no step that says so is
 // shown before that is read: the key that was pressed for it is busy until
-// then. Whoever sets their Aqua up themselves ends at its own page, where
-// that is done. Somebody who was invited and has no key is told at the first
-// step what to do, is led to no page of Settings, and ends on today's
-// thread, at what the page has them ask whoever invited them. Somebody with a
-// key that is shared with them and goes to another address is told what
-// today's thread tells them (`lent`).
+// then. An Aqua is set up once one of the crew is it. Whoever sets theirs up
+// themselves ends at its own page, where that is done. Somebody who was
+// invited and has no key is told at the first step what to do, is led to no
+// page of Settings, and ends on today's thread, at what the page has them
+// ask whoever invited them. Somebody with a key that is shared with them and
+// goes to a service is told what today's thread tells them (`keySays`).
 //
 // While a step shows, what it points at is measured with each frame in which
 // the page scrolled, was another size or was drawn again, and a few times a
@@ -29,14 +29,16 @@
 
 import { aquaFace } from "../../shared/src/aqua.ts";
 import { button, el, focuses } from "./dom.ts";
-import { inviter } from "./first.ts";
+import { inviter, keySays } from "./first.ts";
+import { FREE, FREE_WAY } from "./welcome.ts";
 import { AROUND, showsAroundBy } from "./help.ts";
-import { keyed } from "./keyed.ts";
+import type { Program } from "./gen/program.ts";
+import { type Has, keyFor, keyed } from "./keyed.ts";
+import { isAquas } from "./known.ts";
 import type { Ground } from "./parts.ts";
 import type { Place } from "./places.ts";
 import { aquaStands } from "./standing.ts";
 import { standingsOf } from "./standings.ts";
-import { lent } from "./unanswered.ts";
 
 /**
  * How their Aqua stands as a step is come to, by the one rule of its own page (`aquaStands`): that page says it is ready, it says it is not set up,
@@ -52,8 +54,10 @@ export interface Told {
   /** Who invited them, by name, where that one is here still: whom they ask for a key. */
   invited?: string;
   stands: Stands;
-  /** What stands between their Aqua and a key that is shared with them, where one is and goes to another address than its model is asked at: as today's thread says it. */
-  lent?: string;
+  /** What whoever has a key that goes to a service is told, while nobody is their Aqua: as today's thread says it. */
+  shared?: string;
+  /** Whether a program is ready while nobody is their Aqua: adding the first of the crew is what is left. */
+  ready?: true;
   /** Whether the host has a bar of its own: then this CYFR's name opens nothing. */
   bar: boolean;
   /** Whether the thread that is open has a canvas, or the way to one. */
@@ -61,7 +65,7 @@ export interface Told {
 }
 
 /** Whether they are a guest whose Aqua has no key: whoever runs the CYFR sets theirs up themselves, and so does whoever was given a key already. */
-const asks = ({ runs, stands, lent }: Told): boolean => !runs && stands === "unset" && lent === undefined;
+const asks = ({ runs, stands, shared, ready }: Told): boolean => !runs && stands === "unset" && shared === undefined && !ready;
 /** What a thread's canvas is, or the way to one that nothing is on yet. */
 const CANVAS = [".board", ".tabs", ".canvas-way"];
 
@@ -105,9 +109,9 @@ const STEPS: readonly Step[] = [
         ? "Your assistant. Write to it here: it answers, remembers and makes things for you."
         : told.stands === "unread"
           ? "Your assistant. You write to it here."
-          : (told.lent ??
+          : (told.shared ??
             (asks(told)
-              ? `Your assistant. Ask ${told.invited ?? "an administrator"} to share a key, or connect one of your own, and it answers here.`
+              ? `Your assistant. Ask ${told.invited ?? "an administrator"} to share a key, or set up your own (${FREE} is free, no account needed), and it’ll reply here.`
               : "Your assistant. You write to it here once it is set up. The last step shows you where.")),
     ],
   },
@@ -139,14 +143,16 @@ const STEPS: readonly Step[] = [
   {
     to: (at) => (at?.page === "settings" && at.section === "aqua" ? undefined : { page: "settings", section: "aqua" }),
     only: (told) => !asks(told),
-    targets: ({ stands }) => [stands === "unset" ? "#aqua-connect" : "#aqua-ready"],
+    // What it uses is chosen at the head of that page, whether or not it is set up, with how that stands. Of one that is not known the page's own word is pointed at.
+    // Where something is connected and nobody is the Aqua, the second step is what is left, and that is pointed at.
+    targets: ({ stands, ready }) => [stands === "unread" ? "#aqua-ready" : stands === "unset" && ready ? "#aqua-crew" : "#aqua-connect"],
     tells: true,
-    says: ({ stands, lent }) =>
+    says: ({ stands, shared, ready }) =>
       stands === "set_up"
-        ? ["Your Aqua is set up", "Look here if it ever doesn’t answer. Write to it in Today."]
+        ? ["Your Aqua is set up", "It’s one of your crew. Make someone else your Aqua here, or look here if it ever doesn’t answer."]
         : stands === "unread"
           ? ["Your Aqua’s own page", "This says whether your Aqua can answer, and what it needs if it can’t."]
-          : ["Set up your Aqua", lent ?? "Connect a program or a key here. One is enough."],
+          : ["Set up your Aqua", ready ? "Add your first crew member here. The first one is your Aqua." : (shared ?? "Connect a program or a key here. One is enough.")],
   },
   {
     to: thread,
@@ -155,7 +161,7 @@ const STEPS: readonly Step[] = [
     targets: () => [".its-aqua .acts button", ".turn"],
     keeps: [".composer"],
     tells: true,
-    says: ({ invited }) => ["Your Aqua isn’t set up yet", `Ask ${invited ?? "an administrator of this CYFR"} to share a key with you, or connect one of your own in Settings.`],
+    says: ({ invited }) => ["Your Aqua isn’t set up yet", `Ask ${invited ?? "an administrator of this CYFR"} to share a key, or set up your own under Settings → Your Aqua. ${FREE_WAY}.`],
   },
 ];
 
@@ -170,6 +176,9 @@ const SEEN = 24;
 const TIP = 24;
 /** How long what is gone is waited for: as a page is drawn again, and after a press that goes to it. */
 const [LOST_MS, GOING_MS] = [600, 2000];
+/** How long a press that began it waits unseen for what its first step says: after that it is said why, where the step will stand. */
+const WAIT_MS = 1000;
+const WAITS = "Checking how your Aqua is set up…";
 /** How often it is looked again where what is pointed at stands, though nothing said that it moved. */
 const BEAT_MS = 400;
 
@@ -243,7 +252,8 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
   const next: HTMLButtonElement = button("Next", () => turns(next, 1), { class: "primary" });
   const there = button("Take me there", () => goes(), { class: "primary", hidden: "" });
   const tip = el("i", { class: "walkthrough-tip", "aria-hidden": "true" });
-  const box = el("section", { class: "walkthrough-box", "aria-label": AROUND }, tip, el("div", { class: "walkthrough-head" }, aquaFace(), title), words, el("footer", {}, count, back, skip, next, there));
+  const keys = el("footer", {}, count, back, skip, next, there);
+  const box = el("section", { class: "walkthrough-box", "aria-label": AROUND }, tip, el("div", { class: "walkthrough-head" }, aquaFace(), title), words, keys);
   const ring = el("div", { class: "walkthrough-ring", "aria-hidden": "true" });
   const drawn = el("div", { class: "walkthrough-drawn", hidden: "" }, box, ring);
   // What a step says is said as its box is drawn, to whoever does not see it: nothing of it takes the keyboard. A status is heard as its words change and
@@ -308,32 +318,90 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
     return all.find((step) => STEPS.indexOf(step) >= index) ?? (all.at(-1) as Step);
   };
 
+  /** The programs that the first of their crew could use, and a key that they have or are given, while nobody is their Aqua. */
+  let programs: readonly Program[] = [];
+  let key: Has | undefined;
+  /** What ends the hearing of how those programs stand. */
+  let unwatched: (() => void) | undefined;
+  /** What is said of an Aqua that nobody is, by what there is for it: a key that one press uses before a program that is ready, and that before a key that may be for a model. */
+  const aquaSays = (): Pick<Told, "shared" | "ready"> => {
+    const says = () => ({ shared: keySays(key as Has, (person) => people.name(person)) });
+    if (key && "service" in key) return says();
+    if (programs.some((program) => standingsOf(kernel).serves(program))) return { ready: true };
+    return key ? says() : {};
+  };
+  /** A program stands in another way: what the steps say of the Aqua is as it is by now. */
+  const hears = () => {
+    const now = aquaSays();
+    if (told.stands !== "unset" || (now.ready === told.ready && now.shared === told.shared)) return;
+    const { shared: _shared, ready: _ready, ...rest } = told;
+    told = { ...rest, ...now };
+    draws();
+  };
+
   /** Reads anew how their Aqua stands and whom they ask: the first and the last step say it. It is done once that is known, as far as it can be. */
   function reads(): Promise<void> {
     const mine = ++reading;
     const is = { runs: people.me?.administrator === true, bar: ground.bar };
     // What their Aqua uses, with the program that it is where it uses one.
     const used = keyed(ground)
-      .then(async (is) => ({ is, program: is && "program" in is ? (await kernel.call("program.list", {})).programs.programs.find(({ program }) => program === is.program) : undefined }))
+      .then(async (is) => {
+        const isNobody = is !== undefined && "nobody" in is;
+        const all = is && ("program" in is || isNobody) ? (await kernel.call("program.list", {})).programs.programs : [];
+        return {
+          is,
+          program: is && "program" in is ? all.find(({ program }) => program === is.program) : undefined,
+          // While nobody is their Aqua, a program that is ready is what the first of their crew uses, and so is a key of theirs that goes to a service, or one that is shared with them, in one press, and one that goes elsewhere if it is for a model.
+          programs: isNobody ? all.filter(isAquas) : [],
+          shared: isNobody ? await keyFor(ground).catch(() => undefined) : undefined,
+        };
+      })
       .catch(() => undefined);
     const by = inviter(ground).then((by) => by && people.name(by), () => undefined);
     read = Promise.all([used, by]).then(([uses, invited]) => {
       // One that was asked for since knows more.
       if (mine !== reading) return read;
       const aqua = aquaStands(uses, uses?.program, uses?.program && standingsOf(kernel).of(uses.program));
-      const stands = aqua.isSet === false ? "unset" : aqua.tone === "good" ? "set_up" : "unread";
-      const found = uses?.is;
-      const shared = found !== undefined && "lent" in found && found.lent.length > 0 && { lent: lent(found.asked, found.lent, (person) => people.name(person)).says };
-      told = { ...is, canvas: told.canvas, stands, ...(invited && { invited }), ...shared };
+      const stands = aqua.is === "unset" ? "unset" : aqua.is === "ready" ? "set_up" : "unread";
+      [programs, key] = [uses?.programs ?? [], uses?.shared];
+      // How each of them stands says whether one is ready. It is heard for as long as the walk goes on, and asked once somebody hears.
+      if (programs.length > 0) unwatched ??= standingsOf(kernel).watch(hears);
+      standingsOf(kernel).asks(programs);
+      told = { ...is, canvas: told.canvas, stands, ...(invited && { invited }), ...aquaSays() };
       draws();
     });
     return read;
   }
 
-  /** Reads that, and has `key` be busy until it is known: what was pressed waits for what it leads to. */
+  /** Reads that, and has `key` be busy until it is known: what was pressed waits for what it leads to. Where no step stands yet and it takes long, why is said in the place of the step to come. */
   async function awaits(key: HTMLElement): Promise<void> {
     key.setAttribute("aria-busy", "true");
-    await reads().finally(() => key.removeAttribute("aria-busy"));
+    const slow = setTimeout(() => void (key.getAttribute("aria-busy") === "true" && !on && !shows.isCovered() && waits()), WAIT_MS);
+    await reads().finally(() => {
+      clearTimeout(slow);
+      key.removeAttribute("aria-busy");
+      if (!on) rests();
+    });
+  }
+  /** Says that it is being read whom the steps are said to: a box with no keys, at the foot of the screen, which is said too. */
+  function waits(): void {
+    puts(title, AROUND);
+    puts(words, WAITS);
+    [keys.hidden, drawn.hidden] = [true, false];
+    tip.removeAttribute("data-side");
+    const { width, height } = box.getBoundingClientRect();
+    const placed = boxPlace({ ring: undefined, width, height, view: view(), hand: ground.posture() === "hand" });
+    writes(box, "left", px(placed.left));
+    writes(box, "top", px(placed.top));
+    flags(box, "data-placed", "");
+    puts(said, `${AROUND}. ${WAITS}`);
+  }
+  /** Nothing is waited for any more, and nothing of that is drawn. */
+  function rests(): void {
+    keys.hidden = false;
+    drawn.hidden = true;
+    box.removeAttribute("data-placed");
+    puts(said, "");
   }
 
   /** Shows `step`, which nobody pressed for where it `offers` itself. */
@@ -341,7 +409,7 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
     // Its tip points at what the step before it was of, until this one's own thing is found.
     if (step !== on) tip.removeAttribute("data-side");
     [on, isOffer, until] = [step, offers, now() + LOST_MS];
-    drawn.hidden = false;
+    [keys.hidden, drawn.hidden] = [false, false];
     draws();
     if (beat !== undefined) return;
     beat = setInterval(looks, BEAT_MS);
@@ -403,6 +471,8 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
   function ends(): void {
     const had = inBox();
     on = owed = undefined;
+    unwatched?.();
+    unwatched = undefined;
     pressed++;
     clearInterval(beat);
     beat = undefined;

@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 
 import { APP } from "./app.mjs";
 import { ANSWERED, ASKING, hears, one } from "./notices.mjs";
-import { pages, SAYS } from "./pages.mjs";
+import { isAt, pages, SAYS } from "./pages.mjs";
 import { until } from "./waits.mjs";
 
 const WORDS = "half a";
@@ -37,9 +37,11 @@ export async function closed(desk, home, held, said) {
     await outOfSight();
     assert.ok(await desk.isRunning(), "the app goes on");
   }
+  /** The app is at its home again, also where a card stands over its page. */
+  const isHome = () => until("the app at its home again", async () => isAt(await desk.shows(), "home.test"));
   async function opens() {
     await desk.opens();
-    await desk.sees(SAYS.live("home.test"));
+    await isHome();
   }
 
   await app.begins(THREAD);
@@ -88,7 +90,7 @@ export async function closed(desk, home, held, said) {
     await until("the dot of its picture", async () => (await panel.now()).points !== plain.points);
     assert.ok(!(await isInSight()));
     await notices.presses(told);
-    await desk.sees(SAYS.live("home.test"));
+    await isHome();
     await until("no dot any more", async () => (await panel.now()).points === plain.points);
     await closes();
     await desk.hands(NOBODYS);
@@ -97,7 +99,8 @@ export async function closed(desk, home, held, said) {
     await panel.presses();
     await desk.sees(SAYS.notFinished);
     await until("the app in front, by that press", async () => (await desk.before()).front.startsWith("prism:"));
-    await app.closes();
+    // What went wrong stays until it is read, and its one key says so.
+    await app.takesIt();
     await desk.sees(WORDS);
     assert.deepEqual(await notices.news(), [ANSWERED("home.test"), ["CYFR", SAYS.word]]);
     said("while it is closed a message is told by a notice and by the dot of its picture, and a link that it never asked for by a notice alone; a press on the notice opens it, and so does one on the picture");
@@ -127,13 +130,13 @@ export async function closed(desk, home, held, said) {
     await desk.picture("a-newer-app");
     await app.startsNewer();
     await until("the newer app in its place", () => isNewer(older));
-    await desk.sees(SAYS.live("home.test"));
+    await isHome();
     const newer = await desk.process();
     await closes();
     await desk.replaces();
     await desk.opens();
     await until("the next in its place, asking nothing", () => isNewer(newer));
-    await desk.sees(SAYS.live("home.test"));
+    await isHome();
     await until("it in front, by the press that started it", async () => (await desk.before()).front.startsWith("prism:"));
     said("a newer app that the system puts in its place begins at the next start, in front, and is asked about first where something is not sent");
     await app.writes(WORDS);

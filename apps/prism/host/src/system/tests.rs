@@ -63,7 +63,8 @@ fn confirmation(nth: u8) -> Card {
     )
 }
 
-/// A surface whose document listens, with a device and its person.
+/// A surface whose window has the front as it is there, and whose document listens,
+/// with a device and its person.
 struct Desk {
     surface: Surface,
     clock: Arc<FakeClock>,
@@ -74,6 +75,8 @@ struct Desk {
     instance: u64,
     /// The last presentation's, as its document was told it.
     token: String,
+    /// The last arming it was told of.
+    arm: u64,
     /// What the last presentation shows, as its document was told it.
     shown: Json,
     /// Every prompt that was asked for.
@@ -97,6 +100,7 @@ impl Desk {
             keys,
             instance: 0,
             token: String::new(),
+            arm: 0,
             shown: Json::Null,
             prompts: Vec::new(),
             answered: None,
@@ -132,6 +136,7 @@ impl Desk {
                 Act::Create(instance) => {
                     self.instance = instance;
                     let now = self.now();
+                    assert!(self.surface.has_front(true, now).is_none());
                     let acts = self.surface.listen(instance, now);
                     heard.extend(self.heard(acts));
                     continue;
@@ -186,12 +191,19 @@ impl Desk {
             | ToSystem::Page { showing, .. }
             | ToSystem::Ask { showing, .. } => {
                 self.token.clone_from(&showing.token);
+                self.arm = 0;
                 self.shown = written;
                 "shown".to_owned()
             }
-            ToSystem::Arm { token } => {
+            ToSystem::Arm { token, nth } => {
                 assert_eq!(*token, self.token);
+                assert_eq!(*nth, self.arm + 1);
+                self.arm = *nth;
                 "armed".to_owned()
+            }
+            ToSystem::Hold { token } => {
+                assert_eq!(*token, self.token);
+                "held".to_owned()
             }
             ToSystem::Wait { .. } => "wait".to_owned(),
             ToSystem::Signed { .. } => "signed".to_owned(),
@@ -232,7 +244,23 @@ impl Desk {
         assert_eq!(self.pass(GUARD_MS), ["armed"]);
     }
 
-    fn respond(&mut self, message: Json) -> Vec<String> {
+    /// Its window moved, was sized or covered.
+    fn disturbed(&mut self) -> Option<String> {
+        let told = self.surface.disturbed(self.now())?;
+        self.told(&told)
+    }
+
+    /// Its window has the front now, or another has it.
+    fn has_front(&mut self, is: bool) -> Option<String> {
+        let told = self.surface.has_front(is, self.now())?;
+        self.told(&told)
+    }
+
+    /// The document says so, under the last arming it was told of where it says none.
+    fn respond(&mut self, mut message: Json) -> Vec<String> {
+        if message.get("arm").is_none() {
+            message["arm"] = self.arm.into();
+        }
         let (instance, now) = (self.instance, self.now());
         let command = match message["t"].as_str().unwrap() {
             "verdict" => Command::SystemVerdict,
@@ -339,15 +367,229 @@ fn nothing_counts_until_the_guard_has_passed() {
 fn a_transition_disarms() {
     let mut desk = Desk::showing(line(1));
     desk.pass(GUARD_MS - 1);
-    let now = desk.now();
-    desk.surface.disturbed(now);
+    assert_eq!(desk.disturbed(), None);
     assert!(desk.pass(GUARD_MS - 1).is_empty());
     assert_eq!(desk.pass(1), ["armed"]);
-    let now = desk.now();
-    desk.surface.disturbed(now);
+    assert_eq!(desk.disturbed().as_deref(), Some("held"));
+    assert_eq!(desk.disturbed(), None, "it is told once");
     assert!(desk.verdict("deny").is_empty());
     desk.arm();
     assert_eq!(desk.verdict("deny"), ["settle Deny"]);
+}
+
+#[test]
+fn nothing_counts_while_another_window_is_in_front() {
+    let mut desk = Desk::showing(line(1));
+    // It went before the guard was over, and after.
+    for held in [None, Some("held")] {
+        assert_eq!(desk.has_front(false).as_deref(), held);
+        assert!(desk.pass(60_000).is_empty());
+        assert!(desk.verdict("allow_once").is_empty());
+        assert_eq!(desk.surface.due(), None, "no time arms it");
+        // What changes meanwhile arms it no sooner.
+        assert_eq!(desk.disturbed(), None);
+        assert!(desk.pass(GUARD_MS).is_empty());
+        assert_eq!(desk.has_front(true), None);
+        assert!(desk.pass(GUARD_MS - 1).is_empty());
+        assert!(desk.verdict("allow_once").is_empty());
+        assert_eq!(desk.pass(1), ["armed"]);
+    }
+    // However short it was away.
+    assert_eq!(desk.has_front(false).as_deref(), Some("held"));
+    assert_eq!(desk.has_front(true), None);
+    assert!(desk.verdict("allow_once").is_empty());
+    desk.arm();
+    // Nothing is set aside either, and what comes next is held too.
+    desk.has_front(false);
+    desk.card("bob", line(2));
+    assert!(desk.closed().is_empty());
+    desk.has_front(true);
+    desk.arm();
+    assert_eq!(desk.closed(), ["closed answered", "shown"]);
+    assert_eq!(desk.has_front(false), None);
+    assert!(desk.pass(60_000).is_empty());
+    assert!(desk.verdict("allow_once").is_empty());
+    desk.has_front(true);
+    desk.arm();
+    assert_eq!(desk.verdict("allow_once"), ["settle AllowOnce"]);
+}
+
+/// What happens next to a card that is asked.
+#[derive(Debug, Clone, Copy)]
+enum Happens {
+    /// Another window comes to the front, and the host hears of it.
+    Goes,
+    /// Its own has the front again.
+    Comes,
+    /// The guard's time passes.
+    Passes,
+    /// The next thing that the host said comes to the document.
+    Hears,
+    /// Its person presses, and the document sends that where it may.
+    Presses,
+    /// The next thing that the document said comes to the host.
+    Arrives,
+}
+
+const HAPPENS: [Happens; 6] = [
+    Happens::Goes,
+    Happens::Comes,
+    Happens::Passes,
+    Happens::Hears,
+    Happens::Presses,
+    Happens::Arrives,
+];
+
+/// A card and its person, with all that is on its way between the host and the
+/// document.
+struct OnTheWay {
+    surface: Surface,
+    instance: u64,
+    now: Steady,
+    token: String,
+    /// Since when its window has the front, in truth.
+    since: Option<Steady>,
+    told: VecDeque<ToSystem>,
+    said: VecDeque<(String, bool)>,
+    /// What the document knows: under which arming it may answer, and the last there
+    /// was.
+    is_armed: bool,
+    arm: u64,
+    /// Whether the press was one to count whose answer the host took.
+    taken: Option<bool>,
+}
+
+impl OnTheWay {
+    /// One that may be answered, as its document knows.
+    fn new() -> Self {
+        let mut surface = Surface::new(Arc::new(FakeDraw::default()));
+        let acts = surface.card(place("alice"), line(1), 0);
+        let [Act::Create(instance)] = acts[..] else {
+            panic!("{acts:?}");
+        };
+        surface.has_front(true, 0);
+        let acts = surface.listen(instance, 0);
+        let [.., Act::Tell(ToSystem::Card { showing, .. })] = &acts[..] else {
+            panic!("{acts:?}");
+        };
+        let mut it = Self {
+            token: showing.token.clone(),
+            surface,
+            instance,
+            now: 0,
+            since: Some(0),
+            told: VecDeque::new(),
+            said: VecDeque::new(),
+            is_armed: false,
+            arm: 0,
+            taken: None,
+        };
+        it.goes_on(Happens::Passes);
+        it.goes_on(Happens::Hears);
+        assert!(it.is_armed);
+        it
+    }
+
+    fn goes_on(&mut self, next: Happens) {
+        match next {
+            Happens::Goes | Happens::Comes => {
+                let is = matches!(next, Happens::Comes);
+                if is != self.since.is_some() {
+                    self.since = is.then_some(self.now);
+                    self.told.extend(self.surface.has_front(is, self.now));
+                }
+            }
+            Happens::Passes => {
+                self.now += GUARD_MS;
+                let acts = self.surface.tick(self.now);
+                self.told.extend(acts.into_iter().map(|act| match act {
+                    Act::Tell(told) => told,
+                    other => panic!("{other:?}"),
+                }));
+            }
+            Happens::Hears => match self.told.pop_front() {
+                Some(ToSystem::Arm { nth, .. }) => (self.is_armed, self.arm) = (true, nth),
+                Some(ToSystem::Hold { .. }) => self.is_armed = false,
+                Some(other) => panic!("{other:?}"),
+                None => {}
+            },
+            Happens::Presses if self.is_armed => {
+                let counts = self.since.is_some_and(|at| self.now >= at + GUARD_MS);
+                let (token, arm) = (&self.token, self.arm);
+                let said = json!({"t": "verdict", "token": token, "arm": arm, "verdict": "deny"});
+                self.said.push_back((said.to_string(), counts));
+            }
+            Happens::Presses => {}
+            Happens::Arrives => {
+                if let Some((said, counts)) = self.said.pop_front() {
+                    let command = Command::SystemVerdict;
+                    let text = Zeroizing::new(said);
+                    let acts = self.surface.respond(self.instance, command, text, self.now);
+                    let is_taken = matches!(acts[..], [Act::Settle(_)]);
+                    assert!(is_taken || acts.is_empty(), "{acts:?}");
+                    self.taken = self.taken.or(is_taken.then_some(counts));
+                }
+            }
+        }
+    }
+}
+
+/// However late anything arrives: an answer counts where its person pressed on a card
+/// that had stood before them, and there is always one that they can give.
+#[test]
+fn no_press_counts_too_early_in_any_order_and_one_always_can() {
+    const MANY: u32 = 6;
+    let every = HAPPENS.len().pow(MANY);
+    for nth in 0..every {
+        let order = (0..MANY).map(|at| HAPPENS[nth / HAPPENS.len().pow(at) % HAPPENS.len()]);
+        let order: Vec<Happens> = order.collect();
+        let mut card = OnTheWay::new();
+        for next in &order {
+            card.goes_on(*next);
+        }
+        assert_ne!(
+            card.taken,
+            Some(false),
+            "it was pressed too early: {order:?}"
+        );
+        // All that is on its way arrives, and they press once more.
+        card.goes_on(Happens::Comes);
+        card.goes_on(Happens::Passes);
+        while !card.told.is_empty() {
+            card.goes_on(Happens::Hears);
+        }
+        card.goes_on(Happens::Presses);
+        while !card.said.is_empty() {
+            card.goes_on(Happens::Arrives);
+        }
+        assert!(card.taken.is_some(), "nobody can answer: {order:?}");
+    }
+}
+
+/// A window that was made just now is in front once the system says so.
+#[test]
+fn another_window_has_not_the_front_of_the_one_before() {
+    for is_closed in [false, true] {
+        let mut desk = Desk::showing(line(1));
+        desk.arm();
+        let instance = desk.instance;
+        let now = desk.now();
+        if is_closed {
+            desk.surface.dismissed(instance, now);
+        }
+        let acts = desk.surface.gone(instance, now);
+        assert!(!desk.surface.is_in_front());
+        let Some(Act::Create(instance)) = acts.into_iter().next_back() else {
+            continue;
+        };
+        desk.instance = instance;
+        let acts = desk.surface.listen(instance, now);
+        assert_eq!(desk.heard(acts), ["shown"]);
+        assert!(desk.pass(60_000).is_empty());
+        assert!(desk.verdict("allow_once").is_empty());
+        desk.has_front(true);
+        desk.arm();
+    }
 }
 
 #[test]
@@ -399,8 +641,7 @@ fn a_press_counts_whole_and_while_armed() {
     let mut desk = Desk::showing(line(1));
     desk.arm();
     desk.surface.input(down(AllowOnce));
-    let now = desk.now();
-    desk.surface.disturbed(now);
+    desk.disturbed();
     desk.arm();
     desk.surface.input(Up { on: AllowOnce });
     assert!(desk.verdict("allow_once").is_empty());
@@ -411,7 +652,7 @@ fn a_response_is_held_to_its_presentation() {
     let mut desk = Desk::showing(line(1));
     desk.arm();
     let token = desk.token.clone();
-    let verdict = json!({"t": "verdict", "token": token, "verdict": "deny"});
+    let verdict = json!({"t": "verdict", "token": token, "arm": 1, "verdict": "deny"});
     for (why, message) in [
         (
             "a token that is none",
@@ -477,8 +718,8 @@ fn a_sign_is_made_once_with_its_person_there() {
     // The token is spent: neither it nor another verdict does anything.
     assert!(desk.verdict("sign").is_empty());
     assert!(desk.verdict("cancel").is_empty());
+    assert_eq!(desk.disturbed(), None);
     let now = desk.now();
-    desk.surface.disturbed(now);
     let face = desk.prompts.pop().unwrap();
     assert_eq!((&*face.title, &*face.called()), ("Card 1", "“Card 1”"));
     let (one, two) = (Attended::granted(&face, now), Attended::granted(&face, now));
@@ -965,9 +1206,9 @@ fn a_surface_is_made_only_once_the_last_is_gone() {
             taken: None,
             accounts: "account.example".into(),
             passkey: false,
-            account: None,
             others: false,
             offered: false,
+            left: None,
         })
     };
     let mut surface = Surface::new(Arc::new(FakeDraw::default()));
@@ -1120,7 +1361,7 @@ fn a_window_its_person_closes_is_a_way_out() {
     let mut desk = Desk::showing(line(1));
     desk.card("bob", line(2));
     desk.arm();
-    desk.surface.disturbed(desk.now());
+    desk.has_front(false);
     assert_eq!(desk.dismisses(), ["shown"]);
     assert_eq!(asked(&desk), Some(("bob", "Card 2")));
     assert_eq!(desk.surface.aside(), 1);
@@ -1155,9 +1396,9 @@ fn a_window_its_person_closes_is_a_way_out() {
             taken: None,
             accounts: "account.example".into(),
             passkey: false,
-            account: None,
             others: false,
             offered: false,
+            left: None,
         })
     };
     for works in [false, true] {
@@ -1192,9 +1433,9 @@ fn a_page_that_is_closed_is_over() {
         taken: None,
         accounts: "account.example".into(),
         passkey: false,
-        account: None,
         others: false,
         offered: false,
+        left: None,
     }));
     let heard = desk.closed();
     assert_eq!(heard, ["unanswered", "closed answered", "destroyed"]);
@@ -1642,6 +1883,24 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
     assert!(desk.surface.close(number, now).is_empty());
 }
 
+/// What is said of a page that waits behind another is said once it is there.
+#[test]
+fn a_page_that_waits_says_why_it_was_not_done_as_it_comes() {
+    let mut desk = Desk::new();
+    let first = desk.page(Page::Notice(Notice::NotKept));
+    let now = desk.now();
+    let (second, acts) = (desk.surface).queue_page(None, Page::Notice(Notice::NotFinished), now);
+    assert!(desk.heard(acts).is_empty());
+    let no = refused(Class::Unavailable, "not_reached", "It was not reached.");
+    let acts = desk.surface.finish(second, no, now);
+    assert!(desk.heard(acts).is_empty());
+    let acts = desk.surface.close(first, now);
+    assert_eq!(
+        desk.heard(acts),
+        ["closed answered", "shown", "say: not_reached"]
+    );
+}
+
 #[test]
 fn a_page_that_says_something_else_is_presented_anew() {
     let mut desk = Desk::new();
@@ -1649,9 +1908,9 @@ fn a_page_that_says_something_else_is_presented_anew() {
         taken: None,
         accounts: "account.example".into(),
         passkey: false,
-        account: None,
         others: false,
         offered: false,
+        left: None,
     }));
     desk.arm();
     desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));
@@ -1733,7 +1992,7 @@ fn security() -> Page {
     Page::Form(Box::new(form::Shown {
         form: Form::Security,
         accounts: "account.example".into(),
-        entry: None,
+        of: None,
         done: None,
     }))
 }
@@ -1815,9 +2074,9 @@ fn a_request_that_is_given_up_takes_its_page_away() {
         taken: None,
         accounts: "account.example".into(),
         passkey: false,
-        account: None,
         others: false,
         offered: false,
+        left: None,
     }));
     let now = desk.now();
     let (behind, acts) = desk.surface.queue_page(
@@ -1867,9 +2126,9 @@ fn a_surface_that_was_there_first_is_made_again() {
         taken: None,
         accounts: "account.example".into(),
         passkey: false,
-        account: None,
         others: false,
         offered: false,
+        left: None,
     }));
     assert_eq!(owned(&mut desk), ["destroyed", "shown"]);
     desk.arm();

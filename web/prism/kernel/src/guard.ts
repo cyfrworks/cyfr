@@ -113,9 +113,13 @@ export class Guard {
   /** Something came, went, moved or was come back to: the press that is on its way is over, and whatever is pressed waits anew. What is down yet presses nothing any more, and is still there: what goes down beside it is a second thing. */
   arm(): void {
     this.#until = this.#now() + GUARD_MS;
+    this.#ends();
+    this.shows();
+  }
+
+  #ends(): void {
     if (this.#press) this.#press = { ...this.#press, on: null, armed: false };
     this.#up = undefined;
-    this.shows();
   }
 
   /** The line says who is signed in, or says it no more. All waits anew as it comes to say it: what was read before is not what is pressed for. */
@@ -125,9 +129,10 @@ export class Guard {
     this.shows();
   }
 
-  /** A host behind this page takes no answer yet by its own guard, or takes one from now on. */
+  /** A host behind this page takes no answer by its own guard, or takes one from now on. How long that is, is the host's to know. A press that is on its way as it says so is over. */
   awaits(is: boolean): void {
     this.#awaits = is;
+    if (is) this.#ends();
     this.shows();
   }
 
@@ -171,14 +176,17 @@ export class Guard {
   /**
    * Hears of `page` what its person presses, and what changes beneath them:
    * its size, whether it is seen, and whether its window has the focus,
-   * which `away` says it has not. The page's own frame having the focus is
+   * which `away` says it has not. Where a host knows of the window, and says so
+   * (`awaits`), there is no `away`: a page may lose the focus to a part of its own
+   * window, as it does for a moment when a screen reader presses for its person.
+   * In a browser the page's own frame having the focus is
    * the window having it: a click back into the page comes from there. The
    * page looks as it loses the focus and as it gets it back, and again and
    * again besides, since a frame that has the focus hears alone of its going
    * to another window. All waits anew where the window was seen without the
    * focus, and nowhere else.
    */
-  watch(page: Watched, away: () => boolean): void {
+  watch(page: Watched, away?: () => boolean): void {
     /** What a key that went down on `target` presses: Enter a control or a form's field, Space a button. */
     const keyed = (key: string, target: EventTarget | null): Pressed | undefined => {
       const tag = (target as Element | null)?.tagName?.toLowerCase();
@@ -270,6 +278,12 @@ export class Guard {
     };
     for (const lifted of ["pointerup", "pointercancel"]) page.addEventListener(lifted, lifts, true);
     for (const moved of ["resize", "visibilitychange", "pageshow"]) page.addEventListener(moved, () => this.arm());
+    page.addEventListener("blur", () => {
+      // A key comes up where the focus went, so its press is over, and so is what is kept of Enter that took a word. A pointer comes up where it went down, whoever has the focus: a script that takes the focus for the page's own frame keeps nobody from pressing.
+      if (this.#press?.button === undefined) this.#press = undefined;
+      this.#writing = undefined;
+    });
+    if (!away) return;
     /** Looks whether the window has the focus. */
     const look = () => {
       const was = this.#away;
@@ -277,9 +291,6 @@ export class Guard {
       if (was || this.#away) this.arm();
     };
     page.addEventListener("blur", () => {
-      // A key comes up where the focus went, so its press is over, and so is what is kept of Enter that took a word. A pointer comes up where it went down, whoever has the focus: a script that takes the focus for the page's own frame keeps nobody from pressing.
-      if (this.#press?.button === undefined) this.#press = undefined;
-      this.#writing = undefined;
       look();
       // Where the focus went is known a moment later in every browser.
       page.setTimeout(look, 0);

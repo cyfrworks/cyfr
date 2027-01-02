@@ -57,6 +57,12 @@ fn main() {
         println!("cargo:rustc-env=MACOSX_DEPLOYMENT_TARGET={oldest}");
     }
 
+    // An X server is asked who has the keyboard (`platform/src/linux/front.rs`), by the
+    // library that GTK brings for it.
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|it| it == "linux") {
+        println!("cargo:rustc-link-lib=X11");
+    }
+
     let manifest = tauri_build::AppManifest::new().commands(DECLARED);
     let attributes = tauri_build::Attributes::new().app_manifest(manifest);
     tauri_build::try_build(attributes).expect("the program's capabilities resolve");
