@@ -6,7 +6,7 @@ defaults: { run: { shell: bash } }
 env: { RUN: "53303679593" }
 jobs:
   proof:
-    strategy: { fail-fast: false, matrix: { architecture: [arm64, x64], nth: [1, 2, 3] } }
+    strategy: { fail-fast: false, matrix: { architecture: [arm64, x64], nth: [1, 2] } }
     runs-on: windows-11-arm
     timeout-minutes: 30
     steps:
