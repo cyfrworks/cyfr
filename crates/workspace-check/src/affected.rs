@@ -33,7 +33,7 @@ pub const APART: [&str; 1] = [graph::RUNNER];
 /// generator reads them each time it reads the catalog, which it holds to
 /// them. What a change of any contract affects is this crate's to say, and its
 /// tests hold what it says to the contracts that are there.
-const READ_BY: [(&str, &[&str]); 20] = [
+const READ_BY: [(&str, &[&str]); 21] = [
     (".github/workflows/", &["workspace-check"]),
     ("Dockerfile", &["cyfrd", "workspace-check"]),
     ("Dockerfile.locus", &["workspace-check"]),
@@ -45,6 +45,7 @@ const READ_BY: [(&str, &[&str]); 20] = [
     ("contracts/catalog/run.yaml", &["sanctum"]),
     ("contracts/catalog/thread.yaml", &["emissary", "sanctum"]),
     ("contracts/generated/conformance/", &["cyfrd", "emissary"]),
+    ("crates/aqua/src/turns.rs", &["emissary"]),
     ("scripts/ci/world-checks.sh", &["workspace-check"]),
     (
         "scripts/release/enterprise.Dockerfile",
