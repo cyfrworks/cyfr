@@ -39,10 +39,10 @@ use prima::{
 use sanctum::cards::{Checked, Code, Fact, FactKind, Line, LineKind};
 use sanctum::ops::{
     AthanorGet, ChannelCreate, ChannelHandlers, ChannelList, ChannelPair, ChannelRevoke,
-    ChannelUpdate, DecisionList, DoorList, InvitationCreate, InvitationHandlers, PairingHandlers,
-    PairingRefuse, PairingWaiting, SessionEnd, SessionHandlers, SessionList, SessionLock,
-    SessionUnlock, SettingsGet, ShareList, SharedThreadCreate, SystemAnswers, SystemCards,
-    SystemHandlers, SystemSettle, VaultHandlers, VaultIntake, VaultList, VaultPut, VaultRevoke,
+    ChannelUpdate, DecisionList, DoorList, InvitationCreate, InvitationHandlers, PairingExpected,
+    SessionEnd, SessionHandlers, SessionList, SessionLock, SessionUnlock, SettingsGet, ShareList,
+    SharedThreadCreate, SystemAnswers, SystemCards, SystemHandlers, SystemSettle, VaultHandlers,
+    VaultIntake, VaultList, VaultPut, VaultRevoke,
 };
 use sanctum::testing::{Account, Directory, FakeCustody, LiveGate, Parts, alice, bob, carol};
 use sanctum::{
@@ -75,11 +75,6 @@ pub const LINK_SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0
 /// The installation whose tunnel key is `byte` all over.
 pub fn peer(byte: u8) -> PeerKey {
     PeerKey::parse(&format!("{byte:02x}").repeat(32)).unwrap()
-}
-
-/// Bob, with a device his account's log lists.
-pub fn bob_and_device() -> Account {
-    bob().with_its_device("bob-recovery")
 }
 
 /// Starts work on the test's own runtime, and counts what of it is not
@@ -419,7 +414,7 @@ unanswered! {
     "feed.list" FeedList,
     "file.list" FileList,
     "file.write" FileWrite,
-    "pairing.waiting" PairingWaiting,
+    "pairing.expected" PairingExpected,
     "program.create" ProgramCreate,
     "program.list" ProgramList,
     "run.list" RunList,
@@ -480,17 +475,6 @@ impl Handlers for Roster {
                 "channel.revoke" => answers!(ChannelRevoke, of.sanctum, ChannelHandlers::revoke),
                 "invitation.create" => {
                     answers!(InvitationCreate, of.sanctum, InvitationHandlers::create)
-                }
-                "pairing.refuse" => {
-                    let (owner, again) = (of.sanctum.clone(), of.sanctum.clone());
-                    let first = move |call: Admitted<PairingRefuse>| -> Answered<_> {
-                        Box::pin(async move { PairingHandlers::refuse(&*owner, call).await })
-                    };
-                    let again = move |call: Repeat<PairingRefuse>| -> Answered<_> {
-                        Box::pin(async move { PairingHandlers::refuse_repeat(&*again, call).await })
-                    };
-                    gate.answer::<PairingRefuse>(&caller, raw, first, again)
-                        .await
                 }
                 "session.end" => answers!(SessionEnd, of.sanctum, SessionHandlers::end),
                 "session.lock" => answers!(SessionLock, of.sanctum, SessionHandlers::lock),
@@ -768,7 +752,7 @@ impl House {
     ) -> Self {
         let (clock, roster) = (arca::testkit::clock(), Arc::new(Roster::default()));
         let (effects, at_work) = (Spawned::default(), AtWork::default());
-        let known = [&alice(), &bob_and_device(), &carol()];
+        let known = [&alice(), &bob(), &carol()];
         let directory = Arc::new(Directory::holding(&known));
         let catalog = sanctum::ops::declare(Catalog::default());
         let catalog = opus::ops::declare(catalog);

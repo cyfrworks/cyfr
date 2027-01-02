@@ -20,6 +20,7 @@ use prima::testkit::{text, vectors};
 use prima::{Class, Ingress, Reason, Refusal};
 use prima::{jcs, json};
 
+use super::devices::device_of;
 use crate::{
     ACCOUNT_UNKNOWN, DirectoryTransport, Logged, Naming, NewSession, Sanctum, SignInAnswer,
 };
@@ -77,7 +78,8 @@ pub async fn signs_in(
     people.setup(answer, &token).await
 }
 
-/// One account, with a passkey and a device of its own.
+/// One account, with a passkey, and a device of its person's, of which its log says
+/// nothing.
 #[derive(Clone)]
 pub struct Account {
     pub identifier: String,
@@ -108,26 +110,23 @@ pub(super) fn hash_of(entry: &str) -> Digest {
     Digest::of(jcs::canonical(&entry).unwrap().as_bytes())
 }
 
-/// The vectors' Alice: her passkey, and the device it added.
+/// The vectors' Alice, with her passkey.
 pub fn alice() -> Account {
     static MADE: OnceLock<Account> = OnceLock::new();
     MADE.get_or_init(make_alice).clone()
 }
 
 fn make_alice() -> Account {
-    let log = vec![
-        entry("genesis-alice"),
-        entry("add-passkey"),
-        entry("passkey-adds-device"),
-    ];
+    let log = vec![entry("genesis-alice"), entry("add-passkey")];
     let (passkey, credential_id, _) = passkey();
+    let identifier = format!("per_{}", hash_of(&log[0]).hex());
     Account {
-        identifier: format!("per_{}", hash_of(&log[0]).hex()),
+        device: device_of(&identifier, 0),
+        identifier,
         log,
         passkey,
         credential_id,
         recovery: ed25519_dalek::SigningKey::from_bytes(&seed("alice-recovery")),
-        device: ed25519_dalek::SigningKey::from_bytes(&seed("alice-device")),
     }
 }
 
@@ -146,7 +145,7 @@ pub fn carol() -> Account {
 }
 
 fn make_carol() -> Account {
-    let recovery = ed25519_dalek::SigningKey::from_bytes(&seed("page-key-00"));
+    let recovery = ed25519_dalek::SigningKey::from_bytes(&seed("source-0-recovery"));
     let mut genesis = Entry {
         prev: None,
         seq: 0,
@@ -160,7 +159,7 @@ fn make_carol() -> Account {
     };
     let signed = recovery.sign(genesis.signing_bytes().as_bytes());
     genesis.signature = Some(Signature::Ed25519(signed.to_bytes()));
-    with_a_passkey(json::write(&genesis.to_json()), "page-key-00")
+    with_a_passkey(json::write(&genesis.to_json()), "source-0-recovery")
 }
 
 /// The account `genesis` begins, with a passkey that its recovery key, as
@@ -174,7 +173,7 @@ fn with_a_passkey(genesis: String, recovery: &str) -> Account {
         at: 1_790_000_001_000,
         signer: Signer::Recovery(Digest::of(recovery.verifying_key().as_bytes())),
         change: Change::AddKey {
-            key: Key::Passkey {
+            key: Key {
                 point,
                 credential_id: credential_id.clone(),
             },
@@ -184,13 +183,14 @@ fn with_a_passkey(genesis: String, recovery: &str) -> Account {
     };
     let signed = recovery.sign(added.signing_bytes().as_bytes());
     added.signature = Some(Signature::Ed25519(signed.to_bytes()));
+    let identifier = format!("per_{}", hash_of(&genesis).hex());
     Account {
-        identifier: format!("per_{}", hash_of(&genesis).hex()),
+        device: device_of(&identifier, 0),
+        identifier,
         log: vec![genesis, json::write(&added.to_json())],
         passkey,
         credential_id,
         recovery,
-        device: ed25519_dalek::SigningKey::from_bytes(&seed("stranger")),
     }
 }
 
@@ -198,30 +198,14 @@ impl Account {
     /// The account's log with one more entry, in which its recovery
     /// key removes its passkey.
     pub fn without_its_passkey(&self) -> Vec<String> {
-        let (_, _, point) = passkey();
-        let kid = Digest::of(&point);
+        let kid = self.passkey_key().kid();
         self.log_with([Change::RemoveKey { kid }])
     }
 
     /// The same with one more, in which it lists the passkey again.
     pub fn with_its_passkey_again(&self) -> Vec<String> {
-        let (_, credential_id, point) = passkey();
-        let kid = Digest::of(&point);
-        let key = Key::Passkey {
-            point,
-            credential_id,
-        };
-        self.log_with([
-            Change::RemoveKey { kid },
-            Change::AddKey { key, aaguid: None },
-        ])
-    }
-
-    /// The account's log with two more entries, in which its recovery key
-    /// removes its device and lists it again.
-    pub fn with_its_device_again(&self) -> Vec<String> {
-        let kid = Digest::of(self.device.verifying_key().as_bytes());
-        let key = self.device_key();
+        let key = self.passkey_key();
+        let kid = key.kid();
         self.log_with([
             Change::RemoveKey { kid },
             Change::AddKey { key, aaguid: None },
@@ -234,53 +218,32 @@ impl Account {
         self.log_with([self.recovery_of_all()])
     }
 
-    /// The account's log with one more entry, in which its device's key alone
-    /// adds another device, as a directory once took it.
-    pub fn changed_by_its_device(&self) -> Vec<String> {
-        let kid = Digest::of(self.device.verifying_key().as_bytes());
-        let other = ed25519_dalek::SigningKey::from_bytes(&seed("stranger"));
-        let key = Key::Device {
-            public: other.verifying_key().to_bytes(),
+    /// The same account once its recovery key added another passkey, which it signs with.
+    /// Its log lists both.
+    pub fn with_another_passkey(&self) -> Self {
+        let other = Self {
+            passkey: p256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap(),
+            credential_id: b"another passkey".to_vec(),
+            ..self.clone()
         };
-        let mut log = self.log.clone();
-        let change = Change::AddKey { key, aaguid: None };
-        log.push(signed(&log, Signer::Key(kid), &self.device, change));
-        log
+        let key = other.passkey_key();
+        let log = other.log_with([Change::AddKey { key, aaguid: None }]);
+        Self { log, ..other }
     }
 
-    /// The account's log with one more entry, in which its recovery key replaces
-    /// everything: it lists a passkey, and its device only where that `is_back`.
-    pub fn replaced(&self, is_back: bool) -> Vec<String> {
-        let mut change = self.recovery_of_all();
-        if let Change::Recover { keys, .. } = &mut change {
-            keys.truncate(1 + usize::from(is_back));
+    /// Its passkey, as a log lists it.
+    pub(super) fn passkey_key(&self) -> Key {
+        let point = self.passkey.verifying_key().to_sec1_point(false);
+        Key {
+            point: point.as_bytes().try_into().unwrap(),
+            credential_id: self.credential_id.clone(),
         }
-        self.log_with([change])
-    }
-
-    /// The same with one more, in which its recovery key recovers it and lists
-    /// the very keys it had before.
-    pub fn mended(&self) -> Vec<String> {
-        let mut changed = self.clone();
-        changed.log = self.changed_by_its_device();
-        changed.recovered()
     }
 
     fn recovery_of_all(&self) -> Change {
-        let (_, credential_id, point) = passkey();
-        let passkey = Key::Passkey {
-            point,
-            credential_id,
-        };
         Change::Recover {
-            keys: vec![passkey, self.device_key()],
+            keys: vec![self.passkey_key()],
             recovery: vec![self.recovery.verifying_key().to_bytes()],
-        }
-    }
-
-    fn device_key(&self) -> Key {
-        Key::Device {
-            public: self.device.verifying_key().to_bytes(),
         }
     }
 

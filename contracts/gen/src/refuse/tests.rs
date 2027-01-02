@@ -1181,7 +1181,6 @@ fn what_the_kernel_alone_sends_is_declared_so() {
         ("pairing", "pairing.create"),
         ("pairing", "pairing.pair"),
         ("invitation", "invitation.create"),
-        ("pairing", "pairing.refuse"),
         ("session", "session.end"),
         ("session", "session.lock"),
         ("session", "session.revoke"),

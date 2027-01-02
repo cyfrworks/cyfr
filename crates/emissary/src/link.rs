@@ -75,19 +75,12 @@ pub(crate) async fn admits(
     let reach = link.reach(&peer).await?;
     let reaches = match reach {
         Reach::Standing(_) => true,
-        // What sets the home up, and nothing a person of it would see.
-        Reach::Provisional => {
-            let setup = [
-                AdmissionEntry::ShellAssets,
-                AdmissionEntry::Setup,
-                AdmissionEntry::HomeProof,
-                AdmissionEntry::DeviceChannel,
-            ];
-            is_of(&setup)
-        }
-        // Which home this is, where accounts live, and a device's hello.
-        Reach::Kept | Reach::Joining => {
-            link.asks(&peer)?;
+        // Which home this is, where accounts live, and a device's hello: it brings
+        // what sets the home up, too.
+        Reach::Provisional | Reach::Kept | Reach::Joining => {
+            if reach.only_knocks() {
+                link.asks(&peer)?;
+            }
             let discovery = route.is_some_and(|route| route.path == "/login");
             let hello = [AdmissionEntry::HomeProof, AdmissionEntry::DeviceChannel];
             discovery || is_of(&hello)

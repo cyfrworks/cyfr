@@ -344,52 +344,49 @@ async fn a_home_from_when_each_version_was_allowed_for_itself_asks_again() {
     assert_eq!(named(&folder, "last", "sanctum_card_places"), ["11"]);
 }
 
-/// A device that ended with a key was said to have ended by whose that was. It
-/// says now that a key is gone, and no more, and the home reads it.
+/// The devices of a home from before it kept their keys were known by what an account
+/// listed. None comes along: what each had opened ends, its place at the link goes, and
+/// what was told of it is withdrawn. What a browser opened stays.
 #[tokio::test]
-async fn a_device_that_ended_with_a_key_says_no_more_whose_it_was() {
+async fn a_home_from_before_it_kept_its_devices_keys_lets_each_in_anew() {
     let (folder, clock) = (Folder::new(), clock());
-    opens(&folder, &clock, before(23, &[])).await;
+    let says = |it: &arca::Migration| it.sql.contains("device_key TEXT NOT NULL");
+    let had = sanctum::DOMAIN.migrations.iter().position(says).unwrap();
+    opens(&folder, &clock, before(had, &[])).await;
     by_hand(
         &folder.0,
         "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
                 account_log, read_at, paused)
             VALUES ('usr', 'did', 1, 'admitted', 1, '', 0, 0);
-         INSERT INTO sanctum_devices (device_kid, person_id, name, state, at, ended_by)
-            VALUES ('a', 'usr', 'A', 'removed', 1, '{\"key\":\"Laptop\"}'),
-                   ('b', 'usr', 'B', 'removed', 1, '{\"key\":null}'),
-                   ('c', 'usr', 'C', 'removed', 1,
-                    '{\"person\":{\"kind\":\"device\",\"name\":\"key\"}}');",
-    );
-    opens(&folder, &clock, sanctum::DOMAIN).await;
-    let ended = named(&folder, "device_kid || ' ' || ended_by", "sanctum_devices");
-    let person = "c {\"person\":{\"kind\":\"device\",\"name\":\"key\"}}";
-    assert_eq!(ended, ["a \"key\"", "b \"key\"", person]);
-}
-
-/// A device that is let in, or that a restore put out, was let in here, and so was the
-/// computer whose installation it has. Of one that waits or is out nothing says so.
-#[tokio::test]
-async fn the_place_of_a_device_that_is_let_in_says_that_it_was() {
-    let (folder, clock) = (Folder::new(), clock());
-    opens(&folder, &clock, before(27, &[])).await;
-    by_hand(
-        &folder.0,
-        "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
-                account_log, read_at, paused)
-            VALUES ('usr', 'did', 1, 'admitted', 1, '', 0, 0);
+         INSERT INTO sanctum_athanors VALUES ('ath', 'usr', 'Mine', 'live', 1, NULL);
          INSERT INTO sanctum_devices (device_kid, person_id, name, state, at, suspended)
             VALUES ('a', 'usr', 'A', 'admitted', 1, 0),
                    ('b', 'usr', 'B', 'removed', 1, 1),
-                   ('c', 'usr', 'C', 'removed', 1, 0),
-                   ('d', 'usr', 'D', 'waiting', 1, 0);
+                   ('c', 'usr', 'C', 'waiting', 1, 0);
          INSERT INTO sanctum_link_peers (tunnel_key, person_id, device_kid, state, at)
-            SELECT 'at ' || device_kid, 'usr', device_kid, 'standing', 1 FROM sanctum_devices;",
+            SELECT 'at ' || device_kid, 'usr', device_kid, 'standing', 1 FROM sanctum_devices;
+         INSERT INTO sanctum_sessions (session_id, token_hash, person_id, address, signing_kid,
+                ingress, device_kid, opened_at, expires_at, ended)
+            VALUES ('by a', '1', 'usr', 'here', 'a', 'proxy', 'a', 1, 9, 0),
+                   ('by a passkey', '2', 'usr', 'here', 'p', 'proxy', NULL, 1, 9, 0);
+         INSERT INTO sanctum_cards (card_id, athanor_id, kind, asker, digest, shown, revision,
+                state, seq, kept_from, put_away)
+            VALUES ('told', 'ath', 'news', 'device', 'd', '{}', 0, 'open', 1, 'a', ''),
+                   ('asked', 'ath', 'fresh_confirmation', 'op', 'd', '{}', 0, 'open', 2, NULL, '');
+         INSERT INTO sanctum_card_events (seq, athanor_id, card_id, revision, state)
+            SELECT seq, athanor_id, card_id, revision, state FROM sanctum_cards;
+         INSERT INTO sanctum_card_places (last) VALUES (2);",
     );
     opens(&folder, &clock, sanctum::DOMAIN).await;
-    let says = "device_kid || ' ' || was_let_in";
-    let places = named(&folder, says, "sanctum_link_peers");
-    assert_eq!(places, ["a 1", "b 1", "c 0", "d 0"]);
+    let none: [&str; 0] = [];
+    assert_eq!(named(&folder, "device_kid", "sanctum_devices"), none);
+    assert_eq!(named(&folder, "tunnel_key", "sanctum_link_peers"), none);
+    let sessions = named(&folder, "session_id || ' ' || ended", "sanctum_sessions");
+    assert_eq!(sessions, ["by a 1", "by a passkey 0"]);
+    let cards = "card_id || ' ' || state || ' ' || revision || ' ' || seq";
+    let cards = named(&folder, cards, "sanctum_cards");
+    assert_eq!(cards, ["asked open 0 2", "told withdrawn 1 3"]);
+    assert_eq!(named(&folder, "last", "sanctum_card_places"), ["3"]);
 }
 
 /// A device said that its person's account was not read since a restore. The
@@ -412,25 +409,6 @@ async fn an_account_that_a_device_said_was_not_read_says_so_itself() {
     opens(&folder, &clock, sanctum::DOMAIN).await;
     let people = named(&folder, "person_id || ' ' || unread", "sanctum_people");
     assert_eq!(people, ["a 1", "b 0", "c 0"]);
-}
-
-/// A device that was there before the home kept when each was here was last here,
-/// as far as the home knows, as it came to stand as it does.
-#[tokio::test]
-async fn a_device_of_an_older_home_was_last_here_as_it_was_let_in() {
-    let (folder, clock) = (Folder::new(), clock());
-    opens(&folder, &clock, before(25, &[])).await;
-    by_hand(
-        &folder.0,
-        "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
-                account_log, read_at, paused)
-            VALUES ('usr', 'did', 1, 'admitted', 1, '', 0, 0);
-         INSERT INTO sanctum_devices (device_kid, person_id, name, state, at)
-            VALUES ('a', 'usr', 'A', 'admitted', 7);",
-    );
-    opens(&folder, &clock, sanctum::DOMAIN).await;
-    let here = named(&folder, "device_kid || ' ' || here_at", "sanctum_devices");
-    assert_eq!(here, ["a 7"]);
 }
 
 /// Sanctum's tables in the home that is open and in the one beside it, each
@@ -471,7 +449,10 @@ async fn a_call_made_again_across_an_update_is_known_by_its_row() {
         "PRAGMA foreign_keys = OFF; ATTACH '{}' AS now;",
         beside.display()
     );
-    for (table, columns) in alike(&was) {
+    // No device comes along, and none is here.
+    let devices = ["sanctum_devices", "sanctum_link_peers"];
+    let tables = alike(&was).into_iter();
+    for (table, columns) in tables.filter(|(table, _)| !devices.contains(&table.as_str())) {
         fills += &format!("DELETE FROM main.{table};");
         fills += &if table == "sanctum_decisions" {
             let same = columns

@@ -146,7 +146,7 @@ impl Takes for SetupRow {
 
 impl Takes for LinkPeerRow {
     fn takes_from(&self, was: &Self) -> bool {
-        !was.suspended && (self.suspended || self.person != was.person)
+        self.person != was.person
     }
 }
 
@@ -260,23 +260,27 @@ mod tests {
             ],
         );
         let device = DeviceRow {
-            kid: Digest::of(b"device"),
+            kid: Digest::of(&[1; 32]),
+            key: [1; 32],
             person: person(1),
             name: "a phone".to_owned(),
             calls_itself: None,
             certificate: None,
-            signer: None,
-            state: DeviceState::Waiting,
-            suspended: false,
+            signer: Digest::of(b"key"),
+            state: DeviceState::Admitted,
             at: 1,
             here_at: 1,
-            ended_by: None,
         };
         held(
             &device,
             &[
-                ("let in", |it| it.state = DeviceState::Admitted, false, true),
-                ("refused", |it| it.state = DeviceState::Removed, true, false),
+                (
+                    "suspended",
+                    |it| it.state = DeviceState::Suspended,
+                    true,
+                    false,
+                ),
+                ("removed", |it| it.state = DeviceState::Removed, true, false),
                 ("named", |it| it.name = "mine".to_owned(), false, false),
             ],
         );
@@ -457,6 +461,7 @@ mod tests {
             kept_from: None,
             put_away: Vec::new(),
             answered_on: None,
+            signed_by: None,
         };
         for verdict in [Verdict::AllowOnce, Verdict::Sign] {
             held(

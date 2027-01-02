@@ -147,16 +147,16 @@ operations:
 
   # `pairing.expect` for somebody else who is let in here, whose only computer
   # is gone, where the private link is the only way: they have nowhere to ask
-  # for it from. It opens the door for ten minutes, to a hello of a device of
-  # that account and of nobody else's, or calls that off, and lets nobody in:
-  # the device waits as any other does, and its person alone lets it in, by a
-  # passkey of theirs. Whoever is not let in here is not found, whether or not
+  # for it from. It opens the door for ten minutes, for a device of that account
+  # and of nobody else's, or calls that off, and lets nobody in: its person alone
+  # lets a device in, by a passkey of theirs. Whoever is not let in here is not found, whether or not
   # there is such an account, and no directory is asked for it. It hands out the
   # private link, so the kernel alone asks for it. Asked again while the door is
   # open by it, it changes nothing, and it opens for one person six times a day at
   # the most. Where that person had it opened themselves, neither this nor calling
-  # it off touches that, and nothing is told of it. That person reads in `pairing.waiting` that an administrator opened it
-  # and when, and not who: nobody but an administrator is told who is one.
+  # it off touches that, and nothing is told of it. That person reads in
+  # `pairing.expected` that an administrator opened it and when, and not who: nobody
+  # but an administrator is told who is one.
   door.expect:
     summary: Let a new computer of someone's ask to be let in, or cancel that.
     effect: write

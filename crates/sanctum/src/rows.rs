@@ -259,53 +259,35 @@ impl fmt::Display for Through {
 /// Where a device stands with its person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DeviceState {
-    /// It asked to be let in, and waits for its person.
-    Waiting,
     Admitted,
+    /// A declared restore put it out, until its person lets it back in or removes it.
+    Suspended,
+    /// Its person removed it, or what it stood on ended.
     Removed,
 }
 
-/// One device of one person, by the id of its key.
+/// One device that was let in here, by the id of its key.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DeviceRow {
     pub(crate) kid: Digest,
+    /// Its public key, of which that is the digest.
+    pub(crate) key: [u8; 32],
     pub(crate) person: PersonId,
     /// What its person knows it by: what it called itself as they let it in.
     pub(crate) name: String,
     /// What it calls itself since, where that is another name.
     pub(crate) calls_itself: Option<String>,
-    /// The certificate the home issued it. None until it is let in.
+    /// The certificate the home issued it last. None while it is not let in.
     pub(crate) certificate: Option<String>,
-    /// The account key that let it in, or had until a restore put it out.
-    pub(crate) signer: Option<Digest>,
+    /// The passkey that let it in last.
+    pub(crate) signer: Digest,
     pub(crate) state: DeviceState,
-    /// Whether a declared restore put it out and it waits for its person since:
-    /// until they let it back in, with their passkey alone, or remove it.
-    pub(crate) suspended: bool,
+    /// Since when it stands so.
     pub(crate) at: u64,
     /// When it was last here, as far as the home wrote that down: as it was let
     /// in, connected, got another certificate, opened a window or was last
     /// connected. A device that is connected is here now, whatever this says.
     pub(crate) here_at: u64,
-    /// What it ended by, where that is known and it is let in no more.
-    pub(crate) ended_by: Option<EndedBy>,
-}
-
-/// What a device ended by.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum EndedBy {
-    /// Its person removed it, there.
-    Person(AnsweredOn),
-    /// Its own key, or the passkey that had let it in, is gone from their account.
-    Key,
-}
-
-impl DeviceRow {
-    /// Whether its person removed it, or it ended, and no restore suspended it.
-    pub(crate) fn is_out(&self) -> bool {
-        self.state == DeviceState::Removed && !self.suspended
-    }
 }
 
 /// The home's setup token, as it is kept: its digest alone.
@@ -332,15 +314,8 @@ pub(crate) struct NamedRow {
 pub(crate) struct LinkPeerRow {
     pub(crate) key: PeerKey,
     pub(crate) person: PersonId,
-    /// The device that said hello through it. None for one a browser alone
-    /// came through.
-    pub(crate) device: Option<Digest>,
-    /// Whether a declared restore suspended it, with its device.
-    pub(crate) suspended: bool,
-    /// Whether the computer whose installation it is was let in here, under this key
-    /// of its or another, and its person has not sent it away since
-    /// (`devices::end_places`).
-    pub(crate) was_let_in: bool,
+    /// The device that was let in through it last.
+    pub(crate) device: Digest,
     pub(crate) at: u64,
 }
 
@@ -676,6 +651,8 @@ pub(crate) struct CardRow {
     pub(crate) put_away: Vec<Through>,
     /// Where its person answered it.
     pub(crate) answered_on: Option<AnsweredOn>,
+    /// The key that signed it: a passkey of theirs, or a device's.
+    pub(crate) signed_by: Option<Digest>,
 }
 
 impl CardRow {
