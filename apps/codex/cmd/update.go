@@ -3414,7 +3414,7 @@ func (u *updater) restoreInstructions() string {
 func (u *updater) report() {
 	fmt.Fprintf(u.out, "\nUpdated to release %s.\n", u.version)
 	fmt.Fprintf(u.out, "To go back to release %s, restore the backup this update made:\n  %s\nThat undoes everything done since: everyone signs in again, and %s.\n", u.oldRelease, u.restoreInstructions(), restoreSuspends)
-	if held := copiesHeld(filepath.Dir(u.snapshot)); held != "" {
+	if held := copiesHeld(filepath.Dir(filepath.Dir(u.snapshot))); held != "" {
 		fmt.Fprintln(u.out, held)
 	}
 	fmt.Fprintf(u.out, runningOn, u.version)

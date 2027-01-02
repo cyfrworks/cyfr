@@ -19,7 +19,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
@@ -199,14 +198,8 @@ type badEnv struct{ error }
 // whether or not it is written there yet: those of the snapshot named dir.
 func checkSnapshot(dir, at string, m snapshotManifest, retired ...string) (*snapshotFiles, error) {
 	s := &snapshotFiles{dir: dir, at: at, manifest: m, parts: map[string]bool{}}
-	switch {
-	case !m.Complete:
-		return nil, errors.New("snapshot.json does not say that the backup is complete")
-	case m.Version == "":
-		return nil, errors.New("snapshot.json names no release")
-	}
-	if _, err := time.Parse(time.RFC3339, m.TakenAt); err != nil {
-		return nil, fmt.Errorf("snapshot.json's taken_at, %q, is not a time", m.TakenAt)
+	if err := m.whole(); err != nil {
+		return nil, err
 	}
 	for _, part := range m.Parts {
 		if !slices.Contains(snapshotParts, part) {

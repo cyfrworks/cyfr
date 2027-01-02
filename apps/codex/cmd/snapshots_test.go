@@ -50,6 +50,7 @@ func TestTheSnapshotsAreSaidNewestFirst(t *testing.T) {
 	layRecord(t, dir, "20261228T000000Z", "")
 	layRecord(t, dir, "20261228T000001Z", strings.Replace(taken("0.9.0", "2026-12-28T00:00:01Z"), "true", "false", 1))
 	layRecord(t, dir, "20261228T000002Z", "{")
+	layRecord(t, dir, "20261228T000003Z", taken("", "2026-12-28T00:00:03Z"))
 	names := func(said string) []string {
 		var got []string
 		for _, line := range strings.Split(said, "\n")[1:] {
@@ -63,6 +64,26 @@ func TestTheSnapshotsAreSaidNewestFirst(t *testing.T) {
 	}
 	if got := names(snapshotsSaid(false)); strings.Join(got, "|") != strings.Join(all[:3], "|") {
 		t.Errorf("the newest it says are %q, want %q", got, all[:3])
+	}
+	// An update counts the same ones.
+	if got, want := copiesHeld(dir), filepath.Join(dir, snapshotsFolder)+" holds 4 backups ("; !strings.HasPrefix(got, want) {
+		t.Errorf("an update says %q", got)
+	}
+}
+
+// Where backups/ does not read, which backups there are is not known, and neither
+// the list nor the count says that there are none.
+func TestBackupsThatDoNotReadAreNotNone(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile(snapshotsFolder, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const unread = "cyfr cannot tell which backups there are: backups/ in CYFR's folder could not be read ("
+	for _, said := range []string{snapshotsSaid(true), snapshotsToName(), copiesHeld(dir)} {
+		if !strings.HasPrefix(said, unread) || strings.Contains(said, "makes one") {
+			t.Errorf("it says %q", said)
+		}
 	}
 }
 

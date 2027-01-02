@@ -5,7 +5,9 @@ package cmd
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,28 +24,47 @@ type takenSnapshot struct {
 	snapshotManifest
 }
 
+// whole is why the record m is not that of a whole snapshot, nil where it is.
+func (m snapshotManifest) whole() error {
+	switch _, err := time.Parse(time.RFC3339, m.TakenAt); {
+	case !m.Complete:
+		return errors.New("snapshot.json does not say that the backup is complete")
+	case m.Version == "":
+		return errors.New("snapshot.json names no release")
+	case err != nil:
+		return fmt.Errorf("snapshot.json's taken_at, %q, is not a time", m.TakenAt)
+	}
+	return nil
+}
+
 // takenSnapshots are the whole snapshots in backups/ of the CYFR in dir, the
-// newest first. One that is not whole is none: cyfr restore refuses it.
-func takenSnapshots(dir string) []takenSnapshot {
+// newest first. One that is not whole is none: cyfr restore refuses it. Its error
+// is a backups/ that is there and does not read: which there are is not known.
+func takenSnapshots(dir string) ([]takenSnapshot, error) {
 	backups := filepath.Join(dir, snapshotsFolder)
-	entries, _ := os.ReadDir(backups)
+	entries, err := os.ReadDir(backups)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
 	var all []takenSnapshot
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
 		m, err := readRecord(filepath.Join(backups, entry.Name()))
-		if err != nil || !m.Complete {
-			continue
-		}
-		if _, err := time.Parse(time.RFC3339, m.TakenAt); err == nil {
+		if err == nil && m.whole() == nil {
 			all = append(all, takenSnapshot{entry.Name(), m})
 		}
 	}
 	slices.SortStableFunc(all, func(a, b takenSnapshot) int {
 		return cmp.Or(strings.Compare(b.TakenAt, a.TakenAt), strings.Compare(b.name, a.name))
 	})
-	return all
+	return all, nil
+}
+
+// snapshotsUnread says that which backups there are is not known, for err.
+func snapshotsUnread(err error) string {
+	return fmt.Sprintf("cyfr cannot tell which backups there are: backups/ in CYFR's folder could not be read (%v).", err)
 }
 
 // newestSaid is how many snapshots a sentence names.
@@ -52,7 +73,10 @@ const newestSaid = 3
 // snapshotsSaid says which snapshots the CYFR in the working directory has,
 // the newest few alone where all is not asked for.
 func snapshotsSaid(all bool) string {
-	taken := takenSnapshots(".")
+	taken, err := takenSnapshots(".")
+	if err != nil {
+		return snapshotsUnread(err)
+	}
 	if len(taken) == 0 {
 		return "There is no complete backup in backups/ in CYFR's folder."
 	}
@@ -72,7 +96,9 @@ func snapshotsSaid(all bool) string {
 // none, how one is made and how one that is elsewhere is named.
 func snapshotsToName() string {
 	said := snapshotsSaid(true)
-	if taken := takenSnapshots("."); len(taken) > 0 {
+	if taken, err := takenSnapshots("."); err != nil {
+		return said
+	} else if len(taken) > 0 {
 		return said + "\nTo restore one, run cyfr restore with its name, such as:\n  " + restoreCommand(taken[0].name)
 	}
 	return said + " 'cyfr backup' makes one. To restore one that is elsewhere, run cyfr restore with its path."
