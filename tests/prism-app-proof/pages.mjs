@@ -30,6 +30,12 @@ export const SAYS = {
   /** The way on of the page that asks whoever signs out how, which leaves nothing of theirs there: the page is known by it, whatever its title says of what is not sent. */
   removes: "Sign out and remove everything from this computer",
   browser: "Continue in your browser",
+  /** The page that asks whoever is new here for their CYFR, by the way on for who has none yet. */
+  noneYet: "I don’t have one yet",
+  /** What is asked of whoever is new here once they come back from their browser, over whose passkey it was and for which CYFR. */
+  adds: "Add this computer",
+  /** The code of this computer's key, which the account's page says too. */
+  code: /[0-9a-f]{4}(?: [0-9a-f]{4}){3}/,
   /** Whose account it is: by its name, and by the end of what it is known by. */
   signedIn: (name) => new RegExp(`Signed in as @${name} \\(…[0-9a-f]{8}\\)`),
   first: "Add a CYFR",
@@ -73,6 +79,7 @@ export const SAYS = {
   // Notices of what CYFR asks or says itself, which say no more than this.
   word: "CYFR has something to tell you.",
   signedInAgain: "You’re signed in.",
+  letIn: "You’re in.",
   // An update.
   /** The page that asks whether the app becomes a newer one, by its title: of whichever version, and of one. */
   update: /^heading: CYFR \S+ is ready$/m,
@@ -85,12 +92,12 @@ export const SAYS = {
 /** What their person does on the app's pages, with the hands of `desk`. */
 export function pages(desk) {
   const presses = (called) => desk.presses("button", called);
-  /** Types the link to a home where the page asks for it, which opens it once it has let this computer in. */
-  async function adds(host, link) {
+  /** Types the link to a home where the page asks for it, which has their browser open for their passkey. Answers the code of this computer that the page says then. */
+  async function gives(link) {
     await desk.types("entry", "Link", link);
     await presses("Add");
-    await desk.sees(SAYS.live(host));
-    await desk.sees(SAYS.keyless);
+    await desk.sees(SAYS.browser);
+    return SAYS.code.exec(await desk.shows())[0];
   }
   /** Leaves what shows them around, at whichever step of it they are. */
   async function skips() {
@@ -100,6 +107,13 @@ export function pages(desk) {
   const app = {
     async signsIn() {
       await presses("Sign in");
+      await desk.sees(SAYS.browser);
+    },
+    /** The same on a computer that knows nobody, as somebody who has no CYFR yet. */
+    async signsInWithoutOne() {
+      await presses("Sign in");
+      await desk.sees(SAYS.noneYet);
+      await presses(SAYS.noneYet);
       await desk.sees(SAYS.browser);
     },
     /** Has their Aqua use the key they stored, in one press on Today: that adds the first of their crew, who is their Aqua by that. */
@@ -155,13 +169,30 @@ export function pages(desk) {
       await desk.sees(SAYS.around);
       await skips();
     },
-    /** Adds their first home, for which the app asks as they have none. */
-    addsFirst: adds,
-    /** Adds another, by the menu. */
-    async adds(host, link) {
+    /** Gives their first home, for which the app asks before they have said who they are. */
+    async givesFirst(link) {
+      await presses("Sign in");
+      await desk.sees(SAYS.noneYet);
+      return gives(link);
+    },
+    /** Says that what came back from their browser is theirs: who it is, by `name`, and for the home at `host`. */
+    async addsComputer(name, host, code) {
+      await desk.sees(SAYS.adds);
+      const shown = await desk.shows();
+      for (const its of [`@${name}`, host, code]) assert.ok(shown.includes(its), `it does not say ${its}`);
+      await desk.picture("whose-it-is");
+      await presses(SAYS.adds);
+    },
+    /** Gives another, by the menu. */
+    async gives(link) {
       await app.looksAtHomes();
       await desk.presses("menu item", SAYS.another);
-      await adds(host, link);
+      return gives(link);
+    },
+    /** Is at the home at `host`, which let this computer in. */
+    async isLetIn(host) {
+      await desk.sees(SAYS.live(host));
+      await desk.sees(SAYS.keyless);
     },
     /** Opens the home at `host`, which is not the one that is shown, by its line of the menu, which is `marked` where something is new there. */
     async opens(host, marked = "") {
