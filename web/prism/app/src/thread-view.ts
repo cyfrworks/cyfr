@@ -22,7 +22,7 @@ import { apart, givenAt, quoted } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Going, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Offered } from "./gen/share.ts";
-import type { Attached, Author, PlacedTile } from "./gen/thread.ts";
+import type { Attached, Author, PlacedTile, Unanswered } from "./gen/thread.ts";
 import { type PickedFile, Refused } from "./kernel.ts";
 import { keyed } from "./keyed.ts";
 import { drawn } from "./markdown.ts";
@@ -704,9 +704,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** Whether words are an Aqua's or the home's, and so Markdown. What a person wrote is shown as they wrote it. */
   const isMarkdown = ({ mine, author }: Said): boolean => !mine && author !== undefined && !("person" in author);
 
-  /** The newest of what stands in the thread, as a world tells it. */
+  /** The newest of what stands in the thread, as a world tells it. What the home says in an Aqua's place nobody said. */
   const spoken = (): Spoken[] =>
-    thread.state.items.filter((item): item is Exclude<Item, { stopped: true }> => !("stopped" in item)).slice(-LIGHTS).map((item) => ("said" in item ? { id: String(item.place), who: item.said.mine ? "You" : signs(item, item.said.author), says: spokenText(item.said), ...(isMarkdown(item.said) ? { isMarkdown: true } : {}), ...(item.said.at === undefined ? {} : { at: item.said.at }) } : { id: String(item.place), who: signs(item, item.tile.author), says: item.tile.title, at: item.tile.at }));
+    thread.state.items.filter((item): item is Exclude<Item, { stopped: true }> => !("stopped" in item) && !("said" in item && item.said.waits !== undefined)).slice(-LIGHTS).map((item) => ("said" in item ? { id: String(item.place), who: item.said.mine ? "You" : signs(item, item.said.author), says: spokenText(item.said), ...(isMarkdown(item.said) ? { isMarkdown: true } : {}), ...(item.said.at === undefined ? {} : { at: item.said.at }) } : { id: String(item.place), who: signs(item, item.tile.author), says: item.tile.title, at: item.tile.at }));
 
   /** Shows a message where it stands among the others, wherever they were. */
   function showMessage(id: string): void {
@@ -1037,7 +1037,14 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** That a turn was stopped stands with what it was asked, whatever is asked after it. */
   const drawStopped = (item: Item): Omit<Shown, "item"> => ({ element: el("li", { class: "home" }, `${byOf(item)?.title ?? "Your Aqua"} was stopped before it answered.`), named() {}, dated() {} });
 
+  /** What waits for an Aqua that cannot begin is said in this page's words, as a turn's failing is, with the way to put it right for as long as it is the last that stands there. */
+  function drawWaits(why: Unanswered, item: Item): Omit<Shown, "item"> {
+    const { says, way } = unanswered(why, people.me?.administrator === true, byOf(item)?.title ?? "Your Aqua");
+    return { element: el("li", { class: "home waits" }, says, way && leads(way)), named() {}, dated() {} };
+  }
+
   function drawSaid(message: Said, item: Item): Omit<Shown, "item"> {
+    if (message.waits !== undefined) return drawWaits(message.waits, item);
     const { id, mine, author, at, attachments = [] } = message;
     const cls = mine ? "mine" : author && "home" in author ? "home" : author && "person" in author ? "peer" : "theirs";
     const by = isShared(known) && !mine ? el("div", { class: "by" }) : undefined;

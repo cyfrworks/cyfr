@@ -33,7 +33,7 @@ export interface Options {
   signedIn?: boolean;
   /** Its person came in by an invitation, and runs nothing of it. */
   guest?: boolean;
-  /** Its person has said nothing here yet, and their Aqua has no key: there is no thread, and what is said to it fails for want of one. */
+  /** Its person has said nothing here yet, and there is no thread. Nobody is their Aqua unless it is given a `crew`, and what is said to nobody waits. */
   unused?: boolean;
   /** It holds nothing of its person's yet but their threads. */
   bare?: boolean;
@@ -43,7 +43,7 @@ export interface Options {
   lent?: boolean;
   /** A key is shared with its person that goes where OpenAI's models are asked. */
   shared?: boolean;
-  /** It is known where their Aqua's model is asked, and so that no key of theirs goes there. */
+  /** It is known where their Aqua's model is asked, and so that no key of theirs goes there: what is said to it fails for want of one. */
   keyless?: boolean;
   /** The crew that a home with programs of its own begins with, the first of them the person's Aqua. */
   members?: { name: string; title: string; brain: Json }[];
@@ -641,7 +641,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         const aqua = { text: "You are Aqua.", tools: [], revision: role.revision, shipped: true };
         if (programs) return { ok: { crew: { aqua: { ...aqua, ...(role.is !== undefined && { is: role.is }) }, members: [...crewed].map(([name, { text, tools = [], ...member }]) => ({ ...member, name, text, tools })) } } };
         // Whoever has said nothing here yet has nobody in their crew, and so no Aqua.
-        if (options.unused) return { ok: { crew: { aqua, members: [] } } };
+        if (options.unused && !options.crew) return { ok: { crew: { aqua, members: [] } } };
         return { ok: options.crew ? { crew: { aqua: { ...aqua, is: options.crew[0] }, members: options.crew.map((name, nth) => ({ ...one, name, title: titled(name), retired: nth === (options.crew?.length ?? 0) - 1 && nth > 0, ...wears(name) })) } } : listed };
       }
       // A face that was chosen is kept, as a home keeps it: each choice is a revision.
@@ -855,10 +855,12 @@ export async function stubHome(options: Options): Promise<StubHome> {
     // In the thread of one of the crew it is they who answer.
     const { member } = threads.find((thread) => thread.id === of) ?? {};
     // Who of the crew answers: the one the thread is with, as themselves, or whoever is the Aqua, as that. Nobody, while nobody is the Aqua.
-    const is = programs ? role.is : options.unused ? undefined : (options.crew?.[0] ?? "ada");
+    const is = programs ? role.is : (options.crew?.[0] ?? (options.unused ? undefined : "ada"));
     const titleOf = (name: string) => (programs ? (crewed.get(name)?.title ?? name) : titled(name));
     const who = member !== undefined ? { name: member, title: titleOf(member), as_aqua: false } : is !== undefined ? { name: is, title: titleOf(is), as_aqua: true } : undefined;
     const by = who ? { by: who } : {};
+    // Where nobody is the Aqua no turn begins: the home says so in its place, and what was said waits.
+    if (!who) return void say({ message: { at: Date.now(), author: { aqua: ME }, body: "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.", id: id("msg"), waits: "nobody" } }, of);
     mine.by = by;
     turn = mine;
     say({ turn: { id: mine.id, state: "working", ...by } }, of);
@@ -872,7 +874,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
       say({ message: { at: Date.now(), author: { aqua: ME }, body: `You said: ${body}`, id: id("msg"), ...by } }, of);
       return void say({ turn: { id: mine.id, state: "answered", ...by } }, of);
     }
-    if (options.unused) {
+    if (options.keyless) {
       turn = undefined;
       return void say({ turn: { id: mine.id, state: "failed", why: "key_missing", ...by } }, of);
     }

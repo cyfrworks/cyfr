@@ -6065,6 +6065,23 @@ const AS_AQUA = { name: "tom", title: "Tom Hagen", as_aqua: true };
 /** The crew those two are of, as every page knows it once it was read. */
 const crewOfTwo = () => crewed([{ name: "scout", title: "Scout" }, { name: "tom", title: "Tom Hagen" }], "tom");
 
+test("what the home says in an Aqua's place, since no turn can begin, is said in the page's words, with the way to who is nobody yet", async () => {
+  const { ground: on, kernel, gone } = await ground();
+  const view = threadView(on, { known() {}, changed() {}, update }, THREAD);
+  const made = await shown(view);
+  const lines = () => (made.classed("said")[0] as Page).children.map((line) => [(line as Page).getAttribute("class"), (line as Page).textContent]);
+  kernel.says(THREAD, { message: { id: "m1", at: 1, author: { person: ME }, body: "What is due?" } }, 1);
+  // The home's own words are for where nothing else has any: here the reason is said as every other is.
+  kernel.says(THREAD, { message: { id: "m2", at: 2, author: { aqua: ME }, body: "Nobody answers yet.", waits: "nobody" } }, 2);
+  assert.deepEqual(lines()[1], ["home waits", "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.Set up your Aqua"]);
+  made.button("Set up your Aqua").click();
+  assert.deepEqual(gone.at(-1), { page: "settings", section: "aqua" });
+  // Whoever is the Aqua and cannot begin is named, and nothing is theirs to put right.
+  kernel.says(THREAD, { message: { id: "m3", at: 3, author: { aqua: ME }, body: "Not now.", waits: "not_begun", by: AS_AQUA } }, 3);
+  assert.deepEqual(lines()[2], ["home waits", "Tom Hagen can’t start right now. Your message is kept, and is answered once it can."]);
+  view.end?.();
+});
+
 test("a question whose turn was stopped says so where it stands, whatever is asked after it and however often the thread is read", async () => {
   const { ground: on, kernel } = await ground();
   const asks = (nth: number, body: string) => ({ message: { id: `m${nth}`, at: nth, author: { person: ME }, body } });

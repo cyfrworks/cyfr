@@ -30,8 +30,12 @@ const named = (program = "The program it uses") => program;
 const THE_CREW: Way = ["Open Your Aqua", { page: "settings", section: "aqua" }];
 const PROGRAMS: Way = ["Open Programs", { page: "settings", section: "programs" }];
 
+const SET_UP: Way = ["Set up your Aqua", { page: "settings", section: "aqua" }];
+
 const UNANSWERED: Record<Unanswered, Told> = {
-  key_missing: { says: (who) => `${KEPT(who)} Connect a program or a key, then ask again.`, guest: (who) => `${KEPT(who)} Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.`, way: ["Set up your Aqua", { page: "settings", section: "aqua" }] },
+  nobody: { says: () => "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.", way: SET_UP },
+  not_begun: { says: (who) => `${who} can’t start right now. Your message is kept, and is answered once it can.` },
+  key_missing: { says: (who) => `${KEPT(who)} Connect a program or a key, then ask again.`, guest: (who) => `${KEPT(who)} Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.`, way: SET_UP },
   key_elsewhere: { says: "No key fits the address you set for this model. If someone shared a key with you, they may have stopped. Add a key for that address, or undo the change on the reagent’s page under Entries.", way: ["Add a credential", "credential"] },
   key_refused: { says: "The model’s provider didn’t accept the key. Replace it with one that works, then ask again.", way: ["Open Credentials", { page: "settings", section: "credentials" }] },
   model_unknown: { says: "Its model doesn’t exist at the provider. Choose another.", way: THE_CREW },

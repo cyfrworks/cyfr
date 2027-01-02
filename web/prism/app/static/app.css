@@ -757,6 +757,8 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .said > li.mine, .said > li.peer { max-width: 90%; white-space: pre-wrap; }
 .said > li.mine { align-self: end; background: var(--surface-subtle); border-color: transparent; }
 .said > li.home { white-space: pre-wrap; color: var(--ink-secondary); background: var(--surface-raised); }
+.said > li.waits > button { display: block; margin-top: var(--space-2); }
+.said > li.waits:not(:last-child) > button { display: none; }
 .said > li.tile { background: var(--surface-raised); }
 /* Aqua's head over the edge of what it asks, in room of its own under what was said before. */
 .said > li.tile:has(> .peek) { margin-block-start: 72px; }

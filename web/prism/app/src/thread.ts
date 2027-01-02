@@ -12,7 +12,7 @@ import { fromBase64, joined } from "./blobs.ts";
 import type { Draft, Outcome, Wording } from "./drafts.ts";
 import { messageSendHasWords } from "./gen/message.ts";
 import type { Attachment, MessageAttachmentAnswer } from "./gen/message.ts";
-import type { Attached, Author, By, PlacedTile, ThreadEvent, TurnChange } from "./gen/thread.ts";
+import type { Attached, Author, By, PlacedTile, ThreadEvent, TurnChange, Unanswered } from "./gen/thread.ts";
 import { type FileOf, type Kernel, Refused, saysNothing } from "./kernel.ts";
 import { told } from "./refusals.ts";
 import { zone } from "./starting.ts";
@@ -30,6 +30,8 @@ export interface Said {
   by?: By;
   at?: number;
   attachments?: Attached[];
+  /** The home says it in an Aqua's place, since no turn can begin that answers what was said: why. */
+  waits?: Unanswered;
 }
 
 /** What stands at a place in the thread. That a turn was stopped is by who would have answered it, where the home said who. */
@@ -274,9 +276,9 @@ export class Thread {
     if (this.state.isOver || this.state.isUnopened) this.#set({ isOver: undefined, isUnopened: undefined, trouble: undefined });
     if ("turn" in event) return this.#turns(event.turn, place);
     if ("tile" in event) return this.#hear({ place, tile: event.tile });
-    const { id, author, body, at, attachments, by } = event.message;
+    const { id, author, body, at, attachments, by, waits } = event.message;
     const mine = "person" in author && (!isShared(this.state.thread) || author.person === this.me);
-    this.#hear({ place, said: { id, mine, body, author, at, ...(by && { by }), ...(attachments ? { attachments } : {}) } });
+    this.#hear({ place, said: { id, mine, body, author, at, ...(by && { by }), ...(waits && { waits }), ...(attachments ? { attachments } : {}) } });
   }
 
   #turns(turn: TurnChange, place: number): void {
