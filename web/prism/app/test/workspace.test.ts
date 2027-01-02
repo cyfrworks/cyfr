@@ -786,6 +786,28 @@ test("whoever was given a key that goes to a service has their Aqua use it in on
   assert.deepEqual([elsewhere.says(), elsewhere.acts()], ["@bob shares a key with you that needs one more step.", ["Set up your Aqua"]]);
 });
 
+test("a key that the home does not take for their Aqua says why, to whoever runs the CYFR as to a guest, and is there to press again", async () => {
+  const key = { entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key", state: "live", hosts: ["api.openai.com"], default: true, disclosable: false };
+  for (const runs of [true, false]) {
+    const at = await opened(1200, {
+      "thread.list": { threads: { threads: [] } },
+      "athanor.get": { athanor: { ...reads("athanor.get", {})?.athanor, administrator: runs } },
+      "vault.list": { entries: { entries: [key], more: false } },
+      "share.list": { shares: { yours: [], offered: [], more: false } },
+      ...crewOf(),
+      "crew.set": () => ({ [REFUSED]: { class: "unavailable", reason: "busy", message: "Your crew can’t be changed right now. Try again in a moment.", stage: "handler" } }),
+      "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["api.openai.com"] } } } } } },
+    });
+    const first = at.body.classed("first")[0] as Page;
+    const acts = () => first.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent, disabled }) => [textContent, disabled]);
+    assert.deepEqual([first.classed("trouble").at(-1)?.textContent, acts().at(-2)], ["", ["Use your key", false]], `${runs}`);
+    await at.press("Use your key");
+    await at.turns();
+    // What the home said stands under the keys, and the press is theirs again.
+    assert.deepEqual([first.classed("trouble").at(-1)?.textContent, first.classed("trouble").at(-1)?.getAttribute("role"), acts().at(-2)], ["Your crew can’t be changed right now. Try again in a moment.", "alert", ["Use your key", false]], `${runs}`);
+  }
+});
+
 test("whoever has said nothing here yet, and has set up what their Aqua uses, is asked for no key", async () => {
   const model = (hosts: string[]) => ({ entry: fixtureId("ent", 1), name: "Studio", kind: "api_key", state: "live", hosts, default: true, disclosable: false });
   const manifest = { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } };
@@ -833,7 +855,7 @@ test("an entry that is not in a new person's place yet is waited for: Today says
     // What a CYFR comes with is in a place a moment after that is made.
     "entry.inspect": () => (++looks <= 2 ? refused("entry_not_found") : { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest } } }),
   });
-  const told = () => (at.body.classed("first")[0] as Page).tagged("p").map(({ textContent }) => textContent).join(" ");
+  const told = () => (at.body.classed("first")[0] as Page).tagged("p").map(({ textContent }) => textContent).filter(Boolean).join(" ");
   for (let turn = 0; turn < 12; turn++) await settle();
   assert.doesNotMatch(told(), /couldn’t be read|Your Aqua/);
   await new Promise((resolve) => setTimeout(resolve, 1_100));

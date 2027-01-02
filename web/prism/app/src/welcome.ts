@@ -19,6 +19,6 @@ export function greeting(people: People): HTMLElement {
   return greets;
 }
 
-/** `stands` says how it is with their Aqua, and `ways` lead on from there. */
-export const welcome = (people: People, stands: HTMLElement, ...ways: HTMLElement[]): HTMLElement =>
-  el("div", { class: "first welcome" }, aquaFace(), greeting(people), el("p", {}, TAGLINE), stands, el("div", { class: "acts" }, ...ways));
+/** `stands` says how it is with their Aqua, `ways` lead on from there, and `trouble` says what one of them could not do. */
+export const welcome = (people: People, stands: HTMLElement, trouble: HTMLElement, ...ways: HTMLElement[]): HTMLElement =>
+  el("div", { class: "first welcome" }, aquaFace(), greeting(people), el("p", {}, TAGLINE), stands, el("div", { class: "acts" }, ...ways), trouble);
