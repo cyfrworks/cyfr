@@ -5,8 +5,6 @@
 
 use std::str::FromStr;
 
-use crate::ops::thread::Unanswered;
-
 use aqua_core::{Asks, Mark, Settlement, TurnState};
 use arca::{Head, Record, Row, StoreError, Value, WallTime};
 use prima::canvas::Pointing;
@@ -17,6 +15,8 @@ use prima::{
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+
+use crate::ops::thread::Unanswered;
 
 /// Marks a statement as this crate's.
 pub(crate) enum AquaTables {}

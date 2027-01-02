@@ -160,8 +160,13 @@ mod tests {
             .filter_map(|line| line.trim().strip_prefix("- "))
             .collect();
         assert!(reasons.len() > 15, "{reasons:?}");
+        // No turn ends by either of these: the home says why something waits, and a
+        // chat is told that as it stands.
+        let waits = ["nobody", "not_begun"];
+        assert_eq!(reasons[..2], waits);
+        assert_eq!(waits.map(says), [None, None]);
         let mut own = Vec::new();
-        for why in reasons {
+        for why in reasons.into_iter().skip(waits.len()) {
             let says = says(why).unwrap_or_else(|| panic!("{why} is said nowhere"));
             let begins = format!("  {why}: {{ says: ");
             let entry = prism.lines().find(|line| line.starts_with(&begins));
