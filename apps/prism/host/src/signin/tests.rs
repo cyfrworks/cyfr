@@ -303,7 +303,7 @@ fn a_log_that_forks_is_not_trusted() {
             log: log.values(),
             handle: Called::Unread,
         };
-        verified(&directory, &account, seen).map(|it| it.seq)
+        verified(&directory, &account, seen).map(|it| it.state.seq)
     };
     assert_eq!(read(&log, Some(seen)), Ok(3));
     let mut fork = FakeLog::new(1);
@@ -394,6 +394,20 @@ fn a_directory_that_does_not_answer_decides_nothing() {
         device.sign_in.tick(now);
         assert!(is_in(&device.read(now)));
     }
+}
+
+/// A passkey of an account that there is none of, as of one that its person made and did
+/// not finish, signs nobody in, and they hear that at once.
+#[test]
+fn a_passkey_of_no_account_says_so_at_once() {
+    let mut device = Device::new();
+    let attempt = device.start(0);
+    let account = device.log.account();
+    device.sign_in.returned(&device.done(&attempt), 1);
+    let acts = device.sign_in.read(&account, &Directory::Unknown, 2);
+    let failed = Act::Show(Step::Failed(Failure::NoSuchAccount));
+    assert_eq!(acts, [Act::Forget, failed]);
+    assert_eq!(device.holder.holds(), Holds::Nothing);
 }
 
 /// After that time it signs nobody in, whoever looks first.
@@ -603,9 +617,9 @@ fn a_key_that_the_record_does_not_name_is_nobodys() {
 fn a_key_that_came_in_the_place_of_theirs_is_nobodys() {
     let mut device = Device::new();
     device.signs_in(0);
-    let (theirs, other) = (device.holder.key(), Attempt::of(&device.draw, 1));
+    let theirs = device.holder.key();
     assert_eq!(device.sign_in.known(), Some(theirs));
-    device.holder.create_pending(&other).unwrap();
+    device.holder.create_pending().unwrap();
     device.holder.adopt().unwrap();
     assert_eq!(device.sign_in.known(), None);
     let others = device.holder.key();
@@ -678,14 +692,14 @@ fn a_key_store_that_is_locked_is_said() {
 #[test]
 fn whoever_comes_by_a_home_first_is_signed_in_by_what_they_sign_there() {
     let mut device = Device::new();
-    device.sign_in.comes_by_a_home(&device.draw, 0).unwrap();
+    device.sign_in.comes_by_a_home().unwrap();
     assert!(device.sign_in.is_arriving());
     let key = device.holder.key();
     assert_eq!(device.sign_in.known(), Some(key));
     assert!(!device.sign_in.is_signed_in());
     assert_eq!(device.sign_in.account(), None);
     // It is one and the same for every home they give.
-    device.sign_in.comes_by_a_home(&device.draw, 1).unwrap();
+    device.sign_in.comes_by_a_home().unwrap();
     assert_eq!(device.sign_in.known(), Some(key));
 
     let state = State::walk(&device.log.values(), &Curves).unwrap();
@@ -701,7 +715,7 @@ fn whoever_comes_by_a_home_first_is_signed_in_by_what_they_sign_there() {
     // That is said once, and of nobody whom this computer knows.
     assert_eq!(device.sign_in.came_as(&state, &called), []);
     device.sign_in.sign_out();
-    device.sign_in.comes_by_a_home(&device.draw, 2).unwrap();
+    device.sign_in.comes_by_a_home().unwrap();
     assert!(!device.sign_in.is_arriving());
 }
 
@@ -718,7 +732,7 @@ fn a_key_that_nobody_said_was_theirs_goes() {
     ];
     for (why, end) in ends {
         let mut device = Device::new();
-        device.sign_in.comes_by_a_home(&device.draw, 0).unwrap();
+        device.sign_in.comes_by_a_home().unwrap();
         let key = device.holder.key();
         end(&mut device);
         assert!(!device.sign_in.is_arriving(), "{why}");
@@ -726,7 +740,7 @@ fn a_key_that_nobody_said_was_theirs_goes() {
     }
     let mut device = Device::new();
     device.holder.lock(true);
-    let came = device.sign_in.comes_by_a_home(&device.draw, 0);
+    let came = device.sign_in.comes_by_a_home();
     assert_eq!(came, Err(HolderError::Locked));
     assert!(!device.sign_in.is_arriving());
 }
@@ -867,11 +881,9 @@ fn whoever_has_no_passkey_here_says_where_theirs_is() {
 fn whoever_had_an_account_made_here_is_signed_in() {
     let mut device = Device::new();
     let state = State::walk(&device.log.values(), &Curves).unwrap();
-    device.sign_in.can_have_a_key(&device.draw, 0).unwrap();
+    device.sign_in.can_have_a_key().unwrap();
     assert_eq!(device.sign_in.known(), None, "it is nobody's yet");
-    let acts = device
-        .sign_in
-        .has_made(&state, "ada".to_owned(), &device.draw, 1);
+    let acts = device.sign_in.has_made(&state, "ada".to_owned());
     let acts = acts.unwrap();
     assert!(matches!(acts[..], [Act::Remember(_), Act::SignedIn(_)]));
     assert!(device.sign_in.is_signed_in());
@@ -881,10 +893,8 @@ fn whoever_had_an_account_made_here_is_signed_in() {
     // Where it can have none, nobody is.
     let mut device = Device::new();
     device.holder.goes_away();
-    assert!(device.sign_in.can_have_a_key(&device.draw, 0).is_err());
-    let acts = device
-        .sign_in
-        .has_made(&state, "ada".to_owned(), &device.draw, 1);
+    assert!(device.sign_in.can_have_a_key().is_err());
+    let acts = device.sign_in.has_made(&state, "ada".to_owned());
     assert!(acts.is_err() && !device.sign_in.is_signed_in());
 }
 

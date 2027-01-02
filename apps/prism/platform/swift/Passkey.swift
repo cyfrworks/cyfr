@@ -46,29 +46,39 @@ private final class Question: NSObject, ASAuthorizationControllerDelegate,
 
   let number: UInt64
   let request: ASAuthorizationRequest
+  /// Whether one is made, which its person is never asked for twice.
+  let isNew: Bool
   let options: ASAuthorizationController.RequestOptions
   let answered: Answered
-  let window = askingWindow()
+  let window: NSWindow
   let places: Places
   var controller: ASAuthorizationController?
   var tries = 0
   /// Whether the Mac's window was there, which is a sheet of this program's own.
   var wasShown = false
+  /// Whether the window that asks has had the keyboard all the while. None can have
+  /// been before its person then that this did not see.
+  var isAtIt = false
 
   init(
-    _ number: UInt64, _ request: ASAuthorizationRequest,
+    _ number: UInt64, _ window: NSWindow, _ request: ASAuthorizationRequest,
     _ options: ASAuthorizationController.RequestOptions, _ room: CGFloat,
     _ answered: @escaping Answered
   ) {
-    (self.number, self.request, self.options) = (number, request, options)
-    self.answered = answered
+    (self.number, self.window) = (number, window)
+    (self.request, self.options, self.answered) = (request, options, answered)
+    isNew = request is ASAuthorizationPlatformPublicKeyCredentialRegistrationRequest
     places = Places(window, room)
     super.init()
     NotificationCenter.default.addObserver(
       self, selector: #selector(shows), name: NSWindow.willBeginSheetNotification, object: window)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(goes), name: NSWindow.didResignKeyNotification, object: window)
+    isAtIt = window.isKeyWindow
   }
 
   @objc func shows() { wasShown = true }
+  @objc func goes() { isAtIt = false }
 
   func asks() {
     guard isUp(number) else { return }
@@ -126,15 +136,16 @@ private final class Question: NSObject, ASAuthorizationControllerDelegate,
   ) {
     guard controller === self.controller else { return }
     let (why, code) = (error as NSError, (error as? ASAuthorizationError)?.code)
-    if code == .failed, !wasShown, tries < lookups {
+    if code == .failed, !wasShown, !isNew || isAtIt, tries < lookups {
       DispatchQueue.main.asyncAfter(deadline: .now() + between) { self.asks() }
       return
     }
     // The Mac has one number for having none to give and for its person closing
     // the window, and says a reason for the first alone. Where neither that nor a
     // window was seen, its person stays where they are and chooses: a browser that
-    // nobody asked for is worse.
-    let isClosed = wasShown || code == .canceled && why.localizedFailureReason == nil
+    // nobody asked for is worse. Whatever has another number went wrong, also where
+    // the window was there, and they need another way.
+    let isClosed = code == .canceled && (wasShown || why.localizedFailureReason == nil)
     if !isClosed {
       log.info("The Mac gave no passkey: \(why.domain, privacy: .public) \(why.code)")
     }
@@ -155,9 +166,16 @@ private func puts(
     DispatchQueue.main.async { Question.forget(number)?.controller?.cancel() }
   }
   DispatchQueue.main.async {
+    guard isUp(number) else { return }
+    // On one that is not to be seen nobody would see the Mac's either.
+    guard let window = askingWindow(), window.isVisible else {
+      log.info("The Mac was asked for no passkey: no window of the app's is to be seen")
+      if isAnswered(number) { answered(number, Answer.nothing.rawValue, nil, 0) }
+      return
+    }
     let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(
       relyingPartyIdentifier: site)
-    let question = Question(number, draws(provider), options, CGFloat(room), answered)
+    let question = Question(number, window, draws(provider), options, CGFloat(room), answered)
     Question.open[number] = question
     question.asks()
   }
@@ -202,6 +220,7 @@ func passkeyMake(
   puts(number, text(site, siteLength), [], room, answered) { provider in
     let request = provider.createCredentialRegistrationRequest(
       challenge: challenge, name: name, userID: user)
+    request.displayName = name
     request.userVerificationPreference = .required
     request.attestationPreference = .none
     return request

@@ -42,6 +42,7 @@
 //! for them waits for their word first, under whose it is and for which home: another
 //! user of this computer may have had a passkey of their own sign what was asked here.
 
+use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::{LIFETIME_MS, PasskeyAnswer, Purpose, Request, fragment};
 use prima::identity::{Identifier, State};
@@ -52,7 +53,9 @@ use super::{Act, Enrolled, Homes};
 use crate::links::{AttemptId, Return};
 use crate::outside::{Millis, Now, Steady};
 use crate::passkeys::{Ask, Given, Ungiven};
-use crate::signin::{Called, Directory, Unverified, is_in_time, is_over, is_signed_by, verified};
+use crate::signin::{
+    Called, Directory, FIRST_RETRY_MS, Verified, is_in_time, is_over, next_retry, vouched,
+};
 use crate::system::page::{Computer, LetsIn, Note, Page, Passkey};
 use crate::system::port::AccountFace;
 use crate::wire::Text;
@@ -68,11 +71,6 @@ const MAX_CONFIRMED: usize = 16;
 /// How long a home may take to say what its person is to sign, from their press
 /// on.
 pub(super) const PRESS_MS: Millis = 30_000;
-
-/// How long until the log is read again that could not be read, and the longest
-/// between two tries.
-const READ_AGAIN_MS: Millis = 250;
-const LAST_READ_AGAIN_MS: Millis = 8_000;
 
 /// What a home waits for, until its person let this device in there.
 pub(super) struct Confirming {
@@ -294,12 +292,11 @@ impl Homes {
             .any(|it| matches!(it, Waits::Opened { .. } | Waits::Signed { .. }))
     }
 
-    /// Whether they are that, or are asked whose it is.
+    /// Whether the home's question is before them: they are at what it takes to sign it,
+    /// or are asked whose what they signed is.
     pub(super) fn is_first_asked(&self) -> bool {
-        self.is_first_under_way()
-            || self
-                .first_waits()
-                .any(|it| matches!(it, Waits::Seen { .. }))
+        self.first_waits()
+            .any(|it| !matches!(it, Waits::Pressed { .. } | Waits::Brought(_)))
     }
 
     /// When the next of them is over, or the log of one is read again.
@@ -331,12 +328,17 @@ impl Homes {
         acts: &mut Vec<Act>,
     ) {
         self.confirming_is_over(now, acts);
+        // Whatever they pressed for elsewhere is over with that, and the system has one
+        // window.
         self.ends_waiting(
             |it, confirms| it != home && confirms.is_pressed(),
             None,
             now,
             acts,
         );
+        if self.asked().is_some_and(|(it, _)| it.home != *home) {
+            self.stops_asking(now, acts);
+        }
         match self.what_waits_at(home) {
             Some((
                 Waits::Asked { request, .. }
@@ -512,7 +514,8 @@ impl Homes {
         }
     }
 
-    /// The home that the system asks a passkey for, and what is asked.
+    /// The home that the system asks a passkey for, and what is asked. It asks for one
+    /// at a time (`presses_confirm`).
     pub(super) fn asked(&self) -> Option<(&Enrolled, &Request)> {
         self.homes.iter().find_map(|it| match &it.confirms {
             Some(Confirming {
@@ -523,8 +526,10 @@ impl Homes {
         })
     }
 
-    pub(super) fn asks_for(&self) -> Option<Home> {
-        self.asked().map(|(it, _)| it.home.clone())
+    /// The home that it asks one for over `challenge`.
+    pub(super) fn asked_over(&self, challenge: &Digest) -> Option<Home> {
+        let its = self.asked().filter(|(_, it)| it.digest() == *challenge);
+        its.map(|(it, _)| it.home.clone())
     }
 
     /// What the page says of that, over the system's window.
@@ -580,7 +585,7 @@ impl Homes {
     /// The person lets go of what the system asks for a home, and says whether it
     /// did.
     pub(super) fn stops_asking(&mut self, now: Now, acts: &mut Vec<Act>) -> bool {
-        let home = self.asks_for();
+        let home = self.asked().map(|(it, _)| it.home.clone());
         if let Some(home) = &home {
             self.has_unasked(acts);
             self.given_for(home, Err(Ungiven::Closed), now, acts);
@@ -638,7 +643,7 @@ impl Homes {
             answer: Box::new(answer),
             on_page,
             again: None,
-            wait: READ_AGAIN_MS,
+            wait: FIRST_RETRY_MS,
         };
         self.waits_for(&home, waits, until, now, acts);
         acts.push(Act::Read(whose));
@@ -688,40 +693,32 @@ impl Homes {
         else {
             return;
         };
-        let fails = |why| Some(Passkey::Failed { why });
-        let came = match verified(directory, account, self.sign_in.seen_of(account)) {
-            Ok(state) if is_signed_by(&state, &answer, &request.digest()) => Ok(state),
-            Ok(_) => Err(fails("unknown_passkey")),
-            Err(Unverified::NotTrusted) => Err(fails("not_trusted")),
-            Err(Unverified::Newer) => Err(fails("account_newer")),
-            Err(Unverified::Unreachable | Unverified::Closed) => {
-                let waits = Waits::Signed {
-                    request,
-                    answer,
-                    on_page,
-                    again: Some(now.steady + wait),
-                    wait: (wait * 2).min(LAST_READ_AGAIN_MS),
-                };
-                return self.waits_for(&home, waits, until, now, acts);
-            }
-        };
-        let state = match came {
-            Ok(state) => state,
-            Err(why) => {
-                self.ends_waiting(|it, _| *it == home, why, now, acts);
-                return;
-            }
-        };
-        let called = match directory {
-            Directory::Answered { handle, .. } => handle.clone(),
-            Directory::Closed | Directory::Unreachable => Called::Unread,
-        };
+        let seen = self.sign_in.seen_of(account);
+        let Verified { state, called, .. } =
+            match vouched(directory, &answer, &request.digest(), seen) {
+                Ok(account) => account,
+                Err(None) => {
+                    let waits = Waits::Signed {
+                        request,
+                        answer,
+                        on_page,
+                        again: Some(now.steady + wait),
+                        wait: next_retry(wait),
+                    };
+                    return self.waits_for(&home, waits, until, now, acts);
+                }
+                Err(Some(why)) => {
+                    let why = Some(Passkey::Failed { why: why.name() });
+                    self.ends_waiting(|it, _| *it == home, why, now, acts);
+                    return;
+                }
+            };
         if !self.is_signed_in() && on_page {
             let waits = Waits::Seen {
                 request,
                 answer,
                 account: Box::new(state),
-                called,
+                called: called.clone(),
             };
             self.waits_for(&home, waits, until, now, acts);
             // Its page may have been closed while they were away.
@@ -730,7 +727,7 @@ impl Homes {
         self.brings(
             &home,
             (request, *answer),
-            (&state, &called),
+            (&state, called),
             until,
             now,
             acts,

@@ -1213,6 +1213,7 @@ fn a_surface_is_made_only_once_the_last_is_gone() {
             first: false,
             offered: false,
             left: None,
+            yours: None,
         })
     };
     let mut surface = Surface::new(Arc::new(FakeDraw::default()));
@@ -1406,6 +1407,7 @@ fn a_window_its_person_closes_is_a_way_out() {
             first: false,
             offered: false,
             left: None,
+            yours: None,
         })
     };
     for works in [false, true] {
@@ -1442,6 +1444,7 @@ fn a_page_that_is_closed_is_over() {
         first: false,
         offered: false,
         left: None,
+        yours: None,
     }));
     let heard = desk.closed();
     assert_eq!(heard, ["unanswered", "closed answered", "destroyed"]);
@@ -1924,6 +1927,7 @@ fn a_page_that_says_something_else_is_presented_anew() {
         first: false,
         offered: false,
         left: None,
+        yours: None,
     }));
     desk.arm();
     desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));
@@ -2088,6 +2092,7 @@ fn a_request_that_is_given_up_takes_its_page_away() {
         first: false,
         offered: false,
         left: None,
+        yours: None,
     }));
     let now = desk.now();
     let (behind, acts) = desk.surface.queue_page(
@@ -2143,6 +2148,7 @@ fn a_surface_that_was_there_first_is_made_again() {
         first: false,
         offered: false,
         left: None,
+        yours: None,
     }));
     assert_eq!(owned(&mut desk), ["destroyed", "shown"]);
     desk.arm();

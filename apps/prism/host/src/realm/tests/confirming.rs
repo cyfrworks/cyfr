@@ -1068,6 +1068,46 @@ fn a_question_that_waits_goes_with_what_it_is_for() {
     assert!(app.homes.unasked.is_none() && !app.asks());
 }
 
+/// The system has one window, and it is for the home that they pressed for last: what it
+/// asks, what stands there of it, and whom the answer is brought to are of that one.
+#[test]
+fn a_press_for_another_home_takes_the_systems_window_from_the_first() {
+    for in_browser in [false, true] {
+        let mut app = App::waits_for_two();
+        app.has_passkeys();
+        let asks = |app: &mut App, home: &str, name: &str| {
+            app.presses_confirm_at(home);
+            app.has_them_sign(name, 60_000);
+            app.asked.clone().unwrap().challenge
+        };
+        let carols = asks(&mut app, CAROL, "carol");
+        app.did();
+        if in_browser {
+            let act = json!({"confirm": {"home": DAVE, "in_browser": true}});
+            app.submits(&json!({"page": "homes", "act": act}));
+            app.has_them_sign("dave", 60_000);
+        } else {
+            let daves = asks(&mut app, DAVE, "dave");
+            assert_ne!(daves, carols);
+            assert_eq!(app.asks_over()["home"], DAVE);
+        }
+        assert!(app.did.contains(&"unask".to_owned()));
+        assert_eq!(app.asks(), !in_browser);
+        // What came of the first one's is nobody's.
+        let given = FakeLog::new(1).gives(&carols);
+        let acts = app.homes.given(&carols, Ok(given), app.clock.now());
+        app.done(acts);
+        assert!(!app.carol().heard.contains(&"let_in_answer".to_owned()));
+        if !in_browser {
+            app.is_signed_by(&FakeLog::new(1));
+            let heard = &app.doors[DAVE].heard;
+            assert!(heard.contains(&"let_in_answer".to_owned()), "{heard:?}");
+        }
+        assert!(!app.carol().heard.contains(&"let_in_answer".to_owned()));
+        assert_eq!(app.asks_over(), Json::Null);
+    }
+}
+
 /// The browser is the other way, and takes the request on as it is: by itself
 /// where the system has none to give, and as its person asks for it.
 #[test]
@@ -1590,7 +1630,7 @@ fn a_link_that_is_pressed_by_nobody_who_is_signed_in_is_offered() {
     assert_eq!(says(&app), (json!("start"), None));
     app.comes_back(LINK);
     assert_eq!(says(&app), (json!("start"), Some(json!(true))));
-    assert_eq!(app.homes.offered.as_ref().unwrap().link, LINK);
+    assert_eq!(app.homes.offered.as_ref().unwrap().link.as_str(), LINK);
 
     let mut app = App::signed_out();
     app.comes_back(LINK);
@@ -1638,7 +1678,7 @@ fn a_link_waits_for_a_sign_in_as_long_as_one_lasts() {
 fn no_link_takes_the_place_of_one_that_waits_unseen() {
     let other = LINK.replace("/4000/", "/4001/");
     let mut app = App::known();
-    let waits = |app: &App| app.homes.offered.as_ref().unwrap().link.clone();
+    let waits = |app: &App| app.homes.offered.as_ref().unwrap().link.as_str().to_owned();
     app.comes_back(&other);
     app.comes_back(LINK);
     assert_eq!(waits(&app), LINK);

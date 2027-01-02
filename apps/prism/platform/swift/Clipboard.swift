@@ -10,15 +10,20 @@ import AppKit
 private let marks = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"]
 
 /// Puts text in the place of what is there. A secret is on this computer's alone, and
-/// not on those of its person's other devices, and has its marks or is not there.
+/// not on those of its person's other devices, and is there with its marks at once or not
+/// at all.
+///
+/// AppKit keeps the text in this program's memory, also once something else is there.
+/// Nothing here has it forget that: on some Macs it has a copy of its own, and on others
+/// overwriting ours leaves this program nothing to paste.
 @_cdecl("prism_copy")
 func copy(_ text: UnsafeRawPointer, _ length: Int, _ isSecret: Bool) -> Bool {
-  let board = NSPasteboard.general
-  board.prepareForNewContents(with: isSecret ? .currentHostOnly : [])
-  let isMarked = !isSecret || marks.allSatisfy { board.setData(Data(), forType: .init($0)) }
-  guard isMarked, board.setData(Data(bytes: text, count: length), forType: .string) else {
-    board.clearContents()
+  let item = NSPasteboardItem()
+  let isMarked = !isSecret || marks.allSatisfy { item.setData(Data(), forType: .init($0)) }
+  guard isMarked, item.setData(Data(bytes: text, count: length), forType: .string) else {
     return false
   }
-  return true
+  let board = NSPasteboard.general
+  board.prepareForNewContents(with: isSecret ? .currentHostOnly : [])
+  return board.writeObjects([item])
 }

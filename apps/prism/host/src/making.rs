@@ -24,7 +24,13 @@
 //!
 //! **Whoever comes back after a stop signs those two by their passkey,** which says who
 //! they are as well: what it signs is held to the account's log before it is sent. So
-//! that takes two touches at most. Nobody is in before the name is theirs.
+//! that takes two touches at most. Nobody is in before the name is theirs. So it is after
+//! a lock too, once the log was read back: the recovery key is gone by then, since
+//! somebody else may be there.
+//!
+//! **What was begun is not let go of.** From step 5 on there is an account that nobody
+//! else finishes, so its two entries stay on the disk until its person is in by it
+//! (`Kept::unfinished`), whoever leaves the page meanwhile.
 //!
 //! **No request to the registry goes out twice.** Where nothing came of one it is asked
 //! whose the name is, and that the terms are accepted is signed anew.
@@ -45,7 +51,7 @@ use crate::curves::Curves;
 use crate::keys::{PublicKey, Seed, leaving_no_seed};
 use crate::outside::{Draw, Millis, Now, Steady};
 use crate::passkeys::{Ask, Given, Made, Make, Ungiven};
-use crate::signin::{Called, Directory, Unverified, is_over, is_signed_by, verified};
+use crate::signin::{Called, Directory, Unverified, Verified, is_over, is_signed_by, verified};
 use crate::system::page::{MakingStep, Reserved, Signs, TermsFace, Trouble, Unfinished, Unmade};
 use crate::wire::{Fields, Private, Unfit};
 
@@ -107,20 +113,24 @@ pub enum Act {
     Read(Identifier),
     Make(Make),
     Ask(Ask),
-    /// Written down, or nothing of it any more.
-    Keep(Option<Box<Begun>>),
+    /// Written down, in the place of what was of the same account.
+    Keep(Box<Begun>),
+    /// Nobody can finish that account here, and its person begins anew: nothing of it is
+    /// kept.
+    LetGo(Identifier),
     Copy(Private),
     /// The name is theirs: whoever the account is of is in.
     IsMade {
         state: Box<State>,
         name: String,
     },
-    /// It was finished elsewhere: they sign in as anybody does.
-    IsOver,
+    /// The name is theirs, and nobody showed yet whose that is: they sign in as anybody
+    /// does.
+    IsTheirs(String),
 }
 
-/// What is kept of an account that is being made, once its person saved the code.
-/// None of it is a secret.
+/// What is kept of an account that is being made, once its person saved the code, until
+/// they are in by it. None of it is a secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Begun {
     pub name: Name,
@@ -128,6 +138,8 @@ pub struct Begun {
     pub terms: String,
     /// Whether the registry has that.
     pub is_accepted: bool,
+    /// Whether the name is theirs by now.
+    pub is_named: bool,
     /// What the account's log begins with: who it is, and its passkey.
     pub entries: [Entry; 2],
 }
@@ -154,13 +166,15 @@ impl Begun {
             ("name".to_owned(), self.name.to_string().as_str().into()),
             ("terms".to_owned(), self.terms.as_str().into()),
             ("accepted".to_owned(), Value::Bool(self.is_accepted)),
+            ("named".to_owned(), Value::Bool(self.is_named)),
             ("entries".to_owned(), Value::List(self.log().into())),
         ]))
     }
 
     pub fn read(value: &Value) -> Result<Self, Unfit> {
-        let fields = Fields::of(value, "making")?;
-        fields.only("making", &["name", "terms", "accepted", "entries"], &[])?;
+        let fields = Fields::of(value, "unfinished")?;
+        let members = ["name", "terms", "accepted", "named", "entries"];
+        fields.only("unfinished", &members, &[])?;
         let entries = |value: &Value| {
             let log = value.as_list()?;
             State::walk(log, &Curves).ok()?;
@@ -171,6 +185,7 @@ impl Begun {
             name: fields.need("name", |it| Name::parse(it.as_text()?))?,
             terms: fields.need("terms", |it| Some(it.as_text()?.to_owned()))?,
             is_accepted: fields.need("accepted", Value::as_bool)?,
+            is_named: fields.need("named", Value::as_bool)?,
             entries: fields.need("entries", entries)?,
         };
         if begun.passkey().is_none() {
@@ -353,12 +368,12 @@ impl Going {
 }
 
 impl Making {
-    fn at(directory: Address, stage: Stage) -> Self {
+    fn at(directory: Address, stage: Stage, last: u64) -> Self {
         Self {
             directory,
             stage,
             terms: None,
-            last: 0,
+            last,
             open: None,
             again: None,
             wait: AGAIN_MS,
@@ -366,20 +381,31 @@ impl Making {
         }
     }
 
-    /// Somebody new is to have an account at `directory`.
-    pub fn begins(directory: Address) -> (Self, Vec<Act>) {
-        let mut making = Self::at(directory, Stage::Name(None));
+    /// Somebody new is to have an account at `directory`. `last` is the number of the last
+    /// question that was asked for one here: what comes of that is nothing to this one.
+    pub fn begins(directory: Address, last: u64) -> (Self, Vec<Act>) {
+        let mut making = Self::at(directory, Stage::Name(None), last);
         let asks = making.asks(Question::Terms);
         (making, vec![asks, Act::Show])
     }
 
-    /// The process started, and finds one that is not finished: what it was sent to do
-    /// is sent again by itself.
-    pub fn goes_on_with(directory: Address, begun: Begun) -> (Self, Vec<Act>) {
+    /// One that is not finished is gone on with: what it was sent to do is sent again by
+    /// itself.
+    pub fn goes_on_with(directory: Address, begun: Begun, last: u64) -> (Self, Vec<Act>) {
         let going = Going::resumes(begun);
-        let mut making = Self::at(directory, Stage::Going(Box::new(going)));
+        let mut making = Self::at(directory, Stage::Going(Box::new(going)), last);
         let sends = making.registers();
         (making, sends)
+    }
+
+    /// The number of the last question that it asked.
+    pub fn last(&self) -> u64 {
+        self.last
+    }
+
+    /// Whether its person chooses a name for an account that is not drawn yet.
+    pub fn is_at_the_name(&self) -> bool {
+        matches!(self.stage, Stage::Name(_))
     }
 
     /// What its page says.
@@ -613,6 +639,7 @@ impl Making {
                 name,
                 terms,
                 is_accepted: false,
+                is_named: false,
                 entries: [first, second],
             },
             recovery,
@@ -645,13 +672,20 @@ impl Making {
         }
     }
 
-    /// The code goes out of sight: somebody else may be there by now.
-    pub fn covers(&mut self) -> Vec<Act> {
-        let saving = self.saving().filter(|it| !it.is_covered);
-        saving.map_or_else(Vec::new, |it| {
-            it.is_covered = true;
-            vec![Act::Show]
-        })
+    /// Somebody else may be there by now, as behind a lock. The code goes out of sight. Of
+    /// an account whose log was read back the recovery key goes for good: its passkey signs
+    /// what is left.
+    pub fn locks(&mut self) -> Vec<Act> {
+        let stage = match &mut self.stage {
+            Stage::Failed(_, back) => &mut **back,
+            stage => stage,
+        };
+        let is_news = match stage {
+            Stage::Saving(saving) => !std::mem::replace(&mut saving.is_covered, true),
+            Stage::Going(going) if going.state.is_some() => going.recovery.take().is_some(),
+            _ => false,
+        };
+        is_news.then_some(Act::Show).into_iter().collect()
     }
 
     /// It is before them again, or still.
@@ -698,7 +732,7 @@ impl Making {
             next: Next::Written,
             ..Going::resumes(saving.begun)
         }));
-        vec![Act::Keep(Some(begun)), Act::Show]
+        vec![Act::Keep(begun), Act::Show]
     }
 
     /// It is on the disk, or there is no room for it yet.
@@ -779,15 +813,13 @@ impl Making {
             return Vec::new();
         }
         self.open = None;
-        let state = match verified(directory, account, None) {
-            Ok(state) => state,
-            Err(Unverified::Unreachable) => return self.hears_nothing(now),
+        let Verified { state, log, called } = match verified(directory, account, None) {
+            Ok(account) => account,
+            // Its first entry was taken just now.
+            Err(Unverified::Unreachable | Unverified::Unknown) => return self.hears_nothing(now),
             Err(Unverified::Closed | Unverified::NotTrusted | Unverified::Newer) => {
                 return self.fails(Unmade::Refused);
             }
-        };
-        let Directory::Answered { log, handle } = directory else {
-            return Vec::new();
         };
         let has_passkey = |(_, kid): (&[u8], Digest)| state.key(&kid).is_some();
         let is_its = log.starts_with(&going.begun.log())
@@ -799,7 +831,7 @@ impl Making {
         }
         going.state = Some(Box::new(state));
         self.hears();
-        match handle {
+        match called {
             // It has a name: what was asked for came to be, or they got one elsewhere.
             Called::Held(name) => self.has_name(name),
             Called::Nothing | Called::Unread => self.signs(draw, now),
@@ -812,21 +844,28 @@ impl Making {
         };
         going.begun.name = name;
         if going.recovery.is_some() || going.is_known {
-            self.is_made()
-        } else {
-            vec![Act::Keep(None), Act::IsOver]
+            return self.is_made();
         }
+        going.begun.is_named = true;
+        let name = going.begun.name.to_string();
+        vec![
+            Act::Keep(Box::new(going.begun.clone())),
+            Act::IsTheirs(name),
+        ]
     }
 
     fn is_made(&mut self) -> Vec<Act> {
         let Some(going) = self.going() else {
             return Vec::new();
         };
-        let name = going.begun.name.to_string();
         let Some(state) = going.state.take() else {
             return self.fails(Unmade::Refused);
         };
-        vec![Act::Keep(None), Act::IsMade { state, name }]
+        going.begun.is_named = true;
+        let name = going.begun.name.to_string();
+        // It is there until they are in, which may fail here.
+        let keeps = Act::Keep(Box::new(going.begun.clone()));
+        vec![keeps, Act::IsMade { state, name }]
     }
 
     /// What is still to be signed comes next: the terms, and then the name.
@@ -975,7 +1014,8 @@ impl Making {
             Stage::Name(_) if whose.is_none() => self.draws(name, draw, now),
             Stage::Going(going) if whose.is_none_or(|it| it == going.begun.account()) => {
                 going.begun.name = name;
-                let keeps = Act::Keep(Some(Box::new(going.begun.clone())));
+                going.is_on_it = true;
+                let keeps = Act::Keep(Box::new(going.begun.clone()));
                 let goes_on = if whose.is_some() {
                     self.is_made()
                 } else {
@@ -1030,7 +1070,8 @@ impl Making {
         };
         going.begun.terms = terms.to_owned();
         (going.begun.is_accepted, going.unaccepted) = (false, 0);
-        let keeps = Act::Keep(Some(Box::new(going.begun.clone())));
+        going.is_on_it = true;
+        let keeps = Act::Keep(Box::new(going.begun.clone()));
         let signs = self.accepts(draw, now);
         std::iter::once(keeps).chain(signs).collect()
     }
@@ -1098,7 +1139,7 @@ impl Making {
         match came {
             Ok(()) if accepts => {
                 going.begun.is_accepted = true;
-                let keeps = Act::Keep(Some(Box::new(going.begun.clone())));
+                let keeps = Act::Keep(Box::new(going.begun.clone()));
                 self.hears();
                 let claims = self.claims(draw, now);
                 std::iter::once(keeps).chain(claims).collect()
@@ -1108,10 +1149,8 @@ impl Making {
                 self.is_made()
             }
             Err(Undone::Nothing) if accepts && is_theirs_to_sign => {
-                // It may have it. The registry says so where it has not, as it is asked
-                // for the name: nobody signs the same twice for an answer that was lost.
-                going.begun.is_accepted = true;
-                going.next = Next::Claims;
+                // It may have it, and takes the same terms twice: they hear that it is two
+                // touches yet.
                 going.stops(Some(Unfinished::Unreached));
                 vec![Act::Show]
             }
@@ -1211,16 +1250,16 @@ impl Making {
         goes_on.into_iter().chain([Act::Show]).collect()
     }
 
-    /// *Get a different @name*: for somebody else than whose this is. Nothing of it is
-    /// here any more.
+    /// *Get a different @name*: for somebody else than whose this is, who still finds it
+    /// here (`Kept::unfinished`). Where its passkey is gone it is theirs who began it, and
+    /// who may have the same name for another account.
     pub fn begins_anew(&mut self) -> Vec<Act> {
-        let anew = Self::at(self.directory.clone(), Stage::Name(None));
-        // What is still asked for the one before is none of this one's.
-        *self = Self {
-            last: self.last,
-            ..anew
-        };
-        vec![Act::Keep(None), self.asks(Question::Terms), Act::Show]
+        let is_gone = |it: &&mut Going| it.why == Some(Unfinished::NoPasskey);
+        let gone = self.going().filter(is_gone);
+        let lets_go = gone.map(|it| Act::LetGo(it.begun.account()));
+        let (anew, acts) = Self::begins(self.directory.clone(), self.last);
+        *self = anew;
+        lets_go.into_iter().chain(acts).collect()
     }
 
     /// When `tick` has something to do, if nothing happens before.

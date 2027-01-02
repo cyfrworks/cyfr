@@ -35,7 +35,6 @@ pub use prima::device::wire::Holder as HolderKind;
 
 use crate::outside::{Draw, Millis, Steady};
 use crate::proof::ProofRequest;
-use crate::signin::Attempt;
 
 /// How long a person's presence lasts for the one card it was given for.
 pub const ATTENDED_MS: Millis = 30_000;
@@ -343,9 +342,9 @@ pub trait Holder: Send + Sync {
     fn kind(&self) -> HolderKind;
     /// The device's own key, whether or not the device is locked.
     fn key(&self) -> Option<PublicKey>;
-    /// Makes a fresh key for `attempt`, beside the device's own if it has
-    /// one.
-    fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError>;
+    /// Makes a fresh key, beside the device's own if it has one. It is pending
+    /// until it is adopted, or destroyed.
+    fn create_pending(&self) -> Result<PublicKey, HolderError>;
     /// Puts the pending key in the place of the device's own, for whoever it is
     /// theirs from now on.
     fn adopt(&self) -> Result<(), HolderError>;

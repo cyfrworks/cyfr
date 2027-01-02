@@ -61,9 +61,9 @@ impl<In: Folder> Store<In> {
     }
 
     /// Keeps `kept` in the place of all before, and answers what is there then. Where it
-    /// could not be written, the next start goes by what was there before, but never by
-    /// one that would let somebody in whom its person did not want in any more, or
-    /// remove what is to stay.
+    /// could not be written, the next start goes by what was there before. One that would
+    /// let somebody in whom its person did not want in any more, or remove what is to
+    /// stay, is set aside, and where the disk takes not even that its person is told.
     pub fn keep(&self, kept: &Kept) -> There {
         // It is held while the file is written: what is written last is what was kept
         // last.

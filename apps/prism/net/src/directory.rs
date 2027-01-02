@@ -10,7 +10,7 @@ use std::time::Duration;
 use hyper::{Method, StatusCode};
 use prism_host::prima::identity::directory::{
     MAX_ENTRIES, MAX_NAME_BYTES, MAX_PAGE_BYTES, MAX_PAGES, Name, Page, REGISTER_PATH, Unwritten,
-    append_path, is_closed, is_nameless, is_written, name_path, page_path,
+    append_path, is_closed, is_nameless, is_unknown, is_written, name_path, page_path,
 };
 use prism_host::prima::identity::grammar::Address;
 use prism_host::prima::identity::registry::Undone;
@@ -35,6 +35,8 @@ pub(crate) struct Service {
 /// Why there is no log.
 enum Unread {
     Closed,
+    /// There is no such account.
+    Unknown,
     /// Nothing that can be read came.
     Unreachable,
 }
@@ -47,8 +49,7 @@ impl Service {
         self.way.asks(request, Bounds { bytes, within }).await.ok()
     }
 
-    /// Every entry of `account`'s log. One the directory has none of cannot be
-    /// read: it is asked for accounts alone that there are.
+    /// Every entry of `account`'s log.
     async fn log(&self, account: &str) -> Result<Vec<Value>, Unread> {
         let below = self.below();
         let (mut all, mut from) = (Vec::new(), 0);
@@ -59,6 +60,7 @@ impl Service {
             let page = match answer.status {
                 StatusCode::OK => Page::read(&answer.body, account, from),
                 StatusCode::GONE if is_closed(&answer.body) => return Err(Unread::Closed),
+                StatusCode::NOT_FOUND if is_unknown(&answer.body) => return Err(Unread::Unknown),
                 _ => None,
             };
             let page = page.ok_or(Unread::Unreachable)?;
@@ -154,6 +156,7 @@ impl Service {
         match reads.await {
             Ok(answered) => answered,
             Err(Unread::Closed) => Directory::Closed,
+            Err(Unread::Unknown) => Directory::Unknown,
             Err(Unread::Unreachable) => Directory::Unreachable,
         }
     }

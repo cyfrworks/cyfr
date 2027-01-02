@@ -250,7 +250,7 @@ mod tests {
             &[
                 "CanIncludeInClipboardHistory 0 0 0 0",
                 "CanUploadToCloudClipboard 0 0 0 0",
-                "ExcludeClipboardContentFromMonitorProcessing 0 0 0 0",
+                "ExcludeClipboardContentFromMonitorProcessing 1 0 0 0",
             ]
         } else {
             &[

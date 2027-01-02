@@ -39,6 +39,7 @@ use crate::keys::{Holder, HolderError, PublicKey, leaving_no_seed};
 use crate::links::{AttemptId, Page, Return};
 use crate::outside::{Draw, Millis, Wall};
 use crate::passkeys::{Ask, Given, Ungiven};
+use crate::system::page::{KEY_UNOPENED, UNREAD};
 use crate::wire::{Fields, Text, Unfit};
 
 /// How long an attempt can be returned to.
@@ -62,8 +63,15 @@ pub fn is_in_time(expires_at: Wall, now: Wall) -> bool {
 /// For how long after its end an attempt is known for the app's own.
 pub const KEPT_MS: Millis = 24 * 3_600_000;
 
-const FIRST_RETRY_MS: Millis = 250;
+/// How long until an account's log is read again that could not be read, and the
+/// longest between two tries.
+pub(crate) const FIRST_RETRY_MS: Millis = 250;
 const LAST_RETRY_MS: Millis = 8_000;
+
+/// How long until the try after the one that waited for `wait`.
+pub(crate) fn next_retry(wait: Millis) -> Millis {
+    (wait * 2).min(LAST_RETRY_MS)
+}
 
 const VERSION: u64 = 3;
 const PROTOCOL: &str = "cyfr-native-sign-in/v3";
@@ -173,6 +181,8 @@ pub enum Directory {
     },
     /// The account is closed. Nobody signs that, and it may be open again.
     Closed,
+    /// It has no such account.
+    Unknown,
     Unreachable,
 }
 
@@ -187,19 +197,30 @@ pub enum Unverified {
     NotTrusted,
     /// The log has a kind of entry that this release knows none of.
     Newer,
+    /// The directory has no such account.
+    Unknown,
     Unreachable,
+}
+
+/// An account by its log in its directory, which the host followed.
+#[derive(Debug)]
+pub struct Verified<'a> {
+    pub state: State,
+    pub log: &'a [Value],
+    pub called: &'a Called,
 }
 
 /// `account` as its log in `directory` leaves it. `seen` is the log's head as the
 /// host last saw it, which the log still has.
-pub fn verified(
-    directory: &Directory,
+pub fn verified<'a>(
+    directory: &'a Directory,
     account: &Identifier,
     seen: Option<(u64, Digest)>,
-) -> Result<State, Unverified> {
-    let log = match directory {
-        Directory::Answered { log, .. } => log,
+) -> Result<Verified<'a>, Unverified> {
+    let (log, called) = match directory {
+        Directory::Answered { log, handle } => (log, handle),
         Directory::Closed => return Err(Unverified::Closed),
+        Directory::Unknown => return Err(Unverified::Unknown),
         Directory::Unreachable => return Err(Unverified::Unreachable),
     };
     let state = State::walk(log, &Curves).map_err(|Broken { why, .. }| match why {
@@ -212,7 +233,7 @@ pub fn verified(
         entry.is_some_and(|it| Entry::read(it).is_ok_and(|it| it.hash() == head))
     });
     if state.identifier == *account && goes_on {
-        Ok(state)
+        Ok(Verified { state, log, called })
     } else {
         Err(Unverified::NotTrusted)
     }
@@ -227,6 +248,27 @@ pub(crate) fn is_signed_by(state: &State, answer: &PasskeyAnswer, asked: &Digest
             let made = answer.assertion.verify(&key.point, asked, &at, &Curves);
             made.is_ok()
         })
+}
+
+/// Whoever made `answer` over `asked`, by the log of the account that it names. Else why
+/// it is nobody's word, or nothing where that log is to be read again.
+pub(crate) fn vouched<'a>(
+    directory: &'a Directory,
+    answer: &PasskeyAnswer,
+    asked: &Digest,
+    seen: Option<(u64, Digest)>,
+) -> Result<Verified<'a>, Option<Failure>> {
+    let account = verified(directory, &answer.identifier, seen).map_err(|why| match why {
+        Unverified::Closed | Unverified::Unreachable => None,
+        Unverified::NotTrusted => Some(Failure::NotTrusted),
+        Unverified::Newer => Some(Failure::AccountNewer),
+        Unverified::Unknown => Some(Failure::NoSuchAccount),
+    })?;
+    if is_signed_by(&account.state, answer, asked) {
+        Ok(account)
+    } else {
+        Err(Some(Failure::UnknownPasskey))
+    }
 }
 
 /// Why an attempt did not sign the app in.
@@ -245,6 +287,9 @@ pub enum Failure {
     NotTrusted,
     /// The account's record is of a later release than this app.
     AccountNewer,
+    /// The passkey is of no account that there is, as of one that its person made and
+    /// did not finish.
+    NoSuchAccount,
     /// The device could not make a key, or keep one.
     NoKey,
     /// The key this app signed in with does not open here.
@@ -259,6 +304,27 @@ pub enum Failure {
     LockUnwatched,
     /// The system opened no browser for the account pages.
     NoBrowser,
+}
+
+impl Failure {
+    /// By what name a page says it, which has the words.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::NotAnswered => "not_answered",
+            Self::Expired => "expired",
+            Self::HeldUp => "held_up",
+            Self::UnknownPasskey => "unknown_passkey",
+            Self::NotTrusted => "not_trusted",
+            Self::AccountNewer => "account_newer",
+            Self::NoSuchAccount => "no_such_account",
+            Self::NoKey => "no_key",
+            Self::KeyUnopened => KEY_UNOPENED,
+            Self::Unread => UNREAD,
+            Self::KeyLocked => "key_locked",
+            Self::LockUnwatched => "lock_unwatched",
+            Self::NoBrowser => "no_browser",
+        }
+    }
 }
 
 impl From<HolderError> for Failure {
@@ -513,20 +579,20 @@ impl SignIn {
         self.ends(Step::Start)
     }
 
+    /// A new key, which is nobody's until it is adopted.
+    fn makes_a_key(&self) -> Result<PublicKey, HolderError> {
+        leaving_no_seed(|| self.holder.create_pending())
+    }
+
     // ----- Whoever comes by a home first.
 
     /// Somebody whom this computer does not know gives a home before they say who
     /// they are. The device says hello there by a key of nobody's, made for that.
-    pub(crate) fn comes_by_a_home(
-        &mut self,
-        draw: &dyn Draw,
-        now: Wall,
-    ) -> Result<(), HolderError> {
+    pub(crate) fn comes_by_a_home(&mut self) -> Result<(), HolderError> {
         if self.account.is_some() || self.is_arriving() {
             return Ok(());
         }
-        let attempt = Attempt::of(draw, now);
-        let made = leaving_no_seed(|| self.holder.create_pending(&attempt))?;
+        let made = self.makes_a_key()?;
         self.holder.adopt()?;
         (self.arriving, self.is_shut) = (Some(made.kid()), false);
         Ok(())
@@ -557,9 +623,8 @@ impl SignIn {
 
     /// Whether the device can have a key for them: one that could not would sign nobody
     /// in.
-    pub(crate) fn can_have_a_key(&self, draw: &dyn Draw, now: Wall) -> Result<(), HolderError> {
-        let attempt = Attempt::of(draw, now);
-        leaving_no_seed(|| self.holder.create_pending(&attempt)).map(drop)
+    pub(crate) fn can_have_a_key(&self) -> Result<(), HolderError> {
+        self.makes_a_key().map(drop)
     }
 
     /// Nobody is to have one after all: the one that was made for it goes.
@@ -569,19 +634,23 @@ impl SignIn {
 
     /// They have their account, which is `state`, and its `name`: the device has a key of
     /// theirs, and they are signed in. This process made it for them, or they have shown
-    /// by its passkey who they are.
+    /// by its passkey who they are. Mostly that key is there, as it was made before their
+    /// account was.
     pub(crate) fn has_made(
         &mut self,
         state: &State,
         name: String,
-        draw: &dyn Draw,
-        now: Wall,
     ) -> Result<Vec<Act>, HolderError> {
-        let attempt = Attempt::of(draw, now);
-        let made = leaving_no_seed(|| self.holder.create_pending(&attempt))?;
-        self.holder.adopt()?;
+        match self.holder.adopt() {
+            Err(HolderError::Absent) => {
+                self.makes_a_key()?;
+                self.holder.adopt()?;
+            }
+            adopted => adopted?,
+        }
+        let key = self.holder.key().ok_or(HolderError::Absent)?;
         self.is_shut = false;
-        let is_in = self.is_in(state, &Called::Held(name), made.kid());
+        let is_in = self.is_in(state, &Called::Held(name), key.kid());
         Ok(vec![is_in, Act::SignedIn(state.identifier)])
     }
 
@@ -629,7 +698,7 @@ impl SignIn {
     fn begins(&mut self, way: Way, draw: &dyn Draw, now: Wall) -> Vec<Act> {
         self.comes_no_more();
         let attempt = Attempt::of(draw, now);
-        if let Err(error) = leaving_no_seed(|| self.holder.create_pending(&attempt)) {
+        if let Err(error) = self.makes_a_key() {
             return vec![Act::Show(Step::Failed(error.into()))];
         }
         let request = Members::from([
@@ -854,17 +923,15 @@ impl SignIn {
         if is_over(attempt.expires_at, now) {
             return self.ends(Step::Failed(Failure::HeldUp));
         }
-        let state = match verified(directory, account, self.seen_of(account)) {
-            Ok(state) => state,
-            Err(Unverified::Unreachable | Unverified::Closed) => return self.waits(now),
-            Err(Unverified::NotTrusted) => return self.ends(Step::Failed(Failure::NotTrusted)),
-            Err(Unverified::Newer) => return self.ends(Step::Failed(Failure::AccountNewer)),
+        let seen = self.seen_of(account);
+        let Verified { state, called, .. } = match vouched(directory, answer, &attempt.asks(), seen)
+        {
+            Ok(account) => account,
+            Err(None) => return self.waits(now),
+            Err(Some(why)) => return self.ends(Step::Failed(why)),
         };
-        if !is_signed_by(&state, answer, &attempt.asks()) {
-            return self.ends(Step::Failed(Failure::UnknownPasskey));
-        }
         // It has the key it had, where that is theirs and opens.
-        let had = self.known().filter(|_| self.seen_of(account).is_some());
+        let had = self.known().filter(|_| seen.is_some());
         let key = if let Some(key) = had {
             let _ = self.holder.destroy_pending();
             Ok(key)
@@ -877,11 +944,8 @@ impl SignIn {
             Ok(key) => key.kid(),
             Err(error) => return self.ends(Step::Failed(error.into())),
         };
-        let Directory::Answered { handle, .. } = directory else {
-            return Vec::new();
-        };
         let is_in = Act::SignedIn(*account);
-        vec![Act::Forget, self.is_in(&state, handle, key), is_in]
+        vec![Act::Forget, self.is_in(&state, called, key), is_in]
     }
 
     /// The head of `account`'s log as it was seen last, where this app is of it.
@@ -936,7 +1000,7 @@ impl SignIn {
             return Vec::new();
         };
         *again = Some(now.saturating_add(*wait));
-        *wait = (*wait * 2).min(LAST_RETRY_MS);
+        *wait = next_retry(*wait);
         let is_held_up = true;
         let is_news = !std::mem::replace(are_told, true);
         let shown = is_news.then_some(Act::Show(Step::SigningIn { is_held_up }));

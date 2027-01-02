@@ -127,6 +127,15 @@ const EVENTS: [Event; 24] = [
     Event::Unread,
 ];
 
+impl Event {
+    /// Whether it changes only how things are around them. An order that ends with one
+    /// comes to what it does without: nothing was written since, and all is well again as
+    /// they go on.
+    fn is_around_them(self) -> bool {
+        matches!(self, Self::Locks | Self::Silent | Self::Fails(_))
+    }
+}
+
 /// How it stands as it begins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Start {
@@ -290,15 +299,15 @@ fn is_of_this(page: &Json) -> bool {
 }
 
 impl<'a> World<'a> {
-    /// Where something is written they are at a thread, which takes its time.
+    /// Where they write something they are at a thread in truth, which takes its time.
     fn new(
         start: Start,
         has: &(Kept, FakeHolder),
-        has_threads: bool,
+        they_write: bool,
         starts: &'a mut Starts,
     ) -> Self {
-        let has_threads = has_threads && matches!(start, Start::SignedIn | Start::Asked);
-        let mut app = if has_threads {
+        let has_threads = matches!(start, Start::SignedIn | Start::Asked);
+        let mut app = if they_write && has_threads {
             kept()
         } else {
             started(&has.0, &has.1)
@@ -355,12 +364,38 @@ impl<'a> World<'a> {
         self.page["why"] == "unread"
     }
 
-    /// Does `event`, where it can be. Answers whether it could.
-    fn does(&mut self, event: Event) -> bool {
+    /// They had the time to read what is there, and heard all that came.
+    fn waits(&mut self) {
         let before = self.mind;
         self.app.pass(READ_MS);
         self.app.comes();
         self.hears(before);
+    }
+
+    /// Whether `event` can be now.
+    fn can_be(&self, event: Event) -> bool {
+        let is_signed_in = self.app.homes.is_signed_in();
+        let is_at_sign_in = self.page["page"] == "sign_in";
+        match event {
+            Event::SignsOut => is_signed_in,
+            Event::Out => self.page["page"] == "sign_out",
+            Event::Removes => self.offers_removal(),
+            Event::Cancels => !self.page.is_null(),
+            Event::ClosesWindow => self.app.homes.surface.instance().is_some(),
+            Event::SignsIn => is_at_sign_in,
+            Event::Begins => is_at_sign_in && !self.is_signing_in(),
+            Event::Returns => self.brings.is_some(),
+            Event::Writes => is_signed_in && self.has_threads,
+            _ => true,
+        }
+    }
+
+    /// Does `event`, where it can be. Answers whether it could.
+    fn does(&mut self, event: Event) -> bool {
+        self.waits();
+        if !self.can_be(event) {
+            return false;
+        }
         let before = self.mind;
         let is_theirs = self.page["page"] == "sign_out";
         let is_by_key = is_theirs || self.is_unread();
@@ -369,19 +404,16 @@ impl<'a> World<'a> {
         let mut ends = false;
         match event {
             Event::SignsOut => {
-                if !self.app.homes.is_signed_in() {
-                    return false;
-                }
                 // What they were told before was not of this.
                 self.mind.is_lost &= self.mind.is_out;
                 self.mind.is_out = true;
                 self.app.signs_out();
             }
-            Event::Out if is_theirs => {
+            Event::Out => {
                 self.mind.is_out = true;
                 self.app.submits(&answer("sign_out"));
             }
-            Event::Removes if self.offers_removal() => {
+            Event::Removes => {
                 self.mind.removal = Removal::Asked;
                 if is_theirs {
                     self.app.submits(&answer("remove"));
@@ -395,7 +427,7 @@ impl<'a> World<'a> {
                 let act = json!({"page": "sign_in", "act": {"cancel": {}}});
                 self.app.submits(&act);
             }
-            Event::Cancels if !self.page.is_null() => {
+            Event::Cancels => {
                 // The page stands until they hear what came of their last press.
                 let stays = self.app.homes.is_in_doubt();
                 if is_leaving && !stays {
@@ -403,7 +435,7 @@ impl<'a> World<'a> {
                 }
                 self.app.closes();
             }
-            Event::ClosesWindow if self.app.homes.surface.instance().is_some() => {
+            Event::ClosesWindow => {
                 let closes = self.app.closes_the_window();
                 if closes {
                     self.page = Json::Null;
@@ -412,18 +444,11 @@ impl<'a> World<'a> {
                     self.mind.is_out = false;
                 }
             }
-            Event::SignsIn if self.page["page"] == "sign_in" => self.signs_in(),
-            Event::Begins if self.page["page"] == "sign_in" && !self.is_signing_in() => {
-                self.begins();
-            }
-            Event::Returns if self.brings.is_some() => return self.starts_again_by(true),
+            Event::SignsIn => self.signs_in(),
+            Event::Begins => self.begins(),
+            Event::Returns => return self.starts_again_by(true),
             Event::Link => self.app.comes_back(LINK),
-            Event::Writes => {
-                if !self.app.homes.is_signed_in() || !self.has_threads {
-                    return false;
-                }
-                self.app.writes("something more");
-            }
+            Event::Writes => self.app.writes("something more"),
             Event::Quits => ends = self.app.quits().contains(&"quit".to_owned()),
             Event::Starts => return self.starts_again(),
             Event::AMinute => self.app.pass(ANSWERS_MS + READ_MS),
@@ -454,7 +479,6 @@ impl<'a> World<'a> {
                 self.is_shut = !self.is_shut;
                 self.app.shuts(self.is_shut);
             }
-            _ => return false,
         }
         // It ends by itself too where its last window is closed.
         ends |= self.app.comes().contains(&"quit".to_owned());
@@ -651,6 +675,9 @@ impl<'a> World<'a> {
                     if page["left"] == "signed_out" && is_in {
                         self.is_wrong("they are not out");
                     }
+                    if page["left"] == "signed_out" && disk.owed == Some(Owed::Removal) {
+                        self.is_wrong("more than that they are out");
+                    }
                     let is_asked_again = page["page"] == "sign_out";
                     if is_asked_again && self.mind.removal == Removal::Asked {
                         self.mind.removal = Removal::No;
@@ -844,7 +871,7 @@ fn everything_is_removed_where_the_key_does_not_open_and_nothing_answers_for_it(
 
 /// That they sign out needs no room, and where not even that can be kept they are told.
 #[test]
-fn whoever_signs_out_on_a_full_disk_is_out_at_the_next_start() {
+fn whoever_signs_out_is_out_at_the_next_start_or_told_that_they_are_not() {
     for is_stuck in [false, true] {
         let mut app = kept();
         app.folder.fails(Some(fails_by(is_stuck)));
@@ -909,6 +936,55 @@ fn whoever_stayed_and_signs_out_again_is_told_by_the_last_of_what_is_written() {
     app.closes();
     app.pass(30_000);
     assert_eq!(app.shown["page"], first_page("signed_out"));
+}
+
+/// That they are out says nothing of what the next start takes: as long as the disk may
+/// have it that everything goes, whoever signs out all the same hears that again, and that
+/// they are signed out once it is called off. Whoever stays hears that it is not kept.
+#[test]
+fn whoever_signs_out_while_a_removal_stands_is_told_so_there_too() {
+    for (signs_out, is_blind) in [(true, false), (true, true), (false, false)] {
+        let mut app = kept();
+        app.signs_out();
+        app.pass(READ_MS);
+        app.holder.lock(true);
+        app.folder.fails(Some(Fails {
+            is_blind,
+            ..once_more(Fails::STUCK)
+        }));
+        app.submits(&answer("remove"));
+        // Where nothing can be read either, nobody can say.
+        let stands = ["removal_stands", "removal_may_stand"][usize::from(is_blind)];
+        let stands = format!("say \"{stands}\"");
+        assert_eq!(app.did(), [stands.as_str()]);
+        app.pass(READ_MS);
+        if signs_out {
+            app.submits(&answer("sign_out"));
+            assert!(!app.homes.is_signed_in());
+            assert_eq!(app.shown["page"].get("left"), None);
+            assert_eq!(app.shown["page"]["step"], "start");
+            let did = app.did();
+            let says = |it: &&String| it.starts_with("say");
+            assert_eq!(did.iter().find(says), Some(&stands));
+            // Nobody comes in whom it would take along.
+            presses(&mut app, "start");
+            assert_eq!(app.did(), [stands.as_str()]);
+        } else {
+            app.closes();
+            assert_eq!(app.shown["page"]["notice"], "not_kept");
+            app.closes();
+        }
+        app.folder.fails(None);
+        app.pass(30_000);
+        assert_eq!(app.kept.as_ref().unwrap().owed, None);
+        if signs_out {
+            assert_eq!(app.shown["page"], first_page("signed_out"));
+        }
+        app.holder.lock(false);
+        app.starts_again();
+        assert_eq!(app.homes.is_signed_in(), !signs_out);
+        assert_eq!(app.keeps(), [("alice".to_owned(), true)]);
+    }
 }
 
 /// That nothing was removed is said once the next start removes nothing. Where that can't
@@ -1243,28 +1319,35 @@ fn the_page_of_a_removal_stands_until_the_disk_says_what_came_of_it() {
 fn in_every_order(start: Start) {
     const MANY: usize = 3;
     let (mut starts, mut wrong) = (Starts::default(), BTreeMap::new());
-    let has = start.has();
-    let (mut orders, mut tried) = (VecDeque::from([Vec::new()]), 0);
-    while let Some(before) = orders.pop_front() {
-        for event in EVENTS {
-            let mut events = before.clone();
-            events.push(event);
-            let has_threads = events.contains(&Event::Writes);
+    let (has, mut tried) = (start.has(), 0);
+    // Each that is gone on from, with what can be after it.
+    let mut orders = VecDeque::from([(Vec::new(), EVENTS.to_vec())]);
+    while let Some((before, next)) = orders.pop_front() {
+        for event in &next {
+            let events = [&before[..], &[*event]].concat();
+            let goes_on = events.len() < MANY;
+            if event.is_around_them() {
+                orders.extend(goes_on.then(|| (events, next.clone())));
+                continue;
+            }
+            let they_write = events.contains(&Event::Writes);
             let order = Order { start, events };
-            let mut world = World::new(start, &has, has_threads, &mut starts);
-            // Where one of them can't be done, no more of it is tried.
+            let mut world = World::new(start, &has, they_write, &mut starts);
             if !order.events.iter().all(|event| world.does(*event)) {
                 continue;
             }
             tried += 1;
+            let mut can_be = EVENTS.to_vec();
+            if goes_on {
+                world.waits();
+                can_be.retain(|event| world.can_be(*event));
+            }
             world.gets_out();
-            match world.wrong {
-                Some(why) => {
-                    let (_, many) = wrong.entry(why).or_insert_with(|| (order.to_string(), 0));
-                    *many += 1;
-                }
-                None if order.events.len() < MANY => orders.push_back(order.events.clone()),
-                None => {}
+            if let Some(why) = world.wrong {
+                let (_, many) = wrong.entry(why).or_insert_with(|| (order.to_string(), 0));
+                *many += 1;
+            } else if goes_on {
+                orders.push_back((order.events.clone(), can_be));
             }
         }
     }

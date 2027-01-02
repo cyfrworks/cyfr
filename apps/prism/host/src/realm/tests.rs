@@ -20,7 +20,7 @@ use crate::oauth::Handed;
 use crate::outside::{Clock as _, Draw, Millis};
 use crate::passkeys::{Make, Ungiven};
 use crate::routes::Route;
-use crate::signin::{ATTEMPT_MS, Attempt, Called, Directory};
+use crate::signin::{ATTEMPT_MS, Called, Directory};
 use crate::store::Store;
 use crate::system::GUARD_MS;
 use crate::system::menu::Choice;
@@ -2695,16 +2695,9 @@ fn a_locked_keyring_is_named_in_the_list_and_asked_again_from_it() {
     assert_eq!(app.did(), ["say \"key_locked\""]);
     assert_eq!(app.holder.asked(), 1, "the press that adds asks for it");
     app.holder.lock(true);
-    let attempt = Attempt {
-        id: AttemptId::draw(&FakeDraw::default()),
-        expires_at: 1,
-    };
-    assert_eq!(
-        app.holder.create_pending(&attempt),
-        Err(HolderError::Locked)
-    );
+    assert_eq!(app.holder.create_pending(), Err(HolderError::Locked));
     app.submits(&json!({"page": "homes", "act": {"unlock": {}}}));
-    assert!(app.holder.create_pending(&attempt).is_ok(), "it was asked");
+    assert!(app.holder.create_pending().is_ok(), "it was asked");
     assert_eq!(app.holder.asked(), 2);
     assert_eq!(app.shown["page"]["page"], "homes", "the list stands");
     assert_eq!(app.shown["page"]["homes"][0]["state"], "key_locked");
@@ -2883,16 +2876,9 @@ fn a_keyring_that_is_locked_is_no_locked_device() {
     let told = app.told();
     let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
     assert_eq!(home["home"]["state"], "key_locked");
-    let attempt = Attempt {
-        id: AttemptId::draw(&FakeDraw::default()),
-        expires_at: 1,
-    };
-    assert_eq!(
-        app.holder.create_pending(&attempt),
-        Err(HolderError::Locked)
-    );
+    assert_eq!(app.holder.create_pending(), Err(HolderError::Locked));
     app.homes.keys().asks_to_open();
-    assert!(app.holder.create_pending(&attempt).is_ok());
+    assert!(app.holder.create_pending().is_ok());
 }
 
 #[test]

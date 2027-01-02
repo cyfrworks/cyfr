@@ -66,7 +66,7 @@ use crate::signin::ATTEMPT_MS;
 use crate::sync::{Older, State};
 use crate::system::page::{Going, HomeRow, MAX_NAME_CHARS, Note, Notice, Page, Passkey};
 use crate::way::{Astray, To, Way};
-use crate::wire::Text;
+use crate::wire::{Private, Text};
 
 /// A home that is gone to for the page of this number.
 pub(super) struct Adding {
@@ -298,8 +298,8 @@ impl Homes {
     }
 
     /// The device has a key to go there by, where nobody is signed in.
-    fn comes_first(&mut self, now: Now) -> Result<(), prima::GateRejection> {
-        let came = self.sign_in.comes_by_a_home(&*self.draw, now.wall);
+    fn comes_first(&mut self) -> Result<(), prima::GateRejection> {
+        let came = self.sign_in.comes_by_a_home();
         self.keys.follow(&self.sign_in);
         came.map_err(|_| {
             not_added(
@@ -432,7 +432,7 @@ impl Homes {
             None => Way::parse(pasted),
         };
         let way = match way {
-            Ok(way) if self.keys.is_unlocked() => match self.comes_first(now) {
+            Ok(way) if self.keys.is_unlocked() => match self.comes_first() {
                 Ok(()) => Ok(way),
                 Err(why_not) => {
                     let shown = self.surface.finish(page, why_not, now.steady);
@@ -532,7 +532,7 @@ impl Homes {
             return;
         }
         self.offered = Some(Offered {
-            link: link.to_owned(),
+            link: Private::of(link),
             at: now.wall,
         });
         if !self.is_signed_in() && (is_busy || !self.may_come_first()) {
