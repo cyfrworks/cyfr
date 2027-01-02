@@ -26,7 +26,6 @@ mod channels;
 mod consumers;
 mod custody;
 mod deck;
-pub mod device;
 mod devices;
 mod door;
 mod entropy;
@@ -70,6 +69,9 @@ mod tally;
 #[cfg(feature = "testkit")]
 pub mod testing;
 mod vault;
+#[cfg(test)]
+#[path = "../tests/vectors/mod.rs"]
+mod vectors;
 mod ways;
 mod whose;
 mod witness;

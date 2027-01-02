@@ -6,12 +6,14 @@
 //!
 //! `CYFR-` and 112 symbols in 14 groups of 8 spell 70 bytes in Crockford's
 //! base32: the hash the account's identifier is, the recovery secret, and a
-//! check of both.
+//! check of both. The secret is the seed of the account's recovery key, and
+//! nothing of it is left behind once a code is read or written
+//! (`secret::leaving_nothing`).
 
-use prima::b64;
-use prima::digest::{Digest, encode_hex};
-use prima::identity::Identifier;
-use prima::secret::{Secret, eq_ct, from_wire};
+use crate::b64;
+use crate::digest::{Digest, encode_hex};
+use crate::identity::Identifier;
+use crate::secret::{Secret, eq_ct, from_wire, leaving_nothing};
 
 /// What the check is computed under.
 pub const PROTOCOL: &str = "cyfr-recovery-code/v1";
@@ -110,7 +112,11 @@ fn spelled(text: &str) -> Option<[u8; BYTES]> {
 impl Recovery {
     /// The account and the secret `text` spells.
     pub fn read(text: &str) -> Result<Self, Unread> {
-        let mut bytes = spelled(text).ok_or(Unread::NotACode)?;
+        leaving_nothing(|| Self::spelled_by(text))
+    }
+
+    fn spelled_by(text: &str) -> Result<Self, Unread> {
+        let bytes = spelled(text).ok_or(Unread::NotACode)?;
         let (named, given) = bytes.split_at(HASH_BYTES + SECRET_BYTES);
         let is_whole = eq_ct(&check(named), given);
         let mut secret = [0; SECRET_BYTES];
@@ -121,8 +127,6 @@ impl Recovery {
                 .ok_or(Unread::NotACode)?,
             secret: Secret::new(secret),
         };
-        drop(from_wire(&mut secret));
-        drop(from_wire(&mut bytes));
         if is_whole {
             Ok(read)
         } else {
@@ -133,6 +137,10 @@ impl Recovery {
 
 /// The code of `identifier` and `secret`, in the one form it is shown in.
 pub fn compose(identifier: &Identifier, secret: &[u8; SECRET_BYTES]) -> Secret<String> {
+    leaving_nothing(|| spells(identifier, secret))
+}
+
+fn spells(identifier: &Identifier, secret: &[u8; SECRET_BYTES]) -> Secret<String> {
     let mut bytes = [0_u8; BYTES];
     let hash = b64::decode_url(&identifier.user_id()).unwrap_or_default();
     for (byte, given) in bytes.iter_mut().zip(hash.iter().chain(secret)) {
@@ -152,6 +160,79 @@ pub fn compose(identifier: &Identifier, secret: &[u8; SECRET_BYTES]) -> Secret<S
         let value = u16::from_be_bytes([bytes[byte], next]) >> (11 - first) & 31;
         code.push(char::from(ALPHABET[usize::from(value)]));
     }
-    drop(from_wire(&mut bytes));
     Secret::new(code)
+}
+
+/// `recovery_code.json`.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{text, vectors};
+
+    type Json = serde_json::Value;
+
+    fn bytes<const N: usize>(json: &Json) -> [u8; N] {
+        b64::decode_url(text(json)).unwrap().try_into().unwrap()
+    }
+
+    /// Holds what `read` says to a valid `case`.
+    fn is_of(read: &Recovery, case: &Json) {
+        assert_eq!(read.identifier.to_string(), text(&case["identifier"]));
+        let secret = Secret::new(bytes::<32>(&case["secret"]));
+        assert!(read.secret.eq_ct(&secret), "{}", case["name"]);
+    }
+
+    #[test]
+    fn a_code_spells_an_account_and_its_secret() {
+        let vectors = vectors("recovery_code");
+        vectors.assert_sections(&["protocol", "valid", "spellings", "refused"], &[]);
+        assert_eq!(vectors.section("protocol"), PROTOCOL);
+        let valid = vectors.cases("valid");
+        assert_eq!(valid.len(), 4);
+        for case in valid {
+            let read = Recovery::read(text(&case["code"])).unwrap();
+            is_of(&read, case);
+            let said = format!("{read:?}");
+            assert!(!said.contains(text(&case["secret"])), "{said}");
+            let identifier = Identifier::parse(text(&case["identifier"])).unwrap();
+            let composed = compose(&identifier, &bytes(&case["secret"]));
+            assert_eq!(composed.expose_secret(), text(&case["code"]));
+            // The whole of it was made in the room it was given.
+            assert_eq!(composed.expose_secret().capacity(), 130);
+        }
+
+        let spellings = vectors.cases("spellings");
+        assert_eq!(spellings.len(), 9);
+        for case in spellings {
+            let read = Recovery::read(text(&case["text"]));
+            let read = read.unwrap_or_else(|why| panic!("{}: {why:?}", case["name"]));
+            let whole = valid.iter().find(|valid| valid["code"] == case["code"]);
+            is_of(&read, whole.unwrap());
+        }
+    }
+
+    #[test]
+    fn what_is_no_code_is_refused() {
+        let vectors = vectors("recovery_code");
+        let refused = vectors.cases("refused");
+        assert_eq!(refused.len(), 9);
+        for case in refused {
+            let why = Recovery::read(text(&case["text"])).unwrap_err();
+            assert_eq!(why.name(), text(&case["error"]), "{}", case["name"]);
+        }
+        for text in ["", "CYFR", "cyfr-", "é"] {
+            assert_eq!(Recovery::read(text).unwrap_err().name(), "not_a_code");
+        }
+    }
+
+    #[test]
+    fn any_one_symbol_changed_is_a_typo() {
+        let vectors = vectors("recovery_code");
+        let code = text(&vectors.cases("valid")[0]["code"]);
+        for (at, was) in code.char_indices().skip(5).filter(|(_, it)| *it != '-') {
+            let other = if was == '7' { "8" } else { "7" };
+            let changed = format!("{}{other}{}", &code[..at], &code[at + 1..]);
+            assert_eq!(Recovery::read(&changed).unwrap_err().name(), "typo", "{at}");
+        }
+    }
 }
