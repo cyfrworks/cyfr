@@ -54,7 +54,8 @@ async function hello({ desk, hand, password }) {
     callsOff: () => hand("presses", ASKS, "button", "Cancel"),
     /** Says to the system's own question that it is them. Windows takes a PIN with its last figure. */
     async isThere() {
-      await until("the system's question", isAsked);
+      // It is there a moment before it is in front, and until then what they type goes to another's window.
+      await until("the system's question in front", async () => (await desk.before()).front.startsWith(`${ASKS}:`));
       await wait(1000);
       await desk.picture("is-it-you");
       await hand("writes", pin);
@@ -100,9 +101,8 @@ const WINDOWS = {
     await run("taskkill", ["/f", "/im", "WWAHost.exe"], { check: false });
     // OneDrive sets itself up in a new computer's first minutes, and a window of
     // its has the front for a moment then. The app takes no press right after
-    // another program's had it, so none of it runs here.
+    // another program's had it, so it does not run here.
     await rules("HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive", "DisableFileSyncNGSC");
-    for (const its of ["OneDriveSetup.exe", "OneDrive.exe"]) await run("taskkill", ["/f", "/im", its], { check: false });
     await rules("HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HideFirstRunExperience");
     // GitHub's own agent asks after Windows' Linux every half a minute, which has
     // a window come up on arm64. What is started in its place is a program of
