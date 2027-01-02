@@ -18,6 +18,10 @@
 //   ["unheld"]     of each page's process of the app's, what does not hold it
 //   ["before"]     whose window is in front, and whose lies where the mouse is,
 //                  each with what it is called
+//   ["presses", PROGRAM, ROLE, NAME, WINDOW]
+//                  presses it in the window that is called WINDOW, and in no other
+//   ["lies", PROGRAM, ROLE, NAME]
+//                  whether it is in the window in front, with nothing over it
 //   ["focused"]    what the thing is called that has the keyboard
 //   ["is read"]    whether a screen reader says that it reads to them
 //
@@ -87,8 +91,8 @@ static class Hand
         }
     }
 
-    /// Everything of `name` that is showing, each before what it holds.
-    static List<Thing> Things(string name)
+    /// Everything of `name` that is showing, each before what it holds: of its windows that are called `called`, where that is said.
+    static List<Thing> Things(string name, string? called = null)
     {
         var found = new List<Thing>();
         var asks = new CacheRequest { TreeScope = TreeScope.Subtree, TreeFilter = Automation.ControlViewCondition, AutomationElementMode = AutomationElementMode.None };
@@ -113,7 +117,7 @@ static class Hand
             for (var again = true; again;)
             {
                 again = false;
-                try { if (programs.Contains(window.Current.ProcessId)) Looks(window.GetUpdatedCache(asks), ""); }
+                try { if (programs.Contains(window.Current.ProcessId) && (called is null || window.Current.Name == called)) Looks(window.GetUpdatedCache(asks), ""); }
                 catch (Exception why) when (why is ElementNotAvailableException or COMException) { }
                 // What Windows' own reader comes to where the window changed as it was read.
                 catch (IndexOutOfRangeException) { again = true; Thread.Sleep(20); }
@@ -194,13 +198,13 @@ static class Hand
         }
     }
 
-    static void Presses(string name, string role, string called)
+    static void Presses(string name, string role, string called, string? window = null)
     {
         // What unfolds by a press is a button to Windows.
         if (role == "summary") role = "button";
         // A field's name goes on with what stands in it, and so does one that is told with … at its end.
         var goesOn = role == "entry" || called.EndsWith('…');
-        var at = Until($"the {role} \"{called}\" of {name}", () => Things(name).Find(it => it.Role == role && (it.Text == called || goesOn && it.Text.StartsWith(called.TrimEnd('…')))));
+        var at = Until($"the {role} \"{called}\" of {name}", () => Things(name, window).Find(it => it.Role == role && (it.Text == called || goesOn && it.Text.StartsWith(called.TrimEnd('…')))));
         Press(at.X, at.Y);
     }
 
@@ -265,6 +269,19 @@ static class Hand
     [DllImport("user32.dll")] static extern bool GetCursorPos(out Point at);
     [DllImport("user32.dll")] static extern nint WindowFromPoint(Point at);
     struct Point { public int X, Y; }
+
+    /// Whether a press in the middle of it would come to it, as it stands on the screen now.
+    static bool Lies(string name, string role, string called)
+    {
+        var its = Until($"the {role} \"{called}\" of {name}", () => Things(name).Find(it => it.Role == role && it.Text == called));
+        var window = GetAncestor(WindowFromPoint(new() { X = its.X, Y = its.Y }), 2);
+        GetWindowThreadProcessId(window, out var id);
+        if (window != GetForegroundWindow() || !Programs(name).Contains(id)) return false;
+        var kind = Roles.First(it => it.Value == role).Key;
+        for (var at = AutomationElement.FromPoint(new(its.X, its.Y)); at is not null; at = TreeWalker.ControlViewWalker.GetParent(at))
+            if (at.Current.ControlType == kind && at.Current.Name == called) return true;
+        return false;
+    }
 
     static object Before()
     {
@@ -414,7 +431,8 @@ static class Hand
         {
             case "shows": return Shows(rest[0]);
             case "sees": Until($"\"{rest[1]}\" in {rest[0]}", () => Things(rest[0]).Exists(it => it.Text.Contains(rest[1])) ? "it" : null); break;
-            case "presses": Presses(rest[0], rest[1], rest[2]); break;
+            case "presses": Presses(rest[0], rest[1], rest[2], rest.ElementAtOrDefault(3)); break;
+            case "lies": return Lies(rest[0], rest[1], rest[2]);
             case "acts": return Acts(rest[0], rest[1], rest[2]);
             case "types": Presses(rest[0], rest[1], rest[2]); Writes(rest[3]); break;
             case "measures":
