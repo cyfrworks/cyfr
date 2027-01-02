@@ -1307,8 +1307,6 @@ mod tests {
                 "pinned_urls",
                 "urls",
                 "domain_bytes",
-                "method_bytes",
-                "upcase_special",
                 "connect_timeout_ms",
                 // Calls whose arguments nothing here reads, and what the owner
                 // of runs decides of those it does.

@@ -440,11 +440,9 @@ fn every_section_is_somebody_s() {
             "frame_body_bytes",
             "frame_splits",
             "host_headers",
-            "method_bytes",
             "pin_answer_refusals",
             "pin_expiry",
             "request_sizes",
-            "upcase_special",
             "urls",
         ],
     );
