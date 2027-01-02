@@ -17,7 +17,7 @@ use prima::locus::authority::{Egress, Limits, parse_duration};
 use prima::placement::Placement;
 use prima::{Class, EntryRef, OpName, Reason, Refusal, jcs};
 
-use crate::{defaults, shape};
+use crate::defaults;
 
 /// The most bytes a manifest spans.
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
@@ -38,12 +38,6 @@ const MAX_TEXT_BYTES: usize = 2_048;
 const MAX_NAME_BYTES: usize = 64;
 /// A function's canonical name.
 const MAX_FUNCTION_BYTES: usize = 512;
-/// The streams or the widgets one canvas names, and the fields of a widget.
-const MAX_CANVAS_NAMES: usize = 32;
-const MAX_FIELDS: usize = 16;
-const MAX_WINDOW: u64 = 16_384;
-/// The most characters a preference that is a text may ask for.
-const MAX_PREFERENCE_CHARS: u64 = 256;
 
 /// What says how something runs, which no scroll does by itself: what a pack
 /// is given is said nowhere in it.
@@ -58,10 +52,6 @@ const OF_WHAT_RUNS: [&str; 7] = [
 ];
 
 const STORAGE: [&str; 6] = ["read", "write", "append", "list", "delete", "exists"];
-/// What a canvas may do to a card of its thread.
-const ACTS: [&str; 4] = ["answer.words", "dismiss", "change.words", "change.params"];
-/// Where the cards an act is on are read from.
-const CARDS: &str = "cards.changes";
 
 const INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -444,7 +434,11 @@ fn page(value: &Value) -> Result<Page, Refusal> {
         let said = reading.may(name).map(|it| text(it, MAX_TEXT_BYTES));
         said.transpose()?;
     }
-    reading.may("window").map(window).transpose()?;
+    // What a page asked of whoever showed it: CYFR shows none, and holds neither to
+    // anything.
+    for name in ["canvas", "window"] {
+        reading.may(name);
+    }
     let tool = match reading.may("build") {
         Some(build) => {
             let mut build = Reading::of(build)?;
@@ -454,7 +448,6 @@ fn page(value: &Value) -> Result<Page, Refusal> {
         }
         None => None,
     };
-    reading.may("canvas").map(canvas).transpose()?;
     reading.done()?;
     let known = is_page_path(entry) && tool.as_deref().is_none_or(is_word);
     let page = Page {
@@ -462,109 +455,6 @@ fn page(value: &Value) -> Result<Page, Refusal> {
         tool,
     };
     known.then_some(page).ok_or(INVALID)
-}
-
-/// How large a tincture asks its window to be.
-fn window(value: &Value) -> Result<(), Refusal> {
-    let mut reading = Reading::of(value)?;
-    for side in ["width", "height"] {
-        let size = reading.may(side).map(|size| count(size, MAX_WINDOW));
-        size.transpose()?;
-    }
-    let resizable = reading.may("resizable");
-    resizable
-        .map(|it| it.as_bool().ok_or(INVALID))
-        .transpose()?;
-    reading.done()
-}
-
-/// Two or more words with dots between: a stream's name.
-fn is_stream(name: &str) -> bool {
-    name.contains('.') && name.len() <= 128 && name.split('.').all(is_word)
-}
-
-/// What makes a tincture a canvas: the streams it draws of its thread, what
-/// it may do to a card there, and what it keeps for its person.
-fn canvas(value: &Value) -> Result<(), Refusal> {
-    let mut reading = Reading::of(value)?;
-    let mut list = |name| match reading.may(name) {
-        Some(value) => texts(value, 128).and_then(|items| {
-            let bounded = items.len() <= MAX_CANVAS_NAMES && distinct(&items);
-            bounded.then_some(items).ok_or(INVALID)
-        }),
-        None => Ok(Vec::new()),
-    };
-    let (data, acts) = (list("data")?, list("acts")?);
-    if let Some(params) = reading.may("params") {
-        shape::normal(params).map_err(|_| INVALID)?;
-    }
-    reading.may("prefs").map(prefs).transpose()?;
-    if let Some(chrome) = reading.may("chrome") {
-        let path = text(chrome, 256)?;
-        if !is_page_path(path) || !path.ends_with(".css") {
-            return Err(INVALID);
-        }
-    }
-    reading.done()?;
-    let known = data.iter().all(|it| is_stream(it))
-        && acts.iter().all(|it| ACTS.contains(&&**it))
-        // An act is on a card the canvas was shown.
-        && (acts.is_empty() || data.iter().any(|it| it == CARDS));
-    known.then_some(()).ok_or(INVALID)
-}
-
-/// What a canvas keeps for its person: for each widget, and for itself, the
-/// fields it has and what each may be.
-fn prefs(value: &Value) -> Result<(), Refusal> {
-    let mut reading = Reading::of(value)?;
-    if let Some(widgets) = reading.may("widgets") {
-        let widgets = widgets
-            .as_object()
-            .filter(|it| it.len() <= MAX_CANVAS_NAMES);
-        for (name, widget) in widgets.ok_or(INVALID)?.iter() {
-            let fields = fields(widget)?;
-            // Whether it is shown and where is every widget's.
-            if !is_need(name) || ["on", "rect"].iter().any(|it| fields.contains(it)) {
-                return Err(INVALID);
-            }
-        }
-    }
-    if let Some(own) = reading.may("canvas") {
-        fields(own)?;
-    }
-    reading.done()
-}
-
-/// The names of the fields a part of a canvas's preferences has.
-fn fields(value: &Value) -> Result<Vec<&str>, Refusal> {
-    let mut reading = Reading::of(value)?;
-    let held = reading.may("fields");
-    reading.done()?;
-    let Some(held) = held else {
-        return Ok(Vec::new());
-    };
-    let held = held.as_object().filter(|it| it.len() <= MAX_FIELDS);
-    let held = held.ok_or(INVALID)?;
-    for (name, field) in held.iter() {
-        text(&name.into(), MAX_NAME_BYTES)?;
-        // A shape says each of these, and more than a preference may be.
-        shape::normal(field).map_err(|_| INVALID)?;
-        let mut reading = Reading::of(field)?;
-        match reading.need("type")?.as_text().ok_or(INVALID)? {
-            "boolean" | "integer" => {}
-            "string" => {
-                let most = reading.may("max");
-                most.map(|max| count(max, MAX_PREFERENCE_CHARS))
-                    .transpose()?;
-            }
-            "enum" => {
-                texts(reading.need("values")?, MAX_TEXT_BYTES)?;
-            }
-            _ => return Err(INVALID),
-        }
-        reading.done()?;
-    }
-    Ok(held.names().collect())
 }
 
 impl Manifest {
@@ -902,30 +792,14 @@ mod tests {
     }
 
     #[test]
-    fn a_canvas_acts_on_the_cards_it_was_shown() {
-        let canvas = |canvas: &str| {
-            let page = format!(r#","tincture":{{"entry":"index.html","canvas":{canvas}}}"#);
+    fn what_a_page_asked_of_whoever_showed_it_is_held_to_nothing() {
+        let page = |more: &str| {
+            let page = format!(r#","tincture":{{"entry":"index.html"{more}}}"#);
             read("t:local.a:1.0.0", &format!("{SMALL}{page}}}"))
         };
-        let whole = canvas(
-            r#"{"data":["cards.changes"],"acts":["dismiss"],"chrome":"chrome.css",
-                "params":{"type":"object","fields":{}},
-                "prefs":{"widgets":{"runs":{"fields":{"wide":{"type":"boolean"}}}}}}"#,
-        );
-        assert!(whole.unwrap().page.is_some());
-        for wrong in [
-            r#"{"acts":["dismiss"]}"#,
-            r#"{"data":["cards.changes"],"acts":["erase"]}"#,
-            r#"{"data":["cards"]}"#,
-            r#"{"data":["a.b","a.b"]}"#,
-            r#"{"feeds":["f"]}"#,
-            r#"{"chrome":"../chrome.css"}"#,
-            r#"{"params":{"type":"card"}}"#,
-            r#"{"prefs":{"widgets":{"runs":{"fields":{"on":{"type":"boolean"}}}}}}"#,
-            r#"{"prefs":{"canvas":{"fields":{"at":{"type":"time"}}}}}"#,
-        ] {
-            assert!(canvas(wrong).is_err(), "{wrong}");
-        }
+        let asked = r#","canvas":{"acts":["dismiss"]},"window":"wide""#;
+        assert_eq!(page(asked).unwrap().page.unwrap().entry, "index.html");
+        assert!(page(r#","more":1"#).is_err());
     }
 
     #[test]

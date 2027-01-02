@@ -36,7 +36,6 @@ mod registry;
 mod rows;
 mod scroll;
 mod seed;
-mod shape;
 mod sources;
 mod started;
 mod tables;

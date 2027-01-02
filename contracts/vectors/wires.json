@@ -26,7 +26,7 @@
       "program_logins": ["crates/opus", "web/prism/app", "web/prism/kernel"]
     }},
     {"pins": "Entries, reagents and pages", "awaited_by": ["crates/aqua", "crates/aqua-core", "crates/compendium", "crates/prima"], "files": {
-      "canvas_shape": ["crates/compendium", "crates/opus"],
+      "canvas_shape": ["crates/opus"],
       "tiles_stream": ["crates/aqua"],
       "entry_refs": ["contracts/gen", "crates/prima"],
       "feed": ["crates/opus"],
