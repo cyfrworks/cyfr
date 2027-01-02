@@ -27,6 +27,7 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
+	"github.com/cyfr/codex/internal/prompt"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -287,7 +288,8 @@ func (p passwordRefused) Error() string {
 // sentence before its prompt says whose, naming Ubuntu only where it is
 // Ubuntu 26.04, and sudo asks on this terminal before any command runs
 // (passwordRefused). With no terminal for sudo to ask at, nothing is
-// announced and the step refuses at once. The caller forgets sudo's
+// announced and the step refuses at once, and so it does where nothing may be
+// asked (prompt.IsForbidden). The caller forgets sudo's
 // login (machine.forget).
 func unlockSudo(out io.Writer, again string) error {
 	return sudoLogin(out, again, false)
@@ -332,6 +334,9 @@ func interruptedStep(sentence, again string) error {
 func sudoLogin(out io.Writer, again string, stoppable bool) error {
 	if machine.passwordless() {
 		return nil
+	}
+	if prompt.IsForbidden(flagNoInteractive) {
+		return fmt.Errorf("sudo needs your password, and --no-interactive or CYFR_NO_INTERACTIVE lets nothing be asked, so nothing was changed. Run `%s` without it", again)
 	}
 	if !machine.terminal() {
 		return sudoNeedsATerminal(again)

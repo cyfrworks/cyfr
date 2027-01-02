@@ -624,6 +624,22 @@ func TestUninstallChecksTheAccountAndThePasswordFirst(t *testing.T) {
 			t.Errorf("sudo asked %d times; printed:\n%s\nwant:\n%s", s.authenticated, out, want)
 		}
 	})
+	// Where nothing may be asked no password is either, though sudo would find
+	// a terminal to ask at.
+	t.Run("nothing may be asked", func(t *testing.T) {
+		s := newUninstallScenario(t)
+		s.asks = true
+		t.Setenv("CYFR_NO_INTERACTIVE", "1")
+		before := listing(t, s.dir)
+		out, err := s.run(true)
+		if err == nil || err.Error() != "sudo needs your password, and --no-interactive or CYFR_NO_INTERACTIVE lets nothing be asked, so nothing was changed. Run `cyfr uninstall` without it" {
+			t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
+		}
+		if s.authenticated != 0 {
+			t.Errorf("sudo asked %d times", s.authenticated)
+		}
+		s.nothingRemoved(before)
+	})
 	// With --yes, no terminal and sudo needing a password, nothing is
 	// announced and nothing removed: the uninstall is to run at a terminal.
 	t.Run("no terminal", func(t *testing.T) {
