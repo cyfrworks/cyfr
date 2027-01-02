@@ -582,9 +582,11 @@ fn a_passkey_of_another_account_is_told_to_no_home() {
     app.presses_confirm();
     let request = app.page_opened();
     let heard = app.carol().texts.len();
+    app.goes_to_browser();
     app.did();
     app.comes_back(&link_of(&FakeLog::new(2).lets_in(&request)));
     assert_eq!(app.passkey(), json!({"other_account": {}}));
+    assert_eq!(app.called, [Some(Calls::Word)], "they may be there yet");
     assert_eq!(app.did(), [""; 0], "whose it is says enough");
     assert_eq!(app.carol().texts.len(), heard);
     // The next press asks anew.
