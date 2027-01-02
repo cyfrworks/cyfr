@@ -44,6 +44,8 @@ pub const EPOCH: WallTime = WallTime(1_789_305_249_602);
 pub const MARK: u64 = 64 * 1024;
 /// How much of what its reserve gives back is for taking authority away alone.
 pub const KEPT: u64 = MARK / 2;
+/// The most that one write takes of it after a look at the disk.
+pub const WRITE: u64 = MARK / 8;
 
 /// A machine whose clocks a test moves by hand, and whose disk it fills.
 #[derive(Clone)]
@@ -168,7 +170,7 @@ fn terms<'d>(clock: &Clock, floor: Option<Mark>, domains: &'d [DomainSpec]) -> T
             mark: MARK,
             reserve: MARK,
             kept: KEPT,
-            write: MARK / 8,
+            write: WRITE,
         },
         serves: true,
         replica: None,

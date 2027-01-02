@@ -335,11 +335,12 @@ pub(crate) async fn taken(store: &Store, bot: EntryId) -> Result<Option<String>,
     taken.await
 }
 
-/// Keeps that the queue of `bot` was taken up to `offset`. It writes over the one
-/// before, and so it is done though the disk is nearly full: what was taken there,
-/// a no to a card, would come again and again otherwise.
+/// Keeps that the queue of `bot` was taken up to `offset`. It is written as a no to
+/// a card is, however full the disk: that no would come again and again otherwise,
+/// and whatever is pressed after it would wait behind it. It is a few bytes in the
+/// place of those before.
 pub(crate) async fn takes(store: &Store, bot: EntryId, offset: String) -> Result<(), StoreError> {
-    let takes = store.write(Lane::Room, move |tx| {
+    let takes = store.write(Lane::Control, move |tx| {
         let (rows, bot) = (tx.home::<EmissaryTables>(), bot.to_string());
         let params = [("bot", Value::Text(&bot)), ("offset", Value::Text(&offset))];
         if rows.run(TAKES, params)?.0 == 0 {
@@ -612,13 +613,14 @@ pub(crate) async fn owed(
 }
 
 /// Drops all that is kept of `cards`, which wait no more, for the chat of
-/// `channel`.
+/// `channel`. It goes with the no to them, however full the disk: a chat is shown no
+/// card before those that are over are forgotten.
 pub(crate) async fn forget_cards(
     store: &Store,
     channel: StandingId,
     cards: Vec<CardId>,
 ) -> Result<(), StoreError> {
-    let forgotten = store.write(Lane::Normal, move |tx| {
+    let forgotten = store.write(Lane::Control, move |tx| {
         let (rows, channel) = (tx.home::<EmissaryTables>(), channel.to_string());
         for card in cards {
             let (name, seq) = What::Card(card).named()?;

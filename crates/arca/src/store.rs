@@ -144,12 +144,12 @@ pub enum OpenError {
 /// Which of the writer's queues a transaction waits in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lane {
-    /// Shutdown, a declared restore, and whatever only takes authority away:
+    /// Shutdown, a declared restore, and whatever only takes authority away, with
+    /// the few bytes that keep it from being asked for again:
     /// before the others, and done though the disk is nearly full
     /// (`ReserveState::Depleted`). The lease's renewal waits for none of it.
     Control,
-    /// What gives room back, or takes none since it writes over what is there, and
-    /// takes no authority away. It waits among
+    /// What gives room back and takes no authority away. It waits among
     /// everything else, and is done though the reserve is depleted for as long as
     /// what is kept of it for the first lane is untouched (`Marks::kept`): what is
     /// deleted may free nothing before later.
