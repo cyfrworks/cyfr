@@ -1027,7 +1027,7 @@ test("whoever is let in may be made an administrator or removed, and what whoeve
   only(0, /One-to-one threads with them close, for you too\. What they kept here stays, and nobody can open it\.$/, await presses(0, deny));
   only(1, /deleted for good/, await presses(1, erase));
   // Of somebody who left nothing here, nothing is said to stay.
-  only(5, /^They can no longer sign in\. Nothing of theirs is kept here but what they said in shared threads\.$/, await presses(5, deny));
+  only(5, /^They can no longer sign in\. What they had here was erased\.$/, await presses(5, deny));
 });
 
 /** A home with this page's person and Bob, whom its door lets in or not, as the home answers it. */

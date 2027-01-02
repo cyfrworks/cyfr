@@ -51,11 +51,11 @@ function stands({ admitted, state }: Member): HTMLElement[] {
 /** What would come of removing somebody, by what the home has of them. */
 const REMOVES_YOU = "You are signed out everywhere. Your shares and schedules stop, and what others shared with you by name ends for good. You leave every shared thread, and your one-to-one threads close. Your threads, files, memory and credentials stay locked until an administrator allows you again.";
 /** What is left of somebody whose athanor was erased, or who never had one. */
-const NOTHING_KEPT = "Nothing of theirs is kept here but what they said in shared threads.";
-const REMOVES_NOTHING = `They can no longer sign in. ${NOTHING_KEPT}`;
+const ERASED = "What they had here was erased.";
+const REMOVES_NOTHING = `They can no longer sign in. ${ERASED}`;
 const KEEPS_OUT = "They can’t come in, even with an invitation.";
 /** What came of that, by how the home says they stand after it. */
-const REMOVED = { live: "", archived: "What they had here stays locked until you allow them again.", purging: "What they had here is being erased.", erased: NOTHING_KEPT };
+const REMOVED = { live: "", archived: "What they had here stays locked until you allow them again.", purging: "What they had here is being erased.", erased: ERASED };
 /** What is said of somebody who was removed, by the `name` they have on the page and by how they stand `now`. That is not known where what was read of the list has them no more. */
 const wasRemoved = (name: string, now: Member | undefined) => `${name} was removed. ${now && !now.admitted ? REMOVED[now.state] : ""}`.trim();
 
