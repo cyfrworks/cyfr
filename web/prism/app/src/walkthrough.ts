@@ -30,6 +30,7 @@
 import { aquaFace } from "../../shared/src/aqua.ts";
 import { button, el, focuses } from "./dom.ts";
 import { inviter, keySays } from "./first.ts";
+import { FREE, FREE_WAY } from "./welcome.ts";
 import { AROUND, showsAroundBy } from "./help.ts";
 import type { Program } from "./gen/program.ts";
 import { type Has, keyFor, keyed } from "./keyed.ts";
@@ -110,7 +111,7 @@ const STEPS: readonly Step[] = [
           ? "Your assistant. You write to it here."
           : (told.shared ??
             (asks(told)
-              ? `Your assistant. Ask ${told.invited ?? "an administrator"} to share a key, or connect one of your own, and it answers here.`
+              ? `Your assistant. Ask ${told.invited ?? "an administrator"} to share a key, or set up your own (${FREE} is free, no account needed), and it’ll reply here.`
               : "Your assistant. You write to it here once it is set up. The last step shows you where.")),
     ],
   },
@@ -160,7 +161,7 @@ const STEPS: readonly Step[] = [
     targets: () => [".its-aqua .acts button", ".turn"],
     keeps: [".composer"],
     tells: true,
-    says: ({ invited }) => ["Your Aqua isn’t set up yet", `Ask ${invited ?? "an administrator of this CYFR"} to share a key with you, or connect one of your own in Settings.`],
+    says: ({ invited }) => ["Your Aqua isn’t set up yet", `Ask ${invited ?? "an administrator of this CYFR"} to share a key, or set up your own under Settings → Your Aqua. ${FREE_WAY}.`],
   },
 ];
 

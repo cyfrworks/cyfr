@@ -492,10 +492,10 @@ async function freeName({ kernel }: Pick<Ground, "kernel">, title: string, taken
 export const madeAqua = (title: string, { hasOwn = false, isAdded = false }: { hasOwn?: boolean; isAdded?: boolean } = {}): string =>
   [
     `${title} is your Aqua from your next message.`,
-    // Whoever has instructions of their own goes by the role's in Today, and by their own in a thread with them alone.
-    hasOwn && `In Today, your Aqua’s instructions apply, not ${title}’s own.`,
+    // Whoever has instructions of their own goes by the role's wherever they answer as the Aqua: in Today, in their person's own threads and in a connected chat. They go by their own in a thread with them alone.
+    hasOwn && `When ${title} answers as your Aqua, your Aqua’s instructions apply, not ${title}’s own.`,
     // Whoever a press added was asked for no name, and is called as what they use.
-    isAdded && "You can change that name under Your Aqua.",
+    isAdded && "You can change that name under Settings → Your Aqua.",
   ].filter(Boolean).join(" ");
 
 /** Whether two of the crew use the same thing: the same program, or a key for the same reagent, whichever model, effort or access each has of their own. */

@@ -186,7 +186,7 @@ await proof(async (keep) => {
   // ── used ───────────────────────────────────────────────────
   await page.key("Enter");
   // Who has the role by that press is said by name.
-  await sees("that it is used", (now) => now?.asks === "Claude Code is your Aqua from your next message. You can change that name under Your Aqua.");
+  await sees("that it is used", (now) => now?.asks === "Claude Code is your Aqua from your next message. You can change that name under Settings → Your Aqua.");
   await page.waitFor(APP, "the keyboard at what took its place", () => document.activeElement.textContent === "Ask Aqua");
   await page.key("Escape");
   await sees("the page", (now) => now === undefined);

@@ -3448,7 +3448,7 @@ test("a program that CYFR knows is added, installed and signed in to in one wind
   assert.deepEqual([kernel.asked("crew.inspect")[0], kernel.asked("crew.set"), kernel.asked("crew.make_aqua")], [{ name: "claude-code" }, [{ name: "claude-code", title: "Claude Code", seen: 0, text: "", brain: { program: { name: "claude-code" } } }], []]);
   // Who has the role by that press is said by name, in the words that Make Aqua has.
   // They were asked for no name, and are called as the program: where that is changed is said once, here.
-  assert.equal(windowOn(made).classed("window-asks")[0]?.tagged("p")[0]?.textContent, "Claude Code is your Aqua from your next message. You can change that name under Your Aqua.");
+  assert.equal(windowOn(made).classed("window-asks")[0]?.tagged("p")[0]?.textContent, "Claude Code is your Aqua from your next message. You can change that name under Settings → Your Aqua.");
   // Every page hears of the crew at that press: the line one writes into names who answers with nothing loaded anew.
   assert.equal(aquaCalled(), "Claude Code");
   assert.equal(document.activeElement, windowOn(made).button("Ask Aqua") as unknown);
@@ -4053,7 +4053,7 @@ test("one press gives the role to another of the crew and back, what is next abo
   assert.deepEqual([kernel.asked("crew.make_aqua"), ready(), marks()], [[{ name: "codex", was: "tom" }], "Needs sign-in", [["Tom Hagen", ["Ready"], ["Make Aqua"]], ["Codex", ["Aqua", "Needs sign-in"], ["Sign in"]], ["Old", ["Retired", "Ready"], []]]]);
   // Codex has instructions of their own, which are not the Aqua's: that is said with who it is, since nothing else would.
   const said = () => made.classed("feedback").map(({ textContent }) => textContent).join("");
-  assert.equal(said(), "Codex is your Aqua from your next message. In Today, your Aqua’s instructions apply, not Codex’s own.");
+  assert.equal(said(), "Codex is your Aqua from your next message. When Codex answers as your Aqua, your Aqua’s instructions apply, not Codex’s own.");
   assert.equal(made.button("Ask Aqua").disabled, true);
   // And back, to one who has none of their own: nothing more is to be said.
   rowOf(made, "Tom Hagen").button("Make Aqua").click();
@@ -6187,8 +6187,8 @@ test("whoever uses a program or a key is found by that alone: the Aqua stays, th
   const own = one("luca", "Luca", CODEX, { text: "You write code." });
   const [given] = await press([tom, own], "tom", CODEX, "OpenAI Codex");
   assert.deepEqual(given, { title: "Luca", isNew: true, hasOwn: true, isAdded: false });
-  assert.equal(madeAqua("Luca", given as never), "Luca is your Aqua from your next message. In Today, your Aqua’s instructions apply, not Luca’s own.");
-  assert.equal(madeAqua("OpenAI Codex", { hasOwn: false, isAdded: true }), "OpenAI Codex is your Aqua from your next message. You can change that name under Your Aqua.");
+  assert.equal(madeAqua("Luca", given as never), "Luca is your Aqua from your next message. When Luca answers as your Aqua, your Aqua’s instructions apply, not Luca’s own.");
+  assert.equal(madeAqua("OpenAI Codex", { hasOwn: false, isAdded: true }), "OpenAI Codex is your Aqua from your next message. You can change that name under Settings → Your Aqua.");
   assert.equal(madeAqua("Luca"), "Luca is your Aqua from your next message.");
 });
 

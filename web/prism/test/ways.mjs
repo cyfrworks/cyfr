@@ -220,7 +220,7 @@ await proof(async (keep) => {
   /** What stands first in the CYFR at `host`, to each. */
   const FIRST = (host) => ({
     runs: ["Welcome, @me.", "A secure alchemy lab for your circle — human and agent", "Connect a program or an API key so your Aqua can reply. OpenCode is free and needs no account.", ["Set up your Aqua"]],
-    guest: ["Welcome, @me.", `This is ${host}. @bob invited you.`, "Your Aqua needs a program or an API key to reply. OpenCode is free and needs no account, or ask @bob for a key.", ["Ask @bob for one", "Set up your Aqua"]],
+    guest: ["Welcome, @me.", `This is ${host}. @bob invited you.`, "Your Aqua needs a program or an API key to reply. Use OpenCode for free with no account, or ask @bob for a key.", ["Ask @bob for one", "Set up your Aqua"]],
     lent: ["Welcome, @me.", `This is ${host}. @bob invited you.`, `${LENT} Then write below.`, ["Set up your Aqua"]],
   });
   /** What was said waits where nobody is the Aqua, and is not answered where the one who is has no key. */
