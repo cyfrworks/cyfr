@@ -30,7 +30,7 @@ export function devices(ground: Ground, page: Page): void {
       sessions.replaceChildren(...(rows.length > 0 ? rows : [empty("Nowhere.")]));
       return { items: listed.devices, next: listed.more ? listed.devices.at(-1)?.device : undefined };
     },
-    ({ device, calls_itself, state, at, here_at }, again, called) => row(called, el("div", { class: "setting-meta" }, pill(STANDS[state]), device === own && pill("This computer"), [`Code ${codeOf(device)}`, state === "suspended" && "To let it back in, confirm with your passkey in the CYFR app on it", calls_itself && titled(calls_itself) && `Calls itself now ${quoted(calls_itself)}`, ...(state === "admitted" ? [`Let in ${when(at)}`, device === own ? "In use now" : `Last used ${when(here_at)}`] : [when(at)])].filter(Boolean).join(" · ")), state !== "removed" && page.act("pairing.remove", { device }, again)),
+    ({ device, calls_itself, state, at, here_at }, again, called) => row(called, el("div", { class: "setting-meta" }, pill(STANDS[state]), device === own && pill("This computer"), [`Code ${codeOf(device)}`, state === "suspended" && "To let it back in, confirm with your passkey in the CYFR app on it", calls_itself && titled(calls_itself) && `Now called ${quoted(calls_itself)}`, ...(state === "admitted" ? [`Let in ${when(at)}`, device === own ? "In use now" : `Last used ${when(here_at)}`] : [when(at)])].filter(Boolean).join(" · ")), state !== "removed" && page.act("pairing.remove", { device }, again)),
     `No computer with the CYFR app yet. To add one, open ${security(ground)}.`,
     ({ device, name }) => [device, name],
   );

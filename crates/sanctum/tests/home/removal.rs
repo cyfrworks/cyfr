@@ -727,7 +727,7 @@ async fn a_removal_says_which_browsers_stay_signed_in() {
 }
 
 /// The card that removes a device begins with the code by which its person finds
-/// it, and has the whole key under that.
+/// it, and has the whole key among its details.
 #[tokio::test]
 async fn a_card_of_a_device_begins_with_its_code() {
     let it = Theft::new().await;
@@ -736,14 +736,16 @@ async fn a_card_of_a_device_begins_with_its_code() {
     let facts = home.card(&it.browser, card).await.facts;
     let at = facts.iter().position(|it| it.label == "Code").unwrap();
     assert!(facts[..at].iter().all(|it| it.label == "In"), "{facts:?}");
-    let of = |nth: usize| (facts[nth].label.clone(), facts[nth].value.clone());
     let kid = it.stolen.device_kid();
-    let named = |label: &str, value: String| (label.to_owned(), value);
-    let expected = [
-        named("Code", prima::device::shown_code(&kid)),
-        named("Device", kid.to_string()),
-    ];
-    assert_eq!([of(at), of(at + 1)], expected);
+    assert_eq!(facts[at].value, prima::device::shown_code(&kid));
+    let details: Vec<_> = facts.iter().filter(|it| it.aside == Some(true)).collect();
+    let [device] = details[..] else {
+        panic!("the key alone is a detail: {facts:?}")
+    };
+    assert_eq!(
+        (&*device.label, &device.value),
+        ("Device", &kid.to_string())
+    );
 }
 
 /// Whoever comes with the key of a device that was shut out is told that it is, and

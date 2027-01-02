@@ -85,6 +85,10 @@ const RESTORED: &str = "This CYFR was restored. Confirm with your passkey, on th
                         let it back in.";
 /// The same of one that is let in, where it brings the home's setup token.
 const SETS_UP: &str = "Confirm with your passkey, on this device, to use this setup link.";
+/// The detail of a card that has the code of its device.
+pub(crate) const CODE: &str = "compared_as";
+/// The label of what a device calls itself, where its person let it in by another name.
+pub(crate) const NOW_CALLED: &str = "Now called";
 /// Said to a device that calls itself what its person could not be shown,
 /// wherever it stands with the home. What the home calls it stays.
 const NOT_A_NAME: Refusal = Refusal::new(
@@ -588,13 +592,13 @@ pub(crate) fn is_removed(
 
 /// The code of the device that a call of `decl` is on, first on its card: by it
 /// its person finds one that is not let in, and its app shows it. The whole key
-/// stands under it. Its detail is not named `code`: what is named so may open
+/// is among the card's details. Its detail is not named `code`: what is named so may open
 /// something, and no card shows it (`prima::confirm`).
 pub(crate) fn code(decl: &OpDecl, asked: Arguments<'_>) -> Option<Also> {
     let on = decl.resource.filter(|of| of.kind == "device")?;
     let kid = asked.get(on.arg).and_then(json::Value::as_text)?;
     let kid = Digest::parse(kid).ok()?;
-    Some(Also::says("compared_as", "Code", shown_code(&kid)))
+    Some(Also::says(CODE, "Code", shown_code(&kid)))
 }
 
 /// What the card that removes a device shows of it, beside the id of its key:
@@ -619,7 +623,7 @@ pub(crate) fn confirming(
     let stay = browsers(rows, person, at)?;
     let names = [
         ("name", "Name", Some(found.name)),
-        ("calls_itself", "Calls itself now", found.calls_itself),
+        ("calls_itself", NOW_CALLED, found.calls_itself),
     ];
     let shown = names.into_iter().filter_map(|(name, label, value)| {
         let value = value.filter(|value| is_name(value))?;

@@ -776,7 +776,7 @@ async fn a_persons_other_places_are_told_of_a_device_that_was_let_in() {
     let says = "Remove the device here, and remove the passkey that was used from your account.";
     let expected = [
         ("Code", &*code),
-        ("Calls itself", PHONE),
+        ("Name", PHONE),
         ("If it wasn't you", says),
     ];
     assert_eq!(facts, expected);
@@ -850,7 +850,12 @@ async fn a_device_that_comes_back_is_told_of_by_what_it_calls_itself_now() {
             panic!("she is told of it once")
         };
         assert_eq!(told.device.as_ref().unwrap().name, "First name");
-        let says = told.facts.iter().find(|it| it.label == "Calls itself");
+        let label = if name == "First name" {
+            "Name"
+        } else {
+            "Now called"
+        };
+        let says = told.facts.iter().find(|it| it.label == label);
         assert_eq!(says.unwrap().value, name);
     }
 }

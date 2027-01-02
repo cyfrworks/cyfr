@@ -88,8 +88,8 @@ export function lasts(deadline: number): string | undefined {
 }
 /** How many seconds there are to `deadline`, by this browser's clock, with the one that has begun. */
 export const secondsTo = (deadline: number): number => Math.max(0, Math.ceil((deadline - Date.now()) / 1_000));
-/** Until when `card` may be answered, where it runs out at a time there is: what a home says may be any number. */
-export const runsOut = ({ deadline }: Card): number | undefined => (deadline === undefined || Number.isNaN(new Date(deadline).getTime()) ? undefined : deadline);
+/** Until when `card` may be answered, where it asks something and runs out at a time there is: what a home says may be any number. News asks nothing. */
+export const runsOut = ({ kind, deadline }: Card): number | undefined => (kind === "news" || deadline === undefined || Number.isNaN(new Date(deadline).getTime()) ? undefined : deadline);
 /** The longest that `lasts` says of each kind. What it stands in keeps room for them, so that nothing moves as one takes the place of another. */
 export const LONGEST = [`for ${SHORT_MS / 1_000} more seconds`, until(new Date(2000, 8, 30, 22, 0), false)] as const;
 /** What a card says once its time is over: the longest of all it says of its time. */

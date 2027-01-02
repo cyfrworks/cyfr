@@ -165,11 +165,12 @@ pub struct AthanorMade {
     pub person: PersonId,
 }
 
-/// Every reason a sign-in or a signature is not believed, said alike.
+/// Every reason a sign-in or a signature is not believed, said alike: so it says what
+/// helps whoever's passkey was taken off their account too.
 pub(crate) const REFUSED: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("signature_refused"),
-    "That didn't sign you in. Try again.",
+    "That didn't sign you in. Try again. If your passkey was removed, use another one.",
 );
 /// Said where what was signed answers nothing that waits: it took too long, was asked
 /// again, or its key was taken off the account since.

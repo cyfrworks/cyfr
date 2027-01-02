@@ -173,10 +173,10 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     does.set(key, label);
     return key;
   };
-  /** One thing, how it stands, and what its person can do about it. What somebody called it is `quoted`, since what is said of it goes on in the same sentence. Of its name the first `most` letters are the ones it is found by, or all of them. Where it is found by a `code`, that is first and apart: its name is its own to choose, and may hold another. */
+  /** One thing, how it stands, and what its person can do about it. What somebody called it is `quoted`, since what is said of it goes on in the same sentence. Of its name the first `most` letters are the ones it is found by, or all of them. Where it is found by a `code`, that stands behind its name, and it alone apart: its name is its own to choose, and may hold another. */
   const row = (of: unknown, name: unknown, stands: string, acts: Act[], { most = Infinity, code }: { most?: number; code?: string } = {}): Row => ({ of, name, made: (called) => {
     const keys = el("div", { class: "beside" });
-    const line = (says: string) => el("p", {}, ...(code === undefined ? [el("strong", {}, called.slice(0, most)), called.slice(most)] : [el("strong", {}, `Code ${code}`), `, called ${called}`]), says);
+    const line = (says: string) => el("p", {}, ...(code === undefined ? [el("strong", {}, called.slice(0, most)), called.slice(most)] : [`${called}, `, el("strong", {}, `code ${code}`)]), says);
     const made = el("div", { class: "row" }, line(stands), keys);
     for (const [label, op, args, takes] of acts) {
       const key = gives(label, async () => {
@@ -204,7 +204,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   /** What a device calls itself since its person let it in by the name it has here. */
   const since = (now: unknown) => {
     const seen = typeof now === "string" ? titled(now) : undefined;
-    return seen === undefined ? "" : `, calls itself now ${quoted(seen)},`;
+    return seen === undefined ? "" : `, now called ${quoted(seen)},`;
   };
   /** The parts of the page that say how something stands at the home. */
   const areas: { element: HTMLElement; shows(): void }[] = [];
@@ -229,7 +229,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   const ownOf = ({ sessions }: All) => sessions?.find(({ here }) => here === true)?.device;
   const devices = (known: Listed, own: unknown) => [
     ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself) || ","} suspended by a restore`, [["Remove", "pairing.remove", { device }, "takes"]], { code: codeOf(String(device)) })),
-    ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself, at, here_at }) => row(device, quoted(String(name)), `${device === own ? `, this computer${since(calls_itself) || ","}` : since(calls_itself)} opens this CYFR as you. Let in ${timed(at)}. ${device === own ? "In use now" : `Last used ${timed(here_at)}`}`, [["Remove", "pairing.remove", { device }, "takes"]], { code: codeOf(String(device)) })),
+    ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself, at, here_at }) => row(device, quoted(String(name)), `${device === own ? ", this computer" : ""}${since(calls_itself) || ","} opens this CYFR as you. Let in ${timed(at)}. ${device === own ? "In use now" : `Last used ${timed(here_at)}`}`, [["Remove", "pairing.remove", { device }, "takes"]], { code: codeOf(String(device)) })),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself) || ","} removed`, [], { code: codeOf(String(device)) })),
   ];
   /** Whether a device opened a session. The home ends those of a device with the device, so it is let in still, whatever this page has read of it. Signed out, it is in again within seconds, so its row offers no such key: what shuts it out is removing the device, and the row says so. */
