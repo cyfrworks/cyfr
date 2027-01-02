@@ -317,9 +317,10 @@ func TestNothingIsDeletedBeforeTheLocusHasEndedWhatItHad(t *testing.T) {
 			t.Errorf("%s: it is kept: %v", what, k.isKept(home))
 		}
 	}
+	k.clock.stops()
 	asks("at once", errEnding)
-	k.clock.goes(locusdir.GoneWithin - time.Second)
-	asks("a second before", errEnding)
+	k.clock.goes(locusdir.GoneWithin - time.Millisecond)
+	asks("a moment before", errEnding)
 	// Another cyfr-hostd does not know since when.
 	k.ends()
 	k.opens()
