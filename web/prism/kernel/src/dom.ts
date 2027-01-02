@@ -45,3 +45,14 @@ export function trapFocus(within: HTMLElement): void {
     now[(event.shiftKey ? from + now.length - 1 : at >= 0 ? from + 1 : from) % now.length]?.focus();
   });
 }
+
+/** How long what passes stands, and the moment after the page is there at which it is said: so it reaches whoever hears the page, and is not lost in the page's own coming. */
+const PASSES_MS = 6000;
+const SAID_MS = 300;
+/** What passes: a line that says `says` once the page is there, and goes by itself. It is said politely, and stands over the page, not in it. `after` is the clock it goes by. */
+export function passing(says: string, after: (ms: number, run: () => void) => unknown = (ms, run) => setTimeout(run, ms)): HTMLElement {
+  const made = el("p", { class: "passing", role: "status" });
+  after(SAID_MS, () => void (made.textContent = says));
+  after(SAID_MS + PASSES_MS, () => void (made.textContent = ""));
+  return made;
+}

@@ -14,7 +14,7 @@ import { LONGEST, lasts } from "./card.ts";
 import { SystemLayer } from "./cards.ts";
 import type { Guard } from "./guard.ts";
 import { Confirmations, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
-import { el } from "./dom.ts";
+import { el, passing } from "./dom.ts";
 import { RECONNECTS } from "./form.ts";
 import { Forms } from "./forms.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
@@ -79,28 +79,19 @@ const CHECKED = "Whether it still works is checked once you are signed in.";
 /** What the page says while nobody is signed in: a title that greets or says what the link is, and never what the key under it says, and what the link does. Whoever comes without a link is told nothing before the key: what only some of them need stands behind one quiet question under it. */
 const OPENS: Record<keyof typeof DOORS, readonly [title: string, ...says: string[]]> = {
   setup: ["This is a setup link", `Anyone who signs in with this link becomes an administrator of this CYFR. ${CHECKED}`],
-  invite: ["You’re invited", `This link lets one person into this CYFR: the first to sign in with it. ${CHECKED}`, RUNS],
+  // Whether it still works they see as they sign in.
+  invite: ["You’re invited", "This link lets one person in: the first to sign in with it.", RUNS],
   sign_in: ["Welcome to this CYFR"],
 };
 /** What each door's key is called. */
 const ENTERS: Record<keyof typeof DOORS, string> = { setup: "Set up this CYFR", invite: "Join this CYFR", sign_in: "Sign in" };
-/** What only some who come without a link need: who lets people in, and what whoever installed it does, since nobody who is not signed in is told whether it is set up. It stands behind the question, under the key. */
-const NEW_HERE: readonly [asks: string, ...says: string[]] = ["Not a member, or just installed it?", "Its administrators invite people. Ask one of them to invite you.", "Just installed it? Open the setup link that cyfr up printed, or make a new one with cyfr setup-link."];
-/** What is said of a sign-in that ended by itself, by when that is. */
-const ended = (after: string) => `Sign in again to continue. This happens after ${after}, when the passkey is removed from your account, or when you sign this browser out on another device.`;
-/** How long a sign-in lasts on a computer that its person said isn't theirs. */
-const THERE = "four hours on a computer that isn’t yours, a few minutes after CYFR is closed there";
-/** What it says in the place of who is let in here to somebody who was signed in on it: by their own press, or not, and then what it may have been. The home ends a sign-in without a word of why. */
-const OUT = {
-  pressed: ["You’re signed out", "Sign in again to continue."],
-  /** A tab knows only of its own sign-in whether its person said that the computer isn't theirs: another tab of the same sign-in is told of both, which is so for either. */
-  ended: ["You were signed out", ended(`14 days, or ${THERE}`)],
-  /** On a computer that they said isn't theirs. */
-  there: ["You were signed out", ended(THERE)],
-} as const;
+/** What only some who come without a link need: why a sign-in ends by itself, who lets people in, and what whoever installed it does, since nobody who is not signed in is told whether it is set up. It stands behind the question, under the key. */
+const NEW_HERE: readonly [asks: string, ...says: string[]] = ["Signed out, not a member, or just installed it?", "A sign-in ends after 14 days, after four hours on a computer that isn’t yours or a few minutes after CYFR is closed there, when its passkey is removed from your account, or when you sign this browser out on another device.", "Its administrators invite people. Ask one of them to invite you.", "Just installed it? Open the setup link that cyfr up printed, or make a new one with cyfr setup-link."];
+/** What passes over the page for somebody who was signed in on it: by their own press, or not. The page is the first page for both, and says no reasons: why a sign-in ends by itself stands behind the question under its key, the same in every tab. */
+const OUT = { pressed: "You’re signed out.", ended: "You were signed out." } as const;
 /** Where the tab keeps which of these it was. */
 const WAS = "cyfr.out";
-/** Where it keeps that its person said the computer isn't theirs, over the visit to their account's pages and a reload too: as `SAID` until they are in, and from then on by the session that it was said for. What one person said counts for nobody after them, so it goes with that session, and as another link is opened. */
+/** Where it keeps that its person said the computer isn't theirs, over the visit to their account's pages and a reload too, until they are in. What one person said counts for nobody after them, so it goes as somebody is signed in or out, and as another link is opened. */
 const BORROWED = "cyfr.borrowed";
 const SAID = "said";
 /** What the kernel's line says until the home has said who is signed in, and where it did not. */
@@ -236,10 +227,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let notice = "";
   /** What is said of it to somebody who is not signed in, and to nobody else. */
   let unsigned = "";
-  /** How whoever was signed in here came to be so no more, until somebody is again. */
-  let out: keyof typeof OUT | undefined;
-  /** That the computer isn't its person's, as the tab keeps it. */
-  let lent: string | undefined;
+  /** The line that says how whoever was signed in here came to be so no more, until somebody is again. It passes once, however often the page is drawn. */
+  let out: HTMLElement | undefined;
   /** Its person pressed *Sign out*. */
   let leaves = false;
 
@@ -250,7 +239,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       revoke(reason, release) {
         // As another session takes its place, or its page is opened anew, nobody was signed out.
         if (!signedIn.hidden && reason !== "mismatch" && reason !== "session_changed") {
-          wasOut(leaves ? "pressed" : lent === own ? "there" : "ended");
+          wasOut(leaves ? "pressed" : "ended");
           lends();
         }
         leaves = false;
@@ -360,14 +349,16 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   function stand(said?: string): SystemLayer {
     status.textContent = said ?? (browser.pages ? "Sign in to open this CYFR." : "This CYFR has no account service to sign in with.");
     // The page says in the middle of it what stands there, and has the one way on: Aqua's face, a title, what the link does or where its person signs in, what they may say of the computer, and the key.
-    const opens = browser.pages === "" ? undefined : out && door.kind === "sign_in" ? OUT[out] : OPENS[door.kind];
+    const opens = browser.pages === "" ? undefined : OPENS[door.kind];
+    // Whoever was signed out has the same page, under a line that says so as the page comes and goes by itself.
+    const told = out && door.kind === "sign_in" ? [out] : [];
     const [title = "", ...all]: readonly string[] = opens ?? [];
     // What the home's own refusal tells already is not told twice.
     const says = all.filter((one) => !said?.includes(one));
     const [asks, ...needs] = NEW_HERE;
     // Who comes without a link and is new is told what to do behind one quiet question: most who come here are neither.
     const fewer = door.kind === "sign_in" ? [el("details", { class: "more" }, el("summary", {}, asks), ...needs.filter((one) => !said?.includes(one)).map((one) => el("p", {}, one)))] : [];
-    outside.replaceChildren(...(opens ? [el("div", { class: "mark", "aria-hidden": "true" }, el("div", { class: "bust" }, aquaFace("whole"))), el("h2", {}, title), ...says.map((one) => el("p", {}, one)), el("p", {}, `You sign in with your account at ${new URL(browser.pages).host} and come back here.`), ...(door.kind === "setup" ? [] : [borrows]), on, ...fewer] : []));
+    outside.replaceChildren(...(opens ? [...told, el("div", { class: "mark", "aria-hidden": "true" }, el("div", { class: "bust" }, aquaFace("whole"))), el("h2", {}, title), ...says.map((one) => el("p", {}, one)), el("p", {}, `You sign in with your account at ${new URL(browser.pages).host} and come back here.`), ...(door.kind === "setup" ? [] : [borrows]), on, ...fewer] : []));
     on.textContent = ENTERS[door.kind];
     return layer;
   }
@@ -479,26 +470,25 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   /** Keeps how whoever was signed in came to be so no more, over a reload too, or nothing of it. */
   function wasOut(how?: keyof typeof OUT): void {
-    out = how;
+    out = how && passing(OUT[how], (ms, run) => browser.clock.after(ms, run));
     try {
       if (how) browser.store.setItem(WAS, how);
       else browser.store.removeItem(WAS);
     } catch {}
   }
 
-  /** Keeps of the computer that it was `said` not to be its person's, or for which session, or nothing of it. */
-  function lends(said?: string): void {
-    lent = said;
-    borrowed.checked = said === SAID;
+  /** Keeps of the computer that it was `said` not to be its person's, or nothing of it. */
+  function lends(said = false): void {
+    borrowed.checked = said;
     try {
-      if (said) browser.store.setItem(BORROWED, said);
+      if (said) browser.store.setItem(BORROWED, SAID);
       else browser.store.removeItem(BORROWED);
     } catch {}
   }
 
   function ready(told: Ready): void {
     wasOut();
-    if (lent === SAID) lends(told.session_id);
+    lends();
     outside.replaceChildren();
     signedIn.hidden = false;
     // Whoever is in needs no link.
@@ -731,7 +721,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     else status.textContent = answer ? AGAIN : UNREACHED;
   };
   on.addEventListener("click", enter);
-  borrowed.addEventListener("change", () => lends(borrowed.checked ? SAID : undefined));
+  borrowed.addEventListener("change", () => lends(borrowed.checked));
 
   security.addEventListener("click", () => {
     const began = session;
@@ -780,9 +770,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const left = confirmations.returned();
   try {
     const was = browser.store.getItem(WAS);
-    if (was === "pressed" || was === "ended" || was === "there") out = was;
-    const said = browser.store.getItem(BORROWED);
-    if (said) lends(said);
+    if (was === "pressed" || was === "ended") wasOut(was);
+    if (browser.store.getItem(BORROWED) === SAID) lends(true);
   } catch {}
   const { page } = browser;
   if (page === "/setup" || page === "/invite") {

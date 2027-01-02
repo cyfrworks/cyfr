@@ -10,12 +10,12 @@
 // with.
 
 import { TAGLINE } from "../../shared/src/tagline.ts";
-import { el } from "./dom.ts";
+import { el, passing } from "./dom.ts";
 import type { FormDialog } from "./form.ts";
 import type { Guard } from "./guard.ts";
 import type { Outcome } from "./outcome.ts";
 import type { Failure, FromSurface, HostPage, Submission } from "./wire/surface.ts";
-import { aqua, elsewhere, moving, passing, trouble } from "./yours.ts";
+import { WINDOW_FAILED, aqua, elsewhere, moving, trouble } from "./yours.ts";
 
 /** What the surface draws a page of its own with, for the presentation `Mine` that the page is of. */
 export interface Draws<Mine> {
@@ -40,7 +40,10 @@ const FAILED: Record<Exclude<Failure, "unread">, string> = {
   held_up: "Your account’s record couldn’t be read in time. You did your part. Try again in a while.",
   not_trusted: "Your account’s record couldn’t be verified, so nobody was signed in.",
   account_newer: "Update this app to use this account here.",
-  no_such_account: "This passkey isn’t linked to an account. Use another passkey or your recovery code, or start over with “Get your @name” if you didn’t finish creating it.",
+  // It names the ways that the page has: the key that tries again, and the one for whoever has no account.
+  no_such_account: "That account doesn’t exist. Try another passkey, or get your @name.",
+  // The key under it says to try again.
+  window_failed: `${WINDOW_FAILED}.`,
   no_key: "This computer has no keyring for this app to keep your key in, so nobody can sign in here. Use CYFR in your browser.",
   key_locked: "Your computer’s keyring is locked. Unlock it, then try again.",
   lock_unwatched: "This app can’t tell when this computer is locked, so it signs nothing here. Use CYFR in your browser.",
@@ -108,10 +111,13 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
       const told = page.left ? [passing(LEFT[page.left])] : [];
       return void form.ask("Welcome to CYFR", yours === undefined ? TAGLINE : YOURS(yours), [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Sign in", closes: "Close", onward: true, above: [...told, ...above], below: [...newcomer, ...link] });
     }
-    case "failed":
+    case "failed": {
       // Where what is kept can't be read, trying again helps only while that is of a moment: the key that leads on removes it, and is asked once more.
       if (page.why === "unread") return void form.ask(...UNREAD, [removes(page.others, "approve wide"), key("Try again", { start: {} }, "quiet wide")], undefined, { face: FACE, callsOff: true, above });
-      return void form.ask("You aren’t signed in", FAILED[page.why], [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Try again", closes: "Close", onward: true, above, below: [...(page.yours === undefined ? [] : [quiet(YOURS(page.yours))]), ...(page.passkey ? [browser()] : []), ...(page.why === "key_unopened" ? [quiet(removes(page.others, "plain"))] : [])] });
+      // Whoever has no account gets one here as on the first page, where the system has a window for passkeys: whose passkey is of no account, and whoever has none, as where the system's window went wrong and nobody knows.
+      const newcomer = page.passkey && page.yours === undefined ? [key("Get your @name", { new: {} }, "quiet wide")] : [];
+      return void form.ask("You aren’t signed in", FAILED[page.why], [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Try again", closes: "Close", onward: true, above, below: [...(page.yours === undefined ? [] : [quiet(YOURS(page.yours))]), ...newcomer, ...(page.passkey ? [browser()] : []), ...(page.why === "key_unopened" ? [quiet(removes(page.others, "plain"))] : [])] });
+    }
     // The system's own window lies over this page, and asks for a signature: it has no face, and stands at the top, where it is seen.
     case "passkey":
       return void form.ask(...TOUCH(page.accounts), [moving(), browser()], undefined, { face: FACE, closes: "Cancel", under: true });

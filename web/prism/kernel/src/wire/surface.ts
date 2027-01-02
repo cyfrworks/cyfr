@@ -30,7 +30,7 @@ export type LetsIn = { home: string; name: string; origin: string; by_link?: tru
 /** Whose passkey signed in a browser for this computer, and for which home: `accounts` is the host of the account service, `origin` the address that was signed, and `code` the one of this device's key. Nothing is done by it before they have said that it is theirs. */
 export type Computer = { account: AccountFace; accounts: string; home: string; name: string; origin: string; by_link?: true; code: string };
 /** Why what a passkey signed does not hold by its account's record: the account does not list that passkey, the record could not be trusted, it is of a later release than this app, or that passkey is of no account, as one of an account that was not finished. */
-export type Unheld = "unknown_passkey" | "not_trusted" | "account_newer" | "no_such_account";
+export type Unheld = "unknown_passkey" | "not_trusted" | "account_newer" | "no_such_account" | "window_failed";
 
 /** The terms of the account service as they are now: their `version`, what they are called, and their `text` in Markdown. */
 export type Terms = { version: string; title: string; text: string };
@@ -51,12 +51,12 @@ export type Making = { page: "making"; accounts: string } & (
   /** There are newer terms than were accepted. */
   | { step: "terms"; name: string; terms: Terms }
   /** It was begun here and not finished: how often the passkey is asked, and why the last try came to nothing. */
-  | { step: "finish"; name: string; touches: 1 | 2; why?: "unknown_passkey" | "no_passkey" | "unreached" | "too_often" }
+  | { step: "finish"; name: string; touches: 1 | 2; why?: "unknown_passkey" | "no_passkey" | "window_failed" | "unreached" | "too_often" }
   | { step: "failed"; name: string; why: "no_key" | "no_window" | "unfit" | "clock" | "refused" }
 );
 
 /** Why a sign-in ended without one. */
-export type Failure = "not_answered" | "expired" | "unknown_passkey" | "held_up" | "not_trusted" | "account_newer" | "no_such_account" | "no_key" | "key_locked" | "lock_unwatched" | "key_unopened" | "unread" | "no_browser";
+export type Failure = "not_answered" | "expired" | "unknown_passkey" | "held_up" | "not_trusted" | "account_newer" | "no_such_account" | "window_failed" | "no_key" | "key_locked" | "lock_unwatched" | "key_unopened" | "unread" | "no_browser";
 
 /** The kernel's own forms, by the names the host has for them. */
 export type FormName = "secret" | "pair" | "share" | "security";
