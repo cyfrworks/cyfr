@@ -267,6 +267,10 @@ pub fn main() {
         run(*tries);
     }
     make_hand();
+    if std::env::var_os("HANDONLY").is_some() {
+        println!("{HAND}");
+        exit(0);
+    }
     let this = std::env::current_exe().expect("this program");
     let first = Command::new(&this).env(TRY, FIRST).spawn();
     let ended = ends(first.expect("it starts"), FIRST_COMES + COMES);
@@ -1673,6 +1677,11 @@ fn here_without_the_page(app: &AppHandle) {
 #[cfg(windows)]
 fn goes_for_another_alone(app: &AppHandle) {
     open(app, MAIN);
+    if std::env::var_os("ALONE").is_some() {
+        press(app, MAIN);
+        sleep(NEVER / 4);
+    }
+    let plant = std::env::var("PLANT").unwrap_or_default();
     open(app, SYSTEM);
     asks_in_front(app);
     let key = "const key = document.createElement('button');
@@ -1698,10 +1707,25 @@ fn goes_for_another_alone(app: &AppHandle) {
     // read, WebView2 loses the first press now and then: it gives the key the focus and
     // presses nothing, and Windows says that it was pressed.
     let of = (window.0 as isize).to_string();
+    if plant == "none" {
+        says(
+            app,
+            SYSTEM,
+            "document.querySelector('button').textContent = 'Allow twice'",
+        );
+    }
+    if plant == "hangs" {
+        windows::then(app, |_| sleep(Duration::from_secs(300)));
+    }
+    let began = Instant::now();
     let finds = Command::new(HAND)
         .args(["finds", &of, "Allow once"])
         .spawn();
     let ended = ends(finds.expect("it was made"), COMES);
+    println!(
+        "== the reading: {ended:?} after {} ms",
+        began.elapsed().as_millis()
+    );
     assert_eq!(ended, Some(0), "a screen reader finds the key");
     sleep(NEVER / 2);
     for nth in 1..=5 {
