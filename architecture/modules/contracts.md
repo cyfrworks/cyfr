@@ -156,7 +156,7 @@ These fields are the **authority fields**: changing any of them runs the fortres
 | `vault` | `vault.intake`, `vault.put`, `vault.authorize` |
 | `share` | `share.create`, `share.audience` |
 | `channel`, `pairing` | Every operation that pairs or creates an external token |
-| `invitation` | `invitation.create` |
+| `invitation`, `door` | Every operation that lets somebody in: `invitation.create`, `door.allow`, `door.expect` |
 | `session` | `session.end`, `session.lock`, `session.revoke`, `session.revoke_others`, `session.whose` |
 
 `vault.put` and `share.create` are what a host's own secret and share pages submit from the system surface. The application may ask its host to open a page, but it never fills in or submits one ([prism.md](prism.md) §4.7).

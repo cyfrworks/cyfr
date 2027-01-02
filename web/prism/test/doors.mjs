@@ -157,6 +157,30 @@ await proof(async (keep) => {
   await press("Close");
   step("an administrator opens the door for somebody else's new computer, is told what that does not do, and the link is whole in a narrow window and with large letters");
 
+  // ── who is allowed again, from the page of people ───────────
+  await page.call(APP, click, ".rail button", "Settings");
+  await page.call(APP, click, ".sections button", "People");
+  await page.waitFor(APP, "who is here", () => document.querySelectorAll(".part .row").length > 0);
+  assert.equal(await page.call(APP, () => [...document.querySelectorAll(".part button")].some((made) => /^Allow/.test(made.textContent))), false);
+  await shoot("9-people");
+  await page.call(APP, click, ".part button", "Open Security");
+  await shown("Security");
+  await press("Allow someone again");
+  await shown("Allow someone again");
+  await page.call(KERNEL, () => {
+    const list = document.querySelector("dialog.form[open] select");
+    list.value = [...list.options].at(-1).value;
+    list.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const again = await looks();
+  assert.deepEqual([again.keys, again.named, again.fits], [["Cancel", "Allow again"], true, true]);
+  await shoot("10-allow-someone-again");
+  await press("Allow again");
+  await page.waitFor(KERNEL, "that it is done", () => document.querySelector("dialog.form[open] h2")?.textContent.endsWith(" is allowed again"));
+  assert.equal(asked("door.allow").length, 1);
+  await press("Close");
+  step("the page of people lets nobody in, and opens the host's, where an administrator allows somebody again");
+
   // ── This CYFR ───────────────────────────────────────────────
   await page.call(APP, click, ".rail button", "Settings");
   await page.call(APP, click, ".sections button", "This CYFR");
@@ -167,11 +191,11 @@ await proof(async (keep) => {
     return { rows: [...part.querySelectorAll(".row")].map((row) => row.innerText.replace(/\s+/g, " ").trim()), says: [...part.querySelectorAll(":scope > p")].map((made) => made.textContent), keys: part.querySelectorAll("button, input, select").length };
   });
   assert.deepEqual(reached, { rows: ["The CYFR app, by a private link Turned on Open to members and people who were invited.", "A browser, at home.example Turned on Open to anyone. Only members can sign in."], says: ["To change this, run cyfr access on the computer CYFR runs on."], keys: 0 });
-  await shoot("9-this-cyfr-how-it-is-reached");
+  await shoot("11-this-cyfr-how-it-is-reached");
   await page.resize(360, 720);
   await sleep(200);
   assert.equal(await page.call(APP, () => document.documentElement.scrollWidth <= innerWidth), true);
-  await shoot("10-this-cyfr-narrow");
+  await shoot("12-this-cyfr-narrow");
   step("This CYFR says which ways lead to it, with nothing to press, and that they are changed on its server");
 
   assert.deepEqual([read.length > 40, read.filter((words) => /\bdoors?\b/i.test(words))], [true, []], "no page says door");

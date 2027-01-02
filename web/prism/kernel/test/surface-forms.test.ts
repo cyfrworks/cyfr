@@ -97,6 +97,18 @@ const DOORS: Record<string, (args: Json) => Json> = {
   "door.expect": ({ open, account }) => ({ ok: open ? { expected: { account, links: { app: PLAIN }, expires_at: UNTIL } } : { called_off: { account } } }),
 };
 
+const [CAROL, DAN, ERIN, EVE] = ["ca", "da", "e1", "e0"].map((of) => `per_${of.repeat(32)}`) as [string, string, string, string];
+/** A home with people who were removed, each with another thing left of what they had, and an account that never came in and is blocked. */
+const OUT: Record<string, (args: Json) => Json> = {
+  ...DOORS,
+  "door.list": ({ show }) => {
+    const gone = (account: string, name: string, state: string, revision: number) => ({ account, name, admitted: false, administrator: false, person: fixtureId("usr", revision), revision, state, bytes: 0, erasable: false });
+    const here = { ...gone(BOB, "bob", "live", 1), admitted: true };
+    return { ok: show === "rules" ? { rules: { rules: [{ account: BOB, person: fixtureId("usr", 1), rule: "allow" }, { account: CAROL, person: fixtureId("usr", 7), rule: "deny" }, { account: EVE, rule: "deny" }], more: false } } : { people: { people: [here, gone(CAROL, "carol", "archived", 7), gone(DAN, "dan", "erased", 9), gone(ERIN, "erin", "purging", 4)], more: false } } };
+  },
+  "door.allow": ({ account }) => ({ ok: { allowed: { account } } }),
+};
+
 /** What a script's token came to, which is shown once. */
 const TOKEN = { op: "channel.create", args: { label: "My script" }, title: "My script", ok: { created: { channel: "std_1", token: "a-token" } } };
 
@@ -153,7 +165,11 @@ const WAYS: Record<string, () => Promise<Json[]>> = {
     await theirs.choose(BOB);
     await theirs.press("Get a link");
     await theirs.press("Cancel the link");
-    const calls = [...first.calls, ...linked.calls, ...own.calls, ...theirs.calls];
+    const again = await opened("security", { answers: OUT });
+    await again.press("Allow someone again");
+    await again.choose(CAROL);
+    await again.press("Allow again");
+    const calls = [...first.calls, ...linked.calls, ...own.calls, ...theirs.calls, ...again.calls];
     for (let row = 0; row < rows; row++) {
       for (let nth = 0; nth < 2; nth++) {
         const page = await opened("security");
@@ -228,6 +244,43 @@ test("the door for a new computer is opened from Security where a private link i
   assert.deepEqual(words(theirs), ["Send them this link", "They open it on their new computer. It opens in the CYFR app, or says where to get the app.", PLAIN, `One new computer of @bob (…b0b0b0b0) can ask to be let in with this link until ${at}.`, "The link alone lets nobody in: they confirm with their own passkey. While it works, their Security page shows that an administrator made it."]);
   await theirs.press("Cancel the link");
   assert.deepEqual([theirs.calls.filter(({ op }) => op === "door.expect").map(({ args }) => args).at(-1), words(theirs)], [{ account: BOB, open: false }, ["Cancelled", "The link for adding a computer of @bob (…b0b0b0b0) was cancelled. If a computer already asked, it’s still waiting to be let in."]]);
+});
+
+test("somebody who was removed or blocked is allowed again on the Security page alone, as they stood when it was said what comes of that", async () => {
+  const words = (page: Awaited<ReturnType<typeof opened>>) => page.form().querySelectorAll("h2, p").filter((made) => !made.hidden && made.textContent !== "").map((made) => made.textContent);
+  const asked = (page: Awaited<ReturnType<typeof opened>>) => page.calls.filter(({ op }) => op === "door.allow").map(({ args }) => args);
+  const page = await opened("security", { answers: OUT });
+  await page.press("Allow someone again");
+  // Whoever is here is not offered, nor is somebody while what they kept is being erased.
+  assert.deepEqual(page.fields("option").map((made) => made.textContent), ["Choose one", "@carol (…cacacaca)", "@dan (…dadadada)", "(…e0e0e0e0)"]);
+  await page.press("Allow again");
+  assert.deepEqual([asked(page), words(page)], [[], ["Allow someone again"]]);
+  for (const [who, says] of [[EVE, /^They can sign in to this CYFR/], [DAN, /^What they had here was erased, and they start again\./], [CAROL, /^They get back their threads, files, memory and credentials/]] as const) {
+    await page.choose(who);
+    assert.match(words(page)[1] ?? "", says);
+  }
+  await page.press("Allow again");
+  assert.deepEqual([asked(page), words(page)], [[{ account: CAROL, seen: 7 }], ["@carol (…cacacaca) is allowed again", "They can sign in here again."]]);
+
+  const never = await opened("security", { answers: OUT });
+  await never.press("Allow someone again");
+  await never.choose(EVE);
+  await never.press("Allow again");
+  assert.deepEqual(asked(never), [{ account: EVE, seen: 0 }]);
+
+  // Somebody else did something about them meanwhile: nothing that was said of them is done.
+  const late = await opened("security", { answers: { ...OUT, "door.allow": () => ({ ok: { changed: { revision: 8 } } }) } });
+  await late.press("Allow someone again");
+  await late.choose(CAROL);
+  await late.press("Allow again");
+  assert.deepEqual([late.status(), words(late)[0]], ["Something about them changed since you opened this page. Nothing was done. Open it again.", "Allow someone again"]);
+
+  const nobody = await opened("security", { answers: { ...OUT, "door.list": ({ show }) => ({ ok: { [show]: { [show]: [], more: false } } }) } });
+  await nobody.press("Allow someone again");
+  assert.deepEqual(words(nobody), ["Allow someone again", "Nobody here is removed or blocked."]);
+  const unread = await opened("security", { answers: { ...OUT, "door.list": () => refused("busy") } });
+  await unread.press("Allow someone again");
+  assert.equal(unread.status(), "Who was removed or blocked couldn’t be read. Open this page again.");
 });
 
 test("Security says each way a new computer comes by: the address where there is one, the private link's door where there may be one, and no door where the home says that it has no link", async () => {
