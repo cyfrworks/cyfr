@@ -562,6 +562,11 @@ impl SignIn {
         leaving_no_seed(|| self.holder.create_pending(&attempt)).map(drop)
     }
 
+    /// Nobody is to have one after all: the one that was made for it goes.
+    pub(crate) fn needs_no_key(&self) {
+        let _ = self.holder.destroy_pending();
+    }
+
     /// They have their account, which is `state`, and its `name`: the device has a key of
     /// theirs, and they are signed in. This process made it for them, or they have shown
     /// by its passkey who they are.

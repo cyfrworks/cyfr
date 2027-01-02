@@ -121,6 +121,7 @@ fn note(json: &Json) -> Note {
         "waits" => Note::Waits {
             says: says(),
             code: code(),
+            removed: of.get("removed").is_some(),
             passkey: of.get("passkey").map(passkey),
         },
         "later" => Note::Later { says: says() },
@@ -194,6 +195,7 @@ fn making_step(json: &Json) -> MakingStep {
             code: json.get("code").map(|it| Private::of(text(it))),
             copied: json.get("copied").is_some(),
         },
+        "saved" => MakingStep::Saved { name: name() },
         "working" => MakingStep::Working {
             name: name(),
             trouble,
@@ -208,7 +210,7 @@ fn making_step(json: &Json) -> MakingStep {
         },
         "finish" => MakingStep::Finish {
             name: name(),
-            terms: json.get("terms").is_some(),
+            touches: spelled(&json["touches"]),
             why: json.get("why").map(|it| {
                 let all = [
                     Unfinished::UnknownPasskey,
@@ -279,6 +281,7 @@ fn page_of(json: &Json) -> Page {
             computer: json.get("computer").map(|it| {
                 Box::new(Computer {
                     account: account(&it["account"]),
+                    accounts: string(&it["accounts"]),
                     home: string(&it["home"]),
                     name: string(&it["name"]),
                     origin: string(&it["origin"]),
@@ -286,7 +289,7 @@ fn page_of(json: &Json) -> Page {
                     code: string(&it["code"]),
                 })
             }),
-            no_passkey: json.get("no_passkey").is_some(),
+            elsewhere: json.get("elsewhere").is_some(),
             named: json.get("named").is_some(),
         },
         "making" => Page::Making(MakingPage {
@@ -320,6 +323,7 @@ fn page_of(json: &Json) -> Page {
             "start" => SignInPage::Start {
                 accounts: string(&json["accounts"]),
                 passkey: json.get("passkey").is_some(),
+                first: json.get("first").is_some(),
                 offered: json.get("offered").is_some(),
                 left: json.get("left").map(|it| {
                     [Left::SignedOut, Left::Removed]
@@ -331,7 +335,7 @@ fn page_of(json: &Json) -> Page {
             "passkey" => SignInPage::Passkey {
                 accounts: string(&json["accounts"]),
             },
-            "no_passkey" => SignInPage::NoPasskey {
+            "elsewhere" => SignInPage::Elsewhere {
                 accounts: string(&json["accounts"]),
             },
             "waiting" => SignInPage::Waiting {
@@ -487,18 +491,19 @@ fn submit_json(submit: &Submit) -> Json {
             HomesAct::SignIn => json!({"sign_in": {}}),
             HomesAct::AddComputer => json!({"add_computer": {}}),
             HomesAct::Phone => json!({"phone": {}}),
-            HomesAct::Name => json!({"name": {}}),
-            HomesAct::Recover => json!({"recover": {}}),
+            HomesAct::New => json!({"new": {}}),
+            HomesAct::Lost => json!({"lost": {}}),
         }}),
         Submit::Making(act) => json!({"page": "making", "act": match act {
             MakingAct::Make { name, terms } => json!({"make": {"name": name, "terms": terms}}),
             MakingAct::Copy => json!({"copy": {}}),
             MakingAct::Saved => json!({"saved": {}}),
+            MakingAct::Yes => json!({"yes": {}}),
             MakingAct::Show => json!({"show": {}}),
             MakingAct::Rename { name } => json!({"rename": {"name": name}}),
             MakingAct::Accept { terms } => json!({"accept": {"terms": terms}}),
-            MakingAct::Finish => json!({"finish": {}}),
-            MakingAct::Another => json!({"rename": {}}),
+            MakingAct::GoOn => json!({"go_on": {}}),
+            MakingAct::Another => json!({"another": {}}),
             MakingAct::Again => json!({"again": {}}),
             MakingAct::Browse => json!({"browse": {}}),
             MakingAct::Cancel => json!({"cancel": {}}),
@@ -513,8 +518,8 @@ fn submit_json(submit: &Submit) -> Json {
             SignInAct::Browse => json!({"browse": {}}),
             SignInAct::Remove => json!({"remove": {}}),
             SignInAct::Phone => json!({"phone": {}}),
-            SignInAct::Name => json!({"name": {}}),
-            SignInAct::Recover => json!({"recover": {}}),
+            SignInAct::New => json!({"new": {}}),
+            SignInAct::Lost => json!({"lost": {}}),
             SignInAct::Cancel => json!({"cancel": {}}),
         }}),
     }

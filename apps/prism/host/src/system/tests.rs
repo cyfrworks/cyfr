@@ -1182,7 +1182,7 @@ fn a_document_registers_once_and_without_a_token() {
             passkey: false,
             confirms: None,
             computer: None,
-            no_passkey: false,
+            elsewhere: false,
             named: false,
         },
         0,
@@ -1210,6 +1210,7 @@ fn a_surface_is_made_only_once_the_last_is_gone() {
         Page::SignIn(SignInPage::Start {
             accounts: "account.example".into(),
             passkey: false,
+            first: false,
             offered: false,
             left: None,
         })
@@ -1278,7 +1279,7 @@ fn a_surface_that_cannot_be_made_is_given_up() {
             passkey: false,
             confirms: None,
             computer: None,
-            no_passkey: false,
+            elsewhere: false,
             named: false,
         };
         let (form, _) = surface.queue_page(None, form, 0);
@@ -1402,6 +1403,7 @@ fn a_window_its_person_closes_is_a_way_out() {
         Page::SignIn(SignInPage::Start {
             accounts: "account.example".into(),
             passkey: false,
+            first: false,
             offered: false,
             left: None,
         })
@@ -1437,6 +1439,7 @@ fn a_page_that_is_closed_is_over() {
     desk.page(Page::SignIn(SignInPage::Start {
         accounts: "account.example".into(),
         passkey: false,
+        first: false,
         offered: false,
         left: None,
     }));
@@ -1788,7 +1791,7 @@ fn nothing_opens_over_what_is_presented() {
         passkey: false,
         confirms: None,
         computer: None,
-        no_passkey: false,
+        elsewhere: false,
         named: false,
     };
     let fact = || {
@@ -1863,7 +1866,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
         passkey: false,
         confirms: None,
         computer: None,
-        no_passkey: false,
+        elsewhere: false,
         named: false,
     });
     let show = |home: &str| json!({"page": "homes", "act": {"show": {"home": home}}});
@@ -1918,6 +1921,7 @@ fn a_page_that_says_something_else_is_presented_anew() {
     let number = desk.page(Page::SignIn(SignInPage::Start {
         accounts: "account.example".into(),
         passkey: false,
+        first: false,
         offered: false,
         left: None,
     }));
@@ -2081,6 +2085,7 @@ fn a_request_that_is_given_up_takes_its_page_away() {
     let number = desk.page(Page::SignIn(SignInPage::Start {
         accounts: "account.example".into(),
         passkey: false,
+        first: false,
         offered: false,
         left: None,
     }));
@@ -2097,7 +2102,7 @@ fn a_request_that_is_given_up_takes_its_page_away() {
             passkey: false,
             confirms: None,
             computer: None,
-            no_passkey: false,
+            elsewhere: false,
             named: false,
         },
         now,
@@ -2135,6 +2140,7 @@ fn a_surface_that_was_there_first_is_made_again() {
     let number = desk.page(Page::SignIn(SignInPage::Start {
         accounts: "account.example".into(),
         passkey: false,
+        first: false,
         offered: false,
         left: None,
     }));

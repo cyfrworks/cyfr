@@ -90,6 +90,10 @@ pub enum Note {
     Waits {
         says: String,
         code: String,
+        /// Its person had removed this device there, as far as the home said so: it
+        /// does with what it has them sign.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        removed: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         passkey: Option<Passkey>,
     },
@@ -243,8 +247,9 @@ pub struct Going {
 /// somebody whom this computer does not know. They say here whether it is theirs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Computer {
-    /// Whose passkey signed it, as their account's log has it.
+    /// Whose passkey signed it, as their account's log has it at `accounts`.
     pub account: AccountFace,
+    pub accounts: String,
     pub home: String,
     pub name: String,
     /// The address that was signed.
@@ -279,8 +284,8 @@ pub struct LetsIn {
 pub enum SignInPage {
     /// `accounts` is the host of the account pages. It begins in the browser, or
     /// by a `passkey` that the system asks for, and then the browser is the other
-    /// way. On a computer that knows nobody it begins with the page that asks for a
-    /// home (`Page::Homes`, `first`). `offered` says that a link to a home was
+    /// way. On a computer that knows nobody it leads `first` to the page that asks for a
+    /// home (`Page::Homes`). `offered` says that a link to a home was
     /// pressed, which is kept until its person is signed in. `left` is what they have
     /// just done here, which the page says for a while.
     /// Nobody is named: whoever signs in says by their passkey who they are.
@@ -288,6 +293,8 @@ pub enum SignInPage {
         accounts: String,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         passkey: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        first: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         offered: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -297,7 +304,7 @@ pub enum SignInPage {
     Passkey { accounts: String },
     /// The system had no passkey to give, and its person says where theirs is: on their
     /// phone, in their browser, lost, or that they are new.
-    NoPasskey { accounts: String },
+    Elsewhere { accounts: String },
     /// The page is open at `accounts`.
     Waiting { accounts: String },
     /// Its person has signed, and their account's log is read at `accounts`. Where
@@ -449,6 +456,8 @@ pub enum MakingStep {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         copied: bool,
     },
+    /// They are asked whether they saved it. It can't be shown after that.
+    Saved { name: String },
     Working {
         name: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -458,12 +467,11 @@ pub enum MakingStep {
     Another { name: String, why: Reserved },
     /// There are newer terms than they accepted.
     Terms { name: String, terms: Box<TermsFace> },
-    /// It was begun here and not finished. Their passkey does that: once for the name, and
-    /// before that for the `terms`, where those are still to be accepted.
+    /// It was begun here and not finished, which takes so many touches of their passkey:
+    /// one for the name, and one before it where the terms are still to be accepted.
     Finish {
         name: String,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        terms: bool,
+        touches: u8,
         #[serde(skip_serializing_if = "Option::is_none")]
         why: Option<Unfinished>,
     },
@@ -671,7 +679,7 @@ pub enum Page {
         /// The system had no passkey to give for the home that is gone to, and nobody is
         /// signed in: they say where theirs is. The page is of that alone.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
-        no_passkey: bool,
+        elsewhere: bool,
         /// Whose it is has their @name since just now.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         named: bool,
@@ -782,10 +790,10 @@ pub enum HomesAct {
     AddComputer,
     /// Their passkey is on their phone or tablet.
     Phone,
-    /// They are new: they have an account made here, and choose its name.
-    Name,
+    /// They are new, and have an account made here.
+    New,
     /// They lost it, and use their recovery code in the browser.
-    Recover,
+    Lost,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -799,8 +807,8 @@ pub enum SignInAct {
     Remove,
     /// As from the page of the homes.
     Phone,
-    Name,
-    Recover,
+    New,
+    Lost,
     Cancel,
 }
 
@@ -813,8 +821,9 @@ pub enum MakingAct {
         terms: String,
     },
     Copy,
-    /// They saved the code. It can't be shown after that.
+    /// They say that they saved the code, and are asked whether they did.
     Saved,
+    Yes,
     /// The code is before them again.
     Show,
     Rename {
@@ -824,7 +833,7 @@ pub enum MakingAct {
     Accept {
         terms: String,
     },
-    Finish,
+    GoOn,
     /// It is for somebody else than whose this is, under another name.
     Another,
     Again,
@@ -920,7 +929,7 @@ impl Submit {
                 passkey,
                 confirms,
                 computer,
-                no_passkey,
+                elsewhere,
                 named: _,
             } => {
                 of("homes")?;
@@ -935,7 +944,7 @@ impl Submit {
                         || computer.is_some()
                         || homes.iter().any(HomeRow::is_pressed),
                     computer: computer.is_some(),
-                    no_passkey: *no_passkey,
+                    elsewhere: *elsewhere,
                     going: adding.as_deref(),
                 };
                 Ok(Self::Homes(homes_act(act, homes, &offers)?))
@@ -1009,7 +1018,7 @@ struct Offers<'a> {
     /// Something did, and its person says whether it is theirs.
     computer: bool,
     /// They say where their passkey is.
-    no_passkey: bool,
+    elsewhere: bool,
     /// The home that it goes to, which no row has before it is kept.
     going: Option<&'a Going>,
 }
@@ -1112,17 +1121,17 @@ fn homes_act(
             own(&[])?;
             HomesAct::AddComputer
         }
-        "phone" if offers.no_passkey => {
+        "phone" if offers.elsewhere => {
             own(&[])?;
             HomesAct::Phone
         }
-        "name" if offers.no_passkey => {
+        "new" if offers.elsewhere => {
             own(&[])?;
-            HomesAct::Name
+            HomesAct::New
         }
-        "recover" if offers.no_passkey => {
+        "lost" if offers.elsewhere => {
             own(&[])?;
-            HomesAct::Recover
+            HomesAct::Lost
         }
         _ => return Err(Unfit("act")),
     })
@@ -1137,9 +1146,9 @@ fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
         SignInPage::Start { passkey: true, .. }
             | SignInPage::Failed { passkey: true, .. }
             | SignInPage::Passkey { .. }
-            | SignInPage::NoPasskey { .. }
+            | SignInPage::Elsewhere { .. }
     );
-    let is_elsewhere = matches!(step, SignInPage::NoPasskey { .. });
+    let is_elsewhere = matches!(step, SignInPage::Elsewhere { .. });
     // Where the system has a window for a passkey it has one for a new one.
     let makes = has_other_way && !matches!(step, SignInPage::Passkey { .. });
     Some(match act {
@@ -1147,8 +1156,8 @@ fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
         "browse" if has_other_way && is_nothing(held) => SignInAct::Browse,
         "remove" if step.removes() && is_nothing(held) => SignInAct::Remove,
         "phone" if is_elsewhere && is_nothing(held) => SignInAct::Phone,
-        "recover" if is_elsewhere && is_nothing(held) => SignInAct::Recover,
-        "name" if makes && is_nothing(held) => SignInAct::Name,
+        "lost" if is_elsewhere && is_nothing(held) => SignInAct::Lost,
+        "new" if makes && is_nothing(held) => SignInAct::New,
         "cancel" if !begins && is_nothing(held) => SignInAct::Cancel,
         _ => return None,
     })
@@ -1192,8 +1201,10 @@ fn making_act((act, held): (&str, &Value), step: &MakingStep) -> Result<MakingAc
         ("copy", MakingStep::Code { code: Some(_), .. }) => MakingAct::Copy,
         ("saved", MakingStep::Code { .. }) => MakingAct::Saved,
         ("show", MakingStep::Code { code: None, .. }) => MakingAct::Show,
-        ("finish", MakingStep::Finish { .. }) => MakingAct::Finish,
-        ("rename", MakingStep::Finish { .. }) => MakingAct::Another,
+        ("show", MakingStep::Saved { .. }) => MakingAct::Show,
+        ("yes", MakingStep::Saved { .. }) => MakingAct::Yes,
+        ("go_on", MakingStep::Finish { .. }) => MakingAct::GoOn,
+        ("another", MakingStep::Finish { .. }) => MakingAct::Another,
         ("again", MakingStep::Failed { .. }) => MakingAct::Again,
         (
             "browse",

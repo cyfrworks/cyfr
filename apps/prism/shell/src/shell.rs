@@ -21,7 +21,7 @@ use prism_host::keys::Presence;
 use prism_host::links::Sessions;
 use prism_host::lock::Keys;
 use prism_host::outside::{Alarm, Clock, Millis, Now, SystemDraw};
-use prism_host::passkeys::{Ask, Passkeys};
+use prism_host::passkeys::{Ask, Make, Passkeys};
 use prism_host::prima::GateRejection;
 use prism_host::prima::identity::grammar::Address;
 use prism_host::realm::sight::Closes;
@@ -297,15 +297,32 @@ impl Shell {
 
     /// Has the system ask for a passkey, and says what came.
     fn asks(&self, ask: Ask) {
-        let Some(passkeys) = self.passkeys.clone() else {
-            return;
-        };
-        let app = self.app.clone();
-        let opened = tauri::async_runtime::spawn(async move {
+        self.opens_for_passkeys(move |app, passkeys| async move {
             let came = passkeys.ask(&ask).await;
             app.state::<Self>()
                 .with(|homes, now| homes.given(&ask.challenge, came, now));
         });
+    }
+
+    /// The same where it has its person make one.
+    fn makes(&self, make: Make) {
+        self.opens_for_passkeys(move |app, passkeys| async move {
+            let came = passkeys.make(&make).await;
+            app.state::<Self>()
+                .with(|homes, now| homes.made(&make.challenge, came, now));
+        });
+    }
+
+    /// The system's window is open for as long as this goes on. Nothing is asked where
+    /// it has none.
+    fn opens_for_passkeys<Goes>(&self, opens: impl FnOnce(AppHandle, Arc<dyn Passkeys>) -> Goes)
+    where
+        Goes: Future<Output = ()> + Send + 'static,
+    {
+        let Some(passkeys) = self.passkeys.clone() else {
+            return;
+        };
+        let opened = tauri::async_runtime::spawn(opens(self.app.clone(), passkeys));
         self.holds(Some(Session {
             opened,
             address: None,
@@ -590,6 +607,9 @@ impl Shell {
             }
             Act::Open(address) => open::address(self, &address.0),
             Act::Ask(ask) => self.asks(ask),
+            Act::Make(make) => self.makes(make),
+            Act::Asks { number, question } => self.network.asks_accounts(number, question),
+            Act::CopySecret { page, text } => copy::secret(self, page, text),
             Act::Unask => self.holds(None),
             Act::Visit(home) => open::home(self, &home),
             Act::Guide => open::guide(self),

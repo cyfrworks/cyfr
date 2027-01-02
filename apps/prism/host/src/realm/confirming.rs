@@ -403,6 +403,8 @@ impl Homes {
             self.ends_waiting(|it, _| it == home, Some(Passkey::Clock {}), now, acts);
             return;
         }
+        let is_removed = matches!(request.purpose, Purpose::LetIn { removed: true, .. });
+        self.is_removed_at(home, is_removed);
         let until = now.steady + LIFETIME_MS;
         self.has_them_sign(home, request, in_browser, until, now, acts);
     }
@@ -779,6 +781,7 @@ impl Homes {
             let origin = &request.audience;
             Some(Box::new(Computer {
                 account: AccountFace::of(&account.identifier, called),
+                accounts: self.sign_in.accounts(),
                 home: it.home.as_str().to_owned(),
                 name: it.name.clone(),
                 origin: origin.as_str().to_owned(),

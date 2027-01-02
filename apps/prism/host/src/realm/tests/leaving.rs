@@ -175,7 +175,13 @@ pub(super) fn answer(act: &str) -> Json {
 
 /// The first page, as it is before whoever `left` the app just now.
 pub(super) fn first_page(left: &str) -> Json {
-    json!({"page": "sign_in", "step": "start", "accounts": "account.example", "left": left})
+    let mut page =
+        json!({"page": "sign_in", "step": "start", "accounts": "account.example", "left": left});
+    if left == "removed" {
+        // It knows nobody, and asks for a home first.
+        page["first"] = true.into();
+    }
+    page
 }
 
 #[test]

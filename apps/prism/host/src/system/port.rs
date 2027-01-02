@@ -446,7 +446,7 @@ mod tests {
             passkey: false,
             confirms: None,
             computer: None,
-            no_passkey: false,
+            elsewhere: false,
             named: false,
         };
         let told = [

@@ -2196,6 +2196,7 @@ fn a_home_that_needs_its_person_first_leads_to_the_list() {
     app.homes.homes[at].note = Some(Note::Waits {
         says: "Let it in.".to_owned(),
         code: "1234".to_owned(),
+        removed: false,
         passkey: None,
     });
     app.app(&host(1, "homes"));
@@ -3707,7 +3708,7 @@ fn the_page_of_a_sign_in_says_what_the_system_asks_a_passkey_for() {
 
     // Where the system has none to give they say where theirs is, and are back where they
     // began if they go back.
-    let asks = page(json!({"step": "no_passkey"}));
+    let asks = page(json!({"step": "elsewhere"}));
     let gives_nothing = |app: &mut App| {
         app.did();
         let ask = app.asked.take().unwrap();
@@ -3725,7 +3726,7 @@ fn the_page_of_a_sign_in_says_what_the_system_asks_a_passkey_for() {
     assert!(gives_nothing(&mut app), "on their phone");
     assert_eq!(app.shown["page"], asks);
     app.did();
-    app.submits(&act("recover"));
+    app.submits(&act("lost"));
     assert_eq!(app.did(), ["keep", "open"]);
     let opened = app.pages.pop().unwrap();
     assert!(opened.starts_with("https://account.example/account/recover#app="));
@@ -4408,6 +4409,7 @@ mod arriving;
 mod carried;
 mod confirming;
 mod leaving;
+mod making;
 mod news;
 mod owed;
 mod sight;

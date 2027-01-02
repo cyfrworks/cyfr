@@ -2297,7 +2297,6 @@ impl Homes {
                             let signs_in = self.sign_in_page == Some(number);
                             if signs_in {
                                 self.sign_in_page = None;
-                                self.covers_code();
                             }
                             if signs_in || matches!(opened, Opened::Homes) {
                                 self.offered = None;
@@ -2392,8 +2391,8 @@ impl Homes {
             }
             Submit::Homes(HomesAct::AddComputer) => self.adds_computer(now, acts),
             Submit::Homes(HomesAct::Phone) => self.signs_elsewhere(now, acts),
-            Submit::Homes(HomesAct::Recover) => self.recovers(now, acts),
-            Submit::Homes(HomesAct::Name) => {
+            Submit::Homes(HomesAct::Lost) => self.recovers(now, acts),
+            Submit::Homes(HomesAct::New) => {
                 let gave = self.given_first();
                 self.comes_first_no_more(now, acts);
                 self.makes_account(gave, now, acts);

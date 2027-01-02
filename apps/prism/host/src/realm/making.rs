@@ -10,8 +10,8 @@
 //!
 //! **Nothing of it outlasts that somebody is signed in,** whoever that is, or that its
 //! person lets go of it. An answer that comes later says nothing to anybody. Whoever
-//! closes the window has let go of nothing: the page is there again, with the code
-//! covered.
+//! closes its window ends the app, and has nothing to lose: what was not written down was
+//! not sent, and what was they come back to.
 
 use prima::digest::Digest;
 use prima::identity::registry::{Refused, Undone};
@@ -21,6 +21,7 @@ use prima::{Class, GateRejection};
 
 use super::asking::{Came, Window};
 use super::{Act, Homes};
+use crate::bridge::FormEnd;
 use crate::making::{self, Answered, Begun, Making};
 use crate::outside::{Now, Steady};
 use crate::passkeys::Ungiven;
@@ -184,7 +185,12 @@ impl Homes {
             }
         };
         self.is_named = true;
+        // The list is there in the place of their page, and what they gave is added there.
+        let page = self.sign_in_page.take();
         self.signed(done, now, acts);
+        if let Some(page) = page {
+            self.close_page(page, FormEnd::Done, now, acts);
+        }
         if let (Some(Text(gave)), Some(page)) = (gave, self.switcher_page()) {
             self.add(page, &gave, now, acts);
         }
@@ -218,9 +224,10 @@ impl Homes {
             MakingAct::Rename { name } => (making.renames(&name), true),
             MakingAct::Copy => (making.copies(), true),
             MakingAct::Saved => (making.saved(), false),
+            MakingAct::Yes => (making.goes(), false),
             MakingAct::Show => (making.shows(), false),
             MakingAct::Accept { terms } => (making.agrees(&terms, draw, now), false),
-            MakingAct::Finish => (making.finishes(draw, now), false),
+            MakingAct::GoOn => (making.continues(draw, now), false),
             MakingAct::Another => (making.begins_anew(), false),
             MakingAct::Again => (making.tries_again(draw, now), false),
             MakingAct::Cancel | MakingAct::Browse => (Vec::new(), false),
@@ -239,14 +246,15 @@ impl Homes {
         if self.making.take().is_none() {
             return;
         }
+        self.sign_in.needs_no_key();
         if self.unasked.is_some() || self.asks.is_some() {
             self.has_unasked(acts);
         }
         self.keeps(|kept| kept.making = None, acts);
     }
 
-    /// Its page is not before anybody, or somebody else may be there: the code is out of
-    /// sight until they have it shown.
+    /// Somebody else may be there, as behind a lock: the code is out of sight until they
+    /// have it shown.
     pub(super) fn covers_code(&mut self) -> bool {
         let covers = |it: &mut Makes| !it.making.covers().is_empty();
         self.making.as_mut().is_some_and(covers)

@@ -273,10 +273,11 @@ impl Homes {
 
     /// Whether this computer knows nobody: it has no account, and no home of
     /// anybody's, which what can't be read does not say. Whoever is here may give a home
-    /// before they say who they are.
+    /// before they say who they are, but while they have an account made.
     pub(super) fn may_come_first(&self) -> bool {
         let has_none = self.sign_in.account().is_none() && !self.kept.has_others();
-        has_none && !self.owes.is_unread() && self.keys.fault().is_none()
+        let is_known = !self.owes.is_unread() && self.keys.fault().is_none();
+        has_none && is_known && self.making.is_none()
     }
 
     /// The page that asks for a home is there in the place of the sign-in's.
@@ -785,14 +786,17 @@ impl Homes {
             Door::Waits(says) => {
                 let (says, code) = (said(&says), self.code());
                 // What its person's passkey came to is so until they press again.
-                let passkey = match &self.homes[at].note {
-                    Some(Note::Waits { passkey, .. }) => passkey.clone(),
-                    _ => self.passkey_waits_at(at),
+                let (passkey, removed) = match &self.homes[at].note {
+                    Some(Note::Waits {
+                        passkey, removed, ..
+                    }) => (passkey.clone(), *removed),
+                    _ => (self.passkey_waits_at(at), false),
                 };
                 let key = self.key();
                 let note = Note::Waits {
                     says,
                     code,
+                    removed,
                     passkey,
                 };
                 (self.homes[at].note, self.homes[at].silence) = (Some(note.clone()), None);
@@ -989,6 +993,19 @@ impl Homes {
         }
     }
 
+    /// Whether its person had removed this device at `home`, which that says with what
+    /// it has them sign: its row and its page say so from then on.
+    pub(super) fn is_removed_at(&mut self, home: &Home, is: bool) {
+        let note = self.at(home).and_then(|at| self.homes[at].note.as_mut());
+        let adding = self.adding.as_mut().filter(|it| it.is_of(home));
+        let told = adding.and_then(|it| it.told.as_mut());
+        for note in note.into_iter().chain(told) {
+            if let Note::Waits { removed, .. } = note {
+                *removed = is;
+            }
+        }
+    }
+
     /// The homes that are the person's: not one that is gone to for the first
     /// time, which has said nothing of this device yet.
     pub(super) fn listed(&self) -> impl Iterator<Item = (usize, &super::Enrolled)> {
@@ -1080,7 +1097,7 @@ impl Homes {
             passkey: self.sign_in.has_passkeys(),
             confirms: self.lets_in(),
             computer: self.would_add(),
-            no_passkey: self.is_asked_where(),
+            elsewhere: self.is_asked_where(),
             named: self.is_named,
         }
     }

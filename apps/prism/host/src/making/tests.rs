@@ -4,18 +4,14 @@
 //! An account is made whole or not at all, whatever fails on the way, wherever the
 //! process ends and whoever closes what.
 
-use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use prima::b64;
-use prima::identity::registry::LIFETIME_MS;
 use prima::testkit::{integer, own_vectors, text};
-
-use prima::identity::{Key, Verifier as _, web_authn::Assertion};
 
 use super::*;
 use crate::outside::Wall;
-use crate::testkit::{FakeDraw, FakePasskey, directory};
+use crate::testkit::{FakeAccounts, FakeDraw, FakePasskey, directory};
 
 type Json = serde_json::Value;
 
@@ -46,14 +42,6 @@ fn asked(acts: Vec<Act>) -> (u64, Question) {
     let one = asked.next().expect("something is asked");
     assert!(asked.next().is_none());
     one
-}
-
-fn terms(version: &str) -> Terms {
-    Terms {
-        version: version.to_owned(),
-        title: "Terms".to_owned(),
-        text: "# One".to_owned(),
-    }
 }
 
 /// The entry that a question sends, as it goes out.
@@ -88,7 +76,9 @@ fn an_account_is_made_as_the_pages_make_it() {
     let (number, question) = asked(acts);
     assert!(matches!(question, Question::Terms));
     let version = text(&of("policy_version")).to_owned();
-    let offered = Answered::Terms(Ok(terms(&version)));
+    let mut service = FakeAccounts::default();
+    service.terms.clone_from(&version);
+    let offered = Answered::Terms(Ok(service.offers()));
     making.answered(number, offered, &draw, begins);
     let (number, _) = asked(making.makes(" @Ada ", &version));
     let acts = making.answered(number, Answered::Holder(Ok(None)), &draw, begins);
@@ -117,7 +107,8 @@ fn an_account_is_made_as_the_pages_make_it() {
     };
     assert_eq!(code.as_str(), text(&of("code")));
 
-    let acts = making.saved();
+    making.saved();
+    let acts = making.goes();
     let Act::Keep(Some(begun)) = &acts[0] else {
         panic!("{acts:?}");
     };
@@ -219,12 +210,7 @@ struct World {
     /// The record on the disk, which a start finds.
     kept: Option<Box<Begun>>,
     passkey: Option<FakePasskey>,
-    log: Vec<Value>,
-    accepted: Vec<String>,
-    names: BTreeMap<String, Identifier>,
-    terms: String,
-    /// All that the registry was sent, as it was sent.
-    went: Vec<String>,
+    service: FakeAccounts,
     /// What becomes of what is sent next, and what happens meanwhile, in this order.
     fates: Vec<Fate>,
     meanwhile: Vec<Meanwhile>,
@@ -254,11 +240,7 @@ impl World {
             making: None,
             kept: None,
             passkey: None,
-            log: Vec::new(),
-            accepted: Vec::new(),
-            names: BTreeMap::new(),
-            terms: "v1".to_owned(),
-            went: Vec::new(),
+            service: FakeAccounts::default(),
             fates: fates.to_vec(),
             meanwhile: meanwhile.to_vec(),
             agreed: Vec::new(),
@@ -282,10 +264,10 @@ impl World {
             // As the disk has it.
             let begun = Begun::read(&begun.to_json()).unwrap();
             let (making, acts) = Making::goes_on_with(directory(), begun);
-            let MakingStep::Finish { terms, .. } = making.says() else {
+            let MakingStep::Finish { touches, .. } = making.says() else {
                 panic!("{:?}", making.says());
             };
-            self.most = 1 + u32::from(terms);
+            self.most = touches.into();
             self.making = Some(making);
             self.does(acts);
         }
@@ -298,9 +280,12 @@ impl World {
         let happens = self.meanwhile.remove(0);
         match happens {
             Meanwhile::TakesName => {
-                self.names.entry(ADA.to_owned()).or_insert_with(somebody);
+                self.service
+                    .names
+                    .entry(ADA.to_owned())
+                    .or_insert_with(somebody);
             }
-            Meanwhile::NewTerms => "v2".clone_into(&mut self.terms),
+            Meanwhile::NewTerms => "v2".clone_into(&mut self.service.terms),
             _ => {}
         }
         happens
@@ -320,8 +305,8 @@ impl World {
                 Act::Show | Act::Say(_) | Act::Copy(_) => {}
                 Act::Keep(begun) => self.kept = begun,
                 Act::IsMade { state, name } => {
-                    assert_eq!(self.names.get(&name), Some(&state.identifier));
-                    assert_eq!(self.log.len(), 2);
+                    assert_eq!(self.service.names.get(&name), Some(&state.identifier));
+                    assert_eq!(self.service.log.len(), 2);
                     (self.making, self.is_in) = (None, Some(name));
                 }
                 Act::IsOver => (self.making, self.is_over) = (None, true),
@@ -381,24 +366,27 @@ impl World {
             }};
         }
         let came = match question {
-            Question::Terms => Answered::Terms(came!(Ok(terms(&self.terms)))),
+            Question::Terms => Answered::Terms(came!(Ok(self.service.offers()))),
             Question::Holder(name) => {
                 self.is_claimed &= fate != Fate::Done;
-                Answered::Holder(came!(Ok(self.names.get(&name.to_string()).copied())))
+                Answered::Holder(came!(Ok(self.service.holder(&name))))
             }
             Question::Registers { entry, .. } | Question::Appends { entry, .. } => {
-                Answered::Wrote(came!(self.writes(&entry)))
+                Answered::Wrote(came!(self.service.writes(&entry)))
             }
             Question::Does(signed) => {
-                let (request, went) = signed.into_parts();
-                assert!(!self.went.contains(&went), "it is sent twice");
-                if matches!(request.operation(), Operation::Claim { .. }) {
-                    assert!(!self.is_claimed, "it is asked first whose it is");
-                    self.is_claimed = matches!(fate, Fate::Lost | Fate::Unsent);
+                let request = self.service.is_sent(*signed);
+                match request.operation() {
+                    Operation::Claim { .. } => {
+                        assert!(!self.is_claimed, "it is asked first whose it is");
+                        self.is_claimed = matches!(fate, Fate::Lost | Fate::Unsent);
+                    }
+                    Operation::Accept { version } => {
+                        assert!(self.agreed.contains(version), "nobody read these");
+                    }
                 }
-                self.is_signed(&request, &went);
-                self.went.push(went);
-                Answered::Did(came!(self.registry_does(&request)))
+                let now = self.now.wall;
+                Answered::Did(came!(self.service.does(&request, now)))
             }
         };
         if matches!(fate, Fate::EndsAfter | Fate::EndsBefore) {
@@ -410,78 +398,13 @@ impl World {
         self.does(acts);
     }
 
-    fn writes(&mut self, entry: &Entry) -> Result<(), Undone<Unwritten>> {
-        let value = entry.to_json();
-        if self.log.contains(&value) {
-            return Ok(());
-        }
-        assert_eq!(entry.seq, self.log.len() as u64);
-        self.log.push(value);
-        Ok(())
-    }
-
-    /// The registry holds what it is sent to the account's log.
-    fn is_signed(&self, request: &Request, went: &str) {
-        let state = State::walk(&self.log, &Curves).unwrap();
-        let sig = serde_json::from_str::<Json>(went).unwrap()["sig"].clone();
-        let signed = request.signing_bytes();
-        if let Some(sig) = sig.as_str() {
-            let sig = b64::decode_url(sig).unwrap().try_into().unwrap();
-            let by = |key| Curves.ed25519(key, signed.as_bytes(), &sig);
-            assert!(state.recovery.iter().any(by));
-            return;
-        }
-        let sig = Assertion {
-            authenticator_data: bytes(&sig["authenticator_data"]),
-            client_data: bytes(&sig["client_data"]),
-            signature: bytes(&sig["signature"]),
-        };
-        let (challenge, home) = (request.challenge(), directory().home());
-        let by = |key: &Key| sig.verify(&key.point, &challenge, &home, &Curves).is_ok();
-        assert!(state.keys.iter().any(by));
-    }
-
-    /// As the registry does it.
-    fn registry_does(&mut self, request: &Request) -> Result<(), Undone<Refused>> {
-        assert!(request.expires_at() > self.now.wall);
-        assert!(request.expires_at() <= self.now.wall + LIFETIME_MS);
-        let account = Identifier::of(&Entry::read(&self.log[0]).unwrap());
-        match request.operation() {
-            Operation::Accept { version } => {
-                assert!(self.agreed.contains(version), "nobody read these");
-                if *version != self.terms {
-                    return Err(Undone::Refused(Refused::PolicyRequired));
-                }
-                self.accepted.push(version.clone());
-            }
-            Operation::Claim { name } => {
-                let name = name.to_string();
-                if self.names.values().any(|it| *it == account) {
-                    return Err(Undone::Refused(Refused::HasOther));
-                }
-                if self.names.contains_key(&name) {
-                    return Err(Undone::Refused(Refused::Taken));
-                }
-                if !self.accepted.contains(&self.terms) {
-                    return Err(Undone::Refused(Refused::PolicyRequired));
-                }
-                self.names.insert(name, account);
-            }
-        }
-        Ok(())
-    }
-
     fn reads(&mut self, account: &Identifier) {
         let fate = self.fate();
         if matches!(fate, Fate::EndsAfter | Fate::EndsBefore) {
             return self.restarts();
         }
-        let held = self.names.iter().find(|it| it.1 == account);
         let directory = if fate == Fate::Done {
-            Directory::Answered {
-                log: self.log.clone(),
-                handle: held.map_or(Called::Nothing, |it| Called::Held(it.0.clone())),
-            }
+            self.service.reads(account)
         } else {
             Directory::Unreachable
         };
@@ -505,7 +428,7 @@ impl World {
             MakingStep::Name {
                 terms: Some(terms), ..
             } => {
-                let name = if self.names.contains_key(ADA) {
+                let name = if self.service.names.contains_key(ADA) {
                     "ada-2"
                 } else {
                     ADA
@@ -515,8 +438,9 @@ impl World {
                     making.makes(name, &terms.version)
                 }
             }
-            MakingStep::Code { .. } => {
-                let acts = making.saved();
+            MakingStep::Code { .. } => making.saved(),
+            MakingStep::Saved { .. } => {
+                let acts = making.goes();
                 self.does(acts);
                 self.making().is_written(true)
             }
@@ -525,7 +449,7 @@ impl World {
                 self.agreed.push(terms.version.clone());
                 making.agrees(&terms.version, &self.draw, now)
             }
-            MakingStep::Finish { .. } => making.finishes(&self.draw, now),
+            MakingStep::Finish { .. } => making.continues(&self.draw, now),
             MakingStep::Name { .. } | MakingStep::Working { .. } => {
                 let due = making.due().expect("it goes on by itself");
                 self.now = at(now.wall + due.saturating_sub(now.steady).max(1));
@@ -590,8 +514,8 @@ fn an_account_is_made_whole_in_every_order_of_what_fails() {
         for fates in orders(&FATES, many) {
             let mut world = World::new(&after(well, &fates), &[]);
             runs(&mut world, &(well, &fates));
-            let accounts = world.names.len();
-            assert_eq!((accounts, world.log.len()), (1, 2), "{fates:?}");
+            let accounts = world.service.names.len();
+            assert_eq!((accounts, world.service.log.len()), (1, 2), "{fates:?}");
             assert!(world.kept.is_none(), "{fates:?}");
             let stops = [Fate::Done, Fate::EndsAfter, Fate::EndsBefore];
             if fates.iter().all(|it| stops.contains(it)) {
@@ -624,7 +548,7 @@ impl World {
     /// One whose entries are in the log, which is to be read back.
     fn to_be_read() -> Self {
         let mut world = Self::new(&after(4, &[Fate::Unsent]), &[]);
-        while world.log.len() < 2 {
+        while world.service.log.len() < 2 {
             world.goes_on();
         }
         world
@@ -645,7 +569,7 @@ impl World {
 /// alone is not it, nor is more than this process could have added, nor another's.
 #[test]
 fn the_log_that_is_read_back_is_the_one_that_was_sent() {
-    let whole = World::to_be_read().log.clone();
+    let whole = World::to_be_read().service.log.clone();
     assert_eq!(whole.len(), 2);
     let others = crate::testkit::FakeLog::new(3).values();
     for log in [whole[..1].to_vec(), others, Vec::new()] {

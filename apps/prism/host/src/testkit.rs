@@ -42,8 +42,10 @@ use crate::system::page::{Note, Page};
 use crate::transport::{Errand, Net, Post, Socket, Transport};
 use crate::wire::Text;
 
+mod accounts;
 mod home;
 
+pub use accounts::FakeAccounts;
 #[cfg(test)]
 pub(crate) use home::drawn;
 pub use home::{

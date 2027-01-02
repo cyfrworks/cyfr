@@ -178,7 +178,7 @@ fn what_came_through_a_browser_waits_for_their_word() {
     let code = shown_code(&app.holder.key().kid());
     let computer = json!({
         "account": {"id": log.account().to_string(), "name": "alice"},
-        "home": CAROL, "name": "carol.example", "origin": CAROL, "code": code,
+        "accounts": "account.example", "home": CAROL, "name": "carol.example", "origin": CAROL, "code": code,
     });
     assert_eq!(app.shown["page"]["computer"], computer);
     assert!(is_nowhere(&app) && !app.homes.is_signed_in());

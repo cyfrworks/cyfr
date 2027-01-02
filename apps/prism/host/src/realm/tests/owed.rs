@@ -279,7 +279,7 @@ fn is_let_in(kept: &Kept, holder: &FakeHolder, brings: &Brings) -> bool {
     let mut app = starting(kept, holder);
     app.starts_by(Some(&brings.link));
     if app.homes.sign_in.is_under_way() {
-        app.reads(&brings.log, "alice");
+        app.reads_log(&brings.log);
     }
     app.homes.is_signed_in()
 }
@@ -297,7 +297,7 @@ impl<'a> World<'a> {
         has_threads: bool,
         starts: &'a mut Starts,
     ) -> Self {
-        let has_threads = has_threads && start.is_in();
+        let has_threads = has_threads && matches!(start, Start::SignedIn | Start::Asked);
         let mut app = if has_threads {
             kept()
         } else {
@@ -559,7 +559,7 @@ impl<'a> World<'a> {
         if let Some(Brings { log, .. }) = &brings
             && self.app.homes.sign_in.is_under_way()
         {
-            self.app.reads(log, "alice");
+            self.app.reads_log(log);
             self.comes_in = self.app.homes.is_signed_in();
             if self.comes_in && self.mind.is_called_off && !was_lost {
                 self.is_wrong("what they called off signs them in");
@@ -633,7 +633,7 @@ impl<'a> World<'a> {
                             }
                             Removal::No
                         }
-                        "removal_stands" => Removal::Stands,
+                        "removal_stands" | "removal_may_stand" => Removal::Stands,
                         "removal_goes_on" | "key_stays" => Removal::GoesOn,
                         _ => self.mind.removal,
                     };
@@ -974,7 +974,7 @@ fn a_sign_in_that_was_called_off_signs_nobody_in_at_a_start() {
         assert_eq!(is_told, fails == Some(Fails::STUCK));
         app.starts_by(Some(&link));
         if app.homes.sign_in.is_under_way() {
-            app.reads(&log, "alice");
+            app.reads_log(&log);
         }
         assert_eq!(app.homes.is_signed_in(), is_told, "{fails:?}");
         // One that was not called off does.

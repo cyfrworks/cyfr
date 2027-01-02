@@ -196,6 +196,8 @@ struct Saving {
     /// Whether the code is out of sight, until they have it shown.
     is_covered: bool,
     is_copied: bool,
+    /// Whether they are asked whether they saved it.
+    is_asked: bool,
 }
 
 /// An account that is on its way to the service.
@@ -341,8 +343,9 @@ impl Going {
             return MakingStep::Passkey { name, what };
         }
         if self.rests() {
-            let (terms, why) = (!self.begun.is_accepted, self.why);
-            return MakingStep::Finish { name, terms, why };
+            let touches = if self.begun.is_accepted { 1 } else { 2 };
+            let why = self.why;
+            return MakingStep::Finish { name, touches, why };
         }
         let trouble = trouble.cloned();
         MakingStep::Working { name, trouble }
@@ -394,6 +397,9 @@ impl Making {
             },
             Stage::Saving(saving) => {
                 let name = saving.begun.name.to_string();
+                if saving.is_asked {
+                    return MakingStep::Saved { name };
+                }
                 let code = (!saving.is_covered).then(|| saving.code());
                 let copied = saving.is_copied;
                 MakingStep::Code { name, code, copied }
@@ -612,6 +618,7 @@ impl Making {
             recovery,
             is_covered: false,
             is_copied: false,
+            is_asked: false,
         }));
         vec![Act::Show]
     }
@@ -650,13 +657,13 @@ impl Making {
     /// It is before them again, or still.
     pub fn shows(&mut self) -> Vec<Act> {
         self.saving().map_or_else(Vec::new, |it| {
-            it.is_covered = false;
+            (it.is_covered, it.is_asked) = (false, false);
             vec![Act::Show]
         })
     }
 
     pub fn copies(&mut self) -> Vec<Act> {
-        let saving = self.saving().filter(|it| !it.is_covered);
+        let saving = self.saving().filter(|it| !it.is_covered && !it.is_asked);
         saving.map_or_else(Vec::new, |it| vec![Act::Copy(it.code())])
     }
 
@@ -667,11 +674,19 @@ impl Making {
         })
     }
 
-    /// They saved it: it is written down, and sent once it is.
+    /// *I saved it.* They are asked once whether they did.
     pub fn saved(&mut self) -> Vec<Act> {
+        self.saving().map_or_else(Vec::new, |it| {
+            it.is_asked = true;
+            vec![Act::Show]
+        })
+    }
+
+    /// They did: it is written down, and sent once it is.
+    pub fn goes(&mut self) -> Vec<Act> {
         let stage = std::mem::replace(&mut self.stage, Stage::Name(None));
         let saving = match stage {
-            Stage::Saving(saving) => *saving,
+            Stage::Saving(saving) if saving.is_asked => *saving,
             stage => {
                 self.stage = stage;
                 return Vec::new();
@@ -1162,8 +1177,8 @@ impl Making {
         }
     }
 
-    /// *Continue*: whoever comes back finishes it.
-    pub fn finishes(&mut self, draw: &dyn Draw, now: Now) -> Vec<Act> {
+    /// *Continue*: whoever comes back goes on with it.
+    pub fn continues(&mut self, draw: &dyn Draw, now: Now) -> Vec<Act> {
         let is_held = self.again.is_some_and(|at| now.steady < at);
         let Some(going) = self.going().filter(|it| it.rests()) else {
             return Vec::new();

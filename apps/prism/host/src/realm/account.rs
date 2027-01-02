@@ -32,7 +32,7 @@ use crate::wire::Raw;
 /// not. A failure is said by its name: the page has the words.
 fn page_of(
     step: Step,
-    (accounts, passkey): (String, bool),
+    (accounts, passkey, first): (String, bool, bool),
     (others, offered): (bool, bool),
     left: Option<Left>,
 ) -> SignInPage {
@@ -40,11 +40,12 @@ fn page_of(
         Step::Start => SignInPage::Start {
             accounts,
             passkey,
+            first,
             offered,
             left,
         },
         Step::Passkey => SignInPage::Passkey { accounts },
-        Step::Elsewhere => SignInPage::NoPasskey { accounts },
+        Step::Elsewhere => SignInPage::Elsewhere { accounts },
         Step::Waiting => SignInPage::Waiting { accounts },
         Step::SigningIn { is_held_up } => SignInPage::SigningIn {
             accounts,
@@ -249,8 +250,8 @@ impl Homes {
             return page;
         }
         let has = (self.kept.has_others(), self.offered.is_some());
-        let passkey = self.sign_in.has_passkeys() && !self.asks_first();
-        let of = (self.sign_in.accounts(), passkey);
+        let passkey = self.sign_in.has_passkeys();
+        let of = (self.sign_in.accounts(), passkey, self.asks_first());
         Page::SignIn(page_of(step, of, has, self.left))
     }
 
@@ -343,9 +344,9 @@ impl Homes {
             return self.asks_for_a_home(now, acts);
         }
         let begins = match act {
-            SignInAct::Start | SignInAct::Phone | SignInAct::Recover => true,
+            SignInAct::Start | SignInAct::Phone | SignInAct::Lost => true,
             SignInAct::Browse => !self.sign_in.is_under_way(),
-            SignInAct::Name | SignInAct::Remove | SignInAct::Cancel => false,
+            SignInAct::New | SignInAct::Remove | SignInAct::Cancel => false,
         };
         if begins && !self.trial.is_over {
             // What is begun names the key of this device where it opens, and
@@ -365,9 +366,9 @@ impl Homes {
             SignInAct::Start => self.sign_in.start(&*self.draw, now.wall),
             SignInAct::Browse => self.sign_in.browse(&*self.draw, now.wall),
             SignInAct::Phone => self.sign_in.start_elsewhere(&*self.draw, now.wall),
-            SignInAct::Recover => self.sign_in.recover(&*self.draw, now.wall),
+            SignInAct::Lost => self.sign_in.recover(&*self.draw, now.wall),
             SignInAct::Remove => return self.removes(page, acts),
-            SignInAct::Name => return self.makes_account(None, now, acts),
+            SignInAct::New => return self.makes_account(None, now, acts),
             SignInAct::Cancel => {
                 self.offered = None;
                 self.step = Step::Start;
