@@ -162,6 +162,9 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
 
   /** What draws each row's word anew, of the rows there are since the crew was read. */
   let members: (() => void)[] = [];
+  /** How whoever uses a model stands with a key, by the reagent that asks it: read once for all who use it, and again as the page reads all else. What was read stands until the next reading has come. */
+  let keyedBy = new Map<string, Promise<Keyed | undefined>>();
+  const keyedIs = new Map<string, Keyed | undefined>();
   /** How what one of the crew uses stands, with the one thing that is next about it: a program by its own word, a service by whether a key goes to it. */
   function standOf(brain: Brain): { state: HTMLElement; next: HTMLElement; why: HTMLElement } {
     const [state, next, why] = [el("div", { class: "member-stands" }), el("span", {}), el("div", {})];
@@ -178,11 +181,25 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
         why.replaceChildren(is.why);
         return void (drawn = is.draws);
       }
-      const service = SERVICES.find(({ reagent }) => reagent === brain.model.reagent);
-      if (!service) return;
-      const isThere = has.own.has(service) || has.lent.has(service);
-      state.replaceChildren(pill(!isThere ? "No key" : has.own.has(service) ? "Key added" : "Shared with you", isThere ? "good" : "warn"));
-      next.replaceChildren(...(isThere ? [] : [addsKey(service)]));
+      // By where its model is asked by now, as the head of the page goes: the address its person set for it, or the service's own.
+      const { reagent } = brain.model;
+      const read = keyedBy;
+      if (!read.has(reagent)) {
+        const reads = keyedAs(ground, brain).catch(() => undefined);
+        read.set(reagent, reads);
+        return void reads.then((is) => {
+          if (read !== keyedBy) return;
+          keyedIs.set(reagent, is);
+          draws();
+        });
+      }
+      const is = keyedIs.get(reagent);
+      if (!is || !("asked" in is)) return;
+      const { asked, fits, mine } = is;
+      state.replaceChildren(pill(!fits ? "No key" : mine ? "Key added" : "Shared with you", fits ? "good" : "warn"));
+      // The short form is for a service's own address. A key for any other is added among the credentials, with that address.
+      const service = SERVICES.find((one) => one.reagent === reagent.split(":").slice(0, 2).join(":") && one.host === asked);
+      next.replaceChildren(...(fits ? [] : [service ? addsKey(service) : button("Credentials", () => ground.go({ page: "settings", section: "credentials" }), { "aria-label": `Add a key for ${asked} under Credentials` })]));
     };
     members.push(draws);
     draws();
@@ -318,6 +335,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
         return all.length > 0 ? [[service, all.join(" ")] as const] : [];
       }));
     }
+    keyedBy = new Map();
     unread.textContent = !list || !is ? "How your Aqua is set up couldn’t be read." : keys ? "" : "Your keys couldn’t be read.";
     unknown.hidden = unread.textContent === "";
     if (list) [programs, isListed] = [list.is.programs.programs, true];

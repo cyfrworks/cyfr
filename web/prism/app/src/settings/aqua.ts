@@ -24,10 +24,16 @@ const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "fr
 /** What the crew calls the person's Aqua itself, and what every one of them is told. */
 export const SOUL = "aqua";
 const RULES = "rules";
-/** What somebody new of the crew is known by, who is called `title`: its letters and digits, and a number after them where one of `taken` is known so. Nobody is shown it. */
+/** The most letters one of the crew is known by (`crew.yaml`). */
+const NAME_MOST = 64;
+/** What somebody new of the crew is known by, who is called `title`: its letters and digits, and a number after them where one of `taken` is known so, cut so that both fit. Nobody is shown it. */
 export function nameFor(title: string, taken: readonly string[]): string {
   const plain = title.toLowerCase().replaceAll(/[^a-z0-9_]+/g, "-").replaceAll(/^-+|-+$/g, "") || "member";
-  for (let nth = 2, free = plain; ; free = `${plain}-${nth++}`) if (!taken.includes(free) && free !== SOUL && free !== RULES) return free;
+  for (let nth = 1; ; nth++) {
+    const end = nth === 1 ? "" : `-${nth}`;
+    const free = `${plain.slice(0, NAME_MOST - end.length)}${end}`;
+    if (!taken.includes(free) && free !== SOUL && free !== RULES) return free;
+  }
 }
 /** What stands in the place of what nobody chose. */
 const AS_IT_COMES = "CYFR’s default";

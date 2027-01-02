@@ -22,6 +22,8 @@ export type Keyed =
       asked: string;
       /** Whether a key of the person's own, or one shared with them, goes there. Whether it is taken is known once it is asked. */
       fits: boolean;
+      /** Whether one of their own does. */
+      mine: boolean;
       /** The keys that are shared with them, where none of theirs goes there. */
       lent: Offered[];
     };
@@ -144,6 +146,7 @@ export async function keyedAs({ kernel }: Pick<Ground, "kernel">, brain: Brain |
   const [first] = asked;
   if (first === undefined) return undefined;
   const { own, offered } = await keysOf({ kernel });
-  const fits = asked.some((host) => goesThere([...own, ...offered], host));
-  return { asked: first, fits, lent: fits ? [] : offered };
+  const mine = asked.some((host) => goesThere(own, host));
+  const fits = mine || asked.some((host) => goesThere(offered, host));
+  return { asked: first, fits, mine, lent: fits ? [] : offered };
 }

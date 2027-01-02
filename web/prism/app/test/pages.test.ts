@@ -29,7 +29,7 @@ import { FREE_WAY, UNSET } from "../src/welcome.ts";
 import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
-import { madeAqua, uses } from "../src/settings/aqua.ts";
+import { madeAqua, nameFor, uses } from "../src/settings/aqua.ts";
 import { keySays } from "../src/first.ts";
 import { unanswered } from "../src/unanswered.ts";
 import { keyFor } from "../src/keyed.ts";
@@ -6280,6 +6280,29 @@ test("who used a share is said of the share that was pressed last, under what it
   });
   const has = await keyFor({ kernel: kernel.as });
   assert.deepEqual([has && "service" in has && has.service.name, kernel.asked("share.list")], ["openai", [{}, { after: fixtureId("shr", 1) }]]);
+});
+
+test("a name the page makes for somebody new is never longer than a name may be, with its number", () => {
+  const long = "a".repeat(64);
+  assert.deepEqual([nameFor("Ada", []), nameFor("Ada", ["ada"]), nameFor("Ada L.", ["ada-l", "ada-l-2"])], ["ada", "ada-2", "ada-l-3"]);
+  // One that is as long as a name may be has its number in the place of its last letters.
+  assert.deepEqual([nameFor(long, []), nameFor(long, [long]), nameFor(long, [long, `${"a".repeat(62)}-2`])], [long, `${"a".repeat(62)}-2`, `${"a".repeat(62)}-3`]);
+  assert.ok([long, ...Array.from({ length: 12 }, (_, nth) => nameFor(long, [long, ...Array.from({ length: nth }, (_, at) => `${"a".repeat(at + 2 < 10 ? 62 : 61)}-${at + 2}`)]))].every(({ length }) => length <= 64));
+});
+
+test("the row of whoever uses a model goes by where that model is asked by now, as the head of the page does, and offers the short key form for a service's own address alone", async () => {
+  // The reagent is set to ask an OpenAI-compatible service of its person's own.
+  const elsewhere = { "entry.inspect": ({ entry }: Json) => ({ entry: { entry, active: "2.1.0", versions: [], changes: { base_url: "https://models.studio.test/v1" }, described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } } } }) };
+  const ada = member("ada", "Ada", { model: { reagent: "r:local.openai", model: "gpt-5.2" } });
+  const rowOfAda = ({ rows }: Awaited<ReturnType<typeof aquaPage>>) => rows().find(([title]) => title === "Ada")?.filter((_, at) => at !== 2);
+  // A key for that address is one: the row says so, as the head says Ready.
+  const fits = await aquaPage({ crew: [ada], keys: [stored(2, "studio", { hosts: ["models.studio.test"] })], more: elsewhere });
+  assert.deepEqual([fits.ready(), rowOfAda(fits)], ["Ready", ["Ada", ["Aqua", "Key added"], ["Change Ada’s avatar", "Change"]]]);
+  fits.view.end?.();
+  // A key for the service's own address is none for it, and the short form would add another such: the way is to the credentials.
+  const stock = await aquaPage({ crew: [ada], keys: [stored(2, "openai", { hosts: ["api.openai.com"] })], more: elsewhere });
+  assert.deepEqual(rowOfAda(stock), ["Ada", ["Aqua", "No key"], ["Change Ada’s avatar", "Credentials", "Change"]]);
+  stock.view.end?.();
 });
 
 test("a key that several people share names none of them, and whoever is added beside an Aqua of another screen is not said to be it", async () => {
