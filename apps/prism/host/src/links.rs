@@ -5,7 +5,7 @@
 //! back.
 //!
 //! A return link is delivered by the operating system, which any other
-//! program may imitate, so it is a stranger's text: two shapes are read,
+//! program may imitate, so it is a stranger's text: four shapes are read,
 //! with exactly their parameters, and nothing else is a link at all.
 
 use std::net::{Ipv4Addr, Ipv6Addr};

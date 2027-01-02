@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! A person's devices: how each is let in, signs in for them, opens a
-//! session in the browser beside it, and is let in no more.
+//! session, and is let in no more.
 //!
 //! A device says hello over its own channel and proves its key by signing what the
 //! home asks it. That says which device it is and not whose: nothing is written
@@ -336,7 +336,7 @@ impl Connections {
     }
 }
 
-/// A ticket that waits for the browser, and whose session it begins.
+/// A ticket that waits to be redeemed, and whose session it begins.
 struct Ticketed {
     ticket: Ticket,
     session: SessionId,
@@ -1249,8 +1249,8 @@ impl Devices {
         stands.await
     }
 
-    /// Redeems a device's one-use ticket for a browser session. The browser
-    /// must post it at the origin where the device requested it.
+    /// Redeems a device's one-use ticket for a session. Its app posts it at the
+    /// origin where the device asked for it.
     pub async fn redeem(
         &self,
         ticket: &Secret<String>,

@@ -102,7 +102,7 @@ pub(crate) enum Kind {
     /// A device's try at being let in over its channel: the answer to its
     /// hello, a connection or a renewal.
     Device,
-    /// Posting the ticket a device unlocks a browser with.
+    /// Posting the ticket a device unlocks a session with.
     Ticket,
     /// Posting a delivery to a webhook or to a chat.
     Delivery,
