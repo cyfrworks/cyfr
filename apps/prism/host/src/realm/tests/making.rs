@@ -597,6 +597,33 @@ fn what_one_began_is_in_nobodys_way_and_stays_theirs() {
     assert!(new.unfinished().is_empty());
 }
 
+/// Where its passkey is gone from the computer nobody finishes it here. Whoever starts again
+/// has another made, by the same name.
+#[test]
+fn whoever_lost_its_passkey_starts_again_with_the_same_name() {
+    let mut new = Newcomer::begins();
+    new.goes();
+    new.restarts();
+    new.answers();
+    new.app.submits(&act("go_on", &json!({})));
+    let (ask, now) = (new.app.asked.take().unwrap(), new.app.now());
+    let nothing = Err(Ungiven::Nothing);
+    let acts = new.app.homes.given(&ask.challenge, nothing, now);
+    new.app.done(acts);
+    assert_eq!(new.page()["why"], "no_passkey");
+    assert_eq!(new.unfinished(), ["ada"]);
+    new.app.submits(&act("another", &json!({})));
+    assert!(new.unfinished().is_empty());
+    new.answers();
+    new.accounts.log.clear();
+    new.passkey = FakePasskey::new(3);
+    new.goes();
+    new.answers();
+    assert!(new.app.homes.is_signed_in());
+    assert_eq!(new.page()["account"]["name"], "ada");
+    assert!(new.unfinished().is_empty());
+}
+
 /// The name is theirs, and the app ended before it heard so. They hear it at the next
 /// start, and never that somebody has the name: that is them.
 #[test]

@@ -115,6 +115,9 @@ pub enum Act {
     Ask(Ask),
     /// Written down, in the place of what was of the same account.
     Keep(Box<Begun>),
+    /// Nobody can finish that account here, and its person begins anew: nothing of it is
+    /// kept.
+    LetGo(Identifier),
     Copy(Private),
     /// The name is theirs: whoever the account is of is in.
     IsMade {
@@ -1248,11 +1251,15 @@ impl Making {
     }
 
     /// *Get a different @name*: for somebody else than whose this is, who still finds it
-    /// here (`Kept::unfinished`).
+    /// here (`Kept::unfinished`). Where its passkey is gone it is theirs who began it, and
+    /// who may have the same name for another account.
     pub fn begins_anew(&mut self) -> Vec<Act> {
+        let is_gone = |it: &&mut Going| it.why == Some(Unfinished::NoPasskey);
+        let gone = self.going().filter(is_gone);
+        let lets_go = gone.map(|it| Act::LetGo(it.begun.account()));
         let (anew, acts) = Self::begins(self.directory.clone(), self.last);
         *self = anew;
-        acts
+        lets_go.into_iter().chain(acts).collect()
     }
 
     /// When `tick` has something to do, if nothing happens before.

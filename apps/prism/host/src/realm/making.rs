@@ -168,6 +168,10 @@ impl Homes {
                 making::Act::Make(make) => self.has_asked(Window::Make(make), acts),
                 making::Act::Ask(ask) => self.has_asked(Window::Ask(ask), acts),
                 making::Act::Keep(begun) => self.keeps_making(begun, now, acts),
+                making::Act::LetGo(account) => {
+                    let stays = |it: &Begun| it.account() != account;
+                    self.keeps(|kept| kept.unfinished.retain(stays), acts);
+                }
                 making::Act::Copy(text) => {
                     if let Some(page) = self.sign_in_page {
                         acts.push(Act::CopySecret { page, text });

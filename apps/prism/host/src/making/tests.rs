@@ -304,6 +304,7 @@ impl World {
             match act {
                 Act::Show | Act::Say(_) | Act::Copy(_) => {}
                 Act::Keep(begun) => self.kept = Some(begun),
+                Act::LetGo(_) => panic!("its passkey is here"),
                 Act::IsMade { state, name } => {
                     assert_eq!(self.service.names.get(&name), Some(&state.identifier));
                     assert_eq!(self.service.log.len(), 2);
