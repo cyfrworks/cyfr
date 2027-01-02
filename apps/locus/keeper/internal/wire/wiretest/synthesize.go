@@ -14,11 +14,10 @@ import (
 	"testing"
 )
 
-// pattern is a template and its fills: each @@ of the template, in
-// order, is its fill's item written times times, joined by joiner, with
-// {n} in the item its count from 1. An item is text or a pattern. It is
-// the vector files' synthesize grammar, which Prima.Test.Synthesize reads
-// on the Elixir side: one reader on each side.
+// pattern is a template and its fills: each @@ of the template, in order, is
+// its fill's item written times times, joined by joiner, with {n} in the item
+// its count from 1. An item is text or a pattern. It is the vector files'
+// synthesize grammar, which crates/opus reads too (src/locus/builds.rs).
 type pattern struct {
 	Template string `json:"template"`
 	Fills    []struct {

@@ -669,7 +669,7 @@ func TestAPeerThatNeverSpeaksEndsAtTheNodesTimeout(t *testing.T) {
 // connection refused econnrefused; any close or reset, at once, after the
 // request or within the answer, closed; a malformed answer, a head past its
 // bound response_headers_too_large, or a TLS failure http_error.
-func TestATransportFailureIsNamedAsTheElixirServiceNamesIt(t *testing.T) {
+func TestATransportFailureIsNamed(t *testing.T) {
 	// A port bound and never listened on refuses every connection, and no
 	// other socket of the host can take it while the test holds it: a
 	// listener closed to free a port could be bound again by another test

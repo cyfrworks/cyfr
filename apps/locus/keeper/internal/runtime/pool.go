@@ -1153,13 +1153,12 @@ func (s *poolState) spawn() *pooled {
 	return r
 }
 
-// newRunnerID is a runner's id, as Prima.UUID7.generate_id("runner") makes
-// one: "runner_" and a UUID of version 7, its first 48 bits the Unix
-// milliseconds and the rest random.
+// newRunnerID is a runner's id: "runner_" and a UUID of version 7, its first
+// 48 bits the Unix milliseconds and the rest random.
 func newRunnerID() string { return newID("runner") }
 
-// newID is a fresh id of prefix: the prefix, an underscore and a UUID
-// version 7 (Prima.UUID7.generate_id/1).
+// newID is a fresh id of prefix: the prefix, an underscore and a UUID version
+// 7.
 func newID(prefix string) string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {

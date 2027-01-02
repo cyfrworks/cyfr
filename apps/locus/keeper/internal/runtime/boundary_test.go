@@ -116,7 +116,7 @@ func joined(headers [][2]string) string {
 // transfer-encoding, which Go's client takes out, put back. A connection
 // header naming close is not given: Go's client takes it out and keeps
 // nothing of it.
-func TestAnAnswersHeadersComeByNameAsTheElixirRelayGivesThem(t *testing.T) {
+func TestAnAnswersHeadersComeByName(t *testing.T) {
 	for _, c := range []struct{ name, answer, want, body string }{
 		{"in any order", "HTTP/1.1 200 OK\r\nzeta: 1\r\nalpha: 2\r\nMid: 3\r\nalpha: 4\r\ncontent-length: 2\r\n\r\nok",
 			"alpha: 2, alpha: 4, content-length: 2, mid: 3, zeta: 1", "ok"},
@@ -161,10 +161,8 @@ func TestAnAnswersHeadIsToldWithItsFirstBodyByte(t *testing.T) {
 }
 
 // A request's target is the guest's path and query as written, sent as it
-// is or not at all: one Mint refuses as invalid_request_target ends the
-// fetch http_error with nothing sent, in the path and the query alike
-// (/var/tmp/cyfr/native/n3/probes-b2/mint_targets.out, Mint 1.11). A
-// fragment is no part of it, nor an empty query's mark; a path that begins
+// is or not at all: one that is no target (requestTarget) ends the fetch
+// http_error with nothing sent, in the path and the query alike. A fragment is no part of it, nor an empty query's mark; a path that begins
 // with two slashes is sent as written.
 func TestARequestsTargetIsSentAsWrittenOrNotAtAll(t *testing.T) {
 	ok := "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok"
@@ -188,11 +186,10 @@ func TestARequestsTargetIsSentAsWrittenOrNotAtAll(t *testing.T) {
 }
 
 // Answers of an odd version or framing, each as Go reads it: a status line
-// of another major version than 1 ends the fetch http_error, as Mint
-// refuses it (invalid_status_line); a length beside chunked transfer
+// of another major version than 1 ends the fetch http_error; a length beside chunked transfer
 // encoding is read chunked, as the RFC says; a 101 with no upgrade is
 // answered 101 with no body.
-func TestAnswersTheElixirRelayReadsOtherwise(t *testing.T) {
+func TestAnswersOfAnOddVersionOrFraming(t *testing.T) {
 	for _, c := range []struct {
 		name, answer, end, body string
 		status                  int

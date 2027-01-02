@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package assignment is Prima.Assignment's read in Go, the worker
-// service's: the assignment a start hands it, read without the assign key,
-// which only CYFR holds, so nothing it reads authorizes anything; CYFR
-// verifies the token when the runner attaches.
+// Package assignment reads the assignment a start hands a worker service
+// (prima::locus::worker::Assignment) without the assign key, which only CYFR
+// holds, so nothing it reads authorizes anything; CYFR verifies the token when
+// the runner attaches.
 //
 // A token is base64url(payload) "." base64url(mac), both unpadded, the
 // MAC 32 bytes, re-encoding to itself; its payload one JSON object of v
@@ -18,9 +18,9 @@
 // authority, it holds as a JSON object, read no further and passes on:
 // CYFR's own rules for them are CYFR's at attach. So a start whose actor,
 // or an unread part of whose authority, Prima would refuse is accepted
-// here and refused when its runner attaches, where Prima's service answers
-// it malformed at once. contracts/vectors/worker_auth.json's assignment_reads
-// and assignment_service_reads hold both.
+// here and refused when its runner attaches.
+// contracts/vectors/worker_auth.json's assignment_reads and
+// assignment_service_reads hold both.
 package assignment
 
 import (
@@ -43,8 +43,7 @@ const MaxList = 256
 // at its most, and its few others.
 const maxValues = 4096
 
-// MaxLibraries is the most libraries a reagent's artifact composes
-// (Prima.Manifest.Embeds.max/0).
+// MaxLibraries is the most libraries a reagent's artifact composes.
 const MaxLibraries = 2
 
 var (
@@ -280,15 +279,15 @@ func readReagent(v any) (Reagent, bool) {
 	return c, r.ok
 }
 
-// semver is a reference's version, strict semver as Prima.EntryRef
+// semver is a reference's version, strict semver as prima::entry::EntryRef
 // reads it.
 var semver = regexp.MustCompile(`\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?\z`)
 
-// canonicalRef is whether ref names a reagent once, as Prima.EntryRef
-// spells it: its kind the one letter r, a namespace and a name split at
-// the last dot, and a version, when it has one, in strict semver. An
-// assignment runs a reagent, never a tincture or a grant source, and a
-// reference has no other spelling.
+// canonicalRef is whether ref names a reagent once, as prima::entry::EntryRef
+// spells it: its kind the one letter r, a namespace and a name split at the
+// last dot, and a version, when it has one, in strict semver. An assignment
+// runs a reagent, never a tincture or a grant source, and a reference has no
+// other spelling.
 func canonicalRef(ref string) bool {
 	if !macenvelope.Text(ref) {
 		return false

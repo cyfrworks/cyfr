@@ -249,9 +249,8 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 	}
 	defer resp.Body.Close()
 	if resp.ProtoMajor != 1 || resp.StatusCode < 100 || resp.StatusCode > 599 {
-		// A status line naming another version than 1 is no answer Mint
-		// reads (invalid_status_line), nor one whose status no frame
-		// carries: only this fetch ends.
+		// A status line naming another version than 1 is no answer, nor one
+		// whose status no frame carries: only this fetch ends.
 		return "http_error"
 	}
 	return s.answered(ctx, re, b, resp, req.reads)
@@ -269,12 +268,10 @@ func (t target) String() string {
 }
 
 // requestTarget is the target a pinned fetch sends, in origin form: the
-// guest's path as written, its first byte a slash, and its query where it
-// is not empty (Finch's request_path/1); or false for one that begins with
-// no slash, or that Mint refuses as invalid_request_target, which is then
-// never sent. Mint takes a byte that URI.char_unescaped?/1 takes (an
-// unreserved or a reserved character) or a % before two hexadecimal
-// digits, and no other.
+// guest's path as written, its first byte a slash, and its query where it is
+// not empty; or false for one that is no target, which is then never sent: one
+// that begins with no slash, or that has a byte other than an unreserved or a
+// reserved character of RFC 3986 or a % before two hexadecimal digits.
 func requestTarget(path string, query *string) (target, bool) {
 	t := target{path: path}
 	if query != nil {
@@ -303,8 +300,7 @@ func hexDigit(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
 }
 
-// targetByte is URI.char_unescaped?/1: the unreserved characters and the
-// reserved ones.
+// targetByte is the unreserved characters of RFC 3986 and the reserved ones.
 var targetByte = func() (set [256]bool) {
 	for _, c := range []byte("!#$&'()*+,-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]_abcdefghijklmnopqrstuvwxyz~") {
 		set[c] = true

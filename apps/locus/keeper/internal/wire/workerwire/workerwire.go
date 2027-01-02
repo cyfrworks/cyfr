@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package workerwire is Prima.WorkerWire in Go: the bodies of the worker
-// protocol, which cross a home's stream (package locusstream), what a home
-// asks and what is asked of it alike. A request body is {"v": 6, "op": <callback>,
-// "args": {...}}, written in that order (RequestBody) and read whatever
-// the order (ReadRequestBody); an answer is {"v": 6, "ok": value} or
-// {"v": 6, "error": <name>, ...} (Ok, Error, ReadAnswer). Prima's module is
-// the one definition and contracts/vectors/worker_api.json holds this
-// package to it.
+// Package workerwire is the bodies of the worker protocol, which cross a
+// home's stream (package locusstream), what a home asks and what is asked of
+// it alike. A request body is {"v": 6, "op": <callback>, "args": {...}},
+// written in that order (RequestBody) and read whatever the order
+// (ReadRequestBody); an answer is {"v": 6, "ok": value} or {"v": 6, "error":
+// <name>, ...} (Ok, Error, ReadAnswer). contracts/vectors/worker_api.json
+// holds this package and the home's end to one wire.
 package workerwire
 
 import (
@@ -24,8 +23,7 @@ import (
 const (
 	// Version is the wire's version, every body's and answer's v.
 	Version = 6
-	// MaxBodyBytes is the most bytes a request body spans
-	// (Prima.HostAPI.max_body_bytes/0), whichever end asks.
+	// MaxBodyBytes is the most bytes a request body spans, whichever end asks.
 	MaxBodyBytes = 1 << 20
 )
 
@@ -34,8 +32,7 @@ var (
 	ErrMalformed      = errors.New("malformed")
 )
 
-// memoryEnds are the memory limits a report names
-// (Prima.HostAPI.memory_ends/0).
+// memoryEnds are the memory limits a report names.
 var memoryEnds = []string{"cap", "either", "machine"}
 
 // MaxReportAttempts is the most attempts one runner_exited report names:
@@ -117,11 +114,10 @@ func Error(name string, fields map[string]any) wirejson.Ordered {
 	return out
 }
 
-// StartRefusal is the answer a start refused for r is given at 503
-// (Prima.WorkerAPI's start/3): no_memory with the keeper's held alone for
-// a refusal for room that keeps it, and unavailable with the refusal's
-// reason and message (Refusal.Fields) for any other, which CYFR reads as
-// Prima.WorkerAPI.read_refusal/1 does.
+// StartRefusal is the answer a start refused for r is given at 503: no_memory
+// with the keeper's held alone for a refusal for room that keeps it, and
+// unavailable with the refusal's reason and message (Refusal.Fields) for any
+// other, which CYFR reads (prima::locus::worker::read_dispatched).
 func StartRefusal(r workerapi.Refusal) wirejson.Ordered {
 	if r.Reason == "no_memory" && r.Held != nil {
 		return Error("no_memory", map[string]any{"held": r.Held})

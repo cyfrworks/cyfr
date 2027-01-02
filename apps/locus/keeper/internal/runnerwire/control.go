@@ -23,10 +23,8 @@ const (
 	// newline: the largest input in base64, with room beside it for the
 	// assignment token and the keys.
 	MaxLineBytes = 16 << 20
-	// MaxInputBytes is the most input bytes an assign carries, decoded:
-	// the platform ceiling on an execution's input
-	// (Prima.Limits.Ceiling's max_request_size), above which CYFR admits
-	// none.
+	// MaxInputBytes is the most input bytes an assign carries, decoded: the
+	// platform ceiling on an execution's input, above which CYFR admits none.
 	MaxInputBytes = 10 << 20
 	// MaxOpen is the most attempts an exit lists as open, so that the
 	// runner_exited report it becomes fits a host call's body.
@@ -46,8 +44,8 @@ const (
 	TypeExit        Type = "exit"
 )
 
-// Types are the message types in the order Prima.RunnerControl documents
-// them, a fresh list each call.
+// Types are the message types as the vectors have them, the service's first, a
+// fresh list each call.
 func Types() []Type {
 	return []Type{TypeAssign, TypeCancelChild, TypeVouched, TypeChild, TypeRecipient, TypeComplete, TypeExit}
 }
@@ -71,11 +69,10 @@ type Message interface {
 	control()
 }
 
-// Assign runs a subtree: its signed assignment (Prima.Assignment's token,
-// opaque here), the execution's input bytes, which the assignment's
-// input_digest binds, and the attempt's keys as the service opened them.
-// The runner takes one assignment at a time; the next follows its
-// Complete.
+// Assign runs a subtree: its signed assignment (its token, opaque here), the
+// execution's input bytes, which the assignment's input_digest binds, and the
+// attempt's keys as the service opened them. The runner takes one assignment
+// at a time; the next follows its Complete.
 type Assign struct {
 	Assignment string
 	Input      []byte
@@ -144,8 +141,7 @@ func (a Assign) String() string {
 // Format writes String under every verb.
 func (a Assign) Format(f fmt.State, _ rune) { io.WriteString(f, a.String()) }
 
-// valueType is the type of a control message's member, as
-// Prima.RunnerControl's field types name them.
+// valueType is the type of a control message's member.
 type valueType int
 
 const (
@@ -176,8 +172,8 @@ type member struct {
 	members []member
 }
 
-// attemptMembers are the attempt an assign's keys are bound to, its six
-// fields in Prima.WorkerAuth's order.
+// attemptMembers are the attempt an assign's keys are bound to, its six fields
+// in workerauth's order.
 var attemptMembers = func() []member {
 	var ms []member
 	for _, f := range workerauth.AttemptFields() {
@@ -222,11 +218,11 @@ func wire(data []byte, values int) (map[string]any, bool) {
 	return object, ok && err == nil
 }
 
-// Decode is the message one line carries, with or without the newline
-// that ends it, or the first reason it is not a frame
-// (Prima.RunnerControl.decode/1): oversize_line, malformed, bad_version,
-// unknown_type; then each object's unknown member first, by name, and its members in order,
-// missing_field, wrong_type, invalid_field or oversize, named by path.
+// Decode is the message one line carries, with or without the newline that
+// ends it, or the first reason it is not a frame: oversize_line, malformed,
+// bad_version, unknown_type; then each object's unknown member first, by name,
+// and its members in order, missing_field, wrong_type, invalid_field or
+// oversize, named by path.
 func Decode(line []byte) (Message, error) {
 	if n := len(line); n > 0 && line[n-1] == '\n' {
 		line = line[:n-1]
@@ -422,12 +418,12 @@ func message(t Type, read map[string]any) Message {
 	return Exit{Runner: read["runner"].(string), Open: read["open"].([]string)}
 }
 
-// Encode is m's line, ending in its newline (Prima.RunnerControl.encode/1):
-// v, type, then m's members in wire order, so a message always encodes
-// to the same line. A message Decode would refuse is refused as Decode
-// would name it: a member outside its type or bound is invalid_field, and a
-// message of no type unknown_type. An assign's keys go on the line as their bytes in lowercase hex; a zero
-// Key is invalid_field.
+// Encode is m's line, ending in its newline: v, type, then m's members in wire
+// order, so a message always encodes to the same line. A message Decode would
+// refuse is refused as Decode would name it: a member outside its type or
+// bound is invalid_field, and a message of no type unknown_type. An assign's
+// keys go on the line as their bytes in lowercase hex; a zero Key is
+// invalid_field.
 func Encode(m Message) ([]byte, error) {
 	t, values := fields(m)
 	if t == "" {

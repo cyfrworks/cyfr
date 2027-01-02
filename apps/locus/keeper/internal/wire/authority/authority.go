@@ -2,9 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package authority is what a worker service reads of the authority an
-// assignment carries (Prima.Authority.from_wire/1): the limits of the
-// node its cursor stands on (Prima.Authority.limits/1), and its edge's
-// egress, which the relay checks a runner's request against again. It
+// assignment carries: the limits of the node its cursor stands on, and its
+// edge's egress, which the relay checks a runner's request against again. It
 // refuses what Prima refuses in those parts and reads nothing else of the
 // authority: the rest is CYFR's, which made and signed the assignment and
 // verifies it when the runner attaches, and the policy's grammar keeps one
@@ -54,7 +53,7 @@ func Read(v any) (Authority, error) {
 		a.Limits = limits.Zero()
 	case map[string]any:
 		// A bound cursor is its node's name and nothing else, as
-		// Prima.Authority.from_wire/1 reads it.
+		// prima::locus::authority::Authority reads it.
 		ref, isText := cursor["bound"].(string)
 		if !isText || ref == "" || len(cursor) != 1 {
 			return Authority{}, ErrRefused
@@ -87,10 +86,10 @@ func Read(v any) (Authority, error) {
 	return a, nil
 }
 
-// readEgress reads an edge's egress as Prima.Authority.Blob reads it: no
-// egress, or an object of domains, methods, schemes and private_ips and
-// nothing else, each absent or null for none, or a list of strings, kept
-// as written.
+// readEgress reads an edge's egress as prima::locus::authority::Egress reads
+// it: no egress, or an object of domains, methods, schemes and private_ips and
+// nothing else, each absent or null for none, or a list of strings, kept as
+// written.
 func readEgress(edge map[string]any) (Egress, error) {
 	raw, given := edge["egress"]
 	if !given {
@@ -127,7 +126,7 @@ func readEgress(edge map[string]any) (Egress, error) {
 }
 
 // AllowsDomain is whether host is one of the egress's domains, as
-// Prima.Network.domain_allowed?/2 matches them.
+// network.DomainAllowed matches them.
 func (e Egress) AllowsDomain(host string) bool { return network.DomainAllowed(host, e.Domains) }
 
 // AllowsScheme is whether scheme is one of the egress's schemes, exactly.

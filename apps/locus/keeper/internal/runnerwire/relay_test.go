@@ -32,9 +32,8 @@ type codeRow struct {
 	Why  string `json:"why"`
 }
 
-// relayVectors is contracts/vectors/runner_relay.json, the vectors of
-// Prima.RunnerRelay, but its call_checks, which the service's relay
-// plays.
+// relayVectors is contracts/vectors/runner_relay.json, the vectors of the
+// relay, but its call_checks, which the service's relay plays.
 type relayVectors struct {
 	Version               int      `json:"version"`
 	Attempt               string   `json:"attempt"`

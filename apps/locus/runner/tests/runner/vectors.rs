@@ -1930,7 +1930,7 @@ fn wire_a_member_named_as_the_parser_names_a_number_is_a_member_and_an_integer_i
 /// Whether `read`, the crate's reading of a document, is the value
 /// `expected` Prima reads it as: an integer by its digits, minus zero the
 /// integer zero; a float as the double its text names, which is what a
-/// reader of the text the crate hands on reads (Jason reads an underflow
+/// reader of the text the crate hands on reads (Prima reads an underflow
 /// as 0.0 and drops the sign of a zero with an exponent and no fraction,
 /// which `==` on doubles does not tell apart).
 fn reads_as(read: &Value, expected: &Value) -> bool {
@@ -2167,9 +2167,9 @@ fn wire_a_host_answers_numbers_keep_their_digits_and_only_an_exponent_is_respell
     // The crate hands a number on as its text, its digits kept exactly: it
     // does not re-read a decimal as a double, and it takes an integer as
     // long as Prima's reader takes one (`wire_json.json`'s
-    // `max_integer_chars`). Jason, which CYFR reads the runner's calls
-    // with, rounds 1.00000000000000001 to 1.0 and reads 1e-400 as 0.0; the
-    // text it reads so is the text written. Only an exponent is
+    // `max_integer_chars`). Prima, which CYFR reads the runner's calls with,
+    // rounds 1.00000000000000001 to 1.0 and reads 1e-400 as 0.0; the text it
+    // reads so is the text written. Only an exponent is
     // respelled, and the value read back is the value written.
     let long = "9".repeat(MAX_INTEGER_CHARS);
     let op = Callback::ToolCall;
@@ -2177,7 +2177,7 @@ fn wire_a_host_answers_numbers_keep_their_digits_and_only_an_exponent_is_respell
     assert_eq!(
         answered(op, past.as_bytes()).err(),
         Some(host::Unanswered::Lost),
-        "an integer past the bound is no answer, as Jason reads none"
+        "an integer past the bound is no answer, as Prima reads none"
     );
     for (written, handed_on) in [
         ("1.00000000000000001", "1.00000000000000001"),

@@ -23,7 +23,7 @@ import (
 // The service's own figures, which no wire carries.
 const (
 	// claimWindow is the furthest off a start's deadline is, whatever its
-	// assignment's claim_by (Prima.Assignment.claim_window_ms/0).
+	// assignment's claim_by.
 	claimWindow = 30 * time.Second
 	// startAnswerRoom is how long past the claim window a start's caller
 	// waits for the service's answer: a handle answers an assign by the

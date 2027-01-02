@@ -463,7 +463,7 @@ fn part(text: Option<&str>) -> Part {
     text.map(|text| Zeroizing::new(text.to_owned()))
 }
 
-/// A URL's parts as `URI.parse/1` reads them, with its port.
+/// A URL's parts, with its port.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Url {
     pub scheme: Option<String>,
@@ -547,7 +547,7 @@ impl Url {
             && self.userinfo.is_none()
     }
 
-    /// The URL as `URI.to_string/1` writes it, its host lowercased, so a
+    /// The URL written again from its parts, its host lowercased, so a
     /// redirect's hop is known however the guest's library spells its
     /// scheme and host: the port only when it is not the scheme's default,
     /// an IPv6 host in brackets.

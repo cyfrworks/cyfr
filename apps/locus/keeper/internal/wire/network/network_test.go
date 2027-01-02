@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
@@ -83,50 +82,29 @@ func unhex(t *testing.T, s string) string {
 	return string(b)
 }
 
-// A host and its patterns are compared byte for byte where they are no
-// UTF-8, as Elixir compares them: an invalid byte is kept, never read as
-// U+FFFD (the review's 96 cases among them).
-func TestEveryHostOfBytesMatchesAsPrimaMatchesIt(t *testing.T) {
-	marked := 0
-	defer func() {
-		if marked == 0 {
-			t.Error("no host is marked as Go's refusal")
-		}
-	}()
+// A host and its patterns of bytes match as the vectors say: an invalid byte
+// is never read as U+FFFD, and a host or a pattern that holds one matches
+// nothing.
+func TestEveryHostOfBytesMatchesAsTheVectorsSay(t *testing.T) {
 	for _, raw := range wiretest.Cases(t, host(t).DomainBytes, 100) {
 		var c struct {
 			Host     string   `json:"host_hex"`
 			Patterns []string `json:"patterns_hex"`
 			Allowed  bool     `json:"allowed"`
-			// Go is Go's own answer where it fails closed on bytes that
-			// are no UTF-8 and Elixir matches them.
-			Go *struct {
-				Allowed bool `json:"allowed"`
-			} `json:"go"`
 		}
 		wiretest.Decode(t, raw, &c, []string{"host_hex", "patterns_hex", "allowed"})
 		host, patterns := unhex(t, c.Host), make([]string, len(c.Patterns))
-		valid := utf8.ValidString(host)
 		for i, p := range c.Patterns {
 			patterns[i] = unhex(t, p)
-			valid = valid && utf8.ValidString(patterns[i])
 		}
-		want := c.Allowed
-		if c.Go != nil {
-			marked++
-			if !c.Allowed || c.Go.Allowed || valid {
-				t.Fatalf("%s against %v: a go marker is Go's refusal of bytes that are no UTF-8, which Elixir matches", c.Host, c.Patterns)
-			}
-			want = false
-		}
-		if got := DomainAllowed(host, patterns); got != want {
+		if got := DomainAllowed(host, patterns); got != c.Allowed {
 			t.Errorf("%s against %v: %v", c.Host, c.Patterns, got)
 		}
 	}
 }
 
-// Every URL reads as Prima.Network.parse_url/1 reads it, every part of
-// it, the scheme's default port where it names none, or is refused.
+// Every URL reads as the vectors say, every part of it, the scheme's default
+// port where it names none, or is refused.
 func TestEveryURLReadsWholeAsPrimaReadsIt(t *testing.T) {
 	for _, raw := range wiretest.Cases(t, host(t).Urls, 30) {
 		var c struct {
@@ -246,8 +224,8 @@ func TestEveryAttachedRequestIsWrittenAsPrimaWritesIt(t *testing.T) {
 	}
 }
 
-// A relay frame's methods are Prima.Destination's, as runner_relay.json
-// holds them, and each call answers a list of its own.
+// A relay frame's methods are a destination's, as runner_relay.json holds
+// them, and each call answers a list of its own.
 func TestTheMethodsAreTheRelaysAndADestinations(t *testing.T) {
 	methods := relayVectors(t).Methods
 	if len(methods) == 0 || !reflect.DeepEqual(methods, Methods()) {
@@ -288,13 +266,12 @@ func TestARequestsURLAndItsHostHeaderNameOnePlace(t *testing.T) {
 	}
 }
 
-// ParseURI reads an empty authority, a scheme's default port and a port
-// past its bound as URI.parse/1 does (Elixir 1.20.5's answers, written
-// here): an empty authority's host is empty, an authority of userinfo
-// alone has none, a known scheme's port is its default where the text
-// names none, and a port of more than six digits once its leading zeros
-// are dropped, or past 65535, is none, with no default in its place.
-func TestParseURIReadsAnEmptyAuthorityAndADefaultPortAsURIParseDoes(t *testing.T) {
+// ParseURI reads an empty authority, a scheme's default port and a port past
+// its bound: an empty authority's host is empty, an authority of userinfo
+// alone has none, a known scheme's port is its default where the text names
+// none, and a port of more than six digits once its leading zeros are dropped,
+// or past 65535, is none, with no default in its place.
+func TestParseURIReadsAnEmptyAuthorityAndADefaultPort(t *testing.T) {
 	text := func(s string) *string { return &s }
 	for _, c := range []struct {
 		in         string

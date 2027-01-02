@@ -822,10 +822,11 @@ const (
 	farReads  = 64 << 10
 )
 
-// fetchReadBytes is what a pinned fetch reads of its answer's body ahead of the
-// relay's turn, to know that some came, and fetchHeadBytes the most its head may be
-// (Prima.LocusRoles' runtime fetch_read_bytes and fetch_head_bytes): what each open
-// fetch holds of the service beside the relay's one piece.
+// fetchReadBytes is what a pinned fetch reads of its answer's body ahead of
+// the relay's turn, to know that some came, and fetchHeadBytes the most its
+// head may be (locus_roles.json's runtime fetch_read_bytes and
+// fetch_head_bytes): what each open fetch holds of the service beside the
+// relay's one piece.
 var (
 	fetchReadBytes = int(*locusroles.Runtime.Memory.FetchReadBytes)
 	fetchHeadBytes = int64(*locusroles.Runtime.Memory.FetchHeadBytes)

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package workerauth is Prima.WorkerAuth in Go, the worker service's side:
-// how the keys of an attempt reach the service and how the attempt's host
-// calls are signed and sealed, spelled with package macenvelope. Prima's
-// module is the one definition and contracts/vectors/worker_auth.json holds
-// this package to it.
+// Package workerauth is the worker protocol's keys, headers and seals
+// (prima::locus::worker and prima::locus::host_api), the worker service's
+// side: how the keys of an attempt reach the service and how the attempt's
+// host calls are signed and sealed, spelled with package macenvelope.
+// contracts/vectors/worker_auth.json holds this package and the home's end to
+// one wire.
 //
 // A worker service is given each home's worker key (locushomes.WorkerKey,
 // which the keeper derives) and derives from it the key it holds:
@@ -282,11 +283,10 @@ func FrameBytes(head [FrameHeadBytes]byte) (int, error) {
 }
 
 // FrameBodyBytes is the body bytes a frame of bytes bytes, its kind byte and
-// sealed value, carries, read from the sealed value's length without opening it:
-// a chunk's plaintext length under the seal's layout (unpadded base64url
-// of the 12-byte IV, the 16-byte tag and the ciphertext); every other
-// kind carries none, nor does a length no seal produces
-// (Prima.WorkerAuth.frame_body_bytes/1).
+// sealed value, carries, read from the sealed value's length without opening
+// it: a chunk's plaintext length under the seal's layout (unpadded base64url
+// of the 12-byte IV, the 16-byte tag and the ciphertext); every other kind
+// carries none, nor does a length no seal produces.
 func FrameBodyBytes(kind byte, bytes int) int {
 	if kind != 'c' {
 		return 0

@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package hostapi is Prima.HostAPI in Go, as a worker service asks a home
-// for the host calls it makes and reads what the home answers: each
-// callback's retry class and timeout, the bounds of a body and an answer, and what a
-// call's caller makes of each try's answer (the rule
-// contracts/vectors/host_api.json's answer_outcomes hold). Prima's module is
-// the one definition of the wire, and host_api.json holds this package to
-// it.
+// Package hostapi is the host API (prima::locus::host_api) as a worker service
+// asks a home for the host calls it makes and reads what the home answers:
+// each callback's retry class and timeout, the bounds of a body and an answer,
+// and what a call's caller makes of each try's answer (the rule
+// contracts/vectors/host_api.json's answer_outcomes hold). host_api.json holds
+// this package to the home's end.
 package hostapi
 
 import (

@@ -584,9 +584,9 @@ type AttemptOptions struct {
 	// AthanorID is its athanor, by the home's own id for it.
 	AthanorID string
 	Reagent   []byte // its bytes, registered as an artifact
-	// Input is its input, the call document (Prima.Call) the runner calls
-	// its reagent with; when nil, compute called with the input "fixture",
-	// the one function echo, spin and the hostile guests export.
+	// Input is its input, the call document the runner calls its reagent with;
+	// when nil, compute called with the input "fixture", the one function
+	// echo, spin and the hostile guests export.
 	Input   []byte
 	Timeout time.Duration
 	// MaxRequestSize, when not zero, binds the authority to a node whose
