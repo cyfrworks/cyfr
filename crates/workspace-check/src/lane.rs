@@ -214,9 +214,16 @@ impl Tree {
     }
 }
 
-/// A document at the root or of the architecture, or a crate's or a part's own
-/// README.
+/// The document that a test of the hosting daemon reads: what a home that was
+/// restored is, by its table.
+const READ_BY_A_TEST: &str = "architecture/modules/enterprise.md";
+
+/// A document at the root or of the architecture that no test reads, or a
+/// crate's or a part's own README.
 fn is_prose(path: &str) -> bool {
+    if path == READ_BY_A_TEST {
+        return false;
+    }
     match path.split('/').collect::<Vec<_>>()[..] {
         [file] => file.ends_with(".md"),
         ["crates", _, "README.md"]
@@ -563,6 +570,7 @@ mod tests {
             ("crates/sanctum/README.md", Lane::Fast),
             ("architecture/SECURITY.md", Lane::Fast),
             ("architecture/modules/prism.md", Lane::Fast),
+            ("architecture/modules/enterprise.md", Lane::Fortress),
             ("architecture/drawing.json", Lane::Fortress),
             ("docs/plan.md", Lane::Fortress),
             ("crates/aquarium/src/lib.rs", Lane::Fortress),
@@ -591,6 +599,20 @@ mod tests {
         ] {
             assert_eq!(tree().place(path).0, lane, "{path}");
         }
+    }
+
+    /// The tests that the fast lane runs none of are Go's.
+    #[test]
+    fn the_documents_that_gos_tests_read_are_no_prose() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let found = std::process::Command::new("git")
+            .args(["-C", root, "grep", "-hoE", r"architecture/[A-Za-z/_-]+\.md"])
+            .args(["--", "*_test.go"])
+            .output()
+            .unwrap();
+        let read = String::from_utf8(found.stdout).unwrap();
+        let read: BTreeSet<&str> = read.lines().collect();
+        assert_eq!(read, BTreeSet::from([READ_BY_A_TEST]));
     }
 
     #[test]
