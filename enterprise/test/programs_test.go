@@ -256,9 +256,9 @@ func TestAHomeThatIsRemovedLeavesNothing(t *testing.T) {
 	if err := n.close(home); err != nil {
 		t.Error(err)
 	}
-	listed, err := n.List()
-	if err != nil || len(listed) != 2 || listed[0].Host != home.Host || listed[0].Bytes <= listed[1].Bytes {
-		t.Errorf("%+v, %v", listed, err)
+	listed := n.List()
+	if len(listed) != 2 || listed[0].Host != home.Host || listed[0].Bytes <= listed[1].Bytes {
+		t.Errorf("%+v", listed)
 	}
 	// One that is open is closed for it, and its processes are gone with it.
 	open := n.ask(home.Host, "/")

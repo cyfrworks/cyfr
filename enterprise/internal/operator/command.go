@@ -242,8 +242,9 @@ to: it stays shut for everybody until ` + "`home open`" + ` releases it.
 NEXT WAKE is when the home opens by itself for work of its own that is due
 then, as a schedule is, and "-" where nothing is due.
 
---json prints the same for a program: id, host, state, reported, disk_bytes,
-and next_wake in Unix milliseconds or null.`,
+--json prints the same for a program: id, host, state, reported, disk_bytes
+(null where that cannot be had, and the reason as disk_why), and next_wake in
+Unix milliseconds or null.`,
 	},
 	{
 		name: "node status", typed: "node status [--json]", asked: true,
@@ -425,11 +426,11 @@ anything.
 
 STATE is ready, draining (nothing new comes to it) or offline, which is also one that
 has said nothing. It is held where hostd.db was put back: the node is not trusted before
-` + "`node unbar`" + `. MEMORY is how much a home could have there now, RUN and ASLEEP how
-many virtual machines there are, and DISKS how many it keeps. HEARD is how long
-ago it was asked for that, by this machine's own clock: every 5 seconds by a
-cyfr-hostd that was started with --place, and no home is placed on a node that was not
-heard for 15.
+` + "`node unbar`" + `. MEMORY is how much was left there for all homes together, of which one
+gets half of what the node has at the most. RUN and ASLEEP are how many virtual
+machines there are, and DISKS how many it keeps. HEARD is how long ago it was asked
+for that, by this machine's own clock: every 5 seconds by a cyfr-hostd that was started
+with --place, and no home is placed on a node that was not heard for 15.
 
 --json prints the same for a program: id, public_key, at, held, state, kvm, capacity_bytes,
 available_bytes, reserved_bytes, cpu_capacity, active_vms, hibernated_vms,

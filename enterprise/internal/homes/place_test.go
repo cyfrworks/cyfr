@@ -475,3 +475,47 @@ func TestWhoAHomesLociWereIsGoneAsANodeStarts(t *testing.T) {
 		t.Errorf("there is %v, %v", left, err)
 	}
 }
+
+// What a home has on the disk is counted in its own two folders: a link in them leads nowhere
+// else, and one that cannot be read is no small home.
+func TestTheSizeOfAHomeIsItsOwn(t *testing.T) {
+	folder := t.TempDir()
+	row := store.Home{ID: "aaaaaaaaaaaaaaaa", Folder: folder}
+	elsewhere := t.TempDir()
+	in := func(parts ...string) string {
+		return filepath.Join(append([]string{place(folder).home()}, parts...)...)
+	}
+	fills := func(path string, bytes int) {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, make([]byte, bytes), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fills(in("home.db"), 1<<16)
+	fills(filepath.Join(place(folder).teller(), "keyring"), 1<<12)
+	fills(filepath.Join(elsewhere, "others"), 1<<24)
+	host := &Host{}
+	own, err := host.Usage(row)
+	if err != nil || own < 1<<16+1<<12 || own > 1<<20 {
+		t.Fatalf("it has %d bytes, %v", own, err)
+	}
+	if err := os.Symlink(elsewhere, in("link")); err != nil {
+		t.Fatal(err)
+	}
+	if with, err := host.Usage(row); err != nil || with > own+1<<16 {
+		t.Errorf("with a link to others it has %d bytes, and had %d: %v", with, own, err)
+	}
+	if os.Geteuid() != 0 { // Root reads everything.
+		fills(in("closed", "file"), 1)
+		if err := os.Chmod(in("closed"), 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(in("closed"), 0o700) })
+		if bytes, err := host.Usage(row); !errors.Is(err, fs.ErrPermission) || bytes != 0 {
+			t.Errorf("one that cannot be read has %d bytes: %v", bytes, err)
+		}
+	}
+	if bytes, err := host.Usage(store.Home{Folder: filepath.Join(folder, "gone")}); err != nil || bytes != 0 {
+		t.Errorf("one that is gone has %d bytes: %v", bytes, err)
+	}
+}

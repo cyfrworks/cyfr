@@ -419,9 +419,9 @@ func TestHomesAreMadeOneAtATime(t *testing.T) {
 			t.Errorf("whoever gives up waiting is told %v", err)
 		}
 		// Nobody takes one away that is being made.
-		listed, err := b.node.List()
-		if err != nil || len(listed) != 1 {
-			t.Fatalf("%+v, %v", listed, err)
+		listed := b.node.List()
+		if len(listed) != 1 {
+			t.Fatalf("%+v", listed)
 		}
 		if err := b.node.Remove(within, listed[0].ID); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("one that is being made was removed: %v", err)
@@ -472,7 +472,7 @@ func TestAHomeThatIsNotMadeWholeIsInNobodysWay(t *testing.T) {
 		b.did("add "+host, "make /srv/homes/ 50000 50001", "unmake", "row gone")
 		b.machine.unmakes = func(context.Context) error { return errors.New("the engine is not there") }
 		_, err := b.node.Create(t.Context(), host)
-		listed, _ := b.node.List()
+		listed := b.node.List()
 		if len(listed) != 1 || listed[0].State != store.Removed || err == nil || !strings.Contains(err.Error(), "home remove "+listed[0].ID) {
 			t.Fatalf("it is told %v, and %+v is listed", err, listed)
 		}
@@ -1257,17 +1257,21 @@ func TestANodeThatIsAloneOpensNoHomeByItself(t *testing.T) {
 	})
 }
 
+// One that cannot be measured is in the list with the others, and the reason beside it.
 func TestTheListIsWhatAnOperatorMaySee(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		at := due(time.Now().Add(time.Hour))
 		b := with(t, []store.Home{
 			{ID: "one", Host: host, State: store.Closed, NextWake: at},
 			{ID: "three", Host: "a.example", State: store.Closed, Reported: true},
+			{ID: "damaged", Host: "damaged.example", State: store.Closed},
 		}, lives)
-		listed, err := b.node.List()
-		if err != nil || len(listed) != 2 || listed[0].ID != "three" || !listed[0].Reported || listed[0].NextWake != nil || listed[0].Bytes != 5 ||
-			listed[1].Host != host || listed[1].State != store.Closed || *listed[1].NextWake != at.V || listed[1].Reported {
-			t.Errorf("%+v, %v", listed, err)
+		b.machine.damaged = "damaged"
+		listed := b.node.List()
+		if len(listed) != 3 || listed[0].ID != "three" || !listed[0].Reported || listed[0].NextWake != nil || listed[0].Bytes != 5 || listed[0].Unmeasured != nil ||
+			listed[1].Unmeasured == nil || listed[1].Bytes != 0 || listed[1].State != store.Closed ||
+			listed[2].Host != host || listed[2].State != store.Closed || *listed[2].NextWake != at.V || listed[2].Reported {
+			t.Errorf("%+v", listed)
 		}
 	})
 }

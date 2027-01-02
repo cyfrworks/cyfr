@@ -365,23 +365,40 @@ func (h *Host) Lacks(row store.Home) bool {
 // Usage is what the home's two folders have on the disk.
 func (h *Host) Usage(row store.Home) (bytes int64, err error) {
 	for _, folder := range []string{place(row.Folder).home(), place(row.Folder).teller()} {
-		err := filepath.WalkDir(folder, func(_ string, entry fs.DirEntry, err error) error {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil // It went meanwhile, or the home was removed.
-			}
-			if err != nil {
-				return err
-			}
-			if about, err := entry.Info(); err == nil {
-				bytes += about.Sys().(*syscall.Stat_t).Blocks * 512
-			}
-			return nil
-		})
+		has, err := usage(folder)
 		if err != nil {
 			return 0, err
 		}
+		bytes += has
 	}
 	return bytes, nil
+}
+
+// usage is what the folder has. Its own user may write in it meanwhile, so whoever walks it
+// goes by no link out of it.
+func usage(folder string) (bytes int64, err error) {
+	root, err := os.OpenRoot(folder)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil // The home was removed.
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+	err = fs.WalkDir(root.FS(), ".", func(_ string, entry fs.DirEntry, err error) error {
+		var about fs.FileInfo
+		if err == nil {
+			about, err = entry.Info()
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // It went meanwhile.
+		}
+		if err == nil {
+			bytes += about.Sys().(*syscall.Stat_t).Blocks * 512
+		}
+		return err
+	})
+	return bytes, err
 }
 
 // onDisk are the homes that have a folder under the hosting root, by what is on the disk alone:
