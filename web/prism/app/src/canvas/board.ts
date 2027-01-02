@@ -514,7 +514,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   function notice({ node, by, says }: Notice): void {
     const of = node === undefined ? undefined : store.view(node);
-    const line = el("li", {}, `${of ? `${calledAmong(of)}: ` : ""}${says}${by ? ` It was ${by.through === "aqua" ? `${name(by.person)}’s Aqua` : name(by.person)}.` : ""}`);
+    const line = el("li", {}, `${of ? `${calledAmong(of)}: ` : ""}${says}${by ? ` It was ${by.through === "aqua" ? aquaOf(drawing, by.person) : name(by.person)}.` : ""}`);
     notices.append(line);
     clock.after(NOTICE_MS, () => line.remove());
   }

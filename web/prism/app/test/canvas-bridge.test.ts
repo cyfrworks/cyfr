@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { assetInterrupted } from "../src/canvas/port.ts";
 import { DRAFT_BYTES, type Home, HostBridge, type Transport, portTransport } from "../src/bridge.ts";
 import { type Native, native } from "../../shared/src/native.ts";
 import { carried, nativeTransport } from "../src/host/tauri.ts";
@@ -354,4 +355,12 @@ test("the native bridge posts in request order and delivers a binary answer to K
     receive(binary(envelope, [id]).buffer);
   }
   assert.deepEqual((await Promise.all([a, b])).map(({ bytes }) => [...new Uint8Array(bytes)]), [[1], [2]]);
+});
+
+test("a picture's reading is tried again for the reasons a host gives where it had no reach, no leave or no room, and for none that no host says", () => {
+  const refused = (reason: string) => new Refused({ class: "unavailable", reason, message: "", stage: "surface" });
+  assert.deepEqual(["not_granted", "uncertain", "epoch_over", "busy"].map((reason) => assetInterrupted(refused(reason))), [true, true, true, true]);
+  // Once the page has no host there is nobody to ask again, and what was never a host's word is none.
+  assert.deepEqual(["bridge_closed", "too_large", "offline", "aborted", "disconnected"].map((reason) => assetInterrupted(refused(reason))), [false, false, false, false, false]);
+  assert.equal(assetInterrupted(Object.assign(new Error("stopped"), { name: "AbortError" })), true);
 });
