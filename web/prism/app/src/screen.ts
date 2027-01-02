@@ -19,7 +19,7 @@ import { Terminal } from "@xterm/headless/lib-headless/xterm-headless.mjs";
 import { isTab } from "../../shared/src/keys.ts";
 import { withAddresses } from "./addresses.ts";
 import { Held } from "./held.ts";
-import { URL_LENGTH } from "./markdown.ts";
+import { URL_LENGTH } from "../../shared/src/markdown.ts";
 
 /** How large a screen is, in letters. */
 export interface Size {

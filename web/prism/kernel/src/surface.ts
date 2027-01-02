@@ -17,6 +17,7 @@ import type { Guard } from "./guard.ts";
 import type { Home } from "./home.ts";
 import { NOT_CONFIRMED, type Outcome, undone } from "./outcome.ts";
 import { showOwn } from "./own.ts";
+import { making } from "./making.ts";
 import { type Draws, signIn } from "./signin.ts";
 import { refused } from "./wire/rejection.ts";
 import type { FormName, FromSurface, HomeFace, HostPage, Notice, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
@@ -243,7 +244,7 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
     // What the host tells again is shown again, though it is as it was.
     mine.under = mine.page ?? "";
     delete mine.page;
-    void form.ask(title, sentence, fields, () => sends(mine, submit()), { sends: yes, closes: no }).then(({ state }) => {
+    void form.ask(title, sentence, fields, () => sends(mine, submit()), { face: "asks", sends: yes, closes: no }).then(({ state }) => {
       if (state !== "closed" || mine !== now) return;
       mine.page = mine.under ?? "";
       delete mine.under;
@@ -257,7 +258,7 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
   const listed = (told: string | undefined) => !!told && (JSON.parse(told) as HostPage).page === "homes";
 
   /** What a page of the surface's own is drawn with. */
-  const draws: Draws<Presented> = { guard, sends, goes, aside };
+  const draws: Draws<Presented> = { guard, sends, goes, aside, calls: (mine, op, args) => asks(mine, { t: "call", op, args }) };
 
   /** Takes note of where its person is in the list of their CYFRs, and in the field for a link, before another page takes its place. */
   function marks(): void {
@@ -461,6 +462,8 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
     else if (page.page === "unsent") unsent(mine, form, page);
     else if (page.page === "sign_out") signsOut(mine, form, page);
     else if (page.page === "stays") stays(mine, form, page);
+    // A step of the making that this document does not know is no page of it.
+    else if (page.page === "making" && making(draws, mine, form, page)) return;
     // One there is nothing to show of stands in nobody's way: the host goes on with what waits.
     else say(mine, { t: "closed" });
   }
