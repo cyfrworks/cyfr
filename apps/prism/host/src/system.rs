@@ -22,11 +22,16 @@
 //!
 //! **The window is where the system says it is.** While another window is in
 //! front nothing counts, however long that is, and from when this one has the
-//! front again the guard starts over (`has_front`). What the document thinks of
-//! its own focus is no word of that: as a screen reader presses, a page may lose
-//! the keyboard to a part of its own window for a moment. So the document looks at
-//! nothing but what it is told: that it may be answered (`Arm`), and that it is
-//! held again (`Hold`).
+//! front again the guard starts over (`has_front`). The document is told that it may
+//! be answered (`Arm`), and that it is held again (`Hold`), and looks at nothing of
+//! its own for that: as a screen reader presses, a page loses the keyboard to a part of
+//! its own window for a moment.
+//!
+//! **An answer counts under the last arming alone.** Each has a number, which the
+//! document brings back with whatever it says. What the host says may reach it late,
+//! and so may its answer reach the host: the page of the application can keep the
+//! thread of the windows busy. One that was given before something came between is none
+//! by its number, whenever it arrives.
 //!
 //! **One surface at a time.** One that is to go is there until the platform
 //! says that it is gone, and the next is asked for only then. One that cannot
@@ -427,6 +432,9 @@ struct Shown {
     /// Its number among all presentations.
     seq: u64,
     token: String,
+    /// How often it was armed. An answer counts under the last of them alone: one
+    /// that was given before something came between may arrive however late.
+    arms: u64,
     stage: Stage,
     press: Press,
     calls: Calls,
@@ -446,6 +454,11 @@ impl Shown {
 
     fn is_carried(&self) -> bool {
         matches!(self.stage, Stage::Carried { .. })
+    }
+
+    /// Whether what was said under its `nth` arming counts.
+    fn is_armed(&self, nth: u64) -> bool {
+        matches!(self.stage, Stage::Armed) && self.arms == nth
     }
 
     /// The home has the signature of this card. Where a call of this app
@@ -481,14 +494,14 @@ impl Shown {
     /// What a form asks for while it stands, each answered under its number.
     /// Of a page that is no form it is dropped, and a call is held to the
     /// form's own row.
-    fn asks(&mut self, said: FromSystem) -> Option<Act> {
+    fn asks(&mut self, said: FromSystem, is_armed: bool) -> Option<Act> {
         let (page, form) = self.form()?;
         let showing = self.seq;
         let asked = |id| Asked { page, showing, id };
         let (id, taken, act) = match said {
             FromSystem::Call { id, op, args, .. } => {
                 let taken = match form.operation(&op) {
-                    Some(it) => self.takes(id, !it.reads),
+                    Some(it) => self.takes(id, !it.reads && !is_armed),
                     None => Err(Fault::KernelOnly.rejection()),
                 };
                 let asked = asked(id);
@@ -496,15 +509,15 @@ impl Shown {
             }
             FromSystem::Copy { id, text, .. } => {
                 let asked = asked(id);
-                (id, self.takes(id, true), Act::Copy { asked, text })
+                (id, self.takes(id, !is_armed), Act::Copy { asked, text })
             }
             FromSystem::Visit { id, .. } => {
                 let asked = asked(id);
-                (id, self.takes(id, true), Act::Visit { asked })
+                (id, self.takes(id, !is_armed), Act::Visit { asked })
             }
             FromSystem::SignOut { id, .. } => {
                 let taken = match form {
-                    Form::Security => self.takes(id, true),
+                    Form::Security => self.takes(id, !is_armed),
                     Form::Secret | Form::Pair | Form::Share => Err(Fault::KernelOnly.rejection()),
                 };
                 (id, taken, Act::SignOut { asked: asked(id) })
@@ -531,14 +544,14 @@ impl Shown {
         }
     }
 
-    /// Takes the number `id` of a form's call, and holds what `changes`
-    /// something to the guard.
-    fn takes(&mut self, id: u64, changes: bool) -> Result<(), GateRejection> {
+    /// Takes the number `id` of a form's call, and refuses it where the guard holds
+    /// what it does.
+    fn takes(&mut self, id: u64, is_held: bool) -> Result<(), GateRejection> {
         if id <= self.calls.last {
             return Err(Fault::NumberReused.rejection());
         }
         self.calls.last = id;
-        if changes && !matches!(self.stage, Stage::Armed) {
+        if is_held {
             return Err(guarded());
         }
         if self.calls.open.len() >= MAX_FORM_CALLS {
@@ -1595,6 +1608,7 @@ impl Surface {
             item,
             seq,
             token,
+            arms: 0,
             stage: Stage::Guarded {
                 until: now + GUARD_MS,
             },
@@ -1822,8 +1836,9 @@ impl Surface {
         match &shown.stage {
             Stage::Guarded { until } if self.in_front && now >= *until => {
                 shown.stage = Stage::Armed;
-                let token = shown.token.clone();
-                vec![Act::Tell(ToSystem::Arm { token })]
+                shown.arms += 1;
+                let (token, nth) = (shown.token.clone(), shown.arms);
+                vec![Act::Tell(ToSystem::Arm { token, nth })]
             }
             // Nothing came to take its place in its time.
             Stage::Carried { until, .. } if now >= *until => self.carried_is_over(now),
@@ -1854,7 +1869,7 @@ impl Surface {
 
     /// By the system's word the window has the front now, or another has it. What
     /// lies within the window is the window. It is told each time that it comes
-    /// there, however short it was away.
+    /// there, however soon.
     pub fn has_front(&mut self, is: bool, now: Steady) -> Option<ToSystem> {
         self.in_front = is;
         self.disturbed(now)
@@ -1904,7 +1919,7 @@ impl Surface {
             | Document::Later { .. }
             | Document::Unmade => return Vec::new(),
         }
-        let Ok(said) = FromSystem::read(text) else {
+        let Ok((nth, said)) = FromSystem::read(text) else {
             return Vec::new();
         };
         if said.command() != command {
@@ -1925,7 +1940,7 @@ impl Surface {
                 false => Vec::new(),
             };
         }
-        let armed = matches!(shown.stage, Stage::Armed);
+        let armed = shown.is_armed(nth);
         if said.is_a_press() {
             // Their document takes none that is typed for the system.
             self.types_until = None;
@@ -2011,7 +2026,7 @@ impl Surface {
             FromSystem::Call { .. }
             | FromSystem::Copy { .. }
             | FromSystem::Visit { .. }
-            | FromSystem::SignOut { .. } => shown.asks(said).into_iter().collect(),
+            | FromSystem::SignOut { .. } => shown.asks(said, armed).into_iter().collect(),
         }
     }
 

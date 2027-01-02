@@ -386,6 +386,35 @@ fn asks_windows(turn: &Turn<'_>) {
     }
 }
 
+/// Has the host know at once whenever another program's window comes to the front.
+#[cfg(windows)]
+pub fn hears_the_front(app: &AppHandle) {
+    let its = app.clone();
+    if let Err(why) = prism_platform::goes_from_front(move || is_gone(&its)) {
+        eprintln!("whether another program comes to the front is not told: {why}");
+    }
+}
+
+/// Another program's window is in front, or was a moment ago. The host is told from
+/// whichever thread it is that knows, as what their person pressed after that may be on
+/// its way. The thread that has the windows finds anew who has the keyboard.
+fn is_gone(app: &AppHandle) {
+    whose::tells(app, Homes::is_left);
+    turns::is_told(app, |turn| {
+        if let Keyboard::In(label) = whose::now() {
+            focused(turn, (label, last_of(label).load(Ordering::Acquire)), false);
+        }
+    });
+}
+
+/// Asks Windows whether another program's window is in front, as something is said in the
+/// one that asks. No other system is asked off the thread that has the windows.
+pub fn asks_who_is_in_front(app: &AppHandle) {
+    if cfg!(windows) && prism_platform::is_another_in_front() {
+        is_gone(app);
+    }
+}
+
 /// Which of the two is in front, by Windows' own word.
 #[cfg(windows)]
 fn in_front(app: &AppHandle) -> Option<&'static str> {

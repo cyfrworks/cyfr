@@ -631,7 +631,8 @@ fn whoever_closes_the_page_adds_nothing() {
     let page = json!({"page": "homes", "act": {"add": {"address": CAROL}}});
     app.arms();
     let token = app.shown["showing"]["token"].clone();
-    let message = json!({"t": "submit", "submit": page, "token": token}).to_string();
+    let message =
+        json!({"t": "submit", "submit": page, "token": token, "arm": app.arm}).to_string();
     let (instance, now) = (app.homes.surface.instance().unwrap(), app.now());
     let asked = app.homes.system_respond(
         instance,

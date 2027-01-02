@@ -110,22 +110,25 @@ const WINDOWS = {
         // It begins with a window of its own else, which says what it is.
         await run("reg", ["add", "HKCU\\Software\\Microsoft\\Narrator\\NarratorHome", "/v", "AutoStart", "/t", "REG_DWORD", "/d", 0, "/f"]);
         await run("cmd", ["/c", "start", "", join(process.env.SystemRoot, "System32", "Narrator.exe")], { stdio: "ignore" });
-        await until("Narrator", () => hand("is read"));
-        // It takes the keys a while after it says that it is there, and what is new of it may be said before them first.
-        await wait(NARRATOR_MS);
-        if ((await hand("shows", "ShellHost")).includes("Narrator updates")) await hand("presses", "ShellHost", "button", "Close");
-        await goesTo("prism");
-        await until(`the keyboard at "${label}"`, async () => {
-          if ((await hand("focused")) === label) return true;
-          await desk.keys("Tab");
-          await wait(500);
-          return false;
-        });
-        await wait(1000);
-        await desk.picture("narrator-at-it");
-        await desk.keys("Return");
-        await until("the end of what asked", async () => !(await desk.shows()).split("\n").includes(`button: ${label}`));
-        await run("taskkill", ["/f", "/im", "Narrator.exe"]);
+        try {
+          await until("Narrator", () => hand("is read"));
+          // It takes the keys a while after it says that it is there, and what is new of it may be said before them first.
+          await wait(NARRATOR_MS);
+          if ((await hand("shows", "ShellHost")).includes("Narrator updates")) await hand("presses", "ShellHost", "button", "Close");
+          await goesTo("prism");
+          await until(`the keyboard at "${label}"`, async () => {
+            if ((await hand("focused")) === label) return true;
+            await desk.keys("Tab");
+            await wait(500);
+            return false;
+          });
+          await wait(1000);
+          await desk.picture("narrator-at-it");
+          await desk.keys("Return");
+          await until("the end of what asked", async () => !(await desk.shows()).split("\n").includes(`button: ${label}`));
+        } finally {
+          await run("taskkill", ["/f", "/im", "Narrator.exe"], { check: false });
+        }
       },
       /** They put its window away, and close it in the taskbar. */
       async quitsFromAway() {

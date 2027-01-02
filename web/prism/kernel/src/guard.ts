@@ -113,9 +113,13 @@ export class Guard {
   /** Something came, went, moved or was come back to: the press that is on its way is over, and whatever is pressed waits anew. What is down yet presses nothing any more, and is still there: what goes down beside it is a second thing. */
   arm(): void {
     this.#until = this.#now() + GUARD_MS;
+    this.#ends();
+    this.shows();
+  }
+
+  #ends(): void {
     if (this.#press) this.#press = { ...this.#press, on: null, armed: false };
     this.#up = undefined;
-    this.shows();
   }
 
   /** The line says who is signed in, or says it no more. All waits anew as it comes to say it: what was read before is not what is pressed for. */
@@ -125,9 +129,10 @@ export class Guard {
     this.shows();
   }
 
-  /** A host behind this page takes no answer yet by its own guard, or takes one from now on. */
+  /** A host behind this page takes no answer by its own guard, or takes one from now on. How long that is, is the host's to know. A press that is on its way as it says so is over. */
   awaits(is: boolean): void {
     this.#awaits = is;
+    if (is) this.#ends();
     this.shows();
   }
 

@@ -464,7 +464,7 @@ fn a_form_calls_what_the_vector_says_and_no_other() {
 }
 
 fn read(message: String) -> Result<FromSystem, prism_host::Unfit> {
-    FromSystem::read(Zeroizing::new(message))
+    FromSystem::read(Zeroizing::new(message)).map(|(_, said)| said)
 }
 
 /// The command a response comes by, by its name.
@@ -495,6 +495,7 @@ fn what_was_typed_and_a_token_are_never_printed() {
         let page = page_of(&case["page"]);
         let mut message = case["says"].clone();
         message["token"] = TOKEN.into();
+        message["arm"] = 1.into();
         let said = read(message.to_string()).unwrap();
         let came = match &said {
             FromSystem::Submit { submit, .. } => Some(Submit::read(&page, submit)),

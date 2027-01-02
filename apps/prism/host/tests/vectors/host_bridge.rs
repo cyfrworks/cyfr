@@ -558,6 +558,7 @@ struct Host {
     /// The last presentation's token, the last prompt, and the instance of
     /// the system document.
     token: String,
+    arm: u64,
     prompt: Option<CardFace>,
     instance: u64,
     /// The generation that is there.
@@ -593,6 +594,7 @@ impl Host {
             clock,
             did: Vec::new(),
             token: String::new(),
+            arm: 0,
             prompt: None,
             instance: 0,
             told: Vec::new(),
@@ -665,6 +667,9 @@ impl Host {
                     if let Some(token) = told.pointer("/showing/token") {
                         self.token = text(token).to_owned();
                     }
+                    if let Some(nth) = told.get("nth") {
+                        self.arm = integer(nth);
+                    }
                 }
                 Act::Prompt(face) => self.prompt = Some(face),
                 Act::Net { .. }
@@ -697,7 +702,8 @@ impl Host {
         self.clock.pass(GUARD_MS);
         let acts = self.homes.tick(self.now());
         self.done(acts);
-        let verdict = json!({"t": "verdict", "token": self.token, "verdict": "sign"});
+        let verdict =
+            json!({"t": "verdict", "token": self.token, "arm": self.arm, "verdict": "sign"});
         let verdict = Zeroizing::new(verdict.to_string());
         let (command, now) = (Command::SystemVerdict, self.now());
         let acts = self

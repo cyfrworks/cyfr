@@ -5,7 +5,8 @@
 //!
 //! Each of CYFR's windows says when it has it and when it has it no more, and none
 //! says where it went then. So each turn finds first what that comes to by now. On
-//! Windows no window says so, and the system is asked there.
+//! Windows no window says so, and the system is asked there, which says by itself when
+//! another program's window comes to the front.
 
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;

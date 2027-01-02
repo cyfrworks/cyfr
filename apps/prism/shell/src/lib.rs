@@ -110,6 +110,8 @@ pub fn run() {
                 account,
             ));
             notice::begin(app.handle());
+            #[cfg(windows)]
+            windows::hears_the_front(app.handle());
             #[cfg(target_os = "macos")]
             windows::hears_the_dock(app.handle());
             app.state::<Shell>().begin(kept);

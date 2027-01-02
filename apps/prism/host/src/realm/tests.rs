@@ -116,6 +116,8 @@ struct App {
     told: Vec<(u64, Json)>,
     /// What the last presentation was, and its token.
     shown: Json,
+    /// The last arming that it was told of.
+    arm: u64,
     prompts: Vec<CardFace>,
     /// What a form was told of its calls, and of what it follows.
     heard: Vec<Json>,
@@ -197,6 +199,7 @@ impl App {
             posts: VecDeque::new(),
             told: Vec::new(),
             shown: Json::Null,
+            arm: 0,
             prompts: Vec::new(),
             heard: Vec::new(),
             kept: None,
@@ -316,7 +319,9 @@ impl App {
                         let rows = told["page"]["homes"].as_array().into_iter().flatten();
                         let homes = rows.filter_map(|it| it["home"].as_str());
                         self.listed.extend(homes.map(str::to_owned));
-                        self.shown = told;
+                        (self.shown, self.arm) = (told, 0);
+                    } else if told["t"] == "arm" {
+                        self.arm = told["nth"].as_u64().unwrap();
                     } else if told["t"] == "close" && told["why"] != "replaced" {
                         self.seen.push("closed".to_owned());
                     } else if told["t"] == "say" {
@@ -721,6 +726,7 @@ impl App {
     /// The system document says something now, whatever its guard.
     fn says_by(&mut self, command: Command, mut message: Json) {
         message["token"] = self.shown["showing"]["token"].clone();
+        message["arm"] = self.arm.into();
         let (instance, now) = (self.homes.surface.instance().unwrap(), self.now());
         let text = Zeroizing::new(message.to_string());
         let acts = self.homes.system_respond(instance, command, text, now);
@@ -3827,7 +3833,8 @@ fn the_date_arms_nothing_and_keeps_nothing_waiting() {
         let acts = app.homes.tick(now);
         app.done(acts);
         let instance = app.homes.surface.instance().unwrap();
-        let text = json!({"t": "verdict", "token": token, "verdict": "sign"}).to_string();
+        let (arm, sign) = (app.arm, "sign");
+        let text = json!({"t": "verdict", "token": token, "arm": arm, "verdict": sign}).to_string();
         let command = Command::SystemVerdict;
         let acts = app
             .homes

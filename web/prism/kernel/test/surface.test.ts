@@ -60,7 +60,7 @@ test("a card is set aside by Later once the host takes an answer, and one this a
   assert.equal(card.open, true);
   // The window moved as it was pressed: the host took nothing, and says once more that it takes an answer.
   says({ t: "arm", token: "t" });
-  assert.match(card.textContent, /The window moved as you pressed\. Press again\./);
+  assert.match(card.textContent, /That press didn’t count\. Press again\./);
   button("Later").click();
   assert.equal(answered.length, 2);
   says({ t: "close", token: "t", why: "answered" });
@@ -82,6 +82,21 @@ test("nothing is answered before the host says that its guard is over, however l
   says({ t: "arm", token: "t" });
   button("Deny").click();
   assert.deepEqual(answered, [{ t: "verdict", verdict: "deny", token: "t" }]);
+});
+
+test("whatever is said brings back the last time that the host said it takes an answer", () => {
+  const { shows, says, button, answered, arms, wait, form } = surfaced();
+  shows({ t: "card", card: line });
+  button("Allow once").click();
+  says({ t: "card", showing: { token: "t", seq: 9, home: alice }, card: line });
+  wait(GUARD_MS);
+  for (const nth of [1, 2, 7]) says({ t: "arm", token: "t", nth });
+  button("Deny").click();
+  assert.deepEqual(answered.map(({ verdict }) => verdict), ["allow_once", "deny"]);
+  assert.deepEqual(arms, [1, 7]);
+  // A page may be closed before there was any.
+  says({ t: "page", showing: { token: "p", seq: 10, home: null }, page: { page: "none" } });
+  assert.deepEqual([answered.at(-1), arms.at(-1), form().open], [{ t: "closed", token: "p" }, 0, false]);
 });
 
 test("an answer the host held back is given anew once it takes one again", () => {
@@ -328,7 +343,7 @@ test("a card that goes with what was filled in to a form is cancelled by a secon
   button("Cancel").click();
   // One that the host did not take is given by the one press it asks for.
   says({ t: "arm", token });
-  assert.match(card.textContent, /The window moved as you pressed\. Press again\./);
+  assert.match(card.textContent, /That press didn’t count\. Press again\./);
   button("Cancel").click();
   assert.deepEqual(answered.map(({ verdict }) => verdict), ["cancel", "cancel", "sign", "cancel", "cancel"]);
 });
@@ -355,9 +370,9 @@ test("a refusal stands until the card is answered again, and an answer the host 
   button("Allow once").click();
   assert.doesNotMatch(card.textContent, /This CYFR is busy\./);
   says({ t: "arm", token });
-  assert.match(card.textContent, /The window moved as you pressed\. Press again\./);
+  assert.match(card.textContent, /That press didn’t count\. Press again\./);
   says({ t: "arm", token });
-  assert.match(card.textContent, /The window moved as you pressed\. Press again\./);
+  assert.match(card.textContent, /That press didn’t count\. Press again\./);
 });
 
 test("a question is answered yes by its key, and closed by whatever else ends it", async () => {
@@ -1361,7 +1376,7 @@ test("what the page sent and the host held back is said to be pressed again", as
   button("Sign in").click();
   says({ t: "arm", token });
   await settle();
-  assert.match(form().textContent, /The window moved as you pressed\. Press again\./);
+  assert.match(form().textContent, /That press didn’t count\. Press again\./);
   button("Sign in").click();
   assert.equal(answered.length, 2);
 });

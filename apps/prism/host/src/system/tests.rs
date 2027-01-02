@@ -75,6 +75,8 @@ struct Desk {
     instance: u64,
     /// The last presentation's, as its document was told it.
     token: String,
+    /// The last arming it was told of.
+    arm: u64,
     /// What the last presentation shows, as its document was told it.
     shown: Json,
     /// Every prompt that was asked for.
@@ -98,6 +100,7 @@ impl Desk {
             keys,
             instance: 0,
             token: String::new(),
+            arm: 0,
             shown: Json::Null,
             prompts: Vec::new(),
             answered: None,
@@ -188,11 +191,14 @@ impl Desk {
             | ToSystem::Page { showing, .. }
             | ToSystem::Ask { showing, .. } => {
                 self.token.clone_from(&showing.token);
+                self.arm = 0;
                 self.shown = written;
                 "shown".to_owned()
             }
-            ToSystem::Arm { token } => {
+            ToSystem::Arm { token, nth } => {
                 assert_eq!(*token, self.token);
+                assert_eq!(*nth, self.arm + 1);
+                self.arm = *nth;
                 "armed".to_owned()
             }
             ToSystem::Hold { token } => {
@@ -250,7 +256,11 @@ impl Desk {
         self.told(&told)
     }
 
-    fn respond(&mut self, message: Json) -> Vec<String> {
+    /// The document says so, under the last arming it was told of where it says none.
+    fn respond(&mut self, mut message: Json) -> Vec<String> {
+        if message.get("arm").is_none() {
+            message["arm"] = self.arm.into();
+        }
         let (instance, now) = (self.instance, self.now());
         let command = match message["t"].as_str().unwrap() {
             "verdict" => Command::SystemVerdict,
@@ -404,6 +414,158 @@ fn nothing_counts_while_another_window_is_in_front() {
     assert_eq!(desk.verdict("allow_once"), ["settle AllowOnce"]);
 }
 
+/// What happens next to a card that is asked.
+#[derive(Debug, Clone, Copy)]
+enum Happens {
+    /// Another window comes to the front, and the host hears of it.
+    Goes,
+    /// Its own has the front again.
+    Comes,
+    /// The guard's time passes.
+    Passes,
+    /// The next thing that the host said comes to the document.
+    Hears,
+    /// Its person presses, and the document sends that where it may.
+    Presses,
+    /// The next thing that the document said comes to the host.
+    Arrives,
+}
+
+const HAPPENS: [Happens; 6] = [
+    Happens::Goes,
+    Happens::Comes,
+    Happens::Passes,
+    Happens::Hears,
+    Happens::Presses,
+    Happens::Arrives,
+];
+
+/// A card and its person, with all that is on its way between the host and the
+/// document.
+struct OnTheWay {
+    surface: Surface,
+    instance: u64,
+    now: Steady,
+    token: String,
+    /// Since when its window has the front, in truth.
+    since: Option<Steady>,
+    told: VecDeque<ToSystem>,
+    said: VecDeque<(String, bool)>,
+    /// What the document knows: under which arming it may answer, and the last there
+    /// was.
+    is_armed: bool,
+    arm: u64,
+    /// Whether the press was one to count whose answer the host took.
+    taken: Option<bool>,
+}
+
+impl OnTheWay {
+    /// One that may be answered, as its document knows.
+    fn new() -> Self {
+        let mut surface = Surface::new(Arc::new(FakeDraw::default()));
+        let acts = surface.card(place("alice"), line(1), 0);
+        let [Act::Create(instance)] = acts[..] else {
+            panic!("{acts:?}");
+        };
+        surface.has_front(true, 0);
+        let acts = surface.listen(instance, 0);
+        let [.., Act::Tell(ToSystem::Card { showing, .. })] = &acts[..] else {
+            panic!("{acts:?}");
+        };
+        let mut it = Self {
+            token: showing.token.clone(),
+            surface,
+            instance,
+            now: 0,
+            since: Some(0),
+            told: VecDeque::new(),
+            said: VecDeque::new(),
+            is_armed: false,
+            arm: 0,
+            taken: None,
+        };
+        it.goes_on(Happens::Passes);
+        it.goes_on(Happens::Hears);
+        assert!(it.is_armed);
+        it
+    }
+
+    fn goes_on(&mut self, next: Happens) {
+        match next {
+            Happens::Goes | Happens::Comes => {
+                let is = matches!(next, Happens::Comes);
+                if is != self.since.is_some() {
+                    self.since = is.then_some(self.now);
+                    self.told.extend(self.surface.has_front(is, self.now));
+                }
+            }
+            Happens::Passes => {
+                self.now += GUARD_MS;
+                let acts = self.surface.tick(self.now);
+                self.told.extend(acts.into_iter().map(|act| match act {
+                    Act::Tell(told) => told,
+                    other => panic!("{other:?}"),
+                }));
+            }
+            Happens::Hears => match self.told.pop_front() {
+                Some(ToSystem::Arm { nth, .. }) => (self.is_armed, self.arm) = (true, nth),
+                Some(ToSystem::Hold { .. }) => self.is_armed = false,
+                Some(other) => panic!("{other:?}"),
+                None => {}
+            },
+            Happens::Presses if self.is_armed => {
+                let counts = self.since.is_some_and(|at| self.now >= at + GUARD_MS);
+                let (token, arm) = (&self.token, self.arm);
+                let said = json!({"t": "verdict", "token": token, "arm": arm, "verdict": "deny"});
+                self.said.push_back((said.to_string(), counts));
+            }
+            Happens::Presses => {}
+            Happens::Arrives => {
+                if let Some((said, counts)) = self.said.pop_front() {
+                    let command = Command::SystemVerdict;
+                    let text = Zeroizing::new(said);
+                    let acts = self.surface.respond(self.instance, command, text, self.now);
+                    let is_taken = matches!(acts[..], [Act::Settle(_)]);
+                    assert!(is_taken || acts.is_empty(), "{acts:?}");
+                    self.taken = self.taken.or(is_taken.then_some(counts));
+                }
+            }
+        }
+    }
+}
+
+/// However late anything arrives: an answer counts where its person pressed on a card
+/// that had stood before them, and there is always one that they can give.
+#[test]
+fn no_press_counts_too_early_in_any_order_and_one_always_can() {
+    const MANY: u32 = 6;
+    let every = HAPPENS.len().pow(MANY);
+    for nth in 0..every {
+        let order = (0..MANY).map(|at| HAPPENS[nth / HAPPENS.len().pow(at) % HAPPENS.len()]);
+        let order: Vec<Happens> = order.collect();
+        let mut card = OnTheWay::new();
+        for next in &order {
+            card.goes_on(*next);
+        }
+        assert_ne!(
+            card.taken,
+            Some(false),
+            "it was pressed too early: {order:?}"
+        );
+        // All that is on its way arrives, and they press once more.
+        card.goes_on(Happens::Comes);
+        card.goes_on(Happens::Passes);
+        while !card.told.is_empty() {
+            card.goes_on(Happens::Hears);
+        }
+        card.goes_on(Happens::Presses);
+        while !card.said.is_empty() {
+            card.goes_on(Happens::Arrives);
+        }
+        assert!(card.taken.is_some(), "nobody can answer: {order:?}");
+    }
+}
+
 /// A window that was made just now is in front once the system says so.
 #[test]
 fn another_window_has_not_the_front_of_the_one_before() {
@@ -490,7 +652,7 @@ fn a_response_is_held_to_its_presentation() {
     let mut desk = Desk::showing(line(1));
     desk.arm();
     let token = desk.token.clone();
-    let verdict = json!({"t": "verdict", "token": token, "verdict": "deny"});
+    let verdict = json!({"t": "verdict", "token": token, "arm": 1, "verdict": "deny"});
     for (why, message) in [
         (
             "a token that is none",
