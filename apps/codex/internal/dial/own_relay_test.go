@@ -44,12 +44,12 @@ func TestTheAppGoesToARelayOfOnesOwn(t *testing.T) {
 			return addresses("10.0.0.7", "192.0.2.7"), nil
 		}
 		at, err := (&Dialer{lookup: lookup}).find(t.Context(), relays[0])
-		return fmt.Sprint(relays[0].name, " ", relays[0].port, " ", at), err
+		return fmt.Sprint(relays[0].name, " ", at), err
 	}
 	for text, want := range map[string]string{
-		"relay.example.com":      "relay.example.com 443 [192.0.2.7]",
-		"derp.lan:8443@10.0.0.5": "derp.lan 8443 [10.0.0.5]",
-		"derp.lan@fd00::5":       "derp.lan 443 [fd00::5]",
+		"relay.example.com":      "relay.example.com [192.0.2.7]",
+		"derp.lan:8443@10.0.0.5": "derp.lan [10.0.0.5]",
+		"derp.lan@fd00::5":       "derp.lan [fd00::5]",
 	} {
 		relay, ok := link.ParseRelay(text)
 		if at, err := goes(relay); !ok || err != nil || at != want {

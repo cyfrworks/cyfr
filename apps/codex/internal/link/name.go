@@ -132,7 +132,7 @@ func Mint() (string, error) { return mint(rand.Reader) }
 
 func mint(random io.Reader) (string, error) {
 	var private, psk [32]byte
-	for private == ([32]byte{}) || isShut(private) {
+	for private == ([32]byte{}) || isShut(Public(key.NodePrivateFromRaw32(mem.B(private[:])).Public().Raw32())) {
 		if _, err := io.ReadFull(random, private[:]); err != nil {
 			return "", err
 		}
@@ -147,12 +147,11 @@ func mint(random io.Reader) (string, error) {
 	return "privkey:" + hex.EncodeToString(private[:]) + ",psk:" + hex.EncodeToString(psk[:]), nil
 }
 
-// isShut is whether a server of this private key refuses everybody: tailcat gives
-// it an address in the tunnel by the first ten bytes of its public key, and where
+// isShut is whether a server of this key refuses everybody: tailcat gives it an
+// address in the tunnel by the first ten bytes of its public key, and where
 // that lies among those by which Tailscale leads to an IPv4 address, as one in
 // 65,536 does, its network stack takes no connection for the server itself.
-func isShut(private [32]byte) bool {
-	public := key.NodePrivateFromRaw32(mem.B(private[:])).Public().Raw32()
+func isShut(public Public) bool {
 	at := tsaddr.TailscaleULARange().Addr().As16()
 	copy(at[6:], public[:10])
 	return tsaddr.TailscaleViaRange().Contains(netip.AddrFrom16(at))

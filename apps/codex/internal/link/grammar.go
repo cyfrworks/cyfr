@@ -99,6 +99,10 @@ func (l Link) Public() Public {
 	return Public(ci.ServerPublic.Raw32())
 }
 
+// IsShut is whether nobody ever gets in by l, which only another tunnel key mends
+// (isShut).
+func (l Link) IsShut() bool { return isShut(l.Public()) }
+
 // Moved is the tailcat address that the server at l has once its tunnel key is
 // keyText's (KeyVar's text) and its link service started again: it keeps its
 // relay.

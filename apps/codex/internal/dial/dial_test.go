@@ -162,11 +162,19 @@ func onLoopback(l link.Link, k key.NodePrivate) (*Dialer, error) {
 		return nil, err
 	}
 	node := ci.Region[0].Nodes[0]
-	return open(l, k, []relay{relayAt(node.HostName, netip.MustParseAddrPort(net.JoinHostPort(node.IPv4, fmt.Sprint(node.DERPPort))))}, logger.Discard)
+	return open(l, k, []relay{{name: node.HostName, at: []netip.Addr{netip.MustParseAddr(node.IPv4)}}}, logger.Discard)
 }
 
-func relayAt(name string, is netip.AddrPort) relay {
-	return relay{name: name, port: is.Port(), at: []netip.Addr{is.Addr()}}
+// relayAt is l with its relay at port of this computer.
+func relayAt(t *testing.T, l link.Link, port int) link.Link {
+	t.Helper()
+	ci, err := tailcat.ParseAddr(l.Tailcat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ci.Region[0].Nodes[0].DERPPort = port
+	l.Tailcat = ci.Addr()
+	return l
 }
 
 func dialer(t *testing.T, s *server) *Dialer {
@@ -329,37 +337,82 @@ func TestNoClientWatchesTheNetwork(t *testing.T) {
 	}
 }
 
-// A relay that says nothing at all, as behind a firewall that drops what goes
-// there, is one this computer does not reach, and not a CYFR that is away.
-func TestARelayThatSwallowsEverythingIsNotReached(t *testing.T) {
+// A relay's port that takes a connection and says nothing shows nobody whether it
+// is the relay that is away or what is behind it: neither is blamed.
+func TestAnOpenPortIsNoRelayThatAnswers(t *testing.T) {
 	t.Parallel()
 	s := newServer(t)
-	// More than one, since what ends first is chance where both are waited for.
-	heard := make(chan error)
-	const all = 8
-	for range all {
-		d, err := open(s.link, key.NewNode(), []relay{{name: "relay.example", port: 443}}, logger.Discard)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer d.Close()
-		var asked atomic.Int32
-		d.lookup = func(ctx context.Context, _, _ string) ([]netip.Addr, error) {
-			if asked.Add(1) == 1 {
-				return []netip.Addr{netip.MustParseAddr("198.51.100.7")}, nil
-			}
-			<-ctx.Done()
-			return nil, ctx.Err()
-		}
-		go func() {
-			_, err := d.Dial(t.Context())
-			heard <- err
-		}()
+	mute, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for range all {
-		if err := <-heard; !errors.Is(err, ErrUnreached) {
-			t.Errorf("it is told %v", err)
+	defer mute.Close()
+	_, k := s.lets()
+	d, err := onLoopback(relayAt(t, s.link, mute.Addr().(*net.TCPAddr).Port), k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Dial(t.Context()); !errors.Is(err, ErrUnanswered) {
+		t.Errorf("it is told %v", err)
+	}
+}
+
+// A relay that comes up while it is waited for is gone through: no failure
+// before it ends the wait.
+func TestARelayThatComesUpMeanwhileIsGoneThrough(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := held.Addr().String()
+	held.Close()
+	_, k := s.lets()
+	d, err := onLoopback(relayAt(t, s.link, held.Addr().(*net.TCPAddr).Port), k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	c := d.current()
+	heard := make(chan error, 1)
+	go func() {
+		conn, err := d.Dial(t.Context())
+		if err == nil {
+			conn.Close()
 		}
+		heard <- err
+	}()
+	for !c.isCutOff() {
+		select {
+		case err := <-heard:
+			t.Fatalf("it gave up with %v before it was cut off", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	up, err := net.Listen("tcp", at)
+	if err != nil {
+		t.Skipf("the port is somebody else's by now: %v", err)
+	}
+	defer up.Close()
+	go func() {
+		for {
+			from, err := up.Accept()
+			if err != nil {
+				return
+			}
+			to, err := net.Dial("tcp", s.relay.Listener.Addr().String())
+			if err != nil {
+				from.Close()
+				continue
+			}
+			go func() { io.Copy(to, from); to.Close() }()
+			go func() { io.Copy(from, to); from.Close() }()
+		}
+	}()
+	if err := <-heard; err != nil {
+		t.Error(err)
 	}
 }
 
@@ -380,7 +433,7 @@ func TestAServerAtAnAddressTheLibraryKeepsRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if conn, err := d.Dial(t.Context()); err == nil || !strings.Contains(err.Error(), "connection was refused") {
+	if conn, err := d.Dial(t.Context()); !errors.Is(err, ErrUnanswered) || !strings.Contains(err.Error(), "connection was refused") {
 		t.Errorf("it answered %v, %v", conn, err)
 	}
 }
@@ -442,8 +495,8 @@ func watches(m *netmon.Monitor) bool {
 	}
 }
 
-// Who is not let in hears that nobody answers, and who has no relay hears
-// that, and at once where the relay's port is closed.
+// Who is not let in hears that nothing answers by the link, and who gets through
+// to no relay hears that.
 func TestNobodyAndNoRelayAreTwoThings(t *testing.T) {
 	t.Parallel()
 	s := newServer(t)
@@ -465,9 +518,9 @@ func TestNobodyAndNoRelayAreTwoThings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nobody := netip.MustParseAddrPort(closed.Addr().String())
+	nobody := closed.Addr().(*net.TCPAddr).Port
 	closed.Close()
-	alone, err := open(s.link, key.NewNode(), []relay{relayAt("127.0.0.1", nobody)}, logger.Discard)
+	alone, err := onLoopback(relayAt(t, s.link, nobody), key.NewNode())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,7 +529,7 @@ func TestNobodyAndNoRelayAreTwoThings(t *testing.T) {
 	if _, err := alone.Dial(ctx); !errors.Is(err, ErrUnreached) {
 		t.Errorf("one without a relay heard %v", err)
 	}
-	if took := time.Since(began); took > announcedWithin/2 {
+	if took := time.Since(began); took > heardWithin*3/2 {
 		t.Errorf("one without a relay heard of it after %v", took)
 	}
 }
@@ -806,12 +859,12 @@ func TestNothingGoesOnUnasked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := open(l, key.NewNode(), []relay{relayAt("relay.example", called)}, logger.Discard)
+	d, err := open(l, key.NewNode(), []relay{{name: "relay.example", at: []netip.Addr{called.Addr()}}}, logger.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if _, err := d.Dial(context.Background()); !errors.Is(err, ErrUnanswered) {
+	if _, err := d.Dial(context.Background()); !errors.Is(err, ErrUnreached) {
 		t.Fatalf("it heard %v", err)
 	}
 	time.Sleep(200 * time.Millisecond)

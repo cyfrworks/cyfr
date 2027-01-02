@@ -7,6 +7,7 @@
 // Submitting one is an ordinary call, which the home answers with a card
 // where its person has to sign.
 
+import { fromBase64Url } from "./bytes.ts";
 import { codeOf } from "../../shared/src/code.ts";
 import type { Guard } from "./guard.ts";
 import { type Home, readList, readWays } from "./home.ts";
@@ -196,6 +197,13 @@ const ONE = "It works once, for the first person who signs in with it. Send it p
 const NOT_BACK = "To allow someone again who was removed, use People instead.";
 /** Whether `host` leads whoever opens it to their own computer: `localhost` and every name under it, that of a private link too, and the loopback addresses. */
 export const isOwn = (host: string): boolean => host === "localhost" || host.endsWith(".localhost") || /^127(\.\d+){3}$/.test(host) || host === "[::1]";
+/** Whether nobody ever gets in by `link`, a private one (`link.json`, `shut`): the key its address begins with, after five bytes that say so, has the server at an address that the tunnel refuses. */
+export const isShut = (link: unknown): boolean => {
+  const at = fromBase64Url(/\/tc([\w-]+)\//.exec(String(link))?.[1] ?? "");
+  return at?.[5] === 0x0b && at[6] === 0x1a;
+};
+/** What is said in the place of such a link, and what mends it. */
+const SHUT = ["This CYFR’s private link doesn’t work", "Nobody can connect by it. Run “cyfr access link rotate” on the computer where this CYFR runs to get a new one."] as const;
 /** A time, as its reader's clock has it. */
 export const timed = (at: unknown): string => new Date(Number(at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 /** That, where an invitation is made or shown whose link leads there. */
@@ -801,6 +809,7 @@ export class Forms extends FormDialog {
   /** Shows an invitation's link, once: with what limits it, for as long as it opens anything. Of the `links` the home has for it, it is the one that most people open: an address of everybody's, then the private link, then an address in its operator's own network. A home that has none is reached from its own computer alone. */
   #invited(code: string, until: unknown, links: Record<string, unknown>): void {
     const { browser, app, network } = links;
+    if (!browser && isShut(app)) return void this.ask(...SHUT, []);
     const [given, where] = browser ? [browser, []] : app ? [app, [BY_APP]] : network ? [network, [BY_NETWORK]] : [undefined, isOwn(new URL(this.home.origin).hostname) ? [LEADS_HOME()] : []];
     const link = String(given ?? `${this.home.origin}/invite#${code}`);
     const ends = Number.isSafeInteger(until) ? (until as number) : undefined;
@@ -823,6 +832,10 @@ export class Forms extends FormDialog {
       void this.home.call(op, { ...args, open: false });
       const at = browser ?? network;
       return void this.ask("This CYFR has no private link", typeof at === "string" ? `A new computer signs in at ${at}.` : LOCAL_ALONE, []);
+    }
+    if (isShut(app)) {
+      void this.home.call(op, { ...args, open: false });
+      return void this.ask(...SHUT, []);
     }
     const ends = Number.isSafeInteger(given.expires_at) ? (given.expires_at as number) : undefined;
     const until = ends === undefined ? "for ten minutes" : `until ${new Date(ends).toLocaleTimeString(undefined, { timeStyle: "short" })}`;

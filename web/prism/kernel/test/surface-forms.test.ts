@@ -13,6 +13,7 @@ import { test } from "node:test";
 import { native } from "../../shared/src/native.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { FILLED } from "../src/confirm.ts";
+import { isShut } from "../src/forms.ts";
 import { GUARD_MS } from "../src/guard.ts";
 import { type FakeElement, type Json, until } from "./fakes.ts";
 import { ANSWERS, HELD } from "./held.ts";
@@ -21,6 +22,10 @@ import { alice, settle, surfaced, vectors } from "./surfaced.ts";
 
 const ACCOUNTS = "accounts.example";
 const { intake } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/teller_intake.json", import.meta.url), "utf8"));
+const links = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/link.json", import.meta.url), "utf8"));
+/** A private link that nobody ever gets in by, and what stands in its place. */
+const DEAD: string = links.pages.find((one: Json) => one.shut).page;
+const SHUT = ["This CYFR’s private link doesn’t work", "Nobody can connect by it. Run “cyfr access link rotate” on the computer where this CYFR runs to get a new one."];
 const KEY = "sk-typed-by-a-person";
 const refused = (reason: string, message = "No.") => ({ refusal: { class: "conflict", reason, message, stage: "handler" } });
 
@@ -247,6 +252,12 @@ test("Security says each way a new computer comes by: the address where there is
   assert.deepEqual(await says(undefined), [true, false, `A new computer signs in at ${alice.origin}, or with a link from here, if this CYFR has a private link.`]);
   // Whoever came by the link knows that there is one.
   assert.deepEqual(await says(undefined, LINKED), [true, false, "A new computer of yours needs a link from here."]);
+  // A link that nobody ever gets in by is not shown: what was opened for it is closed again, and what mends it is said.
+  const shut = { links: { app: DEAD }, expires_at: UNTIL };
+  const dead = await opened("security", { answers: { ...DOORS, "pairing.expect": ({ open }) => ({ ok: open ? { expected: shut } : { called_off: {} } }) } });
+  await dead.press("Add another computer");
+  await dead.press("Get a link");
+  assert.deepEqual([dead.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), dead.form().querySelectorAll("h2, p").filter((made) => made.textContent !== "").map((made) => made.textContent)], [[{ open: true }, { open: false }], SHUT]);
   // An answer that brings no link: what was opened for it is closed again, and then that is said.
   const guest = await opened("security", { answers: { ...DOORS, "settings.ways": () => refused("not_found"), "pairing.expect": ({ open }) => ({ ok: open ? { expected: { links: { browser: "https://cyfr.example" }, expires_at: UNTIL } } : { called_off: {} } }) } });
   await guest.press("Add another computer");
@@ -325,6 +336,19 @@ test("no page that has to do with a new computer says door: that is our own name
 
 test("there is a way for every form of the table, and a form for every way", () => {
   assert.deepEqual(vectors.forms.map(({ form }: Json) => form).sort(), Object.keys(WAYS).sort());
+});
+
+test("no link is taken for one that nobody gets in by but those, and an invitation shows none of them", async () => {
+  for (const { text, shut, why } of links.links as Json[]) assert.equal(isShut(text), shut === true, why);
+  for (const { page, shut, why } of links.pages as Json[]) assert.equal(isShut(page), shut === true, why);
+  for (const no of [undefined, "", "https://cyfr.example", PLAIN]) assert.equal(isShut(no), false);
+  const invited = async (links: Json) => {
+    const { form } = await opened("security", { more: { done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: UNTIL, links } } } } });
+    return form().querySelectorAll("h2, p").filter((made) => made.textContent !== "").map((made) => made.textContent);
+  };
+  assert.deepEqual(await invited({ app: DEAD }), SHUT);
+  // Whoever has an address too is invited by that.
+  assert.match((await invited({ app: DEAD, browser: "https://cyfr.example/invite#K7Q2M" })).join(), /^Send them this link,.*https:\/\/cyfr\.example\/invite#K7Q2M/);
 });
 
 test("an app that came by the private link names no address of its own to a provider, a script or whoever is invited", async () => {

@@ -44,6 +44,7 @@ type vectors struct {
 		Role    string `json:"role"`
 		Secret  string `json:"secret"`
 		Public  string `json:"public"`
+		Shut    bool   `json:"shut"`
 	} `json:"links"`
 	LinkRefusals []struct {
 		Why   string `json:"why"`
