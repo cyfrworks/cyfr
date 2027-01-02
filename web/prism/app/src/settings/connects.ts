@@ -119,7 +119,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
     shared.replaceChildren(...(lent ? [row(`${lent.title} key`, metadata(pill("Shared with you", "good"), by === undefined ? false : `${people.name(by) ?? "Somebody"} shares it with you`), button("Use the key shared with you", async () => {
       const given = await page.does(() => uses(ground, { model: { reagent: lent.reagent, model: lent.model } }, lent.title));
       if (!given) return;
-      if (given.isNew) page.feedback(madeAqua(given.title));
+      if (given.isNew) page.feedback(madeAqua(given.title, given));
       changed();
       await reads();
     }, { class: "primary" }))] : []));

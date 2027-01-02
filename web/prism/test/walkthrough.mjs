@@ -55,9 +55,9 @@ const WAYS = [
   {
     name: "invited",
     home: { bare: true, unused: true, keyless: true, guest: true },
-    first: "Your assistant. Ask @bob to share a key, or connect one of your own, and it answers here.",
+    first: "Your assistant. Ask @bob to share a key, or set up your own (OpenCode is free, no account needed), and it’ll reply here.",
     steps: [FIRST, THREADS, PAGES, ["Your Aqua isn’t set up yet", [".its-aqua .acts button"]]],
-    last: "Ask @bob to share a key with you, or connect one of your own in Settings.",
+    last: "Ask @bob to share a key, or set up your own under Settings → Your Aqua. OpenCode is free and needs no account.",
     ends: "thread",
     kept: [1, 3, 7],
   },

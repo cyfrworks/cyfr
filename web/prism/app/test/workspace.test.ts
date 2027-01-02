@@ -657,8 +657,8 @@ test("whoever has said nothing here yet is welcomed, a guest to which CYFR and b
                 ? "@bob shares a key with you. If it’s for a model, set it up under Your Aqua."
               // Said by who reads it: whoever runs it adds a key, and anybody else is told who can share one.
               : runs
-                ? "Connect a program you have a plan for, or an API key, so your Aqua can reply."
-                : "Your Aqua needs an API key or a program to reply. An administrator can share a key with you, or you can connect your own.",
+                ? "Connect a program or an API key so your Aqua can reply. OpenCode is free and needs no account."
+                : "Your Aqua needs a program or an API key to reply. You can use OpenCode for free with no account, or an administrator can share a key with you.",
         ]]);
         // Whoever came to it is told first who else is there.
         assert.deepEqual(told.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), [...(runs ? [] : ["Message"]), "Set up your Aqua"]);
@@ -734,7 +734,7 @@ test("a guest is told who invited them, and asks them for a key with words they 
   const says = ({ told }: Awaited<ReturnType<typeof first>>) => (told.classed("its-aqua")[0] as Page).tagged("p")[1]?.textContent;
   const by = await first(bob, ["bob", "eve"]);
   assert.deepEqual([by.welcome(), by.acts()], [["This is Home. @bob invited you."], ["Ask @bob for one", "Set up your Aqua"]]);
-  assert.match(by.told.textContent, /needs an API key or a program to reply\. Ask @bob for a key, or connect your own\./);
+  assert.match(by.told.textContent, /needs a program or an API key to reply\. Use OpenCode for free with no account, or ask @bob for a key\./);
   await by.at.press("Ask @bob for one");
   await settle();
   assert.deepEqual([by.at.asked("shared_thread.pair"), by.at.heading(), (by.at.body.tagged("textarea")[0] as Page).value, by.at.asked("message.send")], [[{ person: bob }], "@bob", "Could you share an API key for my Aqua with me?", []]);
@@ -742,7 +742,7 @@ test("a guest is told who invited them, and asks them for a key with words they 
   for (const named of [undefined, fixtureId("usr", 3)]) {
     const not = await first(named, ["bob", "eve"]);
     assert.deepEqual([not.welcome(), not.acts()], [["This is Home."], ["Set up your Aqua"]], `${named}`);
-    assert.match(not.told.textContent, /An administrator can share a key with you/);
+    assert.match(not.told.textContent, /You can use OpenCode for free with no account, or an administrator can share a key with you\./);
   }
   // One that is reached by a private link is called by nothing but that it is a CYFR, which says nothing of where one is.
   assert.deepEqual((await first(bob, ["bob", "eve"], {}, "CYFR")).welcome(), ["@bob invited you."]);
@@ -850,7 +850,7 @@ test("how an Aqua is set up is read again by itself where a read of it failed, s
   // It reads: the page says what is so, and nothing is to be read again.
   waits.at(-1)?.[1]();
   await turns();
-  assert.deepEqual([says(), waits.length], ["Connect a program you have a plan for, or an API key, so your Aqua can reply.", 3]);
+  assert.deepEqual([says(), waits.length], ["Connect a program or an API key so your Aqua can reply. OpenCode is free and needs no account.", 3]);
   // A read that fails later is read again as soon as the first was.
   refused = 1;
   made.again();
