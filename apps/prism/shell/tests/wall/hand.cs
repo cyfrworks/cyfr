@@ -100,16 +100,18 @@ static class Hand {
   }
 
   /// Brings `window` to the front, and says what is there instead where Windows
-  /// does not let it.
-  static bool Fronts(IntPtr window) {
-    for (var until = Environment.TickCount + 2000; GetForegroundWindow() != window; Thread.Sleep(1)) {
-      if (Environment.TickCount > until) {
-        Console.Error.WriteLine("{0} was not let to the front, which is {1}", Whose(window), Whose(GetForegroundWindow()));
-        return false;
-      }
+  /// does not let it. Windows may have let it there and have nothing in front yet,
+  /// until the window's own thread is through with something else: that is enough
+  /// where it is `let` alone.
+  static bool Fronts(IntPtr window, bool let) {
+    for (var until = Environment.TickCount + 2000; ; Thread.Sleep(1)) {
       SetForegroundWindow(window);
+      var front = GetForegroundWindow();
+      if (front == window || (let && front == IntPtr.Zero)) return true;
+      if (Environment.TickCount <= until) continue;
+      Console.Error.WriteLine("{0} was not let to the front, which is {1}", Whose(window), Whose(front));
+      return false;
     }
-    return true;
   }
 
   /// The processes that `parent` started, by what their command line has.
@@ -167,9 +169,9 @@ static class Hand {
         // and gives it back to the one that had it.
         var had = GetForegroundWindow();
         var takes = CreateWindowEx(8, "STATIC", "another program", 0x90000000, 20, 20, 240, 120, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-        if (!Fronts(takes)) return 1;
+        if (!Fronts(takes, false)) return 1;
         Thread.Sleep(int.Parse(said[1]));
-        return Fronts(had) ? 0 : 1;
+        return Fronts(had, true) ? 0 : 1;
       case "drops":
         // For so many milliseconds the page in front lets go of the keyboard again
         // and again, and its window keeps it, as where a screen reader presses.
