@@ -98,6 +98,10 @@ const WINDOWS = {
     // They are past the welcome of a computer that is new, which lies over the
     // screen on arm64, and past their browser's.
     await run("taskkill", ["/f", "/im", "WWAHost.exe"], { check: false });
+    // OneDrive sets itself up in a new computer's first minutes, and a window of
+    // its has the front for a moment then. The app takes no press right after
+    // another program's had it, so it does not run here.
+    await rules("HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive", "DisableFileSyncNGSC");
     await rules("HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HideFirstRunExperience");
     // GitHub's own agent asks after Windows' Linux every half a minute, which has
     // a window come up on arm64. What is started in its place is a program of
