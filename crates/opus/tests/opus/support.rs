@@ -710,7 +710,7 @@ impl Home {
 
 /// `r:local.<name>` at `number`, of these bytes, whose manifest says
 /// `declares` beside its name.
-fn shipped(name: &str, number: &str, declares: serde_json::Value, bytes: &[u8]) -> Shipped {
+pub fn shipped(name: &str, number: &str, declares: serde_json::Value, bytes: &[u8]) -> Shipped {
     let root = Folder::new();
     let version = root.join("entries/local/r").join(name).join(number);
     std::fs::create_dir_all(&version).unwrap();
