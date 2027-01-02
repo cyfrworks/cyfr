@@ -20,8 +20,7 @@
 //   lacks. Either starts the one stdio server its own configuration adds and
 //   lists its tools, which `mcpServerStatus/list` answers; a server that
 //   does not start starts no thread, and one under the person's name is
-//   refused. `thread/read` answers whose thread it is, and
-//   `thread/turns/list` its turns, one a page.
+//   refused. `thread/turns/list` answers its turns, one a page.
 // - `turn/start` is a turn, by the words of its last text item (a new
 //   thread's context rides before it): `hello` runs its own
 //   command (a `commandExecution` item) and replies naming the turn's
@@ -48,9 +47,7 @@
 //   `clientUserMessageId` (shown as the item's `clientId`), and a shell
 //   snapshot, `~/.codex/shell_snapshots/<thread>.1.sh`. `turn/steer` adds
 //   a message to the turn under way, which a `slow` turn waits for and
-//   names in its reply, and refuses one naming no turn under way;
-//   `thread/delete` removes the thread and its rollout, leaving the
-//   snapshot, as Codex may, and refuses a thread it does not hold.
+//   names in its reply, and refuses one naming no turn under way.
 //   `turn/interrupt` ends the turn under way, and `thread/unsubscribe`
 //   leaves the thread; both are kept in the folder.
 import { spawn } from 'node:child_process';
@@ -349,11 +346,6 @@ async function read(line) {
       const at = Number(p.cursor || 0);
       return ok({ data: ids.slice(at, at + 1).map((id) => ({ id, source: 'vscode', originator: 'cyfr' })), nextCursor: at + 1 < ids.length ? String(at + 1) : null });
     }
-    case 'thread/read': {
-      const { threadId } = message.params;
-      if (!fs.existsSync(threadFile(threadId))) return fail(`thread not loaded: ${threadId}`);
-      return ok({ thread: { id: threadId, originator: 'cyfr', parentThreadId: null, turns: [] } });
-    }
     case 'thread/turns/list': {
       const p = message.params;
       const held = fs.readFileSync(rollout(p.threadId), 'utf8').trim().split('\n').map((l) => JSON.parse(l).payload).filter((l) => l.item);
@@ -389,13 +381,6 @@ async function read(line) {
       userMessage(active, p.clientUserMessageId, text);
       steered?.(text);
       return undefined;
-    }
-    case 'thread/delete': {
-      const id = message.params.threadId;
-      if (!fs.existsSync(threadFile(id))) return fail(`no rollout found for thread id ${id}`);
-      fs.rmSync(threadFile(id), { force: true });
-      fs.rmSync(rollout(id), { force: true });
-      return ok({});
     }
     default:
       return fail(`fake-openai-codex does not answer ${message.method}`);

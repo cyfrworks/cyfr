@@ -54,7 +54,7 @@ var apiWait = 2 * time.Second
 const (
 	// sendWait bounds one line's write on a control connection.
 	sendWait = 10 * time.Second
-	// ReadyWait bounds a cold boot to the relay's Hello: P12's boots took
+	// ReadyWait bounds a cold boot to the relay's Hello: a boot takes
 	// 0.67 s, so this is a guest that is not coming.
 	ReadyWait = 10 * time.Second
 	// EndWait bounds the machine's end after its control connection ends,
@@ -147,9 +147,10 @@ type Config struct {
 }
 
 // Network is a person's VM's route: the guest's address and its gateway,
-// the guard's end, a /30's two hosts.
+// the guard's end, a /30's two hosts, and PrivateArg's value, "" for none.
 type Network struct {
 	Inner, Gateway netip.Addr
+	PrivateHosts   string
 }
 
 // Machine is a running VMM and its guest.
@@ -757,6 +758,9 @@ func (m *Machine) puts(cfg Config) []put {
 	}
 	if m.network.Inner.IsValid() {
 		args += " " + NetArg + "=" + m.network.Inner.String() + "," + m.network.Gateway.String()
+	}
+	if m.network.PrivateHosts != "" {
+		args += " " + PrivateArg + "=" + m.network.PrivateHosts
 	}
 	ps := []put{
 		{"/machine-config", map[string]any{"vcpu_count": cfg.VCPUs, "mem_size_mib": cfg.BootMiB}},

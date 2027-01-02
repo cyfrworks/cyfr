@@ -1441,11 +1441,6 @@ impl Drop for Inbox {
 }
 
 impl Inbox {
-    /// The answer's status, once its head arrived.
-    pub fn status(&self) -> Option<u16> {
-        self.head.as_ref().map(|(status, _)| *status)
-    }
-
     /// Whether what the request did is not known: none of its answer came,
     /// and it has no end or one that leaves that open.
     fn in_doubt(&self) -> bool {
@@ -1503,10 +1498,10 @@ pub struct Watch {
 }
 
 impl Watch {
-    /// The answer's status and end as they stand.
-    pub fn now(&self) -> (Option<u16>, Option<Ended>) {
+    /// The answer's end, once it came.
+    pub fn ended(&self) -> Option<Ended> {
         let inbox = self.shared.inbox.lock().expect("a fetch's inbox");
-        (inbox.status(), inbox.end.clone())
+        inbox.end.clone()
     }
 
     /// Wait for the inbox to change.

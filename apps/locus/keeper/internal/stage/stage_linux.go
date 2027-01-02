@@ -38,7 +38,7 @@ const (
 	// when the spec says so; the stage moves it to fd 3 once the spec is
 	// read.
 	ControlFD = 5
-	// RelayFD is a relay space's end of its relay (Prima.RunnerRelay); the
+	// RelayFD is a relay space's end of its relay (package runnerwire); the
 	// stage moves it to fd 4. With the control channel it is one of the
 	// only descriptors above 2 the command keeps.
 	RelayFD = 6

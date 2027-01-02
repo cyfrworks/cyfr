@@ -9,12 +9,14 @@
 // for it in Windows' own Settings, as anybody does, and sign by that. A Windows
 // Server offers none: nothing is signed for there (there is no `isThere`).
 
+import assert from "node:assert/strict";
 import { randomBytes, randomInt } from "node:crypto";
 import { appendFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { OPEN_MS } from "../../web/prism/test/browser.mjs";
+import { ASKING } from "./notices.mjs";
 import { until } from "./waits.mjs";
 import { run } from "../slice-proof/stack.mjs";
 import * as beside from "./beside.mjs";
@@ -52,7 +54,8 @@ async function hello({ desk, hand, password }) {
     callsOff: () => hand("presses", ASKS, "button", "Cancel"),
     /** Says to the system's own question that it is them. Windows takes a PIN with its last figure. */
     async isThere() {
-      await until("the system's question", isAsked);
+      // It is there a moment before it is in front, and until then what they type goes to another's window.
+      await until("the system's question in front", async () => (await desk.before()).front.startsWith(`${ASKS}:`));
       await wait(1000);
       await desk.picture("is-it-you");
       await hand("writes", pin);
@@ -96,6 +99,10 @@ const WINDOWS = {
     // They are past the welcome of a computer that is new, which lies over the
     // screen on arm64, and past their browser's.
     await run("taskkill", ["/f", "/im", "WWAHost.exe"], { check: false });
+    // OneDrive sets itself up in a new computer's first minutes, and a window of
+    // its has the front for a moment then. The app takes no press right after
+    // another program's had it, so it does not run here.
+    await rules("HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive", "DisableFileSyncNGSC");
     await rules("HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HideFirstRunExperience");
     // GitHub's own agent asks after Windows' Linux every half a minute, which has
     // a window come up on arm64. What is started in its place is a program of
@@ -155,8 +162,9 @@ const WINDOWS = {
         await run("reg", ["add", "HKCU\\Software\\Microsoft\\Narrator\\NarratorHome", "/v", "AutoStart", "/t", "REG_DWORD", "/d", 0, "/f"]);
         await run("cmd", ["/c", "start", "", join(process.env.SystemRoot, "System32", "Narrator.exe")], { stdio: "ignore" });
         // It reads, and about ten seconds later comes before them with what is new in it. They have read that, and by then it takes the keys too.
-        await until("what Narrator says is new in it", async () => (await hand("shows", "ShellHost")).includes("Narrator updates"), OPEN_MS);
-        await hand("presses", "ShellHost", "button", "Close");
+        const NEWS = "Narrator updates";
+        await until("what Narrator says is new in it", async () => (await desk.before()).front === `ShellHost: ${NEWS}`, OPEN_MS);
+        await hand("presses", "ShellHost", "button", "Close", NEWS);
         await goesTo("prism");
         await until(`the keyboard at "${label}"`, async () => {
           if ((await hand("focused")) === label) return true;
@@ -166,6 +174,9 @@ const WINDOWS = {
         });
         await wait(1000);
         await desk.picture("narrator-at-it");
+        // What has the keyboard is the key of the card, which is in front with nothing over it.
+        assert.equal((await desk.before()).front, ASKING);
+        assert.ok(await hand("lies", "prism", "button", label), `"${label}" lies under something`);
         await desk.keys("Return");
         await until("the end of what asked", async () => !(await desk.shows()).split("\n").includes(`button: ${label}`));
         // By its own keys, as they turn it off: where its program is ended instead, it counts as on, and Windows starts it again as the computer is unlocked.

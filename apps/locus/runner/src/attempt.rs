@@ -10,9 +10,9 @@
 //!    other refusal, or no answer, leaves it open, to CYFR;
 //! 2. reads the authority the assignment carries
 //!    (`prima::locus::authority`), of which it holds the limits of the node it
-//!    stands on, and sends `engine.authority_entered`. Neither the assignment
-//!    nor the authority grants anything here: CYFR verified the one at the
-//!    attach, and decides every call under the other;
+//!    stands on. Neither the assignment nor the authority grants anything
+//!    here: CYFR verified the one at the attach, and decides every call under
+//!    the other;
 //! 3. runs its reagent's function, the one its input (the call document,
 //!    `crate::boundary`) names, for as long as the assignment's `timeout_ms`,
 //!    which goes on only while no question of its waits for its person, and no
@@ -68,7 +68,7 @@ use serde::ser::{Serialize, SerializeMap as _, Serializer};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-use crate::control::{Event, Meta, Writer};
+use crate::control::Writer;
 use crate::engine::{Engine, Failure};
 use crate::host::{self, Caller, Keyed, Outcome, Post, Reading, now_ms};
 use crate::imports::{Run, Ticket, args, object};
@@ -161,7 +161,6 @@ impl std::fmt::Debug for Answer {
 pub struct Host {
     caller: Caller,
     relay: Relay,
-    control: Writer,
     lost: std::sync::atomic::AtomicBool,
     in_doubt: std::sync::atomic::AtomicBool,
     /// The calls never asked again that were posted and are not answered,
@@ -187,7 +186,6 @@ impl Host {
     pub fn new(
         caller: Caller,
         relay: Relay,
-        control: Writer,
         stop: crate::subtree::Stop,
         unconnected: Arc<Unconnected>,
         time: Arc<OwnTime>,
@@ -197,7 +195,6 @@ impl Host {
             time,
             caller,
             relay,
-            control,
             stop,
             lost: std::sync::atomic::AtomicBool::new(false),
             in_doubt: std::sync::atomic::AtomicBool::new(false),
@@ -362,36 +359,6 @@ impl Host {
             }
         }
         outcome
-    }
-
-    /// Send one operator event once the control channel's queue has room,
-    /// so a guest whose calls cause events is paced by the service's
-    /// reading of them, and within the runner's events' budget, so a guest
-    /// that loops on calls the runner answers itself is bounded too. One no
-    /// line carries is dropped and noted by its name, one past the budget
-    /// dropped and noted, each once an attempt with its count at the end
-    /// (`note`); one the channel no longer takes is dropped.
-    pub async fn event(&self, event: Event) {
-        let name = event.name;
-        match self.control.event(event).await {
-            Err(crate::control::Unwritten::Invalid(_)) => {
-                self.note("an event no line carries", || {
-                    format!("the event {name} carries no line, and is not sent")
-                });
-            }
-            Err(crate::control::Unwritten::OverBudget) => {
-                self.note("an event past the runner's budget", || {
-                    format!(
-                        "{}'s events are past the runner's budget of {} at once and {} a second; \
-                         the event {name} and the rest past it are not sent",
-                        self.execution_id(),
-                        crate::control::EVENT_BURST,
-                        crate::control::EVENTS_PER_SECOND
-                    )
-                });
-            }
-            Ok(()) | Err(crate::control::Unwritten::Closed) => {}
-        }
     }
 
     /// Keep `watcher` among the attempt's fetches to record, forgetting
@@ -645,7 +612,6 @@ pub async fn run(start: Start, runner: Runner, stop: crate::subtree::Stop) -> (E
     let host = Arc::new(Host::new(
         caller(&start, &runner),
         runner.relay.clone(),
-        runner.control.clone(),
         stop.clone(),
         start.unconnected.clone(),
         start.time.clone(),
@@ -686,7 +652,6 @@ async fn attempt(
     {
         return ended;
     }
-    let reference = &assignment.reagent.reference;
     let Ok(authority) = Authority::read(&assignment.authority) else {
         crate::log_line!(
             "cyfr-runner: {} cannot run its assignment",
@@ -694,15 +659,6 @@ async fn attempt(
         );
         return close(host, Run_::Failed(words::UNRUNNABLE.to_owned())).await;
     };
-    host.event(Event {
-        name: "engine.authority_entered",
-        measurements: vec![],
-        metadata: vec![
-            ("execution_id", Meta::text(&assignment.attempt.execution_id)),
-            ("reference", Meta::text(reference)),
-        ],
-    })
-    .await;
     host.time().begins(
         Duration::from_millis(assignment.timeout_ms),
         assignment.deadline,
@@ -710,7 +666,7 @@ async fn attempt(
     );
     let imports = Arc::new(Run {
         host: host.clone(),
-        entry_ref: reference.clone(),
+        entry_ref: assignment.reagent.reference.clone(),
         limits: authority.limits,
         defaults: crate::imports::defaults(&start.input),
         libraries: usize::try_from(assignment.reagent.libraries).expect("two at most"),

@@ -40,7 +40,7 @@ use crate::live::Live;
 use crate::ops::system::Verdict;
 use crate::ops::{SystemSettle, SystemSettleAnswer};
 use crate::people::{Signed, signed_by};
-use crate::rows::{CardKind, DisclosureRow, Kept};
+use crate::rows::{CardKind, DisclosureRow, Grantee, Kept};
 use crate::tables::{Rows, RowsMut};
 use crate::vault::VaultEntry;
 use crate::writes::Writes;
@@ -181,13 +181,13 @@ pub struct To {
     pub path: String,
 }
 
-/// The code that asks, or what is known as one: a person's Aqua.
+/// A piece of code that asks, or what is known as one: a person's Aqua.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Code {
     /// Of its manifest: this very version.
     pub manifest: Digest,
     /// The tool it is a version of. What its person always allows is allowed to
-    /// that, and holds for every version of it. None for a version that nobody
+    /// that, and holds for every version of it (`rows::Grantee`). None for a version that nobody
     /// chose yet: it goes by no such answer, and leaves none.
     pub tool: Option<Digest>,
     /// Whether it was made in its person's athanor, where their Aqua makes
@@ -228,6 +228,46 @@ impl ToolVersion {
     }
 }
 
+/// One of those that a call is asked through.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub code: Code,
+    /// The entry at its version whose code it is, as its person reads it. None
+    /// for their Aqua.
+    pub entry: Option<EntryRef>,
+}
+
+/// Who asks: what a person, their Aqua or something that acts for them began, then
+/// each that the one before it started, and at the end the one that makes the call.
+/// What is always allowed is allowed to all of them together (`rows::Grantee`), and a
+/// card names each.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chain(Vec<Link>);
+
+impl Chain {
+    /// `asks`, started by the last of `above`, each of which the one before it started.
+    pub fn of(mut above: Vec<Link>, asks: Link) -> Self {
+        above.push(asks);
+        Self(above)
+    }
+
+    /// What is no entry, and has no versions (`Code::whole`).
+    pub fn whole(one: Digest) -> Self {
+        let code = Code::whole(one);
+        Self::of(Vec::new(), Link { code, entry: None })
+    }
+
+    /// By whose answers for good it goes.
+    pub(crate) fn grantee(&self) -> Option<Grantee> {
+        Grantee::of(self.0.iter().map(|it| it.code.tool))
+    }
+
+    /// From what began to what makes the call.
+    pub fn links(&self) -> &[Link] {
+        &self.0
+    }
+}
+
 /// One guarded call, asked about once: the same number with the same digest
 /// is the same question, and with another it is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,11 +279,8 @@ pub struct Line {
     pub fence: Generation,
     /// Its own number for the call, from 1.
     pub number: u64,
-    /// The code that asks. A turn names its person's Aqua so.
-    pub code: Code,
-    /// The entry at its version whose code asks, as its person reads it.
-    /// None for a turn, which is their Aqua.
-    pub entry: Option<EntryRef>,
+    /// Who asks, with all that it was started by.
+    pub chain: Chain,
     /// Of exactly what is about to be done.
     pub digest: Digest,
     pub kind: LineKind,
@@ -277,6 +314,9 @@ pub enum FactKind {
     /// It says that something of what is asked is not shown. Its person allows
     /// that in CYFR alone, and in no chat.
     Hidden,
+    /// It says how something is done and never what, so that nobody has to judge
+    /// it: a card has it last, behind *Details*.
+    Aside,
 }
 
 prima::name_only!(FactKind);
@@ -285,11 +325,6 @@ prima::lengths_only! {
     Fact { label, value }
 }
 
-/// The most bytes of the path of a file or a folder of a person's, with the slash
-/// that a folder's ends in. A card shows any of them whole.
-pub const MAX_PATH_BYTES: usize = 1_024;
-/// The most characters of one fact.
-const PIECE_CHARS: usize = 512;
 /// The most facts a list of names is shown in, beside how many they are.
 const NAME_PIECES: usize = 3;
 
@@ -317,6 +352,14 @@ impl Fact {
         Self {
             kind: FactKind::Hidden,
             ..Self::said(label, why)
+        }
+    }
+
+    /// Something this home itself says of how it is done, which nobody has to judge.
+    pub fn aside(label: &str, value: impl ToString) -> Self {
+        Self {
+            kind: FactKind::Aside,
+            ..Self::said(label, value)
         }
     }
 
@@ -351,7 +394,7 @@ const GOES_ON: &str = ", continued";
 pub(crate) fn pieces(label: &str, text: &str) -> impl Iterator<Item = (String, String)> {
     let mut left = text.chars();
     let pieces = std::iter::from_fn(move || {
-        let piece: String = left.by_ref().take(PIECE_CHARS).collect();
+        let piece: String = left.by_ref().take(MAX_VALUE_CHARS).collect();
         (!piece.is_empty()).then_some(piece)
     });
     pieces
@@ -366,7 +409,7 @@ fn held(text: &str) -> Vec<String> {
     let mut chars = 0;
     for c in text.chars() {
         let last = held.last_mut().filter(|last| {
-            chars < PIECE_CHARS && last.len() + c.len_utf8() <= prima::confirm::MAX_TEXT_BYTES
+            chars < MAX_VALUE_CHARS && last.len() + c.len_utf8() <= prima::confirm::MAX_TEXT_BYTES
         });
         match last {
             Some(last) => last.push(c),
@@ -391,7 +434,7 @@ fn packed(items: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut pieces: Vec<String> = Vec::new();
     for item in items {
         match pieces.last_mut() {
-            Some(piece) if piece.chars().count() + 2 + item.chars().count() <= PIECE_CHARS => {
+            Some(piece) if piece.chars().count() + 2 + item.chars().count() <= MAX_VALUE_CHARS => {
                 piece.push_str(", ");
                 piece.push_str(&item);
             }
@@ -439,9 +482,9 @@ impl Fact {
         let mut pieces: Vec<String> = Vec::new();
         let mut shown = 0;
         for name in names {
-            let name = shortened(&spelled(name), PIECE_CHARS);
+            let name = shortened(&spelled(name), MAX_VALUE_CHARS);
             let joined = pieces.last().map(|piece| format!("{piece}, {name}"));
-            let joined = joined.filter(|it| it.chars().count() <= PIECE_CHARS);
+            let joined = joined.filter(|it| it.chars().count() <= MAX_VALUE_CHARS);
             if let Some(joined) = joined {
                 pieces.pop();
                 pieces.push(joined);
@@ -885,7 +928,7 @@ impl Definition {
     }
 
     /// Who asks by what was signed for with it.
-    pub(crate) fn caller(&self) -> Digest {
+    pub(crate) fn caller(&self) -> Grantee {
         let (Self::ToolServer(ToolServer { definition, .. })
         | Self::Program(Program { definition, .. })) = self;
         self.defined().caller(definition)
@@ -935,8 +978,8 @@ impl Defined<'_> {
 
     /// Who asks by such an answer: this at the definition `digest`, and no
     /// other. No manifest's digest is one of these.
-    pub(crate) fn caller(self, digest: &Digest) -> Digest {
-        Digest::of(format!("{}\n{digest}", self.word()).as_bytes())
+    pub(crate) fn caller(self, digest: &Digest) -> Grantee {
+        Grantee::one(Digest::of(format!("{}\n{digest}", self.word()).as_bytes()))
     }
 }
 
@@ -1005,8 +1048,11 @@ pub struct Also {
     pub value: Detail,
 }
 
-/// The most facts a card shows.
+/// The most facts a card shows, and the most characters of one's value.
 pub const MAX_FACTS: usize = deck::MAX_FACTS;
+pub const MAX_VALUE_CHARS: usize = deck::MAX_VALUE_CHARS;
+/// Why a line is refused that no card can show whole.
+pub const LINE_NOT_SHOWN: Reason = deck::LINE_NOT_SHOWN;
 
 impl Also {
     pub(crate) fn says(name: &'static str, label: &'static str, value: impl Into<String>) -> Self {
@@ -1112,7 +1158,7 @@ pub(crate) fn preview(
     // Whether it came is all a card says of these, and it says so either way.
     for (name, of, label) in decl.whether {
         let came = args.get(of).is_some_and(|it| !matches!(it, Value::Null));
-        let came = if came { "yes" } else { "no" };
+        let came = if came { "Yes" } else { "No" };
         details.insert((*name).to_owned(), Detail::Text(came.to_owned()));
         labels.push(((*name).to_owned(), (*label).to_owned()));
     }
@@ -1140,7 +1186,7 @@ fn said(value: &Value) -> Option<String> {
         // Nothing at all is not a line anyone would see.
         Value::Text(text) if text.is_empty() => Some("\"\"".to_owned()),
         Value::Text(text) => Some(text.clone()),
-        Value::Bool(yes) => Some(if *yes { "yes" } else { "no" }.to_owned()),
+        Value::Bool(yes) => Some(if *yes { "Yes" } else { "No" }.to_owned()),
         Value::Integer(_) | Value::Float(_) => Some(json::write(value)),
         Value::Null | Value::List(_) | Value::Object(_) => None,
     }
@@ -2231,7 +2277,7 @@ mod tests {
         );
         let short = Fact::whole("Said", "ab");
         assert_eq!((short.len(), short[0].value.as_str()), (1, "ab"));
-        let long = Fact::whole("Said", &"é".repeat(PIECE_CHARS * 20 + 3));
+        let long = Fact::whole("Said", &"é".repeat(MAX_VALUE_CHARS * 20 + 3));
         assert_eq!(long.len(), 21);
         assert!(long.iter().all(|it| it.untrusted));
         assert_eq!(long[20].value, "ééé");
@@ -2254,12 +2300,19 @@ mod tests {
         let many = of(&many);
         assert_eq!(many.len(), 1 + NAME_PIECES + 1);
         let pieces = &many[1..=NAME_PIECES];
-        assert!(pieces.iter().all(|it| it.1.chars().count() <= PIECE_CHARS));
+        assert!(
+            pieces
+                .iter()
+                .all(|it| it.1.chars().count() <= MAX_VALUE_CHARS)
+        );
         let shown: usize = pieces.iter().map(|it| it.1.split(", ").count()).sum();
         let more = format!("{} more", 1_000 - shown);
         assert_eq!(many.last().unwrap(), &("Not shown".to_owned(), more, false));
         // One that no fact has room for is there all the same.
         let long = of(&["\u{202e}".repeat(200)]);
-        assert_eq!((long.len(), long[1].1.chars().count()), (2, PIECE_CHARS));
+        assert_eq!(
+            (long.len(), long[1].1.chars().count()),
+            (2, MAX_VALUE_CHARS)
+        );
     }
 }

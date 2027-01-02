@@ -8,6 +8,8 @@
 use std::io::Read;
 use std::path::Path;
 
+use compendium::Shipped as Entry;
+use prima::entry::EntryKind;
 use prima::{Class, Reason, Refusal};
 
 /// The longest a member of the crew is told, as `crew.set` takes it: a
@@ -94,30 +96,22 @@ impl Faces {
         }
     }
 
-    /// From the release's seed folder: the set of the scroll at
-    /// `entries/local/s/cyfr/<its one version>/skills/avatars`. A release
-    /// without that scroll has no face to choose. A link anywhere on the
-    /// way refuses it, as what is told of Aqua is refused.
-    fn read(root: &Path) -> Result<Self, Refusal> {
-        let is_folder = |path: &Path| std::fs::symlink_metadata(path).map(|it| it.is_dir());
-        let scroll = root.join("entries/local/s/cyfr");
-        let Ok(versions) = std::fs::read_dir(&scroll) else {
+    /// Of the scroll every athanor begins with, among the `entries` a release
+    /// ships. A release without that scroll, or whose scroll has no set, has no
+    /// face to choose.
+    fn read(entries: &[Entry]) -> Result<Self, Refusal> {
+        let is_its = |it: &&Entry| {
+            let entry = it.entry();
+            (entry.kind, entry.namespace(), entry.name()) == (EntryKind::Scroll, "local", "cyfr")
+        };
+        let Some(scroll) = entries.iter().find(is_its) else {
             return Ok(Self::default());
         };
-        let versions: Result<Vec<_>, _> = versions.collect();
-        let versions = versions.map_err(|_| UNREADABLE)?;
-        let [version] = versions.as_slice() else {
-            return Err(UNREADABLE);
+        let files = scroll.below("skills/avatars/")?;
+        let Some(set) = files.get("set.json") else {
+            return files.is_empty().then(Self::default).ok_or(UNREADABLE);
         };
-        let folder = version.path().join("skills/avatars");
-        match is_folder(&folder) {
-            Err(_) => return Ok(Self::default()),
-            Ok(false) => return Err(UNREADABLE),
-            Ok(true) => {}
-        }
-        let set: serde_json::Value =
-            serde_json::from_str(&bounded(&folder.join("set.json"), MAX_SET_BYTES)?)
-                .map_err(|_| UNREADABLE)?;
+        let set: serde_json::Value = serde_json::from_slice(set).map_err(|_| UNREADABLE)?;
         // Each is said by a name, and a colour is six hexadecimal digits.
         let named = |of: &serde_json::Value, by: &str, coloured: bool| {
             let all = of.as_array().ok_or(UNREADABLE)?.iter();
@@ -128,40 +122,28 @@ impl Faces {
             };
             all.map(one).collect::<Result<Vec<String>, Refusal>>()
         };
-        let mut slots = Vec::new();
-        for slot in named(&set["slots"], "slot", false)? {
-            if !is_folder(&folder.join(&slot)).map_err(|_| UNREADABLE)? {
-                return Err(UNREADABLE);
-            }
-            let mut parts = Vec::new();
-            let held = std::fs::read_dir(folder.join(&slot)).map_err(|_| UNREADABLE)?;
-            for file in held.take(MAX_PARTS + 1) {
-                let file = file.map_err(|_| UNREADABLE)?;
-                if !file.file_type().is_ok_and(|it| it.is_file()) {
-                    return Err(UNREADABLE);
-                }
-                let file = file.file_name();
-                let part = file.to_str().and_then(|it| it.strip_suffix(".svg"));
-                parts.push(part.filter(|it| is_part(it)).ok_or(UNREADABLE)?.to_owned());
-            }
-            if parts.len() > MAX_PARTS {
-                return Err(TOO_LARGE);
-            }
-            parts.sort();
-            slots.push((slot, parts));
-        }
+        let parts = |slot: String| {
+            let held = files
+                .keys()
+                .filter_map(|path| path.strip_prefix(&slot)?.strip_prefix('/'));
+            let part = |file: &str| {
+                let part = file.strip_suffix(".svg").filter(|it| is_part(it));
+                part.map(str::to_owned).ok_or(UNREADABLE)
+            };
+            let parts = held.map(part).collect::<Result<Vec<_>, _>>()?;
+            (!parts.is_empty())
+                .then_some((slot, parts))
+                .ok_or(UNREADABLE)
+        };
+        let slots = named(&set["slots"], "slot", false)?;
         Ok(Self {
             palettes: named(&set["palette"]["choices"], "name", false)?,
             glows: named(&set["arcane"]["swatches"], "name", true)?,
             swatches: named(&set["swatches"], "name", true)?,
-            slots,
+            slots: slots.into_iter().map(parts).collect::<Result<_, _>>()?,
         })
     }
 }
-
-/// The most a set's record is, and the most parts a slot holds.
-const MAX_SET_BYTES: u64 = 64 * 1024;
-const MAX_PARTS: usize = 200;
 
 /// A name a set gives a slot, a part or a character's colours.
 pub fn is_part(name: &str) -> bool {
@@ -176,10 +158,10 @@ fn is_colour(colour: &str) -> bool {
 }
 
 impl Shipped {
-    /// From the release's seed folder `root`: `aqua/aqua.md` and
-    /// `aqua/rules.md`. A link refuses both, and so does one that says
-    /// nothing.
-    pub fn read(root: &Path) -> Result<Self, Refusal> {
+    /// From the release's seed folder `root`, `aqua/aqua.md` and
+    /// `aqua/rules.md`, and from the `entries` it ships. A link refuses both
+    /// files, and so does one that says nothing.
+    pub fn read(root: &Path, entries: &[Entry]) -> Result<Self, Refusal> {
         let root = root.join("aqua");
         let about = std::fs::symlink_metadata(&root).map_err(|_| UNREADABLE)?;
         if !about.is_dir() {
@@ -195,7 +177,7 @@ impl Shipped {
         Ok(Self {
             soul: said(soul)?,
             rules: said(&text(&root.join("rules.md"))?)?,
-            faces: Faces::read(root.parent().unwrap_or(&root))?,
+            faces: Faces::read(entries)?,
         })
     }
 
@@ -218,19 +200,14 @@ impl Shipped {
 /// A file of text, of at most what one may be told. A link and a folder are no
 /// file.
 fn text(path: &Path) -> Result<String, Refusal> {
-    bounded(path, MAX_TEXT_BYTES)
-}
-
-/// A file of text of at most `most` bytes.
-fn bounded(path: &Path, most: u64) -> Result<String, Refusal> {
     let about = std::fs::symlink_metadata(path).map_err(|_| UNREADABLE)?;
     if !about.is_file() {
         return Err(UNREADABLE);
     }
     let opened = std::fs::File::open(path).map_err(|_| UNREADABLE)?;
     let mut bytes = Vec::new();
-    let read = opened.take(most + 1).read_to_end(&mut bytes);
-    if read.map_err(|_| UNREADABLE)? as u64 > most {
+    let read = opened.take(MAX_TEXT_BYTES + 1).read_to_end(&mut bytes);
+    if read.map_err(|_| UNREADABLE)? as u64 > MAX_TEXT_BYTES {
         return Err(TOO_LARGE);
     }
     String::from_utf8(bytes).map_err(|_| UNREADABLE)

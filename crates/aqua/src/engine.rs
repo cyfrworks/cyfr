@@ -26,16 +26,16 @@ use std::task::Poll;
 use std::time::Duration;
 
 use aqua_core::{
-    BrainEnd, BrainRequest, CallId, NO_KEY, Picture, Place, Sight, StopReason, ToolCall,
-    ToolOutcome, TurnEvent, heard,
+    BrainEnd, BrainRequest, CallId, NO_KEY, Picture, Place, Sight, ToolCall, ToolOutcome,
+    TurnEvent, heard,
 };
-use arca::{AthanorRead, AthanorTx, Blobs, Head, Lane, ScopedRead, Store, WallTime, WriteTx};
+use arca::{AthanorRead, AthanorTx, Blobs, Lane, ScopedRead, Store, WallTime, WriteTx};
 use canvas::Canvas;
 use opus::ops::{FileLook, FileLookAnswer, FileLookArgs, RunStart, RunStartAnswer};
 use opus::{
     Brain, BrainBegan, BrainBlock, BrainNo, BrainPost, BrainPosted, BrainReplied, BrainSaid,
-    BrainSession, BrainStart, BrainStop, NotAllowed, Opus, PROGRAM_PERMISSION_DENIED, RunEnd,
-    RunState,
+    BrainSession, BrainStart, BrainStop, NotAllowed, Opus, PROGRAM_PERMISSION_DENIED, RUN_ENDED,
+    RunEnd, RunState,
 };
 use prima::digest::Digest;
 use prima::json::{self, Value, object};
@@ -60,9 +60,6 @@ use crate::tiles::{Put, Tiles};
 use crate::turns::{self, BEING_STOPPED, Begun, Carrying, Landed, Open, SESSION_LOST, Turns, Work};
 use crate::unanswered::Unexplained;
 
-/// Rises when a run ends.
-const RUN_ENDED: Head = Head::new("opus.run.ended");
-
 /// How long a turn goes on from when it began, or was last taken up.
 pub(crate) const TURN_MS: u64 = 60 * 60 * 1_000;
 // What a turn was allowed once is good for as long as another goes before it.
@@ -83,7 +80,7 @@ const LOST: Refusal = Repeat::<RunStart>::unanswerable();
 const UNREADABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("answer_unreadable"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 /// How often in a row a turn is tried again that cannot go on just now, and
@@ -275,7 +272,7 @@ impl Engine {
             let why = match self.goes(turn, &stops, mind).await {
                 Ok(_) if token.is_cancelled() => return Err(Exit::Done),
                 Ok(_) if revoked.is_cancelled() => {
-                    break TurnEvent::Stop(StopReason::StandingEnded);
+                    break TurnEvent::Stop;
                 }
                 Ok(Left::Over) => return Err(Exit::Done),
                 Ok(Left::Idle) => return Ok(()),
@@ -287,7 +284,7 @@ impl Engine {
             match why.class {
                 // Whoever has the home now ends what this one left.
                 Class::NotOwner => return Err(Exit::Done),
-                Class::Unauthenticated => break TurnEvent::Stop(StopReason::StandingEnded),
+                Class::Unauthenticated => break TurnEvent::Stop,
                 _ if !may_pass(&why) => break TurnEvent::Failed(why),
                 _ => {}
             }
@@ -1392,7 +1389,7 @@ impl Engine {
                 person: step.person,
             },
             fence: step.fence,
-            code: asking::aqua(turns.rows.scope()),
+            chain: asking::aqua(turns.rows.scope()),
             read_scopes: step.read.clone(),
             digest,
             asked: None,
@@ -1543,15 +1540,25 @@ const NOT_SEATED: Refusal = Refusal::new(
 
 /// What a write of the turn's own came to: one answer, and its members.
 fn done<const N: usize>(call: &CallId, answer: &str, members: [(&str, Value); N]) -> TurnEvent {
+    found(call, ScopeSet::new(), answer, members)
+}
+
+/// The same of an answer that was found in what had been written from `read`.
+fn found<const N: usize>(
+    call: &CallId,
+    read: ScopeSet,
+    answer: &str,
+    members: [(&str, Value); N],
+) -> TurnEvent {
     TurnEvent::ToolResult {
         call: call.clone(),
         result: ToolOutcome::of(object([(answer, object(members))])),
-        read: ScopeSet::new(),
+        read,
     }
 }
 
 /// What a brain is told of the tiles it put.
-fn put_down(call: &CallId, put: Put) -> TurnEvent {
+fn put_down(call: &CallId, (put, read): (Put, ScopeSet)) -> TurnEvent {
     let at = |at: usize| Value::from(at as u64);
     match put {
         Put::Done(tiles) => {
@@ -1562,14 +1569,16 @@ fn put_down(call: &CallId, put: Put) -> TurnEvent {
                     ("revision", it.revision.into()),
                 ])
             });
-            done(call, "put", [("tiles", Value::List(tiles.collect()))])
+            let tiles = Value::List(tiles.collect());
+            found(call, read, "put", [("tiles", tiles)])
         }
         Put::Stale {
             at: entry,
             tile,
             revision,
-        } => done(
+        } => found(
             call,
+            read,
             "stale",
             [
                 ("at", at(entry)),
@@ -1577,8 +1586,9 @@ fn put_down(call: &CallId, put: Put) -> TurnEvent {
                 ("revision", revision.into()),
             ],
         ),
-        Put::Refused { at: entry, why } => done(
+        Put::Refused { at: entry, why } => found(
             call,
+            read,
             "refused",
             [("at", at(entry)), ("why", (&*why.message).into())],
         ),
@@ -1730,7 +1740,7 @@ fn looked(call: &ToolCall, answer: &Value) -> Option<Picture> {
 /// What `call` came to that was answered `answer`.
 fn answered(call: &ToolCall, answer: Value) -> ToolOutcome {
     let picture = looked(call, &answer);
-    match (ToolOutcome::of(answer), picture) {
+    match (ToolOutcome::answered(answer), picture) {
         (ToolOutcome::Done(answer), Some(picture)) => ToolOutcome::Looked { answer, picture },
         (outcome, _) => outcome,
     }

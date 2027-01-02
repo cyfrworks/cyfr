@@ -326,28 +326,6 @@ func TestHeldNamesOnlyTheAskersOwn(t *testing.T) {
 	}
 }
 
-// A session's athanor ceiling bounds its athanor's sessions alone.
-func TestAnAthanorsCeilingBoundsItsSessions(t *testing.T) {
-	l := New(4096*mib, false)
-	a := session("ath_a", "p1")
-	a.AthanorMax = 700 * mib
-	admitted(t, l.Place(a, at(0)), a)
-	theirBuild := build("ath_a")
-	admitted(t, l.Place(theirBuild, at(0)), theirBuild)
-	other := session("ath_b", "p2")
-	admitted(t, l.Place(other, at(0)), other)
-	b := session("ath_a", "p3")
-	b.AthanorMax = 700 * mib
-	if ev := l.Place(b, at(0)); len(ev.Admitted) != 0 {
-		t.Fatalf("a second session past its athanor's ceiling: %+v", ev)
-	}
-	c := session("ath_a", "p4")
-	c.AthanorMax = 300 * mib
-	if ev := l.Place(c, at(0)); len(ev.Refused) != 1 {
-		t.Fatalf("a session whose ceiling is below its allowance waits: %+v", ev)
-	}
-}
-
 // relayed is e with a relay the pool is charged for.
 func relayed(e *Entry) *Entry { e.Relay = RelayBytes; return e }
 
@@ -389,30 +367,6 @@ func TestTheFloorHasItsRelaysRoom(t *testing.T) {
 	l.Assign(floor, "run", "ath_a", "", at(1))
 	if got := free(l, 1); got != (1024-2*46)*mib {
 		t.Fatalf("beside the floor and the runner that left it %d is free", got)
-	}
-}
-
-// A relay is no part of what its athanor holds: two sessions that fill their
-// athanor's ceiling both run, before their readings and after.
-func TestARelayIsNoPartOfAnAthanorsCeiling(t *testing.T) {
-	l := New(4096*mib, false)
-	a, b, c := relayed(session("ath_a", "p1")), relayed(session("ath_a", "p2")), relayed(session("ath_a", "p3"))
-	for _, e := range []*Entry{a, b, c} {
-		e.AthanorMax = 768 * mib
-	}
-	spawned(t, l, a, 0, 384*mib)
-	l.Read(a, 384*mib, false, 0, at(20))
-	admitted(t, l.Place(b, at(20)), b)
-	// One more is short by all it needs, which one of them at rest covers.
-	l.Rest(a, true, at(20))
-	l.Rest(b, true, at(20.5))
-	if ev := l.Place(c, at(21)); len(ev.Admitted) != 0 || !slices.Equal(ev.GiveWay, []*Entry{a}) {
-		t.Fatalf("a third session past its athanor's ceiling: %+v", ev)
-	}
-	ev := l.Tick(at(39))
-	if len(ev.Refused) != 1 || !reflect.DeepEqual(ev.Refused[0].Held.Mine, []Holding{
-		{Kind: "program", Subject: "p1", Bytes: 384 * mib}, {Kind: "program", Subject: "p2", Bytes: 384 * mib}}) {
-		t.Fatalf("refused %+v", ev.Refused)
 	}
 }
 
@@ -566,48 +520,15 @@ func TestARefillIsNeverRefused(t *testing.T) {
 	}
 }
 
-// An athanor at its own ceiling holds no other athanor's start: W has room
-// for both, and only ath_a's ceiling stops its second session, which steps
-// aside, is admitted once its athanor's charges allow, and is refused with
-// held at 17 seconds otherwise.
-func TestAnAthanorAtItsCeilingHoldsNoOtherAthanorsStart(t *testing.T) {
-	l := New(4096*mib, false)
-	a := session("ath_a", "p1")
-	a.AthanorMax = 500 * mib
-	admitted(t, l.Place(a, at(0)), a)
-	a2 := session("ath_a", "p2")
-	a2.AthanorMax = 500 * mib
-	if ev := l.Place(a2, at(1)); len(ev.Admitted) != 0 || len(ev.GiveWay) != 0 {
-		t.Fatalf("past its ceiling: %+v", ev)
-	}
-	other := session("ath_b", "p3")
-	if ev := l.Place(other, at(1)); !slices.Contains(ev.Admitted, other) {
-		t.Fatalf("ath_b's session, with %d MiB free, waits behind ath_a's ceiling", free(l, 1)/mib)
-	}
-	admitted(t, l.Drop(a, at(2)), a2)
-	a3 := session("ath_a", "p4")
-	a3.AthanorMax = 500 * mib
-	l.Place(a3, at(3))
-	ev := l.Tick(at(20))
-	if len(ev.Refused) != 1 || ev.Refused[0].Entry != a3 || ev.Refused[0].Held.Need != 384*mib {
-		t.Fatalf("a start held by its ceiling at 17 s: %+v", ev)
-	}
-}
-
-// A start that waits for W still holds the order, a start held by its
-// ceiling before it or not: a later one that fits does not pass it.
-func TestAStartWaitingForWorkHoldsTheOrderPastACeiling(t *testing.T) {
+// A start that waits for W holds the order: a later one that fits does not pass
+// it.
+func TestAStartWaitingForWorkHoldsTheOrder(t *testing.T) {
 	l := New(1600*mib, false)
 	a := session("ath_a", "p1")
-	a.AthanorMax = 400 * mib
 	spawned(t, l, a, 0, 384*mib)
-	held := session("ath_a", "p2")
-	held.AthanorMax = 400 * mib
 	b := build("ath_b")
 	c := session("ath_c", "p3")
-	l.Place(held, at(1))
-	// 1,216 free: the build's 800 fits past the start its ceiling holds;
-	// then 416, which a second build's 800 waits for, and c's 384, which
+	// 1,216 free: the build's 800 fits; then 416, which a second build's 800 waits for, and c's 384, which
 	// would fit, waits behind it.
 	admitted(t, l.Place(b, at(1)), b)
 	big := build("ath_d")
@@ -620,23 +541,16 @@ func TestAStartWaitingForWorkHoldsTheOrderPastACeiling(t *testing.T) {
 }
 
 // An assign never changes a place's class: room was checked for a
-// session's 384, and the place stays a session, charged so and counted in
-// its athanor's ceiling.
+// session's 384, and the place stays a session, charged so.
 func TestAnAssignAcrossClassesChangesNothing(t *testing.T) {
 	l := New(4096*mib, false)
 	a := session("ath_a", "p1")
-	a.AthanorMax = 400 * mib
 	admitted(t, l.Place(a, at(0)), a)
 	if l.Assign(a, "build", "ath_a", "", at(0.1)) || a.Kind != "program" {
 		t.Fatalf("a session's place was assigned a build's kind: %s", a.Kind)
 	}
 	if got := l.used(l.inFloor(), at(0.1)); got != 384*mib {
 		t.Errorf("a place admitted with 384 MiB of room is charged %d", got/mib)
-	}
-	b := session("ath_a", "p2")
-	b.AthanorMax = 400 * mib
-	if ev := l.Place(b, at(0.2)); len(ev.Admitted) != 0 {
-		t.Errorf("a second session of ath_a is admitted under a 400 MiB ceiling beside its first")
 	}
 	if !l.Assign(a, "terminal", "ath_a", "", at(0.3)) {
 		t.Error("a session's place may not be assigned a terminal's kind")
@@ -666,28 +580,4 @@ func TestAnAskLastsOneTick(t *testing.T) {
 		t.Fatalf("asked again %v", ev.GiveWay)
 	}
 	admitted(t, l.Drop(kept, at(21.5)), next)
-}
-
-// A start over its athanor's ceiling asks no runner to give way, W short
-// too or not: another athanor's kept runner stays. (A second with less
-// than a program's allowance free still asks, by 2.9's own rule.)
-func TestAStartOverItsCeilingAsksNoOneToGiveWay(t *testing.T) {
-	l := New(FloorBytes+936*mib, true)
-	floor := runner("runtime")
-	spawned(t, l, floor, 0, 100*mib)
-	a := session("ath_a", "p1")
-	a.AthanorMax = 400 * mib
-	spawned(t, l, a, 0, 384*mib)
-	k := runner("runtime")
-	spawned(t, l, k, 0, 300*mib)
-	l.Assign(k, "warm", "ath_k", "", at(1))
-	l.Read(a, 384*mib, false, 0, at(20))
-	l.Read(k, 300*mib, false, 0, at(20))
-	// 936 beside F, 384 and 300: 252 free, short of 384, and ath_a's
-	// ceiling of 400 holds its second session too.
-	a2 := session("ath_a", "p2")
-	a2.AthanorMax = 400 * mib
-	if ev := l.Place(a2, at(20)); len(ev.GiveWay) != 0 || len(ev.Admitted) != 0 {
-		t.Fatalf("a start over its ceiling: %+v", ev)
-	}
 }

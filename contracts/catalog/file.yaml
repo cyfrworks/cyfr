@@ -228,6 +228,7 @@ operations:
     kernel_only: false
     replay: safe
     reduces_authority: false
+    gives_room: true
     recorded: true
     resource: { arg: path, kind: file }
     args:

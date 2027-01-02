@@ -22,8 +22,8 @@ import (
 // memory, a home's measure by its image, and an exit by what an exit can
 // be. A guest that lies harms only its own person.
 
-// @Opus2's (4521 fail 4): a guest's reading of 2^54 bytes, in a report
-// that carries another person's counters too.
+// A guest's reading of 2^54 bytes, in a report that carries another person's
+// counters too.
 func TestAGuestsReadingStaysWithinTheReportsNumbers(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1")
@@ -50,7 +50,7 @@ func TestAGuestsReadingStaysWithinTheReportsNumbers(t *testing.T) {
 	if cpu := k.expect(t, "measured")["cpu_us"].(float64); cpu > float64(protocol.MaxRev) {
 		t.Errorf("person A's session measures %.0f µs of processor time, past %d", cpu, uint64(protocol.MaxRev))
 	}
-	req, perr := protocol.ParseRequest([]byte(`{"v":21,"type":"report","id":"r1","after":0}`))
+	req, perr := protocol.ParseRequest([]byte(`{"v":22,"type":"report","id":"r1","after":0}`))
 	if perr != nil {
 		t.Fatal(perr.Detail)
 	}
@@ -102,7 +102,7 @@ func TestAVMsProcessorTimeReachesItsCounters(t *testing.T) {
 		guestCPU.Store(round * 400_000)
 		k.s.read()()
 	}
-	req, perr := protocol.ParseRequest([]byte(`{"v":21,"type":"report","id":"r1","after":0}`))
+	req, perr := protocol.ParseRequest([]byte(`{"v":22,"type":"report","id":"r1","after":0}`))
 	if perr != nil {
 		t.Fatal(perr.Detail)
 	}
@@ -225,9 +225,9 @@ func TestAQuickSessionsRefusalsComeBeforeItsExit(t *testing.T) {
 	k.expect(t, "released")
 }
 
-// A guest's words reach the keeper's log quoted and bounded, never raw
-// (5444's note): a refusal whose code holds a newline and a forged line
-// leaves one line of the keeper's, its code quoted in it.
+// A guest's words reach the keeper's log quoted and bounded, never raw: a
+// refusal whose code holds a newline and a forged line leaves one line of the
+// keeper's, its code quoted in it.
 func TestAGuestsWordsReachTheLogQuoted(t *testing.T) {
 	k := newVMKeeper(t)
 	var log bytes.Buffer
@@ -260,8 +260,8 @@ func TestAGuestsWordsReachTheLogQuoted(t *testing.T) {
 }
 
 // A guest's pid for its session's leader is passed on only as a pid a
-// Linux kernel gives, else as none known (5444's note): 2^40 and -5 reach
-// the role as 0, 77 as 77.
+// Linux kernel gives, else as none known: 2^40 and -5 reach the role as 0, 77
+// as 77.
 func TestAGuestsPIDIsHeldToAPid(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1", "vlt_a2", "vlt_a3")
@@ -308,9 +308,9 @@ func TestAnUndecodableGuestLineReachesTheLogCut(t *testing.T) {
 func TestAGuestsUnansweredLinesAreHeldToABudget(t *testing.T) {
 	at := time.Unix(0, 0)
 	healthy := &guestLink{}
-	exited := len(`{"v":21,"type":"exited","spawn_id":"0123456789abcdef0123456789abcdef","code":0,"signal":null,"memory":null}`) + 1
-	released := len(`{"v":21,"type":"released","spawn_id":"0123456789abcdef0123456789abcdef"}`) + 1
-	refused := len(`{"v":21,"type":"error","spawn_id":"0123456789abcdef0123456789abcdef","code":"unknown_spawn"}`) + 1
+	exited := len(`{"v":22,"type":"exited","spawn_id":"0123456789abcdef0123456789abcdef","code":0,"signal":null,"memory":null}`) + 1
+	released := len(`{"v":22,"type":"released","spawn_id":"0123456789abcdef0123456789abcdef"}`) + 1
+	refused := len(`{"v":22,"type":"error","spawn_id":"0123456789abcdef0123456789abcdef","code":"unknown_spawn"}`) + 1
 	for second := 0; second < 60; second++ {
 		for session := 0; session < 32; session++ {
 			for _, n := range []int{exited, released, refused} {
@@ -343,7 +343,7 @@ func TestAGuestPastItsUnansweredBudgetEndsItsVM(t *testing.T) {
 	f.mu.Lock()
 	control := f.controls[0]
 	f.mu.Unlock()
-	junk := []byte(`{"v":21,"type":"error","code":"` + strings.Repeat("x", protocol.MaxLineBytes-64) + `"}` + "\n")
+	junk := []byte(`{"v":22,"type":"error","code":"` + strings.Repeat("x", protocol.MaxLineBytes-64) + `"}` + "\n")
 	go func() {
 		for i := 0; i < 4; i++ {
 			if _, err := control.Write(junk); err != nil {

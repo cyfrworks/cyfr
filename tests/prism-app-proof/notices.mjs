@@ -105,7 +105,7 @@ export async function asksElsewhere(desk, asks, said) {
   assert.deepEqual([await notices.news(), await notices.icon()], [[ASKS], 1]);
   assert.equal((await desk.before()).front, front, "they are at their browser still");
   // The app says so too, in a line that is not seen, for whoever hears it: its page is dimmed and has no words for it.
-  await desk.sees(SAYS.asks);
+  await app.saysThatACardIsOpen();
   assert.ok(!(await desk.shows()).includes(SAYS.request), "what is asked waits for them");
   await desk.picture("asked-elsewhere");
   await desk.goesToApp();

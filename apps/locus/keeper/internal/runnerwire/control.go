@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/recipient"
@@ -17,35 +16,19 @@ import (
 )
 
 // ControlVersion is the version every control line carries as v.
-const ControlVersion = 1
+const ControlVersion = 2
 
 const (
 	// MaxLineBytes is the most bytes a control line spans before its
 	// newline: the largest input in base64, with room beside it for the
 	// assignment token and the keys.
 	MaxLineBytes = 16 << 20
-	// MaxInputBytes is the most input bytes an assign carries, decoded:
-	// the platform ceiling on an execution's input
-	// (Prima.Limits.Ceiling's max_request_size), above which CYFR admits
-	// none.
+	// MaxInputBytes is the most input bytes an assign carries, decoded: the
+	// platform ceiling on an execution's input, above which CYFR admits none.
 	MaxInputBytes = 10 << 20
 	// MaxOpen is the most attempts an exit lists as open, so that the
 	// runner_exited report it becomes fits a host call's body.
 	MaxOpen = 1024
-	// MaxEventLineBytes is the most bytes an event's line spans before its
-	// newline.
-	MaxEventLineBytes = 4096
-	// MaxEventStringBytes is the most bytes a metadata string of an event
-	// holds. Encode cuts a longer one.
-	MaxEventStringBytes = 256
-	// EventBurst is the most events of one runner its service forwards at
-	// once: the budget starts full and each event forwarded takes one,
-	// one budget for all of a runner's attempts. The runner spends the
-	// same budget before it writes an event.
-	EventBurst = 256
-	// EventsPerSecond is how many events the budget regains a second, up
-	// to EventBurst.
-	EventsPerSecond = 128
 )
 
 // Type is a control message's type as its line names it.
@@ -59,13 +42,12 @@ const (
 	TypeRecipient   Type = "recipient"
 	TypeComplete    Type = "complete"
 	TypeExit        Type = "exit"
-	TypeEvent       Type = "event"
 )
 
-// Types are the message types in the order Prima.RunnerControl documents
-// them, a fresh list each call.
+// Types are the message types as the vectors have them, the service's first, a
+// fresh list each call.
 func Types() []Type {
-	return []Type{TypeAssign, TypeCancelChild, TypeVouched, TypeChild, TypeRecipient, TypeComplete, TypeExit, TypeEvent}
+	return []Type{TypeAssign, TypeCancelChild, TypeVouched, TypeChild, TypeRecipient, TypeComplete, TypeExit}
 }
 
 // Sender is the side that sends a message of type t: the service an
@@ -74,24 +56,23 @@ func (t Type) Sender() Side {
 	switch t {
 	case TypeAssign, TypeCancelChild, TypeVouched:
 		return Service
-	case TypeChild, TypeRecipient, TypeComplete, TypeExit, TypeEvent:
+	case TypeChild, TypeRecipient, TypeComplete, TypeExit:
 		return Runner
 	}
 	return ""
 }
 
 // Message is one control message: an Assign, CancelChild, Vouched, Child,
-// Recipient, Complete, Exit or Event, taken and given by value.
+// Recipient, Complete or Exit, taken and given by value.
 type Message interface {
 	Type() Type
 	control()
 }
 
-// Assign runs a subtree: its signed assignment (Prima.Assignment's token,
-// opaque here), the execution's input bytes, which the assignment's
-// input_digest binds, and the attempt's keys as the service opened them.
-// The runner takes one assignment at a time; the next follows its
-// Complete.
+// Assign runs a subtree: its signed assignment (its token, opaque here), the
+// execution's input bytes, which the assignment's input_digest binds, and the
+// attempt's keys as the service opened them. The runner takes one assignment
+// at a time; the next follows its Complete.
 type Assign struct {
 	Assignment string
 	Input      []byte
@@ -134,17 +115,6 @@ type Exit struct {
 	Open   []string
 }
 
-// Event is one operator event the runner observed, for its service to
-// forward to CYFR: its Name on the roster, and its Measurements and
-// Metadata with exactly the members the roster gives that name. A
-// metadata value is a string, a uint64 or nil, as its member's type takes
-// it.
-type Event struct {
-	Name         string
-	Measurements map[string]uint64
-	Metadata     map[string]any
-}
-
 func (Assign) Type() Type      { return TypeAssign }
 func (CancelChild) Type() Type { return TypeCancelChild }
 func (Vouched) Type() Type     { return TypeVouched }
@@ -152,7 +122,6 @@ func (Child) Type() Type       { return TypeChild }
 func (Recipient) Type() Type   { return TypeRecipient }
 func (Complete) Type() Type    { return TypeComplete }
 func (Exit) Type() Type        { return TypeExit }
-func (Event) Type() Type       { return TypeEvent }
 
 func (Assign) control()      {}
 func (CancelChild) control() {}
@@ -161,7 +130,6 @@ func (Child) control()       {}
 func (Recipient) control()   {}
 func (Complete) control()    {}
 func (Exit) control()        {}
-func (Event) control()       {}
 
 // String is the assign with its assignment and input as their sizes and
 // its keys redacted.
@@ -173,94 +141,7 @@ func (a Assign) String() string {
 // Format writes String under every verb.
 func (a Assign) Format(f fmt.State, _ rune) { io.WriteString(f, a.String()) }
 
-// Executions are the executions the event names: its execution_id and
-// its parent_execution_id, where its roster entry carries them. A service
-// forwards an event only when each is of the subtree its runner holds or
-// held last, and one that names none only while the runner holds a
-// subtree.
-func (e Event) Executions() []string {
-	var ids []string
-	for _, name := range []string{"execution_id", "parent_execution_id"} {
-		if id, ok := e.Metadata[name].(string); ok {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
-
-// MemberKind is the kind of value a member of an event's measurements or
-// metadata takes.
-type MemberKind int
-
-const (
-	// MemberInteger is an integer, 0 to 2^53 − 1.
-	MemberInteger MemberKind = iota + 1
-	// MemberString is UTF-8 of at most MaxEventStringBytes bytes.
-	MemberString
-	// MemberOneOf is a status word of its Words or, where HTTPStatus, an
-	// HTTP status, 100 to 599.
-	MemberOneOf
-)
-
-// MemberType is a roster member's type.
-type MemberType struct {
-	Kind       MemberKind
-	Words      []string
-	HTTPStatus bool
-}
-
-// EventMember is one member of an event's measurements or metadata.
-type EventMember struct {
-	Name string
-	Type MemberType
-}
-
-// EventEntry is one event of the roster: its name, the event's suffix
-// joined with dots, and its members in wire order.
-type EventEntry struct {
-	Name         string
-	Measurements []EventMember
-	Metadata     []EventMember
-}
-
-func integerMember(name string) EventMember {
-	return EventMember{name, MemberType{Kind: MemberInteger}}
-}
-func stringMember(name string) EventMember { return EventMember{name, MemberType{Kind: MemberString}} }
-func wordMember(name string, words ...string) EventMember {
-	return EventMember{name, MemberType{Kind: MemberOneOf, Words: words}}
-}
-
-// Roster is every event a runner may send (Prima.RunnerControl's
-// event_roster/0), in the catalog's order, a fresh list each call. A
-// system_time is microseconds since the epoch, which the integer domain
-// holds and nanoseconds pass. invoke.run and invoke.tool are a guest's
-// child call and tool call, each from its start to its end, awaited or
-// dropped, under the execution that made it.
-func Roster() []EventEntry {
-	return []EventEntry{
-		{"engine.authority_entered", []EventMember{},
-			[]EventMember{stringMember("execution_id"), stringMember("reference")}},
-		{"http.request", []EventMember{integerMember("duration_ms"), integerMember("system_time")},
-			[]EventMember{stringMember("entry_ref"), stringMember("method"), stringMember("hostname"),
-				{"status", MemberType{Kind: MemberOneOf, Words: []string{"response_too_large", "timeout", "error"}, HTTPStatus: true}}}},
-		{"storage.call", []EventMember{integerMember("duration_ms")},
-			[]EventMember{stringMember("entry_ref"), stringMember("action"), wordMember("status", "ok", "error")}},
-		{"invoke.run", []EventMember{integerMember("duration_ms")}, []EventMember{stringMember("parent_execution_id")}},
-		{"invoke.tool", []EventMember{integerMember("duration_ms")}, []EventMember{stringMember("parent_execution_id")}},
-	}
-}
-
-var entries = func() map[string]EventEntry {
-	m := map[string]EventEntry{}
-	for _, e := range Roster() {
-		m[e.Name] = e
-	}
-	return m
-}()
-
-// valueType is the type of a control message's member, as
-// Prima.RunnerControl's field types name them.
+// valueType is the type of a control message's member.
 type valueType int
 
 const (
@@ -280,15 +161,9 @@ const (
 	// decoded.
 	inputValue
 	booleanValue
-	// nameValue is an event name on the roster.
-	nameValue
 	// idsValue is a list of at most MaxOpen ids.
 	idsValue
 	objectValue
-	// measurementsValue and metadataValue are objects of the roster's
-	// members for the event name read before them.
-	measurementsValue
-	metadataValue
 )
 
 type member struct {
@@ -297,8 +172,8 @@ type member struct {
 	members []member
 }
 
-// attemptMembers are the attempt an assign's keys are bound to, its six
-// fields in Prima.WorkerAuth's order.
+// attemptMembers are the attempt an assign's keys are bound to, its six fields
+// in workerauth's order.
 var attemptMembers = func() []member {
 	var ms []member
 	for _, f := range workerauth.AttemptFields() {
@@ -326,8 +201,6 @@ var messages = map[Type][]member{
 		{name: "public_key", value: publicKeyValue}},
 	TypeComplete: {{name: "execution_id", value: idValue}, {name: "clean", value: booleanValue}},
 	TypeExit:     {{name: "runner", value: idValue}, {name: "open", value: idsValue}},
-	TypeEvent: {{name: "name", value: nameValue}, {name: "measurements", value: measurementsValue},
-		{name: "metadata", value: metadataValue}},
 }
 
 const (
@@ -345,12 +218,11 @@ func wire(data []byte, values int) (map[string]any, bool) {
 	return object, ok && err == nil
 }
 
-// Decode is the message one line carries, with or without the newline
-// that ends it, or the first reason it is not a frame
-// (Prima.RunnerControl.decode/1): oversize_line, malformed, bad_version,
-// unknown_type; for an event, oversize_line past MaxEventLineBytes; then
-// each object's unknown member first, by name, and its members in order,
-// missing_field, wrong_type, invalid_field or oversize, named by path.
+// Decode is the message one line carries, with or without the newline that
+// ends it, or the first reason it is not a frame: oversize_line, malformed,
+// bad_version, unknown_type; then each object's unknown member first, by name,
+// and its members in order, missing_field, wrong_type, invalid_field or
+// oversize, named by path.
 func Decode(line []byte) (Message, error) {
 	if n := len(line); n > 0 && line[n-1] == '\n' {
 		line = line[:n-1]
@@ -370,9 +242,6 @@ func Decode(line []byte) (Message, error) {
 	members, known := messages[t]
 	if !known {
 		return nil, refuse(UnknownType, "")
-	}
-	if t == TypeEvent && len(line) > MaxEventLineBytes {
-		return nil, refuse(OversizeLine, "")
 	}
 	delete(object, "v")
 	delete(object, "type")
@@ -394,7 +263,7 @@ func readObject(members []member, object map[string]any, path string) (map[strin
 		if !given {
 			return nil, refuse(MissingField, name)
 		}
-		value, err := readValue(m, name, v, read)
+		value, err := readValue(m, name, v)
 		if err != nil {
 			return nil, err
 		}
@@ -412,9 +281,8 @@ func declared(members []member, name string) bool {
 	return false
 }
 
-// readValue reads one member, by the members of its object read before
-// it, an event's name among them.
-func readValue(m member, name string, v any, read map[string]any) (any, error) {
+// readValue reads one member.
+func readValue(m member, name string, v any) (any, error) {
 	switch m.value {
 	case booleanValue:
 		b, ok := v.(bool)
@@ -426,16 +294,10 @@ func readValue(m member, name string, v any, read map[string]any) (any, error) {
 		return readInteger(v, name, 0, wirejson.MaxSafeInteger)
 	case idsValue:
 		return readIDs(v, name)
-	case objectValue, measurementsValue, metadataValue:
+	case objectValue:
 		o, ok := v.(map[string]any)
 		if !ok {
 			return nil, refuse(WrongType, name)
-		}
-		switch m.value {
-		case measurementsValue:
-			return readEntry(entries[read["name"].(string)].Measurements, o, name+".")
-		case metadataValue:
-			return readEntry(entries[read["name"].(string)].Metadata, o, name+".")
 		}
 		return readObject(m.members, o, name+".")
 	}
@@ -458,10 +320,6 @@ func readValue(m member, name string, v any, read map[string]any) (any, error) {
 		}
 	case signatureValue:
 		if !recipient.Signature(s) {
-			return nil, refuse(InvalidField, name)
-		}
-	case nameValue:
-		if _, on := entries[s]; !on {
 			return nil, refuse(InvalidField, name)
 		}
 	case keyValue:
@@ -532,75 +390,6 @@ func readIDs(v any, name string) ([]string, error) {
 	return ids, nil
 }
 
-// readEntry reads an event's measurements or metadata by its roster
-// members, as readObject reads an object by its members.
-func readEntry(members []EventMember, object map[string]any, path string) (map[string]any, error) {
-	if name, found := unknown(object, func(name string) bool { return onEntry(members, name) }); found {
-		return nil, refuse(UnknownField, path+name)
-	}
-	read := make(map[string]any, len(members))
-	for _, m := range members {
-		name := path + m.Name
-		v, given := object[m.Name]
-		if !given {
-			return nil, refuse(MissingField, name)
-		}
-		value, err := readMember(m.Type, name, v)
-		if err != nil {
-			return nil, err
-		}
-		read[m.Name] = value
-	}
-	return read, nil
-}
-
-func onEntry(members []EventMember, name string) bool {
-	for _, m := range members {
-		if m.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
-func readMember(t MemberType, name string, v any) (any, error) {
-	switch t.Kind {
-	case MemberInteger:
-		return readInteger(v, name, 0, wirejson.MaxSafeInteger)
-	case MemberString:
-		s, ok := v.(string)
-		switch {
-		case !ok:
-			return nil, refuse(WrongType, name)
-		case len(s) > MaxEventStringBytes:
-			return nil, refuse(Oversize, name)
-		}
-		return s, nil
-	case MemberOneOf:
-		if t.HTTPStatus && wirejson.IsInteger(v) {
-			return readInteger(v, name, 100, 599)
-		}
-		s, ok := v.(string)
-		if !ok {
-			return nil, refuse(WrongType, name)
-		}
-		if !word(t.Words, s) {
-			return nil, refuse(InvalidField, name)
-		}
-		return s, nil
-	}
-	return nil, refuse(WrongType, name)
-}
-
-func word(words []string, s string) bool {
-	for _, w := range words {
-		if w == s {
-			return true
-		}
-	}
-	return false
-}
-
 // message is the message of type t whose members readObject read.
 func message(t Type, read map[string]any) Message {
 	switch t {
@@ -625,28 +414,16 @@ func message(t Type, read map[string]any) Message {
 		return Recipient{ExecutionID: read["execution_id"].(string), Attempt: read["attempt"].(string), PublicKey: read["public_key"].(string)}
 	case TypeComplete:
 		return Complete{ExecutionID: read["execution_id"].(string), Clean: read["clean"].(bool)}
-	case TypeExit:
-		return Exit{Runner: read["runner"].(string), Open: read["open"].([]string)}
 	}
-	measurements := map[string]uint64{}
-	for name, n := range read["measurements"].(map[string]any) {
-		measurements[name] = n.(uint64)
-	}
-	return Event{Name: read["name"].(string), Measurements: measurements, Metadata: read["metadata"].(map[string]any)}
+	return Exit{Runner: read["runner"].(string), Open: read["open"].([]string)}
 }
 
-// Encode is m's line, ending in its newline (Prima.RunnerControl.encode/1):
-// v, type, then m's members in wire order, so a message always encodes
-// to the same line. An event's metadata strings longer than
-// MaxEventStringBytes are cut first to that many bytes, backed off to a
-// character boundary. A message Decode would refuse is refused as Decode
-// would name it: a member outside its type or bound is invalid_field, an
-// event member its entry lacks unknown_field and one it misses
-// missing_field, a message of no type unknown_type, and an event whose
-// line is still past MaxEventLineBytes once cut, for strings full of
-// characters JSON escapes, oversize_line, so its sender drops it. An
-// assign's keys go on the line as their bytes in lowercase hex; a zero
-// Key is invalid_field.
+// Encode is m's line, ending in its newline: v, type, then m's members in wire
+// order, so a message always encodes to the same line. A message Decode would
+// refuse is refused as Decode would name it: a member outside its type or
+// bound is invalid_field, and a message of no type unknown_type. An assign's
+// keys go on the line as their bytes in lowercase hex; a zero Key is
+// invalid_field.
 func Encode(m Message) ([]byte, error) {
 	t, values := fields(m)
 	if t == "" {
@@ -660,9 +437,6 @@ func Encode(m Message) ([]byte, error) {
 	if err != nil {
 		// Every value written was checked as Decode reads it.
 		return nil, refuse(Malformed, "")
-	}
-	if t == TypeEvent && len(line) > MaxEventLineBytes {
-		return nil, refuse(OversizeLine, "")
 	}
 	return append(line, '\n'), nil
 }
@@ -685,8 +459,6 @@ func fields(m Message) (Type, map[string]any) {
 		return TypeComplete, map[string]any{"execution_id": m.ExecutionID, "clean": m.Clean}
 	case Exit:
 		return TypeExit, map[string]any{"runner": m.Runner, "open": m.Open}
-	case Event:
-		return TypeEvent, map[string]any{"name": m.Name, "measurements": m.Measurements, "metadata": m.Metadata}
 	}
 	return "", nil
 }
@@ -702,7 +474,7 @@ func writeObject(members []member, values map[string]any, path string) (wirejson
 		if !given {
 			return nil, refuse(MissingField, name)
 		}
-		w, err := writeValue(m, name, v, values)
+		w, err := writeValue(m, name, v)
 		if err != nil {
 			return nil, err
 		}
@@ -712,25 +484,18 @@ func writeObject(members []member, values map[string]any, path string) (wirejson
 }
 
 // writeValue is one member as its line carries it, checked as readValue
-// reads it back, by the members of its object, an event's name among
-// them, which is written and so checked before the members its entry
-// gives it.
-func writeValue(m member, name string, v any, values map[string]any) (any, error) {
+// reads it back.
+func writeValue(m member, name string, v any) (any, error) {
 	invalid := refuse(InvalidField, name)
 	switch m.value {
-	case textValue, idValue, nameValue, publicKeyValue, signatureValue:
+	case textValue, idValue, publicKeyValue, signatureValue:
 		s, ok := v.(string)
-		switch {
-		case !ok,
-			m.value == textValue && !printable(s, 0x21, 0x7e),
-			m.value == idValue && !macenvelope.Text(s),
-			m.value == publicKeyValue && !recipient.PublicKey(s),
-			m.value == signatureValue && !recipient.Signature(s):
+		if !ok ||
+			m.value == textValue && !printable(s, 0x21, 0x7e) ||
+			m.value == idValue && !macenvelope.Text(s) ||
+			m.value == publicKeyValue && !recipient.PublicKey(s) ||
+			m.value == signatureValue && !recipient.Signature(s) {
 			return nil, invalid
-		case m.value == nameValue:
-			if _, on := entries[s]; !on {
-				return nil, invalid
-			}
 		}
 		return s, nil
 	case keyValue:
@@ -779,22 +544,6 @@ func writeValue(m member, name string, v any, values map[string]any) (any, error
 			return nil, invalid
 		}
 		return writeObject(m.members, o, name+".")
-	case measurementsValue:
-		ms, ok := v.(map[string]uint64)
-		if !ok {
-			return nil, invalid
-		}
-		o := make(map[string]any, len(ms))
-		for k, n := range ms {
-			o[k] = n
-		}
-		return writeEntry(entries[values["name"].(string)].Measurements, o, name+".")
-	case metadataValue:
-		o, ok := v.(map[string]any)
-		if !ok {
-			return nil, invalid
-		}
-		return writeEntry(entries[values["name"].(string)].Metadata, o, name+".")
 	}
 	return nil, invalid
 }
@@ -820,59 +569,4 @@ func integer(v any) (uint64, bool) {
 		return 0, false
 	}
 	return n, n <= wirejson.MaxSafeInteger
-}
-
-func writeEntry(members []EventMember, values map[string]any, path string) (wirejson.Ordered, error) {
-	if name, found := unknown(values, func(name string) bool { return onEntry(members, name) }); found {
-		return nil, refuse(UnknownField, path+name)
-	}
-	out := make(wirejson.Ordered, 0, len(members))
-	for _, m := range members {
-		name := path + m.Name
-		v, given := values[m.Name]
-		if !given {
-			return nil, refuse(MissingField, name)
-		}
-		w, ok := writeMember(m.Type, v)
-		if !ok {
-			return nil, refuse(InvalidField, name)
-		}
-		out = append(out, wirejson.Member{Name: m.Name, Value: w})
-	}
-	return out, nil
-}
-
-func writeMember(t MemberType, v any) (any, bool) {
-	switch t.Kind {
-	case MemberInteger:
-		return integer(v)
-	case MemberString:
-		s, ok := v.(string)
-		if !ok || !utf8.ValidString(s) {
-			return nil, false
-		}
-		return cut(s), true
-	case MemberOneOf:
-		if s, ok := v.(string); ok {
-			return s, word(t.Words, s)
-		}
-		n, ok := integer(v)
-		return n, ok && t.HTTPStatus && n >= 100 && n <= 599
-	}
-	return nil, false
-}
-
-// cut is s within MaxEventStringBytes: its first that many bytes, then
-// back to the last character boundary, so the cut never splits a UTF-8
-// sequence of the valid string it was taken from. Cutting bounds the
-// bytes a string holds, not the bytes JSON escapes it to.
-func cut(s string) string {
-	if len(s) <= MaxEventStringBytes {
-		return s
-	}
-	s = s[:MaxEventStringBytes]
-	for !utf8.ValidString(s) {
-		s = s[:len(s)-1]
-	}
-	return s
 }

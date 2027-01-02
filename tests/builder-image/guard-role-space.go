@@ -116,10 +116,12 @@ func keeper() int {
 	}
 	defer conn.Close()
 	control := conn.(*net.UnixConn)
-	if _, err := read(control); err != nil {
+	// It speaks the version the guard greets with.
+	hello, err := read(control)
+	if err != nil {
 		return fail("the guard's hello: %v", err)
 	}
-	admit, _ := json.Marshal(map[string]any{"v": 6, "type": "admit", "spawn_id": spawnID, "reach": "role", "port": port, "private": private})
+	admit, _ := json.Marshal(map[string]any{"v": hello["v"], "type": "admit", "spawn_id": spawnID, "reach": "role", "port": port, "private": private})
 	if _, _, err := control.WriteMsgUnix(admit, syscall.UnixRights(fds...), nil); err != nil {
 		return fail("the admit: %v", err)
 	}
@@ -144,7 +146,7 @@ func keeper() int {
 			return 0
 		}
 		if strings.TrimSpace(line) == "clear" {
-			clear, _ := json.Marshal(map[string]any{"v": 6, "type": "clear", "spawn_id": spawnID})
+			clear, _ := json.Marshal(map[string]any{"v": hello["v"], "type": "clear", "spawn_id": spawnID})
 			if _, err := control.Write(clear); err != nil {
 				return fail("the clear: %v", err)
 			}

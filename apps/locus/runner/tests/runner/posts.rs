@@ -38,12 +38,7 @@ fn get(url: &str) -> Value {
 /// The run's output once the runner reports the subtree complete.
 fn completed(service: &Service, job: &Job) -> Value {
     let wait = SOON.max(Duration::from_millis(job.timeout_ms));
-    let complete = loop {
-        let line = service.line(wait);
-        if line["type"] != "event" {
-            break line;
-        }
-    };
+    let complete = service.line(wait);
     assert_eq!(complete["type"], "complete", "{complete}");
     let close = service.calls_of("complete");
     assert_eq!(
@@ -350,7 +345,7 @@ fn a_guest_at_its_memory_ceiling_is_handed_two_reads_answered_at_their_ceiling_t
 /// IV and tag before it, sealed as unpadded base64url.
 fn largest_read() -> usize {
     let plain = |length: usize| {
-        json!({"v": 5, "ok": {"content": ""}}).to_string().len() + length.div_ceil(3) * 4
+        json!({"v": 6, "ok": {"content": ""}}).to_string().len() + length.div_ceil(3) * 4
     };
     let sealed = |length: usize| ((12 + 16 + plain(length)) * 4).div_ceil(3);
     let ceiling = budget::LARGE_ANSWER_BYTES as usize;
@@ -441,7 +436,7 @@ fn a_dropped_calls_answer_is_never_opened() {
         json!({"ops": [{"read": "late.txt"}], "after": 100, "then": [{"exists": "x"}]}),
     );
     let deep = format!(
-        r#"{{"v":5,"ok":{}}}"#,
+        r#"{{"v":6,"ok":{}}}"#,
         support::nested(prima::json::MAX_DEPTH)
     );
     service.assign(
@@ -716,13 +711,8 @@ fn largest_attached_body(url: &str, connection: &str) -> u64 {
 /// The outcome the runner sends when the run fails.
 fn failure(service: &Service, job: &Job) -> Value {
     let wait = SOON.max(Duration::from_millis(job.timeout_ms));
-    loop {
-        let line = service.line(wait);
-        if line["type"] != "event" {
-            assert_eq!(line["type"], "complete", "{line}");
-            break;
-        }
-    }
+    let complete = service.line(wait);
+    assert_eq!(complete["type"], "complete", "{complete}");
     let fail = service.calls_of("fail");
     assert_eq!(fail.len(), 1, "{:?}", service.ops());
     fail[0].args["outcome"].clone()

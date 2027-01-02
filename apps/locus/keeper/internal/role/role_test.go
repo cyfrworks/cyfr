@@ -187,7 +187,7 @@ func TestEveryReadOfTheVectorIsTheRolesSettings(t *testing.T) {
 // none shows a key it was given that is no setting of its.
 func TestEveryRefusalOfTheVectorEndsTheBootWithItsMessage(t *testing.T) {
 	v := loadSettings(t)
-	if len(v.Refusals) < 54 {
+	if len(v.Refusals) < 53 {
 		t.Fatalf("only %d refusals", len(v.Refusals))
 	}
 	for _, refusal := range v.Refusals {

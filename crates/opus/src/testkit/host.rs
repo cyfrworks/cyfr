@@ -1,26 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What a run reaches, as a test has it: files in memory, and the operations
-//! a manifest is said to name.
+//! What a run reaches, as a test has it: files in memory.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{AthanorTx, Lane, Quota, ScopedRead as _, Store};
-use compendium::Runnable;
 use prima::digest::Digest;
 use prima::json::object;
 use prima::task::BoxFuture;
-use prima::{AthanorId, EntryRef, OpName, PersonId, Refusal, RunId, ScopeId, ScopeSet, ThreadId};
+use prima::{AthanorId, EntryRef, PersonId, Refusal, RunId, ScopeId, ScopeSet, ThreadId};
 use tokio::sync::Semaphore;
 
 use crate::core::storage::Act;
 use crate::files::asks::Was;
 use crate::files::run::Kept;
 use crate::host::storage::{By, Found, NotBrought, Puts, Room, Tree};
-use crate::host::tools::Declares;
 use crate::places::Places;
 use crate::runs::NewRun;
 use crate::{Opus, Origin};
@@ -352,30 +349,6 @@ pub fn with_places(opus: &Opus, one: usize, home: usize) -> Opus {
     Opus {
         places: Arc::new(Places::with(|_| (one, home))),
         ..opus.clone()
-    }
-}
-
-/// The operations every manifest of a test's home is said to name.
-pub struct Tools(Vec<OpName>);
-
-impl Tools {
-    pub fn named(names: &[&str]) -> Self {
-        let named = names.iter().map(|name| OpName::parse(name));
-        Self(named.map(|name| name.expect("a name is one")).collect())
-    }
-
-    /// The same Opus, whose runs may call these.
-    pub fn of(self, opus: &Opus) -> Opus {
-        Opus {
-            declares: Arc::new(self),
-            ..opus.clone()
-        }
-    }
-}
-
-impl Declares for Tools {
-    fn tools(&self, _runnable: &Runnable) -> Vec<OpName> {
-        self.0.clone()
     }
 }
 

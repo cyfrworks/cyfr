@@ -67,6 +67,8 @@ pub const TILES_READ_BEFORE: &str = "card.list";
 /// puts in a thread was called a tile.
 pub const BEFORE_TILES: &str = "
     PRAGMA ignore_check_constraints = ON;
+    UPDATE aqua_turns SET state = replace(state, ',\"beside\":',
+        ',\"thread_kind\":\"workspace\",\"beside\":');
     DROP INDEX aqua_crew_is_aqua;
     ALTER TABLE aqua_crew DROP COLUMN is_aqua;
     DROP INDEX aqua_turns_answered;
@@ -164,7 +166,7 @@ struct PictureRow(Option<aqua_core::Picture>);
 
 impl Record for PictureRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let picture = crate::tables::unless_null(row, "picture", || {
+        let picture = row.unless_null("picture", || {
             serde_json::from_str(row.text("picture")?).map_err(|_| StoreError::Internal)
         });
         picture.map(Self)
@@ -219,13 +221,14 @@ pub type PutTile = (TileId, String, u64);
 
 /// Puts the tiles of `args`, those of a call of `put_tiles`, in `thread` as
 /// `by` would, written from `read`. Otherwise why nothing was put, in a word.
+/// With either, what whoever is told of it has read by that.
 pub fn put_tiles(
     rows: &impl arca::ScopedTx,
     thread: ThreadRef,
     by: (PersonId, TurnId, Option<StandingId>),
     args: &str,
     read: &ScopeSet,
-) -> Result<Result<Vec<PutTile>, String>, Refusal> {
+) -> Result<(Result<Vec<PutTile>, String>, ScopeSet), Refusal> {
     let call = aqua_core::ToolCall {
         id: aqua_core::CallId("c1".to_owned()),
         operation: aqua_core::PUT_TILES.to_owned(),
@@ -234,21 +237,19 @@ pub fn put_tiles(
     };
     let edits = match aqua_core::parse(&call) {
         Ok(aqua_core::Parsed::Put { tiles, .. }) => tiles,
-        Ok(_) => return Ok(Err("another tool".to_owned())),
-        Err(why) => return Ok(Err(why.reason.as_str().to_owned())),
+        Ok(_) => return Ok((Err("another tool".to_owned()), ScopeSet::new())),
+        Err(why) => return Ok((Err(why.reason.as_str().to_owned()), ScopeSet::new())),
     };
-    Ok(
-        match crate::tiles::Tiles::put(rows, thread, by, &edits, read)? {
-            crate::tiles::Put::Done(tiles) => Ok(tiles
-                .into_iter()
-                .map(|it| (it.tile, it.key, it.revision))
-                .collect()),
-            crate::tiles::Put::Stale { at, revision, .. } => {
-                Err(format!("{at}: stale at {revision}"))
-            }
-            crate::tiles::Put::Refused { at, why } => Err(format!("{at}: {}", why.reason.as_str())),
-        },
-    )
+    let (put, told) = crate::tiles::Tiles::put(rows, thread, by, &edits, read)?;
+    let put = match put {
+        crate::tiles::Put::Done(tiles) => {
+            let tiles = tiles.into_iter();
+            Ok(tiles.map(|it| (it.tile, it.key, it.revision)).collect())
+        }
+        crate::tiles::Put::Stale { at, revision, .. } => Err(format!("{at}: stale at {revision}")),
+        crate::tiles::Put::Refused { at, why } => Err(format!("{at}: {}", why.reason.as_str())),
+    };
+    Ok((put, told))
 }
 
 /// The first message of today's Daily thread of the athanor `grant` is of.
@@ -788,6 +789,16 @@ impl ThreadHandlers for ScriptedThreads {
             Ok(ThreadStopAnswer::Idle {})
         };
         Box::pin(self.store.write(Lane::Normal, stopped))
+    }
+
+    fn stop_repeat(
+        &self,
+        call: Repeat<ThreadStop>,
+    ) -> BoxFuture<'_, Result<ThreadStopAnswer, Refusal>> {
+        Box::pin(self.store.read(move |tx| {
+            call.read(tx)?;
+            Ok(ThreadStopAnswer::Idle {})
+        }))
     }
 
     /// Nothing that is scripted is news.

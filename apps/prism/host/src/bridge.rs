@@ -791,6 +791,12 @@ fn name(value: &Value) -> Option<String> {
     text(value, MAX_NAME_CHARS).map(str::to_owned)
 }
 
+/// A text to be copied. A clipboard ends one at a zero.
+pub(crate) fn copied(value: &Value) -> Option<Text> {
+    let text = text(value, MAX_COPY_CHARS).filter(|it| !it.contains('\0'))?;
+    Some(Text(text.to_owned()))
+}
+
 fn args(value: &Value) -> Option<Raw> {
     value.as_object().map(|_| Raw::of(value))
 }
@@ -920,10 +926,7 @@ impl HostAct {
         let arg = arg.ok_or(unfit)?;
         let read = match act {
             "open_link" => arg.as_text().and_then(Page::parse).map(Self::OpenLink),
-            // A clipboard ends a text at a zero.
-            "copy" => text(arg, MAX_COPY_CHARS)
-                .filter(|it| !it.contains('\0'))
-                .map(|it| Self::Copy(Text(it.to_owned()))),
+            "copy" => copied(arg).map(Self::Copy),
             "download" => saved(arg).map(Self::Download),
             "pick" => {
                 let fields = Fields::of(arg, "arg")?.only("arg", &["accept", "many"], &[])?;

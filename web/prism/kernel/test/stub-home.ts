@@ -497,7 +497,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         fact("Called", args.program),
         fact("Command", args.command),
         fact("Can connect to", args.hosts?.join(", ") ?? "Every public host"),
-        fact("Folder", "kept" in args.folder ? `Kept, up to ${args.folder.kept.megabytes} megabytes` : "None kept"),
+        fact("Folder", "kept" in args.folder ? `Kept, up to ${args.folder.kept.megabytes.toLocaleString("en-GB")} megabytes` : "None kept"),
       ]);
       if (waits) return waits;
     }
@@ -511,7 +511,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
           fact("Name", args.name),
           fact("Kind", args.kind === "api_key" ? "API key" : args.kind === "chat" ? "Chat bot token" : args.kind),
           ...(args.destination ? [fact("CYFR sends it only to", args.destination.hosts.join(", ")), fact("With these kinds of request", args.destination.methods.join(", ")), fact("At these paths, and all below them", args.destination.paths.length === 0 || args.destination.paths.includes("/") ? "Every path" : args.destination.paths.join(", "))] : []),
-          ...(args.placement ? [fact("Sent as, with {} for the secret", args.placement)] : []),
+          ...(args.placement ? [fact("Sent as, with {} for the credential", args.placement)] : []),
           fact("Whether code may see it", args.disclosable ? "Yes" : "No"),
         ]);
         if (waits) return waits;
@@ -860,7 +860,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const who = member !== undefined ? { name: member, title: titleOf(member), as_aqua: false } : is !== undefined ? { name: is, title: titleOf(is), as_aqua: true } : undefined;
     const by = who ? { by: who } : {};
     // Where nobody is the Aqua no turn begins: the home says so in its place, and what was said waits.
-    if (!who) return void say({ message: { at: Date.now(), author: { aqua: ME }, body: "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.", id: id("msg"), waits: "nobody" } }, of);
+    if (!who) return void say({ message: { at: Date.now(), author: { aqua: ME }, body: "Your Aqua isn’t set up yet. Set it up under Settings → Your Aqua. Your message is kept, and is answered then.", id: id("msg"), waits: "nobody" } }, of);
     mine.by = by;
     turn = mine;
     say({ turn: { id: mine.id, state: "working", ...by } }, of);

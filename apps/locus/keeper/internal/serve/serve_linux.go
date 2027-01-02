@@ -1047,7 +1047,7 @@ type server struct {
 	// imageDisks says a disk made now takes the image form, a person's VM's
 	// drive (home.FormImage).
 	imageDisks bool
-	// wall says this keeper gives the VM wall (plan D18): it was given KVM
+	// wall says this keeper gives the VM wall: it was given KVM
 	// and the image's guest, and a first session in a VM fits rest; then
 	// imageDisks too, and every session of a person runs in their VM;
 	// wallWhy is why it gives none, as its start line says; wallClass is
@@ -1523,10 +1523,10 @@ func (s *server) handle(c *client, req *protocol.Request) {
 		s.handlePool(c, req)
 	case protocol.TypeMeasure:
 		s.handleMeasure(c, req)
-	case protocol.TypeHomeMake, protocol.TypeHomeMeasure, protocol.TypeHomeReset, protocol.TypeHomeRetire:
+	case protocol.TypeHomeMake, protocol.TypeHomeMeasure, protocol.TypeHomeRetire:
 		s.handleHome(c, req)
-	case protocol.TypeHomeList:
-		s.handleHomeList(c, req)
+	case protocol.TypeDiskList:
+		s.handleDiskList(c, req)
 	case protocol.TypeDiskRemove:
 		s.handleDiskRemove(c, req)
 	case protocol.TypeReport:
@@ -2719,8 +2719,8 @@ func (s *server) sweep() {
 
 // helperEnviron is the environment of relay and retire processes.
 func helperEnviron() []string {
-	if v := os.Getenv("CYFR_LOG_FORMAT"); v != "" {
-		return []string{"CYFR_LOG_FORMAT=" + v}
+	if v := os.Getenv(logx.FormatEnv); v != "" {
+		return []string{logx.FormatEnv + "=" + v}
 	}
 	return []string{}
 }

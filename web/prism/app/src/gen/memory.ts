@@ -17,7 +17,7 @@ export interface MemoryListArgs {
 }
 export type MemoryListAnswer = { remembered: { memories: Array<Remembered>; next?: Place } };
 
-/** Find what you and your Aqua remember, by what it is about. */
+/** Find what you and your Aqua remember, by what it is about. In Chinese or Japanese, a word inside a longer phrase isn't found. */
 export interface MemoryRecallArgs {
   about: string;
   limit?: number;
@@ -88,7 +88,7 @@ export const turns = {
   "memory.recall": {
     "card": "none",
     "effect": "read",
-    "summary": "Find what you and your Aqua remember, by what it is about.",
+    "summary": "Find what you and your Aqua remember, by what it is about. In Chinese or Japanese, a word inside a longer phrase isn't found.",
     "title": "Search memory"
   }
 } as const;

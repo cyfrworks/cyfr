@@ -18,9 +18,9 @@ One Locus runs for any number of homes. Everything it holds is one home's, and m
 | A person's disk | `<kept root>/<home id>/<person>`, a folder or an `.img`, with a UID no other disk of any home has |
 | The disks' records, the packs | `<kept root>/<home id>/.disks` and `.packs`: that one folder is all a Locus keeps of a home |
 | A person's VM and its checkpoints | One for each `(home, person)`, made under the credential the home had |
-| The list of kept folders, the counters of use | Asked for by home, and answered with that home's alone |
+| The list of disks with the kept folders on each, the counters of use | Asked for by home, and answered with that home's alone |
 
-- **How long a home is known.** `internal/homekeys` is one role's knowledge of its homes. A role asks the keeper after a home when a request names it, and again every 4 seconds while the home has anything there. The keeper looks at each file every 2 seconds itself. Whichever sees first that a file is gone or another ends that home's part, with no grace, and leaves every other home's as it is. A file that is there and not as it should be ends the home's part the same, but the home has not gone: once the file is mended by the same secret, no opening earlier than its last one comes in. Only a home whose file was gone, or one by another secret, begins anew.
+- **How long a home is known.** `internal/homekeys` is one role's knowledge of its homes. A role asks the keeper after a home when a request names it, and again every 4 seconds while the home has anything there. The keeper looks at each file every 2 seconds itself. Whichever sees first that a file is gone or another ends that home's part, with no grace but what is left of one that runs already, and leaves every other home's as it is. A file that is there and not as it should be ends the home's part the same, but the home has not gone: once the file is mended by the same secret, no opening earlier than its last one comes in. Only a home whose file was gone, or one by another secret, begins anew.
 - **The programs role holds a home apart.** Each home has its own table of owners, sessions, generations, and nonces there, so one home's opening, reconcile, or release says nothing of another's.
 - **The builds role's health report comes from startup.** It checks the read-only image's toolchains before serving. A compiler that exits with an error reports Rust unavailable. The Rust probe has 30 seconds, plus at most 1 second for its pipes to close. A probe that times out or cannot be waited for fails the role's start. The keeper starts that role again after 1 second while the other roles keep running.
 - **What one home may take of the builds and programs roles.** What its requests hold there, and what the programs role answers it with, is at most its own share of the role's room. An answer it does not take and a body it does not send end within 15 seconds, and at once when its credential does. What the programs role keeps for a home is bounded for that home alone: one that reaches a bound is refused, or loses its oldest record, and no other home is. The programs role keeps at most 8,192 live nonces per owner version and 65,536 per home. A withdrawn claim leaves the expiry queue immediately.
@@ -43,7 +43,7 @@ One Locus runs for any number of homes. Everything it holds is one home's, and m
 
 ## 2. A person's VM
 
-Where the host has KVM, every session of a person runs in one Firecracker VM of their own (`internal/serve/machine_linux.go`, `internal/vm`). Three processes matter:
+Where the keeper grants the VM wall, for which it needs more than KVM ([SECURITY.md](../SECURITY.md) §1.3, item 10), every session of a person runs in one Firecracker VM of their own (`internal/serve/machine_linux.go`, `internal/vm`). Three processes matter:
 
 | Process | Runs as | Holds |
 |---|---|---|
@@ -142,7 +142,9 @@ Outside a rest the host asked for, the end of the control or memory connection e
 
 A session that ends with its VM exits by `SIGKILL` with no memory cause. The reason is in the keeper's log alone: the keeper protocol carries no word for it.
 
-The keeper says with each exit whether it made the end itself, as it released the session, lost the guard or ended the person's VM: only where the process had not ended by then. An end that the keeper made is no crash of the program. A program that crashes 5 times within 10 minutes is set aside as failed until its home syncs its programs at a new version; one that has its VM hang is ended by the keeper and not counted, so it is never set aside. A program that takes none of its input for 5 seconds is released at once, and what else ends it meanwhile counts.
+A home and its Locus are of one release. Where they are not, the home reaches no Locus and its log says why, a build and a program are refused with that reason, and Locus's log names the home once.
+
+The keeper says with each exit whether it made the end itself, as it released the session, lost the guard or ended the person's VM: only where the process had not ended by then. An end that the keeper made is no crash of the program. Each crash of a program within 10 minutes makes its next start wait longer, 1 second after the first and 16 from the fifth on, and none refuses it: whether it is started again is its home's to say. The wait is for programs that are started by themselves, such as a tool server: a person who opens a terminal again after a crash waits for nothing. One that has its VM hang is ended by the keeper and not counted. A program that takes none of its input for 5 seconds is released at once, and what else ends it meanwhile counts.
 
 A process that writes a line longer than 1 MiB is ended for it, and its home hears only that it ended: whoever waited is told that the program stopped, and the reason is with the keeper alone.
 

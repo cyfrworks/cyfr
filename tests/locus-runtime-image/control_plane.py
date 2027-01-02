@@ -13,8 +13,8 @@ stream is was settled by the hello. Each is recorded with its time, and
 answered from a script.
 
 The wire is versioned: every body and answer this plane writes carries
-`"v": 5` first; a header at another version is answered
-`401 {"v":5,"error":"unknown_version"}`; and a body that opens without `v`, or
+`"v": 6` first; a header at another version is answered
+`401 {"v":6,"error":"unknown_version"}`; and a body that opens without `v`, or
 at another version, is answered `400` `unknown_version` before its `op` is
 read. Every other header refusal is `401 lost`, as CYFR answers it.
 
@@ -64,7 +64,7 @@ assignment's digest, the field values its gets disclose and the
 connections its attached requests may name — and `start`,
 `kill`, `status` and `pool` ask the service. `script` sets what an operation
 answers for one execution or for all: a value the runner reads as
-`{"v": 5, "ok": value}`, a refusal, `DROP` (an answer that never comes, which
+`{"v": 6, "ok": value}`, a refusal, `DROP` (an answer that never comes, which
 the runner's client counts as lost), a `Raw` status and body written as
 given, unsealed, as a refusal before the call is read is, or a function of the
 request that answers any of those. `join` says where the plane's Locus is, which
@@ -123,9 +123,9 @@ ZERO_AUTHORITY = {
 }
 ACTOR = {"authenticated": True, "user_id": "usr_worker_image_test"}
 MASK = "[REDACTED]"
-# A worker service's own reports, under no header: a runner's exit and its
-# runners' operator events, each answered plain and recorded.
-REPORTS = ("runner_exited", "report_events")
+# A worker service's own report, under no header: a runner's exit, answered
+# plain and recorded.
+REPORT = "runner_exited"
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "contracts", "vectors", "host_api.json")) as _vectors:
     HOST_VECTORS = json.load(_vectors)
 # The headers an attached request may not set beyond the credential roster:
@@ -461,7 +461,7 @@ class ControlPlane:
         `Frames`, or `DROP`; and what was recorded of it, None for a call that was not read."""
         if op not in HOST_VECTORS["timeouts_ms"]:
             return self.refuse(404, "not_found"), None
-        if op in REPORTS:
+        if op == REPORT:
             return self.take_report(op, header, body)
         now = auth.now_ms()
         # What the header alone decides is refused before the body is opened.
@@ -583,7 +583,7 @@ class ControlPlane:
         # CYFR refuses it: lost.
         if op == "runner_exited" and "memory" in args and args["memory"] not in ("cap", "machine", "either"):
             return {"error": "lost"}
-        if op in ("take_rate", "record_denial", "release_child", *REPORTS):
+        if op in ("take_rate", "record_denial", "release_child", REPORT):
             return {"ok": True}
         return {"error": "guest_error", "type": "dispatch_error", "message": "The scripted control plane has no answer for this call."}
 
@@ -722,7 +722,7 @@ class ControlPlane:
     def encode(answer):
         """An answer as the wire writes it, `v` first."""
         answer = answer if isinstance(answer, dict) else {"ok": answer}
-        return {"v": 5, **{k: v for k, v in answer.items() if k != "v"}}
+        return {"v": 6, **{k: v for k, v in answer.items() if k != "v"}}
 
     @staticmethod
     def refuse(status, error):

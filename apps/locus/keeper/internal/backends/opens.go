@@ -19,7 +19,7 @@ import (
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 )
 
-// ————— opening a session (Prima's text, "Opening a session") —————
+// ————— opening a session —————
 
 // openStep is what one pass of an open's checks found.
 type openStep struct {
@@ -109,9 +109,6 @@ func (t *table) openLocked(w *word, inv lb.Invoke, m *lb.Open, held *listener.He
 		return openStep{answer: refuse("unavailable")}
 	}
 	gk := gateKey{own.athanor, own.server, m.Program, m.HomeID, m.Key, m.Mode}
-	if c := own.crashes[gk]; c != nil && c.failed {
-		return openStep{answer: refuse("program_failed")}
-	}
 	if !lb.LifetimeOf(m.Lifetime, t.boot) {
 		return openStep{answer: refuse("lifetime_over")}
 	}
@@ -141,7 +138,7 @@ func (t *table) openLocked(w *word, inv lb.Invoke, m *lb.Open, held *listener.He
 		if h.isFull(p) {
 			return openStep{answer: refuse("home_over_cap")}
 		}
-		if h.change {
+		if h.retiring {
 			return openStep{answer: refuse("unavailable")}
 		}
 	}
@@ -330,13 +327,12 @@ func (t *table) gateChangedLocked(gk gateKey) {
 // backoffLocked is how long a key's next spawn waits, from its last crash,
 // by the crashes it has within the window.
 func (t *table) backoffLocked(own *owner, gk gateKey) time.Duration {
-	c := own.crashes[gk]
-	if c == nil || len(c.at) == 0 {
+	crashes, steps := own.crashes[gk], lb.RestartBackoffMs
+	if len(crashes) == 0 {
 		return 0
 	}
-	steps := lb.RestartBackoffMs
-	n := min(len(c.at), len(steps))
-	return c.at[len(c.at)-1].Add(ms(steps[n-1])).Sub(t.clock.Now())
+	n := min(len(crashes), len(steps))
+	return crashes[len(crashes)-1].Add(ms(steps[n-1])).Sub(t.clock.Now())
 }
 
 // preparing marks s's preparation begun and answers its place's request,
@@ -376,7 +372,7 @@ func (t *table) goOnLocked(s *session, fx *later) bool {
 // close made it over, and nothing held. A place made that no spawn took is
 // dropped first: until the keeper's drop is done the session holds it,
 // its key and its lifetime, and every waiter (a close, even one that comes
-// meanwhile, a held open, a removal, a home's change) waits.
+// meanwhile, a held open, a removal, a home's retirement) waits.
 func (t *table) refuseLocked(s *session, code string, held *protocol.Held, fx *later) {
 	s.refusal, s.held = code, held
 	close(s.started)
@@ -629,8 +625,8 @@ func releasedExit(why cause, exit protocol.Exited) bool {
 	return exit.Retired || why != causeNone && why != causeStdinTimeout
 }
 
-// crashLocked counts a crash against s's key within the window: the
-// MaxCrashes-th fails it until a sync at a new version.
+// crashLocked counts a crash against s's key within the window, for which its next
+// start waits (backoffLocked); none is refused for it.
 func (t *table) crashLocked(s *session, why string) {
 	own := s.owner
 	ps := own.progs[s.program.Name]
@@ -638,22 +634,13 @@ func (t *table) crashLocked(s *session, why string) {
 	ps.lastError = why
 	now := t.clock.Now()
 	window := now.Add(-ms(lb.CrashWindowMs))
-	c := own.crashes[s.gate]
-	if c == nil {
-		if len(own.crashes) >= maxCrashKeys {
-			maps.DeleteFunc(own.crashes, func(_ gateKey, c *crashRecord) bool { return !c.failed && !c.at[len(c.at)-1].After(window) })
-		}
-		if len(own.crashes) >= maxCrashKeys {
-			clear(own.crashes)
-		}
-		c = &crashRecord{}
-		own.crashes[s.gate] = c
+	crashes, known := own.crashes[s.gate]
+	if !known && len(own.crashes) >= maxCrashKeys {
+		last := func(k gateKey) time.Time { at := own.crashes[k]; return at[len(at)-1] }
+		delete(own.crashes, slices.MinFunc(slices.Collect(maps.Keys(own.crashes)), func(a, b gateKey) int { return last(a).Compare(last(b)) }))
 	}
-	c.at = slices.DeleteFunc(c.at, func(at time.Time) bool { return !at.After(window) })
-	c.at = append(c.at, now)
-	if len(c.at) >= lb.MaxCrashes {
-		c.failed = true
-	}
+	crashes = slices.DeleteFunc(crashes, func(at time.Time) bool { return !at.After(window) })
+	own.crashes[s.gate] = append(crashes, now)
 }
 
 // released is the keeper's released: nothing of s is held.
@@ -760,8 +747,7 @@ func (t *table) reach(w *word, inv lb.Invoke, id, mode string) (*session, string
 
 // send writes lines to s's stdin, after which its program waits for its next
 // work where rests says so, else is at work. A session ended for room has
-// taken nothing and takes no more (Prima's text,
-// "A program that waits").
+// taken nothing and takes no more.
 func (t *table) send(ctx context.Context, s *session, lines []byte, rests bool, held *listener.Held) answer {
 	if !t.sending(s, rests) {
 		return refuse("unknown_session")
@@ -849,7 +835,7 @@ func (t *table) resize(s *session, rows, cols uint64) answer {
 	return t.sessionStatus(s)
 }
 
-// ————— a close (Prima's text, "A close") —————
+// ————— a close —————
 
 // close ends the lifetime m names, whether its open has come or not and
 // whatever its version's standing, and answers closed once nothing of it
@@ -896,7 +882,7 @@ func (t *table) close(ctx context.Context, w *word, inv lb.Invoke, m lb.Close) a
 	}
 }
 
-// ————— packs (Prima's text, "Opening a session") —————
+// ————— packs —————
 
 // keeperReply is a keeper's answer to an ask a job made.
 type keeperReply struct {

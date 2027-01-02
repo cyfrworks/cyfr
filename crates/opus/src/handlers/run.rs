@@ -4,9 +4,11 @@
 use std::sync::Arc;
 
 use arca::{ReadTx, ScopedRead, StoreError};
+use prima::answer;
 use prima::json::{self, Document, Value};
+use prima::piece::of_text;
 use prima::task::BoxFuture;
-use prima::{Class, Operation, Reason, Refusal, RunId, Seq};
+use prima::{Operation, Refusal, RunId, Seq};
 use sanctum::{Admitted, Event, Grant, Repeat, Source};
 use serde::{Deserialize, de::value::StrDeserializer};
 
@@ -19,14 +21,6 @@ use crate::runs::{Answered, Origin, RUN_ENDED, RUN_EVENTS, RunEnd, RunState, Run
 use crate::watch::{Look, watch};
 use crate::{Opus, runs};
 
-const NO_PIECE: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("piece_invalid"),
-    "You can't read from there. Continue from the point the last piece gave.",
-);
-
-/// The most bytes of what a run returned that one answer has.
-const PIECE_BYTES: usize = 32 * 1024;
 /// The most runs one answer lists, and how many things of a run are read at
 /// once.
 const AT_ONCE: u64 = 50;
@@ -34,18 +28,6 @@ const AT_ONCE: u64 = 50;
 const POSTS: usize = 64;
 /// The most characters of a reason.
 const REASON_CHARS: usize = 1_024;
-
-/// The piece of `text` that begins at the byte `from`, and where the next one
-/// does. Neither cuts a character.
-fn piece(text: &str, from: Option<u64>) -> Result<(String, Option<u64>), Refusal> {
-    let from = usize::try_from(from.unwrap_or_default()).map_err(|_| NO_PIECE)?;
-    if from > 0 && from >= text.len() {
-        return Err(NO_PIECE);
-    }
-    let end = text.floor_char_boundary(from.saturating_add(PIECE_BYTES));
-    let held = text.get(from..end).ok_or(NO_PIECE)?;
-    Ok((held.to_owned(), (end < text.len()).then_some(end as u64)))
-}
 
 /// What a run said, as the object it is.
 fn document(event: &Value) -> Result<Document, Refusal> {
@@ -181,32 +163,42 @@ impl RunHandlers for Opus {
             let view = opus.runs().get(&rows, args.run)?.ok_or(runs::NOT_FOUND)?;
             opus.lately.notes(&rows, args.run, tx.now().0)?;
             drew_on!(call, view);
-            let input = input(&call, &rows, args.run)?;
-            let uncertain = view.uncertain_posts.iter().take(POSTS);
+            // What describes the run comes with the first piece of what it returned
+            // alone, so that the pieces after it always have room.
+            let is_first = args.from.unwrap_or_default() == 0;
+            let posts = if is_first { POSTS } else { 0 };
+            let uncertain = view.uncertain_posts.iter().take(posts);
             let uncertain = uncertain.map(|post| run::Uncertain {
                 op: post.op.clone(),
                 key: post.key.clone(),
             });
             let uncertain = uncertain.collect();
+            let input = input(&call, &rows, args.run)?.filter(|_| is_first);
             let returned = match &view.state {
                 RunState::Ended(RunEnd::Completed(output)) => Some(json::write(output)),
                 _ => None,
             };
-            let returned = returned.map(|text| piece(&text, args.from)).transpose()?;
-            let (output, next) = returned.unzip();
-            let changes = view.changes.as_deref().map(Document::parse).transpose();
+            let changes = view.changes.as_deref().filter(|_| is_first);
+            let changes = changes.map(Document::parse).transpose();
             let changes = changes.map_err(|_| rows::CORRUPT)?;
-            Ok(RunGetAnswer::Run {
+            let mut answer = RunGetAnswer::Run {
                 run: run::Run {
                     input: input.as_deref().map(first),
                     ..view.into()
                 },
                 changes,
                 input,
-                output,
-                next: next.flatten(),
+                output: None,
+                next: None,
                 uncertain,
-            })
+            };
+            let room = answer::beside(answer::bytes(&answer), answer::TO_A_TURN);
+            let RunGetAnswer::Run { output, next, .. } = &mut answer;
+            if let Some(text) = returned {
+                let (piece, goes_on) = of_text(&text, args.from, room)?;
+                (*output, *next) = (Some(piece.to_owned()), goes_on);
+            }
+            Ok(answer)
         }))
     }
 
@@ -221,13 +213,11 @@ impl RunHandlers for Opus {
                 open: args.open.unwrap_or_default(),
                 most: AT_ONCE + 1,
             };
-            let mut views = rows::views(&rows, &listed)?;
-            let more = views.len() as u64 > AT_ONCE;
-            views.truncate(AT_ONCE as usize);
+            let views = rows::views(&rows, &listed)?;
+            // Of one past the end it is told that it is there.
             for view in &views {
                 drew_on!(call, view);
             }
-            let next = views.last().filter(|_| more).map(|view| view.id);
             let runs = views.into_iter().map(|view| {
                 let input = input(&call, &rows, view.id)?;
                 Ok(run::Run {
@@ -235,7 +225,10 @@ impl RunHandlers for Opus {
                     ..view.into()
                 })
             });
-            let runs = runs.collect::<Result<_, StoreError>>()?;
+            let runs = runs.collect::<Result<Vec<run::Run>, StoreError>>()?;
+            let room = answer::room(call.execution().is_some());
+            let (runs, more) = answer::page(runs, AT_ONCE as usize, room);
+            let next = runs.last().filter(|_| more).map(|run| run.run);
             Ok(RunListAnswer::Runs { runs, next })
         }))
     }

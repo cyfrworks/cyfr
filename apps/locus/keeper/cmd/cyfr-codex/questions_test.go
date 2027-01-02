@@ -6,7 +6,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -131,58 +130,47 @@ func TestEachOfCodexsQuestionsIsCarriedWithItsOwnChoices(t *testing.T) {
 	}
 }
 
-// A server's form is a form, a field for each of its properties in the
-// order Codex gives them, each of its type; the person's values reach
-// Codex as the form's content, and nowhere else.
-func TestAFormReachesThePersonAndItsValuesReachCodexAlone(t *testing.T) {
-	s, q := asking(t, "form")
-	want := map[string]any{"fields": []any{
-		map[string]any{"name": "agree", "title": "agree", "type": "boolean"},
-		map[string]any{"name": "colour", "title": "colour", "type": "enum", "options": []any{
-			map[string]any{"value": "blue", "label": "Blue"}, map[string]any{"value": "green", "label": "Green"}}},
-		map[string]any{"name": "count", "title": "count", "type": "integer"},
-		map[string]any{"name": "mail", "title": "Mail", "description": "Where to write", "type": "string"},
-		map[string]any{"name": "name", "title": "Your name", "type": "string", "required": true},
-		map[string]any{"name": "size", "title": "size", "type": "enum", "options": []any{
-			map[string]any{"value": "s", "label": "Small"}, map[string]any{"value": "l", "label": "Large"}}},
-		map[string]any{"name": "tags", "title": "tags", "type": "enums", "options": []any{
-			map[string]any{"value": "a", "label": "a"}, map[string]any{"value": "b", "label": "b"}}},
-	}}
-	if q["kind"] != "form" || q["text"] != "Which colour shall the label be?" || q["decline"] != true || !reflect.DeepEqual(q["form"], want) {
-		t.Fatalf("the form as Codex gives it: %v", q)
-	}
-	values := map[string]any{"name": "FORM-VALUE-CANARY", "colour": "green", "tags": []any{"a"}, "agree": true, "count": 3}
-	if e := replied(s, q, "submitted", map[string]any{"form": values}); e["t"] != "accepted" {
-		t.Fatalf("the form is taken: %v", e)
-	}
-	said := saidOf(s.until("idle"))
-	var answer struct {
-		Action  string         `json:"action"`
-		Content map[string]any `json:"content"`
-	}
-	if err := json.Unmarshal([]byte(strings.TrimPrefix(said, "answered ")), &answer); err != nil || answer.Action != "accept" ||
-		!reflect.DeepEqual(answer.Content, map[string]any{"name": "FORM-VALUE-CANARY", "colour": "green", "tags": []any{"a"}, "agree": true, "count": float64(3)}) {
-		t.Fatalf("Codex is given the values as filled: %s", said)
-	}
-	s.end()
-	if strings.Contains(s.stderr.String(), "FORM-VALUE-CANARY") {
-		t.Fatal("no value is logged")
+// What a server asks for is carried once as a form, with the server's message
+// and nothing of what it asks for, and declined as Codex documents it, after
+// which the turn goes on: a form of any field and any limit, one of a mode of
+// Codex's own, a page to open, and one whose message is past the bound.
+func TestAFormIsDeclinedWhateverItAsksForAndTheTurnGoesOn(t *testing.T) {
+	const message = "Which colour shall the label be?"
+	for kind, text := range map[string]any{"form": message, "odd form": message, "patterned form": message, "no schema": message,
+		"own form": message, "url": "Sign in", "verification": nil, "long form": strings.Repeat("words ", 2000)[:brainwire.MaxQuestionBytes]} {
+		t.Run(kind, func(t *testing.T) {
+			s, q := asking(t, kind)
+			want := map[string]any{"t": "question", "gen": q["gen"], "work": "trn_1", "question": q["question"], "kind": "form", "decline": true}
+			if text != nil {
+				want["text"] = text
+			}
+			if !reflect.DeepEqual(q, want) {
+				t.Fatalf("the form is carried by its message alone: %v", q)
+			}
+			if e := replied(s, q, "declined", nil); e["t"] != "accepted" {
+				t.Fatalf("the decline is taken: %v", e)
+			}
+			if said := saidOf(s.until("idle")); said != `answered {"_meta":null,"action":"decline","content":null}` {
+				t.Fatalf("Codex is given its own decline: %s", said)
+			}
+			if got := answered(s.home); len(got) != 1 {
+				t.Fatalf("once: %v", got)
+			}
+		})
 	}
 }
 
-// A decline is the program's own: an MCP form's and approval's decline,
-// where Codex documents one, and no other question's.
+// A decline is the program's own: Codex's approval of a server's tool takes
+// one, as Codex documents, and no other permission does.
 func TestADeclineIsCodexsOwnWhereItDocumentsOne(t *testing.T) {
-	for kind, answer := range map[string]string{"form": `{"_meta":null,"action":"decline","content":null}`, "tool": `{"_meta":null,"action":"decline","content":null}`} {
-		s, q := asking(t, kind)
-		if e := replied(s, q, "declined", nil); e["t"] != "accepted" {
-			t.Fatalf("%s: the decline is taken: %v", kind, e)
-		}
-		if said := saidOf(s.until("idle")); said != "answered "+answer {
-			t.Fatalf("%s: Codex is given its own decline: %s", kind, said)
-		}
+	s, q := asking(t, "tool")
+	if e := replied(s, q, "declined", nil); e["t"] != "accepted" {
+		t.Fatalf("the decline is taken: %v", e)
 	}
-	s, q := asking(t, "file")
+	if said := saidOf(s.until("idle")); said != `answered {"_meta":null,"action":"decline","content":null}` {
+		t.Fatalf("Codex is given its own decline: %s", said)
+	}
+	s, q = asking(t, "file")
 	if e := replied(s, q, "declined", nil); e["t"] != "refused" {
 		t.Fatalf("a question Codex documents no decline for takes none: %v", e)
 	}
@@ -199,7 +187,7 @@ func TestAReplyIsTakenOnceAndOnlyAsTheQuestionTakesIt(t *testing.T) {
 	for _, bad := range []map[string]any{
 		{"t": "reply", "id": "rpl_1", "question": q["question"], "outcome": "chosen", "choice": "3"},
 		{"t": "reply", "id": "rpl_2", "question": q["question"], "outcome": "chosen", "choice": "01"},
-		{"t": "reply", "id": "rpl_3", "question": q["question"], "outcome": "submitted", "form": map[string]any{"a": "b"}},
+		{"t": "reply", "id": "rpl_3", "question": q["question"], "outcome": "declined"},
 		{"t": "reply", "id": "rpl_4", "question": "question-9", "outcome": "chosen", "choice": "0"},
 	} {
 		s.send(bad)
@@ -236,7 +224,7 @@ func TestAQuestionCodexWithdrawsIsUnasked(t *testing.T) {
 	if got := s.until("idle"); len(ofType(got, "unasked")) != 0 {
 		t.Fatalf("once: %v", got)
 	}
-	if e := replied(s, q, "submitted", map[string]any{"form": map[string]any{"name": "x"}}); e["t"] != "refused" || len(answered(s.home)) != 0 {
+	if e := replied(s, q, "declined", nil); e["t"] != "refused" || len(answered(s.home)) != 0 {
 		t.Fatalf("and a reply to it reaches nothing: %v", e)
 	}
 }
@@ -261,13 +249,11 @@ func TestAQuestionEndsWithItsWork(t *testing.T) {
 }
 
 // What the wire cannot carry ends the driver `asked`, answered by nobody:
-// Codex's experimental question, a form by address, a form of a field no
-// program documents or one with a member Codex does not document, a limit
-// beside a type the wire takes none of or a format it does not name, an
+// Codex's experimental question, for which it documents no way to decline, an
 // approval with no offered choices or one this driver has no words for, and a
 // request it does not know.
 func TestWhatTheWireCannotCarryEndsAsked(t *testing.T) {
-	for _, kind := range []string{"input", "url", "odd form", "patterned form", "misplaced limit", "odd format", "undecided", "new decision", "item/aNewKind/ask"} {
+	for _, kind := range []string{"input", "undecided", "new decision", "item/aNewKind/ask"} {
 		t.Run(kind, func(t *testing.T) {
 			s := startDriver(t)
 			startFresh(s, map[string]any{})
@@ -337,24 +323,6 @@ func TestALastingRulesPrefixReadsAsCodexWouldSaveIt(t *testing.T) {
 	}
 }
 
-// A form's reply is refused, with nothing written and the question still
-// open, where it names a field the form did not ask or gives one a null.
-func TestAFormsReplyIsOfItsOwnFieldsAlone(t *testing.T) {
-	s, q := asking(t, "form")
-	for _, bad := range []map[string]any{{"name": "A", "unasked": 1}, {"name": nil}, {"name": "A", "colour": nil}} {
-		if e := replied(s, q, "submitted", map[string]any{"form": bad}); e["t"] != "refused" {
-			t.Fatalf("%v is refused: %v", bad, e)
-		}
-	}
-	if len(answered(s.home)) != 0 {
-		t.Fatal("nothing reached Codex")
-	}
-	if e := replied(s, q, "submitted", map[string]any{"form": map[string]any{"name": "A"}}); e["t"] != "accepted" {
-		t.Fatalf("the question is still open for a reply that fits: %v", e)
-	}
-	s.until("idle")
-}
-
 // A form Codex ties to no turn during the session's turn is that turn's.
 func TestAFormOfNoTurnDuringATurnIsThatTurns(t *testing.T) {
 	_, q := asking(t, "unbound form")
@@ -392,22 +360,5 @@ func TestWhatCodexStartedDiesWithIt(t *testing.T) {
 			t.Fatalf("Codex's child outlived the driver: %s", stat)
 		}
 		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded wait for a kill already sent to land
-	}
-}
-
-// Each limit Codex's form schema documents for a field reaches the person
-// as the wire's own member, beside its type: a number's least and most, a
-// text's length and format, a multi-pick's count.
-func TestAFormCarriesEachLimitItsProgramDocuments(t *testing.T) {
-	_, q := asking(t, "limited form")
-	want := []any{
-		map[string]any{"name": "count", "title": "count", "type": "integer", "minimum": float64(1), "maximum": float64(3)},
-		map[string]any{"name": "mail", "title": "mail", "type": "string", "format": "email", "min_length": float64(3), "max_length": float64(64)},
-		map[string]any{"name": "share", "title": "share", "type": "number", "minimum": 0.5},
-		map[string]any{"name": "tags", "title": "tags", "type": "enums", "min_items": float64(1), "max_items": float64(2), "options": []any{
-			map[string]any{"value": "a", "label": "a"}, map[string]any{"value": "b", "label": "b"}}},
-	}
-	if got := q["form"].(map[string]any)["fields"]; !reflect.DeepEqual(got, want) {
-		t.Fatalf("each limit as its own member: %v", got)
 	}
 }

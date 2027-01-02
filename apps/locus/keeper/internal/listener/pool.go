@@ -60,7 +60,7 @@ func (p *PoolRefusal) After(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ServePool serves a role's report on the pool wire (Prima.LocusPool), at
+// ServePool serves a role's report on the pool wire (package locuspool), at
 // now, in its order: the header first, under the pool key of the home it names,
 // whose report it is; then a body
 // declaring more than locuspool.MaxRequestBytes, refused before any of it

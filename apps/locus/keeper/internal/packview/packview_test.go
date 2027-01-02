@@ -523,7 +523,7 @@ func TestASecondPutOfOneDigestChangesNothing(t *testing.T) {
 	}
 }
 
-// start is a start as Opus makes one (Opus.Programs.Session): a hold, a
+// start is a start as a home makes one (crates/opus/src/programs/packs.rs): a hold, a
 // put on missing, and, while another put of its athanor is under way, a
 // hold again once a moment has passed, until held. It answers the hold's
 // final state and how many times the start met a put under way.
@@ -1461,7 +1461,7 @@ func TestAManifestsSizesAreCheckedBeforeTheyAreAdded(t *testing.T) {
 		return lines
 	}
 	for name, lines := range map[string][]Line{
-		"the reviewer's manifest": {small, at("mine/b", math.MaxInt64)},
+		"a size past any sum":     {small, at("mine/b", math.MaxInt64)},
 		"a negative size":         {small, at("mine/b", -1)},
 		"a file past its bound":   {at("mine/b", MaxFileBytes+1)},
 		"a set's sum past it":     setOf(1, false),

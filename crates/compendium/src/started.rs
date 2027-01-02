@@ -18,9 +18,6 @@ use crate::rows::{self, CORRUPT, NOT_ACTIVE};
 /// itself, and the record it is of (`wit/host.wit`).
 pub const DELIVERY_ARGUMENT: &str = "webhook";
 const DELIVERY: &str = "webhook-request";
-/// The longest name of a function that a call or a trigger may name
-/// (`contracts/catalog/webhook.yaml`).
-const NAME_CHARS: usize = 200;
 
 /// What there is to start by the name of a function.
 #[derive(Debug, Clone, PartialEq)]
@@ -120,9 +117,7 @@ pub(crate) fn receiving(
     let functions = functions.as_list().unwrap_or_default().iter();
     let names = functions.filter(|it| takes_delivery(it));
     let names = names.filter_map(|it| text(it, "name"));
-    let mut names = names
-        .filter(|name| name.chars().count() <= NAME_CHARS)
-        .skip(from);
+    let mut names = names.skip(from);
     let listed = names.by_ref().take(most).map(str::to_owned).collect();
     Ok((listed, names.next().is_some()))
 }

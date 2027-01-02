@@ -4,8 +4,9 @@
 family: shared_thread
 owner: sanctum
 
-# Everyone seated in a shared thread is equal there: anyone renames it, seats
-# someone of the home, or takes a seat away. Nobody closes it for the others.
+# Everyone seated in a shared thread is equal there: anyone renames it, and
+# in a group seats someone of the home or takes a seat away. A pair stays the two
+# of them. Nobody closes it for the others.
 # What is said in one is its thread's (`thread.yaml`, `message.yaml`).
 operations:
   # In the order of the threads' ids, those you have put away among them.

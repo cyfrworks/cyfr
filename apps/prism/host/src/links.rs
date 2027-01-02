@@ -30,8 +30,8 @@ pub const HOME_SCHEME: &str = "cyfr";
 /// the one address a key of the host's own pages opens, and no page says it.
 pub const GUIDE: &str = "https://github.com/cyfrworks/cyfr#quick-start";
 
-/// Where it stands what each release of CYFR brings, as a person reads it on
-/// the page that asks about an update: no key opens it.
+/// Where a person finds each release of CYFR and what it brings, as they read it
+/// on the page that asks about an update: no key opens it.
 pub const RELEASES: &str = "github.com/cyfrworks/cyfr/releases";
 
 /// The system's own window for a page that a person signs in at, where it has

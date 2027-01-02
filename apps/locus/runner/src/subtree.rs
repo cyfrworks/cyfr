@@ -508,7 +508,7 @@ pub async fn serve<R>(
     engine: Arc<Engine>,
     lines: Lines<R>,
     control: Writer,
-    relay_at: Option<tokio::net::UnixStream>,
+    relay_at: tokio::net::UnixStream,
 ) -> u8
 where
     R: tokio::io::AsyncRead + Unpin,
@@ -523,11 +523,12 @@ async fn serving<R>(
     engine: Arc<Engine>,
     mut lines: Lines<R>,
     control: Writer,
-    mut relay_at: Option<tokio::net::UnixStream>,
+    relay_at: tokio::net::UnixStream,
 ) -> u8
 where
     R: tokio::io::AsyncRead + Unpin,
 {
+    let mut relay_at = Some(relay_at);
     let mut relay: Option<Relay> = None;
     let mut running: Option<Running> = None;
     let mut ran = Ran::default();
@@ -578,14 +579,9 @@ where
                         crate::log_line!("cyfr-runner: the assignment's input is no JSON object; ending");
                         return 1;
                     }
-                    if relay.is_none() {
-                        match open(relay_at.take()) {
-                            Some(opened) => relay = Some(opened),
-                            None => {
-                                crate::log_line!("cyfr-runner: the relay cannot be opened; ending");
-                                return 1;
-                            }
-                        }
+                    if let Some(at) = relay_at.take() {
+                        let (reader, writer) = at.into_split();
+                        relay = Some(Relay::start(reader, writer));
                     }
                     let relay = relay.as_ref().expect("the relay is open");
                     if relay.bind(&attempt.attempt).await.is_err() {
@@ -736,11 +732,6 @@ where
             }
         }
     }
-}
-
-fn open(at: Option<tokio::net::UnixStream>) -> Option<Relay> {
-    let (reader, writer) = at?.into_split();
-    Some(Relay::start(reader, writer))
 }
 
 async fn exit(control: &Writer, environment: &Environment, open: Vec<String>) {

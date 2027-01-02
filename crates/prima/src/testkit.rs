@@ -67,6 +67,29 @@ pub fn contracts_json(name: &str) -> &'static Value {
     parse(&text_of(&path)).unwrap_or_else(|why| panic!("{}: {why}", path.display()))
 }
 
+/// `value`, of an example that the generator wrote, with each
+/// `{"$repeat": [what, times]}` written out.
+pub fn spelled(value: &Value) -> Value {
+    let Some([what, times]) = value["$repeat"].as_array().map(Vec::as_slice) else {
+        return match value {
+            Value::Array(items) => items.iter().map(spelled).collect(),
+            Value::Object(members) => {
+                let member = |(name, value): (&String, &Value)| (name.clone(), spelled(value));
+                members.iter().map(member).collect()
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => value.clone(),
+        };
+    };
+    let times = usize::try_from(times.as_u64().unwrap()).unwrap();
+    match what {
+        Value::String(text) => text.repeat(times).into(),
+        Value::Array(items) => vec![spelled(&items[0]); times].into(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => {
+            panic!("{what} is not repeated")
+        }
+    }
+}
+
 /// One vector file, each section read when it is asked for.
 pub struct Vectors {
     name: String,

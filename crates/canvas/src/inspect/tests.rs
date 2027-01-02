@@ -28,6 +28,21 @@ fn facts(file: &Glb) -> ModelFacts {
     model(&file.done()).facts
 }
 
+/// `canvas_bounds.json`: a page draws what a home took by the same bounds.
+#[test]
+fn a_page_is_told_the_bounds_a_file_is_held_to() {
+    let vectors = prima::testkit::own_vectors("canvas_bounds");
+    let told = vectors.section("asset").as_object().unwrap();
+    let bounds = BOUNDS
+        .iter()
+        .map(|it| (it.refusal.reason.as_str(), it.most));
+    let bounds: std::collections::BTreeMap<_, _> = bounds.collect();
+    let told = told
+        .iter()
+        .map(|(why, most)| (why.as_str(), most.as_u64().unwrap()));
+    assert_eq!(told.collect::<std::collections::BTreeMap<_, _>>(), bounds);
+}
+
 #[test]
 fn a_model_refusal_states_the_triangle_limit() {
     let fault = super::fixtures::FAULTS

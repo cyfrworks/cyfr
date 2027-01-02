@@ -20,7 +20,7 @@
 // (runtime.DirectLauncher, which runs the runner program at PATH as plain
 // children of the role, and builds.DirectLauncher, which runs each build as
 // one, its home under the role's TMPDIR; each knows the homes by the Locus
-// folder DIR; D13), and its standard input stands for the keeper's
+// folder DIR), and its standard input stands for the keeper's
 // channel: the role ends when it ends, so the role ends with whatever
 // started it. The shipped binary has neither the flag nor the launchers,
 // and never reads its standard input.

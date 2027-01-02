@@ -4,11 +4,9 @@
 package authority
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"reflect"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/wire/limits"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -32,10 +30,8 @@ func wireVectors(t *testing.T) wireSections {
 
 // hostSections are the sections of contracts/vectors/host_api.json this test reads.
 type hostSections struct {
-	EdgeChecks    json.RawMessage `json:"edge_checks"`
-	RequestSizes  json.RawMessage `json:"request_sizes"`
-	MethodBytes   json.RawMessage `json:"method_bytes"`
-	UpcaseSpecial json.RawMessage `json:"upcase_special"`
+	EdgeChecks   json.RawMessage `json:"edge_checks"`
+	RequestSizes json.RawMessage `json:"request_sizes"`
 }
 
 func hostVectors(t *testing.T) hostSections {
@@ -137,7 +133,7 @@ func TestEveryEgressReadsAsWritten(t *testing.T) {
 
 // The relay's own checks of a runner's request against its edge and
 // limits: an edge with no lists, or empty ones, allows nothing.
-func TestTheRelaysChecksAreTheElixirServices(t *testing.T) {
+func TestTheRelaysChecksAreTheHomes(t *testing.T) {
 	top := hostVectors(t)
 	for _, raw := range wiretest.Cases(t, top.EdgeChecks, 13) {
 		var c struct {
@@ -177,68 +173,6 @@ func TestTheRelaysChecksAreTheElixirServices(t *testing.T) {
 		if within := RequestBytes(c.URL, c.Headers, c.Body) <= c.MaxRequestSize; within != c.Within {
 			t.Errorf("%s: within %v", c.Why, within)
 		}
-	}
-}
-
-func unhex(t *testing.T, s string) string {
-	t.Helper()
-	b, err := hex.DecodeString(s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
-}
-
-// A method and the edge's are compared upcased as Elixir upcases them, on
-// every byte: an invalid byte kept, a special character as Elixir spells
-// it (the review's 15 pairs among them).
-func TestEveryMethodOfBytesIsAllowedAsTheElixirServiceAllowsIt(t *testing.T) {
-	top := hostVectors(t)
-	marked := 0
-	for _, raw := range wiretest.Cases(t, top.MethodBytes, 15) {
-		var c struct {
-			Method  string `json:"method_hex"`
-			Edge    string `json:"allowed_hex"`
-			Allowed bool   `json:"allowed"`
-			// Go is Go's own answer where it fails closed on bytes that
-			// are no UTF-8 and Elixir matches them.
-			Go *struct {
-				Allowed bool `json:"allowed"`
-			} `json:"go"`
-		}
-		wiretest.Decode(t, raw, &c, []string{"method_hex", "allowed_hex", "allowed"})
-		method, edge := unhex(t, c.Method), unhex(t, c.Edge)
-		want := c.Allowed
-		if c.Go != nil {
-			marked++
-			if !c.Allowed || c.Go.Allowed || (utf8.ValidString(method) && utf8.ValidString(edge)) {
-				t.Fatalf("%s against %s: a go marker is Go's refusal of bytes that are no UTF-8, which Elixir matches", c.Method, c.Edge)
-			}
-			want = false
-		}
-		e := Egress{Methods: []string{edge}}
-		if got := e.AllowsMethod(method); got != want {
-			t.Errorf("%s against %s: %v", c.Method, c.Edge, got)
-		}
-	}
-	if marked == 0 {
-		t.Error("no method is marked as Go's refusal")
-	}
-	special := map[rune]string{}
-	for _, raw := range wiretest.Cases(t, top.UpcaseSpecial, 100) {
-		var c struct {
-			Char   string `json:"char_hex"`
-			Upcase string `json:"upcase_hex"`
-		}
-		wiretest.Decode(t, raw, &c, []string{"char_hex", "upcase_hex"})
-		r, _ := utf8.DecodeRuneInString(unhex(t, c.Char))
-		special[r] = unhex(t, c.Upcase)
-		if got := upcase(unhex(t, c.Char)); got != special[r] {
-			t.Errorf("%s upcases to %x; Elixir's %s", c.Char, got, c.Upcase)
-		}
-	}
-	if !reflect.DeepEqual(special, specialUpper) {
-		t.Errorf("the package's special upcasing, %d characters, is not the vector's %d", len(specialUpper), len(special))
 	}
 }
 

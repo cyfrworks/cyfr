@@ -10,7 +10,8 @@ import { checkedCall } from "../../test/checked-calls.ts";
 import { type TestContext, test } from "node:test";
 import { fixtureId, idAt } from "../../test/fixture-names.ts";
 
-import { type Home, isBrowsed, portTransport } from "../src/bridge.ts";
+import { isBrowsed, portTransport } from "../src/bridge.ts";
+import type { Home } from "../../shared/src/port.ts";
 import { first } from "../src/first.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";

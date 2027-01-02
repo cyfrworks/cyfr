@@ -23,7 +23,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/vm"
 )
 
-// The wall (plan D18). A keeper gives each person a VM of their own where
+// The wall. A keeper gives each person a VM of their own where
 // it keeps homes, its kept role runs, it holds the two devices a VMM opens,
 // KVM (vm.KVM) and tun (tunDevice), the image carries the guest
 // (vm.Firecracker, vm.Kernel), its guard routes a person's VM (the hello's

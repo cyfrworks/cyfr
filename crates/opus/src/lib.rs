@@ -60,7 +60,6 @@ pub use core::egress::EgressPolicy;
 pub use core::fire::{by_clock, utc};
 pub use feeds::Feeds;
 pub use files::{FileAt, Files, OFFER_CHANGED};
-pub use host::{Aloud, Spoken};
 pub use loci::Loci;
 pub use locus::{LocusClient, LocusEndpoint};
 pub use ports::{
@@ -68,12 +67,11 @@ pub use ports::{
 };
 pub use programs::{
     Acted, Brain, BrainAccount, BrainAnswer, BrainAsks, BrainBegan, BrainBlock, BrainCall,
-    BrainChoice, BrainCounts, BrainFailure, BrainField, BrainFormat, BrainLeft, BrainModel,
-    BrainModels, BrainNo, BrainOption, BrainOver, BrainPost, BrainPosted, BrainProgram,
-    BrainQuestion, BrainRefused, BrainReplied, BrainReply, BrainRun, BrainSaid, BrainSession,
-    BrainStart, BrainStatus, BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated,
-    BrainUse, PROGRAM_PERMISSION_DENIED, PROGRAMS_CHANGED, ProgramUser, Programs, SESSION_ENDED,
-    SESSION_ENDS,
+    BrainChoice, BrainCounts, BrainFailure, BrainLeft, BrainModel, BrainModels, BrainNo,
+    BrainOption, BrainOver, BrainPost, BrainPosted, BrainProgram, BrainQuestion, BrainRefused,
+    BrainReplied, BrainReply, BrainRun, BrainSaid, BrainSession, BrainStart, BrainStatus,
+    BrainStop, BrainTool, BrainToolKind, BrainUpdated, BrainUse, PROGRAM_PERMISSION_DENIED,
+    PROGRAMS_CHANGED, ProgramUser, Programs, SESSION_ENDED, SESSION_ENDS,
 };
 pub use runs::{
     Answered, NotAllowed, Origin, RUN_ENDED, RUN_ENDS, RUN_EVENTS, RUN_STARTED, RunEnd, RunEnded,
@@ -123,8 +121,6 @@ pub struct Opus {
     held: Arc<programs::Held>,
     /// Where the files are that a run reaches.
     tree: Arc<dyn host::storage::Tree>,
-    /// What a manifest says of the operations its reagent calls.
-    declares: Arc<dyn host::tools::Declares>,
     /// What those said that hold a credential, and nobody may read yet.
     unsaid: Arc<host::Unsaid>,
     /// How the tool servers outside are spoken to.
@@ -167,7 +163,6 @@ impl Opus {
             nonces: Arc::default(),
             held: Arc::default(),
             tree,
-            declares: Arc::new(host::tools::Manifests),
             unsaid: Arc::default(),
             links: Arc::default(),
             readers,

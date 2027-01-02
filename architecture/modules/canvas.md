@@ -87,43 +87,24 @@ The `aqua` → `canvas` edge exists for two things: Aqua implements the `OwnThre
 pub struct Canvas { /* Sanctum, Store, Blobs, Arc<dyn Files>, Arc<dyn OwnThreads>, Presence */ }
 
 impl Canvas {
-    pub fn new(sanctum: Arc<Sanctum>, files: Arc<dyn Files>, threads: Arc<dyn OwnThreads>) -> Self;
-
-    pub async fn read(&self, op: Admitted<ops::CanvasRead>) -> Result<ops::CanvasReadAnswer, Refusal>;
-    pub async fn apply(&self, op: Admitted<ops::CanvasApply>) -> Result<ops::CanvasApplyAnswer, Refusal>;
-    pub async fn asset(&self, op: Admitted<ops::CanvasAsset>) -> Result<ops::CanvasAssetAnswer, Refusal>;
-    pub async fn act(&self, op: Admitted<ops::CanvasAct>) -> Result<ops::CanvasActAnswer, Refusal>;
-    pub async fn tell(&self, op: Admitted<ops::CanvasTell>) -> Result<ops::CanvasTellAnswer, Refusal>;
-
-    /// A call made again under its key (§4.5). It opens no transaction that writes.
-    pub async fn apply_repeat(&self, op: Repeat<ops::CanvasApply>) -> Result<ops::CanvasApplyAnswer, Refusal>;
-    pub async fn act_repeat(&self, op: Repeat<ops::CanvasAct>) -> Result<ops::CanvasActAnswer, Refusal>;
+    pub fn new(sanctum: Arc<Sanctum>, files: Arc<dyn Files>, threads: Arc<dyn OwnThreads>, quota: Arc<dyn Quota>) -> Self;
 
     /// For `aqua.wake`, in the transaction that passes its record: what was done, once. Its row goes with it.
     pub fn take_told(&self, rows: &AthanorTx, thread: ThreadId, revision: Revision) -> Result<Option<Told>, Refusal>;
 }
-
-/// A batch that passed every rule needing no row. Nothing else reaches a transaction.
-pub struct Checked { /* private */ }
-
-pub enum Writer<'a> {
-    Person(&'a Admitted<ops::CanvasApply>),  // refuses a call that a run or turn made
-    Flow(&'a sanctum::Said),                 // its read_scopes, its caller, and the batch's digest
-}
 ```
+
+`Canvas` implements `CanvasHandlers`, which the generator writes from the family: a method for each operation, and one for a call made again under its key (§4.5), which opens no transaction that writes.
 
 Inside the crate, `scene` is pure: it checks a batch, applies it, inverts it, lays it out, says what it discloses, and resolves a pointing. It has no clock, no I/O, and no SQLite. The committing functions take what `scene` produced and a witness:
 
 ```rust
 /// The one door to a canvas's rows (§4.5). Every handler enters by it, or by its twin over a `ReadTx`.
-fn open<'t, 'x, O: Operation>(call: &Admitted<O>, tx: &'t WriteTx<'x>, thread: ThreadRef) -> Result<Opened<'t, 'x>, Refusal>;
-enum Opened<'t, 'x> { Own(AthanorTx<'t, 'x>, ThreadId), Shared(SharedTx<'t, 'x>) }
+fn open<'t, 'x, O: Operation>(call: &Admitted<O>, tx: &'t WriteTx<'x>, threads: &dyn OwnThreads, thread: ThreadRef) -> Result<Opened<'t, 'x>, Refusal>;
 
-/// The same door for a repeat. What it gives is where the kept answer is: the caller's own athanor.
-fn reopen<'t, 'x, O: Operation>(call: &Repeat<O>, tx: &'t ReadTx<'x>, thread: ThreadRef) -> Result<AthanorRead<'t, 'x>, Refusal>;
-
-fn commit_own(tx: &AthanorTx, thread: ThreadId, by: Writer<'_>, batch: &Checked) -> Result<Wrote, Refusal>;
-fn commit_shared<'x>(tx: &SharedTx<'_, 'x>, pass: Passage<'x>, batch: &Checked) -> Result<Wrote, Refusal>;
+/// What was drawn, and the revision it is at once it is written.
+fn commit_own(tx: &AthanorTx, thread: ThreadId, drawn: Drawn) -> Result<Revision, Refusal>;
+fn commit_shared<'x>(tx: &SharedTx<'_, 'x>, pass: Passage<'x>, drawn: Drawn) -> Result<Revision, Refusal>;
 enum Passage<'x> { Hand(ByHand), Cleared(sanctum::Cleared<'x>) }   // no third way into a shared canvas
 ```
 
@@ -215,7 +196,7 @@ Both take `{thread}`, on the `external` plane, with `caller: person` and `scope:
 
 | Port | Direction | Purpose |
 |---|---|---|
-| `canvas::OwnThreads` | Canvas declares, `aqua::ports::Threads` implements | What kind of own thread this is, and whether it is archived |
+| `canvas::OwnThreads` | Canvas declares, `aqua::ports::Threads` implements | Whether this is a thread of this person's own, and whether it is archived |
 | `arca::Consumer` with its `ConsumerSpec` | Canvas implements | `canvas.purge` and its cursor |
 
 ```rust
@@ -223,7 +204,7 @@ Both take `{thread}`, on the `external` plane, with `caller: person` and `scope:
 pub trait OwnThreads: Send + Sync {
     fn thread(&self, rows: &AthanorRead<'_, '_>, thread: ThreadId) -> Result<Option<OwnThread>, Refusal>;
 }
-pub struct OwnThread { pub kind: OwnThreadKind, pub archived: bool }
+pub struct OwnThread { pub archived: bool }
 ```
 
 **Canvas declares two stateless ports: `canvas::OwnThreads` and `canvas::Files`.** Compendium declares none: it draws no thread. `cyfrd` passes `aqua::ports::Threads` and an adapter over `opus::Files::at` to `Canvas::new`, where a missing port fails compilation. Both ports read through the `AthanorRead` of the caller's own transaction, which Arca opens for a read and a write alike (`Tx::read_athanor`), so a thread archived a moment ago refuses the write that is committing, and Canvas never takes a Cargo dependency on `opus`. An archived own thread's canvas can be read and takes no write. A shared thread needs no `OwnThreads` check: its `SeatCheck` already proves it is open.
@@ -244,7 +225,7 @@ Canvas registers its tables with `arca::domain!` under the `canvas_` prefix, `af
 
 | Table | Scope | Holds |
 |---|---|---|
-| `canvas_scenes` | `Either` | `thread_id` → revision, and running totals of every bound in §4.4 |
+| `canvas_scenes` | `Either` | `thread_id` → revision |
 | `canvas_nodes` | `Either` | `(thread_id, node)`: kind, container, order, properties as canonical JSON, the revision and writer of each property, the `made` of each keyed entry, the revision up to which what was taken out is remembered no more (§4.4), `geometry`, laid-out rectangle, `made`, `changed` and its writer, `source_scopes` |
 | `canvas_gone` | `Either` | `(thread_id, node, made)`: the revision that removed it last and, where that was an undo, the one it went by (§4.7). `made` is 0 where it is not known which of its ID it was: it is the one that this revision removed. Kept while that revision is among the newest 1,000, as what undoes one is, and at most the newest 20,000. Read only of the nodes a batch names, an undo is about, or a follower missed |
 | `canvas_log` | `Either` | `(thread_id, revision)`: writer, time, and the IDs touched. The newest 500, always |
@@ -543,7 +524,7 @@ A shared canvas has no owner. Every seated person draws on it, and each person's
 
 This binds only what widens. A batch that everyone seated could have been told already, or that a standing `aloud` answer covers, raises no card and has the bounds of §4.4 alone.
 
-**One decision covers one thing.** The batch's digest is over the thread, `base`, every operation, each brought file's hash, size, media, and facts, and the disclosure itself. The question a card asks is that digest, the caller, the sources, and the audience as it stood. If any of them is another, a yes is no answer to it: a changed batch, a changed file, another member seated meanwhile, or another turn asks again. A file that changed since is caught twice, by its hash in the digest and by its revision in the commit.
+**One decision covers one thing.** The batch's digest is over the thread, `base`, every operation, each brought file's hash, size, media, and facts, and the disclosure itself. The question a card asks is that digest, the caller, the sources, and the audience as it stood. A yes is no answer to another question: a changed batch, a source beyond those it showed, a changed file, another member seated meanwhile, or another turn asks again. A file that changed since is caught twice, by its hash in the digest and by its revision in the commit.
 
 **Every value remembers where it came from.** The rule is one union, and it only grows:
 
@@ -560,7 +541,7 @@ This binds only what widens. A batch that everyone seated could have been told a
 
 **Every answer to a turn carries it.** Before it answers, Canvas calls `Admitted::drew_on` with the thread's scope and the sources of everything the answer was worked out from: each node told, its containers and the siblings laid out with it, the nodes it holds on to, its asset, and its acts. Of a batch that was done, that is every node it touched as it stood before and as it stands, so an asset that was swapped, or went with its node, counts as well. The Gate gives those with the answer, and Aqua's core joins them to the turn's `read_scopes` with the result. An outline, a pointing, a list of parts, `applied` with its `replaced`, and `changed` with its `newer` are answers like any other. A press reaches a turn as a home note written from its `Told`, which adds the same. People's own reading is not tracked, as nowhere in CYFR.
 
-**A refusal says nothing of what is on the canvas, but that an asset has a name already or is of another kind, and that a revision to undo is somebody else's.** It is a fixed reason and fixed words, with at most the place of an operation in the batch and names the caller wrote in that very call. It never has a stored name, value, writer, count, or revision. Whatever depends on a particular node (it is gone, newer, locked, of another kind, or was made from something else) is `changed`, a typed answer, and never a refusal. What a refusal does tell comes with its sources: `asset_name_taken` and `asset_of_another_kind` with those of the asset, and one for a brought file, that it changed, is too large, or is not what it has to be, with that file's. A brought file is looked at when it is copied and again when the batch is written, and counts with what it was written from at both. A bound that would be passed is named with its fixed limit, and not with how much there is.
+**A refusal says next to nothing of what is on the canvas.** It is a fixed reason and fixed words, with at most the place of an operation in the batch and names the caller wrote in that very call. It never has a stored name, value, writer, count, or revision. Whatever depends on a particular node (it is gone, newer, locked, of another kind, or was made from something else) is `changed`, a typed answer, and never a refusal, but for a row that is new to its table (`row_without_cells`), a change that says nothing of what is there (`set_changes_nothing`), and a bound that is passed. What a refusal does tell comes with its sources: whatever a batch is refused for, its turn has read the nodes and the assets that the batch names, and all there is on the canvas where a bound is passed, a revision is not reached or something is undone. One for a brought file, that it changed, is too large, or is not what it has to be, comes with that file's. A brought file is looked at when it is copied and again when the batch is written, and counts with what it was written from at both. A bound that would be passed is named with its fixed limit, and not with how much there is.
 
 **`asked` is a card's ID and nothing else.** Canvas calls `drew_on` for it too, with the sources of all the batch touches and of every brought file, and the Gate gives them with it. Aqua's core takes them in on `CardRaised { call, card, read }`, before it waits, so the turn has them whether its person says yes, says no, or never answers. They widen nothing the card did not show: what stands on a shared canvas draws on that thread alone, and a brought file's scopes are among the sources the card names. What the card shows of stored nodes, their names and kinds, goes to the person. The turn learns that it was allowed, or a fixed refusal.
 
@@ -871,7 +852,7 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 - **Who drew it is never in the drawing.** `by` comes from the admitted caller. Prism shows it, and who will read an answer, outside anything a node draws.
 - **Untrusted bytes are parsed, never run.** The inspector refuses what it cannot bound, and `cyfrd` holds no decoder of pictures, textures, or geometry.
 - **Outsiders get `not_found`**, the same for a thread, a node, an asset, and a blob.
-- **A refusal tells a turn nothing it did not write itself, but of a file it brings, that an asset has a name already or is of another kind, and that a revision to undo is somebody else's** (§4.6). What it tells of a file or an asset comes with its sources. A revision is refused too that the canvas has not reached, or that is past what is kept to undo, and that says nothing of what is drawn. Whatever depends on what is drawn otherwise is an answer, and carries its own sources.
+- **A refusal tells a turn nothing it did not write itself but what §4.6 names:** of a file it brings, that an asset has a name already or is of another kind, that a revision to undo is somebody else's, and that a bound is passed, a row is new or a change says nothing. All of it comes with the sources of what it may have been found in. A revision is refused too that the canvas has not reached, which says how far it has come and comes with all of its sources, or that is past what is kept to undo. Whatever depends on what is drawn otherwise is an answer, and carries its own sources.
 - **Nothing is logged of a canvas** but IDs, counts, sizes, and refusal classes.
 
 **The one unrecorded disclosure.** `canvas.tell` shows other people where someone is looking, and no decision record says that it did. It is `read` in the catalog because it changes no state, and that word says nothing of who learns what. It is allowed because it is a person's own live act, among people seated with them, of positions alone, and gone when their screen is. No other operation shows anything to others unrecorded, and this one stays off the `turn` and `run` planes.
@@ -959,6 +940,7 @@ No Canvas test needs Locus, a browser, or a GPU.
 | `canvas_scene.json` | Rust, TypeScript | One page with a node of every kind and its assets; change items, late pages, and what the reader has after each; presence |
 | `canvas_ops.json` | Rust, TypeScript | A document, a batch, a writer, and the result: applied, `changed`, or refused, with the nodes that follow. Both columns of §4.5, undo, keyed lists, `face`, `source`, and `made_from` |
 | `canvas_pointing.json` | Rust, TypeScript | Parts of a glTF file with repeated, empty, and misleading names; `surface` from whole and broken tags; each outcome of §4.10 |
+| `canvas_bounds.json` | Rust, TypeScript | The bounds of a file, of a scene and of a canvas that both ends say, and the width of a stroke that names none |
 | `canvas_layout.json` | Rust, TypeScript | A document and every node's rectangle. The home works them out; Prism asserts that it draws them |
 | `canvas::testkit::FakeCanvas` | Aqua, `cyfrd` | The real `scene` rules over memory, behind the handler trait: read, apply, and act with no store, a scripted second writer, and a scripted `asked` |
 | `tests/fixtures/canvas_assets/` | Every suite, as files: Rust and TypeScript read them by path, and no crate depends on another for them | Small valid `.glb`, `.vrm`, and `.ktx2` files, one broken file for each refusal, one that keeps and one that breaks each rule that two readers could take otherwise, and `index.json` with the verdict and facts of each |

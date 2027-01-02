@@ -19,7 +19,8 @@
 // account, and its floor. On a terminal it runs the program's command in its
 // place, so the person signs the program in on the same row, and installs
 // nothing there. Otherwise its one host,
-// Opus.Brain, speaks the brain wire to it over the `run` session's standard
+// the home's programs (crates/opus/src/programs/brain), speaks the brain wire to
+// it over the `run` session's standard
 // input and output (contracts/vectors/brain_wire.json, its "comment";
 // internal/brainwire serves it), and it speaks ACP to the program it
 // starts, the command followed by the profile's words (`acp`). It writes
@@ -40,11 +41,11 @@
 // tools passes CYFR's gate whatever the program's own permission mode. A
 // start answers `started` only once the stub has listed the tools. What the
 // program asks the person in a turn, a permission or a form, goes to the
-// person as a `question` and their `reply` is its answer (question.go): the
+// holder as a `question` and its `reply` is the answer (question.go): the
 // driver answers none itself but the program's prompt for a call of CYFR's
 // own server (settleOwnServer). One the wire cannot carry, or one outside a
-// turn, ends the session `asked`; one asked during `models` or `forget` is
-// cancelled and the command refused. The program's own tools are
+// turn, ends the session `asked`; one asked during `models` is cancelled and
+// the command refused. The program's own tools are
 // shown as `own` (own.go), each run under its tool call's id with what its
 // input runs and the diffs its end shows. Its message chunks are said whole
 // under the message id it gives them; where it gives none, the turn's words
@@ -70,8 +71,8 @@
 // answer, would wait forever. The native turn's `idle` names every post its
 // prompts carried. A load's replay is never passed on, so `held` names none.
 //
-// `models` and `forget` each run a process of their own beside the loop
-// (session.go), which the driver's end ends.
+// `models` runs a process of its own beside the loop (session.go), which the
+// driver's end ends.
 //
 // Stop is the session's close: a prompt running is cancelled in ACP's way
 // and awaited, the session closed where the program closes one, each within

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -188,7 +189,7 @@ func TestTheKeeperSendsTheVectors(t *testing.T) {
 		case got.Type == TypeChange:
 			reply.Type = TypeChanged
 		case got.MachineUID != nil:
-			reply.Inner, reply.Gateway = "10.213.0.2", "10.213.0.1"
+			reply.Inner, reply.Gateway, reply.PrivateHosts = "10.213.0.2", "10.213.0.1", []string{"192.168.1.20", "10.9.0.0/16"}
 		}
 		answer(t, conn, reply)
 		if err := <-done; err != nil {
@@ -197,13 +198,17 @@ func TestTheKeeperSendsTheVectors(t *testing.T) {
 	}
 }
 
-// machine checks an admitted machine's two addresses, the slot 0 pair.
+// machine checks an admitted machine's two addresses, the slot 0 pair, and its
+// private hosts.
 func machine(m Machine, err error) error {
 	if err != nil {
 		return err
 	}
 	if m.Inner != netip.MustParseAddr("10.213.0.2") || m.Gateway != netip.MustParseAddr("10.213.0.1") {
 		return fmt.Errorf("the machine's addresses are %s and %s", m.Inner, m.Gateway)
+	}
+	if !slices.Equal(m.PrivateHosts, []string{"192.168.1.20", "10.9.0.0/16"}) {
+		return fmt.Errorf("its private hosts are %v", m.PrivateHosts)
 	}
 	return nil
 }

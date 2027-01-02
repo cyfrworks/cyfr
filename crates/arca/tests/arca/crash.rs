@@ -358,9 +358,8 @@ async fn whole(folder: &Folder, how: &str) {
             .unwrap()
     };
     assert_eq!(one("PRAGMA integrity_check"), "ok", "{how}");
-    let left = "SELECT count(*) || ' ' || (SELECT held_bytes FROM storage_reserve) FROM blobs \
-                WHERE state <> 'live'";
-    assert_eq!(one(left), "0 0", "{how}");
+    let left = "SELECT CAST(count(*) AS TEXT) FROM blobs WHERE state <> 'live'";
+    assert_eq!(one(left), "0", "{how}");
 }
 
 fn copy(from: &Path, to: &Path) {

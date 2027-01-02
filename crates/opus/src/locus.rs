@@ -6,26 +6,13 @@
 //! answered.
 
 pub(crate) mod authority;
-#[cfg_attr(
-    not(feature = "testkit"),
-    expect(dead_code, reason = "a test's service speaks the other side of it")
-)]
 pub(crate) mod backends;
-#[cfg_attr(
-    not(feature = "testkit"),
-    expect(dead_code, reason = "a test's driver speaks the other side of it")
-)]
 pub(crate) mod brain;
 pub(crate) mod builds;
 pub(crate) mod calls;
 pub(crate) mod host;
 pub(crate) mod http;
 mod keep;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no surface shows where a program signs in yet")
-)]
-pub(crate) mod logins;
 mod members;
 pub(crate) mod pool;
 pub(crate) mod stream;
@@ -176,11 +163,7 @@ pub(crate) const UNAVAILABLE: Refusal = Refusal::new(
     Reason::new("locus_unavailable"),
     "Nothing can run right now. Try again in a moment.",
 );
-const NO_ENTROPY: Refusal = Refusal::new(
-    Class::Internal,
-    Reason::new("no_entropy"),
-    "Something went wrong.",
-);
+const NO_ENTROPY: Refusal = Refusal::new(Class::Internal, Reason::new("no_entropy"), prima::FAULT);
 
 /// What a worker service answers a kill of a run that no runner of its boot
 /// holds or held, and the status it answers it at.

@@ -15,7 +15,8 @@ use arca::{
 };
 use compendium::ops::{
     EntryActivate, EntryActivateArgs, EntryDeactivate, EntryDeactivateArgs, EntryFork,
-    EntryForkArgs, EntryHandlers, EntryRemove, EntryRemoveArgs,
+    EntryForkArgs, EntryHandlers, EntryInspect, EntryInspectAnswer, EntryRemove, EntryRemoveArgs,
+    EntrySearch, EntrySearchAnswer, EntrySearchArgs,
 };
 use compendium::ports::{Facts, Fences};
 use compendium::testkit::FakeBuilds;
@@ -29,7 +30,7 @@ use sanctum::testing::{
     Directory, NoQuota, Outside, Parts, alice, archive, athanor_kept, athanor_of, deny, people,
     resident,
 };
-use sanctum::{Admitted, Caller, Followed, Foundation, Sanctum, Unfollowed};
+use sanctum::{Admitted, Caller, EntryFacts, Followed, Foundation, Sanctum, Unfollowed};
 use serde::Serialize;
 
 use crate::seed::{holding, release, scroll, signs_in, tincture};
@@ -566,6 +567,68 @@ async fn an_athanor_that_was_given_up_on_shuts_that_opening_and_catches_up_at_th
     }
 }
 
+/// A version that was stored under a rule which has become stricter since costs
+/// itself alone: a list has it as it was written, whoever asks what it is, or has it
+/// run, is told so, and it can be taken out or left for another.
+#[tokio::test]
+async fn a_stored_version_that_is_allowed_no_more_costs_itself_alone() {
+    let shipped = ships(&["r:local.a:1.0.0", "r:local.b:1.0.0"]);
+    let place = Place::made(&shipped).await;
+    by_hand(
+        &place.0,
+        "UPDATE compendium_versions SET manifest = json_set(manifest, '$.no_such', 1, '$.description', 'As written') \
+         WHERE entry = 'r:local.a'",
+    );
+    let open = place.opens(&shipped);
+    let alice = open.alice().await;
+    let hers = open.athanor(&alice).await;
+    let args = EntrySearchArgs {
+        after: None,
+        kind: None,
+        text: None,
+    };
+    let call = open.admit::<EntrySearch>(&alice, args).await;
+    let found = EntryHandlers::search(&*open.compendium, call).await;
+    let EntrySearchAnswer::Entries { entries, .. } = found.unwrap();
+    let found = entries.iter();
+    let found = found.map(|it| (it.entry.to_string(), &*it.description));
+    let found: Vec<_> = found.collect();
+    let both = [("r:local.a", "As written"), ("r:local.b", "")];
+    assert_eq!(found, both.map(|(entry, says)| (entry.to_owned(), says)));
+
+    // It is not in use, wherever that is said.
+    let used: Vec<_> = entries.iter().map(|it| it.active.is_some()).collect();
+    assert_eq!(used, [false, true]);
+
+    let inspects = async |named: &str| {
+        let args = serde_json::from_value(serde_json::json!({ "entry": named })).unwrap();
+        let call = open.admit::<EntryInspect>(&alice, args).await;
+        let answer = EntryHandlers::inspect(&*open.compendium, call).await;
+        let used = |answer| match answer {
+            EntryInspectAnswer::Entry { active, .. } => active.is_some(),
+            _ => panic!("another answer"),
+        };
+        answer
+            .map(used)
+            .map_err(|why| why.reason.as_str().to_owned())
+    };
+    assert_eq!(inspects("r:local.a").await, Ok(false));
+    let unusable = Err("version_unusable".to_owned());
+    assert_eq!(inspects("r:local.a:1.0.0").await, unusable);
+    assert_eq!(inspects("r:local.b:1.0.0").await, Ok(true));
+    assert_eq!(open.runs(hers, "r:local.a").await, None);
+    assert_eq!(open.runs(hers, "r:local.b").await, version("1.0.0"));
+    // Nor does whoever asks what is in use fail for it.
+    let uses = open.sanctum.store().read(move |tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, hers));
+        let used = |named| Ok::<_, Refusal>(Facts.in_use(&rows, &entry(named))?.is_some());
+        Ok::<_, Refusal>((used("r:local.a")?, used("r:local.b")?))
+    });
+    assert_eq!(uses.await, Ok((false, true)));
+    open.removes(&alice, "r:local.a").await;
+    open.closes().await;
+}
+
 /// What an athanor lacks is read before anything is staged for it, and why that
 /// cannot be told is why it is given up on. Whoever was tried before it, and
 /// failed otherwise, has nothing to do with that.
@@ -754,8 +817,8 @@ async fn a_shipped_version_with_other_bytes_opens_no_home_that_had_it() {
 /// are, whoever has it: one of the files a release ships, and one it adds.
 #[tokio::test]
 async fn a_shipped_reagent_that_says_something_else_of_itself_opens_no_home_that_had_it() {
-    let named = "r:local.files:1.1.0";
-    let at = "entries/local/r/files/1.1.0";
+    let named = "r:local.files:1.1.1";
+    let at = "entries/local/r/files/1.1.1";
     let copied = |more: &[(&str, &str)]| {
         let from = compendium::testkit::seed_folder().join(at);
         let mut files = Vec::new();
@@ -778,7 +841,7 @@ async fn a_shipped_reagent_that_says_something_else_of_itself_opens_no_home_that
             }
         }
         let files: Vec<_> = files.iter().map(|(name, it)| (&**name, &**it)).collect();
-        Shipped::read(&holding("r/files/1.1.0", &files), &entry(named)).unwrap()
+        Shipped::read(&holding("r/files/1.1.1", &files), &entry(named)).unwrap()
     };
     let shipped = copied(&[]);
     let place = Place::made(std::slice::from_ref(&shipped)).await;
