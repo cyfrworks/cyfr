@@ -1192,7 +1192,7 @@ describe("/account/app and /account/passkeys", () => {
     await removing(env, place, session, other)()
     assert.deepEqual((await walk(net.logs.get(identifier))).state.keys.map(({kid}) => kid), [used])
     const html = readFileSync(new URL("../src/passkeys.html", import.meta.url), "utf8")
-    assert.match(html, /<h2>Computers<\/h2>\n<p class="hint">Your account lists no computers\. Each CYFR lists those it let in, under Settings → Security\. Remove a lost one there\.<\/p>/)
+    assert.match(html, /<h2>Computers<\/h2>\n<p class="hint">Your account lists no computers\. Each CYFR lists those it let in, under Security\. Remove a lost one there\.<\/p>/)
   })
 })
 
@@ -4619,6 +4619,8 @@ describe("ways on", () => {
     assert.ok(section("enter").indexOf("Type it only on your own computer or phone. If this one isn't yours, use a passkey or wait until you're on your own device.</p>") < section("enter").indexOf("<textarea"), "before the code is typed")
     assert.match(section("enter"), /Type it only on[^]*With it you can add a passkey or remove one you lost, and it keeps working\. Replace everything ends it, with every passkey and publishing key\. If you lose the code and every passkey, nobody can bring your account back\./)
     assert.match(section("account"), /This ends every passkey, recovery code and publishing key of your account, and signs out every browser and computer of yours at every CYFR,/)
+    // What is said of the code there stands also once everything was replaced, and the old one no longer works.
+    assert.match(section("account"), /<h2>Recovery codes<\/h2>\n<p class="hint">Adding one doesn't end the code you have now\.<\/p>/)
   })
 
   test("a passkey added with the recovery code ends with the code said to work still, on the account's own page and on the way to a CYFR", async () => {
