@@ -569,7 +569,7 @@ fn aqua(row: &CrewRow) -> Result<crew::Aqua, Refusal> {
 }
 
 /// The same before anything was written of it.
-fn unwritten() -> crew::Aqua {
+pub(crate) fn unwritten() -> crew::Aqua {
     crew::Aqua {
         is: None,
         offered: None,

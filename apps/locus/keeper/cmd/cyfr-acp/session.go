@@ -20,7 +20,9 @@ import (
 
 // What a command asks of the program beside its running session: a listing
 // of its models, a removal. Each runs a process of its own, beside the
-// driver's loop (apart), and leaves none.
+// driver's loop (apart), and leaves none. What a listing leaves to be tidied
+// up after its answer goes on beside the loop too (tidying), until the driver
+// closes.
 
 // apart runs `work` beside the driver's loop and hands the loop what it
 // answers. Close stops it, and returns once it has ended its program.
@@ -348,23 +350,25 @@ const (
 	removalWait = 12 * time.Second
 )
 
-// discard removes a session a command made for itself in the folder `cwd`,
-// however the command ended, and says whether the program then shows it
-// gone: by the profile's own removal, once the program that made it has
-// ended, or by its delete and its listing of that folder.
-func (d *driver) discard(o *oneOff, session, cwd string) bool {
+// discard removes the session a listing made for itself, and says whether the
+// program said that it did: by the profile's own removal, once the program that
+// made it has ended, or by its delete. It held no word of anybody's, so nobody
+// waits for it, and nothing but the program's answer is asked of it.
+func (d *driver) discard(o *oneOff, session string) bool {
 	if d.p.removal != nil {
 		o.close()
+		// A command may take a part of an id for another session's.
+		if !brainwire.IsUUID(session) {
+			return false
+		}
 		bound, over := context.WithTimeout(context.Background(), removalWait)
 		defer over()
-		return byCommand(d, bound.Done(), session, true) == left{}
+		status, err := d.ran(bound.Done(), slices.Concat(d.p.removal, []string{session})...)
+		return err == nil && status == 0
 	}
 	o.stop, o.wait = d.c.CloseDue(), cleanupWait
-	if m, err := o.call("session/delete", map[string]any{"sessionId": session}); err != nil || !deletes(m) {
-		return false
-	}
-	here, err := o.listed(session, cwd)
-	return err == nil && !here
+	m, err := o.call("session/delete", map[string]any{"sessionId": session})
+	return err == nil && deletes(m)
 }
 
 // deletes says a session/delete's answer is one of a session deleted:
@@ -405,15 +409,29 @@ func (d *driver) fresh(o *oneOff, cwd, what string) (sessionAnswer, left) {
 // disposable one of the driver's, even while one runs, whose model the
 // listing must not change, or the running one's where the program removes
 // no session.
+//
+// A person waits on it at a page, so it is answered as soon as the program
+// named its models, and refused at modelsWait. That session is removed after
+// (tidying): however it goes with that, the models are those the program has.
 func (d *driver) models(id string) error {
 	running, caps, options := d.running() && !d.signedOut, d.caps, d.answer.Options
+	var made <-chan listing
+	if !running || d.removes(caps) {
+		made = d.tidying(d.sessionModels)
+	}
 	return d.apart(func(stop <-chan struct{}) func() error {
 		var models []brainwire.Model
 		var ended left
-		if running && !d.removes(caps) {
+		if made == nil {
 			models = listedModels(options, map[string][]string{current(options, "model"): selectedEfforts(options)})
 		} else {
-			models, ended = d.sessionModels(stop)
+			select {
+			case l := <-made:
+				models, ended = l.models, l.ended
+			case <-time.After(d.modelsWait):
+				ended = plainly(d.p.title + " did not list its models in time.")
+			case <-stop:
+			}
 		}
 		return func() error {
 			access := make([]brainwire.Choice, 0, len(d.p.access))
@@ -425,44 +443,86 @@ func (d *driver) models(id string) error {
 	})
 }
 
-// sessionModels are the models a disposable session offers in the driver's
+// listing is the program's models, or how the listing of them ended.
+type listing struct {
+	models []brainwire.Model
+	ended  left
+}
+
+// tidying runs `work` beside the loop, past the answer it says, and hands that
+// over. Its `stop` closes as the driver does, which then waits for it within
+// its own deadline.
+func (d *driver) tidying(work func(stop <-chan struct{}, said func(listing))) <-chan listing {
+	said := make(chan listing, 1)
+	t := tidied{stop: make(chan struct{}), done: make(chan struct{})}
+	d.tidies = append(slices.DeleteFunc(d.tidies, tidied.over), t)
+	go func() {
+		defer close(t.done)
+		work(t.stop, func(l listing) { said <- l })
+	}()
+	return said
+}
+
+// tidied is work beside the loop that outlives its answer.
+type tidied struct{ stop, done chan struct{} }
+
+func (t tidied) over() bool {
+	select {
+	case <-t.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// sessionModels says the models a disposable session offers in the driver's
 // folder, whose configuration names them, each with the efforts it offers
-// once selected. A session the program would keep is not made.
-func (d *driver) sessionModels(stop <-chan struct{}) ([]brainwire.Model, left) {
+// once selected, and removes that session then. A session the program would
+// keep is not made.
+func (d *driver) sessionModels(stop <-chan struct{}, said func(listing)) {
 	const what = "list its models"
+	refuse := func(l left) { said(listing{ended: l}) }
 	o, err := d.open(stop)
 	if err != nil {
-		return nil, plainly(fmt.Sprintf("%s did not %s: %v.", d.p.title, what, err))
+		refuse(plainly(fmt.Sprintf("%s did not %s: %v.", d.p.title, what, err)))
+		return
 	}
 	defer o.close()
 	if !d.removes(o.caps) {
-		return nil, left{words: d.p.title + " lists its models in a session alone, and has no documented way to remove one made to list them.", why: brainwire.Unsupported}
+		refuse(left{words: d.p.title + " lists its models in a session alone, and has no documented way to remove one made to list them.", why: brainwire.Unsupported})
+		return
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		return nil, plainly("The driver has no working folder.")
+		refuse(plainly("The driver has no working folder."))
+		return
 	}
 	made, ended := d.fresh(o, cwd, what)
 	if ended != (left{}) {
-		return nil, ended
+		refuse(ended)
+		return
 	}
-	efforts, err := o.selectEach(made.SessionID)
-	if !d.discard(o, made.SessionID, cwd) {
-		return nil, unproven(d.p.title + " did not show the session it listed its models in as removed, so an empty one may still be there.")
-	}
+	efforts, err := o.selectEach(made.SessionID, time.Now().Add(d.effortsWait))
 	if errors.Is(err, errAsked) {
-		return nil, plainly(fmt.Sprintf("%s did not %s: %v.", d.p.title, what, err))
+		refuse(plainly(fmt.Sprintf("%s did not %s: %v.", d.p.title, what, err)))
+	} else {
+		said(listing{models: listedModels(o.options, efforts)})
 	}
-	return listedModels(o.options, efforts), left{}
+	if !d.discard(o, made.SessionID) {
+		fmt.Fprintf(d.c.ErrOut, "%s: %s did not say that it removed the empty session its models were listed in\n", d.p.name, d.p.title)
+	}
 }
 
 // selectEach selects each model the session offers in turn, one it tells of
 // meanwhile among them, and reads the efforts it then offers. A model whose
 // selection the program refuses, or does not answer, is listed with none, as
-// are those after one unanswered.
-func (o *oneOff) selectEach(session string) (map[string][]string, error) {
+// are those after one unanswered and those not selected by `until`.
+func (o *oneOff) selectEach(session string, until time.Time) (map[string][]string, error) {
 	efforts := map[string][]string{}
 	for {
+		if o.wait = min(o.wait, time.Until(until)); o.wait <= 0 {
+			return efforts, nil
+		}
 		model := option(o.options, "model")
 		if model == nil {
 			return efforts, nil
@@ -501,7 +561,7 @@ func (d *driver) forget(id, session string) error {
 	}
 	remove := deleted
 	if d.p.removal != nil {
-		remove = func(d *driver, stop <-chan struct{}, session string) left { return byCommand(d, stop, session, false) }
+		remove = func(d *driver, stop <-chan struct{}, session string) left { return byCommand(d, stop, session) }
 	}
 	return d.apart(func(stop <-chan struct{}) func() error {
 		ended := remove(d, stop, session)
@@ -548,10 +608,9 @@ func deleted(d *driver, stop <-chan struct{}, session string) left {
 
 // byCommand removes a session with its sub-agents by the program's own
 // command (the profile's removal), and proves it by a new server that has
-// none: one that had it open goes on answering for it. The command is run only
-// on a session that is there, as `made`, one the driver just made, is: any
-// other the server is asked for first, and one already absent is removed.
-func byCommand(d *driver, stop <-chan struct{}, session string, made bool) left {
+// none: one that had it open goes on answering for it. The server is asked for
+// the session first, and one already absent is removed.
+func byCommand(d *driver, stop <-chan struct{}, session string) left {
 	if d.before(d.p.forgets) {
 		return d.unremovable()
 	}
@@ -560,10 +619,8 @@ func byCommand(d *driver, stop <-chan struct{}, session string, made bool) left 
 	if !brainwire.IsUUID(session) {
 		return plainly("That names no session of " + d.p.title + "'s.")
 	}
-	if !made {
-		if here, ended := d.has(stop, session); ended != (left{}) || !here {
-			return ended
-		}
+	if here, ended := d.has(stop, session); ended != (left{}) || !here {
+		return ended
 	}
 	const still = " did not show the session as removed, so it may still be there"
 	status, err := d.ran(stop, slices.Concat(d.p.removal, []string{session})...)

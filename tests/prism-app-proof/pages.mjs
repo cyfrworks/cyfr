@@ -180,10 +180,10 @@ export function pages(desk) {
     },
     /** Sees that the thread before them is `title`. */
     isIn: (title) => until(`the thread ${title}`, async () => (await desk.shows()).split("\n").includes(`heading: ${title}`)),
-    /** Goes to today's. */
-    async goesToToday() {
-      await presses("Today");
-      await app.isIn("Today");
+    /** Goes to the thread `title`, by the list of them. */
+    async goesTo(title) {
+      await presses(title);
+      await app.isIn(title);
     },
 
     looksAtSettings: () => presses("Settings"),
