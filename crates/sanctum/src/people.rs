@@ -278,7 +278,7 @@ pub(crate) fn known_by(token: &Secret<String>) -> Digest {
     Digest::of(token.expose_secret().as_bytes())
 }
 
-/// The same of a ticket a device's browser posts (`prima::device::unlock`), or none
+/// The same of a ticket a device's app posts (`prima::device::unlock`), or none
 /// for what is no ticket.
 pub(crate) fn ticket_known_by(ticket: &Secret<String>) -> Option<Digest> {
     Ticket::digest_of(ticket.expose_secret())

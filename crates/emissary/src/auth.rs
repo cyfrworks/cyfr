@@ -7,8 +7,8 @@
 //! Each of the first is asked twice by the home's own page: for what to
 //! sign, and then with what was signed. An account signs in by its key
 //! alone, sets the home up by the home's one token beside it, or comes in
-//! by an invitation's code beside it. To open a browser session, a device
-//! unlocks it at the home and hands the browser one ticket to redeem.
+//! by an invitation's code beside it. A device that is let in has its session
+//! another way: its app redeems the one ticket that the home gave it.
 //! Sanctum decides each admission, and a cookie no script reads holds the session.
 
 use hyper::header::{CACHE_CONTROL, SET_COOKIE};
@@ -34,7 +34,7 @@ use crate::site::{self, ANOTHER_ORIGIN};
 
 /// The most a door's body spans.
 const MAX_DOOR_BYTES: usize = 64 * 1024;
-/// What a device's browser posts its ticket as.
+/// What a device's app posts its ticket as.
 const FORM: &str = "application/x-www-form-urlencoded";
 
 const NOT_A_FORM: Refusal = surface(
@@ -143,9 +143,8 @@ pub(crate) async fn door(
     opened(&session, &origin)
 }
 
-/// The ticket a form holds: the one field of that name, as it was typed.
-/// What a form's other field holds is not read, and a form of any other
-/// field is none.
+/// The ticket a form holds, which is its one field. A form of any other field
+/// is none.
 fn ticket_of(form: &[u8]) -> Option<Secret<String>> {
     let form = std::str::from_utf8(form).ok()?;
     let (name, ticket) = form.split_once('=')?;

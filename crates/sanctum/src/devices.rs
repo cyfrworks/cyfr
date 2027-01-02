@@ -336,7 +336,7 @@ impl Connections {
     }
 }
 
-/// A ticket that waits for the browser, and whose session it begins.
+/// A ticket that waits to be redeemed, and whose session it begins.
 struct Ticketed {
     ticket: Ticket,
     session: SessionId,

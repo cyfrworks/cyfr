@@ -358,7 +358,7 @@ Emissary tests cover pure framing and header rules, in-memory sockets, protocol 
 |---|---|---|
 | Rules: frame codec, lanes, credit, the generated `door: http` list, card rendering, headers | `cargo test -p emissary --lib` | under 1 s |
 | Crate: in-process sockets, in-memory home, scripted roster; `ready` with `catalog` and `release` on connect and reconnect; `canvas.asset` refused on `/sync` and answered over HTTP; a 33rd pending lane-0 frame closing the socket; a kernel that reads nothing let go and reading on from its cursor; silent sockets, bodies that do not come, and answers nobody reads crowding out their own client alone; a grant's return posted by a browser and by a native host, and by a session that did not ask | `cargo test -p emissary` | under 10 s |
-| Vectors: `sync_wire`, `catalog_digest`, `oauth_return`, `device`, `device_cert`, `device_unlock`, `link`, `login_directory`, `frame_policy` | `cargo test -p emissary --test emissary` | under 10 s |
+| Vectors: `sync_wire`, `oauth_return`, `device`, `device_unlock`, `home_proof`, `link`, `login_directory`, `frame_policy`, `transport_security` | `cargo test -p emissary --test emissary` | under 10 s |
 | Route table against [ARCHITECTURE.md](../ARCHITECTURE.md) §5.3; Origin rules per route | in the crate run | — |
 | Conformance: catalog examples through HTTP and `/sync` `call`, compared | `cargo test -p emissary --test emissary conformance::` | under 60 s |
 | Bridges: recorded platform exchanges | `cargo test -p bridge-telegram` (and `-slack`, `-discord`, `-whatsapp`) | under 10 s each |

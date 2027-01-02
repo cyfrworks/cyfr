@@ -219,7 +219,7 @@ It is CYFR's if it says `Verified OK`, and then the name of your file and `OK`. 
 2. Press **Use your passkey** there, but only if you pressed **Sign in** in the app yourself just now. If the browser then asks to open CYFR, say yes.
 3. Back in the app, under **Add a CYFR**, paste its address, its setup link or an invitation. A CYFR on this computer is at `http://localhost:4000`. One on another computer has [a private link or an HTTPS address](#reaching-it-from-other-devices), such as `cyfr.example.com`.
 
-If it says **Waiting to be let in**, this computer is new to that CYFR. Press **Confirm with your passkey**: your browser opens your account's page, which shows the same code. The CYFR opens in the app once you have confirmed there.
+If it says **Waiting to be let in**, that CYFR has not let this computer in yet, or does not any more. Press **Confirm with your passkey**: your browser opens your account's page, which shows the same code. The CYFR opens in the app once you have confirmed there.
 
 The name of your CYFR is at the top left. Press it to go to another of your CYFRs, or to add one.
 
@@ -517,7 +517,7 @@ A computer that you removed comes back when you confirm on it with your passkey,
 **It is gone, and you have another computer or phone.** In this order. Steps 1 and 2 take effect at once, and step 3 usually within five minutes. To **Sign** takes a passkey where you are, or the CYFR app. If you have neither, do as with a new computer, above.
 
 1. **If it ran the CYFR app:** in each of your CYFRs, open **Settings → Security**. Under **Devices**, press **Remove** beside it. On the card that comes, press **Sign**.
-2. In **Settings → Security**, under **Where you’re signed in**, press **Sign out everywhere else**, and **Sign**. If your sign-ins are listed and the button is not there, no other browser is signed in. It does not remove a computer with the CYFR app: step 1 does.
+2. In **Settings → Security**, under **Where you’re signed in**, press **Sign out everywhere else**, and **Sign**. If the button is not there, the page knows of no other browser. If it also says that the list may be out of date, could not be read, or may leave out older sign-ins, do what it says there first. It does not remove a computer with the CYFR app: step 1 does.
 3. **If it had a passkey of yours:**
    - Sign it out of your Google or Apple account, or the password manager that keeps your passkeys, or remove it there. Otherwise your next passkey reaches it too. Leave the old passkey there until the end, or you may lock yourself out.
    - Press **Remove** beside the old one at [cyfr.run/account/passkeys](https://cyfr.run/account/passkeys). The one you are using has no **Remove**: **Add a passkey** on another device or a security key and open the page with that, or [use your recovery code](https://cyfr.run/account/recover) to add one and remove the old one.
