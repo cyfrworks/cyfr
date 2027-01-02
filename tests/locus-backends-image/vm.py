@@ -2150,7 +2150,7 @@ def folders_in_vm(image):
         up_wall(stack)
         c = synced(stack, [(owner, [vm_probe()])])
         for key, row in (("a", first_row), ("b", retired_row), ("c", kept_row)):
-            wrote = sh(c, owner, f'echo {key} > "$HOME/marker" && cat "$HOME/marker"', key, row)
+            wrote = sh(c, owner, f'echo {key} > "$HOME/marker" && sync && cat "$HOME/marker"', key, row)
             expect(wrote["status"] == 0 and wrote["stdout"].strip() == key, f"a session writes into the home {row}",
                    wrote)
         uid = disk_record(stack, owner)["uid"]
