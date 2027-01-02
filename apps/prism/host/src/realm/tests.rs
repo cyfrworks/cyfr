@@ -3584,10 +3584,10 @@ fn a_change_on_the_security_page_is_told_to_the_application() {
     let mut app = App::live();
     opens(&mut app, "security");
     let device = json!({"device": "dev_1"});
-    app.calls(1, "pairing.refuse", &device);
-    let call = app.answers("alice", "pairing.refuse", &json!({"ok": {"refused": {}}}));
+    app.calls(1, "pairing.remove", &device);
+    let call = app.answers("alice", "pairing.remove", &json!({"ok": {"removed": {}}}));
     assert_eq!(call["args"], device);
-    assert_eq!(app.heard.pop().unwrap()["ok"], json!({"refused": {}}));
+    assert_eq!(app.heard.pop().unwrap()["ok"], json!({"removed": {}}));
     assert!(is_told_signed(&mut app));
     // One that only reads changes nothing.
     app.calls(2, "session.list", &json!({}));
