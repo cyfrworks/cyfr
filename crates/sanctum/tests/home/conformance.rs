@@ -1731,9 +1731,9 @@ async fn every_operation_is_done_once_by_its_key_and_by_its_signature() {
 }
 
 /// While storage is depleted a home reads, and does what its declaration
-/// says only takes authority away, which is counted for its witness. It asks
-/// nobody to sign for anything else, and does nothing else that was signed for
-/// before.
+/// says only takes authority away, which is counted for its witness. A device opens its
+/// session there. It asks nobody to sign for anything else, and does nothing else that
+/// was signed for before.
 #[tokio::test]
 async fn a_depleted_home_does_what_only_takes_authority_away_and_reads() {
     let (home, signer) = (a_home(), Signer(alice()));
@@ -1758,8 +1758,9 @@ async fn a_depleted_home_does_what_only_takes_authority_away_and_reads() {
         // A denial is one of what a card's own answer decides. Of those
         // whose arguments decide, `args` has a chat let allow once and a
         // credential renamed, which give.
+        let keeps = decl.effect == Effect::Read || name == "session.unlock";
         let takes = match decl.reduces_authority {
-            _ if decl.effect == Effect::Read => true,
+            _ if keeps => true,
             Reduces::Yes | Reduces::ByCard => true,
             Reduces::ByArguments | Reduces::No => false,
         };
@@ -1778,7 +1779,7 @@ async fn a_depleted_home_does_what_only_takes_authority_away_and_reads() {
         // the commit that does, and nothing else is: whoever is demoted here
         // administers nothing.
         let now = home.counts().await;
-        let reduces = takes && decl.effect != Effect::Read && name != "door.demote";
+        let reduces = takes && !keeps && name != "door.demote";
         assert_eq!(now, counted.map(|it| it + u64::from(reduces)), "{name}");
         counted = now;
         *done.entry(takes).or_insert(0) += 1;

@@ -14,7 +14,7 @@ import { aquaFace, drawing, shape } from "../../shared/src/aqua.ts";
 import { account, quoted } from "../../shared/src/names.ts";
 import { RUNS } from "../../shared/src/runs.ts";
 import { tile } from "../../shared/src/tile.ts";
-import { el } from "./dom.ts";
+import { el, passing } from "./dom.ts";
 import { type FormDialog, line } from "./form.ts";
 import type { Draws } from "./signin.ts";
 import type { FromSurface, HomeRow, HostPage, LetsIn, Note, Submission, Unheld } from "./wire/surface.ts";
@@ -93,12 +93,16 @@ const NO_RELAY = "This computer can’t reach the service that link goes through
 const NO_PLACE = `That CYFR may not be running, or it doesn’t know this computer. ${OWN_LINK}`;
 /** What the page of a CYFR that asks says where that CYFR had let this computer in before: it was removed there, or everything of its person's account was replaced, and the CYFR tells the two apart for nobody. */
 const NO_LONGER = "This computer no longer has access there.";
-/** Why what a passkey signed was not told to its CYFR: it does not hold by its account's record. */
+/** The system's window for a passkey went wrong: that says nothing of whether theirs is there, so nobody is told that it is gone. Only a Mac says it. */
+export const WINDOW_FAILED = "Your Mac’s window didn’t open. Your passkey may well be there";
+/** Why what a passkey signed was not told to its CYFR: it does not hold by its account's record, or the system's window went wrong. */
 const UNHELD: Record<Unheld, string> = {
   unknown_passkey: "Your account doesn’t list that passkey. Try another.",
   not_trusted: "Your account’s record couldn’t be verified, so nothing was sent.",
   account_newer: "Update this app to use this account here.",
-  no_such_account: "This passkey isn’t linked to an account. Use another passkey or your recovery code, or start over with “Get your @name” if you didn’t finish creating it.",
+  // Only whoever is not signed in is told so, and the first page has the key for it.
+  no_such_account: "That account doesn’t exist. Go back and press Get your @name.",
+  window_failed: `${WINDOW_FAILED}; try again.`,
 };
 const NOT_IN = "It answered, but this computer didn’t get in this time.";
 /** What stands there shows by no key that it is the CYFR that is meant. A computer whose date is days off takes the right one for it too. */
@@ -246,17 +250,6 @@ const ARROW = "M12 4.8V14.6M7.6 10.2L12 14.6L16.4 10.2M5.5 15.4V17.1C5.5 18.3 6.
 const OUT = "M13.5 5.5H18.5V10.5M18 6L11 13M9.5 7H7.6C6.4 7 5.5 7.9 5.5 9.1V16.4C5.5 17.6 6.4 18.5 7.6 18.5H14.9C16.1 18.5 17 17.6 17 16.4V14.5";
 /** What a key carries that continues in the browser. */
 export const leaves = () => stroke(OUT, "1.8");
-
-/** How long what passes stands, and the moment after the page is there at which it is said: so it reaches whoever hears the page, and is not lost in the page's own coming. */
-const PASSES_MS = 6000;
-const SAID_MS = 300;
-/** What passes: a line that says `says` once the page is there, and goes by itself. It is said politely, and stands over the page, not in it. */
-export function passing(says: string): HTMLElement {
-  const made = el("p", { class: "passing", role: "status" });
-  setTimeout(() => void (made.textContent = says), SAID_MS);
-  setTimeout(() => void (made.textContent = ""), SAID_MS + PASSES_MS);
-  return made;
-}
 
 /** The page that asks where a passkey is, where the system had none to give, under no line: one that is in a browser may be on this very computer. Two ways stay in the app, and two continue in the browser, which their keys show by a mark and say at the end of their name. `way` makes each key by what the page that it stands for sends. */
 export function elsewhere(form: FormDialog, way: (label: string, is: "phone" | "new" | "browser" | "lost" | "back", look: string) => HTMLElement): void {

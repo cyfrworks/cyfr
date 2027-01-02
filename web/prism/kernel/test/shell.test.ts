@@ -84,7 +84,21 @@ async function document_(with_: { store?: FakeStore; page?: string; fragment?: s
     save() {},
   });
   const [header, stage, form, system] = document.body.elements as [FakeElement, FakeElement, FakeElement, FakeElement];
-  const [, status, signIn, own] = header.elements as [FakeElement, FakeElement, FakeElement, FakeElement];
+  const [, status, own] = header.elements as [FakeElement, FakeElement, FakeElement];
+  /** The one way on, which stands in the middle of the page while nobody is signed in: it is not there where nothing stands there. */
+  const way = () => stage.all.find((made) => made.tagName === "button" && made.getAttribute("class") === "approve");
+  const signIn = {
+    get hidden() {
+      return way() === undefined;
+    },
+    get textContent() {
+      return way()?.textContent ?? "";
+    },
+    get disabled() {
+      return way()?.disabled ?? false;
+    },
+    click: () => way()?.click(),
+  };
   const frames = () => stage.elements.filter(({ tagName }) => tagName === "iframe").map((frame) => [frame.tagName, frame.getAttribute("src")]);
   /** The socket's number for the stream `stream` on the newest socket. */
   const reading = (stream: string) => home.sent.findLast((frame) => frame.t === "sub" && frame.stream === stream)?.id as number;
@@ -233,14 +247,14 @@ test("every card and form says above it which CYFR asks and who is signed in, an
 });
 
 test("a link's page says in the middle of it what the link does and where its person signs in, with the way on there too", async () => {
-  // Neither page says whether its link is still good: that is checked once its person is signed in, and the page says so.
-  const checked = "Whether it still works is checked once you are signed in.";
-  const does = { "/setup": `Anyone who signs in with this link becomes an administrator of this CYFR. ${checked}`, "/invite": `This link lets one person into this CYFR: the first to sign in with it. ${checked}` };
+  // Neither page says whether its link is still good: that is checked once its person is signed in. A setup link's page says so, and whoever is invited sees it as they sign in.
+  const does = { "/setup": "Anyone who signs in with this link becomes an administrator of this CYFR. Whether it still works is checked once you are signed in.", "/invite": "This link lets one person in: the first to sign in with it." };
   for (const { page, door, word, says } of links) {
     const kernel = await document_({ page, fragment: word });
     const [outside] = kernel.stage.elements as [FakeElement];
-    assert.deepEqual(outside.elements.map((made) => [made.tagName, made.textContent]), [["h2", says], ["p", does[page as keyof typeof does]], ...(page === "/invite" ? [["p", "Whoever runs the computer this CYFR is on could read what you keep here."]] : []), ["p", "You sign in with your account at accounts.example and come back here."], ...(page === "/invite" ? [["label", "This isn’t my computer"]] : []), ["button", says]], page);
-    // Its button is the one in the bar: it asks the link's door, and leaves for the account's pages.
+    // Aqua's face, a title that says what the link is and never what the key under it says, what the link does, and the key.
+    assert.deepEqual(outside.elements.map((made) => [made.tagName, made.textContent]), [["div", ""], ["h2", { "/setup": "This is a setup link", "/invite": "You’re invited" }[page]], ["p", does[page as keyof typeof does]], ...(page === "/invite" ? [["p", "Whoever runs the computer this CYFR is on could read what you keep here."]] : []), ["p", "You sign in with your account at accounts.example and come back here."], ...(page === "/invite" ? [["label", "This isn’t my computer"]] : []), ["button", says]], page);
+    // Its key is the one way on: it asks the link's door, and leaves for the account's pages.
     (outside.elements.at(-1) as FakeElement).click();
     await settle();
     assert.deepEqual([kernel.posts, kernel.left.length], [[[door, "{}", {}]], 1], page);
@@ -267,23 +281,25 @@ test("a link's page says in the middle of it what the link does and where its pe
   const [outside] = plain.stage.elements as [FakeElement];
   nobody(plain);
   assert.deepEqual(outside.elements.map((made) => [made.tagName, made.textContent]), [
-    ["h2", "Sign in to this CYFR"],
-    // It is read by whoever was never let in and by whoever was taken out, whom an invitation does not bring back: what it says is true for both.
-    ["p", "Its administrators invite people. Not a member yet? Ask one of them to invite you."],
-    // Nor does it say whether anybody is in this CYFR yet, which is nobody's to know who is not signed in.
-    ["p", "Just installed it? Open the setup link that cyfr up printed, or make a new one with cyfr setup-link."],
+    // The look of the app's first page: Aqua by herself, a title that greets, one line, the tick, and the key once.
+    ["div", ""],
+    ["h2", "Welcome to this CYFR"],
     ["p", "You sign in with your account at accounts.example and come back here."],
     ["label", "This isn’t my computer"],
     ["button", "Sign in"],
+    // What only some need stands behind one quiet question under the key: why a sign-in ends by itself, who lets people in, and what whoever installed it does. It is read by whoever was never let in and by whoever was taken out, whom an invitation does not bring back: what it says is true for both. Nor does it say whether anybody is in this CYFR yet, which is nobody's to know who is not signed in.
+    ["details", "Signed out, not a member, or just installed it?A sign-in ends after 14 days, after four hours on a computer that isn’t yours or a few minutes after CYFR is closed there, when its passkey is removed from your account, or when you sign this browser out on another device.Its administrators invite people. Ask one of them to invite you.Just installed it? Open the setup link that cyfr up printed, or make a new one with cyfr setup-link."],
   ]);
-  (outside.elements.at(-1) as FakeElement).click();
+  // No key stands in the bar: the way on is there once.
+  assert.deepEqual(plain.header.all.filter((made) => made.tagName === "button" && !made.hidden && made.checkVisibility()).map((made) => made.textContent).filter((label) => /sign in/i.test(label)), []);
+  (outside.elements.find((made) => made.tagName === "button") as FakeElement).click();
   await settle();
   assert.deepEqual([plain.posts.map(([path]) => path), plain.left.length], [["/auth/sign-in"], 1]);
   plain.end();
   // Whoever signs in and is not let in reads that, with the same way on beneath it. Nothing is there once somebody is signed in, or where this CYFR names no accounts.
   const stranger = await document_({ store: (() => { const store = new FakeStore(); store.setItem("cyfr.handoff", JSON.stringify({ kind: "sign_in" })); return store; })(), page: "/login", fragment: "c2lnbmVk", refuses: { class: "forbidden", reason: "not_admitted", message: "This CYFR doesn’t let this account in.", stage: "handler" } });
   nobody(stranger);
-  assert.deepEqual([stranger.status.textContent, (stranger.stage.elements[0] as FakeElement).elements[0]?.textContent], ["This CYFR doesn’t let this account in.", "Sign in to this CYFR"]);
+  assert.deepEqual([stranger.status.textContent, (stranger.stage.elements[0] as FakeElement).elements[1]?.textContent], ["This CYFR doesn’t let this account in.", "Welcome to this CYFR"]);
   stranger.end();
   // A CYFR that nobody is in yet tells that to whoever signed in, with what whoever installed it opens, in this page's own words, which then stand once.
   const [, refusal = ""] = readFileSync(new URL("../../../../crates/sanctum/src/people.rs", import.meta.url), "utf8").match(/const NOT_SET_UP: Refusal = [^;]*?\n\s*"([^"]*)"/) ?? [];
@@ -291,9 +307,9 @@ test("a link's page says in the middle of it what the link does and where its pe
   assert.match(message, /^This CYFR isn't set up yet\. /);
   const empty = await document_({ store: (() => { const store = new FakeStore(); store.setItem("cyfr.handoff", JSON.stringify({ kind: "sign_in" })); return store; })(), page: "/login", fragment: "c2lnbmVk", refuses: { class: "setup_required", reason: "not_set_up", message, stage: "handler" } });
   nobody(empty);
-  const installed = outside.elements.find(({ textContent }) => textContent.startsWith("Just installed it?"))?.textContent as string;
+  const installed = outside.all.find(({ tagName, textContent }) => tagName === "p" && textContent.startsWith("Just installed it?"))?.textContent as string;
   assert.ok(message.endsWith(` ${installed}`), message);
-  assert.deepEqual([empty.status.textContent, (empty.stage.elements[0] as FakeElement).elements.some(({ textContent }) => textContent === installed)], [message, false]);
+  assert.deepEqual([empty.status.textContent, (empty.stage.elements[0] as FakeElement).all.some(({ textContent }) => textContent === installed)], [message, false]);
   empty.end();
   const inside = await document_();
   inside.home.greet();
@@ -1219,7 +1235,7 @@ test("a link that sets up a home or invites to it is signed for, and its word go
     // Back, the word and what was signed are handed over together, and neither is kept.
     const back = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
     assert.deepEqual(back.posts, [[door, JSON.stringify({ signed: "c2lnbmVk", [name]: word }), {}]]);
-    assert.deepEqual([[...store.held], back.address(), back.home.sockets.length, back.signIn.textContent], [[], "/login", 1, "Sign in"]);
+    assert.deepEqual([[...store.held], back.address(), back.home.sockets.length, back.signIn.textContent], [[], "/login", 1, ""]);
     back.home.greet();
     assert.deepEqual([back.arrivals(), back.signIn.hidden, back.frames()], [1, true, [["iframe", "/_app/app1/index.html"]]]);
     back.end();
@@ -1242,7 +1258,7 @@ test("back with nothing signed, as when getting a name outlasts the request, the
     // Of another link's page it opens nothing.
     store.setItem("cyfr.handoff", handoff);
     const other = await document_({ store, page: page === "/setup" ? "/invite" : "/setup" });
-    assert.deepEqual([other.signIn.textContent, other.home.sockets.length], ["Sign in", 1]);
+    assert.deepEqual([other.signIn.textContent, other.home.sockets.length], ["", 1]);
     other.end();
 
     store.setItem("cyfr.handoff", handoff);
@@ -1261,7 +1277,7 @@ test("back with nothing signed, as when getting a name outlasts the request, the
     // Whoever opens the home's own address instead has given the link up: it opens as it ever does.
     store.setItem("cyfr.handoff", handoff);
     const own = await document_({ store });
-    assert.deepEqual([own.home.sockets.length, own.signIn.textContent, [...store.held]], [1, "Sign in", []]);
+    assert.deepEqual([own.home.sockets.length, own.signIn.textContent, [...store.held]], [1, "", []]);
     own.end();
   }
 });
@@ -2372,14 +2388,14 @@ test("that the computer isn't its person's is said as what to sign is asked for,
   nobody(back);
   assert.deepEqual([back.doors(), ticks(back).map(({ checked }) => checked)], [[{ signed: "c2lnbmVk" }], [true]]);
   back.end();
-  // Once they are in it was used, for that sign-in alone. Ended by itself, over a reload too, that says by when it is there, and whoever signs in next says nothing unless they say it.
+  // Once they are in it was used, for that sign-in alone. Ended by itself, over a reload too, the page is the first page and says no reasons, and whoever signs in next says nothing unless they say it.
   (await document_({ store })).home.greet();
   const there = await document_({ store });
   there.home.greet();
   there.home.say({ t: "revoke", reason: "expired" });
   for (const kernel of [there, await document_({ store })]) {
     if (kernel !== there) nobody(kernel);
-    assert.equal((kernel.stage.elements[0] as FakeElement).elements[1]?.textContent, "Sign in again to continue. This happens after four hours on a computer that isn’t yours, a few minutes after CYFR is closed there, when the passkey is removed from your account, or when you sign this browser out on another device.");
+    assert.deepEqual((kernel.stage.elements[0] as FakeElement).elements.filter((made) => made.tagName === "h2" || made.tagName === "p").map((made) => made.textContent), ["", "Welcome to this CYFR", "You sign in with your account at accounts.example and come back here."]);
     assert.ok(!ticks(kernel)[0]?.checked);
     kernel.signIn.click();
     await settle();
@@ -2411,7 +2427,7 @@ test("what one person said of the computer counts for nobody after them: it goes
   const next = async (store: FakeStore, at: { page?: string; fragment?: string } = {}) => {
     const kernel = await document_({ store, ...at });
     if (!at.page) nobody(kernel);
-    const checked = Boolean(box(kernel).checked);
+    const checked = Boolean(box(kernel)?.checked);
     kernel.signIn.click();
     await settle();
     kernel.end();
@@ -2428,58 +2444,74 @@ test("what one person said of the computer counts for nobody after them: it goes
   assert.deepEqual([Boolean(box(leaves).checked), out.getItem("cyfr.borrowed")], [false, null]);
   leaves.end();
   assert.deepEqual(await next(out), [false, {}]);
-  // Somebody else's invitation, in the tab where the first went away.
-  const left = new FakeStore();
-  await says(left);
-  assert.deepEqual(await next(left), [true, { borrowed: true }]);
-  const invite = links.find(({ page }) => page === "/invite") as (typeof links)[number];
-  assert.deepEqual(await next(left, { page: invite.page, fragment: invite.word }), [false, {}]);
-  assert.deepEqual(await next(left), [false, {}]);
-  // It is of the very session that it was said for, and of no other that the tab has after it.
-  const other = new FakeStore();
-  other.setItem("cyfr.borrowed", "ses_of_before");
-  const inside = await document_({ store: other });
+  // Somebody else's invitation, or a setup link, in the tab where the first went away.
+  for (const { page, word } of links) {
+    const left = new FakeStore();
+    await says(left);
+    assert.deepEqual(await next(left), [true, { borrowed: true }]);
+    assert.deepEqual(await next(left, { page, fragment: word }), [false, {}], page);
+    assert.deepEqual(await next(left), [false, {}], page);
+  }
+  // Nor for whoever is signed out by itself after them.
+  const ended = new FakeStore();
+  await says(ended);
+  const inside = await document_({ store: ended });
   inside.home.greet();
   inside.home.say({ t: "revoke", reason: "expired" });
-  assert.match((inside.stage.elements[0] as FakeElement).elements[1]?.textContent ?? "", /after 14 days/);
+  assert.deepEqual([Boolean(box(inside).checked), ended.getItem("cyfr.borrowed")], [false, null]);
   inside.end();
 });
 
-test("whoever was signed out reads that, and not how a stranger comes in: over a reload too, until somebody signs in or is refused", async () => {
+test("whoever was signed out has the first page under a line that passes and says no reasons: over a reload too, until somebody signs in or is refused", async () => {
   const store = new FakeStore();
-  const says = (kernel: Awaited<ReturnType<typeof document_>>) => (kernel.stage.elements[0] as FakeElement).elements.slice(0, 2).map((made) => made.textContent);
-  const ended = ["You were signed out", "Sign in again to continue. This happens after 14 days, when the passkey is removed from your account, or when you sign this browser out on another device."];
-  const stranger = ["Sign in to this CYFR", "Its administrators invite people. Not a member yet? Ask one of them to invite you."];
+  // The line that passes, the title, and what stands under it.
+  const says = (kernel: Awaited<ReturnType<typeof document_>>) => {
+    const made = (kernel.stage.elements[0] as FakeElement).elements;
+    return [made.filter((one) => one.getAttribute("class") === "passing").map((one) => one.textContent), made.filter((one) => one.tagName === "h2" || (one.tagName === "p" && one.getAttribute("class") !== "passing")).map((one) => one.textContent)];
+  };
+  const page = ["Welcome to this CYFR", "You sign in with your account at accounts.example and come back here."];
   const never = await document_({ store });
   nobody(never);
-  assert.deepEqual(says(never), stranger);
+  assert.deepEqual(says(never), [[], page]);
   never.end();
+  // Signed out by itself: the page a stranger has, and the line says it once the page is there. It says it of every tab alike, and goes by itself.
   const first = await document_({ store });
   first.home.greet();
   first.home.say({ t: "revoke", reason: "ended" });
-  assert.deepEqual(says(first), ended);
+  assert.deepEqual(says(first), [[""], page]);
+  first.clock.advance(300);
+  assert.deepEqual(says(first), [["You were signed out."], page]);
+  // However often the page is drawn meanwhile, it passes once.
+  first.home.say({ t: "revoke", reason: "no_session" });
+  assert.deepEqual(says(first), [["You were signed out."], page]);
+  first.clock.advance(6_000);
+  assert.deepEqual(says(first), [[""], page]);
   first.end();
   const loaded = await document_({ store });
   nobody(loaded);
-  assert.deepEqual(says(loaded), ended);
+  loaded.clock.advance(300);
+  assert.deepEqual(says(loaded), [["You were signed out."], page]);
   loaded.end();
-  // By their own press nothing is made of it.
+  // By their own press it says that they are.
   const leaves = await document_({ store });
   leaves.home.greet();
   leaves.own.querySelectorAll("button").find((made) => made.textContent === "Sign out")?.click();
   await settle();
   leaves.home.say({ t: "revoke", reason: "ended" });
-  assert.deepEqual(says(leaves), ["You’re signed out", "Sign in again to continue."]);
+  leaves.clock.advance(300);
+  assert.deepEqual(says(leaves), [["You’re signed out."], page]);
   leaves.end();
-  // A link that is opened then says what the link does.
+  // A link that is opened then says what the link does, and nothing of who was here.
   const link = await document_({ store, page: "/invite", fragment: "K7Q2M" });
-  assert.notEqual(says(link)[0], "You’re signed out");
+  link.clock.advance(300);
+  assert.deepEqual(says(link)[0], []);
   link.end();
-  // And whoever signs in and is not let in is not told to do that again.
+  // And whoever signs in and is not let in reads that alone.
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "sign_in" }));
   const refused = await document_({ store, page: "/login", fragment: "c2lnbmVk", refuses: { class: "forbidden", reason: "not_admitted", message: "This CYFR doesn’t let this account in." } });
   nobody(refused);
-  assert.deepEqual([refused.status.textContent, says(refused)], ["This CYFR doesn’t let this account in.", stranger]);
+  refused.clock.advance(300);
+  assert.deepEqual([refused.status.textContent, says(refused)], ["This CYFR doesn’t let this account in.", [[], page]]);
   refused.end();
 });
 

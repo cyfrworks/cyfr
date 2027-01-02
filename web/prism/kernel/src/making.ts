@@ -15,7 +15,7 @@ import type { Outcome } from "./outcome.ts";
 import type { Draws } from "./signin.ts";
 import { refused } from "./wire/rejection.ts";
 import type { FromSurface, Making, Submission, Terms, Trouble } from "./wire/surface.ts";
-import { aqua, goesOn, leaves, moving, trouble } from "./yours.ts";
+import { WINDOW_FAILED, aqua, goesOn, leaves, moving, trouble } from "./yours.ts";
 
 type Act = Extract<Submission, { page: "making" }>["act"];
 type Step<Name extends Making["step"]> = Extract<Making, { step: Name }>;
@@ -30,6 +30,7 @@ const TOUCHES = { 2: "Two touches of your passkey finish it: one for the terms, 
 /** Why the last try to finish it came to nothing. */
 const NOT_FINISHED: Record<Exclude<NonNullable<Step<"finish">["why"]>, "no_passkey">, (accounts: string) => string> = {
   unknown_passkey: () => "That was another passkey.",
+  window_failed: () => `${WINDOW_FAILED}; try again.`,
   unreached: (accounts) => `Couldn’t reach ${accounts}.`,
   too_often: () => "Too many tries. Try again in a while.",
 };
@@ -62,7 +63,7 @@ let typed: { step: string; name: string; ticked: boolean } | undefined;
 /** What holds it up, in one sentence: the app goes on trying by itself. */
 function heldUp(held: Trouble, accounts: string): string {
   if ("unreached" in held) return `Couldn’t reach ${accounts}. Check that this computer is online.`;
-  if ("too_often" in held) return `Too many tries. It goes on ${held.too_often.until === undefined ? "in a while" : `at ${new Date(held.too_often.until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`}.`;
+  if ("too_often" in held) return `Too many tries. Try again ${held.too_often.until === undefined ? "in a while" : `at ${new Date(held.too_often.until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`}.`;
   if ("closed" in held) return `${accounts} takes nobody new right now.`;
   if ("full" in held) return `${accounts} has no room right now.`;
   return "This computer’s disk is full. Free some space and it goes on by itself.";
@@ -217,7 +218,8 @@ export function making<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
       }
       if (!(page.touches in TOUCHES) || (page.why !== undefined && !(page.why in NOT_FINISHED))) return false;
       const why = page.why === undefined ? "" : `${NOT_FINISHED[page.why](page.accounts)} `;
-      void form.ask(`Finish getting @${page.name}`, `${why}${TOUCHES[page.touches]}`, [], () => sends(mine, does({ go_on: {} })), { face: FACE, sends: "Continue", closes: "Close", onward: true, above, below: [quiet("Not you? ", key("Get a different @name", { another: {} }, "plain"))] });
+      // Where the system's window went wrong they have read what is left, and read only that it did.
+      void form.ask(`Finish getting @${page.name}`, page.why === "window_failed" ? why.trimEnd() : `${why}${TOUCHES[page.touches]}`, [], () => sends(mine, does({ go_on: {} })), { face: FACE, sends: "Continue", closes: "Close", onward: true, above, below: [quiet("Not you? ", key("Get a different @name", { another: {} }, "plain"))] });
       return true;
     }
     case "failed": {

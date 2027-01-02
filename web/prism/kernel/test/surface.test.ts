@@ -541,30 +541,43 @@ test("where the system asks for the passkey itself, each page says what it is fo
   const other = "Sign in there";
   const offers = "Is your passkey in your browser\\? Sign in there, then you come back here\\.";
   const pages = vectors.pages.map((it: Json) => it.page).filter((it: Json) => it.page === "sign_in" && (it.passkey || it.step === "passkey"));
-  for (const [nth, says, keys] of [
+  // Each page is known by its step and by what is of it alone.
+  const kind = (it: Json) => [it.step, it.why, it.yours === undefined ? undefined : "yours", it.first ? "first" : undefined, it.offered ? "offered" : undefined].filter(Boolean).join(" ");
+  const drawn: Record<string, [RegExp, string[]]> = {
     // The first page has two keys alone: the one that signs in, and the one for whoever has no account, which is made in the app where the system has a window for passkeys. The browser as another way to sign in is offered where somebody needs it, and not before. It is the same where the key that signs in leads to the page that asks for a CYFR.
-    [0, new RegExp(`^Welcome to CYFR${TAGLINE}Sign inGet your @name$`), ["Sign in", "Get your @name"]],
+    start: [new RegExp(`^Welcome to CYFR${TAGLINE}Sign inGet your @name$`), ["Sign in", "Get your @name"]],
     // Whoever made their account here and is not in by it yet is told that the name is theirs, in the place of what CYFR is, and is offered no other.
-    [1, /^Welcome to CYFR@ada is yours\. Sign in with your passkey\.Sign in$/, ["Sign in"]],
-    [2, new RegExp(`^Welcome to CYFR${TAGLINE}Sign inGet your @name$`), ["Sign in", "Get your @name"]],
-    [3, new RegExp(`^Welcome to CYFR${TAGLINE}Sign inGet your @nameSign in to add the CYFR from your link\\.$`), ["Sign in", "Get your @name"]],
+    "start yours": [/^Welcome to CYFR@ada is yours\. Sign in with your passkey\.Sign in$/, ["Sign in"]],
+    "start first": [new RegExp(`^Welcome to CYFR${TAGLINE}Sign inGet your @name$`), ["Sign in", "Get your @name"]],
+    "start offered": [new RegExp(`^Welcome to CYFR${TAGLINE}Sign inGet your @nameSign in to add the CYFR from your link\\.$`), ["Sign in", "Get your @name"]],
     // What the passkey is asked for is said as the system asks, once: one touch says who is there. Whose passkey is not this computer's to give signs in in their browser, and is told that they come back.
-    [4, new RegExp(`^Use your passkeyThis computer asks for your cyfr\\.run passkey\\.${offers}Cancel$`), [other, "Cancel"]],
-    [5, new RegExp(`^You aren’t signed inYour account doesn’t list that passkey.*Try another, or use your browser\\.Try again${offers}$`), ["Try again", other]],
-    // A passkey of no account is said in the words of the account's own page.
-    [6, new RegExp(`^You aren’t signed inThis passkey isn’t linked to an account\\. Use another passkey or your recovery code, or start over with “Get your @name” if you didn’t finish creating it\\.Try again${offers}$`), ["Try again", other]],
-    [7, new RegExp(`^You aren’t signed inThis computer has no keyring.*Try again@ada is yours\\. Sign in with your passkey\\.${offers}$`), ["Try again", other]],
-  ] as [number, RegExp, string[]][]) {
-    shows({ t: "page", page: pages[nth] }, null);
+    passkey: [new RegExp(`^Use your passkeyThis computer asks for your cyfr\\.run passkey\\.${offers}Cancel$`), [other, "Cancel"]],
+    // A sign-in that failed has the first page's ways under what went wrong: to try again, the key for whoever has no account, and the browser.
+    "failed unknown_passkey": [new RegExp(`^You aren’t signed inYour account doesn’t list that passkey.*Try another, or use your browser\\.Try againGet your @name${offers}$`), ["Try again", "Get your @name", other]],
+    // A passkey of no account: the sentence names the ways that the page has, and no other.
+    "failed no_such_account": [new RegExp(`^You aren’t signed inThat account doesn’t exist\\. Try another passkey, or get your @name\\.Try againGet your @name${offers}$`), ["Try again", "Get your @name", other]],
+    // The system's window went wrong, which says nothing of whether their passkey is there: nobody is told that it is gone, and the key says to try again.
+    "failed window_failed": [new RegExp(`^You aren’t signed inYour Mac’s window didn’t open\\. Your passkey may well be there\\.Try againGet your @name${offers}$`), ["Try again", "Get your @name", other]],
+    // Whoever made their account here is offered no other name.
+    "failed no_key yours": [new RegExp(`^You aren’t signed inThis computer has no keyring.*Try again@ada is yours\\. Sign in with your passkey\\.${offers}$`), ["Try again", other]],
+  };
+  // The host says that of its window on a Mac alone.
+  const failed = { page: "sign_in", step: "failed", why: "window_failed", passkey: true };
+  const seen = new Set<string>();
+  for (const page of [...pages, failed]) {
+    const [says, keys] = drawn[kind(page)] ?? [];
+    assert.ok(says && keys, kind(page));
+    seen.add(kind(page));
+    shows({ t: "page", page }, null);
     assert.match(form().textContent, says);
     assert.doesNotMatch(form().textContent, /Your browser opens/);
     assert.deepEqual(labels(), keys);
     // The system's own window lies over a page that asks for the passkey, which says so by that it begins at the top and has no face: every other has Aqua's over its title.
-    const step = pages[nth].step;
+    const step = page.step;
     assert.deepEqual([form().getAttribute("data-face"), form().getAttribute("data-under"), form().querySelectorAll("div").filter((made) => made.getAttribute("class") === "bust").length], ["signin", step === "passkey" ? "" : null, step === "passkey" ? 0 : 1], step);
     // Each way to the browser sends the same. One thing is begun at a time: the host tells the page anew for the next.
     for (const key of keys.filter((key) => key === other || key === "Get your @name")) {
-      const token = shows({ t: "page", page: pages[nth] }, null);
+      const token = shows({ t: "page", page }, null);
       button(key).click();
       await settle();
       // Whoever has no account makes it in the app there, and no browser opens for it.
@@ -574,7 +587,7 @@ test("where the system asks for the passkey itself, each page says what it is fo
       assert.match(form().textContent, /^Continue in your browserSign in at cyfr\.run, in your browser, then you come back here\./, key);
     }
   }
-  assert.equal(pages.length, 8);
+  assert.deepEqual([...seen].sort(), Object.keys(drawn).sort());
   // Where the system has no window for passkeys and the key that signs in opens no browser either, the account is made in the browser: the page that waits for it says so.
   const token = shows({ t: "page", page: { page: "sign_in", step: "start", accounts: "cyfr.run", first: true } }, null);
   button("Get your @name").click();
@@ -1112,7 +1125,7 @@ test("every step of an account that is made here is a page of the frame, by what
     working: /^Getting @ada…/,
     another: /^(@ada was just takenSomeone else got it a moment ago\.|Nobody gets @adminThat name is kept back\.) Your passkey and your recovery code still work\.@CancelUse this name$/,
     terms: /^The terms changedAccept them to get @ada\.Terms, version 2026-12-22-51d2361fOne account for each person\.CancelAccept$/,
-    finish: /^Finish getting @ada(.*(Two touches of your passkey finish it: one for the terms, one for your name\.|One touch of your passkey finishes it\.)ContinueNot you\? Get a different @name|Its passkey isn’t on this computer any more\. Start again with a new one; @ada is still free\.Start again)$/,
+    finish: /^Finish getting @ada(.*(Two touches of your passkey finish it: one for the terms, one for your name\.|One touch of your passkey finishes it\.)ContinueNot you\? Get a different @name|Your Mac’s window didn’t open\. Your passkey may well be there; try again\.ContinueNot you\? Get a different @name|Its passkey isn’t on this computer any more\. Start again with a new one; @ada is still free\.Start again)$/,
     failed: /^@ada isn’t yours yet.*CancelTry again(Make it in your browser)?$/,
   };
   for (const { why, page, taken } of steps) {
@@ -1135,8 +1148,8 @@ test("every step of an account that is made here is a page of the frame, by what
   };
   assert.match(held("the same where the account service does not answer"), /Couldn’t reach cyfr\.run\. Check that this computer is online\.Trying again…/);
   assert.match(held("the same where it takes nobody new"), /cyfr\.run takes nobody new right now\.Trying again…/);
-  assert.match(held("the same where it was asked too often, and until when"), /Too many tries\. It goes on at \d\d:\d\d\.Trying again…/);
-  assert.match(held("the same where it does not say until when"), /Too many tries\. It goes on in a while\.Trying again…/);
+  assert.match(held("the same where it was asked too often, and until when"), /Too many tries\. Try again at \d\d:\d\d\.Trying again…/);
+  assert.match(held("the same where it does not say until when"), /Too many tries\. Try again in a while\.Trying again…/);
   assert.match(held("the same where it has no room"), /cyfr\.run has no room right now\.Trying again…/);
   assert.match(held("the same where this computer's disk has none"), /This computer’s disk is full\. Free some space and it goes on by itself\.Trying again…/);
   assert.match(held("the same once another passkey signed"), /^Finish getting @adaThat was another passkey\. Two touches/);
@@ -1251,11 +1264,17 @@ test("a recovery code stands whole, its first word over its groups, is covered a
 });
 
 test("whoever stopped halfway is told how often their passkey is asked, and may begin anew under another name", async () => {
-  for (const [why, says] of [["one that was begun here and not finished", "Two touches of your passkey finish it: one for the terms, one for your name."], ["the same where the terms are accepted already", "One touch of your passkey finishes it."]] as const) {
+  const begun = (why: string) => vectors.pages.find((it: Json) => it.why === why).page;
+  for (const [page, says] of [
+    [begun("one that was begun here and not finished"), "Two touches of your passkey finish it: one for the terms, one for your name."],
+    [begun("the same where the terms are accepted already"), "One touch of your passkey finishes it."],
+    // Where the system's window went wrong they read that, and not that their passkey is gone: the ways on are the same, and nothing of theirs is let go of.
+    [{ ...begun("one that was begun here and not finished"), why: "window_failed" }, "Your Mac’s window didn’t open. Your passkey may well be there; try again."],
+  ] as const) {
     // Whoever leaves it keeps what was begun, and comes back to it.
     for (const [label, act] of [["Continue", { go_on: {} }], ["Get a different @name", { another: {} }], ["Escape", { cancel: {} }]] as const) {
       const { shows, button, form, answered, labels, wait } = surfaced();
-      const token = shows({ t: "page", page: vectors.pages.find((it: Json) => it.why === why).page }, null);
+      const token = shows({ t: "page", page }, null);
       assert.equal(form().textContent, `Finish getting @ada${says}ContinueNot you? Get a different @name`);
       assert.deepEqual(labels(), ["Continue", "Get a different @name"]);
       wait(GUARD_MS);
@@ -1335,7 +1354,8 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
     ["one that was told nothing of what they signed, since no passkey that their account lists did that", /passkeyYour account doesn’t list that passkey\. Try another\.CE.*55d8Let this computer inBackSigned in/],
     ["the same where their account's record could not be trusted", /passkeyYour account’s record couldn’t be verified, so nothing was sent\.CE.*55d8Let this computer inBackSigned in/],
     ["the same where that record is of a later release than this app", /passkeyUpdate this app to use this account here\.CE.*55d8Let this computer inBackSigned in/],
-    ["the same where there is no such account", /passkeyThis passkey isn’t linked to an account\. Use another passkey or your recovery code, or start over with “Get your @name” if you didn’t finish creating it\.CE.*55d8Let this computer inBackSigned in/],
+    // Only whoever is not signed in is told so: the first page has the key for it.
+    ["the same where there is no such account", /passkeyThat account doesn’t exist\. Go back and press Get your @name\.CE.*55d8Let this computer inBackSigned in/],
     ["one that no browser was opened for", /passkeyNo browser opened\. Set a default browser, then try again\.CE.*55d8Let this computer inBackSigned in/],
     ["one whose clock is too far from this device's", /passkeyThis computer’s clock may be wrong\. Set it, then try again\.CE.*55d8Let this computer inBackSigned in/],
     ["one whose person took too long", /passkeyThat took too long\. Try again\.CE.*55d8Let this computer inBackSigned in/],
@@ -1345,6 +1365,11 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
     shows({ t: "page", page: vectors.pages.find((it: Json) => it.why === why).page }, null);
     assert.match(form().textContent, says, why);
   }
+  // The system's window went wrong, which says nothing of whether their passkey is there: they read that, and the key asks again.
+  const wrong = structuredClone(vectors.pages.find((it: Json) => it.why === "the same where there is no such account").page);
+  for (const it of [wrong.adding, ...wrong.homes]) if (it.note?.waits?.passkey) it.note.waits.passkey = { failed: { why: "window_failed" } };
+  shows({ t: "page", page: wrong }, null);
+  assert.match(form().textContent, /passkeyYour Mac’s window didn’t open\. Your passkey may well be there; try again\.CE.*55d8Let this computer inBackSigned in/);
   // With CYFRs in the list, a page that goes to one leads back to them.
   const { page: list } = vectors.pages.find(({ page }: Json) => page.page === "homes") as { page: Extract<HostPage, { page: "homes" }> };
   token = shows({ t: "page", page: { ...list, adding: { home: "https://carol.example", name: "carol.example", note: { no_home: {} } } } }, null);

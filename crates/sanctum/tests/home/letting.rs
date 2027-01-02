@@ -375,6 +375,66 @@ async fn what_was_asked_is_open_no_longer_by_a_clock_that_is_put_back() {
     drop(home.confirms(&waits, &alice).await.unwrap());
 }
 
+/// An answer counts by when the home has read the account for it: where that takes longer
+/// than what was asked is open, it is too late, at a browser as for a device.
+#[tokio::test]
+async fn an_answer_that_is_too_late_once_its_account_is_read_lets_nobody_in() {
+    let home = home();
+    home.alice().await;
+    let waits = home.waits(&alice()).await;
+    let signed = alice().passkey_answers(&home.asked(&waits).await);
+    let (arrives, said) = home.says_answer(&waits, &signed).await;
+    home.clock.advance_ms(LIFETIME_MS);
+    arrives.cancel();
+    let refused = said.await.unwrap().err().unwrap();
+    assert_eq!(refused.reason.as_str(), "let_in_over");
+
+    let people = home.sanctum.people();
+    let asked = people.challenge(ORIGIN).await.unwrap();
+    let signed = sanctum::SignInAnswer {
+        signed: alice().passkey_signs(&asked.request),
+        origin: ORIGIN.to_owned(),
+        ingress: Ingress::Loopback,
+    };
+    let (arrives, said) = home
+        .reads_for(async move { people.sign_in(signed).await.err() })
+        .await;
+    home.clock.advance_ms(LIFETIME_MS);
+    arrives.cancel();
+    let refused = said.await.unwrap().unwrap();
+    assert_eq!(refused.reason.as_str(), "signature_refused");
+}
+
+/// What a passkey signed for is not done once it was taken off, also where the account
+/// lists it again: whoever had it may have signed. The session that another passkey
+/// opened goes on.
+#[tokio::test]
+async fn what_a_passkey_signed_is_not_done_once_it_was_taken_off_though_it_is_back() {
+    let other = alice().with_another_passkey();
+    for (log, is_done) in [
+        (other.log.clone(), true),
+        (other.without_its_passkey(), false),
+        (other.with_its_passkey_again(), false),
+    ] {
+        let home = home();
+        home.directory.serve(&other.identifier, other.log.clone());
+        let me = home.alice().await;
+        let args = a_key("OpenAI", "api_key", KEY, 1);
+        let card = asked(home.put(&me, raw(args.clone())).await);
+        answer(home.signs(&me, &other, card).await);
+        home.directory.serve(&other.identifier, log);
+        testing::follow_all(&home.sanctum).await;
+        home.seals();
+        let put = home.put(&me, with(card, args)).await;
+        if is_done {
+            drop(answer(put));
+        } else {
+            assert_ne!(asked(put), card, "it is asked about anew");
+        }
+        assert!(home.acts(&me).await);
+    }
+}
+
 /// Said twice at once, an answer lets in once.
 #[tokio::test]
 async fn an_answer_that_is_said_twice_at_once_lets_in_once() {
