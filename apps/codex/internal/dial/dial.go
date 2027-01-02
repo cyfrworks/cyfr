@@ -39,6 +39,7 @@ import (
 	"github.com/tailscale/tailcat"
 	"tailscale.com/net/netmon"
 	"tailscale.com/net/tshttpproxy"
+	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
 	"tailscale.com/util/eventbus"
@@ -500,7 +501,8 @@ func (d *Dialer) find(ctx context.Context, r relay) ([]netip.Addr, error) {
 
 // ready gives c the link's address with its relays where they are now, so that
 // the library looks no name up itself, and goes to no other address than one
-// that was looked at. A proxy looks a relay's name up for itself: where nobody
+// that was looked at. One that is not found is left out, and it is an error only
+// where none is left. A proxy looks a relay's name up for itself: where nobody
 // here knows it, the library has no address of it, and goes by the proxy alone.
 func (d *Dialer) ready(ctx context.Context, c *client) error {
 	c.readies.Lock()
@@ -512,11 +514,14 @@ func (d *Dialer) ready(ctx context.Context, c *client) error {
 	if err != nil {
 		return err
 	}
+	var gone []*tailcfg.DERPNode
+	var lost error
 	for i, it := range d.relays {
 		node := ci.Region[0].Nodes[i]
 		all, err := d.find(ctx, it)
 		if err != nil && !it.goesByProxy() {
-			return err
+			gone, lost = append(gone, node), errors.Join(lost, err)
+			continue
 		}
 		// "none" has the library ask for no address of that kind, where the
 		// link says nothing of it too.
@@ -528,6 +533,13 @@ func (d *Dialer) ready(ctx context.Context, c *client) error {
 				node.IPv6 = at.String()
 			}
 		}
+	}
+	if lost != nil {
+		if len(gone) == len(d.relays) {
+			return lost
+		}
+		at := ci.Region[0]
+		at.Nodes = slices.DeleteFunc(at.Nodes, func(node *tailcfg.DERPNode) bool { return slices.Contains(gone, node) })
 	}
 	c.Server = ci.Addr()
 	return nil

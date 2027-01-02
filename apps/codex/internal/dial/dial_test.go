@@ -337,6 +337,50 @@ func TestNoClientWatchesTheNetwork(t *testing.T) {
 	}
 }
 
+// A link may name more relays than one. One whose name nobody here knows is left
+// out, and it is gone by the others; only with none left is that what is said.
+func TestARelayThatIsNotFoundStopsNoOther(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	_, k := s.lets()
+	ci, err := tailcat.ParseAddr(s.link.Tailcat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	here := ci.Region[0].Nodes[0]
+	named := *here
+	named.Name, named.HostName, named.IPv4 = "", "gone.example", ""
+	lost, known := relay{name: "gone.example"}, relay{name: here.HostName, at: []netip.Addr{netip.MustParseAddr(here.IPv4)}}
+	for _, row := range []struct {
+		nodes  []*tailcfg.DERPNode
+		relays []relay
+		goes   bool
+	}{
+		{[]*tailcfg.DERPNode{&named, here}, []relay{lost, known}, true},
+		{[]*tailcfg.DERPNode{here, &named}, []relay{known, lost}, true},
+		{[]*tailcfg.DERPNode{&named, &named}, []relay{lost, lost}, false},
+	} {
+		ci.Region[0].Nodes = row.nodes
+		l := s.link
+		l.Tailcat = ci.Addr()
+		d, err := open(l, k, row.relays, logger.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.lookup = func(context.Context, string, string) ([]netip.Addr, error) { return nil, errors.New("no such host") }
+		conn, err := d.Dial(t.Context())
+		switch {
+		case row.goes && err != nil:
+			t.Errorf("by %d relays, one of them not found, it is told %v", len(row.relays), err)
+		case row.goes:
+			conn.Close()
+		case !errors.Is(err, ErrUnreached) || !strings.Contains(err.Error(), "no such host"):
+			t.Errorf("with none found it is told %v", err)
+		}
+		d.Close()
+	}
+}
+
 // A relay's port that takes a connection and says nothing shows nobody whether it
 // is the relay that is away or what is behind it: neither is blamed.
 func TestAnOpenPortIsNoRelayThatAnswers(t *testing.T) {
