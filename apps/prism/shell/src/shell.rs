@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::Duration;
 
 use prism_host::assets::DESK_CACHE_BYTES;
@@ -485,8 +485,10 @@ impl Shell {
     /// does this too.
     fn carry_all(&self) {
         while !held(&self.acts).is_empty() {
-            let Ok(_carrying) = self.carrying.try_lock() else {
-                return;
+            let _carrying = match self.carrying.try_lock() {
+                Ok(carrying) => carrying,
+                Err(TryLockError::Poisoned(carrying)) => carrying.into_inner(),
+                Err(TryLockError::WouldBlock) => return,
             };
             while let Some(next) = { held(&self.acts).pop_front() } {
                 match next {
