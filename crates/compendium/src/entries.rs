@@ -737,7 +737,7 @@ fn allowed_by(held: &Held, before: Option<&Activated>, versions: &[Listed]) -> O
         "Still counts: the version you use now is from the same maker."
     } else if versions.iter().any(is_known) {
         "No longer counts: the version you use now is not from the same makers. What you always \
-         allowed these makers' versions before counts again."
+         allowed for these makers' versions earlier counts again."
     } else {
         "No longer counts: the version you use now is not from the same makers. This one asks you \
          for everything."

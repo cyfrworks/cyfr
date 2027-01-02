@@ -472,7 +472,7 @@ pub(crate) fn hears(
 pub(crate) const ANOTHERS: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("installation_anothers"),
-    "In the CYFR app on this computer, this CYFR was added by somebody else. Add it there \
+    "In the CYFR app on this computer, this CYFR was added by someone else. Add it there \
      again as yourself.",
 );
 

@@ -85,24 +85,24 @@ const IN_ALREADY = `Already in a CYFR? On a computer that opens it, ${BY_SECURIT
 const LOOK_AGAIN = "Check the link, or copy it again.";
 /** What lets one in who is new is used up with the first of them, and nobody new is answered by the link then: nor is a new computer of somebody who is in. */
 const USED_UP = `Couldn’t connect. ${LOOK_AGAIN} If it’s right, the invitation may have been used.`;
-const USED_UP_MORE = `Check that this computer is online. If you are in that CYFR already, this new computer needs a link of its own. ${OWN_LINK} If you are new there, ask the person who invited you for a new link, or whether that CYFR is running.`;
+const USED_UP_MORE = `Check that this computer is online. If you’re a member there already, this computer needs its own link. ${OWN_LINK} If you’re new there, ask the person who invited you for a new link, or whether that CYFR is running.`;
 /** What to look at where nothing came by a link: nobody can tell whether it is this computer, what leads there or the CYFR. */
-const LOOK_AT = "Check that this computer is online and that CYFR is running. If both are,";
+const LOOK_AT = "Check that this computer is online and that CYFR is running. If so,";
 /** One that was copied as it was given leads nowhere all the same once that CYFR has another, or takes nobody new by it. */
 const NOT_BY_LINK = `${LOOK_AT} the link may have expired or been replaced. ${OWN_LINK}`;
-const NO_RELAY = "This computer can’t reach the service that link goes through. Check that it is online.";
+const NO_RELAY = "The service that link goes through can’t be reached. Check that this computer is online.";
 /** Of one that only its link leads to, and that has not let this computer in by its key: what it may be, and who can help. */
 const NO_PLACE = `${LOOK_AT} it may not know this computer. ${OWN_LINK}`;
 /** What the page of a CYFR that asks says where that CYFR had let this computer in before: it was removed there, or everything of its person's account was replaced, and the CYFR tells the two apart for nobody. */
-const NO_LONGER = "This computer no longer has access there.";
+const NO_LONGER = "This computer is no longer let in there.";
 /** A passkey of no account, as of one that its person began and did not finish. Where the page has the key for whoever has no account, the sentence names that way too, and no way that the page lacks. */
 export const NO_ACCOUNT = { alone: "That account doesn’t exist. Try another passkey.", orNew: "That account doesn’t exist. Try another passkey, or get your @name." } as const;
 /** The system's window for a passkey went wrong: that says nothing of whether theirs is there, so nobody is told that it is gone. Only a Mac says it. */
-export const WINDOW_FAILED = "Your Mac’s window didn’t open. Your passkey may well be there";
+export const WINDOW_FAILED = "Your Mac’s passkey window didn’t open. Your passkey may still be there";
 /** Why what a passkey signed was not told to its CYFR: it does not hold by its account's record, or the system's window went wrong. */
 const UNHELD: Record<Unheld, string> = {
   unknown_passkey: "Your account doesn’t list that passkey. Try another.",
-  not_trusted: "Your account’s record couldn’t be verified, so nothing was sent.",
+  not_trusted: "Your account couldn’t be verified, so nothing was sent.",
   account_newer: "Update this app to use this account here.",
   no_such_account: NO_ACCOUNT.alone,
   window_failed: `${WINDOW_FAILED}; try again.`,
@@ -132,7 +132,7 @@ function passkeyOf(note: Note, waiting: string): Pick<Said, "says" | "more" | "t
   const { says: why, passkey } = "waits" in note ? note.waits : { says: undefined, passkey: undefined };
   if (passkey && "opened" in passkey) return { says: passkey.opened.instead ? "This computer gave this app no passkey. Confirm in your browser, and it opens here automatically." : "Confirm in your browser. It opens here automatically." };
   if (passkey && "pressed" in passkey) return { says: "Waiting for its answer." };
-  if (passkey && "signed" in passkey) return passkey.signed.held_up ? { says: "Confirmed with your passkey. Your account’s record can’t be read yet.", tries: true } : { says: "Confirmed with your passkey. Waiting for its answer." };
+  if (passkey && "signed" in passkey) return passkey.signed.held_up ? { says: "Confirmed with your passkey. Your account can’t be read yet.", tries: true } : { says: "Confirmed with your passkey. Waiting for its answer." };
   if (passkey && "failed" in passkey) return { says: UNHELD[passkey.failed.why] };
   if (passkey && "no_browser" in passkey) return { says: NO_BROWSER };
   if (passkey && "clock" in passkey) return { says: "This computer’s clock may be wrong. Set it, then try again." };
@@ -414,7 +414,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     const said = going?.note && (byLink ? ofLinked(going.note, isHere, going.invited) : ofAdding(going.note, hostOf(home), home, isHere));
     const back = (going || page.adds || page.offered) && page.homes.length > 0 ? [key("Your CYFRs", { stop: {} }, "plain")] : [];
     // Where this computer knows nobody the CYFR is asked for first: what their passkey signs for it says who they are. Whoever has none signs in by the passkey alone.
-    const asks: [title: string, sentence: string] = page.first ? ["Where’s your CYFR?", "Paste its address or the link you were given."] : ["Add a CYFR", "Paste the link you were given."];
+    const asks: [title: string, sentence: string] = [page.first ? "Where’s your CYFR?" : "Add a CYFR", "Paste its address or the link you were given."];
     const way = page.first ? el("p", { class: "ways alone" }, key("Sign in without one", { sign_in: {} }, "plain")) : ways;
     // Whoever has their name since just now hears so once, over the page that adds their first CYFR.
     const over = [...(page.named ? [passing("Your @name is ready.")] : []), aqua()];

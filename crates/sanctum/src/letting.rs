@@ -47,8 +47,8 @@ const TOLD_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 const NOT_EXPECTED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("device_not_expected"),
-    "This CYFR doesn't expect another computer of yours right now. Press Add another computer \
-     there, and try again.",
+    "To add a computer here, open Security on one that already opens this CYFR and press Add \
+     another computer, or ask an administrator. Then try again.",
 );
 
 impl Devices {

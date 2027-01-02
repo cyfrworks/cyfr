@@ -128,7 +128,7 @@ const MOST_SIGN_INS = 64;
 const OPENED_BY: Record<string, string> = { you: "You", administrator: "An administrator", server: "Someone on this CYFR’s server" };
 /** That the door stands open, as the home tells `expected` of it, while it does: one line, in the same place whoever opens it again. */
 function opened(expected: unknown, callsOff: HTMLElement): HTMLElement[] {
-  if (expected === undefined) return [el("p", {}, "Whether a link for a new computer works couldn’t be read.")];
+  if (expected === undefined) return [el("p", {}, "Links for a new computer couldn’t be read.")];
   if (!isObject(expected)) return [];
   const until = new Date(Number(expected.until)).toLocaleTimeString(undefined, { timeStyle: "short" });
   return [el("div", { class: "row" }, el("p", {}, `${OPENED_BY[String(expected.by)] ?? "Someone"} made a link for a new computer of yours. It works until ${until}.`), callsOff)];

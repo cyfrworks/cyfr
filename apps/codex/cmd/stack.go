@@ -60,7 +60,7 @@ const (
 	restoreSuspends  = "credentials, connected chats and scripts, schedules, webhooks and feeds are suspended until each person presses Use again for their own, under Settings → Security"
 	restoreLoses     = "Afterwards everyone signs in again. Shares and Always allow answers are gone, and " + restoreSuspends + "."
 	restoreAdmits    = "Someone you removed after the backup was made can sign in again"
-	restoreNext      = "Once CYFR runs, everyone signs in again. While it cannot reach the account service, nobody can from another computer. Each device waits until its person confirms it with their passkey. " +
+	restoreNext      = "Once CYFR runs, everyone signs in again. While it cannot reach the account service, nobody can from another computer. Each device waits until its owner confirms it with their passkey. " +
 		"The " + restoreSuspends + ". " + restoreAdmits + ": remove them again."
 )
 

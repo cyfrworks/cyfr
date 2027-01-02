@@ -63,19 +63,16 @@ impl Makes {
 /// What a page that sent something hears where nothing came of it, by the name of why.
 fn not_done(why: &'static str) -> GateRejection {
     let (class, message) = match why {
-        "name_taken" => (Class::Conflict, "Somebody has that name. Choose another."),
+        "name_taken" => (Class::Conflict, "That name is taken. Choose another."),
         "name_none" => (
             Class::InvalidArgument,
-            "A name has small letters and numbers, with single hyphens between them: 39 at most.",
+            "Use lowercase letters, digits and single hyphens, 39 at most.",
         ),
-        "terms_newer" => (Class::Conflict, "The terms have changed. Read them again."),
-        "too_often" => (
-            Class::RateLimited,
-            "That was asked too often. Try again in a while.",
-        ),
+        "terms_newer" => (Class::Conflict, "The terms changed. Read them again."),
+        "too_often" => (Class::RateLimited, "Too many tries. Try again in a while."),
         _ => (
             Class::Unavailable,
-            "The account service doesn’t answer. Try again.",
+            "Couldn’t reach the account service. Try again.",
         ),
     };
     refused(class, why, message)

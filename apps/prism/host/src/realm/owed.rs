@@ -510,11 +510,11 @@ fn not_removed(why: HolderError, is_all_here: bool) -> GateRejection {
         }
         (_, true) => {
             "This app’s key couldn’t be deleted here, so nothing was removed. To shut this \
-             computer out all the same, remove it under Security in each of your CYFRs."
+             computer out anyway, remove it under Security in each of your CYFRs."
         }
         (_, false) => {
-            "This app’s key couldn’t be deleted here. To shut this computer out all the \
-             same, remove it under Security in each of your CYFRs."
+            "This app’s key couldn’t be deleted here. To shut this computer out \
+             anyway, remove it under Security in each of your CYFRs."
         }
     };
     refused(Class::Unavailable, reason, message)

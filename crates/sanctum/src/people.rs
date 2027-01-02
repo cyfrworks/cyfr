@@ -183,7 +183,7 @@ pub(crate) const ASKED_ANEW: Refusal = Refusal::new(
 const UNFOLLOWED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("account_unfollowed"),
-    "This account can't be used here: its list of keys couldn't be verified.",
+    "This account can't be used here: it couldn't be verified.",
 );
 /// An account whose log has a kind of entry that this release knows none of.
 const NEWER: Refusal = Refusal::new(
@@ -243,7 +243,7 @@ const NOT_AN_ADDRESS: Refusal = Refusal::new(
 const DIRECTORY_UNREAD: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("directory_unread"),
-    "Your account's keys couldn't be read right now. Try again in a moment.",
+    "Your account couldn't be read right now. Try again in a moment.",
 );
 /// Said after a restore to whoever comes from elsewhere until the home has read
 /// their account since.

@@ -493,11 +493,11 @@ An administrator presses **Invite someone** at the end of **Settings → Securit
 - With a domain or a proxy it opens in any browser. With the private link it is a page at [cyfr.run](https://cyfr.run) that opens the CYFR app, or says where to get it. With Tailscale alone it opens only for people in your network there, and with none of these, for nobody: run `cyfr access` first.
 - **Settings → People** lists the invitations nobody has used yet. To take one back, press **Cancel this invitation** beside it. If the person who made it is no longer an administrator, or CYFR is restored from a backup, the link no longer works.
 
-A new member signs in with their own `@name` and has an athanor of their own. A sign-in lasts 14 days, also when you close the browser. On a computer that isn't yours, tick **This isn't my computer** as you sign in: then it ends about ten minutes after its last page closes, and after four hours at the latest. In **Settings → People**, beside each member, an administrator finds **Make an administrator** and **Remove from this CYFR**. To allow someone again who was removed or blocked, an administrator presses **Allow someone again** at the end of **Settings → Security**. Removing someone signs them out everywhere, takes them out of every shared thread, closes their one-to-one threads for both, stops their schedules and shares, and permanently ends what others shared with them by name. Their threads, files, memory and credentials stay sealed until they are allowed again, and can be erased, unread, after 30 days. A CYFR always keeps one administrator.
+A new member signs in with their own `@name` and has an athanor of their own. A sign-in lasts 14 days, also when you close the browser. On a computer that isn't yours, tick **This isn't my computer** as you sign in: then it ends about ten minutes after its last page closes, and after four hours at the latest. In **Settings → People**, beside each member, an administrator finds **Make an administrator** and **Remove from this CYFR**. To allow someone again who was removed or blocked, an administrator presses **Allow someone again** at the end of **Settings → Security**. Removing someone signs them out everywhere, takes them out of every shared thread, closes their one-to-one threads for both, stops their schedules and shares, and permanently ends what others shared with them by name. Their threads, files, memory and credentials stay locked until they are allowed again, and can be erased, unread, after 30 days. A CYFR always keeps one administrator.
 
 ## If a computer is lost or stolen
 
-**You have it back, but somebody may have looked?**
+**You have it back, but someone may have looked?**
 
 1. [Use your recovery code](https://cyfr.run/account/recover), press **Replace everything**, and again where it asks. It ends every passkey, recovery code and publishing key of your account, and signs out every browser and computer of yours at every CYFR, usually within five minutes.
 2. Save the new code, and **Add a passkey**.
@@ -505,7 +505,7 @@ A new member signs in with their own `@name` and has an athanor of their own. A 
 
 Then see *Was it unlocked?* below.
 
-A computer that you removed comes back when you confirm on it with your passkey, over the private link too. Nobody has to help you. You need somebody only if your one computer is gone or was wiped, and your CYFR has nothing but its private link: then do as in step 3 below.
+A computer that you removed comes back once you confirm on it with your passkey, over the private link too. You need someone's help only if your one computer is gone or was wiped, and your CYFR has nothing but its private link: then do as in step 3 below.
 
 **All you have is a new computer and your recovery code?** Nothing here needs a CYFR you are signed in to.
 
@@ -528,7 +528,7 @@ Browsers that used the old passkey have to sign in again. So do the computers it
 
 **Was it unlocked?** Some things keep running after all this. Look through **Always allowed** in **Settings → Security**, the chats and scripts in **Settings → Chats**, and the schedules in **Automation**. An administrator also looks at the unused invitations in **Settings → People**.
 
-**Can't do any of this now?** An administrator can remove you from the CYFR at once, and the thief with you: in **Settings → People**, by **Remove from this CYFR** beside your name. That stops your schedules, ends your shares and what others shared with you by name, and takes you out of shared threads. Your threads, files, memory and credentials stay sealed until they allow you again.
+**Can't do any of this now?** An administrator can remove you from the CYFR at once, and the thief with you: in **Settings → People**, by **Remove from this CYFR** beside your name. That stops your schedules, ends your shares and what others shared with you by name, and takes you out of shared threads. Your threads, files, memory and credentials stay locked until they allow you again.
 
 **Did your CYFR itself run on it?** Then the person who has it may have everything in it. Revoke its credentials where you got them.
 
@@ -619,7 +619,7 @@ cyfr restore 20261016T120000Z      # restores one
 
 A restore replaces all that CYFR holds now, on the release the backup was made on. It needs free space on the disk holding CYFR's folder for the backup's size plus about 5%, and checks a copy of the backup before it replaces anything. If CYFR's folder holds a `Caddyfile`, `.env.locus`, or Compose override that the backup lacks, move that file aside first or the restore is refused (restoring the same folder from an update's backup removes an unchanged release `Caddyfile` that the update added when there was none). At a terminal it asks you to type the name of CYFR's folder first. If `cyfr up` says a restore was interrupted, run the same `cyfr restore` command again. After a restore, nothing runs for anyone by itself:
 
-- everyone has to sign in again, and shares and **Always allow** answers are gone. Each device waits until its person confirms it with their passkey;
+- everyone has to sign in again, and shares and **Always allow** answers are gone. Each device waits until its owner confirms it with their passkey;
 - credentials, connected chats and scripts, schedules, webhooks and feeds are suspended until each person presses **Use again** for their own under **Settings → Security**;
 - someone you removed after the backup was made can sign in again. Remove them again;
 - a program's sign-in works as it did when the backup was made.

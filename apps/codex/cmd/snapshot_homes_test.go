@@ -249,7 +249,7 @@ func longScenario(t *testing.T, home string, late bool) (*updateScenario, string
 
 // tooLong is the refusal of folders holding a name no restore can write
 // back, the person named by the keeper's record.
-const tooLong = `the programs' folders hold a path that is too long to be restored, in the programs' folder of athanor "athanor-of-the-person". Remove that path, or have its person open Settings → Programs, press Settings on the program's row, then Its folder and Empty its folder. That deletes everything in the folder, the installed program included. Then run 'cyfr %s' again`
+const tooLong = `the programs' folders hold a path that is too long to be restored, in the programs' folder of athanor "athanor-of-the-person". Remove that path, or have its owner open Settings → Programs, press Settings on the program's row, then Its folder and Empty its folder. That deletes everything in the folder, the installed program included. Then run 'cyfr %s' again`
 
 // noPartialSnapshot fails if any snapshot folder is there.
 func (s *updateScenario) noPartialSnapshot() {
