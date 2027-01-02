@@ -379,7 +379,7 @@ async function slice() {
     const dialog = document.querySelector("dialog.system");
     dialog.scrollTop = dialog.scrollHeight;
   });
-  await page.waitFor(KERNEL, "the card read", () => document.querySelector("dialog.system .more").textContent === "");
+  await page.waitFor(KERNEL, "the card read", () => !document.querySelector("dialog.system").hasAttribute("data-unread"));
   assert.equal((await page.call(KERNEL, opened)).answers, 4, "the answers are in view at its end as at its beginning");
   await pressOnceFree("dialog.system button", "Allow once");
   assert.equal(await within(long, "the card's answer at the home"), "allow_once");
