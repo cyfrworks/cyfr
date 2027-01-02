@@ -74,6 +74,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "web/prism/kernel/test/",
             "web/prism/shared/",
             "scripts/rings.sh",
+            "tests/browser/launch.mjs",
         ],
     ),
     (
@@ -304,6 +305,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "scripts/prepare-home.sh",
             "scripts/stack-files",
             "scripts/stack-smoke.sh",
+            "tests/browser/launch.mjs",
             // What the image is to hold, and what holds it to that.
             "seed/aqua/",
             "seed/entries/",
@@ -379,6 +381,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "tests/wasm/probe/",
             "tests/wasm/question_probe/",
             "tests/browser/account.mjs",
+            "tests/browser/launch.mjs",
             "tests/browser/lib.mjs",
             "tests/browser/device.mjs",
             "crates/sanctum/src/cards*",
@@ -974,6 +977,10 @@ mod tests {
             ("tests/chat-proof/bridges.mjs", "card chat"),
             ("tests/browser/account.mjs", "card consent harness homes"),
             ("tests/browser/lib.mjs", "card consent harness homes"),
+            (
+                "tests/browser/launch.mjs",
+                "card consent harness homes prism-rings stack",
+            ),
             ("contracts/authority.json", "card chat"),
             ("tests/teller-proof/registry.mjs", "card teller"),
             (

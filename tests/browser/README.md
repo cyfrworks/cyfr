@@ -9,6 +9,7 @@ Chromium, Firefox and WebKit.
 |---|---|
 | `harness.sh` | the shell's side, sourced after `release.sh`: homes on hostnames, the run's certificate authority, signing in, a proof's asks, and the container the browsers are in |
 | `lib.mjs` | the browsers' side, which a proof imports as `../browser/lib.mjs`: the proxy, launching a browser, the harness's own pages, asks and redaction |
+| `launch.mjs` | how each browser is started, by the proofs here, by Prism's and by the stack's |
 | `account.mjs` | the account's pages, driven as a person drives them, and a home's doors |
 | `device.mjs` | a device, as a client of a home's device channel |
 | `session.mjs` | one sign-in in a browser, for `browser_sign_in` |
@@ -183,6 +184,9 @@ knows of them.
 ```bash
 scripts/heavy-check.sh -- tests/browser/run.sh
 ```
+
+The `consent` suite of `.github/workflows/suites.yml` runs it, on the image's
+programs, with the proofs of accounts and devices.
 
 It starts two homes that ask one directory: `https://cyfr.test`, which nobody
 was put in, and `https://other.test`, which `cyfr-fixture` wrote.

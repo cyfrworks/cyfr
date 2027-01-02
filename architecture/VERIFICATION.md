@@ -105,7 +105,7 @@ Every wire format shared across languages is pinned by a single vector file unde
 
 Real-stack proofs assert observable behavior against the shipped `cyfrd`, `cyfr-teller`, `cyfr-hostd`, `cyfr-link`, and Locus container images, the headless `cyfr` CLI, and the packaged Prism app *(Not built yet)*. Proof families cover:
 
-- **Identity, consent, sharing, and files:** `identity-proof`, `handle-proof` and `publish-proof` (host nightly), `join-proof`, `pairing-proof`, `approval-proof`, `share-proof`, `file-offer-proof`.
+- **Identity, consent, sharing, and files:** `identity-proof`, `handle-proof` and `publish-proof` (host nightly), `join-proof`, `pairing-proof`, `approval-proof`, `share-proof`, `file-offer-proof`, and `tests/browser/run.sh` (the account's own pages, and what each browser does with the cookies of two homes).
 - **Locus, stack, and hosting:** `locus-runtime-image`, `locus-backends-image`, `builder-image`, `compose-proof`, `link-proof`, `tailnet-real`, `proxy-hsts`, `release-boot` (incl. `enterprise.sh` and `enterprise-image.sh`), `multi-home-smoke` (two homes under one `cyfr-hostd`), headless clean-Ubuntu server install/setup (`install-screen-proof` server half), `update-proof` (which first opens, on this tree, the database that the last published release archived, by a digest signed for its tag, and refuses a tree that changed a migration which shipped).
 - **Client and canvas:** `scripts/stack-smoke.sh --browsers` (starts the built `cyfr` container image via Compose and connects Chromium, Firefox, and WebKit to it); `multi-home-smoke` via the `tests/browser/` harness (two homes under the hosting machine's image that `HOSTED_IMAGE` names, or one made here on the home's); `slice-proof` (taking `cyfrd`, `cyfr-teller`, Prism, and the seed out of `RELEASE_BOOT_IMAGE`, or building them on the host without one, and mounting them with Locus into `node:22-slim` containers, driven by Chrome through a live canvas form and restart); and `scripts/rings.sh` (Prism's ring isolation in Chromium, Firefox, and WebKit against a stub home). `prism-app-proof` (the desktop app's package on Linux, a Mac, and Windows; a pull request runs it on Linux, and `desktop.yml` on each system's package before a release has it). `trusted-path-proof`, `engine-proof`, and a dedicated multi-user canvas proof are *(Not built yet)*.
 - **Control-plane isolation and multi-surface security:**
@@ -170,6 +170,7 @@ Fast static checks bundled in `workspace-check` (alongside `contracts-gen`) enfo
 | User vocabulary | Prohibited internal terms appear in user-facing text (`scripts/ci/vocabulary.sh`) |
 | License separation | Any Apache-licensed component depends on `enterprise/` (`scripts/ci/license-boundary.py`) |
 | Documentation links | Any broken relative link or section reference across official docs |
+| Proofs that run | A proof in `tests/` is reached by no workflow and by no `nightly` row of `scripts/stages.tsv`, and does not say in its first lines that it is run by hand |
 
 Every check carries a planted violation test proving it actually fails on bad input, and errors out if zero files were scanned. Allowlists are widened only by explicit decision.
 

@@ -136,7 +136,7 @@ func (c *Conn) account(version string, stop <-chan struct{}) (Account, error) {
 }
 
 func (c *Conn) status(id string, cancel <-chan struct{}) *Event {
-	stop, done := within(orDefault(c.StatusWait, StatusWait), cancel)
+	stop, done := Within(orDefault(c.StatusWait, StatusWait), cancel)
 	defer done()
 	version, program := c.readVersion(stop)
 	e := NewEvent("status").Set("id", id).Set("program", program).SetOptional("version", version).Set("offers", c.offered(program))

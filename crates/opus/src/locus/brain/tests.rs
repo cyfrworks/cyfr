@@ -62,6 +62,7 @@ fn every_section_is_read() {
         "version_wait_ms",
         "update_wait_ms",
         "status_wait_ms",
+        "models_wait_ms",
         "config",
         "counts",
         "accountings",
@@ -115,6 +116,7 @@ fn the_bounds_are_the_vectors() {
     assert_eq!(bound("version_wait_ms"), VERSION_WAIT_MS);
     assert_eq!(bound("update_wait_ms"), UPDATE_WAIT_MS);
     assert_eq!(bound("status_wait_ms"), STATUS_WAIT_MS);
+    assert_eq!(bound("models_wait_ms"), MODELS_WAIT_MS);
     assert_eq!(text(wire.section("sign_in_word")), SIGN_IN_WORD);
     let id = Id::new("u").unwrap();
     let within = |command: Command| command.answered_within_ms();
@@ -125,7 +127,7 @@ fn the_bounds_are_the_vectors() {
     assert_eq!(within(Command::Status(query())), Some(STATUS_WAIT_MS));
     let update = 2 * VERSION_WAIT_MS + UPDATE_WAIT_MS;
     assert_eq!(within(Command::Update(id.clone())), Some(update));
-    assert_eq!(within(Command::Models(query())), None);
+    assert_eq!(within(Command::Models(query())), Some(MODELS_WAIT_MS));
     assert_eq!(bytes("max_path_bytes"), relay::MAX_PATH_BYTES);
     assert_eq!(bytes("max_headers"), relay::MAX_HEADERS);
     assert_eq!(bytes("max_headers_bytes"), relay::MAX_HEADERS_BYTES);

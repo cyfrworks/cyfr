@@ -805,18 +805,21 @@ guest_forward() {
 home_answers() { guest_ssh "curl -sf --max-time 5 $HOME_AT/ | grep -q '/_k/[0-9a-f]*\.js'"; }
 
 # home_runs [RECORD]: whether the services that run are those of a home reached
-# from this computer alone, with no link, within a minute, named in
-# GUEST_DIR/RECORD (runs.txt): the teller ends and starts again when it has had
-# nothing to do.
+# from this computer alone, with no link, and Locus and its guard say that they are
+# well, within a minute: the teller ends and starts again when it has had nothing to
+# do, and a container that ends and starts over and over runs too. Where not,
+# GUEST_DIR/RECORD (runs.txt) says what ran and what was well.
 home_runs() {
   guest_root_out "project=\$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' /home/proof/cyfr/.env 2>/dev/null || true)
     project=\${project:-cyfr}
     for n in \$(seq 1 30); do
       runs=\$(docker ps --filter \"label=com.docker.compose.project=\$project\" --format '{{.Label \"com.docker.compose.service\"}}' | sort | paste -sd ' ')
-      [ \"\$runs\" != 'cyfrd locus locus-guard teller' ] || exit 0
+      well=\$(docker ps --filter \"label=com.docker.compose.project=\$project\" --filter health=healthy --format '{{.Label \"com.docker.compose.service\"}}' | sort | paste -sd ' ')
+      [ \"\$runs, \$well\" != 'cyfrd locus locus-guard teller, locus locus-guard' ] || exit 0
       sleep 2
     done
-    echo \"\$runs\"
+    echo \"runs: \$runs\"
+    echo \"well: \$well\"
     exit 1" >"$GUEST_DIR/${1:-runs.txt}"
 }
 
@@ -845,6 +848,16 @@ token_in_no_file() {
       case "$(ps -eo args)" in *"$token"*) echo "an argument holds it"; exit 1 ;; esac
       printf "%s\n" "$token" | grep -rlF -f - /home/proof/cyfr
       [ "${PIPESTATUS[1]}" = 1 ]')" >"$GUEST_DIR/$1" 2>>"$GUEST_DIR/root.txt"
+}
+
+# keys_with_the_teller_alone RECORD: whether the keys to the home's data, which
+# its teller has in data/teller/keyring.json, each 32 bytes in base64url, are in no
+# other file of CYFR's folder, read as root. GUEST_DIR/RECORD names every file that
+# holds one.
+keys_with_the_teller_alone() {
+  guest_root_out 'cd /home/proof/cyfr && keys=$(grep -oE "\"[A-Za-z0-9_-]{43}\"" data/teller/keyring.json | tr -d "\"") && [ -n "$keys" ] &&
+    printf "%s\n" "$keys" | grep -rlF -f - .' >"$GUEST_DIR/$1"
+  [ "$(cat "$GUEST_DIR/$1")" = ./data/teller/keyring.json ]
 }
 
 # What an uninstall is to leave as it is, read as root: CYFR's folder and each

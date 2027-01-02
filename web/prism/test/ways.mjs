@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { browser, click, proof, says } from "./browser.mjs";
-import { APP, CARD, GUARD_MS, person, say } from "./person.mjs";
+import { APP, CARD, person, say } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 const CARD_TITLE = "Send your OpenAI key?";
@@ -65,7 +65,7 @@ await proof(async (keep) => {
   const NAME = `${new URL(home.origin).host}, your CYFRs`;
   const page = keep(await browser({ flags: ["--enable-unsafe-swiftshader"] }));
   await page.devtools("Page.addScriptToEvaluateOnNewDocument", { source: `if (top === self) (${barless})();` });
-  const { sign } = person(page, KERNEL);
+  const { sign, pressOnceFree } = person(page, KERNEL);
   const shoot = async (name, of = page) => {
     if (!pictures) return;
     for (const scheme of ["light", "dark"]) {
@@ -117,8 +117,7 @@ await proof(async (keep) => {
       key.click();
     }, label);
     await asks(true);
-    await sleep(GUARD_MS + 50);
-    await page.call(KERNEL, click, "header aside button", "Choose");
+    await pressOnceFree("header aside button", "Choose");
     await page.waitFor(KERNEL, "the window of files", () => document.querySelector("body > input[type=file]") !== null);
   };
   /** The files `paths` are chosen in the system's window, or it is put away. */
@@ -172,8 +171,7 @@ await proof(async (keep) => {
   const before = await page.call(APP, rail);
   await page.call(APP, say, "What is the weather?");
   await page.waitFor(KERNEL, "the card", says, CARD, CARD_TITLE);
-  await sleep(GUARD_MS);
-  await page.call(KERNEL, click, "dialog.system button", "Later");
+  await pressOnceFree("dialog.system button", "Later");
   await page.waitFor(APP, "the card that waits", () => document.querySelector(".host-waits")?.checkVisibility());
   assert.equal(await page.call(APP, rail), before, "no page's button moves as a card comes to wait");
   for (const [width, height] of SIZES) {
@@ -189,13 +187,11 @@ await proof(async (keep) => {
     waits.click();
   });
   await page.waitFor(KERNEL, "the card, asked again", says, CARD, CARD_TITLE);
-  await sleep(GUARD_MS + 100);
-  await page.call(KERNEL, click, "dialog.system button", "Later");
+  await pressOnceFree("dialog.system button", "Later");
   await page.waitFor(APP, "the keyboard back at what was pressed", () => document.activeElement === document.querySelector(".host-waits"));
   await page.call(APP, () => document.querySelector(".host-waits").click());
   await page.waitFor(KERNEL, "the card, once more", says, CARD, CARD_TITLE);
-  await sleep(GUARD_MS + 100);
-  await page.call(KERNEL, click, "dialog.system button", "Deny");
+  await pressOnceFree("dialog.system button", "Deny");
   await page.waitFor(APP, "no card waiting", () => !document.querySelector(".host-waits").checkVisibility());
   await page.waitFor(APP, "the page to have the keyboard", () => document.activeElement === document.querySelector("main.page"));
   step("a card that was set aside is counted in the strip, moves none of the pages' buttons, and is asked again from there, and the page has the keyboard once it was answered");
@@ -215,7 +211,7 @@ await proof(async (keep) => {
   assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".cv-world-failed button")].filter((made) => made.checkVisibility()).map((made) => made.textContent)), ["Try 3D again", "Open in your browser", "Back to Studio"]);
   await page.call(APP, click, ".cv-world-failed button", "Open in your browser");
   const { host: its } = new URL(home.origin);
-  await page.waitFor(KERNEL, "the host's question", (host) => document.querySelector("header aside").textContent.includes(`Open ${host} in a new tab?`), its);
+  await page.waitFor(KERNEL, "the host's question", (host) => !document.querySelector("header aside").hidden && document.querySelector("header aside").textContent.includes(`Open ${host} in a new tab?`), its);
   await page.call(KERNEL, click, "header aside button", "Cancel");
   step("what is drawn too slowly here is opened in the person's browser from where it stands");
 
@@ -223,13 +219,13 @@ await proof(async (keep) => {
   const LENT = "It has no key for api.openai.com, the address of its model. “Studio’s model”, which @bob shares with you, is for models.studio.test. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
   /** What stands first in the CYFR at `host`, to each. */
   const FIRST = (host) => ({
-    runs: ["Welcome, @me.", "A secure alchemy lab for your circle — human and agent", "Add an API key so your Aqua can reply, or choose another model under Your Aqua.", ["Add a credential", "Open Your Aqua"]],
-    guest: ["Welcome, @me.", `This is ${host}. @bob invited you.`, "Your Aqua needs an API key to reply. Ask @bob for one, or add your own.", ["Ask @bob for one", "Add a credential"]],
-    lent: ["Welcome, @me.", `This is ${host}. @bob invited you.`, `${LENT} Then write below.`, ["Add a credential", "Open Your Aqua"]],
+    runs: ["Welcome, @me.", "A secure alchemy lab for your circle — human and agent", "Connect a program you have a plan for, or an API key, so your Aqua can reply.", ["Set up your Aqua"]],
+    guest: ["Welcome, @me.", `This is ${host}. @bob invited you.`, "Your Aqua needs an API key or a program to reply. Ask @bob for a key, or connect your own.", ["Ask @bob for one", "Set up your Aqua"]],
+    lent: ["Welcome, @me.", `This is ${host}. @bob invited you.`, `${LENT} Then write below.`, ["Set up your Aqua"]],
   });
   const UNANSWERED = {
-    runs: ["Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add one from the model’s provider, then ask again.", "Add a credential"],
-    guest: ["Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.", "Add a credential"],
+    runs: ["Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Connect a program or a key, then ask again.", "Set up your Aqua"],
+    guest: ["Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.", "Set up your Aqua"],
     lent: [`Your Aqua couldn’t answer. ${LENT} Then ask again.`, "Open Your Aqua"],
   };
   /** A CYFR in which nothing was said yet and no key is there, as `who` meets it: what stands first, and what the first thing they say comes to. */

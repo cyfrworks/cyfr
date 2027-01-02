@@ -34,7 +34,7 @@ const PLACED = ["api_key", "oauth", "registry", "chat"];
 function goes({ kind, hosts, placement, state }: { kind: string; hosts: readonly string[]; placement?: string | undefined; state: string }): string | false {
   if (state === "revoked") return false;
   if (PLACED.includes(kind) && !placement) return `not sent until you ${kind === "oauth" ? "connect it again" : "replace it"}`;
-  return (PLACED.includes(kind) || kind === "oauth_client") && `sent to ${hosts.join(", ")}`;
+  return (PLACED.includes(kind) || kind === "oauth_client") && `may be sent to ${hosts.join(", ")}`;
 }
 
 /** Every credential a person stored, as their list says it. */

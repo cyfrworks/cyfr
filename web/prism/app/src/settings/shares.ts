@@ -79,7 +79,7 @@ export function shares(ground: Ground, page: Page): void {
       await read();
       const { yours, others } = await all();
       const theirs = new Map(apart(others.map(({ share, name }) => [share, name])));
-      offered.replaceChildren(...(others.length > 0 ? [] : [noOffers]), ...others.map(({ share, owner, kind, hosts }) => row(theirs.get(share), el("div", { class: "setting-meta" }, el("div", {}, people.shows(owner, (called) => `from ${called}`), ` · ${KINDS[kind]} · sent to ${hosts.join(", ")}`)))));
+      offered.replaceChildren(...(others.length > 0 ? [] : [noOffers]), ...others.map(({ share, owner, kind, hosts }) => row(theirs.get(share), el("div", { class: "setting-meta" }, el("div", {}, people.shows(owner, (called) => `from ${called}`), ` · ${KINDS[kind]} · may be sent to ${hosts.join(", ")}`)))));
       return { items: yours };
     },
     ({ share, subject, audience, caps, state, used_today }, again, made) =>

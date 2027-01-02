@@ -2,8 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 // An account being made, kept in this browser's localStorage under its
-// identifier from the moment its passkey exists until the account is
-// registered, its key appended and its name claimed, so a tab closed on
+// identifier from "I saved it" until the account is registered, its key appended and its name claimed, so a tab closed on
 // the way resumes from the same bytes once the person types their
 // recovery code. It holds only what is public once sent: the name, the
 // signed genesis and `add_key`, and the step reached; never the code or

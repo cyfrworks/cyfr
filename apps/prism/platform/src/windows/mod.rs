@@ -35,7 +35,7 @@ pub(crate) use alone::alone;
 pub use clipboard::copy;
 pub use drawn::drawn;
 pub use ended::page_ends;
-pub use front::{front, shows_put_away, stands_alone};
+pub use front::{front, hands_on_front, shows_put_away, stands_alone};
 pub(crate) use later::calls_back;
 pub use presence::asks_no_more;
 pub use presses::presses;

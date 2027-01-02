@@ -238,7 +238,7 @@ func (d *driver) models(id string) error {
 	failed := func(err error) error {
 		return d.c.Refuse(id, brainwire.Reason("OpenAI Codex did not list its models", []byte(err.Error())))
 	}
-	return d.once(failed, func(c *client) func() error {
+	return d.once(brainwire.ModelsWait, failed, func(c *client) func() error {
 		listing, refused, err := c.pages("model/list", map[string]any{})
 		if refused != nil {
 			err = errors.New("it refused to list them")

@@ -1098,13 +1098,13 @@ test("the form says what becomes of each kind, and of a key as its person marks 
   const { forms, dialog, field, choose } = forms_();
   void forms.secret();
   const says = () => dialog.querySelectorAll("p")[1]?.textContent ?? "";
-  const kept = "CYFR sends it only to the hosts you name. Nobody can read it back.";
+  const kept = "CYFR sends it only to the hosts you name. Nobody can read it back, unless you tick the box below.";
   assert.equal(says(), kept);
   const seen = field("Reagents and programs") as Json;
   seen.checked = true;
   field("Reagents and programs").dispatch("change");
   assert.equal(says(), "CYFR sends it only to the hosts you name. Reagents and programs you allow on a card can read it, and send it anywhere they can connect to.");
-  assert.equal((choose("chat"), says()), kept);
+  assert.equal((choose("chat"), says()), "CYFR sends it only to the hosts you name. Nobody can read it back.");
   // The tick is made from the methods, whoever wrote them: taken out of them by hand, it is gone.
   choose("registry");
   const [tick, sent] = [field("It is a publishing key") as Json, field("Request methods")];
@@ -1271,9 +1271,9 @@ test("the share form offers what can be shared and with whom by what each is cal
   assert.equal(dialog.open, false);
   await opensShare(home);
   // Only a key that no code sees can be shared, and two of one name are told apart. Nobody shares with themself.
-  assert.deepEqual(words("What"), [["", "Choose one"], [fixtureId("ent", 1), "“OpenAI” (1 of 2), sent to api.openai.com"], [fixtureId("ent", 2), "“OpenAI” (2 of 2), sent to api.openai.com"]]);
+  assert.deepEqual(words("What"), [["", "Choose one"], [fixtureId("ent", 1), "“OpenAI” (1 of 2), may be sent to api.openai.com"], [fixtureId("ent", 2), "“OpenAI” (2 of 2), may be sent to api.openai.com"]]);
   // One that the home would refuse as it is stands beside them with what it lacks, and what it never shares is not there.
-  assert.deepEqual(dialog.querySelectorAll("li").map((one) => one.textContent), ["“Wide”, sent to api.openai.com"]);
+  assert.deepEqual(dialog.querySelectorAll("li").map((one) => one.textContent), ["“Wide”, may be sent to api.openai.com"]);
   assert.match(dialog.textContent, /Limit it to a path such as \/v1 under Credentials first\./);
   assert.doesNotMatch(dialog.textContent, /Seen|Bot/);
   assert.deepEqual(words("With"), [["person", "One person"], ["thread", "Everyone in a shared thread"], ["everyone", "Everyone on this CYFR"]]);
@@ -1419,7 +1419,7 @@ test("the share form says what is missing where there is nothing to choose, and 
   // With nothing but what has to be narrowed there is nothing to send, and it says what to do.
   void forms.share();
   await opensShare(home, { "vault.list": { entries: { more: false, entries: [{ entry: LENT, name: "Wide", kind: "api_key", hosts: ["a.example"], state: "live", shareable: "narrowed" }] } } });
-  assert.match(dialog.textContent, /^Share a credentialNothing you have can be shared as it is\. .*Limit it to a path such as \/v1.*“Wide”, sent to a\.example/);
+  assert.match(dialog.textContent, /^Share a credentialNothing you have can be shared as it is\. .*Limit it to a path such as \/v1.*“Wide”, may be sent to a\.example/);
   assert.deepEqual([labels(), dialog.querySelectorAll("button").map((made) => made.textContent)], [[], ["Close"]]);
   // Somebody alone here shares with nobody yet, and sits in no thread.
   void forms.share();
@@ -1430,7 +1430,12 @@ test("the share form says what is missing where there is nothing to choose, and 
   assert.match(dialog.textContent, /You aren’t in a shared thread\./);
 });
 
-test("a secret form that is cancelled sends no secret, whether its key was being asked for or it was being sealed", async () => {
+test("a secret form that is cancelled sends no secret, whether its key was being asked for or it was being sealed", async (t) => {
+  // A seal begins with reading the key it is made for, and its text is encrypted last. What is to happen while it is made happens in that first step: a fast machine has it made before anybody could look.
+  const { importKey } = crypto.subtle;
+  let meanwhile = () => {};
+  const begins = t.mock.method(crypto.subtle, "importKey", (...of: Parameters<typeof importKey>) => (meanwhile(), importKey.apply(crypto.subtle, of))).mock;
+  const ends = t.mock.method(crypto.subtle, "encrypt").mock;
   const { key: _, intake } = await teller();
   // Cancelled by its button, by Escape as the browser tells of it, or already closed by Escape before anything was told.
   const cancels: Record<string, (dialog: FakeElement, button: (label: string) => FakeElement) => void> = {
@@ -1448,12 +1453,15 @@ test("a secret form that is cancelled sends no secret, whether its key was being
     hosts.value = "api.openai.com";
     submit();
     const asked = home.sent.at(-1) as Json;
+    const [begun, ended] = [begins.callCount(), ends.callCount()];
     if (cancelAt === "intake") cancel(dialog, button);
+    else meanwhile = () => ((meanwhile = () => {}), cancel(dialog, button));
     home.say({ t: "ret", id: asked.id, ok: { intake } });
-    // The answer is read and the seal begun in the same turn: the cancel comes while it is made.
-    await Promise.resolve();
-    if (cancelAt === "sealing") cancel(dialog, button);
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    // A seal that was begun is made to its end, and then there is nobody to send it for.
+    if (cancelAt === "sealing") await until(() => ends.callCount() > ended);
+    await ends.calls[ended]?.result;
+    await settle();
+    assert.equal(begins.callCount() > begun, cancelAt === "sealing", "none is begun for a form that is over");
     assert.deepEqual(ops(), ["vault.intake"], `${cancelAt}, ${how}`);
     // The browser tells of the close in the end, where it had not yet: the form is ended, and its fields are empty.
     dialog.dispatch("close");

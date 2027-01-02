@@ -304,7 +304,7 @@ func (d *driver) models(id string) error {
 		}
 		return d.emitModels(id, d.listing)
 	}
-	return d.ask(map[string]any{"op": "models"}, answerWait, func(r *reply, err error) error {
+	return d.ask(map[string]any{"op": "models"}, brainwire.ModelsWait, func(r *reply, err error) error {
 		switch {
 		case err != nil:
 			return d.c.Refuse(id, brainwire.Reason("Claude Code did not list its models", []byte(err.Error())))

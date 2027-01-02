@@ -30,7 +30,7 @@ func (d *driver) forget(id, session string) error {
 	failed := func(err error) error {
 		return d.c.Refuse(id, "OpenAI Codex could not be asked to remove the session's thread: "+err.Error()+".")
 	}
-	return d.once(failed, func(c *client) func() error {
+	return d.once(0, failed, func(c *client) func() error {
 		refuse := func(why, reason string) func() error {
 			return func() error {
 				if why == "" {

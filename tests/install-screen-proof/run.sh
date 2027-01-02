@@ -23,9 +23,9 @@
 #   refuses    `cyfr up` with a wrong password at sudo's prompt, and by an
 #              account outside the sudo group: nothing is installed or made.
 #   first run  `cyfr up` installs Docker and loads the AppArmor profile at one
-#              prompt of sudo's, asks nothing, lays CYFR's folder down and
-#              ends before anything starts, since no registry has this tree's
-#              images.
+#              prompt of sudo's, lays CYFR's folder down, asks its one
+#              question, which is given no answer, and ends before anything
+#              starts, since no registry has this tree's images.
 #   starts     with the images loaded and the account service named in .env,
 #              `cyfr up` starts CYFR at http://localhost:4000 and gives the
 #              setup link, once: its token is in no file and no argument.
@@ -179,8 +179,16 @@ fi
 # matches; says NAME LINE: whether it has LINE, whole.
 transcript_has() { grep -qE -- "$2" "$GUEST_DIR/transcript-$1.txt"; }
 says() { grep -qxF -- "$2" "$GUEST_DIR/transcript-$1.txt"; }
-asks_nothing() { ! grep -qE '\(yes/no\)|^Choose ' "$GUEST_DIR/transcript-$1.txt"; }
-gives_no_link() { ! grep -qF '/setup#' "$GUEST_DIR/transcript-$1.txt"; }
+# lacks NAME WORDS...: whether the step NAME's transcript has none of WORDS, each
+# of which this tree's cyfr can say (printed.sh, says_none).
+lacks() {
+  local name=$1
+  shift
+  says_none "$CANDIDATE_BIN" "$GUEST_DIR/transcript-$name.txt" "$@"
+}
+# Every question of cyfr's that takes yes or no, and the first start's.
+asks_nothing() { lacks "$1" '(yes/no)' 'How do you want to open CYFR in a browser'; }
+gives_no_link() { lacks "$1" '/setup#'; }
 
 # The one line cyfr says just before sudo's own prompt.
 PASSWORD_SENTENCE='Ubuntu will now ask for your password: the one you log in to this machine with.'
@@ -261,7 +269,7 @@ requirements_refused() {
     "$SUDO_PROMPT" not-the-password
   check "cyfr up exits 1 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 1
   check "sudo's own prompt asked three times (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 3
-  check "it asks no question" sh -c '! grep -q "(yes/no)" "$1"' sh "$GUEST_DIR/transcript-refused.txt"
+  check "it asks no question" asks_nothing refused
   check "it says CYFR needs Docker and the AppArmor profile, and installs what it lacks with the commands it shows" says_both_needed refused
   check "cyfr says whose password, then that Ctrl-C stops, on the lines before sudo's first prompt" says_stop_before_sudo refused
   check "it says the refused password changed nothing" transcript_has refused '^Error: The password was not accepted, so nothing was changed\. Run `cyfr up` again to try again$'
@@ -276,10 +284,13 @@ requirements_refused() {
     >"$GUEST_DIR/visitor.txt" || status=$?
   tr -d '\r' <"$GUEST_DIR/visitor.txt" >"$GUEST_DIR/transcript-visitor.txt"
   check "cyfr up exits 1 (it exited $status)" test "$status" = 1
-  check "it says the account is not in the sudo or admin group" grep -qxF 'Your account, visitor, is not in the sudo or admin group, so cyfr cannot run commands as root. Ask an administrator of this machine to run this:' "$GUEST_DIR/transcript-visitor.txt"
+  # cyfr is in the visitor's own home, which no administrator reaches by its name.
+  check "it says the account is not in the sudo or admin group, and that the administrator it asks for needs a cyfr of their own" says visitor \
+    'Your account, visitor, is not in the sudo or admin group, so cyfr cannot run commands as root. Ask an administrator of this machine to install the cyfr command for their own account, then run this:'
   check "it gives Docker's commands as one sudo line joining visitor to the docker group, then the profile's own load" sh -c 'grep -qx "  sudo sh -c '\''apt-get update &&" "$1" && grep -qx "    usermod -aG docker visitor'\'' &&" "$1" && grep -qE "^  cyfr apparmor-profile \| sudo sh -c '\''cat > /etc/apparmor.d/cyfr-locus-[0-9a-f]{12} && apparmor_parser -r -W /etc/apparmor.d/cyfr-locus-[0-9a-f]{12}'\''$" "$1"' sh "$GUEST_DIR/transcript-visitor.txt"
   check "it says nothing was changed, and when to run cyfr up again" grep -qxF 'Error: Nothing was changed. Run `cyfr up` again afterwards' "$GUEST_DIR/transcript-visitor.txt"
-  check "it asks nothing and sudo never runs" sh -c '! grep -qE -- "\(yes/no\)|$2" "$1"' sh "$GUEST_DIR/transcript-visitor.txt" "$SUDO_PROMPT"
+  check "it asks nothing" asks_nothing visitor
+  check "sudo never asks" sh -c '! grep -qE -- "$2" "$1"' sh "$GUEST_DIR/transcript-visitor.txt" "$SUDO_PROMPT"
   check "nothing was installed, no group joined, and no folder made" guest_root '! dpkg -s docker.io >/dev/null 2>&1 && ! id -nG visitor | grep -qw docker && ! test -e /home/visitor/try'
   guest_root 'userdel -r visitor 2>/dev/null; rm -f /tmp/cyfr-visitor; ! id visitor' || fail "the second account was not removed ($GUEST_DIR/root.txt)"
 }
@@ -305,7 +316,6 @@ first_run() {
   check "Docker runs, and the account is in its group" guest_ssh 'systemctl is-active --quiet docker && id -nG proof | tr " " "\n" | grep -qx docker'
   check ".env is the person's alone, reached from this computer only, and names this CYFR" guest_ssh \
     '[ "$(stat -c "%U %a" ~/cyfr/.env)" = "proof 600" ] && grep -qx CYFR_BROWSER=none ~/cyfr/.env && grep -qxE "CYFR_INSTANCE_ID=[a-z2-7]{16}" ~/cyfr/.env'
-  check "no key to the home's data is in .env: its teller alone has them" guest_ssh '! grep -q "^CYFR_CRYPTO_KEYRING=" ~/cyfr/.env'
   check "nothing started: no container runs, and no folder of a home is made" guest_root '[ -z "$(docker ps -aq)" ] && ! test -e /home/proof/cyfr/data'
   pane_step_end init
 }
@@ -324,7 +334,8 @@ starts() {
   check "it says CYFR is running, and where" sh -c 'grep -qxF "CYFR is running." "$1" && grep -qxF "  Open on this computer: $2/" "$1"' sh "$GUEST_DIR/transcript-up.txt" "$HOME_AT"
   SETUP_TOKEN=$(printf '%s\n' "$PANE_SCREEN" | setup_token "$HOME_AT") || SETUP_TOKEN=""
   check "it gives one setup link, at $HOME_AT" test -n "$SETUP_TOKEN"
-  check "once it starts it speaks of no app and of no link but that one" sh -c '! sed "1,/^Choose /d" "$1" | grep -qE "CYFR app|cyfr://"' sh "$GUEST_DIR/transcript-up.txt"
+  check "and nothing that opens there comes before that link" link_first "$HOME_AT" <<<"$PANE_SCREEN"
+  check "once it starts it speaks of no app and of no link but that one" says_none "$CANDIDATE_BIN" <(sed '1,/^Choose /d' "$GUEST_DIR/transcript-up.txt") 'CYFR app' 'cyfr://'
   pane_step_end up || fail "the terminal was not cleared"
   LINK_SHOWN=""
   [ -n "$SETUP_TOKEN" ] || fail "cyfr up gave no setup link, so nobody can set this CYFR up ($GUEST_DIR/transcript-up.txt)"
@@ -336,6 +347,7 @@ starts() {
   check "the setup link's token is in no process's arguments and in no file of CYFR's folder ($GUEST_DIR/token-found.txt)" token_in_no_file token-found.txt <<<"$SETUP_TOKEN"
   # The same look finds a key of the same form that .env does hold.
   check "that look finds what a file there holds" finds_a_held_key
+  check "the keys to the home's data are in its teller's folder, and in no other file of CYFR's folder ($GUEST_DIR/keys-found.txt)" keys_with_the_teller_alone keys-found.txt
   check "the home's folder, its teller's and its description are their users' own" test \
     "$(guest_root_out 'cd /home/proof/cyfr/data && stat -c "%a %u:%g %n" home teller home/home.json')" = "700 10001:10001 home
 700 10002:10001 teller
@@ -380,8 +392,8 @@ again_in_that_terminal() {
   check "it lists cyfrd's container running" says access-status "  cyfrd ($HOME_CONTAINER): running"
   pane_step_end access-status
   for name in down up-again backup access-status; do
-    check "none of them says the account may not use Docker or to log in again ($name)" \
-      sh -c '! grep -qE "may not use the Docker daemon|log out and in again" "$1"' sh "$GUEST_DIR/transcript-$name.txt"
+    check "none of them says that Docker does not answer the account, or to log in again ($name)" \
+      lacks "$name" 'Docker does not answer this account' "Docker's daemon refused this account" 'no permission to use the Docker daemon' 'log out and in again'
   done
 }
 
@@ -472,8 +484,9 @@ goes() {
     fail "the stack's volumes could not be listed ($GUEST_DIR/root.txt)"
   pane_step uninstall 'cyfr uninstall --yes' 600 "$SUDO_PROMPT" @password
   check "cyfr uninstall exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
-  check "sudo asks once, for the program's link (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
-  check "it names no CYFR app and no screen, since this machine has neither" sh -c '! grep -qE "the CYFR app|screen service" "$1"' sh "$GUEST_DIR/transcript-uninstall.txt"
+  # The boot is new, so sudo has no login that it would go by.
+  check "it needs no root: sudo asks nothing (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 0
+  check "it names no CYFR app, since this machine has none" lacks uninstall 'the CYFR app'
   guest_ssh 'test -e ~/.cyfr' && own=/home/proof/.cyfr
   check "it prints the removal of CYFR's folder, of the stack's volumes and of the AppArmor profile .env names, and of nothing else" \
     printed_removals "$GUEST_DIR/transcript-uninstall.txt" "$(guest_ssh "sed -n 's/^CYFR_LOCUS_APPARMOR=//p' ~/cyfr/.env")" /home/proof/cyfr "$own"

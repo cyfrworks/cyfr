@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Before a home that is gone to by its link is said to be silent, or to let this
-//! device in no more, the account is read.
+//! Before a home that is gone to by its link is said to be silent, to let this
+//! device in no more, or not to take what its person signed for that, the account
+//! is read.
 //!
 //! Such a home knows a device by its account alone, and one whose key is off that
 //! hears little there, or nothing. So what is so of the account is said first, and

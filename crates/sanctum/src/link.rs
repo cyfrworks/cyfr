@@ -70,7 +70,7 @@ const MINUTE_MS: u64 = 60_000;
 /// whether or not there is such a thing here.
 pub const LINK_REFUSED: Refusal = Refusal::new(
     Class::Forbidden,
-    Reason::new("link_refused"),
+    Reason::new(prima::link::REFUSED),
     "This CYFR app isn't let in here.",
 )
 .at(Stage::Surface);
