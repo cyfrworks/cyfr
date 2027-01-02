@@ -131,6 +131,7 @@ export interface TurnChange {
   by?: By;
   id: TurnId;
   program?: Name;
+  says?: string;
   state: "working" | "waiting" | "paused" | "answered" | "stopped" | "failed";
   why?: Unanswered;
 }

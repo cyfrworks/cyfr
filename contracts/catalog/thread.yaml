@@ -428,9 +428,10 @@ $defs:
         properties: { home: { $ref: "#/$defs/PersonId" } }
   # Who of a person's crew said, put or answers something, in a thread of
   # theirs: as they were called then, whoever is their Aqua since and whatever
-  # became of them. It is left out of what was said before that was kept and of
-  # what an Aqua says that is nobody yet. In a shared thread it is never there:
-  # what somebody's crew is called is nobody else's to read.
+  # became of them. It is left out of what was said before that was kept, and of
+  # what the home says in an Aqua's place while something waits, also in a thread
+  # with one of the crew. In a shared thread it is never there: what somebody's
+  # crew is called is nobody else's to read.
   By:
     type: object
     additionalProperties: false
@@ -457,6 +458,10 @@ $defs:
       # What its person calls the program that is being installed, where that is
       # why, and nowhere else.
       program: { $ref: "#/$defs/Name" }
+      # What kept the program from answering, in this home's own words, where
+      # `program_failed` is why and it knows more than that, and nowhere else.
+      # Nothing that a program wrote is in it.
+      says: { type: string, minLength: 1, maxLength: 400 }
   # Why somebody's Aqua gave no answer. It thinks with a model, asked through
   # a reagent that sends a provider its key, or with a program.
   Unanswered:

@@ -44,6 +44,8 @@ const ACCOUNTS = "cyfr.run";
 const NAME = "ada";
 /** What the model of `slice-proof` holds its answer to, and then asks the web for. */
 const HELD = "Look up the weather in Paris silently";
+/** The thread in which everything is that is come back to. It has a title, and so no day: today's is another one once the day turns, as it may while this runs. */
+const THREAD = "Errands";
 const KEY = `sk-proj-${randomBytes(36).toString("base64url")}`;
 
 const [packaged, beside, pictures] = process.argv.slice(2).filter((it) => !it.startsWith("--")).map((it) => resolve(it));
@@ -167,9 +169,11 @@ async function slice() {
   said("whoever is new at a home is shown around, one thing after another with a ring round it, as far as the name that leads to their other homes, and leaves it");
 
   if (!desk.isThere) {
+    await app.begins(THREAD);
     await sendsPicture(desk, said);
     await closed(desk, home, HELD, said);
     await opensAgain("home.test");
+    await app.goesTo(THREAD);
     await readsPicture(desk, said);
     await signsOut("home.test", again);
     await opensLicences();
@@ -180,7 +184,7 @@ async function slice() {
   // A first page has nothing before its person but the way to set their Aqua up. A key alone is added in Settings.
   await app.looksAtSettings();
   await stores(desk, "OpenAI", KEY, said);
-  await app.goesToToday();
+  await app.goesTo("Today");
   said("a model's key is sealed in the app's own form, signed for once the desktop knows its person by their password, and stored; one press closes what says so");
   await app.usesKey();
   said("one press on Today has their Aqua use that key: the first of their crew is added, and is their Aqua");
@@ -201,6 +205,7 @@ async function slice() {
   said("allowed once, the run goes on: the model was asked once, and its answer is in the thread, where it counts as read");
 
   // ── another home, and what is of each ───────────────────────
+  await app.begins(THREAD);
   await app.writes(HELD);
   // By the keys alone: once the menu is closed, its person is back at the name.
   await app.looksAtHomes();
@@ -213,12 +218,14 @@ async function slice() {
   said("the name leads on by the pointer and by a key, and to the list of them all where a screen reader presses it");
   await app.adds("work.test", work.setup);
   await app.leavesAround();
-  assert.doesNotMatch(await desk.shows(), /Hello there|weather/, "nothing of the one home is at the other");
+  await app.isIn("Today");
+  assert.doesNotMatch(await desk.shows(), new RegExp(`Hello there|weather|${THREAD}`), "nothing of the one home is at the other");
   await desk.picture("another-home");
   await app.goes("home.test");
-  await desk.sees("You said: Hello there");
+  await app.isIn(THREAD);
   await desk.sees(HELD);
-  said("another home is added and shown, with nothing of the first; back there, what was not sent yet is there still");
+  await desk.picture("back-in-the-thread");
+  said("another home is added and shown, with nothing of the first; back there, its person is in the thread they left, and what was not sent yet is there still");
 
   // Its turn waits for the model as its person goes to the other home, and then
   // asks for something.
@@ -261,16 +268,6 @@ async function slice() {
   }
   said("neither home holds a word of the other");
 
-  // ── back where one was ──────────────────────────────────────
-  await app.begins("Errands");
-  await app.goes("work.test");
-  await app.isIn("Today");
-  await app.goes("home.test");
-  await app.isIn("Errands");
-  await desk.picture("back-in-the-thread");
-  await app.goesToToday();
-  said("whoever goes to the other home and comes back is in the thread they left");
-
   // ── asked while they are elsewhere ──────────────────────────
   if (desk.notices) {
     await app.writes(HELD);
@@ -294,6 +291,7 @@ async function slice() {
   await desk.picture("opened-again");
   said("closed and opened again, the app asks nobody to sign in, and is at the home it was at");
   await app.goes("home.test");
+  await app.goesTo(THREAD);
   await readsPicture(desk, said);
 
   // ── signed out, and in again ────────────────────────────────

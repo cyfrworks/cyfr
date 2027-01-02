@@ -156,7 +156,7 @@ func (c *Conn) fetchBeside(id string, stop, cancel <-chan struct{}) *Event {
 	}
 	_ = os.RemoveAll(fresh)
 	fmt.Fprintf(c.ErrOut, "%s: the fetch of %s: %v\n", c.name, b.Name, err)
-	reading, read := within(c.versionWait(), cancel)
+	reading, read := Within(c.versionWait(), cancel)
 	defer read()
 	version, program := c.readVersion(reading)
 	said := c.program.Title + " couldn't finish updating. Try Update again."

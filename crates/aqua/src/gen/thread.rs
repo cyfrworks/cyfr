@@ -887,6 +887,12 @@ pub mod thread {
             skip_serializing_if = "Option::is_none"
         )]
         pub program: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub says: Option<String>,
         pub state: TurnChangeState,
         #[serde(
             default,
@@ -909,6 +915,9 @@ pub mod thread {
             ::prima::op::check_written("id", &self.id, 41, 41)?;
             if let Some(value) = &self.program {
                 ::prima::op::check_text("program", value, 1, 64)?;
+            }
+            if let Some(value) = &self.says {
+                ::prima::op::check_text("says", value, 1, 400)?;
             }
             Ok(())
         }

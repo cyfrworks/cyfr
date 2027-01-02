@@ -780,7 +780,7 @@ async fn sessions_from_before_are_told_apart_by_their_thread_and_their_program()
     );
     // Whoever of the crew answered as itself is known, as it was called then. Who
     // their Aqua was is not, and it is nobody until they say so.
-    let by = "SELECT turn_id, coalesce(thinks_as, ''), coalesce(called, '') FROM aqua_turns
+    let by = "SELECT turn_id, coalesce(member, ''), coalesce(called, '') FROM aqua_turns
         ORDER BY turn_id";
     let by = place.says(by);
     assert_eq!((&*by[0], &*by[2]), ("turn_1||", "turn_3|ada|ada"));

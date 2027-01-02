@@ -37,7 +37,7 @@ import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
 import { SOUL } from "./settings/aqua.ts";
 import { UNSEATED } from "./stopped.ts";
 import { calledAt } from "./known.ts";
-import { type Way, isOfProgram, lent, unanswered } from "./unanswered.ts";
+import { type Way, inHomesWords, isOfProgram, lent, unanswered } from "./unanswered.ts";
 
 /** What a window hears as its person comes back to it. */
 const SEEN = ["focus", "visibilitychange"];
@@ -200,6 +200,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       }
       return installing.called === undefined ? undefined : unanswered(last.why, runs, who, installing.called);
     }
+    if (last.says !== undefined) return inHomesWords(last.says);
     if (last.why !== "key_missing") return unanswered(last.why, runs, who);
     if (keyless?.turn !== last.id) {
       const mine: NonNullable<typeof keyless> = (keyless = { turn: last.id });

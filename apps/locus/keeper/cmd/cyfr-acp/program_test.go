@@ -94,12 +94,12 @@ func TestAVersionsTerminalSequencesStayOffTheWire(t *testing.T) {
 	s.end()
 }
 
-// Each program's sign-in on a terminal is the login its vendor documents, and
-// a program opened with any other word is given that word. The terminal is the
+// Each program's sign-in on a terminal is the one its vendor documents, which
+// of Antigravity is its own start, and a program opened with any other word is given that word. The terminal is the
 // person's: what a driver sets for its own process of Grok is not set there.
 func TestEachProgramsSignInIsItsOwnLoginOnTheTerminal(t *testing.T) {
 	for _, c := range []struct{ driver, program, word, ran string }{
-		{"cyfr-antigravity", ".local/bin/agy", brainwire.SignInWord, "acp --login, asks=unset"},
+		{"cyfr-antigravity", ".local/bin/agy", brainwire.SignInWord, ", asks=unset"},
 		{"cyfr-opencode", ".opencode/bin/opencode", brainwire.SignInWord, "acp --login, asks=unset"},
 		{"cyfr-grok", ".local/bin/grok", brainwire.SignInWord, "login, asks=unset"},
 		{"cyfr-grok", ".local/bin/grok", "--help", "--help, asks=unset"},
