@@ -1996,13 +1996,15 @@ async fn an_accounts_log_is_read_whole_with_its_name() {
     };
     let log = FakeLog::new(1);
     let (account, entries) = (log.account(), log.values());
+    let last = prism_host::prima::identity::Entry::read(entries.last().unwrap()).unwrap();
+    let (head, length) = (last.hash().to_string(), entries.len());
     let page = |from: u64, entries: &[json::Value], next: Json| {
         let entries: Vec<Json> = entries
             .iter()
             .map(|it| serde_json::from_str(&json::write(it)).unwrap())
             .collect();
         let page = json!({"identifier": account.to_string(), "from": from,
-            "entries": entries, "next": next});
+            "entries": entries, "next": next, "head": head, "length": length});
         ("200 OK", page.to_string())
     };
     let named = json!({"protocol": "cyfr-handle/v1", "registry": "localhost",
@@ -2034,6 +2036,8 @@ async fn an_accounts_log_is_read_whole_with_its_name() {
             vec![whole.clone(), ("503 Service Unavailable", String::new())],
             read(Called::Unread),
         ),
+        // A log that was cut: it says that there is more of it.
+        (vec![page(0, &entries[..1], Json::Null)], None),
         // A page of another place, and one after it that is lost.
         (vec![page(1, &entries, Json::Null)], None),
         (
