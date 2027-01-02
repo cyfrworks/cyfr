@@ -82,7 +82,7 @@ function Until($what, $seconds, [scriptblock]$so) {
 function Run($file, $arguments, [scriptblock]$meanwhile) {
   $run = if ($arguments) { Start-Process $file -ArgumentList $arguments -PassThru } else { Start-Process $file -PassThru }
   if ($meanwhile) { & $meanwhile $run }
-  if (-not $run.WaitForExit(180000)) { $run.Kill($true); throw "$(Split-Path -Leaf $file) $arguments did not end" }
+  if (-not $run.WaitForExit([Installs]::Most)) { $run.Kill($true); throw "$(Split-Path -Leaf $file) $arguments did not end" }
   $run.ExitCode
 }
 
@@ -130,8 +130,9 @@ function Dials {
 function Refuses {
   $running = Dials
   $running.StandardInput.WriteLine("{}")
-  $says = $running.StandardOutput.ReadLine()
-  if (-not $running.WaitForExit(10000)) { $running.Kill(); throw "cyfr-dial did not end" }
+  $line = $running.StandardOutput.ReadLineAsync()
+  if (-not $line.Wait(10000) -or -not $running.WaitForExit(10000)) { $running.Kill(); throw "cyfr-dial did not end" }
+  $says = $line.Result
   if ("$($running.ExitCode) $says" -ne '2 {"refused":"link"}') { throw "cyfr-dial ends with $($running.ExitCode) and says: $says" }
 }
 function Ended($running) {
@@ -256,13 +257,22 @@ function Lies($in = $folder) { @(Get-ChildItem -LiteralPath $in -Filter "cyfr-ne
 Add-Type -TypeDefinition @"
   using System; using System.Diagnostics; using System.IO;
   public static class Installs {
+    // How many milliseconds a program may take before it counts as one that never ends.
+    public const int Most = 180000;
+    static bool IsAtWork(Process run, Stopwatch since) {
+      if (run.HasExited) return false;
+      if (since.ElapsedMilliseconds < Most) return true;
+      run.Kill();
+      throw new TimeoutException("the installer did not end");
+    }
     // Kills it so many microseconds after a file is there, or after it is there no more,
     // and says whether it did: no such file was there before, and it was still at work.
     public static bool Cut(string installer, string arguments, string file, bool gone, long then) {
       if (File.Exists(file)) throw new IOException(file + " was there before the installer");
+      var begun = Stopwatch.StartNew();
       using (var run = Process.Start(installer, arguments)) {
-        while (!File.Exists(file)) if (run.HasExited) return false;
-        while (gone && File.Exists(file)) if (run.HasExited) return false;
+        while (!File.Exists(file)) if (!IsAtWork(run, begun)) return false;
+        while (gone && File.Exists(file)) if (!IsAtWork(run, begun)) return false;
         for (var since = Stopwatch.StartNew(); since.ElapsedTicks * 1000000 / Stopwatch.Frequency < then; ) if (run.HasExited) return false;
         try { run.Kill(); } catch (InvalidOperationException) { }
         run.WaitForExit();
@@ -272,21 +282,23 @@ Add-Type -TypeDefinition @"
     // Reads a file as soon as it is written, and for so many seconds, and lets nobody
     // write or remove it meanwhile.
     public static string Read(string installer, string file, int seconds) {
+      var begun = Stopwatch.StartNew();
       using (var run = Process.Start(installer, "/S /UPDATE")) {
         FileStream reads = null;
-        while (reads == null && !run.HasExited) {
+        while (reads == null && IsAtWork(run, begun)) {
           try { reads = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
         run.WaitForExit(seconds * 1000);
         if (reads != null) reads.Dispose();
-        run.WaitForExit();
+        while (IsAtWork(run, begun)) run.WaitForExit(50);
         return (reads == null ? "not read" : "read") + ", and it ended with " + run.ExitCode;
       }
     }
     // Looks for a file all the while.
     public static bool Keeps(string installer, string arguments, string file) {
       var keeps = true;
-      using (var run = Process.Start(installer, arguments)) while (!run.HasExited) keeps &= File.Exists(file);
+      var begun = Stopwatch.StartNew();
+      using (var run = Process.Start(installer, arguments)) while (IsAtWork(run, begun)) keeps &= File.Exists(file);
       return keeps;
     }
   }
