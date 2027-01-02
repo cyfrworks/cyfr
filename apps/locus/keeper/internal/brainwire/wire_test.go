@@ -46,6 +46,7 @@ type wireVectors struct {
 	Changes       []string            `json:"changes"`
 	Offers        []string            `json:"offers"`
 	StatusWait    int64               `json:"status_wait_ms"`
+	ModelsWait    int64               `json:"models_wait_ms"`
 	ErrorTypes    []string            `json:"error_types"`
 	Blocks        []json.RawMessage   `json:"blocks"`
 	MediaTypes    map[string][]string `json:"media_types"`
@@ -264,8 +265,8 @@ func TestTheWiresBoundsAndVocabulariesAreTheVectors(t *testing.T) {
 		v.MaxDetail != MaxDetailBytes || v.VersionWait != VersionWait.Milliseconds() || v.UpdateWait != UpdateWait.Milliseconds() {
 		t.Fatalf("the vectors' version and bounds are %d, %d, %d, %d, %d, %d, %d", v.Version, v.MaxLineBytes, v.MaxIDBytes, v.MaxList, v.MaxDetail, v.VersionWait, v.UpdateWait)
 	}
-	if v.StatusWait != StatusWait.Milliseconds() || v.SignInWord != SignInWord {
-		t.Fatalf("a status's bound and a sign-in's word are the vectors': %d, %q", v.StatusWait, v.SignInWord)
+	if v.StatusWait != StatusWait.Milliseconds() || v.ModelsWait != ModelsWait.Milliseconds() || v.SignInWord != SignInWord {
+		t.Fatalf("the bounds of a status and a listing and a sign-in's word are the vectors': %d, %d, %q", v.StatusWait, v.ModelsWait, v.SignInWord)
 	}
 	config := map[string]string{}
 	for name, ft := range configTypes {

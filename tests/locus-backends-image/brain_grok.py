@@ -194,7 +194,7 @@ def main():
         expect([(m["id"], m["efforts"]) for m in listed["models"]] == [("grok-4.7", ["high", "low"]), ("grok-plain", [])]
                and listed["access"] == [{"id": "full-access", "name": "Agent"}],
                "each with the efforts its selection offers, and Grok's one access", listed)
-        expect(kept(c) == set(), "the listing's session is deleted by the program's own command")
+        eventually(lambda: kept(c) == set(), "the listing's session to be deleted by the program's own command")
         seen += d.lines
         d.close()
 

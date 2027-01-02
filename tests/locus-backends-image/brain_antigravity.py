@@ -241,7 +241,7 @@ def main():
                and listed["access"] == [{"id": "full-access", "name": "Default"}],
                "the listing is the session's models with their levels, and the driver's one access by its mode's name", listed)
         eventually(lambda: not harnesses(stack), "the listing's program to end")
-        expect(not home_has(c, f"{CLI}/*/????????-*.db"), "the listing's session is removed")
+        eventually(lambda: not home_has(c, f"{CLI}/*/????????-*.db"), "the listing's session to be removed")
 
         # ————— a start, a work and a post —————
         d.send({"t": "start", "gen": 4, "config": {"model": "gemini-3.8-flash", "effort": "medium", "access": "full-access"},
