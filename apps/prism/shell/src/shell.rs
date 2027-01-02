@@ -548,10 +548,7 @@ impl Shell {
                 self.send(MAIN, generation, body);
             }
             Act::ToSystem { instance, told } => {
-                let says = told.write();
-                let what = says.split("\"t\":\"").nth(1).and_then(|it| it.split('"').next()).unwrap_or("?");
-                prism_platform::trace(&format!("tells {instance}: {what}"));
-                self.send(SYSTEM, instance, InvokeResponseBody::Json(says));
+                self.send(SYSTEM, instance, InvokeResponseBody::Json(told.write()));
             }
             Act::Unread(unread) => windows::marks(&self.app, unread),
             Act::Calls(what) => {

@@ -96,11 +96,6 @@ const WINDOWS = {
     // They are past the welcome of a computer that is new, which lies over the
     // screen on arm64, and past their browser's.
     await run("taskkill", ["/f", "/im", "WWAHost.exe"], { check: false });
-    console.log(`-- ${new Date().toISOString().slice(11, 23)} there: ${(await text(run("tasklist", ["/nh"]))).split(/\r?\n/).filter((it) => /onedrive/i.test(it)).join("; ")}`);
-    if (process.env.WITHOUT) {
-      await rules("HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive", "DisableFileSyncNGSC");
-      for (const its of ["OneDriveSetup.exe", "OneDrive.exe"]) await run("taskkill", ["/f", "/im", its], { check: false });
-    }
     await rules("HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HideFirstRunExperience");
     // GitHub's own agent asks after Windows' Linux every half a minute, which has
     // a window come up on arm64. What is started in its place is a program of
@@ -154,24 +149,6 @@ const WINDOWS = {
       closesWindow: () => desk.presses("button", "Close"),
       goesToApp: () => goesTo("prism"),
       goesToBrowser: () => goesTo("msedge"),
-      /** Puts the trial's own program in the place of the installed one. */
-      kills: async () => {
-        for (const one of ["prism.exe", "msedge.exe"]) await run("taskkill", ["/f", "/t", "/im", one], { check: false });
-        await until("the app gone", async () => !(await isRunning()));
-        await wait(500);
-      },
-      async others() {
-        const { readFile } = await import("node:fs/promises"); const { tmpdir } = await import("node:os");
-        const all = (await readFile(join(tmpdir(), "prism-trace.txt"), "utf8")).split("\n");
-        return [...all.filter((it) => it.includes("HOOK: another")), (await text(run("tasklist", ["/nh"]))).split(/\r?\n/).filter((it) => /onedrive/i.test(it)).join("; ")].map((it) => `--    ${it}`).join("\n");
-      },
-      swaps: () => run("cmd", ["/c", "copy", "/y", process.env.TRACED, app]),
-      async trail(lines) {
-        const { readFile } = await import("node:fs/promises"); const { tmpdir } = await import("node:os");
-        const all = (await readFile(join(tmpdir(), "prism-trace.txt"), "utf8").catch(String)).split("\n");
-        const title = (await desk.shows()).split("\n").filter((it) => /^(document web|text: (That press|Your computer|Your browser))/.test(it)).join("\n").replaceAll(" ~ ", "\n");
-        return [...all.slice(-lines), "-- the pages", ...title.split("\n")].map((it) => `--    ${it}`).join("\n");
-      },
       /** They have Narrator on, go to the key of a card that is called `label` by Tab, and press it by Return. */
       async allowsByNarrator(label) {
         // It begins with a window of its own else, which says what it is.

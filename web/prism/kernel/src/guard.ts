@@ -54,13 +54,6 @@ interface Pressed {
  * for the `guard` alone. What closes, looks, or changes only what is typed
  * waits for `nothing`, and needs a press whole.
  */
-const traced: string[] = [];
-export function trace(what: string): void {
-  const at = new Date(Date.now()).toISOString().slice(14, 23);
-  traced.push(`${at} ${what}`);
-  if (traced.length > 40) traced.shift();
-  document.title = traced.join(" ~ ");
-}
 export type Waits = "all" | "guard" | "nothing";
 
 /**
@@ -119,7 +112,6 @@ export class Guard {
 
   /** Something came, went, moved or was come back to: the press that is on its way is over, and whatever is pressed waits anew. What is down yet presses nothing any more, and is still there: what goes down beside it is a second thing. */
   arm(): void {
-    trace(`arm ${(new Error().stack ?? "").split("\n").slice(2, 5).map((it) => it.trim().replace(/^at /, "").replace(/\(?http.*\/|file.*\//, "").slice(0, 40)).join("<")}`);
     this.#until = this.#now() + GUARD_MS;
     this.#ends();
     this.shows();
@@ -139,7 +131,6 @@ export class Guard {
 
   /** A host behind this page takes no answer by its own guard, or takes one from now on. How long that is, is the host's to know. A press that is on its way as it says so is over. */
   awaits(is: boolean): void {
-    trace(`awaits ${is}`);
     this.#awaits = is;
     if (is) this.#ends();
     this.shows();
@@ -147,7 +138,6 @@ export class Guard {
 
   /** The system asks its person something in a window of its own: whatever is typed from here on is meant for that. */
   lends(): void {
-    trace("lends");
     this.#lent = Infinity;
     this.shows();
   }
@@ -160,7 +150,6 @@ export class Guard {
 
   /** They answered that window: nothing more is typed for it. */
   answered(): void {
-    trace("answered");
     this.#lent = 0;
     this.shows();
   }
@@ -262,7 +251,6 @@ export class Guard {
       if (listed()) this.#writing = undefined;
       this.#told = pointerType !== "touch";
       begins(pointer(event as PointerEvent), target, { control: target as HTMLElement, waits: "all" }, button);
-      trace(`down ${(target as Element).tagName} armed ${this.#press?.armed}`);
     }, true);
     page.addEventListener("pointermove", (event) => {
       const { pointerType, buttons } = event as PointerEvent;
@@ -283,7 +271,6 @@ export class Guard {
     const lifts = (event: Event) => {
       if ((event as PointerEvent).pointerType === "touch") this.#told = event.type === "pointerup";
       const press = this.#press;
-      trace(`${event.type} ${(event.target as Element).tagName} same ${event.target === press?.on} by ${press?.by === pointer(event as PointerEvent)} armed ${press?.armed}`);
       if (press?.by !== pointer(event as PointerEvent)) return;
       this.#press = undefined;
       // It came up where it went down, by the button that went down, and was not taken away.
@@ -291,8 +278,6 @@ export class Guard {
     };
     for (const lifted of ["pointerup", "pointercancel"]) page.addEventListener(lifted, lifts, true);
     for (const moved of ["resize", "visibilitychange", "pageshow"]) page.addEventListener(moved, () => this.arm());
-    page.addEventListener("blur", () => trace("blur"));
-    page.addEventListener("focus", () => trace("focus"));
     page.addEventListener("blur", () => {
       // A key comes up where the focus went, so its press is over, and so is what is kept of Enter that took a word. A pointer comes up where it went down, whoever has the focus: a script that takes the focus for the page's own frame keeps nobody from pressing.
       if (this.#press?.button === undefined) this.#press = undefined;
@@ -345,7 +330,6 @@ export class Guard {
 
   /** Whether the click that is heard now on `control`, whose press may begin `within`, presses it. */
   #counts(event: Event, control: HTMLElement, waits: Waits, within: Node): boolean {
-    trace(`click ${control.textContent?.slice(0, 12)} detail ${(event as MouseEvent).detail} up ${this.#up === undefined ? "none" : this.#up.armed} holds ${this.holds} sure ${this.#sure}`);
     if (waits === "all" && !this.#sure) return false;
     const free = waits === "nothing";
     if (this.#pressing === control) return true;

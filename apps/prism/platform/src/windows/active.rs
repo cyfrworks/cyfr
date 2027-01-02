@@ -56,26 +56,8 @@ fn own(named: HWND) -> Option<HWND> {
 
 /// Whether another program's window is in front, or none. This program may not have
 /// heard of it yet.
-#[expect(unsafe_code, reason = "a trial")]
 pub fn is_another_in_front() -> bool {
-    let is = in_front().is_none();
-    if is {
-        // SAFETY: it takes nothing.
-        let named = unsafe { GetForegroundWindow() };
-        crate::trace(&format!("ASKED: another in front, {}", told_of(named)));
-    }
-    is
-}
-
-#[expect(unsafe_code, reason = "a trial")]
-fn told_of(named: HWND) -> String {
-    let (mut kind, mut process) = ([0_u16; 100], 0);
-    // SAFETY: both are written to.
-    let (many, root) = unsafe {
-        GetWindowThreadProcessId(named, Some(&mut process));
-        (windows::Win32::UI::WindowsAndMessaging::GetClassNameW(named, &mut kind), GetAncestor(named, GA_ROOT))
-    };
-    format!("{:?} root {:?} {} of {process}, this is {}", named.0, root.0, String::from_utf16_lossy(&kind[..many.max(0) as usize]), std::process::id())
+    in_front().is_none()
 }
 
 /// Whether `window` has the keyboard: it is in front, and not put away.
@@ -156,7 +138,6 @@ unsafe extern "system" fn fronts(
     _: u32,
     _: u32,
 ) {
-    crate::trace(&format!("HOOK: {}{}", if own(named).is_none() { "another, " } else { "" }, told_of(named)));
     if own(named).is_none() {
         // Of a thread that ends there is nobody left to tell.
         let _ = GOES.try_with(|it| it.get().map(|goes| goes()));

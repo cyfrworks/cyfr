@@ -13,7 +13,7 @@ import { CardDialog, howEnded, secondsTo } from "./card.ts";
 import { el } from "./dom.ts";
 import { AT_WORK, FormDialog } from "./form.ts";
 import { Forms, SHARE } from "./forms.ts";
-import { type Guard, trace } from "./guard.ts";
+import type { Guard } from "./guard.ts";
 import type { Home } from "./home.ts";
 import { NOT_CONFIRMED, type Outcome, undone } from "./outcome.ts";
 import { showOwn } from "./own.ts";
@@ -499,7 +499,6 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
       if (!now || message.token !== now.token) return;
       switch (message.t) {
         case "arm": {
-          trace(`told arm ${message.nth}, given ${now.given}`);
           const { arm, given } = now;
           now.arm = message.nth;
           guard.awaits(false);

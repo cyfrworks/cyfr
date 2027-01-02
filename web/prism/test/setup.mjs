@@ -415,7 +415,8 @@ await proof(async (keep) => {
     });
     await page.waitFor(KERNEL, "the card read to its end", () => !document.querySelector("dialog.system").hasAttribute("data-unread"));
     await someone.pressOnceFree("dialog.system button", "Sign");
-    // What is signed for is what the form showed.
+    // What is signed for is what the form showed. At one of the widths the home is a slow one from here on: its application speaks while the kernel still says that the change is being made, and has the keyboard once that is gone all the same.
+    if (width === 900) home.late = 600;
     await someone.sign();
     // That it is stored has no page of its own: what was signed for is done, and nothing of the kernel's stands there.
     await rests(page, KERNEL);
