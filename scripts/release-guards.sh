@@ -3,8 +3,10 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Prove that no crate builds for a release with its test doubles:
-#   scripts/release-guards.sh
+#   scripts/release-guards.sh [MANIFEST]
 #
+# MANIFEST is the workspace that is asked, the root's where none is named: the
+# desktop app has its own (apps/prism/Cargo.toml).
 # Each crate of the workspace that has a `testkit` feature is checked in the
 # release profile with it, and has to be refused by its own compile_error!. A
 # crate's doubles turn
@@ -21,8 +23,9 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+manifest=${1:-Cargo.toml}
 # `<package> <has testkit>` a line.
-crates=$(cargo metadata --locked --no-deps --format-version 1 | python3 -I -c '
+crates=$(cargo metadata --manifest-path "$manifest" --locked --no-deps --format-version 1 | python3 -I -c '
 import json, sys
 for package in json.load(sys.stdin)["packages"]:
     print(package["name"], int("testkit" in package["features"]))')
@@ -39,7 +42,7 @@ while read -r crate doubles; do
   done <<<"$crates"
   # Not `$crate/testkit`: a crate's tests depend on the crate itself, and that
   # spelling is of the dependency, which a release does not have.
-  check=(cargo check --locked --release --keep-going -p "$crate" --features testkit "${others[@]}")
+  check=(cargo check --manifest-path "$manifest" --locked --release --keep-going -p "$crate" --features testkit "${others[@]}")
   if "${check[@]}" >"$said" 2>&1; then
     echo "::error::$crate builds for a release with its test doubles"
     status=1

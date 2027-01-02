@@ -45,6 +45,17 @@ export const SAYS = {
   /** Whose account it is: by its name, which is all that a foot says of one that has a name. */
   signedIn: (name) => new RegExp(`Signed in as @${name}`),
   first: "Add a CYFR",
+  // An account that is made in the app, and what its person is asked over the system's window for a passkey.
+  signingIn: (host) => `Signing in to ${host}`,
+  letsIn: "Let this computer in?",
+  where: "Where’s your passkey?",
+  making: "Making your passkey",
+  saved: "Did you save it?",
+  getting: (name) => `Getting @${name}`,
+  accepts: "Accepting the terms",
+  unreached: (accounts) => `Couldn’t reach ${accounts}`,
+  finish: (name) => `Finish getting @${name}`,
+  touches: { 1: "One touch of your passkey finishes it.", 2: "Two touches of your passkey finish it" },
   /** A line of the menu at the name of the home that is shown, which it has whatever homes there are. */
   another: "Add a CYFR…",
   /** The page that lists them all. */
@@ -202,6 +213,35 @@ export function pages(desk) {
       await desk.picture("whose-it-is");
       await presses(SAYS.adds);
     },
+    /** Says, where the system has no passkey of theirs, that they have none yet. */
+    isNew: () => presses("I’m new here"),
+    /** The same on the first page. */
+    getsTheirName: () => presses("Get your @name"),
+    /** Chooses `name`, which the page says is free, and accepts the terms. */
+    async isCalled(name) {
+      await desk.types("entry", "Your @name", name);
+      await desk.sees(`@${name} is free.`);
+      await desk.presses("check box", "I accept the terms");
+      await desk.picture(`is-called-${name}`);
+      await presses("That’s me");
+    },
+    /** Reads the recovery code, as a screen reader says it, and has it copied. */
+    async readsCode() {
+      await desk.sees("Your recovery code");
+      await presses("Copy");
+      await desk.sees("Copied.");
+      const shown = await desk.shows();
+      return shown.slice(shown.indexOf("CYFR-")).match(/CYFR-|\b[0-9A-Z]{8}-?(?=$|\s)/gm).join("");
+    },
+    /** Says that they saved it, and once more as they are asked. */
+    async savesCode() {
+      await presses("I saved it");
+      await desk.sees(SAYS.saved);
+      await presses("Yes");
+    },
+    /** Goes on with the account that they began before, or leaves it there for now. */
+    goesOn: () => presses("Continue"),
+    leavesFinish: () => presses("Back"),
     /** Gives another, by the menu. */
     async gives(link) {
       await app.looksAtHomes();
