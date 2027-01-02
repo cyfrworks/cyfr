@@ -15,7 +15,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { OPEN_MS } from "../../web/prism/test/browser.mjs";
-import { SAYS } from "./pages.mjs";
 import { until } from "./waits.mjs";
 import { run } from "../slice-proof/stack.mjs";
 import * as beside from "./beside.mjs";
@@ -27,9 +26,6 @@ const text = async (done) => (await done).stdout.toString().trim();
 const shell = (line) => text(run("pwsh", ["-NoProfile", "-NonInteractive", "-Command", line]));
 /** Has the rule `name` of `key` hold for this Windows. */
 const rules = (key, name) => run("reg", ["add", key, "/v", name, "/t", "REG_DWORD", "/d", 1, "/f"]);
-
-/** How long Narrator takes to begin. */
-const NARRATOR_MS = 8_000;
 
 /** Who shows Windows' settings, and who shows its question whether somebody is there. */
 const [SETTINGS, ASKS] = ["ApplicationFrameHost", "CredentialUIBroker"];
@@ -153,35 +149,14 @@ const WINDOWS = {
       closesWindow: () => desk.presses("button", "Close"),
       goesToApp: () => goesTo("prism"),
       goesToBrowser: () => goesTo("msedge"),
-      async newsOver() {
-        const say = (...it) => console.log("--", ...it);
-        await hand("scrolls", "prism"); await wait(1500); await desk.picture("live");
-        for (const way of ["ended", "closed"]) {
-          await run("cmd", ["/c", "start", "", join(process.env.SystemRoot, "System32", "Narrator.exe")], { stdio: "ignore" });
-          await until("Narrator", () => hand("is read"), OPEN_MS);
-          await until("its news", async () => (await hand("shows", "ShellHost")).includes("Narrator updates"), 60_000);
-          await wait(1500); say(way, "news over it, in front:", (await desk.before()).front); await desk.picture(`${way}-news-over`);
-          const began = performance.now();
-          if (way === "ended") await run("taskkill", ["/f", "/im", "Narrator.exe"], { check: false }); else await hand("presses", "ShellHost", "button", "Close");
-          let was; for (const at of [500, 2000, 6000]) { while (performance.now() - began < at) { const { front } = await desk.before(); if (front !== was) say(way, Math.round(performance.now() - began), "ms, in front:", (was = front)); await wait(60); } await desk.picture(`${way}-after-${at}`); say(way, "news still there:", (await hand("shows", "ShellHost")).includes("Narrator updates")); }
-          await desk.presses("button", "Sign");
-          let asked = false; for (let n = 0; n < 40 && !asked; n++) { asked = await desk.isAsked(); await wait(100); }
-          say(way, "a press counted:", asked); await desk.picture(`${way}-pressed`);
-          if (asked) { await desk.callsOff(); await desk.sees(SAYS.unanswered); await hand("scrolls", "prism"); await wait(1500); }
-        }
-        throw new Error("as far as this goes");
-      },
       /** They have Narrator on, go to the key of a card that is called `label` by Tab, and press it by Return. */
       async allowsByNarrator(label) {
-        // It begins with a window of its own else, which says what it is, and some seconds later another comes before them, of what is new in it. They have read both, the second as it is by this number.
-        const keeps = (key, name, value) => run("reg", ["add", `HKCU\\Software\\Microsoft\\Narrator${key}`, "/v", name, "/t", "REG_DWORD", "/d", value, "/f"]);
-        await keeps("\\NarratorHome", "AutoStart", 0);
-        await keeps("", "DiscoverabilityDialogRegistryReset", 10);
-        await keeps("", "DiscoverabilityDialogDoneCount", 1);
+        // It begins with a window of its own else, which says what it is.
+        await run("reg", ["add", "HKCU\\Software\\Microsoft\\Narrator\\NarratorHome", "/v", "AutoStart", "/t", "REG_DWORD", "/d", 0, "/f"]);
         await run("cmd", ["/c", "start", "", join(process.env.SystemRoot, "System32", "Narrator.exe")], { stdio: "ignore" });
-        await until("Narrator", () => hand("is read"), OPEN_MS);
-        // It takes the keys a while after it says that it is there.
-        await wait(NARRATOR_MS);
+        // It reads, and about ten seconds later comes before them with what is new in it. They have read that, and by then it takes the keys too.
+        await until("what Narrator says is new in it", async () => (await hand("shows", "ShellHost")).includes("Narrator updates"), OPEN_MS);
+        await hand("presses", "ShellHost", "button", "Close");
         await goesTo("prism");
         await until(`the keyboard at "${label}"`, async () => {
           if ((await hand("focused")) === label) return true;

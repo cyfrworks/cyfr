@@ -208,9 +208,6 @@ async function slice() {
   await app.isShownAround();
   said("whoever is new at a home is shown around, one thing after another with a ring round it, as far as the name that leads to their other homes, and leaves it");
 
-  await app.looksAtSettings();
-  await app.asksToStore("A try", KEY);
-  await desk.newsOver();
   if (!desk.isThere) {
     await app.begins(THREAD);
     await sendsPicture(desk, said);
@@ -228,7 +225,8 @@ async function slice() {
   // A first page has nothing before its person but the way to set their Aqua up. A key alone is added in Settings.
   await app.looksAtSettings();
   await stores(desk, "OpenAI", KEY, said);
-  await app.goesTo("Today");
+  await sleep(45_000);
+  throw new Error("as far as this goes");
   said("a model's key is sealed in the app's own form; the desktop's question whether it is them is called off, which signs nothing, and asked again; known by their own, they have it stored, which the page shows and no window says");
   await app.usesKey();
   said("one press on Today has their Aqua use that key: the first of their crew is added, and is their Aqua");
@@ -376,6 +374,7 @@ try {
   // Before anything else is asked of the computer, which may have windows of its own come.
   const first = await whose();
   console.error(why);
+  console.error(`-- fronts\n${await desk.fronts()}`);
   await desk.picture("failed").catch(() => {});
   console.error(await desk.shows().catch(String));
   console.error(await desk.log());
