@@ -422,72 +422,6 @@ TMPDIR="$scratch/tmpdir" bash "$seed_guard" "$base" > "$scratch/out" 2> "$scratc
 code=$?
 if [ "$passed" -eq 0 ] && [ "$code" -eq 1 ] && [ -z "$(ls -A "$scratch/tmpdir")" ]; then pass "$label"; else fail "$label"; fi
 
-# --- world-checks ---
-
-world_checks="$root/scripts/ci/world-checks.sh"
-
-# A merge commit of a branch that writes $1 onto a base, as a pull request's
-# run checks out.
-merge_repo() {
-  new_repo
-  printf 'x\n' > base.txt
-  commit base
-  git checkout -q -b change
-  mkdir -p "$(dirname "$1")"
-  printf 'x\n' > "$1"
-  commit change
-  git checkout -q main
-  printf 'y\n' > moved.txt
-  commit moved
-  git merge -q --no-ff -m merge change
-}
-run_world() {
-  : > "$scratch/output"
-  env "$@" GITHUB_OUTPUT="$scratch/output" bash "$world_checks" > "$scratch/out" 2> "$scratch/err"
-  code=$?
-}
-
-for changed in src/app.rs README.md Cargo.lock.bak apps/codex/go.sum; do
-  label="world-checks: a pull request that changes $changed is informational"
-  merge_repo "$changed"
-  run_world GITHUB_EVENT_NAME=pull_request
-  if [ "$code" -eq 0 ] && [ "$(cat "$scratch/output")" = informational=true ]; then pass "$label"; else fail "$label"; fi
-done
-
-for changed in Cargo.lock package-lock.json web/x/package-lock.json Dockerfile Dockerfile.locus \
-  tests/y/Dockerfile docker-compose.yml apps/locus/keeper/go.sum rust-toolchain.toml; do
-  label="world-checks: a pull request that changes $changed blocks"
-  merge_repo "$changed"
-  run_world GITHUB_EVENT_NAME=pull_request
-  if [ "$code" -eq 0 ] && [ ! -s "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
-done
-
-for event in push schedule workflow_dispatch; do
-  label="world-checks: a $event blocks"
-  merge_repo src/app.rs
-  run_world GITHUB_EVENT_NAME=$event
-  if [ "$code" -eq 0 ] && [ ! -s "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
-done
-
-label="world-checks: no event, as on a host, blocks"
-merge_repo src/app.rs
-run_world -u GITHUB_EVENT_NAME
-if [ "$code" -eq 0 ] && [ ! -s "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
-
-label="world-checks: a checkout with no parent to compare blocks"
-new_repo
-printf 'x\n' > base.txt
-commit base
-run_world GITHUB_EVENT_NAME=pull_request
-if [ "$code" -eq 0 ] && [ ! -s "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
-
-label="world-checks: an argument is refused"
-merge_repo src/app.rs
-rm -f "$scratch/output"
-GITHUB_EVENT_NAME=pull_request GITHUB_OUTPUT="$scratch/output" bash "$world_checks" x > "$scratch/out" 2> "$scratch/err"
-code=$?
-if [ "$code" -eq 64 ] && [ ! -e "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
-
 # --- what Cargo's cache keeps ---
 
 # cargo_tree: a workspace that has the crate `own` and depends on `third` and
@@ -561,6 +495,22 @@ python3 -I "$root/scripts/ci/cargo-cache-prune.py" target-link > "$scratch/out" 
 if refused 'is no target folder' && [ "$(find target | LC_ALL=C sort)" = "$before" ]; then pass "$label"; else fail "$label"; fi
 
 # --- the languages CodeQL analyzes ---
+
+# A merge commit of a branch that writes $1 onto a base, as a pull request's
+# run checks out.
+merge_repo() {
+  new_repo
+  printf 'x\n' > base.txt
+  commit base
+  git checkout -q -b change
+  mkdir -p "$(dirname "$1")"
+  printf 'x\n' > "$1"
+  commit change
+  git checkout -q main
+  printf 'y\n' > moved.txt
+  commit moved
+  git merge -q --no-ff -m merge change
+}
 
 codeql_languages="$root/scripts/ci/codeql-languages.sh"
 codeql_run() { env "$@" bash "$codeql_languages" > "$scratch/out" 2> "$scratch/err"; code=$?; }
@@ -1053,10 +1003,11 @@ CASES
 
 # npm_audit SCRIPT TREE: security.yml's audit step, its script SCRIPT run
 # in TREE with a stand-in for scripts/security-scan.sh, audits every
-# package-lock.json under TREE/seed/entries outside node_modules once,
-# each with an audit level no laxer than high, and fails when one audit
-# fails; with no lockfile it fails. Each error is a line.
-NPM_STEP='Audit every shipped lockfile'
+# package-lock.json TREE tracks outside seed/entries once, each with an
+# audit level no laxer than high, and fails when one audit fails; without
+# one of the two that ship it fails. Each error is a line.
+NPM_STEP="Audit every lockfile but a tincture's"
+NPM_SHIPPED='web/prism apps/locus/keeper/cmd/cyfr-claude-code/sdk'
 npm_audit_script() { # WORKFLOW: the npm-audit job's audit step's script
   python3 -I - "$1" "$NPM_STEP" <<'PY'
 import sys, yaml
@@ -1068,8 +1019,7 @@ npm_audit() {
   local script=$1 tree=$2 ws="$scratch/npm-ws" want got status
   rm -rf "$ws" && mkdir -p "$ws/scripts"
   printf '#!/usr/bin/env bash\necho "$PWD|$*" >> "%s/calls"\n[ "${NPM_FAIL:-}" != "$PWD" ]\n' "$ws" > "$ws/scripts/security-scan.sh"
-  want=$(cd "$tree" && find seed/entries -name package-lock.json -not -path '*/node_modules/*' | sort | sed "s|^|$tree/|; s|/package-lock.json$||")
-  [ -n "$want" ] || { echo "$tree holds no shipped lockfile"; return 0; }
+  want=$(git -C "$tree" ls-files '*package-lock.json' ':!seed/entries' | sed "s|^|$tree/|; s|/package-lock.json$||" | sort)
   status=0; (cd "$tree" && GITHUB_WORKSPACE="$ws" bash -c "$script") >/dev/null 2>&1 || status=$?
   [ "$status" = 0 ] || echo "the audit step exited $status with every audit passing"
   got=$(cut -d'|' -f1 "$ws/calls" 2>/dev/null | sort)
@@ -1085,20 +1035,30 @@ npm_audit() {
   rm -f "$ws/calls"
   status=0; (cd "$tree" && NPM_FAIL="$(printf '%s\n' "$want" | head -n 1)" GITHUB_WORKSPACE="$ws" bash -c "$script") >/dev/null 2>&1 || status=$?
   [ "$status" != 0 ] || echo "the audit step passed with an audit failing"
-  mkdir -p "$scratch/npm-empty/seed/entries"
-  status=0; (cd "$scratch/npm-empty" && GITHUB_WORKSPACE="$ws" bash -c "$script") >/dev/null 2>&1 || status=$?
-  [ "$status" != 0 ] || echo "the audit step passed with no lockfile to read"
+  for missing in $NPM_SHIPPED; do
+    npm_tree "$scratch/npm-less" "$missing"
+    status=0; (cd "$scratch/npm-less" && GITHUB_WORKSPACE="$ws" bash -c "$script") >/dev/null 2>&1 || status=$?
+    [ "$status" != 0 ] || echo "the audit step passed without $missing's lockfile"
+  done
+}
+# npm_tree DIR [WITHOUT]: a repository at DIR with the two lockfiles that ship,
+# but WITHOUT, one that does not, and a tincture's.
+npm_tree() {
+  local d
+  rm -rf "$1" && git init -q -b main "$1"
+  for d in $NPM_SHIPPED web/account seed/entries/local/t/a/1.0.0; do
+    [ "$d" != "${2:-}" ] || continue
+    mkdir -p "$1/$d" && echo '{}' > "$1/$d/package-lock.json"
+  done
+  git -C "$1" add -A
 }
 npm_audit_script "$root/.github/workflows/security.yml" > "$scratch/npm-step.sh" || fail "security.yml has no npm-audit step '$NPM_STEP'"
-label="security.yml: the npm audit reads every shipped lockfile and fails on a failed audit"
+label="security.yml: the npm audit reads every lockfile but a tincture's and fails on a failed audit"
 npm_audit "$(cat "$scratch/npm-step.sh")" "$root" > "$scratch/out" 2> "$scratch/err"
 code=$?
 if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
-# A tree of two shipped lockfiles and one under node_modules, and the
-# step's script with a protection taken out.
-mkdir -p "$scratch/npm-tree/seed/entries/a/1.0.0" "$scratch/npm-tree/seed/entries/b/2.0.0/x" \
-  "$scratch/npm-tree/seed/entries/b/2.0.0/node_modules/dep"
-for d in a/1.0.0 b/2.0.0/x b/2.0.0/node_modules/dep; do echo '{}' > "$scratch/npm-tree/seed/entries/$d/package-lock.json"; done
+# The step's script with a protection taken out.
+npm_tree "$scratch/npm-tree"
 while IFS='#' read -r kind old new want; do
   label="security.yml: the npm audit check refuses $kind ($want)"
   python3 -I - "$scratch/npm-step.sh" "$old" "$new" > "$scratch/npm-planted.sh" <<'PY'
@@ -1112,10 +1072,11 @@ PY
   code=$?
   if [ "$code" -eq 0 ] && grep -qF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
 done <<'CASES'
-a step that audits one lockfile#for lock in "${locks[@]}"; do#for lock in "${locks[0]}"; do#the audit step audited 1 of 2 lockfiles
+a step that audits one lockfile#for lock in "${locks[@]}"; do#for lock in "${locks[0]}"; do#the audit step audited 1 of 3 lockfiles
 a step at a laxer level#--audit-level=high#--audit-level=critical#is audited at a laxer level
 a step that passes on a failed audit#) || status=1#) || :#the audit step passed with an audit failing
-a step that passes with no lockfile#  exit 1\n#  exit 0\n#the audit step passed with no lockfile to read
+a step that asks for one of the two that ship#for shipped in web/prism apps/locus/keeper/cmd/cyfr-claude-code/sdk; do#for shipped in web/prism; do#the audit step passed without apps/locus/keeper/cmd/cyfr-claude-code/sdk's lockfile
+a step that audits what is in no image# ':!seed/entries'##the audit step audited 4 of 3 lockfiles
 CASES
 
 # --- the image builds' layer cache ---

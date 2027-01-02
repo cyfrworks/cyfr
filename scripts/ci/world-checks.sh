@@ -8,9 +8,10 @@
 # feeds that change on their own, so they can fail a pull request for
 # nothing it did. On a pull request that changes no dependency file (the
 # locks, the Dockerfiles and compose files, and what else an image holds:
-# the workspace's, the native client's and each seed reagent's Cargo.lock, the keeper's, the hosting daemon's and the link service's Go
-# modules, and the Rust toolchain's pin) this
-# writes informational=true to GITHUB_OUTPUT, which those steps feed to
+# the workspace's, the native client's and each seed reagent's Cargo.lock, the
+# keeper's, the hosting daemon's and the link service's Go modules, and the
+# Rust toolchain's pin) and neither of the files that say what a scan passes
+# over (.trivyignore.yaml, trivy-secret.yaml) this writes informational=true to GITHUB_OUTPUT, which those steps feed to
 # continue-on-error. Everywhere else it writes nothing and they block: a
 # push to main, a release (suites.yml and security.yml called from
 # release.yml carry the tag push's event), a run with no event, and a diff
@@ -29,7 +30,7 @@ set -euo pipefail
 
 if git diff --quiet HEAD^1 HEAD -- ':(glob)**/package-lock.json' \
   ':(glob)**/Dockerfile*' ':(glob)**/docker-compose*' apps/locus/keeper/go.mod apps/locus/keeper/go.sum \
-  rust-toolchain.toml \
+  rust-toolchain.toml .trivyignore.yaml trivy-secret.yaml \
   Cargo.lock apps/prism/Cargo.lock ':(glob)seed/entries/**/Cargo.lock' \
   apps/codex/go.mod enterprise/go.mod enterprise/go.sum \
   scripts/release/enterprise.Dockerfile; then
