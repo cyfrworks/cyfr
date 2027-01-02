@@ -222,7 +222,6 @@ fn is_prose(path: &str) -> bool {
         ["crates", _, "README.md"]
         | ["crates", "bridges", _, "README.md"]
         | ["web", "prism", _, "README.md"] => true,
-        ["docs", ..] => true,
         _ => false,
     }
 }
@@ -561,7 +560,7 @@ mod tests {
             ("seed/aqua/aqua.md", Lane::Fast),
             ("README.md", Lane::Fast),
             ("crates/sanctum/README.md", Lane::Fast),
-            ("docs/plan.md", Lane::Fast),
+            ("architecture/ARCHITECTURE.md", Lane::Fortress),
             ("crates/aquarium/src/lib.rs", Lane::Fortress),
             ("crates/sanctum/src/gate.rs", Lane::Fortress),
             ("crates/sanctum/src/words.md", Lane::Fortress),

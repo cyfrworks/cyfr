@@ -6,10 +6,10 @@
 
 use aqua_core::{
     Board, BrainEnd, BrainRequest, CANVAS_APPLY, CANVAS_READ, CallId, Decision, Delta, EndReason,
-    Inside, MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message, NewMessage, OwnThreadKind, PUT_TILES,
-    PendingCall, Phase, Picture, Place, Pointed, SAY_ALOUD, ScheduleNote, Settlement, StepRecord,
-    StopReason, TileEdit, TileOf, TilesSpec, TimerId, ToolCall, ToolList, ToolOutcome, Transcript,
-    TurnBudget, TurnEvent, TurnState, WaitFor, Widening, step,
+    Inside, MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message, NewMessage, PUT_TILES, PendingCall,
+    Phase, Picture, Place, Pointed, SAY_ALOUD, ScheduleNote, Settlement, StepRecord, TileEdit,
+    TileOf, TilesSpec, ToolCall, ToolList, ToolOutcome, Transcript, TurnBudget, TurnEvent,
+    TurnState, WaitFor, Widening, step,
 };
 use prima::canvas::{PartName, Pick, Pointing};
 use prima::digest::Digest;
@@ -22,7 +22,7 @@ use prima::{
 use proptest::prelude::*;
 
 const WHY: Refusal = Refusal::new(Class::Unavailable, Reason::new("test"), "Not now.");
-const STOP: TurnEvent = TurnEvent::Stop(StopReason::Person);
+const STOP: TurnEvent = TurnEvent::Stop;
 const SAID: &str = r#"{"body":"Hello, all."}"#;
 const PLACED: &str = r#"{"tiles":[{"tile_kind":"poll","title":"Tea?"}],"beside":true}"#;
 
@@ -126,7 +126,6 @@ fn held(name: &str) -> TurnEvent {
 
 fn fired() -> TurnEvent {
     TurnEvent::ScheduleFired(ScheduleNote {
-        schedule: "s".to_owned(),
         body: "Water the plants.".to_owned(),
         sent: None,
     })
@@ -137,7 +136,6 @@ fn idle() -> TurnState {
     TurnState {
         phase: Phase::Idle,
         thread: thread(),
-        thread_kind: OwnThreadKind::Daily,
         beside: Some(beside()),
         watched: true,
         offered: ToolList(offered.map(str::to_owned).to_vec()),
@@ -359,7 +357,7 @@ fn a_turn_goes_from_each_place_where_the_table_says() {
     for from in going {
         for (event, why) in [
             (STOP, EndReason::Stopped),
-            (TurnEvent::Timeout(TimerId::Turn), EndReason::Timeout),
+            (TurnEvent::Timeout, EndReason::Timeout),
         ] {
             let (to, decided) = step(&from, event);
             let decided: Vec<Did> = decided.iter().map(did).collect();
@@ -542,16 +540,12 @@ fn a_brain_that_fails_or_is_too_slow_ends_the_turn_and_says_nothing() {
     let failed = TurnEvent::BrainDone(BrainEnd::Failed(WHY));
     for (event, why) in [
         (failed, EndReason::Failed(WHY)),
-        (TurnEvent::Timeout(TimerId::Brain), EndReason::Timeout),
+        (TurnEvent::Timeout, EndReason::Timeout),
     ] {
         let (state, decided) = step(&asked(), event);
         assert_eq!(decided, [Decision::EndTurn(why.clone())]);
         assert_eq!(state.phase, Phase::Ended(why));
     }
-    // A brain that was not being asked is not late.
-    let waiting = calling(call("c1"));
-    let late = step(&waiting, TurnEvent::Timeout(TimerId::Brain));
-    assert_eq!(late, (waiting.clone(), vec![]));
     // One that asked for nothing and said nothing gave no answer.
     let (state, _) = step(&asked(), asked_all());
     assert!(matches!(state.phase, Phase::Ended(EndReason::Failed(_))));
@@ -1446,7 +1440,7 @@ fn a_turn_says_what_it_did_and_how_it_ended() {
     assert_eq!(state.summary(), "Called run.start. Answered.");
     let (stopped, _) = after(calling(call("c1")), [STOP]);
     assert_eq!(stopped.summary(), "Called run.start. Stopped.");
-    let (late, _) = after(calling(call("c1")), [TurnEvent::Timeout(TimerId::Turn)]);
+    let (late, _) = after(calling(call("c1")), [TurnEvent::Timeout]);
     assert_eq!(late.summary(), "Called run.start. Ran out of time.");
 }
 
@@ -1462,7 +1456,7 @@ fn a_turn_that_called_nothing_says_nothing_of_itself() {
         Reason::new("provider_away"),
         "The service your Aqua thinks with does not answer.",
     )));
-    let late = TurnEvent::Timeout(TimerId::Turn);
+    let late = TurnEvent::Timeout;
     for silent in [answered, asked(), ends(STOP), ends(failed), ends(late)] {
         assert_eq!(silent.summary(), "", "{:?}", silent.phase);
     }
@@ -1606,7 +1600,6 @@ fn nothing_a_brain_wrote_is_printed() {
         },
         settled(WRITTEN, Settlement::Allowed),
         TurnEvent::ScheduleFired(ScheduleNote {
-            schedule: "s".to_owned(),
             body: text(),
             sent: None,
         }),
@@ -1724,8 +1717,7 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
         Just(TurnEvent::SetAside),
         Just(TurnEvent::TakenUp),
         Just(TurnEvent::LeftUndone),
-        Just(TurnEvent::Timeout(TimerId::Turn)),
-        Just(TurnEvent::Timeout(TimerId::Brain)),
+        Just(TurnEvent::Timeout),
     ];
     prop_oneof![20 => calls, 10 => others, 1 => ends]
 }

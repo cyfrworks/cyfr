@@ -112,23 +112,10 @@ fn not_sent_to(why: &str) -> Answer {
     Answer::guest(kind, "CYFR doesn't send anything to that address.")
 }
 
-fn method_of(name: &str) -> Option<Method> {
-    Some(match name.to_ascii_uppercase().as_str() {
-        "GET" => Method::Get,
-        "HEAD" => Method::Head,
-        "POST" => Method::Post,
-        "PUT" => Method::Put,
-        "PATCH" => Method::Patch,
-        "DELETE" => Method::Delete,
-        "OPTIONS" => Method::Options,
-        _ => return None,
-    })
-}
-
 /// By which methods a run may send at all, as its manifest says it.
 fn methods_of(egress: &Egress) -> Vec<Method> {
     let methods = egress.methods.iter();
-    methods.filter_map(|name| method_of(name)).collect()
+    methods.filter_map(|name| Method::parse(name)).collect()
 }
 
 /// The same of schemes.
@@ -136,18 +123,6 @@ fn schemes_of(egress: &Egress) -> Vec<Scheme> {
     let known = [Scheme::Https, Scheme::Http].into_iter();
     let names = |it: &Scheme| egress.schemes.iter().any(|name| name == it.word());
     known.filter(names).collect()
-}
-
-fn method_name(method: Method) -> &'static str {
-    match method {
-        Method::Get => "GET",
-        Method::Head => "HEAD",
-        Method::Post => "POST",
-        Method::Put => "PUT",
-        Method::Patch => "PATCH",
-        Method::Delete => "DELETE",
-        Method::Options => "OPTIONS",
-    }
 }
 
 /// Why a guest's request is refused that says itself what its connection's
@@ -505,7 +480,7 @@ impl Opus {
         let Some(url) = Url::parse(&request.url) else {
             return named(Answer::refused("malformed"));
         };
-        let method = method_name(request.method);
+        let method = request.method.word();
         let ask_no = request.ask_no;
         let mut bound = format!(
             "attached\n{}\n{method}\n{}\n{}\n",

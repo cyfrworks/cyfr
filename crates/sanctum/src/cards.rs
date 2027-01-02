@@ -291,8 +291,6 @@ prima::lengths_only! {
 /// The most bytes of the path of a file or a folder of a person's, with the slash
 /// that a folder's ends in. A card shows any of them whole.
 pub const MAX_PATH_BYTES: usize = 1_024;
-/// The most characters of one fact.
-const PIECE_CHARS: usize = 512;
 /// The most facts a list of names is shown in, beside how many they are.
 const NAME_PIECES: usize = 3;
 
@@ -362,7 +360,7 @@ const GOES_ON: &str = ", continued";
 pub(crate) fn pieces(label: &str, text: &str) -> impl Iterator<Item = (String, String)> {
     let mut left = text.chars();
     let pieces = std::iter::from_fn(move || {
-        let piece: String = left.by_ref().take(PIECE_CHARS).collect();
+        let piece: String = left.by_ref().take(MAX_VALUE_CHARS).collect();
         (!piece.is_empty()).then_some(piece)
     });
     pieces
@@ -377,7 +375,7 @@ fn held(text: &str) -> Vec<String> {
     let mut chars = 0;
     for c in text.chars() {
         let last = held.last_mut().filter(|last| {
-            chars < PIECE_CHARS && last.len() + c.len_utf8() <= prima::confirm::MAX_TEXT_BYTES
+            chars < MAX_VALUE_CHARS && last.len() + c.len_utf8() <= prima::confirm::MAX_TEXT_BYTES
         });
         match last {
             Some(last) => last.push(c),
@@ -402,7 +400,7 @@ fn packed(items: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut pieces: Vec<String> = Vec::new();
     for item in items {
         match pieces.last_mut() {
-            Some(piece) if piece.chars().count() + 2 + item.chars().count() <= PIECE_CHARS => {
+            Some(piece) if piece.chars().count() + 2 + item.chars().count() <= MAX_VALUE_CHARS => {
                 piece.push_str(", ");
                 piece.push_str(&item);
             }
@@ -450,9 +448,9 @@ impl Fact {
         let mut pieces: Vec<String> = Vec::new();
         let mut shown = 0;
         for name in names {
-            let name = shortened(&spelled(name), PIECE_CHARS);
+            let name = shortened(&spelled(name), MAX_VALUE_CHARS);
             let joined = pieces.last().map(|piece| format!("{piece}, {name}"));
-            let joined = joined.filter(|it| it.chars().count() <= PIECE_CHARS);
+            let joined = joined.filter(|it| it.chars().count() <= MAX_VALUE_CHARS);
             if let Some(joined) = joined {
                 pieces.pop();
                 pieces.push(joined);
@@ -1016,8 +1014,11 @@ pub struct Also {
     pub value: Detail,
 }
 
-/// The most facts a card shows.
+/// The most facts a card shows, and the most characters of one's value.
 pub const MAX_FACTS: usize = deck::MAX_FACTS;
+pub const MAX_VALUE_CHARS: usize = deck::MAX_VALUE_CHARS;
+/// Why a line is refused that no card can show whole.
+pub const LINE_NOT_SHOWN: Reason = deck::LINE_NOT_SHOWN;
 
 impl Also {
     pub(crate) fn says(name: &'static str, label: &'static str, value: impl Into<String>) -> Self {
@@ -2242,7 +2243,7 @@ mod tests {
         );
         let short = Fact::whole("Said", "ab");
         assert_eq!((short.len(), short[0].value.as_str()), (1, "ab"));
-        let long = Fact::whole("Said", &"é".repeat(PIECE_CHARS * 20 + 3));
+        let long = Fact::whole("Said", &"é".repeat(MAX_VALUE_CHARS * 20 + 3));
         assert_eq!(long.len(), 21);
         assert!(long.iter().all(|it| it.untrusted));
         assert_eq!(long[20].value, "ééé");
@@ -2265,12 +2266,19 @@ mod tests {
         let many = of(&many);
         assert_eq!(many.len(), 1 + NAME_PIECES + 1);
         let pieces = &many[1..=NAME_PIECES];
-        assert!(pieces.iter().all(|it| it.1.chars().count() <= PIECE_CHARS));
+        assert!(
+            pieces
+                .iter()
+                .all(|it| it.1.chars().count() <= MAX_VALUE_CHARS)
+        );
         let shown: usize = pieces.iter().map(|it| it.1.split(", ").count()).sum();
         let more = format!("{} more", 1_000 - shown);
         assert_eq!(many.last().unwrap(), &("Not shown".to_owned(), more, false));
         // One that no fact has room for is there all the same.
         let long = of(&["\u{202e}".repeat(200)]);
-        assert_eq!((long.len(), long[1].1.chars().count()), (2, PIECE_CHARS));
+        assert_eq!(
+            (long.len(), long[1].1.chars().count()),
+            (2, MAX_VALUE_CHARS)
+        );
     }
 }

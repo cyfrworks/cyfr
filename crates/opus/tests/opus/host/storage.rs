@@ -26,7 +26,7 @@ use tokio::sync::oneshot;
 use super::children::guest;
 use super::questions::left;
 use super::*;
-use crate::support::{Folder, Served, raised};
+use crate::support::{Folder, raised};
 
 const KEEPER: &str = "r:local.keeper";
 
@@ -531,14 +531,15 @@ async fn the_home_s_own_files_are_reached_by_no_run_that_ended() {
 /// there, what it is called and how large it is, as much as what it says.
 #[tokio::test]
 async fn whoever_is_told_of_a_file_of_the_home_s_own_has_read_what_it_drew_on() {
-    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 23], &ALL).await;
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 24], &ALL).await;
     let own = ScopeId::Athanor(home.athanor);
     let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
     let (run, started, mut writer) = attached(&home, &mut worker, KEEPER, "api#go").await;
-    home.servers.then(Served::Returns("{}", vec![studio]));
-    let uses = json!({ "arguments": {}, "server": "notes", "tool": "add" });
-    let uses = json!({ "action": "call", "args": uses, "name": "toolserver" }).to_string();
-    writer.call(Callback::ToolCall, &uses).await.ok();
+    let from = "data/notes/from.md";
+    home.papers
+        .has(home.athanor, from, b"it", ScopeSet::from_iter([studio]));
+    let read = act(9, "read", from);
+    writer.call(Callback::Storage, &read).await.ok();
     let home = home.on_its_own_files();
     let mut writer = Runner::of(&home.opus, &started, "run_one");
     let its = home.run(run).await.unwrap().read_scopes;

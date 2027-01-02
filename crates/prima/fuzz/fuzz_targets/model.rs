@@ -12,7 +12,6 @@ fuzz_target!(|bytes: &[u8]| {
     if let Ok(text) = std::str::from_utf8(bytes) {
         let _ = model::read_chat(text);
         let _ = model::read_description(text);
-        let _ = model::read_models(text);
     }
     let Ok(document) = json::read(bytes) else {
         return;

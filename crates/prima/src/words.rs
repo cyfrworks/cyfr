@@ -254,23 +254,27 @@ pub fn quoted(name: &str) -> String {
     between_marks(name, MOST_QUOTED_CHARS).unwrap_or_else(|| NO_NAME.to_owned())
 }
 
+/// The year, the month and the day of the month that is `days` after the
+/// first of 1970, by the Gregorian calendar.
+pub fn civil(days: i64) -> (i64, i64, i64) {
+    // Counted from the first of March of the year 0, so that a leap day is
+    // the last of its year, in eras of 400 years.
+    let days = days + 719_468;
+    let (era, of_era) = (days.div_euclid(146_097), days.rem_euclid(146_097));
+    let year = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year + year / 4 - year / 100);
+    let from_march = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * from_march + 2) / 5 + 1;
+    let month = (from_march + 2) % 12 + 1;
+    (year + era * 400 + i64::from(month <= 2), month, day)
+}
+
 /// The time `at_ms`, in Unix milliseconds, for whoever reads it anywhere:
 /// `2026-12-30 21:52:07 UTC`.
 pub fn time(at_ms: u64) -> String {
     let seconds = at_ms / 1_000;
     let (days, of_day) = (seconds / 86_400, seconds % 86_400);
-    // Days are counted in eras of 400 years from the first of March of year 0,
-    // so that the leap day is a year's last.
-    let since = days + 719_468;
-    let (era, of_era) = (since / 146_097, since % 146_097);
-    let year = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year + year / 4 - year / 100);
-    let month = (5 * of_year + 2) / 153;
-    let day = of_year - (153 * month + 2) / 5 + 1;
-    let (year, month) = match month {
-        0..=9 => (era * 400 + year, month + 3),
-        _ => (era * 400 + year + 1, month - 9),
-    };
+    let (year, month, day) = civil(days.cast_signed());
     let (hours, minutes, seconds) = (of_day / 3_600, of_day / 60 % 60, of_day % 60);
     format!("{year:04}-{month:02}-{day:02} {hours:02}:{minutes:02}:{seconds:02} UTC")
 }

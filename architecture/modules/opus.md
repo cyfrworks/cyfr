@@ -65,7 +65,7 @@ impl Runs {
 }
 pub struct Webhooks;
 impl Webhooks {
-    pub async fn receive(&self, slug: &Slug, raw_body: Bytes, signature: Presented, delivery: DeliveryId)
+    pub async fn receive(&self, slug: &str, body: Vec<u8>, headers: Vec<(String, String)>)
         -> Result<Received, Refusal>;          // Received::New | Received::Already
 }
 pub struct Files;      // the tree, and offers: offer, accept, decline, withdraw (§4.13)
@@ -81,7 +81,7 @@ pub struct Schedules;  pub struct Feeds;  pub struct ToolServers;  pub struct Pr
 
 Any driver that spawns a background task accepts `&dyn prima::task::Tasks`; nothing in Opus names `cyfrd`'s `Scope`.
 
-Opus owns eight operation families, one file each in `contracts/catalog/` ([contracts.md](contracts.md) §2): `run.yaml` (start, stop, get, list, events), `schedule.yaml`, `webhook.yaml`, `feed.yaml`, `program.yaml`, `toolserver.yaml`, `file.yaml` (list, read, look, write, move, delete, offer, offers, accept, decline, withdraw), and `usage.yaml`. All eight set `cli: true`, which gives the command line their operations on the `external` plane. `file.look` is on the `turn` plane alone, so no command offers it. The `build` family belongs to Compendium; Opus only executes its build orders (§4.12).
+Opus owns eight operation families, one file each in `contracts/catalog/` ([contracts.md](contracts.md) §2): `run.yaml` (start, stop, get, list, events), `schedule.yaml`, `webhook.yaml`, `feed.yaml`, `program.yaml`, `toolserver.yaml`, `file.yaml` (list, read, look, write, move, delete, offer, offers, accept, decline, withdraw), and `usage.yaml`. `file.look` is on the `turn` plane alone. The `build` family belongs to Compendium; Opus only executes its build orders (§4.12).
 
 ### 3.2 Ports
 
@@ -104,27 +104,39 @@ Opus registers its tables with `arca::domain!` under the `opus_` prefix, with mi
 | Table | Holds |
 |---|---|
 | `opus_runs` | Entry version, manifest and artifact digests, what its person had changed of the defaults, function, origin, principal, `started_by`, parent, root, state (including any card it waits on), `read_scopes`, the thread of the turn it came of or else the first 4 KiB of its input, outcome |
-| `opus_attempts` | `(run, generation)`, member, state, credential-holder flag, uncertain posts |
+| `opus_attempts` | `(run, generation)`, member, state, credential-holder flag |
+| `opus_uncertain` | A post of a run that asks somebody else, written down before it is sent. One whose answer came is `known`; of any other nobody knows what came of it |
+| `opus_live` (`Home`) | The attempt each run has open, or that ended of late, by the run alone: whose it is, by which standing and opening, its claim, lease, and deadline, and what its close was answered |
 | `opus_trees` (`Home`) | Every run tree by its root's ID: whose it is, how many bytes of events it has stored, how far the sweep is with it, and when it looks at it next |
 | `opus_kept` | One row for each run tree that is over: the bytes kept of it, charged to its athanor, and how many of them give way |
 | `opus_run_events` | `(run, seq)`: the run's masked, bounded event stream |
 | `opus_lines`, `opus_pins`, `opus_rates`, `opus_holds` | What a run tree works with: guarded calls by number, address pins, rate windows, and budget holds. All of it is deleted once the tree's root has ended |
 | `opus_schedules`, `opus_fires` | A schedule, its `standing_id` and its `source_scopes`; unbroken spans of fired `due_at` timestamps so no time fires twice across clock steps |
+| `opus_schedule_occurrences` | The last times that schedules of the athanor came due, with the run each started or why it started none |
+| `opus_due` (`Home`) | When each schedule and feed is next due, by its standing alone, for whoever looks with nobody's rows entered |
 | `opus_webhooks`, `opus_deliveries` | A webhook and its `standing_id`; one unique row per `(webhook, delivery id)`, serving as the sole record of a delivery |
+| `opus_slugs` (`Home`) | Which webhook an address is of, for whoever sends to it |
 | `opus_armed` | The revision of its standing by which a schedule's or feed's next time, or that it has none, was last decided |
 | `opus_notes` | What a schedule or webhook bound to a thread said as it fired, where it goes, by which revision of its standing, and from what it was written (`source_scopes`), until `aqua.wake` takes it or that right is gone |
 | `opus_feeds` | A feed binding (grammar pinned by `feed.json`), its `standing_id` and its `source_scopes` |
+| `opus_feed_results` | The place of the last result that any feed of the athanor kept, so that none is given twice |
 | `opus_definitions` | The last revision given to a program, a tool server, a schedule, or a feed of the athanor |
-| `opus_tool_servers` | An external tool server connection, its tool-list digest, and its state |
+| `opus_tool_servers`, `opus_tools` | An external tool server connection, its tool-list digest, and its state; each tool as its server last declared it |
+| `opus_tool_asks` (`Home`) | When each server is asked again what it offers, for whoever asks with nobody's rows entered |
 | `opus_programs`, `opus_sessions` | Program definitions, with which of its accounts each may be signed in to (`account_no`); sessions with their generation, way, and kept folder ID |
+| `opus_attached` (`Home`) | The sessions that are open, or that the backends role is still to be told to end, by their own ID |
+| `opus_folders` (`Home`) | Every folder a program keeps, by its own ID. What the backends role has and this does not name is removed there |
 | `opus_unheard` | `(program, process key)` → session: the process that goes on with a thread's brain, until it is known to have been heard out (§4.10) |
 | `opus_disks` | Where the athanor's disk is, a node of the hosting group or the home's own Locus, and the disk's identity and last checkpoint as its Locus last signed for them (§4.16) |
 | `opus_disks_left` (`Home`) | The nodes that may have a folder or a disk which is nobody's any more, until each has none, with a revision that rises with each that is left there |
 | `opus_files` | `(athanor_id, path)` → blob, size, digest, revision, and `source_scopes`, which is what whoever wrote it had read, `name_scopes`, which is what its name was chosen from, and `folder_scopes`, which is what the name of each folder on its path was, one after the other: the person's file tree under `data/` |
+| `opus_file_trees` | Of an athanor's files as a whole: the last revision it gave, and the execution by which what its person accepted goes on while they are away |
+| `opus_file_sweeps` (`Home`) | The offers that are open and the acceptances that are not complete, with when each is due, for whoever sees to them with nobody's rows entered |
 | `opus_file_offers` (`Shared`) | `(shared_thread_id, offer)`: sender, recipient, name, size, original digest, snapshot blob, state, expiry, and `source_scopes`, which only its sender's queries find |
 | `opus_file_receipts` | In the recipient's athanor: custody blob, state, chosen and issued path, completer claim, and `source_scopes`, the thread it was offered in |
 | `opus_usage` (`Home`) | Memory usage aggregated by person, kind, program name, and day |
-| `opus_outbox_cursors`, `opus_parked` (`Home`) | Consumer cursors and parked records |
+| `opus_usage_athanors`, `opus_usage_reports` (`Home`) | The athanors the home has and whose each is, without which nothing is counted; how far the report of each role was read |
+| `opus_cursors`, `opus_parked` (`Home`) | Consumer cursors and parked records |
 
 ### 3.4 Events
 
@@ -194,7 +206,7 @@ attempt  assigned ─► attached ─► open ─► closed(complete | fail | ex
 
 ### 4.3 Budgets
 
-Five distinct budget concepts map to five separate Prima types with no implicit conversion between them:
+Five limits are told apart, and none stands for another. The capacity ceiling and the depth cap are types of Prima's ([prima.md](prima.md) §3.4):
 
 | Meaning | Set by |
 |---|---|
@@ -202,7 +214,7 @@ Five distinct budget concepts map to five separate Prima types with no implicit 
 | Platform ceiling: the maximum any manifest may request | The release |
 | Capacity ceiling: concurrent work allowed on this machine | The operator |
 | Depth cap: maximum nesting depth for `invoke` | The release |
-| Invocation budget: children, tool calls, 4,096 emits, four fetches, eight redirects, and one sleep | The root run |
+| Invocation budget: children, 4,096 emits, four fetches, eight redirects, and one sleep | The root run |
 
 Holds are accounted against the root run, so child runs spend from their root run's budget.
 
@@ -219,7 +231,7 @@ Every import in `wit/host.wit` arrives as a host call on an open attempt, over t
 | `events.emit` | `push_deltas`, `report_events` | Payload size, emit budget, masking, and sequence numbering | None |
 | `ask.ask` | `question_ask`, `question_wait` | Action is listed in the manifest's `asks` | `Ask`, always |
 | `invoke.run` | `admit_child`, `release_child` | Declared dependency, depth cap, and budget; spawns child as its own run. A child that names a credential is refused | The child's own |
-| `invoke.tool` | `tool_call` | Tool declared; admitted on the `run` plane | The tool's own |
+| `invoke.tool` | `tool_call` | Refused, and the run's events say `tool_undeclared`: a manifest has no way to name an operation *(Not built yet)* | None |
 | `clock.sleep` | none | Enforced by the runner itself, one active sleep at a time | None |
 | lifecycle | `attach`, `renew`, `fetch_artifact`, `complete`, `fail`, `runner_exited`, `record_denial` | Fence and generation | None |
 
@@ -260,7 +272,7 @@ A scope is either an athanor or a shared thread. Each run tracks `read_scopes` a
 
 - Writing into a shared thread whose seated members cannot all read every scope in `read_scopes` requires explicit consent first via Sanctum's `Line` card naming both. Both the principal's own athanor and another shared thread with different members count as such scopes.
 - The check is re-evaluated at the point of effect: the write commits as the principal under a `SharedTx<'_, 'x>` with the `Cleared<'x>` produced by `sanctum::Flow::clear` in that exact transaction over the live seat set. A lost seat refuses the write. **Someone who joined since the prior answer widens the audience, requiring a fresh prompt; someone who left only narrows it, requiring none** ([sanctum.md](sanctum.md) §4.11).
-- The underlying rule is a single pure function, `prima::flow::wider`, which `Flow::clear` applies to runs and turns alike. A run starts with its person's athanor and with everything that whatever asks for it has read: a child run with its parent's `read_scopes`, and a run that a turn starts with its turn's. It starts with all that its entry was written from as well (`Runnable.sources`).
+- The underlying rule is a single pure function, `prima::flow::wider`, which `Flow::clear` applies to what a turn writes where others read. A run writes nothing there. A run starts with its person's athanor and with everything that whatever asks for it has read: a child run with its parent's `read_scopes`, and a run that a turn starts with its turn's. It starts with all that its entry was written from as well (`Runnable.sources`).
 
 ### 4.8 Schedules, webhooks, and feeds
 
@@ -298,7 +310,7 @@ A program is a user-defined command in an athanor that runs inside Locus using o
 |---|---|---|
 | Terminal | Backends session stream | none |
 | MCP | Opus's MCP client | none |
-| Brain | Brain wire 22 (`brain_wire.json`) | `cyfr-claude-code`, `cyfr-codex`, `cyfr-acp` (Antigravity, OpenCode, Grok Build) |
+| Brain | Brain wire (`brain_wire.json`) | `cyfr-claude-code`, `cyfr-codex`, `cyfr-acp` (Antigravity, OpenCode, Grok Build) |
 
 The driver table lives in `apps/locus/keeper/internal/drivers/drivers.json`.
 
@@ -345,7 +357,7 @@ Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `wa
 |---|---|---|
 | Runtime | The home's stream, `cyfr-locus/6` | `locus_stream.json`, `worker_api.json`, `worker_auth.json`, `wire_json.json`, `instance_wire.json`, `authority_wire.json`, `locus_pool.json`, `locus_roles.json`, `host_api.json`, `guest_error.json` |
 | Builds | Client, over TLS | `locus_builds.json` |
-| Backends | Client, over TLS | `locus_backends.json`, `program_logins.json` |
+| Backends | Client, over TLS | `locus_backends.json` |
 
 A home running without Locus starts normally and refuses `run`, `build`, and `program` operations.
 

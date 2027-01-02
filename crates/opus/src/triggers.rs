@@ -28,12 +28,12 @@ use prima::{
     StandingId, ThreadId,
 };
 use sanctum::asking::{About, Doing};
-use sanctum::cards::{Also, Defining, Fact, spelled};
+use sanctum::cards::{Also, Defining, Fact, MAX_VALUE_CHARS, spelled};
 use sanctum::ops::SystemReenable;
 use sanctum::ops::system::SystemReenableArgs;
 use sanctum::{CallKey, StandingLive};
 
-use crate::card::{self, MAX_LINE_CHARS, cut, said};
+use crate::card::{self, cut, said};
 use crate::core::fire::{self, Cron, Due, Fired};
 use crate::core::shape::Shape;
 use crate::ops::schedule::{Note, Reagent, Starts, When};
@@ -868,7 +868,7 @@ pub(crate) fn place_shown(
         Ok(Some(Called::Daily(called) | Called::Titled(called))) => {
             let called = spelled(&json::write(&called.as_str().into()));
             let which = format!(" ({thread})");
-            format!("{}{which}", cut(&called, MAX_LINE_CHARS - which.len()))
+            format!("{}{which}", cut(&called, MAX_VALUE_CHARS - which.len()))
         }
         Ok(None) | Err(_) => thread.to_string(),
     }

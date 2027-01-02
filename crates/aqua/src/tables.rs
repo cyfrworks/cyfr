@@ -3,8 +3,6 @@
 
 //! The tables of this crate, which no other crate's statements reach.
 
-use std::str::FromStr;
-
 use aqua_core::{Asks, Mark, Settlement, TurnState};
 use arca::{Head, Record, Row, StoreError, Value, WallTime};
 use prima::canvas::Pointing;
@@ -14,7 +12,6 @@ use prima::{
     StandingId, ThreadId, ThreadRef, TileId, TurnId,
 };
 use serde::Serialize;
-use serde::de::DeserializeOwned;
 
 use crate::ops::thread::Unanswered;
 
@@ -449,36 +446,8 @@ const fn corrupt(statement: &'static str) -> StoreError {
     StoreError::Corrupt { statement }
 }
 
-fn number(row: &Row<'_>, column: &'static str) -> Result<u64, StoreError> {
-    u64::try_from(row.integer(column)?).map_err(|_| corrupt(column))
-}
-
-fn parsed<T: FromStr>(row: &Row<'_>, column: &'static str) -> Result<T, StoreError> {
-    row.text(column)?.parse().map_err(|_| corrupt(column))
-}
-
-fn read_json<T: DeserializeOwned>(row: &Row<'_>, column: &'static str) -> Result<T, StoreError> {
-    serde_json::from_str(row.text(column)?).map_err(|_| corrupt(column))
-}
-
-/// A column that may hold nothing.
-pub(crate) fn unless_null<T>(
-    row: &Row<'_>,
-    column: &'static str,
-    read: impl FnOnce() -> Result<T, StoreError>,
-) -> Result<Option<T>, StoreError> {
-    match row.get(column)? {
-        Value::Null => Ok(None),
-        Value::Integer(_) | Value::Text(_) | Value::Blob(_) => read().map(Some),
-    }
-}
-
 fn text(row: &Row<'_>, column: &'static str) -> Result<Option<String>, StoreError> {
-    unless_null(row, column, || row.text(column).map(str::to_owned))
-}
-
-fn flag(row: &Row<'_>, column: &'static str) -> Result<bool, StoreError> {
-    Ok(row.integer(column)? == 1)
+    row.unless_null(column, || row.text(column).map(str::to_owned))
 }
 
 /// What kind of thread of a person's own one is.
@@ -520,14 +489,16 @@ impl Record for ThreadRow {
             _ => return Err(corrupt("kind")),
         };
         Ok(Self {
-            id: parsed(row, "thread_id")?,
+            id: row.parsed("thread_id")?,
             kind,
             title: row.text("title")?.to_owned(),
-            day: unless_null(row, "day", || number(row, "day"))?,
+            day: row.unless_null("day", || row.number("day"))?,
             member: text(row, "member")?,
-            archived: flag(row, "archived")?,
-            stopped_at: unless_null(row, "stopped_at", || number(row, "stopped_at"))?.map(Seq),
-            at: WallTime(number(row, "at")?),
+            archived: row.flag("archived")?,
+            stopped_at: row
+                .unless_null("stopped_at", || row.number("stopped_at"))?
+                .map(Seq),
+            at: WallTime(row.number("at")?),
         })
     }
 }
@@ -537,7 +508,7 @@ pub(crate) struct NamedRow<Id>(pub(crate) Id);
 
 impl Record for NamedRow<ThreadId> {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        parsed(row, "thread_id").map(Self)
+        row.parsed("thread_id").map(Self)
     }
 }
 
@@ -551,8 +522,8 @@ pub(crate) struct UnseenRow {
 impl Record for UnseenRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
-            thread: parsed(row, "thread_id")?,
-            seq: Seq(number(row, "latest")?),
+            thread: row.parsed("thread_id")?,
+            seq: Seq(row.number("latest")?),
         })
     }
 }
@@ -562,19 +533,19 @@ pub(crate) struct SeenRow(pub(crate) Seq);
 
 impl Record for SeenRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        Ok(Self(Seq(number(row, "seq")?)))
+        Ok(Self(Seq(row.number("seq")?)))
     }
 }
 
 impl Record for NamedRow<TurnId> {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        parsed(row, "turn_id").map(Self)
+        row.parsed("turn_id").map(Self)
     }
 }
 
 impl Record for NamedRow<CardId> {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        parsed(row, "card_id").map(Self)
+        row.parsed("card_id").map(Self)
     }
 }
 
@@ -635,23 +606,23 @@ impl Record for MessageRow {
             _ => return Err(corrupt("author")),
         };
         Ok(Self {
-            thread: parsed(row, "thread_id")?,
-            seq: Seq(number(row, "seq")?),
-            id: parsed(row, "message_id")?,
-            person: parsed(row, "person_id")?,
+            thread: row.parsed("thread_id")?,
+            seq: Seq(row.number("seq")?),
+            id: row.parsed("message_id")?,
+            person: row.parsed("person_id")?,
             via: via(row)?,
             author,
             by: who(row)?,
-            unbegun: unless_null(row, "unbegun", || read_json(row, "unbegun"))?,
+            unbegun: row.unless_null("unbegun", || row.json("unbegun"))?,
             body: row.text("body")?.to_owned(),
-            turn: unless_null(row, "turn_id", || parsed(row, "turn_id"))?,
-            source_scopes: read_json(row, "source_scopes")?,
+            turn: row.unless_null("turn_id", || row.parsed("turn_id"))?,
+            source_scopes: row.json("source_scopes")?,
             surface: row.text("surface")?.to_owned(),
-            beside: unless_null(row, "beside", || parsed(row, "beside"))?,
-            pointing: unless_null(row, "pointing", || read_json(row, "pointing"))?,
-            at: WallTime(number(row, "at")?),
-            zone: unless_null(row, "zone", || row.integer("zone"))?,
-            record: Seq(number(row, "record")?),
+            beside: row.unless_null("beside", || row.parsed("beside"))?,
+            pointing: row.unless_null("pointing", || row.json("pointing"))?,
+            at: WallTime(row.number("at")?),
+            zone: row.unless_null("zone", || row.integer("zone"))?,
+            record: Seq(row.number("record")?),
         })
     }
 }
@@ -668,10 +639,10 @@ pub(crate) const GONE: Revision = Revision(0);
 
 fn via(row: &Row<'_>) -> Result<Option<Via>, StoreError> {
     let of = || {
-        let by = unless_null(row, "standing_rev", || number(row, "standing_rev"))?;
-        Ok((parsed(row, "standing_id")?, by.map(Revision)))
+        let by = row.unless_null("standing_rev", || row.number("standing_rev"))?;
+        Ok((row.parsed("standing_id")?, by.map(Revision)))
     };
-    unless_null(row, "standing_id", of)
+    row.unless_null("standing_id", of)
 }
 
 pub(crate) struct AttachmentRow {
@@ -685,17 +656,17 @@ pub(crate) struct AttachmentRow {
 impl Record for AttachmentRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
-            message: parsed(row, "message_id")?,
+            message: row.parsed("message_id")?,
             name: row.text("name")?.to_owned(),
             media_type: row.text("media_type")?.to_owned(),
-            size: number(row, "size")?,
+            size: row.number("size")?,
             digest: Digest::parse(row.text("digest")?).map_err(|_| corrupt("digest"))?,
         })
     }
 }
 
 fn generation(row: &Row<'_>) -> Result<Generation, StoreError> {
-    Generation::new(number(row, "fence")?).ok_or(corrupt("fence"))
+    Generation::new(row.number("fence")?).ok_or(corrupt("fence"))
 }
 
 pub(crate) struct TurnRow {
@@ -755,30 +726,30 @@ pub(crate) struct TurnRow {
 impl Record for TurnRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
-            id: parsed(row, "turn_id")?,
-            thread: parsed(row, "thread_id")?,
-            person: parsed(row, "person_id")?,
-            seq: Seq(number(row, "seq")?),
-            asked: Seq(number(row, "asked")?),
-            began_with: unless_null(row, "began_with", || read_json(row, "began_with"))?,
+            id: row.parsed("turn_id")?,
+            thread: row.parsed("thread_id")?,
+            person: row.parsed("person_id")?,
+            seq: Seq(row.number("seq")?),
+            asked: Seq(row.number("asked")?),
+            began_with: row.unless_null("began_with", || row.json("began_with"))?,
             fence: generation(row)?,
-            live: flag(row, "live")?,
+            live: row.flag("live")?,
             shown: seen(row)?,
-            state: read_json(row, "state")?,
+            state: row.json("state")?,
             by: who(row)?,
             via: via(row)?,
             brain_program: text(row, "brain_program")?,
             brain_session: text(row, "brain_session")?,
             brain_began: text(row, "brain_began")?,
-            posts: read_json(row, "brain_posts")?,
-            heard: Seq(number(row, "brain_heard")?),
-            unheard: number(row, "brain_unheard")?,
-            missed: read_json(row, "brain_missed")?,
-            crew: read_json(row, "crew_revisions")?,
-            stopped_by: unless_null(row, "stopped_by", || parsed(row, "stopped_by"))?,
-            since: number(row, "at")?,
-            record: Seq(number(row, "record")?),
-            began_after: Seq(number(row, "began_after")?),
+            posts: row.json("brain_posts")?,
+            heard: Seq(row.number("brain_heard")?),
+            unheard: row.number("brain_unheard")?,
+            missed: row.json("brain_missed")?,
+            crew: row.json("crew_revisions")?,
+            stopped_by: row.unless_null("stopped_by", || row.parsed("stopped_by"))?,
+            since: row.number("at")?,
+            record: Seq(row.number("record")?),
+            began_after: Seq(row.number("began_after")?),
         })
     }
 }
@@ -790,7 +761,7 @@ pub(crate) const PAUSED: &str = "paused";
 /// How the turn of `row` is seen from outside.
 fn seen(row: &Row<'_>) -> Result<String, StoreError> {
     let shown = row.text("shown")?;
-    let is_over = shown == "waiting" && !flag(row, "live")?;
+    let is_over = shown == "waiting" && !row.flag("live")?;
     Ok(if is_over { PAUSED } else { shown }.to_owned())
 }
 
@@ -834,11 +805,11 @@ impl Record for FenceRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
             fence: generation(row)?,
-            read_scopes: read_json(row, "read_scopes")?,
-            thread: parsed(row, "thread_id")?,
-            beside: unless_null(row, "beside", || parsed(row, "beside"))?,
-            standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
-            record: Seq(number(row, "record")?),
+            read_scopes: row.json("read_scopes")?,
+            thread: row.parsed("thread_id")?,
+            beside: row.unless_null("beside", || row.parsed("beside"))?,
+            standing: row.unless_null("standing_id", || row.parsed("standing_id"))?,
+            record: Seq(row.number("record")?),
             by: who(row)?,
         })
     }
@@ -849,7 +820,7 @@ pub(crate) struct ReadRow(pub(crate) ScopeSet);
 
 impl Record for ReadRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        read_json(row, "read_scopes").map(Self)
+        row.json("read_scopes").map(Self)
     }
 }
 
@@ -867,7 +838,7 @@ pub(crate) struct AnsweredRow(pub(crate) u64);
 
 impl Record for AnsweredRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        number(row, "at").map(Self)
+        row.number("at").map(Self)
     }
 }
 
@@ -881,8 +852,8 @@ pub(crate) struct ChangeRow {
 impl Record for ChangeRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
-            seq: Seq(number(row, "seq")?),
-            turn: parsed(row, "turn_id")?,
+            seq: Seq(row.number("seq")?),
+            turn: row.parsed("turn_id")?,
             shown: seen(row)?,
             by: who(row)?,
         })
@@ -899,8 +870,8 @@ pub(crate) struct LiveRow {
 impl Record for LiveRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
-            turn: parsed(row, "turn_id")?,
-            person: parsed(row, "person_id")?,
+            turn: row.parsed("turn_id")?,
+            person: row.parsed("person_id")?,
             fence: generation(row)?,
         })
     }
@@ -921,13 +892,13 @@ pub(crate) struct StepRow {
 impl Record for StepRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
-            turn: parsed(row, "turn_id")?,
-            seq: number(row, "seq")?,
+            turn: row.parsed("turn_id")?,
+            seq: row.number("seq")?,
             call: text(row, "call_id")?,
             idem: row.text("idem")?.to_owned(),
-            run: unless_null(row, "run_id", || parsed(row, "run_id"))?,
-            handed_out: flag(row, "handed_out")?,
-            at: WallTime(number(row, "at")?),
+            run: row.unless_null("run_id", || row.parsed("run_id"))?,
+            handed_out: row.flag("handed_out")?,
+            at: WallTime(row.number("at")?),
         })
     }
 }
@@ -942,7 +913,7 @@ impl Record for HeadRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
             kind: row.text("kind")?.to_owned(),
-            retired: flag(row, "retired")?,
+            retired: row.flag("retired")?,
         })
     }
 }
@@ -967,7 +938,7 @@ impl Who {
 /// Who of the crew `row` is by. None where that was not kept, or is nobody's to read.
 fn who(row: &Row<'_>) -> Result<Option<Who>, StoreError> {
     let (name, title) = (text(row, "member")?, text(row, "called")?);
-    let as_aqua = flag(row, "as_aqua")?;
+    let as_aqua = row.flag("as_aqua")?;
     let who = name.zip(title);
     Ok(who.map(|(name, title)| Who {
         name,
@@ -1018,10 +989,10 @@ impl Record for CrewRow {
         Ok(Self {
             name: row.text("name")?.to_owned(),
             kind: row.text("kind")?.to_owned(),
-            revision: number(row, "revision")?,
-            retired: flag(row, "retired")?,
+            revision: row.number("revision")?,
+            retired: row.flag("retired")?,
             shipped: text(row, "shipped")?,
-            offered: unless_null(row, "offered", || number(row, "offered"))?,
+            offered: row.unless_null("offered", || row.number("offered"))?,
             title: text(row, "title")?,
             text: row.text("text")?.to_owned(),
             tools: text(row, "tools")?,
@@ -1045,7 +1016,7 @@ pub(crate) struct RevisionRow(pub(crate) u64);
 
 impl Record for RevisionRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        number(row, "revision").map(Self)
+        row.number("revision").map(Self)
     }
 }
 
@@ -1060,11 +1031,11 @@ pub(crate) struct NoteRow {
 impl Record for NoteRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
-            number: number(row, "number")?,
+            number: row.number("number")?,
             body: row.text("body")?.to_owned(),
             by_aqua: row.text("author")? == "aqua",
-            source_scopes: read_json(row, "source_scopes")?,
-            at: WallTime(number(row, "at")?),
+            source_scopes: row.json("source_scopes")?,
+            at: WallTime(row.number("at")?),
         })
     }
 }
@@ -1113,42 +1084,42 @@ pub(crate) struct TileRow {
 
 /// A time that may not have come.
 fn time(row: &Row<'_>, column: &'static str) -> Result<Option<WallTime>, StoreError> {
-    unless_null(row, column, || number(row, column).map(WallTime))
+    row.unless_null(column, || row.number(column).map(WallTime))
 }
 
 impl Record for TileRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         let answered = |at| {
             Ok::<_, StoreError>(Answered {
-                picked: read_json(row, "picked")?,
+                picked: row.json("picked")?,
                 words: row.text("words")?.to_owned(),
                 at,
             })
         };
         Ok(Self {
-            id: parsed(row, "tile_id")?,
-            thread: parsed(row, "thread_id")?,
-            number: number(row, "number")?,
-            seq: Seq(number(row, "seq")?),
-            person: parsed(row, "person_id")?,
-            turn: parsed(row, "turn_id")?,
-            standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
+            id: row.parsed("tile_id")?,
+            thread: row.parsed("thread_id")?,
+            number: row.number("number")?,
+            seq: Seq(row.number("seq")?),
+            person: row.parsed("person_id")?,
+            turn: row.parsed("turn_id")?,
+            standing: row.unless_null("standing_id", || row.parsed("standing_id"))?,
             kind: row.text("kind")?.to_owned(),
             title: row.text("title")?.to_owned(),
             text: row.text("text")?.to_owned(),
             mark: Mark::parse(row.text("mark")?).ok_or(corrupt("mark"))?,
             asks: Asks::parse(row.text("asks")?).ok_or(corrupt("asks"))?,
-            choices: read_json(row, "choices")?,
-            inside: unless_null(row, "inside", || parsed(row, "inside"))?,
-            follows: read_json(row, "follows")?,
+            choices: row.json("choices")?,
+            inside: row.unless_null("inside", || row.parsed("inside"))?,
+            follows: row.json("follows")?,
             params: text(row, "params")?,
             answer: time(row, "answered_at")?.map(answered).transpose()?,
             dismissed_at: time(row, "dismissed_at")?,
             closed_at: time(row, "closed_at")?,
-            revision: number(row, "revision")?,
-            source_scopes: read_json(row, "source_scopes")?,
-            made_at: WallTime(number(row, "made_at")?),
-            changed_at: WallTime(number(row, "changed_at")?),
+            revision: row.number("revision")?,
+            source_scopes: row.json("source_scopes")?,
+            made_at: WallTime(row.number("made_at")?),
+            changed_at: WallTime(row.number("changed_at")?),
         })
     }
 }
@@ -1176,18 +1147,18 @@ impl Record for StandsRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         let asks = Asks::parse(row.text("asks")?).ok_or(corrupt("asks"))?;
         Ok(Self {
-            id: parsed(row, "tile_id")?,
-            thread: parsed(row, "thread_id")?,
-            number: number(row, "number")?,
-            day: unless_null(row, "day", || number(row, "day"))?,
+            id: row.parsed("tile_id")?,
+            thread: row.parsed("thread_id")?,
+            number: row.number("number")?,
+            day: row.unless_null("day", || row.number("day"))?,
             is_task: row.text("kind")? == "task",
             mark: Mark::parse(row.text("mark")?).ok_or(corrupt("mark"))?,
             asks: asks != Asks::None && time(row, "answered_at")?.is_none(),
             dismissed: time(row, "dismissed_at")?.is_some(),
             closed_at: time(row, "closed_at")?,
-            inside: unless_null(row, "inside", || parsed(row, "inside"))?,
-            changed_at: WallTime(number(row, "changed_at")?),
-            revision: number(row, "revision")?,
+            inside: row.unless_null("inside", || row.parsed("inside"))?,
+            changed_at: WallTime(row.number("changed_at")?),
+            revision: row.number("revision")?,
         })
     }
 }
@@ -1223,8 +1194,8 @@ pub(crate) struct ToldRow {
 impl Record for ToldRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
-            heard: Seq(number(row, "brain_heard")?),
-            missed: read_json(row, "brain_missed")?,
+            heard: Seq(row.number("brain_heard")?),
+            missed: row.json("brain_missed")?,
         })
     }
 }
@@ -1240,7 +1211,7 @@ impl Record for SettledRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
             outcome: settlement(row)?,
-            said_yes: unless_null(row, "record", || number(row, "record"))?.map(Seq),
+            said_yes: row.unless_null("record", || row.number("record"))?.map(Seq),
         })
     }
 }

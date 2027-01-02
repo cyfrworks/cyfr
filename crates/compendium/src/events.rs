@@ -2,36 +2,23 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! The records Compendium owes the other domains, each by its kind and what
-//! it says, and the signals that only wake a reader.
+//! it says.
 
-use arca::{Head, OutboxRecord, RecordKind, ScopedTx};
-use prima::digest::{Digest, encode_hex};
+use arca::{OutboxRecord, RecordKind, ScopedTx};
+use prima::digest::encode_hex;
 use prima::{Actor, Class, EntryRef, Reason, Refusal, Revision, RunId, ScopeSet};
 use serde::{Deserialize, Serialize};
 
 /// Owed when another version of an entry becomes the one that runs. What the one
-/// before waits to be answered is asked by nobody any more.
-pub const ENTRY_ACTIVATED: RecordKind = RecordKind::new("compendium.entry.activated");
+/// before waits to be answered is asked by nobody any more, so Sanctum says what
+/// the record holds.
+pub use sanctum::{ENTRY_ACTIVATED, EntryActivated};
 /// Owed when no version of an entry runs any more, and all are kept.
 pub const ENTRY_DEACTIVATED: RecordKind = RecordKind::new("compendium.entry.deactivated");
 /// Owed when an entry is removed with every version of it.
 pub const ENTRY_REMOVED: RecordKind = RecordKind::new("compendium.entry.removed");
 /// Owed when a build order has ended, however it did.
 pub const BUILD_ENDED: RecordKind = RecordKind::new("compendium.build.ended");
-
-/// Rises when a version is stored.
-pub const ENTRY_PUBLISHED: Head = Head::new("compendium.entry.published");
-
-/// What an `ENTRY_ACTIVATED` record says.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EntryActivated {
-    /// At the version that runs now.
-    pub entry: EntryRef,
-    pub manifest: Digest,
-    /// The manifest of the version that ran until now. None for an entry's
-    /// first, and for one whose version is no longer stored.
-    pub replaced: Option<Digest>,
-}
 
 /// What an `ENTRY_DEACTIVATED` record says.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

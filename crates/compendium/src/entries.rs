@@ -16,7 +16,7 @@ use prima::words::{counted, in_words};
 use prima::{Class, EntryRef, Operation, Reason, Refusal, Revision, ScopeSet};
 use sanctum::Admitted;
 use sanctum::asking::{About, Doing, Leave};
-use sanctum::cards::{Code, Fact, ToolVersion};
+use sanctum::cards::{Code, Fact, LINE_NOT_SHOWN, ToolVersion};
 
 use crate::Core;
 use crate::activation::{Active, Follows, Release};
@@ -87,7 +87,7 @@ pub struct EntryView {
     pub manifest: Digest,
     pub description: String,
     pub provenance: Provenance,
-    /// A reagent's functions, as `prima::form` reads them.
+    /// A reagent's functions, as `json_form.json` notes them.
     pub functions: Option<json::Value>,
 }
 
@@ -358,7 +358,7 @@ impl Entries {
             let cards = core.sanctum.cards();
             let asked = match cards.turn(tx, &op, asks.clone()) {
                 // How many facts there is room for the card alone knows.
-                Err(why) if why.reason.as_str() == "line_not_shown" => {
+                Err(why) if why.reason == LINE_NOT_SHOWN => {
                     asks.facts.retain(|fact| fact.label != STILL);
                     cards.turn(tx, &op, asks)?
                 }

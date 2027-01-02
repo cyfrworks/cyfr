@@ -3,7 +3,7 @@
 
 [package]
 name = "sanctum"
-description = "Authority: the Gate, cards, standings, frames and the teller's one client"
+description = "Authority: the Gate, cards, standings and the teller's one client"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
