@@ -17,7 +17,7 @@ use crate::keys::{Holder as _, HolderError, Presence as _};
 use crate::links::{AttemptId, SCHEME};
 use crate::making::Question;
 use crate::oauth::Handed;
-use crate::outside::{Clock as _, Millis};
+use crate::outside::{Clock as _, Draw, Millis};
 use crate::passkeys::{Make, Ungiven};
 use crate::routes::Route;
 use crate::signin::{ATTEMPT_MS, Attempt, Called, Directory};
@@ -71,7 +71,11 @@ fn homes_of(keys: Keys, sign_in: SignIn) -> Homes {
 
 /// The same, on a computer that is called `written`.
 fn homes_on(written: &str, keys: Keys, sign_in: SignIn) -> Homes {
-    let draw = Arc::new(FakeDraw::default());
+    homes_drawn_by(Arc::new(FakeDraw::default()), written, keys, sign_in)
+}
+
+/// The same, of an app that draws what `draw` gives it.
+fn homes_drawn_by(draw: Arc<dyn Draw>, written: &str, keys: Keys, sign_in: SignIn) -> Homes {
     let release = Version::new(2, 1, 0);
     let room = assets::DESK_CACHE_BYTES;
     Homes::new(
@@ -104,7 +108,6 @@ struct App {
     /// The account's pages that were opened.
     pages: Vec<String>,
     through: Vec<(String, ByLink)>,
-    /// What passkey the system was asked for last.
     /// What the system was to make last, and the page that stood there then.
     to_make: Option<Make>,
     making_over: Json,
@@ -112,6 +115,7 @@ struct App {
     questions: VecDeque<(u64, Question)>,
     /// What is to be on the clipboard and nowhere else.
     secret: Option<(u64, Private)>,
+    /// What passkey the system was asked for last.
     asked: Option<Ask>,
     /// The page that stood there as it was.
     asked_over: Json,

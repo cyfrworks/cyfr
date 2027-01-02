@@ -54,7 +54,8 @@ impl<In: Folder> Store<In> {
     /// The same as it is now, for a program that could not read it before.
     pub fn reads(&self) -> Result<Kept, Unread> {
         let mut there = self.there.lock().unwrap_or_else(PoisonError::into_inner);
-        let read = found(&self.folder).unwrap_or(Err(Unread));
+        // Where the folder says nothing, what a write may have left is there still.
+        let read = found(&self.folder).map_err(|_| Unread)?;
         *there = There::is(read.clone().unwrap_or_default());
         read
     }
@@ -170,7 +171,8 @@ mod tests {
     }
 
     /// What is answered is what the next start finds, whichever step fails, and whether
-    /// or not it was done all the same. Where nothing can be read it is among what may be.
+    /// or not it was done all the same. Where nothing can be read it is among what may be,
+    /// also once that was tried again.
     #[test]
     fn what_a_write_came_to_is_what_is_there() {
         let whole = [Fails::FULL, Fails::STUCK];
@@ -191,9 +193,10 @@ mod tests {
             .flat_map(|it| records.iter().map(move |next| (it, next)))
             .enumerate()
         {
-            for (then, fails) in records
+            for (then, fails, reads) in records
                 .iter()
                 .flat_map(|it| fails.iter().map(move |f| (it, *f)))
+                .flat_map(|(then, fails)| [(then, fails, false), (then, fails, true)])
             {
                 let folder = FakeFolder::of(before);
                 let (store, read) = Store::open(folder.clone());
@@ -202,6 +205,9 @@ mod tests {
                 let mut all = vec![before];
                 for kept in [next, then] {
                     all.push(kept);
+                    if reads {
+                        let _ = store.reads();
+                    }
                     let (there, is) = (store.keep(kept), folder.finds());
                     assert!(there.any(|it| *it == is), "{nth} {fails:?}");
                     if !fails.is_blind {
