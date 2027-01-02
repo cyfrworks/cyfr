@@ -45,8 +45,14 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"io"
+	"net/netip"
 	"regexp"
 	"strconv"
+
+	"go4.org/mem"
+	"tailscale.com/net/tsaddr"
+	"tailscale.com/types/key"
 )
 
 // KeyVar is the .env name of the tunnel key: its private half and pre-shared
@@ -120,21 +126,36 @@ func (k HomeKey) Address(port int) string {
 // Mint is a new tunnel key: CYFR_LINK_KEY's text, the private key and the
 // pre-shared key in the text forms the link service reads
 // (`privkey:<hex>,psk:<hex>`). The private key is 32
-// random bytes clamped as an X25519 node key is; the pre-shared key is 32
-// random bytes, never all zero.
-func Mint() (string, error) {
+// random bytes clamped as an X25519 node key is, and none that nobody could
+// reach (isShut); the pre-shared key is 32 random bytes, never all zero.
+func Mint() (string, error) { return mint(rand.Reader) }
+
+func mint(random io.Reader) (string, error) {
 	var private, psk [32]byte
-	if _, err := rand.Read(private[:]); err != nil {
-		return "", err
+	for private == ([32]byte{}) || isShut(private) {
+		if _, err := io.ReadFull(random, private[:]); err != nil {
+			return "", err
+		}
+		private[0] &= 248
+		private[31] = (private[31] & 127) | 64
 	}
-	private[0] &= 248
-	private[31] = (private[31] & 127) | 64
 	for psk == ([32]byte{}) {
-		if _, err := rand.Read(psk[:]); err != nil {
+		if _, err := io.ReadFull(random, psk[:]); err != nil {
 			return "", err
 		}
 	}
 	return "privkey:" + hex.EncodeToString(private[:]) + ",psk:" + hex.EncodeToString(psk[:]), nil
+}
+
+// isShut is whether a server of this private key refuses everybody: tailcat gives
+// it an address in the tunnel by the first ten bytes of its public key, and where
+// that lies among those by which Tailscale leads to an IPv4 address, as one in
+// 65,536 does, its network stack takes no connection for the server itself.
+func isShut(private [32]byte) bool {
+	public := key.NodePrivateFromRaw32(mem.B(private[:])).Public().Raw32()
+	at := tsaddr.TailscaleULARange().Addr().As16()
+	copy(at[6:], public[:10])
+	return tsaddr.TailscaleViaRange().Contains(netip.AddrFrom16(at))
 }
 
 // errKeyText is ParseKey's one refusal. It names the variable and its

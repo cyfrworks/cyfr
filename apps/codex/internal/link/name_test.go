@@ -8,6 +8,7 @@ import (
 	"crypto/ecdh"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -169,6 +170,23 @@ func TestKeyVectors(t *testing.T) {
 	}
 	if _, ok := ParsePublic(""); ok {
 		t.Error("an empty value is taken as a public key")
+	}
+}
+
+// shut is a private key whose server refuses everybody, which internal/dial's
+// tests see of the library: its public half begins with 0b1a.
+const shut = "e83b208c1facde41ee059849857febbf3440473641017dc8cb52480a25d29d59"
+
+// No key is minted under which nobody could reach the server: another is drawn.
+func TestAKeyNobodyCouldReachIsNotMinted(t *testing.T) {
+	private, err := hex.DecodeString(shut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, psk := bytes.Repeat([]byte{0x48}, 32), bytes.Repeat([]byte{7}, 32)
+	minted, err := mint(bytes.NewReader(slices.Concat(private, next, psk)))
+	if want := "privkey:" + hex.EncodeToString(next) + ",psk:" + hex.EncodeToString(psk); err != nil || minted != want {
+		t.Errorf("it is %q (%v), want %q", minted, err, want)
 	}
 }
 

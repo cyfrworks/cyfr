@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/tailscale/tailcat"
+	"go4.org/mem"
 	"tailscale.com/derp/derpserver"
 	"tailscale.com/net/netmon"
 	"tailscale.com/net/stun/stuntest"
@@ -63,7 +64,15 @@ type server struct {
 
 func newServer(t *testing.T) *server {
 	t.Helper()
-	s := &server{key: key.NewNode(), psk: tailcat.NewPresharedKey(), admits: map[key.NodePublic]bool{}}
+	minted, err := link.Mint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, psk, err := link.ParseKey(minted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{key: key.NodePrivateFromRaw32(mem.B(private[:])), psk: psk, admits: map[key.NodePublic]bool{}}
 	d := derpserver.New(key.NewNode(), logger.Discard)
 	s.relay = httptest.NewUnstartedServer(derpserver.Handler(d))
 	s.relay.Config.ErrorLog = log.New(io.Discard, "", 0)
@@ -317,6 +326,28 @@ func TestNoClientWatchesTheNetwork(t *testing.T) {
 	}
 	if watches(made[0]) {
 		t.Error("the client watches the network itself")
+	}
+}
+
+// A server whose key gives it an address that the library keeps for another use
+// refuses everybody, which is why none is minted (link.Mint). Where this goes red
+// because it answers, that rule has nothing left to do.
+func TestAServerAtAnAddressTheLibraryKeepsRefuses(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	s.stop()
+	if err := s.key.UnmarshalText([]byte("privkey:e83b208c1facde41ee059849857febbf3440473641017dc8cb52480a25d29d59")); err != nil {
+		t.Fatal(err)
+	}
+	s.start(t)
+	_, k := s.lets()
+	d, err := onLoopback(s.link, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if conn, err := d.Dial(t.Context()); err == nil || !strings.Contains(err.Error(), "connection was refused") {
+		t.Errorf("it answered %v, %v", conn, err)
 	}
 }
 
