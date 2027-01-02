@@ -337,14 +337,16 @@ func (s *server) machineFor(r *role, athanor string, known macenvelope.Key) *mac
 }
 
 // privateHosts are hosts as a guest is told of them (vm.PrivateArg), as many as
-// its command line takes: a VM reaches none of those left out, which the log says.
+// its command line takes: a VM reaches none of those left out, and the log names
+// the first of them.
 func (s *server) privateHosts(hosts []string) string {
 	said := strings.Join(hosts, ",")
 	if len(said) <= vm.MaxPrivateBytes {
 		return said
 	}
 	said = said[:strings.LastIndexByte(said[:vm.MaxPrivateBytes+1], ',')]
-	s.log.Warn("of the %d addresses of private hosts a person's VM is told of the first %d: name a range for the rest", len(hosts), strings.Count(said, ",")+1)
+	told := strings.Count(said, ",") + 1
+	s.log.Warn("a person's VM reaches the first %d of the %d addresses that CYFR_PRIVATE_EGRESS_TARGETS names: not %s, nor any after it", told, len(hosts), hosts[told])
 	return said
 }
 

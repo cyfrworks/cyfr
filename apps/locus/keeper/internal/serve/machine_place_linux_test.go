@@ -412,7 +412,7 @@ func TestAVMIsToldOfAsManyPrivateHostsAsItsCommandLineTakes(t *testing.T) {
 	if len(told) < 60 || !slices.Equal(told, hosts[:len(told)]) || len(strings.Join(hosts[:len(told)+1], ",")) <= vm.MaxPrivateBytes {
 		t.Fatalf("of 200 private hosts %d are told: %v", len(told), told)
 	}
-	if said := log.lines(fmt.Sprintf("is told of the first %d", len(told))); len(said) != 1 {
-		t.Fatalf("the log says %q", log.lines("private hosts"))
+	if said := log.lines(fmt.Sprintf("the first %d of the 200 addresses that CYFR_PRIVATE_EGRESS_TARGETS names: not %s,", len(told), hosts[len(told)])); len(said) != 1 {
+		t.Fatalf("the log says %q", log.lines(""))
 	}
 }
