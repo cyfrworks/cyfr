@@ -651,6 +651,9 @@ impl<'a> World<'a> {
                     if page["left"] == "signed_out" && is_in {
                         self.is_wrong("they are not out");
                     }
+                    if page["left"] == "signed_out" && disk.owed == Some(Owed::Removal) {
+                        self.is_wrong("more than that they are out");
+                    }
                     let is_asked_again = page["page"] == "sign_out";
                     if is_asked_again && self.mind.removal == Removal::Asked {
                         self.mind.removal = Removal::No;
@@ -909,6 +912,55 @@ fn whoever_stayed_and_signs_out_again_is_told_by_the_last_of_what_is_written() {
     app.closes();
     app.pass(30_000);
     assert_eq!(app.shown["page"], first_page("signed_out"));
+}
+
+/// That they are out says nothing of what the next start takes: as long as the disk may
+/// have it that everything goes, whoever signs out all the same hears that again, and that
+/// they are signed out once it is called off. Whoever stays hears that it is not kept.
+#[test]
+fn whoever_signs_out_while_a_removal_stands_is_told_so_there_too() {
+    for (signs_out, is_blind) in [(true, false), (true, true), (false, false)] {
+        let mut app = kept();
+        app.signs_out();
+        app.pass(READ_MS);
+        app.holder.lock(true);
+        app.folder.fails(Some(Fails {
+            is_blind,
+            ..once_more(Fails::STUCK)
+        }));
+        app.submits(&answer("remove"));
+        // Where nothing can be read either, nobody can say.
+        let stands = ["removal_stands", "removal_may_stand"][usize::from(is_blind)];
+        let stands = format!("say \"{stands}\"");
+        assert_eq!(app.did(), [stands.as_str()]);
+        app.pass(READ_MS);
+        if signs_out {
+            app.submits(&answer("sign_out"));
+            assert!(!app.homes.is_signed_in());
+            assert_eq!(app.shown["page"].get("left"), None);
+            assert_eq!(app.shown["page"]["step"], "start");
+            let did = app.did();
+            let says = |it: &&String| it.starts_with("say");
+            assert_eq!(did.iter().find(says), Some(&stands));
+            // Nobody comes in whom it would take along.
+            presses(&mut app, "start");
+            assert_eq!(app.did(), [stands.as_str()]);
+        } else {
+            app.closes();
+            assert_eq!(app.shown["page"]["notice"], "not_kept");
+            app.closes();
+        }
+        app.folder.fails(None);
+        app.pass(30_000);
+        assert_eq!(app.kept.as_ref().unwrap().owed, None);
+        if signs_out {
+            assert_eq!(app.shown["page"], first_page("signed_out"));
+        }
+        app.holder.lock(false);
+        app.starts_again();
+        assert_eq!(app.homes.is_signed_in(), !signs_out);
+        assert_eq!(app.keeps(), [("alice".to_owned(), true)]);
+    }
 }
 
 /// That nothing was removed is said once the next start removes nothing. Where that can't

@@ -12,7 +12,6 @@
 //! page (`Surface::tell_page`).
 
 use prima::digest::Digest;
-use prima::identity::sign_in::Request;
 
 use super::{Act, Homes};
 use crate::outside::Now;
@@ -53,10 +52,9 @@ impl Homes {
         // It goes with what it was for, which may have ended meanwhile.
         let is_asked = self.unasked.as_ref().is_some_and(|it| {
             let challenge = it.challenge();
-            let is_its = |request: &Request| request.digest() == challenge;
             self.sign_in.is_asking_for(&challenge)
                 || self.is_making_over(&challenge)
-                || self.asked().is_some_and(|(_, it)| is_its(it))
+                || self.asked_over(&challenge).is_some()
         });
         self.unasked.take_if(|_| !is_asked);
         let is_read = self.stands.is_open() && self.surface.shows(Page::is_asked_over);
@@ -136,7 +134,7 @@ impl Homes {
             Ok(Came::Made(_)) => return acts,
             Err(why) => Err(why),
         };
-        if let Some(home) = self.asks_for() {
+        if let Some(home) = self.asked_over(asked) {
             self.given_for(&home, came, now, &mut acts);
         } else {
             let done = self.sign_in.given(asked, came, now.wall);

@@ -37,6 +37,7 @@ use crate::outside::{Millis, Now, Steady};
 use crate::refusals::refused;
 use crate::signin::{Failure, Step};
 use crate::system::page::Left;
+use crate::wire::Private;
 
 /// How long until what could not be read is read again first.
 const READ_AGAIN_MS: Millis = 1_000;
@@ -55,7 +56,7 @@ pub(super) struct Owes {
 /// A start that waits for what is kept to be read.
 struct Unbegun {
     /// The link that it came with, or the last that came since.
-    link: Option<String>,
+    link: Option<Private>,
     /// When it is read again, and how long after that once more: a disk that fails for a
     /// moment is gone to soon.
     again: Steady,
@@ -98,6 +99,8 @@ struct Stays {
     is_asked_again: bool,
     /// Whether they were told that the disk has it still.
     stands: bool,
+    /// Whether they signed out since, and are told so once it is called off.
+    is_out: bool,
 }
 
 impl Owes {
@@ -156,10 +159,10 @@ impl Owes {
         }
     }
 
-    /// Whether a start by what the disk has signs nobody in, whatever comes of the writes
-    /// that are on their way.
+    /// Whether a start by what the disk has signs nobody in and takes nothing of theirs,
+    /// whatever comes of the writes that are on their way.
     fn is_out(&self) -> bool {
-        let is_out = |it: &Kept| it.lets_in().0.is_none();
+        let is_out = |it: &Kept| it.lets_in().0.is_none() && it.owed != Some(Owed::Removal);
         self.disk.all(is_out) && self.handed.iter().all(is_out)
     }
 }
@@ -168,7 +171,7 @@ impl Homes {
     /// The process started, and what is kept can't be read: it begins once that can be.
     pub(super) fn cannot_begin(&mut self, link: Option<&str>, now: Now) -> Vec<Act> {
         self.owes.unread = Some(Unbegun {
-            link: link.map(str::to_owned),
+            link: link.map(Private::of),
             again: now.steady + READ_AGAIN_MS,
             wait: READ_AGAIN_MS,
             asked_on: None,
@@ -182,7 +185,7 @@ impl Homes {
     /// Keeps `link` for the start that waits, if one does.
     pub(super) fn waits_with(&mut self, link: &str) -> bool {
         let unread = self.owes.unread.as_mut();
-        unread.map(|it| it.link = Some(link.to_owned())).is_some()
+        unread.map(|it| it.link = Some(Private::of(link))).is_some()
     }
 
     /// Has what is kept read again, as it is time or its person pressed for it on that
@@ -211,7 +214,7 @@ impl Homes {
             self.step = Step::Start;
             // How the program goes on by itself they may have changed meanwhile.
             let (hushed, stays) = (self.kept.hushed, self.kept.stays);
-            acts.extend(self.begin(kept, link.as_deref(), now));
+            acts.extend(self.begin(kept, link.as_ref().map(Private::as_str), now));
             self.keeps(
                 |kept| (kept.hushed, kept.stays) = (kept.hushed || hushed, stays.or(kept.stays)),
                 &mut acts,
@@ -289,6 +292,16 @@ impl Homes {
         }
     }
 
+    /// The sign-in's page is there for whoever signed out. Where the disk may still have it
+    /// that everything goes, they hear that there too: that they are out says nothing of it.
+    pub(super) fn says_what_stands(&mut self) {
+        let waits = self.owes.waits.as_mut().map(|it| &mut it.then);
+        if let (Some(Then::Stays(stays)), Some(page)) = (waits, self.sign_in_page) {
+            *stays = Stays::on(page);
+            stays.is_out = true;
+        }
+    }
+
     /// Nothing is kept here of anybody, which is said once the disk says so.
     pub(super) fn empties(&mut self, acts: &mut Vec<Act>) {
         self.keeps(Kept::leave_all, acts);
@@ -359,7 +372,9 @@ impl Homes {
             }
             Then::Stays(stays) if may_be_owed => {
                 let says = not_called_off(is_owed);
-                let stands = stays.stands || self.says_on(stays.page, says, now, acts);
+                // Whoever closed the page it was said on hears of what they did since.
+                let is_told = stays.stands && self.opened.contains_key(&stays.page);
+                let stands = is_told || self.says_on(stays.page, says, now, acts);
                 self.waits_to_hear(Then::Stays(Stays { stands, ..stays }));
                 stands
             }
@@ -436,6 +451,9 @@ impl Homes {
         if let Some(why) = stays.why {
             self.says_on(page, why, now, acts);
         }
+        if stays.is_out {
+            self.says_they_are_out();
+        }
         // What waited meanwhile.
         self.tries_key_anew(now, acts);
         self.follow_step(now, acts);
@@ -458,6 +476,7 @@ impl Stays {
             why: None,
             is_asked_again: false,
             stands: false,
+            is_out: false,
         }
     }
 }

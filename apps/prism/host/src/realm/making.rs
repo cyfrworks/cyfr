@@ -176,7 +176,7 @@ impl Homes {
     /// they gave.
     fn is_made(&mut self, state: &State, name: String, now: Now, acts: &mut Vec<Act>) {
         let gave = self.making.take().and_then(|it| it.gave);
-        let done = match self.sign_in.has_made(state, name, &*self.draw, now.wall) {
+        let done = match self.sign_in.has_made(state, name) {
             Ok(done) => done,
             Err(why) => {
                 // Their account is there, and the next sign-in is as anybody's.
@@ -210,7 +210,7 @@ impl Homes {
         // A key of the device's own comes with the account. Where it could have none they
         // would have one, and not be signed in.
         let can_be_in = match &act {
-            MakingAct::Make { .. } => self.sign_in.can_have_a_key(&*self.draw, now.wall).is_ok(),
+            MakingAct::Make { .. } => self.sign_in.can_have_a_key().is_ok(),
             _ => true,
         };
         let draw = self.draw.clone();

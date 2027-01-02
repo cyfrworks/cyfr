@@ -19,9 +19,7 @@ use crate::links::{GrantState, Page as Address, Return};
 use crate::oauth::{Authorizing, Handed, Returned};
 use crate::outside::{Now, Steady, Tries};
 use crate::signin::{self, Directory, Failure, Step};
-use crate::system::page::{
-    KEY_UNOPENED, Left, Notice, Page, Passkey, SignInAct, SignInPage, UNREAD,
-};
+use crate::system::page::{Left, Notice, Page, Passkey, SignInAct, SignInPage};
 use crate::update::is_newer;
 use crate::way::leads_to_a_home;
 use crate::wire::Raw;
@@ -52,21 +50,7 @@ fn page_of(
             held_up: is_held_up,
         },
         Step::Failed(why) => SignInPage::Failed {
-            why: match why {
-                Failure::NotAnswered => "not_answered",
-                Failure::Expired => "expired",
-                Failure::HeldUp => "held_up",
-                Failure::UnknownPasskey => "unknown_passkey",
-                Failure::NotTrusted => "not_trusted",
-                Failure::AccountNewer => "account_newer",
-                Failure::NoKey => "no_key",
-                Failure::KeyUnopened => KEY_UNOPENED,
-                Failure::Unread => UNREAD,
-                Failure::KeyLocked => "key_locked",
-                Failure::LockUnwatched => "lock_unwatched",
-                Failure::NoBrowser => "no_browser",
-            }
-            .to_owned(),
+            why: why.name().to_owned(),
             // They go on once what is kept reads, and by no other way.
             passkey: passkey && why != Failure::Unread,
             // Whose CYFRs are kept is not known then.
@@ -539,7 +523,9 @@ impl Homes {
     pub fn sign_out(&mut self, now: Now) -> Vec<Act> {
         self.says_they_are_out();
         let done = self.sign_in.sign_out();
-        self.signed_out(done, now)
+        let acts = self.signed_out(done, now);
+        self.says_what_stands();
+        acts
     }
 
     pub(super) fn signed_out(&mut self, done: Vec<signin::Act>, now: Now) -> Vec<Act> {

@@ -670,7 +670,7 @@ impl Open {
 
 /// A link to a home that was pressed elsewhere, and since when by the wall.
 struct Offered {
-    link: String,
+    link: Private,
     at: Wall,
 }
 

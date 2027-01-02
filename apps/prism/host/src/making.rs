@@ -45,7 +45,7 @@ use crate::curves::Curves;
 use crate::keys::{PublicKey, Seed, leaving_no_seed};
 use crate::outside::{Draw, Millis, Now, Steady};
 use crate::passkeys::{Ask, Given, Made, Make, Ungiven};
-use crate::signin::{Called, Directory, Unverified, is_over, is_signed_by, verified};
+use crate::signin::{Called, Directory, Unverified, Verified, is_over, is_signed_by, verified};
 use crate::system::page::{MakingStep, Reserved, Signs, TermsFace, Trouble, Unfinished, Unmade};
 use crate::wire::{Fields, Private, Unfit};
 
@@ -779,15 +779,12 @@ impl Making {
             return Vec::new();
         }
         self.open = None;
-        let state = match verified(directory, account, None) {
-            Ok(state) => state,
+        let Verified { state, log, called } = match verified(directory, account, None) {
+            Ok(account) => account,
             Err(Unverified::Unreachable) => return self.hears_nothing(now),
             Err(Unverified::Closed | Unverified::NotTrusted | Unverified::Newer) => {
                 return self.fails(Unmade::Refused);
             }
-        };
-        let Directory::Answered { log, handle } = directory else {
-            return Vec::new();
         };
         let has_passkey = |(_, kid): (&[u8], Digest)| state.key(&kid).is_some();
         let is_its = log.starts_with(&going.begun.log())
@@ -799,7 +796,7 @@ impl Making {
         }
         going.state = Some(Box::new(state));
         self.hears();
-        match handle {
+        match called {
             // It has a name: what was asked for came to be, or they got one elsewhere.
             Called::Held(name) => self.has_name(name),
             Called::Nothing | Called::Unread => self.signs(draw, now),

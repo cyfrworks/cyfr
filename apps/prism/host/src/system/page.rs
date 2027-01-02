@@ -665,7 +665,7 @@ pub enum Page {
         /// A link to a home that was pressed elsewhere. The page that adds one has
         /// it in its field, and sends nothing by itself.
         #[serde(skip_serializing_if = "Option::is_none")]
-        offered: Option<String>,
+        offered: Option<Private>,
         /// The system asks for a passkey itself, and the browser is the other way.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         passkey: bool,

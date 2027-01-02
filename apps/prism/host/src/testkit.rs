@@ -36,7 +36,7 @@ use crate::outside::{Clock, Draw, Millis, Now, Wall};
 use crate::passkeys::{Given, Made, Make};
 use crate::realm::Homes;
 use crate::routes::Route;
-use crate::signin::{Account, Attempt, SignIn};
+use crate::signin::{Account, SignIn};
 use crate::store::{Folder, Store};
 use crate::system::page::{Note, Page};
 use crate::transport::{Errand, Net, Post, Socket, Transport};
@@ -408,6 +408,8 @@ pub struct FakeHolder {
     is_locked: AtomicBool,
     /// How often its person was asked to open it.
     asked: AtomicUsize,
+    /// How many keys were made here: each is another.
+    made: AtomicU64,
 }
 
 fn opened(seed: &[u8; 32]) -> Seed {
@@ -437,6 +439,7 @@ impl FakeHolder {
             seeds: Mutex::default(),
             is_locked: AtomicBool::new(false),
             asked: AtomicUsize::new(0),
+            made: AtomicU64::new(0),
         }
     }
 
@@ -458,6 +461,8 @@ impl FakeHolder {
         *held(&other.seeds) = held(&self.seeds).clone();
         other.lock(self.is_locked());
         other.is_away.store(self.is_away(), Ordering::Release);
+        let made = self.made.load(Ordering::Relaxed);
+        other.made.store(made, Ordering::Relaxed);
         other
     }
 
@@ -556,9 +561,10 @@ impl Holder for FakeHolder {
         held(&self.seeds).own.as_ref().map(public)
     }
 
-    fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError> {
-        let seed = *Digest::of(attempt.id.encoded().as_bytes()).as_bytes();
+    fn create_pending(&self) -> Result<PublicKey, HolderError> {
         let mut seeds = self.open()?;
+        let made = self.made.fetch_add(1, Ordering::Relaxed);
+        let seed = *Digest::of(format!("key {made}").as_bytes()).as_bytes();
         seeds.pending = Some(seed);
         seeds.left.clear();
         Ok(public(&seed))

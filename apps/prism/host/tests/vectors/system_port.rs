@@ -266,7 +266,7 @@ fn page_of(json: &Json) -> Page {
                     note: it.get("note").map(note),
                 })
             }),
-            offered: json.get("offered").map(string),
+            offered: json.get("offered").map(|it| Private::of(text(it))),
             passkey: json.get("passkey").is_some(),
             confirms: json.get("confirms").map(|it| {
                 Box::new(LetsIn {
