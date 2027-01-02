@@ -6,7 +6,7 @@ defaults: { run: { shell: bash } }
 env: { RUN: "53303679593" }
 jobs:
   proof:
-    strategy: { fail-fast: false, matrix: { architecture: [arm64], kind: [watch], off: ["", "1"], nth: [1, 2, 3] } }
+    strategy: { fail-fast: false, matrix: { architecture: [arm64], kind: [watch], without: ["", "1"], nth: [1, 2, 3] } }
     runs-on: windows-11-arm
     timeout-minutes: 30
     steps:
@@ -24,11 +24,11 @@ jobs:
       - run: |
           npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
           tests/prism-app-proof/machine/emulator.sh
-      - env: { PROOF_MACHINE: homes/machine, TRACED: "${{ github.workspace }}\\traced\\prism.exe", OFF: "${{ matrix.off }}", KIND: "${{ startsWith(matrix.kind, 'whole') && 'whole' || matrix.kind }}" }
+      - env: { PROOF_MACHINE: homes/machine, TRACED: "${{ github.workspace }}\\traced\\prism.exe", WITHOUT: "${{ matrix.without }}", KIND: "${{ startsWith(matrix.kind, 'whole') && 'whole' || matrix.kind }}" }
         run: |
           set +e; set +o pipefail
           node tests/prism-app-proof/proof.mjs package/*.exe beside pictures >out 2>&1; c=$?
           tr -d '\r' <out | sed 's/^/== /'; echo "== ended with $c"; exit $c
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: "pictures-${{ matrix.architecture }}-${{ matrix.off }}-${{ matrix.nth }}", path: pictures, retention-days: 1 }
+        with: { name: "pictures-${{ matrix.architecture }}-${{ matrix.without }}-${{ matrix.nth }}", path: pictures, retention-days: 1 }
