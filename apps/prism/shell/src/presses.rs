@@ -34,6 +34,7 @@ thread_local! {
 /// The person pressed.
 fn is_one(press: Press) {
     SEEN.set(Some(Instant::now()));
+    eprintln!("TRACE     a press is seen");
     #[cfg(not(target_os = "linux"))]
     if CLOSED.get().is_some_and(|at| at.elapsed() < CLOSING) {
         return;

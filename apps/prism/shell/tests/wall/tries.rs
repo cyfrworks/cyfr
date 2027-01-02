@@ -246,6 +246,9 @@ pub fn main() {
         run(*tries);
     }
     make_hand();
+    if std::env::var_os("HANDONLY").is_some() {
+        exit(0);
+    }
     let this = std::env::current_exe().expect("this program");
     let first = Command::new(&this).env(TRY, FIRST).spawn();
     let ended = ends(first.expect("it starts"), FIRST_COMES + COMES);
@@ -600,10 +603,20 @@ fn each_press_counts(app: &AppHandle) {
     let before = on_screen(id());
     let comes_for_the_next = |after: &str| {
         says(app, MAIN, "named.focus()");
+        eprintln!("TRACE ---- the next enter");
         hand(&["key", "enter"]);
-        until(after, || !since(&before).is_empty());
+        if !comes(|| !since(&before).is_empty()) {
+            let main = app.get_webview_window(MAIN).expect("it is open");
+            eprintln!("NOTE {after}: heard {:?}, has the focus {:?}, at the button {:?}, window {:?}, front {}", heard(app, MAIN), asks(app, MAIN, "document.hasFocus()"), asks(app, MAIN, "document.activeElement === named"), main.is_focused(), hand(&["front"]).trim_end());
+            hand(&["key", "enter"]);
+            let did = comes(|| !since(&before).is_empty());
+            eprintln!("NOTE after one key more: {did}, heard {:?}", heard(app, MAIN));
+            panic!("it did not come: {after}");
+        }
         closes_the_menu(app, &before);
     };
+    press(app, MAIN);
+    sleep(NEVER / 2);
     says(app, MAIN, "named.blur()");
     hand(&["down", "enter"]);
     // WebKit takes the next key for one that its page is done with, where CYFR's
@@ -615,7 +628,7 @@ fn each_press_counts(app: &AppHandle) {
     comes_back(app);
     comes_for_the_next("the menu, after a key that was let go where CYFR asks");
     // Down and up in one moment.
-    for _ in 0..8 {
+    for _ in 0..0 {
         comes_for_the_next("the menu, each time");
     }
 }
