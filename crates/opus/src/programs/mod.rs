@@ -80,6 +80,11 @@ const UNANSWERED: Refusal = Refusal::new(
     Reason::new("programs_unavailable"),
     "Programs can't run right now. Try again in a moment.",
 );
+const OTHER_RELEASE: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("programs_other_release"),
+    "What runs programs is on a different release than this CYFR. Ask an administrator to bring both to the same one.",
+);
 const BROKEN: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("program_not_run"),
@@ -112,6 +117,7 @@ const fn not_done(code: Code) -> Refusal {
         | Code::GuardUnavailable
         | Code::NonceCacheFull
         | Code::Replay => return UNANSWERED,
+        Code::Version => return OTHER_RELEASE,
         _ => return BROKEN,
     };
     Refusal::new(class, Reason::new(reason), sentence)

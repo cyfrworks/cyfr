@@ -1176,7 +1176,6 @@ impl State {
         self.disks.iter().map(disk).collect()
     }
 
-    #[cfg(test)]
     pub(super) fn disks_are(&mut self, disks: impl Iterator<Item = Disk>) {
         for disk in disks {
             for home_id in disk.home_ids {

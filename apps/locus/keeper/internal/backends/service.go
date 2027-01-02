@@ -243,6 +243,11 @@ func (s *Service) control(w http.ResponseWriter, r *http.Request) {
 	}
 	m, rerr := lb.ReadControl(body)
 	if rerr != nil {
+		if rerr.Refusal() == "version" {
+			v.release.Do(func() {
+				s.o.Log.Warn("%s is of another release, and its programs are not run: bring it and this Locus to the same one", v.home)
+			})
+		}
 		s.refuse(w, rerr.Refusal())
 		return
 	}

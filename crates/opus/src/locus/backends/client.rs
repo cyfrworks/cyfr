@@ -454,9 +454,14 @@ mod tests {
         assert_eq!(closed(200, done), Ok(Closed));
         let refused = r#"{"error":"unavailable","version":15}"#;
         assert_eq!(closed(503, refused), Err(Code::Unavailable.into()));
+        // One of another release says so at its own version, and nothing else there.
+        let other = r#"{"error":"version","version":14}"#;
+        assert_eq!(closed(409, other), Err(Code::Version.into()));
         for (status, body) in [
             // The right word, of somebody else.
             (502, refused),
+            (503, r#"{"error":"version","version":14}"#),
+            (409, r#"{"error":"version"}"#),
             (200, refused),
             (503, done),
             (503, r#"{"error":"unavailable","version":9}"#),

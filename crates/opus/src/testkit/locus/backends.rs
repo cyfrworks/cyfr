@@ -55,7 +55,7 @@ use crate::LocusClient;
 use crate::locus::backends::answer::{Disk, EndedBy, Refused, Uids};
 use crate::locus::backends::client::Backends;
 use crate::locus::backends::message::{Process, Size};
-use crate::locus::backends::{BOOT_HEADER, BackendsKey};
+use crate::locus::backends::{BOOT_HEADER, BackendsKey, VERSION};
 use crate::locus::http::read_exactly;
 use crate::locus::now_ms;
 use crate::locus::pool::ROUTE;
@@ -168,6 +168,7 @@ struct Serving {
     /// The start it is at.
     began: Mutex<Arc<Began>>,
     is_down: AtomicBool,
+    is_another_release: AtomicBool,
     /// Whether each person has a VM of their own.
     gives_vms: AtomicBool,
 }
@@ -263,6 +264,7 @@ impl FakeBackends {
             of: Mutex::default(),
             began: Mutex::new(Serving::starts()),
             is_down: AtomicBool::new(false),
+            is_another_release: AtomicBool::new(false),
             gives_vms: AtomicBool::new(false),
         });
         let serves = serving.clone();
@@ -408,6 +410,14 @@ impl FakeBackends {
         self.service().state().disks()
     }
 
+    /// It has a disk by the name `athanor` too, with the kept homes `home_ids`.
+    pub fn has_disk(&self, athanor: &str, home_ids: &[&str]) {
+        let (athanor, home_ids) = (athanor.to_owned(), home_ids.iter());
+        let home_ids = home_ids.map(|it| (*it).to_owned()).collect();
+        let disk = Disk { athanor, home_ids };
+        self.service().state().disks_are([disk].into_iter());
+    }
+
     /// Each kept home on them.
     pub fn kept(&self) -> Vec<String> {
         let disks = self.disks().into_iter();
@@ -531,6 +541,12 @@ impl FakeBackends {
         self.serving.is_down.store(is_down, Ordering::Relaxed);
     }
 
+    /// Whether it is one of another release, which takes nothing the home says.
+    pub fn is_another_release(&self, is_another: bool) {
+        let its = &self.serving.is_another_release;
+        its.store(is_another, Ordering::Relaxed);
+    }
+
     /// The most bytes it keeps of what each process that starts from here on
     /// writes, for a test of what nobody was in time for.
     pub fn keeps(&self, bytes: usize) {
@@ -602,6 +618,10 @@ async fn answered(
         let bytes = head.body_bytes().unwrap_or_default();
         let body = read_exactly(stream, bytes).await.ok()?;
         return Some(serving.pool.answers(auth, &body));
+    }
+    if serving.is_another_release.load(Ordering::Relaxed) {
+        let body = format!(r#"{{"error":"version","version":{}}}"#, VERSION - 1);
+        return Some((Code::Version.status(), body));
     }
     let refused = |code: Code| {
         let Answered { status, body, .. } = Answered::refused(&code.into(), true);

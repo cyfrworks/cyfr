@@ -430,6 +430,8 @@ struct Known {
     erased: BTreeSet<AthanorId>,
     /// Whether the service may have a folder that no program keeps.
     sweeps: bool,
+    /// The disks by a name that is no athanor's which the log was told of.
+    strange: BTreeSet<String>,
 }
 
 /// What is at the folder of the program that the service knows by `server`.
@@ -484,6 +486,7 @@ impl Default for Held {
             erased: BTreeSet::new(),
             // What an earlier opening left is looked over once.
             sweeps: true,
+            strange: BTreeSet::new(),
         };
         Self {
             known: Mutex::new(known),
@@ -851,6 +854,11 @@ impl Held {
 
     pub(super) fn erased(&self) -> Vec<AthanorId> {
         self.known().erased.iter().copied().collect()
+    }
+
+    /// Whether the log is to be told of the disk `name`, which is no athanor's.
+    pub(super) fn is_news(&self, name: &str) -> bool {
+        self.known().strange.insert(name.to_owned())
     }
 
     pub(super) fn is_removed(&self, athanor: AthanorId) {

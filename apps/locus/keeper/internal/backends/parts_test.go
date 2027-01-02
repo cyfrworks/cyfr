@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -47,6 +48,41 @@ func twoHomes(t *testing.T) (a, b *ownerRig) {
 	r.homes.knows(homeA, hexKey(keyA))
 	r.homes.knows(homeB, hexKey(keyB))
 	return r.clientOf(t, homeA, keyA), r.clientOf(t, homeB, keyB)
+}
+
+// A home of another release is refused what it says, and the log names it once: it
+// asks again and again. Another beside it is served.
+func TestTheLogNamesAHomeOfAnotherReleaseOnce(t *testing.T) {
+	a, b := twoHomes(t)
+	log := &warnings{testLog: testLog{t}}
+	a.svc.o.Log = log
+	a.c.Speaks = lb.Version - 1
+	for range 3 {
+		if said := a.c.Hello(t); said.Status != 409 || said.Body["error"] != "version" {
+			t.Fatalf("a home of another release is answered %d %s", said.Status, said.Raw)
+		}
+	}
+	if said := b.c.Hello(t); said.Status != 200 {
+		t.Fatalf("the home beside it is answered %d %s", said.Status, said.Raw)
+	}
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	if len(log.said) != 1 || !strings.HasPrefix(log.said[0], homeA+" is of another release") {
+		t.Fatalf("the log was told %q", log.said)
+	}
+}
+
+// warnings keeps what the log is warned of.
+type warnings struct {
+	testLog
+	mu   sync.Mutex
+	said []string
+}
+
+func (l *warnings) Warn(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.said = append(l.said, fmt.Sprintf(format, args...))
 }
 
 // clientOf is home's client of the rig, which signs under key.

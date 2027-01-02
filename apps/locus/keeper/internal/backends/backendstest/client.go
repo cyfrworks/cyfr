@@ -10,6 +10,7 @@ package backendstest
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -47,9 +48,11 @@ var (
 // Home whose boot is CyfrBoot, its instants from Now (Unix ms). Root is what the
 // service is given of the home (locushomes.RoleKey of backends).
 type Client struct {
-	Home string
-	Root macenvelope.Key
-	Base string
+	// Speaks is the version of the wire the home writes, lb.Version where it is 0.
+	Speaks int
+	Home   string
+	Root   macenvelope.Key
+	Base   string
 	// HTTP is what asks there, http.DefaultClient where it is nil.
 	HTTP     *http.Client
 	G        uint64
@@ -121,7 +124,7 @@ var drawn atomic.Uint64
 // under the service's boot, or "-" for a hello.
 func (c *Client) Control(t testing.TB, typ string, members map[string]any) Answer {
 	t.Helper()
-	members["version"], members["type"] = lb.Version, typ
+	members["version"], members["type"] = cmp.Or(c.Speaks, lb.Version), typ
 	draws(members)
 	body, err := json.Marshal(members)
 	if err != nil {

@@ -32,7 +32,7 @@ use super::environment::LEASE_MS;
 use super::held::{Owner, lock};
 use super::rows::{self, Attached};
 use super::sessions::{Enter, PROGRAMS_CHANGED};
-use super::{BROKEN, UNANSWERED};
+use super::{OTHER_RELEASE, UNANSWERED};
 use crate::Opus;
 use crate::core::program::PROGRAM;
 use crate::core::session::Over;
@@ -245,7 +245,7 @@ impl Opus {
             Undone::Refused(refused) if refused.code == Code::StaleControl => {
                 self.is_overtaken().await
             }
-            Undone::Refused(refused) if refused.code == Code::Version => BROKEN,
+            Undone::Refused(refused) if refused.code == Code::Version => OTHER_RELEASE,
             Undone::Refused(_) | Undone::Lost => UNANSWERED,
         }
     }
@@ -648,14 +648,17 @@ impl Opus {
         let kept = self.sanctum.store().write(Lane::Control, move |tx| {
             let home = tx.home::<OpusTables>();
             let (kept, mut left) = (rows::folders(&home)?, Vec::new());
+            let mut strange = Vec::new();
             for disk in there {
+                // A removal is final, so what nobody could have made is left.
+                let Ok(athanor) = AthanorId::parse(&disk.athanor) else {
+                    strange.push(disk.athanor);
+                    continue;
+                };
                 // All of an athanor's that is there no more goes at once: once
                 // Sanctum has it no more and nothing is written down of it here.
                 let is_there = rows::has_athanor(&home, &disk.athanor)?
-                    || match AthanorId::parse(&disk.athanor) {
-                        Ok(athanor) => sanctum.reactions().is_there(tx, athanor)?,
-                        Err(_) => false,
-                    };
+                    || sanctum.reactions().is_there(tx, athanor)?;
                 if !is_there {
                     left.push((disk.athanor, None));
                     continue;
@@ -663,11 +666,16 @@ impl Opus {
                 let folders = disk.home_ids.into_iter().filter(|it| !kept.contains(it));
                 left.extend(folders.map(|it| (disk.athanor.clone(), Some(it))));
             }
-            Ok::<_, Refusal>(left)
+            Ok::<_, Refusal>((left, strange))
         });
-        let Ok(left) = kept.await else {
+        let Ok((left, strange)) = kept.await else {
             return false;
         };
+        for name in strange {
+            if self.held.is_news(&name) {
+                eprintln!("cyfrd: its Locus has a disk {name:?}, which is no athanor's: it stays");
+            }
+        }
         for (athanor, folder) in left {
             let gone = if let Some(folder) = folder {
                 let retired = backends.retire_home(&by, &athanor, &folder).await;

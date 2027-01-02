@@ -571,7 +571,7 @@ Settings are lines of `.env` in CYFR's folder. Each start reads them, so change 
 | `CYFR_BROWSER`, `CYFR_HOST`, `CYFR_LINK` | How CYFR is reached. `cyfr access` writes them |
 | `CYFR_HTTP_PORT`, `CYFR_HTTPS_PORT` | Where Caddy listens, for a domain. 80 and 443 |
 | `CADDY_ACME_EMAIL` | The address the certificates of a domain are registered under |
-| `CYFR_PRIVATE_EGRESS_TARGETS` | The private hosts that CYFR, its programs and its credentials may reach, separated by commas. No other private address is reached |
+| `CYFR_PRIVATE_EGRESS_TARGETS` | The private hosts that CYFR, its programs and its credentials may reach, separated by commas, each as a name or a single address. No other private address is reached. A name is looked up once, as Locus starts: when its address changes, run `cyfr down` and `cyfr up`, or name the address |
 | `CYFR_CERTIFICATE_ROOTS` | A PEM file of certificates to trust beside the public ones, for the account service and for every request that carries a credential. A request without one trusts only the public certificates: for a tool server or a registry whose certificate is from your own authority, choose a credential even if it asks for none, or give it a public certificate |
 | `CYFR_DIRECTORY_URL` | The account service people sign in through. `https://cyfr.run` |
 | `LOCUS_CORE_RESERVE_BYTES`, `LOCUS_SERVICE_BYTES` | The memory kept for CYFR, and for Locus's own services |

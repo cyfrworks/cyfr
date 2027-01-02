@@ -1111,6 +1111,41 @@ func TestAStrangerIsHungUpOn(t *testing.T) {
 	}
 }
 
+// A home of another release names this protocol at another version as TLS begins,
+// and is refused there. The log is told once, and of nobody who speaks something else.
+func TestTheLogIsToldOfAHomeOfAnotherRelease(t *testing.T) {
+	r := startService(t)
+	dials := func(protocols ...string) {
+		conn, err := net.Dial("tcp", r.address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if tls.Client(conn, &tls.Config{NextProtos: protocols, InsecureSkipVerify: true}).Handshake() == nil && !slices.Contains(protocols, locusstream.ALPN) {
+			t.Fatalf("whoever speaks %q is let in", protocols)
+		}
+	}
+	told := func() (n int) {
+		for _, line := range r.log.all() {
+			if strings.Contains(line, "of another release was refused") {
+				n++
+			}
+		}
+		return n
+	}
+	dials("h2", "http/1.1")
+	dials("cyfr-locus/6", locusstream.ALPN)
+	if told() != 0 {
+		t.Fatalf("the log was told %q", r.log.all())
+	}
+	for range 3 {
+		dials("cyfr-locus/6")
+	}
+	if told() != 1 || !r.log.has(`it speaks "cyfr-locus/6" and this Locus `+locusstream.ALPN) {
+		t.Fatalf("the log was told %q", r.log.all())
+	}
+}
+
 // strangers are how many connections have a place whose hello was not taken yet,
 // and how many of them something was heard of.
 func (r *serviceRig) strangers() (all, spoke int) {

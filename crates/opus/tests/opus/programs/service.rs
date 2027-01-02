@@ -9,6 +9,7 @@ use std::time::Duration;
 use arca::Lane;
 use arca::testkit::{by_hand, read_by_hand};
 use opus::ops::{ScheduleHandlers, ScheduleSet};
+use opus::testkit::locus::backends::answer::Disk;
 use opus::testkit::locus::backends::client::{Controller, Undone};
 use opus::testkit::locus::backends::{Code, Operation, client_of};
 use opus::testkit::programs::brain::FakeBrain;
@@ -156,6 +157,20 @@ async fn a_program_runs_for_as_long_as_the_home_says_that_it_is_wanted() {
         "It was closed to make room for other work."
     );
     assert!(home.opens("shell").await.is_ok());
+}
+
+/// A Locus of another release refuses whatever is said to it, and its person is
+/// told that, as long as it is one.
+#[tokio::test(start_paused = true)]
+async fn a_person_is_told_that_their_programs_wait_for_another_release() {
+    let home = Home::open().await;
+    home.backends.plays("the-shell", || echoes);
+    home.creates(&shell()).await.unwrap();
+    home.backends.is_another_release(true);
+    let no = home.opens("shell").await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Unavailable, "programs_other_release"));
+    home.backends.is_another_release(false);
+    home.opens("shell").await.unwrap();
 }
 
 /// Messages the home says at once arrive in any order, and one that others
@@ -557,7 +572,7 @@ async fn a_disk_with_no_folder_goes_with_its_athanor_after_a_restart() {
 
 /// An opening takes what is nobody's and leaves everybody what they keep: whether
 /// somebody is there is not asked of what counts their use, which hears of them
-/// later.
+/// later. Nor is a disk anybody's to remove whose name is no athanor's.
 #[tokio::test]
 async fn an_opening_leaves_everybody_what_they_keep() {
     let folder = Folder::new();
@@ -573,6 +588,12 @@ async fn an_opening_leaves_everybody_what_they_keep() {
     home.opens("another").await.unwrap();
     home.deletes("another").await.unwrap();
     assert_eq!((kept.len(), home.backends.kept().len()), (1, 2));
+    let mut stays = home.backends.disks();
+    stays[0].home_ids.clone_from(&kept);
+    home.backends.has_disk("nobody", &[]);
+    stays.push(home.backends.disks().pop().unwrap());
+    // They go in the order of their names, this one after everything else.
+    home.backends.has_disk(&last(), &["hom_last"]);
     let backends = home.gives_up().await;
     by_hand(&folder, "DELETE FROM opus_usage_athanors");
 
@@ -580,8 +601,48 @@ async fn an_opening_leaves_everybody_what_they_keep() {
     let next = Home::within(&folder, backends, at).await;
     next.opus.settle().await.unwrap();
     let _speaks = next.speaks();
-    until(|| next.backends.kept().len() < 2).await;
-    assert_eq!(next.backends.kept(), kept);
+    let is_last = |it: &Disk| it.athanor == last();
+    until(|| !next.backends.disks().iter().any(is_last)).await;
+    assert_eq!(next.backends.disks(), stays);
+    next.gives_up().await;
+}
+
+/// The athanor that is nobody's whose name comes after every other's.
+fn last() -> String {
+    prima::AthanorId::mint((1 << 48) - 1, [0xff; 10]).to_string()
+}
+
+/// Where it cannot be read who somebody is, nothing of anybody's is removed, and it
+/// is looked at again later.
+#[tokio::test(start_paused = true)]
+async fn an_opening_removes_nothing_while_somebody_cannot_be_read() {
+    let folder = Folder::new();
+    let backends = FakeBackends::serve().await;
+    let at = backends.address();
+    let home = Home::within(&folder, backends, at).await;
+    home.signs_for(&shell(), false).await;
+    home.opens("shell").await.unwrap();
+    home.backends.has_disk(&last(), &["hom_last"]);
+    let stays = home.backends.disks();
+    assert_eq!(stays.len(), 2);
+    let backends = home.gives_up().await;
+    let unread = "DELETE FROM opus_usage_athanors; \
+                  UPDATE sanctum_athanors SET person_id = 'x'";
+    by_hand(&folder, &format!("PRAGMA foreign_keys = OFF; {unread}"));
+
+    let at = backends.address();
+    let next = Home::opened(&folder, backends, at);
+    next.opus.settle().await.unwrap();
+    next.backends.holds(Operation::Disks);
+    let _speaks = next.speaks();
+    next.backends.until_heard(Operation::Disks).await;
+    next.backends.holds(Operation::Disks);
+    next.backends.lets_go(Operation::Disks);
+    next.backends.until_answered(Operation::Disks).await;
+    // By the next look the one before it is over.
+    next.backends.until_heard(Operation::Disks).await;
+    assert_eq!(next.backends.disks(), stays);
+    next.backends.lets_go(Operation::Disks);
     next.gives_up().await;
 }
 

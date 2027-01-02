@@ -794,9 +794,20 @@ impl From<Code> for Refused {
 }
 
 impl Refused {
+    /// A refusal for its version is written at the other end's own, and is all
+    /// that is read of one that is at another.
     pub fn read(body: &[u8]) -> Read<Self> {
         let value = document(body, MAX_CONTROL_BYTES, CONTROL)?;
-        let fields = Fields::of_body(&value)?.exactly(&["version", "error"], &["held"])?;
+        let its = |name| value.get(name);
+        let fields = match Fields::of_body(&value) {
+            Err(_)
+                if its("version").and_then(positive).is_some()
+                    && its("error").and_then(Value::as_text) == Some(Code::Version.name()) =>
+            {
+                return Ok(Code::Version.into());
+            }
+            fields => fields?.exactly(&["version", "error"], &["held"])?,
+        };
         let code = fields.field("error", |error| {
             let name = error.as_text()?;
             Code::ALL.iter().copied().find(|it| it.name() == name)

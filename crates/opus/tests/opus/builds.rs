@@ -263,6 +263,10 @@ async fn what_is_none_of_the_wires_is_no_build() {
             "another version",
             vec![honest[1].replace("\"version\":5", "\"version\":6")],
         ),
+        (
+            "a refusal of another release, at its own version",
+            vec![r#"{"class":"protocol_mismatch","reason":{"builder":4,"client":5},"type":"refusal","version":4}"#.to_owned()],
+        ),
         ("no line of the wire", vec!["<html>".to_owned()]),
         ("another question's answer", {
             let of = r#"{"language":"rust","outputs":[{"digest":"D","path":"reagent.wasm","size":0}],"target_type":"reagent","type":"result","version":5}"#;
