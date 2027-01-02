@@ -12,7 +12,7 @@ import { entry } from "../src/entries.ts";
 import { BUILT_NOTHING } from "../src/reasons.ts";
 import { files } from "../src/files.ts";
 import { forgetsSource } from "../src/source.ts";
-import { Page as AppPage, type Ground } from "../src/parts.ts";
+import { Page as AppPage, type Ground, goesWith, unleft } from "../src/parts.ts";
 import { servers } from "../src/servers.ts";
 import { aqua } from "../src/settings/aqua.ts";
 import { reads } from "../../kernel/test/stub-roster.ts";
@@ -430,6 +430,13 @@ test("what was typed of a source and not saved stands there again as its person 
   const fresh = form(first.made, "New file");
   fresh.open = true;
   [(fresh.tagged("input")[0] as Page).value, (fresh.tagged("textarea")[0] as Page).value] = ["new.txt", "new"];
+  for (const typed of [form(first.made, "Edit a.txt").tagged("textarea")[0], fresh.tagged("input")[0]]) (typed as Page).dispatch("input");
+  // Both stand filled in, so nothing takes their place on the page. Neither goes with the page, so whoever leaves is asked nothing of them: only of a form that keeps nothing.
+  const [within, copy] = [first.made as unknown as Element, form(first.made, "Make your own copy")];
+  assert.deepEqual([unleft(within), goesWith(within)], ["Edit a.txt is filled in and not sent. Send it or press Cancel first.", undefined]);
+  (copy.tagged("input")[0] as Page).dispatch("input");
+  assert.equal(goesWith(within), "Make your own copy");
+  copy.button("Cancel").click();
   first.view.end?.();
   // The page is left before it was read, which loses nothing either.
   entry(ground, ENTRY).end?.();

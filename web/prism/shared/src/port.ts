@@ -38,6 +38,9 @@ export type Page = (typeof PAGES)[number];
 /** Where in the application its person is: on which page, and in which thread. */
 export type Whereabouts = { page: Page; thread?: string };
 
+/** Nothing that gives anything to anybody, or throws anything away, is pressed this soon after it is shown. */
+export const GUARD_MS = 400;
+
 /** The most a draft is, as UTF-8: more than the longest message is, whatever it is written in. */
 export const DRAFT_BYTES = 192 * 1024;
 

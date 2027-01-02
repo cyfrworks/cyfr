@@ -62,6 +62,7 @@ const signs = (digest: string): string =>
   `printf '%s' '{"_type":"https://in-toto.io/Statement/v1","subject":[{"digest":{"sha256":"${digest.replace(/^sha256:/, "")}"}}],"predicateType":"https://sigstore.dev/cosign/sign/v1","predicate":{}}' > release.json\ncosign attest-blob --key cosign.key --statement release.json --bundle release.sigstore.json --new-bundle-format --use-signing-config=false --tlog-upload=false --yes`;
 
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
+const STARTED = "The run was started.";
 const SWITCHED_OFF = "It is no longer used until you choose a version again, unless something names one of its versions exactly, and anything that starts it automatically is paused. What you always allowed it is removed for good, and so is every Always allow to choose a version of it. A version you choose again stays: newer ones are offered, and no release changes it automatically.";
 /** What goes with an entry that is removed, and with one of which no version was ever stored. */
 const REMOVED = "Removes every version of this entry, its source, its builds and everything you allowed it. Anything that starts it automatically is paused.";
@@ -475,7 +476,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
     if (using && (Object.keys(defaults).length > 0 || changes)) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}", like: changing(defaults) }], ({ changes }) => ({ entry: using, changes }), again, "Change its defaults", `${changeable(defaults)}${follows === "release" ? ` ${CHOSEN}` : ""}`, { of: () => entry }));
     if (using) parts.push(page.form("entry.deactivate", [], () => ({ entry }), again, undefined, SWITCHED_OFF, { of: () => entry }));
     if (using && !isTincture(entry) && !isScroll(entry)) {
-      parts.push(page.form("run.start", [{ name: "function", like: "api#fetch" }, { name: "input", kind: "json", value: "{}" }], ({ function: called, input: given }) => ({ entry: using, function: called, input: input(given) }), ({ started }) => go({ page: "automation", run: started.run }), undefined, undefined, { of: () => entry, ended: () => "The run was started." }));
+      parts.push(page.form("run.start", [{ name: "function", like: "api#fetch" }, { name: "input", kind: "json", value: "{}" }], ({ function: called, input: given }) => ({ entry: using, function: called, input: input(given) }), ({ started }) => go({ page: "automation", run: started.run }, STARTED), undefined, undefined, { of: () => entry, ended: () => STARTED }));
       if (functionsOf !== using) functions.replaceChildren();
       functionsOf = using;
       const show = async () => {
@@ -485,9 +486,9 @@ export function entry(ground: Ground, named: string, file?: string): View {
       parts.push(part("Functions", button("Show its functions", show), functions));
     }
     const copied = using ?? (versions[0] && at(entry, versions[0].version));
-    if (copied) parts.push(page.form("entry.fork", [{ name: "into", like: "yourname.thing" }], ({ into }) => ({ entry: copied, into: wholly(entry, into) }), ({ forked }) => go({ page: "entries", entry: unversioned(forked.entry) }), undefined, isTincture(entry) || isScroll(entry) ? COPIED : COPIED_REAGENT, { of: () => entry }));
+    if (copied) parts.push(page.form("entry.fork", [{ name: "into", like: "yourname.thing" }], ({ into }) => ({ entry: copied, into: wholly(entry, into) }), ({ forked }) => go({ page: "entries", entry: unversioned(forked.entry) }, "The copy was made."), undefined, isTincture(entry) || isScroll(entry) ? COPIED : COPIED_REAGENT, { of: () => entry }));
     parts.push(...written.draw(inspected));
-    parts.push(part("Remove entry", el("p", { class: "quiet" }, isUnbuilt ? REMOVED_UNBUILT : REMOVED), !isUnbuilt && !isScroll(entry) && started(entry), page.act("entry.remove", { entry }, () => go({ page: "entries" }))));
+    parts.push(part("Remove entry", el("p", { class: "quiet" }, isUnbuilt ? REMOVED_UNBUILT : REMOVED), !isUnbuilt && !isScroll(entry) && started(entry), page.act("entry.remove", { entry }, () => go({ page: "entries" }, `${entry} was removed.`))));
     return parts;
   }
 

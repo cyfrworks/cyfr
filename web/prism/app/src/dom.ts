@@ -24,9 +24,22 @@ export function el<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, attributes
   return made;
 }
 
+/** The press of a key that is under way. */
+let press: Event | undefined;
+/** The press that is under way: what a key does before it waits for anything is that press itself, and whatever comes of it later is nobody's press. */
+export const pressing = (): Event | undefined => press;
+
 export function button(label: string, run: () => unknown, attributes: Record<string, string | undefined> = {}): HTMLButtonElement {
   const made = el("button", { type: "button", ...attributes }, label);
-  made.addEventListener("click", () => void run());
+  made.addEventListener("click", (event) => {
+    const before = press;
+    press = event;
+    try {
+      void run();
+    } finally {
+      press = before;
+    }
+  });
   return made;
 }
 

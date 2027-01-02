@@ -29,7 +29,8 @@ export interface Ground {
   appearance: Appearance;
   /** What a link and a copy ask the kernel for. */
   asks: Asks;
-  go(place: Place): void;
+  /** Goes to `place`. Where its person pressed no way there, and something stands filled in, they stay: it is said what was `done` that leads there, and the way is offered. */
+  go(place: Place, done?: string): void;
   /** What its person filled in for `op` and signed for, where the home then refused it, and why: kept until it is `taken`, by being opened again or let go. */
   handed<Name extends Operation>(op: Name): { args: Args<Name>; why: string; taken(): void } | undefined;
   /** What this CYFR is called here. */
@@ -235,19 +236,27 @@ const begun = new WeakSet<Element>();
 export const isBegun = (form: Element): boolean => begun.has(form);
 /** What was put into `form` for its person is theirs as what they typed there. */
 export const fillsIn = (form: Element): void => void begun.add(form);
-/** What the first form is called that stands filled in within `within`, itself among them, or nothing. The one place that says so, for what would take a form's place inside a page and for leaving the page alike. */
-export function filledIn(within: Element | null | undefined): string | undefined {
+/** What the first form is called that stands filled in within `within`, itself among them and none that is `but` one to count, or nothing. The one place that says so, for what would take a form's place inside a page and for leaving the page alike. */
+export function filledIn(within: Element | null | undefined, but: (form: Element) => boolean = () => false): string | undefined {
   if (!within?.isConnected) return undefined;
-  const form = [within, ...within.querySelectorAll("details")].find((one) => begun.has(one));
+  const form = [within, ...within.querySelectorAll("details")].find((one) => begun.has(one) && !but(one));
   return form && titles.get(form);
 }
-/** Why nothing takes the place of what stands in `within`: a form there is filled in, which is its person's to send or to cancel first. */
-export const unleft = (within: Element | null | undefined): string | undefined => {
-  const title = filledIn(within);
-  return title === undefined ? undefined : `${title} is filled in and not sent. Send it or press Cancel first.`;
+/** The forms whose page keeps what stands in them as it is left, and has it stand there again. */
+const kept = new WeakSet<Element>();
+/** What is typed in `form` is kept by its page as that is left: nothing of it goes with the page. */
+export const staysTyped = (form: Element): void => void kept.add(form);
+/** What the first form is called that stands filled in within `within` and goes with its page as that is left, or nothing. */
+export const goesWith = (within: Element): string | undefined => filledIn(within, (form) => kept.has(form));
+/** That the form called `title` holds what nobody sent. */
+export const unsent = (title: string): string => `${title} is filled in and not sent.`;
+/** Why nothing takes the place of what stands in `within`: a form there, other than `but`, is filled in, which is its person's to send or to cancel first. */
+export const unleft = (within: Element | null | undefined, but?: Element): string | undefined => {
+  const title = filledIn(within, (form) => form === but);
+  return title === undefined ? undefined : `${unsent(title)} Send it or press Cancel first.`;
 };
-/** What whoever leaves a page is told where a form on it is filled in: the press that is said of is the first, and a second one leaves. */
-export const discards = (title: string): string => `${title} is filled in and not sent. Press again to discard it.`;
+/** What whoever leaves a page is told where a form on it is filled in and goes with it: the press that is said of is the first, and a second one leaves. */
+export const discards = (title: string): string => `${unsent(title)} Press again to discard it.`;
 
 /** A form, which its page may send as its person does. `before` is said beside what comes of that. */
 export type Form = HTMLElement & { send(before?: string): Promise<void>; /** Whoever put it there is told that it was cancelled, and not only folded. */ cancelled?: () => void };
@@ -310,6 +319,8 @@ export class Page implements View {
   readonly ground: Ground;
   /** It shows more of the home than what it lists, and that is read only as the page is opened. */
   shows = false;
+  /** Each change here is made to all that was read, and what is read anew takes the place of every form: none is made while another form stands filled in, which is said. */
+  whole = false;
   /** Goes on with the program of this name, which its person signed for here before the page was loaded anew. */
   added?: (program: string) => void;
   /** Is told of each refusal of what this page asks for, first: one it takes up is said nowhere else. */
@@ -477,6 +488,8 @@ export class Page implements View {
   /** A button that does `op`, and then what follows from what it answered. What ends something asks once more first, and so does whatever is told what `comes` of it. */
   act<Name extends Operation>(op: Name, args: Args<Name>, then: (done: Done<Name>) => unknown = () => {}, label = words(op).title, comes = ENDS.test(op) ? words(op).sentence : undefined): HTMLButtonElement {
     const run = async () => {
+      const filled = this.whole ? unleft(this.element) : undefined;
+      if (filled !== undefined) return void this.say(filled);
       made.disabled = true;
       const answer = await this.does(() => this.ground.kernel.call(op, args));
       made.disabled = false;
@@ -610,6 +623,8 @@ export class Page implements View {
       };
       const filled: Filled = {};
       const done = await this.does(async () => {
+        const other = this.whole ? unleft(this.element, folded) : undefined;
+        if (other !== undefined) throw new Missing(other);
         for (const { field, label, read, wants } of made) {
           const value = read();
           const wanted = wants?.();

@@ -11,7 +11,7 @@ import { type TestContext, test } from "node:test";
 import { fixtureId, idAt } from "../../test/fixture-names.ts";
 
 import { isBrowsed, portTransport } from "../src/bridge.ts";
-import type { Home } from "../../shared/src/port.ts";
+import { GUARD_MS, type Home } from "../../shared/src/port.ts";
 import { first } from "../src/first.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
@@ -28,6 +28,14 @@ type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
 const SHARED = THREAD.replace("thr_", "sth_");
 const day = Math.floor(Date.now() / 86_400_000);
+
+/** Has as long go by, whenever it is called, as it takes to read what was asked at a first press. */
+function reading(t: TestContext): () => void {
+  const real = performance.now.bind(performance);
+  let ahead = 0;
+  t.mock.method(performance, "now", () => real() + ahead);
+  return () => void (ahead += GUARD_MS);
+}
 
 /** An answer that refuses by the reason called `reason`. */
 const REFUSED = Symbol("refused");
@@ -405,7 +413,8 @@ test("the first of a list is there as soon as it was signed for, though the butt
   assert.equal((document.activeElement as unknown as Page) === on.body.classed("page")[0], true, "the keyboard is on the page");
 });
 
-test("the page a person is on is read anew once what they signed for was answered, and nothing they typed there meanwhile is lost for it", async () => {
+test("the page a person is on is read anew once what they signed for was answered, and nothing they typed there meanwhile is lost for it", async (t) => {
+  const read = reading(t);
   let entries: Json[] = [];
   const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings.credentials" });
   assert.ok(on.body.textContent.includes("No credentials yet"));
@@ -434,10 +443,29 @@ test("the page a person is on is read anew once what they signed for was answere
   const BEFORE = "This page may be out of date. Open it again to see it as it is now.";
   assert.equal(on.body.textContent.includes(BEFORE), false);
   // Leaving a page on which something is filled in is said at the first press, and done at the second.
+  const ASKS = "New schedule is filled in and not sent. Press again to discard it.";
+  const asked = () => on.body.classed("trouble").some((line) => line.textContent === ASKS);
   await on.press("Settings");
-  assert.deepEqual([on.heading(), draft.isConnected, /New schedule is filled in and not sent\. Press again to discard it\./.test(on.body.textContent)], ["Automation", true, true]);
+  assert.deepEqual([on.heading(), draft.isConnected, asked()], ["Automation", true, true]);
+  // A double click is one press: the second counts once what was asked could be read.
   await on.press("Settings");
-  assert.equal(draft.isConnected, false);
+  assert.deepEqual([on.heading(), draft.isConnected, asked()], ["Automation", true, true]);
+  // Whoever types on leaves no more: nothing is asked, and the next press is a first one.
+  draft.dispatch("input");
+  assert.equal(asked(), false);
+  read();
+  await on.press("Settings");
+  assert.deepEqual([on.heading(), asked()], ["Automation", true]);
+  // So is one of another way.
+  read();
+  await on.press("Files");
+  assert.deepEqual([on.heading(), asked()], ["Automation", true]);
+  read();
+  await on.press("Settings");
+  assert.deepEqual([on.heading(), asked()], ["Automation", true]);
+  read();
+  await on.press("Settings");
+  assert.deepEqual([draft.isConnected, asked()], [false, false]);
   const kept = await types("Registries", 0);
   await signs();
   assert.deepEqual([kept.isConnected, kept.value, on.body.textContent.includes(BEFORE)], [true, "my-draft", true]);
@@ -500,7 +528,34 @@ test("a call that was handed back and that nobody took up goes with its session:
   assert.deepEqual([next.heading(), next.body.classed("handed").filter((made) => !made.hidden).length], ["Today", 0]);
 });
 
-test("a call that is handed back while its page is open is said there in place: what its person typed in another form of the page stays, and so does whoever typed on another page", async () => {
+test("what leads elsewhere while something stands filled in leaves the page open and offers the way: nobody pressed one, so nobody is asked, and nothing leaves by itself", async (t) => {
+  const read = reading(t);
+  const other = THREAD.replace("8798", "8799");
+  const on = await opened(1200, {}, undefined, undefined, { page: "automation" });
+  const typed = on.body.classed("page")[0]?.tagged("input")[0] as Page;
+  typed.value = "my-draft";
+  typed.dispatch("input");
+  const lines = (called: string) => on.body.classed(called).map((line) => line.textContent).filter((text) => text !== "");
+  // A notice of a thread leads there: the page stays, with the way there and no question.
+  on.home("live", { page: "thread", thread: other, led: true });
+  await on.turns();
+  assert.deepEqual([on.heading(), typed.isConnected, lines("led"), lines("trouble")], ["Automation", true, ["New schedule is filled in and not sent. Open the thread"], []]);
+  // The list of threads that comes then leads nowhere either.
+  on.home("live", { signed: true });
+  await on.turns();
+  assert.deepEqual([on.heading(), typed.isConnected], ["Automation", true]);
+  // Pressing the way is what asks, and a second press, once that could be read, leaves.
+  await on.press("Open the thread");
+  assert.deepEqual([on.heading(), lines("trouble")], ["Automation", ["New schedule is filled in and not sent. Press again to discard it."]]);
+  await on.press("Open the thread");
+  assert.equal(on.heading(), "Automation", "a double click");
+  read();
+  await on.press("Open the thread");
+  assert.deepEqual([on.heading(), typed.isConnected, lines("led"), lines("trouble")], ["Move the blog", false, [], []]);
+});
+
+test("a call that is handed back while its page is open is said there in place: what its person typed in another form of the page stays, and so does whoever typed on another page", async (t) => {
+  const read = reading(t);
   const back = { op: "webhook.create", args: { title: "Pushes", signed_with: "ent_1", sent: { header: "x-sig", delivery: "x-id" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }, why: "This CYFR is busy." };
   const line = (body: Page) => body.classed("page")[0]?.classed("handed").find((made) => !made.hidden)?.textContent;
   const SAID = "Your change to Pushes wasn’t made: This CYFR is busy.Open it againDiscard";
@@ -528,6 +583,7 @@ test("a call that is handed back while its page is open is said there in place: 
   assert.deepEqual([on.heading(), typed.isConnected, line(on.body)], ["Automation", true, undefined]);
   assert.ok(on.body.textContent.includes("Your change wasn’t made. It is kept at the top of Settings → Tool servers."));
   await on.press("Settings");
+  read();
   await on.press("Settings");
   await on.press("Tool servers");
   assert.deepEqual([line(on.body), on.body.textContent.includes("It is kept at the top of")], [SAID.replace("Pushes", "search"), false]);

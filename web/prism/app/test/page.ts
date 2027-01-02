@@ -284,7 +284,8 @@ export class Page {
   dispatch(type: string, more: object = {}): void {
     // What is filled in or pressed, or has the keyboard, is heard of by all it is in, and by the document last.
     const heard = ["input", "change", "click", "focusin", "focusout"].includes(type);
-    for (let one: Page | undefined = this; one; one = heard ? (one.parentElement ?? (one === (document.body as unknown) ? itself : undefined)) : undefined) for (const run of one.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
+    let event: object | undefined;
+    for (let one: Page | undefined = this; one; one = heard ? (one.parentElement ?? (one === (document.body as unknown) ? itself : undefined)) : undefined) for (const run of one.#listeners.get(type) ?? []) run(event ??= { type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
   }
   click(): void {
     if (this.disabled || this.#isStill) return;

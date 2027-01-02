@@ -537,10 +537,10 @@ button.home-way:hover { background: var(--surface-subtle); }
 .notes { grid-area: notes; min-width: 0; }
 /* A computer that is let in no more shows no thread by its name. */
 [data-out] .threads { visibility: hidden; }
-.notes > :is(.trouble, .held-up:not(:empty)) { border-radius: 0; }
+.notes > :is(.trouble, .held-up:not(:empty), .led) { border-radius: 0; }
 /* While CYFR has something open in a window of its own, the page under it is dimmed, as under any dialog, and takes nothing (`inert`, by its script). */
 .asked { position: fixed; z-index: 9; inset: 0; background: var(--surface-scrim); pointer-events: none; }
-.trouble, .feedback, .list-error:has(button:not([hidden])), :is(.turn, .held-up):not(:empty) {
+.trouble, .feedback, .list-error:has(button:not([hidden])), :is(.turn, .held-up, .led):not(:empty) {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   overflow-wrap: anywhere;
@@ -554,7 +554,8 @@ button.home-way:hover { background: var(--surface-subtle); }
   background: var(--wait-mark);
 }
 /* Empty it takes no room, and is there all the same: what comes into it is read out. */
-.held-up:not(:empty) { background: var(--status-warn-soft); color: var(--status-warn); font-size: 13px; }
+.led:empty { display: none; }
+:is(.held-up, .led):not(:empty) { background: var(--status-warn-soft); color: var(--status-warn); font-size: 13px; }
 .trouble, .list-error:has(button:not([hidden])) { background: var(--status-bad-soft); color: var(--status-bad); }
 .feedback { background: var(--status-good-soft); color: var(--status-good); font-size: 13px; }
 .trouble:empty, .feedback:empty, .turn:empty { display: none; }

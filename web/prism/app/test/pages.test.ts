@@ -10490,19 +10490,22 @@ test("a registry is used with a credential chosen by its name, and nobody types 
   assert.deepEqual(last(), { ...whole, registries: [{ address: AT }, OLD] });
   await fill(made, "Choose where a namespace comes from", { Namespace: "bob", Registry: HOMES });
   assert.deepEqual(last(), { ...whole, namespaces: [PLACED, { namespace: "bob", registry: HOMES }] });
-  // Which is asked first is changed without a signature, and each keeps its credential.
-  // What is typed in a form of the page stays while a change in another row is read: the page is drawn anew once that form is sent or cancelled.
+  // Each change is made to all that was read, and what is read then takes the place of every form. So while one stands filled in, a row's key and another form say so and change nothing: what was typed stays, and is sent as it was read.
+  const FILLED = "Choose where a namespace comes from is filled in and not sent. Send it or press Cancel first.";
+  const [sets_, reads] = [kernel.asked("registry.set").length, kernel.asked("registry.inspect").length];
   const typed = form(made, "Choose where a namespace comes from").tagged("input")[0] as Page;
   typed.types("carol");
   made.button("Make first").click();
   await settle();
+  assert.deepEqual([kernel.asked("registry.set").length, kernel.asked("registry.inspect").length, typed.isConnected, typed.value, made.textContent.includes(FILLED)], [sets_, reads, true, "carol", true]);
+  await sendsOf(made, "Choose its credential");
+  assert.deepEqual([kernel.asked("registry.set").length, typed.isConnected, form(made, "Choose its credential").classed("trouble")[0]?.textContent], [sets_, true, FILLED]);
+  // Once it is cancelled, the row's key does what it says, without a signature, and each registry keeps its credential.
+  form(made, "Choose where a namespace comes from").button("Cancel").click();
+  made.button("Make first").click();
+  await settle();
   assert.deepEqual(last(), { ...whole, registries: [OLD, USED] });
   assert.equal(kernel.asked("registry.add").length, 1);
-  for (let turn = 0; turn < 5; turn++) await settle();
-  assert.deepEqual([typed.isConnected, typed.value], [true, "carol"]);
-  form(made, "Choose where a namespace comes from").button("Cancel").click();
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.equal(typed.isConnected, false);
 });
 
 test("whoever administers a CYFR holds a namespace to a key for everyone, at the revision they saw, and nobody else is offered that", async () => {
@@ -10640,11 +10643,11 @@ test("what was changed elsewhere meanwhile is said, and what was filled in is st
   const filled = form(made, "Choose where a namespace comes from");
   assert.ok(filled.textContent.includes("This changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here. Open the page again to see it now."));
   assert.equal((filled.tagged("input")[0] as Page).value, "bob");
+  // It is not read again under what its person still has open, and no row's key changes anything under it.
   made.button("Remove").click();
   await settle();
-  assert.ok(made.classed("trouble")[0]?.textContent.includes("This changed elsewhere"));
-  // It is not read again under what its person still has open.
-  assert.equal(kernel.asked("registry.inspect").length, 1);
+  assert.ok(made.textContent.includes("Choose where a namespace comes from is filled in and not sent. Send it or press Cancel first."));
+  assert.deepEqual([kernel.asked("registry.inspect").length, kernel.asked("registry.set").length], [1, 1]);
 });
 
 test("a version of one's own is published by a second press at its button, to the release's digest that the first press read and showed, and signed outside CYFR first where its namespace is held to a key", async () => {

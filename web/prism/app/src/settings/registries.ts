@@ -8,7 +8,7 @@
 import { el } from "../dom.ts";
 import type { Namespace, RegistryDefaultsArgs, RegistrySetArgs } from "../gen/registry.ts";
 import type { Listed } from "../gen/vault.ts";
-import { Choices, type Field, type Ground, Missing, type Page, empty, filledIn, onceFree, part, picker, pill, row, turns } from "../parts.ts";
+import { Choices, type Field, type Ground, Missing, type Page, empty, part, picker, pill, row, turns } from "../parts.ts";
 import type { Me } from "../people.ts";
 import { lendable } from "../../../shared/src/names.ts";
 import { UNREAD, fitting, goesTo, hostOf, listed, misfit, whole } from "./credentials.ts";
@@ -22,7 +22,7 @@ const READ_AS = "authorization: Bearer {}";
 const LET_GO = "No registry of its own, and no signing key";
 
 export function registries(ground: Ground, page: Page, viewer: Viewer): void {
-  page.shows = true;
+  page.shows = page.whole = true;
   const { kernel } = ground;
   /** Whether its person administers this CYFR, as the home says by now, and not where it does not say. */
   const runsIt = (asked: Promise<Me>) => asked.then((me) => me.administrator, () => false);
@@ -172,8 +172,7 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
     );
     const placeForAll = runs && defaults.registries.length > 0 && page.form("registry.defaults", placing(defaults.registries), (filled) => everyones(placedIn(defaults.namespaces, filled)), read, "Choose the default registry for a namespace", "Entries people already have stay in use. Someone who chose a registry for it themselves still gets it from there, with your signing key. A namespace that is listed already is changed, its signing key too.");
     const offer = runs && page.form("registry.offer", [{ name: "address", like: "https://registry.example" }], ({ address }) => ({ address }), read);
-    // What is read takes the place of what stands there once no form of it is filled in: a change in one row drops nothing that was typed in another.
-    const drawn = [
+    shown.replaceChildren(
       part("Your registries",
         rows.length > 0 ? el("div", { class: "rows" }, ...rows) : empty(defaultRows.length > 0 ? "You have none, so the default registries below are used." : "You have none."),
         add,
@@ -188,12 +187,8 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
         defaultPlaces.length > 0 ? el("div", { class: "rows" }, ...defaultPlaces) : placeForAll && empty("None is chosen. Each namespace comes from the first registry, unless someone chose one for it themselves."),
         placeForAll,
       ),
-    ];
-    const isLast = drawing();
-    onceFree(() => isLast() && filledIn(shown) !== undefined, () => void (isLast() && shown.replaceChildren(...drawn)));
+    );
   };
-  /** Which drawing is the last: one that waited for a form is drawn over no later one. */
-  const drawing = turns();
   page.add(shown);
   void reads(runsIt(viewer.first), "reads");
 }
