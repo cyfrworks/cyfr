@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use prima::locus::host_api::is_token;
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
 };
@@ -53,12 +54,6 @@ pub(crate) async fn line<R: AsyncBufRead + Unpin>(
         return Err(Broken);
     }
     String::from_utf8(bytes).map_err(|_| Broken)
-}
-
-/// Whether `name` is a header's name: the characters a token is made of.
-fn is_token(name: &str) -> bool {
-    let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
-    !name.is_empty() && name.bytes().all(token)
 }
 
 pub(crate) async fn headers<R: AsyncBufRead + Unpin>(

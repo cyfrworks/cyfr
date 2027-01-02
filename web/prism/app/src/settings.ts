@@ -8,7 +8,7 @@ import { aquaFace } from "../../shared/src/aqua.ts";
 import { type View, button, el, focuses } from "./dom.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 import { type Ground, Page, security } from "./parts.ts";
-import type { Section } from "./places.ts";
+import type { Section } from "../../shared/src/port.ts";
 import { programs } from "./programs.ts";
 import { servers } from "./servers.ts";
 import { appearance } from "./settings/appearance.ts";

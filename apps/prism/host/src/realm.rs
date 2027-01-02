@@ -455,7 +455,7 @@ struct Enrolled {
     session: Option<SessionId>,
     /// Counts the home's sessions here.
     epoch: u64,
-    draft: Option<String>,
+    draft: Option<Text>,
     /// Where in the application its person is, as it last said, or where the
     /// host leads them.
     place: Option<Whereabouts>,
@@ -2550,11 +2550,6 @@ impl Homes {
         acts
     }
 
-    /// A press on the surface, from a container that sees them.
-    pub fn system_input(&mut self, input: system::Input) {
-        self.surface.input(input);
-    }
-
     /// What the prompt for a decision came to.
     pub fn decided(
         &mut self,
@@ -2946,9 +2941,8 @@ impl Homes {
                 Vec::new()
             }
             FromApp::Draft(draft) => {
-                let is_more =
-                    !draft.0.is_empty() && self.homes[at].draft.as_ref() != Some(&draft.0);
-                self.homes[at].draft = Some(draft.0);
+                let is_more = !draft.is_empty() && self.homes[at].draft.as_ref() != Some(&draft);
+                self.homes[at].draft = Some(draft);
                 if is_more {
                     self.writes_on(now, acts);
                 }

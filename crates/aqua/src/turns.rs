@@ -11,9 +11,8 @@ use std::sync::{Arc, OnceLock};
 
 use aqua_core::{
     Board, BrainEnd, BrainRequest, CallId, Decision, Delta, EndReason, Inside, Message, NewMessage,
-    OwnThreadKind, Phase, Picture, Place, Pointed, ScheduleNote, Settlement, StepRecord,
-    StopReason, TURN_ENDED, TileEdit, TileLink, TileOf, TilesSpec, TimerId, ToolCall, ToolOutcome,
-    Transcript, TurnEnded, TurnEvent, TurnState, step,
+    Phase, Picture, Place, Pointed, ScheduleNote, Settlement, StepRecord, TileEdit, TileLink,
+    TileOf, TilesSpec, ToolCall, ToolOutcome, Transcript, TurnEvent, TurnState, step,
 };
 use arca::{
     AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, SeatCheck, Value, WallTime, WriteTx,
@@ -27,8 +26,8 @@ use prima::{
     Actor, CardId, Class, Generation, OpDecl, OpName, PersonId, Reason, Refusal, Revision, RunId,
     ScopeId, ScopeSet, Seq, SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
 };
-use sanctum::cards::{Checked, Fact, Line, LineKind};
-use sanctum::{Execution, GoOn, Sanctum, TurnClaim, Widening, asking};
+use sanctum::cards::{Checked, Fact, LINE_NOT_SHOWN, Line, LineKind};
+use sanctum::{Execution, GoOn, Sanctum, TurnClaim, TurnEnded, Widening, asking};
 use tokio::sync::watch;
 
 use crate::aloud::{Aloud, OpenStep};
@@ -49,8 +48,8 @@ use crate::tables::{
     MessageRow, NAME_TAKEN, NOTE_CARD, NOTE_PICTURE, NOTE_RUN, NamedRow, PAUSED, PENDING_STEPS,
     Pinned, READ_BY_PROGRAMS, READ_IN_SESSION, ReadRow, SAID_SINCE, SAVE_TURN, SESSION_NAMED,
     SESSION_OVER, SET_LIVE, SETTLE_STEP, SETTLED, SETTLED_TURNS, STEP_OF_CARD, STEP_OF_RUN,
-    SettledRow, StepRow, TOLD_IN_SESSION, TURN, TURNED_BY, TURNS_AT_CARDS, ThreadKind, ThreadRow,
-    ToldRow, TurnRow, UNANSWERED, Via, Who, integer, json as written, maybe, settled_as, stored,
+    SettledRow, StepRow, TOLD_IN_SESSION, TURN, TURNED_BY, TURNS_AT_CARDS, ThreadRow, ToldRow,
+    TurnRow, UNANSWERED, Via, Who, integer, json as written, maybe, settled_as, stored,
 };
 use crate::threads::{self, Threads};
 use crate::unanswered::{self, Unexplained};
@@ -69,7 +68,7 @@ const NOBODY_YET: &str = "Your Aqua isn't set up yet. Your message is kept, and 
 type Asked = (Vec<MessageRow>, Vec<MessageRow>, GoOn);
 
 /// A turn ended, in its person's athanor.
-pub const ENDED: RecordKind = RecordKind::new(TURN_ENDED);
+pub const ENDED: RecordKind = sanctum::TURN_ENDED;
 
 /// A turn that is carried on, and what it goes on under: its person's place
 /// in the home, whatever became of the session they asked in, and the
@@ -521,7 +520,7 @@ impl<'x> Turns<'_, '_, 'x> {
         } else if self.hand.has(Doing::Carrying(turn.id)) {
             return Ok(None);
         } else {
-            self.ends(turn, StopReason::Abandoned)?;
+            self.ends(turn)?;
         }
         self.begin(thread)
     }
@@ -555,8 +554,8 @@ impl<'x> Turns<'_, '_, 'x> {
 
     /// Ends `turn`. What its thread holds next is begun by whoever ended it
     /// to that end, or by `aqua.next`, which hears of every end.
-    fn ends(&self, turn: TurnRow, why: StopReason) -> Result<TurnRow, Refusal> {
-        self.take(turn, None, vec![TurnEvent::Stop(why)])
+    fn ends(&self, turn: TurnRow) -> Result<TurnRow, Refusal> {
+        self.take(turn, None, vec![TurnEvent::Stop])
     }
 
     /// Begins what `thread` holds to be done, unless a turn goes on there:
@@ -605,7 +604,7 @@ impl<'x> Turns<'_, '_, 'x> {
                 GoOn::Later => {}
                 GoOn::Never => {
                     let turn = self.taken_up(waited)?;
-                    self.ends(turn, StopReason::StandingEnded)?;
+                    self.ends(turn)?;
                     return self.begin(thread);
                 }
             }
@@ -664,11 +663,6 @@ impl<'x> Turns<'_, '_, 'x> {
             state: TurnState {
                 phase: Phase::Idle,
                 thread,
-                thread_kind: match place.kind {
-                    ThreadKind::Daily => OwnThreadKind::Daily,
-                    ThreadKind::Workspace => OwnThreadKind::Workspace,
-                    ThreadKind::Crew => OwnThreadKind::Crew,
-                },
                 beside,
                 watched: !matches!(last_ask.surface.as_str(), "schedule" | "webhook"),
                 offered: brain::offered(catalog, &who.tools, beside.is_some()),
@@ -715,17 +709,17 @@ impl<'x> Turns<'_, '_, 'x> {
         before.reverse();
         let others = by_others(&before, &who.by, &mut room);
         let unfinished = self.unfinished(&mut turn, &mut room)?;
-        let (mut context, over) = match (goes, beside) {
-            (GoOn::Never, _) => (Vec::new(), Some(StopReason::StandingEnded)),
+        let (mut context, is_over) = match (goes, beside) {
+            (GoOn::Never, _) => (Vec::new(), true),
             (_, Some(beside)) => match self.hears(&mut turn, beside, &mut room)? {
-                Ok(context) => (vec![context], None),
-                Err(why) => (Vec::new(), Some(why)),
+                Some(context) => (vec![context], false),
+                None => (Vec::new(), true),
             },
-            (_, None) => (Vec::new(), None),
+            (_, None) => (Vec::new(), false),
         };
         context.extend(others);
         context.extend(unfinished);
-        if over.is_none() {
+        if !is_over {
             // The rest is the next turn's: what this one answers, it is told.
             asks.truncate(takes.count(&pending, &context)?);
         }
@@ -753,11 +747,11 @@ impl<'x> Turns<'_, '_, 'x> {
                 .push(told(self.rows, &message, beside)?);
         }
         turn.state.transcript.0.extend(context);
-        if let Some(why) = over {
+        if is_over {
             // Nothing is asked beside a thread its asker does not read, or by
             // a chat that acts no more: it ends unanswered, and what was said
             // after it is next. What was done before it stands.
-            self.ends(turn, why)?;
+            self.ends(turn)?;
             return self.begin(thread);
         }
         let held = self.hand.take(Doing::Carrying(turn.id));
@@ -938,7 +932,7 @@ impl<'x> Turns<'_, '_, 'x> {
     }
 
     /// Tells `turn` what was last said in the shared thread it was asked
-    /// beside, as much of it as there is `room` for, or answers why it is told
+    /// beside, as much of it as there is `room` for. Nothing where it is told
     /// nothing: its person sits there no more, or what asked for them has
     /// ended. Once told, it has read that thread, and all that was drawn on by
     /// what it was told of it.
@@ -950,10 +944,9 @@ impl<'x> Turns<'_, '_, 'x> {
         turn: &mut TurnRow,
         beside: SharedThreadId,
         room: &mut usize,
-    ) -> Result<Result<Message, StopReason>, Refusal> {
-        let seat = match self.seat(turn, beside)? {
-            Ok(seat) => seat,
-            Err(why) => return Ok(Err(why)),
+    ) -> Result<Option<Message>, Refusal> {
+        let Some(seat) = self.seat(turn, beside)? else {
+            return Ok(None);
         };
         let rows = self.tx.shared(&seat);
         let mut lines = Vec::new();
@@ -987,17 +980,17 @@ impl<'x> Turns<'_, '_, 'x> {
             turn.state.read_scopes.absorb(&drew_on);
             note.push_str(&format!("\n{line}"));
         }
-        Ok(Ok(Message::Context { body: note }))
+        Ok(Some(Message::Context { body: note }))
     }
 
-    /// The seat by which `turn`, which is live, reads `beside`, or why it goes
-    /// on no more: its person sits there no more, or what asked for them has
+    /// The seat by which `turn`, which is live, reads `beside`, or none where
+    /// it goes on no more: its person sits there no more, or what asked for them has
     /// ended.
     fn seat(
         &self,
         turn: &TurnRow,
         beside: SharedThreadId,
-    ) -> Result<Result<SeatCheck<'x>, StopReason>, Refusal> {
+    ) -> Result<Option<SeatCheck<'x>>, Refusal> {
         let claim = Execution::Turn {
             turn: turn.id,
             fence: turn.fence,
@@ -1006,10 +999,9 @@ impl<'x> Turns<'_, '_, 'x> {
             self.sanctum
                 .seat_execution(self.tx, turn.person, claim, turn.standing(), beside);
         match seat {
-            Ok(seat) => Ok(Ok(seat)),
+            Ok(seat) => Ok(Some(seat)),
             Err(why) => match why.class {
-                Class::NotFound => Ok(Err(StopReason::SeatLost)),
-                Class::Unauthenticated => Ok(Err(StopReason::StandingEnded)),
+                Class::NotFound | Class::Unauthenticated => Ok(None),
                 _ => Err(why),
             },
         }
@@ -1161,9 +1153,9 @@ impl<'x> Turns<'_, '_, 'x> {
     fn goes_on(&self, turn: TurnRow) -> Result<Option<Begun>, Refusal> {
         let mut turn = self.taken_up(turn)?;
         if let Some(beside) = turn.state.beside
-            && let Err(why) = self.seat(&turn, beside)?
+            && self.seat(&turn, beside)?.is_none()
         {
-            self.ends(turn, why)?;
+            self.ends(turn)?;
             return Ok(None);
         }
         // Their person has just answered it.
@@ -1288,7 +1280,7 @@ impl<'x> Turns<'_, '_, 'x> {
 
     /// Ends the turn without settling the open step, so its run is stopped.
     pub(crate) fn time_out(&self, turn: TurnRow) -> Result<Landed, Refusal> {
-        let turn = self.take(turn, None, vec![TurnEvent::Timeout(TimerId::Turn)])?;
+        let turn = self.take(turn, None, vec![TurnEvent::Timeout])?;
         self.landed(turn)
     }
 
@@ -1370,7 +1362,7 @@ impl<'x> Turns<'_, '_, 'x> {
     ) -> Result<Option<TurnId>, Refusal> {
         let stopped = match self.live(thread)? {
             Some(turn) => {
-                let mut turn = self.ends(turn, StopReason::Person)?;
+                let mut turn = self.ends(turn)?;
                 turn.stopped_by = by;
                 self.save(&turn)?;
                 Some(turn.id)
@@ -1436,14 +1428,13 @@ impl<'x> Turns<'_, '_, 'x> {
     /// it may have been given back since, and what began by it then goes on.
     pub(crate) fn end_where(
         &self,
-        why: StopReason,
         before: Seq,
         which: impl Fn(&TurnRow) -> bool,
     ) -> Result<(), Refusal> {
         let going: Vec<TurnRow> = self.rows.many(LIVE_TURNS, ())?;
         let going = going.into_iter().filter(|turn| turn.began_after < before);
         for turn in going.filter(which) {
-            self.ends(turn, why)?;
+            self.ends(turn)?;
         }
         Ok(())
     }
@@ -1578,7 +1569,7 @@ impl<'x> Turns<'_, '_, 'x> {
 
     /// Ends `turn`, which may go on no more, and begins what comes after.
     fn never(&self, turn: TurnRow) -> Result<Option<Begun>, Refusal> {
-        let turn = self.ends(turn, StopReason::StandingEnded)?;
+        let turn = self.ends(turn)?;
         self.begins_next(turn.thread)
     }
 
@@ -2131,9 +2122,7 @@ impl<'x> Turns<'_, '_, 'x> {
             Checked::Allowed(_) => refused(NOT_CLEARED),
             // Sanctum's own facts stand first, and what is left of the card did
             // not hold the rest.
-            Checked::Refused(why) if why.reason.as_str() == "line_not_shown" => {
-                refused(DISCLOSURE_TOO_LONG)
-            }
+            Checked::Refused(why) if why.reason == LINE_NOT_SHOWN => refused(DISCLOSURE_TOO_LONG),
             Checked::Refused(why) => refused(why),
         })
     }
@@ -2484,9 +2473,6 @@ fn model_body(
 fn asked(rows: &impl ScopedRead, question: MessageRow) -> Result<TurnEvent, Refusal> {
     Ok(match (question.author, question.surface.as_str()) {
         (Author::Home, "schedule" | "webhook") => TurnEvent::ScheduleFired(ScheduleNote {
-            schedule: question
-                .via
-                .map_or_else(String::new, |(id, _)| id.to_string()),
             sent: Some(sent(&question)),
             body: question.body,
         }),

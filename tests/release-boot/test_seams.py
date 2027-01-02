@@ -234,7 +234,7 @@ def of_an_image(image, scratch):
     dockers = {".dockerenv", "etc/hostname", "etc/hosts", "etc/resolv.conf", "etc/mtab", "dev/console"}
     files = {member.name for member in held if not member.isdir()} - dockers
     read = lambda name: held.extractfile(name).read()
-    licences = {f"usr/share/doc/cyfr/{path.name}" for path in [ROOT / "LICENSE", *(ROOT / "LICENSES").iterdir()]}
+    licences = {f"usr/share/doc/cyfr/{path.relative_to(ROOT)}" for path in [ROOT / "LICENSE", *(ROOT / "LICENSES").iterdir()]}
     link = {"usr/local/bin/cyfr-link", "etc/ssl/certs/ca-certificates.crt"}
     also = {f"usr/local/bin/{name}" for name in PROGRAMS} | {"etc/passwd", "etc/group", "etc/nsswitch.conf"} | link | licences
     return files, read, "usr/share/cyfr", also, "usr/local/bin"

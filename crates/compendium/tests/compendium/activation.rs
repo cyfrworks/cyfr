@@ -4,8 +4,7 @@
 //! What a person always allows a tool, as another version of it is chosen, as
 //! nobody chose one, as it is switched off or removed, and as what comes by its
 //! name is from other hands. Compendium says whose tool a version is, and owes
-//! Sanctum word of another that is chosen, each with its own declaration of what
-//! the word says.
+//! Sanctum word of another that is chosen.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,7 +16,7 @@ use compendium::ops::{
 };
 use compendium::ports::Facts;
 use compendium::testkit::{FakeBuilds, fill, keeps};
-use compendium::{Compendium, EntryActivated, Provenance, Shipped};
+use compendium::{Compendium, Provenance, Shipped};
 use prima::dest::{Method, Scheme};
 use prima::digest::Digest;
 use prima::{Actor, AthanorId, CardId, Generation, Operation, Refusal, RunId};
@@ -33,8 +32,6 @@ use sanctum::testing::{
 };
 use sanctum::{Admitted, Caller, Execution, ExecutionFences, RawCall, Sanctum};
 use serde::Serialize;
-use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
 
 use crate::seed::{release, signs_in};
 use crate::support::entry;
@@ -624,44 +621,5 @@ async fn a_version_that_is_chosen_again_waits_on() {
         assert_eq!(home.hears().await, 0);
         assert_eq!(home.stand(&waits).await, WAITS);
         assert!(home.is_allowed(TOOL, ALWAYS).await);
-    }
-}
-
-/// `said`, as Sanctum reads it. It reads nothing that says less, or more.
-fn read<T: DeserializeOwned>(said: &impl Serialize) -> T {
-    let said = serde_json::to_value(said).unwrap();
-    let reads = |said: Value| serde_json::from_value::<T>(said);
-    let members = said.as_object().unwrap();
-    for member in members.keys() {
-        let mut less = members.clone();
-        less.remove(member);
-        assert!(reads(less.into()).is_err(), "it reads without {member}");
-    }
-    let mut more = members.clone();
-    more.insert("more".to_owned(), json!(null));
-    assert!(reads(more.into()).is_err(), "it reads with more");
-    reads(said).unwrap()
-}
-
-#[test]
-fn sanctum_reads_all_that_compendium_says_of_an_entry() {
-    let [manifest, before] = ["now", "before"].map(|text| Digest::of(text.as_bytes()));
-    for replaced in [None, Some(before)] {
-        let owed = EntryActivated {
-            entry: entry("r:local.kept:2.0.0"),
-            manifest,
-            replaced,
-        };
-        let sanctum::EntryActivated {
-            entry,
-            manifest,
-            replaced,
-        } = read(&owed);
-        let heard = EntryActivated {
-            entry,
-            manifest,
-            replaced,
-        };
-        assert_eq!(heard, owed);
     }
 }

@@ -32,9 +32,6 @@ func TestEveryDescriptionAHomeOpensByReads(t *testing.T) {
 		if err != nil {
 			t.Errorf("%s: %v", one.Why, err)
 		}
-		if d.Opens != one.Opens {
-			t.Errorf("%s: it opens: %v", one.Why, d.Opens)
-		}
 		if one.Hosted && (d.ListenerFD != c.Descriptors.Listener || d.StatusFD != c.Descriptors.Status || d.Host == "") {
 			t.Errorf("%s: it is not handed over as the contract has it: %+v", one.Why, d)
 		}

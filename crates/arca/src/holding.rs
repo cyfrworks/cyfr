@@ -16,30 +16,19 @@ use crate::engine::{Engine, read_back, unsigned};
 use crate::error::StoreError;
 use crate::objects::Object;
 use crate::points::Point;
-use crate::reserve::Marks;
 use crate::schema::number;
 use crate::sql;
 use crate::storage::StorageAllowance;
 use crate::store::{Lane, ReserveState, WallTime};
 
-/// What `storage_reserve` calls the disk the home's folder is on.
-const HOME: &str = "home";
 /// How many rows one transaction of the collector looks at.
 const PAGE: u32 = 256;
 /// How many files one deletes.
 const FILES: u32 = 32;
 
-/// Writes down what is kept free on the home's disk, for an opening that is
-/// not at any bytes yet. Nothing is being written, whatever the last one had
-/// promised, and what others staged is let go of: they alone could publish
-/// it, and nobody is charged for it any more.
-pub(crate) fn keep(db: &Db, marks: Marks) -> rusqlite::Result<()> {
-    db.run(
-        "INSERT INTO storage_reserve (root, mark_bytes, reserve_bytes, held_bytes) \
-         VALUES (?, ?, ?, 0) ON CONFLICT (root) DO UPDATE SET mark_bytes = excluded.mark_bytes, \
-         reserve_bytes = excluded.reserve_bytes, held_bytes = 0",
-        params![HOME, number(marks.mark)?, number(marks.reserve)?],
-    )?;
+/// Lets go of what earlier openings staged: they alone could publish it, and
+/// nobody is charged for it any more.
+pub(crate) fn lets_go(db: &Db) -> rusqlite::Result<()> {
     let ends = "UPDATE blobs SET state = 'dropping' WHERE state = 'staged'";
     db.run(ends, [])?;
     Ok(())
@@ -102,10 +91,7 @@ impl Engine {
             let free = self.reserve.free().unwrap_or(0);
             let free = free.saturating_sub(self.reserve.marks.mark);
             match self.depot.charge(payer, bytes, room, free) {
-                Ok(charge) => {
-                    self.hold()?;
-                    Ok(charge)
-                }
+                Ok(charge) => Ok(charge),
                 Err(Unmet::Quota) => Err(StoreError::StorageQuota),
                 Err(Unmet::Disk) => Err(StoreError::Depleted),
             }
@@ -142,20 +128,6 @@ impl Engine {
             tx.after_commit(stored);
             Ok(())
         })
-    }
-
-    /// Gives back the room of what has been written since.
-    pub(crate) fn unhold(&self) -> Result<(), StoreError> {
-        self.transact(Point::Staged, Lane::Control, |_| self.hold())
-    }
-
-    fn hold(&self) -> Result<(), StoreError> {
-        self.own("storage_reserve", |db| {
-            let held = "UPDATE storage_reserve SET held_bytes = ?1 \
-                        WHERE root = ?2 AND held_bytes <> ?1";
-            db.run(held, params![number(self.depot.unwritten())?, HOME])
-        })?;
-        Ok(())
     }
 
     /// Whether `object` was published and somebody holds it still. Its bytes
@@ -418,9 +390,6 @@ pub(crate) fn collect(store: &crate::Store) -> Result<u64, StoreError> {
             break;
         }
     }
-    // What was charged and given back unused is written down by whoever comes
-    // next, or here.
-    store.ask_now(false, Engine::unhold)?;
     // A crash between a file and its rows, or an opening that was slow to
     // learn that it lost the home, leaves bytes of no row.
     let unreadable = |_| StoreError::Unavailable;
@@ -510,25 +479,20 @@ mod tests {
     use super::*;
     use crate::testkit::{self, MARK, bench, clock};
 
-    /// Whatever was charged is held until it is written or given back, and the
-    /// home's row says so.
+    /// Whatever was charged is held until it is written or given back.
     #[test]
     fn room_is_held_for_bytes_until_they_are_written() {
         let clock = clock();
         let engine = bench(&clock, &[]);
         clock.leave_free(MARK + 100);
         let payer = AthanorId::mint(1, [1; 10]);
-        let held = || {
-            engine.unhold().unwrap();
-            let held = "SELECT held_bytes FROM storage_reserve";
-            engine.db.row(held, [], |row| unsigned(row, 0)).unwrap()
-        };
+        let held = || engine.depot.unwritten();
         let allowance =
             |ceiling: CapacityCeiling| StorageAllowance::new(engine.opening, payer, ceiling.into());
         let unlimited = allowance(CapacityCeiling::Unlimited);
         let charge = |bytes| engine.charge(payer, bytes, &unlimited);
         let first = charge(60).unwrap();
-        assert_eq!(held(), Some(60));
+        assert_eq!(held(), 60);
         // One that is refused holds nothing, for either reason.
         assert_eq!(charge(41).err(), Some(StoreError::Depleted));
         let limited = allowance(CapacityCeiling::At(60));
@@ -536,13 +500,13 @@ mod tests {
             engine.charge(payer, 1, &limited).err(),
             Some(StoreError::StorageQuota)
         );
-        assert_eq!(held(), Some(60));
+        assert_eq!(held(), 60);
         let second = charge(40).unwrap();
-        assert_eq!(held(), Some(100));
+        assert_eq!(held(), 100);
         drop(first);
-        assert_eq!(held(), Some(40));
+        assert_eq!(held(), 40);
         drop(second);
-        assert_eq!(held(), Some(0));
+        assert_eq!(held(), 0);
         assert!(charge(u64::MAX).is_err() && charge(100).is_ok());
     }
 

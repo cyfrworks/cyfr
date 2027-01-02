@@ -4,6 +4,8 @@
 //! When something is due: once, or as five fields say, by a clock at a fixed
 //! distance from UTC. Every time is in Unix milliseconds.
 
+use prima::words::civil;
+
 const MINUTE_MS: i64 = 60_000;
 const DAY_MS: i64 = 24 * 60 * MINUTE_MS;
 /// How far ahead a time is looked for: two leap days are eight years apart
@@ -159,21 +161,6 @@ impl Fired {
     pub(crate) fn goes_on(&self, due: &Due, at: u64) -> bool {
         self.due == *due && next(due, self.last) == Some(at)
     }
-}
-
-/// The year, the month and the day of the month that is `days` after the
-/// first of 1970, by the Gregorian calendar.
-fn civil(days: i64) -> (i64, i64, i64) {
-    // Counted from the first of March of the year 0, so that a leap day is
-    // the last of its year, in eras of 400 years.
-    let days = days + 719_468;
-    let (era, of_era) = (days.div_euclid(146_097), days.rem_euclid(146_097));
-    let year = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year + year / 4 - year / 100);
-    let from_march = (5 * of_year + 2) / 153;
-    let day = of_year - (153 * from_march + 2) / 5 + 1;
-    let month = (from_march + 2) % 12 + 1;
-    (year + era * 400 + i64::from(month <= 2), month, day)
 }
 
 /// The day of the week that is `days` after the first of 1970, a Thursday:

@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use prima::canvas::NodeId;
+use prima::json::MAX_SAFE_INTEGER;
 
 use crate::ops::canvas::{
     self as wire, Kind, MeasureAlong, NodeView, NodeViewActed, Outlined, OutlinedKind, Placed,
@@ -13,9 +14,6 @@ use crate::ops::canvas::{
 };
 use crate::scene::doc::{Doc, Node};
 use crate::scene::{digests, kinds};
-
-/// The longest a number of the wire is written.
-const LARGEST: u64 = 9_007_199_254_740_991;
 
 fn common<T: serde::de::DeserializeOwned>(node: &Node, name: &str) -> Option<T> {
     serde_json::from_value(node.props().get(name)?.clone()).ok()
@@ -106,8 +104,8 @@ pub(crate) fn longest(doc: &Doc, node: &Node) -> usize {
     let Some(mut view) = named_by(doc, node, named) else {
         return usize::MAX;
     };
-    view.order = -(LARGEST as i64);
-    (view.made, view.changed) = (LARGEST, LARGEST);
+    view.order = -(MAX_SAFE_INTEGER as i64);
+    (view.made, view.changed) = (MAX_SAFE_INTEGER, MAX_SAFE_INTEGER);
     view.rect = node.placed.is_some().then_some(Placed {
         x: -1_000_000,
         y: -1_000_000,
@@ -116,12 +114,12 @@ pub(crate) fn longest(doc: &Doc, node: &Node) -> usize {
     });
     if is_control {
         view.acted = Some(NodeViewActed {
-            last: LARGEST,
+            last: MAX_SAFE_INTEGER,
             people: 1_000,
         });
     }
     if node.kind == OutlinedKind::Measure {
-        view.length = Some(LARGEST);
+        view.length = Some(MAX_SAFE_INTEGER);
     }
     // `false` is the longer word.
     view.stale = view.stale.map(|_| false);

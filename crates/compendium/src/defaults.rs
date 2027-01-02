@@ -17,7 +17,7 @@ use prima::json::{self, Members, Value};
 use prima::locus::authority::Egress;
 use prima::net::domain_allowed;
 use prima::{Class, Reason, Refusal, jcs};
-use sanctum::cards::Fact;
+use sanctum::cards::{Fact, MAX_VALUE_CHARS};
 use serde::Serialize;
 
 use crate::manifest::{MAX_MANIFEST_BYTES, Manifest, NO_DEFAULT, Need, TOO_LARGE};
@@ -38,8 +38,6 @@ const MAX_NAMED: usize = 4;
 const MAX_NAMED_CHARS: usize = 64;
 /// The most of them that an entry's page says are used for nothing.
 const MAX_UNUSED: usize = 64;
-/// The most characters that one fact of a card shows.
-const MAX_FACT_CHARS: usize = 512;
 /// The most bytes of an address.
 const MAX_ADDRESS_BYTES: usize = 512;
 
@@ -231,7 +229,7 @@ fn still(places: &[&String]) -> Option<Fact> {
         }
         Fact::written(STILL, words.join(", "))
     };
-    let fits = |fact: &Fact| fact.value.chars().count() <= MAX_FACT_CHARS;
+    let fits = |fact: &Fact| fact.value.chars().count() <= MAX_VALUE_CHARS;
     let all = Some(said(places.len())).filter(fits);
     let some = || (0..places.len()).map(said).take_while(fits).last();
     all.or_else(some).filter(|_| !places.is_empty())
@@ -859,7 +857,7 @@ mod tests {
         let host = |first: &str, long: usize| format!("{first}{}", "m".repeat(long - 1));
         let (a, b) = (host("a", 255), host("b", 255));
         let whole = format!("{a}, {b}");
-        assert_eq!(whole.len(), MAX_FACT_CHARS);
+        assert_eq!(whole.len(), MAX_VALUE_CHARS);
         assert_eq!(says(&[a.clone(), b]), Some(whole));
         let one = format!("{a}, and 1 more it could send to before");
         assert_eq!(says(&[a, host("b", 256)]), Some(one));

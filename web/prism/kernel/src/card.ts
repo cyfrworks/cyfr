@@ -6,6 +6,7 @@
 // the answers it offers and no others. Which card is asked, and what becomes
 // of an answer, is for whoever shows it.
 
+import { systemVerdict } from "../../shared/src/gen/words.ts";
 import { quoted } from "../../shared/src/names.ts";
 import { el, trapFocus } from "./dom.ts";
 import { kinds } from "./gen/cards.ts";
@@ -96,9 +97,12 @@ const OVER = "Time’s up. Waiting for this CYFR to say what happened.";
 const MORE = "More below. Read to the end first.";
 
 /** How a card was answered, by its verdict: once and always are not the same to whoever pressed something else. */
-const ANSWERED: Record<Verdict, string> = { deny: "Denied", cancel: "Cancelled", dismiss: "Dismissed", allow_once: "Allowed once", allow_always: "Always allowed", sign: "Signed" };
-/** The same, where the home may have told of none. */
-export const answeredBy = (verdict: Verdict | undefined): string => (verdict === undefined ? "Answered" : ANSWERED[verdict]);
+const answered: Record<Verdict, string> = systemVerdict;
+/** The same as a sentence begins, where the home may have told of none. */
+export const answeredBy = (verdict: Verdict | undefined): string => {
+  const said = verdict === undefined ? "answered" : answered[verdict];
+  return said.charAt(0).toUpperCase() + said.slice(1);
+};
 
 /** What is said of a card that is over, which its person was looking at and did not answer here: what became of it and where, and what is so still. */
 export function howEnded({ state, verdict, answered_on: on, undone }: Pick<Card, "state" | "verdict" | "answered_on" | "undone">): [title: string, sentence: string] {

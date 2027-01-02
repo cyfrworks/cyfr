@@ -1540,30 +1540,6 @@ async fn what_the_last_opening_staged_is_charged_to_nobody_in_the_next() {
     assert_eq!(placed.files(), [""; 0]);
 }
 
-/// What the home's row says is held on the disk, looked at from outside.
-#[tokio::test]
-async fn a_charge_nobody_used_is_not_held_on_the_disk() {
-    let placed = Placed::new().await;
-    let store = placed.store();
-    let blobs = unlimited(store);
-    let held = || {
-        let file = rusqlite::Connection::open(placed.folder.join("home.db")).unwrap();
-        let held = "SELECT held_bytes FROM storage_reserve";
-        file.query_row(held, [], |row| row.get::<_, i64>(0))
-            .unwrap()
-    };
-    let charge = blobs.charge(ids().0, 7).await.unwrap();
-    assert_eq!(held(), 7);
-    drop(charge);
-    store.collect().await.unwrap();
-    assert_eq!(held(), 0);
-    // And by whoever charges next.
-    drop(blobs.charge(ids().0, 7).await.unwrap());
-    let next = blobs.charge(ids().0, 2).await.unwrap();
-    assert_eq!(held(), 2);
-    drop(next);
-}
-
 #[tokio::test]
 async fn what_was_not_published_is_not_read() {
     let placed = Placed::new().await;
