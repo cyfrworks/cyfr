@@ -7,7 +7,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { address, drawn, inline, read } from "../src/markdown.ts";
+import { address, inline, read } from "../../shared/src/markdown.ts";
+import { drawn } from "../src/markdown.ts";
 import { Page, page } from "./page.ts";
 
 /** `markdown` as it is drawn, in letters: `<tag class>` and what is in it. */

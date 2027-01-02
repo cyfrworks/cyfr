@@ -351,7 +351,7 @@ async fn a_sign_in_ends_with_its_address_and_does_not_come_back_with_it() {
 /// A sign-in whose time was over as its address went is over for good with it, also
 /// where the address comes back with a clock that is behind.
 #[tokio::test]
-async fn a_sign_in_that_had_run_out_ends_with_its_address_too() {
+async fn a_sign_in_that_had_run_out_ends_for_good_as_the_home_opens() {
     for names in [&[][..], &["home.example"]] {
         let home = opened_at(Folder::new(), &["home.example"], false).await;
         let (_, token) = home.signs_in(&alice()).await.unwrap();
@@ -361,7 +361,7 @@ async fn a_sign_in_that_had_run_out_ends_with_its_address_too() {
         assert!(!lets_in(&home, &token, ORIGIN).await);
         // The next opening begins at the time at which the first one did.
         let home = opened_at(restore::closed(home).await, &["home.example"], false).await;
-        assert_eq!(lets_in(&home, &token, ORIGIN).await, !names.is_empty());
+        assert!(!lets_in(&home, &token, ORIGIN).await, "{names:?}");
     }
 }
 

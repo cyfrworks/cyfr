@@ -6,11 +6,12 @@
 
 use arca::{ReserveState, StoreError};
 use prima::op::{Effect, Reduces};
-use prima::{OpDecl, Refusal, Stage};
+use prima::{OpDecl, Operation, Refusal, Stage};
 use serde_json::value::RawValue;
 
 use crate::deck::{self, Settlement};
 use crate::gate::{Found, Met};
+use crate::ops::SessionUnlock;
 use crate::ops::channel::ChannelUpdateArgs;
 use crate::ops::system::SystemSettleArgs;
 use crate::ops::vault::VaultUpdateArgs;
@@ -76,9 +77,13 @@ pub(crate) fn only_takes_away(
 /// (`only_takes_away`), is let in by a home whose storage is depleted. That is
 /// read, and takes what only takes authority away. Any answer to a card is
 /// let in too: whether the home takes it is its card's to say, where it is
-/// settled (`Tables::settles`).
+/// settled (`Tables::settles`). And a device that is let in opens its session there, as
+/// its person may sign in at a browser: by that they come to take away what fills it.
 pub(crate) fn takes_nothing_on(decl: &OpDecl, reduces: bool) -> bool {
-    decl.effect == Effect::Read || reduces || decl.reduces_authority == Reduces::ByCard
+    decl.effect == Effect::Read
+        || reduces
+        || decl.reduces_authority == Reduces::ByCard
+        || decl.name == SessionUnlock::NAME
 }
 
 /// Whether the home has room for the call `met`: in its storage, for one that

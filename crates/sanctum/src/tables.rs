@@ -276,6 +276,8 @@ arca::statements! { SanctumTables;
 
     SIGNED_IN_AT = query "SELECT DISTINCT address FROM sanctum_sessions WHERE ended = 0";
     END_SESSIONS_AT = update sanctum_sessions set "ended = 1" where "ended = 0 AND address = :address";
+    SESSIONS_OVER = query "SELECT count(*) AS count FROM sanctum_sessions WHERE ended = 0 AND expires_at <= :now";
+    END_SESSIONS_OVER = update sanctum_sessions set "ended = 1" where "ended = 0 AND expires_at <= :now";
 
     DECISION = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, idem, admitted, refusal, at, ended_at, came_to, read_scopes, more, card_id FROM sanctum_decisions WHERE decision_id = :decision_id";
     DECISION_OF = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, idem, admitted, refusal, at, ended_at, came_to, read_scopes, more, card_id FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND digest IS NOT NULL";
@@ -2632,6 +2634,17 @@ impl RowsMut<'_, '_> {
             ("ended", flag(row.ended)),
         ]);
         self.run(SET_SESSION, binds)
+    }
+
+    /// Ends every session whose time was over at `now`, whoever's, if there is any.
+    pub(crate) fn end_sessions_over(&self, now: u64) -> Kept<()> {
+        let now = || Binds(vec![("now", number(now))]);
+        let over: Option<Counted<COUNT>> = self.one(SESSIONS_OVER, now())?;
+        if over.is_none_or(|over| over.0 == 0) {
+            return Ok(());
+        }
+        self.reduces()?;
+        self.run(END_SESSIONS_OVER, now())
     }
 
     /// Ends every session that was opened at `address`, whoever's.

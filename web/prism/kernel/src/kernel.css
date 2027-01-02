@@ -24,7 +24,15 @@ main a { display: inline-block; margin: 16px; }
 /* A link that is handed on is read and copied whole. */
 .link { font-family: var(--font-mono); user-select: all; }
 .warning { color: var(--status-warn); }
-.outside { max-width: 30rem; margin: 12vh auto 0; padding: 0 16px; }
+/* What stands there while nobody is signed in is the column of the app's own first page, in the middle: Aqua by herself, a large title, what there is to say in the middle under it, and the one key across it. */
+.outside { position: relative; display: flex; flex-direction: column; gap: 14px; max-width: 360px; margin: 10vh auto 0; padding: 0 16px 24px; }
+.outside .mark { margin-bottom: 6px; }
+.outside h2 { margin: 0; font-size: 27px; line-height: 1.2; letter-spacing: -0.025em; text-align: center; text-wrap: balance; }
+.outside > p { margin: 0; color: var(--ink-secondary); text-align: center; text-wrap: balance; }
+.outside button.approve { width: 100%; min-height: 44px; }
+.outside label.check { justify-content: center; }
+.outside details.more { text-align: center; }
+.outside details.more p { text-wrap: balance; }
 .outside:empty { display: none; }
 aside q { display: block; max-height: 9rem; overflow: auto; }
 aside p, aside q, .row p, dialog p, dialog h2, .outside p, dt, dd, pre { overflow-wrap: anywhere; }
@@ -115,8 +123,8 @@ p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left
 .surface .answers { background: var(--surface-ground); }
 /* What is signed for stands in a box of its own, raised from the ground. */
 .surface dialog :is(dl, pre.untrusted) { padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); }
-/* The system dims what lies behind its own window, and covers all but the top of it. So the words that say what it asks for have the strongest ink there is, by night too, and large letters, and nothing stands between them. */
-.surface dialog[data-under] { --surface-ground: Canvas; color-scheme: light; }
+/* The system dims what lies behind its own window, and covers all but the top of it. So the words that say what it asks for have the system's own ground and its strongest ink, by day and by night, and large letters, and nothing stands between them. */
+.surface dialog[data-under] { --surface-ground: Canvas; }
 [data-under] :is(h2, p, dt, dd) { margin-block: 0; color: CanvasText; font-weight: var(--weight-semibold); }
 [data-under] :is(p, dt, dd) { font-size: 1.15rem; }
 [data-under] h2 { margin-block-end: 6px; font-size: 1.3rem; font-weight: var(--weight-bold); }
@@ -231,6 +239,16 @@ form > details.more[open] > summary { margin-block-end: 12px; }
 .surface dialog:is([data-face="list"], [data-under])[open]::before { content: none; }
 [data-face="list"] > * { max-width: none; }
 .surface dialog[data-face][data-under][open] { padding-top: 20px; }
+/* What is signed for has the window's whole width there, in its middle, and a title no larger than its words need, so that all of it ends above that window with the longest address too. What is pressed keeps the column. */
+[data-face][data-under] > * { max-width: none; }
+[data-face][data-under] h2 { margin-block-end: 6px; font-size: 1.3rem; letter-spacing: 0; }
+[data-face][data-under] h2 + form { margin-top: 0; }
+[data-face][data-under] form > p:not(.quiet-line) { text-align: center; text-wrap: balance; }
+[data-face][data-under] dl.asked { grid-template-columns: max-content minmax(0, max-content); gap: 4px 12px; justify-content: center; }
+[data-face][data-under] form > :is(.moving, .quiet-line, .answers) { box-sizing: border-box; width: 100%; max-width: 360px; margin-inline: auto; }
+/* What can be pressed there stands at the page's foot, clear of that window: the way by the browser, and under it what lets go. */
+[data-face][data-under] form > :is(.quiet-line, .answers) { margin-top: auto; }
+[data-face][data-under] form > .quiet-line + .answers { margin-top: 0; }
 /* The mark, the title and its line stand in the middle of the column, on every page alike, so that none jumps as one follows another. What is a list, a field, a box or a code keeps its own left edge. */
 [data-face] h2 { margin-block: 0 10px; font-size: 27px; line-height: 1.2; letter-spacing: -0.025em; text-align: center; text-wrap: balance; }
 [data-face] .lead { margin-block: 0 26px; color: var(--ink-secondary); text-align: center; text-wrap: balance; }
@@ -256,8 +274,10 @@ form > details.more[open] > summary { margin-block-end: 12px; }
 [data-under] .quiet-line { font-size: 0.87rem; font-weight: var(--weight-normal); }
 [data-face="signin"] details.more { margin-top: 6px; }
 /* What passes: a line over the page that says something for a while and goes by itself. It takes no room from what stands there, and is there before it says anything, so that it is heard as it does. */
-[data-face] > .passing { position: absolute; inset-block-start: 14px; inset-inline: 0; width: fit-content; max-width: calc(100% - 32px); margin: 0 auto; padding: 6px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-pill); background: var(--surface-raised); box-shadow: var(--overlay-shadow); color: var(--ink-secondary); font-size: 0.87rem; pointer-events: none; transition: opacity 0.2s; }
-[data-face] > .passing:empty { opacity: 0; }
+[data-face] > .passing, .outside > .passing { position: absolute; inset-block-start: 14px; inset-inline: 0; width: fit-content; max-width: calc(100% - 32px); margin: 0 auto; padding: 6px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-pill); background: var(--surface-raised); box-shadow: var(--overlay-shadow); color: var(--ink-secondary); font-size: 0.87rem; pointer-events: none; transition: opacity 0.2s; }
+[data-face] > .passing:empty, .outside > .passing:empty { opacity: 0; }
+/* Over a CYFR's own page it stands in the room above Aqua. */
+.outside > .passing { inset-block-start: calc(8px - 10vh); }
 /* Whose account a page signs in with: its first letter in a round mark, as the key under it names it. */
 .tile.who { width: 36px; height: 36px; border-radius: 50%; background: var(--action-bg); color: var(--action-ink); font-size: 15px; }
 /* Where the one answer only says that a page was read, it looks as what goes on does. */
@@ -267,6 +287,38 @@ form > details.more[open] > summary { margin-block-end: 12px; }
 [data-face="signin"] .chip { margin-bottom: 8px; }
 [data-face="signin"] :is(.moving, .trouble) { margin-bottom: 8px; }
 .ways { padding-top: 18px; border-top: 1px solid var(--border-default); color: var(--ink-secondary); }
+/* A page that has no line under its title keeps what follows that far from it all the same. */
+[data-face] h2 + form { margin-top: 16px; }
+/* A recovery code: the word it begins with, and under it its groups two beside each other, all in the same letters, which are told apart. */
+.recovery { display: grid; grid-template-columns: auto auto; justify-content: center; gap: 4px 22px; margin: 0; padding: 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-raised); font-family: var(--font-mono); font-size: 0.98rem; font-weight: var(--weight-semibold); letter-spacing: 0.04em; user-select: all; }
+.recovery > :first-child { grid-column: 1 / -1; }
+.recovery.covered { display: block; color: var(--ink-muted); font-family: inherit; font-weight: var(--weight-normal); letter-spacing: 0; text-align: center; user-select: none; }
+/* The field for a name, with the @ that every name begins with before it. */
+.named { display: flex; align-items: center; min-height: 44px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-raised); }
+.named:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
+.named .at { padding-inline: 15px 2px; color: var(--ink-muted); font-weight: var(--weight-semibold); }
+.named input { flex: 1; min-width: 0; min-height: 0; padding: 0 15px 0 0; border: 0; background: none; box-shadow: none; font-weight: var(--weight-semibold); }
+.named input:focus-visible { box-shadow: none; }
+/* What is said of the name as its person stops typing: nothing takes room before it is. */
+.said { min-height: 1.5em; margin: -6px 0 0; line-height: 1.5; color: var(--ink-secondary); font-size: 0.9rem; }
+.said.bad { color: var(--status-bad); }
+/* The terms, drawn in the window: a box that scrolls, over the tick that accepts them. */
+.terms { max-height: 112px; padding: 10px 14px; overflow-y: auto; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); color: var(--ink-secondary); font-size: 0.87rem; }
+.terms p { margin: 0 0 8px; overflow-wrap: anywhere; }
+/* Their title and version keep to one line: a version may be as long as a digest. */
+.terms > p:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.terms:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.terms :is(ul, ol) { margin: 0 0 8px; padding-inline-start: 18px; }
+.terms li { margin: 0 0 4px; overflow-wrap: anywhere; }
+.tick { display: flex; align-items: center; gap: 10px; margin: 0; }
+.tick input { width: 18px; height: 18px; min-height: 0; padding: 0; accent-color: var(--accent); }
+/* The title of a page under the system's window keeps to one line, whatever a CYFR calls itself: what is signed for stands under it. */
+[data-face][data-under] h2 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* A key that continues in the browser carries the mark for that at its end. */
+.goes-out { position: relative; }
+.goes-out .glyph { position: absolute; inset-block: 0; inset-inline-end: 16px; width: 18px; height: 18px; margin-block: auto; color: var(--ink-muted); }
+/* Where it is one key and no question before it, it stands in the middle, under no line. */
+.ways.alone { padding-top: 0; border-top: 0; text-align: center; }
 /* Where a link is pasted, its key stands in its line, and what came of it right under it. Each part has its row, so that the keyboard goes from the link to its key whatever stands below. */
 [data-face="add"] form, [data-face="list"] form { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; row-gap: 0; }
 [data-face="add"] form { grid-template-rows: repeat(7, auto) 1fr auto; }

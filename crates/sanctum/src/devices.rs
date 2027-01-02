@@ -1263,7 +1263,8 @@ impl Devices {
         self.core.count(&[tried])?;
         let Drawn { said, hash } = draw()?;
         let core = self.core.clone();
-        let opened = self.core.store.write(Lane::Normal, move |tx| {
+        // A depleted home opens it too, as it does where its person signs in themselves.
+        let opened = self.core.store.write(Lane::Control, move |tx| {
             let (rows, now) = (core.rows_mut(tx), tx.now());
             let found = core.unlocking.redeemed(&posted, now.0);
             let ticketed = found.ok_or(NOT_UNLOCKED)?;

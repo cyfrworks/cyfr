@@ -83,8 +83,8 @@ This table mirrors `contracts/admission.json` (the machine-checked SSOT) and [AR
 | `GET /`, `/login`, `/setup`, `/invite` | `ShellAssets` | The browser host's single kernel document; setup tokens and invitation codes stay in the URL fragment | — |
 | `GET /_k/<hash>.js`, `/_app/<hash>/*` | `ShellAssets` | The kernel script and the application bundle: static, content-hashed, served immutable | — |
 | `POST /auth/sign-in` | `SignIn` | Asks what to sign, with `borrowed` on a computer that isn't its person's ([sanctum.md](sanctum.md) §4.7), and then takes the account's signed answer; sets the session cookie | browser |
-| `POST /auth/setup` | `Setup` | One-use setup token from `/setup#…` (the link printed by `apps/codex/cmd/lifecycle.go`) | browser |
-| `POST /auth/invite` | `Invite` | One-use invitation code from `/invite#…` (the link the kernel shows as it is made, `web/prism/kernel/src/forms.ts`) | browser |
+| `POST /auth/setup` | `Setup` | The same with the one-use setup token from `/setup#…` (the link printed by `apps/codex/cmd/lifecycle.go`) | browser |
+| `POST /auth/invite` | `Invite` | The same with the one-use invitation code from `/invite#…` (the link the kernel shows as it is made, `web/prism/kernel/src/forms.ts`) | browser |
 | `GET /auth/whose` | `HomeProof` | Which home this is (`home_proof.json`), which a device asks at the start of each connection (§4.9); kept by nobody on the way (`no-store`) | — |
 | `POST /auth/device/complete` | `DeviceUnlock` | Redeems the device channel's one-use ticket (`device_unlock.json`) for a session, which the native host posts itself and keeps in process memory | browser |
 | `GET /device/websocket` | `DeviceChannel` | `cyfr-device/v1`: the proof of a device that is let in, or a hello (§4.9) | machine |
