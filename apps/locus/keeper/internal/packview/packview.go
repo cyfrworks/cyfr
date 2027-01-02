@@ -93,8 +93,8 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
-// Bounds of a generation, the store's (Aqua.Files.Packs.bounds/0), which
-// the shared vectors' pack_bounds pin on both sides: what the control plane
+// Bounds of a generation, a home's own (crates/opus/src/core/packs.rs), which
+// the shared vectors' pack_bounds pin on both sides: what a home
 // hands a program is within them, so the keeper's own count can only agree
 // with it.
 const (
@@ -137,13 +137,14 @@ const (
 )
 
 // HoldFor is how long a hold holds its generation: beyond the open's
-// preparation bound (Opus.Programs.Session waits 310 s for an open).
-// IdleFor is how long a put may go without a part: a start sends its parts
-// one after another, each within milliseconds of the last's answer, and
-// another start of the person's that met the put waits up to 60 s, holding
-// again every 500 ms (Opus.Programs.Session's busy wait), so a put its
-// start abandoned is dropped, and that start puts, well inside its wait.
-// The shared vectors' pack_waits pin the three on both sides.
+// preparation bound (a home waits 310 s for an open, Operation::within_ms of
+// crates/opus/src/locus/backends/mod.rs). IdleFor is how long a put may go
+// without a part: a start sends its parts one after another, each within
+// milliseconds of the last's answer, and another start of the person's that met
+// the put waits up to 60 s, holding again every 500 ms
+// (crates/opus/src/programs/packs.rs), so a put its start abandoned is dropped,
+// and that start puts, well inside its wait. The shared vectors' pack_waits pin
+// IdleFor and both of that start's waits.
 const (
 	HoldFor = 10 * time.Minute
 	IdleFor = 10 * time.Second
@@ -1108,8 +1109,8 @@ func readManifest(r io.Reader, size int64) (map[string]Line, error) {
 }
 
 // checkPath checks a manifest path, <pack>/<path inside the pack>, and
-// answers its pack. The bounds are the store's: on the path inside the pack
-// (Aqua.Files.Packs.pack_path/1) and on the pack's name, one segment.
+// answers its pack. The bounds are a home's own: on the path inside the pack
+// and on the pack's name, one segment.
 func checkPath(path string) (string, error) {
 	if !utf8.ValidString(path) || strings.ContainsRune(path, 0) {
 		return "", fmt.Errorf("the path %q does not read", path)

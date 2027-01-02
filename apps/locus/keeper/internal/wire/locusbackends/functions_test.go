@@ -485,8 +485,7 @@ func TestAnOpenedEnvironmentReadsAsTheVectorsSay(t *testing.T) {
 	}
 }
 
-// Text that is no UTF-8 is replaced by maximal subpart, as Elixir's
-// String.replace_invalid/1 replaces it.
+// Text that is no UTF-8 is replaced by maximal subpart.
 func TestValidTextReplacesEachMaximalSubpart(t *testing.T) {
 	for in, want := range map[string]string{
 		"b\x81\xffc\xe2\x82d\xf0\x9f\x98": "b��c�d�",

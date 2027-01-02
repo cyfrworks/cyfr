@@ -126,7 +126,7 @@
 // does not run: it sleeps, found no room to wake, or has ended.
 //
 // The keeper is the one admission of all a machine's Locus work (package
-// admission, plan 2.9): every role's places are charged against one memory
+// admission): every role's places are charged against one memory
 // bound, W, the warm floor's F kept apart where a role keeps it. A place is
 // answered `placed` once it fits, in arrival order, with the `memory_bytes`
 // its spawn will be bounded to; while it does not, the work at rest that
@@ -222,7 +222,7 @@
 // for it (package guard), whose resolver answers at 127.0.0.11:53 in the
 // space itself.
 //
-// A spawn's `home_mode` is HomeScratch, today's home scrubbed at
+// A spawn's `home_mode` is HomeScratch, a home scrubbed at
 // retirement, or HomeKept, a home that outlives the spawn: absent reads as
 // HomeScratch. A kept spawn names its kept home by its id, `home`, and may
 // bound it by `home_max_bytes`; both are refused without HomeKept, as is
@@ -437,7 +437,7 @@ var kinds = []string{KindWarm, KindRun, KindBuild, KindProgram, KindTerminal}
 const KindComputer = "computer"
 
 // counterKinds are every kind a Counter or a Holding may carry: a place's
-// and KindComputer (Prima.LocusPool.counter_kinds/0).
+// and KindComputer.
 var counterKinds = append(slices.Clone(kinds), KindComputer)
 
 // An `exited`'s `memory` values beside null.
@@ -653,11 +653,10 @@ var (
 	tokenPattern   = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 	// athanorPattern is an athanor's id as every Locus wire gives it: 1 to
-	// 256 printable ASCII characters, no space. Prima.RunnerControl's @id
-	// holds the grammar.
+	// 256 printable ASCII characters, no space.
 	athanorPattern = regexp.MustCompile(`^[\x21-\x7E]{1,256}$`)
 	// lifetimePattern is a start's lifetime as the backends wire gives it
-	// (Prima.LocusBackends' lt_ ids), which the keeper keeps opaque.
+	// (locusbackends.Open's), which the keeper keeps opaque.
 	lifetimePattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 	// servicePattern is a worker service's id.
 	servicePattern = regexp.MustCompile(`^wrk_[A-Za-z0-9_-]{1,64}$`)
@@ -665,10 +664,10 @@ var (
 	startPattern = regexp.MustCompile(`^bb_[0-9a-f]{32}$`)
 	// digestPattern is a set digest: `sha256:` and 64 lowercase hex digits.
 	digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	// hostPattern is an exact hostname of the egress domain grammar
-	// (Prima.Destination's): lowercase labels of letters, digits, hyphens
-	// and underscores, neither starting nor ending with a hyphen, of at
-	// most 63 bytes each, joined by dots.
+	// hostPattern is an exact hostname of the egress domain grammar:
+	// lowercase labels of letters, digits, hyphens and underscores, neither
+	// starting nor ending with a hyphen, of at most 63 bytes each, joined by
+	// dots.
 	hostPattern = regexp.MustCompile(`^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?)*$`)
 )
 
@@ -904,8 +903,7 @@ type Request struct {
 	// present names the members the line carried, whatever their values:
 	// a member is judged by its presence, never by a zero value standing
 	// in for absence, so `"home_mode": ""` or `"control": false` on a
-	// request that does not carry them is refused, as CYFR's codec refuses
-	// them (Prima.KeeperProtocol).
+	// request that does not carry them is refused.
 	present map[string]bool
 }
 

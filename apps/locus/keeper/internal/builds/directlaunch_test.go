@@ -242,8 +242,7 @@ func deadWithin(pid int, d time.Duration) bool {
 
 // directRun runs plan through Run under a direct launcher, answering what
 // it built, its error, the files its output lines carried and its log, each
-// progress line as a client keeps it, "stage: message"
-// (Prima.BuilderProtocol.diagnostic/2).
+// progress line as a client keeps it, "stage: message".
 func directRun(t *testing.T, plan *Plan, deadline time.Duration) (Built, error, map[string]string, []string) {
 	t.Helper()
 	var lines, log []string
@@ -361,8 +360,8 @@ impl exports::api::Guest for Echo {
 }
 
 // nestedDigests are the digests of the components nested at a component's
-// top level, in section order (Prima.Wasm's components): each section of
-// id 4 after the 8-byte preamble, its size a LEB128 before its bytes.
+// top level, in section order: each section of id 4 after the 8-byte preamble,
+// its size a LEB128 before its bytes.
 func nestedDigests(t *testing.T, wasm []byte) []string {
 	t.Helper()
 	var digests []string

@@ -241,9 +241,9 @@ func TestAVMPlacedAloneNeedsItsOwnAndCountsToItsPersonsCeiling(t *testing.T) {
 }
 
 // Each start under way in a VM holds its allowance above the VM's reading
-// at its own admission (@Fable3's, 4742 fail 3): a later start admitted
-// while an earlier one's allowance time runs, the earlier grown past its
-// own, holds its 384 MiB above what the VM read then.
+// at its own admission: a later start admitted while an earlier one's allowance
+// time runs, the earlier grown past its own, holds its 384 MiB above what the
+// VM read then.
 func TestALaterStartHoldsTheReadingAtItsOwnAdmission(t *testing.T) {
 	l := New(8192*mib, false)
 	m := NewMachine("backends", "ath_a", nil)
@@ -281,7 +281,7 @@ func TestTheSameStartsOnTheHostHoldAsInTheVM(t *testing.T) {
 }
 
 // At a full pool another person's start is not admitted into the room a
-// later start in a VM holds (@Fable3's, 4742 fail 3).
+// later start in a VM holds.
 func TestAnotherPersonIsNotAdmittedIntoALaterStartsRoom(t *testing.T) {
 	l := New((1450+384+300)*mib, false)
 	m := NewMachine("backends", "ath_a", nil)
@@ -304,8 +304,8 @@ func TestAnotherPersonIsNotAdmittedIntoALaterStartsRoom(t *testing.T) {
 }
 
 // A VM's reading that is lesser, or stale, never takes its charge under the
-// last one (R8 of 4742 fail 5): a VM read at 1,000 MiB and then at 200 MiB,
-// lesser, is charged 1,000.
+// last one: a VM read at 1,000 MiB and then at 200 MiB, lesser, is charged
+// 1,000.
 func TestAVMsLesserReadingStaysAtItsLastCharge(t *testing.T) {
 	l := New(8192*mib, false)
 	m := NewMachine("backends", "ath_a", nil)
@@ -349,7 +349,7 @@ func TestARefusalCountsThePersonsVMAtRestAsTheirs(t *testing.T) {
 
 // A VM placed alone for a folder's operation, before any session of its,
 // is named in a refusal as the person's computer, a kind a refusal's
-// holdings may carry (Prima.LocusPool.read_held refuses any other).
+// holdings may carry (protocol.Held.Valid refuses any other).
 func TestARefusalNamesAVMPlacedAloneAsTheirComputer(t *testing.T) {
 	m := NewMachine("backends", "ath_a", nil)
 	l := New(m.startNeed()+383*mib, false)
@@ -369,9 +369,8 @@ func TestARefusalNamesAVMPlacedAloneAsTheirComputer(t *testing.T) {
 
 // Two starts under way in a running VM, the first not yet grown, each hold
 // their allowance above the VM's reading, the later one's and the earlier
-// one's together (5499's second note): the VM at rest reads 450 MiB, and
-// with two starts admitted it holds 450 and 384 twice, as the same two
-// starts on the host hold 384 twice.
+// one's together: the VM at rest reads 450 MiB, and with two starts admitted it
+// holds 450 and 384 twice, as the same two starts on the host hold 384 twice.
 func TestTwoStartsInARunningVMHoldBothAllowances(t *testing.T) {
 	l := New(8192*mib, false)
 	m := NewMachine("backends", "ath_a", nil)

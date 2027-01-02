@@ -17,13 +17,11 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
-// A reply is read as Prima's reader reads it (Prima.KeeperProtocol's
-// decode_reply/1): one JSON object of at most MaxLineBytes, read as Jason
-// reads one (package wirejson: a member given twice is its first, member
+// A reply is read strictly: one JSON object of at most MaxLineBytes, read
+// by package wirejson (a member given twice is its first, member
 // names are matched exactly, text is UTF-8), of this version and a reply's
-// type, carrying exactly its type's members, each of its kind. Its kinds
-// and members are Prima's @replies, and keeper_protocol.json's
-// invalid_replies are lines both readers refuse.
+// type, carrying exactly its type's members, each of its kind.
+// keeper_protocol.json's invalid_replies are lines it refuses.
 
 // A reply member's kind of value.
 type valueKind int
@@ -66,8 +64,7 @@ type replyMember struct {
 	optional bool
 }
 
-// replyMembers are every reply type's members, as Prima's @replies has
-// them.
+// replyMembers are every reply type's members.
 var replyMembers = map[string][]replyMember{
 	TypePlaced:   {{name: "id", kind: kID}, {name: "memory_bytes", kind: kUsedBytes}},
 	TypeAssigned: {{name: "id", kind: kID}},
@@ -123,12 +120,11 @@ var errReply = errors.New("not a reply of this protocol")
 // type names, as a value: Spawned, ErrorReply, Placed, Assigned, GiveWay,
 // HostRefused, Exited, Measured, Released, PoolReply, HomeMade, HomeMeasured,
 // HomeRetired, Disks, Reported, PacksReply, DiskReply, Identified, HomeKeyed,
-// Vouched, Certified or Attested. Every line Prima's reader
-// refuses is refused, and the error names neither the line nor a value of
-// it: a reading not made (a measure without its bytes, or of none) is an
-// error, never a zero; an `exited` carries exactly one of a code and a
-// signal; an `error` carries `held` exactly when it refuses a place for
-// room.
+// Vouched, Certified or Attested. Every line that is no reply is refused, and
+// the error names neither the line nor a value of it: a reading not made (a
+// measure without its bytes, or of none) is an error, never a zero; an `exited`
+// carries exactly one of a code and a signal; an `error` carries `held` exactly
+// when it refuses a place for room.
 func ParseReply(line []byte) (any, error) {
 	if len(line) > MaxLineBytes {
 		return nil, errReply
@@ -170,7 +166,7 @@ func ParseReply(line []byte) (any, error) {
 	return reply(typ, read)
 }
 
-// readValue reads one member's value of kind, as Prima's read/3 does.
+// readValue reads one member's value of kind.
 func readValue(kind valueKind, v any) (any, bool) {
 	text, isText := v.(string)
 	switch kind {
@@ -289,9 +285,9 @@ func readDisks(v any) ([]DiskEntry, bool) {
 	return entries, isList
 }
 
-// readHeld reads a `held` as Prima.LocusPool.read_held/1 does: exactly
-// need, free, mine and others_bytes, each holding of mine exactly its kind
-// and bytes and, where it has one, a subject, and the whole Valid.
+// readHeld reads a `held`: exactly need, free, mine and others_bytes, each
+// holding of mine exactly its kind and bytes and, where it has one, a subject,
+// and the whole Valid.
 func readHeld(v any) (*Held, bool) {
 	o, isObject := v.(map[string]any)
 	if !isObject || len(o) != 4 {
@@ -337,11 +333,12 @@ func readHeld(v any) (*Held, bool) {
 	return &h, h.Valid()
 }
 
-// Valid is whether h is a held Prima.LocusPool.read_held/1 reads, the one
-// rule of a held every reader and writer of one holds it to: each count of
-// bytes within a reading's bound (maxMeasuredBytes), each holding's kind
-// one of counterKinds, and its subject, where it has one, of the id
-// grammar; a computer's holding has none.
+// Valid is whether h is a held that is read (by a home too, whose reader
+// is Held::read of crates/prima/src/locus/pool.rs), the one rule of a held
+// every reader and writer of one holds it to: each count of bytes within a
+// reading's bound (maxMeasuredBytes), each holding's kind one of counterKinds,
+// and its subject, where it has one, of the id grammar; a computer's holding
+// has none.
 func (h Held) Valid() bool {
 	if h.Need > maxMeasuredBytes || h.Free > maxMeasuredBytes || h.Others > maxMeasuredBytes {
 		return false
@@ -355,9 +352,8 @@ func (h Held) Valid() bool {
 	return true
 }
 
-// Wire is h as the keeper writes it and Prima.LocusPool.encode_held/1
-// writes it: need, free, mine and others_bytes, a holding's subject only
-// where it has one.
+// Wire is h as it is written: need, free, mine and others_bytes, a holding's
+// subject only where it has one.
 func (h Held) Wire() map[string]any {
 	mine := make([]any, len(h.Mine))
 	for i, m := range h.Mine {
@@ -371,7 +367,7 @@ func (h Held) Wire() map[string]any {
 }
 
 // reply builds the reply of typ from its read members, refusing what
-// Prima's reply/2 refuses of a whole reply.
+// only the whole reply shows to be wrong.
 func reply(typ string, read map[string]any) (any, error) {
 	text := func(name string) string { s, _ := read[name].(string); return s }
 	count := func(name string) int { n, _ := read[name].(int); return n }

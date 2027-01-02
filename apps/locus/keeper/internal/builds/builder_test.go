@@ -653,7 +653,7 @@ func TestARefusalsErrorNamesItsClassAlone(t *testing.T) {
 
 // The vector's paths are the ones the request reader refuses, so the
 // builder, which trusts its reader, never sees one: each of the request
-// checks that B1's reader holds is refused there.
+// checks that reader holds is refused there.
 func TestTheRequestChecksPrepareLeavesToTheReaderAreTheReaders(t *testing.T) {
 	for _, c := range []struct {
 		name string

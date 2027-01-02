@@ -25,8 +25,8 @@ import (
 // booted, and one whose places went while it booted and failed leaves
 // nothing behind, no charge and no VM in no map.
 
-// @Fable3's (4742 fail 4): a measure boots the person's VM for a place of
-// theirs, the place is dropped as it boots, and the boot fails.
+// A measure boots the person's VM for a place of theirs, the place is dropped
+// as it boots, and the boot fails.
 func TestAPlaceDroppedWhileAMeasureBootsLeavesNothingWhenTheBootFails(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1")
@@ -57,8 +57,8 @@ func TestAPlaceDroppedWhileAMeasureBootsLeavesNothingWhenTheBootFails(t *testing
 	}
 }
 
-// @Fable3's (4742 fail 4): a measure found the person's VM held by a place,
-// and the place's drop came before its boot.
+// A measure found the person's VM held by a place, and the place's drop came
+// before its boot.
 func TestAMeasureBootsNoVMItsPlacesDropLetGo(t *testing.T) {
 	idleFor(t, 0)
 	k := newVMKeeper(t)
@@ -91,11 +91,10 @@ func (k *vmKeeper) scratchReq(id, place string) *protocol.Request {
 }
 
 // A program with no kept folder runs in its person's VM like any other
-// session (ruling 1 of 4748). A person whose programs are all scratch has
-// no disk: their first session makes its record and its image, as a home's
-// first make does, with no home; the VM boots with it, and the guest is
-// sent a scratch spawn, with no home made, which its keeper runs in its own
-// pool on its own tmpfs.
+// session. A person whose programs are all scratch has no disk: their first
+// session makes its record and its image, as a home's first make does, with no
+// home; the VM boots with it, and the guest is sent a scratch spawn, with no
+// home made, which its keeper runs in its own pool on its own tmpfs.
 func TestAScratchSessionRunsInItsPersonsVMOnADiskMadeForIt(t *testing.T) {
 	if _, err := os.Stat(home.Mke2fs); err != nil {
 		t.Skipf("this host has no %s for the person's image: %v", home.Mke2fs, err)
@@ -166,8 +165,7 @@ func TestAScratchSessionsPlaceNeedsNoSecondVM(t *testing.T) {
 }
 
 // A scratch program's place is a start in its person's VM, so it needs the
-// VM's own room beside its allowance where the VM is not yet admitted; the
-// reviewer's test (4742 fail 1), inverted by ruling 1's shape (a): a pool
+// VM's own room beside its allowance where the VM is not yet admitted: a pool
 // smaller than both holds no start that boots a VM.
 func TestAPlaceOfAScratchSessionNeedsItsVMsRoom(t *testing.T) {
 	k := newVMKeeper(t)
@@ -181,10 +179,9 @@ func TestAPlaceOfAScratchSessionNeedsItsVMsRoom(t *testing.T) {
 	}
 }
 
-// A disk that has never held a kept home goes with its VM (ruled #5908):
-// a scratch-only person's first session makes it, marked so, and at its
-// VM's release its image, record and uid are retired; their next first
-// session makes it again.
+// A disk that has never held a kept home goes with its VM: a scratch-only
+// person's first session makes it, marked so, and at its VM's release its
+// image, record and uid are retired; their next first session makes it again.
 func TestAScratchOnlyPersonsDiskGoesWithItsVM(t *testing.T) {
 	if _, err := os.Stat(home.Mke2fs); err != nil {
 		t.Skipf("this host has no %s for the person's image: %v", home.Mke2fs, err)

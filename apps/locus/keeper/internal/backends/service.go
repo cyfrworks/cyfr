@@ -19,7 +19,7 @@ import (
 )
 
 // Service is the backends role's service: its handler answers the four
-// routes and the pool's in the order Prima's text gives ("The listener").
+// routes and the pool's.
 type Service struct {
 	o     Options
 	ctx   context.Context

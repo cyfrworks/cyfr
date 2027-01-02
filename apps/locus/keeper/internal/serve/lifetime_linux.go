@@ -36,8 +36,8 @@ import (
 var machineIdleFor = 10 * time.Minute
 
 // machineCloseWait bounds a VM's asked end, the close's own wait
-// (Prima.LocusBackends.close_wait_ms, admission.RoomWait): past it the VMM
-// is killed. A variable its tests shorten.
+// (admission.RoomWait): past it the VMM is killed. A variable its tests
+// shorten.
 var machineCloseWait = admission.RoomWait
 
 // endMachine ends m, at rest, for why: only one at rest in the ledger

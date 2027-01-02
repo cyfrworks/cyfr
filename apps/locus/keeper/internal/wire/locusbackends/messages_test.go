@@ -319,8 +319,8 @@ func TestACloseReadsToTheLifetimeItNames(t *testing.T) {
 	writtenBack(t, c, v.Close.Body)
 }
 
-// readMessage is Prima's test's read_message/1: a body whose type is one
-// of these by the session reader, every other by the control reader.
+// readMessage reads a body by its type: one of the types named here by the
+// session reader, every other by the control reader.
 func readMessage(body string) *ReadError {
 	var head struct {
 		Type any `json:"type"`
@@ -485,7 +485,7 @@ func member(m map[string]any, path ...any) map[string]any {
 	return v.(map[string]any)
 }
 
-func TestEachRefusalNamesItsMemberByItsPathInPrimasOrder(t *testing.T) {
+func TestEachRefusalNamesByItsPathTheFirstMemberRefused(t *testing.T) {
 	v := loadCodec(t)
 	control := func(b []byte) *ReadError { _, e := ReadControl(b); return e }
 	session := func(b []byte) *ReadError { _, e := ReadSession(b); return e }

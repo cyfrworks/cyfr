@@ -19,7 +19,7 @@ import (
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 )
 
-// ————— opening a session (Prima's text, "Opening a session") —————
+// ————— opening a session —————
 
 // openStep is what one pass of an open's checks found.
 type openStep struct {
@@ -749,8 +749,7 @@ func (t *table) reach(w *word, inv lb.Invoke, id, mode string) (*session, string
 
 // send writes lines to s's stdin, after which its program waits for its next
 // work where rests says so, else is at work. A session ended for room has
-// taken nothing and takes no more (Prima's text,
-// "A program that waits").
+// taken nothing and takes no more.
 func (t *table) send(ctx context.Context, s *session, lines []byte, rests bool, held *listener.Held) answer {
 	if !t.sending(s, rests) {
 		return refuse("unknown_session")
@@ -838,7 +837,7 @@ func (t *table) resize(s *session, rows, cols uint64) answer {
 	return t.sessionStatus(s)
 }
 
-// ————— a close (Prima's text, "A close") —————
+// ————— a close —————
 
 // close ends the lifetime m names, whether its open has come or not and
 // whatever its version's standing, and answers closed once nothing of it
@@ -885,7 +884,7 @@ func (t *table) close(ctx context.Context, w *word, inv lb.Invoke, m lb.Close) a
 	}
 }
 
-// ————— packs (Prima's text, "Opening a session") —————
+// ————— packs —————
 
 // keeperReply is a keeper's answer to an ask a job made.
 type keeperReply struct {

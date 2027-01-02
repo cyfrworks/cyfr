@@ -3,9 +3,8 @@
 
 // Package admission holds the pool's numbers: one memory bound for all a
 // machine's Locus work, W, and within it rest, which leaves the warm
-// floor its memory (package cgroup's tree). Their one definition is
-// Prima.LocusPool's, which contracts/vectors/locus_pool.json carries to this
-// package's test.
+// floor its memory (package cgroup's tree). contracts/vectors/locus_pool.json
+// has them too, and this package's test holds them to it.
 package admission
 
 // FloorBytes is F, the memory the warm floor keeps from builds and

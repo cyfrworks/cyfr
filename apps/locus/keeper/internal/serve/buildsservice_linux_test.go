@@ -147,7 +147,7 @@ var tincture = []string{"package.json", `{"name":"t"}`, "package-lock.json", "{}
 // A build's place is made for its athanor, of its home, before the build is prepared,
 // named by its spawn in the build pool, and freed once the build is gone;
 // one whose sources make no build has its place made and dropped, nothing
-// spawned (plan 17.5).
+// spawned.
 func TestABuildsPlaceIsMadeBeforeItIsPreparedNamedByItsSpawnAndFreed(t *testing.T) {
 	ck := buildsKeeper(t)
 	addr, key, k := buildsServiceOn(t, ck, nil)
@@ -185,8 +185,7 @@ func (p buildsPanickingWriter) Write(b []byte) (int, error) {
 func (p buildsPanickingWriter) Unwrap() http.ResponseWriter { return p.ResponseWriter }
 
 // A handler's panic mid-stream fails its request alone: its build is
-// released on the keeper and gone, and the next build is answered
-// (plan 17.5).
+// released on the keeper and gone, and the next build is answered.
 func TestABuildHandlersPanicMidStreamFailsItsRequestAloneUnderTheKeeper(t *testing.T) {
 	ck := buildsKeeper(t)
 	var writes atomic.Int32

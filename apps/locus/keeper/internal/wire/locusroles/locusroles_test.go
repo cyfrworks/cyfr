@@ -16,8 +16,7 @@ import (
 // name and named once, is its Role as encoding/json writes it under Role's
 // own tags, compared as JSON trees whose numbers are kept as written: a
 // member either has and the other lacks, a null for a value, a number of
-// another spelling, or a name of another case fails. Prima's test holds
-// the table's order and the other rows.
+// another spelling, or a name of another case fails.
 func TestEachGoRoleIsTheTablesRow(t *testing.T) {
 	var table struct {
 		Roles []json.RawMessage `json:"roles"`

@@ -17,14 +17,13 @@ import (
 
 // sweepEvery is how often the role measures each capped kept home of a home's
 // that a session runs in and reads the keeper's list of them: the role's own
-// cadence, which the wire does not fix (Prima's text, "Kept homes").
+// cadence, which the wire does not fix.
 const sweepEvery = 10 * time.Second
 
-// home is a kept home as the role knows it this boot (Prima's text, "Kept
-// homes"): whether it was made, its make or its retirement under way, its
-// last measure, whether it is over its cap, and its era, which its
-// retirement or its disk's removal moves on, so a measure answers only
-// the home as it was asked.
+// home is a kept home as the role knows it this boot: whether it was made, its
+// make or its retirement under way, its last measure, whether it is over its
+// cap, and its era, which its retirement or its disk's removal moves on, so a
+// measure answers only the home as it was asked.
 type home struct {
 	id, athanor string
 	made        bool

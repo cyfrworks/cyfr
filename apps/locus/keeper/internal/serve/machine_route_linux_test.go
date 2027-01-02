@@ -51,7 +51,7 @@ func spawnIn(t *testing.T, k *vmKeeper, home string) *spawn {
 
 // Two releases whose steps interleave, each narrowing the route as it takes
 // its session out: the route allows the one session left, and no narrowing
-// is owed (@Opus2's replay, 4521 fail 1).
+// is owed.
 func TestTwoReleasesInterleavedLeaveNoReleasedSessionsHosts(t *testing.T) {
 	fakeResolver(t, map[string][]string{"a.example.com": {"203.0.113.1"}, "b.example.com": {"203.0.113.2"}, "c.example.com": {"203.0.113.3"}})
 	k := newVMKeeper(t)
@@ -83,7 +83,7 @@ func TestTwoReleasesInterleavedLeaveNoReleasedSessionsHosts(t *testing.T) {
 }
 
 // Four of a person's five sessions released at once, each by its own
-// release (@Opus2's, 4521 fail 1): the route allows the fifth's host alone.
+// release: the route allows the fifth's host alone.
 func TestConcurrentReleasesLeaveNoReleasedSessionsHosts(t *testing.T) {
 	fakeResolver(t, map[string][]string{"a.example.com": {"203.0.113.1"}, "b.example.com": {"203.0.113.2"}, "c.example.com": {"203.0.113.3"},
 		"d.example.com": {"203.0.113.4"}, "e.example.com": {"203.0.113.5"}})
@@ -158,10 +158,10 @@ func sessionsOf(k *vmKeeper, m *machine) int {
 }
 
 // One session of a person released as another of theirs starts, the
-// release's narrowing at the guard as the start comes to join (@Fable3's,
-// 4742's note): the route's last change allows the live session's host
-// alone, or a narrowing is owed. The start waits for the release's step,
-// so it is let in once its spawn is made.
+// release's narrowing at the guard as the start comes to join:
+// the route's last change allows the live session's host alone, or a narrowing
+// is owed. The start waits for the release's step, so it is let in once its
+// spawn is made.
 func TestAReleaseAsAnotherStartsLeavesTheRouteToTheLiveSession(t *testing.T) {
 	fakeResolver(t, map[string][]string{"a.example.com": {"203.0.113.7"}, "b.example.com": {"203.0.113.8"}})
 	const tries = 30
@@ -209,8 +209,8 @@ func TestAReleaseAsAnotherStartsLeavesTheRouteToTheLiveSession(t *testing.T) {
 	}
 }
 
-// A person's two sessions released at once (@Fable3's, 4742's note): once
-// both are gone the route's last change allows none.
+// A person's two sessions released at once: once both are gone the route's last
+// change allows none.
 func TestTwoReleasesAtOnceLeaveTheRouteAtNone(t *testing.T) {
 	fakeResolver(t, map[string][]string{"a.example.com": {"203.0.113.7"}, "b.example.com": {"203.0.113.8"}})
 	const tries = 30
@@ -267,12 +267,11 @@ func TestTwoReleasesAtOnceLeaveTheRouteAtNone(t *testing.T) {
 }
 
 // A start whose widening the guard refuses is taken out of the VM's
-// sessions before the route's lock is let go (ruling 2's second half,
-// 5444's gap). The test holds the keeper's lock as the guard refuses: a
-// start that takes its session out under the route's lock waits for the
-// keeper's lock with the route's lock held, so the route's lock is never
-// free while the refused session is still a session; one that lets the
-// route's lock go first leaves it free with the session still in.
+// sessions before the route's lock is let go. The test holds the keeper's lock
+// as the guard refuses: a start that takes its session out under the route's
+// lock waits for the keeper's lock with the route's lock held, so the route's
+// lock is never free while the refused session is still a session; one that
+// lets the route's lock go first leaves it free with the session still in.
 func TestARefusedWideningLeavesTheSessionsBeforeTheLockIsLetGo(t *testing.T) {
 	fakeResolver(t, map[string][]string{"a.example.com": {"203.0.113.1"}, "b.example.com": {"203.0.113.2"}})
 	k := newVMKeeper(t)

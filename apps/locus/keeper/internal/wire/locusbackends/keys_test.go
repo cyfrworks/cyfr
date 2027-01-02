@@ -665,8 +665,8 @@ func TestTerminalMaskingBoundsByteComparisons(t *testing.T) {
 }
 
 // maskTree is a JSON value with every string in it masked, an object's
-// member names among them, as Prima's mask/2 masks a term: the masking
-// vector's input is a tree, which no service of this package masks.
+// member names among them: the masking vector's input is a tree, which no
+// service of this package masks.
 func maskTree(v any, values []string) any {
 	switch t := v.(type) {
 	case string:
