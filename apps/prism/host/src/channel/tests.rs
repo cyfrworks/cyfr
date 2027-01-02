@@ -542,7 +542,7 @@ fn a_first_admission_is_said_as_the_contract_has_it() {
         };
         let says = |out: Vec<Out>, nth: usize| {
             let [Out::Send(Text(said))] = &out[..] else {
-                panic!("{out:?}");
+                panic!("{} and not one word alone", out.len());
             };
             let said: Case = serde_json::from_str(said).unwrap();
             let mut wanted = word(nth).clone();

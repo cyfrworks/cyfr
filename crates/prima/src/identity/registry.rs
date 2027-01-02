@@ -582,10 +582,12 @@ mod tests {
     #[test]
     fn what_is_larger_than_any_is_taken_is_not_sent() {
         let home = Home::parse("https://cyfr.run").unwrap();
+        let vectors = vectors("registry_wire");
+        let nonce = bytes(&vectors.section("requests")["policy_accept"]["request"]["nonce"]);
         let signed = |version: &str, bytes: usize| {
             let (account, signer) = (Identifier(Digest::of(b"")), Signer::Key(Digest::of(b"")));
             let operation = Operation::accept(version).unwrap();
-            let request = Request::new(&home, operation, account, signer, [7; 16], 1);
+            let request = Request::new(&home, operation, account, signer, nonce, 1);
             let signature = vec![0; bytes];
             request.signed(&Signature::Passkey(Assertion {
                 authenticator_data: vec![0; 37],
