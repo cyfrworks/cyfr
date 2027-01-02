@@ -4,7 +4,7 @@
 #
 # The rows of one build folder, run by scripts/stage.sh under one
 # heavy-check ticket:
-#   scripts/lib/stage-chain.sh OWNER RESULTS [INDEX CHECK HOLD TESTS COMMAND]...
+#   scripts/lib/stage-chain.sh OWNER RESULTS [INDEX CHECK HOLD COMMAND]...
 #
 # Runs each row in the order given, whatever the one before it ended
 # with, while OWNER, the stage's pid, still runs the chain: it is the
@@ -15,9 +15,9 @@
 # row already running when OWNER goes runs to its end, as a row on a
 # ticket of its own does. Each row runs COMMAND as `bash -c` from the
 # current directory, contained (scripts/lib/contain.sh) and stopped at
-# HOLD seconds (0 holds it to none), with STAGE_TESTS set to TESTS, its output appended to
-# $STAGE_LOGDIR/CHECK.log. When a row ends it appends `INDEX STATUS EPOCH` to RESULTS, EPOCH the second it
-# ended, which scripts/stage.sh reads while the chain still runs. A row
+# HOLD seconds (0 holds it to none), its output appended to
+# $STAGE_LOGDIR/CHECK.log. When a row ends it appends `INDEX STATUS` to
+# RESULTS, which scripts/stage.sh reads once the chain has ended. A row
 # stopped at its hold reads 124 and says so in its log; a row a process of
 # which outlives KILL reads 1 for a 0 and names it. INT, TERM and HUP stop
 # the running row and exit 130, 143 and 129, and no row starts after them.
@@ -26,8 +26,8 @@
 set -uo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-[ "$#" -ge 2 ] && [[ $1 =~ ^[1-9][0-9]*$ ]] && [ $((($# - 2) % 5)) = 0 ] || {
-  echo "usage: $0 OWNER RESULTS [INDEX CHECK HOLD TESTS COMMAND]..." >&2
+[ "$#" -ge 2 ] && [[ $1 =~ ^[1-9][0-9]*$ ]] && [ $((($# - 2) % 4)) = 0 ] || {
+  echo "usage: $0 OWNER RESULTS [INDEX CHECK HOLD COMMAND]..." >&2
   exit 64
 }
 owner=$1 results=$2
@@ -56,10 +56,9 @@ while [ "$#" -gt 0 ]; do
     echo "==> stage: the stage $owner that queued this ticket is gone: $2 and the rows after it do not start" >&2
     exit 1
   fi
-  index=$1 check=$2 hold=$3 log="$STAGE_LOGDIR/$2.log"
-  export STAGE_TESTS=$4
-  command=$5
-  shift 5
+  index=$1 hold=$3 log="$STAGE_LOGDIR/$2.log"
+  command=$4
+  shift 4
   began=$SECONDS
   status=0
   contain_start bash -c "$command" >>"$log" 2>&1 </dev/null || status=$?
@@ -74,6 +73,6 @@ while [ "$#" -gt 0 ]; do
       [ "$status" != 0 ] || status=1
     fi
   fi
-  printf '%s %s %s\n' "$index" "$status" "$EPOCHSECONDS" >>"$results"
+  printf '%s %s\n' "$index" "$status" >>"$results"
 done
 exit 0

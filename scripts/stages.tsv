@@ -54,7 +54,7 @@ handoff	deps	-	60	always	"$STAGE_TOOLS/workspace-check" deps
 handoff	lane	-	60	always	"$STAGE_TOOLS/workspace-check" lane --contracts-gen "$STAGE_TOOLS/contracts-gen" --base "$STAGE_BASE" --files-from "$STAGE_LOGDIR/paths"
 handoff	licence	-	120	always	python3 -I scripts/ci/license-boundary.py
 handoff	vocabulary	-	300	always	scripts/ci/vocabulary.sh
-handoff	seed-guard	-	120	seed/*	scripts/ci/seed-guard.sh "$STAGE_BASE"
+handoff	seed-guard	-	120	seed/*	scripts/ci/seed-guard.sh "$STAGE_BASE" "$STAGE_TREE"
 handoff	clippy	cargo	1200	crates	cargo clippy --locked $STAGE_PACKAGES --all-targets -- -D warnings
 handoff	tests	cargo	1200	crates	cargo test --locked $STAGE_PACKAGES
 handoff	runner-lint	runner	1200	apps/locus/runner/*,crates/prima/*,Cargo.toml,Cargo.lock,wit/*	scripts/runner.sh lint

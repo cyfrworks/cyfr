@@ -209,6 +209,21 @@ cd seed || exit 1
 run "$seed_guard" "$base"
 check refused "$v1/b.txt"
 
+label="seed-guard judges the tree it is given, which no commit has: an edit, a file that is gone and a new one, and a whole version retired"
+seed_repo
+printf 'changed\n' > "$v1/a.txt"
+rm "$v1/b.txt"
+printf 'new\n' > "$v2/new.txt"
+git add -A
+run "$seed_guard" "$base" "$(git write-tree)"
+if refused "$v1/a.txt" && has_err "$v1/b.txt" && has_err "$v2/new.txt"; then
+  git reset -q --hard && rm -r "$v1" && git add -A
+  run "$seed_guard" "$base" "$(git write-tree)"
+  check accepted
+else
+  fail "$label"
+fi
+
 label="seed-guard accepts BASE equal to HEAD with no output"
 seed_repo
 run "$seed_guard" "$base"
@@ -238,7 +253,11 @@ run "$seed_guard" "$base^{tree}"
 usage_case
 
 label="seed-guard exits 64 with an extra argument"
-run "$seed_guard" "$base" HEAD
+run "$seed_guard" "$base" HEAD HEAD
+usage_case
+label="seed-guard exits 64 for a TREE that is none, and for an empty one"
+run "$seed_guard" "$base" no-such-tree
+if [ "$code" -eq 64 ]; then run "$seed_guard" "$base" ''; fi
 usage_case
 label="seed-guard exits 64 with usage only when given -h"
 run "$seed_guard" -h
