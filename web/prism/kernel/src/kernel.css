@@ -236,7 +236,8 @@ form > details.more[open] > summary { margin-block-end: 12px; }
 [data-face][data-under] dl.asked { grid-template-columns: max-content fit-content(85%); justify-content: center; }
 [data-face][data-under] form > :is(.moving, .quiet-line, .answers) { box-sizing: border-box; width: 100%; max-width: 360px; margin-inline: auto; }
 /* What can be pressed there stands at the page's foot, clear of that window: the way by the browser, and under it what lets go. */
-[data-face][data-under] form > .quiet-line { margin-top: auto; }
+[data-face][data-under] form > :is(.quiet-line, .answers) { margin-top: auto; }
+[data-face][data-under] form > .quiet-line + .answers { margin-top: 0; }
 /* The mark, the title and its line stand in the middle of the column, on every page alike, so that none jumps as one follows another. What is a list, a field, a box or a code keeps its own left edge. */
 [data-face] h2 { margin-block: 0 10px; font-size: 27px; line-height: 1.2; letter-spacing: -0.025em; text-align: center; text-wrap: balance; }
 [data-face] .lead { margin-block: 0 26px; color: var(--ink-secondary); text-align: center; text-wrap: balance; }
@@ -277,7 +278,24 @@ form > details.more[open] > summary { margin-block-end: 12px; }
 [data-face] h2 + form { margin-top: 16px; }
 /* A recovery code: the word it begins with, and under it its groups two beside each other, all in the same letters, which are told apart. */
 .recovery { display: grid; grid-template-columns: auto auto; justify-content: center; gap: 4px 22px; margin: 0; padding: 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-raised); font-family: var(--font-mono); font-size: 0.98rem; font-weight: var(--weight-semibold); letter-spacing: 0.04em; user-select: all; }
-.recovery span:first-child { grid-column: 1 / -1; }
+.recovery > :first-child { grid-column: 1 / -1; }
+.recovery.covered { display: block; color: var(--ink-muted); font-family: inherit; font-weight: var(--weight-normal); letter-spacing: 0; text-align: center; user-select: none; }
+/* The field for a name, with the @ that every name begins with before it. */
+.named { display: flex; align-items: center; min-height: 44px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-raised); }
+.named:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
+.named .at { padding-inline: 15px 2px; color: var(--ink-muted); font-weight: var(--weight-semibold); }
+.named input { flex: 1; min-width: 0; min-height: 0; padding: 0 15px 0 0; border: 0; background: none; box-shadow: none; font-weight: var(--weight-semibold); }
+.named input:focus-visible { box-shadow: none; }
+/* What is said of the name as its person stops typing: nothing takes room before it is. */
+.said { min-height: 1.4em; margin: -6px 0 0; color: var(--ink-secondary); font-size: 0.9rem; }
+.said.bad { color: var(--status-bad); }
+/* The terms, drawn in the window: a box that scrolls, over the tick that accepts them. */
+.terms { max-height: 112px; padding: 10px 14px; overflow-y: auto; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); color: var(--ink-secondary); font-size: 0.87rem; }
+.terms p { margin: 0 0 8px; }
+.tick { display: flex; align-items: center; gap: 10px; margin: 0; }
+.tick input { width: 18px; height: 18px; min-height: 0; padding: 0; accent-color: var(--accent); }
+/* The title of a page under the system's window keeps to one line, whatever a CYFR calls itself: what is signed for stands under it. */
+[data-face][data-under] h2 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* A key that continues in the browser carries the mark for that at its end. */
 .goes-out { position: relative; }
 .goes-out .glyph { position: absolute; inset-block: 0; inset-inline-end: 16px; width: 18px; height: 18px; margin-block: auto; color: var(--ink-muted); }

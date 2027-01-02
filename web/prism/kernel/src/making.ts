@@ -1,41 +1,197 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// An account that is made in the desktop app: the recovery code that its
-// person keeps, and what is left for whoever stopped halfway. Each is a page
-// of the app's own frame: one heading, at most one line, and the key that
-// goes on. What a press does is the host's to decide, as of every page.
+// An account that is made in the desktop app, step by step as the host says
+// it: the name and the terms, the system's own window for the passkey, the
+// recovery code and whether it is saved, the wait for the account, and what is
+// in the way. Each is a page of the app's own frame: one heading, at most one
+// line, and the key that goes on. What a press does is the host's to decide,
+// as of every page, and a step that this document does not know is no page.
 
 import { el } from "./dom.ts";
-import type { FormDialog } from "./form.ts";
+import { type FormDialog, line } from "./form.ts";
+import type { Outcome } from "./outcome.ts";
 import type { Draws } from "./signin.ts";
-import type { FromSurface, HostPage, Submission } from "./wire/surface.ts";
-import { aqua } from "./yours.ts";
+import { refused } from "./wire/rejection.ts";
+import type { FromSurface, Making, Submission, Terms, Trouble } from "./wire/surface.ts";
+import { aqua, goesOn, leaves, moving, trouble } from "./yours.ts";
 
 type Act = Extract<Submission, { page: "making" }>["act"];
+type Step<Name extends Making["step"]> = Extract<Making, { step: Name }>;
 /** Which of the desktop app's own pages these are, for how they are laid out: the column in the middle of the window. */
 const FACE = "signin";
+/** What a name is: one for every CYFR, which nobody else has. */
+const ONE_NAME = "One name for every CYFR, and nobody else gets it.";
 /** What the code is for, and how it is kept: whoever has it has the account, and a copy that is on this computer alone goes with the computer. */
 const KEEP = "If you lose your passkeys, this code is the only way back. Anyone who has it can open your account, so keep it safe, and not only on this computer.";
 /** What is left to whoever comes back, by how often the system asks for their passkey: each touch is said, so that the second is no sign that the first failed. */
-const TOUCHES = { two: "Two touches of your passkey finish it: one for the terms, one for your name.", one: "One touch of your passkey finishes it." };
+const TOUCHES = { 2: "Two touches of your passkey finish it: one for the terms, one for your name.", 1: "One touch of your passkey finishes it." } as const;
+/** Why the last try to finish it came to nothing. */
+const NOT_FINISHED: Record<NonNullable<Step<"finish">["why"]>, (accounts: string) => string> = {
+  unknown_passkey: () => "That was another passkey.",
+  no_passkey: () => "This computer doesn’t have that passkey any more.",
+  unreached: (accounts) => `Couldn’t reach ${accounts}.`,
+  too_often: (accounts) => `${accounts} was asked too often. Try again in a while.`,
+};
+/** Why no account came of it, and what to do about it. */
+const FAILED: Record<Step<"failed">["why"], (accounts: string) => string> = {
+  no_key: () => "This computer has no keyring for this app to keep your key in.",
+  no_window: () => "This computer makes no passkey for this app right now.",
+  unfit: () => "That passkey is none that an account takes. Make one on this computer itself.",
+  clock: () => "This computer’s clock may be wrong. Set it, then try again.",
+  refused: (accounts) => `${accounts} didn’t take it.`,
+};
+/** What the system asks a passkey for, in its window over the page: to make one, or as they finish it later to accept the terms or to have the name. */
+const ASKS: Record<Step<"passkey">["what"], (name: string, accounts: string) => [title: string, says: string]> = {
+  new: (_, accounts) => ["Making your passkey", `This computer asks to save a passkey for ${accounts}. You sign in with it from now on.`],
+  terms: () => ["Accepting the terms", "One touch of your passkey accepts them."],
+  name: (name) => [`Getting @${name}`, "One touch of your passkey makes it yours."],
+};
+/** What a name that was taken meanwhile, or that nobody gets, is said with. Whatever was made for it stays good. */
+const ANOTHER: Record<Step<"another">["why"], (name: string) => [title: string, says: string]> = {
+  taken: (name) => [`@${name} was just taken`, "Someone else got it a moment ago. Your passkey and your recovery code still work."],
+  reserved: (name) => [`Nobody gets @${name}`, "That name is kept back. Your passkey and your recovery code still work."],
+};
+/** How long somebody has stopped typing before it is asked whether their name is free. */
+const STOPS_MS = 400;
+/** What its person typed on a page that is told again, as the terms come or something is in the way: the name, and whether the terms are ticked. It is of one step, and gone with it. */
+let typed: { step: string; name: string; ticked: boolean } | undefined;
 
-export function making<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: Mine, form: FormDialog, page: Extract<HostPage, { page: "making" }>): void {
-  const { guard, sends, goes, aside } = by;
+/** What holds it up, in one sentence: the app goes on trying by itself. */
+function heldUp(held: Trouble, accounts: string): string {
+  if ("unreached" in held) return `Couldn’t reach ${accounts}. Check that this computer is online.`;
+  if ("too_often" in held) return `${accounts} was asked too often.${held.too_often.until === undefined ? "" : ` It goes on at ${new Date(held.too_often.until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.`}`;
+  if ("closed" in held) return `${accounts} takes nobody new right now.`;
+  if ("full" in held) return `${accounts} has no room right now.`;
+  return "This computer’s disk is full. Nothing is sent before it is written down.";
+}
+
+/** The terms, drawn in the window: their title and version, and their text by its paragraphs, a heading in stronger letters. Nothing of the text is markup here. */
+function drawn({ version, title, text }: Terms): HTMLElement {
+  const parts = text.split(/\n{2,}/).map((part) => part.trim()).filter(Boolean);
+  // What the text begins with as its own heading is the title already.
+  const body = parts.filter((part, nth) => !(nth === 0 && part.replace(/^#+\s*/, "") === title));
+  return el("div", { class: "terms", tabindex: "0", role: "group", "aria-label": title }, el("p", {}, el("strong", {}, title), `, version ${version}`), ...body.map((part) => (/^#+\s/.test(part) ? el("p", {}, el("strong", {}, part.replace(/^#+\s*/, ""))) : el("p", {}, part))));
+}
+
+/** Draws the step of the making that `page` is at, and answers whether it is one that this document knows. */
+export function making<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: Mine, form: FormDialog, page: Making): boolean {
+  const { sends, goes, calls } = by;
   const does = (act: Act): Submission => ({ page: "making", act });
   const key = (label: string, act: Act, look: string) => {
     const made = goes(mine, form, label, does(act));
     made.setAttribute("class", look);
     return made;
   };
-  if (page.step === "code") {
-    // The word that every code begins with is the first of its groups, in their letters and ink: a code that is written down without it is refused. Each group has its hyphen, as the code is spelled.
-    const groups = page.code.split("-");
-    const code = el("p", { class: "recovery", role: "group", "aria-label": "Recovery code" }, ...groups.map((group, nth) => el("span", {}, nth < groups.length - 1 ? `${group}-` : group)));
-    // That it is saved is its person's word alone, and is asked for once more: nothing shows the code again after it.
-    const saved = guard.button("I saved it", () => aside(mine, form, () => making(by, mine, form, page), "Did you save it?", "Once you press Yes, CYFR can’t show it again.", [], () => does({ saved: {} }), "Yes", "Show it"), { class: "approve wide" });
-    void form.ask("Your recovery code", KEEP, [code, key("Copy", { copy: {} }, "quiet wide"), ...(page.copied ? [el("p", { class: "quiet-line", role: "status" }, "Copied.")] : []), saved], undefined, { face: FACE, callsOff: true });
-    return;
+  const quiet = (...parts: (string | HTMLElement)[]) => el("p", { class: "quiet-line" }, ...parts);
+  /** What drops it here: nobody is signed in before the name is theirs. */
+  const cancel = () => quiet(key("Cancel", { cancel: {} }, "plain"));
+  const above = [aqua()];
+  if (typed?.step !== page.step) typed = undefined;
+  /** The field for a name, with the @ that every name begins with before it, and under it whether that name is free, which is asked as they stop typing. */
+  const named = (value: string): [field: HTMLInputElement, parts: HTMLElement[]] => {
+    const field = line({ "aria-label": "Your @name", autocapitalize: "none", spellcheck: "false", required: "" });
+    field.value = typed?.name ?? value;
+    const said = el("p", { class: "said", role: "status" });
+    let asked = 0;
+    const looks = () => {
+      const nth = ++asked;
+      const name = field.value.trim().replace(/^@/, "");
+      typed = { step: page.step, name: field.value, ticked: typed?.ticked ?? false };
+      said.textContent = "";
+      if (name === "") return;
+      setTimeout(() => {
+        if (nth !== asked) return;
+        void calls(mine, "name", { name }).then((came) => {
+          if (nth !== asked || !("ok" in came)) return;
+          const { name: as, is } = came.ok as { name?: unknown; is?: unknown };
+          said.textContent = is === "free" ? `@${as} is free.` : is === "taken" ? `@${as} is taken.` : is === "none" ? "That can’t be a name." : "";
+          said.setAttribute("class", is === "free" ? "said good" : "said bad");
+        });
+      }, STOPS_MS);
+    };
+    field.addEventListener("input", looks);
+    return [field, [el("div", { class: "named" }, el("span", { class: "at", "aria-hidden": "true" }, "@"), field), said]];
+  };
+  const missing = (says: string): Outcome => ({ refusal: refused("invalid_argument", "missing", says) });
+
+  switch (page.step) {
+    case "name": {
+      mine.no = { t: "submit", submit: does({ cancel: {} }) };
+      const [field, parts] = named(page.name ?? "");
+      const tick = el("input", { type: "checkbox" });
+      tick.checked = typed?.ticked ?? false;
+      tick.addEventListener("change", () => void (typed = { step: page.step, name: field.value, ticked: tick.checked }));
+      const { terms } = page;
+      const held = page.trouble ? [trouble({ says: heldUp(page.trouble, page.accounts), tries: true })] : [];
+      // The terms are fetched, and the key waits for them: nothing is accepted that was not shown.
+      const accepts = terms ? [drawn(terms), el("label", { class: "tick" }, tick, " I accept the terms")] : page.trouble ? [] : [goesOn("Getting the terms…")];
+      void form.ask("What should we call you?", ONE_NAME, [...parts, ...held, ...accepts], async () => {
+        const name = field.value.trim().replace(/^@/, "");
+        if (name === "") return missing("Type your @name to continue.");
+        if (!terms) return missing("The terms aren’t here yet. Try again in a moment.");
+        if (!tick.checked) return missing("Accept the terms to continue.");
+        return sends(mine, does({ make: { name, terms: terms.version } }));
+      }, { face: FACE, sends: "That’s me", closes: "Cancel", above });
+      form.typed(field);
+      return true;
+    }
+    // The system's own window lies over this page: it has no face, stands at the top, and what lets go is at its foot.
+    case "passkey":
+      mine.no = { t: "submit", submit: does({ cancel: {} }) };
+      void form.ask(...ASKS[page.what](page.name, page.accounts), [moving()], undefined, { face: FACE, closes: "Cancel", under: true });
+      return true;
+    case "code": {
+      // The word that every code begins with stands over its groups, in their letters and ink: a code that is written down without it is refused. Each group has its hyphen, as the code is spelled, and is a block of its own: a screen reader on Linux is told nothing of a `span` that is laid out in a grid.
+      const groups = page.code?.split("-");
+      const code = groups
+        ? [el("div", { class: "recovery", role: "group", "aria-label": "Recovery code" }, ...groups.map((group, nth) => el("div", {}, nth < groups.length - 1 ? `${group}-` : group))), key("Copy", { copy: {} }, "quiet wide"), ...(page.copied ? [quiet("Copied.")] : [])]
+        : // It is covered since this computer was locked: whoever is back has it shown again.
+          [el("p", { class: "recovery covered" }, "Hidden since this computer was locked."), key("Show it", { show: {} }, "quiet wide")];
+      void form.ask("Your recovery code", KEEP, [...code, key("I saved it", { saved: {} }, "approve wide"), cancel()], undefined, { face: FACE, callsOff: true });
+      return true;
+    }
+    // That it is saved is its person's word alone, and is asked for once more: nothing shows the code after it. Whoever leaves the question has the code again.
+    case "saved":
+      mine.no = { t: "submit", submit: does({ show: {} }) };
+      void form.ask("Did you save it?", "Once you press Yes, CYFR can’t show it again.", [], () => sends(mine, does({ yes: {} })), { face: FACE, sends: "Yes", closes: "Show it", below: [cancel()] });
+      return true;
+    case "working":
+      mine.no = { t: "submit", submit: does({ cancel: {} }) };
+      void form.ask(`Getting @${page.name}…`, "", [page.trouble ? trouble({ says: heldUp(page.trouble, page.accounts), tries: true }) : moving()], undefined, { face: FACE, closes: "Cancel", above });
+      return true;
+    case "another": {
+      if (!(page.why in ANOTHER)) return false;
+      mine.no = { t: "submit", submit: does({ cancel: {} }) };
+      const [field, parts] = named("");
+      void form.ask(...ANOTHER[page.why](page.name), parts, async () => {
+        const name = field.value.trim().replace(/^@/, "");
+        return name === "" ? missing("Type your @name to continue.") : sends(mine, does({ rename: { name } }));
+      }, { face: FACE, sends: "Use this name", closes: "Cancel", above });
+      form.typed(field);
+      return true;
+    }
+    case "terms":
+      mine.no = { t: "submit", submit: does({ cancel: {} }) };
+      void form.ask("The terms changed", `Accept them to get @${page.name}.`, [drawn(page.terms)], () => sends(mine, does({ accept: { terms: page.terms.version } })), { face: FACE, sends: "Accept", closes: "Cancel", above });
+      return true;
+    case "finish": {
+      if (!(page.touches in TOUCHES) || (page.why !== undefined && !(page.why in NOT_FINISHED))) return false;
+      const why = page.why === undefined ? "" : `${NOT_FINISHED[page.why](page.accounts)} `;
+      void form.ask(`Finish getting @${page.name}`, `${why}${TOUCHES[page.touches]}`, [], () => sends(mine, does({ go_on: {} })), { face: FACE, sends: "Continue", closes: "Close", onward: true, above, below: [quiet("Not you? ", key("Get a different @name", { another: {} }, "plain"))] });
+      return true;
+    }
+    case "failed": {
+      if (!(page.why in FAILED)) return false;
+      mine.no = { t: "submit", submit: does({ cancel: {} }) };
+      // Where the system makes no passkey for this app, the browser does: its key says that it leaves for it, to whoever does not see the mark too.
+      const browser = key("Make it in your browser", { browse: {} }, "quiet wide goes-out");
+      browser.append(leaves());
+      browser.setAttribute("aria-label", "Make it in your browser, opens your browser");
+      void form.ask(`@${page.name} isn’t yours yet`, FAILED[page.why](page.accounts), [], () => sends(mine, does({ again: {} })), { face: FACE, sends: "Try again", closes: "Cancel", onward: true, above, below: page.why === "no_window" ? [browser] : [] });
+      return true;
+    }
+    default:
+      return false;
   }
-  void form.ask(`Finish getting @${page.name}`, TOUCHES[page.terms ? "two" : "one"], [], () => sends(mine, does({ finish: {} })), { face: FACE, sends: "Continue", closes: "Close", onward: true, above: [aqua()], below: [el("p", { class: "quiet-line" }, "Not you? ", key("Get a different @name", { rename: {} }, "plain"))] });
 }

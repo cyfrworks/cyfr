@@ -27,10 +27,33 @@ export type HomeRow = { home: string; name: string; origin: string; by_link?: tr
 
 /** What the system asks a passkey for, where that lets this computer in at a home: `origin` is the address that is signed, `code` the one of this device's key, and `removed` that its person had removed it there. */
 export type LetsIn = { home: string; name: string; origin: string; by_link?: true; code: string; removed?: true };
-/** Whose passkey signed in a browser for this computer, and for which home: `origin` is the address that was signed, and `code` the one of this device's key. Nothing is done by it before they have said that it is theirs. */
-export type Computer = { account: AccountFace; home: string; name: string; origin: string; by_link?: true; code: string };
+/** Whose passkey signed in a browser for this computer, and for which home: `accounts` is the host of the account service, `origin` the address that was signed, and `code` the one of this device's key. Nothing is done by it before they have said that it is theirs. */
+export type Computer = { account: AccountFace; accounts: string; home: string; name: string; origin: string; by_link?: true; code: string };
 /** Why what a passkey signed does not hold by its account's record: the account does not list that passkey, the record could not be trusted, or it is of a later release than this app. */
 export type Unheld = "unknown_passkey" | "not_trusted" | "account_newer";
+
+/** The terms of the account service as they are now: their `version`, what they are called, and their `text` in Markdown. */
+export type Terms = { version: string; title: string; text: string };
+/** What holds the making of an account up, and is tried again by itself: the account service does not answer, was asked too often and says `until` when, takes nobody new, has no room, or this computer's disk has none. */
+export type Trouble = { unreached: object } | { too_often: { until?: number } } | { closed: object } | { full: object } | { disk: object };
+/** An account that is made in the app, step by step. `accounts` is the host of the account service, and `name` the one its person chose, without its @. */
+export type Making = { page: "making"; accounts: string } & (
+  /** They choose a name: `name` is what they chose before, `terms` are none while they are fetched. */
+  | { step: "name"; name?: string; terms?: Terms; trouble?: Trouble }
+  /** The system asks for a passkey, in a window over this page: to make one, or as they finish it later to accept the terms or to have the name. */
+  | { step: "passkey"; name: string; what: "new" | "terms" | "name" }
+  /** The recovery code as it is spelled: none while it is covered, after a lock. `copied` says that it is on the clipboard. */
+  | { step: "code"; name: string; code?: string; copied?: true }
+  | { step: "saved"; name: string }
+  | { step: "working"; name: string; trouble?: Trouble }
+  /** The name is somebody else's by now, or one that nobody gets. */
+  | { step: "another"; name: string; why: "taken" | "reserved" }
+  /** There are newer terms than were accepted. */
+  | { step: "terms"; name: string; terms: Terms }
+  /** It was begun here and not finished: how often the passkey is asked, and why the last try came to nothing. */
+  | { step: "finish"; name: string; touches: 1 | 2; why?: "unknown_passkey" | "no_passkey" | "unreached" | "too_often" }
+  | { step: "failed"; name: string; why: "no_key" | "no_window" | "unfit" | "clock" | "refused" }
+);
 
 /** Why a sign-in ended without one. */
 export type Failure = "not_answered" | "expired" | "unknown_passkey" | "held_up" | "not_trusted" | "account_newer" | "no_key" | "key_locked" | "lock_unwatched" | "key_unopened" | "unread" | "no_browser";
@@ -76,23 +99,20 @@ export type HostPage =
   | { page: "update"; step: "fetching" | "installing"; newer: string }
   /** The system installs it, by this command of its person's, which is on the clipboard where they had it `copied`. */
   | { page: "update"; step: "fetched"; newer: string; command: string; copied?: true }
-  /** `offered` is a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person. `adding` is the home that is gone to from this page, where there is one, with what came of the last try: nothing while there is nothing to say of it yet, and no home before it is known where a link leads. `origin` is where it has this computer wait, where that is another address of its than `home`. `invited` where an invitation goes with what was given. With `passkey` the system asks for the passkey itself, and the browser is the other way. `confirms` is what it asks for now: the page is of that alone. `first` where this computer knows nobody: the home that its person gives is the one their passkey says who they are at. `computer` is what a browser brought for an account that is not here yet, which waits for its person's word. */
-  | { page: "homes"; homes: HomeRow[]; account?: AccountFace; first?: true; adds?: true; computer?: Computer; adding?: { home?: string; name?: string; origin?: string; by_link?: true; invited?: true; note?: Note }; offered?: string; passkey?: true; confirms?: LetsIn }
+  /** `offered` is a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person. `adding` is the home that is gone to from this page, where there is one, with what came of the last try: nothing while there is nothing to say of it yet, and no home before it is known where a link leads. `origin` is where it has this computer wait, where that is another address of its than `home`. `invited` where an invitation goes with what was given. With `passkey` the system asks for the passkey itself, and the browser is the other way. `confirms` is what it asks for now: the page is of that alone. `first` where this computer knows nobody: the home that its person gives is the one their passkey says who they are at. `computer` is what a browser brought for an account that is not here yet, which waits for its person's word. `elsewhere` where the system had no passkey to give for the home that is gone to: the page asks where theirs is, and is of that alone. `named` for as long as the page stands that whoever has their name since just now adds a home on. */
+  | { page: "homes"; homes: HomeRow[]; account?: AccountFace; first?: true; adds?: true; elsewhere?: true; named?: true; computer?: Computer; adding?: { home?: string; name?: string; origin?: string; by_link?: true; invited?: true; note?: Note }; offered?: string; passkey?: true; confirms?: LetsIn }
   /** It names nobody, whoever was signed in last. `first` where the key that signs in leads to the page that asks for a home, and opens no browser. `left` is how they left just now, and whether everything was removed then. `offered` says that a link was pressed elsewhere, which is kept until they are signed in. With `passkey` the system asks for the passkey itself, and the browser is the other way. */
   | { page: "sign_in"; step: "start"; accounts: string; first?: true; passkey?: true; offered?: true; left?: "signed_out" | "removed" }
   | { page: "sign_in"; step: "passkey"; accounts: string }
   /** `instead` where the system had no passkey to give. */
   | { page: "sign_in"; step: "waiting"; accounts: string; instead?: true }
   /** The system had no passkey to give: its person says where theirs is. */
-  | { page: "sign_in"; step: "no_passkey"; accounts: string }
+  | { page: "sign_in"; step: "elsewhere"; accounts: string }
   /** `held_up` where the account's record cannot be had yet, and is asked for again. */
   | { page: "sign_in"; step: "signing_in"; accounts: string; held_up?: true }
   /** Where the computer's key does not open (`key_unopened`), or what is kept can't be read (`unread`), everything can be removed there, with what is kept of `others`. */
   | { page: "sign_in"; step: "failed"; why: Failure; passkey?: true; others?: true }
-  /** An account that is made here: `code` is its recovery code as it is spelled, and `copied` says that it is on the clipboard. */
-  | { page: "making"; step: "code"; code: string; copied?: true }
-  /** What is left for whoever stopped halfway: `name` is the one they chose, and with `terms` those are still to be accepted. */
-  | { page: "making"; step: "finish"; name: string; terms?: true };
+  | Making;
 
 /** What the host asks before it does what the application asked for. */
 export type Question = "open_link" | "download";
@@ -121,11 +141,11 @@ export type ToSurface =
 
 /** What a page of the app's own sends. */
 export type Submission =
-  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { confirm: { home: string; in_browser?: true } } | { add_computer: object } | { sign_in: object } | { browse: { home: string } } | { unlock: object } | { stop: object } | { guide: object } | { sign_out: object } }
+  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { confirm: { home: string; in_browser?: true } } | { add_computer: object } | { sign_in: object } | { phone: object } | { new: object } | { lost: object } | { browse: { home: string } } | { unlock: object } | { stop: object } | { guide: object } | { sign_out: object } }
   /** To `remove` everything that is kept here is offered to whoever did not sign out: where the account lists this computer no more, or its key does not open. */
-  | { page: "sign_in"; act: { start: object } | { browse: object } | { remove: object } | { cancel: object } | { phone: object } | { name: object } | { recover: object } }
-  /** To have the code on the clipboard, to say that it is saved, to finish what was begun, or to begin anew under another name. */
-  | { page: "making"; act: { copy: object } | { saved: object } | { finish: object } | { rename: object } }
+  | { page: "sign_in"; act: { start: object } | { browse: object } | { remove: object } | { cancel: object } | { phone: object } | { new: object } | { lost: object } }
+  /** What the making of an account takes, each at its step. */
+  | { page: "making"; act: { make: { name: string; terms: string } } | { copy: object } | { saved: object } | { show: object } | { yes: object } | { rename: { name: string } } | { accept: { terms: string } } | { go_on: object } | { another: object } | { again: object } | { browse: object } | { cancel: object } }
   /** To begin the update or, once it is fetched for the system to install, to have its command on the clipboard. */
   | { page: "update" }
   | { page: "works"; act: { let_go: object } }

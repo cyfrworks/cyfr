@@ -68,7 +68,7 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
   ];
   assert.deepEqual(guarded.filter(([, , waits]) => waits !== '"all"'), less);
   // And there are controls that wait for everything: the bar's own key, a form's, what opens, asks, renames or removes a CYFR in the desktop app or has everything removed there, and no fewer.
-  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["making.ts", '"I saved it"'], ["signin.ts", '"Remove everything from this computer"'], ["surface.ts", "label"], ["yours.ts", '"Rename"'], ["yours.ts", '"Remove"']]);
+  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["signin.ts", '"Remove everything from this computer"'], ["surface.ts", "label"], ["yours.ts", '"Rename"'], ["yours.ts", '"Remove"']]);
 });
 
 test("the way on has the focus on a page that gives nothing away by it, each of which is named here with when it does", () => {
@@ -77,6 +77,8 @@ test("the way on has the focus on a page that gives nothing away by it, each of 
     // Opens the account's page in the browser, where a passkey is asked for.
     // Has the system ask for a passkey: nothing is signed before its person is there for it.
     ["making.ts", '"Continue"', "true"],
+    // Begins the making anew: nothing is made before the system has its person there for a passkey.
+    ["making.ts", '"Try again"', "true"],
     ["signin.ts", '"Sign in"', "true"],
     ["signin.ts", '"Try again"', "true"],
     // Fetches a newer app, which its own signature is held to before anything is put in its place. Where something is not sent it goes with that, and the key that stays has the focus.

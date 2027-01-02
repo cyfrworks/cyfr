@@ -239,6 +239,10 @@ async function run(keep, pictures) {
     "homes-nobody-yet": of("the page that asks somebody whom this computer does not know for their CYFR: what their passkey signs for it says who they are"),
     "homes-nobody-yet-offered": of("the same where a link to one was pressed elsewhere, and the system asks for a passkey itself"),
     "homes-nobody-yet-asks": of("what the system asks their passkey for there"),
+    // A CYFR calls itself what it likes, in as many letters as a name may have: what is signed for stands above the system's window all the same.
+    "homes-nobody-yet-asks-longest": ((asks) => ({ ...asks, confirms: { ...asks.confirms, name: "W".repeat(limits.name_chars) } }))(of("what the system asks their passkey for there")),
+    "homes-elsewhere": of("the one that asks for a home first, where the system had no passkey to give for it"),
+    "homes-named": of("the one that adds a home, for whoever has their @name since just now"),
     "homes-computer": of("whose passkey signed it in a browser, and for which CYFR: nothing is done by that before they have said that it is theirs"),
     "homes-computer-by-link": of("the same of somebody who has no name, for a CYFR that is reached by a private link"),
   };
@@ -794,6 +798,25 @@ async function run(keep, pictures) {
     await says({ t: "arm", token, nth: 2 }).then(ready);
   }
   step("each step of a sign-in is shown in the app's window as a column in its middle, in the smallest window and with large letters too, and Return begins one and ends none");
+
+  const makings = pages.filter(({ page }) => page.page === "making");
+  for (const [nth, { page: making, why }] of makings.entries()) {
+    const token = `making-${nth}`;
+    await says({ t: "page", showing: { token, seq: 40 + nth, home: null }, page: making });
+    await arms(token);
+    await picture(`making-${making.step}-${nth}`);
+    // Each is a page with something on it, in words of its own: nothing of what the host left unsaid is spelled out.
+    const [said, wide] = await call(() => [document.querySelector("dialog[open]").textContent, document.querySelector("dialog[open]").scrollWidth <= document.querySelector("dialog[open]").clientWidth]);
+    assert.deepEqual([said.length > 0, said.includes("undefined"), wide], [true, false, true], why);
+    if (making.step === "passkey") await saidAbove(token);
+    // Return makes nothing and drops nothing where the page has no field for it: only a name that is typed is sent by it.
+    if (making.step !== "name" && making.step !== "another" && making.step !== "finish" && making.step !== "failed" && making.step !== "terms" && making.step !== "saved") {
+      const before = (await asked()).length;
+      await page.type("\n");
+      assert.equal((await asked()).length, before, why);
+    }
+  }
+  step("each step of an account that is made in the app is a page in its window, and the one under the system's window says what the passkey is for above it");
 
   const answers = {
     ...HELD,

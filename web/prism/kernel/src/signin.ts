@@ -15,7 +15,7 @@ import type { FormDialog } from "./form.ts";
 import type { Guard } from "./guard.ts";
 import type { Outcome } from "./outcome.ts";
 import type { Failure, FromSurface, HostPage, Submission } from "./wire/surface.ts";
-import { aqua, leaves, medal, moving, trouble } from "./yours.ts";
+import { aqua, elsewhere, moving, passing, trouble } from "./yours.ts";
 
 /** What the surface draws a page of its own with, for the presentation `Mine` that the page is of. */
 export interface Draws<Mine> {
@@ -26,6 +26,8 @@ export interface Draws<Mine> {
   goes(mine: Mine, form: FormDialog, label: string, submit: Submission, pressed?: () => void): HTMLElement;
   /** Asks its person for more before the page sends something, in that page's place. Where they keep it, `again` shows the page as it was. */
   aside(mine: Mine, form: FormDialog, again: () => void, title: string, sentence: string, fields: HTMLElement[], submit: () => Submission, yes: string, no: string): void;
+  /** Asks the host something for the page, as a form asks its home, and resolves to what it says. No guard holds it: it changes nothing. */
+  calls(mine: Mine, op: string, args: Record<string, unknown>): Promise<Outcome>;
 }
 
 /** How long a sign-in may take, as the host counts it (`native_sign_in.json`, `attempt_ms`). */
@@ -71,23 +73,12 @@ const LINK_KEPT = "Sign in to add the CYFR from your link.";
 const SIGN_IN = "Sign in to CYFR";
 /** What the first page says for a while to whoever signed out just now, as the host says once what came of it, and how long: it goes by itself, and takes no room from what stands there. */
 const LEFT = { signed_out: "You’re signed out.", removed: "You’re signed out, and everything was removed from this computer." } as const;
-const PASSES_MS = 6000;
-/** A moment after the page is there, so that it is said to whoever hears the page and not lost in the page's own coming. */
-const SAID_MS = 300;
-/** What passes: a line that says `says` once the page is there, and goes by itself after `ms`. It is said politely, and stands over the page, not in it. */
-function passing(says: string, ms: number): HTMLElement {
-  const line = el("p", { class: "passing", role: "status" });
-  setTimeout(() => void (line.textContent = says), SAID_MS);
-  setTimeout(() => void (line.textContent = ""), SAID_MS + ms);
-  return line;
-}
-
 export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: Mine, form: FormDialog, page: Extract<HostPage, { page: "sign_in" }>): void {
   const { guard, sends, goes, aside } = by;
   type Act = Extract<Submission, { page: "sign_in" }>["act"];
   const act = (act: Act) => sends(mine, { page: "sign_in", act });
   // Whoever leaves a sign-in that is under way calls it off.
-  if (page.step === "passkey" || page.step === "no_passkey" || page.step === "waiting" || page.step === "signing_in") mine.no = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } } };
+  if (page.step === "passkey" || page.step === "elsewhere" || page.step === "waiting" || page.step === "signing_in") mine.no = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } } };
   const again = () => signIn(by, mine, form, page);
   /** A key of the page that is not its main one: across the column under that, or a word in a quiet line. */
   const key = (label: string, act: Act, look: string, pressed?: () => void) => {
@@ -106,11 +97,11 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
   switch (page.step) {
     case "start": {
       const { offered, passkey, first } = page;
-      // Whoever has no account gets one in the browser: by a key of its own where the key that signs in opens none, since the system asks for the passkey itself or the page that asks for a CYFR comes first, and on the page that opens anyway where it does. That is said to whoever signed out too: the page is the same, and names nobody.
-      const newcomer = passkey || first ? [key("Get your @name", { browse: {} }, "quiet wide", () => void (isNaming = true))] : [quiet(`${OPENS(page.accounts)} ${NEWCOMER}`)];
+      // Whoever has no account gets one: in the app where the system has a window for passkeys, by a key of its own, and else in the browser, by that key where the key that signs in opens none, and on the page that opens anyway where it does. That is said to whoever signed out too: the page is the same, and names nobody.
+      const newcomer = passkey ? [key("Get your @name", { new: {} }, "quiet wide")] : first ? [key("Get your @name", { browse: {} }, "quiet wide", () => void (isNaming = true))] : [quiet(`${OPENS(page.accounts)} ${NEWCOMER}`)];
       const link = offered ? [quiet(LINK_KEPT)] : [];
       // What came of signing out passes over the page, which is the first page besides and names nobody.
-      const told = page.left ? [passing(LEFT[page.left], PASSES_MS)] : [];
+      const told = page.left ? [passing(LEFT[page.left])] : [];
       return void form.ask("Welcome to CYFR", TAGLINE, [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Sign in", closes: "Close", onward: true, above: [...told, ...above], below: [...newcomer, ...link] });
     }
     case "failed":
@@ -120,17 +111,9 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
     // The system's own window lies over this page, and asks for a signature: it has no face, and stands at the top, where it is seen.
     case "passkey":
       return void form.ask(...TOUCH(page.accounts), [moving(), browser()], undefined, { face: FACE, closes: "Cancel", under: true });
-    // The system had no passkey to give, and theirs may be anywhere, on this very computer too: where it is decides the way on. Two ways stay in the app, and two continue in the browser, which their keys show and say.
-    case "no_passkey": {
-      const out = (label: string, act: Act) => {
-        const made = key(label, act, "quiet wide goes-out");
-        made.append(leaves());
-        // Whoever does not see the mark hears what it says, as the end of the key's own name.
-        made.setAttribute("aria-label", `${label}, opens your browser`);
-        return made;
-      };
-      return void form.ask("Where’s your passkey?", "", [key("It’s on my phone", { phone: {} }, "quiet wide"), key("I’m new here", { name: {} }, "quiet wide"), out("It’s in my browser", { browse: {} }), out("I lost it", { recover: {} }), quiet(key("Back", { cancel: {} }, "plain"))], undefined, { face: FACE, callsOff: true, above: [medal("lock")] });
-    }
+    // The system had no passkey to give: where theirs is decides the way on.
+    case "elsewhere":
+      return void elsewhere(form, (label, way, look) => key(label, ({ phone: { phone: {} }, new: { new: {} }, browser: { browse: {} }, lost: { lost: {} }, back: { cancel: {} } } as const)[way], look));
     case "waiting":
       return void form.ask("Continue in your browser", `${page.instead ? "This computer gave this app no passkey. " : ""}${THERE[isNaming && !page.instead ? "names" : "signs"](page.accounts)}`, [moving(), quiet(NO_PAGE)], undefined, { face: FACE, closes: "Cancel", above });
     case "signing_in":
