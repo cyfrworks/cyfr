@@ -7,15 +7,16 @@
 import { button, el } from "./dom.ts";
 import { aquaFace } from "../../shared/src/aqua.ts";
 import type { Program } from "./gen/program.ts";
-import { type Keyed, keyed } from "./keyed.ts";
+import { type Has, type Keyed, keyFor, keyed } from "./keyed.ts";
 import { calledOf } from "./known.ts";
 import { type Ground, turns } from "./parts.ts";
 import { aquaStands, says } from "./standing.ts";
+import { uses } from "./settings/aqua.ts";
 import { AWAY } from "./standing-view.ts";
 import { type Standings, standingsOf } from "./standings.ts";
 import { why } from "./thread.ts";
 import { lent } from "./unanswered.ts";
-import { KEYLESS, greeting, welcome } from "./welcome.ts";
+import { UNSET, greeting, welcome } from "./welcome.ts";
 
 /** What today's thread is, for whoever asks at its title too. */
 export const TODAY = "Today is your thread with your Aqua, a new one each day.";
@@ -24,26 +25,54 @@ export const TODAY = "Today is your thread with your Aqua, a new one each day.";
 interface Read {
   is: Keyed | undefined;
   all: readonly Program[];
+  /** The service that a key of theirs goes to, or one that is shared with them, while nobody is their Aqua: they use it in one press. Or who shares one with them that goes to no service. */
+  key?: Has | undefined;
 }
 async function read({ kernel }: Ground): Promise<Read> {
   const is = await keyed({ kernel });
-  return { is, all: is && "program" in is ? (await kernel.call("program.list", {})).programs.programs : [] };
+  const key = is && "nobody" in is ? await keyFor({ kernel }).catch(() => undefined) : undefined;
+  return { is, all: is && "program" in is ? (await kernel.call("program.list", {})).programs.programs : [], key };
 }
 const programOf = ({ is, all }: Read) => (is && "program" in is ? all.find(({ program }) => program === is.program) : undefined);
+/** What whoever has a key is told, while nobody is their Aqua: whose it is and that one press uses it, where it goes to a service, and else that the one they are given takes a step more, which the set-up says. */
+export const keySays = (has: Has, called: (person: string) => string | undefined): string => {
+  if ("elsewhere" in has) return `${called(has.elsewhere) ?? "Somebody"} shares a key with you that needs one more step.`;
+  const { service, by } = has;
+  return `${by === undefined ? "You have a key" : `${called(by) ?? "Somebody"} shares a key`} for ${service.title}${by === undefined ? "" : " with you"}. Use it, and your Aqua can reply.`;
+};
+/** What the one press for it is called. */
+const KEY_PRESS = { own: "Use your key", shared: "Use the key shared with you" };
+
 /** What is said of their Aqua by that, and whether anything is to be set up first. Of one that has nothing at all nothing is: what is needed then is said by who reads it. */
 function saysOf(found: Read, standings: Standings, called: (person: string) => string | undefined): { says: string; lacks: boolean } | undefined {
-  const { is, all } = found;
+  const { is, all, key } = found;
+  // Whoever has a key has nobody to ask: one press uses it, or the set-up says how it is used.
+  if (key) return { says: keySays(key, called), lacks: true };
   const program = programOf(found);
   const stands = program && standings.of(program);
   const aqua = aquaStands(found, program, stands);
-  if (is && "asked" in is && !is.fits) return is.lent.length > 0 ? { says: `${lent(is.asked, is.lent, called).says} Then write below.`, lacks: true } : undefined;
-  if (!aqua.isSet) return undefined;
-  // Whether a key that goes there is taken is known once it is asked: the answer says so then. What is asked where nobody here knows is its person's own to have set up.
-  if (!is || !("program" in is)) return { says: is ? "Your Aqua is ready. Write below." : "Write to your Aqua below.", lacks: false };
-  if (!program || !stands) return { says: AWAY, lacks: false };
-  const its = calledOf(is.program, all);
-  // As it is asked once more it is said as it was.
-  return aqua.cannot ? { says: `Your Aqua can’t reply yet. ${its}: ${says({ ...stands, isAsked: false }, program).word}`.replace(/…?$/, "."), lacks: true } : { says: `Your Aqua uses ${its}. Write below.`, lacks: false };
+  const its = is && "program" in is ? calledOf(is.program, all) : "";
+  switch (aqua.is) {
+    case "unread":
+      return undefined;
+    case "unset":
+      return undefined;
+    case "own":
+      return { says: "Write to your Aqua below.", lacks: false };
+    case "away":
+      return { says: AWAY, lacks: false };
+    case "asking":
+      return { says: `Your Aqua uses ${its}. Checking it…`, lacks: false };
+    case "cannot":
+      // A model that no key goes to: whoever has one that goes elsewhere is told that, and not to have one shared.
+      if (is && "asked" in is) return { says: is.lent.length > 0 ? `${lent(is.asked, is.lent, called).says} Then write below.` : `Your Aqua can’t reply yet. It has no key for ${is.asked}.`, lacks: true };
+      // As its program is asked once more it is said as it was.
+      return { says: `Your Aqua can’t reply yet. ${its || "Its program"}: ${stands && program ? says({ ...stands, isAsked: false }, program).word : aqua.word}`.replace(/…?$/, "."), lacks: true };
+    case "ready":
+    case "unsure":
+      // Whether a key that goes there is taken is known once it is asked: the answer says so then.
+      return { says: its ? `Your Aqua uses ${its}. Write below.` : "Your Aqua is ready. Write below.", lacks: false };
+  }
 }
 
 const NOT_OPENED = "That thread couldn’t be opened.";
@@ -89,11 +118,22 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
   const { people, go } = ground;
   const runs = people.me?.administrator === true;
   // Said by who reads it: whoever runs this CYFR has the key to add, and anybody else may be given one.
-  let needed = runs ? KEYLESS : "Your Aqua needs an API key or a program to reply. An administrator can share a key with you, or you can connect your own.";
+  let needed = runs ? UNSET : "Your Aqua needs an API key or a program to reply. An administrator can share a key with you, or you can connect your own.";
   // Nothing is said of their Aqua, and nothing asked for it, before that was read.
   const stands = el("p", {});
   const sets = button("Set up your Aqua", () => go({ page: "settings", section: "aqua" }), { class: "primary", hidden: "" });
   const trouble = el("p", { class: "trouble", role: "alert" });
+  /** Has their Aqua use the key that they have, or that is shared with them, which adds the first of their crew. */
+  const takes = button(KEY_PRESS.shared, async () => {
+    const shared = found && found !== "failed" ? found.key : undefined;
+    if (!shared || !("service" in shared)) return;
+    trouble.textContent = "";
+    // It is pressed once: what comes of it is read, which may take a moment in a place that is new.
+    takes.disabled = true;
+    const { reagent, model, title } = shared.service;
+    await uses(ground, { model: { reagent, model } }, title).catch((error) => void ([trouble.textContent, takes.disabled] = [why(error, "That couldn’t be done."), false]));
+    again();
+  }, { class: "primary", hidden: "" });
   let by: string | undefined;
   const asks = button("", () => {
     trouble.textContent = "";
@@ -110,7 +150,9 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     [sets.textContent, sets.hidden] = [lacks ? "Set up your Aqua" : "Open Your Aqua", false];
     // Whoever has one that goes elsewhere is told that, and whoever has none has somebody to ask, and that is the one thing to do first.
     asks.hidden = by === undefined || is !== undefined;
-    sets.classList.toggle("primary", lacks && asks.hidden);
+    const key = found !== "failed" && found.key && "service" in found.key ? found.key : undefined;
+    [takes.hidden, takes.disabled, takes.textContent] = [key === undefined, false, KEY_PRESS[key?.by === undefined ? "own" : "shared"]];
+    sets.classList.toggle("primary", lacks && asks.hidden && takes.hidden);
   };
   const turn = turns();
   const again = () => {
@@ -131,7 +173,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     unwatched = is ? standings.watch(draws, again) : undefined;
     again();
   };
-  if (runs) return { again, shown, element: welcome(people, stands, sets) };
+  if (runs) return { again, shown, element: welcome(people, stands, takes, sets) };
   // One that is reached by a private link has no address to go by, and is a CYFR until its person names it.
   const place = ground.called === "CYFR" ? "" : `This is ${ground.called}.`;
   const where = el("p", {}, place);
@@ -153,7 +195,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     element: el("div", { class: "first" },
       el("header", {}, aquaFace(), greeting(people), where),
       others(ground),
-      el("section", { class: "its-aqua" }, el("p", {}, TODAY), stands, el("div", { class: "acts" }, asks, sets), trouble),
+      el("section", { class: "its-aqua" }, el("p", {}, TODAY), stands, el("div", { class: "acts" }, asks, takes, sets), trouble),
     ),
   };
 }

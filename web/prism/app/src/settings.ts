@@ -30,7 +30,7 @@ const AREAS: Record<Section, [title: string, subtitle: string, helps?: string | 
   shares: ["Shares", "What you share, and what is shared with you.", "Press Share a credential to let someone use one of yours. They never see it."],
   chats: ["Chats", "Chat apps that reach your Aqua as you.", "Press Connect a chat. You need a bot of your own there."],
   devices: ["Devices", "Where you use this CYFR: in the CYFR app and in browsers.", "Remove a device you no longer have."],
-  aqua: ["Your Aqua", "Your Aqua, its crew, and what it remembers.", "Connect a program or a key, then choose what your Aqua uses. Press Change beside Your Aqua for what it is told and what it may use."],
+  aqua: ["Your Aqua", "Your Aqua, its crew, and what it remembers.", "One of your crew is your Aqua. Press Make Aqua beside someone else to give them the role, or Change beside Your Aqua for its instructions and tools."],
   programs: ["Programs", "Programs your Aqua uses, tool servers, and terminals.", "Press Set up beside a program to install it and connect your account (or use OpenCode’s free models without signing in)."],
   servers: ["Tool servers", "The tools your Aqua and your entries can use.", "Fill in Connect this server with an address, or with the name of a program of yours. Then open Its tools and try one."],
   registries: ["Registries", "Where this CYFR looks for entries.", "If you add none, this CYFR uses the default ones."],

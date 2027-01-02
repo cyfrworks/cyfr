@@ -11,7 +11,7 @@
 
 import { el } from "./dom.ts";
 import type { AthanorGetAnswer } from "./gen/athanor.ts";
-import type { Author } from "./gen/thread.ts";
+import type { Author, By } from "./gen/thread.ts";
 import type { Kernel } from "./kernel.ts";
 import { SOUL } from "./settings/aqua.ts";
 import { type Choice, among, called } from "../../shared/src/names.ts";
@@ -207,16 +207,17 @@ export class People {
     return among(some, all, (person) => this.name(person));
   }
 
-  /** Who said something: `member` is the one of this person's crew who answered, where it was not their Aqua itself. */
-  by(author: Author | undefined, member?: string): string {
+  /** Who said something. What this person's own crew said is `by` one of them, called as they were then, with the role beside their name where they said it as the Aqua. Without that it is from before, or of a thread that others share: the Aqua's, whosever it is. */
+  by(author: Author | undefined, by?: By): string {
     if (!author || "person" in author) return author ? this.name(author.person) : "You";
     if ("home" in author) return "This CYFR";
-    return author.aqua === this.me?.person ? (member ?? "Your Aqua") : `${this.name(author.aqua)}’s Aqua`;
+    if (author.aqua !== this.me?.person) return `${this.name(author.aqua)}’s Aqua`;
+    return by ? (by.as_aqua ? `${by.title} · Aqua` : by.title) : "Your Aqua";
   }
 
-  /** Whose face stands beside what `by` says who said: the name of the one of this person's crew, or Aqua's, whosever it is. No person has one, nor has the CYFR. */
-  faced(author: Author | undefined, member?: string): string | undefined {
+  /** Whose face stands beside what `by` says who said: that of the one of this person's crew who said it, or the Aqua's own where nobody is named. No person has one, nor has the CYFR. */
+  faced(author: Author | undefined, by?: By): string | undefined {
     if (!author || !("aqua" in author)) return undefined;
-    return author.aqua === this.me?.person ? (member ?? SOUL) : SOUL;
+    return author.aqua === this.me?.person ? (by?.name ?? SOUL) : SOUL;
   }
 }
