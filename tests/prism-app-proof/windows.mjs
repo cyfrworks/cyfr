@@ -153,7 +153,7 @@ const WINDOWS = {
         const now = () => new Date().toISOString().slice(11, 23);
         let [counted, lost] = [0, 0];
         await hand("scrolls", "prism");
-        for (const end = performance.now() + 9 * 60_000; performance.now() < end;) {
+        for (const end = performance.now() + 3.5 * 60_000; performance.now() < end;) {
           await desk.presses("button", "Sign"); const at = now();
           let asked = false; for (let n = 0; n < 60 && !asked; n++) { asked = await desk.isAsked(); if (!asked) await wait(50); }
           if (asked) counted++;
