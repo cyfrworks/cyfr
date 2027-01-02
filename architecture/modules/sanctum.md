@@ -574,7 +574,7 @@ A live seat says that a person may be in a thread. It does not say that this tur
 - **`Admitted::place(tx)`** gives that place to a handler inside its own transaction. A person's call has none: a person may name any own thread, or a shared thread they sit in.
 - **The owner asks before it opens.** A handler whose operation names a thread calls `Admitted::acts_in(tx, thread)`, which compares it with the place, and only then takes the `AthanorGrant` or the `SeatCheck`. It is asked before anything else is answered, what the call itself lacks included. A turn that names any other thread is answered `not_found`, whatever seats its person has. `schedule.set` alone does not ask it: a note a turn schedules goes into whichever own thread of its person's it names, once they said yes on a card that names the thread. A turn that ended, or whose step was taken over, fails its fence first, and a seat lost since admission fails the last check.
 - **Reading what is said in a shared thread is let more widely.** `SharedThreads::hears` also lets a turn in where its person has their Aqua listen, though it was asked elsewhere: `tile.list` and `file.offers` ask that of a shared thread, and where its person sits there and does not have their Aqua listen, the turn is told so (`aqua_not_listening`). `memory.recall` checks `SharedThreads::aqua_listens` itself and leaves out any shared thread (other than the one the turn was asked beside) where its person does not have their Aqua listen, without a word.
-- **`place` mints nothing.** It is a fact read under the fence, not a witness, so the eight entry points of §4.2 stand.
+- **`place` mints nothing.** It is a fact read under the fence, not a witness, so the entry points of §4.2 stand.
 
 **A repeat is let in as the first call was.** A `keyed` call made again under its key reaches its owner as a `Repeat<O>`, which only reads:
 
@@ -598,7 +598,7 @@ A live seat says that a person may be in a thread. It does not say that this tur
 `Foundation::restore` executes as a single transaction in the control lane. `cyfrd` runs it after checking the storage reserve and before constructing any port, domain, or listener ([cyfr-host](cyfr-host.md) §4.2). The transaction:
 
 - terminates every session, device admission, open card, unused settled confirmation or yes, pairing code, and invitation;
-- suspends every standing with reason `restore`—keys, schedules, webhooks, feeds, and paired channels alike;
+- suspends every standing with reason `restore`—schedules, webhooks, feeds, and channels alike;
 - revokes every share and deletes every standing answer;
 - marks every vault entry `suspended`, so credential attachment refuses until its owner re-enables it with fresh confirmation, and forgets a first sign-in to an account that was never finished;
 - **leaves people, door rules, shared threads, and seats exactly as recorded in the snapshot;**
