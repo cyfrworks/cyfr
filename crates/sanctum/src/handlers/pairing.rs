@@ -1,23 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A person's devices: which of them wait, and which are let in. None is let in
-//! from here: its person does that on the device itself (`letting`).
+//! A person's devices: whether another is expected, and the end of one. None is let
+//! in from here: its person does that on the device itself (`letting`).
 
 use arca::Lane;
 use prima::Refusal;
 use prima::task::BoxFuture;
 
-use super::session::MAX_LISTED;
-use crate::devices::{NO_DEVICE, is_removed, refuses, removes};
+use crate::devices::{NO_DEVICE, is_removed, removes};
 use crate::door::expect;
 use crate::link::{self, By};
-use crate::ops::pairing::{Expected, ExpectedBy, Links, Waiting};
+use crate::ops::pairing::{ExpectedBy, Links};
 use crate::ops::{
-    PairingExpect, PairingExpectAnswer, PairingHandlers, PairingRefuse, PairingRefuseAnswer,
-    PairingRemove, PairingRemoveAnswer, PairingWaiting, PairingWaitingAnswer,
+    PairingExpect, PairingExpectAnswer, PairingExpected, PairingExpectedAnswer, PairingHandlers,
+    PairingRemove, PairingRemoveAnswer,
 };
-use crate::rows::DeviceState;
 use crate::{Admitted, Repeat, Sanctum, ways};
 
 impl PairingHandlers for Sanctum {
@@ -82,65 +80,28 @@ impl PairingHandlers for Sanctum {
         }))
     }
 
-    fn refuse(
+    fn expected(
         &self,
-        call: Admitted<PairingRefuse>,
-    ) -> BoxFuture<'_, Result<PairingRefuseAnswer, Refusal>> {
-        let core = self.core.clone();
-        Box::pin(self.core.store.write(call.lane(), move |tx| {
-            drop(call.enter(tx)?);
-            let device = call.args().device.clone();
-            refuses(&core, tx, &call.found(), &device)?;
-            Ok(PairingRefuseAnswer::Refused { device })
-        }))
-    }
-
-    fn refuse_repeat(
-        &self,
-        call: Repeat<PairingRefuse>,
-    ) -> BoxFuture<'_, Result<PairingRefuseAnswer, Refusal>> {
-        let core = self.core.clone();
-        Box::pin(self.core.store.read(move |tx| {
-            call.read(tx)?;
-            let device = call.args().device.clone();
-            let is_out = is_removed(&core.rows(tx), call.person(), &device)?;
-            let answer = PairingRefuseAnswer::Refused { device };
-            is_out
-                .then_some(answer)
-                .ok_or(Repeat::<PairingRefuse>::unanswerable())
-        }))
-    }
-
-    fn waiting(
-        &self,
-        call: Admitted<PairingWaiting>,
-    ) -> BoxFuture<'_, Result<PairingWaitingAnswer, Refusal>> {
+        call: Admitted<PairingExpected>,
+    ) -> BoxFuture<'_, Result<PairingExpectedAnswer, Refusal>> {
         let core = self.core.clone();
         Box::pin(self.core.store.read(move |tx| {
             drop(call.enter(tx)?);
-            let rows = core.rows(tx);
-            let person = rows.person(call.person())?.ok_or(NO_DEVICE)?;
+            let person = core.rows(tx).person(call.person())?.ok_or(NO_DEVICE)?;
             let expected = core.link.expected(&person.account, tx.now().0);
-            let mut devices = rows.devices_of(person.id)?;
-            devices.retain(|row| row.state == DeviceState::Waiting);
-            devices.sort_by_key(|row| std::cmp::Reverse(row.at));
-            let devices = devices.into_iter().take(MAX_LISTED).map(|row| Waiting {
-                at: row.at,
-                device: row.kid.to_string(),
-                name: row.name,
-            });
-            Ok(PairingWaitingAnswer::Waiting {
-                devices: devices.collect(),
-                expected: expected.map(|it| Expected {
-                    at: it.at,
-                    until: it.until,
-                    by: match it.by {
-                        By::You => ExpectedBy::You,
-                        By::Administrator => ExpectedBy::Administrator,
-                        By::Server => ExpectedBy::Server,
-                    },
+            Ok(
+                expected.map_or(PairingExpectedAnswer::Nobody {}, |expected| {
+                    PairingExpectedAnswer::Expected {
+                        at: expected.at,
+                        until: expected.until,
+                        by: match expected.by {
+                            By::You => ExpectedBy::You,
+                            By::Administrator => ExpectedBy::Administrator,
+                            By::Server => ExpectedBy::Server,
+                        },
+                    }
                 }),
-            })
+            )
         }))
     }
 }

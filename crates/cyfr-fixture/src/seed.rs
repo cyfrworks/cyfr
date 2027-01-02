@@ -4,10 +4,10 @@
 //! Who is in a home before it is first served, and what they have there.
 //!
 //! Each person comes by their device, which says hello as it does on its
-//! channel and signs what the home asks. That lets them in, makes their
-//! athanor and pairs the device, and it opens no session: only a browser that
-//! signs in has one, and none is here. What is done as them is then called
-//! over that same device's connection.
+//! channel, and signs with their passkey that it is let in. That lets them in, makes
+//! their athanor and has the home keep the device, and it opens no session: only a
+//! browser that signs in has one, and none is here. What is done as them is then
+//! called over that same device's connection.
 
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -16,7 +16,6 @@ use std::sync::Arc;
 
 use prima::device::came::READS;
 use prima::device::wire::{Admission, Hello, Holder};
-use prima::identity::Identifier;
 use prima::secret::Secret;
 use prima::{Peer, PersonId, SharedThreadId};
 use sanctum::ops::{
@@ -106,7 +105,7 @@ impl Seeding {
     async fn comes(
         &mut self,
         name: &str,
-        account: &Account,
+        (account, directory): (&Account, &str),
         admission: Admission,
     ) -> Result<(), Failed> {
         self.open.keeps().await?;
@@ -117,10 +116,8 @@ impl Seeding {
         let [high, low] = nth.to_be_bytes();
         let from = SocketAddr::from((Ipv4Addr::new(127, 1, high, low), 1));
         let devices = sanctum.devices().at(Client::from(Peer::Address(from)));
-        let identifier = Identifier::parse(&account.identifier);
         let hello = Hello {
-            kid: account.device()?,
-            identifier: identifier.ok_or_else(|| Failed(format!("{name}'s account")))?,
+            key: account.device()?,
             holder: Holder::Software,
             display_name: "A proof's device".to_owned(),
             admission: Some(admission),
@@ -130,9 +127,15 @@ impl Seeding {
         let asks = asks.map_err(failed(name))?;
         let answer = account.device_answers(asks.request())?;
         let greeted = devices.answer(asks, &answer).await.map_err(failed(name))?;
-        let Greeted::LetIn(let_in) = greeted else {
+        let Greeted::Waits(waits) = greeted else {
             return Err(Failed(format!("{name} is in the home already")));
         };
+        let mut attempt = [0; 32];
+        getrandom::fill(&mut attempt).map_err(failed("nothing random"))?;
+        let asked = devices.asked(&waits, attempt).await.map_err(failed(name))?;
+        let signed = account.passkey_answers(&asked, directory)?;
+        let let_in = devices.confirmed(&waits, &signed).await;
+        let let_in = let_in.map_err(failed(name))?;
         let someone = Someone {
             person: let_in.caller.person(),
             athanor: let_in.standing.athanor.to_string(),
@@ -237,13 +240,21 @@ async fn writes(asked: &Asked) -> Result<Value, Failed> {
     let first = &asked.administrator;
     let account = accounts.named(first)?;
     seeding
-        .comes(first, account, Admission::Setup(token))
+        .comes(
+            first,
+            (account, &accounts.directory),
+            Admission::Setup(token),
+        )
         .await?;
     for name in &asked.people {
         let code = seeding.invites(first, name).await?;
         let account = accounts.named(name)?;
         seeding
-            .comes(name, account, Admission::Invitation(code))
+            .comes(
+                name,
+                (account, &accounts.directory),
+                Admission::Invitation(code),
+            )
             .await?;
     }
     for name in &asked.allowed {

@@ -71,11 +71,7 @@ struct ToSign {
 
 /// Whoever comes to a door from where `arrived` says.
 fn people(home: &Home, arrived: Arrived) -> People {
-    let people = home.sanctum.people().at(arrived.client);
-    match arrived.peer() {
-        Some(peer) => people.through(peer),
-        None => people,
-    }
+    home.sanctum.people().at(arrived.client)
 }
 
 /// The answer that has the page at `origin` keep the session it was given.

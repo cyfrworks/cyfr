@@ -565,7 +565,7 @@ fn a_page_takes_its_own_submission_and_no_other() {
             assert_eq!(field, case["field"].as_str(), "{why}: {case}");
         }
     }
-    assert_eq!(pages.len(), 9, "every page there is");
+    assert_eq!(pages.len(), 10, "every page there is");
 }
 
 #[test]

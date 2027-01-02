@@ -16,6 +16,7 @@ use prima::Refusal;
 use prima::device::came::READS;
 use prima::device::whose::{Answer, HomeKey, MOST_MS, Question, Statement, TOLERANCE_MS};
 
+use crate::clock::holds;
 use crate::people::Signs;
 use crate::{Core, entropy};
 
@@ -33,12 +34,11 @@ pub(crate) struct Vouched {
 }
 
 impl Vouched {
-    /// How long it holds from `now` on. None for one that is over, and for one
-    /// that ends further off than any is made for: this clock was put back since,
-    /// and no device would take it once its own is right.
+    /// How long it holds from `now` on. None for one that is over, also by a clock that
+    /// was put back since: no device would take it once its own is right.
     fn left(&self, now: u64) -> Option<u64> {
-        let left = self.statement.until().checked_sub(now)?;
-        (left > 0 && left <= MOST_MS + TOLERANCE_MS).then_some(left)
+        let until = self.statement.until();
+        holds(now, until, MOST_MS + TOLERANCE_MS).then(|| until - now)
     }
 }
 

@@ -41,4 +41,4 @@ answer_ask() {
 step "the pairing proof in Chromium, in $PLAYWRIGHT_IMAGE"
 proof_in_browser answer_ask "$POLL_MS"
 proof_ends
-step "a person's device is let in at each home by its person, signs for them there, and is out once its key is gone, until they let it back in"
+step "a person's device is let in at each home by a passkey, signs for them there, is out once that passkey is gone, and comes back by another"

@@ -20,24 +20,15 @@ pub(super) mod pairing {
                 }
             });
         table
-            .keyed::<
-                ::sanctum::ops::PairingRefuse,
-            >(
-                {
+            .operation::<
+                ::sanctum::ops::PairingExpected,
+            >({
+                let owner = owner.clone();
+                move |call| {
                     let owner = owner.clone();
-                    move |call| {
-                        let owner = owner.clone();
-                        Box::pin(async move { owner.refuse(call).await })
-                    }
-                },
-                {
-                    let owner = owner.clone();
-                    move |call| {
-                        let owner = owner.clone();
-                        Box::pin(async move { owner.refuse_repeat(call).await })
-                    }
-                },
-            );
+                    Box::pin(async move { owner.expected(call).await })
+                }
+            });
         table
             .keyed::<
                 ::sanctum::ops::PairingRemove,
@@ -57,22 +48,11 @@ pub(super) mod pairing {
                     }
                 },
             );
-        table
-            .operation::<
-                ::sanctum::ops::PairingWaiting,
-            >({
-                let owner = owner.clone();
-                move |call| {
-                    let owner = owner.clone();
-                    Box::pin(async move { owner.waiting(call).await })
-                }
-            });
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::sanctum::ops::PairingExpect>().await;
-        held.operation::<::sanctum::ops::PairingRefuse>().await;
+        held.operation::<::sanctum::ops::PairingExpected>().await;
         held.operation::<::sanctum::ops::PairingRemove>().await;
-        held.operation::<::sanctum::ops::PairingWaiting>().await;
     }
 }

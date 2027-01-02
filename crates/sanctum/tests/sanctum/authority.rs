@@ -754,7 +754,6 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
         "share.create",
         "share.audience",
         "invitation.create",
-        "pairing.refuse",
         "session.unlock",
         "channel.pair",
         "channel.update",
@@ -896,7 +895,7 @@ fn a_state_moves_only_as_its_machine_says() {
 /// is made here as well.
 #[test]
 fn every_operation_of_sanctums_declares_who_may_call_it() {
-    let roster: [(&str, &str); 55] = [
+    let roster: [(&str, &str); 54] = [
         (
             "athanor.erase",
             "person home destructive external fresh reduces",
@@ -926,15 +925,11 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         ("invitation.create", "person home write external kernel"),
         ("invitation.revoke", "person home write external reduces"),
         ("pairing.expect", "person athanor write external kernel"),
-        (
-            "pairing.refuse",
-            "person athanor write external kernel reduces",
-        ),
+        ("pairing.expected", "person athanor read external"),
         (
             "pairing.remove",
             "person athanor write external fresh reduces",
         ),
-        ("pairing.waiting", "person athanor read external"),
         (
             "session.end",
             "person athanor write external kernel reduces",
