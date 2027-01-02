@@ -1038,13 +1038,20 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const drawStopped = (item: Item): Omit<Shown, "item"> => ({ element: el("li", { class: "home" }, `${byOf(item)?.title ?? "Your Aqua"} was stopped before answering.`), named() {}, dated() {} });
 
   /** What waits for an Aqua that cannot begin is said in this page's words, as a turn's failing is, with the way to put it right for as long as it is the last that stands there. */
-  function drawWaits(why: Unanswered, item: Item): Omit<Shown, "item"> {
-    const { says, way } = unanswered(why, people.me?.administrator === true, byOf(item)?.title ?? "Your Aqua");
-    return { element: el("li", { class: "home waits" }, says, way && leads(way)), named() {}, dated() {} };
+  function drawWaits(why: Unanswered): Omit<Shown, "item"> {
+    const runs = people.me?.administrator === true;
+    const words = el("span", {});
+    const { way } = unanswered(why, runs, "");
+    const element = el("li", { class: "home waits" }, words, way && leads(way));
+    // The home says of nobody that they wait: who would answer is who answers here, by what they are called now.
+    const named = () => void (words.textContent = unanswered(why, runs, answering() ?? "Your Aqua").says);
+    named();
+    crewSays(element, named);
+    return { element, named, dated() {} };
   }
 
   function drawSaid(message: Said, item: Item): Omit<Shown, "item"> {
-    if (message.waits !== undefined) return drawWaits(message.waits, item);
+    if (message.waits !== undefined) return drawWaits(message.waits);
     const { id, mine, author, at, attachments = [] } = message;
     const cls = mine ? "mine" : author && "home" in author ? "home" : author && "person" in author ? "peer" : "theirs";
     const by = isShared(known) && !mine ? el("div", { class: "by" }) : undefined;

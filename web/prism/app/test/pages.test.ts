@@ -6082,7 +6082,9 @@ const crewOfTwo = () => crewed([{ name: "scout", title: "Scout" }, { name: "tom"
 
 test("what the home says in an Aqua's place, since no turn can begin, is said in the page's words, with the way to who is nobody yet", async () => {
   const { ground: on, kernel, gone } = await ground();
-  const view = threadView(on, { known() {}, changed() {}, update }, THREAD);
+  // Nobody is the Aqua as far as any page has read.
+  crewed([], undefined);
+  const view = threadView(on, { listed: { id: THREAD, kind: "workspace" as const, title: "Today", archived: false, at: 1 }, known() {}, changed() {}, update }, THREAD);
   const made = await shown(view);
   const lines = () => (made.classed("said")[0] as Page).children.map((line) => [(line as Page).getAttribute("class"), (line as Page).textContent]);
   kernel.says(THREAD, { message: { id: "m1", at: 1, author: { person: ME }, body: "What is due?" } }, 1);
@@ -6091,8 +6093,10 @@ test("what the home says in an Aqua's place, since no turn can begin, is said in
   assert.deepEqual(lines()[1], ["home waits", "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.Set up your Aqua"]);
   made.button("Set up your Aqua").click();
   assert.deepEqual(gone.at(-1), { page: "settings", section: "aqua" });
-  // Whoever is the Aqua and cannot begin is named, and nothing is theirs to put right.
-  kernel.says(THREAD, { message: { id: "m3", at: 3, author: { aqua: ME }, body: "Not now.", waits: "not_begun", by: BY_TOM } }, 3);
+  // Whoever is the Aqua and cannot begin is named, and nothing is theirs to put right. The home says of nobody that they wait: it is who answers here, by what they are called once that is read.
+  kernel.says(THREAD, { message: { id: "m3", at: 3, author: { aqua: ME }, body: "Not now.", waits: "not_begun" } }, 3);
+  assert.deepEqual(lines()[2], ["home waits", "Your Aqua can’t start right now. Your message is kept and will be answered as soon as possible."]);
+  crewOfTwo();
   assert.deepEqual(lines()[2], ["home waits", "Tom Hagen can’t start right now. Your message is kept and will be answered as soon as possible."]);
   view.end?.();
 });
