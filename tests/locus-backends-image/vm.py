@@ -183,6 +183,9 @@ which hold nothing of the container's /probe mount.
   VM to end, and its guest writes the person's disk first: a file a
   session wrote without syncing it, just before the stop, is whole on the
   person's next VM.
+- A private host the operator named is reached from a person's VM, by a
+  program held to its hosts as by one that is not, and another private
+  address is refused there.
 - Folders: with the person's VM ended, a retirement of one of their homes
   boots their VM for it, which the keeper's log says is for a folder's
   retirement, and takes it out of the disk's record; that of another then
@@ -895,6 +898,35 @@ def routes_and_names(image):
                "another person's session finds nothing of the person's disk, image or homes", apart)
         print(f"another person's session lists under the kept root: {apart['stdout'].splitlines()[:-3]}", flush=True)
     finally:
+        stack.down()
+
+
+def private_host_from_vm(image):
+    """A private host the operator named is reached from a person's VM, by a program that names hosts as by one that
+    names none, and another private address is refused there as anywhere."""
+    stack = wall_stack("private", image)
+    person = owner_of("vm-private")
+    listener, network = f"{stack.project}-private", f"{stack.project}-private-net"
+    try:
+        # One listener, published at two addresses of this machine's own, each the gateway of a network that no part
+        # of the stack is on.
+        run("docker", "network", "create", network)
+        named, other = (run("docker", "network", "inspect", of, "--format", "{{(index .IPAM.Config 0).Gateway}}").stdout.strip()
+                        for of in ("bridge", network))
+        run("docker", "run", "--detach", "--name", listener, "-p", f"{named}::8099", "-p", f"{other}::8099",
+            "--entrypoint", "node", image, "-e", "require('net').createServer((s) => s.end()).listen(8099, '0.0.0.0')")
+        at = {address: next(line for line in run("docker", "port", listener, "8099/tcp").stdout.split() if line.startswith(f"{address}:"))
+              for address in (named, other)}
+        stack.private_hosts = named
+        up_wall(stack)
+        c = synced(stack, [(person, [vm_probe(), vm_probe("npm", hosts=[NPM])])])
+        for program, row in (("probe", row_of(person)), ("npm", NPM_ROW)):
+            codes = probes(c, person, CONNECT_PROBE, list(at.values()), "k", row, program)
+            expect(codes.get(at[named]) == "connected", f"the {program} session reaches the private host that was named", codes)
+            expect(codes.get(at[other]) in REFUSED, "and is refused the one that was not", codes)
+    finally:
+        run("docker", "rm", "--force", listener, check=False)
+        run("docker", "network", "rm", network, check=False)
         stack.down()
 
 
@@ -2678,7 +2710,7 @@ def machine_boots(image):
 
 # Every case, in order: a machine's boot, and then a person's sessions in their VM. suites.yml's job backends-machine
 # has each in one of its legs (tests/ci-guards-test.sh holds it).
-CASES = (machine_boots, disk_and_boot, boot_identity, routes_and_names, shared_in_vm, packs_in_vm, scratch_in_vm, ledger_one_vm,
+CASES = (machine_boots, disk_and_boot, boot_identity, routes_and_names, private_host_from_vm, shared_in_vm, packs_in_vm, scratch_in_vm, ledger_one_vm,
          ledger_pressure, cache_given_back, memory_follows_need, quiet_vm_gives_back, sleeps_and_wakes, sleeps_for_anothers_room,
          ends_with_its_homes_secret, two_homes_in_vm, unencrypted_saves_nothing,
          two_write_at_once, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start,

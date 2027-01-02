@@ -1064,6 +1064,8 @@ class Stack(imagesuite.Stack):
         # The pool settings that size the pool's work (`up`'s `work_bytes`), as compose interpolates them; none
         # keeps the shipped reserve and share.
         self.pool_settings = {}
+        # The private hosts its operator named, as compose interpolates them.
+        self.private_hosts = ""
 
     # The compose files a suite adds to those above.
     overlays = ()
@@ -1073,6 +1075,7 @@ class Stack(imagesuite.Stack):
             **os.environ,
             "BACKENDS_IMAGE": self.image,
             "CYFR_LOCUS_APPARMOR": imagesuite.APPARMOR,
+            "CYFR_PRIVATE_EGRESS_TARGETS": self.private_hosts,
             "PROBE_DIR": HERE,
             "CANARY_DIR": self.canary_dir,
             "GUARD_TOOLS_DIR": self.guard_tools_dir,
