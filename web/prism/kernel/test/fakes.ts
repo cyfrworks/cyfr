@@ -238,6 +238,9 @@ export class FakeElement {
   offsetHeight = 0;
   getBoundingClientRect = () => ({ x: this.offsetLeft, y: this.offsetTop });
   scrollTop = 0;
+  /** Where the keyboard is in a field. */
+  selectionStart = 0;
+  selectionEnd = 0;
   #value: string | undefined;
   readonly #listeners = new Map<string, { run: Listener; once: boolean }[]>();
   readonly #document: FakeDocument;
@@ -245,6 +248,10 @@ export class FakeElement {
   constructor(document: FakeDocument, tagName: string) {
     this.#document = document;
     this.tagName = tagName;
+  }
+
+  setSelectionRange(from: number, to: number): void {
+    [this.selectionStart, this.selectionEnd] = [from, to];
   }
 
   removeAttribute(name: string): void {
@@ -275,6 +282,7 @@ export class FakeElement {
   set hidden(is: boolean) {
     if (is) this.attributes.set("hidden", "");
     else this.attributes.delete("hidden");
+    this.#document.changed("hidden");
   }
 
   get value(): string {
@@ -296,7 +304,7 @@ export class FakeElement {
 
   set disabled(disabled: boolean) {
     this.#disabled = disabled;
-    this.#document.changed();
+    this.#document.changed("disabled");
   }
 
   append(...children: (FakeElement | string)[]): void {
@@ -351,11 +359,11 @@ export class FakeElement {
     return false;
   }
 
-  /** The nearest of this element and those it is in that is a part of the page which is closed, the one selector anything here asks by. */
-  closest(selector: string): FakeElement | null {
-    if (selector !== "details:not([open])") throw new Error(`closest("${selector}") is not faked`);
-    for (let at: FakeElement | undefined = this; at; at = at.parent) if (at.tagName === "details" && !at.attributes.has("open")) return at;
-    return null;
+  /** Whether it is there to be seen: neither it nor what it is in is hidden, and it is in no part of the page that is closed, but for what opens that. */
+  checkVisibility(): boolean {
+    const { parent } = this;
+    const isShut = parent?.tagName === "details" && !parent.attributes.has("open") && this.tagName !== "summary";
+    return !this.hidden && !isShut && (parent?.checkVisibility() ?? true);
   }
 
   get parentElement(): FakeElement | undefined {
@@ -401,8 +409,11 @@ export class FakeElement {
     return this.querySelectorAll("input, select").every((field) => field.disabled || !asked(field) || field.value !== "");
   }
 
+  /** Gives it the keyboard, as a browser does: nothing that is disabled or not to be seen takes it, and what it is in hears of it. */
   focus(): void {
+    if (this.disabled || !this.checkVisibility()) return;
     this.#document.activeElement = this;
+    for (let at: FakeElement | undefined = this; at; at = at.parent) at.dispatch("focusin", { target: this });
   }
 
   blur(): void {
@@ -434,16 +445,17 @@ export class FakeDocument {
   tell(type: string): void {
     for (const [heard, run] of this.heard) if (heard === type) run({ type, target: globalThis });
   }
-  /** What watches the page for a change of what stands in it. */
-  readonly watching = new Set<() => void>();
-  #told = false;
-  /** Tells them of a change once the step that made it is over, as a browser does, however many it made. */
-  changed(): void {
-    if (this.#told || this.watching.size === 0) return;
-    this.#told = true;
-    queueMicrotask(() => {
-      this.#told = false;
-      for (const run of this.watching) run();
+  /** What watches the page for a change of what stands in it, each with the attributes it hears of. */
+  readonly watching = new Map<() => void, readonly string[]>();
+  readonly #told = new Set<() => void>();
+  /** Tells them of a change, of `attribute` where it is one's, once the step that made it is over, as a browser does, however many it made. */
+  changed(attribute?: string): void {
+    const isFirst = this.#told.size === 0;
+    for (const [run, hears] of this.watching) if (attribute === undefined || hears.includes(attribute)) this.#told.add(run);
+    if (isFirst && this.#told.size > 0) queueMicrotask(() => {
+      const told = [...this.#told];
+      this.#told.clear();
+      for (const run of told) run();
     });
   }
   readonly body = new FakeElement(this, "body");
@@ -491,16 +503,22 @@ export function watchedBy(heard: FakeElement) {
  */
 export function hand(watched: FakeElement) {
   const key = (type: string, on: FakeElement, key: string, code: string, repeat = false, metaKey = false) => watched.dispatch(type, { target: on, key, code, repeat, metaKey });
+  /** The mouse is pointer 1, and any other is a finger. */
+  const pointer = (type: string, target: FakeElement, pointerId: number, button: number) => void watched.dispatch(type, { target, pointerId, pointerType: pointerId === 1 ? "mouse" : "touch", button });
   return {
     /** A pointer goes down on `on`: the mouse's left button, unless it is another pointer or the middle button (1). */
-    down: (on: FakeElement, pointerId = 1, button = 0) => void watched.dispatch("pointerdown", { target: on, pointerId, button }),
+    down: (on: FakeElement, pointerId = 1, button = 0) => pointer("pointerdown", on, pointerId, button),
     /** It comes up over `on`, which a browser clicks where it went down there too, and says which pointer did. */
     up(on: FakeElement, pointerId = 1, button = 0): Json {
-      watched.dispatch("pointerup", { target: on, pointerId, button });
+      pointer("pointerup", on, pointerId, button);
       return on.dispatch(button === 1 ? "auxclick" : "click", { pointerId, button, detail: 1 });
     },
     /** It comes up somewhere else, or is taken away: a browser clicks nothing. */
-    off: (on: FakeElement, pointerId = 1, type = "pointerup") => void watched.dispatch(type, { target: on, pointerId, button: 0 }),
+    off: (on: FakeElement, pointerId = 1, type = "pointerup") => pointer(type, on, pointerId, 0),
+    /** The mouse moves over `on`, with what it holds: nothing, or the left button (1). */
+    moves: (on: FakeElement, buttons = 0) => void watched.dispatch("pointermove", { target: on, pointerId: 1, pointerType: "mouse", buttons }),
+    /** The browser says of the mouse alone that `button` went down on `on`, as it does right after it said so of its pointer. `buttons` are all that are held then. */
+    mouse: (on: FakeElement, button = 0, buttons = [1, 4, 2][button]) => void watched.dispatch("mousedown", { target: on, button, buttons }),
     /** Enter goes down on `on`, or is still down: a browser clicks a button at each. `clicks` is what it clicks, where that is another: a form's key, for a field. `code` is which Enter key it is, and `metaKey` whether the command key is held with it. */
     enter(on: FakeElement, repeat = false, clicks = on, code = "Enter", metaKey = false): Json {
       const went = key("keydown", on, "Enter", code, repeat, metaKey);
@@ -539,8 +557,8 @@ export function fakeDocument(): FakeDocument {
     constructor(run: () => void) {
       this.#run = run;
     }
-    observe(): void {
-      document.watching.add(this.#run);
+    observe(_: unknown, { attributeFilter = [] }: { attributeFilter?: string[] }): void {
+      document.watching.set(this.#run, attributeFilter);
     }
   };
   return document;

@@ -280,4 +280,4 @@ await proof(async (keep) => {
 
   for (const { troubles } of [page, board]) assert.deepEqual(troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
-}, 60_000);
+});

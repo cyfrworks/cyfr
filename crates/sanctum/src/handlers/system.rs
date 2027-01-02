@@ -31,7 +31,7 @@ use crate::{Admitted, Core, Event, Grant, Repeat, Sanctum, Source, ops};
 const NOT_SUSPENDED: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("nothing_suspended"),
-    "There is nothing suspended here by that name.",
+    "Nothing suspended has that name.",
 );
 
 /// One thing of a person's that can be suspended, as `system.reenable`
@@ -51,8 +51,7 @@ impl Suspended {
 }
 
 /// Has the credential `id` of `athanor`'s vault be in use again. One that
-/// has no secret, because the restore met it before its account was
-/// authorized, has nothing to give back: it is authorized anew.
+/// has no secret has nothing to give back.
 fn give_back(rows: &RowsMut<'_, '_>, athanor: AthanorId, id: EntryId) -> Result<(), Refusal> {
     let held = rows.entry(id)?.filter(|row| row.athanor == athanor);
     let mut row = held.ok_or(NOT_SUSPENDED)?;
@@ -279,7 +278,13 @@ impl SystemHandlers for Sanctum {
         Box::pin(self.core.store.write(Lane::Normal, move |tx| {
             let athanor = call.enter(tx)?.athanor();
             let answer = call.args().answer.clone();
-            deck::broaden(&core.rows_mut(tx), athanor, &answer, tx.now().0)?;
+            deck::broaden(
+                &core.catalog,
+                &core.rows_mut(tx),
+                athanor,
+                &answer,
+                tx.now().0,
+            )?;
             // Everything that could refuse the change has. The signature is
             // used up in the commit that makes it.
             drop(call.consume_confirmation(tx)?);
@@ -416,14 +421,14 @@ impl SystemHandlers for Sanctum {
                     && row.verdict == Some(args.verdict);
                 prima::ScopeId::Athanor(row.athanor) == scope && (is_settled || is_put_away)
             });
-            match row {
-                Some(_) => Ok(SystemSettleAnswer::Settled {
-                    card: args.card,
-                    revision: args.revision + 1,
-                    verdict: args.verdict,
-                }),
-                None => Err(Repeat::<SystemSettle>::unanswerable()),
-            }
+            let row = row.ok_or_else(Repeat::<SystemSettle>::unanswerable)?;
+            // One that each place puts away for itself stands as it did.
+            let is_settled = row.kept_from.is_none();
+            Ok(SystemSettleAnswer::Settled {
+                card: args.card,
+                revision: args.revision + u64::from(is_settled),
+                verdict: args.verdict,
+            })
         }))
     }
 

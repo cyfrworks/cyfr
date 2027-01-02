@@ -11,7 +11,7 @@ use prima::device::wire::Admission;
 use prima::identity::grammar::{Address, Home};
 use prima::websocket::Closed;
 
-use super::{Act, Enrolled, Homes, SignedOut};
+use super::{Act, Enrolled, HeldBack, Homes, SignedOut};
 use crate::channel::{self, Channel, Device, Door};
 use crate::outside::Now;
 use crate::sync::{Older, State};
@@ -133,7 +133,7 @@ impl Homes {
                     continue;
                 }
                 channel::Out::Confirm(request) => {
-                    self.opens_to_confirm(home, *request, now, acts);
+                    self.is_to_confirm(home, *request, now, acts);
                     continue;
                 }
                 channel::Out::Listed(is_its) => {
@@ -164,17 +164,30 @@ impl Homes {
                     if let Door::Waits(_) = door {
                         self.is_met(home, acts);
                     }
-                    let is_refused = matches!(door, Door::Refused { .. });
+                    // Their account may list this device no longer.
+                    let asks_account = matches!(door, Door::Refused { .. } | Door::NotConfirmed(_));
+                    if is_in {
+                        self.homes[at].held_back.clear();
+                    } else if asks_account && self.looks_first(home, now, acts)
+                        || !self.homes[at].held_back.is_empty()
+                    {
+                        self.homes[at].held_back.push(HeldBack::Came(door));
+                        continue;
+                    }
                     self.came(home, door, now, acts);
-                    if is_refused {
+                    if asks_account {
                         self.check_account(now, acts);
                     }
                     continue;
                 }
                 channel::Out::Revoked => {
                     self.ends(home, State::SignedOut, now, acts);
-                    self.ended_by(home, now, acts);
-                    self.check_account(now, acts);
+                    if self.looks_first(home, now, acts) {
+                        self.homes[at].held_back.push(HeldBack::Ended);
+                    } else {
+                        self.ended_by(home, now, acts);
+                        self.check_account(now, acts);
+                    }
                     // It says hello once more: only then does the home say by
                     // what that was, and how the device comes back.
                     acts.extend(self.at_the_door(home, now, |channel, device| {
@@ -208,6 +221,7 @@ impl Homes {
     pub(super) fn leave_home(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
         self.ends(home, State::SignedOut, now, acts);
         if let Some(at) = self.at(home) {
+            self.waits_for_nothing(at);
             let out = self.homes[at].channel.stop();
             self.passed(home, out, now, acts);
         }

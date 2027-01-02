@@ -7,7 +7,8 @@
 // saving a recovery code may take longer, so the request's time stops nothing
 // here: once the name is the account's, the page answers a request that still
 // lasts, with the passkey just made and no other, and leads back from a late
-// one to the CYFR, which asks anew. Either way it names the CYFR first: the
+// one to the CYFR, which asks anew, also where it runs out while somebody only
+// looks at the page. Either way it names the CYFR first: the
 // link here may be anybody's. With `device=`, the CYFR app's request that the
 // device page sent along, the browser goes back there with it once the name is
 // the account's, or, where the app takes no answer any more, its person is led
@@ -32,11 +33,16 @@
 // many is not sent again before the time the server gave, by this page, loaded
 // again or not, or by another tab. The name step reads the
 // handle first, so a claim whose response was lost is reconciled: ours is
-// done, another's asks for a new name, free signs a fresh claim. The recovery key stays in page memory until the name is
+// done, another's asks for a new name, free signs a fresh claim. A name that
+// the registry refuses, as it does one that is reserved only once it is
+// claimed, asks for a new one too. But an account that has a name by then,
+// claimed in another tab, is done with that one. The recovery key stays in page memory until the name is
 // reconciled; a resume in a new tab asks for the code to re-derive it.
 // The account never depends on the name. A tab closed before "I saved it"
-// sent nothing and kept nothing; the passkey it made stays in the
-// browser's passkey store, on no account.
+// sent nothing and kept nothing, so the browser asks before it leaves the page
+// then. The passkey it made stays in the browser's passkey store, on no account.
+// No page deletes one or has its person delete it: a second one for the same
+// @name looks the same, and a good one that is gone is gone for good.
 
 import {Refusal, refuse} from "../encoding.js"
 import {genesis, identifier as identifierOf, next, passkeyAdded, signWith, userId, walk} from "../identity.js"
@@ -44,15 +50,20 @@ import {attempts} from "../attempts.js"
 import {remembered} from "../remembered.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {compose, isHandle, signWith as signRequest} from "../registry.js"
-import {here, showAccount} from "./common.js"
+import {here, showAccount, untilOver} from "./common.js"
 import {goToDevice, isOver, readDevice, showWayToApp} from "./device.js"
-import {goBack, isLate, showAsked, sign} from "./sign.js"
+import {goBack, showAsked, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
 import {readConfig, readTerms} from "../network.js"
 import {parseFragment, readRequest} from "../sign_in.js"
-import {$, attempt, copyCode, drawCode, focusOn, LONGEST_HOLD_S, holdFor, only, say, showWayBack, stillWaits, tell, words} from "../view.js"
+import {$, attempt, copiesCode, drawCode, focusOn, LONGEST_HOLD_S, holdFor, only, say, showWayBack, stillWaits, tell, words} from "../view.js"
 
 const STEPS = ["register", "append", "name", "done"]
+
+// What the registry refuses a name for, as the page says it: the account
+// stands, and its person chooses another name for it.
+const NAME_REFUSED = {handle_taken: "name_taken", handle_reserved: "name_reserved", handle_invalid: "name_invalid"}
+const isNameRefused = (error) => error instanceof Refusal && Object.values(NAME_REFUSED).includes(error.reason)
 
 // The two places the page asks for the terms: when the account is made,
 // and when the registry asks again after they changed.
@@ -104,6 +115,8 @@ export class Creation {
     this.attempts = attempts(env.storage, env.now)
     this.key = null
     this.attempt = null
+    /** Whether a passkey is made whose code nobody said they saved. */
+    this.isUnsaved = false
   }
 
   /** The name `typed`, which can be claimed: throws as `readName` does, or `name_taken`. */
@@ -140,10 +153,11 @@ export class Creation {
         claim: await this.signed("handle.claim", {handle: name}),
         step: "register"
       }
-      return await codeFor(identifier, secret)
+      const code = await codeFor(identifier, secret)
+      this.isUnsaved = true
+      return code
     } catch (error) {
-      this.key = null
-      this.attempt = null
+      this.leave()
       throw error
     } finally {
       secret.fill(0)
@@ -152,18 +166,24 @@ export class Creation {
 
   /** "I saved it": keep the attempt in this browser; it is sent next. */
   savedCode() {
+    this.isUnsaved = false
     this.attempts.save(this.attempt)
   }
 
-  /** Continue an attempt kept in this browser with the code the person typed. */
-  async resume(kept, text) {
-    const {identifier, key} = await readCode(text)
-    if (identifier !== kept.identifier) refuse("other_code")
-    this.key = key
-    this.attempt = kept
+  /** Nobody goes on with the account here: what it is made with is gone from this page. */
+  leave() {
+    Object.assign(this, {key: null, attempt: null, isUnsaved: false})
   }
 
-  /** A new name for an account whose name was taken meanwhile; its claim is signed when sent. */
+  /** Continue the first of the attempts `kept` in this browser whose code the person typed. */
+  async resume(kept, text) {
+    const {identifier, key} = await readCode(text)
+    const attempt = kept.find((one) => one.identifier === identifier) ?? refuse("other_code")
+    this.key = key
+    this.attempt = attempt
+  }
+
+  /** A new name for an account whose name the registry refused; its claim is signed when sent. */
   rename(name) {
     this.keep({name, claim: null})
   }
@@ -224,7 +244,7 @@ export class Creation {
     const found = await this.asks("lookup", () => this.registry.handle(name))
     if (found.answer) {
       if (found.answer.identifier === identifier) return
-      refuse("name_taken")
+      return this.claimed("name_taken")
     }
     if (found.error !== "handle_not_found") refuse(found.error)
     const {accepted, accept} = this.attempt
@@ -235,7 +255,8 @@ export class Creation {
       }
       await this.asks("claim", () => this.send("claim", "handle.claim", {handle: name}))
     } catch (error) {
-      if (error instanceof Refusal && error.reason === "handle_taken") refuse("name_taken")
+      if (error instanceof Refusal && error.reason === "has_other_handle") return this.claimed(error.reason)
+      if (error instanceof Refusal && Object.hasOwn(NAME_REFUSED, error.reason)) return this.claimed(NAME_REFUSED[error.reason])
       if (error instanceof Refusal && error.reason === "policy_required") {
         // The terms this page showed are no longer the current ones: the ones
         // to show next are read anew.
@@ -244,6 +265,14 @@ export class Creation {
       }
       throw error
     }
+  }
+
+  // The account goes on with the name it has: another tab finished this attempt
+  // with another one. An account with none is refused for `reason`.
+  async claimed(reason) {
+    const {answer, error} = await this.asks("lookup", () => this.registry.nameOf(this.attempt.identifier))
+    if (!answer) refuse(error === "handle_not_found" ? reason : error)
+    this.keep({name: answer.handle})
   }
 
   // Send the kept request `field` once: it is marked sent, and saved,
@@ -309,6 +338,8 @@ export async function run(doc, env) {
     showAsked(doc, "return-what", request)
     $(doc, "continue").textContent = `Open ${request.audience}`
   }
+  // Whether the request's time is over, once the name is the account's.
+  let isReturnOver = () => false
   // The name is the account's: the page's address is from here on the one its
   // new passkey is used at, so that loaded again it makes no second account.
   const finish = () => {
@@ -325,9 +356,11 @@ export async function run(doc, env) {
       return ends("done-late")
     }
     if (!request) return ends("done")
-    if (!isLate(request, env.now())) return ends("done-return")
-    showWayBack(doc, request)
-    ends("done-late")
+    isReturnOver = untilOver(doc, env, request.expires_at, () => {
+      showWayBack(doc, request)
+      ends("done-late")
+    })
+    if (!isReturnOver()) ends("done-return")
   }
 
   // The box for terms that changed is empty each time they are shown, and the
@@ -351,7 +384,8 @@ export async function run(doc, env) {
       await creation.submit()
       finish()
     } catch (error) {
-      if (error instanceof Refusal && error.reason === "name_taken") {
+      if (isNameRefused(error)) {
+        say(doc, "rename-why", words(error))
         $(doc, "rename-name").value = ""
         only(doc, "rename")
         return
@@ -371,7 +405,7 @@ export async function run(doc, env) {
 
   const kept = creation.attempts.list()
   if (kept.length > 0) {
-    $(doc, "resume-name").textContent = `@${kept[kept.length - 1].name}`
+    $(doc, "resume-name").textContent = kept.map(({name}) => `@${name}`).join(" or ")
     only(doc, "resume")
   } else {
     only(doc, "choose")
@@ -380,7 +414,8 @@ export async function run(doc, env) {
   const resume = $(doc, "resume-continue")
   resume.addEventListener("click", () =>
     attempt(doc, resume, "resume-error", async () => {
-      await creation.resume(kept[kept.length - 1], $(doc, "resume-code").value)
+      // As another tab left them by now, and then as they were: one that is finished there is kept no more.
+      await creation.resume([...creation.attempts.list(), ...kept], $(doc, "resume-code").value)
       $(doc, "resume-code").value = ""
       await proceed()
     })
@@ -392,16 +427,27 @@ export async function run(doc, env) {
       const name = await creation.check(nameInput.value)
       const code = await creation.begin(name)
       drawCode(doc, $(doc, "code"), code)
-      $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code)
+      copiesCode($(doc, "copy"), code)
+      env.asksToLeave(true)
       only(doc, "show-code")
     })
   )
+  env.leaving(() => {
+    if (!creation.isUnsaved) return
+    creation.leave()
+    env.asksToLeave(false)
+    $(doc, "code").replaceChildren()
+    copiesCode($(doc, "copy"))
+    env.anewAfter()
+  })
   $(doc, "print").addEventListener("click", () => env.print())
   const saved = $(doc, "saved")
   saved.addEventListener("click", () =>
     attempt(doc, saved, "code-error", async () => {
-      await creation.savedCode()
+      creation.savedCode()
+      env.asksToLeave(false)
       $(doc, "code").replaceChildren()
+      copiesCode($(doc, "copy"))
       await proceed()
     })
   )
@@ -424,5 +470,13 @@ export async function run(doc, env) {
   )
 
   const go = $(doc, "continue")
-  go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env, () => sign(request, env, creation.made()))))
+  go.addEventListener("click", () =>
+    attempt(doc, go, "return-error", async () => {
+      try {
+        await goBack(request, env, () => sign(request, env, creation.made()))
+      } catch (error) {
+        if (!isReturnOver()) throw error
+      }
+    })
+  )
 }

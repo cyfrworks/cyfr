@@ -2,8 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Why a turn came to no answer, as whoever reads its thread is told: one of
-//! the few reasons `thread.yaml` names. What a provider, a program or a
-//! reagent wrote of it is in none of them.
+//! the few reasons `thread.yaml` names, and of a program that could not go on
+//! the home's own sentence for it. What a provider, a program or a reagent wrote
+//! of it is in none of them.
 
 use std::collections::BTreeMap;
 
@@ -25,6 +26,21 @@ pub(crate) fn why(phase: &Phase) -> Option<Unanswered> {
         | Phase::AwaitCard => None,
     }
 }
+
+/// What kept the program of the turn at `phase` from answering, as the refusal
+/// says it: the home's own sentence, and nothing the program wrote. None where
+/// that says no more than that it did not answer.
+pub(crate) fn says(phase: &Phase) -> Option<String> {
+    let Phase::Ended(EndReason::Failed(why)) = phase else {
+        return None;
+    };
+    let is_plain = ["program_brain_failed", "program_not_run"].contains(&why.reason.as_str());
+    let is_one = !is_plain && (1..=MAX_SAYS).contains(&why.message.chars().count());
+    (of(why) == Unanswered::ProgramFailed && is_one).then(|| why.message.to_string())
+}
+
+/// The most characters of that, as `thread.yaml` has it.
+const MAX_SAYS: usize = 400;
 
 /// How many turns ended by each reason that `unexplained` names.
 pub type Unexplained = BTreeMap<String, u64>;
@@ -59,10 +75,7 @@ fn of(why: &Refusal) -> Unanswered {
         "question_too_long" | "input_too_large" => Unanswered::TooMuch,
         "model_rate_limited" | "program_rate_limited" => Unanswered::ToldToWait,
         "model_unavailable" => Unanswered::ProviderSilent,
-        "model_answer_unreadable"
-        | "model_said_nothing"
-        | "program_said_nothing"
-        | "run_failed" => Unanswered::NothingSaid,
+        "model_answer_unreadable" | "model_said_nothing" | "run_failed" => Unanswered::NothingSaid,
         "run_timed_out" => Unanswered::TooLong,
         "entry_not_found" => Unanswered::ReagentMissing,
         "entry_not_active" => Unanswered::ReagentOff,
@@ -71,6 +84,7 @@ fn of(why: &Refusal) -> Unanswered {
         "program_not_ready" | "program_outdated" | "program_unrunnable" => {
             Unanswered::ProgramNotReady
         }
+        "program_being_installed" => Unanswered::ProgramInstalling,
         "program_permission_denied" => Unanswered::ProgramDenied,
         "program_folder_full" => Unanswered::FolderFull,
         "program_post_uncertain" | "program_uncertain" => Unanswered::ProgramUnsure,

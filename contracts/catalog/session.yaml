@@ -63,7 +63,7 @@ operations:
     comes_to: { revoked: done }
     words:
       title: Sign out there
-      sentence: This CYFR closes there. A paired device signs in again by itself until you remove it under Devices, and a browser can with a passkey.
+      sentence: You are signed out there. A device you let in signs in again automatically until you remove it under Settings → Devices, and a browser can sign in again with a passkey.
       labels: { session: Where }
 
   # Every one but the session it is asked from, whichever they are by the time
@@ -85,7 +85,7 @@ operations:
     comes_to: { revoked_others: done }
     words:
       title: Sign out everywhere else
-      sentence: This CYFR closes everywhere but here. A paired device signs in again by itself until you remove it under Devices, and a browser can with a passkey.
+      sentence: You are signed out everywhere but here. A device you let in signs in again automatically until you remove it under Settings → Devices, and a browser can sign in again with a passkey.
 
   # The account is the same at every CYFR of a person's, so the host alone
   # reads it: it says who is signed in by it, as the desktop app does, and
@@ -113,8 +113,8 @@ operations:
       title: Who is signed in
 
   # The person's sessions that go on, the newest first, the last that one
-  # frame holds, and a page of their devices here: first those that are let in
-  # or suspended, then those that were removed, each the newest first. A
+  # frame holds, and a page of their devices here: first those that are let in,
+  # or may be again, then those that were removed, each the newest first. A
   # device that waits is in `pairing.waiting`. No part of a session's token is
   # said.
   session.list:
@@ -212,7 +212,7 @@ streams:
   # hears it reads that list again. It says so once as it opens, and ends with
   # the session it is read in, whose end it never tells.
   session.changes:
-    summary: That where you are signed in is not as it was.
+    summary: Says when the places where you are signed in have changed.
     subject: { type: object, additionalProperties: false, properties: {} }
     item: { $ref: "#/$defs/Others" }
     lane: interactive
@@ -256,8 +256,11 @@ $defs:
       calls_itself: { type: string, minLength: 1, maxLength: 64 }
       # Suspended is one that a restore put out, for which its person has not
       # answered since: it waits where it came by until they let it back in
-      # there, with a passkey, or remove it.
-      state: { type: string, enum: [admitted, suspended, removed] }
+      # there, with a passkey, or remove it. Key gone is one that is out
+      # and may ask to come back until they remove it: its own key, or the passkey that
+      # had let it in, was taken off their account and its key is listed still, or its
+      # computer's place at the CYFR's link is kept. Removed is every other that is out.
+      state: { type: string, enum: [admitted, key_gone, removed, suspended] }
   # The id of the device's key, as the account's log names it.
   DeviceKey: { type: string, minLength: 1, maxLength: 71 }
   Session:

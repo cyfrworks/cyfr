@@ -41,7 +41,7 @@ const turns = async () => {
 
 test("a home nothing was chosen in shows CYFR Classic on the board, and says nothing of it", async () => {
   const { appearance, kernel, theme } = kept();
-  assert.deepEqual(kernel.calls, [], "nothing is asked of a home that is not there yet");
+  assert.deepEqual(kernel.calls, [], "nothing is asked of a home that isn’t there yet");
   appearance.reach(true);
   await turns();
   assert.deepEqual([appearance.get(), theme(), appearance.kept], [{ theme: "system", lens: "studio" }, null, "current"]);
@@ -309,3 +309,46 @@ test("what a file says of no theme and no view there is is not taken, nor is a f
   await turns();
   assert.deepEqual(appearance.get(), { theme: "dark", lens: "voxel" });
 });
+
+test("that they are done with being shown around is the end of it: no step is kept over it, here or from another window, but one that begins anew", async () => {
+  const { appearance, kernel, file, said } = kept(JSON.stringify({ version: 1, theme: "dark", lens: "studio" }));
+  const other = new Appearance(kernel.as);
+  for (const one of [appearance, other]) one.reach(true);
+  await turns();
+  // Both windows are at the first step. One leaves it; the other goes on, and has not read the file since.
+  appearance.setAround("done");
+  await turns();
+  other.setAround(1);
+  assert.equal(other.get().around, 1, "shown at once, as any choice");
+  await turns();
+  assert.deepEqual([said().around, other.get().around, other.kept], ["done", "done", "current"]);
+  assert.equal(kernel.asked("file.write").length, 2, "the step was refused once, and was not tried again");
+  // Nor is a step kept over it where it is known.
+  other.setAround(2);
+  await turns();
+  assert.deepEqual([said().around, other.get().around], ["done", "done"]);
+  // Begun anew in the first, which the other reads: a step after that is a step like any, and what else was chosen is written with it.
+  appearance.setAround(0, true);
+  await turns();
+  other.again();
+  await turns();
+  other.setTheme("light");
+  other.setAround(3);
+  await turns();
+  assert.deepEqual([said().around, said().theme], [3, "light"]);
+  // Begun anew while the file says "done" from elsewhere, and gone on from before that is written: both stand over it.
+  appearance.setAround("done");
+  await turns();
+  const writes = kernel.answers["file.write"] as (args: Json) => unknown;
+  const held = later<void>();
+  kernel.answers["file.write"] = async (args: Json) => (await held.promise, writes(args));
+  other.again();
+  await turns();
+  other.setAround(0, true);
+  other.setAround(1);
+  file.revision++;
+  held.resolve(undefined);
+  await turns();
+  assert.deepEqual([said().around, other.get().around], [1, 1]);
+});
+

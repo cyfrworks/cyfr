@@ -104,12 +104,12 @@ pub(super) async fn over(brain: &mut Brain) -> (String, BrainLeft) {
 }
 
 impl Home {
-    async fn with_brain() -> (Self, FakeBrain) {
+    pub(super) async fn with_brain() -> (Self, FakeBrain) {
         Self::thinking(|_| None).await
     }
 
     /// One whose program answers what it is told as `script` says.
-    async fn thinking(
+    pub(super) async fn thinking(
         script: impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static,
     ) -> (Self, FakeBrain) {
         let home = Self::open().await;
@@ -320,11 +320,11 @@ async fn a_call_of_a_tool_it_was_not_offered_is_the_end_of_it() {
     let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
     brain.post(saying("p", "Go.")).await.unwrap();
     let (reason, left) = over(&mut brain).await;
-    assert_eq!(reason, "The program stopped before it was done.");
+    assert_eq!(reason, "The program stopped before it was finished.");
     assert_eq!(left.uncertain, ["p"]);
     assert_eq!(
         home.stands().await.1.unwrap(),
-        "The program stopped before it was done."
+        "The program stopped before it was finished."
     );
 }
 
@@ -464,7 +464,10 @@ async fn an_answer_that_was_lost_is_asked_for_or_told_as_not_known() {
     let no = brain.post(saying("p", "Once.")).await.unwrap_err();
     assert_eq!(no.class, Class::Uncertain);
     let (reason, left) = over(&mut brain).await;
-    assert_eq!(reason, "What runs your programs stopped answering.");
+    assert_eq!(
+        reason,
+        "The part of CYFR that runs programs stopped responding."
+    );
     assert_eq!(left.uncertain, ["p"]);
     // Nobody says it again by itself, and it says nothing after.
     let no = brain.post(saying("p2", "Twice.")).await.unwrap_err();
@@ -472,7 +475,7 @@ async fn an_answer_that_was_lost_is_asked_for_or_told_as_not_known() {
     assert_eq!(program.heard("post").len(), 1);
     assert_eq!(
         home.stands().await.1.unwrap(),
-        "What runs your programs stopped answering."
+        "The part of CYFR that runs programs stopped responding."
     );
 }
 
@@ -516,7 +519,7 @@ async fn the_services_next_start_ends_a_brain_at_its_work() {
     brain.post(saying("p1", "One.")).await.unwrap();
     home.backends.starts_again();
     let (reason, left) = over(&mut brain).await;
-    assert_eq!(reason, "What runs your programs started again.");
+    assert_eq!(reason, "The part of CYFR that runs programs was restarted.");
     assert_eq!(left.uncertain, ["p1"]);
     // A new one goes on with the program's own session, on the new start.
     let brain = home.thinks(&turn, going_on("session-1", &["p1"])).await;
@@ -651,7 +654,7 @@ async fn a_brain_at_rest_is_ended_in_its_time() {
         );
         assert_eq!(
             home.stands().await.1.unwrap(),
-            "Nobody used it for a long time."
+            "It wasn't used for a long time."
         );
     }
 }
@@ -1165,7 +1168,6 @@ async fn a_brain_whose_program_changed_while_it_worked_does_not_rest() {
         ("nothing", true, 0),
         ("typing", false, 1),
         ("forgetting", false, 1),
-        ("updating", false, 1),
         ("nothing", true, 0),
         // What was typed before it began can do its work only now.
         ("showing", false, 1),
@@ -1181,7 +1183,6 @@ async fn a_brain_whose_program_changed_while_it_worked_does_not_rest() {
                     let forgot = programs.forgets(&by, "thinker", "session-1").await;
                     assert_eq!(forgot, Ok(BrainAnswer::Answered(())));
                 }
-                "updating" => assert!(programs.updates(&by, "thinker", 1).await.is_ok()),
                 "showing" => {
                     let mut shown = home.watches("thinker", terminal, None).await.unwrap();
                     assert!(shows(&mut shown).await.contains("hello"));
@@ -1227,6 +1228,9 @@ async fn a_program_is_asked_its_models_its_status_and_to_forget() {
         panic!("it says how it stands");
     };
     assert!(status.updates && !status.installs);
+    // Neither prints anything of what the program said.
+    let printed = format!("{models:?} {status:?}");
+    assert_eq!(printed, "BrainModels BrainStatus");
     let forgot = programs.forgets(&op, "thinker", "session-1").await;
     assert_eq!(forgot, Ok(BrainAnswer::Answered(())));
     assert_eq!(program.heard("forget")[0]["session"], "session-1");
@@ -1262,7 +1266,7 @@ async fn an_update_ends_what_rests_of_the_program() {
 }
 
 impl Home {
-    async fn installs(&self, program: &str, seen: u64) -> Result<Value, GateRejection> {
+    pub(super) async fn installs(&self, program: &str, seen: u64) -> Result<Value, GateRejection> {
         let (first, again) = (self.opus.clone(), self.opus.clone());
         let answered = self.sanctum.gate().answer::<ProgramInstall>(
             &self.who,
@@ -1334,32 +1338,44 @@ async fn what_installs_a_program_has_its_folder_and_nothing_else() {
 #[tokio::test]
 async fn a_program_for_thinking_is_signed_in_to_at_its_terminal() {
     let (home, _) = Home::with_brain().await;
+    let _speaks = home.speaks();
     home.creates(&shell()).await.unwrap();
     let mut nowhere = thinker();
     nowhere["program"] = "nowhere".into();
     nowhere["folder"] = json!({ "scratch": {} });
     home.creates(&nowhere).await.unwrap();
-    let signs_in = |name: &str, seen: u64, arguments: Value| {
-        let open = json!({ "columns": 80, "rows": 24, "sign_in": seen, "arguments": arguments });
+    let signs_in = |name: &str, seen: u64| {
+        let open = json!({ "columns": 80, "rows": 24, "sign_in": seen });
         raw(&json!({ "program": name, "act": { "open": open } }))
     };
-    home.acts(signs_in("thinker", 1, json!([]))).await.unwrap();
+    home.acts(signs_in("thinker", 1)).await.unwrap();
     let start: Start = home.backends.running().remove(0).1;
     assert_eq!(start.argv, ["cyfr-sign-in"]);
     assert!(!start.apart);
+    // A page that was loaded anew left it open. Another takes its place, and
+    // whatever else is open of the program stays.
+    let terminal =
+        raw(&json!({ "program": "thinker", "act": { "open": { "columns": 80, "rows": 24 } } }));
+    home.acts(terminal).await.unwrap();
+    home.acts(signs_in("thinker", 1)).await.unwrap();
+    let running = home.backends.until_running(2).await.into_iter();
+    let mut open: Vec<_> = running.map(|(_, start)| start.argv).collect();
+    open.sort();
+    assert_eq!(open, [vec![], vec!["cyfr-sign-in".to_owned()]]);
     for (name, seen, why) in [
         ("shell", 2, "program_no_brain"),
         ("thinker", 2, "program_changed"),
         ("nowhere", 3, "program_keeps_no_folder"),
     ] {
-        let no = home.acts(signs_in(name, seen, json!([]))).await;
+        let no = home.acts(signs_in(name, seen)).await;
         let no = no.unwrap_err();
         assert_eq!(refused(&no), (Class::Conflict, why), "{name}");
     }
-    assert_eq!(home.backends.running().len(), 1);
-    let words = signs_in("thinker", 1, json!(["--help"]));
-    let no = home.acts(words).await.unwrap_err();
-    assert_eq!(refused(&no).1, "program_arguments_invalid");
+    assert_eq!(
+        home.backends.running().len(),
+        2,
+        "and none was ended for it"
+    );
 }
 
 /// A program that was not installed says why in its own words, apart from why

@@ -11,7 +11,7 @@ use prima::op::{Lane, Replay};
 use crate::catalog::{Operation, Stream};
 
 pub const CATALOG_DIGEST: &str =
-    "sha256:5c448cd430c80ffd66e9891355867beafdc322267172b9b79d56b6192795f2f9";
+    "sha256:d9f069731bf9e88f4399ce56577bfe2fc02984a2a21d1c2ab3fc2848005c3545";
 
 pub const OPERATIONS: &[Operation] = &[
     Operation {
@@ -145,6 +145,14 @@ pub const OPERATIONS: &[Operation] = &[
     Operation {
         name: "crew.list",
         reads: true,
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+        signed: false,
+    },
+    Operation {
+        name: "crew.make_aqua",
+        reads: false,
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
@@ -559,6 +567,14 @@ pub const OPERATIONS: &[Operation] = &[
         signed: false,
     },
     Operation {
+        name: "program.input",
+        reads: false,
+        kernel_only: false,
+        http: false,
+        replay: Replay::Never,
+        signed: false,
+    },
+    Operation {
         name: "program.inspect",
         reads: true,
         kernel_only: false,
@@ -583,6 +599,14 @@ pub const OPERATIONS: &[Operation] = &[
         signed: false,
     },
     Operation {
+        name: "program.models",
+        reads: false,
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+        signed: false,
+    },
+    Operation {
         name: "program.refusals",
         reads: true,
         kernel_only: false,
@@ -596,6 +620,14 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
+    },
+    Operation {
+        name: "program.status",
+        reads: false,
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
         signed: false,
     },
     Operation {

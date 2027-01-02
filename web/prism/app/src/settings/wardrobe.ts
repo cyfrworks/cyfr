@@ -35,8 +35,8 @@ function any<One>(all: readonly One[]): One {
 }
 
 /** `whole` as `crew.set` takes it, wearing `avatar`: all else of it stays as its person chose it. */
-export function wearing({ name, revision, release, text, tools, brain, retired }: Whole, avatar: Avatar | undefined) {
-  return { name, seen: revision, ...(text === undefined ? { release: release.revision } : { text }), ...(tools ? { tools } : {}), ...(brain ? { brain } : {}), ...(retired ? { retired } : {}), ...(avatar ? { avatar } : {}) };
+export function wearing({ name, title, revision, release, text, tools, brain, retired }: Whole, avatar: Avatar | undefined) {
+  return { name, seen: revision, ...(title === undefined ? {} : { title }), ...(text === undefined ? { release: release.revision } : { text }), ...(tools ? { tools } : {}), ...(brain ? { brain } : {}), ...(retired ? { retired } : {}), ...(avatar ? { avatar } : {}) };
 }
 
 /** A face by chance: every slot that is never empty filled, and about half of the others. */
@@ -53,13 +53,13 @@ function shuffled({ furs, glows, slots }: Parts): Avatar {
  */
 export async function wardrobe({ kernel }: Ground, page: Page, name: string, done: () => void): Promise<HTMLElement | undefined> {
   const look = async (): Promise<Whole> => (await kernel.call("crew.inspect", { name })).crew.crew;
-  const read = await page.does(async () => [await look(), await drawings()] as const, "The faces could not be read.");
+  const read = await page.does(async () => [await look(), await drawings()] as const, "The avatars couldn’t be read.");
   if (!read) return undefined;
   let [whole] = read;
   const [, parts] = read;
   /** What they wore as this was opened. */
   const was = whole.avatar;
-  const element = el("section", { class: "wardrobe", "aria-label": `The face of ${name}` });
+  const element = el("section", { class: "wardrobe", "aria-label": `The avatar of ${name}` });
   /** Which of the things to choose is open: the colours of the character, a slot, or the light. */
   let open = "fur";
   /** The keys as they are drawn now, by what each is. */
@@ -98,11 +98,11 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
     if (isBusy) return;
     isBusy = true;
     avatar = avatar && ordered(avatar);
-    const answer = await page.does(() => kernel.call("crew.set", wearing(whole, avatar)), "That face was not saved. Choose again.");
+    const answer = await page.does(() => kernel.call("crew.set", wearing(whole, avatar)), "That avatar wasn’t saved. Choose again.");
     isBusy = false;
     if (answer && "changed" in answer) {
-      page.say(`${name} was changed elsewhere since this was opened, and nothing was saved. It shows them as they are now: choose again.`);
-      whole = (await page.does(look, "They could not be read again.")) ?? whole;
+      page.say(`${name} was changed elsewhere, so nothing was saved. Choose again.`);
+      whole = (await page.does(look, "They couldn’t be read again.")) ?? whole;
     } else if (answer) {
       const { avatar: _, ...rest } = whole;
       whole = { ...rest, revision: answer.set.revision, ...(avatar ? { avatar } : {}) };
@@ -139,7 +139,7 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
       };
       const swatch = (called: string | undefined, colour: string | undefined, says: string) => {
         const at = `${tone} ${called ?? ""}`;
-        const key = button(colour ? "" : "As drawn", () => keeps(toned(called), at), { class: colour ? "swatch" : "", "aria-label": says, title: says, "aria-pressed": String(one[tone] === called) });
+        const key = button(colour ? "" : "As drawn", () => keeps(toned(called), at), { class: colour ? "swatch" : "", ...(colour ? {} : { "aria-label": says }), title: says, "aria-pressed": String(one[tone] === called) });
         if (colour) key.style.setProperty("--swatch", colour);
         made.set(at, key);
         return key;
@@ -188,7 +188,8 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
         const shown = choice.part ? partOf(parts, name, choice.with.worn?.find((it) => it.slot === open) ?? choice.part, choice.with) : choice.title === "None" ? undefined : faceOf(parts, name, true, choice.with);
         if (shown) one.replaceChildren(pictured(shown));
         else one.textContent = choice.title;
-        one.setAttribute("aria-label", choice.title);
+        // One that is a picture is called by its title alone: a label besides would have it said twice.
+        if (!shown) one.setAttribute("aria-label", choice.title);
         one.setAttribute("title", choice.title);
         return one;
       })),

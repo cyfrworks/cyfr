@@ -5,6 +5,7 @@
 //! step by the home's own rows and with no secret among them.
 
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use arca::testkit::by_hand;
 use prima::identity::grammar::Home as Address;
@@ -296,7 +297,7 @@ fn no_grant() -> Refusal {
     Refusal::new(
         Class::NotFound,
         prima::Reason::new("grant_not_found"),
-        "This sign-in is no longer waited for. Connect the account again.",
+        "This sign-in took too long or was cancelled. Connect the account again.",
     )
 }
 
@@ -319,6 +320,7 @@ async fn a_provider_sends_nobody_back_to_the_name_a_home_has_by_its_link() {
                 browser: parse(browser),
                 network: parse(network),
                 app: Address::parse("https://cyfr.run"),
+                ..Opened::default()
             },
             ..parts
         });
@@ -1033,8 +1035,8 @@ async fn a_client_is_shown_whole_before_it_is_signed_for() {
         assert!(values.contains(&said), "{said} in {values:?}");
     }
     // Whoever stores it is told whom it serves.
-    let serves = shown.facts.iter().find(|it| it.label == "Whom it serves");
-    assert!(serves.unwrap().value.starts_with("Everyone in this CYFR"));
+    let serves = shown.facts.iter().find(|it| it.label == "Who uses it");
+    assert!(serves.unwrap().value.starts_with("Everyone on this CYFR"));
 }
 
 /// Whoever connects an account is shown where they sign in, where its tokens
@@ -1052,8 +1054,8 @@ async fn an_account_is_connected_through_the_client_its_person_was_shown() {
         let shown = home.card(caller, asked(asks)).await;
         [
             "You sign in at",
-            "Its tokens come from",
-            "Who set those two addresses",
+            "Token address",
+            "Who set these two addresses",
         ]
         .map(|label| {
             let fact = shown.facts.iter().find(|it| it.label == label);
@@ -1092,7 +1094,7 @@ async fn an_account_connected_again_shows_what_stands_there_now() {
         "“{}”. It stays as it is until you have signed in.",
         name.as_str().unwrap()
     );
-    let stays = ("Takes the place of".to_owned(), stays);
+    let stays = ("Replaces".to_owned(), stays);
     let same = an_account(ACCOUNT, 2);
     assert_eq!(says(same.clone()).await, std::slice::from_ref(&stays));
 
@@ -1108,16 +1110,16 @@ async fn an_account_connected_again_shows_what_stands_there_now() {
         let card = asked(home.authorize(&me, raw(other.clone())).await);
         home.card(&me, card).await.facts.into_iter()
     };
-    let known_as = facts.find(|it| it.label == "This CYFR is known there as");
+    let known_as = facts.find(|it| it.label == "Client ID");
     assert_eq!(known_as.unwrap().value, "client-2");
     let expected = [
         stays,
-        of("Until now: known there as", "client-1"),
+        of("Until now: client ID", "client-1"),
         of(
             "Until now: CYFR sent it only to",
             hosts[0].as_str().unwrap(),
         ),
-        of("Until now: the access on file", "mail.read, mail.send"),
+        of("Until now: access granted", "mail.read, mail.send"),
     ];
     assert_eq!(says(other).await, expected);
 }
@@ -1140,9 +1142,9 @@ async fn an_account_connected_again_shows_what_it_was_allowed_and_not_what_was_a
         let fact = facts.iter().find(|fact| fact.label == label);
         fact.map(|fact| fact.value.as_str())
     };
-    let asks = "What it asks the provider for";
+    let asks = "Access it asks for";
     assert_eq!(said(asks), Some("mail.read, mail.send"));
-    assert_eq!(said("Until now: the access on file"), Some("mail.read"));
+    assert_eq!(said("Until now: access granted"), Some("mail.read"));
 }
 
 /// When an account is called otherwise, of its person's way to the provider's
@@ -1246,7 +1248,7 @@ async fn an_account_connected_again_is_used_first_only_where_it_was() {
     let says = async |args: &Value| {
         let card = asked(home.authorize(&me, raw(args.clone())).await);
         let facts = home.card(&me, card).await.facts;
-        facts.into_iter().any(|it| it.label == "Used first")
+        facts.into_iter().any(|it| it.label == "Default")
     };
     second["revision"] = json!(2);
     assert!(!says(&second).await);
@@ -1389,8 +1391,8 @@ async fn an_account_may_be_asked_for_with_any_other_scopes() {
             each.collect::<BTreeSet<_>>()
         };
         let all = |scopes: Vec<String>| scopes.into_iter().collect::<BTreeSet<_>>();
-        assert_eq!(said("What it asks the provider for"), all(asks), "{nth}");
-        assert_eq!(said("Until now: the access on file"), all(had), "{nth}");
+        assert_eq!(said("Access it asks for"), all(asks), "{nth}");
+        assert_eq!(said("Until now: access granted"), all(had), "{nth}");
     }
 }
 
@@ -1428,6 +1430,38 @@ async fn leave_ends_as_an_account_is_renewed_to_do_something_else() {
     assert_eq!(account["scopes"], json!(["files.read", "mail.read"]));
     let anew = vault.renewed(home.attaches(&me, 4).await, &pins).await;
     assert_eq!(home.sends(anew.unwrap()).await.envelope.0, "tokens 3");
+}
+
+/// Between the renewal and the sending the service's own address is looked up, and
+/// another call may renew the account meanwhile. What goes out is what it was renewed
+/// to, if it may do what it might as leave was given, and nothing if it may not.
+#[tokio::test]
+async fn what_is_handed_over_is_the_account_as_leave_was_given_for_it() {
+    for (scopes, goes) in [
+        (["mail.read", "mail.send"], Ok("tokens 2")),
+        (["mail.read", "files.read"], Err("revision_not_next")),
+    ] {
+        let home = home();
+        let ends = home.now() + 2 * MINUTE_MS;
+        let me = home.connected(Some(ends)).await;
+        let (vault, pins) = (home.sanctum.vault(), Pins::default());
+        let [one, other] = [home.attaches(&me, 1).await, home.attaches(&me, 2).await];
+        // The first has its token, and goes to look its service up.
+        let one = vault.renewed(one, &pins).await.unwrap();
+        home.clock.advance_ms(MINUTE_MS);
+        home.tells(tokens("tokens 2", None, Some(&scopes)));
+        drop(vault.renewed(other, &pins).await);
+        assert_eq!(home.whole(&me, ACCOUNT).await["revision"], 2);
+
+        let (cards, store) = (home.sanctum.cards(), home.sanctum.store());
+        let handed = store.write(Lane::Normal, move |tx| cards.stands(tx, one));
+        let handed = match handed.await {
+            Ok(allowed) => Ok(home.sends(allowed).await.envelope.0),
+            Err(why) => Err(why.reason.as_str().to_owned()),
+        };
+        let goes = goes.map(ToOwned::to_owned).map_err(ToOwned::to_owned);
+        assert_eq!(handed, goes);
+    }
 }
 
 /// The client that an account was signed for through has to serve the home as
@@ -1474,7 +1508,7 @@ async fn an_account_held_back_is_said_to_be_put_in_use() {
     let says = async || {
         let card = asked(home.authorize(&me, raw(an_account(ACCOUNT, 2))).await);
         let facts = home.card(&me, card).await.facts;
-        facts.iter().any(|it| it.label == "Until now: in use")
+        facts.iter().any(|it| it.label == "Until now: state")
     };
     holds_back(&home.sanctum, EntryId::parse(ACCOUNT).unwrap()).await;
     assert!(says().await);
@@ -1501,7 +1535,7 @@ async fn an_account_is_connected_through_no_other_client_of_the_same_addresses()
         let card = asked(asks);
         let shown = home.card(&me, card).await;
         let mut facts = shown.facts.into_iter();
-        let by = facts.find(|it| it.label == "Who set those two addresses");
+        let by = facts.find(|it| it.label == "Who set these two addresses");
         (card, by.unwrap().value)
     };
     let (card, whose) = by().await;
@@ -1638,6 +1672,107 @@ async fn a_renewal_that_fails_changes_nothing_and_a_lost_one_is_asked_again() {
     let refreshes: Vec<_> = home.grants().split_off(2);
     assert_eq!(refreshes.len(), 7);
     assert!(refreshes.iter().all(|it| *it == refreshes[0]));
+}
+
+/// No address is found while the network is away.
+struct Away;
+
+impl Addresses for Away {
+    fn pin<'a>(&'a self, _host: &'a str, _port: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>> {
+        const AWAY: Refusal = Refusal::new(
+            Class::Unavailable,
+            prima::Reason::new("provider_unreached"),
+            "The account's provider couldn't be reached.",
+        );
+        Box::pin(async { Err(AWAY) })
+    }
+}
+
+/// A token that still works serves a request that is over before it ends, where its
+/// provider could not be asked for the next. It serves no other, none that nobody
+/// knows the end of, and none once the provider may have been asked.
+#[tokio::test]
+async fn a_token_that_could_not_be_renewed_serves_what_ends_before_it_does() {
+    let refused = |why, sent| vec![Ok(Answer::Refused { why, sent })];
+    let lost = || {
+        let why = prima::Reason::new("lost");
+        Err(Refusal::new(Class::Uncertain, why, "Lost."))
+    };
+    let unmet = || refused(TellerRefusal::ConnectFailed, false);
+    let spent = || refused(TellerRefusal::GrantFailed, true);
+    let seconds = |most| Some(Duration::from_secs(most));
+    for (answers, within, is_served) in [
+        (Vec::new(), seconds(30), true),
+        (unmet(), seconds(30), true),
+        (Vec::new(), seconds(31), false),
+        (unmet(), None, false),
+        (
+            refused(TellerRefusal::GrantRefused, true),
+            seconds(1),
+            false,
+        ),
+        ([spent(), spent()].concat(), seconds(1), false),
+        ([vec![lost()], unmet()].concat(), seconds(1), false),
+    ] {
+        let case = format!("{answers:?} {within:?}");
+        let home = home();
+        let ends = home.now() + 30_000;
+        let me = home.connected(Some(ends)).await;
+        let (vault, pins) = (home.sanctum.vault(), Pins::default());
+        let addresses: &dyn Addresses = if answers.is_empty() { &Away } else { &pins };
+        for answer in answers {
+            let _ = home.teller.clone().answers(answer);
+        }
+        let allowed = home.attaches(&me, 1).await;
+        let served = vault.renewed_for(allowed, within, addresses).await;
+        assert_eq!(served.is_ok(), is_served, "{case}");
+        let Ok(served) = served else { continue };
+        // It is good for as long as that token is.
+        let lasts = |most| {
+            served
+                .lasts(most, home.clock.now())
+                .map_err(|why| why.reason)
+        };
+        assert_eq!((lasts(20_000), lasts(40_000)), (Ok(20_000), Ok(30_000)));
+        home.clock.advance_ms(30_000);
+        assert_eq!(lasts(1), Err(prima::Reason::new("account_ran_out")));
+        home.teller.forgets();
+        assert_eq!(home.sends(served).await.envelope.0, "tokens 1");
+    }
+}
+
+/// Nothing is kept of what a renewal came to. So a token goes out for as long as it
+/// lasts, where the provider cannot be asked just then, also after it refused to renew
+/// it or nobody knows what it said: what may be spent is what renews it.
+#[tokio::test]
+async fn a_token_goes_on_being_used_after_a_renewal_that_came_to_nothing() {
+    let refused = |why, sent| Ok(Answer::Refused { why, sent });
+    let lost = Err(Refusal::new(
+        Class::Uncertain,
+        prima::Reason::new("lost"),
+        "Lost.",
+    ));
+    let unmet = refused(TellerRefusal::ConnectFailed, false);
+    for answers in [
+        vec![refused(TellerRefusal::GrantRefused, true)],
+        vec![lost, unmet],
+    ] {
+        let case = format!("{answers:?}");
+        let home = home();
+        let me = home.connected(Some(home.now() + 30_000)).await;
+        let (vault, pins) = (home.sanctum.vault(), Pins::default());
+        for answer in answers {
+            let _ = home.teller.clone().answers(answer);
+        }
+        let within = Some(Duration::from_secs(1));
+        let first = home.attaches(&me, 1).await;
+        let first = vault.renewed_for(first, within, &pins).await;
+        assert!(first.is_err(), "{case}");
+        let next = home.attaches(&me, 2).await;
+        let next = vault.renewed_for(next, within, &Away).await.unwrap();
+        home.teller.forgets();
+        assert_eq!(home.sends(next).await.envelope.0, "tokens 1", "{case}");
+    }
 }
 
 /// An account that ended while leave to use it was held is renewed for
@@ -2020,8 +2155,8 @@ async fn an_account_says_when_its_person_last_authorized_it() {
 /// whose place it takes.
 fn paths_on(facts: Vec<system::Fact>) -> [Vec<String>; 2] {
     [
-        "At these paths, and all below them",
-        "Until now: at these paths, and all below them",
+        "Paths, and everything below them",
+        "Until now: paths, and everything below them",
     ]
     .map(|label| {
         let of = facts.iter().filter(|fact| fact.label == label);
@@ -2102,8 +2237,8 @@ async fn the_fingerprint_on_a_card_is_of_what_is_sealed_with_the_secret() {
             let fact = shown.iter().find(|fact| fact.label == label);
             fact.unwrap().value.clone()
         };
-        assert_eq!(of("People sign in at"), page);
-        facts.push(of("Fingerprint of the limits sealed with this secret"));
+        assert_eq!(of("Sign-in address"), page);
+        facts.push(of("Fingerprint of what this secret is limited to"));
         answer(home.says(&me, card, "cancel").await);
     }
     assert_eq!(facts[0], facts[1]);

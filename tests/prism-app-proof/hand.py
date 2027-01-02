@@ -16,6 +16,7 @@
 #   ["sees", PROGRAM, TEXT]                  waits until it shows TEXT
 #   ["presses", PROGRAM, ROLE, NAME]         presses what is called NAME, or with … at its
 #                                            end what is called so and goes on
+#   ["acts", PROGRAM, ROLE, NAME]            has it pressed by no hand, as a screen reader has it
 #   ["types", PROGRAM, ROLE, NAME, TEXT]     presses it and types TEXT
 #   ["measures", PROGRAM, ROLE, NAME]        where what is called NAME begins, and how wide and how high it is
 #   ["scrolls", PROGRAM]                     turns the wheel over its dialog, to its end
@@ -67,7 +68,13 @@ def nodes(node, depth=0):
         yield from nodes(child, depth + 1)
 
 
+# What the app's windows say whose they are. Its person's hands know it by its
+# program's name, as on every system.
+APP = "works.cyfr.prism"
+
+
 def program(name):
+    name = APP if name == "prism" else name
     desktop = Atspi.get_desktop(0)
     for at in range(desktop.get_child_count()):
         of = desktop.get_child_at_index(at)
@@ -325,7 +332,7 @@ class Wayland:
         all_there = [self.asked("get_tree")]
         for it in all_there:
             all_there += it["nodes"] + it["floating_nodes"]
-        front = next((f"{it['app_id']}: {it['name']}" for it in all_there if it.get("focused") and it.get("pid")), "nobody: nothing")
+        front = next((f"{'prism' if it['app_id'] == APP else it['app_id']}: {it['name']}" for it in all_there if it.get("focused") and it.get("pid")), "nobody: nothing")
         return {"front": front, "under": front}
 
 
@@ -355,16 +362,25 @@ def presses(name, role, called):
     screen.presses(*until(f"the {role} {called!r} of {name}", look))
 
 
-def chooses(name, called):
+def acts(name, role, called):
+    def those():
+        return [node for node, is_, text in lines(name) if (is_, text) == (role, called)]
+
+    until(f"the {role} {called!r} of {name}", lambda: len(those()))
+    if not Atspi.Action.do_action(those()[0], 0):
+        raise Never(f"a press of the {role} {called!r} of {name} by no hand")
+
+
+def chooses(name, role, called):
     """
     Goes to a line of the menu that is open, and presses it. That is by the keys
     where the screen is a Wayland compositor's, which tells nobody where a menu is.
     """
     if isinstance(screen, X11):
-        return presses(name, "menu item", called)
+        return presses(name, role, called)
 
     def line():
-        return next((node for node, is_, text in lines(name) if (is_, text) == ("menu item", called)), None)
+        return next((node for node, is_, text in lines(name) if (is_, text) == (role, called)), None)
 
     until(f"the menu item {called!r} of {name}", lambda: line() is not None)
     for _ in range(20):
@@ -388,10 +404,12 @@ def does(what, *rest):
         return "\n".join(f"{role}: {text}" for _, role, text in lines(name) if text)
     if what == "sees":
         until(f"{rest[0]!r} in {name}", lambda: any(rest[0] in text for _, _, text in lines(name)))
-    elif what == "presses" and rest[0] == "menu item":
-        chooses(name, rest[1])
+    elif what == "presses" and rest[0] in ("menu item", "check menu item"):
+        chooses(name, *rest)
     elif what == "presses":
         presses(name, *rest)
+    elif what == "acts":
+        acts(name, *rest)
     elif what == "measures":
         role, called = rest
 

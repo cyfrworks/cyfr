@@ -84,7 +84,7 @@ else:
     want_port = str(head["port"])
     if not str(proxy_l.get("bind", "")).endswith(f":{want_port}"):
         problems.append(f"home.json proxy listener binds {proxy_l.get('bind')!r}, not port {want_port}")
-    want_proxy_hosts = ["localhost", "127.0.0.1"] + ([head["host"]] if head["browser"] == "proxy" else [])
+    want_proxy_hosts = ["localhost", "127.0.0.1"] + ([head["host"].split(":")[0]] if head["browser"] == "proxy" else [])
     if proxy_l.get("hosts") != want_proxy_hosts:
         problems.append(f"home.json proxy listener hosts are {proxy_l.get('hosts')!r}, not {want_proxy_hosts!r}")
     home_l = listeners.get("home")
@@ -147,7 +147,7 @@ PY
 # other field that changes (a tailnet machine replaced, without its node
 # id, the certificate email, the ports unless the new head is a domain's, the
 # port on this computer; access.go changedRows), and,
-# as the address changes, the engine's address-change steps
+# as a browser address goes, the engine's address-change steps
 # (apps/codex/internal/access/switch.go addressChanges) and the line on
 # accounts after them (AccountsUnchanged there); then one line, the
 # command's refusal that it made no change: the complete sentence
@@ -196,15 +196,19 @@ if was["ports"] != now["ports"] and new["browser"] != "domain":
 if old["port"] != new["port"]:
     block.append(f"  Port on this computer: {old['port']} → {new['port']}")
 source = open(switch_go).read()
-listed = re.search(r"var addressChanges = \[\]string\{(.*?)\n\}", source, re.S)
-if not listed:
-    sys.exit(print("switch.go holds no addressChanges list") or 1)
+listed = re.search(r"var %s = \[\]string\{(.*?)\n\}" % ("otherAddress" if new.get("public_url") else "noAddress"), source, re.S)
+link_off = re.search(r'^const LinkStaysOff = ("(?:[^"\\]|\\.)*")$', source, re.M)
+link_on = re.search(r'slices\.Clone\(noAddress\), ("(?:[^"\\]|\\.)*")\)', source)
+if not (listed and link_off and link_on):
+    sys.exit(print("switch.go holds no otherAddress or noAddress list, or no line on the CYFR app after the second") or 1)
 changes = [json.loads(s) for s in re.findall(r'"(?:[^"\\]|\\.)*"', listed.group(1))]
+if not new.get("public_url"):
+    changes.append(json.loads((link_on if "link" in new["profiles"] else link_off).group(1)))
 accounts = re.search(r'^const AccountsUnchanged = ("(?:[^"\\]|\\.)*")$', source, re.M)
 if not accounts:
     sys.exit(print("switch.go holds no AccountsUnchanged line") or 1)
-if was["address"] != now["address"]:
-    block.append("The address changes, so:")
+if old.get("public_url") and old["public_url"] != new.get("public_url"):
+    block.append("The address changes, so:" if new.get("public_url") else f"CYFR will no longer be at {old['public_url']}, so:")
     block += [f"  {i}. {c}" for i, c in enumerate(changes, 1)]
     block.append(json.loads(accounts.group(1)))
 GO_STRING = r'"(?:[^"\\]|\\.)*"'

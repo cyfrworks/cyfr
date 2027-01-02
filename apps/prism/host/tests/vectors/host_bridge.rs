@@ -30,7 +30,7 @@ use prism_host::routes::Places;
 use prism_host::saving::{name_of, weighs};
 use prism_host::sync::State;
 use prism_host::system::GUARD_MS;
-use prism_host::system::form::Form;
+use prism_host::system::form::{Form, Of};
 use prism_host::testkit::{
     CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeHome, FakeLockWatch, FakePresence,
     at_the_doors, following, wait_for,
@@ -97,14 +97,18 @@ fn asked(asker: Asker) -> [u64; 2] {
 
 fn act_json(act: &HostAct) -> (&'static str, Option<Json>) {
     match act {
-        HostAct::Form(form, entry) => {
+        HostAct::Form(form, of) => {
             let name = match form {
                 Form::Secret => "secret_form",
                 Form::Pair => "pair_form",
                 Form::Share => "share_form",
                 Form::Security => "security",
             };
-            (name, entry.map(|it| it.to_string().into()))
+            let arg = of.map(|of| match of {
+                Of::Entry(entry) => entry.to_string().into(),
+                Of::Service(service) => service.name().into(),
+            });
+            (name, arg)
         }
         HostAct::Homes => ("homes", None),
         HostAct::Cards => ("cards", None),
@@ -558,6 +562,7 @@ struct Host {
     /// The last presentation's token, the last prompt, and the instance of
     /// the system document.
     token: String,
+    arm: u64,
     prompt: Option<CardFace>,
     instance: u64,
     /// The generation that is there.
@@ -593,6 +598,7 @@ impl Host {
             clock,
             did: Vec::new(),
             token: String::new(),
+            arm: 0,
             prompt: None,
             instance: 0,
             told: Vec::new(),
@@ -665,6 +671,9 @@ impl Host {
                     if let Some(token) = told.pointer("/showing/token") {
                         self.token = text(token).to_owned();
                     }
+                    if let Some(nth) = told.get("nth") {
+                        self.arm = integer(nth);
+                    }
                 }
                 Act::Prompt(face) => self.prompt = Some(face),
                 Act::Net { .. }
@@ -681,7 +690,9 @@ impl Host {
                 Act::DestroyMain { generation, .. } => self.homes.main_gone(generation, now),
                 Act::CreateSystem { instance } => {
                     self.instance = instance;
-                    self.homes.system_listen(instance, now)
+                    let mut acts = self.homes.is_come(true, now);
+                    acts.extend(self.homes.system_listen(instance, now));
+                    acts
                 }
                 Act::DestroySystem { instance } => self.homes.system_gone(instance, now),
                 other => panic!("{other:?}"),
@@ -695,7 +706,8 @@ impl Host {
         self.clock.pass(GUARD_MS);
         let acts = self.homes.tick(self.now());
         self.done(acts);
-        let verdict = json!({"t": "verdict", "token": self.token, "verdict": "sign"});
+        let verdict =
+            json!({"t": "verdict", "token": self.token, "arm": self.arm, "verdict": "sign"});
         let verdict = Zeroizing::new(verdict.to_string());
         let (command, now) = (Command::SystemVerdict, self.now());
         let acts = self

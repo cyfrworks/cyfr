@@ -21,7 +21,7 @@ use prima::device::Signer;
 use prima::device::unlock::Ticket;
 use prima::digest::{Digest, decode_hex, encode_hex};
 use prima::identity::directory::{MAX_ENTRIES, MAX_PAGES, Page};
-use prima::identity::grammar::{Address, Home};
+use prima::identity::grammar::{Address, Home, Invalid};
 use prima::identity::sign_in::{
     CHALLENGE_BYTES, DeviceAnswer, LIFETIME_MS, PasskeyAnswer, Purpose, Request, fragment,
     parse_fragment,
@@ -163,76 +163,88 @@ pub struct AthanorMade {
 const REFUSED: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("signature_refused"),
-    "That did not sign you in. Try again.",
+    "That didn't sign you in. Try again.",
 );
 /// An account whose log an entry breaks for good, or that says other than the
 /// home read of it before. A log is public, so this tells nobody anything.
 const UNFOLLOWED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("account_unfollowed"),
-    "This account cannot be used here: its list of keys does not check out.",
+    "This account can't be used here: its list of keys couldn't be verified.",
+);
+/// An account whose log has a kind of entry that this release knows none of.
+const NEWER: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("account_newer"),
+    "This CYFR has to be updated before this account can be used here.",
 );
 /// An account that a device's key changed, which its recovery code mends.
 const SPOILED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("account_spoiled"),
-    "This account was changed by a device alone, so it cannot be used as it is. Use your recovery code and replace everything.",
+    "One of your devices changed this account without a passkey, so it can't be used as it is. \
+     Open your account with your recovery code, and press Replace everything.",
 );
 const NOT_ADMITTED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_admitted"),
-    "This CYFR does not let this account in.",
+    "This account isn't allowed on this CYFR.",
 );
 /// Said to whoever was let in and is no more, once a key of their account has
 /// signed: it is nobody else's to know. Who took them out is not said.
 const REMOVED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("removed"),
-    "This CYFR's administrators took you out of it. What you kept is still here.",
+    "An administrator removed you from this CYFR. What you kept is still here.",
 );
 /// The same of someone whose athanor is being erased.
 const REMOVED_AND_ERASING: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("removed"),
-    "This CYFR's administrators took you out of it, and what you kept is being erased.",
+    "An administrator removed you from this CYFR, and what you kept is being erased.",
 );
 /// The same once that is done.
 const REMOVED_AND_ERASED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("removed"),
-    "This CYFR's administrators took you out of it, and what you kept was erased.",
+    "An administrator removed you from this CYFR, and what you kept was erased.",
 );
 /// Said after that to one of them who brings an invitation.
-const NO_WAY_BACK: &str = "No invitation changes that, and yours was not used. Only they can, with “Let back in” at your name, under People.";
-/// Said to whoever signs in at a home that nobody set up yet.
+const NO_WAY_BACK: &str = "An invitation can't change that, and yours wasn't used. An \
+    administrator can allow you again under Settings → People.";
+/// Said to whoever signs in at a home that nobody set up yet. It ends on what
+/// the sign-in page tells whoever installed it, word for word (`OPENS`,
+/// web/prism/kernel/src/shell.ts).
 const NOT_SET_UP: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("not_set_up"),
-    "This CYFR is not set up yet. Whoever installed it does that first, and can let you in then.",
+    "This CYFR isn't set up yet. The person who installed it does that first, and can then \
+     invite you. Just installed it? Open the setup link that cyfr up printed, or make a new \
+     one with cyfr setup-link.",
 );
 /// Every reason a setup token opens nothing, said alike: it is not the
 /// home's one, it was spent, the home has none, or it is spelled as none.
 const SETUP_CLOSED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("setup_closed"),
-    "This setup link opens nothing. Ask for a new one.",
+    "This setup link doesn't work. Ask for a new one.",
 );
 const NOT_AN_ADDRESS: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("not_a_home_address"),
-    "This home is not reached there.",
+    "This CYFR isn't at that address.",
 );
 const DIRECTORY_UNREAD: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("directory_unread"),
-    "Your account's keys could not be read just now.",
+    "Your account's keys couldn't be read right now. Try again in a moment.",
 );
 /// Said after a restore to whoever comes from elsewhere until the home has read
 /// their account since.
 const UNREAD_SINCE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("account_unread_since"),
-    "This CYFR was restored and has not read your account since. You can sign in once it has.",
+    "This CYFR was restored and hasn't read your account since. You can sign in once it has.",
 );
 
 /// The two curves an account's keys are on.
@@ -382,6 +394,11 @@ impl Sessions {
         let (mut held, now) = self.held();
         let going = held.of(session, expires_at, now)?;
         (!going.is_over(now)).then(|| going.clone())
+    }
+
+    /// Whether the session of `row` goes on.
+    pub(crate) fn goes_on(&self, row: &SessionRow) -> bool {
+        self.of(row.id, WallTime(row.expires_at)).is_some()
     }
 
     /// Has `session`, which would have ended at `expires_at`, go on until
@@ -568,6 +585,7 @@ async fn read(
 fn unfollowed(broken: Broken) -> Refusal {
     match broken.why {
         Unfollowed::DeviceSigned => SPOILED,
+        Unfollowed::Invalid(Invalid::UnknownKind(_)) => NEWER,
         _ => UNFOLLOWED,
     }
 }
@@ -784,6 +802,10 @@ pub(crate) fn keep(
         rows.reduces()?;
     }
     end_sessions_where(core, tx, person, |session| is_gone(&session.signer))?;
+    let is_named =
+        |kid: &Digest| since().any(|(_, taken)| matches!(taken, Taken::Key(key) if key == kid));
+    let is_anew = since().any(|(_, taken)| matches!(taken, Taken::All));
+    devices::end_places(&rows, person, is_named, is_anew)?;
     devices::end_where(
         core,
         tx,
@@ -796,7 +818,6 @@ pub(crate) fn keep(
         },
         Some(&EndedBy::Key),
     )?;
-    devices::gone_for_good(&rows, person, state)?;
     Ok(state.clone())
 }
 
@@ -1216,7 +1237,7 @@ pub(crate) fn everyone(rows: &Rows<'_, '_>) -> Kept<Vec<PersonRow>> {
 /// What `person`, whom the home lets in no more, is told of that, whichever
 /// way they come: with what became of what they kept, and, where they `brought`
 /// an invitation, that it is no way back and what is.
-fn removed(rows: &Rows<'_, '_>, person: &PersonRow, brought: bool) -> Kept<Refusal> {
+pub(crate) fn removed(rows: &Rows<'_, '_>, person: &PersonRow, brought: bool) -> Kept<Refusal> {
     let athanor = rows.athanor_of(person.id)?;
     let why = match athanor.map(|it| it.state) {
         Some(AthanorState::Live | AthanorState::Archived) => REMOVED,

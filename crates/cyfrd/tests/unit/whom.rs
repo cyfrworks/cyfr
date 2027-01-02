@@ -184,7 +184,7 @@ impl Chat {
         let paired = page.signs("channel.pair", with).await;
         self.writes(paired["unpaired"]["code"].as_str().unwrap());
         let greets = self.is_shown().await.body;
-        assert!(greets.starts_with("This chat is paired"), "{greets}");
+        assert!(greets.starts_with("This chat is connected"), "{greets}");
     }
 }
 
@@ -234,7 +234,7 @@ async fn what_is_asked_on_a_page_reaches_no_chat_and_what_is_asked_in_one_does()
     let card = chat.is_shown().await;
     assert_eq!(
         card.body,
-        "Delete a file\nWhat is deleted is gone for good.\nAsked from: CYFR\nTo allow this, open CYFR.\nAnswer within 5 minutes."
+        "Delete a file\nWhat you delete is gone for good.\nAsked from: CYFR\nTo allow this, open CYFR.\nAnswer within 5 minutes."
     );
     assert!(card.link.is_some());
     assert!(!format!("{card:?}").contains(PRIVATE), "{card:?}");
@@ -248,6 +248,8 @@ async fn what_is_asked_on_a_page_reaches_no_chat_and_what_is_asked_in_one_does()
     let card = chat.is_shown().await;
     let about = format!("{PRIVATE}/list.md");
     assert!(card.body.contains(&about), "{card:?}");
+    // It says that her Aqua asks, and not what she calls that one.
+    assert!(card.body.contains("Asked by: Your Aqua\n"), "{card:?}");
     chat.denies(&card);
     let mut told = [chat.is_shown().await.body, chat.is_shown().await.body];
     told.sort();

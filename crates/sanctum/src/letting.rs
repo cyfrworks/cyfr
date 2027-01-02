@@ -25,9 +25,9 @@ use prima::{Actor, CardId, Class, PersonId, Reason, Refusal};
 use crate::Core;
 use crate::cards::FactKind;
 use crate::deck::{self, ShownFact};
-use crate::devices::{Devices, NOT_LET_IN, Waits, admit, key_of};
+use crate::devices::{Devices, NOT_LET_IN, Waits, admit, calls_itself, key_of};
 use crate::entropy;
-use crate::people::{Signed, held_of, make_athanor, signed_by};
+use crate::people::{Signed, held_of, make_athanor, removed, signed_by};
 use crate::rates::{Counted, Kind, Tried};
 use crate::rows::{AthanorRow, DecisionRow, DeviceRow, DeviceState, Kept, PersonRow, Through};
 use crate::tables::{Rows, RowsMut};
@@ -38,7 +38,7 @@ pub(crate) const LET_IN: (&str, &str) = ("device.let_in", "Let this device in");
 
 /// Who raises what a person is told of a device of theirs.
 const TELLS: &str = "device";
-const TITLE: &str = "Another device, not this one, was let in with your passkey";
+const TITLE: &str = "A device was let in with your passkey";
 /// How long that waits to be read, for whoever is signed in nowhere else.
 const TOLD_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 
@@ -47,7 +47,7 @@ const TOLD_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 const ASKED_ANEW: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("let_in_over"),
-    "That took too long, or was asked again meanwhile. Confirm with your passkey once more.",
+    "That took too long, or was asked again in the meantime. Confirm with your passkey again.",
 );
 
 /// What devices asked for, and nobody answered yet: the last request of each.
@@ -88,14 +88,17 @@ impl Letting {
 }
 
 /// The device `kid` of `of`'s with its person, who is let in and whose account, as
-/// the home read it last, has its key still.
-fn still_theirs(
+/// the home read it last, has its key still. It is refused otherwise as it would
+/// be if it said hello again.
+pub(crate) fn still_theirs(
     rows: &Rows<'_, '_>,
     of: PersonId,
     kid: &Digest,
 ) -> Result<(PersonRow, DeviceRow), Refusal> {
-    let person = rows.person(of)?.filter(|person| person.admitted);
-    let person = person.ok_or(NOT_LET_IN)?;
+    let person = rows.person(of)?.ok_or(NOT_LET_IN)?;
+    if !person.admitted {
+        return Err(removed(rows, &person, false)?);
+    }
     let device = rows.device(kid)?.filter(|row| row.person == of);
     let device = device.ok_or(NOT_LET_IN)?;
     key_of(&held_of(&person)?, kid).ok_or(NOT_LET_IN)?;
@@ -133,7 +136,7 @@ impl Devices {
     pub async fn confirmed(&self, waits: &Waits, answer: PasskeyAnswer) -> Result<(), Refusal> {
         self.counts(waits.kid)?;
         let core = &self.core;
-        let (kid, of) = (waits.kid, waits.person);
+        let (kid, of, nth, name) = (waits.kid, waits.person, waits.nth, waits.name.clone());
         let request = core.letting.asked(&kid).ok_or(ASKED_ANEW)?;
         if core.store.now().0 >= request.expires_at || answer.challenge != request.challenge {
             return Err(ASKED_ANEW);
@@ -160,10 +163,14 @@ impl Devices {
             if rows.athanor_of(of)?.is_none() {
                 make_athanor(&rows, of, now, drawn)?;
             }
+            if held.link.is_newest(nth, &kid) {
+                calls_itself(&mut device, &name);
+            }
             admit(&held, &rows, &person, &mut device, (signer, &home), now)?;
+            rows.set_device_here(&kid, now)?;
             let athanor = rows.athanor_of(of)?.ok_or(NOT_LET_IN)?;
             tells(&rows, &athanor, &device, now)?;
-            Ok(rows.add_decision(&mut decision(of, &request, now))?)
+            Ok(rows.add_decision(&mut decision(of, now))?)
         });
         let_in.await
     }
@@ -179,7 +186,7 @@ impl Devices {
 }
 
 /// What is written down of it, as of any change that its person made.
-fn decision(person: PersonId, request: &Request, now: u64) -> DecisionRow {
+fn decision(person: PersonId, now: u64) -> DecisionRow {
     DecisionRow {
         id: 0,
         person,
@@ -188,15 +195,12 @@ fn decision(person: PersonId, request: &Request, now: u64) -> DecisionRow {
         named: LET_IN.0.to_owned(),
         stream: false,
         scope: None,
-        digest: request.digest(),
-        bytes: 0,
+        digest: None,
         idem: None,
-        keyed: false,
         admitted: true,
         refusal: None,
         at: now,
         ended_at: Some(now),
-        answer_bytes: 0,
         came_to: Some(CameTo::Done),
         read_scopes: None,
         more: 0,
@@ -221,10 +225,15 @@ fn tells(
     };
     let facts = vec![
         fact("Code", shown_code(&device.kid), false),
-        fact("Calls itself", device.name.clone(), true),
         fact(
-            "Was it not you?",
-            "Remove it here, and take the passkey that was used off your account.".to_owned(),
+            "Calls itself",
+            device.calls_itself.as_ref().unwrap_or(&device.name).clone(),
+            true,
+        ),
+        fact(
+            "If it wasn't you",
+            "Remove the device here, and remove the passkey that was used from your account."
+                .to_owned(),
             false,
         ),
     ];

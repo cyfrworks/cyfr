@@ -139,7 +139,7 @@ await proof(async (keep) => {
     await page.call(APP, click, ".rail button", "Settings");
     if (size[0] < 720) await page.call(APP, () => document.querySelector(".settings-sections-toggle").click());
     await page.call(APP, click, ".sections button", "This CYFR");
-    await page.waitFor(APP, "who else is here", () => [...document.querySelectorAll(".row button")].some((made) => made.textContent === "Begin a thread"));
+    await page.waitFor(APP, "who else is here", () => [...document.querySelectorAll(".row button")].some((made) => made.textContent === "New thread"));
     await picture("this-cyfr", size);
     // Beside the page the sections are no higher than it, and the last of them is come to by scrolling them.
     if (size[0] >= 720) {
@@ -157,4 +157,4 @@ await proof(async (keep) => {
 
   assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
-}, 120_000);
+});

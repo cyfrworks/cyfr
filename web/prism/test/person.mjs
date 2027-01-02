@@ -7,12 +7,26 @@
 
 import assert from "node:assert/strict";
 
-import { click, says } from "./browser.mjs";
+import { click, says, until } from "./browser.mjs";
 
 export const ACCOUNT = /\/account\/sign/;
 export const APP = /\/_app\//;
 export const CARD = "dialog.system[open] h2";
 export const FORM = "dialog.form[open] h2";
+
+/**
+ * Waits until what was signed for in the page `kernel` is done and nothing of the kernel's stands there: a credential
+ * that was stored has no page of its own, so what says that it is at work goes, and the page it was asked from shows
+ * it. It is looked at twice, a moment apart: a card gives way to what says that its call is at work.
+ */
+export function rests(page, kernel) {
+  const isBare = () => page.call(kernel, () => !document.querySelector("dialog.form")?.open && !document.querySelector("dialog.system")?.open);
+  return until("what was signed for done, and nothing of the kernel's left standing", async () => {
+    if (!(await isBare())) return false;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return isBare();
+  });
+}
 export const GUARD_MS = 400;
 
 /**
@@ -61,15 +75,15 @@ function soon(selector, text) {
   });
 }
 
-/** In the kernel: presses the open form's key once the form has stood for `ms`, as its person does who has read it. */
-export async function send(ms) {
-  await new Promise((resolve) => setTimeout(resolve, ms));
+/** In the kernel: presses the open form's key once the page marks it as free, as its person does who has read it. */
+export async function send() {
+  while (document.body.getAttribute("data-held") !== "") await new Promise((again) => setTimeout(again, 20));
   document.querySelector("dialog.form button[type=submit]").click();
 }
 
-/** In the kernel: presses `Close` on the open page that has nothing to send, once it has stood for `ms`, as its person does who has read it. */
-export async function shut(ms) {
-  await new Promise((resolve) => setTimeout(resolve, ms));
+/** In the kernel: presses `Close` on the open page that has nothing to send, once the page's guard is over, as its person does who has read it. */
+export async function shut() {
+  while (document.body.getAttribute("data-held").includes("guard")) await new Promise((again) => setTimeout(again, 20));
   [...document.querySelectorAll("dialog.form[open] button")].find((made) => made.textContent === "Close").click();
 }
 
@@ -97,6 +111,30 @@ export function say(text) {
 
 /** What is done in `page` at the home whose kernel document's address matches `kernel`. */
 export function person(page, kernel) {
+  /**
+   * Waits until the first `selector` that says `label` may be pressed, or a key
+   * that waits for the guard alone: the page marks what is held back. No time
+   * says that by itself. The guard begins anew with whatever moves meanwhile,
+   * as a letter does whose font has come, and a press within it is rightly none.
+   */
+  async function free(selector, label) {
+    // Of its window's new size a page hears as it is drawn next.
+    await page.call(kernel, () => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+    await page.waitFor(kernel, label === undefined ? "that the guard is over" : `"${label}" that may be pressed`, (selector, label) => {
+      const held = document.body.getAttribute("data-held");
+      if (held.includes("guard")) return false;
+      if (!selector) return true;
+      const made = [...document.querySelectorAll(selector)].find((made) => made.textContent.trim() === label);
+      return made !== undefined && !(made.getAttribute("data-waits") && held.includes(made.getAttribute("data-waits")));
+    }, selector ?? "", label ?? "");
+  }
+
+  /** Presses that one once it may be pressed. */
+  async function pressOnceFree(selector, label) {
+    await free(selector, label);
+    return page.call(kernel, click, selector, label);
+  }
+
   /** Signs on the account's page, and waits to be back at the home's kernel document. */
   async function sign() {
     await page.waitFor(ACCOUNT, "the account's sign page", () => document.getElementById("sign") !== null);
@@ -118,7 +156,7 @@ export function person(page, kernel) {
     const stood = await page.call(kernel, watched, GUARD_MS);
     assert.ok(stood.frames >= 5, "the card was watched frame by frame");
     assert.deepEqual({ ...stood, frames: 0 }, { frames: 0, moved: false, hidden: false, inView: true, top: true }, "the card stood still, in sight and on top for its guard");
-    assert.equal(await page.call(kernel, says, CARD, card), true, "an approving click inside the guard is not taken");
+    assert.equal(await page.call(kernel, says, CARD, card), true, "an approving click inside the guard isn’t taken");
     await page.call(kernel, read);
     await page.waitFor(kernel, "the card read to its end", () => !document.querySelector("dialog.system").hasAttribute("data-unread"));
     await page.call(kernel, click, "dialog.system button", label);
@@ -130,12 +168,11 @@ export function person(page, kernel) {
     await page.call(APP, click, "button", "Add a credential");
     await page.waitFor(kernel, "the secret form", says, FORM, "Add a credential");
     await page.call(kernel, fill, kind, name, secret, hosts);
-    await page.call(kernel, send, GUARD_MS);
+    await page.call(kernel, send);
     await answer("Store this credential", "Sign");
     await sign();
-    await page.waitFor(kernel, "the stored notice", says, FORM, "Stored");
-    await page.call(kernel, shut, GUARD_MS);
+    await rests(page, kernel);
   }
 
-  return { sign, answer, store };
+  return { sign, answer, store, free, pressOnceFree };
 }

@@ -283,8 +283,9 @@ pub(crate) struct DeviceRow {
     /// until they let it back in, with their passkey alone, or remove it.
     pub(crate) suspended: bool,
     pub(crate) at: u64,
-    /// When it last connected, or was last connected. A device that is connected
-    /// is here now, whatever this says.
+    /// When it was last here, as far as the home wrote that down: as it was let
+    /// in, connected, got another certificate, opened a window or was last
+    /// connected. A device that is connected is here now, whatever this says.
     pub(crate) here_at: u64,
     /// What it ended by, where that is known and it is let in no more.
     pub(crate) ended_by: Option<EndedBy>,
@@ -336,6 +337,10 @@ pub(crate) struct LinkPeerRow {
     pub(crate) device: Option<Digest>,
     /// Whether a declared restore suspended it, with its device.
     pub(crate) suspended: bool,
+    /// Whether the computer whose installation it is was let in here, under this key
+    /// of its or another, and its person has not sent it away since
+    /// (`devices::end_places`).
+    pub(crate) was_let_in: bool,
     pub(crate) at: u64,
 }
 
@@ -740,8 +745,8 @@ pub(crate) struct AnswerRow {
     pub(crate) definition: Option<String>,
 }
 
-/// One decision of the Gate. It holds what was asked by its digest and its
-/// size, and never by its text. It has its caller's key as that was written,
+/// One decision of the Gate. What was asked is never in it, and its digest only
+/// where the call holds its key. It has its caller's key as that was written,
 /// so it is not one to print.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct DecisionRow {
@@ -756,12 +761,13 @@ pub(crate) struct DecisionRow {
     pub(crate) named: String,
     pub(crate) stream: bool,
     pub(crate) scope: Option<String>,
-    pub(crate) digest: Digest,
-    pub(crate) bytes: u64,
+    /// Of the arguments of a call that holds its key, which tells the same call
+    /// from another one under it, and is what says that it holds it: the call
+    /// was admitted, is made once, and did not end because its right had. Of
+    /// any other call nobody would read it, and it would say a short secret to
+    /// whoever tries until they have it.
+    pub(crate) digest: Option<Digest>,
     pub(crate) idem: Option<String>,
-    /// Whether the call holds its key: it was admitted, is made once, and
-    /// did not end because its right had.
-    pub(crate) keyed: bool,
     pub(crate) admitted: bool,
     /// Why it was refused, as JSON: by the Gate, or by its owner once it
     /// ended.
@@ -769,7 +775,6 @@ pub(crate) struct DecisionRow {
     pub(crate) at: u64,
     /// None while an admitted call has not ended.
     pub(crate) ended_at: Option<u64>,
-    pub(crate) answer_bytes: u64,
     /// What it came to, of one that was answered.
     pub(crate) came_to: Option<CameTo>,
     /// The scopes the answer was read from, as JSON: of a call that holds

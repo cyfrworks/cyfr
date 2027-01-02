@@ -43,7 +43,7 @@ fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
 /// What a person's Aqua itself is told, from `seed/`.
 const SOUL: &str = "aqua/aqua.md";
 /// The scroll that ships, from there.
-const SCROLL: &str = "entries/local/s/cyfr/1.2.6/";
+const SCROLL: &str = "entries/local/s/cyfr/1.2.8/";
 /// What of it is for people as well, who have operations no turn does.
 const GUIDE: &str = "skills/builder/references/reagent-guide.md";
 
@@ -316,7 +316,7 @@ async fn an_aqua_nobody_changed_is_offered_every_operation_it_is_told_of() {
         let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
         Crew::who(&rows, None)
     });
-    let may_use = who.await.unwrap().tools;
+    let may_use = who.await.unwrap().unwrap().tools;
     // Once each, and as many as one may be given at the most.
     assert_eq!(BTreeSet::from_iter(may_use.iter().cloned()), told);
     assert_eq!(may_use.len(), told.len());

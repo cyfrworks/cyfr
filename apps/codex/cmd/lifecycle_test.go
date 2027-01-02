@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -22,7 +23,9 @@ import (
 	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/repotest"
 	"github.com/cyfr/codex/internal/scaffold"
+	"github.com/cyfr/codex/internal/version"
 	"github.com/sigstore/sigstore-go/pkg/root"
+	"runtime"
 )
 
 // envFile is a dotenv file's lines as a test reads them: its values as
@@ -172,13 +175,13 @@ func withStackKeys(text string) (string, []envChange, error) {
 
 // newEnvFromTemplate is the .env the first run writes from the shipped template: the
 // keys minted, then the local head written.
-func newEnvFromTemplate(t *testing.T) (string, []envChange) {
+func newEnvFromTemplate(t *testing.T) string {
 	t.Helper()
-	text, changes, _, err := newEnv(writeTemp(t, ".env.example", readShippedTemplate(t)), "cyfr-0123456789ab", noDevices())
+	text, err := newEnv(writeTemp(t, ".env.example", readShippedTemplate(t)), "cyfr-0123456789ab", noDevices())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(text), changes
+	return string(text)
 }
 
 // writeTemp writes text to a file named name in a directory of the test's
@@ -315,24 +318,46 @@ func TestTheStackPullsTheLocusImageOnce(t *testing.T) {
 	}
 }
 
-// `cyfr up --force` lays the tarball's deploy files down again, the
+// `cyfr up --force` puts this release's deploy files in place of what is there, the
 // seccomp profiles among them as `cyfr update` refreshes them, so a forced
-// start never keeps a profile older than the images it pulls; a dev
-// build, whose tarball is a no-op, removes none.
-func TestForceRefetchesTheSeccompProfiles(t *testing.T) {
-	got := forceRefetched(true)
-	for _, want := range append([]string{"docker-compose.yml", "Caddyfile"}, scaffold.SeccompProfiles...) {
-		if !slices.Contains(got, want) {
-			t.Errorf("cyfr up --force re-fetches %v, which lacks %s", got, want)
+// start never keeps a profile older than the images it pulls. Each keeps whom it is open
+// to, one that was lost is there again, and .env and .env.example stay. A dev build, which
+// has none to lay down, changes none.
+func TestUpForceLaysTheReleasesFilesDown(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.answer("schema.out", "CYFR_SCHEMA="+schemaRelease+"\nCYFR_RELEASE="+testVersion+"\n")
+	ships := releaseFiles{".env.example": []byte("the release's\n")}
+	for _, name := range deployFiles {
+		ships[name] = []byte("# the release's " + name + "\n")
+		s.edit(name, "older\n")
+	}
+	ships[composeName] = s.compose
+	s.lose(caddyfile)
+	s.edit(".env.example", "mine\n")
+	env := read(t, ".env")
+	fetchScaffold = func(string) (scaffoldRelease, error) { return ships, nil }
+	s.edit(composeName, string(s.compose)+"# mine\n")
+	if err := os.Chmod(composeName, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	version.Version = "dev"
+	if err := forceDeployFiles(func([]byte) error { return errors.New("a development build has no images to pull") }); err != nil || read(t, scaffold.KeeperProfile) != "older\n" {
+		t.Errorf("a dev build answered %v, and left %q", err, read(t, scaffold.KeeperProfile))
+	}
+	version.Version = testVersion
+	if err := upForced(t); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range deployFiles {
+		if got := read(t, name); got != string(ships[name]) {
+			t.Errorf("%s holds %q, and the release ships %q", name, got, ships[name])
 		}
 	}
-	for _, kept := range []string{".env", ".env.example"} {
-		if slices.Contains(got, kept) {
-			t.Errorf("cyfr up --force re-fetches %s, which it must keep", kept)
-		}
+	if info, err := os.Stat(composeName); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("docker-compose.yml is open to others than it was: %v, %v", info.Mode(), err)
 	}
-	if dev := forceRefetched(false); len(dev) != 0 {
-		t.Errorf("a dev build's cyfr up --force removes %v, which its no-op tarball cannot replace", dev)
+	if got := read(t, ".env.example"); got != "mine\n" || !strings.Contains(read(t, ".env"), strings.TrimSpace(env)) {
+		t.Errorf(".env.example holds %q, and .env %q", got, read(t, ".env"))
 	}
 }
 
@@ -342,12 +367,12 @@ func TestForceRefetchesTheSeccompProfiles(t *testing.T) {
 func TestScaffoldDownloadFailure(t *testing.T) {
 	unverified := fmt.Errorf("checksums.txt for 1.2.3: %w: not signed by the release workflow", release.ErrUnverified)
 	err := scaffoldDownloadFailure("1.2.3", unverified, "cyfr up")
-	if !errors.Is(err, release.ErrUnverified) || !strings.Contains(err.Error(), "1.2.3") || !strings.Contains(err.Error(), "nothing was extracted") {
+	if !errors.Is(err, release.ErrUnverified) || !strings.Contains(err.Error(), "1.2.3") || !strings.Contains(err.Error(), "none was written") {
 		t.Errorf("the refusal is %v", err)
 	}
 
 	transport := errors.New("checksums.txt: download https://example.invalid/checksums.txt: HTTP 503")
-	want := "CYFR's files for release 1.2.3 could not be downloaded (checksums.txt: download https://example.invalid/checksums.txt: HTTP 503), so nothing was started. This is most often the network: check that this computer reaches github.com, then run `cyfr up` again"
+	want := "CYFR's files for release 1.2.3 could not be downloaded (checksums.txt: download https://example.invalid/checksums.txt: HTTP 503), so nothing was started. This is usually the network: check that this computer can reach github.com, then run `cyfr up` again"
 	if err := scaffoldDownloadFailure("1.2.3", transport, "cyfr up"); err == nil || err.Error() != want {
 		t.Errorf("a failed download ends with %v, want %q", err, want)
 	}
@@ -444,5 +469,33 @@ func TestTheFirstRunIgnoresTheSnapshots(t *testing.T) {
 		if !slices.Contains(lines, want) {
 			t.Errorf(".gitignore lacks %s:\n%s", want, got)
 		}
+	}
+}
+
+// A question that Enter does not answer, at the end of the input (Ctrl-D) or in
+// the middle of a line, or an interrupt ends, leaves what is said next on a line of
+// its own. Enter ends the line itself, and gives the answer or the one in brackets.
+func TestAQuestionWithoutAnAnswerEndsItsLine(t *testing.T) {
+	const asked = "Update your CYFR? (yes/no) [no]: "
+	for typed, want := range map[string][2]string{
+		"":      {"", asked + "\n"},
+		"ye":    {"", asked + "\n"},
+		"\n":    {"no", asked},
+		"yes\n": {"yes", asked},
+	} {
+		var out bytes.Buffer
+		answer, err := ask(t.Context(), bufio.NewReader(strings.NewReader(typed)), &out, "Update your CYFR? (yes/no)", "no")
+		if err != nil || answer != want[0] || out.String() != want[1] {
+			t.Errorf("%q answered %q (%v) and left %q, want %q and %q", typed, answer, err, out.String(), want[0], want[1])
+		}
+	}
+	in, began := blockAfter(t)
+	var out bytes.Buffer
+	err := interruptAt(t, began, func(ctx context.Context) error {
+		_, err := ask(ctx, bufio.NewReader(in), &out, "Update your CYFR? (yes/no)", "no")
+		return err
+	})
+	if !errors.Is(err, context.Canceled) || out.String() != asked+"\n" {
+		t.Errorf("an interrupt answered %v and left %q", err, out.String())
 	}
 }

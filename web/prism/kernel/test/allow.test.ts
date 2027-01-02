@@ -63,7 +63,7 @@ test("the application may name exactly what the catalog does not keep to the ker
       "vault.put",
     ],
   );
-  assert.equal(names.length, 159);
+  assert.equal(names.length, 163);
   for (const { name, stream, kernelOnly, http } of names) {
     assert.equal(stream ? may("streams", name) : may("operations", name), !kernelOnly, name);
     // Of those the application may name, the ones that no socket carries.
@@ -103,14 +103,17 @@ test("what the home takes at HTTP's door alone is on a list of its own among tho
 });
 
 test("every operation the catalog says is never replayed is sent once by the kernel", () => {
+  const never: string[] = [];
   for (const file of readdirSync(catalog)) {
     let name: string | undefined;
     for (const line of readFileSync(new URL(file, catalog), "utf8").split("\n")) {
       name = /^ {2}([a-z_]+\.[a-z_]+):$/.exec(line)?.[1] ?? name;
-      // And the application is forwarded none: its answer holds what is said once.
-      if (name && /^ {4}replay: never$/.test(line)) assert.ok(ONCE.has(name) && !may("operations", name), name);
+      if (name && /^ {4}replay: never$/.test(line)) never.push(name);
     }
   }
+  assert.deepEqual(never.toSorted(), [...ONCE].sort());
+  // The application is forwarded none whose answer holds what is said once. What is typed into a program is answered with nothing.
+  assert.deepEqual(never.filter((name) => may("operations", name)), ["program.input"]);
   // A pairing's code is drawn once.
   assert.ok(ONCE.has("channel.pair"));
 });

@@ -5,15 +5,16 @@
 // (`beside.mjs`). The session is locked by Windows, and opened by its person's
 // password at Windows' own lock.
 //
-// This machine has no Windows Hello and no PIN, by which the app asks whether
-// its person is there. So nothing is signed for here (there is no `isThere`),
-// and what that shows is a person's to press.
+// The app asks by Windows Hello whether its person is there. They set up a PIN
+// for it in Windows' own Settings, as anybody does, and sign by that. A Windows
+// Server offers none: nothing is signed for there (there is no `isThere`).
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { appendFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { OPEN_MS } from "../../web/prism/test/browser.mjs";
 import { until } from "./waits.mjs";
 import { run } from "../slice-proof/stack.mjs";
 import * as beside from "./beside.mjs";
@@ -25,6 +26,43 @@ const text = async (done) => (await done).stdout.toString().trim();
 const shell = (line) => text(run("pwsh", ["-NoProfile", "-NonInteractive", "-Command", line]));
 /** Has the rule `name` of `key` hold for this Windows. */
 const rules = (key, name) => run("reg", ["add", key, "/v", name, "/t", "REG_DWORD", "/d", 1, "/f"]);
+
+/** How long Narrator takes to begin. */
+const NARRATOR_MS = 8_000;
+
+/** Who shows Windows' settings, and who shows its question whether somebody is there. */
+const [SETTINGS, ASKS] = ["ApplicationFrameHost", "CredentialUIBroker"];
+
+/** Sets up a PIN in Windows' settings, and answers what its person does by it. */
+async function hello({ desk, hand, password }) {
+  const pin = String(randomInt(1e6)).padStart(6, "0");
+  await run("cmd", ["/c", "start", "", "ms-settings:signinoptions"], { stdio: "ignore" });
+  await hand("sees", SETTINGS, "Ways to sign in");
+  await hand("presses", SETTINGS, "text", "PIN (Windows Hello)");
+  await hand("presses", SETTINGS, "button", "Set up");
+  await hand("types", ASKS, "password text", "Password", password);
+  await hand("presses", ASKS, "button", "OK");
+  await hand("types", ASKS, "password text", "New PIN", pin);
+  await hand("types", ASKS, "password text", "Confirm PIN", pin);
+  await hand("presses", ASKS, "button", "OK");
+  await hand("sees", SETTINGS, "Change PIN");
+  await desk.picture("a-pin-is-set-up");
+  await hand("presses", SETTINGS, "button", "Close Settings");
+  const isAsked = async () => (await hand("shows", ASKS)) !== "";
+  return {
+    isAsked,
+    /** Calls the system's own question off. */
+    callsOff: () => hand("presses", ASKS, "button", "Cancel"),
+    /** Says to the system's own question that it is them. Windows takes a PIN with its last figure. */
+    async isThere() {
+      await until("the system's question", isAsked);
+      await wait(1000);
+      await desk.picture("is-it-you");
+      await hand("writes", pin);
+      await until("the end of the system's question", async () => !(await isAsked()));
+    },
+  };
+}
 
 const WINDOWS = {
   python: "python",
@@ -43,6 +81,8 @@ const WINDOWS = {
   },
   /** While it is locked, the screen is the system's alone, and there is nothing to have a picture of. */
   pictured: async (hand, file) => (await hand("locked")) || hand("picture", file),
+  /** The system's browser hands a second link to the app only where its person has pressed in it since. */
+  lets: (desk) => desk.presses("heading", "The account's page is open in another browser", "msedge"),
   /** The system's browser asks whether to open the app, and they say yes. */
   handsOver: (desk) => desk.presses("button", "Open", "msedge"),
   said: () => shell("Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-5) } -ErrorAction Ignore | Where-Object Message -Match 'prism|WebView2' | Select-Object -First 5 | Format-List TimeCreated, Message | Out-String").catch(String),
@@ -68,6 +108,13 @@ const WINDOWS = {
     const program = join(scratch, "hand", "hand.exe");
     const app = join(process.env.LOCALAPPDATA, "CYFR", "prism.exe");
     const isRunning = async () => (await text(run("tasklist", ["/fi", "imagename eq prism.exe", "/nh"]))).includes("prism.exe");
+    /** They go to the window of `program` by Alt and Tab, one window further each time: a single Tab goes back and forth between the last two. */
+    const goesTo = (program, tabs = 0) => until(`${program} in front`, async () => {
+      if ((await desk.before()).front.startsWith(`${program}:`)) return true;
+      await desk.keys(`alt${"+Tab".repeat(++tabs)}`);
+      await wait(500);
+      return false;
+    });
     const its = {
       isRunning,
       /** What stands behind the lock can be read there as ever. */
@@ -85,11 +132,61 @@ const WINDOWS = {
         await run(join(process.env.LOCALAPPDATA, "CYFR", "uninstall.exe"), ["/S"]);
         // It goes on by a copy of itself, and Windows' own list says when it is through.
         const listed = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CYFR";
-        const goesOn = async () => /\bUn_\w+\.exe/i.test(await text(run("tasklist", ["/nh"])));
+        const goesOn = async () => /^Un\.exe/im.test(await text(run("tasklist", ["/nh"])));
         await until("the app's removal", async () => (await run("reg", ["query", listed], { check: false })).code !== 0 && !(await goesOn()));
       },
-      /** Whatever starts it hands it what it writes to, and would wait for the app's end. */
-      opens: () => run("cmd", ["/c", "start", "", app], { stdio: "ignore" }),
+      /** By Windows' own line for what to open: what their press starts comes to the front. */
+      async opens() {
+        await desk.keys("win+r");
+        await hand("sees", "explorer", "Open:");
+        await hand("writes", app);
+        await desk.keys("Return");
+      },
+      /** By nobody's press, which Windows gives no front: they go to its window themselves, unless the screen is locked. Whatever starts it hands it what it writes to, and would wait for the app's end. */
+      async starts() {
+        await run("cmd", ["/c", "start", "", app], { stdio: "ignore" });
+        if (await hand("locked")) return;
+        await desk.presses("title bar", "CYFR");
+        await until("the app in front", async () => (await desk.before()).front.startsWith("prism:"));
+      },
+      closesWindow: () => desk.presses("button", "Close"),
+      goesToApp: () => goesTo("prism"),
+      goesToBrowser: () => goesTo("msedge"),
+      /** They have Narrator on, go to the key of a card that is called `label` by Tab, and press it by Return. */
+      async allowsByNarrator(label) {
+        // It begins with a window of its own else, which says what it is.
+        await run("reg", ["add", "HKCU\\Software\\Microsoft\\Narrator\\NarratorHome", "/v", "AutoStart", "/t", "REG_DWORD", "/d", 0, "/f"]);
+        await run("cmd", ["/c", "start", "", join(process.env.SystemRoot, "System32", "Narrator.exe")], { stdio: "ignore" });
+        try {
+          await until("Narrator", () => hand("is read"), OPEN_MS);
+          // It takes the keys a while after it says that it is there, and what is new of it may be said before them first.
+          await wait(NARRATOR_MS);
+          if ((await hand("shows", "ShellHost")).includes("Narrator updates")) await hand("presses", "ShellHost", "button", "Close");
+          await goesTo("prism");
+          await until(`the keyboard at "${label}"`, async () => {
+            if ((await hand("focused")) === label) return true;
+            await desk.keys("Tab");
+            await wait(500);
+            return false;
+          });
+          await wait(1000);
+          await desk.picture("narrator-at-it");
+          await desk.keys("Return");
+          await until("the end of what asked", async () => !(await desk.shows()).split("\n").includes(`button: ${label}`));
+        } finally {
+          await run("taskkill", ["/f", "/im", "Narrator.exe"], { check: false });
+        }
+      },
+      /** They put its window away, and close it in the taskbar. */
+      async quitsFromAway() {
+        await desk.presses("button", "Minimize");
+        await wait(1000);
+        await hand("closes", "prism");
+      },
+      async ticks(entry) {
+        await desk.presses("menu", "CYFR");
+        await desk.presses("menu item", entry);
+      },
       /** By its window's own button. An app that was opened under the lock takes their first press as what brings it to them, and they press again. */
       async closes() {
         for (let presses = 1; ; presses++) {
@@ -109,7 +206,7 @@ const WINDOWS = {
       },
       /** They open the list of licences from the app's menu, in what their Windows opens a text with, and close that. */
       async opensLicences() {
-        await desk.presses("menu item", "CYFR");
+        await desk.presses("menu", "CYFR");
         await desk.presses("menu item", "Licences");
         await desk.sees("licences.txt", "notepad");
         await desk.picture("licences");
@@ -135,9 +232,15 @@ const WINDOWS = {
     // time they do.
     await its.locks();
     await its.unlocks();
-    // Nothing of Windows' own stays open over the desktop, such as its menu.
+    // Nothing of Windows' own stays open over the desktop or comes up there, such
+    // as its menu, what it says on arm64 of its paging file, and the first
+    // greeting of its OneDrive, nor the window that GitHub's agent writes to.
     await hand("keys", "Escape");
-    return its;
+    await run("taskkill", ["/f", "/im", "SystemPropertiesPerformance.exe"], { check: false });
+    await run("taskkill", ["/f", "/im", "OneDrive.exe"], { check: false });
+    await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", "(New-Object -ComObject Shell.Application).MinimizeAll()"]);
+    const kind = await shell("(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion').InstallationType");
+    return Object.assign(its, kind === "Server" ? {} : await hello({ desk, hand, password }));
   },
 };
 

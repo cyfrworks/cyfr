@@ -218,6 +218,8 @@ export class Page {
     this.#leaves();
   }
   #leaves(): void {
+    // A browser gives the keyboard of what goes to nothing.
+    if (this.contains(globalThis.document?.activeElement as unknown as Page)) Object.assign(document, { activeElement: document.body });
     this.parentElement = undefined;
     this.#isOut = true;
   }
@@ -245,31 +247,31 @@ export class Page {
   tagged(...tags: string[]): Page[] {
     return this.all.filter(({ tagName }) => tags.includes(tagName));
   }
-  /** Those under this one that `selector` names: tags and classes, each within the one before. */
+  /** Those under this one that `selector` names: tags, classes and ids, each within the one before. */
   querySelectorAll(selector: string): Page[] {
     let found: Page[] = [this];
-    for (const one of selector.split(" ")) found = found.flatMap((within) => (one.startsWith(".") ? within.classed(one.slice(1)) : within.tagged(one)));
+    for (const one of selector.split(" ")) found = found.flatMap((within) => (one.startsWith(".") ? within.classed(one.slice(1)) : one.startsWith("#") ? within.all.filter(({ id }) => id === one.slice(1)) : within.tagged(one)));
     return found;
   }
   querySelector(selector: string): Page | null {
     return this.querySelectorAll(selector)[0] ?? null;
   }
-  /** Whether this one, or one it is in, has any of the classes in `selector`. */
+  /** This one, or the next it is in, that has any of the classes in `selector`, or is called by any of its tags. */
   closest(selector: string): Page | null {
-    const names = selector.split(",").map((one) => one.trim().slice(1));
-    return names.some((name) => this.classList.contains(name)) ? this : (this.parentElement?.closest(selector) ?? null);
+    const names = selector.split(",").map((one) => one.trim());
+    return names.some((name) => (name.startsWith(".") ? this.classList.contains(name.slice(1)) : this.tagName === name)) ? this : (this.parentElement?.closest(selector) ?? null);
   }
   classed(name: string): Page[] {
     return this.all.filter((element) => element.classList.contains(name));
   }
-  /** What a button says that it does: what it asks, for as long as it does. */
+  /** What a button says that it does: what it asks, for as long as it does. One that is a picture, with no label and no words, is called by its title. */
   get says(): string {
-    return this.getAttribute("aria-label") ?? this.textContent;
+    return this.getAttribute("aria-label") ?? (this.textContent || (this.getAttribute("title") ?? ""));
   }
   /** The first button whose words or name are `label`. */
   button(label: string): Page {
-    const found = this.tagged("button").find((made) => made.textContent === label || made.getAttribute("aria-label") === label);
-    if (!found) throw new Error(`no button "${label}" among ${this.tagged("button").map((made) => made.textContent || made.getAttribute("aria-label")).join(" | ")}`);
+    const found = this.tagged("button").find((made) => made.textContent === label || made.says === label);
+    if (!found) throw new Error(`no button "${label}" among ${this.tagged("button").map((made) => made.textContent || made.says).join(" | ")}`);
     return found;
   }
 
@@ -280,9 +282,9 @@ export class Page {
     this.#listeners.set(type, (this.#listeners.get(type) ?? []).filter((held) => held !== run));
   }
   dispatch(type: string, more: object = {}): void {
-    // What is filled in or pressed is heard of by all it is in.
-    const heard = type === "input" || type === "change" || type === "click";
-    for (let one: Page | undefined = this; one; one = heard ? one.parentElement : undefined) for (const run of one.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
+    // What is filled in or pressed, or has the keyboard, is heard of by all it is in, and by the document last.
+    const heard = ["input", "change", "click", "focusin", "focusout"].includes(type);
+    for (let one: Page | undefined = this; one; one = heard ? (one.parentElement ?? (one === (document.body as unknown) ? itself : undefined)) : undefined) for (const run of one.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
   }
   click(): void {
     if (this.disabled || this.#isStill) return;
@@ -295,10 +297,28 @@ export class Page {
     this.dispatch(event.type);
   }
   focus(): void {
+    const had = document.activeElement as unknown as Page | null;
+    if (had === this) return;
+    // What has the keyboard no more has lost it by the time that it is told so.
+    Object.assign(document, { activeElement: document.body });
+    had?.dispatch?.("focusout", { relatedTarget: this });
     Object.assign(document, { activeElement: this });
+    this.dispatch("focusin");
+  }
+  checkVisibility(): boolean {
+    return this.isConnected && !this.hidden && (this.parentElement?.checkVisibility() ?? true);
   }
   scrollIntoView(): void {}
   showPopover(): void {}
+  /** A dialog is open until it is closed, and says so then. */
+  showModal(): void {
+    this.open = true;
+  }
+  close(): void {
+    if (!this.open) return;
+    this.open = false;
+    queueMicrotask(() => this.dispatch("close"));
+  }
   scrollBy(_: number, by: number): void {
     this.scrollTop += by;
   }
@@ -315,6 +335,9 @@ export class Page {
   }
 }
 
+/** The document there is, which hears of what its body is told of. */
+let itself: Page | undefined;
+
 /** What waits for the screen to be drawn next. */
 let frames: ((at: number) => void)[] = [];
 /** The screen is drawn: what waited for it runs. It is drawn by itself a moment after something waits. */
@@ -324,9 +347,23 @@ export function painted(): void {
   for (const run of due) run(performance.now());
 }
 
+/** `element` is scrolled, and the screen is drawn of it. Nothing of it is measured as that is told: WebKit would hold no line in it from then on. */
+export function scrolled(element: Page): void {
+  const own = ["scrollTop", "scrollHeight", "clientHeight"].map((name) => [name, Object.getOwnPropertyDescriptor(element, name)] as const);
+  let measured: string | undefined;
+  for (const [name, is] of own) {
+    Object.defineProperty(element, name, { configurable: true, get: () => ((measured ??= name), is?.get ? is.get.call(element) : is?.value), set: (to) => (is?.set ? is.set.call(element, to) : is && (is.value = to)) });
+  }
+  element.dispatch("scroll");
+  for (const [name, is] of own) is ? Object.defineProperty(element, name, is) : delete (element as unknown as Record<string, unknown>)[name];
+  if (measured) throw new Error(`its ${measured} is read as its scroll is told`);
+  painted();
+}
+
 /** Makes `document` one of these, in a window that is listened to as one of them is, and returns its body. */
 export function page(): Page {
-  const [body, defaultView, itself] = [new Page("body"), new Page("window"), new Page("document")];
+  const [body, defaultView] = [new Page("body"), new Page("window")];
+  itself = new Page("document");
   Object.assign(globalThis, {
     innerWidth: 1280,
     innerHeight: 800,
@@ -350,6 +387,11 @@ export function page(): Page {
       }
       disconnect(): void {}
     },
+    // Nothing tells of what a page changes in itself: a test says what happens to the window.
+    MutationObserver: class {
+      observe(): void {}
+      disconnect(): void {}
+    },
     addEventListener: defaultView.addEventListener.bind(defaultView),
     removeEventListener: defaultView.removeEventListener.bind(defaultView),
     document: { body, defaultView, documentElement: new Page("html"), activeElement: body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag), addEventListener: itself.addEventListener.bind(itself), removeEventListener: itself.removeEventListener.bind(itself), visibilityState: "visible", hasFocus: () => inFront },
@@ -364,6 +406,18 @@ export function comesToFront(is: boolean): void {
   inFront = is;
   happens(is ? "focus" : "blur");
 }
+
+/** The kernel takes the focus from the page, as for a card, and the page's browser forgets what had it. WebKit tells of that `after` the page lost it, and the others before. */
+export function isTaken(after = false): void {
+  const had = document.activeElement as unknown as Page;
+  Object.assign(document, { activeElement: document.body });
+  if (after) comesToFront(false);
+  had.dispatch("focusout");
+  if (!after) comesToFront(false);
+}
+
+/** Something happens on the document itself: a press, or a key. */
+export const happensOn = (type: string, more: object = {}): void => itself?.dispatch(type, more);
 
 /** Something happens to the window: it is made another size, or a key is pressed. */
 export const happens = (type: string, more: object = {}): void => (document.defaultView as unknown as Page).dispatch(type, more);

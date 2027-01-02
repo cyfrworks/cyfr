@@ -102,9 +102,15 @@ pub enum Type {
         min: u64,
         max: u64,
         rust: Option<String>,
+        /// Whether it is bytes, written in base64url.
+        is_base64url: bool,
         examples: Vec<String>,
     },
-    Enum(Vec<String>),
+    Enum {
+        values: Vec<String>,
+        /// What a person is shown for each of them, where one may be shown any.
+        words: BTreeMap<String, String>,
+    },
     Integer {
         min: i64,
         max: i64,
@@ -266,7 +272,7 @@ fn cases(value: &Value) -> Vec<Case> {
     cases.map(case).collect()
 }
 
-/// The label of each name in `labels`.
+/// What each name in `labels` is called to a person.
 fn labelled(labels: &Value) -> BTreeMap<String, String> {
     members(labels)
         .filter_map(|(name, label)| Some((name.clone(), label.as_str()?.to_owned())))
@@ -328,10 +334,50 @@ impl Family {
             }
             Type::Ref(_)
             | Type::Text { .. }
-            | Type::Enum(_)
+            | Type::Enum { .. }
             | Type::Integer { .. }
             | Type::Boolean
             | Type::List { .. } => {}
+        }
+    }
+
+    /// The path of every value of an enumeration that a person is shown of a call
+    /// of `op`, with the words for each that it may be: of an argument that has a
+    /// label, or of what one holds, in a list too. A type of Prima's has its own.
+    pub fn worded<'a>(&'a self, op: &'a Operation) -> Vec<(String, &'a BTreeMap<String, String>)> {
+        let mut found = Vec::new();
+        let labelled = op.args.fields.iter();
+        for field in labelled.filter(|field| op.words.labels.contains_key(&field.name)) {
+            self.finds_worded(&field.name, &field.kind, &mut found);
+        }
+        found
+    }
+
+    fn finds_worded<'a>(
+        &'a self,
+        path: &str,
+        kind: &'a Type,
+        found: &mut Vec<(String, &'a BTreeMap<String, String>)>,
+    ) {
+        match self.resolved(kind) {
+            Type::Enum { words, .. } => found.push((path.to_owned(), words)),
+            Type::Object(object) if object.rust.is_none() => {
+                for field in &object.fields {
+                    self.finds_worded(&format!("{path}.{}", field.name), &field.kind, found);
+                }
+            }
+            Type::OneOf(cases) => {
+                for (name, kind) in cases {
+                    self.finds_worded(&format!("{path}.{name}"), kind, found);
+                }
+            }
+            Type::List { items, .. } => self.finds_worded(path, items, found),
+            Type::Ref(_)
+            | Type::Text { .. }
+            | Type::Object(_)
+            | Type::Integer { .. }
+            | Type::Boolean
+            | Type::Document { .. } => {}
         }
     }
 
@@ -485,11 +531,15 @@ impl Type {
                 example: value["examples"][0].as_i64(),
             },
             Some("boolean") => Self::Boolean,
-            Some("string") if value.get("enum").is_some() => Self::Enum(texts(&value["enum"])),
+            Some("string") if value.get("enum").is_some() => Self::Enum {
+                values: texts(&value["enum"]),
+                words: labelled(&value["x-words"]),
+            },
             Some("string") => Self::Text {
                 min: value["minLength"].as_u64().unwrap_or(0),
                 max: value["maxLength"].as_u64().unwrap_or(0),
                 rust: value["x-rust"].as_str().map(str::to_owned),
+                is_base64url: value["contentEncoding"] == "base64url",
                 examples: texts(&value["examples"]),
             },
             other => unreachable!("the schema has no type {other:?}"),
@@ -504,7 +554,7 @@ impl Type {
             Self::List { items, .. } => items.refs(),
             Self::OneOf(cases) => cases.iter().flat_map(|(_, kind)| kind.refs()).collect(),
             Self::Text { .. }
-            | Self::Enum(_)
+            | Self::Enum { .. }
             | Self::Integer { .. }
             | Self::Boolean
             | Self::Document { .. } => Vec::new(),

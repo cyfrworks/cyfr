@@ -25,6 +25,9 @@ function storage() {
   }
 }
 
+let asks = false
+const stays = (event) => event.preventDefault()
+
 const env = {
   origin: window.location.origin,
   location: window.location,
@@ -38,17 +41,26 @@ const env = {
   // loaded again it is the page of its new address.
   readdress: (address) => window.history.replaceState(null, "", address),
   print: () => window.print(),
+  after: (ms, does) => window.setTimeout(does, ms),
   // The page is left, though a browser may show it again as it was.
-  leaving: (does) => window.addEventListener("pagehide", does)
+  leaving: (does) => window.addEventListener("pagehide", does),
+  // Whether the browser asks its person before it leaves the page.
+  asksToLeave(does) {
+    asks = does
+    window[does ? "addEventListener" : "removeEventListener"]("beforeunload", stays)
+  },
+  // A page that was left is loaded anew where the browser shows it again as it was.
+  anewAfter: () => window.addEventListener("pageshow", ({persisted}) => persisted && window.location.reload(), {once: true})
 }
 
 // A page reads its address once, as it loads, and what it shows and its
 // buttons act on is that address's alone: the key that is let in above all.
 // So when the address changes in place (another link
 // opened in this tab, or Back), the page shows nothing more, ends what it
-// was doing and loads again.
+// was doing and loads again. Where its person is asked before it is left, it
+// stays in sight: they may stay, and go on with what it says it is for.
 window.addEventListener("hashchange", () => {
-  document.body.hidden = true
+  document.body.hidden = !asks
   window.location.reload()
 })
 

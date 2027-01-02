@@ -32,10 +32,10 @@ func olderFolder(t *testing.T) *updateScenario {
 	s := newFirstRunScenario(t)
 	template, own := readShippedTemplate(t), switched(shippedCompose(t))
 	fetchScaffold = func(string) (scaffoldRelease, error) {
-		return releaseFiles{"docker-compose.yml": own, ".env.example": []byte(template), scaffold.KeeperProfile: []byte("{}")}, nil
+		return releaseFiles{"docker-compose.yml": own, ".env.example": []byte(template), scaffold.KeeperProfile: []byte("{}")}.whole(), nil
 	}
 	s.edit(".env.example", string(template))
-	env, _, _, err := newEnv(".env.example", "cyfr-0123456789ab", noDevices())
+	env, err := newEnv(".env.example", "cyfr-0123456789ab", noDevices())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,15 +82,21 @@ func upHere(t *testing.T) error {
 	return err
 }
 
-const otherSchemaBuilt = "This CYFR's database was built from schema a0a0a0a0a0a0…, and release 0.9.0 runs only on a database built from schema 5e5e5e5e5e5e…: there is no upgrade path between them, so nothing was stopped or changed.\n" +
-	"This CYFR works as it did. To keep it, put its own cyfr back: run 'cyfr update --version 0.8.0'"
-
-const filesFirst = "The files in it are on its Files page: download the ones you want before you start over.\n"
+// otherSchemaBuilt is how this cyfr refuses a CYFR of release 0.8.0, as far as the
+// command that puts its own cyfr back, and otherFiles the same where
+// docker-compose.yml names another release than runs; startsOver is what it says last.
+const (
+	otherSchemaBuilt = "Release 0.9.0 cannot use your CYFR's database, so nothing was stopped or changed.\nNothing in your CYFR has changed, and it can stay on release 0.8.0: you do not have to do anything. Your cyfr command is from another release. To switch back to your CYFR's release of the cyfr command, run 'cyfr update --version 0.8.0'"
+	otherFiles       = otherSchemaBuilt + ", then 'cyfr up --force', which replaces docker-compose.yml and Caddyfile with that release's. Copy any edits of yours first"
+	startsOver       = `Starting over on release 0.9.0 deletes everything in your CYFR, including invited members' private threads and files. Before you start over:
+- While CYFR runs, everyone can download their own files, on their Files page. Threads cannot be downloaded.
+- If you might want to go back, run 'cyfr backup', then move backups/ out of CYFR's folder: everything in that folder is deleted. A backup restores the release it was made on, not a newer one.
+Then run 'cyfr uninstall' and the commands it prints for CYFR's folder and its volumes, and install release 0.9.0 with: curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | CYFR_VERSION=0.9.0 sh`
+)
 
 // upForced is cyfr up --force in CYFR's folder.
 func upForced(t *testing.T) error {
 	t.Helper()
-	t.Cleanup(func() { _ = upCmd.Flags().Set("force", "false") })
 	_, err := runCommand(t, t.Context(), "up", "--force", "--no-pull")
 	return err
 }
@@ -101,9 +107,9 @@ func upForced(t *testing.T) error {
 // --force, which the refusal says, and that works.
 func TestUpForceRefusesARunningCYFRAnotherSchemaBuilt(t *testing.T) {
 	for name, c := range map[string]struct{ compose, says string }{
-		"its own file":                       {composeOf("0.8.0", digestOld, shippedCompose(t)), otherSchemaBuilt + ".\n" + filesFirst + "To start over on release 0.9.0"},
-		"this release's file":                {composeOf(testVersion, digestCyfr, shippedCompose(t)), otherSchemaBuilt + ", then 'cyfr up --force'.\n" + filesFirst + "To start over on release 0.9.0"},
-		"this release's tag, another digest": {composeOf(testVersion, digestOld, shippedCompose(t)), otherSchemaBuilt + ", then 'cyfr up --force'.\n" + filesFirst + "To start over on release 0.9.0"},
+		"its own file":                       {composeOf("0.8.0", digestOld, shippedCompose(t)), otherSchemaBuilt + ".\n" + startsOver},
+		"this release's file":                {composeOf(testVersion, digestCyfr, shippedCompose(t)), otherFiles + ".\n" + startsOver},
+		"this release's tag, another digest": {composeOf(testVersion, digestOld, shippedCompose(t)), otherFiles + ".\n" + startsOver},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := olderFolder(t)
@@ -115,7 +121,7 @@ func TestUpForceRefusesARunningCYFRAnotherSchemaBuilt(t *testing.T) {
 			version.Version = "0.8.0"
 			older := composeOf("0.8.0", digestOld, shippedCompose(t))
 			fetchScaffold = func(string) (scaffoldRelease, error) {
-				return releaseFiles{"docker-compose.yml": []byte(older)}, nil
+				return releaseFiles{"docker-compose.yml": []byte(older)}.whole(), nil
 			}
 			fetchManifest = func(_ context.Context, v string) (*release.Manifest, error) {
 				return &release.Manifest{Version: v, Images: testImages, SchemaFingerprint: schemaOther}, nil
@@ -179,16 +185,16 @@ func TestUpForceOfItsOwnSchemaGoesOn(t *testing.T) {
 			version.Version = "dev"
 			s.edit("docker-compose.yml", string(shippedCompose(s.t)))
 			s.answer("schema.exit", "1")
-			fetchScaffold = func(string) (scaffoldRelease, error) { return releaseFiles{}, nil }
+			fetchScaffold = func(string) (scaffoldRelease, error) { return releaseFiles{}.whole(), nil }
 		}},
-		{"Docker does not answer", "cyfr up --force could not read which schema this CYFR's database was built from (docker ps failed: exit status 1: Cannot connect to the Docker daemon", func(s *updateScenario) {
+		{"Docker does not answer", "cyfr up --force could not tell whether release 0.9.0 can use your CYFR's database (docker ps failed: exit status 1: Cannot connect to the Docker daemon", func(s *updateScenario) {
 			s.answer("cyfrps.exit", "1")
 			s.answer("cyfrps.err", noDaemon)
 		}},
-		{"a schema that does not read", "cyfr up --force could not read which schema this CYFR's database was built from (0 lines starting CYFR_SCHEMA=, want one), and release 0.9.0 runs only on a database built from its own schema; nothing was stopped or changed. Fix the cause and run 'cyfr up --force' again", func(s *updateScenario) {
+		{"a schema that does not read", "cyfr up --force could not tell whether release 0.9.0 can use your CYFR's database (0 lines begin with CYFR_SCHEMA=, instead of one); nothing was stopped or changed. Fix the cause and run 'cyfr up --force' again", func(s *updateScenario) {
 			s.answer("schema.out", "booting\n")
 		}},
-		{"no manifest", "cyfr up --force needs network access to release 0.9.0's manifest: offline; nothing was changed", func(*updateScenario) {
+		{"no manifest", "cyfr up --force could not download release 0.9.0's signed manifest: offline; nothing was changed", func(*updateScenario) {
 			fetchManifest = func(context.Context, string) (*release.Manifest, error) { return nil, errors.New("offline") }
 		}},
 	} {

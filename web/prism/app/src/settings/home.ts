@@ -6,6 +6,7 @@
 import { button, el } from "../dom.ts";
 import type { Decision } from "../gen/decision.ts";
 import { type Ground, Missing, type Page, bytes, facts, part, pill, row, when } from "../parts.ts";
+import { RUNS } from "../../../shared/src/runs.ts";
 import type { Me } from "../people.ts";
 import { type Drawn, type Viewer, viewed } from "./viewer.ts";
 
@@ -18,14 +19,14 @@ const CAME_TO = {
   failed: ["Failed", "bad"],
   refused: ["Refused", "bad"],
   unsigned: ["Asked you to sign"],
-  unknown: ["Not known", "warn"],
+  unknown: ["Unknown", "warn"],
 } as const satisfies Record<Decision["came_to"], readonly [string, ("warn" | "bad")?]>;
 const BY = { person: "You", standing: "A chat", run: "A run", turn: "Your Aqua" } as const satisfies Record<Decision["actor"], string>;
 
 function decision({ title, actor, came_to, why, at, more, ended_at }: Decision): HTMLElement {
   const [came, tone] = CAME_TO[came_to];
   const said = [BY[actor], when(at), more && `and ${more.toLocaleString()} more until ${when(ended_at ?? at)}`, came_to !== "unsigned" && why];
-  return row(title ?? "Something this CYFR does not know", el("div", { class: "setting-meta" }, pill(came, tone), said.filter(Boolean).join(" · ")));
+  return row(title ?? "Something else", el("div", { class: "setting-meta" }, pill(came, tone), said.filter(Boolean).join(" · ")));
 }
 
 /** What a person keeps is counted in bytes, and said and typed in gigabytes: by their digits, since no number of a browser's holds every one of them. */
@@ -37,9 +38,9 @@ const gigabytes = (bytes: number): string => {
 function bytesOf(typed: string): number {
   const [, whole = "", rest = ""] = /^(\d*)\.?(\d*)$/.exec(typed) ?? [];
   const kept = rest.replace(/0+$/, "");
-  if (whole + rest === "" || kept.length > DIGITS) throw new Missing("Say how many gigabytes in digits, with nine at the most behind the point.");
+  if (whole + rest === "" || kept.length > DIGITS) throw new Missing("Enter gigabytes as a number, with at most nine digits after the point.");
   const bytes = Number(whole + kept.padEnd(DIGITS, "0"));
-  if (!Number.isSafeInteger(bytes)) throw new Missing("That is more gigabytes than can be said here. Leave it empty for no limit.");
+  if (!Number.isSafeInteger(bytes)) throw new Missing("That is too many gigabytes. Leave it empty for no limit.");
   return bytes;
 }
 
@@ -47,11 +48,11 @@ function bytesOf(typed: string): number {
 function limits({ kernel }: Ground, page: Page): HTMLElement {
   // Said only where there is a limit to be over.
   const over = el("p", { class: "quiet", hidden: "" }, "When you keep more than your limit, your oldest finished runs are deleted to make room.");
-  const loading = el("p", { class: "loading", role: "status" }, "Reading limits…");
+  const loading = el("p", { class: "loading", role: "status" }, "Loading limits…");
   const caps = el("div", {}, loading);
-  const names = { athanor_bytes: "Gigabytes a person may keep", pairs_per_person: "People one person may talk with alone", seats_per_thread: "People in one shared thread", shared_threads_made: "Shared threads one person may make" };
+  const names = { athanor_bytes: "Storage for each person, in GB", pairs_per_person: "One-to-one threads for each person", seats_per_thread: "People in one shared thread", shared_threads_made: "Shared threads each person may start" };
   const read = async () => {
-    const answer = await page.does(() => kernel.call("settings.get", {}), "The limits for this CYFR could not be read.", (sentence) => sentence !== "" && caps.replaceChildren(el("p", { class: "trouble", role: "alert" }, sentence)));
+    const answer = await page.does(() => kernel.call("settings.get", {}), "The limits couldn’t be read.", (sentence) => sentence !== "" && caps.replaceChildren(el("p", { class: "trouble", role: "alert" }, sentence)));
     if (!answer) return;
     const { caps: held, revision } = answer.settings;
     const { athanor_bytes: most } = held;
@@ -77,29 +78,29 @@ function limits({ kernel }: Ground, page: Page): HTMLElement {
 
 /** Which ways lead to a CYFR, as its home tells whoever administers it. They are read here, and changed on the server alone: whoever got hold of an administrator's session could otherwise open the CYFR to the world. */
 function reached({ kernel }: Ground, page: Page): HTMLElement {
-  const ways = el("div", {}, el("p", { class: "loading", role: "status" }, "Reading how this CYFR is reached…"));
-  const way = (label: string, on: boolean, says: string) => row(label, el("div", { class: "setting-meta" }, pill(on ? "On" : "Off", on ? "good" : undefined), on && says));
-  void page.does(() => kernel.call("settings.ways", {}), "How this CYFR is reached could not be read.", (sentence) => sentence !== "" && ways.replaceChildren(el("p", { class: "trouble", role: "alert" }, sentence))).then((answer) => {
+  const ways = el("div", {}, el("p", { class: "loading", role: "status" }, "Loading…"));
+  const way = (label: string, on: boolean, says: string) => row(label, el("div", { class: "setting-meta" }, pill(on ? "Turned on" : "Turned off"), on && says));
+  void page.does(() => kernel.call("settings.ways", {}), "How this CYFR is reached couldn’t be read.", (sentence) => sentence !== "" && ways.replaceChildren(el("p", { class: "trouble", role: "alert" }, sentence))).then((answer) => {
     if (!answer) return;
     const { app, browser, network } = answer.ways;
     const at = browser ?? network;
     ways.replaceChildren(el("div", { class: "rows" },
-      way("The CYFR app, by a private link", app, "Only people who are let in get through."),
-      way(at === undefined ? "A browser" : `A browser, at ${URL.canParse(at) ? new URL(at).host : at}`, at !== undefined, browser !== undefined ? "Anyone can open the page. Only people who are let in can sign in." : "Only people in the Tailscale network this CYFR is in can open the page."),
+      way("The CYFR app, by a private link", app, "Open to members and people who were invited."),
+      way(at === undefined ? "A browser on another device" : `A browser, at ${URL.canParse(at) ? new URL(at).host : at}`, at !== undefined, browser !== undefined ? "Open to anyone. Only members can sign in." : "Open to people in this CYFR’s Tailscale network."),
     ));
   });
-  return part("How this CYFR is reached", ways, el("p", { class: "quiet" }, "This is changed on the computer CYFR runs on, with ", el("code", {}, "cyfr access"), "."));
+  return part("How this CYFR is reached", ways, el("p", { class: "quiet" }, "To change this, run ", el("code", {}, "cyfr access"), " on the computer CYFR runs on."));
 }
 
 /** How a person's place here stands, in words. */
-const STANDS = { live: "active", archived: "put away", purging: "being erased" } as const;
+const STANDS = { live: "Active", archived: "Archived", purging: "Being erased" } as const satisfies Record<Me["state"], string>;
 
 /** How `me` stands here, and an administrator how the CYFR is reached and what everybody is held to. */
 function standing(ground: Ground, page: Page, me: Me): Drawn {
   const { people } = ground;
   const called = el("p", { class: "quiet" });
-  people.says(called, () => void (called.textContent = people.mine === undefined ? "This CYFR has no name for you yet. Others here see you as someone without one." : `Others here see you as ${people.mine}.`));
-  const yours = part("Your standing", called, facts({ "You administer this CYFR": me.administrator ? "Yes" : "No", "Kept here for you": bytes(me.bytes), "Your standing here": STANDS[me.state] }));
+  people.says(called, () => void (called.textContent = people.mine === undefined ? "You have no name here yet." : `Others here see you as ${people.mine}.`));
+  const yours = part("Your account", called, facts({ Administrator: me.administrator ? "Yes" : "No", "Storage used": bytes(me.bytes), Status: STANDS[me.state] }), el("p", { class: "quiet" }, RUNS));
   return { parts: [yours, me.administrator && reached(ground, page), me.administrator && limits(ground, page)] };
 }
 
@@ -107,10 +108,7 @@ export function home(ground: Ground, page: Page, viewer: Viewer): void {
   page.shows = true;
   const { kernel, people } = ground;
   const stands = viewed(page, viewer, (me) => standing(ground, page, me));
-  const others = page.list(async () => ({ items: (await people.others())() }), ([person], __, called) => row(called, false, button("Begin a thread", async () => {
-    const answer = await page.does(() => kernel.call("shared_thread.pair", { person }), "That thread could not be begun.");
-    if (answer) ground.go({ page: "thread", thread: answer.paired.thread });
-  })), "Nobody else is here.", (one) => one);
+  const others = page.list(async () => ({ items: (await people.others())() }), ([person], __, called) => row(called, false, button("New thread", () => page.does(() => ground.writes(person), "That thread couldn’t be opened."))), "Nobody else is here.", (one) => one);
   // Whoever comes, goes or is called something else is so in the list too.
   people.says(others.element, () => void others.again());
   const decisions = page.list(
@@ -124,7 +122,7 @@ export function home(ground: Ground, page: Page, viewer: Viewer): void {
       }
     },
     decision,
-    "No decisions have been recorded.",
+    "No activity yet.",
   );
-  page.add(stands.element, part("Who else is here", others.element), part("Decisions", el("p", { class: "quiet" }, "What was asked of this CYFR as you, and what came of it. Which file, person or page it was about is not kept here."), decisions.element));
+  page.add(stands.element, part("Who else is here", others.element), part("Activity", el("p", { class: "quiet" }, "Which file, person or page it was about isn’t kept here."), decisions.element));
 }

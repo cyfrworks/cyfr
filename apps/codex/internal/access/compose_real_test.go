@@ -422,7 +422,7 @@ func TestRealComposeSelectsTheStacksOwnProfiles(t *testing.T) {
 	}
 	other := h
 	other.Profiles = []string{"domain"}
-	if _, err := e.ComposeArgs(bg, other, "ps"); err == nil || !strings.Contains(err.Error(), "starts cyfr reached as") {
+	if _, err := e.ComposeArgs(bg, other, "ps"); err == nil || !strings.Contains(err.Error(), "would start CYFR reached as") {
 		t.Fatalf("a head of none naming the domain profile answered %v", err)
 	}
 }
@@ -575,9 +575,9 @@ func TestRealComposeDiagnosticsCarryNoEnvValue(t *testing.T) {
 	requireCompose(t)
 	const secret = "sentinel-secret-from-env"
 	for name, c := range map[string]struct{ env, override, says string }{
-		"unterminated quote": {env: "DATABASE_URL=\"postgres://alice:" + secret + "@localhost/db\n", says: "Line {line} of `.env` does not read as Docker Compose reads it"},
-		"no separator":       {env: "DATABASE_URL postgres://alice:" + secret + "@localhost/db\n", says: "Line {line} of `.env` does not read as Docker Compose reads it"},
-		"bad name":           {env: "BROKEN! " + secret + " =value\n", says: "Line {line} of `.env` does not read as Docker Compose reads it"},
+		"unterminated quote": {env: "DATABASE_URL=\"postgres://alice:" + secret + "@localhost/db\n", says: "Line {line} of `.env` is not written as Docker Compose needs it"},
+		"no separator":       {env: "DATABASE_URL postgres://alice:" + secret + "@localhost/db\n", says: "Line {line} of `.env` is not written as Docker Compose needs it"},
+		"bad name":           {env: "BROKEN! " + secret + " =value\n", says: "Line {line} of `.env` is not written as Docker Compose needs it"},
 		"conversion":         {env: "PROCESSORS=" + secret + "\n", override: "services:\n  " + CyfrService + ":\n    deploy:\n      resources:\n        limits:\n          cpus: ${PROCESSORS}\n", says: "it refused the value of services[" + CyfrService + "].deploy.resources.limits.cpus"},
 	} {
 		t.Run(name, func(t *testing.T) {

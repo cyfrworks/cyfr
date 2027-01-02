@@ -74,6 +74,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "web/prism/kernel/test/",
             "web/prism/shared/",
             "scripts/rings.sh",
+            "tests/browser/launch.mjs",
         ],
     ),
     (
@@ -171,6 +172,8 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "README.md",
             // The document it finds a home's account service in.
             "web/prism/kernel/static/index.html",
+            // What the desktop app is called, by which it finds its folders.
+            "apps/prism/shell/tauri.conf.json",
         ],
     ),
     // The account pages: their source and its build, the colours they have from
@@ -221,7 +224,10 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "tests/browser/harness.sh",
             "tests/ci-guards-test.sh",
             "tests/ci-publish-test.sh",
+            "tests/ci-release-cut-test.py",
             "tests/ci-release-graph.py",
+            "tests/ci-release-proofs-test.py",
+            "tests/release-proofs/",
             "tests/compose-proof/run.sh",
             "tests/compose-proof/tailscale-standin/proof.sh",
             "tests/contain-test.sh",
@@ -299,6 +305,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "scripts/prepare-home.sh",
             "scripts/stack-files",
             "scripts/stack-smoke.sh",
+            "tests/browser/launch.mjs",
             // What the image is to hold, and what holds it to that.
             "seed/aqua/",
             "seed/entries/",
@@ -374,6 +381,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "tests/wasm/probe/",
             "tests/wasm/question_probe/",
             "tests/browser/account.mjs",
+            "tests/browser/launch.mjs",
             "tests/browser/lib.mjs",
             "tests/browser/device.mjs",
             "crates/sanctum/src/cards*",
@@ -536,7 +544,6 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             // Which release is the last one, and its schema.
             "scripts/ci/last-schema.sh",
             "scripts/ci/proved-against.sh",
-            "scripts/ci/published-checksums.sh",
             "scripts/ci/published-releases.sh",
             "scripts/image.sh",
             "scripts/lib/run-names.sh",
@@ -970,6 +977,10 @@ mod tests {
             ("tests/chat-proof/bridges.mjs", "card chat"),
             ("tests/browser/account.mjs", "card consent harness homes"),
             ("tests/browser/lib.mjs", "card consent harness homes"),
+            (
+                "tests/browser/launch.mjs",
+                "card consent harness homes prism-rings stack",
+            ),
             ("contracts/authority.json", "card chat"),
             ("tests/teller-proof/registry.mjs", "card teller"),
             (
@@ -1181,7 +1192,7 @@ mod tests {
                 "consent hosting seed stack",
             ),
             (
-                "seed/entries/local/r/openai/2.1.0/reagent.wasm",
+                "seed/entries/local/r/openai/2.1.1/reagent.wasm",
                 "consent hosting runner seed stack",
             ),
             ("crates/sanctum/src/people.rs", "account consent"),
@@ -1238,7 +1249,6 @@ mod tests {
             ("scripts/ci/retry.sh", "compose link stack tooling"),
             ("scripts/ci/last-schema.sh", "tooling update"),
             ("scripts/ci/proved-against.sh", "tooling update"),
-            ("scripts/ci/published-checksums.sh", "tooling update"),
             ("scripts/ci/published-releases.sh", "tooling update"),
             (
                 "apps/locus/keeper/seccomp/keeper.json",
@@ -1285,6 +1295,10 @@ mod tests {
             (
                 "apps/prism/shell/capabilities/main.json",
                 "desktop prism-native",
+            ),
+            (
+                "apps/prism/shell/tauri.conf.json",
+                "codex desktop prism-native",
             ),
             ("apps/prism/Cargo.lock", "prism-native"),
             ("apps/prisma/src/lib.rs", ""),

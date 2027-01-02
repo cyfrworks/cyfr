@@ -295,7 +295,7 @@ fn asks(id: u64) -> Json {
 }
 
 impl App {
-    fn enters(&mut self, state: DeviceState) {
+    pub(super) fn enters(&mut self, state: DeviceState) {
         self.watch.enter(state);
         let now = self.now();
         let acts = self.homes.device(state, now);
@@ -1317,7 +1317,7 @@ impl App {
     /// the guard is over, and is there for it where `attends` says so. Answers
     /// what the card is called whose signature is on its way.
     fn tries_to_sign(&mut self, attends: bool) -> Option<Json> {
-        self.pass(GUARD_MS);
+        self.arms();
         if self.is_asked() {
             let signs = json!({"t": "verdict", "verdict": "sign"});
             self.says_by(Command::SystemVerdict, signs);
@@ -1354,7 +1354,7 @@ impl App {
         heard.extend(rets.map(|it| it["msg"]["id"].clone()));
         if reads && self.is_there() && self.shown["page"]["notice"].is_string() {
             heard.push(self.shown["page"]["title"].clone());
-            self.pass(GUARD_MS);
+            self.arms();
             self.says_by(Command::SystemClosed, json!({"t": "closed"}));
         }
     }
@@ -1830,8 +1830,9 @@ const ENDS: [fn() -> Told; 10] = [
 ];
 
 /// What a provider's page leads back to that nobody asked for here.
-const TO_NOTHING: &str =
-    "run.cyfr.app:/oauth?state=n.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&code=c0de";
+fn to_nothing() -> String {
+    format!("{SCHEME}:/oauth?state=n.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&code=c0de")
+}
 
 impl App {
     /// Alice's credential was sent and signed for, and that came to `answer`.
@@ -1846,7 +1847,7 @@ impl App {
     }
 
     fn comes_back_to_nothing(&mut self) {
-        let acts = self.homes.returned(TO_NOTHING, self.now());
+        let acts = self.homes.returned(&to_nothing(), self.now());
         self.done(acts);
     }
 
@@ -2045,7 +2046,7 @@ fn what_ends_behind_a_lock_is_said_after_it() {
     let mut app = App::behind_a_lock();
     let acts = app
         .homes
-        .begin(Ok(Kept::default()), Some(TO_NOTHING), app.now());
+        .begin(Ok(Kept::default()), Some(&to_nothing()), app.now());
     app.done(acts);
     assert!(app.is_dark(), "{}", app.shown);
     app.enters(DeviceState::Unlocked);
@@ -2064,8 +2065,7 @@ fn what_ends_behind_a_lock_is_said_after_it() {
     assert_eq!(app.shown["page"]["notice"], "not_finished");
 
     let mut app = App::live();
-    let acts = app.homes.was_kept(false, app.now());
-    app.done(acts);
+    app.loses_a_change();
     let page = json!({"page": "notice", "notice": "not_kept"});
     assert_eq!(app.shown["page"], page);
     let acts = app.homes.sign_out(app.now());

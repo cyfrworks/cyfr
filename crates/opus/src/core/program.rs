@@ -7,10 +7,13 @@
 
 use std::collections::BTreeMap;
 
+use prima::dest::Method;
 use prima::digest::Digest;
 use prima::placement::Placement;
 use prima::teller;
+use prima::words::counted;
 use prima::{Class, EntryId, Reason, Refusal};
+use sanctum::cards::{ProviderAsk, credential_sent, credential_shown};
 use serde::{Deserialize, Serialize};
 
 use crate::card::Was;
@@ -26,52 +29,59 @@ pub(crate) const PROGRAM: &str = "program";
 
 const NAME: Refusal = refused(
     "program_name",
-    "A program is called by lowercase letters, digits and -, and by a letter or a digit first and last.",
+    "A program's name has lowercase letters, digits and hyphens, and starts and ends with a \
+     letter or a digit.",
 );
 const NO_COMMAND: Refusal = refused("program_command", "A program needs a command.");
 const VAULT_IN_COMMAND: Refusal = refused(
     "program_command_credential",
-    "A command names no credential: whatever else the program starts can read it. Give it in the environment.",
+    "Don't put a credential in the command: anything the program starts could read it. Use an \
+     environment variable.",
 );
 const VARIABLE: Refusal = refused(
     "program_variable",
-    "A variable is called by capital letters, digits and _, and by no digit first.",
+    "A variable's name has capital letters, digits and _, and doesn't start with a digit.",
 );
 const VARIABLE_TAKEN: Refusal = refused(
     "program_variable_reserved",
-    "One of these variables is set for every program, and cannot be given.",
+    "CYFR sets one of these variables itself for every program, so it can't be given.",
 );
 const VARIABLE_TWICE: Refusal = refused("program_variable_twice", "Name each variable once.");
 const TEXT: Refusal = refused(
     "program_variable_text",
-    "Only NODE_ENV, LOG_LEVEL, TZ, LANG, LC_ALL, NO_COLOR and DEBUG are given as a text. Give any other from your vault.",
+    "Only NODE_ENV, LOG_LEVEL, TZ, LANG, LC_ALL, NO_COLOR and DEBUG can be plain text. Use a \
+     credential for any other.",
 );
 const KEYS_OF_A_BRAIN: Refusal = refused(
     "program_keys_way",
-    "A provider's key is for a program your Aqua thinks with. Give any other one from your vault, in its environment.",
+    "Provider keys are only for a program your Aqua uses. For any other program, put the \
+     credential in an environment variable.",
 );
 const NO_KEY_OF_ITS: Refusal = refused(
     "program_key_provider",
-    "The program does not ask that provider with a key CYFR attaches.",
+    "This program doesn't work with a key for that provider.",
 );
-const KEY_TWICE: Refusal = refused("program_key_twice", "Give one key for each provider.");
+const KEY_TWICE: Refusal = refused("program_key_twice", "Use one key for each provider.");
 const KEY_ADDRESS: Refusal = refused(
     "program_key_address",
-    "Name a provider's base address as https://host or https://host/path, with nothing after it, not even a slash.",
+    "Write a provider's address as https://host or https://host/path, with nothing after it, \
+     not even a slash.",
 );
 const KEY_NOWHERE: Refusal = refused(
     "program_key_address_refused",
-    "That provider's base address is one CYFR does not send to.",
+    "CYFR doesn't send anything to that provider's address.",
 );
 const KEY_VARIABLE: Refusal = refused(
     "program_key_variable",
-    "One of these variables says where the program asks its provider, or with what, which the key you gave it does.",
+    "One of these variables sets the provider's address or key, and the provider key you chose \
+     already does that. Leave the variable out.",
 );
 const HOSTS: Refusal = refused(
     "program_hosts",
-    "Name each host once and exactly: no wildcard, address, scheme or port. Without any it may reach every public one.",
+    "Write each host once, by its exact name, without a wildcard, IP address, https:// or port. \
+     Without any, the program can connect to every public host.",
 );
-const UNRUNNABLE: Refusal = refused("program_invalid", "A program cannot be run so.");
+const UNRUNNABLE: Refusal = refused("program_invalid", "A program can't be run like this.");
 
 const fn refused(reason: &'static str, sentence: &'static str) -> Refusal {
     Refusal::new(Class::InvalidArgument, Reason::new(reason), sentence)
@@ -110,25 +120,46 @@ impl Provider {
         })
     }
 
-    /// Whether a model is asked, or the models are read, by a request with
-    /// this method and path, past the provider's base address: a key is for
-    /// nothing else its account can do. Read where it is posted to, a path may
-    /// list what was asked with the same account before.
-    pub(crate) fn is_asked_at(self, method: relay::Verb, path: &str) -> bool {
-        let (models, asks): (&str, &[&str]) = match self {
-            Self::Anthropic => ("/v1/models", &["/v1/messages", "/v1/messages/count_tokens"]),
-            Self::Openai | Self::Xai => {
-                let asks = &["/responses", "/responses/compact", "/chat/completions"];
-                ("/models", asks)
-            }
-        };
-        match method {
-            relay::Verb::Post => asks.contains(&path),
-            relay::Verb::Get => {
-                let of_models = path.strip_prefix(models);
-                of_models.is_some_and(|of| of.is_empty() || of.starts_with('/'))
+    /// What a key of it is for, past the provider's base address: asking a model,
+    /// and reading the models, each or all. It is for nothing else its account can
+    /// do.
+    pub(crate) const fn asks(self) -> &'static [ProviderAsk] {
+        const fn by(method: Method, path: &'static str, is_of_model: bool) -> ProviderAsk {
+            ProviderAsk {
+                method,
+                path,
+                is_of_model,
             }
         }
+        match self {
+            Self::Anthropic => {
+                const ASKS: &[ProviderAsk] = &[
+                    by(Method::Post, "/v1/messages", true),
+                    by(Method::Post, "/v1/messages/count_tokens", false),
+                    by(Method::Get, "/v1/models", false),
+                ];
+                ASKS
+            }
+            Self::Openai | Self::Xai => {
+                const ASKS: &[ProviderAsk] = &[
+                    by(Method::Post, "/responses", true),
+                    by(Method::Post, "/responses/compact", false),
+                    by(Method::Post, "/chat/completions", true),
+                    by(Method::Get, "/models", false),
+                ];
+                ASKS
+            }
+        }
+    }
+
+    /// Whether a request with this method and path, past the provider's base
+    /// address, is one of those.
+    pub(crate) fn is_asked_at(self, method: relay::Verb, path: &str) -> bool {
+        let method = match method {
+            relay::Verb::Get => Method::Get,
+            relay::Verb::Post => Method::Post,
+        };
+        self.asks().iter().any(|ask| ask.is(method, path))
     }
 }
 
@@ -238,8 +269,9 @@ impl Definition {
 
     /// How each part of it was that `now` has otherwise: what a variable or a
     /// provider's key of the same name was, and the names of those it has no
-    /// more. What `now` has beside them was not there.
-    pub(crate) fn was(&self, now: &Self) -> Vec<Was> {
+    /// more. What `now` has beside them was not there. A credential is called as
+    /// it is `named`.
+    pub(crate) fn was(&self, now: &Self, named: &dyn Fn(EntryId) -> String) -> Vec<Was> {
         let mut parts = Vec::new();
         let mut says = |label: &str, said: String, wrote: Option<&String>| {
             parts.push(Was {
@@ -259,34 +291,37 @@ impl Definition {
                 Some(_) => match is {
                     VariableIs::Text(text) => says(name, String::new(), Some(text)),
                     VariableIs::Credential(shown) => match &shown.field {
-                        None => says(name, shown.entry.to_string(), None),
-                        field => says(name, format!("{}, its field ", shown.entry), field.as_ref()),
+                        None => says(name, credential_shown(&named(shown.entry), None), None),
+                        field => {
+                            let of = format!("credential {}, its field ", named(shown.entry));
+                            says(name, of, field.as_ref());
+                        }
                     },
                 },
             }
         }
         if !gone.is_empty() {
-            says("Also in its environment", gone.join(", "), None);
+            says("Also had the environment variables", gone.join(", "), None);
         }
         let mut gone = Vec::new();
         for key in &self.keys {
-            let provider = key.provider.wire().word();
+            let provider = key.provider.said();
             match now.keys.iter().find(|it| it.provider == key.provider) {
                 None => gone.push(provider),
                 Some(it) if it == key => {}
                 Some(_) => {
                     let label = format!("The key for {provider}");
-                    says(&label, format!("{} at {}", key.entry, key.url), None);
+                    says(&label, credential_sent(&named(key.entry), &key.url), None);
                 }
             }
         }
         if !gone.is_empty() {
-            says("Also a key for", gone.join(", "), None);
+            says("Also had a key for", gone.join(", "), None);
         }
         if self.folder != now.folder {
             let folder = match &self.folder {
-                Folder::Scratch(_) => "none kept".to_owned(),
-                Folder::Kept(kept) => format!("{} megabytes kept", kept.megabytes),
+                Folder::Scratch(_) => "not kept".to_owned(),
+                Folder::Kept(kept) => format!("{} kept", counted(kept.megabytes, "megabyte")),
             };
             says("Folder", folder, None);
         }
@@ -294,7 +329,7 @@ impl Definition {
             let every = || "every public host".to_owned();
             let hosts = self.hosts.as_ref();
             says(
-                "May reach",
+                "Can connect to",
                 hosts.map_or_else(every, |it| it.join(", ")),
                 None,
             );
@@ -311,12 +346,14 @@ impl Definition {
         self.keys.iter().map(|key| key.provider)
     }
 
-    /// What of its person's vault its environment holds, in its order, and the
-    /// field of each that is named.
-    pub(crate) fn shown(&self) -> impl Iterator<Item = (EntryId, Option<&str>)> {
+    /// What of its person's vault its environment holds, in its order: the variable,
+    /// the credential, and the field of that where one is named.
+    pub(crate) fn shown(&self) -> impl Iterator<Item = (&str, EntryId, Option<&str>)> {
         self.environment.iter().filter_map(|it| match &it.is {
             VariableIs::Text(_) => None,
-            VariableIs::Credential(shown) => Some((shown.entry, shown.field.as_deref())),
+            VariableIs::Credential(shown) => {
+                Some((it.name.as_str(), shown.entry, shown.field.as_deref()))
+            }
         })
     }
 
@@ -363,9 +400,9 @@ impl Definition {
             .iter()
             .map(|name| {
                 format!(
-                    "The command has {name} in it, so its credential is on a command line, where \
-                     everything the program starts can read it. Have the program read its \
-                     environment instead."
+                    "The command contains {name}, which puts its credential on a command line, \
+                     where anything the program starts can read it. Let the program read the \
+                     environment variable itself."
                 )
             })
             .collect();
@@ -373,8 +410,8 @@ impl Definition {
         if let Some(form) = computes.filter(|_| !beside.is_empty()) {
             let form = form.trim();
             warnings.push(format!(
-                "The command has {form} in it, which can put the credential of any variable on a \
-                 command line, where everything the program starts can read it."
+                "The command contains {form}, which can put the credential of any variable on a \
+                 command line, where anything the program starts can read it."
             ));
         }
         warnings
@@ -419,9 +456,8 @@ pub(crate) struct Driver {
     /// Whether its program loads its person's packs.
     pub(crate) packs: bool,
     /// The most of one tool's description its program takes, in UTF-16 code
-    /// units, and the most bytes of all of a turn's tools.
+    /// units.
     pub(crate) max_description: Option<usize>,
-    pub(crate) max_tools: Option<usize>,
     /// The providers its program asks with a key it is never shown,
     pub(crate) asks: &'static [Provider],
     /// and the variables the driver sets to have it do so.
@@ -434,7 +470,6 @@ impl Driver {
             word: "cyfr-claude-code",
             packs: true,
             max_description: Some(16_384),
-            max_tools: None,
             asks: &[Provider::Anthropic],
             sets: &[
                 "ANTHROPIC_BASE_URL",
@@ -446,7 +481,6 @@ impl Driver {
             word: "cyfr-codex",
             packs: true,
             max_description: None,
-            max_tools: None,
             asks: &[Provider::Openai],
             sets: &[],
         },
@@ -454,7 +488,6 @@ impl Driver {
             word: "cyfr-antigravity",
             packs: false,
             max_description: None,
-            max_tools: Some(57_000),
             asks: &[],
             sets: &[],
         },
@@ -462,7 +495,6 @@ impl Driver {
             word: "cyfr-opencode",
             packs: false,
             max_description: None,
-            max_tools: None,
             asks: &[Provider::Anthropic, Provider::Openai, Provider::Xai],
             sets: &["OPENCODE_CONFIG_CONTENT"],
         },
@@ -470,7 +502,6 @@ impl Driver {
             word: "cyfr-grok",
             packs: false,
             max_description: None,
-            max_tools: None,
             asks: &[Provider::Xai],
             sets: &["GROK_XAI_API_BASE_URL", "XAI_API_KEY"],
         },
@@ -491,6 +522,41 @@ mod tests {
     use super::*;
 
     const ENTRY: &str = "ent_01a09fee-07cc-791f-a598-e7f90608c9e2";
+
+    /// What a key may be attached to at a provider is what its driver may ask there,
+    /// and the page that a key is chosen on knows by which of that a model is asked.
+    #[test]
+    fn a_key_is_for_asking_models_and_for_nothing_else() {
+        use relay::Verb::{Get, Post};
+        for (provider, method, path, is_asked) in [
+            (Provider::Anthropic, Post, "/v1/messages", true),
+            (Provider::Anthropic, Post, "/v1/messages/count_tokens", true),
+            (Provider::Anthropic, Get, "/v1/models/one", true),
+            (Provider::Anthropic, Get, "/v1/messages", false),
+            (Provider::Anthropic, Post, "/v1/messages/batches", false),
+            (Provider::Anthropic, Get, "/v1/modelsmore", false),
+            (Provider::Openai, Post, "/responses", true),
+            (Provider::Openai, Post, "/chat/completions", true),
+            (Provider::Openai, Get, "/models", true),
+            (Provider::Openai, Get, "/responses/one", false),
+            (Provider::Xai, Post, "/files", false),
+        ] {
+            let case = format!("{method:?} {path}");
+            assert_eq!(provider.is_asked_at(method, path), is_asked, "{case}");
+        }
+        let page = include_str!("../../../../web/prism/app/src/programs.ts");
+        for provider in [Provider::Anthropic, Provider::Openai, Provider::Xai] {
+            let models = provider.asks().iter().filter(|ask| ask.is_of_model);
+            let models: Vec<_> = models
+                .map(|ask| {
+                    assert_eq!(ask.method, Method::Post, "{}", ask.path);
+                    format!(r#""{}""#, ask.path)
+                })
+                .collect();
+            let models = format!("[{}]", models.join(", "));
+            assert!(page.contains(&models), "{models}");
+        }
+    }
 
     fn said(command: &str, environment: Value) -> Definition {
         let said = json!({
@@ -629,7 +695,7 @@ mod tests {
         let program = said("run", json!([shown("C"), text("TZ", "UTC"), field]));
         let entry = EntryId::parse(ENTRY).unwrap();
         let fields: Vec<_> = program.shown().collect();
-        assert_eq!(fields, [(entry, None), (entry, Some("id"))]);
+        assert_eq!(fields, [("C", entry, None), ("B", entry, Some("id"))]);
         let sealed = &program.sealed_as()[PROGRAM];
         assert_eq!(sealed["C"], teller::Variable::Value(0));
         assert_eq!(sealed["B"], teller::Variable::Value(1));
@@ -661,7 +727,7 @@ mod tests {
             let warned = warns(command);
             assert_eq!(warned.len(), 1, "{command}");
             assert!(
-                warned[0].starts_with("The command has TOKEN in it"),
+                warned[0].starts_with("The command contains TOKEN,"),
                 "{warned:?}"
             );
         }
@@ -694,13 +760,8 @@ mod tests {
         let shipped: Value = serde_json::from_slice(&shipped).unwrap();
         let ours = Driver::ALL.map(|it| {
             let mut tools = json!({});
-            for (name, most) in [
-                ("max_description", it.max_description),
-                ("max_bytes", it.max_tools),
-            ] {
-                if let Some(most) = most {
-                    tools[name] = json!(most);
-                }
+            if let Some(most) = it.max_description {
+                tools["max_description"] = json!(most);
             }
             let keys = json!({ "providers": it.asks, "sets": it.sets });
             json!([it.word, it.packs, tools, keys])

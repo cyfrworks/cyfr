@@ -111,11 +111,11 @@ const HIDDEN = /(?:^| )\[REDACTED\]$/;
 export function unfit(kind: Credential["kind"], document: Record<string, string>): string | undefined {
   const [names, values] = [Object.keys(document), Object.values(document)];
   if (names.includes("")) return "Give each secret of the bundle a name.";
-  if (names.some((name) => /[\0-\x1f\x7f]/.test(name))) return "The name of a secret has a character that cannot be seen. Type it again.";
+  if (names.some((name) => /[\0-\x1f\x7f]/.test(name))) return "A secret’s name has a character that can’t be seen. Type it again.";
   if (values.includes("")) return "Type the secret.";
-  if (values.some((value) => utf8(value).length > MAX_VALUE_BYTES) || utf8(canonical(document)).length > MAX_DOCUMENT_BYTES) return "That is longer than a secret may be.";
-  if (values.some((value) => HIDDEN.test(value))) return "This secret was hidden where you copied it: [REDACTED] stands in its place. Copy it from where it is shown whole.";
-  if (values.some((value) => MADE_OF[kind]?.test(value) === false)) return "That has a character such a secret never has, a space perhaps. Copy it again.";
+  if (values.some((value) => utf8(value).length > MAX_VALUE_BYTES) || utf8(canonical(document)).length > MAX_DOCUMENT_BYTES) return "That is too long for a secret.";
+  if (values.some((value) => HIDDEN.test(value))) return "This secret was hidden where you copied it: it reads [REDACTED]. Copy it from where it is shown in full.";
+  if (values.some((value) => MADE_OF[kind]?.test(value) === false)) return "That has a character this kind of secret never has, maybe a space. Copy it again.";
   return undefined;
 }
 

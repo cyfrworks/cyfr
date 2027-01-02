@@ -74,7 +74,7 @@ fn a_catalog_is_hashed_as_the_vector_has_it() {
 fn what_only_tells_a_reader_something_keeps_the_digest() {
     let (vectors, catalog, digest) = vectors();
     let keeps = vectors.cases("keeps");
-    assert_eq!(keeps.len(), 19);
+    assert_eq!(keeps.len(), 20);
     for case in keeps {
         let written = match case.get("catalog") {
             Some(whole) => whole.clone(),
@@ -88,7 +88,7 @@ fn what_only_tells_a_reader_something_keeps_the_digest() {
 fn what_is_of_the_wire_changes_the_digest() {
     let (vectors, catalog, digest) = vectors();
     let changes = vectors.cases("changes");
-    assert_eq!(changes.len(), 26);
+    assert_eq!(changes.len(), 27);
     let mut digests = BTreeSet::from([digest.to_owned()]);
     for case in changes {
         let came = digest_of(&edited(catalog, &case["edits"]));

@@ -4,6 +4,7 @@
 use serde_json::{Value as Json, json};
 
 use super::*;
+use crate::signin::How;
 
 fn submit(page: &Page, value: &Json) -> Result<Submit, Unfit> {
     Submit::read(
@@ -44,12 +45,15 @@ fn a_change_of_the_homes() {
             state: Some(State::SignedOut),
             note: None,
             waiting: 2,
+            is_new: false,
             shown: true,
         }],
         account: None,
         adds: false,
         adding: None,
         offered: None,
+        passkey: false,
+        confirms: None,
     };
     let written = serde_json::to_value(&page).unwrap();
     assert_eq!(
@@ -89,29 +93,30 @@ fn a_change_of_the_homes() {
 
 #[test]
 fn a_step_of_a_sign_in_is_one_its_page_offers() {
-    let alice = AccountFace {
-        id: "per_1".into(),
-        name: Some("alice".into()),
-    };
-    let start = |account| SignInPage::Start {
+    let start = |passkey, taken: Option<TakenFace>| SignInPage::Start {
         accounts: "account.example".into(),
-        account,
+        passkey,
+        taken,
         others: false,
         offered: false,
+        left: None,
     };
-    let beside = SignInPage::Start {
-        accounts: "account.example".into(),
-        account: None,
-        others: true,
-        offered: false,
-    };
-    let failed = |account| SignInPage::Failed {
-        why: "expired".into(),
-        account,
+    let taken = TakenFace::from(Taken {
+        how: How::Removed,
+        at: 9,
+    });
+    let failed = |why: &str, passkey| SignInPage::Failed {
+        why: why.into(),
+        passkey,
         others: false,
+    };
+    let asks = SignInPage::Passkey {
+        accounts: "account.example".into(),
+        touch: "first",
     };
     let waiting = SignInPage::Waiting {
         accounts: "account.example".into(),
+        instead: true,
     };
     let back = |waits: Option<&str>| SignInPage::SigningIn {
         accounts: "account.example".into(),
@@ -119,17 +124,19 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
     };
     let acts = [
         json!({"start": {}}),
-        json!({"another": {}}),
-        json!({"forget": {}}),
-        json!({"forget_others": {}}),
+        json!({"browse": {}}),
+        json!({"remove": {}}),
         json!({"cancel": {}}),
     ];
     for (step, offers) in [
-        (start(None), &["start"][..]),
-        (start(Some(alice.clone())), &["start", "another", "forget"]),
-        (beside, &["start", "forget_others"]),
-        (failed(None), &["start"]),
-        (failed(Some(alice)), &["start", "another", "forget"]),
+        (start(false, None), &["start"][..]),
+        (start(true, None), &["start", "browse"]),
+        (start(false, Some(taken.clone())), &["start", "remove"]),
+        (start(true, Some(taken)), &["start", "browse", "remove"]),
+        (failed("expired", false), &["start"]),
+        (failed("expired", true), &["start", "browse"]),
+        (failed(KEY_UNOPENED, false), &["start", "remove"]),
+        (asks, &["browse", "cancel"]),
         (waiting, &["cancel"]),
         (back(None), &["cancel"]),
         (back(Some("untaken")), &["cancel"]),
@@ -145,7 +152,7 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
             );
         }
     }
-    let written = serde_json::to_value(Page::SignIn(start(None))).unwrap();
+    let written = serde_json::to_value(Page::SignIn(start(false, None))).unwrap();
     assert_eq!(
         written,
         json!({"page": "sign_in", "step": "start", "accounts": "account.example"})
@@ -157,7 +164,7 @@ fn a_form_and_what_is_at_work_send_nothing() {
     let form = Page::Form(Box::new(form::Shown {
         form: form::Form::Secret,
         accounts: "account.example".into(),
-        entry: None,
+        of: None,
         done: None,
     }));
     for (page, name) in [(form, "form"), (Page::Works { later: false }, "works")] {

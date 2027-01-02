@@ -1167,7 +1167,7 @@ async fn nothing_is_looked_up_for_a_credential_before_its_person_allows_it() {
 /// number is decided anew once there is room.
 #[tokio::test]
 async fn a_share_that_is_used_up_is_said_to_be_so_and_is_nobodys_no() {
-    const SAYS: &str = "This was used as often as its owner allows in a day.";
+    const SAYS: &str = "This was already used as often as its owner allows per day.";
     let used_up = || {
         let why = prima::Refusal::new(Class::RateLimited, sanctum::SHARE_USED_UP, SAYS);
         LineAnswer::Refuse(why)
@@ -1300,7 +1300,7 @@ async fn a_request_with_a_credential_is_one_of_the_run_s_rate() {
     let function = "model:chat/chat@1.0.0#models";
     let (_, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
     // The keeper counts a request without a credential in the same bucket.
-    let rate = r#"{"bucket":"http:r:local.openai:2.1.0"}"#;
+    let rate = r#"{"bucket":"http:r:local.openai:2.1.1"}"#;
     assert_eq!(
         runner.call(Callback::TakeRate, rate).await.ok(),
         value("true")

@@ -90,22 +90,28 @@ fn whom(id: &str, name: Option<&str>, alike: &[String]) -> String {
 /// What whoever reads is called themselves.
 const YOU: &str = "You";
 
+/// `words` that somebody wrote to call something by, as they are kept where that is
+/// read as it stands: on one line, without what nobody sees, each letter in its usual
+/// spelling. None where nothing is left.
+pub fn usual(words: &str) -> Option<String> {
+    titled(words).map(|words| composed(&words))
+}
+
 /// The `name` of a credential as a card says it by itself.
 pub(crate) fn name(name: &str) -> String {
-    titled(name).map_or_else(|| words::NO_NAME.to_owned(), |name| composed(&name))
+    usual(name).unwrap_or_else(|| words::NO_NAME.to_owned())
 }
 
 /// The same among other words: whatever it is, it is taken for none of them, nor
 /// for where the credential goes.
 pub(crate) fn quoted(name: &str) -> String {
-    let name = titled(name).map(|name| composed(&name));
-    words::quoted(&name.unwrap_or_default())
+    words::quoted(&usual(name).unwrap_or_default())
 }
 
 /// The `title` of a thread as it is said and compared, between marks. None
 /// where nothing of it is seen.
 fn title(title: &str) -> Option<String> {
-    between_marks(&composed(&titled(title)?), MOST_QUOTED_CHARS)
+    between_marks(&usual(title)?, MOST_QUOTED_CHARS)
 }
 
 /// What a thread is called whose others are `all`, the first of them called

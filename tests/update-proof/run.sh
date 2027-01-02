@@ -473,8 +473,8 @@ else:
   ok "and nothing of the project is left that it does not declare"
 
   why="$(updated "$PROOF/logs/update.log" "$NEW_VERSION")" || fail "$why"
-  why="$(removed_as_said "Removed this project's containers of services" "$PROOF/logs/update.log" "$BEFORE_SERVICES" "$now" "containers of")" || fail "$why"
-  why="$(removed_as_said "Removed this project's networks" "$PROOF/logs/update.log" "$BEFORE_NETWORKS" "$(project_has network)" networks)" || fail "$why"
+  why="$(removed_as_said "Removed CYFR's containers of services" "$PROOF/logs/update.log" "$BEFORE_SERVICES" "$now" "containers of")" || fail "$why"
+  why="$(removed_as_said "Removed CYFR's networks" "$PROOF/logs/update.log" "$BEFORE_NETWORKS" "$(project_has network)" networks)" || fail "$why"
   why="$(settings_stand "$WORK/.env" "$PROOF/env-before" "$PROOF/logs/update.log" ${FOLLOWED[@]+"${FOLLOWED[@]}"})" || fail "$why"
   ok "the update says that it updated and of no failure, what it removed was there and is gone, and .env has what its person set"
 

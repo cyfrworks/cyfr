@@ -1,21 +1,47 @@
-name: What Windows offers of Hello, tried
+name: What is heard and not seen, tried
 on: { push: { branches: ["try/na-proof-win*"] } }
-permissions: { contents: read }
+permissions: { contents: read, actions: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
+env: { RUN: "53298083887" }
 jobs:
-  hello:
-    strategy: { fail-fast: false, matrix: { on: [windows-11-arm], n: [1, 2] } }
+  probe:
+    strategy: { fail-fast: false, matrix: { on: [windows-11-arm, windows-2025] } }
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 35
+    timeout-minutes: 15
     steps:
-      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: |
+          (cd unread && cargo build --release 2>&1 | grep -E '^error|Finished' -A12 | sed 's/^/== b: /')
+          dotnet build raw --configuration Release --output rawout --nologo | grep -E 'error|Elapsed' | sed 's/^/== b: /'
+          dotnet build tests/prism-app-proof/hand --configuration Release --output handout --nologo | grep -E 'error|Elapsed' | sed 's/^/== b: /'
+          (unread/target/release/prism &) ; sleep 8
+          timeout 60 rawout/raw.exe prism 2>&1 | tr -d '\r'
+          echo "== by the hand:"; echo '["shows","prism"]' | timeout 60 handout/hand.exe | tr -d '\r' | sed 's/^/== /'
+          taskkill //f //im prism.exe || true
+  proof:
+    strategy: { fail-fast: false, matrix: { architecture: [arm64, x64] } }
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with: { node-version: 26 }
-      - run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
-      - run: cargo build --release --manifest-path deaf-menu/Cargo.toml --target-dir deaf-target && cp deaf-target/release/deaf-menu.exe . && cargo build --release --manifest-path tests/prism-app-proof/menus/Cargo.toml --target-dir deaf-target && cp deaf-target/release/menus.exe .
-      - run: node tests/prism-app-proof/hello-8.mjs
+        with: { node-version: 26, package-manager-cache: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: "cyfr-windows-${{ matrix.architecture }}-test", path: package, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: "beside-windows-${{ matrix.architecture }}-test", path: beside, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: homes-arm64, path: homes, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
+      - run: |
+          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+          tests/prism-app-proof/machine/emulator.sh
+          dotnet build raw --configuration Release --output rawout --nologo | grep -E 'error|Elapsed' | sed 's/^/== b: /'
+      - env: { PROOF_MACHINE: homes/machine }
+        run: |
+          set +e; set +o pipefail
+          node tests/prism-app-proof/proof.mjs package/*.exe beside pictures >out 2>&1; c=$?
+          tr -d '\r' <out | sed 's/^/== /'; echo "== ended with $c"; exit $c
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: "pictures-${{ matrix.on }}-${{ matrix.n }}", path: pictures }
+        with: { name: "pictures-${{ matrix.architecture }}", path: pictures, retention-days: 1 }

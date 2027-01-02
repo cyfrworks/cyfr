@@ -21,13 +21,13 @@ use crate::locus::backends::message::Mode;
 use crate::ops::program::Way;
 use crate::rows::HomeRows;
 use crate::tables::{
-    ADD_ATTACHED, ADD_FOLDER, ADD_PROGRAM, ADD_SESSION, ADD_UNHEARD, ASK_ATTACHED, ATTACHED,
-    ATTACHED_BEFORE, ATTACHED_NOW, ATTACHED_UNDER, CLOSED, CLOSES_OWED, DETACHED, DROP_FOLDER,
-    DROP_PROGRAM, DROP_SESSION, DROP_UNHEARD, DROP_UNHEARD_OF, END_ATTACHED, END_SESSION,
-    FAULTS_OF, FIRST_SESSION_END, FOLDER_OF, FOLDERS, HAS_ATHANOR, HEARD_OUT, HOLDS_SESSION,
-    NEXT_VERSION, OPEN_OF_VERSION, OpusTables, PROGRAM, PROGRAM_BY_KEY, PROGRAM_OF, PROGRAMS,
-    RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_FOLDER, SET_PROGRAM, SHOWN_VERSION,
-    TAKE_ATTACHED, TAKE_SESSION, UNHEARD, UNWRITTEN_ENDS, WRITTEN_END,
+    ACCOUNT, ADD_ATTACHED, ADD_FOLDER, ADD_PROGRAM, ADD_SESSION, ADD_UNHEARD, ANOTHER_ACCOUNT,
+    ASK_ATTACHED, ATTACHED, ATTACHED_BEFORE, ATTACHED_NOW, ATTACHED_UNDER, CLOSED, CLOSES_OWED,
+    DETACHED, DROP_FOLDER, DROP_PROGRAM, DROP_SESSION, DROP_UNHEARD, DROP_UNHEARD_OF, END_ATTACHED,
+    END_SESSION, FAULTS_OF, FIRST_SESSION_END, FOLDER_OF, FOLDERS, HAS_ATHANOR, HEARD_OUT,
+    HOLDS_SESSION, NEXT_VERSION, OPEN_OF_VERSION, OpusTables, PROGRAM, PROGRAM_BY_KEY, PROGRAM_OF,
+    PROGRAMS, RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_FOLDER, SET_PROGRAM,
+    SHOWN_VERSION, TAKE_ATTACHED, TAKE_SESSION, UNHEARD, UNWRITTEN_ENDS, WRITTEN_END,
 };
 
 /// A row that does not read as what was written there.
@@ -140,15 +140,21 @@ pub(super) fn as_signed(
     way: Option<Way>,
     definition: &Definition,
 ) -> Result<Option<cards::Program>, StoreError> {
-    let shown = definition.shown().map(|(entry, named)| {
-        let named = named.map(str::to_owned);
-        cards::EntryField { entry, named }
+    let shown = definition.shown().map(|(variable, entry, named)| {
+        let (variable, named) = (variable.to_owned(), named.map(str::to_owned));
+        cards::EntryField {
+            variable,
+            entry,
+            named,
+        }
     });
     let environment: Vec<_> = shown.collect();
     let keys = definition.keys.iter().map(|key| cards::ProgramKey {
+        provider: key.provider.said(),
         entry: key.entry,
         url: key.url.clone(),
         placement: key.provider.placed(),
+        asks: key.provider.asks(),
     });
     let keys: Vec<_> = keys.collect();
     if environment.is_empty() && keys.is_empty() {
@@ -253,6 +259,28 @@ pub(crate) fn set_folder(rows: &impl ScopedTx, name: &str, folder: &str) -> Resu
     rows.run(SET_FOLDER, now).map(drop)
 }
 
+struct Account(String);
+
+impl Record for Account {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self(row.text("account")?.to_owned()))
+    }
+}
+
+/// Which of its accounts the program `name` may be signed in to, by the program
+/// itself and how often that may have become another (`another_account`).
+pub(crate) fn account(rows: &impl ScopedRead, name: &str) -> Result<Option<String>, StoreError> {
+    let account: Option<Account> = rows.one(ACCOUNT, [("name", Value::Text(name))])?;
+    Ok(account.map(|account| account.0))
+}
+
+/// Whom the program `server` is signed in as may be another from here on. One
+/// that is changed is so by that (`set_program`).
+pub(crate) fn another_account(rows: &impl ScopedTx, server: &str) -> Result<(), StoreError> {
+    rows.run(ANOTHER_ACCOUNT, [("server_id", Value::Text(server))])
+        .map(drop)
+}
+
 /// Forgets `program`, and which processes of it were not heard out.
 pub(crate) fn drop_program(rows: &impl ScopedTx, program: &Program) -> Result<(), StoreError> {
     rows.run(
@@ -314,6 +342,8 @@ pub(crate) struct Session {
     pub(crate) state: State,
     pub(crate) reason: Option<Over>,
     pub(crate) opened: Opened,
+    /// Whether it is there for one question alone, and for nobody to look at.
+    pub(crate) once: bool,
 }
 
 impl Record for Session {
@@ -330,6 +360,7 @@ impl Record for Session {
                 at: natural(row, "opened_at")?,
                 after: natural(row, "fault_no")?,
             },
+            once: natural(row, "once")? != 0,
         })
     }
 }
@@ -396,6 +427,8 @@ pub(crate) struct Opens<'a> {
     pub(crate) opening: u64,
     /// What its process runs under. One runs under each at a time.
     pub(crate) process_key: &'a str,
+    /// As it is in `Session`.
+    pub(crate) once: bool,
 }
 
 /// How the process of a session used as `way` is spoken to.
@@ -424,6 +457,7 @@ pub(crate) fn add_session(rows: &AthanorTx<'_, '_>, new: &Opens<'_>) -> Result<(
         ("opened_at", stored(rows.now().0)),
         ("fault_no", stored(new.program.faults.ever)),
         ("ended_no", Value::Null),
+        ("once", Value::Integer(i64::from(new.once))),
     ];
     ScopedTx::run(rows, ADD_SESSION, row)?;
     let attached = [

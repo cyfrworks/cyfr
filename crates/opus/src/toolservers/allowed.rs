@@ -19,7 +19,8 @@
 use std::sync::{Arc, OnceLock};
 
 use arca::{AthanorGrant, Lane, ScopedRead, StoreError, Tx as _, WriteTx};
-use prima::json;
+use prima::digest::Digest;
+use prima::words::in_words;
 use prima::{CardId, Class, Reason, Refusal};
 use sanctum::asking;
 use sanctum::cards::{Checked, Fact, Line, LineKind};
@@ -37,7 +38,7 @@ use crate::{Opus, RunEnd};
 const RUN_GONE: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("run_not_there"),
-    "The run that asked for this is not there any more.",
+    "The run that asked for this no longer exists.",
 );
 
 /// The answer that let a use go out was taken back, or used by another, while
@@ -45,8 +46,7 @@ const RUN_GONE: Refusal = Refusal::new(
 pub(super) const LEAVE_OVER: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("tool_leave_over"),
-    "This was not allowed any more as it was about to be done, and was not done. Ask for it \
-     again.",
+    "This was no longer allowed when it was about to be done, so it wasn't done. Ask for it again.",
 );
 
 /// What is decided of one use of a tool.
@@ -55,18 +55,28 @@ enum Leave {
     Given(u64),
     /// Its person is asked, on this card.
     Asked(CardId),
+    /// They said no, or nothing in time, or it cannot be asked about.
+    Refused(Refusal),
 }
 
 /// One use of a tool, on its way to a server.
 pub(super) struct Using {
     pub(super) op: Arc<Admitted<ToolserverCall>>,
     pub(super) tool: Declared,
+    /// How many steps of a run that are the same had been refused as this was first
+    /// looked at: which step this is. One that was refused since may be this very one.
+    began: OnceLock<u64>,
     /// The number of the answer it used, once it did.
     used: Arc<OnceLock<u64>>,
 }
 
-/// How a look at an answer ends. What it found is kept only where somebody is
-/// asked.
+/// What a look at an answer found that is kept: who is asked, or that they said no.
+enum Kept {
+    Asked(CardId),
+    Refused(Refusal),
+}
+
+/// How a look at an answer ends otherwise. Nothing of it is kept.
 enum Looked {
     Given,
     Failed(Refusal),
@@ -86,8 +96,12 @@ impl From<StoreError> for Looked {
 
 impl Using {
     pub(super) fn new(op: Arc<Admitted<ToolserverCall>>, tool: Declared) -> Self {
-        let used = Arc::default();
-        Self { op, tool, used }
+        Self {
+            op,
+            tool,
+            began: OnceLock::new(),
+            used: Arc::default(),
+        }
     }
 
     /// Whether it may go to `server` as things are. Its person is asked where
@@ -106,11 +120,13 @@ impl Using {
             let owner = whose.stands(&by, tx, &server)?;
             match of.leave(&by, tx, &owner, execution)? {
                 Leave::Given(_) => Err(Looked::Given),
-                Leave::Asked(card) => Ok(card),
+                Leave::Asked(card) => Ok(Kept::Asked(card)),
+                Leave::Refused(why) => Ok(Kept::Refused(why)),
             }
         });
         match looked.await {
-            Ok(card) => Ok(Some(card)),
+            Ok(Kept::Asked(card)) => Ok(Some(card)),
+            Ok(Kept::Refused(why)) => Err(why),
             Err(Looked::Given) => Ok(None),
             Err(Looked::Failed(why)) => Err(why),
         }
@@ -128,8 +144,11 @@ impl Using {
         let Some(execution) = self.op.execution() else {
             return Ok(());
         };
-        let Leave::Given(number) = self.leave(opus, tx, owner, execution)? else {
-            return Err(LEAVE_OVER);
+        let number = match self.leave(opus, tx, owner, execution)? {
+            Leave::Given(number) => number,
+            // Nothing of this transaction is kept. Whoever is told so looks again
+            // (`asks`), and keeps what was refused.
+            Leave::Asked(_) | Leave::Refused(_) => return Err(LEAVE_OVER),
         };
         let used = self.used.clone();
         tx.after_commit(move || {
@@ -169,7 +188,23 @@ impl Using {
         }
         let arguments = args.arguments.value();
         let digest = tools::use_of(&args.server, &self.tool, arguments);
-        let number = asking::number(digest, |it| cards.is_used_up(tx, by, fence, it))?;
+        // Each use of a run is a step of its own, though it is of the same: what it
+        // was refused, and told so, is over, and is held against none that begins after
+        // it. A turn asks the same once.
+        let question = match &run {
+            None => digest,
+            Some(run) => {
+                let refused = match self.began.get() {
+                    Some(refused) => *refused,
+                    None => {
+                        let refused = crate::rows::refusals(rows, run.id, digest)?;
+                        *self.began.get_or_init(|| refused)
+                    }
+                };
+                Digest::of(format!("{digest}\n{refused}").as_bytes())
+            }
+        };
+        let number = asking::number(question, |it| cards.is_used_up(tx, by, fence, it))?;
         let line = Line {
             by,
             fence,
@@ -182,9 +217,10 @@ impl Using {
                 tool: args.tool.clone(),
             },
             // Beside its server and its tool, which are Sanctum's to show.
-            facts: Fact::whole("With", &json::write(arguments)),
+            facts: Fact::whole("Input", &in_words(arguments)),
             until,
         };
+        let asked_by = run.as_ref().map(|run| run.id);
         let unwatched = run.filter(|run| !run.origin.is_watched());
         let checked = match &unwatched {
             None => cards.check(tx, line),
@@ -192,7 +228,19 @@ impl Using {
         };
         match checked? {
             Checked::Allowed(_) => Ok(Leave::Given(number)),
-            Checked::Refused(why) => Err(why),
+            Checked::Refused(why) => {
+                let is_unanswered = why.reason == sanctum::UNANSWERED;
+                if let Some(run) = asked_by
+                    && (is_unanswered || why.reason == sanctum::DENIED_BY_PERSON)
+                {
+                    // Once for the step, however many uses of it are told so.
+                    let refused = crate::rows::refusals(rows, run, digest)?;
+                    if self.began.get() == Some(&refused) {
+                        crate::rows::refused(rows, run, digest, is_unanswered)?;
+                    }
+                }
+                Ok(Leave::Refused(why))
+            }
             Checked::Asked(card) => {
                 // Of a run nobody watches the card waits for its person, and
                 // nothing of what began it goes on without the answer.

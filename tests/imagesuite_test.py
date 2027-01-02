@@ -357,43 +357,43 @@ class RuntimeRestart(unittest.TestCase):
 class SuiteObservations(unittest.TestCase):
     """The image suites' stub tests of what their observations read (tests/<suite>/*_test.py), each run as its own entry script."""
 
-    def run_entry(self, suite, name):
-        script = os.path.join(TESTS, suite, name)
+    def run_entry(self, path):
+        script = os.path.join(os.path.dirname(TESTS), path)
         result = subprocess.run([sys.executable, "-I", "-B", script], capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_runtime_stack_observations(self):
-        self.run_entry("locus-runtime-image", "stack_test.py")
+        self.run_entry("tests/locus-runtime-image/stack_test.py")
 
     def test_builder_stack_observations(self):
-        self.run_entry("builder-image", "stack_test.py")
+        self.run_entry("tests/builder-image/stack_test.py")
 
     def test_namespace_runner_kills(self):
-        self.run_entry("locus-runtime-image", "namespace_test.py")
+        self.run_entry("tests/locus-runtime-image/namespace_test.py")
 
     def test_backends_listing_and_home_probe(self):
-        self.run_entry("locus-backends-image", "harness_test.py")
+        self.run_entry("tests/locus-backends-image/harness_test.py")
 
     def test_backends_residue_reads(self):
-        self.run_entry("locus-backends-image", "residue_test.py")
+        self.run_entry("tests/locus-backends-image/residue_test.py")
 
     def test_backends_memory_cgroup_reads(self):
-        self.run_entry("locus-backends-image", "memory_test.py")
+        self.run_entry("tests/locus-backends-image/memory_test.py")
 
     def test_builder_isolation_ipc_tables(self):
-        self.run_entry("builder-image", "isolation_test.py")
+        self.run_entry("tests/builder-image/isolation_test.py")
 
     def test_builder_memory_keeper_groups(self):
-        self.run_entry("builder-image", "memory_test.py")
+        self.run_entry("tests/builder-image/memory_test.py")
 
     def test_builder_headroom_cgroup_reads(self):
-        self.run_entry("builder-image", "headroom_test.py")
+        self.run_entry("tests/builder-image/headroom_test.py")
 
     def test_runtime_memory_cgroup_reads(self):
-        self.run_entry("locus-runtime-image", "memory_test.py")
+        self.run_entry("tests/locus-runtime-image/memory_test.py")
 
     def test_runtime_runner_observations(self):
-        self.run_entry("locus-runtime-image", "runners_test.py")
+        self.run_entry("tests/locus-runtime-image/runners_test.py")
 
 
 # Every `.stdout` taken straight from an exec or guard_exec result in the

@@ -235,20 +235,28 @@ done
 
 a='{"browser":"tailnet","host":"cyfr.proof.ts.net","port":4123,"public_url":"https://cyfr.proof.ts.net","node_id":"nA","profiles":["tailnet"]}'
 b='{"browser":"tailnet","host":"cyfr-1.proof.ts.net","port":4123,"public_url":"https://cyfr-1.proof.ts.net","node_id":"nB","profiles":["tailnet"]}'
-changes="$(python3 -I -c '
+changes_to() {
+  python3 -I -c '
 import json, re, sys
 source = open(sys.argv[1]).read()
-m = re.search(r"var addressChanges = \[\]string\{(.*?)\n\}", source, re.S)
-for i, s in enumerate(re.findall(r"\"(?:[^\"\\\\]|\\\\.)*\"", m.group(1)), 1):
-    print(f"  {i}. {json.loads(s)}")
-print(json.loads(re.search(r"^const AccountsUnchanged = (\".*\")$", source, re.M).group(1)))' "$ROOT/apps/codex/internal/access/switch.go")"
+STRING = r"\"(?:[^\"\\\\]|\\\\.)*\""
+m = re.search(r"var %s = \[\]string\{(.*?)\n\}" % sys.argv[2], source, re.S)
+steps = [json.loads(s) for s in re.findall(STRING, m.group(1))]
+if sys.argv[2] == "noAddress":
+    steps.append(json.loads(re.search(r"^const LinkStaysOff = (%s)$" % STRING, source, re.M).group(1)))
+for i, s in enumerate(steps, 1):
+    print(f"  {i}. {s}")
+print(json.loads(re.search(r"^const AccountsUnchanged = (\".*\")$", source, re.M).group(1)))' "$ROOT/apps/codex/internal/access/switch.go" "$1"
+}
+changes="$(changes_to otherAddress)"
+closed="$(changes_to noAddress)"
 cat >"$scratch/preview" <<LOG
 \$ cyfr access browser tailnet
 CYFR will be reached by your devices on Tailscale at https://cyfr-1.proof.ts.net.
   Tailnet machine: cyfr.proof.ts.net → a new machine, cyfr-1.proof.ts.net
 The address changes, so:
 $changes
-Error: Nothing changed: there is no terminal to confirm the change on. Run it again with --yes to make the change, or at a terminal
+Error: Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes to make the change without asking
 LOG
 expect pass "the complete preview of A to B" preview_holds "$scratch/preview" "$a" "$b"
 mutate_preview() {
@@ -263,35 +271,36 @@ mutate_preview '/  Tailnet machine:/d' no-machine "the tailnet machine's change 
 mutate_preview 's|a new machine, cyfr-1.proof.ts.net$|a new machine, cyfr-1.proof.ts.net (nB)|' node-id "the new node id shown"
 mutate_preview 's|by your devices on Tailscale|by anyone|' who "another audience shown"
 mutate_preview '/^  2\. /d' step "an address-change step dropped"
-mutate_preview '/^Accounts and their passkeys/a\  5. An extra step.' extra "a line added to the preview"
-mutate_preview '/^Accounts and their passkeys/d' accounts "the line on accounts dropped"
+mutate_preview '/^Accounts and their passkeys stay/a\  5. An extra step.' extra "a line added to the preview"
+mutate_preview '/^Accounts and their passkeys stay/d' accounts "the line on accounts dropped"
 # shellcheck disable=SC2016
 mutate_preview '$d' refusal "the refusal after it missing"
 # shellcheck disable=SC2016
 mutate_preview '$c\panic: failed while parsing --yes' panic "a failure naming --yes in place of the refusal"
 # shellcheck disable=SC2016
-mutate_preview '$s/, or at a terminal$//' cut "the refusal cut short"
+mutate_preview '$s/, or with --yes to make the change without asking$//' cut "the refusal cut short"
 # shellcheck disable=SC2016
 mutate_preview '$s/^Error: //' bare "the refusal not printed as the command's error"
 none_head='{"browser":"none","host":"localhost","port":4123,"profiles":[]}'
 cat >"$scratch/preview-proxy" <<LOG
 \$ cyfr access browser proxy --domain cyfr.example.com
-CYFR will be reached by whoever your own proxy lets through, who still has to sign in, at https://cyfr.example.com, through your proxy, which forwards to http://127.0.0.1:4124.
-The address changes, so:
-$changes
-Error: Nothing changed: there is no terminal to confirm the change on. Run it again with --yes to make the change, or at a terminal
+CYFR will be reached by anyone your own proxy lets through, who still has to sign in, at https://cyfr.example.com, through your proxy, which forwards to http://127.0.0.1:4124.
+Error: Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes to make the change without asking
 LOG
 private=http://h-xeypbemm44chehc5.localhost:4123
 expect pass "the complete preview of none to proxy" preview_holds "$scratch/preview-proxy" "$none_head" "$proxy_head" "$private"
 expect fail "a head with no browser address read without its private address" preview_holds "$scratch/preview-proxy" "$none_head" "$proxy_head"
+sed "s|^Error: |The address changes, so:\\
+Error: |" "$scratch/preview-proxy" >"$scratch/preview-first-changes"
+expect fail "a first address said to take one away" preview_holds "$scratch/preview-first-changes" "$none_head" "$proxy_head" "$private"
 sed 's|forwards to http://127.0.0.1:4124|forwards to http://127.0.0.1:4125|' "$scratch/preview-proxy" >"$scratch/preview-proxy-port"
 expect fail "the preview naming another publication" preview_holds "$scratch/preview-proxy-port" "$none_head" "$proxy_head" "$private"
 cat >"$scratch/preview-none" <<LOG
 \$ cyfr access browser none
 CYFR will be reached from this computer at $private.
-The address changes, so:
-$changes
-Error: Nothing changed: there is no terminal to confirm the change on. Run it again with --yes to make the change, or at a terminal
+CYFR will no longer be at https://cyfr.example.com, so:
+$closed
+Error: Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes to make the change without asking
 LOG
 expect pass "the complete preview of proxy to none, at the private address" preview_holds "$scratch/preview-none" "$proxy_head" "$none_head" "$private"
 sed 's|at http://h-xeypbemm44chehc5.localhost:4123\.$|at http://localhost:4123.|' "$scratch/preview-none" >"$scratch/preview-none-localhost"

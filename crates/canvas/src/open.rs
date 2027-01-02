@@ -30,7 +30,7 @@ pub(crate) const NOT_FOUND: Refusal = Refusal::new(
 const ARCHIVED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("thread_archived"),
-    "This thread was put away. Bring it back to draw on it.",
+    "This thread is archived. Unarchive it to draw on it.",
 );
 
 /// That its caller was let in, which only `open` says.

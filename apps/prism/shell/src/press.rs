@@ -16,7 +16,7 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::process::CommandExt as _;
 use std::process::Command;
 
-use gtk::gio::{self, AppInfo};
+use gtk::gio::{self, AppInfo, prelude::AppLaunchContextExt as _};
 use gtk::prelude::{GtkWindowExt as _, ObjectExt as _};
 
 /// Where a start has it: Wayland's name for it, and X11's.
@@ -50,6 +50,25 @@ pub(crate) fn begin() {
     eprintln!("the program could not start itself again: {why}");
 }
 
+/// Has `program` start by `press`, or by nobody's.
+pub(crate) fn gives(program: &mut Command, press: Option<&str>) {
+    for name in GIVEN {
+        match press {
+            Some(press) => program.env(name, press),
+            None => program.env_remove(name),
+        };
+    }
+}
+
+/// The press that was this program's last, for another that it starts. It is of
+/// the thread that has the windows.
+pub(crate) fn hands_on() -> Option<String> {
+    let press = gtk::gdk::Display::default()?.app_launch_context()?;
+    let flags = gio::AppInfoCreateFlags::SUPPORTS_STARTUP_NOTIFICATION;
+    let its = AppInfo::create_from_commandline("cyfr", Some("CYFR"), flags).ok()?;
+    press.startup_notify_id(Some(&its), &[]).map(Into::into)
+}
+
 /// Whether this start has a press among its arguments.
 pub(crate) fn is_given() -> bool {
     env::args_os().skip(1).any(|it| of(&it).is_some())
@@ -69,7 +88,8 @@ fn of(argument: &OsStr) -> Option<String> {
     read(OsStr::new(argument.to_str()?.strip_prefix(BESIDE)?))
 }
 
-fn read(press: &OsStr) -> Option<String> {
+/// `press` as it was handed on, where it is one.
+pub(crate) fn read(press: &OsStr) -> Option<String> {
     let press = press.to_str()?;
     let is_one =
         (1..=MAX_BYTES).contains(&press.len()) && press.bytes().all(|byte| byte.is_ascii_graphic());
@@ -89,8 +109,21 @@ pub(crate) fn now() -> Option<String> {
     (!is_wayland()).then(|| format!("cyfr_TIME{}", at & i64::from(u32::MAX)))
 }
 
+/// Whether a button is held down that was pressed in a window of this program's.
+pub(crate) fn is_held(window: &tauri::WebviewWindow) -> bool {
+    use gtk::gdk::{ModifierType, prelude::SeatExt as _};
+    use gtk::prelude::WidgetExt as _;
+    let window = window.gtk_window().ok().and_then(|it| it.window());
+    let pointer = |it: &gtk::gdk::Window| it.display().default_seat()?.pointer();
+    let held = window.and_then(|it| Some(it.device_position(&pointer(&it)?).3));
+    let any = ModifierType::BUTTON1_MASK | ModifierType::BUTTON2_MASK | ModifierType::BUTTON3_MASK;
+    held.is_some_and(|it| it.intersects(any))
+}
+
 /// Brings `window` to the front by `press`. Without one its person stays where
-/// they are, and the desktop tells them that it is there.
+/// they are, and on X11 the desktop tells them that it is there. On Wayland it
+/// has no way to: a window asks for the front or for nothing, and where the last
+/// press was CYFR's, as by the button that put it away, KDE gives it that.
 pub(crate) fn front(window: &gtk::ApplicationWindow, press: Option<&str>) {
     let is_wayland = is_wayland();
     if let Some(press) = press {
@@ -99,10 +132,7 @@ pub(crate) fn front(window: &gtk::ApplicationWindow, press: Option<&str>) {
         if !is_wayland {
             window.present();
         }
-    } else if is_wayland {
-        // Asked for without a token, the desktop does not bring it.
-        window.present();
-    } else {
+    } else if !is_wayland {
         // Told once more, where it was told before.
         window.set_urgency_hint(false);
         window.set_urgency_hint(true);
@@ -126,6 +156,8 @@ mod tests {
     use std::fs;
     use std::time::{Duration, Instant};
 
+    use prism_host::links::SCHEME;
+
     use super::*;
 
     #[test]
@@ -138,7 +170,7 @@ mod tests {
             "--press=",
             "--press=a b",
             "--press=\n",
-            "run.cyfr.app:/oauth?state=--press=a",
+            &format!("{SCHEME}:/oauth?state=--press=a"),
             &format!("--press={}", "a".repeat(MAX_BYTES + 1)),
         ] {
             assert_eq!(of(none), None, "{none:?}");

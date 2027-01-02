@@ -30,8 +30,16 @@ use crate::tables::{self, FOLLOWED, Heard, Owed, Sent, Told, What, Word};
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Happened {
-    Message { author: Author, body: String },
-    Turn { state: String, why: Option<String> },
+    Message {
+        author: Author,
+        body: String,
+    },
+    Turn {
+        state: String,
+        why: Option<String>,
+        program: Option<String>,
+        says: Option<String>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -50,11 +58,16 @@ fn told(item: &RawValue) -> Option<String> {
             body,
         } => Some(body),
         Happened::Turn { state, .. } if state == "stopped" => Some("Stopped.".to_owned()),
-        Happened::Turn { state, why } if state == "failed" => {
-            let says = why.as_deref().and_then(unanswered::says);
-            let failed = "Your Aqua could not answer.";
-            Some(says.map_or_else(|| failed.to_owned(), |says| format!("{failed} {says}")))
-        }
+        Happened::Turn {
+            state,
+            why,
+            program,
+            says,
+        } if state == "failed" => Some(unanswered::told(
+            why.as_deref(),
+            program.as_deref(),
+            says.as_deref(),
+        )),
         Happened::Message { .. } | Happened::Turn { .. } => None,
     }
 }

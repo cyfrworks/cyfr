@@ -15,10 +15,10 @@ import { refused } from "./wire/rejection.ts";
 export const RECONNECTS = "Reconnecting…";
 
 /** What is said while something that was asked for is being done, and the page it was asked from is gone. */
-export const AT_WORK = "Your CYFR is working on it…";
+export const AT_WORK = "This CYFR is working on it…";
 
 /** What is said, after how, before a form is closed with what its person typed in it. */
-const GOES = "again to throw away what you typed.";
+const GOES = "again to discard what you typed.";
 
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
@@ -93,19 +93,10 @@ export class FormDialog {
       if (stays || this.#leaves) event.preventDefault();
       if (!stays) this.end();
     });
-    trapFocus(this.dialog, () => this.#reached());
+    trapFocus(this.dialog);
   }
 
   readonly #controls = () => [...this.dialog.querySelectorAll<Control>("input, select, textarea, button")];
-
-  /** What Tab goes round: each control that takes a press now, and what opens or closes a part of the page. Nothing of a part that is closed is among them. */
-  #reached(): HTMLElement[] {
-    const inSight = (it: HTMLElement) => {
-      const shut = it.closest("details:not([open])");
-      return !shut || (it.tagName.toLowerCase() === "summary" && it.parentElement === shut);
-    };
-    return [...this.dialog.querySelectorAll<HTMLElement>("input, select, textarea, button, summary")].filter((it) => !(it as Control).disabled && inSight(it));
-  }
 
   /**
    * Whether what stands there is a word of the kernel's that only just came: one with nothing to send, within the
@@ -124,9 +115,20 @@ export class FormDialog {
     return open !== undefined && [...open.typed].some((field) => open.form.contains(field) && field.value !== "");
   }
 
+  /** Whether its person is at a field of the open form: what they left in one stands there without them. */
+  get isAtField(): boolean {
+    const fields = this.#open?.form.querySelectorAll<HTMLElement>("input, select, textarea") ?? [];
+    return [...fields].some((field) => field === document.activeElement);
+  }
+
   /** Whether it stands there that what they typed goes with the form at the next press. */
   #isTold(): boolean {
     return this.status.textContent?.endsWith(GOES) === true;
+  }
+
+  /** What stands in `field` its person typed in the page that this one takes the place of. */
+  typed(field: HTMLInputElement): void {
+    this.#open?.typed.add(field);
   }
 
   /** Whether what its person typed would go with the form now, and they are not told so. */
@@ -166,7 +168,7 @@ export class FormDialog {
    * While the home is out of reach it says that, as the bar does, and not that anything is done.
    */
   works(is: { publishes: boolean; lost: boolean }): void {
-    this.stands(is.lost ? RECONNECTS : AT_WORK, "How it ended is said here.", ...(is.publishes && !is.lost ? ["Publishing can take a few minutes. Leave this tab open: you can go on in another."] : []));
+    this.stands(is.lost ? RECONNECTS : AT_WORK, "The result shows here.", ...(is.publishes && !is.lost ? ["Publishing can take a few minutes. Keep this tab open: you can continue in another."] : []));
   }
 
   /** Says something that goes on and that its person cannot call off. It has no key, a second Escape brings it straight back, and it stays until something else is shown or it is ended. */
@@ -189,10 +191,12 @@ export class FormDialog {
     this.#shown();
   }
 
-  /** Which page of the desktop app's own stands there, for how it is laid out: none, for any other form. */
-  #faces(face: string | undefined): void {
-    if (face) this.dialog.setAttribute("data-face", face);
-    else this.dialog.removeAttribute("data-face");
+  /** Which page of the desktop app's own stands there, for how it is laid out: none, for any other form. Whether the system asks over it, in a window of its own. And what it is called for whoever hears it, where its title does not say what it is for: by its title, else. */
+  #faces(face: string | undefined, under = false, names?: string): void {
+    for (const [name, is] of [["data-face", face], ["data-under", under ? "" : undefined], ["aria-label", names], ["aria-labelledby", names === undefined ? "form-title" : undefined]] as const) {
+      if (is === undefined) this.dialog.removeAttribute(name);
+      else this.dialog.setAttribute(name, is);
+    }
   }
 
   /** What was signed for is at work no longer, and nothing is said of how it ended. */
@@ -218,22 +222,25 @@ export class FormDialog {
    * as it does wherever a page with nothing to send has a word of its own for that. Where whoever asked for it calls it
    * off (`called`), it closes. A page of the desktop app's own says which it is (`face`), for how it is laid out, may
    * have something stand over its title (`above`) and after its answers (`below`), which comes after them for the
-   * keyboard too, and is one that is looked at before anything is typed in it where it says so (`reads`): the dialog
-   * has the focus then, and no field.
+   * keyboard too, is called by what it is for where its title greets or says what happened (`names`), and is one that is
+   * looked at before anything is typed in it where it says so (`reads`): the dialog
+   * has the focus then, and no field. What else one may press there as well as what closes it stands `beside` that.
    */
-  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, { called, next, sends = "Continue", closes = submit ? "Cancel" : "Close", onward = next !== undefined, callsOff = !submit && closes !== "Close", face, above = [], below = [], reads = false }: { called?: AbortSignal | undefined; next?: [label: string, go: () => void] | undefined; sends?: string; closes?: string; onward?: boolean; callsOff?: boolean; face?: string; above?: HTMLElement[]; below?: HTMLElement[]; reads?: boolean } = {}): Promise<Filled> {
+  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, { called, next, sends = "Continue", closes = submit ? "Cancel" : "Close", onward = next !== undefined, callsOff = !submit && closes !== "Close", face, under = false, names, above = [], below = [], beside = [], reads = false }: { called?: AbortSignal | undefined; next?: [label: string, go: () => void] | undefined; sends?: string; closes?: string; onward?: boolean; callsOff?: boolean; face?: string; under?: boolean; names?: string; above?: HTMLElement[]; below?: HTMLElement[]; beside?: HTMLElement[]; reads?: boolean } = {}): Promise<Filled> {
     this.end("closed", false);
-    this.#faces(face);
+    this.#faces(face, under, names);
     this.#left = false;
     this.status.textContent = "";
     const live = () => this.#open?.form === form && this.dialog.open;
     called?.addEventListener("abort", () => void (live() && this.end()));
+    // A page of the desktop app's own has no key that only closes it: the window's own button does that, and Escape.
+    const isBare = face !== undefined && closes === "Close";
     // A page with nothing to send is only read, and may have the focus on a key as it comes: a key that was pressed at what stood there before presses neither, as Escape closes nothing then.
-    const close = this.guard.button(closes, () => void (live() && !this.#tells() && this.end()), { class: "safe" }, submit ? "nothing" : "guard");
+    const close = isBare ? undefined : this.guard.button(closes, () => void (live() && !this.#tells() && this.end()), { class: "safe" }, submit ? "nothing" : "guard");
     const send = el("button", { type: "submit", class: "approve" }, sends);
     const more = next ? [this.guard.button(...next, { class: "approve" }, "guard")] : submit ? [send] : [];
     // What came of a press stands with the answers, which stay in sight however long the form is.
-    const form = el("form", { method: "dialog" }, ...fields, el("div", { class: "answers" }, this.status, close, ...more), ...below);
+    const form = el("form", { method: "dialog" }, ...fields, el("div", { class: "answers" }, this.status, ...beside, ...(close ? [close] : []), ...more), ...below);
     const typed = new Set<HTMLInputElement | HTMLTextAreaElement>();
     form.addEventListener("input", ({ target }) => {
       const field = target as HTMLInputElement | HTMLTextAreaElement;
@@ -251,7 +258,7 @@ export class FormDialog {
       // What is sent is what was there as it was sent: nothing is changed until it is answered, and only Cancel is pressed.
       const held = [...form.querySelectorAll<Control>("input, select, textarea, button")].filter((it) => it !== close && !it.disabled);
       for (const it of held) it.disabled = true;
-      void submit(live).catch((): Outcome => ({ refusal: refused("internal", "not_done", "That could not be done here. Nothing was sent.") })).then((outcome) => {
+      void submit(live).catch((): Outcome => ({ refusal: refused("internal", "not_done", "That couldn’t be done here. Nothing was sent.") })).then((outcome) => {
         // Its answer is this form's alone: one that was closed since hears nothing of it, and neither does the next.
         if (!live()) return;
         for (const it of held) it.disabled = false;
@@ -269,10 +276,11 @@ export class FormDialog {
     const first = reads ? this.dialog : submit ? form.querySelectorAll<Control>("input, select, textarea")[0] : undefined;
     // With nothing to fill in the way on has it where that gives nothing away, and else what closes the page. What calls off something under way is pressed by nobody who only meant to go on: the dialog has it then.
     const key = onward ? more[0] : callsOff ? this.dialog : close;
+    // One that has neither is looked at, as what has nothing to press is.
     // What is typed for the system's own window fills in nothing here and presses nothing: the dialog has it then.
     // It is not scrolled to: a page is read from its beginning.
-    (this.guard.lent ? this.dialog : (first ?? key ?? close)).focus({ preventScroll: true });
-    return new Promise((resolve) => void (this.#open = { form, resolve, says: !submit, closes, typed }));
+    (this.guard.lent ? this.dialog : (first ?? key ?? close ?? this.dialog)).focus({ preventScroll: true });
+    return new Promise((resolve) => void (this.#open = { form, resolve, says: !submit, closes: isBare ? "Escape" : closes, typed }));
   }
 
   /** Ends the open form: whoever waits is told how, and what was typed is in no field any more, shown or not. */

@@ -32,15 +32,14 @@ const (
 var (
 	name        = apparmor.ProfileName
 	target      = "/etc/apparmor.d/" + name
-	notHeld     = "Locus runs under the AppArmor profile " + name + ", which this machine has not loaded.\n"
+	notHeld     = "The part of CYFR that runs reagents and programs needs the AppArmor profile " + name + ", which is not loaded on this machine.\n"
 	loadCommand = "cyfr apparmor-profile | sudo sh -c 'cat > " + target + " && apparmor_parser -r -W " + target + "'"
 )
 
 // notLoaded is the refusal where nothing may ask: the one command, then
 // again.
 func notLoaded(again string) string {
-	return "Locus runs under the AppArmor profile " + name + ", which this machine has not loaded, so nothing was started. " +
-		"Run `" + loadCommand + "`, then run `" + again + "` again"
+	return "The part of CYFR that runs reagents and programs needs the AppArmor profile " + name + ", which is not loaded on this machine, so nothing was started. Run `" + loadCommand + "`, then run `" + again + "` again"
 }
 
 // appArmorOn makes the machine the tests stand on, its own seams kept, an
@@ -113,7 +112,7 @@ func TestAppArmorLoadsThroughOneSudo(t *testing.T) {
 			if s.authenticated != 1 || s.forgotten != 1 {
 				t.Errorf("sudo asked %d times and forgot %d times, want once each", s.authenticated, s.forgotten)
 			}
-			shown := notHeld + "These commands load it, as root, the profile built into this cyfr as their input:\n  " + want[0] + "\n  " + want[1] + "\n" + passwordSentence + rootStepStop + "\n"
+			shown := notHeld + "These commands load it as root. They read the profile from the cyfr command:\n  " + want[0] + "\n  " + want[1] + "\n" + passwordSentence + rootStepStop + "\n"
 			if out != shown {
 				t.Errorf("printed:\n%s\nwant\n%s", out, shown)
 			}
@@ -151,14 +150,15 @@ func TestAppArmorStoppedLoadsNothing(t *testing.T) {
 		s := standInPerson(t)
 		s.appArmor, s.administrator = true, nil
 		out, err := ensure(t)
-		if err == nil || err.Error() != "Nothing was changed. Run `cyfr up` again once they have" {
+		if err == nil || err.Error() != "Nothing was changed. Run `cyfr up` again afterwards" {
 			t.Fatalf("answered %v\n%s", err, out)
 		}
-		if !strings.Contains(out, "\n  "+loadCommand+"\n") {
-			t.Errorf("the account was not shown the one command for whoever administers the machine:\n%s", out)
+		want := notHeld + "Your account, " + currentAccount(t) + ", is not in the sudo or admin group, so cyfr cannot run commands as root. Ask an administrator of this machine to install the cyfr command for their own account, then run this:\n  " + loadCommand + "\n"
+		if out != want {
+			t.Errorf("printed:\n%s\nwant:\n%s", out, want)
 		}
-		if s.applied != nil || s.authenticated != 0 || strings.Contains(out, "(yes/no)") {
-			t.Errorf("applied %q, sudo asked %d times, or the question was asked:\n%s", s.applied, s.authenticated, out)
+		if s.applied != nil || s.authenticated != 0 {
+			t.Errorf("applied %q, sudo asked %d times", s.applied, s.authenticated)
 		}
 	})
 }
@@ -257,7 +257,7 @@ func TestTheKeysAddedNameTheProfileOnlyWhereEnvNamesNone(t *testing.T) {
 		if err := os.WriteFile(".env", []byte("CYFR_BROWSER=none\nCYFR_PORT=4000\n"+c.held), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ensureEnvFileKeys(".env"); err != nil {
+		if _, err := ensureEnvKeys(); err != nil {
 			t.Fatal(err)
 		}
 		if values, _ := access.ReadEnvValues(".env"); values[appArmorEnv] != c.want {
@@ -334,7 +334,7 @@ func TestRestoreLoadsTheProfileBeforeItStarts(t *testing.T) {
 	appArmorOn(t)
 	personAtTerminal = func() bool { return false }
 	_, err := r.restore(true)
-	want := notLoaded("cyfr up") + "\nEvery part is back and the restore " + testDeclared + " is declared, and the stack is left stopped"
+	want := notLoaded("cyfr up") + "\nEverything is restored (" + testDeclared + "), and CYFR is left stopped"
 	if err == nil || err.Error() != want {
 		t.Fatalf("restore answered %v, want %q", err, want)
 	}
@@ -372,11 +372,11 @@ func TestUninstallLeavesTheAppArmorProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "It leaves, as they are:\n") || !strings.Contains(out, "\n  this machine's AppArmor profile "+olderName+", which every CYFR on it may share\n") {
+	if !strings.Contains(out, "It leaves these as they are:\n") || !strings.Contains(out, "\n  the AppArmor profile "+olderName+", which another CYFR on this machine may use\n") {
 		t.Errorf("the plan does not name the profile:\n%s", out)
 	}
 	remover := "sudo sh -c 'apparmor_parser -R /etc/apparmor.d/" + olderName + " && rm /etc/apparmor.d/" + olderName + "'"
-	if !strings.HasSuffix(out, "  this machine's AppArmor profile "+olderName+", which every CYFR on it may share and this command removes:\n    "+remover+"\n") {
+	if !strings.HasSuffix(out, "  the AppArmor profile "+olderName+", which another CYFR on this machine may use and this command removes:\n    "+remover+"\n") {
 		t.Errorf("the uninstall did not end naming the profile and its removal:\n%s", out)
 	}
 	if slices.ContainsFunc(s.root, func(c string) bool { return strings.Contains(c, "apparmor") }) {
@@ -398,7 +398,7 @@ func TestRestoreSaysHowToLoadTheRestoredReleasesProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore: %v\n%s", err, out)
 	}
-	want := "The restored .env names the AppArmor profile " + older + ", which this machine has not loaded: an update since the snapshot may have taken it off, and release 0.8.0's Locus services start only under it. Load it with release 0.8.0's cyfr (" + installScript + " | CYFR_VERSION=0.8.0 sh installs it):\n  " + fmt.Sprintf(loadAppArmorFormat, older) + "\n"
+	want := "The restored .env names the AppArmor profile " + older + ", which is not loaded on this machine: an update since the backup may have removed it. Without it, release 0.8.0 cannot run reagents and programs. Load it with the cyfr command of release 0.8.0 (" + installScript + " | CYFR_VERSION=0.8.0 sh installs it):\n  " + fmt.Sprintf(loadAppArmorFormat, older) + "\n"
 	if !strings.Contains(out, want+"Starting release 0.8.0...\n") {
 		t.Errorf("the restore did not say, before its start, %q:\n%s", want, out)
 	}

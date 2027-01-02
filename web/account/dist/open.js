@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 2708e13abf559539
+// Built from web/account/src by web/account/build.mjs: cdc58a8911d00356
 (() => {
   // build_mark.js
-  var BUILD = "2708e13abf559539";
+  var BUILD = "cdc58a8911d00356";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -75,13 +75,23 @@
   var $ = (doc, id) => doc.getElementById(id);
   var waitSaid = /* @__PURE__ */ new WeakMap();
   function only(doc, id) {
-    for (const section of doc.querySelectorAll("main > section")) section.hidden = section.id !== id;
+    const sections = [...doc.querySelectorAll("main > section")];
+    const from = sections.find((section) => !section.hidden);
+    for (const section of sections) section.hidden = section.id !== id;
+    if (!from || ["opening", id].includes(from.id)) return;
+    const heading = sections.find((section) => section.id === id).querySelector("h1");
+    doc.title = heading.textContent;
+    focusOn(heading);
   }
   function say(doc, id, text) {
     const element = $(doc, id);
     waitSaid.delete(element);
     element.textContent = text;
     element.hidden = text === "";
+  }
+  function focusOn(element) {
+    element.tabIndex = -1;
+    element.focus();
   }
 
   // pages/open.js
@@ -94,6 +104,7 @@
     $(doc, "phone").hidden = !env2.isPhone;
     for (const id of ["go", "computer", "get"]) $(doc, id).hidden = env2.isPhone;
     const text = env2.location.hash.slice(1);
+    const shown = () => env2.location.hash.slice(1) === text;
     const kind = kindOf(text);
     for (const id of ["copied", "copy-error"]) say(doc, id, "");
     if (!TITLES[kind]) return only(doc, kind);
@@ -104,9 +115,9 @@
       for (const id of ["copied", "copy-error"]) say(doc, id, "");
       try {
         await env2.copy(`${env2.location.origin}/open#${text}`);
-        say(doc, "copied", "Copied.");
+        say(doc, "copied", shown() ? "Copied." : "");
       } catch (_error) {
-        say(doc, "copy-error", "The link could not be copied. Copy this page's whole address instead.");
+        if (shown()) say(doc, "copy-error", "The link could not be copied. Copy this page's whole address instead.");
       }
     };
     only(doc, "link");

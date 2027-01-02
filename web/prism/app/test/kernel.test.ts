@@ -6,8 +6,9 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { type Operation, families, words } from "../src/catalog.ts";
+import { keepsFocus } from "../src/dom.ts";
 import { CREDIT, Kernel, Refused, saysNothing } from "../src/kernel.ts";
-import { Page, comesToFront, page } from "./page.ts";
+import { Page, comesToFront, isTaken, page } from "./page.ts";
 
 type Json = Record<string, any>;
 
@@ -227,18 +228,18 @@ test("the catalog has words for every operation the application may name", () =>
 
 test("what had the keyboard as the kernel's bar asked has it again once the page does, and takes it from nothing that has it by then", async () => {
   const { kernel, heard } = ported();
+  keepsFocus();
   const [field, other] = [new Page("textarea"), new Page("input")];
   document.body.append(...([field, other] as unknown as Node[]));
   const has = () => (document.activeElement as unknown as Page).tagName;
   const moment = () => new Promise<void>((resolve) => setTimeout(resolve, 1));
   let id = 0;
-  /** The bar asks: it has the keyboard, and the page forgets what had it. */
+  /** The bar asks: it has the keyboard. */
   const asks = (run: () => Promise<unknown>) => {
     field.focus();
     const answer = run().catch(() => {});
     id++;
-    comesToFront(false);
-    document.body.focus();
+    isTaken();
     return answer;
   };
   const answers = async (answer: Promise<unknown>, ok: Json) => {
@@ -265,11 +266,16 @@ test("what had the keyboard as the kernel's bar asked has it again once the page
   await answers(early, { copied: {} });
   assert.equal(has(), "textarea");
   // Its person went elsewhere on the page meanwhile.
-  const late = asks(() => kernel.copy("text"));
-  comesToFront(true);
-  other.focus();
-  await answers(late, { copied: {} });
-  assert.equal(has(), "input");
+  for (const isBack of [false, true]) {
+    const late = asks(() => kernel.copy("text"));
+    comesToFront(true);
+    other.focus();
+    // And from there to the bar, to answer it.
+    if (isBack) isTaken();
+    await answers(late, { copied: {} });
+    comesToFront(true);
+    assert.equal(has(), "input");
+  }
   // The button that asked is held back until its answer.
   const held = asks(() => kernel.copy("text").finally(() => void (field.disabled = false)));
   field.disabled = true;

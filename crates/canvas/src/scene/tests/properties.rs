@@ -109,7 +109,7 @@ fn going(board: &Board, since: u64, ops: &[Json]) -> Json {
 /// about: whatever becomes of the rest, the two are by themselves.
 fn with_its_own(board: &Board, ops: &Json) -> Json {
     let (mut ops, nth) = (ops.clone(), board.revision());
-    let row = json!([{ "key": format!("r{nth}") }]);
+    let row = json!([{ "key": format!("r{nth}"), "cells": [] }]);
     let row = json!({ "set": { "node": "free", "to": { "table": { "rows": row } } } });
     let note = note(&format!("free_{nth}"));
     ops.as_array_mut().unwrap().extend([row, note]);
@@ -144,7 +144,7 @@ fn flat() -> impl Strategy<Value = Json> {
         3 => (hold("any"), hold("any")).prop_map(|(from, to)| json!({ "connector": { "from": from, "to": to } })),
         1 => hold("any").prop_map(|about| json!({ "annotation": { "about": about, "text": "x" } })),
         2 => (hold("any"), param()).prop_map(|(about, key)| json!({ "table": {
-            "columns": [{ "key": "c" }], "rows": [{ "key": key, "about": about }, { "key": "z" }] } })),
+            "columns": [{ "key": "c" }], "rows": [{ "key": key, "cells": ["1"], "about": about }, { "key": "z", "cells": [] }] } })),
         3 => (a("model"), param()).prop_map(|(node, param)| json!({ "slider": {
             "label": "s", "moves": { "node": node, "param": param } } })),
         1 => a("any").prop_map(|of| json!({ "inspector": { "of": of } })),
@@ -229,6 +229,8 @@ fn op() -> impl Strategy<Value = Json> {
         }),
         1 => (a("board"), a("board")).prop_map(|(node, after)| json!({ "place": { "node": node, "at": { "after": after } } })),
         3 => a("any").prop_map(|node| json!({ "remove": node })),
+        1 => set(a("any"), "[a-c]".prop_map(|name| json!({ "name": name }))),
+        1 => set(a("any"), Just(json!({ "without": ["name"] }))),
     ]
 }
 
@@ -869,21 +871,33 @@ proptest! {
     }
 
     /// Whoever is asked has every operation before them, word for word, ahead
-    /// of whatever follows from it.
+    /// of whatever follows from it, and knows by that all it comes to. So they
+    /// do of what undoes it.
     #[test]
     fn what_a_card_shows_is_the_batch(batches in batches()) {
         let mut board = begun();
-        for (_, _, ops) in batches {
-            let ops = named(&board, &json!(ops));
+        for (is_whole, _, ops) in batches {
+            // Some are good only as a whole, and more without what is not.
+            let ops = match is_whole {
+                true => named(&board, &json!(ops)),
+                false => going(&board, board.revision(), &ops),
+            };
+            if ops == json!([]) {
+                continue;
+            }
             let Some(shown) = disclosure::shown(&board, &ops) else {
                 continue;
             };
-            let ops = ops.as_array().unwrap();
-            prop_assert!(shown.len() >= ops.len());
-            for (op, line) in ops.iter().zip(&shown) {
+            for (op, line) in ops.as_array().unwrap().iter().zip(&shown) {
                 prop_assert_eq!(&disclosure::read_back(line), op, "{}", line);
             }
-            board.hand(json!(ops));
+            disclosure::is_told(&board, &ops, &shown);
+            let at = board.revision();
+            board.does(By::aqua(person(1)), at, ops).applied();
+            let undo = json!([{ "undo": at + 1 }]);
+            if let Some(shown) = disclosure::shown(&board, &undo) {
+                disclosure::is_told(&board, &undo, &shown);
+            }
         }
     }
 

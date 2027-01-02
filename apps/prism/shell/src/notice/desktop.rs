@@ -17,6 +17,7 @@ use std::sync::{Mutex, OnceLock};
 use gtk::gio::{self, BusType, DBusCallFlags, DBusConnection, DBusSignalFlags};
 use gtk::glib::{self, MainContext, Variant};
 use gtk::prelude::ToVariant as _;
+use prism_host::app::NAME;
 use tauri::AppHandle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
@@ -30,10 +31,7 @@ const AT: &str = "/org/freedesktop/Notifications";
 
 /// By what a dock is told the number: Ubuntu's, KDE's and others hear of it.
 const DOCK: &str = "com.canonical.Unity.LauncherEntry";
-const DOCK_AT: &str = "/run/cyfr/app";
 
-/// The entry that the package has in the desktop's menu, and its picture.
-const ENTRY: &str = "run.cyfr.app";
 /// What a press on the notification itself is called.
 const PRESSED: &str = "default";
 
@@ -97,7 +95,8 @@ pub(super) fn counts(count: usize) {
 
 /// Whether their person hears by it alone. GNOME has nothing else for a window
 /// that calls than a notification, which would say the same beside this one.
-/// Elsewhere the window's entry calls too, and goes on.
+/// Elsewhere the window's entry calls too, and goes on: on X11 by the window
+/// itself (`press::front`), and in any dock that hears of it by `number`.
 pub(super) fn is_enough() -> bool {
     let is_gnome = || std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|it| names_gnome(&it));
     IS_ASKED.load(Ordering::Acquire) && is_gnome()
@@ -133,6 +132,7 @@ pub(super) fn ends() {
 
 async fn goes(app: AppHandle, mut told: UnboundedReceiver<Does>) {
     let press = Rc::new(RefCell::new(None));
+    let mut waits = 0;
     let bus = gio::bus_get_future(BusType::Session).await;
     let _hears = bus.as_ref().ok().map(|bus| {
         let (app, press) = (app.clone(), press.clone());
@@ -157,12 +157,14 @@ async fn goes(app: AppHandle, mut told: UnboundedReceiver<Does>) {
             Does::Gives { place, title, says } => (place, Some((title, says))),
             Does::TakesBack(place) => (place, None),
             Does::Counts(count) => {
-                if let Ok(bus) = &bus {
-                    let _ = bus.emit_signal(None, DOCK_AT, DOCK, "Update", Some(&number(count)));
-                }
+                waits = count;
+                says_to_docks(&bus, waits);
                 continue;
             }
         };
+        if place == ASKS {
+            says_to_docks(&bus, waits);
+        }
         let last = held(&STAND).remove(&place);
         if let (Ok(bus), Some(last)) = (&bus, last) {
             let _ = asks(bus, "CloseNotification", &(last,).to_variant()).await;
@@ -185,7 +187,8 @@ async fn goes(app: AppHandle, mut told: UnboundedReceiver<Does>) {
                 // What is asked has its person told by the window then.
                 if place == ASKS {
                     IS_ASKED.store(false, Ordering::Release);
-                    windows::is_not_told(&app);
+                    says_to_docks(&bus, waits);
+                    windows::then(&app, windows::is_not_told);
                 }
             }
         }
@@ -200,12 +203,12 @@ async fn asks(bus: &DBusConnection, what: &str, of: &Variant) -> Result<Variant,
 }
 
 fn notification(title: &str, says: &str) -> Variant {
-    let hints = HashMap::from([("desktop-entry", ENTRY.to_variant())]);
+    let hints = HashMap::from([("desktop-entry", NAME.to_variant())]);
     let (replaces, actions, as_long_as_it_has_them) = (0_u32, [PRESSED, ""], -1_i32);
     (
         TITLE,
         replaces,
-        ENTRY,
+        NAME,
         title,
         says,
         actions.as_slice(),
@@ -215,14 +218,24 @@ fn notification(title: &str, says: &str) -> Variant {
         .to_variant()
 }
 
-/// What a dock is told: whose the number is, and whether there is one.
-fn number(count: usize) -> Variant {
+fn says_to_docks(bus: &Result<DBusConnection, glib::Error>, waits: usize) {
+    if let Ok(bus) = bus {
+        let says = number(waits, IS_ASKED.load(Ordering::Acquire));
+        let at = format!("/{}", NAME.replace('.', "/"));
+        let _ = bus.emit_signal(None, &at, DOCK, "Update", Some(&says));
+    }
+}
+
+/// What a dock is told: whose the number is, whether there is one, and whether
+/// something is asked, for which the entry calls its person.
+fn number(count: usize, is_asked: bool) -> Variant {
     let count = i64::try_from(count).unwrap_or_default();
     let says = HashMap::from([
         ("count", count.to_variant()),
         ("count-visible", (count > 0).to_variant()),
+        ("urgent", is_asked.to_variant()),
     ]);
-    (format!("application://{ENTRY}.desktop"), says).to_variant()
+    (format!("application://{NAME}.desktop"), says).to_variant()
 }
 
 /// What the desktop says of the ones that `stand`: the token of a press comes
@@ -291,16 +304,17 @@ mod tests {
 
     #[test]
     fn a_dock_is_told_a_number_and_that_there_is_none() {
-        for (count, is_seen) in [(3, true), (0, false)] {
-            let of = number(count);
+        for (count, is_seen, is_asked) in [(3, true, false), (1, true, true), (0, false, false)] {
+            let of = number(count, is_asked);
             assert_eq!(of.type_().as_str(), "(sa{sv})");
             assert_eq!(
                 of.child_value(0).str(),
-                Some("application://run.cyfr.app.desktop")
+                Some(&*format!("application://{NAME}.desktop"))
             );
             let says = glib::VariantDict::new(Some(&of.child_value(1)));
             assert_eq!(says.lookup::<i64>("count").unwrap(), Some(count as i64));
             assert_eq!(says.lookup::<bool>("count-visible").unwrap(), Some(is_seen));
+            assert_eq!(says.lookup::<bool>("urgent").unwrap(), Some(is_asked));
         }
     }
 

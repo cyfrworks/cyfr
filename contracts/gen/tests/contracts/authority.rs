@@ -231,7 +231,9 @@ fn what_the_kernel_alone_sends_is_declared_so_in_the_catalog_and_nothing_else_is
         ["create", "expect", "pair"]
     );
     for (_, op, _) in suite.operations() {
-        if op.replay == "never" {
+        // What is typed into a program is never sent twice either, and its
+        // answer says nothing.
+        if op.replay == "never" && op.name != "program.input" {
             assert!(op.kernel_only, "{} says a secret once", op.name);
         }
     }
@@ -412,7 +414,8 @@ fn the_application_calls_what_the_catalog_lets_it() {
                     .find(|op| op.name == *name)
                     .unwrap(),
             );
-            assert!(op.replay != "never", "{name}");
+            let says_nothing = op.name == "program.input";
+            assert!(op.replay != "never" || says_nothing, "{name}");
         }
     }
 }
@@ -690,7 +693,8 @@ fn a_card_goes_only_where_its_machine_says() {
 
 /// The most bytes a value of `kind` is written in, with every character of
 /// a text at `wide` bytes. JSON writes a control character in six, and no
-/// character in more.
+/// character in more. A text that is held to base64url has none but those it
+/// writes in one.
 fn most(family: &Family, kind: &Type, wide: u64) -> u64 {
     match family.resolved(kind) {
         Type::Object(object) => {
@@ -699,8 +703,13 @@ fn most(family: &Family, kind: &Type, wide: u64) -> u64 {
                 fields.map(|field| field.name.len() as u64 + 4 + most(family, &field.kind, wide));
             2 + held.sum::<u64>()
         }
+        Type::Text {
+            max,
+            is_base64url: true,
+            ..
+        } => 2 + max,
         Type::Text { max, .. } => 2 + max * wide,
-        Type::Enum(words) => 2 + words.iter().map(String::len).max().unwrap_or(0) as u64,
+        Type::Enum { values, .. } => 2 + values.iter().map(String::len).max().unwrap_or(0) as u64,
         Type::Integer { min, max, .. } => min.to_string().len().max(max.to_string().len()) as u64,
         Type::Boolean => 5,
         Type::List { items, max, .. } => 2 + max * (1 + most(family, items, wide)),

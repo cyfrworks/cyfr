@@ -17,13 +17,38 @@ import (
 )
 
 // AccountsUnchanged closes the list of what changes with the address.
-const AccountsUnchanged = "Accounts and their passkeys do not change: they live at the account service, not at CYFR's address."
+const AccountsUnchanged = "Accounts and their passkeys stay as they are."
 
-// addressChanges is what changes when the address CYFR is reached at
-// changes, as a preview lists it before the change is made.
-var addressChanges = []string{
-	"Every browser signed in at the address that goes signs in again, with the same passkey, and a device connected there introduces itself at the new one with the same key. Sign-ins at an address CYFR keeps stay.",
-	"Where you gave out the old address, update it: the redirect address in OAuth apps you registered (vault credentials), the URL your webhook senders call, CLI contexts and MCP clients.",
+// addressChanges is what changes as the browser address of old becomes that of
+// next, as a preview lists it before the change is made: nothing where old had
+// none, since CYFR keeps its address on this computer. Of an old that .env did not
+// say it is what follows if its address changes.
+func addressChanges(old, next Head) []string {
+	switch {
+	case old.Browser != "" && !old.dropsAddress(next):
+		return nil
+	case next.PublicURL != "":
+		return slices.Clone(otherAddress)
+	case next.Link():
+		return append(slices.Clone(noAddress), "The CYFR app stays as it is: it uses the private link.")
+	}
+	return append(slices.Clone(noAddress), LinkStaysOff)
+}
+
+// LinkStaysOff is said where CYFR is left to the CYFR app alone while its private
+// link is off.
+const LinkStaysOff = "CYFR's private link is off, so the CYFR app reaches CYFR only on this computer. `cyfr access link on` turns it on."
+
+// noAddress is what changes where CYFR no longer has an address for a browser on
+// another device, and otherAddress where it has another.
+var noAddress = []string{
+	"Browsers on other devices will no longer reach CYFR. Every browser signed in at the old address (including on this computer) will be signed out permanently once CYFR starts without it. A browser on this computer stays signed in at `localhost`.",
+	"Anything using the old address will no longer reach CYFR: OAuth apps you registered with it, your webhook senders, and MCP clients.",
+}
+
+var otherAddress = []string{
+	"Browsers that signed in at the old address are signed out for good once CYFR starts without it. At the new one, people sign in with the same passkey.",
+	"Wherever you gave out the old address, change it: the redirect address of OAuth apps you registered, the address your webhook senders call, and MCP clients.",
 	"Every device that saved the old address needs the new one.",
 }
 
@@ -51,12 +76,15 @@ func (e *Engine) readState() (envState, error) {
 	retired := e.updateRetirements
 	e.mu.Unlock()
 	st.head, st.headErr = headOf(values, env.singleAssignments(retired)...)
-	if st.headErr == nil && st.head.Browser == BrowserProxy {
-		st.cur.Publish = st.head.Publish
+	if st.headErr == nil {
+		st.cur.Head = st.head
+		if st.head.Browser == BrowserProxy {
+			st.cur.Publish = st.head.Publish
+		}
 	}
 	st.cur.Trusted, st.cur.TrustErr = proxyTrust(func(key string) string { return strings.TrimSpace(values[key]) })
 	// A switch of the browser address keeps the link as .env holds it.
-	st.cur.Link = strings.TrimSpace(values["CYFR_LINK"]) == LinkOn
+	st.cur.Link = strings.TrimSpace(values["CYFR_LINK"])
 	switch port := strings.TrimSpace(values["CYFR_PORT"]); {
 	case st.headErr == nil:
 		st.cur.Port = st.head.Port
@@ -185,7 +213,7 @@ func (e *Engine) preview(ctx context.Context, t Target, joinID string) (Preview,
 	if err != nil {
 		return Preview{}, err
 	}
-	// A change of the link alone keeps the machine that serves the head.
+	// A change of the link beside it keeps the machine that serves the head.
 	if t.Browser == BrowserTailnet && joinID == "" && t.Link == "" && e.tailnetActive(ctx, st) {
 		return Preview{}, Refuse("tailnet_active", map[string]string{"name": st.head.Host})
 	}
@@ -212,9 +240,7 @@ func (e *Engine) preview(ctx context.Context, t Target, joinID string) (Preview,
 			return p, nil
 		}
 	}
-	if st.headErr != nil || st.head.shared() != d.Head.shared() {
-		p.AddressChanges = slices.Clone(addressChanges)
-	}
+	p.AddressChanges = addressChanges(st.head, d.Head)
 	return p, nil
 }
 
@@ -229,7 +255,7 @@ func trustWords(keys map[string]string) string {
 	case hops != "":
 		return hops + " proxies"
 	}
-	return "none stated"
+	return "not set"
 }
 
 // closedTailnet reports whether .env's head is tailnet with Serve closed:
@@ -263,10 +289,17 @@ func (e *Engine) servesHead(ctx context.Context, content []byte) bool {
 
 // derive is the head t makes from .env's settings and, for tailnet, the
 // machine: the one join joinID froze, or with no join id the machine
-// this home has now (machine).
+// this home has now (machine). A change of the link alone asks no machine, and
+// needs the head that .env holds.
 func (e *Engine) derive(ctx context.Context, st envState, t Target, joinID string) (Derivation, error) {
 	if st.curErr != nil {
 		return Derivation{}, st.curErr
+	}
+	if t.isLinkAlone() {
+		if st.headErr != nil {
+			return Derivation{}, st.headErr
+		}
+		return Derive(t, st.cur, nil)
 	}
 	var join *Join
 	switch {
@@ -464,7 +497,8 @@ func (e *Engine) runSwitch(ctx context.Context, j *journal) (Receipt, error) {
 // rolls back when it cannot. A machine that is another than the head's
 // leaves the head committed and cyfr running with Serve closed
 // (started_local); one that has not joined, or has HTTPS off, is a start
-// that failed, but for a reopen, which only ever reopened Serve.
+// that failed, but for a change that leaves the address as it was: a reopen,
+// which only ever reopened Serve, and one of the link alone.
 func (e *Engine) startTarget(ctx context.Context, j *journal) (Receipt, error) {
 	done := Receipt{RequestID: j.RequestID, RequestDigest: j.RequestDigest, Op: j.Op, State: "completed", Outcome: "ok", FinalHead: j.NewHead}
 	if !j.Running {
@@ -482,7 +516,7 @@ func (e *Engine) startTarget(ctx context.Context, j *journal) (Receipt, error) {
 		return e.finishAnswer(j, e.completed(j, "not_applied", Refuse("access_stale", map[string]string{"words": wordsText(e.describe(*j.NewHead))}), j.NewHead))
 	case s.ok:
 		return e.finishAnswer(j, done)
-	case s.identityMismatch() || j.Reopen && s.local != nil:
+	case s.identityMismatch() || s.local != nil && (j.Reopen || j.keepsAddress()):
 		return e.finishAnswer(j, e.completed(j, "started_local", s.local, j.NewHead))
 	}
 	why := s.why
@@ -490,6 +524,12 @@ func (e *Engine) startTarget(ctx context.Context, j *journal) (Receipt, error) {
 		why = s.local.Message()
 	}
 	return e.rollback(ctx, j, why, s.content)
+}
+
+// keepsAddress is whether the switch j leaves CYFR at the browser address it
+// had, on the machine it had it on.
+func (j *journal) keepsAddress() bool {
+	return j.OldHead != nil && j.OldHead.Browser == j.NewHead.Browser && j.OldHead.PublicURL == j.NewHead.PublicURL && j.OldHead.NodeID == j.NewHead.NodeID
 }
 
 // rollback stops and verifies everything the target started, its proxy
@@ -521,27 +561,32 @@ func (e *Engine) rollback(ctx context.Context, j *journal, why string, content [
 		st, _ := e.readState()
 		return e.finishAnswer(j, e.failed(j, map[string]string{"new": newWords, "env": st.words()}))
 	}
-	oldWords := wordsText(e.describe(*j.OldHead))
 	s := e.startHead(ctx, ctx, *j.OldHead, j, false, HealthDeadline)
 	switch {
 	case s.ok:
-		return e.finishAnswer(j, e.completed(j, "rolled_back", Refuse("access_rolled_back", map[string]string{"new": newWords, "old": oldWords, "reason": why}), j.OldHead))
+		return e.finishAnswer(j, e.completed(j, "rolled_back", e.rolledBack(j, why, nil), j.OldHead))
 	case s.local != nil:
-		return e.finishAnswer(j, e.completed(j, "rolled_back", e.rolledBackLocal(j, why, s.local), j.OldHead))
+		return e.finishAnswer(j, e.completed(j, "rolled_back", e.rolledBack(j, why, s.local), j.OldHead))
 	}
 	if s := e.stopAndVerify(ctx, j.Services); !s.ok {
 		return e.uncertain(j, s)
 	}
-	return e.finishAnswer(j, e.failed(j, map[string]string{"new": newWords, "env": oldWords}))
+	return e.finishAnswer(j, e.failed(j, map[string]string{"new": newWords, "env": wordsText(e.describe(*j.OldHead))}))
 }
 
-// rolledBackLocal is access_rolled_back for a rollback whose old head
-// answers on this machine only: the change that failed, its reason, and
-// why the old head serves no further.
-func (e *Engine) rolledBackLocal(j *journal, why string, local *Refusal) *Refusal {
-	return Refuse("access_rolled_back", map[string]string{
-		"new": wordsText(e.describe(*j.NewHead)), "old": wordsText(e.describe(*j.OldHead)), "reason": why, "local": local.Code,
-	})
+// rolledBack is access_rolled_back: the change that failed for the reason why,
+// and the head that runs again. local is why that one answers on this machine
+// only, if it does. Where the change dropped an address CYFR may have started
+// without it before it failed, and whoever signed in there is signed out then.
+func (e *Engine) rolledBack(j *journal, why string, local *Refusal) *Refusal {
+	payload := map[string]string{"new": wordsText(e.describe(*j.NewHead)), "old": wordsText(e.describe(*j.OldHead)), "reason": why}
+	if local != nil {
+		payload["local"] = local.Code
+	}
+	if j.OldHead.dropsAddress(*j.NewHead) {
+		payload["sign_ins"] = "may_be_over"
+	}
+	return Refuse("access_rolled_back", payload)
 }
 
 func (e *Engine) completed(j *journal, outcome string, ref *Refusal, final *Head) Receipt {

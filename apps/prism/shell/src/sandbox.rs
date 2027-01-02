@@ -240,19 +240,19 @@ fn witness() -> ! {
     if heard != WELL && gtk::init().is_ok() {
         let why = kept_from().or_else(|| {
             let is_open = heard == OPEN;
-            is_open.then(|| "The web engine does not use one here.".to_owned())
+            is_open.then(|| "The web engine doesn’t use one here.".to_owned())
         });
         let says = match why {
             Some(why) => format!(
-                "It runs each page in a sandbox, so that a broken page cannot reach your \
-                 files, and opens none without it.\n\n{why}\n\n\
-                 You can use your CYFR in a browser meanwhile."
+                "CYFR runs each page in a sandbox, so a broken page can’t reach your files. \
+                 It opens no page without one.\n\n{why}\n\n\
+                 Use this CYFR in a browser in the meantime."
             ),
-            None => "It ended before its window was there. The system's log says more: \
+            None => "It stopped before its window appeared. The system’s log says more: \
                      journalctl --user"
                 .to_owned(),
         };
-        eprintln!("CYFR did not open. {says}");
+        eprintln!("CYFR didn’t open. {says}");
         // GTK may load an icon by the very program that is missing, and ends
         // with it: there is none here, and no title bar with its own.
         let dialog = gtk::MessageDialog::new(
@@ -260,7 +260,7 @@ fn witness() -> ! {
             gtk::DialogFlags::empty(),
             gtk::MessageType::Other,
             gtk::ButtonsType::Close,
-            "CYFR did not open",
+            "CYFR didn’t open",
         );
         dialog.set_title("CYFR");
         dialog.set_decorated(false);
@@ -292,7 +292,7 @@ fn kept_from() -> Option<String> {
     }
     let said = String::from_utf8_lossy(&tried.stderr);
     let refused = said.trim().trim_start_matches("bwrap: ");
-    (!tried.status.success()).then(|| format!("This system does not allow one: {refused}."))
+    (!tried.status.success()).then(|| format!("This system doesn’t allow one: {refused}."))
 }
 
 #[cfg(test)]
@@ -360,13 +360,18 @@ mod tests {
             page.spawn().unwrap()
         };
         let (mut stays, mut goes) = (starts(), starts());
-        let mut open = open_pages().unwrap();
-        open.sort_unstable();
         let mut both = [stays.id(), goes.id()];
         both.sort_unstable();
-        assert_eq!(open, both);
-        drop(goes.stdin.take());
         let until = Instant::now() + Duration::from_secs(10);
+        // Each goes by its name a moment after it began.
+        while {
+            let mut open = open_pages().unwrap_or_default();
+            open.sort_unstable();
+            open != both
+        } {
+            assert!(Instant::now() < until, "a page that runs is not found");
+        }
+        drop(goes.stdin.take());
         while open_pages().unwrap() != [stays.id()] {
             assert!(Instant::now() < until, "one that ended is taken for a page");
         }

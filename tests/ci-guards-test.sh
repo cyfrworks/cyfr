@@ -1122,7 +1122,8 @@ CASES
 
 # cache_boundary WORKFLOW_DIR: the layer cache's credential is one
 # workflow's. No workflow asks for packages: write (nor write-all) but
-# layer-cache.yml's writer and release.yml's publishing jobs; no other
+# layer-cache.yml's writer, release.yml's publishing jobs and names.yml, which
+# gives a published release's images their names; no other
 # workflow writes a layer cache, neither by a cache-to of its own nor by
 # .github/actions/image-build with write other than 'false'; and
 # layer-cache.yml runs on a push to main and on a schedule, nothing else,
@@ -1132,7 +1133,7 @@ CASES
 cache_boundary() {
   python3 -I - "$1" <<'PY'
 import glob, os, sys, yaml
-WRITERS = {("layer-cache.yml", "write"), *(("release.yml", job) for job in ("images", "hosting", "merge", "tags"))}
+WRITERS = {("layer-cache.yml", "write"), ("names.yml", "names"), *(("release.yml", job) for job in ("images", "hosting", "merge", "names"))}
 def writes_packages(perms):
     return perms == "write-all" or (isinstance(perms, dict) and perms.get("packages") == "write")
 # GitHub runs a workflow file of either extension.
@@ -1249,11 +1250,22 @@ CASES
 # --- retry ---
 
 retry="$root/scripts/ci/retry.sh"
-# Its gaps are recorded in $scratch/slept and not waited.
+# Each gap is recorded in $scratch/slept and not waited. What hangs has a second. What
+# this machine has received is what $scratch/received says, and $scratch/comes more each
+# time it is asked; from itself it always receives. `sudo` runs what it is asked.
 mkdir -p "$scratch/retry-bin"
 printf '#!/bin/sh\necho "$1" >> "%s/slept"\n' "$scratch" > "$scratch/retry-bin/sleep"
-chmod +x "$scratch/retry-bin/sleep"
-run_retry() { PATH="$scratch/retry-bin:$PATH" run "$retry" "$@"; }
+cat > "$scratch/retry-bin/cat" <<SH
+#!/bin/sh
+[ "\$*" = /proc/net/dev ] || exec $(command -v cat) "\$@"
+read -r all < "$scratch/received"; read -r comes < "$scratch/comes"
+echo \$((all + comes)) > "$scratch/received"
+printf 'Inter-|   Receive\n face |bytes    packets\n    lo: %s 1 0\n  eth0: %s 1 0\n' "\$(date +%s%N)" "\$all"
+SH
+printf '#!/bin/sh\necho "$*" >> "%s/asked"\nexec "$@"\n' "$scratch" > "$scratch/retry-bin/sudo"
+chmod +x "$scratch"/retry-bin/*
+echo 0 > "$scratch/received"; echo 0 > "$scratch/comes"
+run_retry() { PATH="$scratch/retry-bin:$PATH" timeout 60 bash "$retry" "$@" > "$scratch/out" 2> "$scratch/err"; code=$?; }
 # A command that fails until it has been run $2 times, counting in $1.
 flaky="c=\$(cat \"\$1\" 2>/dev/null || echo 0); echo \$((c + 1)) > \"\$1\"; [ \"\$c\" -ge \"\$2\" ]"
 
@@ -1269,9 +1281,53 @@ rm -f "$scratch/count" "$scratch/slept"
 run_retry bash -c 'echo x >> "$1"; exit 7' - "$scratch/count"
 if [ "$code" -eq 7 ] && [ "$(wc -l < "$scratch/count")" -eq 3 ] && [ "$(tr '\n' ' ' < "$scratch/slept")" = '30 30 ' ]; then pass "$label"; else fail "$label"; fi
 
+label="retry: a fetch has its time by a clock that no sleep on PATH stands in for"
+rm -f "$scratch/count"
+run_retry bash -c 'echo x >> "$1"; /bin/sleep 1' - "$scratch/count"
+if [ "$code" -eq 0 ] && quiet && [ "$(wc -l < "$scratch/count")" -eq 1 ]; then pass "$label"; else fail "$label"; fi
+
+# What hangs is known by a number that is this run's alone.
+export RETRY_WITHIN=1
+never="/bin/sleep 9$$"
+goes_on() { pgrep -f "[s]leep 9$$" >/dev/null; }
+# Hangs once, with a program of its own that hangs too, and passes then.
+hangs='echo "$$" >> "$1"; [ "$(wc -l < "$1")" -gt 1 ] && exit 0; '"$never"' & wait'
+for by in "" sudo; do
+  label="retry: a fetch that hangs is ended with all it started, and tried again${by:+, by $by}"
+  rm -f "$scratch/count" "$scratch/slept" "$scratch/asked"
+  run_retry $by bash -c "$hangs" - "$scratch/count"
+  if [ "$code" -eq 0 ] && [ "$(wc -l < "$scratch/count")" -eq 2 ] && ! goes_on &&
+    [ "$(tr '\n' ' ' < "$scratch/slept")" = '30 ' ] && grep -qF 'bash hangs, and is ended' "$scratch/err" &&
+    [ "$([ -z "$by" ] || grep -cF "env RETRY_WITHIN=1 $retry bash" "$scratch/asked")" = "${by:+1}" ]; then pass "$label"; else fail "$label"; fi
+done
+
+label="retry: a fetch that only hangs is ended three times, and ends with 143"
+rm -f "$scratch/count"
+run_retry bash -c 'echo x >> "$1"; exec '"$never" - "$scratch/count"
+if [ "$code" -eq 143 ] && [ "$(wc -l < "$scratch/count")" -eq 3 ] && ! goes_on; then pass "$label"; else fail "$label"; fi
+
+label="retry: a fetch that does not heed its end is killed a moment later"
+rm -f "$scratch/count"
+run_retry bash -c 'echo x >> "$1"; [ "$(wc -l < "$1")" -gt 2 ] && exit 0; trap "" TERM; exec '"$never" - "$scratch/count"
+if [ "$code" -eq 0 ] && [ "$(wc -l < "$scratch/count")" -eq 3 ] && ! goes_on; then pass "$label"; else fail "$label"; fi
+
+label="retry: a fetch that is slow is not ended while something comes"
+rm -f "$scratch/count"; echo 5000 > "$scratch/comes"
+run_retry bash -c 'echo x >> "$1"; /bin/sleep 4' - "$scratch/count"
+if [ "$code" -eq 0 ] && quiet && [ "$(wc -l < "$scratch/count")" -eq 1 ]; then pass "$label"; else fail "$label"; fi
+echo 0 > "$scratch/comes"
+
+label="retry: whoever ends it ends what it runs"
+rm -f "$scratch/count"
+PATH="$scratch/retry-bin:$PATH" RETRY_WITHIN=300 "$retry" bash -c 'echo "$$" > "$1"; exec '"$never" - "$scratch/count" & ended=$!
+until [ -s "$scratch/count" ]; do sleep 0.05; done
+kill -TERM "$ended"; wait "$ended"; code=$?
+if [ "$code" -eq 143 ] && ! goes_on; then pass "$label"; else fail "$label"; fi
+
 label="retry: no command is refused"
 run_retry
 if [ "$code" -eq 64 ]; then pass "$label"; else fail "$label"; fi
+unset RETRY_WITHIN
 
 # --- scripts/ci/main-run.py ---
 
@@ -1983,7 +2039,7 @@ first=$?
 git tag 0.1.2 main
 published 0.1.0 0.1.1 0.1.2
 may_release 0.1.1 '7 completed success push main'
-if [ "$first" -eq 0 ] && unproved "run the failed jobs of its run alone (gh run rerun --failed)"; then pass "$label"; else fail "$label"; fi
+if [ "$first" -eq 0 ] && unproved "gh workflow run names.yml -f version=0.1.1"; then pass "$label"; else fail "$label"; fi
 
 label="release-commit: a commit that is not checked out is refused, for its seed is not what is compared"
 git checkout -q main
@@ -2167,6 +2223,11 @@ plant_unit "vocabulary.sh refuses a retired function name in exported camel case
   apps/locus/keeper/internal/wire/vocabulary_plant.go "func GetComp""onent() {}"
 plant_unit "vocabulary.sh refuses a retired field name in exported camel case" \
   apps/locus/keeper/internal/wire/vocabulary_plant.go "var Comp""onentMembers = map[string]bool{}"
+
+plant_unit "vocabulary.sh refuses another name of the CYFR app" \
+  crates/prima/src/vocabulary_plant.rs "const APP: &str = \"run.cy""fr.another\";"
+plant_unit "vocabulary.sh refuses the app's name where its own tree reads it from one place" \
+  apps/prism/shell/src/vocabulary_plant.rs "const NAME: &str = $(sed -n 's/^  "identifier": \(.*\),$/\1/p' apps/prism/shell/tauri.conf.json);"
 
 plant_unit "vocabulary.sh refuses a path that is gone, in a file no other word of it is read in" \
   crates/cyfrd/src/vocabulary_plant.rs "//! As apps/cy""fr/lib has it."

@@ -3,7 +3,8 @@
 ;
 ; What the installer and the uninstaller do before they change anything, in the
 ; place of Tauri's own step of this name: that one ends whoever has the app's
-; program open, a backup that reads it too, and asks after no other file.
+; program open, a backup that reads it too, and asks after no other file. Then the
+; installer has the newer CYFR take its place (`place.nsh`). It is where both begin.
 ;
 ; A file that is open is neither replaced nor removed. What runs from a file of
 ; CYFR's is ended: the app, which is asked about first where there is a window to
@@ -13,6 +14,7 @@
 ; open.
 !macroundef CheckIfAppIsRunning
 !macro CheckIfAppIsRunning executablePath productName
+  !insertmacro Alone
   StrCpy $Ended $UpdateMode
   ${Do}
     ${For} $Tries 1 20
@@ -41,6 +43,12 @@
       !insertmacro GivesUp
     ${EndIf}
   ${Loop}
+  !ifndef __UNINSTALL__
+    SetOverwrite on
+    !insertmacro TakesItsPlace
+    !insertmacro TakesTheShortcuts
+    SetOverwrite off
+  !endif
 !macroend
 
 ; Notes `path` where it is open, and ends what runs from it. An uninstaller that

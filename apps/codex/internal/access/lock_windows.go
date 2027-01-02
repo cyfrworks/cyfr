@@ -45,14 +45,16 @@ func unlockExclusive(f *os.File) {
 // record every 5 ms for recordWait.
 const replaceWait = 250 * time.Millisecond
 
-// ReplaceFile renames from over to, written through to the disk before
-// it returns: Windows has no directory to sync. A file another process
-// has open for reading cannot be replaced while that handle is open
-// (os.ReadFile opens without FILE_SHARE_DELETE), and MoveFileEx refuses
-// with ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION; a reader holds a
-// record only for one read, so the rename is tried again every
-// millisecond within replaceWait before that refusal is answered.
-func ReplaceFile(from, to string) error {
+// ReplaceFile is ReplaceFileWithin the time that a record is read in.
+func ReplaceFile(from, to string) error { return ReplaceFileWithin(from, to, replaceWait) }
+
+// ReplaceFileWithin renames from over to, written through to the disk
+// before it returns: Windows has no directory to sync. While another
+// process reads either of them (os.ReadFile opens without
+// FILE_SHARE_DELETE), MoveFileEx refuses, with ERROR_ACCESS_DENIED for to
+// and ERROR_SHARING_VIOLATION for from, so the rename is tried again every
+// millisecond until wait is over, and then that refusal is answered.
+func ReplaceFileWithin(from, to string, wait time.Duration) error {
 	f, err := windows.UTF16PtrFromString(from)
 	if err != nil {
 		return err
@@ -61,7 +63,7 @@ func ReplaceFile(from, to string) error {
 	if err != nil {
 		return err
 	}
-	end := time.Now().Add(replaceWait)
+	end := time.Now().Add(wait)
 	for {
 		err := windows.MoveFileEx(f, t, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
 		if err == nil {

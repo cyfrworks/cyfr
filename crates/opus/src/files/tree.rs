@@ -38,37 +38,37 @@ pub(crate) const NO_FILE: Refusal = Refusal::new(
 pub(super) const TAKEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("file_path_taken"),
-    "Something else is there already.",
+    "Something else is already there.",
 );
 const INTO_ITSELF: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("folder_into_itself"),
-    "A folder cannot be moved into itself.",
+    "A folder can't be moved into itself.",
 );
 const TOO_DEEP: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("file_path_too_long"),
-    "Something in this folder would have too long a path there.",
+    "The path of something in this folder would be too long there.",
 );
 const TOO_MANY_AT_ONCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("folder_too_full"),
-    "This folder has too many files to be moved at once. Move what is in it.",
+    "This folder has too many files to move at once. Move what is in it bit by bit.",
 );
 const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("files_at_cap"),
-    "You have as many files as this CYFR keeps for one person.",
+    "You have as many files as this CYFR allows for one person. Delete some first.",
 );
 pub(super) const CHANGED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("file_changed"),
-    "This file changed since. Look at it again.",
+    "This file has changed since. Look at it again.",
 );
 const TOO_LARGE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("file_too_large"),
-    "A file has at most 20 MB.",
+    "A file can have at most 20 MB.",
 );
 
 /// A file that is there.
@@ -1036,7 +1036,7 @@ pub(crate) async fn with(
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use arca::Lane;
     use sanctum::testing::athanor_of;
@@ -1156,11 +1156,13 @@ mod tests {
     }
 
     /// Whoever is told of one folder is told from all that is in it, however
-    /// many threads that is, in the time a transaction of a home has.
+    /// many threads that is, within a quarter of a second. The test has a
+    /// clock of its own for that: a home's store writes what is at its end
+    /// later, and stops only a statement that runs so long by itself.
     #[tokio::test]
     async fn a_folder_of_files_that_are_each_from_elsewhere_is_told_of_in_time() {
         const MANY: u64 = 5_000;
-        const A_HOMES: Duration = Duration::from_millis(250);
+        const IN_TIME: Duration = Duration::from_millis(250);
         let home = home();
         let me = athanor_of(home.sender);
         let thread = |n: u64| {
@@ -1193,14 +1195,16 @@ mod tests {
         });
         puts.await.unwrap();
         let store = home.opus.sanctum.store();
-        let told = store.write_within(Lane::Normal, A_HOMES, move |tx| {
+        let told = store.write(Lane::Normal, move |tx| {
+            let began = Instant::now();
             let rows = tx.athanor(&arca::testkit::athanor(tx, me));
             let folder = FolderPath::parse("data/").unwrap();
             let listed = list(&rows, &folder, "", 10)?;
             let from = listed_from(&rows, &folder, &listed)?;
-            Ok::<_, Refusal>((listed.len(), from))
+            Ok::<_, Refusal>((listed.len(), from, began.elapsed()))
         });
-        let (listed, from) = told.await.unwrap();
+        let (listed, from, took) = told.await.unwrap();
+        assert!(took < IN_TIME, "{took:?}");
         assert_eq!(listed, 2);
         assert_eq!(from, (0..MANY).map(thread).collect());
     }

@@ -56,42 +56,44 @@ const MAX_REGISTRIES: usize = 16;
 const ADDRESS_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("registry_address_invalid"),
-    "A registry's address is like https://registry.example, and nothing after it.",
+    "Write a registry's address as https://registry.example, with nothing after it.",
 );
 const NAMESPACE_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("namespace_invalid"),
-    "That is not a namespace a registry can have, or it is named twice.",
+    "That isn't a valid namespace, or it is there twice.",
 );
 const NAMED_TWICE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("registry_named_twice"),
-    "Name each registry once.",
+    "Add each registry only once.",
 );
 const NO_REGISTRY: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("registry_missing"),
-    "No registry is chosen for this. Add one in Settings, under Registries.",
+    "There is no registry for this. Add one under Settings → Registries.",
 );
 const NOT_CHOSEN: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("registry_not_chosen"),
-    "This registry is none you use. Add it in Settings, under Registries, first.",
+    "You don't use this registry yet. Add it under Settings → Registries first.",
 );
 const IN_USE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("registry_in_use"),
-    "A namespace still comes from a registry that is to go. Place it elsewhere first, or take it out too.",
+    "A namespace still uses a registry you are removing. Choose another registry for it first, \
+     or remove the namespace too.",
 );
 const CHANGED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("registry_changed"),
-    "What is chosen for this registry, or the key its namespace is held to, was changed meanwhile, and nothing more was done. Try again.",
+    "The settings of this registry or the signing key of its namespace changed in the meantime, \
+     so this was stopped. Try again.",
 );
 const FULL: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("registries_full"),
-    "There are as many registries as there may be. Remove one first.",
+    "You have as many registries as you can have. Remove one first.",
 );
 
 /// Where a registry answers: its scheme, its host and its port, in one

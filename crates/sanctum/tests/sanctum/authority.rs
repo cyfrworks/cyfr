@@ -184,6 +184,7 @@ fn declared(name: &'static str, effect: Effect, scope: ScopeClass) -> OpDecl {
         recorded: true,
         resource: None,
         labels: &[],
+        worded: &[],
         as_written: &[],
         whether: &[],
         summary: "",
@@ -1057,6 +1058,10 @@ fn a_card_of_nothing_but_control_characters_fits_a_frame() {
         AnsweredOn, AnsweredOnKind, Card as Item, CardLine, CardState, Fact, NewsDevice,
     };
     let text = |chars: usize| "\u{0}".repeat(chars);
+    let document = |bytes: usize| {
+        let filled = "a".repeat(bytes - r#"{"a":""}"#.len());
+        prima::json::Document::parse(&format!(r#"{{"a":"{filled}"}}"#)).unwrap()
+    };
     let fact = || Fact {
         label: text(80),
         untrusted: true,
@@ -1081,12 +1086,13 @@ fn a_card_of_nothing_but_control_characters_fits_a_frame() {
         payload: Some(text(6_144)),
         revision: 9_007_199_254_740_991,
         sentence: Some(text(400)),
-        signing: Some(text(16_384)),
+        signing: Some("a".repeat(16_384)),
         state: CardState::Withdrawn,
         title: text(300),
         undone: Some(text(200)),
         verdict: Some(Verdict::AllowAlways),
         verdicts: vec![Verdict::AllowAlways; 6],
+        writes: Some(document(65_536)),
     };
     prima::op::Bounded::check(&widest).unwrap();
     let written = serde_json::to_string(&widest).unwrap();
@@ -1108,6 +1114,12 @@ fn a_card_of_nothing_but_control_characters_fits_a_frame() {
     assert!(prima::op::Bounded::check(&more).is_err());
 }
 
+/// Whether a card's document is what this home would say a file is written with.
+fn read_as_written(writes: &prima::json::Document) -> bool {
+    let writes = serde_json::to_string(writes).unwrap();
+    serde_json::from_str::<sanctum::writes::Writes>(&writes).is_ok()
+}
+
 /// `contracts/vectors/system_cards.json`: each card a surface shows is one
 /// of the catalog's own type, within its bounds, and is written back as it
 /// was; what is no card is read as none.
@@ -1122,7 +1134,8 @@ fn the_cards_a_surface_shows_are_the_catalogs() {
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(sections, ["comment", "refused", "shown", "unshown"].into());
+    let told = ["bounds", "comment", "limits", "refused", "shown", "unshown"];
+    assert_eq!(sections, told.into());
     let mut kinds = BTreeSet::new();
     for case in vector["shown"].as_array().unwrap() {
         let why = &case["why"];
@@ -1130,6 +1143,8 @@ fn the_cards_a_surface_shows_are_the_catalogs() {
             .unwrap_or_else(|unread| panic!("{why}: {unread}"));
         prima::op::Bounded::check(&card).unwrap_or_else(|out| panic!("{why}: {out:?}"));
         assert_eq!(serde_json::to_value(&card).unwrap(), case["card"], "{why}");
+        let writes = card.writes.as_ref().map(read_as_written);
+        assert!(writes.is_none_or(|it| it), "{why}");
         // No surface is offered more than the tables let any surface give.
         let answered: Vec<Card> = Card::ALL
             .into_iter()
@@ -1162,5 +1177,35 @@ fn the_cards_a_surface_shows_are_the_catalogs() {
         let card: Item = serde_json::from_value(case["card"].clone())
             .unwrap_or_else(|unread| panic!("{why}: {unread}"));
         prima::op::Bounded::check(&card).unwrap_or_else(|out| panic!("{why}: {out:?}"));
+        assert!(!card.writes.as_ref().is_some_and(read_as_written), "{why}");
+    }
+}
+
+/// The same file: no more of a file than its `limits` is on a card, by the home that
+/// makes one, by the contract, and by whoever receives it, each of which reads `bounds`.
+#[test]
+fn a_file_s_card_has_the_limits_that_its_receivers_hold_it_to() {
+    use sanctum::ops::system::Card as Item;
+    use sanctum::writes::{MAX_BESIDE, MAX_BYTES, MAX_PARTS};
+    use serde_json::json;
+    let vector = include_str!("../../../../contracts/vectors/system_cards.json");
+    let vector: Value = serde_json::from_str(vector).unwrap();
+    let limits = json!({ "bytes": MAX_BYTES, "parts": MAX_PARTS, "beside": MAX_BESIDE });
+    assert_eq!(vector["limits"], limits);
+    for case in vector["bounds"].as_array().unwrap() {
+        let times = |it: &Value| usize::try_from(it.as_u64().unwrap()).unwrap();
+        let text = case["each"][0].as_str().unwrap();
+        let part = json!({ "is": "new", "text": text.repeat(times(&case["each"][1])) });
+        let (parts, beside) = (times(&case["parts"]), case.get("beside").map(times));
+        let mut writes = json!({ "parts": vec![part; parts] });
+        if let Some(chars) = beside {
+            writes["beside"] = "a".repeat(chars).into();
+        }
+        let is_said = parts <= MAX_PARTS && beside.is_none_or(|it| (1..=MAX_BESIDE).contains(&it));
+        let mut card = vector["shown"][0]["card"].clone();
+        card["writes"] = writes;
+        let card: Item = serde_json::from_str(&card.to_string()).unwrap();
+        let fits = is_said && prima::op::Bounded::check(&card).is_ok();
+        assert_eq!(Value::from(fits), case["fits"], "{}", case["why"]);
     }
 }

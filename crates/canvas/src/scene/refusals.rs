@@ -6,7 +6,8 @@
 //! asset has a name already, that one is of another kind than it is to be
 //! shown as, and that a revision is somebody else's. Of the asset a turn is
 //! told with its sources. What depends on a node that is stored is an answer
-//! (`changed`), and never one of these.
+//! (`changed`), and never one of these, but for a bound that is passed, for a
+//! row that is new to its table, and for a change that says nothing.
 
 use prima::{Class, Reason, Refusal};
 
@@ -23,7 +24,10 @@ pub(crate) fn at(nth: usize, why: Refusal) -> Refusal {
     }
 }
 
-pub(crate) const BATCH_TOO_LONG: Refusal = no("batch_too_long", "A batch holds at most 128 KiB.");
+pub(crate) const BATCH_TOO_LONG: Refusal = no(
+    "batch_too_long",
+    "One set of changes can have at most 128 KiB.",
+);
 pub(crate) const NAME: Refusal = no("name_unreadable", "A name is 1 to 64 of a-z, 0-9, _ and -.");
 pub(crate) const TEXT: Refusal = no(
     "text_unshown",
@@ -37,67 +41,83 @@ pub(crate) const DIGEST: Refusal = no(
     "digest_unreadable",
     "A digest is sha256: and 64 lowercase hexadecimal digits.",
 );
-pub(crate) const KEY_TWICE: Refusal = no(
-    "key_given_twice",
-    "Each entry of a list goes by a key of its own.",
+pub(crate) const KEY_TWICE: Refusal =
+    no("key_given_twice", "Each entry of a list needs its own key.");
+pub(crate) const ADDED_TWICE: Refusal = no(
+    "node_added_twice",
+    "One set of changes can add a name only once.",
 );
-pub(crate) const ADDED_TWICE: Refusal =
-    no("node_added_twice", "One batch adds a name at most once.");
-pub(crate) const UNDO_ALONE: Refusal = no("undo_not_alone", "An undo is alone in its batch.");
+pub(crate) const UNDO_ALONE: Refusal = no("undo_not_alone", "An undo has to be the only change.");
 pub(crate) const INCOMPLETE: Refusal = no(
     "node_incomplete",
-    "This lacks something an item of its kind needs.",
+    "This is missing something that this kind of item needs.",
+);
+/// A row without cells is drawn empty, and whoever wrote it believes that it is
+/// filled: a program may leave out what it was given under another name.
+pub(crate) const ROW: Refusal = no(
+    "row_without_cells",
+    "A row of a table needs \"cells\": one text for each column, in the columns' order, such as \
+     {\"key\": \"tea\", \"cells\": [\"Tea\", \"18\"]}.",
+);
+/// It would be called done, and whoever wrote it believes that what they meant
+/// is there: a program may leave out what it was given under another name.
+pub(crate) const NOTHING: Refusal = no(
+    "set_changes_nothing",
+    "This \"set\" changes nothing. What the item is to have goes in \"to\", under its kind, such as \
+     {\"set\": {\"node\": \"n\", \"to\": {\"note\": {\"text\": \"Tea\"}}}}. Beside it, \"set\" takes name, rect, \
+     align_to, locked, hidden and without, which takes something out.",
 );
 pub(crate) const INCONSISTENT: Refusal = no(
     "node_inconsistent",
-    "What this says of the item does not go together.",
+    "These settings of the item don't go together.",
 );
 pub(crate) const WITHOUT: Refusal = no(
     "property_unknown",
-    "An item of this kind has nothing of that name to be without.",
+    "This kind of item has nothing with that name to remove.",
 );
 pub(crate) const PART: Refusal = no(
     "part_unreadable",
-    "A part goes by its place in the model's file, written without a sign or a zero before it: parts.3.",
+    "Name a part by its number in the model's file, without a sign or a leading zero: parts.3.",
 );
 pub(crate) const NO_RECTANGLE: Refusal = no(
     "node_has_no_rectangle",
-    "A thing in a scene has a pose, and a connector goes where its ends are: neither takes a rectangle.",
+    "An item in a scene has a pose, and a connector goes where its ends are. Neither takes a \
+     rectangle.",
 );
 pub(crate) const REMOVED_HERE: Refusal = no(
     "names_what_it_removed",
-    "The batch names something it removes itself.",
+    "These changes use something that they also remove.",
 );
-pub(crate) const HOLDS_ITSELF: Refusal = no("holds_itself", "Nothing holds on to itself.");
-pub(crate) const INSIDE_ITSELF: Refusal = no("inside_itself", "Nothing is inside itself.");
+pub(crate) const HOLDS_ITSELF: Refusal = no("holds_itself", "An item can't be attached to itself.");
+pub(crate) const INSIDE_ITSELF: Refusal = no("inside_itself", "An item can't be inside itself.");
 pub(crate) const NOT_HELD: Refusal = no(
     "container_does_not_hold",
-    "What this is put inside does not hold things of its kind.",
+    "This kind of item can't go inside that one.",
 );
 pub(crate) const COMES_BACK: Refusal = no(
     "chain_comes_back",
-    "What is placed by another is never what that one is placed by.",
+    "Two items can't each be placed by the other.",
 );
 pub(crate) const APART: Refusal = no(
     "not_side_by_side",
-    "Items are aligned to one beside them, in the same container.",
+    "An item can only be aligned to one in the same container.",
 );
 pub(crate) const NAMES_NOTHING: Refusal = no(
     "names_nothing",
-    "This would leave a name on the canvas that names nothing.",
+    "This would leave something on the canvas that refers to an item that is gone.",
 );
 pub(crate) const ASSET_TAKEN: Refusal = no(
     "asset_name_taken",
-    "An asset never changes: bring other bytes under another name.",
+    "A file on the canvas can't be changed. Add the new one under another name.",
 );
 pub(crate) const NOT_ITS_KIND: Refusal = no(
     "asset_of_another_kind",
-    "A model shows a .glb or a .vrm, an image a PNG, a JPEG or a WebP, and a material a picture.",
+    "A model needs a .glb or .vrm file, an image a PNG, JPEG or WebP, and a material a picture.",
 );
 pub(crate) const NOT_YOURS: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("undo_not_yours"),
-    "A person undoes what they or their Aqua did, and an Aqua what it did itself.",
+    "You can only undo what you or your Aqua did, and your Aqua only what it did itself.",
 );
 pub(crate) const HISTORY_GONE: Refusal = Refusal::new(
     Class::Stale,
@@ -107,12 +127,13 @@ pub(crate) const HISTORY_GONE: Refusal = Refusal::new(
 pub(crate) const REVISION_UNKNOWN: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("revision_unknown"),
-    "The canvas has not come that far. Read it again.",
+    "The canvas has no such revision yet. Read it again.",
 );
 pub(crate) const DISCLOSURE_TOO_LONG: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("disclosure_too_long"),
-    "This is more than a card shows, which is 32 facts of 512 characters, and your person is asked about all of it. Draw less at a time, or leave it to them.",
+    "This is more than a card can show (32 facts of 512 characters), and your person is asked \
+     about all of it. Draw less at a time, or leave it to them.",
 );
 
 /// A bound of §4.4, by its fixed limit and never by how much there is.
@@ -123,23 +144,28 @@ macro_rules! bounds {
 }
 
 bounds! {
-    WRITES, "batch_does_too_much", "One batch changes at most 20,000 items, properties and entries of lists.";
-    FILLS, "fills_too_much", "The fills of one batch go over at most 20,000,000 rows of blocks together. Draw fewer or smaller ones at a time.";
+    WRITES, "batch_does_too_much", "One set of changes can change at most 20,000 items, \
+        properties and list entries.";
+    FILLS, "fills_too_much", "The fills in one set of changes can cover at most 20,000,000 rows \
+        of blocks together. Draw fewer or smaller ones at a time.";
     NODES, "too_many_nodes", "A canvas holds at most 5,000 items.";
     BYTES, "canvas_too_large", "A canvas holds at most 4 MiB.";
-    NODE, "node_too_large", "An item, with the facts of every asset it names, is at most 24 KiB.";
-    DEPTH, "too_deep", "Containers are at most 8 deep.";
+    NODE, "node_too_large", "An item, with the details of every file it uses, can have at most \
+        24 KiB.";
+    DEPTH, "too_deep", "Containers can be at most 8 deep.";
     CHILDREN, "too_many_inside", "A container holds at most 500 items.";
-    ENTRIES, "too_many_entries", "This list holds no more entries.";
+    ENTRIES, "too_many_entries", "This list is full.";
     SCENES, "too_many_scenes", "A canvas holds at most 8 scenes.";
     SCENE_NODES, "scene_too_many_nodes", "A scene holds at most 1,000 items.";
     LIGHTS, "scene_too_many_lights", "A scene holds at most 8 lights.";
-    VOXEL_BLOCKS, "voxels_too_many_blocks", "At most 262,144 blocks are left standing.";
-    COPIES, "too_many_copies", "One solid is copied at most 10,000 times.";
-    SCENE_COPIES, "scene_too_many_copies", "The solids of one scene are copied at most 50,000 times.";
-    ASSETS, "too_many_assets", "A canvas holds at most 64 assets.";
-    ASSET_BYTES, "assets_too_large", "The assets of a canvas are at most 200 MB together.";
+    VOXEL_BLOCKS, "voxels_too_many_blocks", "At most 262,144 blocks can be left standing.";
+    COPIES, "too_many_copies", "One solid can be copied at most 10,000 times.";
+    SCENE_COPIES, "scene_too_many_copies", "The solids of one scene can be copied at most \
+        50,000 times.";
+    ASSETS, "too_many_assets", "A canvas holds at most 64 files.";
+    ASSET_BYTES, "assets_too_large", "The files of a canvas can have at most 200 MB together.";
     SCENE_DRAWN, "scene_too_much_geometry", "A scene can draw at most 1,500,000 triangles or 3,000,000 points or line indices. Triangles count twice toward the combined limit.";
-    SCENE_TEXTURES, "scene_textures_too_large", "The pictures of a scene take at most 256 MiB once decoded.";
-    SCENE_GEOMETRY, "scene_geometry_too_large", "The shapes of a scene take at most 256 MiB.";
+    SCENE_TEXTURES, "scene_textures_too_large", "The pictures of a scene can take at most 256 \
+        MiB once decoded.";
+    SCENE_GEOMETRY, "scene_geometry_too_large", "The shapes of a scene can take at most 256 MiB.";
 }

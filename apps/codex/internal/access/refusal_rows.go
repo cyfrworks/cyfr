@@ -11,10 +11,10 @@ var refusalRows = map[string]refusalRow{
 	"access_busy": {
 		Class: "conflict",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{}, Slots: []string{"holder", "pid", "until"}, Template: "Another cyfr command holds CYFR's lock (`{holder}`), or a docker command it started is still running (watchdog pid `{pid}`, which ends by `{until}` at the latest). Nothing was changed. Wait until it has finished, then run this command again; if the holder was interrupted, run `cyfr access --resume` after that time."},
-			{Fixed: map[string]string{}, Slots: []string{"holder", "pid"}, Template: "Another cyfr command holds CYFR's lock (`{holder}`, pid `{pid}`). Nothing was changed. Wait until it has finished, then run this command again."},
-			{Fixed: map[string]string{}, Slots: []string{"holder"}, Template: "Another cyfr command holds CYFR's lock (`{holder}`). Nothing was changed. Wait until it has finished, then run this command again."},
-			{Fixed: map[string]string{}, Slots: []string{"join_id", "until"}, Template: "A tailnet join (`{join_id}`) is still waiting for this machine's approval, until `{until}` at the latest. Nothing was changed. Approve the machine with the link that join printed, or wait until then, and run this command again."},
+			{Fixed: map[string]string{}, Slots: []string{"holder", "pid", "until"}, Template: "Another cyfr command is running (`{holder}`), or a docker command that it started (process `{pid}`, which ends by `{until}` at the latest). Nothing was changed. Wait until it has finished, then run this command again. If the other command was interrupted, run `cyfr access --resume` after that time."},
+			{Fixed: map[string]string{}, Slots: []string{"holder", "pid"}, Template: "Another cyfr command is running (`{holder}`, process `{pid}`). Nothing was changed. Wait until it has finished, then run this command again."},
+			{Fixed: map[string]string{}, Slots: []string{"holder"}, Template: "Another cyfr command is running (`{holder}`). Nothing was changed. Wait until it has finished, then run this command again."},
+			{Fixed: map[string]string{}, Slots: []string{"join_id", "until"}, Template: "A tailnet join (`{join_id}`) is still waiting for this machine's approval, until `{until}` at the latest. Nothing was changed. Approve the machine with the link that the join printed, or wait until then, and run this command again."},
 		},
 	},
 	"access_stale": {
@@ -58,12 +58,14 @@ var refusalRows = map[string]refusalRow{
 		Class: "setup_required",
 		Variants: []refusalVariant{
 			{Fixed: map[string]string{}, Slots: []string{}, Template: "This machine has not joined your tailnet. Nothing was changed. Run `cyfr access browser tailnet` and approve the machine with the link it prints."},
+			{Fixed: map[string]string{"started": "local"}, Slots: []string{}, Template: "This machine has not joined your tailnet, so Tailscale does not serve CYFR. Run `cyfr access browser tailnet` and approve the machine with the link it prints."},
 		},
 	},
 	"tailnet_https_off": {
 		Class: "setup_required",
 		Variants: []refusalVariant{
 			{Fixed: map[string]string{}, Slots: []string{"name"}, Template: "This machine joined your tailnet as `{name}`, but your tailnet has HTTPS certificates turned off, and CYFR needs them. How CYFR is reached was not changed. Turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet` again, which uses this machine as it is. If you do not want it in your tailnet, remove `{name}` on the Machines page of the admin console."},
+			{Fixed: map[string]string{"started": "local"}, Slots: []string{"name"}, Template: "Your tailnet has HTTPS certificates turned off, so Tailscale does not serve CYFR, which is on it as `{name}`. Turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`, which serves CYFR there."},
 		},
 	},
 	"tailnet_active": {
@@ -81,13 +83,13 @@ var refusalRows = map[string]refusalRow{
 	"tailnet_node_mismatch": {
 		Class: "conflict",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{}, Slots: []string{"node", "env"}, Template: "This machine's tailnet identity is `{node}`, but .env says CYFR is `{env}`, so it is not being served on your tailnet: it answers on this machine only, and nothing else was changed. Run `cyfr access browser tailnet`, which offers to move CYFR to https://{node} after you confirm."},
+			{Fixed: map[string]string{}, Slots: []string{"node", "env"}, Template: "This machine's tailnet identity is `{node}`, but .env says CYFR is `{env}`, so Tailscale does not serve CYFR. Run `cyfr access browser tailnet`, which offers to move CYFR to https://{node} after you confirm."},
 		},
 	},
 	"tailnet_node_id_unsupported": {
 		Class: "invalid_argument",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{}, Slots: []string{"value"}, Template: "Tailscale reported a machine identity CYFR cannot store (`{value}`). How CYFR is reached was not changed. Report this with your Tailscale version."},
+			{Fixed: map[string]string{}, Slots: []string{"value"}, Template: "Tailscale gave a machine identity that CYFR cannot use (`{value}`). How CYFR is reached was not changed. Report this with your Tailscale version."},
 		},
 	},
 	"tailnet_join_expired": {
@@ -105,13 +107,13 @@ var refusalRows = map[string]refusalRow{
 	"tailnet_join_ended": {
 		Class: "unauthenticated",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{}, Slots: []string{}, Template: "Tailscale did not accept the auth key this machine's join was given: it may be wrong, already used or expired. How CYFR is reached was not changed. Check the key, then run `cyfr access browser tailnet` again."},
+			{Fixed: map[string]string{}, Slots: []string{}, Template: "Tailscale did not accept the auth key: it may be wrong, already used or expired. How CYFR is reached was not changed. Check the key, then run `cyfr access browser tailnet` again."},
 		},
 	},
 	"tailnet_join_unapproved": {
 		Class: "setup_required",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{}, Slots: []string{}, Template: "The join ended before this machine was approved on your tailnet; no auth key was given, so only its approval link could have joined it. How CYFR is reached was not changed. Run `cyfr access browser tailnet` again and approve the machine with the link it prints."},
+			{Fixed: map[string]string{}, Slots: []string{}, Template: "The join ended before this machine was approved on your tailnet. How CYFR is reached was not changed. Run `cyfr access browser tailnet` again and approve the machine with the link it prints."},
 		},
 	},
 	"tailnet_join_not_current": {
@@ -129,59 +131,63 @@ var refusalRows = map[string]refusalRow{
 	"access_rolled_back": {
 		Class: "conflict",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{}, Slots: []string{"new", "old", "reason"}, Template: "CYFR could not start as {new} ({reason}). What it started was stopped and checked stopped, and CYFR was put back: it is reached as before, {old}, and running. Fix what the reason names, then run the command again."},
-			{Fixed: map[string]string{"local": "tailnet_node_mismatch"}, Slots: []string{"new", "old", "reason"}, Template: "CYFR could not start as {new} ({reason}). What it started was stopped and checked stopped, and CYFR was put back as before, {old}, but it answers on this machine only, because this machine's tailnet identity is not the one .env names. Fix what the reason names, then run the command again; run `cyfr access browser tailnet`, which offers to move CYFR to the machine's tailnet name."},
-			{Fixed: map[string]string{"local": "tailnet_not_joined"}, Slots: []string{"new", "old", "reason"}, Template: "CYFR could not start as {new} ({reason}). What it started was stopped and checked stopped, and CYFR was put back as before, {old}, but it answers on this machine only, because this machine has not joined your tailnet. Fix what the reason names, then run the command again; run `cyfr access browser tailnet` and approve the machine with the link it prints."},
-			{Fixed: map[string]string{"local": "tailnet_https_off"}, Slots: []string{"new", "old", "reason"}, Template: "CYFR could not start as {new} ({reason}). What it started was stopped and checked stopped, and CYFR was put back as before, {old}, but it answers on this machine only, because your tailnet has HTTPS certificates turned off. Fix what the reason names, then run the command again; turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`."},
+			{Fixed: map[string]string{}, Slots: []string{"new", "old", "reason"}, Template: "CYFR could not start as {new} ({reason}). It was put back as it was: it runs and is reached as before, {old}. Fix the reason, then run the command again."},
+			{Fixed: map[string]string{"sign_ins": "may_be_over"}, Slots: []string{"new", "old", "reason"}, Template: "CYFR could not start as {new} ({reason}). CYFR is back on its previous address, for {old}. Browsers that signed in at the old address may have to sign in again. Fix the reason, then run the command again."},
+			{Fixed: map[string]string{"local": "tailnet_node_mismatch"}, Slots: []string{"new", "old", "reason"}, Template: "CYFR could not start as {new} ({reason}). It was put back as it was, {old}, but Tailscale does not serve it, because this machine's tailnet identity is not the one .env names. Fix the reason, then run the command again. Also run `cyfr access browser tailnet`, which offers to move CYFR to the machine's tailnet name."},
+			{Fixed: map[string]string{"local": "tailnet_node_mismatch", "sign_ins": "may_be_over"}, Slots: []string{"new", "old", "reason"}, Template: "CYFR could not start as {new} ({reason}). CYFR is back on its previous address, for {old}, but Tailscale does not serve it, because this machine's tailnet identity is not the one .env names. Browsers that signed in at the old address may have to sign in again. Fix the reason, then run the command again. Also run `cyfr access browser tailnet`, which offers to move CYFR to the machine's tailnet name."},
+			{Fixed: map[string]string{"local": "tailnet_not_joined"}, Slots: []string{"new", "old", "reason"}, Template: "CYFR could not start as {new} ({reason}). It was put back as it was, {old}, but Tailscale does not serve it, because this machine has not joined your tailnet. Fix the reason, then run the command again. Also run `cyfr access browser tailnet` and approve the machine with the link it prints."},
+			{Fixed: map[string]string{"local": "tailnet_not_joined", "sign_ins": "may_be_over"}, Slots: []string{"new", "old", "reason"}, Template: "CYFR could not start as {new} ({reason}). CYFR is back on its previous address, for {old}, but Tailscale does not serve it, because this machine has not joined your tailnet. Browsers that signed in at the old address may have to sign in again. Fix the reason, then run the command again. Also run `cyfr access browser tailnet` and approve the machine with the link it prints."},
+			{Fixed: map[string]string{"local": "tailnet_https_off"}, Slots: []string{"new", "old", "reason"}, Template: "CYFR could not start as {new} ({reason}). It was put back as it was, {old}, but Tailscale does not serve it, because your tailnet has HTTPS certificates turned off. Fix the reason, then run the command again. Also turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`."},
+			{Fixed: map[string]string{"local": "tailnet_https_off", "sign_ins": "may_be_over"}, Slots: []string{"new", "old", "reason"}, Template: "CYFR could not start as {new} ({reason}). CYFR is back on its previous address, for {old}, but Tailscale does not serve it, because your tailnet has HTTPS certificates turned off. Browsers that signed in at the old address may have to sign in again. Fix the reason, then run the command again. Also turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`."},
 		},
 	},
 	"access_failed": {
 		Class: "unavailable",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{}, Slots: []string{"new", "env"}, Template: "CYFR could not start as {new}, nor as before; cyfr and the proxy services a browser address starts were stopped and checked stopped, and the rest of the stack was left as it was. .env says: {env}. Run `cyfr up` to start it as .env says, or `cyfr access browser <kind>` to choose again."},
+			{Fixed: map[string]string{}, Slots: []string{"new", "env"}, Template: "CYFR could not start as {new}, nor as before. CYFR and its proxy were stopped, and its other containers were left as they were. .env says: {env}. Run `cyfr up` to start it as .env says, or `cyfr access browser <kind>` to choose again."},
 		},
 	},
 	"access_env_edited": {
 		Class: "conflict",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{"then": "started"}, Slots: []string{"env"}, Template: "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR stopped the stack, checked it stopped, left .env as edited, and started CYFR as it says: {env}. If that is not how CYFR should be reached, run `cyfr access browser <kind>`."},
-			{Fixed: map[string]string{"then": "not_running"}, Slots: []string{"env"}, Template: "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR stopped the stack, checked it stopped, and left .env as edited, which says: {env}. The stack was not running, so nothing was started. Run `cyfr up` to start it as .env says, or `cyfr access browser <kind>` to choose again."},
-			{Fixed: map[string]string{"then": "failed"}, Slots: []string{"env"}, Template: "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR stopped the stack, checked it stopped, and left .env as edited, but CYFR did not start as it says ({env}), and everything is stopped. Fix .env, then run `cyfr up`, or run `cyfr access browser <kind>` to choose again."},
-			{Fixed: map[string]string{"then": "incoherent"}, Slots: []string{}, Template: "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR stopped the stack, checked it stopped, and left .env as edited; nothing was started, because .env no longer says one coherent way CYFR is reached. Run `cyfr up` to see what is wrong with it, or `cyfr access browser <kind>` to choose again."},
+			{Fixed: map[string]string{"then": "started"}, Slots: []string{"env"}, Template: "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR was stopped, .env stays as edited, and CYFR was started as it says: {env}. If that is not how CYFR should be reached, run `cyfr access browser <kind>`."},
+			{Fixed: map[string]string{"then": "not_running"}, Slots: []string{"env"}, Template: "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR was stopped, and .env stays as edited. It says: {env}. CYFR was not running before, so it was not started. Run `cyfr up` to start it as .env says, or `cyfr access browser <kind>` to choose again."},
+			{Fixed: map[string]string{"then": "failed"}, Slots: []string{"env"}, Template: "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR was stopped, and .env stays as edited, but CYFR did not start as it says ({env}). Everything is stopped. Fix .env, then run `cyfr up`, or run `cyfr access browser <kind>` to choose again."},
+			{Fixed: map[string]string{"then": "incoherent"}, Slots: []string{}, Template: "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR was stopped, and .env stays as edited. CYFR was not started, because .env does not say clearly how CYFR is reached. Run `cyfr up` to see what is wrong with it, or `cyfr access browser <kind>` to choose again."},
 		},
 	},
 	"access_uncertain": {
 		Class: "uncertain",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{}, Slots: []string{"observed"}, Template: "CYFR could not be brought to a known state: {observed} were still running after the stop. It may be partly reachable. Nothing more was done. On the machine, run `cyfr access --resume`, which stops what is running, checks, and starts CYFR as .env says; if it reports the same, run `cyfr down`, check `docker ps`, then `cyfr up`."},
+			{Fixed: map[string]string{}, Slots: []string{"observed"}, Template: "CYFR could not be stopped completely: {observed} were still running. It may be partly reachable. Nothing more was done. Run `cyfr access --resume` on the machine, which stops CYFR and starts it as .env says. If it says the same again, run `cyfr down`, check `docker ps`, then run `cyfr up`."},
 		},
 	},
 	"access_outcome_unknown": {
 		Class: "uncertain",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{}, Slots: []string{"reason"}, Template: "This command lost track of the change before it finished ({reason}), so it may have been applied. Do not ask for it again: run `cyfr access --resume`, which finishes it under the lock and reports what happened."},
+			{Fixed: map[string]string{}, Slots: []string{"reason"}, Template: "This command lost track of the change before it finished ({reason}), so it may have been made. Do not run it again. Run `cyfr access --resume`, which finishes the change and says what happened."},
 		},
 	},
 	"compose_env_refused": {
 		Class: "invalid_argument",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{}, Slots: []string{"key"}, Template: "`.env` sets `{key}`, which Docker Compose would read to choose this stack's files or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER."},
-			{Fixed: map[string]string{"key": "COMPOSE_PROJECT_NAME", "why": "invalid"}, Slots: []string{}, Template: "`COMPOSE_PROJECT_NAME` in `.env` is no name Docker Compose takes: it has lowercase letters, digits, `-` and `_`, begins with a letter or a digit, and is written as it is, without `$`. It says which stack in Docker is this folder's, so nothing was started or changed. Put the stack's own name back, which `docker volume ls` shows before `_cyfr-folder`, or take the line out of a folder that has no stack yet."},
-			{Fixed: map[string]string{}, Slots: []string{"line"}, Template: "Line {line} of `.env` does not read as Docker Compose reads it, so cyfr cannot read or change .env as compose would. Nothing was changed. Correct that line, then run the command again."},
+			{Fixed: map[string]string{}, Slots: []string{"key"}, Template: "`.env` sets `{key}`, with which Docker Compose would choose other files or services than cyfr does. Nothing was started. Remove it: cyfr chooses them by CYFR_BROWSER."},
+			{Fixed: map[string]string{"key": "COMPOSE_PROJECT_NAME", "why": "invalid"}, Slots: []string{}, Template: "`COMPOSE_PROJECT_NAME` in `.env` is not a name that Docker Compose accepts: it may have lowercase letters, digits, `-` and `_`, begins with a letter or a digit, and has no `$`. It says which containers in Docker are this folder's, so nothing was started or changed. Put the right name back, which `docker volume ls` shows before `_cyfr-folder`, or remove the line if CYFR never ran from this folder."},
+			{Fixed: map[string]string{}, Slots: []string{"line"}, Template: "Line {line} of `.env` is not written as Docker Compose needs it, so cyfr cannot read or change .env. Nothing was changed. Correct that line, then run the command again."},
 		},
 	},
 	"access_trust_interpolated": {
 		Class: "invalid_argument",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{"key": "CYFR_TRUSTED_PROXY_CIDRS"}, Slots: []string{}, Template: "`CYFR_TRUSTED_PROXY_CIDRS` in .env takes its value from another variable, and the proxy listener trusts only what .env itself says. Nothing was started or changed. Write the value itself in .env, with no `$` and not as a bare name."},
-			{Fixed: map[string]string{"key": "CYFR_TRUSTED_PROXY_HOPS"}, Slots: []string{}, Template: "`CYFR_TRUSTED_PROXY_HOPS` in .env takes its value from another variable, and the proxy listener trusts only what .env itself says. Nothing was started or changed. Write the value itself in .env, with no `$` and not as a bare name."},
+			{Fixed: map[string]string{"key": "CYFR_TRUSTED_PROXY_CIDRS"}, Slots: []string{}, Template: "`CYFR_TRUSTED_PROXY_CIDRS` in .env takes its value from another variable, which is not allowed for this setting. Nothing was started or changed. Write the value itself in .env, without `$`."},
+			{Fixed: map[string]string{"key": "CYFR_TRUSTED_PROXY_HOPS"}, Slots: []string{}, Template: "`CYFR_TRUSTED_PROXY_HOPS` in .env takes its value from another variable, which is not allowed for this setting. Nothing was started or changed. Write the value itself in .env, without `$`."},
 		},
 	},
 	"compose_override_refused": {
 		Class: "invalid_argument",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{}, Slots: []string{"file", "service", "key"}, Template: "`{file}` sets `{key}` in the `{service}` service's environment, where it would override how .env says CYFR is reached. Nothing started. Remove `{key}` from `{file}`; .env alone holds it, and `cyfr access` writes it."},
-			{Fixed: map[string]string{"why": "interpolated"}, Slots: []string{"file", "service", "key"}, Template: "`{file}` names `{key}` in the `{service}` service's environment, a name with `$` in it, which cyfr cannot check before Docker Compose reads it. Nothing started. Write the name in `{file}` without `$`."},
+			{Fixed: map[string]string{}, Slots: []string{"file", "service", "key"}, Template: "`{file}` sets `{key}` in the `{service}` service's environment, where it would override how .env says CYFR is reached. Nothing was started. Remove `{key}` from `{file}`. It belongs only in .env, where `cyfr access` writes it."},
+			{Fixed: map[string]string{"why": "interpolated"}, Slots: []string{"file", "service", "key"}, Template: "`{file}` names `{key}` in the `{service}` service's environment, a name with `$` in it, which cyfr cannot check. Nothing was started. Write the name in `{file}` without `$`."},
 		},
 	},
 }

@@ -472,3 +472,172 @@ fn a_node_with_no_place_said_goes_last_beside_what_others_added_since() {
         told(&[("theirs", "there")])
     );
 }
+
+/// A row that says none of its cells is drawn empty, and whoever wrote it
+/// believes that it is filled: OpenCode drops a name that it does not know from
+/// what its model writes, and says nothing of it.
+#[test]
+fn a_row_without_cells_is_refused_and_says_what_is_missing() {
+    let columns = json!([{ "key": "who" }, { "key": "why" }]);
+    let table = |rows: Json| json!({ "add": { "node": "t", "is": { "table": { "columns": columns, "rows": rows } } } });
+    let sets = |rows: Json| json!({ "set": { "node": "t", "to": { "table": { "rows": rows } } } });
+    let mara = json!({ "key": "r1", "cells": ["Mara", "debts"] });
+    let about = json!({ "key": "r2", "about": { "node": "n" } });
+    let mut board = Board::default();
+    board.hand(json!([note("n")])).applied();
+    for ops in [
+        json!([table(json!([mara, { "key": "r2" }]))]),
+        json!([table(json!([mara, about]))]),
+        // Of a table of its own, it is the same batch that says what is there.
+        json!([table(json!([mara])), sets(json!([about]))]),
+    ] {
+        assert_eq!(board.hand(ops).refused(), "row_without_cells");
+    }
+    board.hand(json!([table(json!([mara]))])).applied();
+    assert_eq!(
+        board
+            .hand(json!([sets(json!([{ "key": "r1" }]))]))
+            .refused(),
+        "row_without_cells"
+    );
+    // So is a new row of a table that is there, which whoever wrote it can mend.
+    assert_eq!(
+        board.hand(json!([sets(json!([about]))])).refused(),
+        "row_without_cells"
+    );
+    // What it is about can be said of a row by itself, where that is there.
+    let r1 = json!({ "key": "r1", "about": { "node": "n" } });
+    board.hand(json!([sets(json!([r1]))])).applied();
+    let t = board.doc.get(&id("t")).unwrap();
+    assert_eq!(
+        t.value("rows.r1").unwrap()["cells"],
+        json!(["Mara", "debts"])
+    );
+    // A row may be empty for whoever says so.
+    let empty = json!({ "key": "r2", "cells": [] });
+    board.hand(json!([sets(json!([empty]))])).applied();
+    // One that somebody took out is told as that, and not as one to fill.
+    let gone = json!({ "set": { "node": "t", "without": ["rows.r2"] } });
+    board.hand(json!([gone])).applied();
+    let newer = board.hand(json!([sets(json!([about]))])).changed();
+    assert_eq!(newer, told(&[("t", "rows.r2")]));
+}
+
+/// A table of a canvas from before that rule is changed like any other, with a
+/// row of it that has none.
+#[test]
+fn a_table_with_a_row_from_before_is_still_changed() {
+    let mut board = Board::default();
+    board
+        .hand(json!([note("n"), { "add": { "node": "t", "is": { "table": {
+            "columns": [{ "key": "c" }], "rows": [{ "key": "r", "cells": ["1"] }] } } } }]))
+        .applied();
+    board.stored(|_, props| props.replace(r#""cells":["1"],"#, ""));
+    assert_eq!(
+        board.doc.get(&id("t")).unwrap().value("rows.r").unwrap(),
+        &json!({ "key": "r" })
+    );
+    for to in [
+        json!({ "name": "Costs" }),
+        json!({ "to": { "table": { "rows": [{ "key": "r", "about": { "node": "n" } }] } } }),
+        json!({ "to": { "table": { "rows": [{ "key": "r", "cells": ["2"] }] } } }),
+    ] {
+        let mut set = to;
+        set["node"] = json!("t");
+        board.hand(json!([{ "set": set }])).applied();
+    }
+}
+
+/// A change that says nothing is refused, and is never called done: OpenCode
+/// drops a name that it does not know from what its model writes, and what is
+/// left may be the node alone.
+#[test]
+fn a_set_that_sets_nothing_is_refused_and_says_what_it_takes() {
+    let mut board = Board::default();
+    board
+        .hand(json!([note("n"), { "add": { "node": "t", "is": { "table": {
+            "columns": [{ "key": "c", "label": "Cost" }], "rows": [{ "key": "r", "cells": ["1"] }] } } } }]))
+        .applied();
+    let (at, before) = (board.revision(), board.timeless());
+    let sets = |node: &str, says: Json| {
+        let mut set = says;
+        set["node"] = json!(node);
+        json!({ "set": set })
+    };
+    let nothing = [
+        sets("n", json!({})),
+        sets("n", json!({ "to": { "note": {} } })),
+        sets("n", json!({ "rect": {} })),
+        sets("t", json!({ "to": { "table": { "rows": [] } } })),
+        sets(
+            "t",
+            json!({ "to": { "table": { "rows": [], "columns": [] } } }),
+        ),
+        // What is there has that key, and nothing is said of it.
+        sets(
+            "t",
+            json!({ "to": { "table": { "columns": [{ "key": "c" }] } } }),
+        ),
+    ];
+    for set in &nothing {
+        assert_eq!(
+            board.hand(json!([set])).refused(),
+            "set_changes_nothing",
+            "{set}"
+        );
+        // Beside others it is refused too, and none of them is done.
+        let beside = json!([note("m"), set]);
+        assert_eq!(board.hand(beside).refused(), "set_changes_nothing", "{set}");
+    }
+    assert_eq!((board.revision(), board.timeless()), (at, before));
+    let args = json!({ "thread": THREAD, "base": at, "ops": [note("m"), nothing[0]] });
+    let batch = check::check(&prima::op::read(&args.to_string()).unwrap()).unwrap();
+    let why = board
+        .tries(By::hand(person(1)), at, &args["ops"])
+        .unwrap_err();
+    assert!(
+        !batch.has_fills() && why.message.starts_with("Operation 2: "),
+        "{why:?}"
+    );
+    for member in [
+        "to", "name", "rect", "align_to", "locked", "hidden", "without",
+    ] {
+        assert!(why.message.contains(member), "{member}: {why:?}");
+    }
+    // A part is there by its file, and its name only says which it is.
+    board.has_model("data/1.glb", &[(0, Some("base")), (1, Some("lid"))]);
+    board
+        .hand(json!([
+            { "bring": { "asset": "one", "file": "data/1.glb", "seen": 1 } }, scene("yard"),
+            inside("yard", json!({ "add": { "node": "m", "is": { "model": { "asset": "one" } } } })),
+        ]))
+        .applied();
+    let parts = |part: Json| sets("m", json!({ "to": { "model": { "parts": [part] } } }));
+    for part in [
+        json!({ "node_index": 1 }),
+        json!({ "node_index": 1, "part_name": "lid" }),
+    ] {
+        let why = board.hand(json!([parts(part.clone())])).refused();
+        assert_eq!(why, "set_changes_nothing", "{part}");
+    }
+    for part in [
+        json!({ "node_index": 1, "hidden": true }),
+        json!({ "node_index": 0, "material": { "color": "#ffffff" } }),
+        // What was hidden is shown again by saying so.
+        json!({ "node_index": 1, "hidden": false }),
+    ] {
+        board.hand(json!([parts(part)])).applied();
+    }
+    // What says something is done, also where it is so already.
+    for says in [
+        json!({ "locked": false }),
+        json!({ "without": ["name"] }),
+        json!({ "name": "Costs" }),
+        json!({ "rect": { "x": 1 } }),
+        json!({ "to": { "table": { "columns": [{ "key": "new" }] } } }),
+        json!({ "to": { "table": { "falling": false } } }),
+        json!({ "to": { "table": { "columns": [{ "key": "c" }, { "key": "c2", "label": "D" }] } } }),
+    ] {
+        board.hand(json!([sets("t", says)])).applied();
+    }
+}

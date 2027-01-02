@@ -107,16 +107,16 @@ var settings = slices.Concat(headKeys(), []string{
 // (settings), except a setting the update removes. A keyring is always refused.
 func checkSettings(values map[string]string, retired []string) error {
 	if _, set := values[KeyringVar]; set {
-		return fmt.Errorf("%s is set in .env, and a keyring is never kept there: CYFR's is in data/teller, which its teller alone reads. Nothing started. Take the line out of .env; a CYFR of a release that kept its keyring there is not carried over to this one", KeyringVar)
+		return fmt.Errorf("%s is set in .env, but CYFR's keys are never read from there: they are in data/teller. Nothing was started. Remove the line from .env. A CYFR of a release that kept its keys there cannot be updated to this one", KeyringVar)
 	}
 	for _, name := range []string{HTTPPortVar, HTTPSPortVar} {
 		if value := strings.TrimSpace(values[name]); value != "" && portOf(value) == "" {
-			return fmt.Errorf("%s in .env is no port: it is a number from 1 to 65535, with an address of this machine and a colon before it where a domain is served on that address alone. Nothing started", name)
+			return fmt.Errorf("%s in .env is not a port. It must be a number from 1 to 65535, with an address of this machine and a colon in front if the domain is served only on that address. Nothing was started", name)
 		}
 	}
 	if relay := strings.TrimSpace(values[link.RelayVar]); relay != "" {
 		if _, ok := link.ParseRelay(relay); !ok {
-			return fmt.Errorf("%s in .env is not %s. Nothing started. `cyfr access link relay` sets it", link.RelayVar, link.RelayRule)
+			return fmt.Errorf("%s in .env is not %s. Nothing was started. `cyfr access link relay` sets it", link.RelayVar, link.RelayRule)
 		}
 	}
 	return unknownSettings(values, retired)
@@ -144,7 +144,7 @@ type UnknownSettingsError struct{ names []string }
 func (e *UnknownSettingsError) Names() []string { return slices.Clone(e.names) }
 
 func (e *UnknownSettingsError) Error() string {
-	return fmt.Sprintf("nothing of CYFR reads %s, which .env sets. Nothing started. If this home is on an older release than this cyfr, run 'cyfr update' before removing any settings. For a misspelled or unused setting, correct the name or take the line out", strings.Join(e.names, ", "))
+	return fmt.Sprintf(".env sets %s, which CYFR does not know. Nothing was started. If your CYFR is on an older release than the cyfr command, run 'cyfr update' before you remove any settings. If the name is misspelled or no longer used, correct it or remove the line", strings.Join(e.names, ", "))
 }
 
 // privateAddress is the address the server has on this computer, at port. The
@@ -207,7 +207,7 @@ func published(h Head) ([]Listener, error) {
 func checkPublished(c config, h Head) error {
 	cyfrd := c.Services[CyfrService]
 	if cyfrd.NetworkMode != "" {
-		return fmt.Errorf("access: the stack's %s service runs in another network than its own (network_mode: %s), where nothing holds it to where it is published. Nothing started. Remove network_mode from it", CyfrService, cyfrd.NetworkMode)
+		return fmt.Errorf("access: CYFR's %s service is set to use another network than its own (network_mode: %s), where others could reach it. Nothing was started. Remove network_mode from it", CyfrService, cyfrd.NetworkMode)
 	}
 	want, err := published(h)
 	if err != nil {
@@ -218,12 +218,12 @@ func checkPublished(c config, h Head) error {
 			return p.Target == h.Port && cmp.Or(p.Protocol, "tcp") == "tcp" && p.HostIP == l.Address && p.Published == strconv.Itoa(l.Port)
 		})
 		if at < 0 {
-			return fmt.Errorf("access: the stack's configuration publishes %s's port %s, and it is published on this machine's own loopback alone, where cyfr publishes it. Nothing started. Remove that publication from the compose file that adds it", CyfrService, p)
+			return fmt.Errorf("access: a compose file publishes %s's port %s, which may be published only on this machine's own loopback, by cyfr. Nothing was started. Remove that port from the compose file that adds it", CyfrService, p)
 		}
 		want = slices.Delete(want, at, at+1)
 	}
 	if len(want) > 0 {
-		return fmt.Errorf("access: the stack's configuration does not publish %s at %s:%d. Nothing started", CyfrService, want[0].Address, want[0].Port)
+		return fmt.Errorf("access: docker compose's configuration does not publish %s at %s:%d. Nothing was started", CyfrService, want[0].Address, want[0].Port)
 	}
 	return nil
 }
@@ -331,7 +331,7 @@ func (e *Engine) home(h Head, c config) (home, error) {
 		return home{}, err
 	}
 	if env == nil {
-		return home{}, errors.New("access: there is no .env to describe CYFR from")
+		return home{}, errors.New("access: CYFR's folder has no .env")
 	}
 	values := env.values()
 	at, err := addressesOf(c)
@@ -384,11 +384,11 @@ type addresses struct{ own, gateway, island string }
 
 func addressesOf(c config) (addresses, error) {
 	refuse := func(what string) (addresses, error) {
-		return addresses{}, fmt.Errorf("access: the stack's configuration fixes no %s, by which CYFR is reached. Nothing started. Give it the shipped docker-compose.yml's", what)
+		return addresses{}, fmt.Errorf("access: docker-compose.yml has no %s, which CYFR needs to be reached. Nothing was started. Take it from the release's docker-compose.yml", what)
 	}
 	cyfrd, ok := c.Services[CyfrService]
 	if !ok {
-		return addresses{}, fmt.Errorf("access: the stack's configuration has no %s service", CyfrService)
+		return addresses{}, fmt.Errorf("access: docker-compose.yml has no %s service", CyfrService)
 	}
 	at := addresses{own: cyfrd.Networks["default"].IPv4Address}
 	if at.own == "" {
@@ -421,7 +421,7 @@ func (e *Engine) certificateRoots(named string) ([]string, error) {
 		err = at.Err
 	}
 	if err != nil {
-		return nil, fmt.Errorf("access: %s names a file that does not read (%w)", RootsVar, err)
+		return nil, fmt.Errorf("access: %s names a file that could not be read (%w)", RootsVar, err)
 	}
 	return []string{string(data)}, nil
 }
@@ -458,7 +458,7 @@ func describeHome(values map[string]string, h Head, at addresses, roots []string
 	set := func(name string) string { return strings.TrimSpace(values[name]) }
 	need := func(name, what string) (string, error) {
 		if set(name) == "" {
-			return "", fmt.Errorf("access: .env sets no %s, %s. Nothing started. `cyfr up` writes it into a new folder", name, what)
+			return "", fmt.Errorf("access: .env has no %s, %s. Nothing was started. `cyfr up` writes it into a new folder", name, what)
 		}
 		return set(name), nil
 	}
@@ -466,9 +466,9 @@ func describeHome(values map[string]string, h Head, at addresses, roots []string
 	if !homeID.MatchString(id) {
 		says := "sets no " + InstanceVar
 		if id != "" {
-			says = "has a " + InstanceVar + " that is no CYFR's"
+			says = "has a " + InstanceVar + " that is not a CYFR's"
 		}
-		return Description{}, fmt.Errorf("access: .env %s, the id that names this CYFR for good, and its database opens under no other. Nothing started. Put the line %s=<the id> back: the .env of each snapshot in backups/ has it, and data/home/home.json says it as home_id", says, InstanceVar)
+		return Description{}, fmt.Errorf("access: .env %s, the id of this CYFR, and its database does not open without it. Nothing was started. Put the line %s=<the id> back: the .env of each backup in backups/ has it, and data/home/home.json has it as home_id", says, InstanceVar)
 	}
 	private, err := privateHosts(set(privateVar))
 	if err != nil {
@@ -502,26 +502,26 @@ func describeHome(values map[string]string, h Head, at addresses, roots []string
 		d.Ways = &HomeWays{Network: h.PublicURL}
 	}
 	if h.Link() {
-		secret, err := need(link.SecretVar, "the key the link service opens its channel to CYFR with")
+		secret, err := need(link.SecretVar, "the key that the private link's service and CYFR know each other by")
 		if err != nil {
 			return Description{}, err
 		}
 		if !lowerKey.MatchString(secret) {
-			return Description{}, fmt.Errorf("access: %s in .env is not 64 lowercase hexadecimal digits. Nothing started. Replace it with `openssl rand -hex 32`", link.SecretVar)
+			return Description{}, fmt.Errorf("access: %s in .env is not 64 lowercase hexadecimal digits. Nothing was started. Replace it with the output of `openssl rand -hex 32`", link.SecretVar)
 		}
 		d.Listeners.Tunnel = &SocketListener{Socket: linkSocket, Secret: secret}
 	}
 	if at.island == "" {
 		return d, nil
 	}
-	root, err := need(runtimeVar, "the key CYFR and its Locus know each other by")
+	root, err := need(runtimeVar, "the key that CYFR's parts know each other by")
 	if err != nil {
 		return Description{}, err
 	}
 	// Either reads it in either case, and Locus's file has it in one.
 	root = strings.ToLower(root)
 	if !lowerKey.MatchString(root) {
-		return Description{}, fmt.Errorf("access: %s in .env is not 64 hexadecimal digits. Nothing started. Replace it with `openssl rand -hex 32`", runtimeVar)
+		return Description{}, fmt.Errorf("access: %s in .env is not 64 hexadecimal digits. Nothing was started. Replace it with the output of `openssl rand -hex 32`", runtimeVar)
 	}
 	role := func(port int) string { return net.JoinHostPort(locusService, strconv.Itoa(port)) }
 	d.Locus = &HomeLocus{
@@ -546,7 +546,7 @@ func privateHosts(text string) ([]string, error) {
 	for host := range strings.SplitSeq(text, ",") {
 		host = strings.ToLower(strings.TrimSpace(host))
 		if strings.Contains(host, "/") {
-			return nil, fmt.Errorf("access: %s in .env lists a range of addresses, and CYFR allows a private host by its name or its one address. Nothing started. List each host", privateVar)
+			return nil, fmt.Errorf("access: %s in .env lists a range of addresses, but CYFR allows a private host only by its name or its own address. Nothing was started. List each host", privateVar)
 		}
 		if host != "" && !slices.Contains(hosts, host) {
 			hosts = append(hosts, host)
@@ -630,7 +630,7 @@ func (e *Engine) place(ctx context.Context, h Head, c config) (fresh bool, err e
 	}
 	image := c.Services[locusService].Image
 	if image == "" {
-		return false, fmt.Errorf("access: the stack's configuration has no %s service with an image, through which cyfr writes CYFR's folders", locusService)
+		return false, fmt.Errorf("access: docker-compose.yml has no %s service with an image, through which cyfr writes CYFR's folders", locusService)
 	}
 	data := filepath.Join(e.dir, "data")
 	if err := os.MkdirAll(data, 0o755); err != nil {
@@ -671,7 +671,7 @@ func (e *Engine) keptLocus(ctx context.Context, description []byte, data, image 
 		Locus json.RawMessage `json:"locus"`
 	}
 	if err != nil || json.Unmarshal(res.Stdout, &told) != nil || told.Locus == nil {
-		return nil, errors.New("access: this CYFR's docker-compose.yml is another release's, and data/home/home.json does not say where its Locus is, which only the cyfr of that release writes. Nothing started. Start it with that release's cyfr first, or, where it never ran, set up a CYFR in an empty folder")
+		return nil, errors.New("access: your CYFR's docker-compose.yml is another release's, and CYFR has never started on that release completely. Nothing was started. Start it with that release's cyfr command first. If it never ran, set up a CYFR in an empty folder")
 	}
 	return slices.Concat(description[:len(description)-1], []byte(`,"locus":`), told.Locus, []byte("}")), nil
 }
@@ -717,7 +717,7 @@ func (e *Engine) MakeSetupLink(ctx context.Context) (Result, error) {
 	}
 	image := c.Services[CyfrService].Image
 	if image == "" {
-		return Result{}, fmt.Errorf("access: the stack's configuration has no %s service with an image", CyfrService)
+		return Result{}, fmt.Errorf("access: docker-compose.yml has no %s service with an image", CyfrService)
 	}
 	return e.docker.Run(ctx, Call{Deadline: StartDeadline, Args: append(ContainerRun(
 		"--rm", "--network", "none", "--log-driver", "none", "--user", "10001:10001", "--cap-drop", "ALL",
@@ -864,7 +864,7 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 			case st.Status == "exited" || st.Status == "dead":
 				return fmt.Sprintf("%s exited with status %d before it was open", CyfrService, st.ExitCode)
 			case st.Status != "running":
-				last = fmt.Sprintf("it ended with status %d and is started again", st.ExitCode)
+				last = fmt.Sprintf("it ended with status %d and is starting again", st.ExitCode)
 				if st.FinishedAt == fault.at {
 					break
 				}
@@ -882,7 +882,7 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 				if SaysUnread(said) {
 					return fmt.Sprintf("%s (%s: %s)%s", DatabaseUnread, CyfrService, said, stopped(name, ", so it was stopped"))
 				}
-				return fmt.Sprintf("%s ends each time it is started with the same words, %q, and Docker goes on starting it", CyfrService, said)
+				return fmt.Sprintf("%s ends each time it is started, saying %q, and Docker keeps starting it", CyfrService, said)
 			default:
 				state, err := e.state(ctx, name)
 				if state == "open" {
@@ -921,5 +921,5 @@ func (e *Engine) state(ctx context.Context, name string) (string, error) {
 			return roster.State, nil
 		}
 	}
-	return "", errors.New("it printed no roster")
+	return "", errors.New("it did not say who uses the database")
 }

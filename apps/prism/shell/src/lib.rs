@@ -25,16 +25,21 @@ mod popups;
 mod press;
 mod presses;
 mod refuse;
+#[cfg(target_os = "linux")]
+mod replaced;
 mod rest;
 #[cfg(target_os = "linux")]
 mod sandbox;
 mod shell;
 mod store;
+pub mod tray;
 mod update;
 pub mod windows;
 
 use std::sync::Arc;
 
+#[cfg(target_os = "linux")]
+use prism_host::app::NAME;
 use prism_host::outside::{Clock, SystemClock};
 use tauri::{Manager as _, RunEvent};
 
@@ -49,11 +54,16 @@ pub fn run() {
         // The witness is started as this program is, and goes no further.
         sandbox::begin();
         press::begin();
+        replaced::begin();
+        // Each window says whose it is by this, and has the entry's picture so.
+        gtk::glib::set_prgname(Some(NAME));
         if !press::is_given() {
             windows::starts_unasked();
         }
     }
     let context = tauri::generate_context!();
+    #[cfg(windows)]
+    prism_platform::finishes(&context.package_info().version.to_string());
     let installs = update::installs(&context);
     let app = tauri::Builder::default().manage(links::Early::new());
     // A Mac starts a program once by itself.
@@ -100,6 +110,8 @@ pub fn run() {
                 account,
             ));
             notice::begin(app.handle());
+            #[cfg(windows)]
+            windows::hears_the_front(app.handle());
             #[cfg(target_os = "macos")]
             windows::hears_the_dock(app.handle());
             app.state::<Shell>().begin(kept);
@@ -116,7 +128,17 @@ pub fn run() {
         RunEvent::ExitRequested { api, .. } if !app.state::<Shell>().is_quit() => {
             api.prevent_exit();
         }
-        RunEvent::Exit if app.state::<Shell>().gives_way() => update::begins(),
+        // Its person pressed on it in the Dock, which brings the program before them
+        // and no window of it.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => windows::comes(app, None),
+        // The one that lies in its place by now.
+        RunEvent::Exit if app.state::<Shell>().gives_way() => {
+            #[cfg(target_os = "linux")]
+            replaced::begins(app);
+            #[cfg(not(target_os = "linux"))]
+            update::begins();
+        }
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {
             for url in urls {

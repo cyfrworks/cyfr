@@ -114,6 +114,11 @@ func TestRestoreProcessHelper(t *testing.T) {
 	if snapshot == "" {
 		t.Skip("run by the tests that kill a restore")
 	}
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Setenv(folderVar, dir)
 	useFakeEngine(t)
 	if err := runRestore(context.Background(), snapshot, true, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -152,10 +157,10 @@ func TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred(t *testing.T) {
 		t.Fatalf("restore was not killed at config: %v\n%s", err, out)
 	}
 	if got := read(t, filepath.Join(r.project, "docker-compose.yml")); got == compose {
-		t.Fatal("the snapshot's compose, which gives CYFR no bar, was put in place before its configuration was read")
+		t.Fatal("the backup's compose, which gives CYFR no bar, was put in place before its configuration was read")
 	}
 	if copies := r.stages(); len(copies) != 1 || read(t, filepath.Join(copies[0], "snapshot", composePart)) != compose {
-		t.Fatalf("the snapshot's compose was not read in the restore's own copy: %v", copies)
+		t.Fatalf("the backup's compose was not read in the restore's own copy: %v", copies)
 	}
 	if got := read(t, filepath.Join(r.project, "data/blobs/x")); got != "post-update bytes" {
 		t.Fatalf("unexpected data replacement before config: %q", got)
@@ -186,7 +191,7 @@ func TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.answer("config.nobar", "")
-	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "takes CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env") {
+	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "reads CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if got := read(t, filepath.Join(r.project, "docker-compose.yml")); got != before {
@@ -258,10 +263,10 @@ services:
 			}
 			kept, problem := keptIn(staged)
 			if problem != "" || kept == nil || (kept.mount.Type == "bind") != (override != "") {
-				t.Errorf("the folders programs keep are on %+v (%s)", kept, problem)
+				t.Errorf("the programs' folders are on %+v (%s)", kept, problem)
 			}
 			if got := serviceSetting(staged.Services["locus"].Environment, "LOCUS_OF_THE_SNAPSHOT"); got != "1" {
-				t.Errorf("Locus is not given the snapshot's %s", locusEnvFile)
+				t.Errorf("Locus is not given the backup's %s", locusEnvFile)
 			}
 		})
 	}
@@ -325,6 +330,7 @@ func TestRestoreStagedReadSelectsAsTheEngine(t *testing.T) {
 func TestUpdateRefusesBeforeTheLockAndAnyRecovery(t *testing.T) {
 	requireCompose(t)
 	d, dir, _ := interruptedSwitch(t)
+	bootedHere(t)
 	useRealEngine(t, d)
 	savedVersion, savedFetch, savedRead := version.Version, fetchManifest, schemaDocker
 	t.Cleanup(func() { version.Version, fetchManifest, schemaDocker = savedVersion, savedFetch, savedRead })
@@ -344,7 +350,7 @@ func TestUpdateRefusesBeforeTheLockAndAnyRecovery(t *testing.T) {
 
 	var out bytes.Buffer
 	err := runHomeUpdate(context.Background(), &out, &out, updateOptions{yes: true})
-	if err == nil || !strings.HasPrefix(err.Error(), "This CYFR's database was built from schema a0a0a0a0a0a0…") {
+	if err == nil || !strings.HasPrefix(err.Error(), "Release "+version.Version+" cannot use your CYFR's database, so ") {
 		t.Fatalf("the update answered %v\n%s", err, out.String())
 	}
 	if len(reads) != 2 || reads[0][0] != "ps" || strings.Join(reads[1], " ") != "exec c0ffee "+schemaAsk {
@@ -394,7 +400,7 @@ func TestARetryCutShortKeepsTheBarInRealCompose(t *testing.T) {
 				r.barred()
 			}
 			r.answer("mark.exit", "1")
-			if _, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "could not be declared") {
+			if _, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "could not be told that it was restored") {
 				t.Fatalf("cyfr restore answered %v", err)
 			}
 			barred("undeclared")

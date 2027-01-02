@@ -38,7 +38,7 @@ async function ground(nodes: NodeView[], posture: Posture = "desk", more: Record
   await people.know();
   await people.refresh();
   kernel.calls.length = 0;
-  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as), asks: { open() {}, copy() {} }, go() {}, called: "Home", writes: async () => undefined, secures() {}, handed: () => undefined, posture: () => posture, bar: true, elsewhere: () => undefined };
+  const made: Ground = { kernel: kernel.as, people, answers() {}, appearance: new Appearance(kernel.as), asks: { open() {}, copy() {} }, go() {}, called: "Home", writes: async () => undefined, secures() {}, handed: () => undefined, posture: () => posture, bar: true, elsewhere: () => undefined };
   /** The window is made as wide as a desk's, or as narrow as a hand's. */
   const resized = (to: Posture) => {
     posture = to;
@@ -105,6 +105,111 @@ test("a shared thread draws its canvas beside what is said, and asking one's own
   assert.equal(readers(), "Everyone in this thread reads this");
 });
 
+test("a click on the tick of a shared thread leaves the keyboard in the message, a key's press of it leaves the keyboard at the tick, and Send hands it back either way", async () => {
+  const { ground: on } = await ground([]);
+  const made = await shown(threadView(on, { title: "Plans", known() {}, changed() {}, update }, SHARED));
+  const aside = made.tagged("input").find((input) => input.getAttribute("type") === "checkbox" && input.parentElement?.classList.contains("aside")) as Page;
+  const words = made.tagged("textarea")[0] as Page;
+  // Some browsers give the tick the keyboard as it is clicked, and only once the click is over.
+  const over = () => new Promise((resolve) => setTimeout(resolve, 5));
+  const presses = async (detail: number) => {
+    aside.checked = !aside.checked;
+    aside.dispatch("change");
+    aside.dispatch("click", { detail });
+    aside.focus();
+    await over();
+  };
+  words.value = "Half a thought";
+  words.dispatch("input");
+  // By a hand, on and off: what is typed next is the message, which is as it was, and its first space takes no tick away.
+  for (const reads of ["Only you and your Aqua read this", "Everyone in this thread reads this"]) {
+    await presses(1);
+    assert.deepEqual([document.activeElement === (words as unknown), words.value, made.classed("readers")[0]?.textContent], [true, "Half a thought", reads]);
+  }
+  // By a key: whoever came to it by the keyboard stays, and goes on by Tab.
+  await presses(0);
+  assert.deepEqual([document.activeElement === (aside as unknown), aside.checked, made.classed("readers")[0]?.textContent], [true, true, "Only you and your Aqua read this"]);
+  // Send takes nothing once it was pressed: whoever pressed it, by a hand or by Space or Return at it, goes on writing in the message.
+  const send = made.tagged("button").find(({ textContent }) => textContent === "Send") as Page;
+  for (const detail of [1, 0]) {
+    words.value = "More";
+    words.dispatch("input");
+    send.focus();
+    send.dispatch("click", { detail });
+    await over();
+    assert.equal(document.activeElement === (words as unknown), true, `Send, ${detail}`);
+  }
+});
+
+test("at the tick itself a key that writes goes to the message, and Space, Tab, the arrows and Escape stay the tick's own", async () => {
+  const { ground: on } = await ground([]);
+  const made = await shown(threadView(on, { title: "Plans", known() {}, changed() {}, update }, SHARED));
+  const aside = made.tagged("input").find((input) => input.getAttribute("type") === "checkbox" && input.parentElement?.classList.contains("aside")) as Page;
+  const words = made.tagged("textarea")[0] as Page;
+  const none = { ctrlKey: false, altKey: false, metaKey: false, isComposing: false, getModifierState: () => false };
+  /** Whether the message has the keyboard once `key` was pressed at the tick. */
+  const goes = (key: string, more: object = {}) => {
+    aside.focus();
+    aside.dispatch("keydown", { key, ...none, ...more });
+    return document.activeElement === (words as unknown);
+  };
+  // A letter, a figure or a sign is written: the message takes the keyboard before it is, and so has it. A capital is one too.
+  for (const key of ["h", "H", "7", "?", "é", "好"]) assert.equal(goes(key), true, key);
+  // One that a third level of the keyboard writes, where that is Ctrl and Alt together, is written as any.
+  assert.equal(goes("@", { ctrlKey: true, altKey: true, getModifierState: (name: string) => name === "AltGraph" }), true);
+  // Space turns the tick. What moves or leaves writes nothing, and is the tick's own.
+  for (const key of [" ", "Tab", "ArrowDown", "ArrowLeft", "Escape", "Enter", "Shift", "F5", "Backspace", "Dead", "Process"]) assert.equal(goes(key), false, key);
+  // Nor does a letter that is a command, or one of something being put together.
+  for (const more of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { isComposing: true }]) assert.equal(goes("a", more), false, JSON.stringify(more));
+});
+
+test("who reads the next message is said as that changes, once for each change, and not as the thread opens or at a key", async () => {
+  const { ground: on } = await ground([]);
+  const made = await shown(threadView(on, { title: "Plans", known() {}, changed() {}, update }, SHARED));
+  const aside = made.tagged("input").find((input) => input.getAttribute("type") === "checkbox" && input.parentElement?.classList.contains("aside")) as Page;
+  const words = made.tagged("textarea")[0] as Page;
+  const told = (made.classed("composer")[0] as Page).classed("unseen").find((one) => one.getAttribute("role") === "status") as Page;
+  const line = () => made.classed("readers")[0]?.textContent;
+  // The line stands there as the thread opens, and is the field's own description: nothing is said of what did not change.
+  assert.deepEqual([line(), told.textContent], ["Everyone in this thread reads this", ""]);
+  const ticks = (is: boolean) => {
+    aside.checked = is;
+    aside.dispatch("change");
+  };
+  ticks(true);
+  assert.deepEqual([line(), told.textContent], ["Only you and your Aqua read this", "Only you and your Aqua read this"]);
+  // What is written changes nothing of who reads, and says nothing.
+  const said: string[] = [];
+  const types = (text: string) => {
+    words.value = text;
+    words.dispatch("input");
+    said.push(told.textContent);
+  };
+  for (const text of ["W", "Wh", "Who is"]) types(text);
+  assert.deepEqual(said, Array(3).fill("Only you and your Aqua read this"));
+  // Sent, it went to their Aqua alone, and the next one is for everyone again: whoever does not see the line hears so.
+  made.button("Send").click();
+  for (let turn = 0; turn < 6; turn++) await settle();
+  assert.deepEqual([aside.checked, line(), told.textContent], [false, "Everyone in this thread reads this", "Everyone in this thread reads this"]);
+});
+
+test("Stop hands the keyboard to the message after a click by a mouse, and leaves it as it was after a finger or a key", async () => {
+  const { ground: on, kernel } = await ground([], "desk", { "thread.stop": { stopped: { turn: "t" } } });
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  const [words, stop] = [made.tagged("textarea")[0] as Page, made.tagged("button").find(({ textContent }) => textContent === "Stop") as Page];
+  const over = () => new Promise((resolve) => setTimeout(resolve, 5));
+  // Whoever stops an answer on a phone wants to read it: the keyboard on the screen would come up with the message box, and cover it.
+  for (const [by, detail, takes] of [["mouse", 1, true], ["touch", 1, false], ["pen", 1, true], ["mouse", 0, false]] as const) {
+    stop.focus();
+    stop.dispatch("pointerdown", { pointerType: by });
+    stop.dispatch("click", { detail });
+    await over();
+    assert.equal(document.activeElement === (words as unknown), takes, `${by}, ${detail}`);
+    if (!takes) assert.equal(document.activeElement, stop, `${by}, ${detail}`);
+  }
+  assert.equal(kernel.asked("thread.stop").length, 4);
+});
+
 test("the canvas has the whole of the room while its messages are hidden, and the way back to them stands in its bar and tells what they say", async () => {
   const { ground: on, kernel } = await ground([approve]);
   const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
@@ -122,7 +227,7 @@ test("the canvas has the whole of the room while its messages are hidden, and th
   tells({ turn: { id: "turn_1", state: "working" } }, 2);
   assert.deepEqual(news(), ["working", "Your Aqua is working"]);
   tells({ turn: { id: "turn_1", state: "waiting" } }, 3);
-  assert.deepEqual(news(), ["waiting", "Your Aqua is waiting for an answer"]);
+  assert.deepEqual(news(), ["waiting", "Your Aqua is waiting for your answer"]);
   tells({ message: { id: "m2", at: 2, author: { aqua: OTHER_PERSON }, body: "Said out of sight." } }, 4);
   tells({ turn: { id: "turn_1", state: "answered" } }, 5);
   assert.deepEqual(news(), ["new", "New messages"]);
@@ -131,7 +236,7 @@ test("the canvas has the whole of the room while its messages are hidden, and th
 });
 
 test("that a thread's tiles are followed no more is said over its messages, and over the canvas while the messages are out of sight", async () => {
-  const says = "Your CYFR stopped sending what Aqua put in this thread. Read it again.Try again";
+  const says = "This CYFR stopped sending the tiles in this thread. Read it again.Try again";
   for (const posture of ["desk", "hand"] as const) {
     const { ground: on, kernel } = await ground([approve], posture);
     const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
@@ -151,7 +256,7 @@ test("that a thread's tiles are followed no more is said over its messages, and 
 });
 
 test("a window made narrower or wider brings what is said of a thread's stopped tiles to where its person sees them, whether they stopped before that or after", async () => {
-  const says = "Your CYFR stopped sending what Aqua put in this thread. Read it again.Try again";
+  const says = "This CYFR stopped sending the tiles in this thread. Read it again.Try again";
   for (const stops of ["before", "after"] as const) {
     const { ground: on, kernel, resized } = await ground([approve]);
     const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
@@ -177,6 +282,40 @@ test("a window made narrower or wider brings what is said of a thread's stopped 
     talk.button("Try again").click();
     assert.deepEqual(said(), [false, false], stops);
   }
+});
+
+test("a window made narrow shows the messages where its person is at anything there, also where the browser took the keyboard from it before it said that the window is narrow", async () => {
+  const { ground: on, resized } = await ground([approve]);
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  const [panes, talk, board] = ["panes", "talk", "board"].map((name) => made.classed(name)[0]) as [Page, Page, Page];
+  const box = talk.tagged("textarea").find((one) => one.getAttribute("aria-label") === "Message") as Page;
+  const note = board.tagged("textarea")[0] as Page;
+  /** On the canvas of a narrow window, and then at `at` of a wide one. */
+  const goes = (at: Page) => {
+    resized("hand");
+    made.button("On the canvas").click();
+    resized("desk");
+    at.focus();
+  };
+  const stands = () => [panes.getAttribute("data-shows"), document.activeElement as unknown];
+  for (const [at, shows] of [[box, "talk"], [made.button("Attach files"), "talk"], [note, "board"], [made.button("Fit"), "board"]] as const) {
+    goes(at);
+    resized("hand");
+    assert.deepEqual([stands()[0], stands()[1] === (at as unknown)], [shows, true], at.says);
+  }
+  goes(box);
+  talk.hidden = true;
+  box.dispatch("focusout");
+  Object.assign(document, { activeElement: document.body });
+  resized("hand");
+  talk.hidden = false;
+  assert.deepEqual([stands()[0], stands()[1] === (box as unknown)], ["talk", true]);
+  // Whoever left it by themselves is at nothing there.
+  goes(box);
+  box.dispatch("focusout");
+  Object.assign(document, { activeElement: document.body });
+  resized("hand");
+  assert.deepEqual([stands()[0], stands()[1] === (document.body as unknown)], ["board", true]);
 });
 
 test("messages that a narrower window brings into sight are no news, and those said once a wider one hides them are", async () => {
@@ -242,6 +381,7 @@ test("in a person's own thread nothing offers to ask an Aqua, and what is picked
   assert.equal(points.hidden, false);
   points.button("Leave it out").click();
   assert.equal(points.hidden, true);
+  assert.equal((document.activeElement as unknown as Page).getAttribute("aria-label"), "Message");
   await says(made, "Never mind.");
   row().click();
   await says(made, "What does this do?");

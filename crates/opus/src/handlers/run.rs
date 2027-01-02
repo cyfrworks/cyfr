@@ -22,7 +22,7 @@ use crate::{Opus, runs};
 const NO_PIECE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("piece_invalid"),
-    "Nothing is read from there. Read on from what the piece before named.",
+    "You can't read from there. Continue from the point the last piece gave.",
 );
 
 /// The most bytes of what a run returned that one answer has.

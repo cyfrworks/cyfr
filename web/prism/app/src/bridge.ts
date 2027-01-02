@@ -47,7 +47,7 @@ export type ToHost =
 export type ToApp = { t: "ret"; id: number; ok: unknown } | { t: "ret"; id: number; refusal: Refusal } | { t: "ev"; id: number; seq: string; data: unknown } | { t: "end"; id: number; reason: string };
 
 export type FromApp = { epoch: number; msg: ToHost };
-export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; bar?: true; draft?: string; page?: Page; thread?: string; entry?: string; signed?: true; refused?: { op: string; args: Record<string, unknown>; why?: string } } | { t: "sys_state"; open: boolean; waiting: number };
+export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; bar?: true; draft?: string; page?: Page; thread?: string; led?: true; entry?: string; signed?: true; program?: string; refused?: { op: string; args: Record<string, unknown>; why?: string } } | { t: "sys_state"; open: boolean; waiting: number };
 
 /** The pages a host is told of, each by its name: which one its person is on, and nothing of what it shows. */
 export const PAGES = ["thread", "entries", "automation", "files", ...SECTIONS.map((section) => `settings.${section}` as const)] as const;
@@ -82,8 +82,8 @@ export interface Handed {
 
 /** What the bridge tells of the home, and whom it hands the rest to. */
 export interface Bridged {
-  /** The home as it changes. The first message says whether its host has a bar of its own, and may carry a draft, and the page its person was on, with the thread they had open, or the entry they signed to publish from there. A later one says the page `thread` with a thread where the host leads them there, as by a press on a notice. Any may carry a call that is handed back, once, or say that what its person signed for, or did on a page of the kernel's, is done (`signed`): what was read before may be of before that. A new session or activation sets `restarted`. */
-  home(home: Home, more: { bar?: boolean; draft?: string; page?: Page; thread?: string; entry?: string; signed?: true; refused?: Handed; restarted: boolean }): void;
+  /** The home as it changes. The first message says whether its host has a bar of its own, and may carry a draft, and the page its person was on, with the thread they had open, or the entry they signed to publish from there. A later one says the page `thread` with a thread where the host leads them there, as by a press on a notice. Any may carry a call that is handed back, once, or say that what its person signed for, or did on a page of the kernel's, is done (`signed`): what was read before may be of before that. Where that added a program for this application, it says which (`program`). A new session or activation sets `restarted`. */
+  home(home: Home, more: { bar?: boolean; draft?: string; page?: Page; thread?: string; led?: true; entry?: string; signed?: true; program?: string; refused?: Handed; restarted: boolean }): void;
   /** One message of this epoch's, or of the host's own: a kernel hears it. */
   heard(message: ToApp | { t: "sys_state"; open: boolean; waiting: number }): void;
   closed(refusal: Refusal): void;
@@ -91,10 +91,10 @@ export interface Bridged {
 
 const isHeld = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const unavailable: Refusal = { class: "unavailable", reason: "bridge_closed", message: "The application's connection to its host was closed.", stage: "surface" };
+const unavailable: Refusal = { class: "unavailable", reason: "bridge_closed", message: "This page lost its connection.", stage: "surface" };
 /** What a host says of what names a session that is over. It took nothing of it. */
 const over: Refusal = { class: "stale", reason: "epoch_over", message: "The session this was asked in is over.", stage: "surface" };
-const uncertain: Refusal = { class: "uncertain", reason: "uncertain", message: "The host did not acknowledge the message.", stage: "surface" };
+const uncertain: Refusal = { class: "uncertain", reason: "uncertain", message: "CYFR didn’t confirm that this arrived.", stage: "surface" };
 
 function postRefusal(error: unknown): Refusal {
   if (isHeld(error)) {
@@ -209,7 +209,7 @@ export class HostBridge {
       const page = first || (message.page === "thread" && typeof message.thread === "string") ? PAGES.find((name) => name === message.page) : undefined;
       const { refused } = message;
       const handed = isHeld(refused) && typeof refused.op === "string" && isHeld(refused.args) ? { refused: { op: refused.op, args: refused.args as Record<string, unknown>, why: typeof refused.why === "string" ? refused.why : "" } } : {};
-      this.#to.home(home, { ...(first ? { bar: message.bar === true } : {}), ...(first && typeof message.draft === "string" ? { draft: message.draft } : {}), ...(page ? { page } : {}), ...(page === "thread" && typeof message.thread === "string" ? { thread: message.thread } : {}), ...(page === "entries" && typeof message.entry === "string" ? { entry: message.entry } : {}), ...(message.signed === true ? { signed: true } : {}), ...handed, restarted });
+      this.#to.home(home, { ...(first ? { bar: message.bar === true } : {}), ...(first && typeof message.draft === "string" ? { draft: message.draft } : {}), ...(page ? { page } : {}), ...(page === "thread" && typeof message.thread === "string" ? { thread: message.thread, ...(message.led === true ? { led: true } : {}) } : {}), ...(page === "entries" && typeof message.entry === "string" ? { entry: message.entry } : {}), ...(message.signed === true ? { signed: true, ...(typeof message.program === "string" ? { program: message.program } : {}) } : {}), ...handed, restarted });
       return;
     }
     if (message.t === "sys_state") return this.#to.heard(message as { t: "sys_state"; open: boolean; waiting: number });

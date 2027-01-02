@@ -18,7 +18,7 @@
 //! stays owed until it says that it is done: a process that is to end is a
 //! row, and a folder that is to go is one the service has and no row keeps.
 
-mod brain;
+pub(crate) mod brain;
 mod controller;
 mod definitions;
 mod environment;
@@ -63,7 +63,7 @@ pub struct Programs<'o> {
 const NO_PROGRAM: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("program_not_found"),
-    "You have no program of this name.",
+    "You have no program with this name.",
 );
 const NO_SESSION: Refusal = Refusal::new(
     Class::NotFound,
@@ -74,12 +74,12 @@ const NO_SESSION: Refusal = Refusal::new(
 const NOT_KNOWN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("program_uncertain"),
-    "It is not known whether the program was given this.",
+    "It isn't known whether the program got this.",
 );
 const UNANSWERED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("programs_unavailable"),
-    "Programs cannot be run just now.",
+    "Programs can't run right now. Try again in a moment.",
 );
 const BROKEN: Refusal = Refusal::new(
     Class::Internal,
@@ -94,22 +94,22 @@ const fn not_done(code: Code) -> Refusal {
         Code::Capacity => (
             Class::Unavailable,
             "program_no_room",
-            "There is no room to run it just now. End something else, or try again later.",
+            "There isn't enough room to run it right now. Stop something else, or try again later.",
         ),
         Code::HomeOverCap => (
             Class::Conflict,
             "program_folder_full",
-            "The program's folder is full. Give it more room, or empty it, to run it again.",
+            "The program's folder is full. Make it larger or empty it to run the program again.",
         ),
         Code::ProgramFailed => (
             Class::Conflict,
             "program_failed",
-            "The program ended badly too often. Change it to try again.",
+            "The program crashed too often. Change it to try again.",
         ),
         Code::HostsUnresolved => (
             Class::Unavailable,
             "program_hosts_not_found",
-            "None of the hosts the program may reach was found.",
+            "None of the hosts the program can connect to was found.",
         ),
         // A Locus that does not know the home, or not by what it signs with, is
         // one that is not there for it, and may be the next time.

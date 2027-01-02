@@ -409,13 +409,10 @@ mod tests {
         let schema: Json = serde_json::from_str(CanvasApply::DECL.args_schema.unwrap()).unwrap();
         let text = schema.to_string();
         let find = |word: &str| -> Json {
-            // A kind is an object of one member, which is its word.
+            // A kind is the one member that is given of the object of them all.
             let mut stack = vec![&schema];
             while let Some(at) = stack.pop() {
-                if at["required"] == json!([word])
-                    && at["properties"][word]["type"] == "object"
-                    && at["properties"].as_object().unwrap().len() == 1
-                {
+                if at["maxProperties"] == 1 && at["properties"][word]["type"] == "object" {
                     return at["properties"][word].clone();
                 }
                 match at {

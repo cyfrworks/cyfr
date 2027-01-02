@@ -17,7 +17,7 @@
 //   makes PERSON PORT MARK
 //       What is to outlast the update, each holding MARK: a note, a file of
 //       bytes that are drawn here, a model on a canvas, a message in a thread of their own, which
-//       their Aqua remembers, one of their crew, a credential, a reagent's run,
+//       their Aqua remembers, one of their crew, who is that Aqua, a credential, a reagent's run,
 //       which writes a file of its own once they allowed it to for good, and a
 //       reagent of theirs, built.
 //   reads PERSON PORT
@@ -194,7 +194,7 @@ const commands = {
       return JSON.stringify(entries).includes(FILES) || undefined;
     });
     await session.call("note.add", { body: mark });
-    await session.call("crew.set", { name: NAME, seen: 0, text: mark });
+    await session.adds({ name: NAME, title: mark, text: mark });
     const bytes = randomBytes(BYTES);
     await session.call("file.write", { path: KEPT, content: { base64: bytes.toString("base64") } });
     const { created } = await session.call("thread.create", { title: mark });
@@ -221,7 +221,7 @@ const commands = {
     // What the home answers of them is what was given to it, before anything is asked to outlast an update.
     const all = await commands.reads(person, port);
     assert.deepEqual(all.notes.map(({ body }) => body), [mark]);
-    assert.deepEqual([all.member.text, all.member.revision], [mark, 1]);
+    assert.deepEqual([all.member.title, all.member.text, all.member.revision, all.aqua], [mark, mark, 1, NAME]);
     assert.deepEqual(all.file, { size: BYTES, sha256: createHash("sha256").update(bytes).digest("hex") });
     assert.equal(all.canvas.assets[0].blob, `sha256:${createHash("sha256").update(plate).digest("hex")}`);
     assert.deepEqual([all.thread.title, all.thread.messages[0].author, all.thread.messages[0].body], [mark, { person: all.person }, mark]);
@@ -251,6 +251,7 @@ const commands = {
       administrator: athanor.administrator,
       notes: notes.notes,
       member: crew.members.find(({ name }) => name === NAME),
+      aqua: crew.aqua.is,
       file: { size: file.length, sha256: createHash("sha256").update(file).digest("hex") },
       canvas,
       thread: { ...thread, ...spoken },
@@ -274,9 +275,8 @@ const commands = {
     const [version] = readdirSync(new URL("entries/local/s/cyfr/", SEED));
     const { entry } = await session.call("entry.inspect", { entry: SCROLL });
     assert.deepEqual([entry.active, entry.origin], [version, "seed"]);
-    const { crew } = await session.call("crew.list", {});
-    const [aqua] = crew.members;
-    assert.deepEqual([aqua.name, aqua.shipped], ["aqua", true]);
+    const { aqua } = (await session.call("crew.list", {})).crew;
+    assert.equal(aqua.shipped, true);
     assert.ok(aqua.text === soul(), "their Aqua is not told this release's soul");
   },
 
@@ -309,7 +309,7 @@ const commands = {
       const writes = mark === undefined ? "" : `printf %s '${mark}' >mark; `;
       // What is typed is shown too, and has no digit where the answer has one.
       const asks = `${writes}printf '{"uid":%s,"home":"%s","home_owner":%s,"mark":"%s","mark_owner":%s}\\n' "$(id -u)" "$PWD" "$(stat -c %u .)" "$(cat mark)" "$(stat -c %u mark)"\n`;
-      await sync.call("program.session", { program: NAME, act: { write: { session: opened.session, base64: Buffer.from(asks).toString("base64") } } });
+      await sync.call("program.input", { program: NAME, session: opened.session, input: { base64: Buffer.from(asks).toString("base64") } });
       let text = "";
       const told = await shown.until(
         (written) => {

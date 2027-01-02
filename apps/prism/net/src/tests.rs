@@ -17,7 +17,7 @@ use prism_host::assets::DESK_CACHE_BYTES;
 use prism_host::by_link::{ByLink, Unled};
 use prism_host::catalog::Catalog;
 use prism_host::channel::{Known, STEP_MS};
-use prism_host::kept::Kept;
+use prism_host::kept::{Kept, Written};
 use prism_host::keys::PublicKey;
 use prism_host::links::GrantState;
 use prism_host::lock::DeviceState;
@@ -314,7 +314,8 @@ impl House {
             }
             let text = String::from_utf8(payload).unwrap();
             let answers = if asked.line == "GET /device/websocket" {
-                held(&self.device).hears(&text)
+                let now = SystemClock::start().now().wall;
+                held(&self.device).hears(&text, now)
             } else {
                 self.synced(&text)
             };
@@ -434,12 +435,16 @@ impl Program for App {
                 Act::Net { home, net } => net.carry(&home, self.network.get().unwrap()),
                 Act::Keep(kept) => {
                     *held(&self.kept) = *kept;
-                    acts.extend(homes.was_kept(true, now));
+                    acts.extend(homes.was_kept(Written::Done, now));
                 }
                 Act::CreateSystem { instance } => {
                     acts.extend(homes.system_listen(instance, now));
                 }
                 // Its person reads it, and closes the window.
+                Act::ToSystem { instance, told } if told.write().contains("not_confirmed") => {
+                    held(&self.did).push("not confirmed".to_owned());
+                    acts.extend(homes.system_gone(instance, now));
+                }
                 Act::ToSystem { instance, told } if told.write().contains("not_finished") => {
                     held(&self.did).push("not finished".to_owned());
                     acts.extend(homes.system_gone(instance, now));
@@ -776,7 +781,8 @@ async fn a_home_that_was_lost_is_asked_by_a_new_connection() {
 
 /// A provider's code goes to the home that asked, under its session. Whether
 /// the home took it is told either way: the application reads its accounts
-/// again, or its person hears that the connection was not finished.
+/// again, or its person hears that the connection was not finished. Where the home's
+/// answer is lost, or is none of its own, they hear that nobody knows.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_providers_code_is_handed_in_and_what_came_of_it_is_told() {
     let (house, app) = (House::opens(key(), None).await, App::opens());
@@ -794,7 +800,8 @@ async fn a_providers_code_is_handed_in_and_what_came_of_it_is_told() {
     }));
     let state = format!("n.{}", "A".repeat(43));
     let network = app.network.get().unwrap();
-    let comes_to = async |home: &Home, says: Option<Says>| {
+    // What is told of it, in order, once that is as much as is `expected`.
+    let comes_to = async |home: &Home, says: Option<Says>, expected: &[&str]| {
         held(&app.did).clear();
         held(&house.says).extend(says);
         network.hand_in(Redeem {
@@ -805,30 +812,36 @@ async fn a_providers_code_is_handed_in_and_what_came_of_it_is_told() {
             code: Secret::new("a code".to_owned()),
         });
         let came = async {
-            while held(&app.did).is_empty() {
+            while held(&app.did).len() < expected.len() {
                 sleep(Duration::from_millis(5)).await;
             }
-            held(&app.did).clone()
         };
-        timeout(WITHIN, came).await.unwrap()
+        timeout(WITHIN, came).await.unwrap();
+        assert_eq!(*held(&app.did), expected);
     };
-    assert_eq!(comes_to(&house.home, None).await, ["signed"]);
+    comes_to(&house.home, None, &["signed"]).await;
     let asked = house.asked().pop().unwrap();
     assert_eq!(asked.line, "POST /auth/oauth/callback");
     let body: Json = serde_json::from_str(&asked.body).unwrap();
     assert_eq!(body, json!({"state": state, "code": "a code"}));
     assert_eq!(asked.header("cookie"), Some(&*held(&house.session).0));
     assert_eq!(asked.header("origin"), Some(house.home.as_str()));
-    let refused = Says::Bytes(answer("409 Conflict", "", "{}"));
-    assert_eq!(comes_to(&house.home, Some(refused)).await, ["not finished"]);
-    assert_eq!(
-        comes_to(&house.home, Some(Says::Nothing)).await,
-        ["not finished"]
-    );
+    let refuses = |class: &str| {
+        let why = json!({"class": class, "reason": "grant_not_found", "message": "No."});
+        Says::Bytes(answer("409 Conflict", "", &why.to_string()))
+    };
+    comes_to(&house.home, Some(refuses("not_found")), &["not finished"]).await;
+    for unknown in [
+        Says::Nothing,
+        Says::Bytes(answer("502 Bad Gateway", "", "{}")),
+        refuses("uncertain"),
+    ] {
+        comes_to(&house.home, Some(unknown), &["signed", "not confirmed"]).await;
+    }
     // There is no way to one that was left meanwhile.
     let before = house.asked().len();
     let gone = Home::parse("https://alice.example").unwrap();
-    assert_eq!(comes_to(&gone, None).await, ["not finished"]);
+    comes_to(&gone, None, &["not finished"]).await;
     assert_eq!(house.asked().len(), before);
 }
 
@@ -924,6 +937,10 @@ async fn a_page_names_a_directory_or_is_no_homes() {
     for (said, came) in [
         (answer("200 OK", "", "<html>"), none.clone()),
         (answer("404 Not Found", "", "<html>"), none.clone()),
+        (
+            answer("403 Forbidden", "", r#"{"reason":"link_refused"}"#),
+            none.clone(),
+        ),
         (answer("302 Found", elsewhere, ""), none),
         (answer("503 Service Unavailable", "", ""), silent.clone()),
         (answer("429 Too Many Requests", "", ""), silent.clone()),
@@ -995,6 +1012,11 @@ async fn who_does_not_show_that_it_is_the_home_is_told_nothing() {
         ("200 OK", "{}", Unmet::NoHome),
         ("200 OK", "<html>", Unmet::NoHome),
         ("404 Not Found", "", Unmet::NoHome),
+        (
+            "403 Forbidden",
+            r#"{"reason":"link_refused"}"#,
+            Unmet::NoHome,
+        ),
         ("503 Service Unavailable", "", Unmet::Silent),
         ("429 Too Many Requests", "", Unmet::Silent),
     ] {
@@ -1617,6 +1639,52 @@ async fn who_is_not_met_by_a_link_is_told_by_why() {
         gate.until_running(0).await;
     }
     assert!(house.asked().is_empty());
+}
+
+/// A home refuses a device that it does not list at its link whatever it asks, for
+/// as long as their tunnel stands. That is no other home's answer: it says as little
+/// as the silence after it, on a new connection and on one that was kept. Whoever
+/// answers by the link and is another is told from it as at any address, and so is
+/// whoever forbids it for another reason or for none.
+#[tokio::test]
+async fn a_home_that_lists_a_device_no_longer_is_silent_by_its_link() {
+    let house = House::behind_a_link(key()).await;
+    let way = through(&house, &Gate::to(&house));
+    way.knows(held(&house.device).home_key());
+    let refused = || answer("403 Forbidden", "", r#"{"reason":"link_refused"}"#);
+    assert_eq!(directory_of(&way).await, Ok(Ok(directory())));
+    let began = held(&house.began).len();
+    house.says_next(Says::Bytes(refused()));
+    assert_eq!(directory_of(&way).await, Err(Unmet::Silent));
+    house.says_next(Says::Bytes(answer("403 Forbidden", "", "Forbidden\n")));
+    assert_eq!(directory_of(&way).await, Ok(Err(Unnamed::Missing)));
+    assert_eq!(held(&house.began).len(), began, "by the one that was kept");
+
+    for (said, why) in [
+        (refused(), Unmet::Silent),
+        (answer("403 Forbidden", "", "Forbidden\n"), Unmet::NoHome),
+        (
+            answer("403 Forbidden", "", r#"{"reason":"in_a_frame"}"#),
+            Unmet::NoHome,
+        ),
+        (
+            answer("404 Not Found", "", r#"{"reason":"link_refused"}"#),
+            Unmet::NoHome,
+        ),
+        (answer("421 Misdirected Request", "", "{}"), Unmet::NoHome),
+        (answer("200 OK", "", "{}"), Unmet::NoHome),
+    ] {
+        let asked = house.asked().len();
+        way.begins_anew();
+        held(&house.shows).push_back(said.clone());
+        assert_eq!(directory_of(&way).await, Err(why), "{said}");
+        held(&house.shows).push_back(said.clone());
+        let opened = Open::over(&way, Line::Device).await;
+        assert_eq!(opened.err(), Some(why), "{said}");
+        assert_eq!(house.asked().len(), asked, "{said}");
+    }
+    way.knows(held(&House::opens(key(), None).await.device).home_key());
+    assert_eq!(directory_of(&way).await, Err(Unmet::Another));
 }
 
 #[tokio::test]

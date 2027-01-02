@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="build" content="2708e13abf559539">
+<meta name="build" content="cdc58a8911d00356">
 <title>Use your passkey</title>
 <link rel="stylesheet" href="account.css">
 <script src="account.js" defer></script>
@@ -38,18 +38,23 @@
 <div id="new-way">
 <h2>I am new to CYFR</h2>
 <p>Your @name is your account for every CYFR. A passkey opens it: your fingerprint, face or PIN, no password.</p>
-<p>Get it first. You go on to this CYFR then, and its administrators decide who comes in.</p>
+<p>Get it first, then continue to this CYFR. Only members, or people with a setup link or invitation, can sign in.</p>
 <div class="actions"><a class="button primary" id="new-link" href="new" data-in-place>Get your @name</a></div>
 </div>
 </div>
-<p id="recover-way">No passkey on this device? <a href="recover" id="recover-link" data-in-place>Use your recovery code</a>.</p>
+<p>Is your passkey on your phone or tablet? Press <strong>Use your passkey</strong> and choose it, if your browser offers that. Scan the QR code; both devices need Bluetooth on.</p>
+<p id="recover-way">No passkey you can use here? <a href="recover" id="recover-link" data-in-place>Use your recovery code</a>, only on your own computer or phone — never type it on someone else's.</p>
 </section>
 <section id="signed" hidden>
 <h1>Return to the CYFR app</h1>
 <p>Go back to the app. There is nothing here to copy or to send to anyone.</p>
 </section>
+<section id="handed" hidden>
+<h1>You can close this page</h1>
+<p>If this computer was not let in, press <strong>Confirm with your passkey</strong> in the CYFR app again.</p>
+</section>
 <section id="over" hidden>
-<h1>This ran out of time</h1>
+<h1>This timed out</h1>
 <p>Press <strong>Confirm with your passkey</strong> in the CYFR app again.</p>
 </section>
 <div class="actions"><button type="button" class="primary wide" id="return" hidden>Return to the CYFR app</button></div>

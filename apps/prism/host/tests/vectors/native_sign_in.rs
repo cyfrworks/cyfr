@@ -16,11 +16,11 @@ use prima::testkit::{Vectors, integer, own_vectors, text};
 use prism_host::keys::{
     Attended, ConfirmRecord, Holder, HolderError, HolderKind, PublicKey, Signature, Unattended,
 };
-use prism_host::links::{AttemptId, Return};
+use prism_host::links::{AttemptId, Return, SCHEME};
 use prism_host::outside::Draw;
 use prism_host::signin::{
-    ATTEMPT_MS, Account, Act, Attempt, Called, Directory, Failure, Holdup, KEPT_MS, Pending,
-    Reconciled, SignIn, Signed, Step, reconcile,
+    ATTEMPT_MS, Account, Act, Attempt, CLOCK_MS, Called, Directory, Failure, Holdup, KEPT_MS,
+    Pending, Reconciled, SignIn, Signed, Step, is_in_time, reconcile,
 };
 use prism_host::testkit;
 use serde_json::{Value as Json, json};
@@ -139,7 +139,10 @@ fn directory(vectors: &Vectors, log: &Json, name: Option<&Json>) -> Directory {
 fn step_json(step: &Step) -> Json {
     match step {
         Step::Start => json!("start"),
-        Step::Waiting => json!("waiting"),
+        Step::Waiting { instead: false } => json!("waiting"),
+        Step::Waiting { instead: true } | Step::Passkey(_) => {
+            panic!("these sign in by the pages alone")
+        }
         Step::SigningIn(None) => json!("signing_in"),
         Step::SigningIn(Some(why)) => json!({"signing_in": match why {
             Holdup::Unread => "unread",
@@ -150,10 +153,10 @@ fn step_json(step: &Step) -> Json {
             Failure::Expired => "expired",
             Failure::HeldUp => "held_up",
             Failure::NotListed => "not_listed",
+            Failure::UnknownPasskey => "unknown_passkey",
             Failure::NotTrusted => "not_trusted",
-            Failure::Unreachable => "unreachable",
+            Failure::AccountNewer => "account_newer",
             Failure::NoKey => "no_key",
-            Failure::OtherAccount => "other_account",
             Failure::KeyUnopened => "key_unopened",
             Failure::Unread => "unread",
             Failure::KeyLocked => "key_locked",
@@ -170,14 +173,13 @@ fn act_json(act: &Act) -> Json {
         Act::Forget => json!({"forget": true}),
         Act::Remember(account) => json!({"remember": written(&account.to_json())}),
         Act::Open(_) => json!({"open": true}),
+        Act::Ask(_) | Act::Unask => panic!("these sign in by the pages alone"),
         Act::Read(account) => json!({"read": account.to_string()}),
         Act::Append(account, entry) => {
             json!({"append": {"account": account.to_string(), "entry": entry.hash().to_string()}})
         }
         Act::Show(step) => json!({"show": step_json(step)}),
-        Act::SignedIn { account, is_new } => {
-            json!({"signed_in": {"account": account.to_string(), "is_new": is_new}})
-        }
+        Act::SignedIn(account) => json!({"signed_in": account.to_string()}),
     }
 }
 
@@ -194,6 +196,7 @@ fn a_code_is_the_first_of_its_keys_name() {
         "ends",
         "asked",
         "returns",
+        "scheme",
         "refused",
         "logs",
         "reconciliations",
@@ -201,8 +204,10 @@ fn a_code_is_the_first_of_its_keys_name() {
     ];
     vectors.assert_sections(&read, &[]);
     assert_eq!(vectors.section("protocol"), "cyfr-native-sign-in/v2");
+    assert_eq!(vectors.section("scheme"), SCHEME);
     let limits = vectors.section("limits");
     assert_eq!(limits["attempt_ms"], ATTEMPT_MS);
+    assert_eq!(limits["clock_ms"], CLOCK_MS);
     assert_eq!(limits["kept_ms"], KEPT_MS);
     assert_eq!(limits["attempt_bytes"], 32);
     for case in vectors.cases("keys") {
@@ -245,19 +250,16 @@ fn the_account_pages_are_opened_with_one_request() {
             seq: 0,
             head: Digest::of(b"seen"),
             signed_in: false,
+            taken: None,
         });
         let directory = Address::parse(text(&case["origin"])).unwrap();
         let mut sign_in = SignIn::new(holder, directory, account);
         let draw = Drawn::new([bytes(&request["attempt"])]);
         let at = integer(&case["at"]);
-        let acts = if case["another"] == true {
-            sign_in.start_another(&draw, at)
-        } else {
-            sign_in.start(&draw, at)
-        };
+        let acts = sign_in.start(&draw, at);
         let [
             Act::Keep(kept),
-            Act::Show(Step::Waiting),
+            Act::Show(Step::Waiting { instead: false }),
             Act::Open(address),
         ] = &acts[..]
         else {
@@ -271,11 +273,12 @@ fn the_account_pages_are_opened_with_one_request() {
         assert_eq!(integer(&request["expires_at"]), at + ATTEMPT_MS, "{why}");
     }
     // A page reads what this host opens it with, whichever of their clocks is
-    // ahead by no more than the room there is.
-    let room = integer(&vectors.section("limits")["clock_ms"]);
+    // ahead by no more than the room there is. The host asks for a passkey itself
+    // over nothing that the page would not read.
     for case in vectors.cases("ends") {
-        let lasts = integer(&case["expires_at"]) - integer(&case["at"]);
-        assert_eq!(case["read"], lasts <= ATTEMPT_MS + room, "{}", case["why"]);
+        let (ends, at) = (integer(&case["expires_at"]), integer(&case["at"]));
+        assert_eq!(case["read"], is_in_time(ends, at), "{}", case["why"]);
+        assert!(!is_in_time(at, at), "it is over as it ends");
     }
 }
 
@@ -331,6 +334,7 @@ fn a_log_settles_which_key_the_device_holds() {
             Reconciled::Absent(_) => "absent",
             Reconciled::Closed => "closed",
             Reconciled::NotTrusted => "not_trusted",
+            Reconciled::Newer => "newer",
             Reconciled::Unreachable => "unreachable",
         };
         assert_eq!(outcome, case["outcome"], "{}", case["why"]);
@@ -381,6 +385,7 @@ impl Device {
                 seq: last.seq,
                 head: last.hash(),
                 signed_in: false,
+                taken: None,
             }
         });
         let holder = Scripted::new(own, offers.collect());
@@ -411,9 +416,8 @@ impl Device {
     }
 }
 
-const HAPPENS: [&str; 8] = [
+const HAPPENS: [&str; 7] = [
     "starts",
-    "starts_another",
     "link",
     "directory",
     "cancels",
@@ -435,13 +439,12 @@ fn an_app_is_signed_in_by_what_a_passkey_signed_and_by_nothing_else() {
             let sign_in = &mut device.sign_in;
             let acts = match happens {
                 "starts" => sign_in.start(&device.draw, at),
-                "starts_another" => sign_in.start_another(&device.draw, at),
                 "link" => sign_in.returned(&Return::parse(text(held)).expect(&why), at),
                 "directory" => {
                     let of = device.asked.expect(&why);
                     sign_in.read(&of, &directory(&vectors, held, step.get("name")), at)
                 }
-                "cancels" => sign_in.cancel(at),
+                "cancels" => sign_in.cancel(),
                 "signs_out" => sign_in.sign_out(),
                 "ticks" => sign_in.tick(at),
                 _ => device.restarted(held.as_str(), at),

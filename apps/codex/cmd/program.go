@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/version"
 )
@@ -100,15 +101,15 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 	target, latest, none, err := updateTarget(ctx, current, o.version)
 	switch none {
 	case devBuild:
-		fmt.Fprintf(out, "This cyfr is a development build (%s), which cyfr update does not replace.\n", current)
+		fmt.Fprintf(out, "This cyfr command is a development build (%s), which cyfr update does not replace.\n", current)
 	case noReleaseYet:
-		fmt.Fprintf(out, "No newer release of CYFR is published, so this cyfr (%s) stays.\n", current)
+		fmt.Fprintf(out, "There is no newer release, so the cyfr command stays at %s.\n", current)
 	case onNewest:
-		fmt.Fprintf(out, "cyfr %s is the newest release.\n", current)
+		fmt.Fprintf(out, "The cyfr command is %s, the newest release.\n", current)
 	case pastNewest:
-		fmt.Fprintf(out, "cyfr %s is newer than the newest release, %s, so it stays.\n", current, latest)
+		fmt.Fprintf(out, "The cyfr command is %s, which is newer than the newest release, %s, so it stays.\n", current, latest)
 	case onExact:
-		fmt.Fprintf(out, "This cyfr is release %s already.\n", current)
+		fmt.Fprintf(out, "The cyfr command is release %s already.\n", current)
 	}
 	if none != 0 || err != nil {
 		return false, err
@@ -120,9 +121,9 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 		return false, err
 	}
 	if release.IsNewer(current, target) {
-		fmt.Fprintf(out, "Installing cyfr %s, older than this cyfr's %s, as --version asks...\n", target, current)
+		fmt.Fprintf(out, "Installing the cyfr command %s, which is older than the %s you have, as --version asks...\n", target, current)
 	} else {
-		fmt.Fprintf(out, "Updating cyfr from %s to %s...\n", current, target)
+		fmt.Fprintf(out, "Updating the cyfr command from %s to %s...\n", current, target)
 	}
 
 	unlock, err := lockUpdate()
@@ -135,12 +136,12 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 		return false, err
 	}
 	if err := replaceExecutable(self, binary); err != nil {
-		return false, fmt.Errorf("Release %s verified but could not be installed at %s (%v); the program there is unchanged and your CYFR was not touched. Run 'sudo cyfr update' if its directory is not yours to write", target, self, err)
+		return false, fmt.Errorf("Release %s is genuine but could not be installed at %s (%v). The cyfr command there is unchanged, and your CYFR was not touched. %s", target, self, err, elsewhere(target))
 	}
-	fmt.Fprintf(out, "cyfr %s is installed at %s.\n", target, self)
+	fmt.Fprintf(out, "The cyfr command %s is installed at %s.\n", target, self)
 	unlock()
 	if ctx.Err() != nil {
-		return false, fmt.Errorf("cyfr update was interrupted once cyfr %s was installed, before CYFR was updated; run 'cyfr update' again to update it", target)
+		return false, fmt.Errorf("cyfr update was interrupted after the cyfr command %s was installed and before CYFR was updated. Run 'cyfr update' again to update CYFR", target)
 	}
 
 	// The release named is handed over too, so the new program's sentences
@@ -158,11 +159,19 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 	status, err := handOver(self, args)
 	switch {
 	case err != nil:
-		return false, fmt.Errorf("cyfr %s is installed at %s, but it could not be started (%v); your CYFR was not touched. Run 'cyfr update' again", target, self, err)
+		return false, fmt.Errorf("The cyfr command %s is installed at %s, but it could not be started (%v). Your CYFR was not touched. Run 'cyfr update' again", target, self, err)
 	case status != 0:
 		return false, handedOver{status}
 	}
 	return true, nil
+}
+
+// elsewhere is what to do where the program's own folder takes no newer one.
+func elsewhere(target string) string {
+	if runtime.GOOS == "windows" {
+		return fmt.Sprintf("Download it from %s/tag/%s, and put cyfr.exe where you want it", releasesPage, target)
+	}
+	return "If you do not have permission to write to that folder, run 'sudo cyfr update'"
 }
 
 // noTarget is why cyfr update has no release to go to: this program is a
@@ -280,33 +289,46 @@ func fetchSelf(ctx context.Context, out io.Writer, self, target string, exact bo
 		if exact {
 			again += " --version " + target
 		}
-		return nil, fmt.Errorf("This cyfr, %s, belongs to the package %s, which cyfr update does not change; nothing was changed. Update it with the system's package tool, then run '%s'", self, owner, again)
+		return nil, fmt.Errorf("The cyfr command, %s, belongs to the package %s, which cyfr update does not change; nothing was changed. Update it with your system's package manager, then run '%s'", self, owner, again)
 	}
-	fmt.Fprintf(out, "Downloading and verifying release %s for %s/%s...\n", target, runtime.GOOS, runtime.GOARCH)
+	fmt.Fprintf(out, "Downloading release %s for %s/%s and checking its signature...\n", target, runtime.GOOS, runtime.GOARCH)
 	fetch, cancel := context.WithTimeout(ctx, fetchBinaryTimeout)
 	binary, err := fetchBinary(fetch, target, runtime.GOOS, runtime.GOARCH)
 	cancel()
 	switch {
 	case errors.Is(err, release.ErrUnverified):
-		return nil, fmt.Errorf("Release %s did not verify (%v); %s is unchanged and your CYFR was not touched", target, err, self)
+		return nil, fmt.Errorf("The signature of release %s could not be verified (%v). %s is unchanged, and your CYFR was not touched", target, err, self)
 	case err != nil:
-		return nil, fmt.Errorf("cyfr update could not download release %s (%v); %s is unchanged and your CYFR was not touched. Download it from %s/tag/%s", target, err, self, releasesPage, target)
+		return nil, fmt.Errorf("cyfr update could not download release %s (%v). %s is unchanged, and your CYFR was not touched. Download it from %s/tag/%s", target, err, self, releasesPage, target)
 	}
 	return binary, nil
 }
 
-// replaceExecutable writes binary beside self, synced and with self's
-// mode, and renames it over self, so self is the old binary or the new one
-// whole; renaming over a running binary is allowed where writing into it is
-// not. Windows cannot rename over a running executable, so there the old
-// one is renamed aside first and back again if the new one does not land;
-// the one set aside is removed by the next install.
+// freeWithin bounds how long replaceExecutable waits on Windows for whoever reads the
+// program that is there or the one it wrote: a virus scanner does, once one was written
+// and as it has just run.
+const freeWithin = 10 * time.Second
+
+// replaceExecutable writes binary beside self, synced and with self's mode, and
+// renames it over self in one step: whatever cuts it off, self is the old
+// program or the new one, whole. Renaming over a running program is allowed
+// where writing into it is not. Windows allows it only where the running one has
+// another name too, so it is given one first, and while nobody reads either, for
+// which it waits. A disk that gives no file two names keeps the old one. What one
+// that was cut off had written goes with the next install, and so does the other
+// name. One update runs at a time (lockUpdate).
 func replaceExecutable(self string, binary []byte) error {
+	begun := filepath.Join(filepath.Dir(self), "."+filepath.Base(self)+".update-")
+	if left, err := filepath.Glob(begun + "*"); err == nil {
+		for _, one := range left {
+			os.Remove(one)
+		}
+	}
 	mode := os.FileMode(0755)
 	if info, err := os.Stat(self); err == nil {
 		mode = info.Mode().Perm() | 0100
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(self), "."+filepath.Base(self)+".update-*")
+	tmp, err := os.CreateTemp(filepath.Dir(self), filepath.Base(begun)+"*")
 	if err != nil {
 		return err
 	}
@@ -315,16 +337,10 @@ func replaceExecutable(self string, binary []byte) error {
 	if err = errors.Join(err, tmp.Chmod(mode), tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}
-	if runtime.GOOS != "windows" {
-		return os.Rename(tmp.Name(), self)
+	if runtime.GOOS == "windows" {
+		if err := os.Link(self, tmp.Name()+".old"); err != nil {
+			return fmt.Errorf("this disk cannot replace a program that runs: %w", err)
+		}
 	}
-	aside := self + ".old"
-	os.Remove(aside)
-	if err := os.Rename(self, aside); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), self); err != nil {
-		return errors.Join(err, os.Rename(aside, self))
-	}
-	return nil
+	return access.ReplaceFileWithin(tmp.Name(), self, freeWithin)
 }

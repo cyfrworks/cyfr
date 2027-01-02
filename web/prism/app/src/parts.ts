@@ -8,6 +8,9 @@
 import type { Appearance } from "./appearance.ts";
 import { type Args, type Done, type Operation, words } from "./catalog.ts";
 import { type Child, type View, button, el, focuses, sure } from "./dom.ts";
+import type { FeedState } from "./gen/feed.ts";
+import type { State } from "./gen/run.ts";
+import type { ScheduleState } from "./gen/schedule.ts";
 import { help } from "./help.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import type { Posture } from "./layout.ts";
@@ -35,6 +38,8 @@ export interface Ground {
   writes(person: string, words?: string): Promise<void>;
   /** Opens Security, which is the host's own. As that is done with, the keyboard is back at `way`. */
   secures(way: HTMLElement): void;
+  /** Has the host ask again what its person put off, as they pressed `way`. */
+  answers(way: HTMLElement): void;
   /** How the screen is held: a desk's, or one in a hand. */
   posture(): Posture;
   /** Whether the host has a bar of its own over this page, with the way to Security, as a browser's has. */
@@ -46,13 +51,22 @@ export interface Ground {
 /** What Security is called to whoever is sent there, with where it is. */
 export const security = ({ bar }: Pick<Ground, "bar">): string => (bar ? "Security in the CYFR bar" : "Security in Settings");
 
+/**
+ * What is said once a host took a file to save. The desktop app answers once
+ * the file is written where its person said, so it is saved. A browser host,
+ * which has a bar of its own, answers as it hands the file to the browser:
+ * what becomes of it there, in the browser's own window or on a full disk, no
+ * page learns.
+ */
+export const SAVED = (bar: boolean): string => (bar ? "Check your browser’s downloads." : "Saved.");
+
 /** What an operation does that is not undone: it is asked for twice. */
 const ENDS = /\.(?:delete|remove|revoke|deny|demote|erase|decline|withdraw|forget|deactivate|empty)$/;
 
 const failure = (error: unknown, otherwise: string): string =>
   error instanceof Refused && error.refusal.class === "confirmation_required"
     ? // The host keeps a call for as long as its card waits: one that comes back so was not signed.
-      "This was not signed, so nothing was done."
+      "It wasn’t signed, so nothing was done."
     : why(error, otherwise);
 
 type Value = unknown;
@@ -69,6 +83,8 @@ export interface Field {
   optional?: boolean;
   /** It names the thing that the form writes. */
   names?: true;
+  /** Few need it: it is folded away under *Advanced*, unless something stands there. */
+  advanced?: "folded" | "open";
   /** What it does, for whoever does not know the word. */
   about?: string;
   /** What such a thing looks like. */
@@ -97,7 +113,7 @@ export interface Control {
 type Filled = Record<string, any>;
 
 /** What a picker says of itself where a choice stands: none of its choices reads as one of these. */
-const SAYS = { none: "None", choose: "Choose one", unfound: "None is called that", gone: "Not in this list any more", reading: "Loading…", unread: "This list could not be read." };
+const SAYS = { none: "None", choose: "Choose one", unfound: "No match", gone: "No longer in this list", reading: "Loading…", unread: "This list couldn’t be read." };
 /** Reads a list to choose from: as it is, or by what says what each is called whenever that is asked. */
 type Reads = () => Promise<readonly Choice[] | (() => readonly Choice[])>;
 
@@ -189,8 +205,8 @@ export class Choices {
   /** What stands in the way of choosing one of `chosen` from it, or nothing. */
   wants(chosen: readonly string[]): string | undefined {
     if (!this.isOfPeople || chosen.length === 0) return undefined;
-    if (this.state === "reading") return "Who there is to choose from is still being read. Wait a moment, and send it then.";
-    if (this.state === "unread") return "Who there is to choose from could not be read. Have it read again first.";
+    if (this.state === "reading") return "The list of people is still loading. Try again in a moment.";
+    if (this.state === "unread") return "The list of people couldn’t be read. Press Try again first.";
     return chosen.every((of) => this.now.some(([value]) => value === of)) ? undefined : "gone";
   }
 }
@@ -221,9 +237,14 @@ export interface More<Name extends Operation> {
   /** What sending is called, where that is not the form's title. */
   send?: string;
   over?: Over;
+  /** It makes something new under a name of the page's own making: where the home answers that the name was taken meanwhile, what is asked is made once more and sent again, and nobody is told. */
+  named?: true;
   /** How it ended, for whoever closed the form before it was answered: what an answer means is the caller's to say. */
   ended?(done: Done<Name>): string;
 }
+
+/** How often a form that names what it makes tries another name. */
+const NAMES = 8;
 
 /** What was sent from a home's pages, by what it does and to what. It is of the thing it is for: a form that is closed or made anew, and any other for the same, finds it here. */
 interface Sent {
@@ -242,9 +263,9 @@ const sends = new WeakMap<Kernel, Sent>();
 /** How many endings are kept for whoever comes back. */
 const ENDINGS = 50;
 
-const CHANGED = "This was changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here.";
-const GONE = "What was here is gone. Nothing was saved, and what you filled in is still here.";
-const OPEN_AGAIN = "Open the page again to see it as it is now.";
+const CHANGED = "This changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here.";
+const GONE = "This is gone. Nothing was saved, and what you filled in is still here.";
+const OPEN_AGAIN = "Open the page again to see it now.";
 /** Which revision a thing is at, where an answer says that it is another than was seen and that nothing was done. */
 const changed = (answer: object) => ("changed" in answer ? (answer.changed as { revision: number }) : undefined);
 
@@ -268,6 +289,8 @@ export class Page implements View {
   readonly ground: Ground;
   /** It shows more of the home than what it lists, and that is read only as the page is opened. */
   shows = false;
+  /** Goes on with the program of this name, which its person signed for here before the page was loaded anew. */
+  added?: (program: string) => void;
   /** Is told of each refusal of what this page asks for, first: one it takes up is said nowhere else. */
   refused?: (why: Refused) => boolean;
   readonly #actions = el("div", { class: "page-actions", hidden: "" });
@@ -279,6 +302,8 @@ export class Page implements View {
   readonly #hands: (() => void)[] = [];
   /** The lists that were ever made for this page. */
   readonly #lists: { element: HTMLElement; anew(): unknown }[] = [];
+  /** What else of it is read, besides its lists. */
+  readonly #others: (() => unknown)[] = [];
   /** Which opening of what was handed back is waited for: the last one, until the line is gone. */
   readonly #opening = turns();
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
@@ -339,7 +364,7 @@ export class Page implements View {
 
   /** Says that the host asks its person to sign for what they filled in, for as long as it does: what came of it is said there. */
   signs(): void {
-    const sentence = "Your CYFR asks you to sign for this. It is done once you do.";
+    const sentence = "This CYFR asks you to sign for this. It is done once you do.";
     const isAsked = this.ground.kernel.asksNow(() => void (this.#feedback.textContent === sentence && this.feedback("")));
     if (isAsked) this.feedback(sentence);
   }
@@ -352,7 +377,7 @@ export class Page implements View {
   }
 
   /** Does something, and says why where it was not done. Resolves to what came of it, or nothing. */
-  async does<Made>(run: () => Promise<Made>, otherwise = "That could not be done.", say = (sentence: string) => this.say(sentence)): Promise<Made | undefined> {
+  async does<Made>(run: () => Promise<Made>, otherwise = "That couldn’t be done.", say = (sentence: string) => this.say(sentence)): Promise<Made | undefined> {
     this.#feedback.textContent = "";
     say("");
     try {
@@ -404,12 +429,12 @@ export class Page implements View {
       const isMine = this.#opening();
       // Whoever left the page finds the line there as they come back.
       const isWanted = () => isMine() && this.element.isConnected;
-      const unopened = await open(isWanted).catch((error: unknown) => failure(error, "It could not be read just now."));
+      const unopened = await open(isWanted).catch((error: unknown) => failure(error, "It couldn’t be read just now."));
       if (!isWanted()) return;
       if (unopened === undefined) ends();
       else said.textContent = unopened;
     });
-    this.#handed.replaceChildren(el("p", { class: "trouble" }, `Your change to ${what} was not made${why === "" ? "." : `: ${why}`}`), el("div", { class: "acts" }, again, button("Let it go", ends)), said);
+    this.#handed.replaceChildren(el("p", { class: "trouble" }, `Your change to ${what} wasn’t made${why === "" ? "." : `: ${why}`}`), el("div", { class: "acts" }, again, button("Discard", ends)), said);
     this.#handed.hidden = false;
   }
 
@@ -420,7 +445,7 @@ export class Page implements View {
   again(form: Form, sent?: { why: string; was: HTMLElement }): Form {
     form.setAttribute("open", "");
     if (sent) {
-      const says = el("div", { class: "handed", role: "status" }, el("p", {}, `${sent.why} Nothing of it is filled in. This is what you sent, to take over by hand:`), sent.was);
+      const says = el("div", { class: "handed", role: "status" }, el("p", {}, `${sent.why} The form is empty. This is what you sent:`), sent.was);
       (form.querySelector(".form-panel") ?? form).prepend(says);
       form.addEventListener("toggle", () => void ((form as unknown as HTMLDetailsElement).open || says.remove()));
     }
@@ -435,7 +460,7 @@ export class Page implements View {
       const answer = await this.does(() => this.ground.kernel.call(op, args));
       made.disabled = false;
       if (answer === undefined) return;
-      if (changed(answer)) this.say(`This was changed elsewhere since this page read it, and nothing was done. ${OPEN_AGAIN}`);
+      if (changed(answer)) this.say(`This changed elsewhere, so nothing was done. ${OPEN_AGAIN}`);
       else then(answer as Done<Name>);
     };
     const made = comes !== undefined || ENDS.test(op) ? sure(label, run, { comes }) : button(label, run);
@@ -464,7 +489,7 @@ export class Page implements View {
     then: (done: Done<Name>) => unknown = () => {},
     title = words(op).title,
     sentence = words(op).sentence,
-    { of = () => "", send: label = title, over, ended = () => "It is done." }: More<Name> = {},
+    { of = () => "", send: label = title, over, named, ended = () => "Done." }: More<Name> = {},
   ): Form {
     const { labels } = words(op);
     const made = fields.map((field) => {
@@ -496,8 +521,8 @@ export class Page implements View {
       // How it ended stays until this form is sent again, closed or for something else. That it waits is over once it does not.
       if (isLive || saidOf !== key || saysWaiting) late.textContent = "";
       saysWaiting = !isLive && waiting !== undefined;
-      if (saysWaiting) late.textContent = "What was sent for this before is not answered yet. It can be sent again once it is.";
-      else if (!isLive && ended !== undefined) late.textContent = `What was sent for this before: ${ended}`;
+      if (saysWaiting) late.textContent = "The last one you sent isn’t answered yet. Send again once it is.";
+      else if (!isLive && ended !== undefined) late.textContent = `The last one you sent: ${ended}`;
       saidOf = key;
       return { key, isShown: folded.isConnected, isRead: folded.open && folded.isConnected };
     };
@@ -548,8 +573,10 @@ export class Page implements View {
         for (const { field, label, read, wants } of made) {
           const value = read();
           const wanted = wants?.();
+          // What is said of it is of something that is in sight.
+          if (field.advanced) more.open ||= wanted !== undefined || (value === undefined && !field.optional);
           if (wanted !== undefined) throw new Missing(wanted);
-          if (value === undefined && !field.optional) throw new Missing(`${label} is missing, or cannot be read.`);
+          if (value === undefined && !field.optional) throw new Missing(`${label} is missing or can’t be read.`);
           if (value !== undefined) filled[field.name] = value;
         }
         const key = keyOf(filled);
@@ -573,19 +600,22 @@ export class Page implements View {
         if (sent.waiting.has(key)) return undefined;
         sent.ended.delete(key);
         sent.waiting.set((sending = key), new Set([tell]));
-        const answer = await kernel.call(op, call).catch((error: unknown) => {
-          const says = error instanceof Refused ? over?.refused?.(error.refusal.reason) : undefined;
-          throw says === undefined ? error : new Missing(says);
-        });
+        const asks = (call: Args<Name>) =>
+          kernel.call(op, call).catch((error: unknown) => {
+            const says = error instanceof Refused ? over?.refused?.(error.refusal.reason) : undefined;
+            throw says === undefined ? error : new Missing(says);
+          });
+        let answer = await asks(call);
+        for (let tries = 0; named && tries < NAMES && changed(answer) !== undefined && !isOver(); tries++) answer = await asks(await args(filled, seen?.revision, seen?.is));
         const isChanged = changed(answer) !== undefined;
-        if (isOver()) return answered(isChanged ? "It was changed elsewhere first, and nothing was done." : ended(answer as Done<Name>));
+        if (isOver()) return answered(isChanged ? "It changed elsewhere first, so nothing was done." : ended(answer as Done<Name>));
         answered();
         if (!isChanged) return answer as Done<Name>;
         stands(over ? CHANGED : `${CHANGED} ${OPEN_AGAIN}`);
         const there = over && (await look(filled, over).catch(() => undefined));
         if (isOver()) return undefined;
         if (there?.now) stands(there.now.says, there);
-        else if (over && !there) stands(`${CHANGED} What it is now could not be read. Send it again to look once more.`);
+        else if (over && !there) stands(`${CHANGED} It couldn’t be read as it is now. Send again to retry.`);
         return undefined;
       }, undefined, (sentence) => {
         if (isOver()) return answered(sentence);
@@ -618,10 +648,13 @@ export class Page implements View {
       itself.cancelled?.();
     };
     // No form element: a sandboxed page submits none.
-    const filling = el("div", { class: "filling" }, ...made.map(({ field, label, element }) => {
+    const shows = ({ field, label, element }: (typeof made)[number]) => {
       const about = field.about !== undefined && el("small", {}, field.about);
       return field.make ? el("fieldset", {}, el("legend", {}, label), about, element) : el("label", {}, el("span", {}, label), about, element);
-    }));
+    };
+    const [few, most] = [true, false].map((isFew) => made.filter(({ field }) => (field.advanced !== undefined) === isFew)) as [typeof made, typeof made];
+    const more = el("details", { class: "advanced", ...(few.some(({ field }) => field.advanced === "open") && { open: "" }) }, el("summary", {}, "Advanced"), ...few.map(shows));
+    const filling = el("div", { class: "filling" }, ...most.map(shows), few.length > 0 && more);
     const folded = el(
       "details",
       { class: "form" },
@@ -694,7 +727,12 @@ export class Page implements View {
   anew(): boolean {
     const there = this.#lists.filter(({ element }) => element.isConnected);
     for (const { anew } of there) void anew();
+    for (const anew of this.#others) void anew();
     return there.length > 0 && !this.shows;
+  }
+  /** Has `anew` read what else the page shows, whenever its lists are read anew. */
+  also(anew: () => unknown): void {
+    this.#others.push(anew);
   }
 
   /**
@@ -702,9 +740,10 @@ export class Page implements View {
    * Where two of its things may have one name, `named` says the key and the name of each, and a row is made with what its thing is called among them (`Rows`).
    * `none` is said where there is nothing of the list there is by then: a sentence, or on a page that holds nothing yet what it says of that (`nothingYet`).
    * Whoever turned to a row since it was asked for keeps it until they leave it: only then what was read takes its place, which `shown` is told of.
+   * `holds` is told of all there is of it as it was read, before that and however it is drawn: of nothing, where the whole of it could not be read.
    * What it `says` stands below the items, or for them where there are none, for as long as a look later may find it otherwise. Retry then does what it `asks` first. Where reading failed it reads that piece again, and does nothing else.
    */
-  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined; shown?: () => void }>, row: (item: Item, again: () => unknown, name: string) => HTMLElement, none: string | (() => string | HTMLElement), named?: (item: Item) => Choice): Listing {
+  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined; shown?: () => void }>, row: (item: Item, again: () => unknown, name: string) => HTMLElement, none: string | (() => string | HTMLElement), named?: (item: Item) => Choice, holds?: (items: readonly Item[]) => void): Listing {
     const empty = (sentence: string, state = "empty") => el("p", { class: state, role: "status" }, sentence);
     const rows = el("div", { class: "rows" }, empty("Loading…", "loading"));
     const there = new Rows<Item>(rows, (item, name) => row(item, () => read(), name), named);
@@ -715,6 +754,8 @@ export class Page implements View {
     /** What was read as it failed, or nothing for the whole. */
     let failed: string | undefined;
     let asks: (() => Promise<unknown>) | undefined;
+    /** All there is of it, as it was read. */
+    let held: readonly Item[] = [];
     /** Which reading is the last one that was asked for: an older one's answer is dropped. */
     let reading = 0;
     /** `at` is where the focus was as it was asked for: nowhere, where nobody asked. */
@@ -736,7 +777,7 @@ export class Page implements View {
         });
       };
       let asked = !before;
-      message.textContent = before ? "Asking again…" : "";
+      message.textContent = before ? "Loading…" : "";
       more.disabled = retry.disabled = true;
       rows.setAttribute("aria-busy", "true");
       try {
@@ -748,6 +789,7 @@ export class Page implements View {
         const page = await load(next);
         if (mine !== reading) return;
         const isAnew = next === undefined || page.anew;
+        holds?.((held = isAnew ? page.items : [...held, ...page.items]));
         const draw = () => {
           if (isAnew) there.set(page.items);
           else there.add(page.items);
@@ -771,9 +813,11 @@ export class Page implements View {
         failed = next;
         if (asked) asks = undefined;
         retry.hidden = false;
-        message.textContent = failure(error, "This list could not be read.");
+        message.textContent = failure(error, "This list couldn’t be read.");
         more.hidden = true;
-        if (next === undefined) replaces(() => rows.replaceChildren());
+        if (next !== undefined) return;
+        holds?.((held = []));
+        replaces(() => rows.replaceChildren());
       } finally {
         if (mine === reading) {
           rows.setAttribute("aria-busy", "false");
@@ -854,6 +898,9 @@ export function row(what: Child, stands: Child, ...acts: Child[]): HTMLElement {
   );
 }
 
+/** The first button in the row of what is called `title`, in `within`. */
+export const inRow = (within: HTMLElement, title: string): HTMLElement | undefined => [...within.querySelectorAll(".row")].find((row) => row.querySelector("strong")?.textContent === title)?.querySelector("button") ?? undefined;
+
 /**
  * The rows of a list that grows, in `into`. Each is made by `make` with what its
  * thing is called among all of them (`apart`), of the key and the name that
@@ -895,11 +942,27 @@ export class Rows<Item> {
 export const pill = (label: string, tone?: "good" | "warn" | "wait" | "bad"): HTMLElement =>
   el("span", { class: "pill", "data-tone": tone }, label.charAt(0).toUpperCase() + label.slice(1));
 
-/** How a run, or what starts one, stands. */
-export const statePill = (state: string) => pill(
-  state,
-  state === "failed" ? "bad" : ["parked", "lapsed", "uncertain"].includes(state) ? "warn" : state === "running" ? "good" : undefined,
-);
+/** How a run, or what starts one, may stand. */
+export type Stated = State | ScheduleState | FeedState;
+/** What each way of standing is called, and its tone: one without words here does not compile, so none is shown by its own name. */
+const STANDS: Record<Stated, readonly [says: string, tone?: "good" | "warn" | "wait" | "bad"]> = {
+  admitted: ["Starting"],
+  running: ["Running", "good"],
+  parked: ["Waiting for you", "wait"],
+  completed: ["Completed"],
+  failed: ["Failed", "bad"],
+  stopped: ["Stopped"],
+  lapsed: ["Not answered", "warn"],
+  uncertain: ["Result unknown", "warn"],
+  active: ["Active"],
+  paused: ["Paused"],
+  over: ["Ended"],
+};
+/** How something stands, in words. */
+export const stands = (state: Stated): string => STANDS[state][0];
+export const statePill = (state: Stated) => pill(...STANDS[state]);
+/** A webhook that a restore or an archive stopped for a while. */
+export const suspended = () => pill("Suspended", "warn");
 
 /** Short facts of a row, side by side, each in a `div` as what `row` has under its name. */
 export const metadata = (...parts: Child[]) => el("div", { class: "metadata numeric" }, ...parts.map((one) => typeof one === "string" ? el("div", {}, one) : one));
@@ -910,10 +973,10 @@ export const empty = (sentence: string) => el("p", { class: "empty" }, sentence)
 /** A part of a page under its own heading. */
 export const part = (title: string, ...parts: Child[]): HTMLElement => el("section", { class: "part" }, el("h2", {}, title), ...parts);
 
-/** What an object holds, a line for each member. */
-export function facts(of: object): HTMLElement {
+/** What an object holds, a line for each member, which is `called` so. */
+export function facts(of: object, called = (name: string): string => name.replaceAll("_", " ")): HTMLElement {
   const said = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
-  return el("dl", {}, ...Object.entries(of).filter(([, value]) => value !== undefined).flatMap(([name, value]) => [el("dt", {}, name.replaceAll("_", " ")), el("dd", {}, said(value))]));
+  return el("dl", {}, ...Object.entries(of).filter(([, value]) => value !== undefined).flatMap(([name, value]) => [el("dt", {}, called(name)), el("dd", {}, said(value))]));
 }
 
 export const when = (at: number | undefined): string => (at === undefined ? "" : new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
@@ -994,7 +1057,7 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
   return {
     element,
     read: () => (wants() === undefined ? value || undefined : undefined),
-    wants: () => (wants() === "gone" ? "Whoever you chose cannot be chosen any more. Choose again." : wants()),
+    wants: () => (wants() === "gone" ? "The one you chose is no longer in the list. Choose again." : wants()),
     clear() {
       begins();
       find.value = "";
@@ -1020,16 +1083,16 @@ function lost(text: string): string | undefined {
 }
 
 /** The JSON object that is written as `typed` in what is called `label`. Fails, and says why, where it is none: what a person wrote is never left out unsaid. */
-export function object(typed: string, label: string): object {
+export function object(typed: string, label: string, like = '{"city": "Oslo"}'): object {
   let said: unknown;
   try {
     said = JSON.parse(typed);
   } catch {
     said = undefined;
   }
-  if (typeof said !== "object" || said === null || Array.isArray(said)) throw new Missing(`${label} cannot be read. It is a JSON object, like {"city": "Oslo"}.`);
+  if (typeof said !== "object" || said === null || Array.isArray(said)) throw new Missing(`${label} can’t be read. It must be a JSON object, like ${like}.`);
   const other = lost(typed);
-  if (other !== undefined) throw new Missing(`${label} has the number ${other}, which this page cannot send as it is written.`);
+  if (other !== undefined) throw new Missing(`${label} has the number ${other}, which this page can’t send exactly.`);
   return said;
 }
 
@@ -1072,7 +1135,7 @@ export function pickers(label: string, choices: Choices): Omit<Control, "read" |
     // Fewer than were chosen are never taken for them without a word.
     wants: () => {
       const wants = choices.wants(chosen);
-      return wants === "gone" ? `Take off whoever says ${quoted(SAYS.gone)}, or choose again.` : wants;
+      return wants === "gone" ? `Remove anyone marked ${quoted(SAYS.gone)}, or choose again.` : wants;
     },
     clear() {
       chosen = [];
@@ -1110,13 +1173,13 @@ function control({ kind = "text", value, options = [], choices, optional, like, 
     const typed = isLeft || kind === "long" || exact ? stands() : element.value.trim();
     if (typed === "") return undefined;
     if (kind === "number" && !exact) return Number.isFinite(Number(typed)) ? Number(typed) : undefined;
-    return kind === "json" ? object(typed, label) : typed;
+    return kind === "json" ? object(typed, label, like) : typed;
   };
   const clear = () => {
     element.value = kind === "choice" ? element.value : first;
     tells?.(element.value);
   };
   // A browser has no text for digits it cannot read: they are no field that was left empty.
-  const wants = () => (kind === "number" && (element as HTMLInputElement).validity?.badInput ? `${label} cannot be read. Write it in digits.` : undefined);
+  const wants = () => (kind === "number" && (element as HTMLInputElement).validity?.badInput ? `${label} can’t be read. Write it in digits.` : undefined);
   return { element, read, clear, wants };
 }

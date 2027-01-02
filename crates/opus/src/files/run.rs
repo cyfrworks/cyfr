@@ -13,6 +13,7 @@ use prima::task::BoxFuture;
 use prima::{AthanorId, Class, Reason, Refusal, ScopeSet};
 use sanctum::Sanctum;
 
+use super::asks::Was;
 use super::tree::{self, Held, Over, TAKEN, Wrote};
 use super::{CORRUPT, KEEPS_CHANGING, PATH_INVALID, TRIES, athanor};
 use crate::core::files::{FilePath, FolderPath, Path};
@@ -26,7 +27,7 @@ const LISTED: usize = 5_000;
 const TOO_FULL: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("folder_too_full"),
-    "This folder has too much in it to be listed.",
+    "This folder has too much in it to list.",
 );
 
 /// The files of whoever's run asks, as this home keeps them.
@@ -141,6 +142,17 @@ impl Tree for Kept {
                 }
             }
             Err(KEEPS_CHANGING)
+        })
+    }
+
+    fn was<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<Was, Refusal>> {
+        Box::pin(async move {
+            let path = file(path)?;
+            let finds = || {
+                let at = path.clone();
+                self.acts(by, Lane::Normal, move |rows| tree::find(rows, &at))
+            };
+            Was::read(&self.blobs, finds).await
         })
     }
 

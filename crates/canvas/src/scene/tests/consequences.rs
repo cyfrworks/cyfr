@@ -47,7 +47,7 @@ fn what_holds_on_to_a_node_goes_with_it_and_what_names_it_besides_is_cleared() {
     let mut board = Board::default();
     let table = json!({ "add": { "node": "t", "is": { "table": {
         "columns": [{ "key": "c" }],
-        "rows": [{ "key": "r", "cells": ["x"], "about": { "node": "a" } }, { "key": "q", "about": { "node": "b" } }] } } } });
+        "rows": [{ "key": "r", "cells": ["x"], "about": { "node": "a" } }, { "key": "q", "cells": [], "about": { "node": "b" } }] } } } });
     let annotation = json!({ "add": { "node": "n", "is": { "annotation": {
         "about": { "node": "k" }, "text": "This one" } } } });
     let inspector = json!({ "add": { "node": "i", "is": { "inspector": { "of": "a" } } } });
@@ -345,7 +345,9 @@ fn a_part_an_asset_or_a_movement_is_named_only_where_it_is() {
     let set = |is: Json| json!([{ "set": { "node": "m", "to": { "model": is } } }]);
     assert_eq!(
         board
-            .hand(set(json!({ "parts": [{ "node_index": 9 }] })))
+            .hand(set(
+                json!({ "parts": [{ "node_index": 9, "hidden": true }] })
+            ))
             .changed(),
         told(&[("m", "parts.9")])
     );

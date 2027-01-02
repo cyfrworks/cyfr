@@ -33,6 +33,8 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { connect } from "node:net";
 
+import { launch } from "./launch.mjs";
+
 // Playwright's library, where it is installed (harness.sh `playwright_run`
 // mounts it). A run that launches no browser uses this file without it, and
 // any use of a browser type then throws the import's own error.
@@ -459,7 +461,7 @@ function harnessPage(url) {
 export function launchBrowser(name, proxy, options = {}) {
   const type = { chromium, firefox, webkit }[name];
   if (!type) throw new Error(`no browser named ${name}`);
-  return type.launch({
+  return launch(type, {
     ...(name === "chromium" ? { channel: "chromium" } : {}),
     ...options,
     proxy: { server: `http://127.0.0.1:${proxy.address().port}` },

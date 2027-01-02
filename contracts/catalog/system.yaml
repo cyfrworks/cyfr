@@ -41,7 +41,7 @@ operations:
           verdict: { $ref: "#/$defs/Verdict" }
     comes_to: { settled: done }
     words:
-      title: Answer
+      title: Answer a card
 
   # What a person is handed to sign names its card by this reference, and
   # never by the id, which alone would let its reader answer it. A card that
@@ -66,7 +66,7 @@ operations:
     answers:
       card: { $ref: "#/$defs/Card" }
     words:
-      title: Waits for your signature
+      title: Waiting for your signature
 
   # What a person always allows: each is one kind of call, by one caller or by
   # any, that is let on without asking again.
@@ -98,11 +98,11 @@ operations:
             items: { $ref: "#/$defs/Answer" }
           more: { type: boolean }
     words:
-      title: Standing answers
+      title: Always allowed
 
   # The next such call asks again.
   system.forget:
-    summary: Take back something you always allow.
+    summary: Stop always allowing something.
     effect: write
     planes: [external]
     caller: person
@@ -127,14 +127,14 @@ operations:
           answer: { $ref: "#/$defs/AnswerId" }
     comes_to: { forgotten: done }
     words:
-      title: Forget this answer
-      labels: { answer: Answer }
+      title: Stop always allowing this
+      labels: { answer: Always allowed }
 
   # The broadest standing delegation there is: an answer to what one reagent
   # asked holds for any other that asks the same. It is one answer still, and
   # is taken back as any is.
   system.broaden:
-    summary: Have something you allowed a reagent for good hold for any that asks it.
+    summary: Let every reagent do what you always allowed one of them.
     effect: write
     planes: [external]
     caller: person
@@ -161,14 +161,14 @@ operations:
     comes_to: { broadened: done }
     words:
       title: Allow this for any reagent
-      sentence: Any reagent that asks for this is then allowed, without asking you.
-      labels: { answer: Answer }
+      sentence: From now on, any reagent that asks for this is allowed, without asking you.
+      labels: { answer: ID }
 
   # What a restore suspended acts again only by its person's signature, one
   # thing at a time: something that acts for them, or a credential of
   # theirs. What was suspended when they left the home is given back so too.
   system.reenable:
-    summary: Have something of yours that was suspended be in use again.
+    summary: Use something of yours again that was suspended.
     effect: write
     planes: [external]
     caller: person
@@ -203,7 +203,7 @@ streams:
   # without a cursor: after that of the session before, the first card that is
   # its own may be missing.
   system.cards:
-    summary: The cards that wait for you, and what became of them.
+    summary: The cards waiting for you, and what became of them.
     subject: { type: object, additionalProperties: false, properties: {} }
     item: { $ref: "#/$defs/Card" }
     lane: system
@@ -226,6 +226,13 @@ $defs:
   Verdict:
     type: string
     enum: [deny, allow_once, allow_always, cancel, sign, dismiss]
+    x-words:
+      deny: denied
+      allow_once: allowed once
+      allow_always: always allowed
+      cancel: cancelled
+      sign: confirmed
+      dismiss: dismissed
   # No card is longer than a frame of `/sync` carries, whatever it shows:
   # with every character of every text written in six bytes, the most JSON
   # writes one in, a card is under 262,144 bytes.
@@ -264,7 +271,7 @@ $defs:
       # answered in time: what is so still.
       undone: { type: string, minLength: 1, maxLength: 200 }
       # With `sign` among the verdicts: the record the account's key signs.
-      signing: { type: string, minLength: 1, maxLength: 16384 }
+      signing: { type: string, minLength: 1, maxLength: 16384, contentEncoding: base64url }
       # Where its person answers it, for a surface that may not.
       link: { type: string, minLength: 1, maxLength: 512 }
       # Which of the lines a line is: one of `secret` asks to disclose one.
@@ -273,6 +280,14 @@ $defs:
       # long as it waits. An outsider's text, of 4,096 characters at most, with
       # what nobody would see in it spelled out.
       payload: { type: string, minLength: 1, maxLength: 6144 }
+      # What a file would come to hold, of a line that writes one, while whoever
+      # asked can still write it: {parts: {is, text}[], beside?}. Each part is
+      # lines that stand together, an outsider's text, and `is` says whether they
+      # are `new`, `gone` or the `same`, or in the home's own words that so many
+      # of these are `left_out`. There are 600 at most. `beside` says, in up to
+      # 600 characters, what is not shown of it and what cannot be seen. No chat
+      # is told any of it, and no change of a card that is over brings it.
+      writes: { x-document: { maxBytes: 65536 } }
       # The device that news is of, where its person is who may answer it: they
       # may have it removed from there, by `pairing.remove`.
       device: { $ref: "#/$defs/NewsDevice" }
@@ -315,9 +330,9 @@ $defs:
     properties:
       answer: { $ref: "#/$defs/AnswerId" }
       line: { type: string, enum: [http, credential, storage, secret, ask, tool, operation, aloud] }
-      # Who asks: a reagent by its reference, whichever version of it, your Aqua, or
-      # any reagent. Where versions of the reagent from two makers were chosen,
-      # whose it is stands behind it.
+      # Whom it counts for: a reagent by its reference, whichever version of it, your
+      # Aqua and everyone in your crew, or any reagent. Where versions of the reagent
+      # from two makers were chosen, whose it is stands behind it.
       caller: { type: string, minLength: 1, maxLength: 600 }
       # What it is an answer about, in one line.
       about: { type: string, minLength: 1, maxLength: 3700 }

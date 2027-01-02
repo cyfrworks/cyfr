@@ -16,7 +16,7 @@ import { showOwn } from "./own.ts";
 import type { Browser } from "./shell.ts";
 import { type Outcome, copied, unreadable } from "./outcome.ts";
 import type { Seq, Sync } from "./sync.ts";
-import { type Fault, type FromHost, LIMITS, type Place, type Saved, type ToApp, type ToHost, count, fault, isObject, isWithinAPick, readToHost } from "./wire/port.ts";
+import { type Fault, type FromHost, LIMITS, type Place, type Saved, type ToApp, type ToHost, count, fault, isEntry, isObject, isWithinAPick, readToHost } from "./wire/port.ts";
 import { type Rejection, refused } from "./wire/rejection.ts";
 
 /** What a bridge stands between. */
@@ -204,7 +204,7 @@ export class Bridge {
     return outcome;
   }
 
-  /** What an answer says of the shared threads its person sits in: one they were taken out of, or that is not in their list once all of it was read, is given out nothing of. */
+  /** What an answer says of the shared threads its person sits in: one they were taken out of, or that isn’t in their list once all of it was read, is given out nothing of. */
   #seats(op: string, { thread, after }: Record<string, unknown>, ok: unknown): void {
     if (op === "shared_thread.remove") return this.#on.assets.ended(String(thread));
     const page = isObject(ok) && ok.threads;
@@ -244,7 +244,7 @@ export class Bridge {
       case "open_link":
         return (await new Promise<boolean>((done) => called.addEventListener("abort", bar.link(message.arg, done)))) ? { ok: { opened: {} } } : cancelled;
       case "copy": {
-        // How much there is stands before it: what is past the box it is shown in is not copied unseen.
+        // How much there is stands before it: what is past the box it is shown in isn’t copied unseen.
         const lines = message.arg.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/).length;
         const long = lines > 1 ? `${lines} lines` : message.arg.length > 120 ? `${message.arg.length} characters` : "";
         const box = el("q", {}, message.arg);
@@ -262,7 +262,7 @@ export class Bridge {
       case "security":
         return { ok: await showOwn(forms, () => !this.#busy(), called) };
       case "secret_form":
-        return { ok: await forms.secret(called, message.arg) };
+        return { ok: await forms.secret(called, message.arg === undefined ? {} : isEntry(message.arg) ? { entry: message.arg } : { service: message.arg }) };
       case "homes":
         // A browser's page is of one, and another is at its own address.
         return { ok: await forms.ask("This CYFR", `${calls.origin}. Another of yours is at its own address.`, [], undefined, { called }) };
@@ -288,7 +288,7 @@ export class Bridge {
       const picked = await Promise.all(files.map(async (file) => ({ name: file.name, media: file.type, size: file.size, bytes: await file.arrayBuffer() })));
       return { ok: { picked }, bytes: picked.map(({ bytes }) => bytes) };
     } catch {
-      return { refusal: refused("unavailable", "not_read", "This browser could not read that file.") };
+      return { refusal: refused("unavailable", "not_read", "This browser couldn’t read that file.") };
     }
   }
 

@@ -6,7 +6,8 @@
 // that comes back with it answers nothing, whatever in the page had the
 // focus before: a card, the application's frame by its person, or that
 // frame by a script of the application. A press that comes back from the
-// application alone, with no window between, answers at once.
+// application alone, with no window between, answers at once. A page that
+// is in front again reads what was changed in the other window meanwhile.
 //
 //   node build.mjs && node test/windows.mjs
 
@@ -22,7 +23,7 @@ const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 const LINE = { kind: "line", verdicts: ["deny", "allow_once", "allow_always"] };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-let home, page, sign;
+let home, page, sign, free;
 const passed = [];
 const step = (what) => {
   passed.push(what);
@@ -59,12 +60,16 @@ async function another() {
 const comesWith = (on) => Promise.all([page.devtools("Page.bringToFront"), press(on)]);
 const asked = (title) => page.call(KERNEL, says, CARD, title);
 
-async function slice() {
+async function enters() {
   await page.goto(`${home.origin}/login`);
   await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
   await page.call(KERNEL, click, "button", "Sign in");
   await sign();
   await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+}
+
+async function slice() {
+  await enters();
 
   /** A card that is pressed at once as its window comes back, which answers nothing, and again once it has stood, which answers. `before` is what happens in the page first, and `beneath` while the card is up. */
   async function comesBack(title, before = async () => {}, beneath = async () => {}) {
@@ -72,13 +77,13 @@ async function slice() {
     const answered = home.raise({ title, ...LINE });
     await page.waitFor(KERNEL, "the card", says, CARD, title);
     await beneath();
-    await sleep(GUARD_MS + 100);
+    await free("dialog.system button", "Allow once");
     const on = await spot("dialog.system button", "Allow once");
     const close = await another();
     await comesWith(on);
     await sleep(150);
-    assert.equal(await asked(title), true, "the press that came back with the window's focus is not taken");
-    await sleep(GUARD_MS);
+    assert.equal(await asked(title), true, "the press that came back with the window's focus isn’t taken");
+    await free("dialog.system button", "Allow once");
     await press(on);
     assert.equal(await within(answered, "the card's answer at the home"), "allow_once");
     await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
@@ -117,7 +122,7 @@ async function slice() {
     const title = tries === 1 ? "Send a fourth?" : `Send a fourth? (${tries})`;
     brief = home.raise({ title, ...LINE });
     await page.waitFor(KERNEL, "the card", says, CARD, title);
-    await sleep(GUARD_MS + 100);
+    await free("dialog.system button", "Allow once");
     on = await spot("dialog.system button", "Allow once");
     await page.call(KERNEL, () => void Object.assign(heard, { left: 0, changed: 0, down: 0 }));
     ({ targetId } = await page.devtools("Target.createTarget", { url: "about:blank", newWindow: true, width: 300, height: 200 }));
@@ -130,24 +135,24 @@ async function slice() {
     const taken = !(await asked(title));
     // Whenever the press came: the other window was no doing of the application's. It is not taken down for it, and a card that is still asked stands where it stood.
     assert.equal(await page.call(KERNEL, () => document.querySelectorAll("iframe").length), 1, `the application stays, with the press ${Math.round(after)} ms after the other window`);
-    if (!taken) assert.deepEqual(await spot("dialog.system button", "Allow once"), on, "the card does not move");
+    if (!taken) assert.deepEqual(await spot("dialog.system button", "Allow once"), on, "the card doesn’t move");
     if (left === 1 && after >= 0 && after < GUARD_MS - 100) {
-      assert.equal(taken, false, `a press ${Math.round(after)} ms after a window that had the focus for a moment is not taken`);
+      assert.equal(taken, false, `a press ${Math.round(after)} ms after a window that had the focus for a moment isn’t taken`);
       break;
     }
     // It says nothing of the guard. The card is answered, by that press or by one more once it has stood.
     await page.devtools("Target.closeTarget", { targetId });
     if (!taken) {
-      await sleep(GUARD_MS + 100);
+      await free("dialog.system button", "Allow once");
       await press(await spot("dialog.system button", "Allow once"));
     }
     assert.equal(await within(brief, "the card's answer at the home"), "allow_once");
     await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
   }
   await page.devtools("Target.closeTarget", { targetId });
-  await sleep(GUARD_MS + 100);
+  await free("dialog.system button", "Allow once");
   // The other window was no doing of the application's: it is not taken down for it, and the card stands where it stood.
-  assert.deepEqual([await page.call(KERNEL, () => document.querySelectorAll("iframe").length), await spot("dialog.system button", "Allow once")], [1, on], "the application stays, and the card does not move");
+  assert.deepEqual([await page.call(KERNEL, () => document.querySelectorAll("iframe").length), await spot("dialog.system button", "Allow once")], [1, on], "the application stays, and the card doesn’t move");
   await press(on);
   assert.equal(await within(brief, "the card's answer at the home"), "allow_once");
   await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
@@ -158,7 +163,7 @@ async function slice() {
   await page.waitFor(KERNEL, "the page for what may act", () => document.querySelector("dialog.form[open] h2")?.textContent === "Security");
   // It stands at the end of the page, which is longer than its window.
   await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form button")].find((made) => made.textContent === "Invite someone").scrollIntoView({ block: "center" }));
-  await sleep(GUARD_MS + 100);
+  await free("dialog.form button", "Invite someone");
   await press(await spot("dialog.form button", "Invite someone"));
   await page.waitFor(KERNEL, "the form for an invitation", () => document.querySelector("dialog.form[open] h2")?.textContent === "Invite someone");
   assert.equal(await page.call(KERNEL, () => document.activeElement === document.querySelector("dialog.form input")), true, "the form's field has the focus");
@@ -175,7 +180,7 @@ async function slice() {
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     return document.activeElement === document.querySelector("dialog.form");
   });
-  assert.equal(lent, true, "the dialog has the focus while its field cannot");
+  assert.equal(lent, true, "the dialog has the focus while its field can’t");
   await page.call(KERNEL, () => void Object.assign(heard, { left: 0, changed: 0, down: 0 }));
   await Promise.all([page.devtools("Target.activateTarget", { targetId: other }), page.devtools("Page.bringToFront")]);
   await page.waitFor(KERNEL, "the page told once more that its window lost the focus", () => heard.left > 0);
@@ -189,7 +194,7 @@ async function slice() {
   });
   assert.equal(given, true, "the field has the focus again once it can");
   await page.devtools("Target.closeTarget", { targetId: other });
-  await sleep(GUARD_MS + 100);
+  await free("dialog.form button", "Cancel");
   await press(await spot("dialog.form button", "Cancel"));
   await page.waitFor(KERNEL, "the form closed", () => !document.querySelector("dialog.form").open);
   step("nor is the application taken down under a form that was opened from another, for a window that had the focus for a moment");
@@ -203,7 +208,7 @@ async function slice() {
     await works();
     await page.call(APP, click, "button.link", "the docs");
     await page.waitFor(KERNEL, "the bar's question", () => !document.querySelector("header aside").hidden);
-    await sleep(GUARD_MS + 100);
+    await free("header aside a", "Open");
   };
   await asks();
   await press(await spot("header aside a", "Open"));
@@ -221,15 +226,15 @@ async function slice() {
   await comesWith(open);
   await sleep(300);
   assert.deepEqual([await stands(), opened()], [true, 1], "the press that came back with the window's focus opens nothing");
-  await sleep(GUARD_MS);
+  await free("header aside button", "Cancel");
   await press(await spot("header aside button", "Cancel"));
   await close();
   step("and by no press that comes back with the window's focus, after another window had it");
 
   // A form with a list: Enter opens it, and comes up in the list. However the list is closed then, a press that a screen reader makes of the form's key, which no key and no pointer made, sends the form.
-  await page.call(APP, click, "button", "Pair a chat");
+  await page.call(APP, click, "button", "Connect a chat");
   await page.waitFor(KERNEL, "the form with its list", () => document.querySelector("dialog.form[open] select") !== null);
-  await sleep(GUARD_MS + 300);
+  await free();
   const key = async (key, code) => {
     const text = key === "Enter" ? { text: "\r" } : {};
     await page.devtools("Input.dispatchKeyEvent", { type: key === "Enter" ? "keyDown" : "rawKeyDown", key, code: key, windowsVirtualKeyCode: code, ...text });
@@ -244,7 +249,7 @@ async function slice() {
       app.dispatchEvent(new Event("change"));
     });
     // What an app asks for stands above the key and moves it, which has all wait anew.
-    await sleep(GUARD_MS + 100);
+    await free();
     await page.call(KERNEL, () => {
       document.querySelector("dialog.form .status").textContent = "untouched";
       document.querySelector("dialog.form button[type=submit]").click();
@@ -263,16 +268,42 @@ async function slice() {
     assert.equal(await reads(), true, `closed by ${closed}`);
   }
   step("a form whose list Enter opened is sent by a screen reader's press, however the list was closed");
+}
 
-  console.log(`\n${passed.length} steps passed`);
+/** A program is removed in another window while this one is behind it, with its person at the application. */
+async function behind() {
+  const PROGRAM = { program: "claude-code", way: "brain", command: "cyfr-claude-code claude", folder: { kept: { megabytes: 5120 } } };
+  /** Until the first key in the row of the program says `label`. */
+  const offers = (label, what) =>
+    page.waitFor(APP, what, (label) => [...document.querySelectorAll(".row")].find((row) => row.querySelector("strong")?.textContent === "Claude Code")?.querySelector("button")?.textContent === label, label);
+  await enters();
+  await page.call(APP, click, ".rail button", "Settings");
+  for (const where of ["Your Aqua", "Programs"]) {
+    await home.programs.answers("program.create", PROGRAM);
+    await page.call(APP, click, ".sections button", where);
+    await offers("Install", `the program, in ${where}`);
+    await page.waitFor(KERNEL, "the keyboard at the application", () => document.activeElement?.tagName === "IFRAME");
+    const close = await another();
+    await home.programs.answers("program.delete", PROGRAM);
+    await close();
+    await page.devtools("Page.bringToFront");
+    await offers("Set up", `the program gone from ${where}`);
+  }
+  step("a page that is in front again shows no program that was removed in another window meanwhile");
 }
 
 // Its home and its browser are ended however it goes: done, failed, out of time or told to stop.
 await proof(async (keep) => {
   home = keep(await stubHome({ dist: at("../dist") }));
   page = keep(await browser({ windows: true, flags: ["--disable-popup-blocking"] }));
-  ({ sign } = person(page, KERNEL));
-  await slice().catch((why) => {
+  ({ sign, free } = person(page, KERNEL));
+  const runs = async () => {
+    await slice();
+    home = keep(await stubHome({ dist: at("../dist"), bare: true, programs: [] }));
+    await behind();
+    console.log(`\n${passed.length} steps passed`);
+  };
+  await runs().catch((why) => {
     console.error(`\nFAILED after ${passed.length} steps`);
     console.error(page.troubles.join("\n"));
     throw why;

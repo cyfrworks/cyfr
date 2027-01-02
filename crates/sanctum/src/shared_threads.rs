@@ -36,17 +36,17 @@ pub const SHARED_THREADS: Head = Head::new("sanctum.shared_thread.changed");
 pub(crate) const NO_PERSON: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("person_not_found"),
-    "There is no such person here.",
+    "There is no such person on this CYFR.",
 );
 pub(crate) const PAIR_OF_ONE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("pair_of_one"),
-    "Name someone other than yourself.",
+    "Choose someone other than yourself.",
 );
 pub(crate) const PAIR_STAYS: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("pair_is_of_two"),
-    "This thread is between two people, and stays so.",
+    "This thread is between two people. Nobody can be added or removed.",
 );
 /// How many of the others who sit in a thread its row in a list names.
 pub(crate) const OTHERS: usize = 8;
@@ -57,22 +57,22 @@ const UNTITLED_PAIR: &str = "Two people";
 const CHANGED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("seats_changed"),
-    "Who sits in this thread changed. Look at it again.",
+    "The people in this thread changed. Look at it again.",
 );
 const NOT_LISTENING: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("aqua_not_listening"),
-    "Your person does not have you listen in that thread. They may ask you about it beside it.",
+    "Your person doesn't have you listen in that thread. They can ask you about it beside it.",
 );
 const ERASING: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("thread_being_erased"),
-    "Your last thread together is still being erased. Ask again later.",
+    "Your last thread together is still being erased. Try again later.",
 );
 const MADE_ENOUGH: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("shared_threads_at_cap"),
-    "You have made as many shared threads as this CYFR allows.",
+    "You have started as many shared threads as this CYFR allows.",
 );
 const FULL: Refusal = Refusal::new(
     Class::Conflict,

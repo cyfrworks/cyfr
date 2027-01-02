@@ -26,46 +26,46 @@ use crate::ops::tile::{
     TileStands,
 };
 use crate::ops::{
-    CrewHandlers, CrewInspect, CrewInspectAnswer, CrewList, CrewListAnswer, CrewSet, CrewSetAnswer,
-    MessageAttachment, MessageAttachmentAnswer, MessageHandlers, MessageSend, MessageSendAnswer,
-    NoteAdd, NoteAddAnswer, NoteHandlers, NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer,
-    ThreadChanges, ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList,
-    ThreadListAnswer, ThreadSeen, ThreadSeenAnswer, ThreadStop, ThreadStopAnswer, ThreadUnread,
-    ThreadUnreadAnswer, ThreadUpdate, ThreadUpdateAnswer, TileAct, TileActAnswer, TileHandlers,
-    TileList, TileListAnswer, TileListArgs, TileOpenLink, TileOpenLinkAnswer, TileOpenLinkArgs,
-    TilesChanges, TilesHandlers,
+    CrewHandlers, CrewInspect, CrewInspectAnswer, CrewList, CrewListAnswer, CrewMakeAqua,
+    CrewMakeAquaAnswer, CrewSet, CrewSetAnswer, MessageAttachment, MessageAttachmentAnswer,
+    MessageHandlers, MessageSend, MessageSendAnswer, NoteAdd, NoteAddAnswer, NoteHandlers,
+    NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer, ThreadChanges, ThreadCreate,
+    ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadSeen,
+    ThreadSeenAnswer, ThreadStop, ThreadStopAnswer, ThreadUnread, ThreadUnreadAnswer, ThreadUpdate,
+    ThreadUpdateAnswer, TileAct, TileActAnswer, TileHandlers, TileList, TileListAnswer,
+    TileListArgs, TileOpenLink, TileOpenLinkAnswer, TileOpenLinkArgs, TilesChanges, TilesHandlers,
 };
 use crate::tables::{MessageRow, StandsRow, ThreadKind, ThreadRow, TileRow, json as written};
 use crate::threads::{self, NewThread, ThreadChange, Threads};
 use crate::tiles::{Acted, NO_TILE, Reach, Tiles};
-use crate::turns::Begun;
+use crate::turns::{self, Begun};
 use crate::{Aqua, canvas, events, lists};
 
 const NOT_ASIDE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("aside_needs_a_shared_thread"),
-    "What is said to your Aqua alone is said beside a shared thread.",
+    "Only a message beside a shared thread can go to your Aqua alone.",
 );
 const NOT_BASE64: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("attachment_malformed"),
-    "An attached file does not read.",
+    "An attached file couldn't be read.",
 );
 const NO_PIECE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("piece_invalid"),
-    "Nothing is read from there. Read on from what the piece before named.",
+    "You can't read from there. Continue from the point the last piece gave.",
 );
 const NO_NOTE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("note_name_malformed"),
-    "A note is named by its number.",
+    "Name a note by its number.",
 );
 
 const NO_THREAD_NAMED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("thread_unnamed"),
-    "Say which thread's tiles to read.",
+    "Say which thread's tiles you want.",
 );
 
 /// The most bytes of an attached file one answer has.
@@ -446,8 +446,17 @@ impl CrewHandlers for Aqua {
     fn list(&self, call: Admitted<CrewList>) -> BoxFuture<'_, Result<CrewListAnswer, Refusal>> {
         Box::pin(self.engine.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
-            let (members, next) = Crew::list(&rows, call.args().after.as_deref())?;
-            Ok(CrewListAnswer::Crew { members, next })
+            let (aqua, members, next) = Crew::list(&rows, call.args().after.as_deref())?;
+            let you = match call.execution() {
+                Some(Execution::Turn { turn, .. }) => turns::by(&rows, turn)?,
+                Some(Execution::Run { .. }) | None => None,
+            };
+            Ok(CrewListAnswer::Crew {
+                aqua,
+                members,
+                next,
+                you: you.map(|you| you.name),
+            })
         }))
     }
 
@@ -462,6 +471,21 @@ impl CrewHandlers for Aqua {
         }))
     }
 
+    fn make_aqua(
+        &self,
+        call: Admitted<CrewMakeAqua>,
+    ) -> BoxFuture<'_, Result<CrewMakeAquaAnswer, Refusal>> {
+        let engine = self.engine.clone();
+        Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            let made = Crew::make_aqua(&rows, call.args())?;
+            // What was said while their Aqua was nobody may begin.
+            let next = engine.turns(tx, &rows).looks_again()?;
+            engine.starts_after(tx, next);
+            Ok(made)
+        }))
+    }
+
     fn set(&self, call: Admitted<CrewSet>) -> BoxFuture<'_, Result<CrewSetAnswer, Refusal>> {
         let (engine, shipped) = (self.engine.clone(), self.shipped.clone());
         Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
@@ -470,7 +494,8 @@ impl CrewHandlers for Aqua {
             let used = |entry: &_| engine.sanctum.in_use(&tx.read_athanor(&grant), entry);
             let faces = shipped.as_deref().map(crate::seed::Shipped::faces);
             let set = Crew::set(&rows, call.args(), faces, used)?;
-            // What waited for somebody who did not read may begin.
+            // What waited for somebody who did not read, or for an Aqua that was
+            // nobody, may begin.
             let next = engine.turns(tx, &rows).looks_again()?;
             engine.starts_after(tx, next);
             Ok(set)
@@ -981,6 +1006,7 @@ mod tests {
                 zone: None,
             };
             let sent = block_on(async {
+                thinks_with(&sanctum, &aqua, me, a_model()).await;
                 let call = admitted::<MessageSend>(&sanctum, &caller, &args).await;
                 aqua.send(call).await.unwrap()
             });
@@ -1097,6 +1123,7 @@ mod tests {
         let card = CardId::mint(1, [5; 10]);
         let asked = || CallId("c1".to_owned());
         block_on(async {
+            thinks_with(&sanctum, &aqua, me, a_model()).await;
             let call = admitted::<MessageSend>(&sanctum, &person(me), &args).await;
             let MessageSendAnswer::Sent { thread, .. } = aqua.send(call).await.unwrap();
             let ThreadRef::Own(thread) = thread else {
@@ -1182,26 +1209,28 @@ mod tests {
         })
     }
 
-    /// `me` has their Aqua think with `brain` from here on.
+    /// Whoever `me`'s Aqua is thinks with `brain` from here on.
     async fn thinks_with(
         sanctum: &Sanctum,
         aqua: &Aqua,
         me: prima::PersonId,
         brain: crate::ops::crew::Brain,
     ) {
-        let name = crate::crew::SOUL.to_owned();
+        let name = crate::testkit::FIRST.to_owned();
         let looks = crate::ops::CrewInspectArgs { name: name.clone() };
         let looks = admitted::<CrewInspect>(sanctum, &person(me), &looks).await;
-        let CrewInspectAnswer::Crew { crew } = CrewHandlers::inspect(aqua, looks).await.unwrap();
+        let seen = CrewHandlers::inspect(aqua, looks).await;
+        let seen = seen.map_or(0, |CrewInspectAnswer::Crew { crew }| crew.revision);
         let args = crate::ops::CrewSetArgs {
-            avatar: crew.avatar,
+            avatar: None,
             brain: Some(brain),
             in_use: None,
             name,
             release: None,
             retired: None,
-            seen: crew.revision,
+            seen,
             text: None,
+            title: Some("First".to_owned()),
             tools: None,
         };
         let call = admitted::<CrewSet>(sanctum, &person(me), &args).await;
@@ -1363,7 +1392,7 @@ mod tests {
                     let turns::Work::Brain(request) = &open.work else {
                         panic!("its brain is asked")
                     };
-                    let told = telling(request, open.unheard);
+                    let told = telling(request, open.unheard, &open.missed);
                     assert!(matches!(told.next, Next::Question(_)));
                     let texts = |blocks: Vec<opus::BrainBlock>| -> Vec<String> {
                         let texts = blocks.into_iter().map(|block| match block {
@@ -1372,7 +1401,7 @@ mod tests {
                         });
                         texts.collect()
                     };
-                    let before = |past| texts(told.context(past, 0, Sight::Older));
+                    let before = |past| texts(told.context(past, 0, Sight::Older).0);
                     let before = (before(Past::Unheard), before(Past::Whole));
                     let does: fn(&turns::Turns<'_, '_, '_>, &turns::Open) -> Result<(), Refusal> =
                         $does;

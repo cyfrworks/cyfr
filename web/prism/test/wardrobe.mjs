@@ -27,7 +27,7 @@ const step = (what) => console.log(`ok  ${++passed}  ${what}`);
 const stands = () => {
   const made = document.querySelector(".wardrobe");
   if (!made) return undefined;
-  const pressed = (within) => [...made.querySelectorAll(`${within} button[aria-pressed="true"]`)].map((one) => one.getAttribute("aria-label") ?? one.textContent);
+  const pressed = (within) => [...made.querySelectorAll(`${within} button[aria-pressed="true"]`)].map((one) => one.getAttribute("aria-label") ?? (one.textContent || one.title));
   const { right, bottom } = made.getBoundingClientRect();
   return {
     face: made.querySelector(".wardrobe-face").src,
@@ -57,7 +57,7 @@ await proof(async (keep) => {
     await page.devtools("Emulation.setEmulatedMedia", { features: [] });
   };
   const press = async (selector, label) => assert.equal(await page.call(APP, (selector, label) => {
-    const found = [...document.querySelectorAll(selector)].find((one) => (one.getAttribute("aria-label") ?? one.textContent) === label);
+    const found = [...document.querySelectorAll(selector)].find((one) => (one.getAttribute("aria-label") ?? (one.textContent || one.title)) === label);
     // A press has the keyboard at what it pressed.
     found?.focus();
     found?.click();
@@ -77,18 +77,18 @@ await proof(async (keep) => {
   await page.call(APP, click, ".rail button", "Settings");
   await page.call(APP, click, ".sections button", "Your Aqua");
   await page.waitFor(APP, "the crew", () => document.querySelectorAll(".row img.face").length === 2);
-  const byName = await until("the face by the name", () => page.call(APP, inRow, "scout"));
+  const byName = await until("the face by the name", () => page.call(APP, inRow, "Scout"));
   // Their Aqua has its own face, and no way to another.
-  assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".row button")].filter((one) => one.textContent === "Change face").map((one) => one.getAttribute("aria-label"))), ["Change the face of scout", "Change the face of scribe"]);
+  assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".row button.face-key")].map((one) => one.title)), ["Change Scout’s avatar", "Change Scribe’s avatar"]);
 
-  await press(".row button", "Change the face of scout");
+  await press(".row button", "Change Scout’s avatar");
   const first = await settled("the wardrobe", ({ open }) => open.join() === "Fur");
   assert.deepEqual([first.says, first.over, first.fits, first.face === byName], ["Avatar, by their name", true, true, true], "it opens on the face the row had");
   await shoot("1-wardrobe-opens");
   step("the wardrobe opens in the row of whose face it is, on the face their name has");
 
   // The keyboard is at what is open, and a key that is held there, or on Shuffle, chooses nothing.
-  const focused = () => page.call(APP, () => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent);
+  const focused = () => page.call(APP, () => document.activeElement?.getAttribute("aria-label") ?? (document.activeElement?.textContent || document.activeElement?.title));
   assert.equal(await focused(), "Fur");
   const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" };
   const hold = async () => {
@@ -110,7 +110,7 @@ await proof(async (keep) => {
   step("a key that is held chooses nothing, and one press of it does");
 
   // A home far away answers late. Whoever has gone on by then keeps the keyboard: in a field of the page, and at another key of the wardrobe.
-  const at = (selector, label) => page.call(APP, (selector, label) => [...document.querySelectorAll(selector)].find((one) => (one.getAttribute("aria-label") ?? one.textContent) === label).focus(), selector, label);
+  const at = (selector, label) => page.call(APP, (selector, label) => [...document.querySelectorAll(selector)].find((one) => (one.getAttribute("aria-label") ?? (one.textContent || one.title)) === label).focus(), selector, label);
   const key = async () => {
     await page.devtools("Input.dispatchKeyEvent", { type: "keyDown", ...enter });
     await page.devtools("Input.dispatchKeyEvent", { type: "keyUp", ...enter });
@@ -122,10 +122,10 @@ await proof(async (keep) => {
   const before = sets();
   await at(".wardrobe-choices button", "Rune halo");
   await key();
-  await at("input", "Find what is remembered");
+  await at("input", "Search memories");
   await page.type("the blue door");
   await settled("the hat a late home took", ({ chosen, says }) => chosen.join() === "Rune halo" && says === "Avatar, as you chose it");
-  assert.deepEqual([await page.call(APP, () => document.activeElement.value), await focused(), sets() - before], ["the blue door", "Find what is remembered", 1], "what was typed elsewhere is all there, and chose nothing");
+  assert.deepEqual([await page.call(APP, () => document.activeElement.value), await focused(), sets() - before], ["the blue door", "Search memories", 1], "what was typed elsewhere is all there, and chose nothing");
   await page.call(APP, () => void (document.activeElement.value = ""));
   await at(".wardrobe-choices button", "None");
   await key();
@@ -147,7 +147,7 @@ await proof(async (keep) => {
   await press(".wardrobe-choices button", "Rune halo");
   const worn = await settled("the hat worn", ({ chosen, says }) => chosen.join() === "Rune halo" && says === "Avatar, as you chose it");
   assert.notEqual(worn.face, first.face);
-  assert.equal(await page.call(APP, () => document.activeElement?.getAttribute("aria-label")), "Rune halo", "the keyboard stays at what was chosen");
+  assert.equal(await page.call(APP, () => document.activeElement?.title), "Rune halo", "the keyboard stays at what was chosen");
   await press(".wardrobe-tones button", "Colour: Wine");
   const toned = await settled("its colour", ({ face }) => face !== worn.face);
   await shoot("2-wardrobe-hat");
@@ -162,9 +162,9 @@ await proof(async (keep) => {
   await press(".wardrobe-tones button", "Colour: Wine");
   await settled("its colour again", ({ face }) => face === toned.face);
   await press(".wardrobe button", "Done");
-  await until("the keyboard back at Change face", async () => (await focused()) === "Change the face of scout");
+  await until("the keyboard back at Change avatar", async () => (await focused()) === "Change Scout’s avatar");
   const kept = await until("the face in the row", async () => {
-    const now = await page.call(APP, inRow, "scout");
+    const now = await page.call(APP, inRow, "Scout");
     return now && now !== byName && now;
   });
   assert.equal(await page.call(APP, () => document.querySelector(".wardrobe")), null);
@@ -174,8 +174,8 @@ await proof(async (keep) => {
   await page.goto(`${home.origin}/`);
   // Its person is on the page they were on.
   await page.waitFor(APP, "the crew again", () => document.querySelectorAll(".row img.face").length === 2);
-  await until("the kept face", async () => (await page.call(APP, inRow, "scout")) === kept);
-  await press(".row button", "Change the face of scout");
+  await until("the kept face", async () => (await page.call(APP, inRow, "Scout")) === kept);
+  await press(".row button", "Change Scout’s avatar");
   await settled("the wardrobe again", ({ says }) => says === "Avatar, as you chose it");
   await press(".wardrobe button", "Shuffle");
   const chance = await settled("a face by chance", ({ face }) => face !== toned.face);
@@ -191,9 +191,9 @@ await proof(async (keep) => {
   const over = await settled("the face of the name", ({ says }) => says === "Avatar, by their name");
   assert.deepEqual([over.face === first.face, over.over, chance.face === first.face], [true, true, false]);
   await press(".wardrobe button", "Done");
-  await until("the face by the name in the row", async () => (await page.call(APP, inRow, "scout")) === byName);
+  await until("the face by the name in the row", async () => (await page.call(APP, inRow, "Scout")) === byName);
   step("the home keeps a face across a reload, Shuffle draws another, Enter twice on Start over loses no face, and Start over gives it back to the name");
 
   assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
-}, 120_000);
+});

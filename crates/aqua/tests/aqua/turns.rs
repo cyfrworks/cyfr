@@ -49,6 +49,8 @@ pub(crate) type Meanwhile = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>;
 /// Whoever owns each name, as a home's roster has them.
 #[derive(Default)]
 struct Owners {
+    /// The files that turns were let write, as they were.
+    written: Arc<Mutex<Vec<String>>>,
     of: OnceLock<(Arc<Sanctum>, Arc<Opus>)>,
     /// For the next calls, in order: none for one that is only answered.
     meanwhile: Mutex<VecDeque<Option<Meanwhile>>>,
@@ -90,7 +92,7 @@ pub(crate) struct Asked {
 const LOST: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("answer_lost"),
-    "What was asked may or may not have happened.",
+    "This may or may not have been done. Check before you try again.",
 );
 
 impl Handlers for Owners {
@@ -111,8 +113,9 @@ impl Handlers for Owners {
             if call.name.as_str() == "file.write" && self.judges.load(Ordering::Relaxed) {
                 let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
                 let is_there = self.changes.load(Ordering::Relaxed);
+                let written = self.written.clone();
                 return Box::pin(async move {
-                    let outcome = writes(sanctum, call, is_there).await;
+                    let outcome = writes(sanctum, call, is_there, written).await;
                     if let Some(first) = first {
                         first().await;
                     }
@@ -234,14 +237,21 @@ async fn looks(sanctum: &Sanctum, opus: Arc<Opus>, call: Dispatch) -> Outcome {
 /// A file a turn writes, as far as its person is asked about it: the home
 /// decides by its own rows whether it may, as it does for the one that
 /// writes it, and nothing is written.
-async fn writes(sanctum: Arc<Sanctum>, call: Dispatch, is_there: usize) -> Outcome {
+async fn writes(
+    sanctum: Arc<Sanctum>,
+    call: Dispatch,
+    is_there: usize,
+    written: Arc<Mutex<Vec<String>>>,
+) -> Outcome {
     use opus::ops::FileWrite;
     use opus::ops::file::FileWriteAnswer;
     use sanctum::asking::{About, Doing, Leave};
+    use sanctum::writes::{There, Writes};
     let home = sanctum.clone();
     let asks = move |call: sanctum::Admitted<FileWrite>| -> BoxFuture<'static, _> {
         Box::pin(async move {
             let store = home.store().clone();
+            let file = call.args().path.clone();
             let asked = store.write(Lane::Normal, move |tx| {
                 let path = call.args().path.clone();
                 let about = About {
@@ -250,6 +260,7 @@ async fn writes(sanctum: Arc<Sanctum>, call: Dispatch, is_there: usize) -> Outco
                         path,
                         action: sanctum::cards::StorageAction::Write,
                         folder: "notes/".to_owned(),
+                        writes: Some(Writes::all(b"", There::Nothing, "not text")),
                     },
                     facts: Vec::new(),
                 };
@@ -257,11 +268,14 @@ async fn writes(sanctum: Arc<Sanctum>, call: Dispatch, is_there: usize) -> Outco
             });
             Ok(match asked.await? {
                 Leave::Asked(card) => FileWriteAnswer::Asked { card },
-                Leave::Given => FileWriteAnswer::Written {
-                    revision: 1,
-                    size: 4,
-                    already: None,
-                },
+                Leave::Given => {
+                    written.lock().unwrap().push(file);
+                    FileWriteAnswer::Written {
+                        revision: 1,
+                        size: 4,
+                        already: None,
+                    }
+                }
             })
         })
     };
@@ -430,6 +444,7 @@ pub(crate) fn home_with(runs: Scripted, parts: Parts, lines: Option<Vec<LineAnsw
         ..AllowGate::default()
     };
     let home = home_of(runs, parts, |parts| gate.sanctum(parts));
+    has_first(&home);
     Home {
         rights,
         decisions,
@@ -488,11 +503,30 @@ pub(crate) fn home_with_programs(at: String) -> Home {
     };
     let open = |parts| AllowGate::default().sanctum(parts);
     let home = home_built(Scripted::default(), parts, open, None, opus);
+    has_first(&home);
     // What a program's service starts beside the turn goes on by itself.
     home.tasks.1.store(true, Ordering::Relaxed);
     let speaks = opus::testkit::speaks(&home.opus);
     home.tasks.run("opus.programs", speaks);
     home
+}
+
+/// Each of a test's people has one in their crew, who is their Aqua, as most of
+/// whoever talks to theirs do. It is there before the home is.
+pub(super) fn has_first(home: &Home) {
+    let store = home.sanctum.store().clone();
+    let written = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        let written = store.write(Lane::Normal, |tx| {
+            for person in people().seated {
+                let grant = arca::testkit::athanor(tx, athanor_of(person));
+                aqua::testkit::has_first(&tx.athanor(&grant))?;
+            }
+            Ok::<_, Refusal>(())
+        });
+        runtime.unwrap().block_on(written)
+    });
+    written.join().unwrap().unwrap();
 }
 
 fn home_built(
@@ -662,6 +696,13 @@ impl Home {
     /// Has what a turn lists of its tiles be what is there.
     pub(crate) fn answers_itself(&self) {
         assert!(self.owners.aqua.set(Arc::downgrade(&self.aqua)).is_ok());
+    }
+
+    /// The files that turns wrote, by their names.
+    pub(crate) fn files_written(&self) -> Vec<String> {
+        let mut written = self.owners.written.lock().unwrap().clone();
+        written.sort();
+        written
     }
 
     /// The names of the calls that started no run, as they came.
@@ -989,6 +1030,11 @@ pub(crate) async fn turn(home: &Home, thread: ThreadId) -> TurnId {
 
 /// Why the last turn of `thread` gave no answer, as `me` is told.
 pub(crate) async fn unanswered(home: &Home, thread: ThreadId) -> Option<Unanswered> {
+    last_change(home, thread).await.why
+}
+
+/// What `me` reads last of the turns of `thread`.
+pub(crate) async fn last_change(home: &Home, thread: ThreadId) -> TurnChange {
     let mut events = home.events(&person(me()), thread, None).await.unwrap();
     let mut last = None;
     loop {
@@ -996,10 +1042,10 @@ pub(crate) async fn unanswered(home: &Home, thread: ThreadId) -> Option<Unanswer
         match until_it_waits(&mut next).await {
             Some(Some(event)) => {
                 if let ThreadEvent::Turn(turn) = event.data {
-                    last = turn.why;
+                    last = Some(turn);
                 }
             }
-            Some(None) | None => return last,
+            Some(None) | None => return last.expect("there was a turn"),
         }
     }
 }
@@ -1686,6 +1732,7 @@ async fn answered_on_a_full_disk(clock: &arca::testkit::Clock) -> (Home, ThreadI
     };
     let runs = Scripted::default().then(Ok(RunState::Running));
     let home = home_of(runs, parts, |parts| AllowGate::default().sanctum(parts));
+    has_first(&home);
     let thread = home.say("k1", "Hi").await;
     let work = home.begun().unwrap();
     let mut carried = work(Token::default());
@@ -2037,10 +2084,10 @@ async fn a_call_that_cannot_be_made_is_told_to_the_brain() {
         { "tool-call": { "id": "c1", "name": "rm -rf", "arguments": "{}" } },
     ]));
     let cases = [
-        (calls("run-start", "{"), "arguments do not read"),
+        (calls("run-start", "{"), "arguments couldn't be read"),
         (
             calls("run-start", r#"{"entry":1}"#),
-            "“entry” is not written as it has to be.",
+            "“entry” isn't in the right form.",
         ),
         (unknown, "no such tool"),
     ];

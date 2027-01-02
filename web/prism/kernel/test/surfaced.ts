@@ -27,26 +27,36 @@ export function surfaced(answers: (answer: Json) => void = () => {}) {
   const guard = new Guard(() => now);
   const page = document.createElement("window");
   const window = watchedBy(page);
-  guard.watch(window, () => window.away);
+  guard.watch(window);
   const answered: Json[] = [];
-  const { tell, looks } = surface(guard, (token, answer) => void (answered.push({ ...answer, token }), answers({ ...answer, token })));
+  /** Under which arming each of them was said. */
+  const arms: number[] = [];
+  const { tell, looks } = surface(guard, ({ token, arm }, answer) => void (arms.push(arm), answered.push({ ...answer, token }), answers({ ...answer, token })));
   const [card] = document.body.elements as [FakeElement];
   let seen = card;
   /** The form that stands there, or the last that did. */
   const form = () => (seen = document.body.elements.find((made) => made !== card) ?? seen);
   let last = 0;
   const showing = (home: HomeFace | null) => ({ token: `t${++last}`, seq: last, home });
+  const armed = new Map<string, number>();
+  /** What the host says, and each time that it takes an answer with the next number for that. */
+  const says = (message: Json) => {
+    if (message.t !== "arm") return tell(message as ToSurface);
+    const nth = message.nth ?? (armed.get(message.token) ?? 0) + 1;
+    armed.set(message.token, nth);
+    tell({ ...message, nth } as ToSurface);
+  };
   const wait = (ms: number) => void (now += ms);
   const dialogs = () => [...new Set([card, form()])];
   return {
-    document, answered, form, card, guard, window, wait, looks,
-    says: (message: Json) => tell(message as ToSurface),
+    document, answered, arms, form, card, guard, page, window, wait, looks,
+    says,
     /** Presents something, and has the host's guard and the page's own be over. */
     shows(message: Json, home: HomeFace | null = alice): string {
       const its = showing(home);
       tell({ ...message, showing: its } as ToSurface);
       wait(GUARD_MS);
-      tell({ t: "arm", token: its.token });
+      says({ t: "arm", token: its.token });
       return its.token;
     },
     hand: hand(page),

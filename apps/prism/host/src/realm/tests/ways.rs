@@ -271,9 +271,9 @@ fn a_home_hears_of_its_ways_by_the_write_that_has_them_and_by_none_before() {
         let acts = told(&mut app, at_ms);
         assert_eq!(writes(&acts), 1);
     }
-    let after_the_first = app.homes.was_kept(true, now);
+    let after_the_first = app.homes.was_kept(Written::Done, now);
     assert_eq!(says(&mut app, after_the_first), None);
-    let after_the_second = app.homes.was_kept(true, now);
+    let after_the_second = app.homes.was_kept(Written::Done, now);
     let said = says(&mut app, after_the_second);
     assert_eq!(said, Some(second.to_string()));
 }
@@ -704,4 +704,33 @@ fn a_home_that_is_found_again_lets_the_device_in_there() {
     assert_eq!(app.keeps().len(), 2, "{:?}", app.keeps());
     assert!(app.keeps().contains(&("alice".to_owned(), true)));
     assert_eq!(app.homes.shown(), Some(&origin("alice")));
+}
+
+/// A home waits by its address and by its link, as two: nobody knows yet that it
+/// is one. The window goes to the address by a start. Once it lets the device in
+/// there, the two are one, and the window is at that one.
+#[test]
+fn a_window_follows_its_home_into_the_one_that_it_is() {
+    let mut app = App::homeless();
+    app.homes.kept.account = app.homes.sign_in.account().cloned();
+    let mut other = FakeHome::new(origin("carol"), app.holder.key());
+    other.lets = Lets::Wait;
+    let (mut linked, link) = other.also_by_link("tcA");
+    linked.lets = Lets::Wait;
+    let second = linked.home().as_str().to_owned();
+    app.doors.insert(CAROL.to_owned(), other);
+    app.doors.insert(second.clone(), linked);
+    app.adds(CAROL);
+    app.submits(&json!({"page": "homes", "act": {"stop": {}}}));
+    app.adds(link.as_str());
+    app.is_led(Ok(()));
+    assert_eq!(app.keeps().len(), 2);
+    app.starts_again();
+    assert_eq!(app.homes.shown(), Some(&origin("carol")));
+    app.carol().lets = Lets::In;
+    app.hangs_up("carol", Close::TryAgain);
+    app.pass(10_000);
+    assert_eq!(app.keeps().len(), 1);
+    assert_eq!(app.goes_on(), second);
+    assert_eq!(app.kept.as_ref().unwrap().shown, Some(at(&second)));
 }

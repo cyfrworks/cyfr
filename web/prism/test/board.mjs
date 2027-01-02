@@ -411,7 +411,7 @@ await proof(async (keep) => {
 
   // The words and the way on, in the panel beside the board: the way keeps its width.
   home.say({ turn: { id: "t1", state: "failed", why: "key_missing" } });
-  await page.waitFor(APP, "why there is no answer", () => document.querySelector(".turn button")?.textContent === "Add a credential");
+  await page.waitFor(APP, "why there is no answer", () => document.querySelector(".turn button")?.textContent === "Set up your Aqua");
   const way = await page.call(APP, () => {
     const [turn, way] = [document.querySelector(".turn"), document.querySelector(".turn button")];
     const lines = document.createRange();
@@ -423,4 +423,4 @@ await proof(async (keep) => {
 
   assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
-}, 60_000);
+});

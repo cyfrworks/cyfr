@@ -11,7 +11,8 @@
 //   node tests/slice-proof/proof.mjs [--keep]
 //
 // They set the home up by the link its operator was given; store a model's
-// key; ask their Aqua something and let the key be used; stop a turn before
+// key and have it used by the first of their crew, who is their Aqua; ask them
+// something and let the key be used; stop a turn before
 // its answer, after it and as it comes; look up the weather with a reagent;
 // have their Aqua keep a note, place a tile and draw a canvas form;
 // answer the form; draw notes of their own and take each back; pair a chat
@@ -124,7 +125,7 @@ const home = await starting.catch(dies);
 if (ending) await ending.then(() => process.exit());
 opening = browser({ flags: home.flags });
 const page = await opening.catch(dies);
-const { answer, asksToPair, pair, sign, store } = person(page, KERNEL);
+const { answer, asksToPair, pair, sign, store, usesKey } = person(page, KERNEL);
 step("the home is ready: cyfrd, cyfr-teller, Locus and the edge, each under a user of its own");
 
 // ── what the page was told ────────────────────────────────────
@@ -309,7 +310,7 @@ async function talks(app, { code }, writes = WRITES[app]) {
   await writes(HELLO[app]);
   await answeredIn(app, HELLO[app]);
   const [paired, ...rest] = await spoken(app);
-  assert.match(paired, new RegExp(`^This chat is paired with your CYFR\\. .* ${app} can read every message`));
+  assert.match(paired, new RegExp(`^This chat is connected to this CYFR\\. .* ${app} can read every message`));
   assert.deepEqual(rest, [`You said: ${HELLO[app]}`]);
 }
 /** Each socket to Discord's Gateway: where, by which token, and the session it began or went on with, and from where on. */
@@ -367,14 +368,22 @@ try {
   holds("what the socket carried", heldIn(frames(), secrets), []);
   step("a model's key is sealed in the kernel, signed for and kept by the teller, and no frame of the socket held it");
 
+  await usesKey("OpenAI");
+  const adds = carried().filter(({ sent, op }) => sent && op === "crew.set");
+  const brain = { model: { reagent: "r:local.openai", model: "gpt-5.2" } };
+  assert.deepEqual(adds.map(({ args: { title, seen, brain } }) => ({ title, seen, brain })), [{ title: "OpenAI", seen: 0, brain }]);
+  assert.deepEqual(carried().filter(({ sent, op }) => sent && op === "crew.make_aqua"), [], "the first of a crew is the Aqua with nothing more asked");
+  step("one press on Today has their Aqua use that key: the first of their crew is added, and is their Aqua");
+
   // ── 3. a message, and the key let go ────────────────────────
   const hello = await ask("Hello there");
   await answer("Use a credential", "Allow once");
   assert.deepEqual(outcome(await ended(hello)), answered("You said: Hello there"));
   await comesToShow(["mine", "Hello there"], ["theirs", "You said: Hello there"]);
   assert.equal((await shown()).length, 2);
+  assert.equal(await page.call(APP, () => document.querySelector(".said li.theirs").getAttribute("data-by")), "OpenAI", "over an answer stands the name of who answered, and nothing more");
   const [first, ...more] = await model();
-  assert.deepEqual([first.method, first.path, first.credential, first.body.model, more.length], ["POST", "/v1/responses", sha256(KEY), "gpt-5.2", 0]);
+  assert.deepEqual([first.method, first.path, first.credential, first.body.model, more.length], ["POST", "/v1/responses", sha256(KEY), brain.model.model, 0]);
   step("a message begins a turn on the carried Locus, which waits at a card; allowed, the teller attaches the key and the answer comes back to the thread");
 
   const repeated = await ask("What key were you called with?");
@@ -519,7 +528,7 @@ try {
   const raised = cards();
   await asksToPair("Discord", "Discord bot that cannot listen");
   const lacks = await until("why it is not paired", () => page.call(KERNEL, () => document.querySelector("dialog.form[open] .status")?.textContent));
-  assert.match(lacks, /^Discord needs the bot's token sent as socket \/d\/token \+ authorization: Bot \{\} by GET to gateway\.discord\.gg and \*\.discord\.gg at the path \/, and this credential may not go so\./);
+  assert.match(lacks, /^Discord needs the bot's token sent as socket \/d\/token \+ authorization: Bot \{\} by GET to gateway\.discord\.gg and \*\.discord\.gg at the path \/, and this credential isn't allowed to\./);
   // Each page numbers its calls from the first.
   const asked = carried().findLast(({ sent, op }) => sent && op === "channel.pair");
   const { refusal } = carried().findLast(({ sent, t, id }) => !sent && t === "ret" && id === asked.id);

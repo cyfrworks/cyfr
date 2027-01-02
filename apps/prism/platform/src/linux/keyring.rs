@@ -11,6 +11,10 @@
 //! is locked, and another takes its place in one step. A seed is read for one
 //! signature and overwritten.
 //!
+//! A key that is let go while the keyring is locked is nobody's from then on. A
+//! file says which that is until its item is deleted, once the keyring is open
+//! (`clears`): an item that no file names may be another installation's.
+//!
 //! A keyring may be locked, most often on a computer that signs its person in
 //! by itself. The device is locked with it, and the keyring's own window asks
 //! them to open it: as the program starts, when they have a key made, and
@@ -25,6 +29,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use prism_host::app::NAME;
 use prism_host::keys::{
     Attended, ConfirmRecord, Holder, HolderError, HolderKind, PublicKey, Seed, Signature,
     Unattended,
@@ -107,9 +112,22 @@ impl Records {
         })
     }
 
+    /// Where it says which key was the one of `which`, and is to be deleted. One
+    /// has room for it: the next is made only as all that are left are deleted.
+    fn left(&self, which: Which) -> PathBuf {
+        self.path(which).with_extension("left")
+    }
+
     fn read(&self, which: Which) -> Option<PublicKey> {
-        let key = b64::decode_url(&fs::read_to_string(self.path(which)).ok()?)?;
-        key.try_into().map(PublicKey).ok()
+        key_in(&self.path(which))
+    }
+
+    /// Has the one of `which` be nobody's, and to be deleted.
+    fn lets_go(&self, which: Which) -> Result<(), HolderError> {
+        fs::rename(self.path(which), self.left(which)).map_err(|why| match why.kind() {
+            io::ErrorKind::NotFound => HolderError::Absent,
+            _ => HolderError::Unavailable,
+        })
     }
 
     /// Keeps the pending one, in the place of the last.
@@ -126,11 +144,11 @@ impl Records {
     fn adopts(&self) -> io::Result<()> {
         fs::rename(self.path(Which::Pending), self.path(Which::Own))
     }
+}
 
-    fn forgets(&self, which: Which) {
-        // Whoever has no such file has nothing to forget.
-        let _ = fs::remove_file(self.path(which));
-    }
+fn key_in(path: &Path) -> Option<PublicKey> {
+    let key = b64::decode_url(&fs::read_to_string(path).ok()?)?;
+    key.try_into().map(PublicKey).ok()
 }
 
 pub struct Keyring {
@@ -203,20 +221,30 @@ impl Holder for Keyring {
     }
 
     fn destroy_pending(&self) -> Result<(), HolderError> {
-        self.destroys(Which::Pending)
+        self.records.lets_go(Which::Pending)?;
+        self.deletes_left(Which::Pending)
     }
 
+    /// Which key it is stays known until the keyring has it no more: whoever is
+    /// told that it is there still has it destroyed again.
     fn destroy_device(&self) -> Result<(), HolderError> {
-        self.destroys(Which::Own)
+        let key = self.records.read(Which::Own).ok_or(HolderError::Absent)?;
+        let gone = visits(|ring| ring.deletes(&key));
+        if matches!(gone, Ok(()) | Err(HolderError::Absent)) {
+            let _ = fs::remove_file(self.records.path(Which::Own));
+        }
+        gone
     }
 
-    /// The key is the device's no more, whatever the keyring says. An item that
-    /// is locked away meanwhile goes as the next is made.
     fn disown_device(&self) {
-        let key = self.records.read(Which::Own);
-        self.records.forgets(Which::Own);
-        if let Some(key) = key {
-            let _ = visits(|ring| ring.deletes(&key));
+        if self.records.lets_go(Which::Own).is_ok() {
+            let _ = self.deletes_left(Which::Own);
+        }
+    }
+
+    fn clears(&self) {
+        for which in [Which::Own, Which::Pending] {
+            let _ = self.deletes_left(which);
         }
     }
 
@@ -238,13 +266,16 @@ impl Holder for Keyring {
 }
 
 impl Keyring {
-    /// Which key it is stays known until the keyring has it no more: whoever is
-    /// told that it is there still has it destroyed again.
-    fn destroys(&self, which: Which) -> Result<(), HolderError> {
-        let key = self.records.read(which).ok_or(HolderError::Absent)?;
+    /// Deletes the item of the one that was let go last, where there is one. It
+    /// stays known until the keyring has it no more.
+    fn deletes_left(&self, which: Which) -> Result<(), HolderError> {
+        let left = self.records.left(which);
+        let Some(key) = key_in(&left) else {
+            return Ok(());
+        };
         let gone = visits(|ring| ring.deletes(&key));
         if matches!(gone, Ok(()) | Err(HolderError::Absent)) {
-            self.records.forgets(which);
+            let _ = fs::remove_file(left);
         }
         gone
     }
@@ -467,7 +498,7 @@ impl Ring {
 
 /// What an item is found by: as the app's, and as this key's.
 fn named(key: Option<&PublicKey>) -> HashMap<&'static str, String> {
-    let app = ("application", "run.cyfr.app".to_owned());
+    let app = ("application", NAME.to_owned());
     let key = key.map(|key| ("key", b64::encode_url(&key.0)));
     [app].into_iter().chain(key).collect()
 }
@@ -508,11 +539,18 @@ mod tests {
         let known = || [Which::Own, Which::Pending].map(|it| records.read(it).is_some());
         for _ in 0..2 {
             assert_eq!(keyring.destroy_device(), Err(HolderError::Unavailable));
-            assert_eq!(keyring.destroy_pending(), Err(HolderError::Unavailable));
             assert_eq!(known(), [true, true]);
         }
+        let all = [Which::Own, Which::Pending].map(|it| records.read(it));
         keyring.disown_device();
         assert_eq!(known(), [false, true]);
+        assert_eq!(keyring.destroy_pending(), Err(HolderError::Unavailable));
+        assert_eq!(known(), [false, false]);
+        // Both are to be deleted still, also at the next start.
+        keyring.clears();
+        let left = [Which::Own, Which::Pending].map(|it| key_in(&records.left(it)));
+        assert!(left == all && all.iter().all(Option::is_some));
+        assert_eq!(keyring.destroy_pending(), Err(HolderError::Absent));
         fs::remove_dir_all(folder).unwrap();
     }
 }

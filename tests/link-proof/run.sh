@@ -83,6 +83,11 @@
 #   direct       the routers changed for ones that keep a port, as most at home
 #                do: a direct path opens between the two houses, and a
 #                connection by it goes on while the relay is gone
+#   replaced     alice replaces everything of her account: what her computer had
+#                open ends, the key that it had is refused, and by the one it
+#                has since it says
+#                hello at the same installation, with no door open, and comes in
+#                by her new passkey
 #   kept         once the stand-in's map offers a second region, which a
 #                start that chooses its region takes and whose node the
 #                link would then name, the link service started again, and
@@ -396,7 +401,7 @@ is_expected() {
   if [ "$2" = alice ]; then
     cyfr_cli access link expect "$PERSON" </dev/null >"$WORK/expect.log" 2>&1 || fail "cyfr access link expect failed: $(grep -v 'cyfr://' "$WORK/expect.log" | tail -n 20)"
     grep -qxF -- "http://dir.test:$DIR_PORT/open#${link#cyfr://link/}" "$WORK/expect.log" || fail "cyfr access link expect does not hand out the link by the directory's page"
-    grep -q "^For ten minutes a computer of .* can ask to be let in" "$WORK/expect.log" || fail "cyfr access link expect does not say what it did"
+    grep -qE "^Until [0-9:]{8} a computer of .* can ask to be let in" "$WORK/expect.log" || fail "cyfr access link expect does not say what it did"
   else
     theirs "$1" "$2" expect
   fi
@@ -741,7 +746,7 @@ docker unpause "$FAR" >/dev/null || fail "alice's computer did not go on"
 wait "$stops" || true
 wait "$follows" || fail "bob's device was told no new link"
 [ "$(json "$(tail -n 1 "$WORK/follow.out")" link)" = "$link" ] || fail "bob's device was told another link than the one the home has now"
-for says in "1 computer has the new link." "1 computer was off and has no other way to CYFR: open the new link in the CYFR app there."; do
+for says in "1 computer has the new link." "1 computer was off or locked and has no other way to CYFR. Open the new link in the CYFR app there."; do
   grep -qxF -- "$says" "$WORK/rotate.log" || fail "cyfr access link rotate does not say: $says"
 done
 ok "bob's device, which was connected, has the new link before the old one ended, and the command says so, and that alice's, which stopped a moment before, was off"
@@ -769,6 +774,24 @@ docker network disconnect "${RUN}-street_street" "$standin" || fail "the relay w
 ask "$FAR" held name=alice goes=on
 docker network connect --ip "$RELAY" "${RUN}-street_street" "$standin" || fail "the relay was not put back"
 ask "$FAR" reaches name=alice within=60
+
+# `$1`'s person, at the computer `$2`, replaces everything of their account.
+replaces() {
+  local out
+  its_own "$2" "$1"
+  out="$(person replace "who=$1" "stand_in=http://127.0.0.1:$DIR_PORT" "computer.container=$2" "computer.installation=$1" \
+    "computer.key=$(cat "$WORK/$1.key")" "computer.origin=http://$HOSTPORT" "computer.home_key=$HOME_KEY")" || fail "$1 did not replace everything"
+  ok "$1 replaced everything of their account, and their computer's old key is refused"
+  ask "$2" removed "name=$1"
+  out="$(person anew "who=$1" "computer.container=$2" "computer.installation=$1" \
+    "computer.key=$(cat "$WORK/$1.key")" "computer.origin=http://$HOSTPORT" "computer.home_key=$HOME_KEY")" || fail "$1's computer does not come in by its new key"
+  [ -n "$(json "$out" device)" ] || fail "$1's computer answered $out"
+  ok "$1's computer is let in by its new key, with $1's new passkey, and nobody had to open the door"
+  ask "$2" reaches "name=$1" within=30
+}
+
+step "replaced: alice replaced everything of her account, and her only computer keeps its place at the link"
+replaces alice "$FAR"
 
 step "kept: with a second region on offer, the link service started again, then made again, keeps its region and its link"
 : >"$WORK/relay/next"
@@ -816,7 +839,7 @@ compose stop cyfrd teller link >"$WORK/stop.log" 2>&1 || fail "cyfrd, teller and
 compose rm --force link >>"$WORK/stop.log" 2>&1 || fail "the link's container was not removed: $(tail -n 20 "$WORK/stop.log")"
 docker volume rm "${RUN}_link-state" >/dev/null || fail "the volume ${RUN}_link-state was not removed"
 cyfr_cli restore "$snapshot" </dev/null >"$WORK/restore.log" 2>&1 || fail "cyfr restore failed: $(tail -n 40 "$WORK/restore.log")"
-grep -q "Putting the link's relay region back" "$WORK/restore.log" || fail "cyfr restore put no region back: $(tail -n 40 "$WORK/restore.log")"
+grep -q "Restoring the private link's relay region" "$WORK/restore.log" || fail "cyfr restore put no region back: $(tail -n 40 "$WORK/restore.log")"
 same_link "cyfr restore with the link's volume gone"
 kept="$(region_exec stat -c '%u:%g %a %s' /var/lib/cyfr-link/region)" || fail "the restored region file does not read: $kept"
 [ "$kept" = "10003:10001 600 $((${#REGION} + 1))" ] || fail "the restored region file is '$kept' (owner, mode, size), not 10003:10001 600"

@@ -124,7 +124,13 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         }
         "sanctum_athanors" | "sanctum_shared_threads" => raised(&mut row, "security_rev"),
         "sanctum_door" if row["kind"] == "invitation" => return None,
-        "sanctum_answers" | "sanctum_ways" => return None,
+        "sanctum_answers" => return None,
+        // It leads nowhere, and that is later than what it said before.
+        "sanctum_ways" => {
+            raised(&mut row, "at");
+            set(&mut row, "addresses", "[]");
+            set(&mut row, "link", "NULL");
+        }
         "sanctum_sessions" => set(&mut row, "ended", "1"),
         "sanctum_devices" => {
             // One that was let in waits to be let back in, and one that only
@@ -150,6 +156,8 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
             set(&mut row, "code_expires_at", "NULL");
             set(&mut row, "code_tries", "0");
         }
+        // A first sign-in that nobody finished is none.
+        "sanctum_vault_entries" if row["state"] == "authorizing" => return None,
         "sanctum_vault_entries" => {
             if row["state"] != "revoked" {
                 set(&mut row, "state", "suspended");
@@ -724,10 +732,15 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
     let expected = json!([
         title,
         [
-            a_fact("People let in", &let_in, false),
+            a_fact(
+                "Members (also anyone removed since the backup)",
+                &let_in,
+                false
+            ),
+            // Nobody finished the sign-in to “Mail”: it was none yet.
             a_fact(
                 "Suspended credentials",
-                "“Mail”, “OpenAI”, “Put away”, “Telegram bot”",
+                "“OpenAI”, “Put away”, “Telegram bot”",
                 false
             ),
             // The one the home let in until then, and one that an earlier
@@ -741,7 +754,7 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
             // Their names are Opus's to say, and the page has them.
             a_fact(
                 "Suspended schedules",
-                "1, in Security, but for any whose one time has passed",
+                "1, in Security, except those whose only time has passed",
                 false
             ),
             a_fact("Suspended webhooks", "1, in Security", false),
@@ -891,7 +904,7 @@ async fn an_administrator_with_nothing_suspended_is_shown_who_else_is_let_in() {
     let expected = json!([
         "This CYFR was restored",
         [a_fact(
-            "People let in",
+            "Members (also anyone removed since the backup)",
             "You, @mira, Someone (…8799)",
             false
         )],

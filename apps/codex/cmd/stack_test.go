@@ -19,7 +19,11 @@ import (
 // for good, each another in another .env, and no keyring, which the teller
 // makes and keeps in a folder of its own.
 func TestANewEnvHasTheStacksKeysAndNoKeyring(t *testing.T) {
-	got, changes := newEnvFromTemplate(t)
+	got := newEnvFromTemplate(t)
+	_, changes, err := stackKeys(envValuesOf(readShippedTemplate(t)), true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var added []string
 	for _, c := range changes {
 		added = append(added, c.key)
@@ -34,7 +38,7 @@ func TestANewEnvHasTheStacksKeysAndNoKeyring(t *testing.T) {
 	if strings.Count(got, "\n") != strings.Count(template, "\n") || strings.Contains(got, "\nCYFR_LINK=") {
 		t.Errorf("keys were appended to the shipped template instead of set on its lines, or the link is on:\n%s", got)
 	}
-	again, _ := newEnvFromTemplate(t)
+	again := newEnvFromTemplate(t)
 	values, others := envValuesOf(got), envValuesOf(again)
 	for _, key := range []string{workerRootVar, link.SecretVar} {
 		if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(values[key]) || values[key] == others[key] {
@@ -125,7 +129,7 @@ func TestUpEnterpriseNamesWhatAMachineOfManyRuns(t *testing.T) {
 // it said it, whichever program that was.
 func TestARefusalToStartIsSaidAsItsProgramSaidIt(t *testing.T) {
 	for _, said := range []string{
-		"cyfrd: /srv/cyfr/home/home.json: this program writes to it, and a home is told by one it cannot",
+		"cyfrd: /srv/cyfr/home/home.json: the cyfr command writes to it, and a home is told by one it cannot",
 		"cyfr-teller: the keyring is older than its floor",
 		"[Locus] FATAL: LOCUS_RUNTIME_BIND is no address of this server's.",
 	} {
@@ -133,7 +137,7 @@ func TestARefusalToStartIsSaidAsItsProgramSaidIt(t *testing.T) {
 		s.answer("up.exit", "1")
 		s.answer("logs.out", "starting\n"+said+"\n")
 		err := upHere(t)
-		if err == nil || !strings.HasSuffix(err.Error(), "\nA service refused to boot, and its log says why:\n  "+said) {
+		if err == nil || !strings.HasSuffix(err.Error(), "\nA part of CYFR refused to start, and its log says why:\n  "+said) {
 			t.Errorf("cyfr up answered %v, want %q", err, said)
 		}
 	}
@@ -143,8 +147,8 @@ func TestARefusalToStartIsSaidAsItsProgramSaidIt(t *testing.T) {
 // programs has its folder where a start makes it.
 func TestAStackWithItsFoldersElsewhereIsRefused(t *testing.T) {
 	for service, says := range map[string]string{
-		access.CyfrService: "the cyfrd service has another folder at /srv/cyfr/home than data/home, so cyfr backup cannot snapshot it; nothing was changed",
-		"teller":           "the teller service has another folder at /srv/cyfr/teller than data/teller, so cyfr backup cannot snapshot it; nothing was changed",
+		access.CyfrService: "the cyfrd service has a folder other than data/home at /srv/cyfr/home, so cyfr backup cannot back it up; nothing was changed",
+		"teller":           "the teller service has a folder other than data/teller at /srv/cyfr/teller, so cyfr backup cannot back it up; nothing was changed",
 	} {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.editService(service, func(service map[string]any) {
@@ -164,7 +168,7 @@ func TestAStackWithItsFoldersElsewhereIsRefused(t *testing.T) {
 func TestUpForceRefusesAStoppedCYFROfAnotherSchema(t *testing.T) {
 	s := olderFolder(t)
 	before := treeOf(t, s.project)
-	s.refusedUnchanged(upForced(t), otherSchemaBuilt+".\n"+filesFirst+"To start over on release 0.9.0", before)
+	s.refusedUnchanged(upForced(t), otherSchemaBuilt+".\n"+startsOver, before)
 	if s.count("--entrypoint /usr/local/bin/cyfrd ghcr.io/cyfrworks/cyfr:0.8.0@"+digestOld+" admin schema") != 1 {
 		t.Errorf("the stopped CYFR's own image was not asked:\n%s", strings.Join(s.log(), "\n"))
 	}

@@ -5,8 +5,8 @@
 
 use prima::device::login::Unnamed;
 use prima::device::shown_code;
-use prima::identity::Identifier;
 use prima::identity::grammar::Address;
+use prima::identity::{Entry, Identifier};
 
 use super::*;
 use crate::by_link::Unled;
@@ -14,19 +14,20 @@ use crate::channel::Door;
 use crate::kept::{Client, KeptHome};
 use crate::keys::PublicKey;
 use crate::signin::{Attempt, Called};
+use crate::system::page::MAX_NAME_CHARS;
 use crate::testkit::{Lets, note_of, peer};
 
 pub(super) const CAROL: &str = "https://carol.example";
 
 /// The link by which the account's pages hand back `entry`.
-fn link_of(attempt: AttemptId, account: &Identifier, entry: &prima::identity::Entry) -> String {
+fn link_of(attempt: AttemptId, account: &Identifier, entry: &Entry) -> String {
     let signed = prima::json::object([
         ("account", account.to_string().as_str().into()),
         ("entry", entry.to_json()),
     ]);
     let signed = prima::identity::sign_in::fragment(&signed);
     let attempt = attempt.encoded();
-    format!("run.cyfr.app:/account/done?attempt={attempt}&signed={signed}")
+    format!("{SCHEME}:/account/done?attempt={attempt}&signed={signed}")
 }
 
 pub(super) fn account() -> Identifier {
@@ -34,7 +35,7 @@ pub(super) fn account() -> Identifier {
 }
 
 /// A home that is kept, which let this device in.
-fn row(account: Identifier, home: &str, name: &str, client: Client) -> KeptHome {
+pub(super) fn row(account: Identifier, home: &str, name: &str, client: Client) -> KeptHome {
     KeptHome {
         account,
         home: origin(home),
@@ -105,22 +106,45 @@ impl App {
 
     /// A home ends its channel with the device, and says why.
     pub(super) fn hangs_up(&mut self, name: &str, why: Close) {
-        let at = self.homes.at(&origin(name)).unwrap();
+        self.hangs_up_at(&origin(name), why);
+    }
+
+    pub(super) fn hangs_up_at(&mut self, home: &Home, why: Close) {
+        let at = self.homes.at(home).unwrap();
         let socket = self.homes.homes[at].socket(Line::Device);
         let why = Closed {
             code: why.code(),
             reason: String::new(),
         };
         let now = self.now();
-        let acts = self.homes.closed(&origin(name), socket, Some(&why), now);
+        let acts = self.homes.closed(home, socket, Some(&why), now);
         self.done(acts);
     }
 
-    /// The person begins on the page by `act`, and signs in to the account of
-    /// `log` in their browser, whose passkey signs for the key that is offered.
-    fn signs_in(&mut self, act: &str, log: &mut FakeLog, handle: &str) {
+    /// The person begins on the page, and signs in to the account of `log` in
+    /// their browser, whose passkey signs for the key that is offered.
+    pub(super) fn signs_in(&mut self, log: &mut FakeLog, handle: &str) {
+        let entry = self.sends_its_key(log);
+        assert!(!self.homes.is_signed_in());
+        log.takes(entry);
+        self.reads(log, handle);
+        assert!(self.homes.is_signed_in());
+    }
+
+    /// The same until the entry for that key is sent to the account, which does
+    /// not list it yet.
+    pub(super) fn sends_its_key(&mut self, log: &mut FakeLog) -> Entry {
         log.passkey();
-        self.submits(&json!({"page": "sign_in", "act": {act: {}}}));
+        self.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+        let entry = self.comes_back_with_its_key(log);
+        // The app is what writes it, and nothing did before.
+        assert_eq!(self.reads(log, "alice"), [(log.account(), entry.clone())]);
+        entry
+    }
+
+    /// Their browser leads them back from the account's pages, where the passkey of `log`
+    /// signed for the key that is offered.
+    pub(super) fn comes_back_with_its_key(&mut self, log: &FakeLog) -> Entry {
         let id = self.homes.sign_in.attempt().unwrap();
         let attempt = Attempt { id, expires_at: 0 };
         let key = self.holder.create_pending(&attempt).unwrap();
@@ -132,21 +156,26 @@ impl App {
         let (account, now) = (log.account(), self.now());
         let link = link_of(id, &account, &entry);
         assert!(self.homes.awaits(&link, now));
-        let mut acts = self.homes.returned(&link, now);
-        let read = |log: &FakeLog| Directory::Answered {
+        let acts = self.homes.returned(&link, now);
+        self.done(acts);
+        entry
+    }
+
+    /// The directory answers with `log`. Says what the app sends for that, and to
+    /// whose account.
+    pub(super) fn reads(&mut self, log: &FakeLog, handle: &str) -> Vec<(Identifier, Entry)> {
+        let directory = Directory::Answered {
             log: log.values(),
             handle: Called::Held(handle.to_owned()),
         };
-        acts.extend(self.homes.account_read(&account, &read(log), now));
-        // The app is what writes it, and nothing did before.
-        let is_sent =
-            |act: &Act| matches!(act, Act::Append(to, it) if *to == account && **it == entry);
-        assert!(acts.iter().any(is_sent), "the app sends it");
-        assert!(!self.homes.is_signed_in());
-        log.takes(entry);
-        acts.extend(self.homes.account_read(&account, &read(log), now));
+        let acts = (self.homes).account_read(&log.account(), &directory, self.now());
+        let sent = acts.iter().filter_map(|act| match act {
+            Act::Append(to, entry) => Some((*to, (**entry).clone())),
+            _ => None,
+        });
+        let sent = sent.collect();
         self.done(acts);
-        assert!(self.homes.is_signed_in());
+        sent
     }
 
     /// Carol's home is found again by a new key of the device's: it says
@@ -179,6 +208,15 @@ impl App {
         let list = serde_json::to_value(self.homes.switcher()).unwrap();
         let mut rows = list["homes"].as_array().unwrap().iter();
         rows.find(|it| it["origin"] == origin).unwrap().clone()
+    }
+
+    /// Something changes that the disk has no room for.
+    pub(super) fn loses_a_change(&mut self) {
+        self.is_full = true;
+        let mut acts = Vec::new();
+        self.homes
+            .keeps(|kept| kept.hushed = !kept.hushed, &mut acts);
+        self.done(acts);
     }
 
     /// The process ends, and another starts with what was kept.
@@ -607,9 +645,10 @@ fn whoever_closes_the_page_adds_nothing() {
     let mut app = App::asks_to_add(Lets::In);
     // Its answer is on the way.
     let page = json!({"page": "homes", "act": {"add": {"address": CAROL}}});
-    app.pass(GUARD_MS);
+    app.arms();
     let token = app.shown["showing"]["token"].clone();
-    let message = json!({"t": "submit", "submit": page, "token": token}).to_string();
+    let message =
+        json!({"t": "submit", "submit": page, "token": token, "arm": app.arm}).to_string();
     let (instance, now) = (app.homes.surface.instance().unwrap(), app.now());
     let asked = app.homes.system_respond(
         instance,
@@ -801,9 +840,89 @@ fn whoever_signs_out_sees_none_of_theirs_and_finds_them_again() {
     // They sign in again, on the same page as the first time.
     app.homes.sign_in = following(&app.holder, true);
     let (mut acts, now) = (Vec::new(), app.now());
-    app.homes.come_back(now, &mut acts);
+    app.homes.comes_in(now, &mut acts);
     app.done(acts);
     assert!(app.homes.at(&origin("carol")).is_some());
+}
+
+/// Their home is shown by itself then, and no window comes before whoever is at the
+/// browser yet. That they are in is another thing, which the home alone can say: one
+/// that has this computer wait says so only as it is let in, from wherever that is.
+#[test]
+fn whoever_signs_in_again_is_told_so_and_that_they_are_in_once_they_are() {
+    let mut app = App::asks_to_add(Lets::In);
+    app.homes.kept.account = app.homes.sign_in.account().cloned();
+    app.adds(CAROL);
+    app.attended(true);
+    let now = app.now();
+    let mut acts = app.homes.sign_out(now);
+    acts.extend(app.homes.main_gone(app.homes.generation, now));
+    app.done(acts);
+    app.attended(false);
+    (app.carol().heard, app.carol().lets) = (Vec::new(), Lets::Wait);
+    app.called.clear();
+    app.signs_in(&mut FakeLog::new(1), "alice");
+    assert_eq!(app.homes.shown(), Some(&origin("carol")));
+    assert!(app.row_of(CAROL)["note"].get("waits").is_some());
+    assert_eq!(app.called, [None, Some(Calls::SignedIn)]);
+    app.pass(60_000);
+    let (admits, now) = (app.carol().admits(), app.now());
+    let at = app.homes.at(&origin("carol")).unwrap();
+    let socket = app.homes.homes[at].socket(Line::Device);
+    app.called.clear();
+    let acts = app.homes.text(&origin("carol"), socket, &admits, now);
+    app.done(acts);
+    assert_eq!(app.called, [Some(Calls::LetIn)]);
+}
+
+#[test]
+fn what_came_of_a_sign_in_is_so_until_its_person_comes() {
+    let signed_in = Some(Calls::SignedIn);
+    for has_a_link in [false, true] {
+        let mut app = App::asks_to_add(Lets::In);
+        app.homes.kept.account = app.homes.sign_in.account().cloned();
+        app.adds(CAROL);
+        app.attended(true);
+        let now = app.now();
+        let mut acts = app.homes.sign_out(now);
+        acts.extend(app.homes.main_gone(app.homes.generation, now));
+        app.done(acts);
+        app.attended(false);
+        if has_a_link {
+            app.comes_back(LINK);
+        }
+        app.called.clear();
+        app.carol().lets = Lets::Wait;
+        app.signs_in(&mut FakeLog::new(1), "alice");
+        assert_eq!(app.homes.shown(), Some(&origin("carol")));
+        if has_a_link {
+            // The page that it stands in asks of them, and calls them itself.
+            assert_eq!(app.called, [None, Some(Calls::Word)]);
+            continue;
+        }
+        assert_eq!(app.called, [None, signed_in]);
+        // They count as here where they press their way back, and did not come.
+        app.called.clear();
+        app.pass(60_000);
+        app.attended(true);
+        let now = app.now();
+        let acts = app.homes.came_not(now);
+        app.done(acts);
+        assert_eq!(app.called, [signed_in]);
+        // Something asks of them meanwhile and is over, and they are signed in still.
+        app.called.clear();
+        let acts = app.homes.says(Notice::NotFinished, now);
+        app.done(acts);
+        app.closes();
+        assert_eq!(app.called, [Some(Calls::Word), signed_in]);
+        // They came, and are called for it no more.
+        app.called.clear();
+        app.attended(true);
+        app.attended(false);
+        let acts = app.homes.came_not(now);
+        app.done(acts);
+        assert!(!app.called.contains(&signed_in));
+    }
 }
 
 #[test]
@@ -815,17 +934,14 @@ fn another_account_starts_with_no_homes_and_the_first_finds_its_own_again() {
     let acts = app.homes.sign_out(now);
     app.done(acts);
     let (mut alices, mut bobs) = (FakeLog::new(1), FakeLog::new(2));
-    let face = json!({"id": alices.account().to_string(), "name": "alice"});
-    assert_eq!(app.shown["page"]["account"], face);
-    // Whoever thinks better of it is where they were.
-    app.submits(&json!({"page": "sign_in", "act": {"another": {}}}));
-    app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
-    assert_eq!(app.shown["page"]["account"], face);
+    let face = |log: &FakeLog, name| json!({"id": log.account().to_string(), "name": name});
     let account = |app: &App| app.kept.as_ref().unwrap().account.clone().unwrap();
     assert_eq!(account(&app).identifier, alices.account());
 
-    app.signs_in("another", &mut bobs, "bob");
+    // Bob is told whose account the app is in by now.
+    app.signs_in(&mut bobs, "bob");
     assert_eq!(app.shown["page"]["homes"], json!([]));
+    assert_eq!(app.shown["page"]["account"], face(&bobs, "bob"));
     assert_eq!(account(&app).identifier, bobs.account());
     assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
     let carols = app.carol().texts.len();
@@ -833,14 +949,13 @@ fn another_account_starts_with_no_homes_and_the_first_finds_its_own_again() {
     let now = app.now();
     let acts = app.homes.sign_out(now);
     app.done(acts);
-    assert_eq!(app.shown["page"]["account"]["name"], "bob");
     assert_eq!(app.carol().texts.len(), carols, "nobody went there");
     app.carol().heard.clear();
     app.carol().lets = Lets::Wait;
-    app.signs_in("another", &mut alices, "alice");
+    app.signs_in(&mut alices, "alice");
     // The list says whose it is before anything of theirs is gone to, however
     // long they take, and whatever wakes the device.
-    assert_eq!(app.shown["page"]["account"], face);
+    assert_eq!(app.shown["page"]["account"], face(&alices, "alice"));
     let row = json!({"home": CAROL, "name": "carol.example", "origin": CAROL, "waiting": 0, "shown": false});
     assert_eq!(app.shown["page"]["homes"], json!([row]));
     app.pass(60_000);
@@ -873,10 +988,32 @@ fn a_link_that_is_pressed_first_stands_there_once_its_person_is_signed_in() {
         }
         assert_eq!(app.shown["page"]["step"], "start");
         assert_eq!(app.shown["page"]["offered"], true);
-        app.signs_in("start", &mut FakeLog::new(1), "alice");
+        app.signs_in(&mut FakeLog::new(1), "alice");
         assert_eq!(app.shown["page"]["page"], "homes");
         assert_eq!(app.shown["page"]["offered"], LINK);
         assert!(app.leads.is_none(), "and nobody followed it");
+    }
+}
+
+/// Whoever cancels once the key went to their account may have this computer listed there
+/// all the same, and hears where to take it off. Before that there is nothing to take off.
+#[test]
+fn whoever_cancels_too_late_hears_that_this_computer_may_be_listed() {
+    let cancels = json!({"page": "sign_in", "act": {"cancel": {}}});
+    for is_sent in [false, true] {
+        let mut app = App::signed_out();
+        let mut log = FakeLog::new(1);
+        if is_sent {
+            app.sends_its_key(&mut log);
+        } else {
+            log.passkey();
+            app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+        }
+        app.did();
+        app.submits(&cancels);
+        assert_eq!(app.shown["page"]["step"], "start");
+        let says = "say \"may_be_listed\"";
+        assert_eq!(app.did().iter().any(|it| it == says), is_sent);
     }
 }
 
@@ -974,7 +1111,7 @@ fn a_home_is_said_hello_to_by_a_key_that_it_has_not_let_in() {
     app.carol().heard.clear();
     app.carol().lets = Lets::Wait;
     // The account lists the key that this device had no more.
-    app.signs_in("start", &mut FakeLog::new(1), "alice");
+    app.signs_in(&mut FakeLog::new(1), "alice");
     app.is_there_again();
 }
 
@@ -1014,8 +1151,7 @@ impl App {
 fn a_key_of_another_computer_has_its_person_sign_in_again() {
     let (mut app, mut log) = moved();
     let before = app.holder.key();
-    let says = json!({"page": "sign_in", "step": "failed", "why": "key_unopened",
-        "account": {"id": log.account().to_string(), "name": "alice"}});
+    let says = json!({"page": "sign_in", "step": "failed", "why": "key_unopened"});
     // It says so at each start.
     for _ in 0..2 {
         app.starts_again();
@@ -1028,7 +1164,7 @@ fn a_key_of_another_computer_has_its_person_sign_in_again() {
     }
     app.carol().heard.clear();
     app.carol().lets = Lets::Wait;
-    app.signs_in("start", &mut log, "alice");
+    app.signs_in(&mut log, "alice");
     assert_ne!(app.holder.key(), before);
     assert_eq!(app.homes.keys().key(), Some(app.holder.key()));
     assert_eq!(app.homes.shown(), Some(&origin("carol")));
@@ -1092,26 +1228,6 @@ fn a_key_is_tried_once_the_device_is_unlocked() {
 }
 
 #[test]
-fn a_device_that_its_account_lists_no_more_keeps_nothing() {
-    let mut app = App::asks_to_add(Lets::In);
-    app.homes.kept.account = app.homes.sign_in.account().cloned();
-    app.adds(CAROL);
-    let log = FakeLog::new(1);
-    let read = Directory::Answered {
-        log: log.values(),
-        handle: Called::Held("alice".to_owned()),
-    };
-    let mut acts = Vec::new();
-    let now = app.now();
-    app.homes.check_account(now, &mut acts);
-    acts.extend(app.homes.account_read(&log.account(), &read, now));
-    app.done(acts);
-    assert_eq!(app.shown["page"]["page"], "sign_in");
-    assert_eq!(app.keeps(), []);
-    assert_eq!(app.kept.unwrap().account, None);
-}
-
-#[test]
 fn a_home_is_renamed_and_removed_from_the_list() {
     let mut app = App::asks_to_add(Lets::Wait);
     app.adds(CAROL);
@@ -1127,67 +1243,34 @@ fn a_home_is_renamed_and_removed_from_the_list() {
 /// The person has Carol's home by their first account, and signed out of
 /// that. Bob is signed in after them, with a home of his own, and out again.
 fn after_two() -> App {
-    after_two_of(&mut FakeLog::new(2))
+    let mut app = second_of_two();
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    app
 }
 
-/// The same, the second of them being the account of `bobs`.
-fn after_two_of(bobs: &mut FakeLog) -> App {
+/// The same while he is signed in still, and is at his home.
+pub(super) fn second_of_two() -> App {
     let mut app = App::asks_to_add(Lets::In);
     app.homes.kept.account = app.homes.sign_in.account().cloned();
     app.adds(CAROL);
     let now = app.now();
     let acts = app.homes.sign_out(now);
     app.done(acts);
-    app.signs_in("another", bobs, "bob");
+    app.signs_in(&mut FakeLog::new(2), "bob");
     app.adds("https://bob.example");
     assert_eq!(app.homes.shown(), None, "the window before is going");
     let (gone, now) = (app.homes.generation, app.now());
     let acts = app.homes.main_gone(gone, now);
     app.done(acts);
-    let acts = app.homes.sign_out(now);
-    app.done(acts);
+    app.did();
     app
 }
 
 /// What is written for the next start.
-fn written(app: &App) -> String {
+pub(super) fn written(app: &App) -> String {
     app.kept.as_ref().unwrap().write()
-}
-
-#[test]
-fn an_account_is_forgotten_with_all_that_is_kept_of_it_and_no_other_is() {
-    let both = ["https://bob.example", CAROL];
-    let mut app = after_two();
-    assert!(both.iter().all(|it| written(&app).contains(it)));
-    assert_eq!(app.shown["page"]["others"], true);
-    assert_eq!(app.shown["page"]["account"]["name"], "bob");
-    app.submits(&json!({"page": "sign_in", "act": {"forget": {}}}));
-    // Neither his home, which was shown last, nor his key is here any more.
-    let kept = written(&app);
-    assert!(!kept.contains("bob") && kept.contains(CAROL), "{kept}");
-    assert_eq!(app.holder.holds(), Holds::Nothing);
-    let start =
-        json!({"page": "sign_in", "step": "start", "accounts": "account.example", "others": true});
-    assert_eq!(app.shown["page"], start);
-    app.submits(&json!({"page": "sign_in", "act": {"forget_others": {}}}));
-    assert_eq!(*app.kept.as_ref().unwrap(), Kept::default());
-    let start = json!({"page": "sign_in", "step": "start", "accounts": "account.example"});
-    assert_eq!(app.shown["page"], start);
-    // Nor is it there again with the next sign-in: when they began theirs.
-    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
-    assert_eq!(app.kept.as_ref().unwrap().begun.len(), 1);
-
-    let mut app = after_two();
-    app.submits(&json!({"page": "sign_in", "act": {"forget_others": {}}}));
-    let kept = written(&app);
-    assert!(!kept.contains("carol") && kept.contains(both[0]), "{kept}");
-    assert_eq!(app.shown["page"]["account"]["name"], "bob");
-    assert_eq!(app.shown["page"].get("others"), None);
-    assert_eq!(app.holder.holds(), Holds::Own);
-    // A key that was made for them is named in their account's log.
-    assert!(!kept.contains("begun"), "{kept}");
-    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
-    assert_eq!(app.kept.as_ref().unwrap().begun.len(), 1);
 }
 
 #[test]
@@ -1206,79 +1289,16 @@ fn a_home_that_is_removed_is_named_nowhere_any_more() {
     assert_eq!(shown, Some(origin("alice")));
 }
 
-#[test]
-fn an_account_whose_key_stays_is_not_forgotten() {
-    let mut app = after_two();
-    let (kept, page) = (written(&app), app.shown["page"].clone());
-    let forget = json!({"page": "sign_in", "act": {"forget": {}}});
-    app.holder.lock(true);
-    app.submits(&forget);
-    assert_eq!(app.says_why(), "say \"key_not_deleted\"");
-    assert_eq!((written(&app), &app.shown["page"]), (kept, &page));
-    assert_eq!(app.holder.holds(), Holds::Own);
-    // The press had its person asked, who opened it: the same press again.
-    assert_eq!(app.holder.asked(), 1);
-    app.submits(&forget);
-    assert_eq!(app.holder.holds(), Holds::Nothing);
-    assert!(!written(&app).contains("bob"));
-    assert_eq!(app.holder.asked(), 1);
-}
-
-/// What kept the key is there no more, or it stays locked, since nobody knows
-/// its password any more. Once the account lists the key no more, the press
-/// that failed does what it is for.
-#[test]
-fn an_account_whose_key_cannot_be_deleted_is_forgotten_once_it_lists_that_no_more() {
-    let is_gone: fn(&FakeHolder) = FakeHolder::goes_away;
-    let is_locked: fn(&FakeHolder) = |holder| holder.lock(true);
-    for (stays, asked) in [(is_gone, 0), (is_locked, 1)] {
-        let mut log = FakeLog::new(2);
-        let mut app = after_two_of(&mut log);
-        let presses = |app: &mut App, log: &FakeLog| {
-            app.did();
-            stays(&app.holder);
-            app.submits(&json!({"page": "sign_in", "act": {"forget": {}}}));
-            assert_eq!(app.did(), ["say \"key_not_deleted\"", "read"]);
-            // Whoever was asked to open it did not.
-            stays(&app.holder);
-            let directory = Directory::Answered {
-                log: log.values(),
-                handle: Called::Held("bob".to_owned()),
-            };
-            let now = app.now();
-            let acts = app.homes.account_read(&log.account(), &directory, now);
-            app.done(acts);
-        };
-        let page = app.shown["page"].clone();
-        presses(&mut app, &log);
-        assert_eq!((app.holder.asked(), &app.shown["page"]), (asked, &page));
-        assert!(written(&app).contains("https://bob.example"));
-        log.remove(app.holder.key().kid());
-        presses(&mut app, &log);
-        let start = json!({"page": "sign_in", "step": "start", "accounts": "account.example", "others": true});
-        assert_eq!(app.shown["page"], start);
-        let kept = written(&app);
-        assert!(!kept.contains("bob") && kept.contains(CAROL), "{kept}");
-        assert_eq!(app.holder.holds(), Holds::Nothing);
-    }
-}
-
 /// Whoever leaves from a page that stands there would never read what waits
 /// behind it.
 #[test]
 fn what_could_not_be_written_is_told_before_the_page_that_stands_there() {
     let notice = json!({"page": "notice", "notice": "not_kept"});
-    let fails = |app: &mut App| {
-        let now = app.now();
-        let acts = app.homes.was_kept(false, now);
-        app.done(acts);
-    };
     let mut app = after_two();
-    app.submits(&json!({"page": "sign_in", "act": {"forget": {}}}));
     let mut list = App::asks_to_add(Lets::In);
     for app in [&mut app, &mut list] {
         let page = app.shown["page"].clone();
-        fails(app);
+        app.loses_a_change();
         assert_eq!(app.shown["page"], notice);
         app.closes();
         assert_eq!(app.shown["page"], page, "it is there again");
@@ -1286,7 +1306,7 @@ fn what_could_not_be_written_is_told_before_the_page_that_stands_there() {
     // What is asked of a person is not taken from before them.
     let mut app = App::live();
     app.card("alice", &line(1));
-    fails(&mut app);
+    app.loses_a_change();
     assert_ne!(app.shown["page"], notice);
 }
 
@@ -1294,9 +1314,7 @@ fn what_could_not_be_written_is_told_before_the_page_that_stands_there() {
 fn what_could_not_be_written_is_told_once_and_tried_again() {
     let mut app = App::live();
     let keeps = |acts: &[Act]| acts.iter().any(|act| matches!(act, Act::Keep(_)));
-    let now = app.now();
-    let acts = app.homes.was_kept(false, now);
-    app.done(acts);
+    app.loses_a_change();
     let says = json!({"page": "notice", "notice": "not_kept"});
     assert_eq!(app.shown["page"], says);
     app.closes();
@@ -1307,13 +1325,15 @@ fn what_could_not_be_written_is_told_once_and_tried_again() {
         app.clock.pass(1_000);
         assert!(keeps(&app.homes.tick(app.now())));
         assert!(!keeps(&app.homes.tick(app.now())), "each time once");
-        assert!(app.homes.was_kept(false, app.now()).is_empty());
+        assert!(app.homes.was_kept(Written::Not, app.now()).is_empty());
     }
     // It could be, and the next that cannot is told again.
-    assert!(app.homes.was_kept(true, app.now()).is_empty());
+    app.is_full = false;
+    app.pass(30_000);
     app.clock.pass(60_000);
     assert!(!keeps(&app.homes.tick(app.now())));
-    assert!(!app.homes.was_kept(false, app.now()).is_empty());
+    app.loses_a_change();
+    assert_eq!(app.shown["page"], says);
 }
 
 #[test]
@@ -1338,7 +1358,7 @@ fn no_home_is_told_of_another() {
 pub(super) const LINK: &str =
     "cyfr://link/1/4000/tcAbc/4cYxIsPrNWbu9FMUcDIval1FNltOfla7XQgPuc01Uys";
 /// Where it leads, by the word of `cyfr-dial`.
-const LINKED: &str = "http://h-g4hdczs3qsndbmrid2bgpe6mfp.localhost:4000";
+pub(super) const LINKED: &str = "http://h-g4hdczs3qsndbmrid2bgpe6mfp.localhost:4000";
 
 impl App {
     /// The list is open, and a home stands behind a link.
@@ -1434,10 +1454,10 @@ fn a_home_by_a_link_is_called_by_no_address() {
     app.done(acts);
     app.app(&host(1, "homes"));
     let offers = app.offers();
-    for told in ["CYFR (alice.example)", "* CYFR (private link …6mfp)"] {
+    for told in ["CYFR (alice.example)", "* CYFR (6mfp, by private link)"] {
         assert!(offers.iter().any(|it| it == told), "{offers:?}");
     }
-    assert_eq!(app.homes.title(), "CYFR (private link …6mfp) · CYFR");
+    assert_eq!(app.homes.title(), "CYFR (6mfp, by private link) · CYFR");
 }
 
 #[test]
@@ -1463,6 +1483,39 @@ fn a_link_that_leads_nowhere_says_why() {
         app.is_led(Err(came));
         assert_eq!(app.says_why(), format!("say \"{why}\""));
         assert!(app.through.is_empty() && app.keeps().is_empty());
+    }
+}
+
+/// A link is mended, and sent again while the app goes on trying the one before.
+/// Where that led is let go of, and no list has it as a home that came of it: by one
+/// that came, the page takes what was typed for done with.
+#[test]
+fn where_a_mistyped_link_led_is_in_no_list() {
+    for has_others in [true, false] {
+        let mut app = App::asks_to_add_by_a_link(Lets::In);
+        let carol = FakeHome::new(origin("carol"), app.holder.key());
+        app.doors.insert(CAROL.to_owned(), carol);
+        for home in [LINKED, CAROL] {
+            app.doors.get_mut(home).unwrap().is_away = true;
+        }
+        if !has_others {
+            let now = app.now();
+            for name in ["alice", "bob"] {
+                let acts = app.homes.remove(&origin(name), now);
+                app.done(acts);
+            }
+        }
+        for address in ["tcAbd", "tcAbe", "tcAbc"] {
+            app.adds(&LINK.replace("tcAbc", address));
+            app.is_led(Ok(()));
+            app.pass(1_000);
+            assert_eq!(app.came_of(), "unreached");
+        }
+        app.adds(CAROL);
+        assert_eq!(app.came_of(), "unreached");
+        app.stops();
+        let listed: Vec<_> = app.listed.iter().map(String::as_str).collect();
+        assert_eq!(listed, ["https://alice.example", "https://bob.example"]);
     }
 }
 
@@ -1542,6 +1595,7 @@ fn a_home_by_a_link_that_lets_the_device_go_is_told_of_in_its_words() {
     app.is_led(Ok(()));
     assert_eq!(app.goes_on(), LINKED);
     app.is_put_out(&Home::parse(LINKED).unwrap());
+    app.is_answered(&Directory::Unreachable);
     let row = app.row(LINKED);
     let code = shown_code(&app.holder.key().kid());
     let says = json!({"refused": {"says": "This CYFR lets nobody in.", "code": code}});
@@ -1562,6 +1616,7 @@ fn a_home_by_a_link_that_lets_nobody_in_is_said_to_be_one() {
     };
     let acts = app.homes.closed(&home, socket, Some(&why), now);
     app.done(acts);
+    app.is_answered(&Directory::Unreachable);
     assert_eq!(
         (app.came_of(), app.homes.at(&home)),
         ("refused".to_owned(), None)
@@ -1636,6 +1691,7 @@ fn a_relay_that_goes_away_is_told_from_a_home_that_falls_silent() {
         for _ in 0..40 {
             app.pass(1_000);
         }
+        app.is_answered(&Directory::Unreachable);
         let row = app.row_of(LINKED);
         assert!(row["note"].get(says).is_some(), "{says}: {row}");
     }
@@ -1684,4 +1740,143 @@ fn a_home_is_kept_with_its_key() {
     // What one that has no key called the device counts for nothing.
     without.home_key = None;
     assert_eq!(without.known_by(Some(app.holder.key().kid())), None);
+}
+
+/// A host may be longer than what its person may call a home. What the host app
+/// keeps of it is read back all the same, with everything else in the record.
+#[test]
+fn a_home_with_a_long_address_is_kept_as_one_that_is_read_back() {
+    let mut app = App::asks_to_add(Lets::Wait);
+    app.homes.kept.account = app.homes.sign_in.account().cloned();
+    app.adds(CAROL);
+    app.stops();
+    let [first, second] = ["a", "b"].map(|it| it.repeat(39));
+    let address = format!("https://carol.{first}.{second}.example");
+    let home = Home::parse(&address).unwrap();
+    let door = FakeHome::new(home.clone(), app.holder.key());
+    app.doors.insert(address.clone(), door);
+    app.adds(&address);
+    assert!(app.homes.kept.has(&account(), &home));
+    assert!(Kept::read(written(&app).as_bytes()).is_ok());
+    let (name, _) = app.keeps().pop().unwrap();
+    assert_eq!(name.chars().count(), MAX_NAME_CHARS);
+    assert!(name.starts_with('…') && name.ends_with(&format!(".{second}.example")));
+}
+
+/// Whoever signed in to an account that the app was not of and has opened none of
+/// its homes is asked to by the list still, once the program was started again:
+/// none of them has heard of this device by then.
+#[test]
+fn no_home_of_another_account_is_gone_to_by_a_start_before_its_person_opens_one() {
+    let mut app = after_two();
+    app.carol().heard.clear();
+    app.carol().lets = Lets::Wait;
+    app.signs_in(&mut FakeLog::new(1), "alice");
+    for _ in 0..2 {
+        assert_eq!(app.shown["page"]["account"]["name"], "alice");
+        assert!(app.carol().heard.is_empty());
+        app.starts_again();
+    }
+    app.submits(&json!({"page": "homes", "act": {"show": {"home": CAROL}}}));
+    assert!(app.carol().heard.contains(&"hello".to_owned()));
+    // From then on a start goes there.
+    app.carol().heard.clear();
+    app.starts_again();
+    assert!(app.carol().heard.contains(&"hello".to_owned()));
+}
+
+/// The program may stop after any write of what that sign-in changes. Whatever
+/// the next start finds, it goes to none of them either.
+#[test]
+fn no_write_of_a_sign_in_has_the_next_start_go_to_a_home_by_itself() {
+    let writes = |app: &mut App| -> Vec<Kept> {
+        let mut log = FakeLog::new(1);
+        let entry = app.sends_its_key(&mut log);
+        log.takes(entry);
+        let directory = Directory::Answered {
+            log: log.values(),
+            handle: Called::Held("alice".to_owned()),
+        };
+        let now = app.now();
+        let acts = app.homes.account_read(&log.account(), &directory, now);
+        let kept = acts.into_iter().filter_map(|act| match act {
+            Act::Keep(kept) => Some(*kept),
+            _ => None,
+        });
+        kept.collect()
+    };
+    let is_in = |kept: &Kept| kept.account.as_ref().is_some_and(|it| it.signed_in);
+    let all = writes(&mut after_two());
+    assert!(all.iter().any(is_in));
+    for at in 0..all.len() {
+        let mut app = after_two();
+        let kept = writes(&mut app).swap_remove(at);
+        app.carol().heard.clear();
+        app.kept = Some(Kept::read(kept.write().as_bytes()).unwrap());
+        app.starts_again();
+        assert!(app.carol().heard.is_empty(), "{}", kept.write());
+        let asked = if is_in(&kept) { "homes" } else { "sign_in" };
+        assert_eq!(app.shown["page"]["page"], asked);
+    }
+}
+
+/// The program said that it is a newer release before anybody signed in. Whoever
+/// closes that is before the list of their account, and the program stays.
+#[test]
+fn the_list_of_another_account_comes_after_what_was_said_before_it() {
+    let mut app = after_two();
+    app.starts_again();
+    assert_eq!(app.shown["page"]["page"], "sign_in");
+    let version = "1.2.3".into();
+    let acts = app.homes.says(Notice::Updated { version }, app.now());
+    app.done(acts);
+    app.signs_in(&mut FakeLog::new(1), "alice");
+    assert_eq!(app.shown["page"]["notice"], "updated");
+    app.did();
+    app.closes();
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(app.shown["page"]["account"]["name"], "alice");
+    assert!(!app.did().contains(&"quit".to_owned()));
+}
+
+/// A link that is pressed while nobody is signed in is offered once somebody is,
+/// whatever else was said and closed before.
+#[test]
+fn a_link_is_offered_to_whoever_signs_in_after_another_page_was_closed() {
+    let mut app = after_two();
+    let acts = app.homes.returned(LINK, app.now());
+    app.done(acts);
+    let acts = app.homes.says_first(Notice::NotKept, app.now());
+    app.done(acts);
+    app.closes();
+    assert_eq!(app.shown["page"]["page"], "sign_in");
+    app.signs_in(&mut FakeLog::new(1), "alice");
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(app.shown["page"]["offered"], LINK);
+}
+
+/// The window is on its way to a home as that is removed: it goes to another.
+#[test]
+fn a_home_that_is_removed_as_the_window_goes_there_is_not_shown() {
+    let mut app = App::live();
+    let acts = app.homes.show(&origin("bob"), app.now());
+    app.done(acts);
+    assert_eq!(app.homes.shown(), None, "the window before is going");
+    let acts = app.homes.remove(&origin("bob"), app.now());
+    app.done(acts);
+    assert_eq!(app.goes_on(), "https://alice.example");
+}
+
+/// One that waits is removed while the page goes to it: that page is of no home
+/// any more, and the same address is gone to as a new one.
+#[test]
+fn a_home_that_is_removed_as_it_waits_is_added_again() {
+    let mut app = App::asks_to_add(Lets::Wait);
+    app.adds(CAROL);
+    app.submits(&json!({"page": "homes", "act": {"remove": {"home": CAROL}}}));
+    assert!(app.row(CAROL).is_null());
+    assert!(app.shown["page"]["adding"].is_null());
+    app.carol().heard.clear();
+    app.adds(CAROL);
+    assert!(app.carol().heard.contains(&"hello".to_owned()));
 }

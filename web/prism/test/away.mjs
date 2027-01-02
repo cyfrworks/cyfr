@@ -22,9 +22,9 @@ const pictures = process.argv[2];
 let passed = 0;
 const step = (what) => console.log(`ok  ${++passed}  ${what}`);
 
-const ONE_WAITS = "Waiting to be sent. It goes by itself once your CYFR is back in reach.";
-const ALL_WAIT = "Waiting to be sent. They go by themselves, in this order, once your CYFR is back in reach.";
-const AWAY = "Your CYFR is out of reach. What you see is as it was. What is not here yet shows once it is back, and what you send waits until then.";
+const ONE_WAITS = "Waiting to be sent. It sends automatically once this CYFR is back in reach.";
+const ALL_WAIT = "Waiting to be sent. They send automatically, in this order, once this CYFR is back in reach.";
+const AWAY = "Can’t reach this CYFR — showing what was last loaded. If this continues, CYFR may be stopped, offline, or at a new address.";
 
 /** In the application: what stands over the box, a line each, and what is in the box. */
 const composer = () => ({
@@ -117,4 +117,4 @@ await proof(async (keep) => {
 
   assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation|WebSocket|ERR_/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
-}, 90_000);
+});

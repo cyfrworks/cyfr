@@ -110,7 +110,7 @@ function rings(store = new FakeStore()) {
     isAgain: ({ card }) => confirmations.isAgain(card),
     isFilled: ({ card }) => confirmations.isFilled(card),
     own: ({ card }) => confirmations.holds(card),
-    answered: ({ card }) => confirmations.answers(card),
+    signed: ({ card }) => confirmations.settles(card),
     over() {},
     shown() {},
     later() {},
@@ -281,7 +281,7 @@ test("a chat is paired with a stored chat credential, under a signature of its o
   assert.deepEqual(form.querySelectorAll("option").map((option) => option.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "A script or app of your own", "Telegram bot"]);
   sends(form);
   assert.deepEqual(await filled, { state: "signing" });
-  await first.answer("Pair a chat", "Sign");
+  await first.answer("Connect a chat", "Sign");
   await until(() => first.left.length === 1);
   first.end();
 
@@ -318,7 +318,7 @@ test("a chat app that posts what is written to it is paired with what it signs w
   assert.deepEqual(form.querySelectorAll("select")[2]?.querySelectorAll("option").map((option) => option.textContent), ["Shop secret"]);
   sends(form);
   assert.deepEqual(await filled, { state: "signing" });
-  await first.answer("Pair a chat", "Sign");
+  await first.answer("Connect a chat", "Sign");
   await until(() => first.left.length === 1);
   first.end();
 
@@ -345,8 +345,8 @@ test("a share is made in the kernel's form, with the audience its person chose, 
   const [what, , who] = form.querySelectorAll("select") as [FakeElement, FakeElement, FakeElement];
   // The one is offered by its name, as is whoever else is here. The other is shown with what it lacks, and the home refuses it before anybody signs.
   const offered = new Map(what.elements.map((option) => [option.getAttribute("value"), option.textContent]));
-  assert.deepEqual([offered.get(subject), offered.has(unbounded), who.elements[1]?.textContent], ["“Lent”, sent to lent.example", false, "@bob"]);
-  assert.match(form.textContent, /Name a path below \/ .*“Wide”, sent to wide\.example/);
+  assert.deepEqual([offered.get(subject), offered.has(unbounded), who.elements[1]?.textContent], ["“Lent”, may be sent to lent.example", false, "@bob"]);
+  assert.match(form.textContent, /Limit it to a path such as \/v1 .*“Wide”, may be sent to wide\.example/);
   const refused = await first.confirmations.call("share.create", { subject: unbounded, audience: { person: OTHER_PERSON } });
   assert.equal("refusal" in refused && refused.refusal.reason, "credential_unbounded");
   what.value = subject;
@@ -376,7 +376,7 @@ test("an ask and a restore's checklist come by the same stream, and are answered
   const asked = home.raise({ kind: "ask", title: "Send an email", sentence: "Tell Sam the build is green", verdicts: ["deny", "allow_once", "allow_always"], payload });
   const restored = home.raise({
     kind: "news",
-    title: "Your CYFR was restored",
+    title: "This CYFR was restored",
     sentence: "These were suspended.",
     facts: [{ label: "Credential", value: "OpenAI", untrusted: false }],
     verdicts: ["dismiss"],
@@ -385,9 +385,9 @@ test("an ask and a restore's checklist come by the same stream, and are answered
   assert.deepEqual(dialog.querySelectorAll("pre")[0]?.children, [payload]);
   await answer("Send an email", "Always allow");
   assert.equal(await asked, "allow_always");
-  await until(() => dialog.querySelectorAll("h2")[0]?.textContent === "Your CYFR was restored");
+  await until(() => dialog.querySelectorAll("h2")[0]?.textContent === "This CYFR was restored");
   assert.deepEqual(dialog.querySelectorAll("button").map((button) => button.textContent), ["Dismiss", "Later"]);
-  await answer("Your CYFR was restored", "Dismiss");
+  await answer("This CYFR was restored", "Dismiss");
   assert.equal(await restored, "dismiss");
   await until(() => !dialog.open);
   end();

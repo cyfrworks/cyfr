@@ -65,7 +65,7 @@ const TEND_EVERY: Duration = Duration::from_secs(1);
 /// commit.
 const WRITTEN_AT_ONCE: usize = 64;
 /// How often a change that a run begins with is made at most, where each time
-/// before ran past the time a transaction has, and how long after that.
+/// before was refused for its time, and how long after that.
 const TIMES: u32 = 5;
 const AGAIN_AFTER: Duration = Duration::from_millis(100);
 /// How long a close that is asked again is answered as it was.
@@ -74,12 +74,12 @@ const KEPT_MS: u64 = 10 * 60 * 1_000;
 pub(crate) const EXPIRED: Refusal = Refusal::new(
     Class::Timeout,
     Reason::new("attempt_expired"),
-    "What ran this stopped answering.",
+    "The part of CYFR that ran this stopped responding.",
 );
 const OPENING_GONE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("opening_gone"),
-    "The home restarted while this ran.",
+    "CYFR was restarted while this was running.",
 );
 
 pub(crate) const NOT_FOUND: Refusal = Refusal::new(
@@ -90,37 +90,38 @@ pub(crate) const NOT_FOUND: Refusal = Refusal::new(
 const NOT_ARGUMENTS: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("input_not_object"),
-    "A function is called with its arguments by name.",
+    "Give a function its arguments by name.",
 );
 pub(crate) const UNASSIGNABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("run_unassignable"),
-    "This could not be started.",
+    "This couldn't be started.",
 );
 pub(crate) const RUNNER_EXITED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("runner_exited"),
-    "What ran this stopped before it was done.",
+    "The part of CYFR that ran this stopped before it was finished.",
 );
 pub(crate) const RUN_TOO_LARGE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("run_memory_exceeded"),
-    "This needed more memory than a run is given.",
+    "This needed more memory than a run can have.",
 );
 pub(crate) const MEMORY_RAN_OUT: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("memory_ran_out"),
-    "Memory ran out while this ran. Try again when less is running.",
+    "CYFR ran out of memory while this was running. Try again when less is running.",
 );
 pub(crate) const MEMORY_LIMIT_MET: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("memory_limit_met"),
-    "This ran out of memory. It may need more than a run is given, or too much ran at once.",
+    "This ran out of memory. It may need more than a run can have, or too much was running at \
+     once.",
 );
 pub(crate) const INPUT_TOO_LARGE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("input_too_large"),
-    "This is more than a run can be given.",
+    "This is too much input for a run.",
 );
 /// The most bytes a run's input spans as its worker service is sent it. The
 /// signed assignment and the keys beside it fit in what is left.
@@ -128,12 +129,12 @@ pub(crate) const MAX_INPUT_BYTES: usize = MAX_BODY_BYTES - 64 * 1024;
 pub(crate) const UNDELIVERABLE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("reagent_too_large"),
-    "This reagent is too large to be run.",
+    "This reagent is too large to run.",
 );
 pub(crate) const REFUSED_BY_LOCUS: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("locus_refused"),
-    "Nothing can run just now.",
+    "Nothing can run right now. Try again in a moment.",
 );
 
 /// What runs a run: Locus, or a test's script.
@@ -220,7 +221,7 @@ impl RunEnd {
         const STOPPED: Refusal = Refusal::new(
             Class::Cancelled,
             Reason::new("run_stopped"),
-            "This was stopped before it was done.",
+            "This was stopped before it was finished.",
         );
         const LAPSED: Refusal = Refusal::new(
             Class::Cancelled,
@@ -230,7 +231,7 @@ impl RunEnd {
         const NOT_KNOWN: Refusal = Refusal::new(
             Class::Uncertain,
             Reason::new("run_uncertain"),
-            "It is not known what came of this.",
+            "It isn't known how this ended.",
         );
         match self {
             Self::Completed(returned) => Ok(returned),
@@ -805,9 +806,9 @@ pub(crate) fn written_down(rows: &AthanorTx<'_, '_>) -> Result<bool, Refusal> {
 }
 
 /// What `f` does in a transaction of the writer, which does it again where that
-/// ran past its time: it was undone, and a machine that stood still for a moment
-/// is no reason why a run cannot be. Whoever asked for the run is told that once,
-/// and the same by the same key for good.
+/// was refused for its time: it was undone, and a machine that stood still for
+/// a moment is no reason why a run cannot be. Whoever asked for the run is told
+/// that once, and the same by the same key for good.
 pub(crate) async fn insists<T: Send + 'static>(
     store: &Store,
     f: impl Fn(&WriteTx<'_>) -> Result<T, Refusal> + Send + Sync + 'static,

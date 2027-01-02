@@ -137,8 +137,8 @@ func homeState(t *testing.T, h *testHome) string {
 func refusedForTheProfile(t *testing.T, h *testHome, before string, rc Receipt, err error) {
 	t.Helper()
 	profile := filepath.Join(h.dir, "container.seccomp.json")
-	if err == nil || !strings.Contains(err.Error(), profile) || !strings.Contains(err.Error(), "nothing was changed") ||
-		!strings.Contains(err.Error(), "'cyfr update' lays it down beside docker-compose.yml, and so does 'cyfr up --force', which then starts CYFR") || rc.Code != "" {
+	if err == nil || !strings.Contains(err.Error(), profile) || !strings.Contains(err.Error(), "Nothing was changed") ||
+		!strings.Contains(err.Error(), "'cyfr update' puts it beside docker-compose.yml, and so does 'cyfr up --force', which then starts CYFR") || rc.Code != "" {
 		t.Errorf("the join answered %+v, %v", rc, err)
 	}
 	if after := homeState(t, h); after != before {
@@ -452,7 +452,7 @@ func TestTheLinkTurnsOnAndOffOnAServedTailnet(t *testing.T) {
 		{LinkOn, append(slices.Clone(tailnetStack), "link")},
 		{LinkOff, tailnetStack},
 	} {
-		sw, err := h.e.Switch(bg, h.request(id(10+i), Kept(h.head(), c.link), ""))
+		sw, err := h.e.Switch(bg, h.request(id(10+i), LinkTarget(c.link), ""))
 		if err != nil || sw.Outcome != "ok" {
 			t.Fatalf("the link %s answered %+v, %v", c.link, sw, err)
 		}
@@ -466,6 +466,91 @@ func TestTheLinkTurnsOnAndOffOnAServedTailnet(t *testing.T) {
 		}
 		h.assertConverged(c.running...)
 	}
+}
+
+// What was decided of the link stays in .env through every change of the browser
+// address, off as well as on, and turning it off writes that down; of a link that
+// nobody has decided, nothing is written.
+func TestASwitchKeepsWhatWasDecidedOfTheLink(t *testing.T) {
+	h := newHome(t)
+	said := func() string {
+		t.Helper()
+		values, err := ReadEnvValues(filepath.Join(h.dir, ".env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return values["CYFR_LINK"]
+	}
+	for i, c := range []struct {
+		target Target
+		want   string
+	}{
+		{Target{Browser: BrowserDomain, Domain: "first.example.com"}, ""},
+		{Target{Browser: BrowserNone, Link: LinkOn}, LinkOn},
+		{LinkTarget(LinkOff), LinkOff},
+		{Target{Browser: BrowserDomain, Domain: "second.example.com"}, LinkOff},
+		{Target{Browser: BrowserNone}, LinkOff},
+		{LinkTarget(LinkOn), LinkOn},
+	} {
+		if sw, err := h.e.Switch(bg, h.request(id(i+1), c.target, "")); err != nil || sw.Outcome != "ok" {
+			t.Fatalf("the change to %+v answered %+v, %v", c.target, sw, err)
+		}
+		if got := said(); got != c.want {
+			t.Errorf("after the change to %+v .env says %q of the link, want %q", c.target, got, c.want)
+		}
+	}
+}
+
+// A change of the link alone keeps the browser address that .env holds, whatever
+// Tailscale says of this machine by then: that it is called something else, or that
+// no join of it is recorded, as after a restore. A CYFR that runs takes the change,
+// and is no more served by its tailnet than before.
+func TestTheLinkAloneKeepsTheTailnetAddress(t *testing.T) {
+	stopped := func(t *testing.T) *testHome {
+		h := newHome(t)
+		h.fake.startStack(t, h.head())
+		h.toTailnet(1, testKey, false)
+		if _, err := h.e.Stop(bg, "down", false); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	turnsOn := func(t *testing.T, h *testHome, want string) {
+		t.Helper()
+		before := h.head()
+		sw, err := h.e.Switch(bg, h.request(id(10), LinkTarget(LinkOn), ""))
+		if sw.Outcome != want || want == "ok" && err != nil {
+			t.Fatalf("turning the link on answered %+v, %v, want the outcome %s", sw, err, want)
+		}
+		after := before
+		after.Profiles = Profiles(BrowserTailnet, true)
+		if got := h.head(); !reflect.DeepEqual(got, after) {
+			t.Errorf("turning the link on left the head\n %+v\nwant %+v", got, after)
+		}
+	}
+	t.Run("renamed", func(t *testing.T) {
+		h := stopped(t)
+		h.fake.st.Volumes[stateVolume].Name = "renamed.tail1234.ts.net"
+		if _, err := h.e.Start(bg, "up"); refusalCode(err) != "tailnet_node_mismatch" {
+			t.Fatalf("a start of a renamed machine answered %v", err)
+		}
+		turnsOn(t, h, "started_local")
+	})
+	t.Run("HTTPS off", func(t *testing.T) {
+		h := stopped(t)
+		h.fake.st.Volumes[stateVolume].HTTPS = false
+		if _, err := h.e.Start(bg, "up"); refusalCode(err) != "tailnet_https_off" {
+			t.Fatalf("a start with HTTPS off answered %v", err)
+		}
+		turnsOn(t, h, "started_local")
+	})
+	t.Run("no join recorded", func(t *testing.T) {
+		h := stopped(t)
+		if err := h.e.ForgetJoin(); err != nil {
+			t.Fatal(err)
+		}
+		turnsOn(t, h, "ok")
+	})
 }
 
 // An approval left waiting by a killed owner: its container keeps
@@ -486,7 +571,7 @@ func TestAbandonedJoinExpiresAtItsOwnDeadline(t *testing.T) {
 		t.Fatal("recovery removed a join still within its deadline")
 	}
 	until := rec.Deadline.UTC().Format(time.RFC3339)
-	busy := "A tailnet join (`" + rec.JoinID + "`) is still waiting for this machine's approval, until `" + until + "` at the latest. Nothing was changed. Approve the machine with the link that join printed, or wait until then, and run this command again."
+	busy := "A tailnet join (`" + rec.JoinID + "`) is still waiting for this machine's approval, until `" + until + "` at the latest. Nothing was changed. Approve the machine with the link that the join printed, or wait until then, and run this command again."
 	rc, err := h.e.Join(bg, JoinRequest{ID: id(2), AuthKey: strings.NewReader(testKey)})
 	if refusalCode(err) != "access_busy" || rc.State != "rejected" || !mapsEqual(rc.Payload, map[string]string{"join_id": rec.JoinID, "until": until}) || err.(*Refusal).Message() != busy {
 		t.Errorf("a second join answered %+v, %v", rc, err)
@@ -689,8 +774,8 @@ func TestJoinStopsTheTailscaleServiceFirst(t *testing.T) {
 // The sentences of a join that ended before its machine joined: given an
 // auth key, and without one.
 const (
-	joinEndedKey   = "Tailscale did not accept the auth key this machine's join was given: it may be wrong, already used or expired. How CYFR is reached was not changed. Check the key, then run `cyfr access browser tailnet` again."
-	joinEndedNoKey = "The join ended before this machine was approved on your tailnet; no auth key was given, so only its approval link could have joined it. How CYFR is reached was not changed. Run `cyfr access browser tailnet` again and approve the machine with the link it prints."
+	joinEndedKey   = "Tailscale did not accept the auth key: it may be wrong, already used or expired. How CYFR is reached was not changed. Check the key, then run `cyfr access browser tailnet` again."
+	joinEndedNoKey = "The join ended before this machine was approved on your tailnet. How CYFR is reached was not changed. Run `cyfr access browser tailnet` again and approve the machine with the link it prints."
 )
 
 // A join container that ends before its deadline without joining answers
@@ -753,7 +838,7 @@ func TestJoinRefusedBesideARunningJoinContainer(t *testing.T) {
 	until := h.clock.Now().Add(5 * time.Minute).UTC().Format(time.RFC3339)
 	h.fake.st.Containers["home-tailnet-join-x"] = &fakeContainer{Name: "home-tailnet-join-x", State: "running", Join: true, JoinID: id(9), Deadline: until, Volume: stateVolume}
 	rc, err := h.e.Join(bg, JoinRequest{ID: id(1)})
-	want := "A tailnet join (`" + id(9) + "`) is still waiting for this machine's approval, until `" + until + "` at the latest. Nothing was changed. Approve the machine with the link that join printed, or wait until then, and run this command again."
+	want := "A tailnet join (`" + id(9) + "`) is still waiting for this machine's approval, until `" + until + "` at the latest. Nothing was changed. Approve the machine with the link that the join printed, or wait until then, and run this command again."
 	if refusalCode(err) != "access_busy" || rc.State != "rejected" || err.(*Refusal).Message() != want {
 		t.Errorf("join answered %+v, %v", rc, err)
 	}

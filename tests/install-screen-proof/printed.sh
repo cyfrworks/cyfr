@@ -10,6 +10,9 @@
 #       the CYFR at ADDRESS, by `cyfr up`'s sentence for whoever sits at this
 #       machine (setupNext, apps/codex/cmd/lifecycle.go). Exits 1, printing
 #       nothing, unless the text has exactly one setup link and it is there.
+#   link_first ADDRESS
+#       Whether the first thing that the text on standard input gives to open at
+#       ADDRESS is its setup link: nothing else there lets anybody in before.
 #   links_redacted
 #       Standard input with the token of every setup link in it taken out,
 #       whatever stands around the link: what a kept transcript has of it.
@@ -31,14 +34,22 @@
 #       is said in a sentence or at another indent either, and no printed
 #       command removes anything else of the person's, however it is written
 #       (rm, find -delete, unlink, shred) or wherever it is printed.
+#   says_none PROGRAM TEXT WORDS...
+#       Whether the file TEXT has none of the WORDS, each of which the program
+#       PROGRAM has in it to say. Words that it says no more fail too: that a
+#       text lacks those shows nothing.
 
 setup_token() {
   local text links
   text=$(cat)
   links=$(printf '%s\n' "$text" | grep -oE '/setup#[0-9a-f]*') || return 1
   [[ "$links" =~ ^/setup#([0-9a-f]{64})$ ]] || return 1
-  grep -qxF "Open $1$links to set up its first person." <<<"$text" || return 1
+  grep -qxF "Open $1$links to set up its first administrator." <<<"$text" || return 1
   printf '%s\n' "${links#/setup#}"
+}
+
+link_first() {
+  [[ "$(grep -m1 -oE "$1/[^ ]*")" == "$1/setup#"* ]]
 }
 
 links_redacted() { sed -E 's|(/setup#)[0-9a-f]+|\1<the token>|g'; }
@@ -68,4 +79,14 @@ printed_removals() {
     printed_once "    sudo rm -rf -- '$folder'" &&
     [ "$(printf '%s\n' "$printed" | grep -cE "^    docker volume rm '[A-Za-z0-9_.-]+'( '[A-Za-z0-9_.-]+')*$")" = 1 ] &&
     printed_once "    sudo sh -c 'apparmor_parser -R $target && rm $target'"
+}
+
+says_none() {
+  local program=$1 text words
+  text=$(cat "$2") || return 1
+  shift 2
+  [ -n "$text" ] && [ "$#" -gt 0 ] || return 1
+  for words in "$@"; do
+    grep -qaF -- "$words" "$program" && ! grep -qF -- "$words" <<<"$text" || return 1
+  done
 }

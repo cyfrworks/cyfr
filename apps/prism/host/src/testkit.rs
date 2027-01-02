@@ -31,6 +31,7 @@ use crate::keys::{
 use crate::links::AttemptId;
 use crate::lock::{DeviceState, Keys, LockWatch, WatchError};
 use crate::outside::{Clock, Draw, Millis, Now, Wall};
+use crate::passkeys::Given;
 use crate::realm::Homes;
 use crate::routes::Route;
 use crate::signin::{Account, Attempt, SignIn};
@@ -227,10 +228,12 @@ impl LockWatch for FakeLockWatch {
 }
 
 /// What a holder has: the device's own seed, and one that is pending.
-#[derive(Default)]
+#[derive(Debug, Default, Clone)]
 struct Seeds {
     own: Option<[u8; 32]>,
     pending: Option<[u8; 32]>,
+    /// The ones that were let go while it was locked.
+    left: Vec<[u8; 32]>,
     /// Whether the device's own is sealed by something that is not here.
     is_shut: bool,
 }
@@ -300,6 +303,21 @@ impl FakeHolder {
         held(&self.seeds).is_shut = is_shut;
     }
 
+    /// Another that holds what this one does now, as a start of the program finds it.
+    pub fn as_it_is(&self) -> Self {
+        let other = Self::empty(self.watch.clone());
+        *held(&other.seeds) = held(&self.seeds).clone();
+        other.lock(self.is_locked());
+        other.is_away.store(self.is_away(), Ordering::Release);
+        other
+    }
+
+    /// The same in a word, by which two are told apart.
+    pub fn as_a_word(&self) -> String {
+        let (is_locked, is_away) = (&self.is_locked, &self.is_away);
+        format!("{:?} {is_locked:?} {is_away:?}", held(&self.seeds))
+    }
+
     /// How often its person was asked to open what keeps the keys.
     pub fn asked(&self) -> usize {
         self.asked.load(Ordering::Acquire)
@@ -316,6 +334,19 @@ impl FakeHolder {
         self.is_away.store(true, Ordering::Release);
     }
 
+    pub fn is_away(&self) -> bool {
+        self.is_away.load(Ordering::Acquire)
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.is_locked.load(Ordering::Acquire)
+    }
+
+    /// It answers again.
+    pub fn comes_back(&self) {
+        self.is_away.store(false, Ordering::Release);
+    }
+
     fn open(&self) -> Result<MutexGuard<'_, Seeds>, HolderError> {
         if self.is_away.load(Ordering::Acquire) {
             return Err(HolderError::Unavailable);
@@ -324,6 +355,20 @@ impl FakeHolder {
             return Err(HolderError::Locked);
         }
         Ok(held(&self.seeds))
+    }
+
+    /// A key is nobody's, and is left where that is locked.
+    fn lets_go(&self, seed: [u8; 32]) -> Result<(), HolderError> {
+        let gone = self.open().map(drop);
+        if gone.is_err() {
+            held(&self.seeds).left.push(seed);
+        }
+        gone
+    }
+
+    /// How many keys are left that are nobody's, and could not be destroyed.
+    pub fn left(&self) -> usize {
+        held(&self.seeds).left.len()
     }
 
     /// The public half of the device's own key.
@@ -364,7 +409,9 @@ impl Holder for FakeHolder {
 
     fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError> {
         let seed = *Digest::of(attempt.id.encoded().as_bytes()).as_bytes();
-        self.open()?.pending = Some(seed);
+        let mut seeds = self.open()?;
+        seeds.pending = Some(seed);
+        seeds.left.clear();
         Ok(public(&seed))
     }
 
@@ -376,17 +423,26 @@ impl Holder for FakeHolder {
     }
 
     fn destroy_pending(&self) -> Result<(), HolderError> {
-        let gone = self.open()?.pending.take();
-        gone.map(|_| ()).ok_or(HolderError::Absent)
+        let pending = held(&self.seeds).pending.take();
+        self.lets_go(pending.ok_or(HolderError::Absent)?)
     }
 
+    /// Whether there is one is known wherever it is locked away.
     fn destroy_device(&self) -> Result<(), HolderError> {
-        let gone = self.open()?.own.take();
-        gone.map(|_| ()).ok_or(HolderError::Absent)
+        held(&self.seeds).own.ok_or(HolderError::Absent)?;
+        self.open()?.own = None;
+        Ok(())
     }
 
     fn disown_device(&self) {
-        held(&self.seeds).own = None;
+        let own = held(&self.seeds).own.take();
+        let _ = own.map(|own| self.lets_go(own));
+    }
+
+    fn clears(&self) {
+        if let Ok(mut seeds) = self.open() {
+            seeds.left.clear();
+        }
     }
 
     /// Its person opens it at once.
@@ -419,6 +475,7 @@ pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
         seq,
         head,
         signed_in,
+        taken: None,
     };
     SignIn::new(holder.clone(), directory(), Some(account))
 }
@@ -563,11 +620,22 @@ impl FakeLog {
     }
 
     fn append(&mut self, change: Change) {
+        self.append_at(1, change);
+    }
+
+    /// Every key of the account goes, by its recovery code, `at` that time.
+    pub fn replace(&mut self, at: u64) {
+        let recovery = vec![self.recovery.verifying_key().to_bytes()];
+        let keys = Vec::new();
+        self.append_at(at, Change::Recover { keys, recovery });
+    }
+
+    fn append_at(&mut self, at: u64, change: Change) {
         let kid = Digest::of(&self.recovery.verifying_key().to_bytes());
         let mut entry = Entry {
             prev: self.entries.last().map(Entry::hash),
             seq: self.entries.len() as u64,
-            at: 1,
+            at,
             signer: Signer::Recovery(kid),
             change,
             signature: None,
@@ -637,6 +705,21 @@ impl FakeLog {
         }
     }
 
+    /// What a system that has the passkey hands on of it.
+    pub fn gives(&self, challenge: &Digest) -> Given {
+        let user_id = prima::b64::decode_url(&self.account().user_id());
+        Given {
+            credential_id: CREDENTIAL.to_vec(),
+            user_id: user_id.expect("it is encoded"),
+            assertion: self.asserts(challenge),
+        }
+    }
+
+    /// The name of the passkey's key in the log.
+    pub fn passkey_kid(&self) -> Digest {
+        Digest::of(&self.point())
+    }
+
     /// The entry that the pages have the passkey sign to list `key`. Nobody has
     /// put it in the log yet (`takes`).
     pub fn signs(&self, key: PublicKey) -> Entry {
@@ -645,7 +728,7 @@ impl FakeLog {
             prev: Some(head),
             seq: seq + 1,
             at: 1,
-            signer: Signer::Key(Digest::of(&self.point())),
+            signer: Signer::Key(self.passkey_kid()),
             change: Change::AddKey {
                 key: Key::Device { public: key.0 },
                 aaguid: None,

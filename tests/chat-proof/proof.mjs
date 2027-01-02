@@ -67,7 +67,7 @@ async function exercise(ctx, platform) {
   for (const command of ["/new", "/threads", "/crew"]) {
     const at = sent.length;
     await send(command);
-    await reply(at, /^Open CYFR for that\.$/);
+    await reply(at, /^Open CYFR to do that\.$/);
   }
   assert.deepEqual(await inventory(alice), before);
   assert.equal(asked.length, begin);
@@ -170,6 +170,7 @@ await proof(async (ctx) => {
   }
   hosts.set("api.openai.com", model);
   await alice.stores({ name: "OpenAI", fields: { value: token() }, destination: destination(["api.openai.com"]) });
+  await alice.adds();
   const bots = [];
   const scripts = await script(ctx);
   for (const platform of ["telegram", "slack", "discord", "whatsapp"]) bots.push(await exercise(ctx, platform));

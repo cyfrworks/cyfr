@@ -454,12 +454,19 @@ button.home-way:hover { background: var(--surface-subtle); }
 /* The cards that wait stand over the pages: as one comes or goes, only the threads have less or more room. */
 .host-waits { flex: none; margin: 0 var(--space-2) var(--space-2); }
 .glyph { display: inline-block; flex: none; width: 17px; height: 17px; vertical-align: middle; }
+.aqua-mark { display: inline-block; margin-inline-start: var(--space-1); color: var(--accent); vertical-align: -0.15em; line-height: 1; }
+.aqua-mark > .glyph { width: 1.05em; height: 1.05em; vertical-align: baseline; }
 /* Aqua's eyes are as small as its logo has them, and are lost under 24 pixels: it is nowhere smaller, and stands over a line that is lower than it. */
 .glyph.aqua-face { width: 28px; height: 28px; margin-block: -6px; }
 /* The face of an Aqua or of one of the crew, beside the name of whose it is, as large as the frame is within. That ends its shoulders, and holds a dark one apart from a dark page. */
 .face { flex: none; box-sizing: content-box; width: 30px; height: 30px; overflow: hidden; border: 1px solid var(--border-default); border-radius: 30%; background: var(--face-ground); }
 .face.large { width: 46px; height: 46px; }
 .face.retired { filter: grayscale(1); }
+/* A face that is pressed for another: the key is the face, and nothing beside it. */
+.row button.face-key { flex: none; min-height: 0; padding: 0; border: 0; border-radius: 30%; background: none; line-height: 0; }
+.row button.face-key:hover { background: none; }
+.row button.face-key:hover > .face { border-color: var(--border-strong); }
+.member-stands { display: contents; }
 /* The wardrobe: the face as it is, what to change of it, and each choice as the face would be with it. */
 .row.dressing { display: block; }
 .row.dressing:hover { background: none; }
@@ -530,15 +537,16 @@ button.home-way:hover { background: var(--surface-subtle); }
 .notes { grid-area: notes; min-width: 0; }
 /* A computer that is let in no more shows no thread by its name. */
 [data-out] .threads { visibility: hidden; }
-.notes > :is(.asking, .trouble, .held-up:not(:empty)) { border-radius: 0; }
-.asking, .trouble, .feedback, .list-error:has(button:not([hidden])), :is(.turn, .held-up):not(:empty) {
+.notes > :is(.trouble, .held-up:not(:empty)) { border-radius: 0; }
+/* While CYFR has something open in a window of its own, the page under it is dimmed, as under any dialog, and takes nothing (`inert`, by its script). */
+.asked { position: fixed; z-index: 9; inset: 0; background: var(--surface-scrim); pointer-events: none; }
+.trouble, .feedback, .list-error:has(button:not([hidden])), :is(.turn, .held-up):not(:empty) {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   overflow-wrap: anywhere;
 }
-.asking, .turn[data-standing="waiting"] { background: var(--wait-surface); color: var(--wait-accent); }
-.asking { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: 13px; }
-.asking::before, .turn[data-standing="waiting"]::before {
+.turn[data-standing="waiting"] { background: var(--wait-surface); color: var(--wait-accent); }
+.turn[data-standing="waiting"]::before {
   content: "";
   width: 7px;
   height: 7px;
@@ -547,7 +555,6 @@ button.home-way:hover { background: var(--surface-subtle); }
 }
 /* Empty it takes no room, and is there all the same: what comes into it is read out. */
 .held-up:not(:empty) { background: var(--status-warn-soft); color: var(--status-warn); font-size: 13px; }
-.waiting-count { font-weight: var(--weight-semibold); }
 .trouble, .list-error:has(button:not([hidden])) { background: var(--status-bad-soft); color: var(--status-bad); }
 .feedback { background: var(--status-good-soft); color: var(--status-good); font-size: 13px; }
 .trouble:empty, .feedback:empty, .turn:empty { display: none; }
@@ -573,7 +580,9 @@ button, input:not([type="checkbox"], [type="radio"], [type="range"]), select, te
 }
 button { cursor: pointer; border-radius: var(--radius-pill); font-weight: var(--weight-medium); }
 button:hover:enabled { background: var(--surface-subtle); }
-button:disabled { color: var(--ink-muted); border-color: var(--border-default); background: var(--surface-subtle); cursor: default; }
+button:is(:disabled, [aria-disabled=true]) { color: var(--ink-muted); border-color: var(--border-default); background: var(--surface-subtle); cursor: default; }
+/* A key that waits for what it was pressed for. What comes at once shows nothing of the wait. */
+button[aria-busy=true] { opacity: 0.6; cursor: progress; transition: opacity 0s 200ms; }
 input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: var(--accent); }
 textarea { resize: vertical; }
 :is(input, textarea)::placeholder { color: var(--ink-muted); opacity: 1; }
@@ -750,6 +759,8 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .said > li.mine, .said > li.peer { max-width: 90%; white-space: pre-wrap; }
 .said > li.mine { align-self: end; background: var(--surface-subtle); border-color: transparent; }
 .said > li.home { white-space: pre-wrap; color: var(--ink-secondary); background: var(--surface-raised); }
+.said > li.waits > button { margin-left: var(--space-2); }
+.said > li.waits:not(:last-child) > button { display: none; }
 .said > li.tile { background: var(--surface-raised); }
 /* Aqua's head over the edge of what it asks, in room of its own under what was said before. */
 .said > li.tile:has(> .peek) { margin-block-start: 72px; }
@@ -882,6 +893,11 @@ figure { margin: var(--space-2) 0 0; }
 .page-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); }
 .page-title p { font-size: 14px; }
 .page-actions { display: flex; flex-wrap: wrap; justify-content: end; align-items: start; gap: var(--space-2); flex: none; position: relative; }
+/* A page whose sentence is a whole line has it under its name and its keys. */
+@media (min-width: 720px) {
+  .sheet.says-below > .page-head > .page-title { display: contents; }
+  .sheet.says-below > .page-head > .page-title > p { order: 1; flex-basis: 100%; }
+}
 .body, .setting-panels, .detail-content { display: grid; align-content: start; gap: var(--space-8); }
 .body { max-width: calc(72rem + 2 * var(--page-gutter)); padding: var(--space-5) var(--page-gutter) var(--space-10); }
 .page-columns { display: grid; align-items: start; gap: var(--space-8) var(--space-10); grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
@@ -1024,9 +1040,32 @@ select + .filled { margin-block-start: var(--space-2); }
 .help p { margin: 0; font-size: 14px; }
 .thread-head:has(> .page-help:not([hidden])) > h1 { flex: none; }
 .thread-head .help { margin-inline: var(--space-1) auto; }
+/* The walkthrough (walkthrough.ts): a ring round one thing and a box beside it that says what the thing is, over the page and under every card of CYFR's own. Each frame writes where
+ * they stand, and until one has neither is drawn. Both are in ink: teal is the keyboard's focus, and purple says that something waits. */
+.walkthrough, .walkthrough-drawn { display: contents; }
+.walkthrough-ring, .walkthrough-box { position: fixed; z-index: 8; inset: 0 auto auto 0; box-sizing: border-box; }
+:is(.walkthrough-ring, .walkthrough-box):not([data-placed]) { visibility: hidden; }
+.walkthrough-ring { border: 3px solid var(--ink-primary); border-radius: 1.125rem; pointer-events: none; }
+.walkthrough-box { width: min(22rem, calc(100vw - 2 * var(--space-4))); padding: 14px var(--space-5) var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius-2xl); background: var(--surface-raised); color: var(--ink-primary); box-shadow: var(--overlay-shadow); }
+.walkthrough-head { display: flex; align-items: center; gap: 10px; }
+.walkthrough-head > .glyph.aqua-face { flex: none; width: 40px; height: 40px; margin: 0 0 0 -4px; }
+.walkthrough-box h2 { flex: 1; min-width: 0; margin: 0; font: var(--weight-bold) 18px/1.3 var(--font-display); letter-spacing: var(--display-spacing); }
+.walkthrough-box p { margin: 6px 0 0; color: var(--ink-secondary); font-size: 15px; line-height: 1.45; }
+.walkthrough-box footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-1); margin-block-start: var(--space-4); }
+.walkthrough-count { margin-inline-end: auto; color: var(--ink-muted); font-size: 13px; }
+.walkthrough-box footer button:not(.primary) { border-color: transparent; background: none; }
+.walkthrough-box footer button:not(.primary):hover { background: var(--surface-subtle); }
+.walkthrough-tip { position: absolute; width: 14px; height: 14px; rotate: 45deg; border: 1px solid var(--border-strong); background: var(--surface-raised); }
+.walkthrough-tip[data-side="right"] { left: -8px; border-block-start: 0; border-inline-end: 0; }
+.walkthrough-tip[data-side="left"] { left: auto; right: -8px; border-block-end: 0; border-inline-start: 0; }
+.walkthrough-tip[data-side="below"] { top: -8px; border-block-end: 0; border-inline-end: 0; }
+.walkthrough-tip[data-side="above"] { top: auto; bottom: -8px; border-block-start: 0; border-inline-start: 0; }
+.walkthrough-tip:not([data-side]) { display: none; }
+@keyframes walkthrough-comes { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) { :is(.walkthrough-ring, .walkthrough-box)[data-placed] { animation: walkthrough-comes 160ms ease-out; } }
 /* What its person does first stands on it, and once. */
-.thread:has(.message-empty:not([hidden]) > .first) > .tools { display: none; }
-.thread:has(.message-empty:not([hidden]) > .first) .composer { margin-block-end: var(--space-3); }
+.thread[data-first] > .tools { display: none; }
+.thread[data-first] .composer { margin-block-end: var(--space-3); }
 .first h2 { margin: 0; color: var(--ink-primary); font: var(--weight-bold) 24px/1.3 var(--font-display); letter-spacing: var(--display-spacing); }
 .first { display: grid; gap: var(--space-5); justify-items: center; max-width: 24rem; }
 .first > section:not([hidden]) { display: grid; gap: var(--space-2); justify-self: stretch; justify-items: center; }
@@ -1061,11 +1100,54 @@ select + .filled { margin-block-start: var(--space-2); }
 .manage .form-panel { inset-block-start: calc(100% + 2px); inset-inline-end: var(--space-2); width: min(20rem, 100% - 2 * var(--space-2)); margin: 0; }
 .source, .log { width: 100%; font: 13px/1.5 var(--font-mono); }
 .log { max-height: 24rem; }
-/* Each block of a long log is laid out by itself, and the others stay as they are. */
-.log > span { display: block; }
 /* What takes a reader back to the end of it stands over its lower edge, as long as they are not there. */
-.written { position: relative; }
+.following { position: relative; min-width: 0; }
 .to-end { position: absolute; inset-block-end: var(--space-4); inset-inline-end: var(--space-4); background: var(--surface-raised); box-shadow: var(--overlay-shadow); }
+/* A program's terminal. Its screen is as large as there is room, and every letter has the one width: a line that the
+ * program wrote past the edge is one line here too, broken where its screen breaks it. What a program colours is drawn
+ * in the page's own inks, which can be read on this ground in either light. */
+.terminal-view { display: grid; gap: var(--space-2); min-width: 0; }
+.typing { position: relative; min-width: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--surface-canvas); }
+.typing:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.terminal-view.over .typing { background: var(--surface-inset); }
+.screen { position: relative; height: clamp(14rem, 60dvh, 34rem); margin: 0; padding: 0; overflow: hidden auto; scrollbar-gutter: stable; border-radius: 0; background: none; color: var(--ink-primary); font: 13px/1.4 var(--font-mono); font-variant-ligatures: none; }
+.screen:focus { outline: none; }
+.screen .lines { white-space: break-spaces; word-break: break-all; line-break: anywhere; direction: ltr; unicode-bidi: bidi-override; }
+/* The last row is there when it is empty, too. */
+.screen .lines > :last-child::after { content: "\200b"; }
+.screen .probe { position: absolute; visibility: hidden; white-space: pre; }
+.screen :is(.narrow, .wide) { display: inline-flex; justify-content: center; max-width: none; height: 1.4em; overflow: visible; white-space: nowrap; vertical-align: bottom; }
+.screen .narrow { width: 1ch; }
+.screen .wide { width: 2ch; }
+.screen .muted { color: var(--ink-muted); }
+.screen .red { color: var(--status-bad); }
+.screen .yellow { color: var(--status-warn); }
+.screen .green { color: var(--status-good); }
+.screen :is(.cyan, .blue) { color: var(--status-info); }
+.screen .magenta { color: var(--wait-accent); }
+.screen .bold { font-weight: 700; }
+.screen .italic { font-style: italic; }
+.screen .underline { text-decoration: underline; }
+.screen .struck { text-decoration: line-through; }
+.screen .underline.struck { text-decoration: underline line-through; }
+.screen .address { border-radius: 2px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.screen .address:hover { background: var(--surface-overlay); }
+.screen .marked { background: var(--surface-overlay); }
+.screen .turned { background: var(--ink-primary); color: var(--surface-canvas); }
+.screen .caret { box-shadow: inset 0 0 0 1px var(--ink-muted); }
+.typing:has(.types:focus) .caret { box-shadow: none; background: var(--ink-primary); color: var(--surface-canvas); }
+/* The field that is typed into lies where the next letter goes: a way of writing opens its window there. A phone enlarges the page for letters any smaller. */
+.types { position: absolute; z-index: 1; width: 1ch; height: 1.4em; min-height: 0; margin: var(--space-2) var(--space-3); padding: 0; overflow: hidden; resize: none; border: 0; outline: none; opacity: 0; font: 16px/1 var(--font-mono); pointer-events: none; }
+.terminal-view > .acts { justify-content: space-between; }
+.leaves { margin: 0; }
+/* The keys stand there for whoever may have none at hand. */
+.keys { display: none; }
+@media (any-pointer: coarse) { .keys { display: flex; } }
+@media (hover: none) and (pointer: coarse) { .leaves { display: none; } }
+.pasting:empty, .terminal-view > p:empty { display: none; }
+.pasting { display: grid; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-inset); }
+.pasting > * { margin: 0; }
+.pasting pre { max-height: 12rem; background: var(--surface-canvas); }
 .markdown { max-width: 64ch; min-width: 0; overflow-wrap: anywhere; }
 .markdown > * + * { margin-block-start: var(--space-3); }
 /* A page's head stands over what is brought into view. */
@@ -1073,6 +1155,61 @@ select + .filled { margin-block-start: var(--space-2); }
 .file-preview img { display: block; border: 1px solid var(--border-default); }
 .file-preview pre { max-height: 24rem; }
 .back-link { justify-self: start; font-size: 13px; color: var(--ink-secondary); }
+
+/* What a person is led through, a step under the other: its number, which becomes a mark, on a line that leads on to the next. */
+.parts { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-8); min-width: 0; }
+.parts > :empty { display: none; }
+.steps[hidden] { display: none; }
+.parts:not(:has(> :not([hidden]))) { display: none; }
+.steps { display: grid; margin: 0; padding: 0; list-style: none; }
+.step { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 0 var(--space-3); padding-block-end: var(--space-6); }
+.step:last-child { padding-block-end: 0; }
+.step:focus-visible { outline: 0; }
+.step:focus-visible > .step-mark { outline: 2px solid var(--accent); outline-offset: 2px; }
+.step:not(:last-child)::before { content: ""; position: absolute; inset: 32px auto 4px 13px; width: 2px; border-radius: 1px; background: var(--border-default); }
+.step-mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--action-bg); color: var(--action-ink); font-size: 14px; font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; }
+.step[data-stands="done"] > .step-mark { background: var(--status-good-soft); color: var(--status-good); }
+.step[data-stands="later"] > .step-mark { background: var(--surface-inset); color: var(--ink-muted); }
+.step[data-stands="later"] :is(h2, h3) { color: var(--ink-muted); }
+.step-body { display: grid; align-content: start; gap: var(--space-2); min-width: 0; }
+.step-body > p { margin: 0; }
+.step-body > .acts:empty { display: none; }
+.step-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); min-height: 28px; padding-block-start: 3px; }
+.step-head > .quiet { font-size: 13px; }
+.page-actions > [role="status"] { align-self: center; }
+.choice { display: grid; grid-template-columns: repeat(2, minmax(0, 15rem)) auto; align-items: end; gap: var(--space-3); }
+.choice[hidden] { display: none; }
+.choice label { display: grid; gap: var(--space-1); color: var(--ink-secondary); font-weight: var(--weight-medium); }
+.choice button { justify-self: start; }
+/* A reagent of one's own has a row to itself, under the choice that asks for it. */
+.choice-reagent { display: grid; grid-column: 1 / -1; gap: var(--space-1); color: var(--ink-secondary); font-weight: var(--weight-medium); }
+.choosing { display: grid; gap: var(--space-2); }
+.choosing[hidden] { display: none; }
+.connects, .connects > .rows + .rows { border-block-start: 1px solid var(--border-subtle); }
+.advanced > summary::after { content: ""; align-self: center; width: 6px; height: 6px; margin: -3px 0 0 1px; border: solid currentColor; border-width: 0 1px 1px 0; rotate: 45deg; }
+.advanced[open] > summary::after { margin-block-start: 3px; rotate: 225deg; }
+.advanced > summary { display: flex; align-items: center; gap: var(--space-2); width: fit-content; min-height: 32px; color: var(--ink-secondary); font-weight: var(--weight-medium); cursor: pointer; list-style: none; }
+.advanced[open] { display: grid; gap: var(--space-3); }
+.next-step:empty { display: none; }
+
+/* A window over the page, for what is done a step at a time. */
+.window { width: min(36rem, 100vw - 2 * var(--space-4)); max-height: calc(100dvh - 2 * var(--space-4)); padding: 0; overflow: hidden; border: 1px solid var(--border-default); border-radius: var(--radius-2xl); background: var(--surface-raised); color: var(--ink-primary); box-shadow: var(--overlay-shadow); }
+.window[open] { display: flex; flex-direction: column; }
+.window::backdrop { background: var(--surface-scrim); }
+.window:has(.terminal-view) { width: min(52rem, 100vw - 2 * var(--space-4)); }
+.window > header { display: grid; gap: var(--space-1); padding: var(--space-5) var(--space-6) var(--space-4); border-block-end: 1px solid var(--border-subtle); }
+.window > header h2 { font-size: 18px; }
+.window > header p, .window > footer p, .window-asks p { margin: 0; }
+.window .step-head { justify-content: space-between; }
+.window-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); min-height: 0; padding: var(--space-5) var(--space-6); overflow: auto; }
+.window-body[hidden] { display: none; }
+.window-asks { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--status-good-soft); }
+.window-asks[hidden] { display: none; }
+.window-asks > p { font-weight: var(--weight-semibold); }
+.window > footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-6); border-block-start: 1px solid var(--border-subtle); }
+.window > footer > p { margin-inline-end: auto; font-size: 13px; }
+.session { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; }
+button.link:disabled { background: transparent; color: var(--ink-muted); text-decoration: none; }
 
 .settings { display: grid; grid-template-columns: 190px minmax(0, 1fr); min-height: 100%; }
 .settings > .sheet { border-inline-start: 1px solid var(--border-default); }
@@ -1095,8 +1232,9 @@ select + .filled { margin-block-start: var(--space-2); }
 .sections button { width: 100%; padding-inline: var(--space-2); }
 /* Beside a page all of them are in sight on a small laptop. */
 @media (min-width: 720px) {
-  .sections { gap: var(--space-3); }
+  .sections { gap: var(--space-2); }
   .section-group { gap: 2px; }
+  .sections button { min-height: 34px; padding-block: 0; }
 }
 .sections .secures { border-color: var(--border-default); background: var(--surface-raised); font-weight: var(--weight-semibold); }
 .secures > span { flex: 1; min-width: 0; text-align: start; }
@@ -1529,6 +1667,11 @@ select + .filled { margin-block-start: var(--space-2); }
   .setting-panels { grid-template-columns: minmax(0, 1fr); }
   .what { flex-basis: 9rem; }
   .row button { min-height: 44px; }
+  .choice { grid-template-columns: minmax(0, 1fr); }
+  /* In a hand a window rises from the foot, as wide as the screen. */
+  .window, .window:has(.terminal-view) { width: 100%; max-width: 100%; margin-block-end: 0; border-width: 1px 0 0; border-radius: var(--radius-2xl) var(--radius-2xl) 0 0; }
+  .window > header, .window-body, .window > footer { padding-inline: var(--page-gutter); }
+  .window button { min-height: 44px; }
   .settings { display: flex; flex-direction: column; }
   .settings > .sheet { display: contents; }
   .settings :is(h1, .help, .sheet > .handed) { order: -2; }

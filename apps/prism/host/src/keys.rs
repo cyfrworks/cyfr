@@ -350,17 +350,22 @@ pub trait Holder: Send + Sync {
     /// Puts the pending key, which the account's log lists, in the place of
     /// the device's own.
     fn adopt(&self) -> Result<(), HolderError>;
-    /// Destroys the pending key, and never the device's own.
+    /// Destroys the pending key, and never the device's own. It is pending no
+    /// more, whether or not that can be done by now.
     fn destroy_pending(&self) -> Result<(), HolderError>;
     /// Destroys the device's own key, for its person who has the account
     /// forgotten here. One that cannot be destroyed is the device's still, to
     /// be destroyed again.
     fn destroy_device(&self) -> Result<(), HolderError>;
     /// Has the device be without its own key, whether or not that can be
-    /// destroyed. Only its account's log listing it no more is a reason to.
+    /// destroyed by now. Only that it is of use to nobody is a reason to: its account's
+    /// log lists it no more, or it does not open and its person has all removed.
     fn disown_device(&self) {
         let _ = self.destroy_device();
     }
+    /// Destroys what is left of keys that were let go while what keeps them was
+    /// locked, as far as it is open now. A store that is never locked has none.
+    fn clears(&self) {}
     /// Has the system's own window ask the person to open what keeps the key,
     /// where that is locked apart from the device
     /// (`lock::DeviceState::KeyLocked`). It waits for nobody.

@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { ME } from "../kernel/test/stub-roster.ts";
 import { browser, click, proof } from "./browser.mjs";
-import { APP, FORM, GUARD_MS, person, shut } from "./person.mjs";
+import { APP, FORM, person, shut } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 const pictures = process.argv[2];
@@ -136,7 +136,7 @@ await proof(async (keep) => {
   await press("Security", ".sections button:first-child");
   await page.waitFor(KERNEL, "the host's page", (selector) => document.querySelector(selector)?.textContent === "Security", FORM);
   assert.equal(await page.call(APP, () => [...document.querySelectorAll(".sections button")].every((made) => made.querySelector("svg")?.getBoundingClientRect().width > 0)), true);
-  await page.call(KERNEL, shut, GUARD_MS);
+  await page.call(KERNEL, shut);
   await page.waitFor(APP, "the keyboard back at what was pressed", () => document.hasFocus() && document.activeElement.textContent === "Security");
   await page.resize(1024, 700);
   assert.deepEqual(await page.call(APP, () => {
@@ -202,7 +202,7 @@ await proof(async (keep) => {
   for (const [size, width, height] of SIZES) {
     await begun.resize(width, height);
     await sleep(100);
-    assert.deepEqual(await begun.call(APP, greets), { buttons: ["Add a key", "Open Your Aqua"], whole: true, still: true }, size);
+    assert.deepEqual(await begun.call(APP, greets), { buttons: ["Set up your Aqua"], whole: true, still: true }, size);
     assert.deepEqual(await begun.call(APP, small), [], size);
     await shoot(`welcome-${size}`, begun);
   }

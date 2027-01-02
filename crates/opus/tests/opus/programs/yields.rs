@@ -22,9 +22,8 @@ use crate::support::stops;
 /// How many places one person has here, and the home.
 const PLACES: u8 = 3;
 
-const NO_PLACE: &str =
-    "The session has ended. Too many programs that use a credential are open. Close one first.";
-const MADE_ROOM: &str = "It was ended to make room for other work.";
+const NO_PLACE: &str = "Too many programs that use a credential are open. Close one first.";
+const MADE_ROOM: &str = "It was closed to make room for other work.";
 
 /// The same thread's next turn, on the session its brain has.
 fn again(n: u8) -> BrainStart {

@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -24,19 +25,17 @@ var flagNoInteractive bool
 
 var rootCmd = &cobra.Command{
 	Use:   "cyfr",
-	Short: "CYFR on this computer: set it up, start it, reach it, and keep it",
-	Long: `cyfr sets a CYFR up on this computer and looks after it: it starts and stops
-it, updates it, takes a snapshot of it and puts one back, and says how it is
-reached. What a person does in their CYFR they do in the CYFR app or in a
-browser.
+	Short: "Set up CYFR on this computer, start it, reach it and keep it up to date",
+	Long: `The cyfr command sets up a CYFR on this computer and looks after it: it starts,
+stops and updates it, makes and restores backups, and says how it is reached.
+To use your CYFR, open it in the CYFR app or in a browser.
 
 Exit status: 0 on success; 1 on a failure; 3 when cyfr up, update,
-restore or access started CYFR on this machine only, because
-the tailnet machine is not ready to serve it (not the one .env names, not
-joined, or HTTPS off; the message says what to do); 4 when cyfr up or
-restore started CYFR and its Locus did not come up as a whole, so that
-nothing, or not everything, can run in it (the message says which, and why);
-130 when interrupted at a prompt.`,
+restore or access started CYFR and Tailscale does not serve it, because the
+tailnet machine is not ready (the message says what to do); 4 when cyfr up or
+restore started CYFR but the part of it that runs reagents and programs is not
+fully up (the message says what is missing, and why); 130 when interrupted at
+a question.`,
 	// Commands report failures by returning an error (Execute prints it as
 	// "Error: …" on stderr); a failure is not a usage mistake, so no help
 	// text dump rides along. Errors are printed by Execute rather than by
@@ -107,8 +106,8 @@ const (
 // ExitStatus is the exit status a command's failure ends the process with:
 // 130 for the person's own Ctrl-C at a prompt, the status the shell
 // reserves for it (128+SIGINT), which Execute prints nothing for; 3 for a
-// start that left the home running on this machine only (its tailnet
-// machine is not ready to serve it), which must read neither as a success
+// start that left the home running with no Tailscale to serve it (its tailnet
+// machine is not ready), which must read neither as a success
 // nor as a start that failed; 4 for one that left CYFR open with its Locus
 // not up as a whole (withoutLocus); the status of the updated cyfr a `cyfr
 // update` ran as a child to finish (handedOver), which printed its own
@@ -144,7 +143,7 @@ func (i interruption) Unwrap() []error { return []error{i.err, prompt.ErrAborted
 var errQuestionInterrupted = errors.New("Interrupted; nothing was written.")
 
 // Main is the cyfr process: Ctrl-C, SIGTERM and SIGHUP (the terminal
-// closed) cancel the context every command runs under, so a command
+// closed) cancel the context every command runs under (signalled), so a command
 // unwinds through its own cleanup, a waiting tailnet join cancelled and the
 // lock released, rather than die with them; it answers the status the
 // process exits with (Run).
@@ -160,9 +159,53 @@ func Main() int {
 		rootCmd.SetArgs(args)
 	}
 	groupRunning = continued
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, stop := signalled()
 	defer stop()
 	return Run(ctx)
+}
+
+// takesCtrlC, while it is set, is asked of each Ctrl-C whether it took it: one it did
+// take, as an answer (untilCtrlC), or as another process's that got it too
+// (continueWithGroup), does not end the command.
+var takesCtrlC atomic.Pointer[func() bool]
+
+// signalled is the context of the cyfr process, which Ctrl-C, SIGTERM and SIGHUP end,
+// but for a Ctrl-C that is taken (takesCtrlC), with what lets go of them.
+func signalled() (context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	signals := make(chan os.Signal, 8)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	go func() {
+		for {
+			select {
+			case s := <-signals:
+				if takes := takesCtrlC.Load(); s != os.Interrupt || takes == nil || !(*takes)() {
+					cancel()
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return ctx, func() {
+		signal.Stop(signals)
+		cancel()
+	}
+}
+
+// untilCtrlC has the next Ctrl-C call pressed in place of ending the command, until
+// done: one alone, and another ends the command as ever.
+func untilCtrlC(pressed func()) (done func()) {
+	var was atomic.Bool
+	takes := func() bool {
+		if was.Swap(true) {
+			return false
+		}
+		pressed()
+		return true
+	}
+	takesCtrlC.Store(&takes)
+	return func() { takesCtrlC.CompareAndSwap(&takes, nil) }
 }
 
 // Run is the command line executed under ctx, answered as the status the

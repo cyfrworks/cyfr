@@ -12,13 +12,14 @@
 use std::fs;
 use std::io::{Error as IoError, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "linux"))]
 use std::process::{Command, ExitStatus};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use prism_host::update::{
-    Installs, Listing, MAX_MANIFEST_BYTES, MAX_PAGE_BYTES, MAX_UPDATE_BYTES, NotUpdated, Update,
-    command, manifest,
+    Installs, Listing, MAX_MANIFEST_BYTES, MAX_PAGE_BYTES, MAX_UPDATE_BYTES, NotUpdated, SAYS,
+    Update, command, manifest,
 };
 use prism_platform::own;
 use reqwest::Client;
@@ -36,7 +37,7 @@ const UPDATE_WITHIN: Duration = Duration::from_mins(30);
 
 /// Who installs the app here. None where nobody could say that a newer one is
 /// CYFR's, since this program was built without a key to know an update by
-/// (`package/tauri.sh`), or on a system the app is not packed for.
+/// (`package/tauri.sh`), or on Linux where no package of ours brought it.
 pub(crate) fn installs(context: &tauri::Context) -> Option<Installs> {
     if !context.config().plugins.0.contains_key("updater") {
         return None;
@@ -44,12 +45,8 @@ pub(crate) fn installs(context: &tauri::Context) -> Option<Installs> {
     if !cfg!(target_os = "linux") {
         return Some(Installs::App);
     }
-    let by = [
-        ("/usr/bin/apt", Installs::Apt),
-        ("/usr/bin/dnf", Installs::Dnf),
-    ];
-    let there = by.into_iter().find(|(at, _)| Path::new(at).exists());
-    there.map(|(_, by)| by)
+    let said = fs::read_to_string(SAYS).ok()?;
+    Installs::by_package(&said)
 }
 
 /// Looks for a newer release now, and then once a day.
@@ -64,8 +61,13 @@ pub(crate) fn watch(app: AppHandle, by: Installs) {
         // Only what the look at the start finds is asked about by itself.
         let mut at_start = true;
         loop {
+            let newest = offered(by).await;
+            #[cfg(windows)]
+            if at_start {
+                clears_installers(&app);
+            }
             // The next look may tell more than one that did not come through.
-            if let Some(version) = offered(by).await {
+            if let Some(version) = newest {
                 app.state::<Shell>()
                     .with(|homes, now| homes.newer(version, at_start, now));
             }
@@ -157,6 +159,8 @@ impl Updates {
 /// where they are to have the system do it.
 async fn become_it(app: &AppHandle, version: &Version) -> Result<bool, NotUpdated> {
     let by = *app.state::<Installs>();
+    #[cfg(target_os = "macos")]
+    let newer = beside(app)?;
     let client = client().ok_or(NotUpdated::NotFetched)?;
     let said = manifest(version);
     let said = fetch(&client, &said, MAX_MANIFEST_BYTES, WORDS_WITHIN).await;
@@ -171,16 +175,8 @@ async fn become_it(app: &AppHandle, version: &Version) -> Result<bool, NotUpdate
         eprintln!("the update was not taken: {why}");
         NotUpdated::NotOurs
     };
-    let address = update.address.parse().map_err(|_| NotUpdated::NotOurs)?;
-    let updater = app
-        .updater_builder()
-        .endpoints(vec![address])
-        .map_err(not_ours)?
-        // Which one it becomes is decided already.
-        .version_comparator(|_, _| true)
-        .build();
-    let restored = updater.and_then(|it| it.restore_update(update.announced.clone()));
-    let verified = restored.map_err(not_ours)?.ok_or(NotUpdated::NotOurs)?;
+    let verified = known(app, &update, None).map_err(not_ours)?;
+    let verified = verified.ok_or(NotUpdated::NotOurs)?;
     verified.verify(&bytes).map_err(not_ours)?;
     if !update.is_ours() {
         return Err(NotUpdated::NotOurs);
@@ -200,21 +196,130 @@ async fn become_it(app: &AppHandle, version: &Version) -> Result<bool, NotUpdate
         acts
     });
     if goes_on {
+        #[cfg(target_os = "macos")]
+        exchanged(app, &update, bytes, &newer)?;
+        // The installer opens the newer app, which is before them by their press here.
+        #[cfg(windows)]
+        prism_platform::hands_on_front();
+        #[cfg(not(target_os = "macos"))]
         verified.install(bytes).map_err(not_installed)?;
     }
     Ok(goes_on)
 }
 
+/// The update as the framework has it, for the app that is at `place`, or for
+/// this one.
+fn known(
+    app: &AppHandle,
+    update: &Update,
+    place: Option<&Path>,
+) -> Result<Option<tauri_plugin_updater::Update>, Error> {
+    let mut builder = app
+        .updater_builder()
+        .endpoints(vec![update.address.parse()?])?
+        // Which one it becomes is decided already.
+        .version_comparator(|_, _| true);
+    if let Some(place) = place {
+        builder = builder.executable_path(place);
+    }
+    builder.build()?.restore_update(update.announced.clone())
+}
+
+/// This app, as a Mac has it: a folder, with this program in its
+/// `Contents/MacOS`.
+#[cfg(not(target_os = "linux"))]
+fn bundle() -> Option<PathBuf> {
+    let own = std::env::current_exe().ok()?;
+    own.ancestors().nth(3).map(Path::to_owned)
+}
+
+/// Where the newer app is laid before it takes this one's place, in this
+/// person's folder. Not where the two could not change places in one step:
+/// on another disk, on one that cannot, or where the app is somebody else's to
+/// change.
+#[cfg(target_os = "macos")]
+fn beside(app: &AppHandle) -> Result<PathBuf, NotUpdated> {
+    let folder = emptied(app).map_err(not_kept)?;
+    let can = bundle().is_some_and(|it| prism_platform::exchanges(&it, &folder));
+    let newer = folder.join("CYFR.app");
+    can.then_some(newer).ok_or(NotUpdated::NotHere)
+}
+
+/// Lays the newer app at `newer`, whole, on the disk and looked through, and has
+/// the two change places in one step. So whatever cuts it off, the power too,
+/// leaves one or the other. What stays at `newer` is this app then, which goes as
+/// the newer one starts.
+#[cfg(target_os = "macos")]
+fn exchanged(
+    app: &AppHandle,
+    update: &Update,
+    bytes: Vec<u8>,
+    newer: &Path,
+) -> Result<(), NotUpdated> {
+    let bundle = bundle().ok_or(NotUpdated::NotInstalled)?;
+    fs::create_dir(newer).map_err(not_kept)?;
+    let place = newer.join("Contents/MacOS/prism");
+    let known = known(app, update, Some(&place)).map_err(not_installed)?;
+    let known = known.ok_or(NotUpdated::NotInstalled)?;
+    known.install(bytes).map_err(not_installed)?;
+    flushed(newer).map_err(not_kept)?;
+    let mut codesign = Command::new("/usr/bin/codesign");
+    let looks = codesign
+        .args(["--verify", "--deep", "--strict"])
+        .arg(newer)
+        .status();
+    if !looks.is_ok_and(|it| it.success()) {
+        eprintln!("the newer app is not whole");
+        return Err(NotUpdated::NotInstalled);
+    }
+    prism_platform::exchange(newer, &bundle).map_err(not_kept)?;
+    // So the system looks at its icon and its links again.
+    let _ = Command::new("/usr/bin/touch").arg(&bundle).status();
+    Ok(())
+}
+
+/// Returns once all that is in `at` is on the disk, and it too.
+#[cfg(target_os = "macos")]
+fn flushed(at: &Path) -> std::io::Result<()> {
+    if fs::symlink_metadata(at)?.is_dir() {
+        for it in fs::read_dir(at)? {
+            flushed(&it?.path())?;
+        }
+    }
+    fs::File::open(at)?.sync_all()
+}
+
+/// Takes away the installers of the updates before, which the framework leaves where
+/// the system has what is for a while (`make_temp_dir` of its updater). Where one still
+/// runs, as it has just opened this app, its folder goes the next time.
+#[cfg(windows)]
+fn clears_installers(app: &AppHandle) {
+    let begins = format!("{}-", app.package_info().name);
+    for it in fs::read_dir(std::env::temp_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = it.file_name();
+        let is_one = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(&begins))
+            .is_some_and(|rest| rest.contains("-updater-"));
+        if is_one {
+            let _ = fs::remove_dir_all(it.path());
+        }
+    }
+}
+
 /// Begins the program that is in this one's place now, as this one ends. Only a
-/// Mac comes here: on Windows the installer does it, and on Linux its person.
+/// Mac comes here: on Windows the installer does it, and on Linux the next start
+/// (`crate::replaced`).
 ///
 /// It comes before them, who have just asked for it. The framework's own way to
 /// start again has it begin behind whatever else is open.
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn begins() {
-    let own = std::env::current_exe().unwrap_or_default();
-    // It is the bundle that the system opens, and this lies in its
-    // `Contents/MacOS`.
-    let Some(bundle) = own.ancestors().nth(3) else {
+    let Some(bundle) = bundle() else {
         return;
     };
     let opened = Command::new("/usr/bin/open").arg("-n").arg(bundle).status();
@@ -223,21 +328,27 @@ pub(crate) fn begins() {
     }
 }
 
-/// Where a package lies that the system is to install. It is this person's
+/// Where a package lies that the system is to install, and on a Mac the newer app
+/// until it takes this one's place. It is this person's
 /// folder, so that whoever could change what is in it is them already.
 fn folder(app: &AppHandle) -> Option<PathBuf> {
     let own = app.path().app_local_data_dir().ok()?;
     Some(own.join("update"))
 }
 
-/// Keeps a verified package for the system, and says where.
-fn keep(app: &AppHandle, file: &str, bytes: &[u8]) -> std::io::Result<String> {
+/// That folder, with nothing in it.
+fn emptied(app: &AppHandle) -> std::io::Result<PathBuf> {
     let folder = folder(app).ok_or(ErrorKind::NotFound)?;
     match fs::remove_dir_all(&folder) {
         Err(why) if why.kind() != ErrorKind::NotFound => return Err(why),
         _ => own::folder(&folder)?,
     }
-    let at = folder.join(file);
+    Ok(folder)
+}
+
+/// Keeps a verified package for the system, and says where.
+fn keep(app: &AppHandle, file: &str, bytes: &[u8]) -> std::io::Result<String> {
+    let at = emptied(app)?.join(file);
     own::file(&at)?.write_all(bytes)?;
     Ok(at.to_str().ok_or(ErrorKind::InvalidFilename)?.to_owned())
 }
@@ -254,7 +365,6 @@ fn not_kept(why: IoError) -> NotUpdated {
 fn not_installed(why: Error) -> NotUpdated {
     eprintln!("the update was not installed: {why}");
     match why {
-        Error::PreviousAppNotRestored(at) => NotUpdated::Moved(at),
         Error::Io(why) if why.kind() == ErrorKind::StorageFull => NotUpdated::NoRoom,
         _ => NotUpdated::NotInstalled,
     }

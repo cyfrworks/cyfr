@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { browser, click, proof, says } from "./browser.mjs";
-import { APP, CARD, GUARD_MS, person, say } from "./person.mjs";
+import { APP, CARD, person, say } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 const CARD_TITLE = "Send your OpenAI key?";
@@ -65,7 +65,7 @@ await proof(async (keep) => {
   const NAME = `${new URL(home.origin).host}, your CYFRs`;
   const page = keep(await browser({ flags: ["--enable-unsafe-swiftshader"] }));
   await page.devtools("Page.addScriptToEvaluateOnNewDocument", { source: `if (top === self) (${barless})();` });
-  const { sign } = person(page, KERNEL);
+  const { sign, pressOnceFree } = person(page, KERNEL);
   const shoot = async (name, of = page) => {
     if (!pictures) return;
     for (const scheme of ["light", "dark"]) {
@@ -112,13 +112,12 @@ await proof(async (keep) => {
   /** Presses a key of the application's with the keyboard on it, as a press leaves it, and says yes to the host. */
   const opens = async (label) => {
     await page.call(APP, (label) => {
-      const key = [...document.querySelectorAll("button")].find((made) => (made.getAttribute("aria-label") ?? made.textContent) === label);
+      const key = [...document.querySelectorAll("button")].find((made) => (made.getAttribute("aria-label") ?? (made.textContent || made.title)) === label);
       key.focus();
       key.click();
     }, label);
     await asks(true);
-    await sleep(GUARD_MS + 50);
-    await page.call(KERNEL, click, "header aside button", "Choose");
+    await pressOnceFree("header aside button", "Choose");
     await page.waitFor(KERNEL, "the window of files", () => document.querySelector("body > input[type=file]") !== null);
   };
   /** The files `paths` are chosen in the system's window, or it is put away. */
@@ -151,7 +150,7 @@ await proof(async (keep) => {
   assert.deepEqual(await box(), { value: "See my expenses too.", caret: 19, typed: true }, "and so after the window was put away");
   // The host's own question is put away with its Cancel: the same.
   await page.call(APP, () => {
-    const key = document.querySelector('.composer button[aria-label="Attach files"]');
+    const key = document.querySelector('.composer button[title="Attach files"]');
     key.focus();
     key.click();
   });
@@ -172,8 +171,7 @@ await proof(async (keep) => {
   const before = await page.call(APP, rail);
   await page.call(APP, say, "What is the weather?");
   await page.waitFor(KERNEL, "the card", says, CARD, CARD_TITLE);
-  await sleep(GUARD_MS);
-  await page.call(KERNEL, click, "dialog.system button", "Later");
+  await pressOnceFree("dialog.system button", "Later");
   await page.waitFor(APP, "the card that waits", () => document.querySelector(".host-waits")?.checkVisibility());
   assert.equal(await page.call(APP, rail), before, "no page's button moves as a card comes to wait");
   for (const [width, height] of SIZES) {
@@ -189,13 +187,11 @@ await proof(async (keep) => {
     waits.click();
   });
   await page.waitFor(KERNEL, "the card, asked again", says, CARD, CARD_TITLE);
-  await sleep(GUARD_MS + 100);
-  await page.call(KERNEL, click, "dialog.system button", "Later");
+  await pressOnceFree("dialog.system button", "Later");
   await page.waitFor(APP, "the keyboard back at what was pressed", () => document.activeElement === document.querySelector(".host-waits"));
   await page.call(APP, () => document.querySelector(".host-waits").click());
   await page.waitFor(KERNEL, "the card, once more", says, CARD, CARD_TITLE);
-  await sleep(GUARD_MS + 100);
-  await page.call(KERNEL, click, "dialog.system button", "Deny");
+  await pressOnceFree("dialog.system button", "Deny");
   await page.waitFor(APP, "no card waiting", () => !document.querySelector(".host-waits").checkVisibility());
   await page.waitFor(APP, "the page to have the keyboard", () => document.activeElement === document.querySelector("main.page"));
   step("a card that was set aside is counted in the strip, moves none of the pages' buttons, and is asked again from there, and the page has the keyboard once it was answered");
@@ -215,26 +211,28 @@ await proof(async (keep) => {
   assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".cv-world-failed button")].filter((made) => made.checkVisibility()).map((made) => made.textContent)), ["Try 3D again", "Open in your browser", "Back to Studio"]);
   await page.call(APP, click, ".cv-world-failed button", "Open in your browser");
   const { host: its } = new URL(home.origin);
-  await page.waitFor(KERNEL, "the host's question", (host) => document.querySelector("header aside").textContent.includes(`Open ${host} in a new tab?`), its);
+  await page.waitFor(KERNEL, "the host's question", (host) => !document.querySelector("header aside").hidden && document.querySelector("header aside").textContent.includes(`Open ${host} in a new tab?`), its);
   await page.call(KERNEL, click, "header aside button", "Cancel");
   step("what is drawn too slowly here is opened in the person's browser from where it stands");
 
-  // ── nothing was said yet, and its Aqua has no key ─────────
-  const LENT = "It has no key for api.openai.com, where its model is asked. “Studio’s model”, which @bob shares with you, is for models.studio.test. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
+  // ── nothing was said yet, and nobody is its Aqua, or its Aqua has no key ─
+  const LENT = "There is no key for api.openai.com, the address of the model. “Studio’s model”, which @bob shares with you, is for models.studio.test. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
   /** What stands first in the CYFR at `host`, to each. */
   const FIRST = (host) => ({
-    runs: ["Welcome, @me.", "A secure alchemy lab for your circle — human and agent", "Add a model key so your Aqua can reply, or choose another model under Your Aqua.", ["Add a key", "Open Your Aqua"]],
-    guest: ["Welcome, @me.", `This is ${host}. @bob invited you.`, "Your Aqua needs a model key to reply. Ask @bob for one, or add your own.", ["Ask @bob for one", "Add a key"]],
-    lent: ["Welcome, @me.", `This is ${host}. @bob invited you.`, `${LENT} Then write below.`, ["Add a key", "Open Your Aqua"]],
+    runs: ["Welcome, @me.", "A secure alchemy lab for your circle — human and agent", "Connect a program or an API key so your Aqua can reply. OpenCode is free and needs no account.", ["Set up your Aqua"]],
+    guest: ["Welcome, @me.", `This is ${host}. @bob invited you.`, "Your Aqua needs a program or an API key to reply. Use OpenCode for free with no account, or ask @bob for a key.", ["Ask @bob for one", "Set up your Aqua"]],
+    lent: ["Welcome, @me.", `This is ${host}. @bob invited you.`, `${LENT} Then write below.`, ["Set up your Aqua"]],
   });
+  /** What was said waits where nobody is the Aqua, and is not answered where the one who is has no key. */
+  const KEPT = "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.";
   const UNANSWERED = {
-    runs: ["Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again.", "Add a credential"],
-    guest: ["Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again.", "Add a credential"],
-    lent: [`Your Aqua could not answer. ${LENT} Then ask again.`, "Open Your Aqua"],
+    runs: [KEPT, "Set up your Aqua"],
+    guest: [KEPT, "Set up your Aqua"],
+    lent: [`Ada couldn’t answer. ${LENT} Then ask again.`, "Open Your Aqua"],
   };
-  /** A CYFR in which nothing was said yet and no key is there, as `who` meets it: what stands first, and what the first thing they say comes to. */
+  /** A CYFR in which nothing was said yet, as `who` meets it: what stands first, and what the first thing they say comes to. Nobody is the Aqua of who runs it and of a guest. Whoever was lent a key has one, which has no key where its model is asked. */
   const keyless = async (who) => {
-    const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), unused: true, guest: who !== "runs", lent: who === "lent" }));
+    const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), unused: true, ...(who === "lent" && { crew: ["ada"], keyless: true, lent: true }), guest: who !== "runs" }));
     const at = keep(await browser({ flags: ["--enable-unsafe-swiftshader"] }));
     await at.devtools("Page.addScriptToEvaluateOnNewDocument", { source: `if (top === self) (${barless})();` });
     await at.resize(1440, 900);
@@ -259,24 +257,26 @@ await proof(async (keep) => {
       await shoot(`first-${who}-${width}x${height}`, at);
     }
     await at.call(APP, say, "Hello, where do I find Mira?");
-    const turn = () => {
-      const told = document.querySelector(".turn");
+    // What waits stands in the thread, and what was not answered is said of its turn.
+    const turn = (of) => {
+      const told = document.querySelector(of);
       const keys = [...(told?.querySelectorAll("button") ?? [])].map((made) => made.textContent);
       return told?.checkVisibility() && keys.length > 0 ? [keys.reduce((said, key) => said.replace(key, ""), told.textContent), keys] : undefined;
     };
-    await at.waitFor(APP, "why it did not answer", turn);
+    const told = who === "lent" ? ".turn" : ".said > li.waits:last-child";
+    await at.waitFor(APP, "why it didn’t answer", turn, told);
     const [says, way] = UNANSWERED[who];
-    assert.deepEqual(await at.call(APP, turn), [says, [way]], who);
+    assert.deepEqual(await at.call(APP, turn, told), [says, [way]], who);
     await shoot(`unanswered-${who}`, at);
     assert.deepEqual(at.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   };
   await keyless("runs");
-  step("whoever runs the CYFR is told to add a key, before anything is said and where their Aqua could not answer");
+  step("whoever runs the CYFR is told to set up their Aqua before anything is said, and that what they say waits while nobody is it");
   await keyless("guest");
-  step("a guest is told that their Aqua has no key yet, and whom to ask for one: whoever invited them");
+  step("a guest is told whom to ask for a key, whoever invited them, and that what they say waits while nobody is their Aqua");
   await keyless("lent");
   step("whoever was lent a key that is for another address is told which it is, who shares it, where their Aqua's model is asked, and the way to choose another");
 
   assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
-}, 180_000);
+});

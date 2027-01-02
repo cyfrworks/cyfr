@@ -35,7 +35,7 @@ fn came(command: &mut Command) -> Came {
         Came {
             code,
             out: printed,
-            said,
+            said: besides_slowness(&said),
         }
     })
 }
@@ -567,7 +567,7 @@ fn a_hosting_daemon_is_answered_of_a_home_it_describes_by_a_pipe() {
             let _ = child.wait();
             child.wait_with_output().unwrap()
         });
-        let said = String::from_utf8(done.stderr).unwrap();
+        let said = besides_slowness(&String::from_utf8(done.stderr).unwrap());
         (
             done.status.code(),
             String::from_utf8(done.stdout).unwrap(),

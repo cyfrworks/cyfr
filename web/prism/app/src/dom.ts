@@ -6,6 +6,7 @@
 // is no attribute it sets: what comes from a person, an Aqua or a stranger
 // is shown as what it says.
 
+import { isTab } from "../../shared/src/keys.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 
 export type Child = Node | string | false | undefined;
@@ -16,7 +17,7 @@ const NEVER = /^(?:on|href$|src|action$|formaction$|style$|data$|xlink:)/i;
 export function el<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, attributes: Record<string, string | undefined> = {}, ...children: Child[]): HTMLElementTagNameMap[Tag] {
   const made = document.createElement(tag);
   for (const [name, value] of Object.entries(attributes)) {
-    if (NEVER.test(name)) throw new TypeError(`${name} is not set here`);
+    if (NEVER.test(name)) throw new TypeError(`${name} isn’t set here`);
     if (value !== undefined) made.setAttribute(name, value);
   }
   made.append(...children.filter((child) => child !== undefined && child !== false));
@@ -29,16 +30,23 @@ export function button(label: string, run: () => unknown, attributes: Record<str
   return made;
 }
 
-/** A button that is a picture: what it does is its name, and no text of the page's. */
+/** A button that is a picture: what it does is its name, and no text of the page's. It is called by its title alone: a label besides would have it said twice, since a title is handed on as what a key is described by wherever it is not its name. */
 export function icon(name: string, picture: SymbolName, run: () => unknown): HTMLButtonElement {
-  const made = button("", run, { class: "icon", "aria-label": name, title: name });
+  const made = button("", run, { class: "icon", title: name });
   made.append(symbol(picture));
+  return made;
+}
+
+/** The drop of water beside whoever of the crew is the Aqua, where a list of them stands. "Aqua" is its word, for whoever hears the page and as one points at it. */
+export function aquaMark(): HTMLElement {
+  const made = el("span", { class: "aqua-mark", role: "img", "aria-label": "Aqua", title: "Aqua" });
+  made.append(symbol("drop"));
   return made;
 }
 
 /** A copy affordance whose icon is drawn by the application stylesheet. */
 export const copyButton = (name: string, run: () => unknown): HTMLButtonElement =>
-  button("", run, { class: "icon copy", "aria-label": name, title: "Copy" });
+  button("", run, { class: "icon copy", title: name });
 
 /** What gets the focus once the page has it, and what had it on the page as that was asked for. */
 let next: { element: HTMLElement; from: Element | null } | undefined;
@@ -48,8 +56,14 @@ function gets(): void {
   const { element, from } = next;
   next = undefined;
   const at = document.activeElement;
-  // The page may have the focus by a press, which is for what is under it now: nothing is scrolled.
+  // Its person looks at the page as it stands: nothing is scrolled.
   if (element.isConnected && (at === from || at === document.body)) element.focus({ preventScroll: true });
+}
+
+/** Has `element` get the focus as the page gets it next. */
+function waits(element: HTMLElement): void {
+  next = { element, from: document.activeElement };
+  addEventListener("focus", gets, { once: true });
 }
 
 /**
@@ -58,9 +72,50 @@ function gets(): void {
  */
 export function focuses(element: HTMLElement | null | undefined, options?: FocusOptions): void {
   if (!element) return;
-  if (document.hasFocus()) return element.focus(options);
-  next = { element, from: document.activeElement };
-  addEventListener("focus", gets, { once: true });
+  if (document.hasFocus()) element.focus(options);
+  else waits(element);
+}
+
+/** What lost the focus last, as long as nothing was done on the page since, and whether its person is letting go of what has it: by a press, or by Tab. */
+let left: HTMLElement | undefined;
+let goes = false;
+
+/** The page has the focus no more. What had it until now has it again with the page: a browser may keep that as another window takes the focus, and forget it as a card comes meanwhile. */
+function loses(): void {
+  if (left) waits(left);
+  left = undefined;
+}
+
+/**
+ * Has what had the focus have it again each time the page does. As the kernel takes the focus from the application, for a card or for its line, a browser
+ * forgets what had it here, and gives it back to the page alone: what is typed then is typed to nothing. What its person let go of on the page before
+ * that, by a press beside it or by a key, is not brought back, nor what they left by Tab, which comes in again at the page's other end. Where they come back
+ * by a press on the page, what is under it has the focus, and nothing that waited for it.
+ */
+export function keepsFocus(): void {
+  document.addEventListener("focusout", ({ target }) => {
+    left = goes ? undefined : (target as HTMLElement);
+    // WebKit tells of it once the page has the focus no more, and the others before.
+    if (!document.hasFocus()) loses();
+  });
+  addEventListener("blur", loses);
+  // With another key held, Tab is the browser's own or the system's, and leads to nothing on the page.
+  document.addEventListener("keydown", (event) => void (goes = isTab(event) && !event.ctrlKey && !event.altKey && !event.metaKey), true);
+  // What a press takes the focus from loses it right after this. Where the press ends may be off the page, and is not told here then.
+  document.addEventListener("mousedown", () => void (goes = true), true);
+  for (const done of ["focusin", "pointermove", "mouseup", "keyup"]) document.addEventListener(done, () => void ([left, goes] = [undefined, false]), true);
+  document.addEventListener("pointerdown", () => void (next = undefined), true);
+}
+
+/** Tells `hears` each time this page is before its person again: from another window, or another tab. Returns what ends the telling. */
+export function comesBack(hears: () => void): () => void {
+  const sees = () => void (document.visibilityState !== "hidden" && hears());
+  addEventListener("focus", sees);
+  document.addEventListener("visibilitychange", sees);
+  return () => {
+    removeEventListener("focus", sees);
+    document.removeEventListener("visibilitychange", sees);
+  };
 }
 
 /** What is said of something to whoever does not see it has an id of its own, by which that is described. */
@@ -148,10 +203,10 @@ export function sure<Seen = undefined>(label: string, run: (seen: Seen) => unkno
     made.classList.remove("sure");
   };
   // A scroll is told of after it was, so one that ended before the press is told of after it.
-  const scrolled = () => {
+  const scrolled = onceScrolled(() => {
     const { left, top } = made.getBoundingClientRect();
     if (left !== first?.at.left || top !== first.at.top) settle();
-  };
+  });
   const begins = () => {
     settle();
     const id = `asks-${++notes}`;
@@ -249,6 +304,13 @@ export function shut(folded: HTMLDetailsElement): void {
   focuses(folded.children[0] as HTMLElement);
 }
 
+/**
+ * What hears that something was scrolled, and has `looks` measure where it is by then: in the frame that is drawn of it, and never as the scroll is told.
+ * WebKit holds the line of whoever reads further up as something above them gets another height, and ends that for good in whatever is measured while its
+ * scroll is told and something in it waits to be laid out.
+ */
+export const onceScrolled = (looks: () => void) => (): void => void requestAnimationFrame(() => looks());
+
 /** A fold whose panel floats over what is beside it: Escape closes it, and so does the focus going on to something else. */
 export function floating(folded: HTMLDetailsElement): HTMLDetailsElement {
   folded.addEventListener("keydown", (event) => {
@@ -274,6 +336,8 @@ export interface View {
   reach?(live: boolean, restarted: boolean): void;
   /** A call was handed back that is said on this page, or the one that was is gone with its session: the page says so in place, and nothing else of it moves. */
   handed?(): void;
+  /** Its person signed for the program of this name as they set it up here, and it is there now: they go on with that. */
+  added?(program: string): void;
   /** Reads anew what the page lists, where it stands and with all that was typed beside it left alone. Answers whether that is all it shows of the home. */
   anew?(): boolean;
 }

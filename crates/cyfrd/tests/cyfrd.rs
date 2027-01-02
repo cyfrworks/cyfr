@@ -21,6 +21,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use arca::testkit::besides_slowness;
 use prima::teller::Opening;
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
@@ -240,7 +241,7 @@ impl Started {
         kill_process(id, signal).unwrap();
     }
 
-    /// How it ended, and what it wrote as it did.
+    /// How it ended, and what it wrote as it did, but that its disk was slow.
     fn ended(mut self) -> (i32, String) {
         let until = Instant::now() + WITHIN;
         let status = loop {
@@ -253,7 +254,8 @@ impl Started {
         let mut said = String::new();
         let mut errors = self.process.stderr.take().unwrap();
         errors.read_to_string(&mut said).unwrap();
-        (status.code().expect("no signal ends it"), said)
+        let code = status.code().expect("no signal ends it");
+        (code, besides_slowness(&said))
     }
 }
 

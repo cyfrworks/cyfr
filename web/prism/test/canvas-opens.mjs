@@ -65,6 +65,13 @@ await proof(async (keep) => {
     const batch = { revision, by: { person: ME, through: "aqua" }, at: Date.now(), nodes, gone: gone.map((node) => ({ node, at: revision })), assets: [] };
     await page.call(KERNEL, (text) => void sockets.at(-1).dispatchEvent(new MessageEvent("message", { data: text })), JSON.stringify({ t: "ev", id, seq: revision, data: { batch } }));
   };
+  /** Its person reads further up. The page hears of a scroll in the frame after it, and has whoever it takes to be at the end there until then. */
+  const goesUp = () => until("a place further up that is kept", () => page.call(APP, async () => {
+    const said = document.querySelector(".said");
+    said.scrollTop = 600;
+    for (let frames = 0; frames < 3; frames++) await new Promise((drawn) => requestAnimationFrame(drawn));
+    return said.scrollTop === 600;
+  }));
   const settled = (what, is) => until(what, async () => {
     const now = await page.call(APP, stands);
     return is(now) && now;
@@ -91,7 +98,7 @@ await proof(async (keep) => {
   step("a thread with nothing on its canvas has the whole width, and its head opens an empty canvas and puts it away");
 
   // Reading further up: what their Aqua puts there moves nothing. A line says so, and the canvas comes at their press.
-  await page.call(APP, () => void (document.querySelector(".said").scrollTop = 600));
+  await goesUp();
   const reading = await settled("a place further up", ({ atEnd }) => !atEnd);
   await puts("shelf");
   const waits = await settled("the word that something lies there", ({ waits }) => waits);
@@ -156,6 +163,53 @@ await proof(async (keep) => {
   await shoot("7-hand-on-the-canvas");
   step("a narrow window has the messages alone, and gets the row of the two once something lies there, marked until it was looked at, staying on the messages");
 
+  // Made wide and narrow again from there, it shows the one of the two that they write in.
+  const before = () => page.call(APP, () => {
+    const [box, at] = [document.querySelector(".composer textarea"), document.activeElement];
+    return { typed: box.value, messages: box.checkVisibility(), canvas: document.querySelector(".board").checkVisibility(), keyboard: at === box ? "box" : document.querySelector(".board").contains(at) ? "canvas" : "" };
+  });
+  const sized = async (width) => {
+    await page.resize(width, 860);
+    await settled("the width", ({ row }) => row === width < 720);
+    // What is asked of a page meanwhile sees it at its new width before it was told of it, which comes before its next frame.
+    await page.call(APP, () => new Promise((then) => requestAnimationFrame(() => requestAnimationFrame(() => then(true)))));
+    return before();
+  };
+  await sized(1280);
+  await page.call(APP, () => document.querySelector(".composer textarea").focus());
+  await page.type("is it");
+  assert.deepEqual(await sized(400), { typed: "is it", messages: true, canvas: false, keyboard: "box" });
+  await page.type(" dry");
+  // Also where the page's layout is asked for before it hears that it is narrow: the browser takes the keyboard from what is hidden then.
+  await page.call(APP, () => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => port2.postMessage(document.body.offsetWidth);
+    port2.postMessage(0);
+    globalThis.calm = () => port1.close();
+  });
+  for (let nth = 0; nth < 8; nth++) {
+    await sized(1280);
+    await page.call(APP, () => {
+      document.querySelector(".panes").setAttribute("data-shows", "board");
+      document.querySelector(".composer textarea").focus();
+    });
+    assert.deepEqual(await sized(400), { typed: "is it dry", messages: true, canvas: false, keyboard: "box" }, `time ${nth + 1}`);
+  }
+  await page.call(APP, () => calm());
+  await sized(1280);
+  await page.call(APP, () => {
+    document.querySelector(".cv-add summary").click();
+    document.querySelector(".cv-add textarea").focus();
+  });
+  assert.deepEqual(await sized(400), { typed: "is it dry", messages: false, canvas: true, keyboard: "canvas" });
+  await sized(1280);
+  await page.call(APP, () => {
+    const box = document.querySelector(".composer textarea");
+    box.value = "";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  step("a window that is made narrow shows the messages or the canvas, whichever is being written in");
+
   // With something typed it waits too, and comes as that is sent.
   await opens(1280);
   await page.call(APP, () => document.querySelector(".composer textarea").focus());
@@ -174,4 +228,4 @@ await proof(async (keep) => {
 
   assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
-}, 180_000);
+});

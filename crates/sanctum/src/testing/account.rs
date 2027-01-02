@@ -15,10 +15,10 @@ use prima::identity::grammar::Address;
 use prima::identity::sign_in::{DeviceAnswer, PasskeyAnswer, Request, fragment, parse_fragment};
 use prima::identity::web_authn::Assertion;
 use prima::identity::{Change, Entry, Identifier, Key, Signature, Signer};
-use prima::json;
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::testkit::{text, vectors};
 use prima::{Class, Ingress, Reason, Refusal};
+use prima::{jcs, json};
 
 use crate::{
     ACCOUNT_UNKNOWN, DirectoryTransport, Logged, Naming, NewSession, Sanctum, SignInAnswer,
@@ -101,10 +101,11 @@ fn entry(name: &str) -> String {
     text(&wire().entries[name]).to_owned()
 }
 
+/// As a directory has it, which a later release may have made: of an entry of
+/// any kind.
 pub(super) fn hash_of(entry: &str) -> Digest {
-    Entry::read(&json::read(entry.as_bytes()).unwrap())
-        .unwrap()
-        .hash()
+    let entry = json::read(entry.as_bytes()).unwrap();
+    Digest::of(jcs::canonical(&entry).unwrap().as_bytes())
 }
 
 /// The vectors' Alice: her passkey, and the device it added.
@@ -245,6 +246,16 @@ impl Account {
         let change = Change::AddKey { key, aaguid: None };
         log.push(signed(&log, Signer::Key(kid), &self.device, change));
         log
+    }
+
+    /// The account's log with one more entry, in which its recovery key replaces
+    /// everything: it lists a passkey, and its device only where that `is_back`.
+    pub fn replaced(&self, is_back: bool) -> Vec<String> {
+        let mut change = self.recovery_of_all();
+        if let Change::Recover { keys, .. } = &mut change {
+            keys.truncate(1 + usize::from(is_back));
+        }
+        self.log_with([change])
     }
 
     /// The same with one more, in which its recovery key recovers it and lists

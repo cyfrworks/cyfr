@@ -60,6 +60,15 @@ pub(crate) fn id_pattern(rust: &str) -> Option<String> {
     ))
 }
 
+/// The characters that bytes are written in by base64url, in a JSON Schema pattern.
+pub(crate) const BASE64URL: &str = "^[A-Za-z0-9_-]*$";
+
+/// Whether `text` has no others.
+pub(crate) fn is_base64url(text: &str) -> bool {
+    let is_one = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+    text.bytes().all(is_one)
+}
+
 /// The same for an object.
 pub fn is_object(rust: &str, value: &Value) -> Option<bool> {
     let each = |name: &str, is_one: fn(&str) -> bool| {

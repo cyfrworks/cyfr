@@ -78,11 +78,11 @@ func TestTheSnapshotRefusesAStreamThatLeavesItsFolder(t *testing.T) {
 		entries []*tar.Header
 		says    string
 	}{
-		{"an absolute name", []*tar.Header{root, {Name: "/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, `holds "/escaped", which lies outside what it was asked for`},
-		{"a name that climbs", []*tar.Header{root, {Name: "../escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, `holds "../escaped", which lies outside what it was asked for`},
-		{"a name outside the storage", []*tar.Header{root, {Name: storageAt + storageOut + "/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /escaped, which is no part of a snapshot"},
-		{"an entry under a link", []*tar.Header{root, {Name: storageAt + "/out", Typeflag: tar.TypeSymlink, Linkname: "%s"}, {Name: storageAt + "/out/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /" + storageAt + "/out/escaped in no directory it holds before it"},
-		{"an entry in no directory before it", []*tar.Header{root, {Name: storageAt + "/later/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /" + storageAt + "/later/escaped in no directory it holds before it"},
+		{"an absolute name", []*tar.Header{root, {Name: "/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, `holds "/escaped", which was not asked for`},
+		{"a name that climbs", []*tar.Header{root, {Name: "../escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, `holds "../escaped", which was not asked for`},
+		{"a name outside the storage", []*tar.Header{root, {Name: storageAt + storageOut + "/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /escaped, which does not belong in a backup"},
+		{"an entry under a link", []*tar.Header{root, {Name: storageAt + "/out", Typeflag: tar.TypeSymlink, Linkname: "%s"}, {Name: storageAt + "/out/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /" + storageAt + "/out/escaped before its folder"},
+		{"an entry in no directory before it", []*tar.Header{root, {Name: storageAt + "/later/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /" + storageAt + "/later/escaped before its folder"},
 		{"a hard link", []*tar.Header{root, {Name: storageAt + "/hard", Typeflag: tar.TypeLink, Linkname: storageAt + "/x"}}, "holds /" + storageAt + "/hard as a hard link"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -94,14 +94,14 @@ func TestTheSnapshotRefusesAStreamThatLeavesItsFolder(t *testing.T) {
 			}
 			s.answer("tar.out", archive(t, c.entries...))
 			out, err := s.backup()
-			if err == nil || !strings.Contains(err.Error(), c.says) || !strings.Contains(err.Error(), "The snapshot failed") {
-				t.Fatalf("cyfr backup answered %v, want the snapshot failed, saying %q:\n%s", err, c.says, out)
+			if err == nil || !strings.Contains(err.Error(), c.says) || !strings.Contains(err.Error(), "The backup failed") {
+				t.Fatalf("cyfr backup answered %v, want the backup failed, saying %q:\n%s", err, c.says, out)
 			}
 			if entries, _ := os.ReadDir(outside); len(entries) != 0 {
-				t.Errorf("the stream wrote %v outside the snapshot", entries)
+				t.Errorf("the stream wrote %v outside the backup", entries)
 			}
 			if _, err := os.Lstat(filepath.Join(s.project, "backups", "escaped")); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("the stream wrote beside the snapshot (%v)", err)
+				t.Errorf("the stream wrote beside the backup (%v)", err)
 			}
 		})
 	}
@@ -114,11 +114,11 @@ func TestTheSnapshotRefusesAStreamThatLeavesItsFolder(t *testing.T) {
 		}
 		s.answer("tar.out", archive(t, entries...))
 		out, err := s.backup()
-		if err != nil || !strings.Contains(out, "Skipped /"+storageAt+"/pipe, neither a file, a directory nor a link.\n") {
+		if err != nil || !strings.Contains(out, "Skipped /"+storageAt+"/pipe, which is not a file, a folder or a link.\n") {
 			t.Fatalf("cyfr backup answered %v:\n%s", err, out)
 		}
 		if _, err := os.Lstat(filepath.Join(s.snapshotDir(), storagePart, "pipe")); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("the snapshot holds the pipe (%v)", err)
+			t.Errorf("the backup holds the pipe (%v)", err)
 		}
 	})
 }
@@ -132,7 +132,7 @@ func TestAFailedStackReadNamesWhatToRun(t *testing.T) {
 	s.answer("tar.exit", "125")
 	s.answer("tar.err", "docker: Error response from daemon: No such image: "+snapshotImage+".\n")
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "a stack that never ran may lack the image: run 'cyfr up' or 'docker compose pull "+readerService+"' first") || !strings.Contains(err.Error(), "The stack was started again") {
+	if err == nil || !strings.Contains(err.Error(), "If CYFR never ran here, the image may be missing: run 'cyfr up' or `"+composeSaid("pull "+readerService)+"` first") || !strings.Contains(err.Error(), "CYFR was started again") {
 		t.Fatalf("cyfr backup answered %v:\n%s", err, out)
 	}
 	s.removedTheStorageRead(t)
@@ -176,7 +176,7 @@ func TestAStalledStackReadIsEnded(t *testing.T) {
 		return func() {}
 	}
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "the stack's read of its storage made no progress for 300ms, so it was ended") || !strings.Contains(err.Error(), "The stack was started again") {
+	if err == nil || !strings.Contains(err.Error(), "CYFR's read of its data made no progress for 300ms, so it was ended") || !strings.Contains(err.Error(), "CYFR was started again") {
 		t.Fatalf("cyfr backup answered %v:\n%s", err, out)
 	}
 	s.removedTheStorageRead(t)
@@ -203,11 +203,11 @@ func TestAnInterruptLetsTheStackReadFinish(t *testing.T) {
 		return func() {}
 	}
 	out, err := s.run(ctx)
-	if err == nil || !strings.Contains(err.Error(), "interrupted during the snapshot (complete at") {
+	if err == nil || !strings.Contains(err.Error(), "interrupted during the backup (it is complete, in") {
 		t.Fatalf("cyfr update answered %v:\n%s", err, out)
 	}
 	if _, err := readSnapshot(s.snapshotDir()); err != nil {
-		t.Errorf("the snapshot is not whole: %v", err)
+		t.Errorf("the backup is not whole: %v", err)
 	}
 	if slices.ContainsFunc(s.log(), func(l string) bool { return strings.HasPrefix(l, "rm --force cyfr-snapshot-read-") }) {
 		t.Errorf("a read that finished was removed by hand:\n%s", strings.Join(s.log(), "\n"))

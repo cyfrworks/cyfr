@@ -6,7 +6,9 @@
 // lay words out, and to say them of something besides its name
 // (`told.json`): whatever that engine left out is found, and
 // whatever it told is let be, but for the few that are held to the rule all
-// the same (`held`), since a `div` is told wherever they stand. Every page
+// the same (`held`): a `div` is told wherever they stand, and a key that is
+// told twice, by its label and by a title that repeats it, is to be told once.
+// Every page
 // that a proof calls into is looked at so (`browser.mjs`), and here each page
 // of the application is opened once with what the stub home has, so that none
 // goes unlooked at for want of a proof of its own.
@@ -97,4 +99,4 @@ await proof(async (keep) => {
   const unsaid = await app.close().then(() => undefined, (why) => why);
   assert.equal(unsaid, undefined, String(unsaid?.message));
   console.log(`ok  each of the application's ${pages.length} pages and ${sections} settings is opened with its rows, and nothing on them goes untold`);
-}, 300_000);
+});

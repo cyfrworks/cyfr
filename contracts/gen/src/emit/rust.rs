@@ -182,7 +182,7 @@ impl Writer<'_> {
                 rust: Some(rust), ..
             } => format!("::{rust}"),
             Type::Ref(def) => match self.family.def(def) {
-                Type::Object(Object { rust: None, .. }) | Type::Enum(_) | Type::OneOf(_) => {
+                Type::Object(Object { rust: None, .. }) | Type::Enum { .. } | Type::OneOf(_) => {
                     def.clone()
                 }
                 other => {
@@ -199,7 +199,7 @@ impl Writer<'_> {
                 let item = self.kind(&format!("{name}Item"), items);
                 format!("Vec<{item}>")
             }
-            Type::Object(_) | Type::Enum(_) | Type::OneOf(_) => {
+            Type::Object(_) | Type::Enum { .. } | Type::OneOf(_) => {
                 self.declare(name, kind);
                 name.to_owned()
             }
@@ -216,7 +216,7 @@ impl Writer<'_> {
             | Type::Document { .. }
             | Type::List { .. }
             | Type::Ref(_) => {}
-            Type::Object(_) | Type::Enum(_) | Type::OneOf(_) => self.declare(name, kind),
+            Type::Object(_) | Type::Enum { .. } | Type::OneOf(_) => self.declare(name, kind),
         }
     }
 
@@ -233,14 +233,12 @@ impl Writer<'_> {
                 self.closed_debug(name);
                 self.bounded(name, object);
             }
-            Type::Enum(values) => {
+            Type::Enum { values, words } => {
                 self.apart(name, values.iter());
+                let case = |value: &str| pascal(&value.to_ascii_lowercase());
                 let cases: Vec<String> = values
                     .iter()
-                    .map(|value| {
-                        let case = pascal(&value.to_ascii_lowercase());
-                        format!("#[serde(rename = {value:?})] {case},")
-                    })
+                    .map(|value| format!("#[serde(rename = {value:?})] {},", case(value)))
                     .collect();
                 self.items.push(format!(
                     "#[derive(Clone, Copy, Debug, Eq, PartialEq, ::serde::Deserialize, ::serde::Serialize)]\n\
@@ -249,6 +247,18 @@ impl Writer<'_> {
                     cases.join("\n")
                 ));
                 self.reads(name, "name_only");
+                if !words.is_empty() {
+                    let said = words
+                        .iter()
+                        .map(|(value, said)| format!("Self::{} => {said:?},", case(value)));
+                    self.items.push(format!(
+                        "impl {name} {{\n\
+                             /// What a person is shown for it.\n\
+                             pub const fn said(self) -> &'static str {{ match self {{ {} }} }}\n\
+                         }}",
+                        said.collect::<Vec<_>>().join("\n")
+                    ));
+                }
             }
             Type::OneOf(cases) => {
                 self.apart(name, cases.iter().map(|(case, _)| case));
@@ -367,7 +377,7 @@ impl Writer<'_> {
     fn check(&self, field: &str, place: Place<'_>, kind: &Type) -> Option<String> {
         let (at, by_ref, copied) = (place.at(), place.by_ref(), place.copied());
         match self.family.resolved(kind) {
-            Type::Enum(_) | Type::Boolean => None,
+            Type::Enum { .. } | Type::Boolean => None,
             Type::Text {
                 rust: Some(_),
                 min,
@@ -375,6 +385,14 @@ impl Writer<'_> {
                 ..
             } => Some(format!(
                 "::prima::op::check_written({field:?}, {by_ref}, {min}, {max})?;"
+            )),
+            Type::Text {
+                is_base64url: true,
+                min,
+                max,
+                ..
+            } => Some(format!(
+                "::prima::op::check_base64url({field:?}, {by_ref}, {min}, {max})?;"
             )),
             Type::Text { min, max, .. } => Some(format!(
                 "::prima::op::check_text({field:?}, {by_ref}, {min}, {max})?;"
@@ -439,6 +457,19 @@ impl Writer<'_> {
             .map(|(name, (of, label))| format!("({name:?}, {of:?}, {label:?})"))
             .collect();
         let whether = whether.join(", ");
+        let worded: Vec<String> = self
+            .family
+            .worded(op)
+            .into_iter()
+            .filter(|(_, words)| !words.is_empty())
+            .map(|(path, words)| {
+                let words = words
+                    .iter()
+                    .map(|(value, said)| format!("({value:?}, {said:?})"));
+                format!("({path:?}, &[{}])", words.collect::<Vec<_>>().join(", "))
+            })
+            .collect();
+        let worded = worded.join(", ");
         let as_written = self.family.as_written(op);
         let args_schema = if op.planes.iter().any(|plane| plane == "turn") {
             let schema = super::schema::arguments(self.family, op).to_string();
@@ -472,6 +503,7 @@ impl Writer<'_> {
                      resource: {resource},\n\
                      labels: &[{labels}],\n\
                      whether: &[{whether}],\n\
+                     worded: &[{worded}],\n\
                      as_written: &{as_written:?},\n\
                      summary: {summary:?},\n\
                      args_schema: {args_schema},\n\

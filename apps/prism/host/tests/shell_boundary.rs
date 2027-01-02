@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use prism_host::commands::{
     Command, DOCUMENT_START, MAIN, SYSTEM, TRANSPORT, document_of, handlers_of,
 };
-use prism_host::links::{HOME_SCHEME, SCHEME};
+use prism_host::links::HOME_SCHEME;
 use serde_json::{Value, json};
 
 fn shell(path: &str) -> PathBuf {
@@ -156,17 +156,17 @@ fn the_program_grants_what_the_two_files_say_and_nothing_beside() {
     assert!(updater.is_subset(&set(may)), "{updater:?}");
 }
 
-/// A package has the system hand the app the links the host reads, and those
-/// of no other scheme. On a Mac what comes back from the browser comes to the
-/// session that opened it, and by no scheme that is the system's to hand on.
+/// Every package has the system hand the app a CYFR's links. Where what comes
+/// back from the browser comes so too, `package/links.sh` puts the app's own
+/// before them, which the check of each such package looks for. On a Mac it comes
+/// to the session that opened it, and by no scheme that is the system's to hand
+/// on.
 #[test]
-fn a_package_registers_the_hosts_schemes() {
+fn a_package_registers_the_links_of_a_home() {
     let registered =
         |schemes: &[&str]| json!({"plugins": {"deep-link": {"desktop": {"schemes": schemes}}}});
     let links = json_of("../package/links.json");
-    assert_eq!(links, registered(&[SCHEME, HOME_SCHEME]));
-    let on_a_mac = json_of("../package/mac/links.json");
-    assert_eq!(on_a_mac, registered(&[HOME_SCHEME]));
+    assert_eq!(links, registered(&[HOME_SCHEME]));
 }
 
 #[test]
@@ -299,7 +299,7 @@ fn the_channels_transport_is_the_pinned_one() {
 #[test]
 fn each_crate_is_built_of_what_was_reviewed() {
     const LINUX: &str = r#"cfg(target_os = "linux")"#;
-    let reviewed: [(&str, &str, &str, &[&str]); 8] = [
+    let reviewed: [(&str, &str, &str, &[&str]); 9] = [
         (
             "host",
             "dependencies",
@@ -358,13 +358,16 @@ fn each_crate_is_built_of_what_was_reviewed() {
                 "windows +Data_Xml_Dom +Security_Credentials_UI \
                  +UI_Notifications +Win32_Security_Cryptography \
                  +Win32_Storage_FileSystem \
+                 +Win32_System_Com \
                  +Win32_System_DataExchange +Win32_System_JobObjects \
-                 +Win32_System_Memory \
+                 +Win32_System_Memory +Win32_System_Ole \
                  +Win32_System_Power +Win32_System_RemoteDesktop \
                  +Win32_System_Threading \
-                 +Win32_System_TpmBaseServices +Win32_System_WinRT \
+                 +Win32_System_TpmBaseServices +Win32_System_Variant \
+                 +Win32_System_WinRT +Win32_UI_Accessibility \
                  +Win32_UI_Input +Win32_UI_Input_KeyboardAndMouse \
                  +Win32_UI_Shell +Win32_UI_WindowsAndMessaging +std",
+                "windows-future +std",
             ],
         ),
         (
@@ -392,6 +395,14 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "dependencies",
             LINUX,
             &["gtk", "tauri-runtime-wry"],
+        ),
+        // Its picture beside the clock, by which the app is seen while its window is
+        // closed. Linux has one over the bus it has already, and a Mac has the Dock.
+        (
+            "shell",
+            "dependencies",
+            "cfg(windows)",
+            &["tauri +common-controls-v6 +tray-icon +wry"],
         ),
         (
             "shell",
@@ -513,6 +524,83 @@ fn one_library_speaks_tls() {
     let library = &sources()["lib.rs"];
     let run = library.split("pub fn run() {").nth(1).unwrap();
     assert!(run.trim_start().starts_with("prism_net::provide();"));
+}
+
+/// To take the front where Windows refuses it, the framework presses a key in the
+/// program that has it. So on Windows no window is given the focus by it, neither as
+/// it is made nor later: `prism_platform::front` asks the system alone.
+#[test]
+fn the_framework_gives_no_window_the_focus_on_windows() {
+    let mut found = 0;
+    for (name, source) in sources() {
+        let lines: Vec<&str> = source.lines().map(str::trim).collect();
+        for (before, line) in lines.iter().zip(&lines[1..]) {
+            if line.contains("set_focus(") {
+                assert_eq!(*before, "#[cfg(not(windows))]", "{name}: {line}");
+                found += 1;
+            }
+            if line.contains(".focused(") {
+                assert!(line.contains("&& !cfg!(windows)"), "{name}: {line}");
+                found += 1;
+            }
+        }
+    }
+    // A window as it is made, its page then, and a window that is to have it.
+    assert_eq!(found, 3);
+}
+
+/// Whatever makes a window, has it go, or has it seen or not, is in the one file where
+/// that takes a turn of the thread that has the windows (`windows/turns.rs`). A list
+/// that a page has open is none of them.
+#[test]
+fn no_window_is_touched_beside_its_turn() {
+    const TOUCHES: [&str; 7] = [
+        "WebviewWindowBuilder::new(",
+        ".destroy()",
+        ".hide()",
+        ".show()",
+        ".minimize()",
+        ".unminimize()",
+        ".request_user_attention(",
+    ];
+    let mut found = [0; TOUCHES.len()];
+    for (name, source) in sources() {
+        for (touches, found) in TOUCHES.iter().zip(&mut found) {
+            let times = source.matches(touches).count();
+            let is_a_list = name == "popups.rs" && *touches == ".hide()";
+            let may = name == "windows.rs" || is_a_list;
+            assert!(times == 0 || may, "{name}: {touches}");
+            *found += times;
+        }
+    }
+    assert!(!found.contains(&0), "{found:?}");
+}
+
+/// Whoever quits has the host end all that the system asks them, before any answer to
+/// that counts. So every press to quit is the host's to hear, and the shell ends the
+/// program by what the host says of it, or where no window can be had.
+#[test]
+fn nobody_quits_past_the_host() {
+    let mut found = Vec::new();
+    for (name, source) in sources() {
+        let is_one = |line: &&str| {
+            [".quit(", "::quit(", ".exit("]
+                .iter()
+                .any(|it| line.contains(it))
+        };
+        let ends = source.lines().filter(is_one);
+        found.extend(ends.map(|it| format!("{name}: {}", it.trim())));
+    }
+    let all = [
+        "sandbox.rs: page.state::<Shell>().quit(1);",
+        // What all of them come to.
+        "shell.rs: app.exit(code);",
+        // For the one that is in its place now.
+        "shell.rs: self.quit(0);",
+        "shell.rs: dialog::says(&self.app, &why, |shell| shell.quit(1));",
+        "shell.rs: Act::Quit { failed: false } => self.quit(0),",
+    ];
+    assert_eq!(found, all);
 }
 
 /// Unsafe code is denied in the one crate that may have some, so each place

@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { browser, click, proof, says, theirs, until } from "./browser.mjs";
-import { APP, FORM, GUARD_MS, person, send, shut } from "./person.mjs";
+import { APP, FORM, person, rests, send } from "./person.mjs";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
@@ -69,15 +69,14 @@ await proof(async (keep) => {
     assert.equal(heard.value.value, "•".repeat(SECRET.length), "a screen reader hears how long it is, and nothing of it");
     const [, looks, left] = await said(OFFERS, LOOKS, LEFT);
     assert.ok(looks > looked, "the browser looked at what was typed");
-    await page.call(KERNEL, send, GUARD_MS);
+    await page.call(KERNEL, send);
     await answer("Store this credential", "Sign");
     await sign();
-    await page.waitFor(KERNEL, "the stored notice", says, FORM, "Stored");
+    await rests(page, KERNEL);
     // It decides as the page is left, and as the next one is there: the form's own for the account's, and that one for the form's again.
     await until("the browser's word on both pages", async () => (await said(LEFT))[0] >= left + 2);
     await sleep(500);
     assert.deepEqual(await said(OFFERS), [offered], `no offer to keep what a credential of the kind ${kind} holds`);
-    await page.call(KERNEL, shut, GUARD_MS);
     console.log(`ok  it offers to keep nothing of a credential of the kind ${kind}, and a screen reader hears that its secret is hidden`);
   }
-}, 120_000);
+});

@@ -25,18 +25,19 @@ use std::sync::atomic::Ordering;
 use prima::{Class, Reason, Refusal, ScopeSet, TurnId};
 use sanctum::{Caller, Execution, TurnClaim};
 
+pub(super) use asks::Asking;
 pub(super) use rests::Rests;
 pub use words::*;
 
 use self::mind::{Came, Mind, invalid};
-use super::held::{Live, lock};
+use super::held::{Holds, Live, lock};
 use super::rows::{self, Program};
 use super::sessions::{Does, Enter, TOO_MANY, Wants, over};
 use super::{BROKEN, NO_PROGRAM, ProgramUser, Programs};
 use crate::Opus;
 use crate::core::program::Driver;
 use crate::core::session::Over;
-use crate::locus::brain::command::{Answer, Command, Post, Reply, Start, Tool, Work, tools_bytes};
+use crate::locus::brain::command::{Answer, Command, Post, Reply, Start, Tool, Work};
 use crate::locus::brain::event::{Ending, Event};
 use crate::locus::brain::value::Id;
 use crate::ops::program::Way;
@@ -44,55 +45,72 @@ use crate::ops::program::Way;
 pub(super) const NO_BRAIN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_no_brain"),
-    "The program is not one Aqua can think with.",
+    "Aqua can't use this program.",
 );
 const OUTDATED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_outdated"),
-    "The program is older than what can be used here. Update it.",
+    "This version of the program is too old. Update it.",
 );
 /// Its file is not there, for the most part. What else keeps it from being
 /// made is no more its person's to wait for.
 const UNRUNNABLE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_unrunnable"),
-    "The program is not installed, or cannot be started here. Install it.",
+    "The program isn't installed, or can't be started here. Install it.",
 );
 const NOT_BEGUN: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("brain_not_begun"),
-    "The program did not take the work it was given.",
+    "The program didn't accept the work it was given.",
 );
 const UNFIT: Refusal = invalid(
     "brain_words_unfit",
-    "The program cannot be told this: a name or a kind of file is none it reads.",
+    "The program can't read this: it doesn't support a name or a type of file in it.",
 );
-const TOO_MANY_TOOLS: Refusal = invalid(
+const TOOLS_TOO_LONG: Refusal = invalid(
     "brain_tools_too_large",
-    "These are more tools than the program takes.",
+    "The description of a tool is longer than the program supports.",
 );
 
 /// A turn cannot provide the input or permission its program asks for.
 pub const PROGRAM_PERMISSION_DENIED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("program_permission_denied"),
-    "The program asked for input or permission that CYFR cannot provide during a turn.",
+    "The program asked for input or permission that it can't get while it answers.",
 );
+
+/// The refusal of whatever is asked of a driver that ended so. It looks at its
+/// program before it does anything with that.
+fn gone(ended: Option<&Over>) -> Refusal {
+    let [outdated, unrunnable] =
+        [Ending::Outdated, Ending::Unrunnable].map(|it| Over::driver(it.word()));
+    match ended {
+        Some(ended) if *ended == outdated => OUTDATED,
+        Some(ended) if *ended == unrunnable => UNRUNNABLE,
+        ended => over(ended),
+    }
+}
 
 /// The generation a driver is told each start is of. A process holds one
 /// program, so it has no other.
 const GENERATION: u64 = 1;
 
 /// Whether a program of `driver` takes `tools` whole.
-fn fits(driver: &Driver, tools: &Vec<Tool>) -> bool {
+fn fits(driver: &Driver, tools: &[Tool]) -> bool {
     let is_short = |tool: &Tool| {
         let units = tool.description.encode_utf16().count();
         driver.max_description.is_none_or(|most| units <= most)
     };
     tools.iter().all(is_short)
-        && driver
-            .max_tools
-            .is_none_or(|most| tools_bytes(tools) <= most)
+}
+
+/// The word of each driver whose program does not take `tools` whole.
+#[cfg(feature = "testkit")]
+pub(crate) fn takes_not(tools: &[BrainTool]) -> Vec<&'static str> {
+    let tools = words::tools(tools).unwrap();
+    let takes_not = Driver::ALL.iter().filter(|it| !fits(it, &tools));
+    takes_not.map(|it| it.word).collect()
 }
 
 /// The brain of a thread, held by its turn. Whoever lets go of it otherwise
@@ -139,7 +157,7 @@ impl Programs<'_> {
         let program = opus.thinks(&start.program, &enter).await?;
         let driver = Driver::of(&program.definition.command).ok_or(NO_BRAIN)?;
         if !fits(&driver, &tools) {
-            return Err(TOO_MANY_TOOLS);
+            return Err(TOOLS_TOO_LONG);
         }
         let rests = &opus.held.rests;
         if let Some(mind) = rests.takes(&program.server, start.thread).await {
@@ -164,31 +182,18 @@ impl Programs<'_> {
         // Whatever is done to the program from here on may change what this
         // begins with.
         let mark = opus.held.mark(&program.server);
-        let live = loop {
-            let wants = Wants {
-                program: start.program.clone(),
-                way: Way::Brain,
-                key: Some(key.clone()),
-                argv: Vec::new(),
-                size: None,
-                call_key: None,
-                person,
-                standing,
-                does: Does::Work,
-            };
-            let opened = opus.opens(wants, enter.clone()).await;
-            match opened.map_err(Refusal::from) {
-                Ok(live) => break live,
-                // One that is at nothing makes room for one at work.
-                Err(why) if why.reason == TOO_MANY.reason => {
-                    let is_its = |live: &Live| live.server == program.server;
-                    if !rests.gives_way(opus, is_its).await {
-                        return Err(why);
-                    }
-                }
-                Err(why) => return Err(why),
-            }
+        let wants = || Wants {
+            program: start.program.clone(),
+            way: Way::Brain,
+            key: Some(key.clone()),
+            argv: Vec::new(),
+            size: None,
+            call_key: None,
+            person,
+            standing,
+            does: Does::Work,
         };
+        let live = opus.finds_room(&program.server, wants, &enter).await?;
         let mut mind = Mind::new(live, standing, start, tools, mark);
         let began = opus.begins(&mut mind, &enter).await;
         let began = match began {
@@ -203,6 +208,27 @@ impl Programs<'_> {
 }
 
 impl Opus {
+    /// Opens a session of the program `server`, as `wants` says. One that is at
+    /// nothing makes room for one at work.
+    async fn finds_room(
+        &self,
+        server: &str,
+        wants: impl Fn() -> Wants,
+        enter: &Enter,
+    ) -> Result<Holds, Refusal> {
+        loop {
+            let opened = self.opens(wants(), enter.clone()).await;
+            let why = match opened.map_err(Refusal::from) {
+                Ok(live) => return Ok(live),
+                Err(why) => why,
+            };
+            let is_its = |live: &Live| live.server == server;
+            if why.reason != TOO_MANY.reason || !self.held.rests.gives_way(self, is_its).await {
+                return Err(why);
+            }
+        }
+    }
+
     /// The program `name` of whoever `enter`s their rows, if it is one that
     /// is used as a brain.
     async fn thinks(&self, name: &str, enter: &Enter) -> Result<Program, Refusal> {
@@ -241,14 +267,7 @@ impl Opus {
     /// Starts the program, once its driver said hello: on the session it had,
     /// or on a new one where the program says that that is gone.
     async fn begins(&self, mind: &mut Mind, enter: &Enter) -> Result<BrainBegan, Refusal> {
-        // Its driver looks at the program before anything is asked of it.
-        let [outdated, unrunnable] =
-            [Ending::Outdated, Ending::Unrunnable].map(|it| Over::driver(it.word()));
-        let gone = |mind: &Mind| match mind.live.over() {
-            Some(ended) if *ended == outdated => OUTDATED,
-            Some(ended) if *ended == unrunnable => UNRUNNABLE,
-            ended => over(ended),
-        };
+        let gone = |mind: &Mind| gone(mind.live.over());
         while !mind.is_greeted() {
             if let Came::Over = mind.hears(self).await {
                 return Err(gone(mind));

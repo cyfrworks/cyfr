@@ -120,7 +120,7 @@ async fn a_terminal_ends_with_the_start_of_the_service_it_was_on() {
     let mut screen = home.watches("shell", first, None).await.unwrap();
     assert_eq!(shows(&mut screen).await, "$ ");
     home.backends.starts_again();
-    let ended = "ended: What runs your programs started again.";
+    let ended = "ended: The part of CYFR that runs programs was restarted.";
     assert_eq!(shows(&mut screen).await, ended);
     let no = home.types("shell", first, "ls").await.unwrap_err();
     assert_eq!(refused(&no), (Class::Conflict, "session_ended"));
@@ -151,7 +151,10 @@ async fn a_program_runs_for_as_long_as_the_home_says_that_it_is_wanted() {
     ended.changed().await.unwrap();
     let (state, reason) = home.stands().await;
     assert_eq!(state, "ended");
-    assert_eq!(reason.unwrap(), "It was ended to make room for other work.");
+    assert_eq!(
+        reason.unwrap(),
+        "It was closed to make room for other work."
+    );
     assert!(home.opens("shell").await.is_ok());
 }
 
@@ -267,7 +270,10 @@ async fn a_session_ends_with_the_standing_that_started_it() {
     let Some(BrainSaid::Over(over)) = brain.next().await else {
         panic!("it is over");
     };
-    assert_eq!(over.reason, "What opened this may act here no more.");
+    assert_eq!(
+        over.reason,
+        "What opened this is no longer allowed to act here."
+    );
     let listed = home.lists().await;
     let of = |name: &str| listed.iter().find(|it| it["program"] == name).unwrap();
     assert_eq!(stands(of("thinker")).0, "ended");
@@ -349,7 +355,7 @@ async fn nothing_runs_for_a_person_who_is_let_in_no_more() {
     let _hears = home.runs("opus.standing");
     sanctum::testing::deny(&home.sanctum, home.me).await;
     home.backends.until_running(0).await;
-    let ended = "ended: What opened this may act here no more.";
+    let ended = "ended: What opened this is no longer allowed to act here.";
     assert_eq!(shows(&mut screen).await, ended);
     let no = home.opens("shell").await.unwrap_err();
     assert_ne!(refused(&no).0, Class::Internal);
@@ -382,7 +388,7 @@ async fn a_session_that_opened_as_its_person_s_account_was_closed_does_not_begin
     };
     let (opened, ()) = tokio::join!(home.opens("shell"), meanwhile);
     assert!(opened.is_err());
-    let ended = Some("What opened this may act here no more.".to_owned());
+    let ended = Some("What opened this is no longer allowed to act here.".to_owned());
     let home = home.signed_in().await;
     assert_eq!(home.stands().await, ("ended".to_owned(), ended));
     let _speaks = home.speaks();
@@ -452,7 +458,7 @@ async fn a_session_from_before_its_person_s_account_was_closed_goes_on_no_more()
     assert_eq!(home.stands().await, ("open".to_owned(), None));
     let no = home.types("shell", session, "ls").await.unwrap_err();
     assert_eq!(no.refusal().reason.as_str(), "session_ended");
-    let ended = Some("What opened this may act here no more.".to_owned());
+    let ended = Some("What opened this is no longer allowed to act here.".to_owned());
     assert_eq!(home.stands().await, ("ended".to_owned(), ended));
 
     let anew = home.opens("shell").await.unwrap();
@@ -482,7 +488,7 @@ async fn a_later_opening_ends_what_the_last_one_left_and_speaks_alone() {
     let at = backends.address();
     let next = Home::within(&folder, backends, at).await;
     next.opus.settle().await.unwrap();
-    let ended = Some("This CYFR started again.".to_owned());
+    let ended = Some("CYFR was restarted.".to_owned());
     assert_eq!(next.stands().await, ("ended".to_owned(), ended));
     let _speaks = next.speaks();
     next.backends.until_running(0).await;

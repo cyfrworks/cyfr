@@ -45,18 +45,19 @@ use prima::link::{PeerKey, PlainLink, is_private_host};
 use prima::net::is_this_computer;
 use prima::words::titled;
 
-use super::{Act, Enrolled, Homes, Offered, Unenrolled};
+use super::held_back::Look;
+use super::{Act, Calls, Enrolled, Homes, Offered, Silence, Unenrolled};
 use crate::bridge::FormEnd;
 use crate::by_link::{ByLink, TunnelKey, Unled};
 use crate::channel::{Door, Known};
-use crate::kept::{Client, Kept, KeptHome};
+use crate::kept::{Client, Kept, KeptHome, Written};
 use crate::lock::DeviceState;
 use crate::outside::{Millis, Now, Wall};
 use crate::refusals::refused;
 use crate::routes::{Places, Route};
 use crate::signin::ATTEMPT_MS;
 use crate::sync::{Older, State};
-use crate::system::page::{Going, HomeRow, Note, Notice, Page, Passkey};
+use crate::system::page::{Going, HomeRow, MAX_NAME_CHARS, Note, Notice, Page, Passkey};
 use crate::way::{Astray, To, Way};
 
 /// A home that is gone to for the page of this number.
@@ -117,13 +118,18 @@ fn is_invitation(admission: Option<&Admission>) -> bool {
 pub(super) const QUIET_MS: Millis = 30_000;
 
 /// What a home is called before its person names it. The name that a home has
-/// in its tunnel says nothing to anybody.
+/// in its tunnel says nothing to anybody, and a host that is longer than a name
+/// may be is called by its end, which says whose it is.
 fn called(home: &Home) -> String {
     let host = home.host();
+    let over = host.chars().count().saturating_sub(MAX_NAME_CHARS);
     if is_this_computer(host) {
         "This computer".to_owned()
     } else if is_private_host(host) {
         "CYFR".to_owned()
+    } else if over > 0 {
+        let end: String = host.chars().skip(over + 1).collect();
+        format!("…{end}")
     } else {
         host.to_owned()
     }
@@ -174,6 +180,7 @@ impl Homes {
 
     fn writes(&mut self, acts: &mut Vec<Act>) {
         self.writes.0 += 1;
+        self.owes.is_handed(&self.kept);
         acts.push(Act::Keep(Box::new(self.kept.clone())));
     }
 
@@ -189,19 +196,35 @@ impl Homes {
         self.unkept.is_none() && write <= self.writes.1
     }
 
-    /// Whether what was last to be kept could be written. Where it could not
-    /// its person is told, once and before they leave, and it is tried again.
-    pub fn was_kept(&mut self, is_kept: bool, now: Now) -> Vec<Act> {
-        let is_known = self.unkept.is_some();
+    /// What came of having the last of it kept. Where it could not be written its
+    /// person is told, once and before they leave, and it is tried again.
+    pub fn was_kept(&mut self, came: Written, now: Now) -> Vec<Act> {
+        let is_kept = came == Written::Done;
         self.unkept = (!is_kept).then(|| now.steady + KEEP_AGAIN_MS);
         self.writes.1 = self.writes.0.min(self.writes.1 + 1);
+        self.owes.is_told(came);
+        let mut acts = Vec::new();
         if is_kept {
-            return self.says_what_it_has();
+            acts.extend(self.says_what_it_has());
         }
-        if is_known {
-            return Vec::new();
+        // What became of a removal is said where they pressed for it.
+        let is_said = self.settles(now, &mut acts) || self.is_unkept_told;
+        let is_told = !is_said && !is_kept && !self.is_nothing_lost();
+        if !is_kept && !is_told {
+            return acts;
         }
-        self.says_first(Notice::NotKept, now)
+        self.is_unkept_told = is_told;
+        // One that they have not read yet is true no more, or this one says the same.
+        let is_it = |page: &Page| matches!(page, Page::Notice(Notice::NotKept));
+        let before = self.surface.page(is_it);
+        let unread = before.filter(|page| !self.surface.has_up(*page));
+        if let Some(page) = unread {
+            self.close_page(page, FormEnd::Done, now, &mut acts);
+        }
+        if is_told && before == unread {
+            acts.extend(self.says_first(Notice::NotKept, now));
+        }
+        acts
     }
 
     /// Has what could not be written tried again once it is time.
@@ -218,17 +241,25 @@ impl Homes {
     }
 
     /// The code of this device's key, by which a home lists it.
-    fn code(&self) -> String {
+    pub(super) fn code(&self) -> String {
         self.key().as_ref().map(shown_code).unwrap_or_default()
     }
 
-    /// The person signed in to an account that this app was not of. The list
-    /// says whose it is before anything else, and no home that is kept here of
-    /// that account is gone to before its person opens one (`switch`).
-    pub(super) fn arrives(&mut self, now: Now, acts: &mut Vec<Act>) {
+    /// The person is signed in, now or since before the program started.
+    pub(super) fn comes_in(&mut self, now: Now, acts: &mut Vec<Act>) {
+        if self.kept.unopened {
+            self.arrives(now, acts);
+        } else {
+            self.come_back(now, acts);
+        }
+    }
+
+    /// The app came to be of this account, and its person opened none of the
+    /// homes yet that are kept here for it. The list says whose it is before
+    /// anything else, and none is gone to before they open one (`switch`).
+    fn arrives(&mut self, now: Now, acts: &mut Vec<Act>) {
         self.enrolls(&mut Vec::new());
-        self.unopened = !self.homes.is_empty();
-        acts.extend(self.open_switcher(now));
+        self.lists_homes(now, acts);
     }
 
     /// The homes that were kept for the account are here, each once and no more
@@ -249,9 +280,9 @@ impl Homes {
         }
     }
 
-    /// The person is signed in to the account this app is of: the homes that
-    /// were kept for it are gone to, and the one they were at last is shown.
-    pub(super) fn come_back(&mut self, now: Now, acts: &mut Vec<Act>) {
+    /// The homes that are kept for the account are gone to, and the one its
+    /// person was at last is shown. Where there is none the list asks for one.
+    fn come_back(&mut self, now: Now, acts: &mut Vec<Act>) {
         let mut here = Vec::new();
         self.enrolls(&mut here);
         for home in here {
@@ -262,11 +293,11 @@ impl Homes {
         match last.or(first) {
             Some(home) => self.switch(&home, now, acts),
             // There is no application to add one from.
-            None => acts.extend(self.open_switcher(now)),
+            None => self.lists_homes(now, acts),
         }
         // A link was pressed before its person was signed in.
-        if self.offered.is_some() && self.switcher_page().is_none() {
-            acts.extend(self.open_switcher(now));
+        if self.offered.is_some() {
+            self.lists_homes(now, acts);
         }
     }
 
@@ -292,10 +323,7 @@ impl Homes {
             }
             return self.show_rows(now, acts);
         }
-        let before = self.adding.take();
-        if let Some(home) = before.as_ref().and_then(Adding::home) {
-            self.forgets(home, now, acts);
-        }
+        let was_adding = self.ends_adding(now, acts);
         // What is sent of a row is the address that its home is here by, which
         // may be the name that its link gives it.
         let own = Home::parse(pasted).filter(|home| self.kept.has(&account, home));
@@ -377,7 +405,7 @@ impl Homes {
             Err(Astray::Newer) => newer_link(),
         };
         // The page is of no home any more, and says why nothing came of this.
-        if before.is_some() {
+        if was_adding {
             self.show_rows(now, acts);
         }
         let shown = self.surface.finish(page, why_not, now.steady);
@@ -402,13 +430,12 @@ impl Homes {
             // It is kept until they are, and the page that asks them to says so.
             return self.follow_step(now, acts);
         }
+        self.lets_go_of_press(now, acts);
         // The page is not that of another home any more, whose person went on.
         if let Some(page) = self.switcher_page() {
             self.adds_no_more(page, now, acts);
-            self.show_rows(now, acts);
-        } else {
-            acts.extend(self.open_switcher(now));
         }
+        self.lists_homes(now, acts);
     }
 
     /// Goes to a home for the page that asked, by the way its person gave: to the
@@ -459,7 +486,7 @@ impl Homes {
         }
         if let Some(at) = self.at(&home) {
             let enrolled = &mut self.homes[at];
-            enrolled.unanswered = None;
+            enrolled.silence = None;
             enrolled.brought_by = way.clone().filter(|_| admission.is_some());
             match way {
                 Some(way) => enrolled.routes.begins_by(way),
@@ -513,7 +540,7 @@ impl Homes {
             Err(Unled::Broken) => Some(broken_link()),
             Err(Unled::Relay) => Some(not_added(
                 "link_relay",
-                "This app can’t follow that link. Ask whoever runs that CYFR for another.",
+                "This app can’t follow that link. Ask an administrator of that CYFR for another.",
             )),
             Err(Unled::NotStarted) => Some(not_added(
                 "link_not_opened",
@@ -560,12 +587,21 @@ impl Homes {
         self.keeps(|it| it.put(kept), acts);
     }
 
-    /// The page of this number is gone. A home that was gone to for it, and
-    /// has said nothing of this device yet, goes too.
+    /// Nothing is being added any more, and a home that was gone to for that, and
+    /// has said nothing of this device yet, goes too. It goes first: as long as it
+    /// is the one that is added, no page lists it as a home that came of that.
+    /// Whether anything was being added.
+    fn ends_adding(&mut self, now: Now, acts: &mut Vec<Act>) -> bool {
+        if let Some(home) = self.adding.as_ref().and_then(Adding::home).cloned() {
+            self.forgets(&home, now, acts);
+        }
+        self.adding.take().is_some()
+    }
+
+    /// The page of this number is gone, and what was being added for it.
     pub(super) fn adds_no_more(&mut self, page: u64, now: Now, acts: &mut Vec<Act>) {
-        let adding = self.adding.take_if(|it| it.page == page);
-        if let Some(home) = adding.as_ref().and_then(Adding::home) {
-            self.forgets(home, now, acts);
+        if self.adding.as_ref().is_some_and(|it| it.page == page) {
+            self.ends_adding(now, acts);
         }
     }
 
@@ -599,7 +635,8 @@ impl Homes {
         };
         let (note, lasts) = match door {
             Door::Admitted(client) => {
-                (self.homes[at].note, self.homes[at].unanswered) = (None, None);
+                (self.homes[at].note, self.homes[at].silence) = (None, None);
+                self.waits_for_nothing(at);
                 let client = self.key().map(|key| Client { id: client, key });
                 let adding = self.adding.take_if(|it| it.is_of(home));
                 let twin = self.twin_of(home);
@@ -609,15 +646,19 @@ impl Homes {
                     self.keeps_home(home, |it| it.client = client, acts);
                 }
                 let home = twin.as_ref().unwrap_or(home);
-                let is_first = self.shown().is_none();
-                if let Some(adding) = adding {
-                    self.close_page(adding.page, FormEnd::Done, now, acts);
-                    self.switch(home, now, acts);
-                } else if is_first && let Some(page) = self.switcher_page() {
+                // One that comes in by itself is shown where its person is at none
+                // and does nothing else with the list.
+                let is_first = self.goes_to_show().is_none();
+                let is_idle = is_first && self.offered.is_none() && self.adding.is_none();
+                let idle = || self.switcher_page().filter(|_| is_idle);
+                if let Some(page) = adding.map(|it| it.page).or_else(idle) {
                     self.close_page(page, FormEnd::Done, now, acts);
                     self.switch(home, now, acts);
                 } else {
                     self.show_rows(now, acts);
+                }
+                if self.goes_to_show() == Some(home) {
+                    self.calls_for_what_came(Calls::LetIn, acts);
                 }
                 return;
             }
@@ -629,23 +670,29 @@ impl Homes {
                     Some(Note::Waits { passkey, .. }) => passkey.clone(),
                     _ => None,
                 };
+                let key = self.key();
+                let new_key = self.kept.had_another_key(&account, home, key);
                 let note = Note::Waits {
                     says,
                     code,
+                    new_key,
                     passkey,
                 };
-                (self.homes[at].note, self.homes[at].unanswered) = (Some(note.clone()), None);
+                (self.homes[at].note, self.homes[at].silence) = (Some(note.clone()), None);
                 if let Some(adding) = self.adding.as_mut().filter(|it| it.is_of(home)) {
                     adding.told = Some(note);
                 }
-                self.keeps_home(home, |it| it.client = None, acts);
+                self.keeps_home(home, |it| it.lets_out(key), acts);
+                // The line may have been lost since they pressed.
+                self.asks_what_they_sign(home, now, acts);
                 return self.show_rows(now, acts);
             }
             Door::NotConfirmed(message) => {
                 let says = said(&message);
+                self.waits_for_nothing(at);
                 return self.passkey_came_to(home, Some(Passkey::Refused { says }), now, acts);
             }
-            Door::Unreached => (Note::Unreached {}, false),
+            Door::Unreached => (self.unreached(at), false),
             Door::Unrelayed => (Note::Unrelayed {}, false),
             Door::Failed(None) => (Note::NotThisTime {}, false),
             Door::Untrusted => (Note::Untrusted {}, false),
@@ -667,6 +714,14 @@ impl Homes {
                 (Note::Refused { says, code }, true)
             }
         };
+        if lasts {
+            self.waits_for_nothing(at);
+        }
+        // Since when it has not answered, where that is what this says.
+        let is_quiet = note.is_no_answer() && {
+            self.goes_silent(at, note.clone(), now);
+            !self.is_silent(at, now)
+        };
         let enrolled = &mut self.homes[at];
         // What keeps the two apart until somebody does something about it is
         // told once where its person is at that home.
@@ -675,33 +730,19 @@ impl Homes {
             Note::Another {} | Note::AppOlder {} | Note::HomeOlder {}
         );
         let is_told_of = parts && enrolled.note.as_ref() != Some(&note);
-        // Since when it has not answered, where that is what this says.
-        let is_quiet = note.is_no_answer() && {
-            let until = enrolled.unanswered.as_ref().map(|it| it.0);
-            let until = until.unwrap_or(now.steady + QUIET_MS);
-            enrolled.unanswered = Some((until, note.clone()));
-            now.steady < until
-        };
-        if note.is_no_answer() {
-            // What it said for good stands, and what it said for now is over.
-            // That it does not answer is on its row only after a while.
-            let stands = |it: &Note| !it.is_for_now() || (it.is_no_answer() && !is_quiet);
-            let stood = enrolled.note.take().filter(stands);
-            enrolled.note = match stood {
-                Some(said) if !said.is_for_now() => Some(said),
-                Some(_) => Some(note.clone()),
-                None => (!is_quiet).then(|| note.clone()),
-            };
-        } else {
-            (enrolled.note, enrolled.unanswered) = (Some(note.clone()), None);
+        // That it does not answer is on its row only after a while.
+        enrolled.note = note.clone().after(enrolled.note.take(), !is_quiet);
+        if !note.is_no_answer() {
+            enrolled.silence = None;
         }
         // What it calls the device goes only where it says so.
         if lasts && self.kept.has(&account, home) {
-            self.keeps_home(home, |it| it.client = None, acts);
+            let key = self.key();
+            self.keeps_home(home, |it| it.lets_out(key), acts);
         }
         if let Some(adding) = self.adding.as_mut().filter(|it| it.is_of(home)) {
             // Of an address that is new it is said at once: it may be mistyped.
-            adding.told = (!is_quiet || !adding.known).then_some(note);
+            adding.told = note.after(adding.told.take(), !is_quiet || !adding.known);
             adding.over = lasts;
             if lasts {
                 self.forgets(home, now, acts);
@@ -714,20 +755,45 @@ impl Homes {
         }
     }
 
+    /// Nobody answers at the home at `at`. One that has no address but by its link,
+    /// and has not let in this device's key, may answer and not know this device:
+    /// nobody new hears anything there.
+    fn unreached(&self, at: usize) -> Note {
+        let it = &self.homes[at];
+        let account = self.sign_in.account().map(|it| it.identifier);
+        let is_stranger = account.is_some_and(|account| {
+            self.kept.has(&account, &it.home) && !self.kept.is_in(&account, &it.home, self.key())
+        });
+        if is_stranger && is_private_host(it.routes.shown().host()) {
+            Note::Unplaced {}
+        } else {
+            Note::Unreached {}
+        }
+    }
+
+    /// The home at `at` has not answered, which is said as `says` after a while.
+    fn goes_silent(&mut self, at: usize, says: Note, now: Now) {
+        let silence = self.homes[at].silence.get_or_insert_with(|| Silence {
+            until: now.steady + QUIET_MS,
+            says: Note::Unreached {},
+            look: Look::Owed,
+        });
+        silence.says = says;
+    }
+
     /// A home that is known and has not answered for a while is said not to:
     /// on its row, and on the page that goes to it. One that is there again
     /// is said so of no more.
-    pub(super) fn tells_unanswered(&mut self, now: Now) {
+    pub(super) fn tells_silence(&mut self, now: Now, acts: &mut Vec<Act>) {
         for at in 0..self.homes.len() {
-            let state = self.state_of(at);
-            let enrolled = &mut self.homes[at];
-            match state {
+            match self.state_of(at) {
                 State::Live => {
-                    enrolled.unanswered = None;
+                    let enrolled = &mut self.homes[at];
+                    enrolled.silence = None;
                     enrolled.note.take_if(|it| it.is_no_answer());
                 }
-                State::Lost if enrolled.unanswered.is_none() => {
-                    enrolled.unanswered = Some((now.steady + QUIET_MS, Note::Unreached {}));
+                State::Lost if self.homes[at].silence.is_none() => {
+                    self.goes_silent(at, self.unreached(at), now);
                 }
                 State::Lost
                 | State::Locked
@@ -735,12 +801,16 @@ impl Homes {
                 | State::Mismatch
                 | State::SignedOut => {}
             }
-            let Some((until, note)) = &enrolled.unanswered else {
-                continue;
-            };
-            if now.steady < *until {
+        }
+        self.looks_into_silence(now, acts);
+        for at in 0..self.homes.len() {
+            if !self.is_silent(at, now) {
                 continue;
             }
+            let enrolled = &mut self.homes[at];
+            let Some(Silence { says: note, .. }) = &enrolled.silence else {
+                continue;
+            };
             if enrolled.note.is_none() {
                 enrolled.note = Some(note.clone());
             }
@@ -754,20 +824,23 @@ impl Homes {
     }
 
     /// When the next home that is known is said not to answer.
-    pub(super) fn unanswered_is_due(&self) -> Option<crate::outside::Steady> {
+    pub(super) fn silence_is_due(&self) -> Option<crate::outside::Steady> {
         let adding = self.adding.as_ref().filter(|it| it.told.is_none());
-        let waits = |it: &&super::Enrolled| {
-            it.note.is_none() || adding.is_some_and(|adding| adding.is_of(&it.home))
+        let until = |(at, it): (usize, &super::Enrolled)| {
+            let waits = it.note.is_none() || adding.is_some_and(|adding| adding.is_of(&it.home));
+            let silence = it.silence.as_ref().filter(|_| waits)?;
+            // Once the account is read for it, that is when.
+            let is_read_for = silence.look == Look::Goes && self.is_held_back(at, silence);
+            (!is_read_for).then_some(silence.until)
         };
-        let homes = self.homes.iter().filter(waits);
-        homes.filter_map(|it| Some(it.unanswered.as_ref()?.0)).min()
+        self.homes.iter().enumerate().filter_map(until).min()
     }
 
     /// The device is locked: no home is waited for, and of none it is said
     /// that it does not answer.
     pub(super) fn waits_for_none(&mut self) {
         for it in &mut self.homes {
-            it.unanswered = None;
+            it.silence = None;
             it.note.take_if(|it| it.is_no_answer());
         }
     }
@@ -780,17 +853,22 @@ impl Homes {
         now: Now,
         acts: &mut Vec<Act>,
     ) {
-        let Some(at) = self.at(home) else {
-            return;
-        };
+        if self.at(home).is_some() {
+            self.passkey_is(home, came.as_ref());
+            self.show_rows(now, acts);
+        }
+    }
+
+    /// The same, where the list is shown anew for something else.
+    pub(super) fn passkey_is(&mut self, home: &Home, came: Option<&Passkey>) {
+        let note = self.at(home).and_then(|at| self.homes[at].note.as_mut());
         let adding = self.adding.as_mut().filter(|it| it.is_of(home));
         let told = adding.and_then(|it| it.told.as_mut());
-        for note in self.homes[at].note.iter_mut().chain(told) {
+        for note in note.into_iter().chain(told) {
             if let Note::Waits { passkey, .. } = note {
-                passkey.clone_from(&came);
+                *passkey = came.cloned();
             }
         }
-        self.show_rows(now, acts);
     }
 
     /// The homes that are the person's: not one that is gone to for the first
@@ -809,8 +887,9 @@ impl Homes {
     /// The home lets this device in no more.
     pub(super) fn ended_by(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
         if let Some(at) = self.at(home).filter(|_| self.sign_in.account().is_some()) {
+            let key = self.key();
             self.homes[at].note = Some(Note::Ended { code: self.code() });
-            self.keeps_home(home, |it| it.client = None, acts);
+            self.keeps_home(home, |it| it.lets_out(key), acts);
         }
         self.tells_of(home, now, acts);
     }
@@ -847,12 +926,13 @@ impl Homes {
             name: it.name.clone(),
             origin: it.is_told_at().as_str().to_owned(),
             by_link: is_private_host(it.is_told_at().host()),
-            state: (!self.unopened).then(|| self.state_of(at)),
+            state: (!self.kept.unopened).then(|| self.state_of(at)),
             note: it.note.clone().or_else(|| {
                 let is_given_up = self.is_given_up(&it.home);
                 is_given_up.then_some(Note::Stopped {})
             }),
             waiting: self.surface.waiting(&it.home),
+            is_new: self.is_new_beside(it),
             shown: self.shown() == Some(&it.home),
         };
         let account = self.sign_in.account().filter(|_| self.is_signed_in());
@@ -880,6 +960,8 @@ impl Homes {
             adds: self.adds,
             adding: self.adding.as_ref().map(going),
             offered: self.offered.as_ref().map(|it| it.link.clone()),
+            passkey: self.sign_in.has_passkeys(),
+            confirms: self.lets_in(),
         }
     }
 
@@ -917,7 +999,7 @@ impl Homes {
     /// The list follows how each home stands, where it is open: it is shown
     /// anew as a row of it comes to say something else.
     pub(super) fn follow_rows(&mut self, now: Now, acts: &mut Vec<Act>) {
-        self.tells_unanswered(now);
+        self.tells_silence(now, acts);
         let rows = self.switcher();
         if self.surface.page(|page| *page == rows).is_none() {
             self.show_rows(now, acts);
@@ -945,10 +1027,11 @@ impl Homes {
         if let Some(account) = self.sign_in.account().map(|it| it.identifier) {
             self.keeps(|kept| kept.remove(&account, home), &mut acts);
         }
+        self.adding.take_if(|it| it.is_of(home));
         self.leave_home(home, now, &mut acts);
-        let shown = self.shown() == Some(home);
+        let is_before_them = self.goes_to_show() == Some(home);
         self.homes.retain(|it| it.home != *home);
-        if shown {
+        if is_before_them {
             let next = self.listed().next().map(|(_, it)| it.home.clone());
             self.keeps(|kept| kept.shown.clone_from(&next), &mut acts);
             self.leave(next, now, &mut acts);
@@ -957,7 +1040,7 @@ impl Homes {
         self.tell(&mut acts);
         if self.listed().next().is_none() {
             // There is no application to add one from.
-            acts.extend(self.open_switcher(now));
+            self.lists_homes(now, &mut acts);
         }
         acts
     }

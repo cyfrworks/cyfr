@@ -95,12 +95,19 @@ impl fmt::Debug for ToolCall {
 }
 
 impl ToolCall {
+    /// Whether both ask for the very same, however it is written down.
+    fn asks_the_same_as(&self, other: &Self) -> bool {
+        let same = self.document().ok().zip(other.document().ok());
+        let same = same.is_some_and(|(one, other)| one.value() == other.value());
+        self.operation == other.operation && same
+    }
+
     /// Its arguments, if they are an object as a call's are.
     pub fn document(&self) -> Result<Document, Refusal> {
         const UNREADABLE: Refusal = Refusal::new(
             Class::InvalidArgument,
             Reason::new("arguments_malformed"),
-            "The call's arguments do not read.",
+            "The call's arguments couldn't be read.",
         );
         let read = Document::parse(&self.args).map_err(|_| UNREADABLE)?;
         read.value().as_object().ok_or(UNREADABLE)?;
@@ -108,13 +115,16 @@ impl ToolCall {
     }
 }
 
-/// A call that is out, and the card it waits at.
+/// A call that is out, the card it waits at, and, of a turn that ended there,
+/// how that card was settled since.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingCall {
     pub call: ToolCall,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<CardId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled: Option<Settlement>,
 }
 
 /// What a call came to.
@@ -217,9 +227,9 @@ impl Transcript {
         made.map_or_else(String::new, |call| to_model(&call.operation))
     }
 
-    /// The calls of the last answer that asked for any, each with whether
-    /// what it came to is here.
-    fn last_calls(&self) -> impl Iterator<Item = (&ToolCall, bool)> {
+    /// The calls of the last answer that asked for any, each with what it came to,
+    /// if that is here.
+    fn last_calls(&self) -> impl Iterator<Item = (&ToolCall, Option<&ToolOutcome>)> {
         let at = self.0.iter().rposition(
             |message| matches!(message, Message::Aqua { calls, .. } if !calls.is_empty()),
         );
@@ -231,9 +241,10 @@ impl Transcript {
             | Message::Tool { .. } => (&[][..], &[][..]),
         });
         asked.iter().map(move |call| {
-            let came = after
-                .iter()
-                .any(|message| matches!(message, Message::Tool { call: of, .. } if *of == call.id));
+            let came = after.iter().find_map(|message| match message {
+                Message::Tool { call: of, outcome } if *of == call.id => Some(outcome),
+                _ => None,
+            });
             (call, came)
         })
     }
@@ -336,6 +347,15 @@ pub struct HeldWrite {
     pub widening: Widening,
 }
 
+/// A call that asks the same as another of its answer. That one is done, and this one
+/// comes to what that does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Second {
+    pub call: CallId,
+    pub of: CallId,
+}
+
 /// Everything `step` needs to know of a turn.
 ///
 /// One that begins is `Idle`, and its transcript what was said before.
@@ -358,6 +378,9 @@ pub struct TurnState {
     /// The calls that are out. Of a turn that ended at a card, those that
     /// wait at one.
     pub pending: Vec<PendingCall>,
+    /// The calls of the last answer that are one step with another of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seconds: Vec<Second>,
     pub held: Option<HeldWrite>,
     pub budget: TurnBudget,
     /// The transcript prefix from before the messages this turn answers.
@@ -411,8 +434,8 @@ pub enum Settlement {
     Denied,
     /// Its time ran out: its person said neither yes nor no.
     Unanswered,
-    /// The credential it asked about is no more, and nobody said no: the call
-    /// is made again, and told that.
+    /// What it asked about is not so any more, its credential or who reads there, and
+    /// nobody said no: the call is made again, and is told that or asked anew.
     Gone,
 }
 
@@ -500,19 +523,25 @@ pub enum TurnEvent {
         card: CardId,
         read: ScopeSet,
     },
-    /// Of a card this turn waits at, or of the one it ended at: that one
-    /// carries it on from where it was.
+    /// The same of a card that was raised for another call of the same answer, `of`.
+    CardShared {
+        call: CallId,
+        of: CallId,
+        read: ScopeSet,
+    },
+    /// Of a card this turn waits at, or of one it ended at: that is kept beside
+    /// its call until the turn is taken up again.
     CardSettled {
         call: CallId,
         outcome: Settlement,
     },
-    /// Of a turn that ended at a card: these calls waited for its person and
-    /// are not to be done, and the brain is not asked. It ends for good, unless
-    /// another call of it waits at a card still.
-    LeftUndone {
-        calls: Vec<CallId>,
-        outcome: Settlement,
-    },
+    /// Of a turn that ended at its cards, some of which were settled since: it
+    /// goes on from where it was.
+    TakenUp,
+    /// Of such a turn too: what waited at the cards that were settled is not to
+    /// be done, and the brain is not asked. It ends for good, unless another
+    /// call of it waits at a card still.
+    LeftUndone,
     /// A write into a shared thread was refused: someone there could not
     /// have read what it drew on.
     WriteHeld {
@@ -661,7 +690,7 @@ const DROPPED: Refusal = Refusal::new(
 const SAID_NOTHING: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("brain_said_nothing"),
-    "The brain gave no answer.",
+    "The model or program gave no answer.",
 );
 
 /// Where the turn is after `event`, and what to do about it.
@@ -675,6 +704,32 @@ pub fn step(state: &TurnState, event: TurnEvent) -> (TurnState, Vec<Decision>) {
 }
 
 impl TurnState {
+    /// Whether `call` waits at `card`, and nobody has said yet how that was
+    /// settled.
+    pub fn waits_at(&self, call: &CallId, card: CardId) -> bool {
+        let mut out = self.pending.iter();
+        out.any(|it| it.call.id == *call && it.card == Some(card) && it.settled.is_none())
+    }
+
+    /// Whether `call` is one step with another, and so is none of its own.
+    fn is_second(&self, call: &CallId) -> bool {
+        self.seconds.iter().any(|it| it.call == *call)
+    }
+
+    /// Whether all that it does is wait for its person: nothing else of it is
+    /// out, and its brain asks for nothing more.
+    pub fn only_waits(&self) -> bool {
+        let mut out = self.pending.iter();
+        self.phase == Phase::AwaitCard && !self.answering && out.all(|it| it.card.is_some())
+    }
+
+    /// The calls of a turn that ended at its cards which were settled since,
+    /// and how each was.
+    pub fn settled(&self) -> impl Iterator<Item = (&ToolCall, Settlement)> {
+        let waited = self.pending.iter();
+        waited.filter_map(|it| Some((&it.call, it.settled?)))
+    }
+
     /// What the turn did, in a sentence or two, and not what was said in it:
     /// what it called, and how it ended. Nothing of a turn that called nothing:
     /// there is what was said, and no more to it.
@@ -693,11 +748,13 @@ impl TurnState {
             return String::new();
         }
         let ended = match &self.phase {
-            Phase::Idle | Phase::AwaitBrain | Phase::AwaitTool | Phase::AwaitCard => "Goes on.",
+            Phase::Idle | Phase::AwaitBrain | Phase::AwaitTool | Phase::AwaitCard => {
+                "Still running."
+            }
             Phase::Ended(EndReason::Answered) => "Answered.",
-            Phase::Ended(EndReason::Stopped) => "Was stopped.",
-            Phase::Ended(EndReason::Waiting) => "Waits for its person.",
-            Phase::Ended(EndReason::Budget) => "Ran out of what it may spend.",
+            Phase::Ended(EndReason::Stopped) => "Stopped.",
+            Phase::Ended(EndReason::Waiting) => "Waiting for its person.",
+            Phase::Ended(EndReason::Budget) => "Reached its limit.",
             Phase::Ended(EndReason::Timeout) => "Ran out of time.",
             Phase::Ended(EndReason::Failed(why)) => &format!("Failed: {}", why.message),
         };
@@ -707,6 +764,9 @@ impl TurnState {
     fn take(&mut self, event: TurnEvent) -> Vec<Decision> {
         // The first end that is committed stands, whatever comes after it.
         if let Phase::Ended(_) = self.phase {
+            if let TurnEvent::CardSettled { call, outcome } = event {
+                self.keeps(&call, outcome);
+            }
             return Vec::new();
         }
         let (idle, asked) = (self.phase == Phase::Idle, self.phase == Phase::AwaitBrain);
@@ -725,8 +785,8 @@ impl TurnState {
                 self.transcript.0.push(Message::Note { body, sent });
                 self.ask()
             }
-            TurnEvent::CardSettled { call, outcome } if idle => self.goes_on_from(&call, outcome),
-            TurnEvent::LeftUndone { calls, outcome } if idle => self.leaves_undone(calls, outcome),
+            TurnEvent::TakenUp if idle => self.taken_up(),
+            TurnEvent::LeftUndone if idle => self.leaves_undone(),
             TurnEvent::BrainDrew(read) if asked => {
                 self.read_scopes.absorb(&read);
                 Vec::new()
@@ -740,11 +800,13 @@ impl TurnState {
             TurnEvent::BrainDone(end) if self.answering => self.asked_all(end),
             TurnEvent::ToolResult { call, result, read } => self.result(&call, result, &read),
             TurnEvent::CardRaised { call, card, read } => self.raised(&call, card, &read),
-            TurnEvent::CardSettled { call, outcome } => self.settled(&call, outcome),
+            TurnEvent::CardShared { call, of, read } => self.shares(&call, of, &read),
+            TurnEvent::CardSettled { call, outcome } => self.hears(&call, outcome),
             TurnEvent::WriteHeld { call, widening } => self.holds(&call, widening),
             TurnEvent::Recovered(steps) => self.recovered(steps),
             TurnEvent::SetAside
-            | TurnEvent::LeftUndone { .. }
+            | TurnEvent::TakenUp
+            | TurnEvent::LeftUndone
             | TurnEvent::Timeout(TimerId::Brain)
             | TurnEvent::UserMessage(_)
             | TurnEvent::ScheduleFired(_)
@@ -759,6 +821,9 @@ impl TurnState {
         self.phase = Phase::Ended(why.clone());
         let waits = why == EndReason::Waiting;
         self.pending.retain(|it| waits && it.card.is_some());
+        let pending = &self.pending;
+        let waits = |call: &CallId| pending.iter().any(|it| it.call.id == *call);
+        self.seconds.retain(|it| waits(&it.of));
         self.held = None;
         self.saying = Delta::default();
         self.answering = false;
@@ -877,21 +942,60 @@ impl TurnState {
             return Vec::new();
         }
         self.budget.tool_calls = left;
+        // The very same is done once, whatever stands for it.
+        let first = calls.iter().find(|it| it.asks_the_same_as(&call));
+        if let Some(of) = first.map(|it| it.id.clone()) {
+            calls.push(call.clone());
+            self.is_with(call.id, of);
+            return Vec::new();
+        }
         calls.push(call.clone());
         match self.decision(&call) {
             Ok(decision) => {
-                self.pending.push(PendingCall { call, card: None });
+                self.pending.push(PendingCall {
+                    call,
+                    card: None,
+                    settled: None,
+                });
                 vec![decision]
             }
             // What cannot be done is told with what the others came to.
             Err(why) => {
-                self.transcript.0.push(Message::Tool {
-                    call: call.id,
-                    outcome: ToolOutcome::Refused(why),
-                });
+                self.comes_to(call.id, ToolOutcome::Refused(why));
                 Vec::new()
             }
         }
+    }
+
+    /// Has the brain know what `call` came to, and with it each that is one step with
+    /// it.
+    fn comes_to(&mut self, call: CallId, outcome: ToolOutcome) {
+        let all = std::mem::take(&mut self.seconds).into_iter();
+        let (same, others): (Vec<_>, Vec<_>) = all.partition(|it| it.of == call);
+        self.seconds = others;
+        for call in std::iter::once(call).chain(same.into_iter().map(|it| it.call)) {
+            self.transcript.0.push(Message::Tool {
+                call,
+                outcome: outcome.clone(),
+            });
+        }
+    }
+
+    /// `call` is one step with `of`, another of its answer: the first of that step is
+    /// done, and this one comes to what that does, or did already.
+    fn is_with(&mut self, call: CallId, of: CallId) {
+        let first = self.seconds.iter().find(|it| it.call == of);
+        let of = first.map_or(of, |it| it.of.clone());
+        let came = self.transcript.last_calls().find(|(it, _)| it.id == of);
+        if let Some(outcome) = came.and_then(|(_, came)| came.cloned()) {
+            return self.comes_to(call, outcome);
+        }
+        for it in &mut self.seconds {
+            if it.of == call {
+                it.of = of.clone();
+            }
+        }
+        self.seconds.push(Second { call, of });
     }
 
     fn answered(&mut self, end: BrainEnd) -> Vec<Decision> {
@@ -937,10 +1041,7 @@ impl TurnState {
             self.held = None;
         }
         self.read_scopes.absorb(read);
-        self.transcript.0.push(Message::Tool {
-            call: call.clone(),
-            outcome,
-        });
+        self.comes_to(call.clone(), outcome);
         self.goes_on()
     }
 
@@ -962,10 +1063,23 @@ impl TurnState {
         vec![Decision::Wait(WaitFor::Card(card))]
     }
 
+    /// The call came to the card of `of`, whatever its words are: to whoever does it
+    /// both are the same. It is no step of its own, also where that card was answered
+    /// before this was heard.
+    fn shares(&mut self, call: &CallId, of: CallId, read: &ScopeSet) -> Vec<Decision> {
+        self.read_scopes.absorb(read);
+        let Some(at) = self.pending.iter().position(|it| it.call.id == *call) else {
+            return Vec::new();
+        };
+        self.pending.remove(at);
+        self.is_with(call.clone(), of);
+        self.goes_on()
+    }
+
     /// A card was settled: what waited at it is tried again as it was, and
     /// checked again where it is done, or the brain is told that they said no,
     /// or nothing.
-    fn settled(&mut self, call: &CallId, outcome: Settlement) -> Vec<Decision> {
+    fn hears(&mut self, call: &CallId, outcome: Settlement) -> Vec<Decision> {
         let is_held = self.held.as_ref().is_some_and(|held| held.call == *call);
         let waits = |it: &&mut PendingCall| it.call.id == *call && (it.card.is_some() || is_held);
         let Some(waiting) = self.pending.iter_mut().find(waits) else {
@@ -1017,60 +1131,70 @@ impl TurnState {
         vec![Decision::RequestScopeCard(widening)]
     }
 
-    /// A turn that ended at a card goes on from what was said, now that the
-    /// card is settled: the call that waited is made again, or the brain is
-    /// told no. So is each that waited at another card, which waits at that
-    /// one again or hears what became of it. Whatever else was out then was
-    /// not done.
-    fn goes_on_from(&mut self, call: &CallId, outcome: Settlement) -> Vec<Decision> {
+    /// Keeps how the card was settled that `call` of this turn, which ended
+    /// there, waits at. What was heard of it first stands, and it says nothing
+    /// of any other.
+    fn keeps(&mut self, call: &CallId, outcome: Settlement) {
+        let mut waited = self.pending.iter_mut();
+        if let Some(it) = waited.find(|it| it.call.id == *call && it.card.is_some()) {
+            it.settled.get_or_insert(outcome);
+        }
+    }
+
+    /// A turn that ended at its cards goes on from what was said, now that one
+    /// of them is settled. A call that its person said yes to is made again. One
+    /// they said no to, or nothing, is told the brain as that. Each other waits
+    /// at the card it has: nothing but what is said there is the answer to it.
+    /// Whatever else was out then was not done.
+    fn taken_up(&mut self) -> Vec<Decision> {
         let waited = std::mem::take(&mut self.pending);
         let left: Vec<ToolCall> = self
             .transcript
             .last_calls()
-            .filter(|(_, came)| !came)
+            .filter(|(call, came)| came.is_none() && !self.is_second(&call.id))
             .map(|(call, _)| call.clone())
             .collect();
         let mut again = Vec::new();
         for asked in left {
-            let is_it = asked.id == *call;
-            let made = match outcome.refusal() {
-                Some(why) if is_it => Err(why),
-                _ if is_it || waited.iter().any(|it| it.call.id == asked.id) => {
-                    self.decision(&asked)
+            let of_it = waited.iter().find(|it| it.call.id == asked.id);
+            let made = match of_it.map(|it| it.settled) {
+                Some(None) => {
+                    self.pending.extend(of_it.cloned());
+                    continue;
                 }
-                _ => Err(DROPPED),
+                Some(Some(outcome)) => match outcome.refusal() {
+                    Some(why) => Err(why),
+                    None => self.decision(&asked),
+                },
+                None => Err(DROPPED),
             };
             match made {
                 Ok(decision) => {
                     self.pending.push(PendingCall {
                         call: asked,
                         card: None,
+                        settled: None,
                     });
                     again.push(decision);
                 }
-                Err(why) => self.transcript.0.push(Message::Tool {
-                    call: asked.id,
-                    outcome: ToolOutcome::Refused(why),
-                }),
+                Err(why) => self.comes_to(asked.id, ToolOutcome::Refused(why)),
             }
         }
-        if again.is_empty() {
-            return self.ask();
-        }
-        self.phase = Phase::AwaitTool;
+        again.extend(self.goes_on());
         again
     }
 
-    /// None of `calls` is done, for `outcome`, and nobody asks the brain what
-    /// comes of that: the turn is over once nothing of it waits.
-    fn leaves_undone(&mut self, calls: Vec<CallId>, outcome: Settlement) -> Vec<Decision> {
-        let why = outcome.refusal().unwrap_or(DROPPED);
-        for call in calls {
-            self.pending.retain(|it| it.call.id != call);
-            self.transcript.0.push(Message::Tool {
-                call,
-                outcome: ToolOutcome::Refused(why.clone()),
-            });
+    /// What waited at the cards that were settled is not done, each for its own
+    /// reason, and nobody asks the brain what comes of that: the turn is over
+    /// once nothing of it waits.
+    fn leaves_undone(&mut self) -> Vec<Decision> {
+        for it in std::mem::take(&mut self.pending) {
+            let Some(outcome) = it.settled else {
+                self.pending.push(it);
+                continue;
+            };
+            let why = outcome.refusal().unwrap_or(DROPPED);
+            self.comes_to(it.call.id, ToolOutcome::Refused(why));
         }
         self.end(match self.pending[..] {
             [] => EndReason::Answered,

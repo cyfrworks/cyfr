@@ -21,7 +21,7 @@ use crate::scene::doc::Asset;
 const NOT_CLEARED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("clearance_of_another_batch"),
-    "This was not cleared to be drawn here.",
+    "This wasn't allowed to be drawn here.",
 );
 
 /// A batch as it was done to the canvas it is about to be written to. One that

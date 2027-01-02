@@ -19,21 +19,20 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import APP from "../../../apps/prism/shell/tauri.conf.json" with { type: "json" };
 import { ANSWERS, HELD } from "../kernel/test/held.ts";
 import { reads } from "../kernel/test/stub-roster.ts";
 import { browser, proof, until } from "./browser.mjs";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
-const { homes, exchanges, pages } = JSON.parse(await readFile(at("../../../contracts/vectors/system_port.json"), "utf8"));
+const { homes, exchanges, limits, pages } = JSON.parse(await readFile(at("../../../contracts/vectors/system_port.json"), "utf8"));
 const { intake } = JSON.parse(await readFile(at("../../../contracts/vectors/teller_intake.json"), "utf8"));
 const [alice] = homes;
 const card = exchanges[0].steps[0].card;
 const steps = exchanges.flatMap(({ steps }) => steps);
 /** One that is signed, and what the host says of it once nobody answered the system. */
-const signed = { ...steps.find(({ card }) => card?.kind === "fresh_confirmation").card, deadline: Date.now() + 5 * 60_000, sentence: "It is kept sealed, and used only where you say.", facts: [{ label: "Name", value: "OpenAI", untrusted: false }, { label: "Sent to", value: "api.openai.com", untrusted: false }] };
-const UNANSWERED = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer to whether it is you. Nothing was signed. Press Sign to be asked again.", stage: "surface" };
-/** For how long the keys rest after the system's prompt before one counts (`kernel/src/guard.ts`). */
-const REST_MS = 1_000;
+const signed = () => ({ ...steps.find(({ card }) => card?.kind === "fresh_confirmation").card, deadline: Date.now() + 5 * 60_000, sentence: "It is kept sealed, and used only where you say.", facts: [{ label: "Name", value: "OpenAI", untrusted: false }, { label: "Sent to", value: "api.openai.com", untrusted: false }] });
+const UNANSWERED = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer from you, so nothing was signed. Press Sign to be asked again.", stage: "surface" };
 const PAGE = /^http:\/\/127\.0\.0\.1:\d+\/system\.html$/;
 /** The size of the app's window for it (`apps/prism/shell/src/windows.rs`). */
 const WINDOW = { width: 520, height: 640 };
@@ -71,18 +70,34 @@ async function run(keep, pictures) {
   const call = (fn, ...args) => page.call(PAGE, fn, ...args);
   const says = (message) => call((message) => window.host.says(message), message);
   /** What the document said since it handed over its channel. */
-  const asked = () => call(() => window.host.asked.slice(1).map(([command, { message }]) => [command, JSON.parse(message)]));
+  const asked = () => call(() => window.host.asked.slice(1).map(([command, { message }]) => [command, (({ arm: _, ...said }) => said)(JSON.parse(message))]));
   let shots = 0;
-  const picture = async (name) => {
+  const picture = async (name, window = WINDOW) => {
     // What is laid out for a window of its own is as wide as it, and nothing of it is beyond its edge.
     assert.deepEqual(await call(() => {
       const dialog = [...document.querySelectorAll("dialog")].find(({ open }) => open);
       return [dialog.offsetWidth, dialog.offsetHeight, dialog.scrollWidth <= dialog.clientWidth];
-    }), [WINDOW.width, WINDOW.height, true], name);
+    }), [window.width, window.height, true], name);
     // Its answers stand at its right, and what is too wide there would go out at the left, where nothing scrolls to it.
     assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] .answers button")].filter((made) => made.checkVisibility() && made.getBoundingClientRect().left < 0).map((made) => made.textContent)), [], name);
     // A row's keys stand on one line, however many they are: none is left alone under the others. So do those of a CYFR in the list.
     assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] .row, dialog[open] .cyfr .beside")].filter((row) => new Set([...row.querySelectorAll(row.matches(".beside") ? ":scope > button" : "button")].map((made) => Math.round(made.getBoundingClientRect().top))).size > 1).map((row) => row.innerText)), [], name);
+    // A page of the app's own is one column in the middle of its window: as much room is over it as between it and the line at the window's foot, and it is as far from the left as from the right. The list has the whole window, and a page that the system's own window lies over begins at the top.
+    const column = await call(() => {
+      const dialog = [...document.querySelectorAll("dialog")].find(({ open }) => open);
+      const face = dialog.getAttribute("data-face");
+      if (!face || face === "list" || dialog.hasAttribute("data-under") || dialog.scrollHeight > dialog.clientHeight) return null;
+      const foot = dialog.querySelector(".foot");
+      const parts = [...dialog.querySelectorAll("h2, p, button, input, dl, details, .mark, .chip, .trouble, .moving")].filter((made) => made.checkVisibility() && !foot?.contains(made) && getComputedStyle(made).position !== "absolute");
+      const boxes = parts.map((made) => made.getBoundingClientRect());
+      const [top, bottom] = [Math.min(...boxes.map(({ top }) => top)), Math.max(...boxes.map(({ bottom }) => bottom))];
+      const title = dialog.querySelector("h2").getBoundingClientRect();
+      return { over: top - parseFloat(getComputedStyle(dialog).paddingTop), under: (foot?.getBoundingClientRect().top ?? dialog.clientHeight - parseFloat(getComputedStyle(dialog).paddingBottom)) - bottom, left: title.left, right: dialog.clientWidth - title.right, wide: title.width };
+    });
+    if (column) {
+      assert.ok(Math.abs(column.over - column.under) <= 32 && column.over > 0, `${name}: ${JSON.stringify(column)}`);
+      assert.ok(Math.abs(column.left - column.right) <= 1 && column.wide <= 360, `${name}: ${JSON.stringify(column)}`);
+    }
     if (!pictures) return;
     shots++;
     // What a guard held back has come to look itself again: nothing is pictured halfway there.
@@ -103,7 +118,10 @@ async function run(keep, pictures) {
     const { x, y } = await spot(label);
     await page.press(x, y);
   };
-  const arms = (token) => sleep(450).then(() => says({ t: "arm", token }));
+  /** Waits until a key of what stands there may be pressed, which the page marks: its guard's time is over, and begins anew with whatever moves, as a letter does that is drawn once its font has come. */
+  const ready = () => page.waitFor(PAGE, "that its keys may be pressed", () => document.body.getAttribute("data-held") === "");
+  /** The host's own guard is over, and the page's with it. */
+  const arms = (token) => says({ t: "arm", token, nth: 1 }).then(ready);
 
   await page.devtools("Page.addScriptToEvaluateOnNewDocument", { source: FRAMEWORK });
   await page.devtools("Emulation.setDeviceMetricsOverride", { ...WINDOW, deviceScaleFactor: 2, mobile: false });
@@ -114,10 +132,11 @@ async function run(keep, pictures) {
 
   await says({ t: "card", showing: { token: "one", seq: 1, home: alice }, card });
   await picture("card-held");
+  // The page's own guard is over by now.
   await sleep(450);
   await press("Allow once");
   assert.deepEqual(await asked(), [], "the host's guard is not over");
-  await says({ t: "arm", token: "one" });
+  await arms("one");
   await picture("card");
   await press("Allow once");
   await press("Allow once");
@@ -137,14 +156,59 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "aside", why: "answered" });
   step("a card is answered once, by a mouse and by a key, and not before the host's guard is over, and is set aside by Later");
 
+  // Who is in front is the host's word alone: where a screen reader presses, the page is without the focus for a moment while its window has it. What is said brings back under which arming it was.
+  await says({ t: "card", showing: { token: "read", seq: 3, home: alice }, card });
+  await arms("read");
+  const had = (await asked()).length;
+  await says({ t: "hold", token: "read" });
+  await sleep(450);
+  await press("Allow once");
+  assert.equal((await asked()).length, had, "another window is in front");
+  await says({ t: "arm", token: "read", nth: 2 });
+  await call(() => {
+    document.hasFocus = () => false;
+    dispatchEvent(new Event("blur"));
+  });
+  await sleep(100);
+  await press("Allow once");
+  assert.deepEqual((await asked()).slice(had), [["system_verdict", { t: "verdict", verdict: "allow_once", token: "read" }]]);
+  assert.equal(await call(() => JSON.parse(window.host.asked.at(-1)[1].message).arm), 2);
+  await call(() => void delete document.hasFocus);
+  await says({ t: "close", token: "read", why: "answered" });
+  step("nothing is answered from when the host says that another window is in front until it says that this one is, and each answer says under which of its words it was given");
+
+  /** What a page says of the passkey the system asks for stands above the system's window, in the strongest ink, and what can be pressed may lie under it. */
+  const saidAbove = async (what) => {
+    const measured = () => call(() => {
+      const words = [...document.querySelectorAll("dialog[open] :is(h1, h2, h3, p, dt, dd)")].filter((said) => said.checkVisibility() && said.textContent.trim() !== "");
+      const inks = new Set([getComputedStyle(document.querySelector("dialog[open]")).backgroundColor, ...words.map((said) => getComputedStyle(said).color)]);
+      return [Math.max(...words.map((said) => said.getBoundingClientRect().bottom)), [...inks]];
+    });
+    for (const value of ["light", "dark"]) {
+      await page.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
+      const [ends, inks] = await measured();
+      assert.ok(ends > 0 && ends <= limits.passkey_room_px, `${what} ends at ${ends}`);
+      // The system dims all of it: black on white is the most there is, by night too.
+      assert.deepEqual(inks, ["rgb(255, 255, 255)", "rgb(0, 0, 0)"], `${what}, ${value}`);
+    }
+    await page.devtools("Emulation.setEmulatedMedia", { features: [] });
+  };
+
   const { page: list } = pages.find(({ page }) => page.page === "homes");
   /** Goes on by the Tab key, as whoever has pasted something does. */
   const tab = async () => {
     for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
   };
+  const presses = (type, autoRepeat = false) => page.devtools("Input.dispatchKeyEvent", { type, autoRepeat, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  const escape = async () => {
+    await presses("keyDown");
+    await presses("keyUp");
+    await sleep(50);
+  };
   const types = (text) => page.type(text);
   const first = pages.find(({ why }) => why === "the list of whoever has no CYFR yet");
   const of = (said) => pages.find(({ why }) => why === said).page;
+  const asking = of("one that says what the system asks a passkey for");
   const lists = {
     "homes-first": first.page,
     "homes-trying": of("the page while a home is gone to from it, of which there is nothing to say yet"),
@@ -153,8 +217,17 @@ async function run(keep, pictures) {
     "homes-waiting": of("one whose home has the device wait for its person: it is theirs by now"),
     "homes-confirming": of("one whose person is at their account's page for that"),
     "homes-not-confirmed": of("one that did not take what they signed"),
+    "homes-pressed": of("the list, where a home is to say what its person signs"),
+    "homes-pressed-waiting": of("one that is to say what its person signs, as they pressed for it"),
+    "homes-waiting-here": of("the same where the system asks for the passkey itself"),
+    "homes-confirming-instead": of("one whose person is at their account's page, as the system had no passkey to give"),
+    "homes-asks": asking,
+    "homes-asks-back": of("the same of one in the list, at a long address, which its person had removed this device at"),
+    "homes-asks-widest": { ...asking, confirms: { ...asking.confirms, origin: `https://${"w".repeat(63)}.${"m".repeat(63)}.example` } },
+    "homes-asks-by-link": of("the same of one that is reached by a private link"),
     "homes-offered": of("a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person"),
     "homes-notes": of("what there is to say of a home"),
+    "homes-new-key": of("the homes of somebody whose computer has a new key: one that knew it by another, and one where nobody answers by its link, which may not know it"),
   };
   for (const [name, page] of Object.entries(lists)) {
     await says({ t: "page", showing: { token: name, seq: 3, home: null }, page });
@@ -162,10 +235,10 @@ async function run(keep, pictures) {
     await picture(name);
     let token = name;
     if (page === first.page) {
-      // Whoever pastes a link and goes on by Tab comes to what closes the list or sends the address, and to nothing that signs out.
+      // Whoever pastes a link and goes on by Tab comes to what sends the address, and to nothing that signs out: no key of the page only closes it.
       await call(() => document.querySelector("dialog[open] input").focus());
       await tab();
-      assert.equal(await call(() => document.activeElement.textContent), "Close", "after the address");
+      assert.equal(await call(() => document.activeElement.textContent), "Add", "after the address");
       // Whoever has none yet is shown how one is started: the key names no address, which is the host's own.
       await press("Set up your own");
       assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { guide: {} } }, token }]);
@@ -185,10 +258,35 @@ async function run(keep, pictures) {
       await types(" ");
       assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] details")].map((made) => made.open)), [true]);
       // What it opened moved the keys under it, which wait anew for as long as the guard has them: after that nothing is held back, and its person mends the link or leaves.
-      await sleep(450);
+      await ready();
       assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button:disabled")].map((made) => made.textContent)), []);
       assert.equal(await call(() => document.querySelector("dialog[open]").getAttribute("data-held")), null);
       await picture(`${name}-details`);
+    }
+    if (page.confirms) {
+      await saidAbove(name);
+      // The end of an address is there however long it is.
+      const said = await call(() => document.querySelector("dialog[open] .asked dd").textContent);
+      assert.ok(page.confirms.by_link || page.confirms.origin.endsWith(said.replace("…", "")), said);
+      await press("Confirm in your browser");
+      assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { confirm: { home: page.confirms.home, in_browser: true } } }, token }]);
+      // Whoever lets go of it, by the key or by Escape, has the page that they pressed on, and no list that closes.
+      for (const way of ["key", "escape"]) {
+        await says({ t: "close", token, why: "answered" });
+        token = `${name}-${way}`;
+        await says({ t: "page", showing: { token, seq: 3, home: null }, page });
+        await arms(token);
+        await (way === "key" ? press("Cancel") : escape());
+        await until("what was let go of", async () => (await asked()).at(-1)[1].token === token);
+        assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { stop: {} } }, token }]);
+      }
+    }
+    if (name === "homes-pressed") {
+      // Whoever goes on to something else there has what they pressed for come over none of it: the host hears so at once.
+      assert.notEqual((await asked()).at(-1)[1].t, "begins");
+      await call(() => document.querySelector("dialog[open] .manage summary").click());
+      await until("what they are at", async () => (await asked()).at(-1)[1].t === "begins");
+      assert.deepEqual((await asked()).at(-1), ["system_call", { t: "begins", token }]);
     }
     if (name === "homes-waiting") {
       await press("Confirm with your passkey");
@@ -196,6 +294,61 @@ async function run(keep, pictures) {
     }
     await says({ t: "close", token, why: "replaced" });
   }
+
+  // ── whose computer it is ────────────────────────────────────
+  // Whoever comes in by an invitation is told that right under its link, whatever else the page says, and in the app's smallest window and with large letters too.
+  const INVITATION = `https://cyfr.run/open#1/4030/tc${"A".repeat(60)}/${"k".repeat(43)}/invite/${"c".repeat(43)}`;
+  const RUNS = "Whoever runs the computer this CYFR is on could read what you keep here.";
+  const gone = { home: "http://h-abc.localhost:4030", name: "CYFR", origin: "http://h-abc.localhost:4030", by_link: true, invited: true };
+  const { adding: unreached } = lists["homes-invited"];
+  const states = {
+    "none-yet": first.page,
+    "one-more": { ...list, adds: true },
+    offered: { ...list, offered: INVITATION },
+    connecting: { ...first.page, adding: gone },
+    "connecting-one-more": { ...list, adding: gone },
+    trouble: { ...first.page, adding: unreached },
+    "trouble-one-more": { ...list, adding: unreached },
+    list,
+  };
+  for (const [width, height] of [[WINDOW.width, WINDOW.height], [400, WINDOW.height], [WINDOW.width / 2, WINDOW.height / 2]]) {
+    await page.devtools("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
+    for (const [state, page_] of Object.entries(states)) {
+      const token = `runs-${state}-${width}`;
+      await says({ t: "page", showing: { token, seq: 3, home: null }, page: page_ });
+      await arms(token);
+      const stands = await call((link, runs) => {
+        const dialog = document.querySelector("dialog[open]");
+        const field = dialog.querySelector("form > input, .pasted input");
+        if (!field.disabled) {
+          field.value = link;
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        const said = [...dialog.querySelectorAll(".runs")].filter((made) => made.checkVisibility());
+        const [its, at] = [said[0]?.getBoundingClientRect(), field.getBoundingClientRect()];
+        // What else the form shows is beside the field, over it, or under the sentence.
+        const others = [...dialog.querySelectorAll("form p, form button, form summary, form .moving")].filter((made) => made !== said[0] && made.checkVisibility() && made.textContent.trim() !== "");
+        const between = others.filter((made) => {
+          const box = made.getBoundingClientRect();
+          return its && box.bottom > at.bottom + 1 && box.top < its.bottom - 1;
+        });
+        said[0]?.scrollIntoView({ block: "nearest" });
+        return { says: said.map((made) => made.textContent).join() === runs, gap: Math.round(its?.top - at.bottom), between: between.map((made) => made.textContent), wide: dialog.scrollWidth <= dialog.clientWidth && its?.left >= at.left - 1 };
+      }, INVITATION, RUNS);
+      if (pictures) await writeFile(join(pictures, `${token}.png`), await page.screenshot());
+      assert.deepEqual([stands.says, stands.gap >= 0 && stands.gap <= 12, stands.between, stands.wide], [true, true, [], true], `${token}: ${stands.gap} under the link`);
+      // What was typed stays as the page is shown again: the next one begins with nothing.
+      await call(() => {
+        const field = document.querySelector("dialog[open] form > input");
+        if (field) field.value = "";
+        field?.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await says({ t: "close", token, why: "replaced" });
+    }
+  }
+  await page.devtools("Emulation.setDeviceMetricsOverride", { ...WINDOW, deviceScaleFactor: 2, mobile: false });
+  step("whose computer a CYFR is on stands right under an invitation's link, in every state of both pages that take one and in the smallest window");
+
   await says({ t: "page", showing: { token: "three", seq: 3, home: null }, page: list });
   await arms("three");
   await picture("homes");
@@ -211,7 +364,7 @@ async function run(keep, pictures) {
     return { x: x + width / 2, y: y + height / 2 };
   }, of);
   await dots(0);
-  await sleep(450);
+  await ready();
   await picture("homes-more");
   // A press beside the open menu puts it away, as one puts a menu away, and opens nothing: not the CYFR whose row it fell on.
   const asksBefore = (await asked()).length;
@@ -220,16 +373,16 @@ async function run(keep, pictures) {
   assert.deepEqual([await menus(), (await asked()).length], [[false, false], asksBefore]);
   // Nor does the second press of two that follow fast: the menu went from under it.
   await dots(0);
-  await sleep(450);
+  await ready();
   for (let nth = 0; nth < 2; nth++) await page.press(beside.x, beside.y);
   await sleep(50);
   assert.deepEqual([await menus(), (await asked()).length], [[false, false], asksBefore]);
   // Escape puts the menu away, and not the page, and the keyboard is on the three dots that opened it.
-  await sleep(450);
+  await ready();
   await dots(0);
   await call(() => document.querySelector("dialog[open] .manage[open] button").focus());
-  for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-  await sleep(50);
+  await escape();
+  await until("the menu put away", async () => (await menus()).every((isOpen) => !isOpen));
   assert.deepEqual([await menus(), await call(() => document.querySelector("dialog[open] h2").textContent), (await asked()).length], [[false, false], "Your CYFRs", asksBefore]);
   assert.equal(await call(() => document.activeElement === document.querySelector("dialog[open] .manage summary")), true, "the keyboard is on the three dots");
   // While a menu stands open the list is not drawn anew under it: a press meant for Remove falls on Remove, whatever another CYFR comes to meanwhile.
@@ -237,18 +390,18 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "three", why: "replaced" });
   await says({ t: "page", showing: { token: "three-b", seq: 3, home: null }, page: { ...list, homes: list.homes.map((row, at) => (at === 1 ? { ...row, state: "lost" } : row)) } });
   await arms("three-b");
-  assert.deepEqual([await menus(), await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Reconnecting"))], [[true, false], false]);
+  assert.deepEqual([await menus(), await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Out of reach"))], [[true, false], false]);
   await press("Remove");
   assert.match(await call(() => document.querySelector("dialog[open] h2").textContent), /^Remove “Alice” from this app\?$/);
   await press("Keep");
   // Back from there, the list is as the host told it last.
   await page.waitFor(PAGE, "the list again", () => document.querySelector("dialog[open] h2").textContent === "Your CYFRs");
-  assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Reconnecting")), true);
+  assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Out of reach")), true);
   assert.equal((await asked()).length, asksBefore);
   // A name that is being typed stays while another CYFR comes to stand otherwise, and whoever goes back has the list as it was told last.
-  await sleep(450);
+  await ready();
   await dots(0);
-  await sleep(450);
+  await ready();
   await press("Rename");
   await page.waitFor(PAGE, "the name is asked", () => document.querySelector("dialog[open] h2").textContent === "Rename “Alice”");
   await call(() => document.querySelector("dialog[open] input").select());
@@ -260,10 +413,10 @@ async function run(keep, pictures) {
   await picture("homes-rename-typed");
   // What was typed goes with it, which is said first: the second press closes it.
   await press("Cancel");
-  await sleep(450);
+  await ready();
   await press("Cancel");
   await page.waitFor(PAGE, "the list again", () => document.querySelector("dialog[open] h2").textContent === "Your CYFRs");
-  assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Reconnecting")), false);
+  assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Out of reach")), false);
   // The host heard that something was typed, under each page's token, and nothing else.
   assert.deepEqual([...new Set((await asked()).slice(asksBefore).map(([, said]) => `${said.t} ${said.token}`))], ["typed three-b", "typed three-e"]);
   await says({ t: "close", token: "three-e", why: "replaced" });
@@ -319,12 +472,12 @@ async function run(keep, pictures) {
   await arms("three");
   // The whole row opens its CYFR: a press on its name does, as one on its key.
   const name = await call(() => {
-    const { x, y, width, height } = [...document.querySelectorAll("dialog[open] button.opens strong")].find((made) => made.textContent === "Bob").getBoundingClientRect();
+    const { x, y, width, height } = [...document.querySelectorAll("dialog[open] button.opens strong")].find((made) => made.textContent === "Alice").getBoundingClientRect();
     return { x: x + width / 2, y: y + height / 2 };
   });
-  await sleep(450);
+  await ready();
   await page.press(name.x, name.y);
-  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { show: { home: "https://bob.example" } } }, token: "three" }]);
+  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { show: { home: alice.origin } } }, token: "three" }]);
   await says({ t: "close", token: "three", why: "replaced" });
   await says({ t: "page", showing: { token: "three", seq: 3, home: null }, page: list });
   await arms("three");
@@ -381,11 +534,11 @@ async function run(keep, pictures) {
     const dialog = document.querySelector("dialog[open]");
     dialog.scrollTop = dialog.scrollHeight;
   });
-  await page.waitFor(PAGE, "the card read", () => document.querySelector("dialog[open] .more").textContent === "");
+  await page.waitFor(PAGE, "the card read", () => !document.querySelector("dialog[open]").hasAttribute("data-unread"));
   assert.deepEqual(await foot(), [4, ""]);
   assert.deepEqual(await stood(), before, "no answer moved as the word that there is more went, and none waits anew");
   await picture("card-long-read");
-  await sleep(450);
+  await ready();
   await press("Allow once");
   assert.deepEqual((await asked()).at(-1), ["system_verdict", { t: "verdict", verdict: "allow_once", token: "long" }]);
   await says({ t: "close", token: "long", why: "answered" });
@@ -399,19 +552,62 @@ async function run(keep, pictures) {
     return [pre.scrollHeight <= pre.clientHeight + 1, dialog.scrollHeight > dialog.clientHeight, pre.scrollWidth <= pre.clientWidth];
   }), [true, true, true]);
   await says({ t: "close", token: "sent", why: "replaced" });
+  // A file's card has its first lines and says how many more there are. All of it comes where it stood, as the letters it has, and is read to its end before it is allowed.
+  const part = (is, text) => ({ is, text });
+  const added = Array.from({ length: 60 }, (_, at) => `${at + 1}. ${at === 7 ? "<img src=x onerror=alert(1)>" : "buy what the list says, ".repeat(1 + (at % 4))}`).join("\n");
+  const writes = {
+    parts: [part("left_out", "16 unchanged lines"), part("same", "## Friday\n\n- [ ] call Tomas"), part("gone", "- [ ] pay the invoice"), part("new", added), part("same", "## Saturday")],
+    beside: "2 characters here are invisible. Their codes are shown instead.",
+  };
+  const file = { ...card, title: "Change a file", line: "storage", facts: [{ label: "Path", value: "notes/plan.md", untrusted: true }, { label: "Size", value: "4 KB", untrusted: false }], verdicts: ["deny", "allow_once", "allow_always"] };
+  await says({ t: "card", showing: { token: "file", seq: 4, home: alice }, card: { ...file, writes } });
+  await arms("file");
+  const closed = "Show what is written (56 more lines)";
+  assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] section :is(h3, p, button)")].map((made) => made.textContent)), ["What changes", "16 unchanged lines", "Removed", "New", closed]);
+  await picture("card-file");
+  await call(() => {
+    const dialog = document.querySelector("dialog[open]");
+    dialog.scrollTop = dialog.scrollHeight;
+  });
+  await page.waitFor(PAGE, "the card read", () => !document.querySelector("dialog[open]").hasAttribute("data-unread"));
+  await picture("card-file-read");
+  await press(closed);
+  assert.equal(await call(() => document.querySelector("dialog[open] .more").textContent), "More below. Read to the end first.");
+  assert.deepEqual(await call(() => {
+    const dialog = document.querySelector("dialog[open]");
+    const { scrollWidth, clientWidth } = dialog.querySelector(".file");
+    return [dialog.querySelectorAll("img").length, scrollWidth <= clientWidth, document.activeElement.textContent, dialog.querySelector(".unseen").textContent];
+  }), [0, true, "Show less", writes.beside]);
+  await ready();
+  await press("Allow once");
+  assert.notEqual((await asked()).at(-1)[1].token, "file", "it was not read to its end");
+  await picture("card-file-whole");
+  await call(() => {
+    const dialog = document.querySelector("dialog[open]");
+    dialog.scrollTop = dialog.scrollHeight;
+  });
+  await page.waitFor(PAGE, "the card read", () => !document.querySelector("dialog[open]").hasAttribute("data-unread"));
+  await ready();
+  await press("Allow once");
+  assert.deepEqual((await asked()).at(-1), ["system_verdict", { t: "verdict", verdict: "allow_once", token: "file" }]);
+  await says({ t: "close", token: "file", why: "answered" });
+  await says({ t: "card", showing: { token: "fresh", seq: 4, home: alice }, card: { ...file, title: "Write a file", writes: { parts: [part("new", "# Plan\n\nCall Tomas.")] } } });
+  await arms("fresh");
+  await picture("card-file-new");
+  await says({ t: "close", token: "fresh", why: "replaced" });
   step("a card longer than the window keeps its answers in view and still, takes no approving one before it was read to its end, and counts what it would send as part of it");
 
   await says({ t: "card", showing: { token: "lost", seq: 5, home: alice }, card: { ...card, deadline: Date.now() + 90_000 }, own: true, again: true });
   await arms("lost");
   assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button")].map((made) => made.textContent)), ["Deny", "Allow once"], "one this app waits for is not set aside");
-  assert.match(await call(() => document.querySelector("dialog[open]").textContent), /this request changed since you signed.*for \d+ more seconds/);
+  assert.match(await call(() => document.querySelector("dialog[open]").textContent), /this request changed after you signed.*for \d+ more seconds/);
   await picture("card-again");
   await says({ t: "close", token: "lost", why: "expired" });
   await says({ t: "page", showing: { token: "over", seq: 5, home: alice }, page: { page: "notice", notice: "card", title: card.title, why: "expired" } });
   await arms("over");
   await picture("card-over");
   await press("Close");
-  await sleep(50);
+  await until("that it is closed", async () => (await asked()).at(-1)[1].token === "over");
   assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token: "over" }]);
   await says({ t: "close", token: "over", why: "answered" });
   await says({ t: "page", showing: { token: "unfinished", seq: 5, home: null }, page: { page: "notice", notice: "not_finished" } });
@@ -421,7 +617,7 @@ async function run(keep, pictures) {
   step("a card says that it stands for one that was signed, and what is over is said on a page that is only read");
 
   // The person signs, the computer asks for their password, and its window goes while they type it.
-  await says({ t: "card", showing: { token: "signs", seq: 5, home: alice }, card: signed, own: true, filled: true });
+  await says({ t: "card", showing: { token: "signs", seq: 5, home: alice }, card: signed(), own: true, filled: true });
   await arms("signs");
   await press("Sign");
   assert.deepEqual((await asked()).at(-1), ["system_verdict", { t: "verdict", verdict: "sign", token: "signs" }]);
@@ -430,19 +626,19 @@ async function run(keep, pictures) {
   const signing = (await asked()).length;
   await page.type("love");
   await says({ t: "close", token: "signs", why: "replaced" });
-  await says({ t: "card", showing: { token: "unsigned", seq: 5, home: alice }, card: signed, own: true, filled: true });
+  await says({ t: "card", showing: { token: "unsigned", seq: 5, home: alice }, card: signed(), own: true, filled: true });
   await says({ t: "say", token: "unsigned", refusal: UNANSWERED });
   const arming = arms("unsigned");
   for (let nth = 0; nth < 3; nth++) await page.type("lace\n");
   await arming;
   await page.type(" \n");
   assert.deepEqual([(await asked()).length, await call(() => document.activeElement === document.querySelector("dialog[open]"))], [signing, true], "what was typed for the computer answers nothing");
-  await sleep(REST_MS + 50);
+  await ready();
   await picture("card-got-no-answer");
   // Return alone does nothing, and what was filled in is thrown away by a second press of its own.
   await page.type("\n");
   await press("Cancel");
-  await sleep(450);
+  await ready();
   assert.equal((await asked()).length, signing);
   await picture("card-cancel-said-once");
   await press("Cancel");
@@ -466,7 +662,7 @@ async function run(keep, pictures) {
     ["asks", { this: "2.1.0", newer: "2.2.0", older: ["Alice"], unknown: ["Bob"], unsent: ["Alice"], why: null, notes: "github.com/cyfrworks/cyfr/releases" }],
     ["fetching", { newer: "2.2.0" }],
     ["installing", { newer: "2.2.0" }],
-    ["fetched", { newer: "2.2.0", command: "sudo apt install /home/alice/.cache/run.cyfr.app/cyfr_2.2.0_amd64.deb" }],
+    ["fetched", { newer: "2.2.0", command: `sudo apt install /home/alice/.cache/${APP.identifier}/cyfr_2.2.0_amd64.deb` }],
   ];
   for (const [step, with_] of updates) {
     const token = `update-${step}`;
@@ -485,29 +681,57 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "updated", why: "answered" });
   step("an update is asked, fetched and put in place on one page, and its command is copied by the host");
 
-  for (const leaving of ["quit", "sign_out"]) {
-    const token = `unsent-${leaving}`;
-    await says({ t: "page", showing: { token, seq: 5, home: null }, page: { page: "unsent", leaving, homes: ["Alice", "Bob"], ...(leaving === "sign_out" ? { deadline: Date.now() + 60_000 } : {}) } });
+  const signsOut = { page: "sign_out", unsent: [] };
+  for (const [token, leaves] of Object.entries({
+    "unsent-quit": { page: "unsent", leaving: "quit", homes: ["Alice", "Bob"] },
+    "sign-out": { ...signsOut, deadline: Date.now() + 60_000 },
+    "sign-out-unsent": { ...signsOut, unsent: ["Alice", "Bob"], others: true, deadline: Date.now() + 60_000 },
+  })) {
+    await says({ t: "page", showing: { token, seq: 5, home: null }, page: leaves });
     await arms(token);
     await picture(token);
-    // Return stays: what is not sent goes by a press of its own.
+    // Return stays: whoever leaves does so by a press of its own.
     await page.type("\n");
     await until("they stay", async () => (await asked()).at(-1)[1].token === token);
     assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token }]);
     await says({ t: "close", token, why: "answered" });
   }
-  await says({ t: "page", showing: { token: "unsent", seq: 6, home: null }, page: { page: "unsent", leaving: "quit", homes: ["Alice"] } });
-  await arms("unsent");
-  await press("Quit");
-  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "unsent" }, token: "unsent" }]);
-  await says({ t: "close", token: "unsent", why: "answered" });
-  step("whoever leaves something unsent is told where, stays by Return, and goes by the page's own key");
+  for (const [nth, [leaves, key, submit]] of [
+    [{ page: "unsent", leaving: "quit", homes: ["Alice"] }, "Quit", { page: "unsent" }],
+    [signsOut, "Sign out", { page: "sign_out", act: { sign_out: {} } }],
+    [signsOut, "Sign out and remove everything from this computer", { page: "sign_out", act: { remove: {} } }],
+  ].entries()) {
+    const token = `leaves-${nth}`;
+    await says({ t: "page", showing: { token, seq: 6, home: null }, page: leaves });
+    await arms(token);
+    await press(key);
+    assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit, token }]);
+    await says({ t: "close", token, why: "answered" });
+  }
+  step("whoever leaves is told what is not sent, stays by Return, and goes by the page's own keys: one of them has everything removed");
+
+  for (const seen of ["dock", "clock", "panel", "nowhere"]) {
+    const token = `stays-${seen}`;
+    await says({ t: "page", showing: { token, seq: 6, home: null }, page: { page: "stays", seen } });
+    await arms(token);
+    await picture(token);
+    await page.type("\n");
+    await until("they have read it", async () => (await asked()).at(-1)[1].token === token);
+    assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token }]);
+    await says({ t: "close", token, why: "answered" });
+  }
+  await says({ t: "page", showing: { token: "stays", seq: 6, home: null }, page: { page: "stays", seen: "dock" } });
+  await arms("stays");
+  await press("Quit CYFR");
+  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "stays" }, token: "stays" }]);
+  await says({ t: "close", token: "stays", why: "answered" });
+  step("an app that goes on without its window says so on one page, which Return closes, and its person may quit there");
 
   await says({ t: "ask", showing: { token: "ask", seq: 5, home: alice }, ask: "open_link", facts: [{ label: "Address", value: "example.com", untrusted: true }] });
   const stands = () => call(() => [...document.querySelectorAll("dialog[open]")].map((dialog) => [dialog.querySelector("h2").textContent, dialog.querySelectorAll("button:enabled").length]));
   // A browser closes a dialog at a second Escape whatever its page says.
-  for (let nth = 0; nth < 3; nth++) for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-  await sleep(50);
+  for (let nth = 0; nth < 3; nth++) await escape();
+  await until("that it is closed, and stands", async () => (await asked()).at(-1)[1].token === "ask" && (await stands())[0]?.[1] === 0);
   assert.deepEqual([(await asked()).at(-1), await stands()], [["system_closed", { t: "closed", token: "ask" }], [["Open this in your browser?", 0]]]);
   await says({ t: "close", token: "ask", why: "answered" });
   assert.deepEqual(await stands(), []);
@@ -518,17 +742,31 @@ async function run(keep, pictures) {
     const token = `sign-in-${nth}`;
     await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
-    await picture(`sign-in-${signIn.step}${signIn.account ? "-again" : ""}${signIn.others ? "-others" : ""}`);
+    await picture(`sign-in-${signIn.step}${signIn.touch ? `-${signIn.touch}` : ""}${signIn.passkey ? "-here" : ""}${signIn.instead ? "-instead" : ""}${signIn.offered ? "-offered" : ""}${signIn.left ? `-${signIn.left}` : ""}${signIn.taken ? `-${signIn.taken.how}` : ""}${signIn.why ? `-${signIn.why}` : ""}`);
+    if (signIn.step === "passkey") await saidAbove(token);
+    // Whoever did not sign out themselves has everything removed there, and may think better of it.
+    if (signIn.taken || signIn.why === "key_unopened") {
+      await press("Remove everything from this computer");
+      await ready();
+      await press("Keep");
+      await ready();
+    }
     // Return begins a sign-in, and does not call one off that is under way.
     const before = (await asked()).length;
     await page.type("\n");
     assert.deepEqual((await asked()).slice(before).map(([, { submit }]) => submit.act), ["start", "failed"].includes(signIn.step) ? [{ start: {} }] : [], signIn.step);
     if (signIn.step === "failed") await says({ t: "say", token, refusal: { class: "unavailable", reason: "busy", message: "Not now.", stage: "surface" } });
+    // So it is in the app's smallest window, and with large letters, where the window has half its width and height for them: the page begins at its top then, and scrolls.
+    for (const [look, size, scale] of [["small", { width: 400, height: WINDOW.height }, 2], ["large", { width: WINDOW.width / 2, height: WINDOW.height / 2 }, 4]]) {
+      await page.devtools("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: scale, mobile: false });
+      await ready();
+      await picture(`sign-in-${nth}-${look}`, size);
+    }
+    await page.devtools("Emulation.setDeviceMetricsOverride", { ...WINDOW, deviceScaleFactor: 2, mobile: false });
+    // A window that changed holds its keys until the host says again that they count.
+    await says({ t: "arm", token, nth: 2 }).then(ready);
   }
-  await sleep(450);
-  await press("Use another account");
-  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "sign_in", act: { another: {} } }, token: `sign-in-${signIns.length - 1}` }]);
-  step("each step of a sign-in is shown in the app's window, and Return begins one and ends none");
+  step("each step of a sign-in is shown in the app's window as a column in its middle, in the smallest window and with large letters too, and Return begins one and ends none");
 
   const answers = {
     ...HELD,
@@ -552,7 +790,7 @@ async function run(keep, pictures) {
     await says({ t: "page", showing: { token, seq: 20, home: alice }, page: { page: "form", form, accounts: "accounts.example" } });
     await until(`the form ${form}`, async () => (await answer(more), await call((shown) => document.querySelector("dialog[open]").innerText.includes(shown), shown)));
     await arms(token);
-    await sleep(450);
+    await ready();
     // Where what came of a press is said stays in the window with the answers, however long the form is.
     assert.deepEqual(await call(() => {
       const says = document.querySelector("dialog[open] .answers .status");
@@ -579,12 +817,6 @@ async function run(keep, pictures) {
   await opens("secret", "Add a credential");
   await fills("Name", "Mine");
   const typed = (await asked()).length;
-  const presses = (type, autoRepeat = false) => page.devtools("Input.dispatchKeyEvent", { type, autoRepeat, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-  const escape = async () => {
-    await presses("keyDown");
-    await presses("keyUp");
-    await sleep(50);
-  };
   // Held for a second, and pressed twice at once: neither closes it.
   await presses("keyDown");
   for (let nth = 0; nth < 20; nth++) await presses("keyDown", true).then(() => sleep(50));
@@ -595,14 +827,14 @@ async function run(keep, pictures) {
   // The host is told that something is typed there, and that it was said: the window's own close goes by that.
   const said = (await asked()).slice(typed).map(([, { t, is }]) => [t, is]);
   assert.deepEqual([said.every(([t]) => t === "typed"), said.at(-1)], [true, ["typed", false]]);
-  assert.equal(await call(() => document.querySelector("dialog[open] .status").textContent), "Press Cancel again to throw away what you typed.");
+  assert.equal(await call(() => document.querySelector("dialog[open] .status").textContent), "Press Cancel again to discard what you typed.");
   await picture("form-cancel-said-once");
   await sleep(400);
   await escape();
   assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token: "form-secret" }]);
   step("a form that holds what was typed is closed by a second press, which it says");
 
-  await opens("pair", "takes a Chat bot token", { "vault.list": { entries: { more: false, entries: [{ ...credential, name: "Bot", kind: "chat" }] } } });
+  await opens("pair", "needs a Chat bot token", { "vault.list": { entries: { more: false, entries: [{ ...credential, name: "Bot", kind: "chat" }] } } });
   await opens("share", "One person", { "vault.list": { entries: { more: false, entries: [credential] } } });
   await opens("security", "Sign out of this app");
   const numbers = (await asked()).filter(([, { t, token }]) => t === "call" && token === "form-security").map(([, { id }]) => id);
@@ -610,7 +842,7 @@ async function run(keep, pictures) {
   await says({ t: "page", showing: { token: "works", seq: 30, home: alice }, page: { page: "works" } });
   await arms("works");
   await picture("works");
-  await says({ t: "page", showing: { token: "done", seq: 31, home: alice }, page: { page: "form", form: "security", accounts: "accounts.example", done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7) } } } } });
+  await says({ t: "page", showing: { token: "done", seq: 31, home: alice }, page: { page: "form", form: "security", accounts: "accounts.example", done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.now() + 7 * 86_400_000 } } } } });
   await arms("done");
   await picture("invited");
   const { page: removed } = pages.find(({ page }) => page.done?.op === "pairing.remove");
@@ -627,7 +859,7 @@ async function run(keep, pictures) {
   const security = await opens("security", "Sign out of this app");
   const key = "Remove";
   await call((label) => [...document.querySelectorAll("dialog[open] .row button")].find((made) => made.textContent === label).scrollIntoView({ block: "center" }), key);
-  await sleep(450);
+  await ready();
   await press(key);
   await until("what the row asks", async () => (await asked()).at(-1)[1].op === "pairing.remove");
   // Its home wants a signature: the host has the form go, whose call is answered to nobody, and asks the card.

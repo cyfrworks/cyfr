@@ -30,6 +30,12 @@
 #            receipt and no journal; then the tailnet join's own instructions
 #            followed as printed. A docker of the run's own, first on PATH,
 #            pauses or fails the calls the case names, and runs every other.
+#   sign-ins who is signed in in a browser after each change of CYFR's address by
+#            `cyfr access`, behind the person's own proxy: one goes on where CYFR
+#            starts again at its address or never started without it, and is over
+#            once CYFR has started without it, also when the address is back: after
+#            another port, none at all, a Tailscale name, a change that was rolled
+#            back once CYFR had started, and one that was killed and resumed.
 #   restore-identity
 #            a restore whose .env names one tailnet machine while the state
 #            volume holds another: Serve stays closed, the home answers on this
@@ -79,7 +85,7 @@
 # node, python3 and curl.
 set -euo pipefail
 
-CASES="bind|modes|interrupt|restore-identity|shutdown|restore|restore-person|enterprise|runtime|update|update-refused|update-fail|update-interrupt"
+CASES="bind|modes|interrupt|sign-ins|restore-identity|shutdown|restore|restore-person|enterprise|runtime|update|update-refused|update-fail|update-interrupt"
 usage() {
   echo "usage: $0 --case $CASES [--locus-image LOCUS_IMAGE]" >&2
   exit 2
@@ -103,7 +109,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$CASE" in
-  bind | modes | interrupt | restore-identity | shutdown | restore | restore-person | enterprise | runtime | update | update-refused | update-fail | update-interrupt) ;;
+  bind | modes | interrupt | sign-ins | restore-identity | shutdown | restore | restore-person | enterprise | runtime | update | update-refused | update-fail | update-interrupt) ;;
   *) usage ;;
 esac
 if [ "$CASE" = runtime ] || [ "$CASE" = update ] || [ "$CASE" = update-refused ] || [ "$CASE" = update-fail ] || [ "$CASE" = update-interrupt ]; then
@@ -151,7 +157,6 @@ BROWSER_COOKIE=""
 SETUP_TOKEN=""
 MARK=""
 SNAPSHOT=""
-RESTORE=""
 RESTORE_ARGS=()
 TREE_VERSION=""
 OLD_VERSION=""
@@ -1155,7 +1160,7 @@ proxy_trust_refused() {
 }
 
 bind_checks() {
-  local kind="$1" port publish publication bound answer gateway hostip why front service id
+  local kind="$1" port publish publication bound answer gateway hostip why front service id path said
   port="$(env_value CYFR_PORT)"
   publish="$(env_value CYFR_PROXY_PUBLISH)"
 
@@ -1188,6 +1193,27 @@ bind_checks() {
   fi
   why="$(proxy_publication_holds "$kind" "$publish" "$(docker inspect "$cyfr_id" --format '{{json .NetworkSettings.Ports}}')" \
     "$port" "$publication" "$(proxy_publish)")" || fail "in $kind: $why"
+  if [ "$kind" = proxy ]; then
+    # nginx writes where it goes to as the Host until it is told otherwise.
+    for path in /login /api/health; do
+      answer="$(curl -sS -m 10 -H 'host: proof-home.example' -w ' %{http_code}' "http://$publish$path")"
+      [[ "$answer" == *'"reason":"scheme_unsaid"'*' 503' ]] || fail "a proxy that says no scheme is answered '$answer' at $path"
+      for said in 'x-forwarded-proto: https' 'accept: */*'; do
+        answer="$(curl -sS -m 10 -H "$said" -w ' %{http_code}' "http://$publish$path")"
+        [[ "$answer" == *'"reason":"host_unsaid"'*' 503' ]] || fail "a proxy that says $publish as the Host is answered '$answer' at $path ($said)"
+      done
+      curl -fsS -m 10 -o /dev/null "http://localhost:$port$path" || fail "$path is not answered at http://localhost:$port"
+    done
+    for said in 'does not say once in X-Forwarded-Proto' 'writes where it goes to as the Host'; do
+      for _ in {1..20}; do
+        answer="$(docker logs "$cyfr_id" 2>&1 | grep -c "$said" || true)"
+        [ "$answer" = 0 ] || break
+        sleep 0.5
+      done
+      [ "$answer" = 1 ] || fail "cyfrd's log says $answer times, not once, that a proxy $said"
+    done
+    ok "a proxy that leaves out the scheme or the host serves nobody, and the log says each once"
+  fi
   for id in $(docker ps -q --no-trunc --filter "label=com.docker.compose.project=$RUN"); do
     [ "$id" = "$cyfr_id" ] && continue
     service="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$id")"
@@ -1562,6 +1588,19 @@ pause() {
 }
 if [ "\${1:-}" = compose ] && printf '%s\n' "\$@" | grep -qx up; then
   pause up
+  if mv "$FAULTS/refuse-up" "$FAULTS/refusing.\$\$" 2>/dev/null; then
+    echo "docker (the proof's): this up fails before it runs, as the run asked" >&2
+    exit 1
+  fi
+  if mv "$FAULTS/late-fail-up" "$FAULTS/failing-late.\$\$" 2>/dev/null; then
+    "$REAL_DOCKER" "\$@"
+    for _ in {1..120}; do
+      curl -fsS -m 2 -o /dev/null "http://$(published)/api/health/ready" 2>/dev/null && : >"$FAULTS/had-opened" && break
+      sleep 0.5
+    done
+    echo "docker (the proof's): this up fails once CYFR has opened, as the run asked" >&2
+    exit 1
+  fi
   if mv "$FAULTS/fail-up" "$FAULTS/failing.\$\$" 2>/dev/null; then
     "$REAL_DOCKER" "\$@"
     : >"$FAULTS/fail-stop"
@@ -1771,15 +1810,178 @@ interrupt_case() {
 }
 
 # ---------------------------------------------------------------------------
+# sign-ins
+# ---------------------------------------------------------------------------
+
+PORTED=proof-home.example:8443
+
+# What a browser at https://$1 does, by helper.mjs's command $2: the person's own
+# proxy ends its TLS, and says so to the port that CYFR publishes for it.
+at_proxy() {
+  helper "$2" "$(python3 -I -c 'import json, sys; print(json.dumps({
+    "accounts_file": sys.argv[1], "name": sys.argv[2],
+    "origin": f"https://{sys.argv[3]}", "at": f"http://{sys.argv[4]}", "cookie": sys.argv[5]
+  }))' "$ACCOUNTS_FILE" "$PERSON_NAME" "$1" "$(proxy_publish)" "$BROWSER_COOKIE")"
+}
+
+signs_in_at() {
+  local said
+  BROWSER_COOKIE=""
+  said="$(at_proxy "$1" sign-in)" || fail "no sign-in at https://$1"
+  BROWSER_COOKIE="$(jget "$said" cookie)"
+  [ "$(jget "$said" athanor)" = "$PERSON_ATHANOR" ] || fail "the sign-in at https://$1 is another person's"
+}
+
+# Holds the last sign-in, made at https://$1, to be there still or to be over, and
+# the person's own list to say the same.
+sign_in_is() {
+  local at="$1" is="$2" when="$3" said want="" list
+  case "$is" in
+    there) want="$PERSON_ATHANOR" list="http://localhost:$(env_value CYFR_PORT) https://$at" ;;
+    over) list="http://localhost:$(env_value CYFR_PORT)" ;;
+  esac
+  said="$(at_proxy "$at" lets-in)" || fail "$when: https://$at does not answer a browser that was signed in"
+  [ "$(jget "$said" athanor)" = "$want" ] || fail "$when: the sign-in at https://$at is not $is"
+  lists_sign_ins_at "$when" "$list"
+}
+
+# The person's list, as their session on this computer has it.
+lists_sign_ins_at() {
+  local said
+  said="$(helper signed-in-at "$(python3 -I -c 'import json, sys; print(json.dumps({
+    "accounts_file": sys.argv[1], "name": sys.argv[2],
+    "origin": f"http://localhost:{sys.argv[3]}", "port": int(sys.argv[3]), "cookie": sys.argv[4]
+  }))' "$ACCOUNTS_FILE" "$PERSON_NAME" "$(env_value CYFR_PORT)" "$PERSON_COOKIE")")" || fail "$1: the sign-in on this computer is over"
+  [ "$(jget "$said" addresses)" = "$2" ] || fail "$1: the person is signed in at '$(jget "$said" addresses)', not '$2'"
+  ok "$1: the person is signed in at $2"
+}
+
+# `cyfr access` to the person's own proxy at $2, its log $1.
+to_proxy() { cli_ok "$1" access browser proxy --domain "$2" --publish "$(proxy_publish)" --proxy-hops 1 --yes; }
+
+# Fails unless the log $1 says $2, or with `not` before that it does not.
+says() {
+  local log="$1" not=""
+  shift
+  if [ "$1" = not ]; then not=1; shift; fi
+  if tr -s '[:space:]' ' ' <"$WORK/$log.log" | grep -qF -- "$1"; then
+    [ -z "$not" ] || fail "cyfr said '$1' where it is not so"
+  else
+    [ -n "$not" ] || fail "cyfr did not say '$1': $(redact_log "$WORK/$log.log" | tail -n 20)"
+  fi
+}
+
+sign_ins_case() {
+  local job cli pid id status
+  local OVER="once CYFR starts without it." AGAIN="Browsers that signed in at the old address may have to sign in again."
+  shim_install
+  cli_ok up-none up
+  expect_head none localhost
+  setup_person up-none
+
+  step "sign-ins: a first address for a browser, and CYFR started again at it"
+  to_proxy first "$PORTED"
+  says first not "$OVER"
+  expect_head proxy "$PORTED"
+  signs_in_at "$PORTED"
+  cli_ok down down
+  cli_ok up-again up
+  expect_head proxy "$PORTED"
+  sign_in_is "$PORTED" there "CYFR started again"
+
+  step "sign-ins: another port, and the first again"
+  to_proxy other-port proof-home.example
+  says other-port "$OVER"
+  expect_head proxy proof-home.example
+  lists_sign_ins_at "at another port" "http://localhost:$(env_value CYFR_PORT)"
+  to_proxy first-port "$PORTED"
+  sign_in_is "$PORTED" over "the first port is back"
+
+  step "sign-ins: no address, and the address again"
+  signs_in_at "$PORTED"
+  cli_ok off access browser none --yes
+  says off "$OVER"
+  expect_head none localhost
+  lists_sign_ins_at "without an address" "http://localhost:$(env_value CYFR_PORT)"
+  to_proxy on "$PORTED"
+  sign_in_is "$PORTED" over "the address is back"
+
+  step "sign-ins: a Tailscale name, and the address again"
+  signs_in_at "$PORTED"
+  cli_ok to-tailnet access browser tailnet --tailscale-auth-key-file "$AUTH_KEY_FILE" --yes
+  says to-tailnet "$OVER"
+  expect_head tailnet "$(node_name)"
+  lists_sign_ins_at "at a Tailscale name" "http://localhost:$(env_value CYFR_PORT)"
+  to_proxy from-tailnet "$PORTED"
+  sign_in_is "$PORTED" over "the address is back after a Tailscale name"
+
+  step "sign-ins: turned off and on while CYFR is stopped"
+  signs_in_at "$PORTED"
+  cli_ok down-for-it down
+  cli_ok off-stopped access browser none --yes
+  to_proxy on-stopped "$PORTED"
+  cli_ok up-after-it up
+  sign_in_is "$PORTED" there "CYFR never started without the address"
+
+  step "sign-ins: a change that fails before CYFR starts"
+  : >"$FAULTS/refuse-up"
+  status=0
+  cli_run rolled-back access browser none --yes || status=$?
+  [ "$status" -ne 0 ] && [ ! -e "$FAULTS/refuse-up" ] || fail "no start was refused"
+  sentence access_rolled_back "$WORK/rolled-back.log" >/dev/null || fail "missing access_rolled_back: $(redact_log "$WORK/rolled-back.log" | tail -n 20)"
+  says rolled-back "$AGAIN"
+  expect_head proxy "$PORTED"
+  sign_in_is "$PORTED" there "rolled back before CYFR had started"
+
+  step "sign-ins: a change that fails once CYFR has started without the address"
+  : >"$FAULTS/late-fail-up"
+  status=0
+  cli_run rolled-back-late access browser none --yes || status=$?
+  [ "$status" -ne 0 ] && [ -e "$FAULTS/had-opened" ] || fail "CYFR did not start without the address before the failure"
+  sentence access_rolled_back "$WORK/rolled-back-late.log" >/dev/null || fail "missing access_rolled_back: $(redact_log "$WORK/rolled-back-late.log" | tail -n 20)"
+  says rolled-back-late "$AGAIN"
+  expect_head proxy "$PORTED"
+  sign_in_is "$PORTED" over "rolled back once CYFR had started"
+  signs_in_at "$PORTED"
+  sign_in_is "$PORTED" there "signed in again"
+
+  step "sign-ins: a change broken off before .env has it"
+  : >"$FAULTS/fail-stop"
+  status=0
+  cli_run broken-off access browser none --yes || status=$?
+  [ "$status" -ne 0 ] || fail "a change whose stop failed exited 0"
+  rm -f "$FAULTS/fail-stop"
+  as_printed access_uncertain "$WORK/broken-off.log" 1
+  expect_head proxy "$PORTED"
+  sign_in_is "$PORTED" there "broken off before .env had it"
+
+  step "sign-ins: a change killed once .env has it, and resumed"
+  : >"$FAULTS/pause-up"
+  cli_run killed access browser none --yes &
+  job=$!
+  cli="$(cli_pid killed)"
+  pid="$(await_paused)"
+  id="$(journal request_id)"
+  [ -n "$id" ] && [ "$(env_value CYFR_BROWSER)" = none ] || fail "the start did not pause once .env had no address"
+  kill -KILL "$cli"
+  kill -KILL "$pid"
+  wait "$job" 2>/dev/null || true
+  rm -f "$FAULTS/paused"
+  cli_ok resumed access --resume
+  converged "$id" none none
+  lists_sign_ins_at "resumed" "http://localhost:$(env_value CYFR_PORT)"
+  to_proxy on-after-it "$PORTED"
+  sign_in_is "$PORTED" over "the address is back after a change that was resumed"
+}
+
+# ---------------------------------------------------------------------------
 # restore-identity
 # ---------------------------------------------------------------------------
 
 backup_take() {
   cli_ok "$1" backup
-  grep -qxF "The stack runs again." "$WORK/$1.log" || fail "cyfr backup did not restart stack: $(redact_log "$WORK/$1.log" | tail -n 20)"
-  SNAPSHOT="$(sed -n "s/^The snapshot of release .* is in \(.*\); 'cyfr restore .*' puts it back\.\$/\1/p" "$WORK/$1.log")"
-  RESTORE="$(sed -n "s/^The snapshot of release .* is in .*; '\(.*\)' puts it back\.\$/\1/p" "$WORK/$1.log")"
-  [ -f "$SNAPSHOT/snapshot.json" ] || fail "cyfr backup named no snapshot: $(redact_log "$WORK/$1.log" | tail -n 20)"
+  grep -qxF "CYFR runs again." "$WORK/$1.log" || fail "cyfr backup did not restart stack: $(redact_log "$WORK/$1.log" | tail -n 20)"
+  printed_restore "$1"
   await_open
 }
 
@@ -2003,7 +2205,6 @@ restore_person_case() {
   step "restore-person: cyfr backup, then write post-backup note"
   backup_take backup-person
   snapshot="$SNAPSHOT"
-  [ "$RESTORE" = "cyfr restore $snapshot" ] || fail "unexpected restore wording: '$RESTORE'"
   expect_head none localhost
 
   helper note-add "$(python3 -I -c 'import json, sys; print(json.dumps({
@@ -2017,7 +2218,8 @@ restore_person_case() {
   cli_run restore-person restore "$snapshot" || status=$?
   [ "$status" -eq 0 ] || fail "cyfr restore exited $status: $(redact_log "$WORK/restore-person.log" | tail -n 20)"
   ! grep -q sudo "$WORK/restore-person.log" || fail "restore mentioned sudo"
-  grep -q "^Declared restore " "$WORK/restore-person.log" || fail "restore did not declare"
+  grep -qE "^Restored \([^ ]+ in CYFR $(env_value CYFR_INSTANCE_ID)\)\. " "$WORK/restore-person.log" ||
+    fail "cyfr restore does not say that it was declared in this CYFR: $(redact_log "$WORK/restore-person.log" | tail -n 20)"
   expect_head none localhost
 
   # Sign in anew (declared restore invalidates old sessions) and verify data
@@ -2115,7 +2317,7 @@ kept_folder_round_trip() {
   status=0
   cli_run homes-long backup || status=$?
   [ "$status" -ne 0 ] || fail "backup accepted 4096-byte path"
-  grep -qF "the folders programs keep hold a path too long for a restore to put back, in a folder the keeper has no record of" "$WORK/homes-long.log" &&
+  grep -qF "the programs' folders hold a path that is too long to be restored, in a folder that CYFR has no record of" "$WORK/homes-long.log" &&
     grep -qF "; nothing was stopped or changed" "$WORK/homes-long.log" ||
     fail "unexpected 4096-byte refusal: $(tail -n 20 "$WORK/homes-long.log")"
   ! grep -q 'llllllll\|dddddddd' "$WORK/homes-long.log" || fail "refusal leaked kept path name"
@@ -2305,9 +2507,9 @@ update_refused_case() {
   status=0
   cli_run refused update --continue-as "$NEW_VERSION" --yes || status=$?
   [ "$status" -ne 0 ] || fail "update to mismatched schema exited 0"
-  for said in "This CYFR's database was built from schema" \
-    "there is no upgrade path between them, so nothing was stopped, and nothing else was changed (cyfr itself is now release $NEW_VERSION)." \
-    "To keep it, put its own cyfr back: run 'cyfr update --version $TREE_VERSION', then 'cyfr up --force'."; do
+  for said in "Release $NEW_VERSION cannot use your CYFR's database, so nothing was stopped, and nothing else was changed (the cyfr command is now release $NEW_VERSION)." \
+    "To switch back to your CYFR's release of the cyfr command, run 'cyfr update --version $TREE_VERSION', then 'cyfr up --force'," \
+    "If you might want to go back, run 'cyfr backup', then move backups/ out of CYFR's folder: everything in that folder is deleted."; do
     grep -qF -- "$said" "$WORK/refused.log" || fail "missing '$said': $(tail -n 20 "$WORK/refused.log")"
   done
   ! grep -qw stop "$FAULTS/calls" || fail "refused update made a stop"
@@ -2324,8 +2526,8 @@ update_fail_case() {
   status=0
   cli_run fail update --continue-as "$NEW_VERSION" --yes || status=$?
   [ "$status" -ne 0 ] || fail "update with failing boot exited 0"
-  for said in "Release $NEW_VERSION did not start" "the stack is left stopped." \
-    "A service refused to boot, and its log says why:" \
+  for said in "Release $NEW_VERSION did not start" "CYFR is left stopped." \
+    "A part of CYFR refused to start, and its log says why:" \
     "cyfrd: the description at /srv/cyfr/home/missing.json cannot be read"; do
     grep -qF -- "$said" "$WORK/fail.log" || fail "missing '$said': $(tail -n 20 "$WORK/fail.log")"
   done
@@ -2356,7 +2558,7 @@ update_interrupt_case() {
   wait "$job" || status=$?
   rm -f "$FAULTS/paused"
   [ "$status" -ne 0 ] || fail "interrupted update exited 0"
-  for said in "cyfr update was interrupted during the offline roster read" "The old stack was started again"; do
+  for said in "cyfr update was interrupted while it checked that nothing else uses the database" "CYFR was started again as it was"; do
     grep -qF -- "$said" "$WORK/int-stopped.log" || fail "missing '$said': $(tail -n 20 "$WORK/int-stopped.log")"
   done
   [ "$(project_state)" = "$before" ] || fail "interrupted update changed project state"
@@ -2390,7 +2592,7 @@ update_interrupt_case() {
   wait "$job" || status=$?
   rm -f "$FAULTS/paused"
   [ "$status" -eq 0 ] || fail "update interrupted during start exited $status: $(tail -n 20 "$WORK/int-start.log")"
-  grep -qF "An interrupt arrived during the switch; the switch and the start ran to their end" "$WORK/int-start.log" ||
+  grep -qF "You interrupted the update while it switched releases. It finished first, so that CYFR is not left half updated." "$WORK/int-start.log" ||
     fail "missing interrupt-past-switch report"
   data_served "$NEW_VERSION" "$NEW_DIGEST"
 }
@@ -2420,6 +2622,7 @@ case "$CASE" in
   bind) bind_case ;;
   modes) modes_case ;;
   interrupt) interrupt_case ;;
+  sign-ins) sign_ins_case ;;
   restore-identity) restore_identity_case ;;
   shutdown | restore | restore-person)
     step "up: initial start in none"

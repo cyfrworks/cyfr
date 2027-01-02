@@ -8,9 +8,11 @@ use sanctum::{Admitted, Event, Grant, Repeat, Source};
 use crate::ops::{
     ProgramCreate, ProgramCreateAnswer, ProgramDelete, ProgramDeleteAnswer, ProgramEmpty,
     ProgramEmptyAnswer, ProgramErrors, ProgramErrorsAnswer, ProgramFolder, ProgramFolderAnswer,
-    ProgramHandlers, ProgramInspect, ProgramInspectAnswer, ProgramInstall, ProgramInstallAnswer,
-    ProgramList, ProgramListAnswer, ProgramOutput, ProgramRefusals, ProgramRefusalsAnswer,
-    ProgramSession, ProgramSessionAnswer, ProgramUpdate, ProgramUpdateAnswer, program,
+    ProgramHandlers, ProgramInput, ProgramInputAnswer, ProgramInspect, ProgramInspectAnswer,
+    ProgramInstall, ProgramInstallAnswer, ProgramList, ProgramListAnswer, ProgramModels,
+    ProgramModelsAnswer, ProgramOutput, ProgramRefusals, ProgramRefusalsAnswer, ProgramSession,
+    ProgramSessionAnswer, ProgramStatus, ProgramStatusAnswer, ProgramUpdate, ProgramUpdateAnswer,
+    program,
 };
 use crate::{Acted, Opus, Programs};
 
@@ -21,7 +23,7 @@ impl From<Acted> for ProgramSessionAnswer {
                 session: session.to_string(),
                 revision,
             },
-            Acted::Done(session) => Self::Done {
+            Acted::Closed(session) => Self::Closed {
                 session: session.to_string(),
             },
         }
@@ -83,6 +85,16 @@ impl ProgramHandlers for Opus {
         Box::pin(async move { self.programs().folder(call).await })
     }
 
+    fn input(
+        &self,
+        call: Admitted<ProgramInput>,
+    ) -> BoxFuture<'_, Result<ProgramInputAnswer, Refusal>> {
+        Box::pin(async move {
+            self.programs().input(call).await?;
+            Ok(ProgramInputAnswer::Taken {})
+        })
+    }
+
     fn inspect(
         &self,
         call: Admitted<ProgramInspect>,
@@ -119,6 +131,13 @@ impl ProgramHandlers for Opus {
         }))
     }
 
+    fn models(
+        &self,
+        call: Admitted<ProgramModels>,
+    ) -> BoxFuture<'_, Result<ProgramModelsAnswer, Refusal>> {
+        Box::pin(async move { self.programs().told_models(call).await })
+    }
+
     fn refusals(
         &self,
         call: Admitted<ProgramRefusals>,
@@ -147,6 +166,13 @@ impl ProgramHandlers for Opus {
                 .store()
                 .read(move |tx| Ok(Programs::opened(&call.read(tx)?, &call)?.into())),
         )
+    }
+
+    fn status(
+        &self,
+        call: Admitted<ProgramStatus>,
+    ) -> BoxFuture<'_, Result<ProgramStatusAnswer, Refusal>> {
+        Box::pin(async move { self.programs().told_status(call).await })
     }
 
     fn update(
