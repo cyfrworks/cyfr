@@ -576,6 +576,26 @@ fn no_window_is_touched_beside_its_turn() {
     assert!(!found.contains(&0), "{found:?}");
 }
 
+/// Whoever quits has the host end all that the system asks them, before any answer to
+/// that counts. So every press to quit is the host's to hear, and the shell ends the
+/// program by what the host says of it, or where no window can be had.
+#[test]
+fn nobody_quits_past_the_host() {
+    let mut found = Vec::new();
+    for (name, source) in sources() {
+        let ends = source.lines().filter(|it| it.contains(".quit("));
+        found.extend(ends.map(|it| format!("{name}: {}", it.trim())));
+    }
+    let all = [
+        "sandbox.rs: page.state::<Shell>().quit(1);",
+        // For the one that is in its place now.
+        "shell.rs: self.quit(0);",
+        "shell.rs: dialog::says(&self.app, &why, |shell| shell.quit(1));",
+        "shell.rs: Act::Quit { failed: false } => self.quit(0),",
+    ];
+    assert_eq!(found, all);
+}
+
 /// Unsafe code is denied in the one crate that may have some, so each place
 /// says so for itself: no file lets all that is in it have some.
 #[test]

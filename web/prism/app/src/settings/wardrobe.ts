@@ -35,8 +35,8 @@ function any<One>(all: readonly One[]): One {
 }
 
 /** `whole` as `crew.set` takes it, wearing `avatar`: all else of it stays as its person chose it. */
-export function wearing({ name, revision, release, text, tools, brain, retired }: Whole, avatar: Avatar | undefined) {
-  return { name, seen: revision, ...(text === undefined ? { release: release.revision } : { text }), ...(tools ? { tools } : {}), ...(brain ? { brain } : {}), ...(retired ? { retired } : {}), ...(avatar ? { avatar } : {}) };
+export function wearing({ name, title, revision, release, text, tools, brain, retired }: Whole, avatar: Avatar | undefined) {
+  return { name, seen: revision, ...(title === undefined ? {} : { title }), ...(text === undefined ? { release: release.revision } : { text }), ...(tools ? { tools } : {}), ...(brain ? { brain } : {}), ...(retired ? { retired } : {}), ...(avatar ? { avatar } : {}) };
 }
 
 /** A face by chance: every slot that is never empty filled, and about half of the others. */

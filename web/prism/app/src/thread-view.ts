@@ -11,6 +11,7 @@ import { Pictures, UNTYPED, fromBase64, picturedAs, textOf, toBase64 } from "./b
 import { type CanvasView, canvasView } from "./canvas/board.ts";
 import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
+import { standingsOf } from "./standings.ts";
 import { type TileView, Tiles, tileView } from "./tiles.ts";
 import { words } from "./catalog.ts";
 import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, onceScrolled, sayings, shut, sure, uncovered } from "./dom.ts";
@@ -21,22 +22,22 @@ import { apart, givenAt, quoted } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Going, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Offered } from "./gen/share.ts";
-import type { Attached, Author, PlacedTile } from "./gen/thread.ts";
+import type { Attached, Author, PlacedTile, Unanswered } from "./gen/thread.ts";
 import { type PickedFile, Refused } from "./kernel.ts";
 import { keyed } from "./keyed.ts";
 import { drawn } from "./markdown.ts";
 import { Choices, type Ground, SAVED, bytes, facts, picker, row, when } from "./parts.ts";
 import { nothingYet } from "./nothing.ts";
-import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
+import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, byOf, hasMessage, isShared, why } from "./thread.ts";
 import { messageSendHasWords } from "./gen/message.ts";
 import { TODAY, first } from "./first.ts";
-import { face } from "./faces.ts";
+import { aquaCalled, calledAs, crewSays, dressed, face, isTheAqua } from "./faces.ts";
 import { help } from "./help.ts";
 import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
 import { SOUL } from "./settings/aqua.ts";
 import { UNSEATED } from "./stopped.ts";
 import { calledAt } from "./known.ts";
-import { type Way, lent, unanswered, inHomesWords } from "./unanswered.ts";
+import { type Way, inHomesWords, isOfProgram, lent, unanswered } from "./unanswered.ts";
 
 /** What a window hears as its person comes back to it. */
 const SEEN = ["focus", "visibilitychange"];
@@ -157,15 +158,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** Who answers here. Nothing is sent before it is known. */
   const isKnown = () => (is.answers ?? "known") === "known";
   /** Who answers what is said here next: the one of the crew it is with, as long as they are there. Nobody is named before that is known. */
-  const answering = () => (!isKnown() || (named !== undefined && !is.listed) ? undefined : is.listed?.member !== undefined && is.listed.retired !== true ? is.listed.member : "your Aqua");
-  /** Whether one of the crew may answer here: so it is in a thread of the person's own that is of no day, for as long as the home has not said that it is with nobody. */
-  const mayBeCrews = () => named !== undefined && !isShared(named) && (is.listed ? is.listed.member !== undefined : is.day === undefined);
-  /** Who said or placed `item`, of those that are not this page's person. Where one of the crew may have, that is nobody's before it is known whose. */
-  const signs = ({ member, unsigned }: Item, author: Author | undefined) => (unsigned && mayBeCrews() && author && "aqua" in author ? "" : people.by(author, member));
-  /** Whose face stands beside that: nobody's, where it is not known whose it is. */
-  const faced = (item: Item, author: Author | undefined) => (signs(item, author) === "" ? undefined : people.faced(author, item.member));
-  /** Who answers what was said here last. */
-  const answered = (turn = thread.state.turn) => turn?.member ?? "Your Aqua";
+  const answering = () => (!isKnown() || (named !== undefined && !is.listed) ? undefined : is.listed?.member !== undefined && is.listed.retired !== true ? calledAs(is.listed.member) : aquaCalled());
+  /** Who said or placed `item`, of those that are not this page's person. */
+  const signs = (item: Item, author: Author | undefined) => people.by(author, byOf(item));
+  /** Whose face stands beside that. */
+  const faced = (item: Item, author: Author | undefined) => people.faced(author, byOf(item));
+  /** Who answers what was said here last: by their own name, whether as themselves or as the Aqua. */
+  const answered = (turn = thread.state.turn) => turn?.by?.title ?? "Your Aqua";
   /** The turn that failed for want of a key, and what was found then: where its model is asked and the keys that are shared with its person, where none of theirs goes there. Not found before it was looked for. */
   let keyless: { turn: string; found?: { asked: string; lent: Offered[] } | "none" } | undefined;
   /** The turn that found its program being installed, and what that is called, once it was read. */
@@ -177,8 +176,19 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
    * shared with them that goes elsewhere: they are not told to have one shared who have one. Of a program that is being
    * installed it is said by the name its maker has for it.
    */
+  /** The turn whose program was told of last. */
+  let toldOf: string | undefined;
+  /** Has every page know that the program of a turn that failed for it may stand in another way: *Programs* says nothing else than the thread did. */
+  function tellsOf({ id, program, by }: NonNullable<State["turn"]>): void {
+    if (toldOf === id) return;
+    toldOf = id;
+    const standings = standingsOf(ground.kernel);
+    if (program !== undefined) return standings.failed(program, id);
+    void keyed(ground, by?.name).then((is) => void (is && "program" in is && standings.failed(is.program, id)), () => undefined);
+  }
   function whyNot(last: State["turn"], who: string): { says: string; way?: Way; whole?: true } | undefined {
     if (last?.why === undefined) return undefined;
+    if (isOfProgram(last.why)) tellsOf(last);
     const runs = people.me?.administrator === true;
     if (last.why === "program_installing" && last.program !== undefined) {
       if (installing?.turn !== last.id) {
@@ -194,7 +204,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (last.why !== "key_missing") return unanswered(last.why, runs, who);
     if (keyless?.turn !== last.id) {
       const mine: NonNullable<typeof keyless> = (keyless = { turn: last.id });
-      void keyed(ground, last.member).catch(() => undefined).then((is) => {
+      void keyed(ground, last.by?.name).catch(() => undefined).then((is) => {
         if (keyless !== mine) return;
         mine.found = is && "asked" in is && is.lent.length > 0 ? { asked: is.asked, lent: is.lent } : "none";
         const anew = () => draw(thread.state);
@@ -224,6 +234,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const turnWords = el("div");
   /** The turn for which its row was read again. */
   let relisted: string | undefined;
+  /** The turn for which the crew was read again. */
+  let recrewed: string | undefined;
   /** Where its person goes to have their Aqua answer again. */
   const turnWay = el("div");
   const turn = el("div", { class: "turn", role: "status", hidden: "" }, at, turnWords, turnWay);
@@ -667,11 +679,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     return [text, carried].filter((line) => line !== false && line !== "").map((line, nth) => el("p", { class: "quiet" }, nth === 0 && says, line));
   };
 
+  /** The thread's own element, once it is made. */
+  let root: HTMLElement | undefined;
+  /** Says on the thread whether it shows what its person does first: what stands on that page stands nowhere else on it. The page knows, and no engine has to work it out of what is in it. */
+  const marks = () => void root?.toggleAttribute("data-first", begins !== undefined && !blank.hidden);
   function showHistory(state: State): void {
     const hasItems = state.items.length > 0;
     if (hasItems || state.turn !== undefined) empty = false;
     blank.hidden = !live || !empty;
     begins?.shown(!blank.hidden);
+    marks();
     if (!isShared(named) && !begins) sends.textContent = ["Send a message to start working", answering()].filter(Boolean).join(" with ") + ".";
     history.hidden = hasItems || !blank.hidden || state.trouble !== undefined;
     history.textContent = history.hidden ? "" : live
@@ -689,9 +706,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** Whether words are an Aqua's or the home's, and so Markdown. What a person wrote is shown as they wrote it. */
   const isMarkdown = ({ mine, author }: Said): boolean => !mine && author !== undefined && !("person" in author);
 
-  /** The newest of what stands in the thread, as a world tells it. */
+  /** The newest of what stands in the thread, as a world tells it. What the home says in an Aqua's place nobody said. */
   const spoken = (): Spoken[] =>
-    thread.state.items.filter((item): item is Exclude<Item, { stopped: true }> => !("stopped" in item)).slice(-LIGHTS).map((item) => ("said" in item ? { id: String(item.place), who: item.said.mine ? "You" : signs(item, item.said.author), says: spokenText(item.said), ...(isMarkdown(item.said) ? { isMarkdown: true } : {}), ...(item.said.at === undefined ? {} : { at: item.said.at }) } : { id: String(item.place), who: signs(item, item.tile.author), says: item.tile.title, at: item.tile.at }));
+    thread.state.items.filter((item): item is Exclude<Item, { stopped: true }> => !("stopped" in item) && !("said" in item && item.said.waits !== undefined)).slice(-LIGHTS).map((item) => ("said" in item ? { id: String(item.place), who: item.said.mine ? "You" : signs(item, item.said.author), says: spokenText(item.said), ...(isMarkdown(item.said) ? { isMarkdown: true } : {}), ...(item.said.at === undefined ? {} : { at: item.said.at }) } : { id: String(item.place), who: signs(item, item.tile.author), says: item.tile.title, at: item.tile.at }));
 
   /** Shows a message where it stands among the others, wherever they were. */
   function showMessage(id: string): void {
@@ -947,11 +964,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (elsewhere?.of !== asked) attends(asked);
     // The list was read before the one it is with was retired, or brought back.
     const { turn: last } = state;
-    if (is.listed?.member !== undefined && last?.state === "working" && last.id !== relisted && (last.member === undefined) !== (is.listed.retired === true)) {
+    if (is.listed?.member !== undefined && last?.state === "working" && last.id !== relisted && (last.by?.as_aqua !== false) !== (is.listed.retired === true)) {
       relisted = last.id;
       kept.stale?.();
     }
-    const instead = isKnown() && is.listed?.retired === true && `${is.listed.member} is retired. Your Aqua answers here instead.`;
+    // The role moved, or somebody was called another, where this page did not hear of it: in another window. The home says who a turn is by, and a turn by somebody else as the Aqua than the page takes for it, or by another name, has the crew read again, once.
+    if (last?.by && last.id !== recrewed && ((last.by.as_aqua && !isTheAqua(last.by.name)) || calledAs(last.by.name) !== last.by.title)) {
+      recrewed = last.id;
+      void dressed(kernel).catch(() => undefined);
+    }
+    const instead = isKnown() && is.listed?.retired === true && `${calledAs(is.listed.member ?? "")} is retired. Your Aqua answers here instead.`;
     const notice = [asked && says(asked), instead, does].filter(Boolean).join(" ");
     const noticeChanged = turnWords.textContent !== notice;
     if (noticeChanged) {
@@ -964,7 +986,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     turn.setAttribute("data-standing", waits ? "waiting" : "");
     at.hidden = !isOnIt;
     rises.toggleAttribute("hidden", waits !== undefined);
-    const of = (waits ?? state.turn)?.member ?? SOUL;
+    const of = (waits ?? state.turn)?.by?.name ?? SOUL;
     if (isOnIt && of !== turnOf) at.replaceChildren(face((turnOf = of)), rises);
     composes();
     stop.hidden = !thread.working;
@@ -998,7 +1020,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       case "waiting":
       case "paused": return `Your Aqua is waiting for you in ${where}.`;
       case "failed": return `Your Aqua couldn’t answer you. See why in ${where}.`;
-      case "stopped": return `Your Aqua was stopped before it answered you in ${where}.`;
+      case "stopped": return `Your Aqua was stopped before answering you in ${where}.`;
       default: return `Asked your Aqua alone. It answers in ${where}, where only you see it.`;
     }
   }
@@ -1020,9 +1042,23 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const drawItem = (item: Item): Shown => ({ item, ...("said" in item ? drawSaid(item.said, item) : "tile" in item ? drawTile(item.tile, item) : drawStopped(item)) });
 
   /** That a turn was stopped stands with what it was asked, whatever is asked after it. */
-  const drawStopped = ({ member }: Item): Omit<Shown, "item"> => ({ element: el("li", { class: "home" }, `${member ?? "Your Aqua"} was stopped before it answered.`), named() {}, dated() {} });
+  const drawStopped = (item: Item): Omit<Shown, "item"> => ({ element: el("li", { class: "home" }, `${byOf(item)?.title ?? "Your Aqua"} was stopped before answering.`), named() {}, dated() {} });
+
+  /** What waits for an Aqua that cannot begin is said in this page's words, as a turn's failing is, with the way to put it right for as long as it is the last that stands there. */
+  function drawWaits(why: Unanswered): Omit<Shown, "item"> {
+    const runs = people.me?.administrator === true;
+    const words = el("span", {});
+    const { way } = unanswered(why, runs, "");
+    const element = el("li", { class: "home waits" }, words, way && leads(way));
+    // The home says of nobody that they wait: who would answer is who answers here, by what they are called now.
+    const named = () => void (words.textContent = unanswered(why, runs, answering() ?? "Your Aqua").says);
+    named();
+    crewSays(element, named);
+    return { element, named, dated() {} };
+  }
 
   function drawSaid(message: Said, item: Item): Omit<Shown, "item"> {
+    if (message.waits !== undefined) return drawWaits(message.waits);
     const { id, mine, author, at, attachments = [] } = message;
     const cls = mine ? "mine" : author && "home" in author ? "home" : author && "person" in author ? "peer" : "theirs";
     const by = isShared(known) && !mine ? el("div", { class: "by" }) : undefined;
@@ -1201,7 +1237,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     above.addEventListener("animationend", () => above.classList.remove("comes"));
     let asks = false;
     const looks = () => {
-      if (asks && faced(item, tile.author) === "aqua") element.prepend(above);
+      // The Aqua looks over what is asked as the Aqua, whoever of the crew that is: over nothing that one of them asks as themselves.
+      if (asks && "aqua" in tile.author && byOf(item)?.as_aqua !== false) element.prepend(above);
       else above.remove();
     };
     const waits = (is: boolean) => {
@@ -1304,7 +1341,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // With whom of the crew it is, whether or not that one is there still.
     const member = is.listed?.member;
     crew.hidden = member === undefined;
-    if (member !== undefined) crew.replaceChildren(face(member, { retired: is.listed?.retired === true }), member);
+    if (member !== undefined) crew.replaceChildren(face(member, { retired: is.listed?.retired === true }), calledAs(member));
     kind.hidden = isOut || (is.kind === undefined && is.with === undefined);
     if (kind.hidden) return;
     kind.setAttribute("class", isOfTwo(is) ? "quiet with pair" : "quiet with");
@@ -1313,6 +1350,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     kind.setAttribute("title", kind.textContent);
   }
   people.says(heading, head);
+  crewSays(heading, head);
   const presence = el("div", { class: "seated", hidden: "" });
   const tools = ofDay() !== undefined || named === undefined ? undefined : manage(ground, kept, named, presence, live);
   const element = el(
@@ -1326,6 +1364,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     panes,
     unseen.element,
   );
+  root = element;
+  marks();
   /** Says that nothing is sent until it is known who answers, and lets its person have that asked again where it could not be found out. */
   function wait(): void {
     const now = is.answers ?? "known";
@@ -1379,20 +1419,18 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   for (const seen of SEEN) addEventListener(seen, moved);
   // What the canvas says of who drew, used or spoke is said anew with their names.
   people.says(element, () => canvas?.named());
+  // Who answers is said by their name: what says so is said once more as that becomes another.
+  crewSays(element, () => draw(thread.state));
   return {
     element,
     adopt: (of) => thread.adopt(of),
     stands(now) {
       if (isOut && !now.over) return kept.changed({ over: false });
-      const might = mayBeCrews();
       is = now;
-      if (might !== mayBeCrews()) {
-        for (const { named } of shown.values()) named();
-        canvas?.named();
-      }
       // Today's is empty for as long as there is none.
       if (named === undefined) empty = is.empty !== undefined && thread.state.items.length === 0;
       if (is.empty === "first" && !begins) blank.replaceChildren((begins = first(ground)).element);
+      marks();
       head();
       tools?.stands(now);
       wait();

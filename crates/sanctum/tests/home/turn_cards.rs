@@ -267,6 +267,7 @@ async fn a_turns_person_is_asked_in_the_operations_own_words() {
         ("Entry", "r:local.http"),
         ("Version", "2.0.4"),
         ("Always allow covers", "Get this: r:local.http"),
+        ("Always allow counts for", CREW),
     ];
     assert_eq!(facts(&shown), expected);
     assert_eq!(
@@ -704,6 +705,7 @@ async fn a_turn_asks_a_registry_only_with_what_its_person_allowed() {
             "Always allow covers",
             "Get this with the credential “ghcr”: r:acme.http at https://registry.example",
         ),
+        ("Always allow counts for", CREW),
     ];
     assert_eq!(facts(&shown), expected);
     // Asked, it goes nowhere, and allowed not before it is done.
@@ -858,6 +860,7 @@ async fn a_move_is_allowed_where_both_its_places_are() {
             "Always allow covers",
             "Write anything in data/b/ and its subfolders",
         ),
+        ("Always allow counts for", CREW),
     ];
     assert_eq!(facts(&shown), expected);
     answer(home.says(&me, card, "allow_always").await);

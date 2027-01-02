@@ -10,7 +10,7 @@
 import type { Program, ProgramInstallAnswer } from "./gen/program.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { isAquas, titleOf } from "./known.ts";
-import { type Course, type Models, type Standing, type Step, after, cameOf, isAtRest, isStale, listedAt, standingOf, standsBy, unansweredBy } from "./standing.ts";
+import { type Course, type Models, type Standing, type Step, after, cameOf, isAtRest, isReady, isStale, listedAt, standingOf, standsBy, unansweredBy } from "./standing.ts";
 import { why } from "./thread.ts";
 
 /** Why no program runs on a CYFR at all: nothing that runs them answers. */
@@ -48,6 +48,8 @@ export class Standings {
   /** The terminals that stood open as the list was read last, each with its program, and those that are known to have ended. */
   #open = new Map<string, Name>();
   readonly #over = new Set<string>();
+  /** The turns that are known to have failed for their program. */
+  readonly #failed = new Set<string>();
   /** Looks, acts and askings are counted on, whatever is forgotten: none has the number of another. */
   #nth = 0;
   #isLooking = false;
@@ -130,6 +132,17 @@ export class Standings {
     }
     return this.#asked(name);
   }
+  /**
+   * The `turn` of one of the crew failed for the program called `name`, as its thread says: it stands in another way than it
+   * said last, whatever that was. It is asked anew, once for each turn and as soon as a page looks.
+   */
+  failed(name: Name, turn: string): void {
+    if (this.#failed.has(turn)) return;
+    this.#failed.add(turn);
+    this.#step(name, { changed: true });
+    this.#begins(name);
+    void this.#works();
+  }
   /** Something is done with `name` here: it is asked before any other after that, and whether any runs here is found out by it, where it is one that is asked. */
   #begins(name: Name): void {
     this.#order = [name, ...this.#order.filter((one) => one !== name)];
@@ -198,6 +211,11 @@ export class Standings {
     }
     const lists = this.#courses.get(name)?.models?.lists;
     return lists === "none" ? undefined : lists;
+  }
+  /** Whether `program` is there for one of the crew to use: it is ready, or cannot say whether it is signed in and lists a model. */
+  serves(program: Program): boolean {
+    const is = this.of(program);
+    return isReady(is, program) || (is?.state === "unknown" && this.listsAny(program));
   }
   /** Whether `program` listed a model as it was asked last. Where it was not since it was asked how it stands, it is now, unless that is still to be known. */
   listsAny(program: Program): boolean {

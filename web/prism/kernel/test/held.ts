@@ -41,6 +41,6 @@ export const HELD: Record<string, Json> = {
 export const ANSWERS = [
   { answer: "a1", line: "ask", caller: "r:local.http", about: "drop_table", may_be_for_any: true },
   { answer: "a2", line: "http", caller: "r:local.http", about: "Reach wttr.in over https, for GET requests", may_be_for_any: false },
-  { answer: "a3", line: "credential", caller: "Your Aqua", about: "OpenAI", may_be_for_any: false },
+  { answer: "a3", line: "credential", caller: "Your Aqua and everyone in your crew", about: "OpenAI", may_be_for_any: false },
 ];
 

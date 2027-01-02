@@ -73,24 +73,33 @@ fn made(acts: &[Act]) -> Option<u64> {
 #[test]
 fn nothing_is_signed_once_the_program_ends() {
     type Ends = fn(&mut Homes, Now) -> Vec<Act>;
-    let ends: [(Ends, Option<&str>); 3] = [
-        (Homes::quits, Some("quit")),
-        (|homes, now| homes.gives_way(true, now), Some("give way")),
-        (Homes::signs_no_more, None),
+    // With whether what is not sent holds that back once, and what comes of it.
+    let ends: [(Ends, bool, Option<&str>); 4] = [
+        (Homes::quits, true, Some("quit")),
+        (
+            |homes, now| homes.gives_way(true, now),
+            true,
+            Some("give way"),
+        ),
+        (Homes::session_ends, false, Some("quit")),
+        (Homes::signs_no_more, false, None),
     ];
-    for (ends, by_their_word) in ends {
-        for is_signed_before in [false, true] {
+    for (ends, is_held_back, comes) in ends {
+        for nth in 0..4 {
+            let (is_unsent, is_signed_before) = (nth / 2 == 1, nth % 2 == 1);
             let mut app = App::live();
-            app.writes("half a");
+            if is_unsent {
+                app.writes("half a");
+            }
             app.card("alice", &confirmation("alice", 1));
             app.takes_up();
             app.verdict("sign");
             app.did();
-            if by_their_word.is_some() {
+            if is_unsent && is_held_back {
                 let now = app.now();
                 let acts = ends(&mut app.homes, now);
                 app.done(acts);
-                assert_eq!(app.did(), ["say \"unsent\""]);
+                assert_eq!(app.comes(), ["say \"unsent\""]);
                 app.pass(READS_MS);
             }
             if is_signed_before {
@@ -103,8 +112,8 @@ fn nothing_is_signed_once_the_program_ends() {
             }
             app.done(acts);
             let did = app.did();
-            if let Some(word) = by_their_word {
-                assert_eq!(did.last().map(String::as_str), Some(word));
+            if comes.is_some() {
+                assert_eq!(did.last().map(String::as_str), comes);
             }
             assert_eq!(did.iter().any(|it| it == "end prompt"), !is_signed_before);
             let settles = app.sent["alice"]

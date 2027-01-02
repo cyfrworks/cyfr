@@ -11,6 +11,7 @@ use std::time::Duration;
 use aqua::ops::thread::Unanswered;
 use aqua::ops::{CrewHandlers, CrewInspect, CrewInspectAnswer, CrewSet, CrewSetAnswer};
 use aqua::ports::Capture;
+use aqua::testkit::FIRST;
 use compendium::testkit::{self, Shelf};
 use opus::ops::{ProgramCreate, ProgramHandlers, ProgramInstall};
 use opus::testkit::locus::backends::{Code, Does, FakeBackends, Operation};
@@ -85,16 +86,16 @@ async fn has_second(home: &Home) {
     has_program(home, &second, "p2").await;
 }
 
-/// `me` has their Aqua think with the program they call `name`.
+/// Whoever `me`'s Aqua is thinks with the program they call `name`.
 async fn thinks_with(home: &Home, name: &str, key: &str) {
     let caller = person(me());
-    let look = raw(&json!({ "name": "aqua" }), &format!("look-{key}"));
+    let look = raw(&json!({ "name": FIRST }), &format!("look-{key}"));
     let look = home.sanctum.gate().admit::<CrewInspect>(&caller, look);
     let CrewInspectAnswer::Crew { crew } = CrewHandlers::inspect(&*home.aqua, look.await.unwrap())
         .await
         .unwrap();
     let brain = json!({ "program": { "name": name } });
-    let with = json!({ "name": "aqua", "seen": crew.revision, "release": crew.release.revision, "brain": brain });
+    let with = json!({ "name": FIRST, "title": "First", "seen": crew.revision, "brain": brain });
     let call = home
         .sanctum
         .gate()
@@ -118,7 +119,7 @@ async fn a_program_answers_a_turn_and_rests_for_the_threads_next() {
         started[0]["system"]
             .as_str()
             .unwrap()
-            .contains("You are Aqua")
+            .contains("You are “First”, this person's Aqua.")
     );
     let tools = started[0]["tools"].as_array().unwrap();
     let named: Vec<_> = tools
@@ -636,7 +637,7 @@ async fn a_program_that_is_being_installed_is_said_to_be_by_its_name() {
 #[tokio::test]
 async fn a_program_that_is_not_there_is_said_to_be_missing() {
     let (home, _, _service) = thinking(|_| None).await;
-    let with = json!({ "name": "aqua", "seen": 1, "brain": { "program": { "name": "another" } } });
+    let with = json!({ "name": FIRST, "title": "First", "seen": 2, "brain": { "program": { "name": "another" } } });
     let caller = person(me());
     let call = home.sanctum.gate();
     let call = call.admit::<CrewSet>(&caller, raw(&with, "c2")).await;

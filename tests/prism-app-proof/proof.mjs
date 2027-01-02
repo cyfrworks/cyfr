@@ -186,6 +186,8 @@ async function slice() {
   await stores(desk, "OpenAI", KEY, said);
   await app.goesTo("Today");
   said("a model's key is sealed in the app's own form; the desktop's question whether it is them is called off, which signs nothing, and asked again; known by their own, they have it stored, and one press closes what says so");
+  await app.usesKey();
+  said("one press on Today has their Aqua use that key: the first of their crew is added, and is their Aqua");
 
   // ── a turn, and its card ────────────────────────────────────
   await app.writes("Hello there");
