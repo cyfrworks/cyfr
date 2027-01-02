@@ -363,22 +363,24 @@ func readRecord(dir string) (snapshotManifest, error) {
 // copiesHeld says how many backups the CYFR in dir has (takenSnapshots) and how
 // much room they take; "" for none.
 func copiesHeld(dir string) string {
-	taken, err := takenSnapshots(dir)
-	if err != nil {
-		return snapshotsUnread(err)
-	}
+	taken, unread := takenSnapshots(dir)
 	backups := filepath.Join(dir, snapshotsFolder)
 	var size uint64
 	for _, s := range taken {
 		size += folderBytes(filepath.Join(backups, s.name))
 	}
+	said := ""
 	switch len(taken) {
 	case 0:
-		return ""
 	case 1:
-		return fmt.Sprintf("%s holds 1 backup (%s). No update deletes it, so delete it when you no longer need it.", backups, sizeWords(size))
+		said = fmt.Sprintf("%s holds 1 backup (%s). No update deletes it, so delete it when you no longer need it.", backups, sizeWords(size))
+	default:
+		said = fmt.Sprintf("%s holds %d backups (%s). No update deletes them, so delete the ones you no longer need.", backups, len(taken), sizeWords(size))
 	}
-	return fmt.Sprintf("%s holds %d backups (%s). No update deletes them, so delete the ones you no longer need.", backups, len(taken), sizeWords(size))
+	if said != "" && unread != "" {
+		said += "\n"
+	}
+	return said + unread
 }
 
 // folderBytes is the size of the files under dir, those that read.

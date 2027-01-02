@@ -71,6 +71,35 @@ func TestTheSnapshotsAreSaidNewestFirst(t *testing.T) {
 	}
 }
 
+// A backup whose record does not read is said as that, by the list and by the
+// count: it may be a whole one, and nobody is told that there is none.
+func TestABackupWhoseRecordDoesNotReadIsSaid(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	// A folder in the record's place, which no account can read as a file.
+	shut := func(name string) {
+		if err := os.MkdirAll(filepath.Join(dir, snapshotsFolder, name, "snapshot.json"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shut("20261228T000000Z")
+	const one = "cyfr could not read snapshot.json of 20261228T000000Z in backups/, so it cannot tell whether that is a complete backup."
+	for _, said := range []string{snapshotsSaid(true), snapshotsToName(), copiesHeld(dir)} {
+		if said != one {
+			t.Errorf("with that one alone it says %q", said)
+		}
+	}
+	layRecord(t, dir, "20261227T000000Z", taken("0.9.0", "2026-12-27T00:00:00Z"))
+	shut("20261229T000000Z")
+	const two = "\ncyfr could not read snapshot.json of 20261228T000000Z and 20261229T000000Z in backups/, so it cannot tell whether those are complete backups."
+	if said := snapshotsSaid(false); !strings.Contains(said, "20261227T000000Z  release 0.9.0") || !strings.HasSuffix(said, two) {
+		t.Errorf("beside a whole one it says %q", said)
+	}
+	if said := copiesHeld(dir); !strings.Contains(said, " holds 1 backup (") || !strings.HasSuffix(said, two) {
+		t.Errorf("beside a whole one an update says %q", said)
+	}
+}
+
 // Where backups/ does not read, which backups there are is not known, and neither
 // the list nor the count says that there are none.
 func TestBackupsThatDoNotReadAreNotNone(t *testing.T) {
