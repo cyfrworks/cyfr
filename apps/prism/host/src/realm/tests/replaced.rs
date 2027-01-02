@@ -7,7 +7,7 @@
 
 use prima::device::shown_code;
 
-use super::adding::{LINK, LINKED};
+use super::adding::{LINK, LINKED, second_of_two, written};
 use super::*;
 use crate::signin::Called;
 use crate::testkit::Lets;
@@ -94,7 +94,6 @@ fn whoever_replaced_everything_finds_their_homes_again() {
     let page = json!({
         "page": "sign_in", "step": "start", "accounts": "account.example",
         "taken": {"how": "replaced", "at": AT},
-        "account": {"id": log.account().to_string(), "name": "alice"},
     });
     assert_eq!(app.shown["page"], page);
     assert_eq!(
@@ -108,7 +107,7 @@ fn whoever_replaced_everything_finds_their_homes_again() {
 
     app.through.clear();
     app.doors.get_mut(LINKED).unwrap().lets = Lets::Wait;
-    app.signs_in("start", &mut log, "alice");
+    app.signs_in(&mut log, "alice");
     let account = app.kept.as_ref().unwrap().account.clone().unwrap();
     assert!(account.signed_in && account.taken.is_none());
     assert_eq!(
@@ -141,7 +140,7 @@ fn somebody_else_sees_none_of_the_homes_that_stay() {
     app.asks_after();
     app.is_told_of(&log);
     app.through.clear();
-    app.signs_in("another", &mut FakeLog::new(2), "bob");
+    app.signs_in(&mut FakeLog::new(2), "bob");
     assert!(app.homes.homes.is_empty() && app.through.is_empty());
     let page = app.shown["page"].to_string();
     assert!(
@@ -152,22 +151,58 @@ fn somebody_else_sees_none_of_the_homes_that_stay() {
     let now = app.now();
     let acts = app.homes.sign_out(now);
     app.done(acts);
-    assert_eq!(app.shown["page"]["others"], true);
     assert_eq!(app.shown["page"].get("taken"), None, "that was her account");
-    app.submits(&json!({"page": "sign_in", "act": {"forget_others": {}}}));
-    assert_eq!(app.kept_by(LINKED), None);
+    assert!(app.kept_by(LINKED).is_some());
 }
 
-/// Her own word takes them all, also once the key is gone already.
+/// She has everything removed where she is told that, and need not sign in once more
+/// for it. Nobody else is offered it there: whoever signed out was asked then.
 #[test]
-fn an_account_that_lists_the_device_no_more_is_forgotten_by_its_persons_word() {
+fn an_account_that_lists_the_device_no_more_is_removed_by_its_persons_word() {
     let mut app = App::is_in_by_a_link();
     let log = replaced(&app);
     app.asks_after();
     app.is_told_of(&log);
-    app.submits(&json!({"page": "sign_in", "act": {"forget": {}}}));
+    let remove = json!({"page": "sign_in", "act": {"remove": {}}});
+    app.submits(&remove);
     assert_eq!((app.kept_by(LINKED), app.keeps()), (None, Vec::new()));
     assert_eq!(app.kept.as_ref().unwrap().account, None);
+    let page = json!({"page": "sign_in", "step": "start", "accounts": "account.example",
+        "left": "removed"});
+    assert_eq!(app.shown["page"], page);
+
+    let mut app = App::is_in_by_a_link();
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    app.did();
+    app.submits(&remove);
+    assert_eq!(app.did(), ["say \"malformed\""]);
+    assert!(app.kept_by(LINKED).is_some());
+}
+
+/// The removal there takes what is kept of everybody, and says so.
+#[test]
+fn a_removal_by_whoever_was_taken_off_says_that_there_are_others() {
+    let mut app = second_of_two();
+    let mut log = FakeLog::new(2);
+    log.passkey();
+    log.takes(log.signs(app.holder.key()));
+    log.remove(app.holder.key().kid());
+    app.asks_after();
+    let directory = Directory::Answered {
+        log: log.values(),
+        handle: Called::Held("bob".to_owned()),
+    };
+    let now = app.now();
+    let acts = app.homes.account_read(&log.account(), &directory, now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["taken"]["how"], "removed");
+    assert_eq!(app.shown["page"]["others"], true);
+    app.submits(&json!({"page": "sign_in", "act": {"remove": {}}}));
+    assert_eq!(app.shown["page"]["left"], "removed");
+    let kept = written(&app);
+    assert!(!kept.contains("bob") && !kept.contains("carol"), "{kept}");
 }
 
 /// A keyring that was locked as the account said so lets go of the key as soon as it
@@ -194,9 +229,9 @@ fn a_dead_key_that_is_locked_away_goes_as_that_is_opened() {
     }
 }
 
-/// So it is with a key that was offered, and that its person gave the sign-in up for:
-/// also one that was sent to their account, which is asked after. Locked away it keeps
-/// no account here from being forgotten.
+/// So it is with a key that was offered, and that its person gave the sign-in up for,
+/// also one that was sent to their account. Locked away it keeps nothing here from
+/// being removed.
 #[test]
 fn a_key_that_was_offered_and_stays_keeps_no_account_here() {
     for was_sent in [false, true] {
@@ -205,17 +240,14 @@ fn a_key_that_was_offered_and_stays_keeps_no_account_here() {
         app.asks_after();
         app.is_told_of(&log);
         if was_sent {
-            app.sends_its_key("start", &mut log);
-            app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
-            assert_eq!(app.holder.holds(), Holds::Pending, "it is asked after");
-            app.holder.lock(true);
+            app.sends_its_key(&mut log);
         } else {
             app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
-            app.holder.lock(true);
-            app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
         }
+        app.holder.lock(true);
+        app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
         app.did();
-        app.submits(&json!({"page": "sign_in", "act": {"forget": {}}}));
+        app.submits(&json!({"page": "sign_in", "act": {"remove": {}}}));
         assert_eq!((app.kept_by(LINKED), app.keeps()), (None, Vec::new()));
         assert_eq!(app.kept.as_ref().unwrap().account, None);
         assert!(!app.did().iter().any(|it| it.contains("key_not_deleted")));
@@ -233,7 +265,7 @@ fn what_was_begun_goes_with_the_key() {
     let mut log = replaced(&app);
     app.asks_after();
     app.is_told_of(&log);
-    app.signs_in("start", &mut log, "alice");
+    app.signs_in(&mut log, "alice");
     assert_eq!(app.kept.as_ref().unwrap().begun.len(), 1);
     log.replace(AT);
     app.asks_after();
@@ -325,7 +357,7 @@ fn a_silent_home_that_has_not_let_this_key_in_may_not_know_it() {
     app.asks_after();
     app.is_told_of(&log);
     app.doors.get_mut(LINKED).unwrap().is_away = true;
-    app.signs_in("start", &mut log, "alice");
+    app.signs_in(&mut log, "alice");
     for _ in 0..40 {
         app.pass(1_000);
     }
@@ -345,7 +377,7 @@ fn a_silence_that_was_said_stands_while_the_account_is_read_again() {
         app.is_told_of(&log);
         let door = app.doors.get_mut(LINKED).unwrap();
         (door.is_away, door.unmet) = (true, unmet);
-        app.signs_in("start", &mut log, "alice");
+        app.signs_in(&mut log, "alice");
         for _ in 0..40 {
             app.pass(1_000);
         }

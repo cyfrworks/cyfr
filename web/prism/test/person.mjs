@@ -7,12 +7,26 @@
 
 import assert from "node:assert/strict";
 
-import { click, says } from "./browser.mjs";
+import { click, says, until } from "./browser.mjs";
 
 export const ACCOUNT = /\/account\/sign/;
 export const APP = /\/_app\//;
 export const CARD = "dialog.system[open] h2";
 export const FORM = "dialog.form[open] h2";
+
+/**
+ * Waits until what was signed for in the page `kernel` is done and nothing of the kernel's stands there: a credential
+ * that was stored has no page of its own, so what says that it is at work goes, and the page it was asked from shows
+ * it. It is looked at twice, a moment apart: a card gives way to what says that its call is at work.
+ */
+export function rests(page, kernel) {
+  const isBare = () => page.call(kernel, () => !document.querySelector("dialog.form")?.open && !document.querySelector("dialog.system")?.open);
+  return until("what was signed for done, and nothing of the kernel's left standing", async () => {
+    if (!(await isBare())) return false;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return isBare();
+  });
+}
 export const GUARD_MS = 400;
 
 /**
@@ -157,8 +171,7 @@ export function person(page, kernel) {
     await page.call(kernel, send);
     await answer("Store this credential", "Sign");
     await sign();
-    await page.waitFor(kernel, "the stored notice", says, FORM, "Stored");
-    await page.call(kernel, shut);
+    await rests(page, kernel);
   }
 
   return { sign, answer, store, free, pressOnceFree };

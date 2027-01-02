@@ -36,7 +36,7 @@ export type Touch = "first" | "only" | "second";
 export type Taken = { how: "replaced" | "removed"; at: number };
 
 /** Why a sign-in ended without one. */
-export type Failure = "not_answered" | "expired" | "not_listed" | "unknown_passkey" | "held_up" | "not_trusted" | "account_newer" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread" | "no_browser";
+export type Failure = "not_answered" | "expired" | "not_listed" | "unknown_passkey" | "held_up" | "not_trusted" | "account_newer" | "no_key" | "key_locked" | "lock_unwatched" | "key_unopened" | "unread" | "no_browser";
 
 /** The kernel's own forms, by the names the host has for them. */
 export type FormName = "secret" | "pair" | "share" | "security";
@@ -67,8 +67,10 @@ export type HostPage =
   | { page: "form"; form: FormName; accounts: string; entry?: string; done?: { op: string; args: Record<string, unknown>; title?: string } & Outcome }
   /** `later` where the home cannot do it just now, and is asked again. */
   | { page: "works"; later?: true }
-  /** Something is written in threads of `homes`, by their names, and not sent. It is gone once its person is `leaving`, which comes by itself at `deadline`, in milliseconds since 1970, where there is one. */
-  | { page: "unsent"; leaving: "quit" | "sign_out" | "newer"; homes: string[]; deadline?: number }
+  /** Something is written in threads of `homes`, by their names, and not sent. It is gone once its person is `leaving`. */
+  | { page: "unsent"; leaving: "quit" | "newer"; homes: string[] }
+  /** Its person signs out, and says whether what is kept of theirs here goes too: `others` where CYFRs of another account are kept as well. What they wrote in threads of `unsent`, by their names, is gone either way. They are signed out by themselves at `deadline`, in milliseconds since 1970, where there is one, and nothing is removed by that. */
+  | { page: "sign_out"; unsent: string[]; others?: true; deadline?: number }
   /** The app goes on once its window is closed, and is `seen` there: in a Mac's Dock, beside the clock of Windows, in the panel of a Linux desktop, or nowhere. */
   | { page: "stays"; seen: "dock" | "clock" | "panel" | "nowhere" }
   | ({ page: "notice" } & Notice)
@@ -79,13 +81,14 @@ export type HostPage =
   | { page: "update"; step: "fetched"; newer: string; command: string; copied?: true }
   /** `offered` is a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person. `adding` is the home that is gone to from this page, where there is one, with what came of the last try: nothing while there is nothing to say of it yet, and no home before it is known where a link leads. `origin` is where it has this computer wait, where that is another address of its than `home`. `invited` where an invitation goes with what was given. With `passkey` the system asks for the passkey itself, and the browser is the other way. `confirms` is what it asks for now: the page is of that alone. */
   | { page: "homes"; homes: HomeRow[]; account?: AccountFace; adds?: true; adding?: { home?: string; name?: string; origin?: string; by_link?: true; invited?: true; note?: Note }; offered?: string; passkey?: true; confirms?: LetsIn }
-  /** `account` is the one this app has, where it has one, and `others` that CYFRs of any other are kept. `taken` is how that account came to list this computer no more, `at` which time. `offered` says that a link was pressed elsewhere, which is kept until they are signed in. With `passkey` the system asks for the passkey itself, and the browser is the other way. */
-  | { page: "sign_in"; step: "start"; accounts: string; passkey?: true; taken?: Taken; account?: AccountFace; others?: true; offered?: true }
+  /** It names nobody, whoever was signed in last. `left` is how they left just now, and whether everything was removed then. `taken` is how their account came to list this computer no more, `at` which time: everything can be removed there, CYFRs of another account too where there are `others`. `offered` says that a link was pressed elsewhere, which is kept until they are signed in. With `passkey` the system asks for the passkey itself, and the browser is the other way. */
+  | { page: "sign_in"; step: "start"; accounts: string; passkey?: true; taken?: Taken; others?: true; offered?: true; left?: "signed_out" | "removed" }
   | { page: "sign_in"; step: "passkey"; accounts: string; touch: Touch }
   /** `instead` where the system had no passkey to give. */
   | { page: "sign_in"; step: "waiting"; accounts: string; instead?: true }
   | { page: "sign_in"; step: "signing_in"; accounts: string; waits?: Holdup }
-  | { page: "sign_in"; step: "failed"; why: Failure; passkey?: true; account?: AccountFace; others?: true };
+  /** Where the computer's key does not open (`key_unopened`) everything can be removed there, with what is kept of `others`. */
+  | { page: "sign_in"; step: "failed"; why: Failure; passkey?: true; others?: true };
 
 /** What the host asks before it does what the application asked for. */
 export type Question = "open_link" | "download";
@@ -115,12 +118,14 @@ export type ToSurface =
 /** What a page of the app's own sends. */
 export type Submission =
   | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { confirm: { home: string; in_browser?: true } } | { browse: { home: string } } | { unlock: object } | { stop: object } | { guide: object } | { sign_out: object } }
-  | { page: "sign_in"; act: { start: object } | { another: object } | { browse: object } | { forget: object } | { forget_others: object } | { cancel: object } }
+  /** To `remove` everything that is kept here is offered to whoever did not sign out: where the account lists this computer no more, or its key does not open. */
+  | { page: "sign_in"; act: { start: object } | { browse: object } | { remove: object } | { cancel: object } }
   /** To begin the update or, once it is fetched for the system to install, to have its command on the clipboard. */
   | { page: "update" }
   | { page: "works"; act: { let_go: object } }
   /** To leave all the same. */
   | { page: "unsent" }
+  | { page: "sign_out"; act: { sign_out: object } | { remove: object } }
   /** To quit, in the place of an app that goes on. */
   | { page: "stays" };
 

@@ -213,9 +213,11 @@ export const moving = () => el("div", { class: "moving", "aria-hidden": "true" }
 /** What says that the app goes on by itself, in the place of a sentence that would: it turns, and says what goes on. */
 export const goesOn = (says = "Trying again…") => el("p", { class: "goes-on", role: "status" }, spin(), says);
 /** Aqua over the title of a page that begins something: the whole of it, as its logo has it. */
-const aqua = () => el("div", { class: "mark", "aria-hidden": "true" }, el("div", { class: "bust" }, aquaFace("whole")));
-/** What there is more to say, closed until its person opens it. */
-export const more = (...said: string[]) => el("details", { class: "more" }, el("summary", {}, "Details"), ...said.filter(Boolean).map((it) => el("p", {}, it)));
+export const aqua = () => el("div", { class: "mark", "aria-hidden": "true" }, el("div", { class: "bust" }, aquaFace("whole")));
+/** What there is more to say, closed behind what `asks` for it until its person opens it. */
+export const behind = (asks: string, ...said: string[]) => el("details", { class: "more" }, el("summary", {}, asks), ...said.filter(Boolean).map((it) => el("p", {}, it)));
+/** The same behind Details. */
+export const more = (...said: string[]) => behind("Details", ...said);
 
 /** A drawing of one round stroke. */
 function stroke(d: string, width = "1.9"): SVGSVGElement {
@@ -271,8 +273,6 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   const going = page.adding;
   const [waits] = going?.note ? noted(going.note) : [];
   const signedIn = page.account && `Signed in as ${account(page.account.id, page.account.name)}`;
-  /** Whoever signed in to an account that this app was not of sees the list before any of its CYFRs is gone to: none says how it stands yet. */
-  const first = page.homes.some(({ state }) => state === undefined);
   /** What was typed stays while the page becomes another one, but for a CYFR that came of it, or where another link is put there. */
   const isNew = page.offered !== undefined && page.offered !== pasted.offered;
   if (isNew || waits === "waits" || (!going && page.homes.length > pasted.homes)) Object.assign(pasted, { typed: page.offered !== undefined && isNew ? page.offered : "", isTheirs: false, at: undefined });
@@ -283,9 +283,8 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   /** Who is signed in, and the way out: with no CYFR yet no window has the menu that signs out. It is the last of the page, so that nothing stands between a link and the key that sends it. That line is there where nobody is signed in too: what closes the page stands at its end. */
   const last = (...parts: HTMLElement[]) => [el("p", { class: "foot" }, ...parts)];
   const foot = signedIn ? last(el("span", {}, signedIn), key("Sign out", { sign_out: {} }, "plain")) : last();
-  /** The same where the page says as whom before anything else: a CYFR is added to that account, and the first list of an account that is new here is that account's. The way out stays last. */
-  const whom = signedIn ? [el("p", { class: "whom" }, signedIn)] : [];
-  const out = signedIn ? last(key("Sign out", { sign_out: {} }, "plain")) : last();
+  /** The browser as the place of a passkey that this computer has not: offered where the system asks for it, in the words every such page has, with what is done there. */
+  const there = (act: Act) => el("p", { class: "quiet-line" }, "Is your passkey in your browser? ", key("Confirm there", act, "plain"), ", then you come back here.");
   /** The way to a CYFR of one's own: the page that says how is the host's to name. */
   const ways = el("p", { class: "ways" }, "Don’t have one? ", key("Set up your own", { guide: {} }, "plain"));
   const address = (attributes: Record<string, string>, label: string) => {
@@ -310,18 +309,21 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     field.setSelectionRange(...at);
   };
 
-  // The system asks for a passkey in a window over this one, which says nothing of what is signed: that is said here, in the words of the account's page, and above that window.
+  // The system asks for a passkey in a window over this one, which says nothing of what is signed: that is said here, in the words of the account's page, and above that window. The other way is a key and no sentence: what is read has the room above that window, and no more.
   if (page.confirms) {
     const { home, by_link: linked, code, removed } = page.confirms;
     mine.no = { t: "submit", submit: does({ stop: {} }) };
     const facts = el("dl", { class: "asked" }, el("dt", {}, "CYFR"), el("dd", linked ? {} : { class: "address" }, asked(page.confirms)), el("dt", {}, "Code"), el("dd", { class: "code" }, code));
-    void form.ask(removed ? "Let this removed computer back in?" : "Let this computer in?", "", [facts, el("p", {}, "It can then read and do everything as you there, until you remove it."), key("Use your browser instead", { confirm: { home, in_browser: true } })], undefined, { closes: "Cancel", under: true });
+    void form.ask(removed ? "Let this removed computer back in?" : "Let this computer in?", "", [facts, el("p", {}, "It can then read and do everything as you there, until you remove it."), key("Confirm in your browser", { confirm: { home, in_browser: true } })], undefined, { closes: "Cancel", under: true });
     return;
   }
 
   // The keyring is locked, and nothing opens before it is not: the system's own window for it may have been put away, and a press asks for it again.
   if (!going && page.homes.some(({ state }) => state === "key_locked")) {
-    void form.ask("Unlock your keyring", "Your keyring is locked. Your CYFRs open once it is unlocked.", [key("Unlock keyring", { unlock: {} }, "approve wide")], undefined, { face: "keyring", above: [medal("lock")], below: foot });
+    const unlock = key("Unlock keyring", { unlock: {} }, "approve wide");
+    void form.ask("Your keyring is locked", "Your CYFRs open once it is unlocked.", [unlock], undefined, { face: "keyring", names: "Unlock your keyring", above: [medal("lock")], below: foot });
+    // The key has the keyboard: it gives nothing away, since the system asks for the keyring's password itself. What is typed for the system's own window presses nothing here.
+    if (!guard.lent) unlock.focus({ preventScroll: true });
     return;
   }
 
@@ -333,7 +335,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     // While the account's page is open nothing more is to be pressed here, unless it was put away, and nothing at all while the CYFR is to answer.
     const came = cameOf(going.note as Note);
     const browser: Act = { confirm: { home, ...(page.passkey ? { in_browser: true } : {}) } };
-    const confirm = came === "pressed" || came === "signed" ? [] : came === "opened" ? [key("Open the page again", browser, "quiet wide")] : [key("Confirm with your passkey", { confirm: { home } }, "approve wide"), ...(page.passkey ? [key("Use your browser instead", browser, "quiet wide")] : [])];
+    const confirm = came === "pressed" || came === "signed" ? [] : came === "opened" ? [key("Open the page again", browser, "quiet wide")] : [key("Confirm with your passkey", { confirm: { home } }, "approve wide"), ...(page.passkey ? [there(browser)] : [])];
     const said = passkeyOf(going.note as Note, "Let this computer in with your passkey. It opens here then.");
     const chip = el("div", { class: "chip", role: "status" }, ...named(name, origin, byLink), spin("Waiting"));
     void form.ask("Waiting to be let in", "", [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), el("p", { class: "lead" }, said.says), ...(said.more ? [more(said.more)] : []), ...confirm, key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });
@@ -352,11 +354,11 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
       sent.value ||= byLink ? "cyfr://link/…" : home;
       const busy = el("button", { type: "button", class: "approve", "aria-busy": "true", "aria-label": "Adding" }, spin());
       sent.disabled = busy.disabled = true;
-      void form.ask("Add a CYFR", "Paste the link you were given.", [el("div", { class: "pasted" }, sent, busy), comes(sent), moving(), key("Cancel", { stop: {} }, "quiet")], undefined, { face: "add", callsOff: true, above: [aqua(), ...whom], below: [ways, ...out] });
+      void form.ask("Add a CYFR", "Paste the link you were given.", [el("div", { class: "pasted" }, sent, busy), comes(sent), moving(), key("Cancel", { stop: {} }, "quiet")], undefined, { face: "add", callsOff: true, above: [aqua()], below: [ways, ...foot] });
       return;
     }
     const link = address({ required: "", placeholder: "https://… or cyfr://…", ...(said ? { "aria-invalid": "true" } : {}) }, "Link");
-    void form.ask("Add a CYFR", page.offered && !said ? "You opened a link to a CYFR. Add it if you know who sent it." : "Paste the link you were given.", [link, comes(link)], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "add", sends: "Add", closes: "Close", above: [aqua(), ...whom], below: [...(said ? [trouble(said)] : page.offered ? [] : [el("p", { class: "hint" }, IN_ALREADY)]), ...back, ways, ...out] });
+    void form.ask("Add a CYFR", page.offered && !said ? "You opened a link to a CYFR. Add it if you know who sent it." : "Paste the link you were given.", [link, comes(link)], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "add", sends: "Add", closes: "Close", above: [aqua()], below: [...(said ? [trouble(said)] : page.offered ? [] : [el("p", { class: "hint" }, IN_ALREADY)]), ...back, ways, ...foot] });
     return resumes(link, true);
   }
 
@@ -411,7 +413,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   const menus = new Map<HTMLElement, string>();
   let back: HTMLElement | undefined;
   const list = el("div", { class: "cyfrs" }, ...page.homes.map(row));
-  void form.ask("Your CYFRs", "", [list, link, comes(link)], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "list", sends: "Add", closes: "Close", reads: true, above: first ? whom : [], below: first ? out : foot });
+  void form.ask("Your CYFRs", "", [list, link, comes(link)], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "list", sends: "Add", closes: "Close", reads: true, below: foot });
   pasted.list = list;
   // Its person is as far down the list as they were. Whoever comes to it from another page has not been at its field yet.
   if (scrolled) list.scrollTop = scrolled;

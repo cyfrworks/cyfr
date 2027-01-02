@@ -25,7 +25,10 @@ export const SAYS = {
   newElsewhere: "CYFR · New in another CYFR",
   /** What that one's line of the menu says after its name. */
   isNew: " · New",
-  signIn: "Sign in to CYFR",
+  /** The app's first page, by its title: the same for whoever is new and whoever signed out. */
+  signIn: "Welcome to CYFR",
+  /** The way on of the page that asks whoever signs out how, which leaves nothing of theirs there: the page is known by it, whatever its title says of what is not sent. */
+  removes: "Sign out and remove everything from this computer",
   browser: "Continue in your browser",
   /** Whose account it is: by its name, and by the end of what it is known by. */
   signedIn: (name) => new RegExp(`Signed in as @${name} \\(…[0-9a-f]{8}\\)`),
@@ -54,7 +57,8 @@ export const SAYS = {
   request: "Send a request",
   store: "Store this credential",
   unanswered: "Your computer got no answer from you, so nothing was signed.",
-  stored: "Stored",
+  /** What stands in the app's own window while what was signed for is done. */
+  atWork: "This CYFR is working on it…",
   notDone: "That wasn’t done",
   // What a home says that did not do in time what was asked of it.
   tooSlow: "That took too long.",
@@ -70,7 +74,9 @@ export const SAYS = {
   word: "CYFR has something to tell you.",
   signedInAgain: "You’re signed in.",
   // An update.
-  update: "Update to CYFR ",
+  /** The page that asks whether the app becomes a newer one, by its title: of whichever version, and of one. */
+  update: /^heading: CYFR \S+ is ready$/m,
+  updateTo: (version) => `CYFR ${version} is ready`,
   notTaken: "The download wasn’t CYFR’s: it wasn’t signed as this version. Nothing was changed.",
   install: "Install CYFR ",
   updated: (version) => `CYFR is now ${version}`,
@@ -92,9 +98,8 @@ export function pages(desk) {
     await until("the end of what shows them around", async () => !/^button: Skip$/m.test(await desk.shows()));
   }
   const app = {
-    /** Signs in as the app asks it: where it knows an account, by the key that names that. */
     async signsIn() {
-      await presses(await until("the key that signs in", async () => /^button: (Sign in( as @.+)?)$/m.exec(await desk.shows())?.[1]));
+      await presses("Sign in");
       await desk.sees(SAYS.browser);
     },
     /** Has their Aqua use the key they stored, in one press on Today: that adds the first of their crew, who is their Aqua by that. */
@@ -103,11 +108,14 @@ export function pages(desk) {
       await presses(SAYS.usesKey);
       await desk.sees(SAYS.ready);
     },
-    /** Signs out, in the list of their homes. */
-    async signsOut() {
+    /** Signs out, in the list of their homes, and says `how` as the app asks. Its first page names nobody then. */
+    async signsOut(how = "Sign out") {
       await app.looksAtHomes();
       await desk.presses("menu item", "Your CYFRs…");
       await presses("Sign out");
+      await desk.sees(SAYS.removes);
+      await desk.picture("asks-how-they-sign-out");
+      await presses(how);
       await desk.sees(SAYS.signIn);
     },
 

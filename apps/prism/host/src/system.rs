@@ -968,17 +968,25 @@ impl Surface {
     /// what it said stands as it is, unless whoever sent something from it
     /// waits to hear.
     pub fn replace_page(&mut self, number: u64, page: Page, now: Steady) -> Vec<Act> {
+        let stands = self.shown.as_ref().is_some_and(|shown| {
+            let says = |subject: &Subject| matches!(subject, Subject::Page { number: its, page: it } if *its == number && *it == page);
+            says(&shown.item.subject) && !matches!(shown.stage, Stage::Working)
+        });
+        if stands {
+            return Vec::new();
+        }
+        self.page_anew(number, page, now)
+    }
+
+    /// The same, also where it says what it said: no answer that is under way to it
+    /// counts.
+    pub fn page_anew(&mut self, number: u64, page: Page, now: Steady) -> Vec<Act> {
         let is_it = |item: &Item| item.number() == Some(number);
         if let Some(item) = self.waiting.iter_mut().find(|item| is_it(item)) {
             item.subject = Subject::Page { number, page };
             return Vec::new();
         }
-        let is_new = |shown: &mut Shown| {
-            let says = |subject: &Subject| matches!(subject, Subject::Page { page: it, .. } if *it == page);
-            let works = matches!(shown.stage, Stage::Working);
-            is_it(&shown.item) && (works || !says(&shown.item.subject))
-        };
-        let Some(shown) = self.shown.take_if(is_new) else {
+        let Some(shown) = self.shown.take_if(|shown| is_it(&shown.item)) else {
             return Vec::new();
         };
         let item = Item {

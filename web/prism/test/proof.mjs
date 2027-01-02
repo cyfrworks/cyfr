@@ -233,7 +233,8 @@ async function slice() {
 
   await page.call(APP, say, "And tomorrow?");
   await page.waitFor(KERNEL, "the card", says, CARD, "Send your OpenAI key?");
-  assert.equal(await page.call(APP, () => document.querySelector(".asking").hidden), false);
+  // The application says that once to whoever does not see the page, and dims nothing itself: the kernel's card lies over it here, with what dims it.
+  assert.deepEqual(await page.call(APP, () => [document.querySelector(".asking").textContent, document.querySelector(".asked").hidden]), ["A card from this CYFR is open.", true]);
   await page.call(APP, click, "button", "Stop");
   await page.waitFor(KERNEL, "the withdrawn card to close", () => !document.querySelector("dialog.system").open);
   await page.waitFor(APP, "the turn over", () => document.querySelector(".turn").textContent === "" && document.querySelector(".said > li:last-child").textContent === "Ada was stopped before answering.");
