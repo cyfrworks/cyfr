@@ -522,7 +522,7 @@ async fn call(
                     match callback {
                         // What was asked for the runner is let go of, and the
                         // call writes down what is to be known of that.
-                        Callback::AttachedFetch | Callback::ToolCall => drop(answered.await),
+                        Callback::AttachedFetch => drop(answered.await),
                         _ => drop(timeout(LEFT_WITHIN, answered).await),
                     }
                     return Err(Untold);

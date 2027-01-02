@@ -33,7 +33,7 @@ use crate::runs::{Engine, NotAllowed, Origin, RunEnd, RunState, RunView};
 use crate::{EgressPolicy, Loci, LocusClient, LocusEndpoint, Opus, schedules};
 
 use host::lock;
-pub use host::{Papers, Tools, held_to, starts, starts_in, with_places};
+pub use host::{Papers, held_to, starts, starts_in, with_places};
 pub use locus::{FakeLocus, Guest};
 
 /// The domains a home is opened with for `Scripted::alone`, above Sanctum's

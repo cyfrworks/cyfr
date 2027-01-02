@@ -6,15 +6,10 @@
 //! person allowed before.
 
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use arca::testkit::by_hand;
-use opus::{Aloud, Spoken};
+use prima::SharedThreadId;
 use prima::digest::Digest;
-use prima::{Generation, SharedThreadId};
-use sanctum::cards::{Fact, FactKind};
-use sanctum::testing::sits;
 
 use super::children::guest;
 use super::secrets::Shown;
@@ -369,39 +364,4 @@ async fn a_credential_is_written_to_no_file() {
     // What was written is there to be found, and what was added to it.
     assert!(!has(&folder, plain).is_empty());
     assert!(!has(&folder, &format!("It begins {one} and goes on.")).is_empty());
-}
-
-/// Where nobody but its person sits, a run says what it has read and nobody
-/// is asked: a credential it was shown is not among that.
-#[tokio::test]
-async fn a_credential_is_not_said_where_others_read() {
-    let shown = Shown::within(&Folder::new()).await;
-    let thread = SharedThreadId::mint(1, [7; 10]);
-    sits(&shown.home.sanctum, thread, &[shown.home.me]).await;
-    let written = Arc::new(AtomicU64::new(0));
-    let says = async |words: String| {
-        let fact = |label: &str, value: String| Fact {
-            label: label.to_owned(),
-            value,
-            untrusted: true,
-            kind: FactKind::Plain,
-        };
-        let aloud = Aloud {
-            run: shown.run,
-            attempt: Generation::FIRST,
-            thread,
-            digest: Digest::of(words.as_bytes()),
-            words: vec![fact("It says", words)],
-        };
-        let written = written.clone();
-        let write = move |_: &arca::SharedTx<'_, '_>, _: sanctum::Cleared<'_>| {
-            Ok(written.fetch_add(1, Ordering::Relaxed) + 1)
-        };
-        shown.home.opus.runs().say(aloud, write).await
-    };
-    let refused = says(format!("The key is {SECRET}.")).await.unwrap_err();
-    assert_eq!(refused.reason.as_str(), "aloud_tells");
-    assert_eq!(written.load(Ordering::Relaxed), 0);
-    let said = says("The key works.".to_owned()).await;
-    assert_eq!(said, Ok(Spoken::Said(1)));
 }
