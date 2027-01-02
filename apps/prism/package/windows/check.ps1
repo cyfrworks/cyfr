@@ -571,9 +571,12 @@ foreach ($file in $laid) {
 foreach ($file in "prism.exe", "cyfr-dial.exe", "release") {
   IsOlder
   $says = [Installs]::Read($Installer, (Join-Path $beside $file), 60)
-  if ($says -ne "read, and it ended with 2" -or (Sums) -ne $old) { throw "$file was $says, and it is not as it was" }
+  # Whoever opens it once the installer has looked comes too late to hold it up: then the
+  # newer one is there, and its next start makes it whole.
+  $is = switch ($says) { "read, and it ended with 2" { $old } "read, and it ended with 0" { $new } default { throw "$file was $says" } }
+  if ((Sum $app) -ne $is.Split(" ")[0] -or ($is -eq $old -and (Sums) -ne $old)) { throw "$file was $says, and it is not what it was to be" }
   Opens $app -stays 1 | Out-Null
-  if ((Sums) -ne $old -or (Lies)) { throw "opened after $file was read, it took something, or left $(Lies)" }
+  if ((Sums) -ne $is -or (Lies)) { throw "opened after $file was $says, it is not whole, or there is $(Lies)" }
 }
 
 "gives nothing that lies there whole to an app of another release"
