@@ -727,7 +727,8 @@ pub(crate) async fn reading(
 /// session it opened and every device it let in ends here, with what was
 /// opened in it. A key that was taken away since the home last read ends the
 /// same though it is listed again, and an account that was recovered since ends
-/// all of it. What was asked before this counts by none of them. Whoever was
+/// all of it. What was asked before this counts by none of them, and what one of them
+/// signed for and nobody did yet is done by none. Whoever was
 /// paused goes on once the reading is one that is believed. An account that
 /// was closed is opened by no reading that began before.
 pub(crate) fn keep(
@@ -773,6 +774,9 @@ pub(crate) fn keep(
     // It signs for nobody any more, whether or not it had opened anything here.
     if since().next().is_some() || held.keys.iter().any(|key| is_gone(&key.kid())) {
         rows.reduces()?;
+        if let Some(athanor) = rows.athanor_of(person)? {
+            deck::lapse_signed_by(&rows, athanor.id, is_gone)?;
+        }
     }
     for (_, taken) in since() {
         let had = || held.keys.iter().map(Key::kid);
@@ -1286,15 +1290,22 @@ impl Arrival {
         brought: Brought,
         is_theirs: impl Fn(&Purpose) -> bool,
     ) -> Result<Option<Self>, Refusal> {
-        let now = core.store.now().0;
-        let asked = core.questions.asked(&answer.challenge, now);
-        let Some(question) = asked.filter(|it| is_theirs(&it.request.purpose)) else {
-            return Ok(None);
+        let open = |now| {
+            let asked = core.questions.asked(&answer.challenge, now);
+            asked.filter(|it| is_theirs(&it.request.purpose))
         };
+        if open(core.store.now().0).is_none() {
+            return Ok(None);
+        }
         let account = answer.identifier.to_string();
         // What is read of an account the home has not met is kept by the commit
         // that lets it in.
         let reading = reading(core, &account, home).await?;
+        // That may have taken longer than the question was open for.
+        let now = core.store.now().0;
+        let Some(question) = open(now) else {
+            return Ok(None);
+        };
         let signed = answer.verify(&question.request, &reading.state, home, now, &Curves);
         let Ok(signer) = signed.map(Key::kid) else {
             core.questions.forgets(&question);
