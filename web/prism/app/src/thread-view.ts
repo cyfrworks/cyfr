@@ -259,6 +259,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const files = icon("Attach files", "attach", chooseFiles);
   const chosen = el("div", { class: "chosen", hidden: "" });
   const aside = el("input", { type: "checkbox" });
+  /** The tick that has what is written go to the person's Aqua alone, with its words: both are pressed for it. */
+  const asides = el("label", { class: "aside" }, aside, " Ask my Aqua alone");
   const send = button("Send", () => say(), { class: "send" });
   const stop = button("Stop", () => void thread.stop(), { hidden: "" });
   const pictures = new Pictures();
@@ -1277,6 +1279,19 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (outcome.asked) kept.asked?.(outcome.asked.thread);
   }
   aside.addEventListener("change", () => write({ aside: aside.checked }));
+  /**
+   * A switch beside the message that a hand pressed hands the keyboard back to the message, with what stands there and the
+   * place in it as they were: what is typed next is the message. Left at the tick, its first space would take the tick away
+   * again, and what was meant for one's Aqua alone would go to everyone; left at Send or Stop, which are gone or take nothing
+   * once they are pressed, it would be lost. A click by a hand counts itself, and one that a key made counts nothing: whoever
+   * came to a switch by the keyboard stays there, and goes on by Tab. Some browsers give a switch the keyboard only once the
+   * click is over, so the message takes it after that.
+   */
+  for (const pressed of [asides, send, stop]) {
+    pressed.addEventListener("click", (event) => {
+      if ((event as MouseEvent).detail > 0) setTimeout(() => focuses(body, { preventScroll: true }));
+    });
+  }
   body.addEventListener("input", () => write({ text: body.value }));
   body.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -1388,7 +1403,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       unsent, shared && readers, points, chosen, body, waits,
       el("div", { class: "compose-actions" },
         files,
-        shared && el("label", { class: "aside" }, aside, " Ask my Aqua alone"),
+        shared && asides,
         el("div", { class: "compose-send" }, stop, send),
       ),
     ),

@@ -267,5 +267,36 @@ await proof(async (keep) => {
   }
   step(`Tab leads from the application to each key of the kernel's line and back, also after a card${ENGINE === "chromium" ? " and after another window" : ""}`);
 
+  // ── the switches beside the message ────────────────────────
+  // A thread to share, begun as its person does. There what is written goes to everyone, unless the tick beside the message has it go to one's own Aqua alone.
+  await presses(APP, "summary", "New thread");
+  await page.call(APP, () => {
+    const [kind, title] = [document.querySelector('.new-thread select[aria-label="What kind of thread"]'), document.querySelector('.new-thread input[aria-label="Title"]')];
+    kind.value = "shared";
+    kind.dispatchEvent(new Event("change", { bubbles: true }));
+    title.value = "Plans";
+    title.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await presses(APP, ".new-thread button", "New thread");
+  await page.waitFor(APP, "the shared thread", () => document.querySelector(".readers")?.textContent === "Everyone in this thread reads this");
+  const reads = () => page.call(APP, () => [document.querySelector(".aside input").checked, document.querySelector(".readers").textContent]);
+  // A click on the tick's words turns it on. The keyboard is in the message, where it was: what is typed next is the message, and its space takes no tick away.
+  await writes();
+  await presses(APP, ".aside");
+  await gets("TEXTAREA", "after a click on the words of the tick");
+  await page.type("X Y");
+  assert.deepEqual([await wrote(), await reads()], [["helX Ylo", 6], [true, "Only you and your Aqua read this"]]);
+  // And one on the tick itself turns it off.
+  await presses(APP, ".aside input");
+  await gets("TEXTAREA", "after a click on the tick");
+  await page.type("Z");
+  assert.deepEqual([await wrote(), await reads()], [["helX YZlo", 7], [false, "Everyone in this thread reads this"]]);
+  // Send takes nothing more once it was pressed: what is typed after a click on it is the next message.
+  await presses(APP, ".compose-send button", "Send");
+  await gets("TEXTAREA", "after a click on Send");
+  await page.type("next");
+  assert.deepEqual(await wrote(), ["next", 4]);
+  step("a click on a switch beside the message leaves the keyboard in the message: the tick that asks one's Aqua alone, on and off, and Send");
+
   console.log(`\n${passed} steps passed`);
 });

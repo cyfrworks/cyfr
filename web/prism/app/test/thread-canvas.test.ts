@@ -105,6 +105,43 @@ test("a shared thread draws its canvas beside what is said, and asking one's own
   assert.equal(readers(), "Everyone in this thread reads this");
 });
 
+test("a click on the tick of a shared thread leaves the keyboard in the message, and a key's press of it leaves the keyboard at the tick", async () => {
+  const { ground: on } = await ground([]);
+  const made = await shown(threadView(on, { title: "Plans", known() {}, changed() {}, update }, SHARED));
+  const aside = made.tagged("input").find((input) => input.getAttribute("type") === "checkbox" && input.parentElement?.classList.contains("aside")) as Page;
+  const words = made.tagged("textarea")[0] as Page;
+  // Some browsers give the tick the keyboard as it is clicked, and only once the click is over.
+  const over = () => new Promise((resolve) => setTimeout(resolve, 5));
+  const presses = async (detail: number) => {
+    aside.checked = !aside.checked;
+    aside.dispatch("change");
+    aside.dispatch("click", { detail });
+    aside.focus();
+    await over();
+  };
+  words.value = "Half a thought";
+  words.dispatch("input");
+  // By a hand, on and off: what is typed next is the message, which is as it was, and its first space takes no tick away.
+  for (const reads of ["Only you and your Aqua read this", "Everyone in this thread reads this"]) {
+    await presses(1);
+    assert.deepEqual([document.activeElement === (words as unknown), words.value, made.classed("readers")[0]?.textContent], [true, "Half a thought", reads]);
+  }
+  // By a key: whoever came to it by the keyboard stays, and goes on by Tab.
+  await presses(0);
+  assert.deepEqual([document.activeElement === (aside as unknown), aside.checked, made.classed("readers")[0]?.textContent], [true, true, "Only you and your Aqua read this"]);
+  // Send takes nothing once it was pressed: a hand that pressed it has the keyboard in the message, and a key that did stays.
+  const send = made.tagged("button").find(({ textContent }) => textContent === "Send") as Page;
+  for (const [detail, stays] of [[1, false], [0, true]] as const) {
+    words.value = "More";
+    words.dispatch("input");
+    send.focus();
+    send.dispatch("click", { detail });
+    await over();
+    assert.equal(document.activeElement === (send as unknown), stays, `Send, ${detail}`);
+    if (!stays) assert.equal(document.activeElement, words);
+  }
+});
+
 test("the canvas has the whole of the room while its messages are hidden, and the way back to them stands in its bar and tells what they say", async () => {
   const { ground: on, kernel } = await ground([approve]);
   const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
