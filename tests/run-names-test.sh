@@ -167,6 +167,25 @@ for name in "cyfr-proof-4242-boot-x" "cyfr-${seed:0:9}-4242-x" "cyfr-${seed}x-42
   if [[ $name =~ $RUN_NAMES_PATTERN ]]; then fail "the pattern matches $name"; fi
 done
 
+begin 'what a program that knows no prefix left is known by its whole name, and what a person named is theirs'
+for name in arca-3123475-2 arca-b-1443575 arca-replica-3123475-0 cyfrd-2767466-3 cyfrd-kills-2767466-11 opus-home-3123475-4 opus-home-3123475-4.told \
+  cyfr-runner-3123475-1 cyfr-seed-3123475-second-fixed cyfr-seed-3123475-1.0.0-kept cyfr-opus-3123475-only-first go-build1002845377 hostd.1003409326 \
+  hostd-test4240312540 cyfr-cmd-test-home-987654321 cyfr-locus-build-1443575399 TestPacks3274239642 TestZZ17Orders__link_off3274239642 \
+  cyfr-stage.handoff.Ab12Cd cyfr-stage.save.xYzabc cyfr-stage.nightly.0WBNg5 cyfr-evidence.install-screen.Kl56Mn cyfr-github-check.Ab12Cd \
+  contain.19ZKNC contain-registry.GAPaz1 .com.google.Chrome.0WBNg5 com.google.Chrome.chrome_chrome_url_fetcher_.1CDRbo; do
+  run_names_left "$name" || fail "$name is not known for what a run left"
+done
+# The folders the crew and its person keep there, and names somebody may give.
+for name in aqua-real audit design for-the-user names native release review-2220 reviews signin train walk24 \
+  cyfr-notes-2026-12-25 cyfr-notes-20261225 cyfr-backup-2026 cyfr-pr-2220-diff cyfr-dump.sqlite3 cyfr-notes.markdown cyfr-notes.README \
+  TestPlan-2026 TestPlan2026 TestPlan20261225 TestPlan2026122512 TestPlan202612251230 arca-2220-2 arca-51112-2 arca-261225-1 arca-20261225-1 \
+  arca-3123475-2-kept my-arca-3123475-2 cyfrd-notes-3123475 cyfr-seed-2026-12-25 opus-home-2026 opus-home-3123475-4.md \
+  go-build2026 go-build-notes hostd.2026 hostd.conf cyfr-cmd-test-home-2026 cyfr-stage.save.README cyfr-stage.save.Backup cyfr-stage.save.sqlite \
+  cyfr-stage.save.backup1 cyfr-stage.notes.Ab12Cd contain.sqlite contain.README contain.Ab12Cd.kept com.google.Chrome.backup cyfr-written.Ab12Cd \
+  tmp.Ab12Cd heavy-check.log cyfr; do
+  if run_names_left "$name" || [[ $name =~ $RUN_NAMES_PATTERN ]]; then fail "$name may be a person's, and is taken for what a run left"; fi
+done
+
 begin 'a free port lies in 20000-29999 and binds'
 [ "$RUN_NAMES_PORT_FIRST" = 20000 ] && [ "$RUN_NAMES_PORT_LAST" = 29999 ] ||
   fail "the range is $RUN_NAMES_PORT_FIRST-$RUN_NAMES_PORT_LAST"

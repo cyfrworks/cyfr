@@ -23,7 +23,7 @@
 #      nothing after it touched, and a run whose object could not be
 #      removed keeps everything of its own after that object. Another
 #      directory named under a run prefix is not touched, since a run may
-#      keep its own on purpose, until rule 5 finds it old.
+#      keep its own on purpose, until rule 4 finds it old.
 #   2. Old images. An image tagged cyfr-locus:in-<h> or cyfr:in-<h>
 #      (scripts/image.sh), or cyfr-install-screen:in-<h> (the
 #      install-screen proof's, tests/install-screen-proof/prepare.sh),
@@ -45,21 +45,17 @@
 #      removes BuildKit cache unused for seven days, for every project on
 #      this Docker daemon, since the cache cannot be attributed to one.
 #      --keep-build-cache strikes this rule.
-#   4. Old run directories. A $JANITOR_TMP/cyfr-t.* run directory of the
-#      partition runner that is this user's, more than three days old, and
-#      whose runner-pid names no live process, goes.
-#   5. Old logs and scratch. An entry of this user's directly in
+#   4. Old logs and scratch. An entry of this user's directly in
 #      $JANITOR_TMP, a file or a directory, whose name a run or what it
-#      started gives (RUN_NAMES_PATTERN and RUN_NAMES_LEFT,
+#      started gives (RUN_NAMES_PATTERN and run_names_left,
 #      scripts/lib/run-names.sh), and in which nothing changed for seven
 #      days: neither it nor anything below it. One whose inside cannot all
 #      be read stays. People keep their own things in that folder too, and
-#      whatever has another name is theirs, however old. A run directory
-#      (rule 4) and an install-screen scratch directory (rule 1) are not
-#      this rule's.
-#   6. Old records. Under each image's lock, the dead pids in <h>.uses go.
+#      whatever has another name is theirs, however old. An
+#      install-screen scratch directory is rule 1's and not this one's.
+#   5. Old records. Under each image's lock, the dead pids in <h>.uses go.
 #      No lock file is ever removed.
-#   7. Unpinned base images. The install-screen proof's cache of Ubuntu
+#   6. Unpinned base images. The install-screen proof's cache of Ubuntu
 #      cloud images (BASE_CACHE, as this checkout's
 #      tests/install-screen-proof/base-image.sh sets it) is shared by every
 #      worktree and every run by design: each set in it is a directory
@@ -73,7 +69,7 @@
 #      replaces a set, waiting up to two hours for it; a dry run holds it
 #      only where it exists. Nothing else in the cache is touched:
 #      prepare.sh removes the .fetch-<pid> directories it works in.
-#   8. The record of the host's load. HEAVY_CHECK_RECORDS (default
+#   7. The record of the host's load. HEAVY_CHECK_RECORDS (default
 #      heavy-check.log in $JANITOR_TMP, where scripts/heavy-check.sh
 #      appends), once it is larger than 64 MiB, is renamed with .1 after
 #      its name, replacing the file there, so the two files hold the last
@@ -108,7 +104,7 @@
 # directories) is checked before the rule uses it: one that fails is named
 # as `failed listing <what>: <reason>` and fails the run. A failed listing
 # of what a rule removes leaves that rule with nothing to remove; a failed
-# listing of what protects (the worktrees, for rules 2 and 7) ends the
+# listing of what protects (the worktrees, for rules 2 and 6) ends the
 # rule's removals, since an empty list would protect nothing.
 #
 # It runs on Linux: it reads Docker's image dates with GNU `date -d`.
@@ -417,20 +413,12 @@ else
 fi
 
 # Rule 4.
-listed runs 'run directories' find "$TMP_ROOT" -maxdepth 1 -name 'cyfr-t.*' -type d -mmin +4320 -print0
-while IFS= read -r -d '' dir; do
-  [ -O "$dir" ] || continue
-  pid=$(cat "$dir/runner-pid" 2>/dev/null) || pid=
-  if alive "$pid"; then kept directory "$dir" "its runner $pid is alive"; continue; fi
-  remove_tree directory "$dir"
-done <"$lists/runs"
-
-# Rule 5.
 listed logs 'old logs and scratch' \
   find "$TMP_ROOT" -mindepth 1 -maxdepth 1 -user "$(id -u)" -mmin +10080 \
-    ! -name 'cyfr-t.*' ! -name 'cyfr-*-install-screen.*' -print0
+    ! -name 'cyfr-*-install-screen.*' -print0
 while IFS= read -r -d '' entry; do
-  [[ ${entry##*/} =~ $RUN_NAMES_PATTERN || ${entry##*/} =~ $RUN_NAMES_LEFT ]] && [ -O "$entry" ] || continue
+  [[ ${entry##*/} =~ $RUN_NAMES_PATTERN ]] || run_names_left "${entry##*/}" || continue
+  [ -O "$entry" ] || continue
   kind=file
   if [ -d "$entry" ] && [ ! -L "$entry" ]; then
     kind=directory
@@ -440,7 +428,7 @@ while IFS= read -r -d '' entry; do
   remove_tree "$kind" "$entry"
 done <"$lists/logs"
 
-# Rule 6.
+# Rule 5.
 for uses in "$STATE"/*.uses; do
   [ -f "$uses" ] || continue
   h=${uses##*/}; h=${h%.uses}
@@ -459,7 +447,7 @@ for uses in "$STATE"/*.uses; do
   release_lock
 done
 
-# Rule 7.
+# Rule 6.
 base_image=$root/tests/install-screen-proof/base-image.sh
 base=$( [ -f "$base_image" ] && . "$base_image" >/dev/null 2>&1 && printf '%s\n%s' "${BASE_CACHE:-}" "${BASE_LOCK:-}") || base=
 cache=${base%%$'\n'*} base_lock=${base#*$'\n'}
@@ -500,7 +488,7 @@ if [ -n "$cache" ] && [ -n "$base_lock" ] && [ -d "$cache" ]; then
   fi
 fi
 
-# Rule 8. An append that opened the file before the rename lands in the .1.
+# Rule 7. An append that opened the file before the rename lands in the .1.
 if [ -f "$RECORDS" ] && size=$(stat -c %s "$RECORDS" 2>/dev/null) && [ "$size" -gt $((64 * 1024 * 1024)) ]; then
   if $dry; then
     echo "would rotate record $RECORDS"

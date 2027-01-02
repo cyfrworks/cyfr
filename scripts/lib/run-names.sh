@@ -27,18 +27,22 @@
 #       The extended regular expression a name made from a prefix matches,
 #       capturing the seed and the pid. It is the one definition a cleanup
 #       matches.
-#   RUN_NAMES_LEFT
-#       The extended regular expression of the other names that our runs, and
-#       what they start, give what they leave in run_names_root's folder: each
-#       begins with what made it and ends in the random letters or the pid that
-#       told it from the next one. They are a script's or a test's own
-#       (cyfr-<what>.<random>, cyfr-<what>-<pid or random number>, and no date
-#       of eight digits), a stage's logs and a
-#       proof's evidence (cyfr-stage.*, cyfr-evidence.*), a crate's tests'
-#       (<crate>-<what>-<pid>-<n>), the containment's (contain.*), Go's for its
-#       builds and its tests (go-build<n>, Test<Name><n>, hostd.<n>) and the
-#       browser's of the page proofs (com.google.Chrome.*). Whatever somebody
-#       put there by hand has a name of their own and matches none.
+#   run_names_left NAME
+#       Returns 0 when NAME, of an entry in run_names_root's folder, is one
+#       that a program which knows no prefix gave what it left there, and 1
+#       of any other. People keep things of their own in that folder, and a
+#       name of ours that could be theirs too is not told from it here: it
+#       stays. So each name is known by all of its parts, the last of which
+#       nobody writes by hand:
+#         - a Rust test's, by its process's number of seven digits, which no
+#           date, pull request or post has (arca-3123475-2);
+#         - a Go test's and Go's own, by a random number of nine or ten
+#           digits that begins as no date by the hour does
+#           (TestPacks3274239642, go-build1002845377);
+#         - what mktemp and Chrome make, by six random letters that are
+#           no word, in the names of a stage's logs, an install-screen
+#           proof's evidence, a check at GitHub, the containment and the
+#           browser (cyfr-stage.save.Ab12Cd).
 #   run_names_free_port [ADDRESS]
 #       Prints a port between RUN_NAMES_PORT_FIRST and RUN_NAMES_PORT_LAST
 #       (20000 and 29999, set when this file is sourced; a test narrows
@@ -53,7 +57,6 @@
 #       every port it tried is held; 69 when python3 is missing.
 
 RUN_NAMES_PATTERN='^cyfr-([0-9a-f]{10})-([0-9]+)-'
-RUN_NAMES_LEFT='^(cyfr-(stage|evidence)\..+|cyfr-[a-z][a-z-]*(\.[A-Za-z0-9_]{6,10}|-([0-9]{4,7}|[0-9]{9,10})(-[a-z0-9-]+)?)|(aqua|arca|cyfrd|opus|prism)(-[a-z]+)*-[0-9]{4,7}(-[0-9]+)?(\.[a-z]+)?|contain(-registry)?\.[A-Za-z0-9]{6}|go-build[0-9]+|hostd\.[0-9]+|Test[A-Z].*[0-9]{4,}|\.?com\.google\.Chrome\..+)$'
 RUN_NAMES_PORT_FIRST=20000
 RUN_NAMES_PORT_LAST=29999
 
@@ -105,6 +108,18 @@ run_names_prefix() {
   local seed
   seed=$(run_names_seed "${1:-.}") || return
   printf 'cyfr-%s-%s-\n' "$seed" "$$"
+}
+
+run_names_left() {
+  local LC_ALL=C pid='[1-4][0-9]{6}' random='([1-9]|1[0-9]|2[1-9]|3[0-9]|4[0-2])[0-9]{8}' of
+  of="^(arca(-b|-replica)?|cyfrd(-kills)?|opus-home|cyfr-(live|runner|triggers))-$pid(-[0-9]+)?$"
+  [[ $1 =~ $of ]] && return 0
+  of="^(opus-home-$pid-[0-9]+\\.(changes|log|told)|cyfr-(opus|seed)-$pid(-[a-z0-9.]+)*)$"
+  [[ $1 =~ $of ]] && return 0
+  of="^(cyfr-(access-test-locks|cmd-test-home|locus-build)-|go-build|hostd(\\.|-test)|runtime-test-|Test[A-Z][A-Za-z0-9_]*[A-Za-z_])$random$"
+  [[ $1 =~ $of ]] && return 0
+  of='^(cyfr-(evidence\.install-screen|github-check|stage\.(handoff|nightly|save))|contain(-registry)?|\.?com\.google\.Chrome(\.chrome_chrome_[A-Za-z_]+)?)\.[A-Za-z0-9]{6}$'
+  [[ $1 =~ $of ]] && [[ ${1##*.} =~ [A-Z] ]] && [[ ${1##*.} =~ [0-9]|[a-z][A-Z] ]]
 }
 
 run_names_free_port() {
