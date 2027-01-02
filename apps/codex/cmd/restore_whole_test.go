@@ -133,7 +133,7 @@ func TestARestorePutsBackWhatItCheckedWhateverBecomesOfTheSnapshot(t *testing.T)
 			keptFile(t, volume, signIn, "since")
 			r.edit(databaseAt, migratedDatabase)
 			r.edit(locusEnvFile, "LOCUS_X=since\n")
-			askedOf(t, true, &onRead{Reader: strings.NewReader(r.folderName() + "\n"), then: func() { change(r) }})
+			askWith(t, true, &onRead{Reader: strings.NewReader(r.folderName() + "\n"), then: func() { change(r) }})
 			out, err := r.restore(true)
 			if err != nil {
 				t.Fatalf("cyfr restore answered %v\n%s", err, out)
@@ -179,7 +179,7 @@ func TestTheCopyARestoreWorksFromIsPrivateAndGoesWithIt(t *testing.T) {
 	}
 	for typed, ends := range map[string]string{"no\n": "Nothing was changed", r.folderName() + "\n": ""} {
 		seen = 0
-		askedOf(t, true, &onRead{Reader: strings.NewReader(typed), then: look})
+		askWith(t, true, &onRead{Reader: strings.NewReader(typed), then: look})
 		if out, err := r.restore(true); (err == nil) != (ends == "") || err != nil && !strings.Contains(err.Error(), ends) {
 			t.Fatalf("%q typed: cyfr restore answered %v\n%s", typed, err, out)
 		}
@@ -228,7 +228,7 @@ func TestAKilledRestoresCopyGoesWithTheNextCommand(t *testing.T) {
 			}
 		},
 		"a restore that is not gone on with": func() {
-			askedOf(t, true, strings.NewReader("no\n"))
+			askWith(t, true, strings.NewReader("no\n"))
 			if out, err := r.restore(true); err == nil {
 				t.Fatalf("cyfr restore went on:\n%s", out)
 			}

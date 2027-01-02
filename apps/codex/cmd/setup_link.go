@@ -74,11 +74,13 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		return fmt.Errorf("%w, so nothing was done. Once `docker ps` answers, run `cyfr setup-link` again", err)
 	}
 	if running && !yes {
-		if !askTerminal() {
+		if !personAtTerminal() {
 			return errors.New("To make the link, CYFR is stopped for a few seconds, and there is no terminal to ask at. Nothing was done. Run it again at a terminal, or with --yes")
 		}
-		fmt.Fprintln(out, "This stops CYFR for a few seconds. Whoever opens the new link becomes an administrator, and the old link stops working.")
-		if err := askConfirmed(ctx, bufio.NewReader(askInput), out); err != nil {
+		warn := func(at io.Writer) {
+			fmt.Fprintln(at, "This stops CYFR for a few seconds. Whoever opens the new link becomes an administrator, and the old link stops working.")
+		}
+		if err := askConfirmed(ctx, bufio.NewReader(askInput), out, false, warn); err != nil {
 			if errors.Is(err, errDeclined) {
 				return nil
 			}

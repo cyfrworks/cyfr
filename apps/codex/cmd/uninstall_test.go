@@ -154,11 +154,12 @@ func newUninstallScenario(t *testing.T) *uninstallScenario {
 
 	savedSelf, savedLink := selfExecutable, usrLocalLink
 	savedMachine := machine
-	savedOpen, savedTerminal, savedInput := openEngine, askTerminal, askInput
+	savedOpen := openEngine
+	keepTerminal(t)
 	t.Cleanup(func() {
 		selfExecutable, usrLocalLink = savedSelf, savedLink
 		machine = savedMachine
-		openEngine, askTerminal, askInput = savedOpen, savedTerminal, savedInput
+		openEngine = savedOpen
 	})
 	machine.installed = func(pkg string) bool { return !s.byRPM && slices.Contains(s.installed, pkg) }
 	machine.installedByRPM = func(pkg string) bool { return s.byRPM && slices.Contains(s.installed, pkg) }
@@ -196,7 +197,7 @@ func newUninstallScenario(t *testing.T) *uninstallScenario {
 		return nil
 	}
 	machine.forget = func() {}
-	askTerminal = func() bool { return false }
+	atTerminal(false)
 	return s
 }
 
@@ -1237,7 +1238,7 @@ func TestUninstallWithNoCYFRAsksToo(t *testing.T) {
 	if _, err := runCommand(t, t.Context(), "uninstall"); err == nil || !strings.HasPrefix(err.Error(), "Nothing was removed: there is no terminal") {
 		t.Errorf("cyfr uninstall with nobody to ask answered %v", err)
 	}
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	askInput = strings.NewReader("no\n")
 	if out, err := runCommand(t, t.Context(), "uninstall"); err != nil || !strings.HasSuffix(out, "Nothing was removed.\n") {
 		t.Errorf("cyfr uninstall declined answered %v\n%s", err, out)

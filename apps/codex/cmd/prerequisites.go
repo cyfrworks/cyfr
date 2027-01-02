@@ -312,11 +312,13 @@ const rootStepStop = "Ctrl-C at its prompt stops here, and nothing is changed."
 // interruptedStep(interrupted, again), exit 130; the caller runs the
 // commands and forgets sudo's login.
 func rootStep(ctx context.Context, out io.Writer, about string, commands []string, again, interrupted string) error {
-	fmt.Fprintln(out, about)
+	at, done := askedAt(out, true)
+	defer done()
+	fmt.Fprintln(at, about)
 	for _, c := range commands {
-		fmt.Fprintf(out, "  %s\n", c)
+		fmt.Fprintf(at, "  %s\n", c)
 	}
-	if err := sudoLogin(out, again, true); err != nil {
+	if err := sudoLogin(at, again, true); err != nil {
 		if ctx.Err() != nil {
 			return interruptedStep(interrupted, again)
 		}
@@ -349,6 +351,7 @@ func sudoLogin(out io.Writer, again string, stoppable bool) error {
 	if stoppable {
 		fmt.Fprintln(out, rootStepStop)
 	}
+	flush(out)
 	if machine.authenticate() != nil {
 		return passwordRefused{again}
 	}
@@ -521,7 +524,7 @@ func prepareMachine(ctx context.Context, again continuation, out, errOut io.Writ
 	if loginIsMissing(ctx) {
 		return true, fmt.Errorf("%s. Then run `%s` again", loginAgain, commandSaid(again.said))
 	}
-	if !askTerminal() {
+	if !personAtTerminal() {
 		return false, dockerNeeded(ctx, again.typed())
 	}
 	if system := machine.system(); system == "darwin" || system == "windows" {
@@ -651,8 +654,7 @@ var dockerPoll = 2 * time.Second
 func awaitDockerDesktop(ctx context.Context, system string, out io.Writer) (bool, error) {
 	app, bin := dockerDesktop(system)
 	if _, err := os.Stat(app); err != nil {
-		fmt.Fprintln(out, "CYFR needs Docker Desktop on this machine.")
-		answer, err := ask(ctx, bufio.NewReader(askInput), out, "Open Docker's installer page? (yes/no)", "yes")
+		answer, err := ask(ctx, bufio.NewReader(askInput), out, "CYFR needs Docker Desktop on this machine.\nOpen Docker's installer page? (yes/no)", "yes")
 		if err != nil {
 			return false, interruption{errQuestionInterrupted}
 		}
@@ -905,7 +907,7 @@ func continueWithGroup(ctx context.Context, c continuation, account string, out,
 		return true, fmt.Errorf("%s. %s", why, again)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, errOut
-	if askTerminal() {
+	if personAtTerminal() {
 		its := func() bool { return true }
 		takesCtrlC.Store(&its)
 		defer takesCtrlC.CompareAndSwap(&its, nil)

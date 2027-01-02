@@ -142,10 +142,8 @@ func (r releaseFiles) Write(bool) error {
 // error.
 func firstUp(t *testing.T, terminal bool, answers ...string) (string, error) {
 	t.Helper()
-	savedPerson := personAtTerminal
-	t.Cleanup(func() { personAtTerminal = savedPerson })
-	askTerminal = func() bool { return terminal }
-	personAtTerminal = askTerminal
+	keepTerminal(t)
+	atTerminal(terminal)
 	askInput = typed(t, answers...)
 	return runCommand(t, t.Context(), "up", "--no-pull")
 }
@@ -198,7 +196,7 @@ func TestAFirstRunThatWritesNothingLeavesNoFolder(t *testing.T) {
 			absent := filepath.Join(t.TempDir(), c.folder)
 			t.Setenv(folderVar, absent)
 			t.Chdir(t.TempDir())
-			askTerminal = func() bool { return true }
+			atTerminal(true)
 			askInput = noInput{t}
 			var out string
 			var err error
@@ -272,7 +270,7 @@ func TestAFirstRunWithoutDockerSaysCYFRNeedsIt(t *testing.T) {
 			folder := filepath.Join(t.TempDir(), "cyfr")
 			t.Setenv(folderVar, folder)
 			t.Chdir(t.TempDir())
-			askTerminal = func() bool { return c.terminal }
+			atTerminal(c.terminal)
 			askInput = noInput{t}
 			out, err := runCommand(t, t.Context(), c.args...)
 			if err == nil || !strings.HasPrefix(err.Error(), c.want) {
@@ -368,7 +366,7 @@ func TestAFirstRunWhoseFilesCannotBeHadStartsNothingAndLeavesNoFolder(t *testing
 			saved := fetchScaffold
 			t.Cleanup(func() { fetchScaffold = saved })
 			fetchScaffold = func(context.Context, string) (scaffoldRelease, error) { return nil, c.err }
-			askTerminal = func() bool { return false }
+			atTerminal(false)
 			out, err := runCommand(t, t.Context(), "up", "--no-pull")
 			if err == nil || ExitStatus(err) != exitFailure || !strings.Contains(err.Error(), c.says) {
 				t.Fatalf("the first run answered %v (exit %d), want it to say %q", err, ExitStatus(err), c.says)
@@ -533,7 +531,7 @@ func firstRunHere(ctx context.Context, o initOptions, out, errOut io.Writer) err
 func TestAnInterruptedFirstRunEndsAndCyfrUpGoesOnFromThere(t *testing.T) {
 	s := newFirstRunScenario(t)
 	s.answer("pull.block", "")
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	askInput = typed(t, "1")
 	ctx, interrupt := context.WithCancel(t.Context())
 	defer interrupt()
@@ -680,7 +678,7 @@ func TestAnUnfinishedSetupIsNamedOnceAndCyfrUpGoesOnFromIt(t *testing.T) {
 				}
 			}
 			dir, _ := os.Getwd()
-			askTerminal = func() bool { return false }
+			atTerminal(false)
 			if out, err := runCommand(t, t.Context(), "internal", "folder-holds-cyfr"); err != nil || out != "no\n" {
 				t.Errorf("folder-holds-cyfr printed %q (%v), want no", out, err)
 			}
@@ -745,7 +743,7 @@ func TestAFirstRunBesideAnotherCYFRWritesNothing(t *testing.T) {
 				absent := filepath.Join(t.TempDir(), "cyfr")
 				t.Setenv(folderVar, absent)
 				c.docker(s)
-				askTerminal = func() bool { return false }
+				atTerminal(false)
 				out, err := runCommand(t, t.Context(), args...)
 				if want := strings.ReplaceAll(c.want, "{absent}", absent); err == nil || err.Error() != want {
 					t.Errorf("the first run answered %v, want %q\n%s", err, want, out)

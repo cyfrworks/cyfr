@@ -113,7 +113,7 @@ func TestUpEnterpriseNamesWhatAMachineOfManyRuns(t *testing.T) {
 				s.edit("docker-compose.yml", string(shippedCompose(t)))
 			}
 			before := folderOf(t, folder)
-			askTerminal = func() bool { return false }
+			atTerminal(false)
 			out, err := runCommand(t, t.Context(), "up", "--no-pull", "--enterprise")
 			if err == nil || !strings.Contains(err.Error(), "cyfr up sets up one CYFR, and nothing was changed") || !strings.HasSuffix(err.Error(), "  cyfr-hostd home create --address https://<its address>") {
 				t.Fatalf("cyfr up --enterprise answered %v\n%s", err, out)

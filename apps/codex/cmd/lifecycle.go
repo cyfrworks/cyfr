@@ -951,9 +951,10 @@ func startsWith(svc *yaml.Node, profiles []string) bool {
 // cancelled: the read runs in a goroutine of its own, which the process's
 // exit ends, and the question ends with ctx.
 func ask(ctx context.Context, r *bufio.Reader, out io.Writer, question, def string) (string, error) {
-	at, done := askedAt(out)
+	at, done := askedAt(out, true)
 	defer done()
 	askQuestion(at, question, def)
+	flush(at)
 	type reading struct {
 		line string
 		err  error
@@ -967,24 +968,28 @@ func ask(ctx context.Context, r *bufio.Reader, out io.Writer, question, def stri
 	case it := <-read:
 		if it.err != nil {
 			fmt.Fprintln(at)
+			flush(at)
 			return "", nil
 		}
 		return cmp.Or(strings.TrimSpace(it.line), def), nil
 	case <-ctx.Done():
 		fmt.Fprintln(at)
+		flush(at)
 		return "", ctx.Err()
 	}
 }
 
-// askedAt is where a question to the person at the terminal is written: out,
-// and where out is no terminal the terminal itself too, since whether what
-// reads a pipe shows it (tee) or hides it (a redirect after it) cannot be
-// told. One that shows it does so after the text it is about, which may come
-// after the terminal's own. done lets go of the terminal.
-func askedAt(out io.Writer) (at io.Writer, done func()) {
+// askedAt is where what a person at the terminal is asked is written, the question
+// and what it is about: out, and where out is no terminal the terminal itself too,
+// since whether what reads a pipe shows it (tee) or hides it (a redirect after it)
+// cannot be told. Both are then written in one piece, as the question is asked
+// (flush), so that neither stands between the other's lines. Where asks is false
+// nothing is asked, and it is out alone. done writes what is left and lets go of
+// the terminal; ask takes what askedAt answers as it is.
+func askedAt(out io.Writer, asks bool) (at io.Writer, done func()) {
 	stay := func() {}
 	f, ok := out.(*os.File)
-	if !ok || term.IsTerminal(int(f.Fd())) {
+	if !asks || !ok || term.IsTerminal(int(f.Fd())) {
 		return out, stay
 	}
 	name := "/dev/tty"
@@ -995,7 +1000,18 @@ func askedAt(out io.Writer) (at io.Writer, done func()) {
 	if err != nil {
 		return out, stay
 	}
-	return io.MultiWriter(terminal, out), func() { terminal.Close() }
+	both := bufio.NewWriterSize(io.MultiWriter(terminal, out), 64<<10)
+	return both, func() {
+		both.Flush()
+		terminal.Close()
+	}
+}
+
+// flush writes what at (askedAt) has not written yet.
+func flush(at io.Writer) {
+	if both, ok := at.(*bufio.Writer); ok {
+		both.Flush()
+	}
 }
 
 func askQuestion(out io.Writer, question, def string) {
@@ -1051,7 +1067,7 @@ func upSetUp(ctx context.Context, o initOptions, out io.Writer) error {
 	if err := ownFolder(ctx, out); err != nil {
 		return err
 	}
-	if askTerminal() && neverBooted() {
+	if personAtTerminal() && neverBooted() {
 		// Before the lock, whose recovery may start the stack.
 		if err := ensureAppArmor(ctx, out, "cyfr up"); err != nil {
 			return err
@@ -1132,13 +1148,15 @@ func ownFolder(ctx context.Context, out io.Writer) error {
 	}
 	err = e.CheckOwner(ctx)
 	var moved *access.Moved
-	if !errors.As(err, &moved) || !askTerminal() {
+	if !errors.As(err, &moved) || !personAtTerminal() {
 		return engineFailure(err)
 	}
-	fmt.Fprintf(out, "Docker already has a CYFR named %s. It belongs to the folder %s, which %s.\n"+
+	at, done := askedAt(out, true)
+	defer done()
+	fmt.Fprintf(at, "Docker already has a CYFR named %s. It belongs to the folder %s, which %s.\n"+
 		"If you moved that folder to %s, answer yes: this folder then continues as that CYFR.\n"+
 		"If this folder is a copy, or the other one is only missing for now, as on a disk that is not plugged in, answer no. After a yes, this folder has that CYFR's programs and their sign-ins, and the CYFR in the other folder can no longer start.\n", moved.Project, moved.From, moved.Why, moved.Dir)
-	said, askErr := ask(ctx, bufio.NewReader(askInput), out, "Did you move that folder here? (yes/no)", "no")
+	said, askErr := ask(ctx, bufio.NewReader(askInput), at, "Did you move that folder here? (yes/no)", "no")
 	if askErr != nil {
 		return interruption{errQuestionInterrupted}
 	}

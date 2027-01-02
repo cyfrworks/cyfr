@@ -870,10 +870,12 @@ func (u *updater) offer(yes bool) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	fmt.Fprint(u.out, text)
+	at, done := askedAt(u.out, personAtTerminal() && !(yes && edits == ""))
+	defer done()
+	fmt.Fprint(at, text)
 	question := "Update your CYFR? (yes/no)"
 	if edits != "" {
-		fmt.Fprint(u.out, edits)
+		fmt.Fprint(at, edits)
 		question = fmt.Sprintf("Replace %s with release %s's and update your CYFR? (yes/no)", strings.Join(u.edited, " and "), u.version)
 	}
 	if err := u.refuseUnasked(yes, edits); err != nil {
@@ -884,7 +886,7 @@ func (u *updater) offer(yes bool) (bool, error) {
 	}
 	// The question ends with an interrupt as the steps before the stop do,
 	// and exits as an interrupted question does.
-	a, err := ask(u.ctx, bufio.NewReader(askInput), u.out, question, "no")
+	a, err := ask(u.ctx, bufio.NewReader(askInput), at, question, "no")
 	if err != nil {
 		return true, interruption{u.interrupted()}
 	}

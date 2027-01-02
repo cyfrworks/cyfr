@@ -52,7 +52,7 @@ func newProgramScenario(t *testing.T, current, latest string) *programScenario {
 	// The stand-in machine, a person at its terminal, its PATH one folder
 	// holding only a curl and an sh that record any run.
 	standInMachine(t)
-	askTerminal, personAtTerminal = func() bool { return false }, func() bool { return true }
+	drawsAtTerminal = func() bool { return false }
 	for _, name := range []string{"curl", "sh"} {
 		standInLink(t, filepath.Join(os.Getenv("PATH"), name))
 	}
@@ -210,6 +210,7 @@ func TestUpdateReplacesNothingWhereTheCYFRCannotGoOn(t *testing.T) {
 				t.Fatal(err)
 			}
 			useFakeEngine(t)
+			atTerminal(true)
 			schemaDocker = func(_ context.Context, _ []string, args ...string) (string, error) {
 				if args[0] == "ps" {
 					return "c0ffee\n", nil

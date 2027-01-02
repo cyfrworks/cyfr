@@ -76,13 +76,12 @@ func standInMachine(t *testing.T) *standIn {
 		}
 	}
 	s := &standIn{supported: true, arch: "amd64", system: "linux", administrator: []string{"sudo"}}
-	saved, savedTerminal, savedPerson, savedInput, savedSg := machine, askTerminal, personAtTerminal, askInput, sgProgram
-	t.Cleanup(func() {
-		machine, askTerminal, personAtTerminal, askInput, sgProgram = saved, savedTerminal, savedPerson, savedInput, savedSg
-	})
+	saved, savedSg := machine, sgProgram
+	t.Cleanup(func() { machine, sgProgram = saved, savedSg })
+	keepTerminal(t)
 	// No test reaches the real sg, which would run this test binary again.
 	sgProgram = "/bin/false"
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	askInput = strings.NewReader("yes\n")
 	machine.supported = func() bool { return s.supported }
 	machine.arch = func() string { return s.arch }

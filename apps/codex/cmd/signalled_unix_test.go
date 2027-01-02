@@ -63,7 +63,7 @@ func TestACtrlCIsLeftToTheSecondRun(t *testing.T) {
 	m.member = []string{"docker"}
 	record := sgStandIn(t, "0")
 	t.Setenv(fakeSgWaits, "1")
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	ctx, stop := signalled()
 	defer stop()
 	ended := make(chan error, 1)

@@ -58,18 +58,20 @@ const waysAsked = `How do you want to open CYFR in a browser on your other devic
 // for any other, which keeps it as it is.
 func defaultLink() string {
 	values, err := access.ReadEnvValues(".env")
-	if err != nil || !askTerminal() || !neverBooted() || !access.LinkUndecided(values) {
+	if err != nil || !personAtTerminal() || !neverBooted() || !access.LinkUndecided(values) {
 		return ""
 	}
 	return access.LinkOn
 }
 
-// askWay asks for one of the answers of waysAsked, asked already, until it is
-// given one: def for Enter, and 0 for none, as where the input ends or where
-// def is none.
+// askWay asks waysAsked until it is given one of its answers: def for Enter, and
+// 0 for none, as where the input ends or where def is none.
 func askWay(ctx context.Context, in *bufio.Reader, out io.Writer, question, def string) (int, error) {
+	at, done := askedAt(out, true)
+	defer done()
+	fmt.Fprint(at, waysAsked)
 	for {
-		a, err := ask(ctx, in, out, question, def)
+		a, err := ask(ctx, in, at, question, def)
 		if err != nil {
 			return 0, interruption{errWayInterrupted}
 		}
@@ -79,7 +81,7 @@ func askWay(ctx context.Context, in *bufio.Reader, out io.Writer, question, def 
 		if n, err := strconv.Atoi(a); err == nil && n >= appOnly && n <= byProxy {
 			return n, nil
 		}
-		fmt.Fprintf(out, "Type a number from %d to %d.\n", appOnly, byProxy)
+		fmt.Fprintf(at, "Type a number from %d to %d.\n", appOnly, byProxy)
 	}
 }
 
@@ -127,7 +129,7 @@ func makeWay(ctx context.Context, in *bufio.Reader, out io.Writer, chosen int, w
 // again, but for Tailscale left out while it waited (errTailscaleLeftOut): CYFR then
 // starts as with no browser.
 func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
-	if !askTerminal() || !neverBooted() || !access.HasComposeFile(".") {
+	if !personAtTerminal() || !neverBooted() || !access.HasComposeFile(".") {
 		return nil
 	}
 	e, err := openEngine(".")
@@ -152,7 +154,6 @@ func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
 		return nil
 	}
 	for {
-		fmt.Fprint(out, waysAsked)
 		chosen, err := askWay(ctx, in, out, "Choose", strconv.Itoa(appOnly))
 		if err != nil {
 			return firstRunInterrupted()
@@ -246,10 +247,10 @@ func takenPorts(ctx context.Context) string {
 }
 
 // offerProxy is a change to the domain o names while another program holds
-// its ports (takenPorts): it asks whether that program is a proxy of the
-// person's, and then makes the change to that proxy instead.
-func offerProxy(ctx context.Context, in *bufio.Reader, out io.Writer, o accessOptions) error {
-	a, err := ask(ctx, in, out, "Is it a proxy of yours, such as nginx, that can serve "+o.domain+"? (yes/no)", "no")
+// its ports, as taken says (takenPorts): it asks whether that program is a proxy
+// of the person's, and then makes the change to that proxy instead.
+func offerProxy(ctx context.Context, in *bufio.Reader, out io.Writer, taken string, o accessOptions) error {
+	a, err := ask(ctx, in, out, taken+"\nIs it a proxy of yours, such as nginx, that can serve "+o.domain+"? (yes/no)", "no")
 	if err != nil {
 		return interruption{errWayInterrupted}
 	}

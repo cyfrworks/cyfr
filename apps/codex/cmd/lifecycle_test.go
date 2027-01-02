@@ -452,7 +452,7 @@ func TestTheFirstRunIgnoresTheSnapshots(t *testing.T) {
 	// The stand-in machine, at no terminal, its docker this test binary,
 	// answering every call with success.
 	standInMachine(t).reachable = true
-	askTerminal = func() bool { return false }
+	atTerminal(false)
 	t.Chdir(t.TempDir())
 	fake := os.Getenv("PATH")
 	t.Setenv("FAKE_DOCKER_DIR", fake)

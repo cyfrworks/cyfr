@@ -197,7 +197,7 @@ func TestUpPrintsTheLink(t *testing.T) {
 				s.edit(".env", "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n"+testHomeLine+scenarioKeys+appArmorEnv+"="+apparmor.ProfileName+"\nCYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
 			}
 			terminal := !c.local
-			askTerminal = func() bool { return terminal }
+			atTerminal(terminal)
 			stubLauncher(t, true, nil)
 			saved := machine.remote
 			t.Cleanup(func() { machine.remote = saved })
@@ -278,7 +278,7 @@ func TestTheLinkOfACYFRWhoseTailnetIsNotReadyIsSaid(t *testing.T) {
 			s.engine.startReceipt = startedLocalFor("start", "tailnet_https_off", unservedHTTPSOff())
 			s.answer("setup-link.out", "http://localhost/setup#"+madeToken+"\n")
 			s.answer("rpc.out", linkText(l))
-			askTerminal = func() bool { return false }
+			atTerminal(false)
 			saved := machine.remote
 			t.Cleanup(func() { machine.remote = saved })
 			machine.remote = func() bool { return false }
@@ -302,7 +302,7 @@ func TestTheLinkOfACYFRWhoseTailnetIsNotReadyIsSaid(t *testing.T) {
 // anything to anyone who reads the output elsewhere.
 func TestUpWithNoTerminalPrintsTheLinkAlone(t *testing.T) {
 	s := linkScenario(t, "")
-	askTerminal = func() bool { return false }
+	atTerminal(false)
 	stubLauncher(t, true, nil)
 	started := "CYFR is running.\n"
 	s.answer("rpc.out", linkMarker+"\n")
@@ -363,7 +363,7 @@ func TestUpSaysALinkThatIsNotReady(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := linkScenario(t, "")
-			askTerminal = func() bool { return true }
+			atTerminal(true)
 			s.answer("rpc.out", c.rpc)
 			s.answer("rpc.exit", cmp.Or(c.rpcExit, "0"))
 			s.linkLog(c.log)
@@ -392,7 +392,7 @@ func TestUpSaysALinkThatIsNotReady(t *testing.T) {
 func TestTheWaitForTheLinkEndsAtCtrlC(t *testing.T) {
 	s := linkScenario(t, "")
 	turnLinkOff(s)
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	linkWait = time.Minute
 	s.answer("rpc.out", linkMarker+"\n")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -424,7 +424,7 @@ func TestTheWaitForTheLinkEndsAtCtrlC(t *testing.T) {
 func TestTheWaitForTheLinkIsErasedOnceItIsReady(t *testing.T) {
 	s := linkScenario(t, "")
 	turnLinkOff(s)
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	s.answer("rpc.out", linkMarker+"\n")
 	l := serverLink(t)
 	out := &doneAt{at: waitLine, then: func() { s.answer("rpc.out", linkText(l)) }}
@@ -461,7 +461,7 @@ func (c *doneAt) Write(p []byte) (int, error) {
 // application no longer reaches the server.
 func TestAccessLinkTurnsOffAndOn(t *testing.T) {
 	s := linkScenario(t, "")
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	l := serverLink(t)
 	s.answer("rpc.out", linkText(l))
 	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
@@ -548,7 +548,7 @@ func TestAccessLinkChangesNothingUnasked(t *testing.T) {
 	if !errors.Is(err, errNoTerminal) || s.engine.locks != locks || !strings.HasSuffix(shown.String(), "  CYFR's private link: on → off\n") {
 		t.Errorf("no terminal answered %v after\n%s", err, shown.String())
 	}
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	askInput = strings.NewReader("no\n")
 	var declined bytes.Buffer
 	if err := runLink(context.Background(), "off", false, "", &declined); err != nil || !strings.HasSuffix(declined.String(), "Make this change? (yes/no) [no]: Nothing changed.\n") {
@@ -563,7 +563,7 @@ func TestAccessLinkChangesNothingUnasked(t *testing.T) {
 // code, read once under the lock, and fails saying so for a link that is off or not ready yet.
 func TestAccessLinkShow(t *testing.T) {
 	s := linkScenario(t, "")
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	l := serverLink(t)
 	s.answer("rpc.out", linkText(l))
 	var out bytes.Buffer

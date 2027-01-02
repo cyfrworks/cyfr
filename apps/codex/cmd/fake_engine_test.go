@@ -111,10 +111,9 @@ func readStackFiles(dir string) stackFiles {
 // terminal commands ask on for none.
 func useFakeEngine(t *testing.T) *fakeStack {
 	t.Helper()
-	savedOpen, savedTerminal, savedInput := openEngine, askTerminal, askInput
-	t.Cleanup(func() {
-		openEngine, askTerminal, askInput = savedOpen, savedTerminal, savedInput
-	})
+	savedOpen := openEngine
+	t.Cleanup(func() { openEngine = savedOpen })
+	keepTerminal(t)
 	forgetSetup(t)
 	return installFakeEngine(t)
 }
@@ -134,7 +133,7 @@ func installFakeEngine(t *testing.T) *fakeStack {
 		}
 		return &fakeEngine{s: s, dir: abs}, nil
 	}
-	askTerminal = func() bool { return false }
+	atTerminal(false)
 	askInput = strings.NewReader("")
 	return s
 }
@@ -928,9 +927,10 @@ func (d *stoppedDocker) Run(ctx context.Context, c access.Call) (access.Result, 
 // runner when nil), until t ends.
 func useRealEngine(t *testing.T, d access.Docker) {
 	t.Helper()
-	saved, savedTerminal := openEngine, askTerminal
-	t.Cleanup(func() { openEngine, askTerminal = saved, savedTerminal })
-	askTerminal = func() bool { return false }
+	saved := openEngine
+	t.Cleanup(func() { openEngine = saved })
+	keepTerminal(t)
+	atTerminal(false)
 	if d == nil {
 		// This computer's own Docker keeps no mark of a test's stack.
 		t.Cleanup(func() { exec.Command("docker", "volume", "rm", projectName(".")+markSuffix).Run() })

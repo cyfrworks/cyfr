@@ -988,11 +988,22 @@ func (s *updateScenario) backupScaffold() {
 // with no terminal when terminal is false, for the test.
 func askWith(t *testing.T, terminal bool, answer io.Reader) {
 	t.Helper()
-	savedTerminal, savedPerson, savedInput := askTerminal, personAtTerminal, askInput
-	t.Cleanup(func() { askTerminal, personAtTerminal, askInput = savedTerminal, savedPerson, savedInput })
-	askTerminal = func() bool { return terminal }
-	personAtTerminal = askTerminal
+	keepTerminal(t)
+	atTerminal(terminal)
 	askInput = answer
+}
+
+// atTerminal has a person at the terminal that cyfr runs on, or none.
+func atTerminal(person bool) {
+	personAtTerminal = func() bool { return person }
+	drawsAtTerminal = personAtTerminal
+}
+
+// keepTerminal puts the terminal and its input back as they are once t ends.
+func keepTerminal(t *testing.T) {
+	t.Helper()
+	person, draws, input := personAtTerminal, drawsAtTerminal, askInput
+	t.Cleanup(func() { personAtTerminal, drawsAtTerminal, askInput = person, draws, input })
 }
 
 // treeOf is every path under dir with its bytes, mode and owner, so a test
