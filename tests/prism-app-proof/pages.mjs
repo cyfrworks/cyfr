@@ -55,9 +55,10 @@ export const SAYS = {
   saved: "Did you save it?",
   getting: (name) => `Getting @${name}`,
   accepts: "Accepting the terms",
+  forName: "One touch of your passkey makes it yours.",
   unreached: (accounts) => `Couldn’t reach ${accounts}`,
   finish: (name) => `Finish getting @${name}`,
-  touches: { 1: "One touch of your passkey finishes it.", 2: "Two touches of your passkey finish it" },
+  twoTouches: "Two touches of your passkey finish it: one for the terms, one for your name.",
   /** A line of the menu at the name of the home that is shown, which it has whatever homes there are. */
   another: "Add a CYFR…",
   /** The page that lists them all. */
@@ -201,13 +202,17 @@ export function pages(desk) {
       await desk.sees(SAYS.around);
       await skips();
     },
-    /** Gives their first home, for which the app asks before they have said who they are. */
-    async givesFirst(link) {
+    /** Gives the link of their first home, for which the app asks before they have said who they are. */
+    async givesLink(link) {
       await presses("Sign in");
       await desk.sees(SAYS.noneYet);
       // The key that sends it there signs in: the page asks for their CYFR, and what their passkey signs for it says who they are.
       await desk.types("entry", "Link", link);
       await presses("Sign in");
+    },
+    /** The same where their browser opens for that, and the code of this computer that the page says then. */
+    async givesFirst(link) {
+      await app.givesLink(link);
       await desk.sees(SAYS.itsCode);
       return SAYS.code.exec(await desk.shows())[0];
     },
@@ -245,9 +250,8 @@ export function pages(desk) {
       await desk.sees(SAYS.saved);
       await presses("Yes");
     },
-    /** Goes on with the account that they began before, or leaves it there for now. */
+    /** Goes on with the account that they began before. */
     goesOn: () => presses("Continue"),
-    leavesFinish: () => presses("Back"),
     /** Gives another, by the menu. */
     async gives(link) {
       await app.looksAtHomes();
