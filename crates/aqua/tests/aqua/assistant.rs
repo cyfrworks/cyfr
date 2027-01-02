@@ -514,7 +514,7 @@ const LARGEST: usize = 458_752 / 4 * 3;
 const PIECE: usize = 32 * 1024;
 
 /// A file of `size` bytes that are no text, as it is attached.
-fn attached(name: &str, size: usize) -> (Vec<u8>, Value) {
+pub(crate) fn attached(name: &str, size: usize) -> (Vec<u8>, Value) {
     let bytes: Vec<u8> = (0..size).map(|at| (at % 251) as u8 | 0x80).collect();
     let base64 = prima::b64::encode(&bytes);
     let file = json!({ "name": name, "media_type": "image/png", "base64": base64 });
@@ -539,11 +539,11 @@ async fn attaches(
     (thread, message)
 }
 
-type Piece = (Vec<u8>, Option<u64>, (String, String, u64));
+pub(crate) type Piece = (Vec<u8>, Option<u64>, (String, String, u64));
 
 /// The piece from `from` of the file at `index` of a message, as `who` is
 /// answered it: its bytes, where the next begins, and what the file is.
-async fn piece(
+pub(crate) async fn piece(
     home: &Home,
     who: &Caller,
     (thread, message, index): (ThreadRef, MessageId, u64),
