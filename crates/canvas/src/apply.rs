@@ -19,7 +19,7 @@ use sanctum::{Admitted, Clearance, Execution, Repeat, Said, asking};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use crate::commit::{ByHand, Drawn, Passage, commit_own, commit_shared};
-use crate::inspect::inspect;
+use crate::inspect::{inspect, may_be};
 use crate::open::{Opened, look, open, own_of, reopen};
 use crate::ops::canvas::{Bring, Op};
 use crate::ops::{CanvasApply, CanvasApplyAnswer};
@@ -33,8 +33,6 @@ use crate::scene::draft::News;
 use crate::scene::{disclose, refusals, sources};
 use crate::{Parts, answers};
 
-/// The most bytes one asset is.
-const MAX_ASSET: u64 = 20_000_000;
 /// How much is worked out at once of what takes a processor for long: a file
 /// that is looked into, which is held whole meanwhile, or the fills of a
 /// batch. For everyone, and for one person, so that no one of them has all
@@ -222,9 +220,7 @@ async fn brings(
                 if at.revision != Revision(bring.seen) {
                     return Err(FILE_CHANGED);
                 }
-                if at.size > MAX_ASSET {
-                    return Err(TOO_LARGE);
-                }
+                may_be(at.size)?;
                 Ok(Found {
                     bring,
                     blob: at.blob,
