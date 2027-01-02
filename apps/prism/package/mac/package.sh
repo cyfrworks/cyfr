@@ -98,17 +98,27 @@ notary() {
   xcrun notarytool "$@" --key "$work/notary.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER"
 }
 
-# notarise SENT WHAT: asks the notary about SENT, and staples its ticket to WHAT
+# notarise SENT WHAT: asks the notary about SENT, and staples its ticket to WHAT. The
+# notary goes on with what it has after this has given up, and can be asked by the
+# number it gave.
 notarise() {
-  local answer id
-  answer=$(notary submit "$1" --wait --timeout 25m --output-format json)
-  id=$(jq -er .id <<<"$answer")
-  if [ "$(jq -r .status <<<"$answer")" != Accepted ]; then
-    echo "the notary did not accept ${2##*/}:" >&2
-    notary log "$id" >&2
-    exit 1
-  fi
-  echo "the notary accepted ${2##*/}: $id"
+  local id answer status
+  id=$(notary submit "$1" --output-format json | jq -er .id)
+  echo "the notary has ${2##*/}: $id"
+  answer=$(notary wait "$id" --timeout 25m --output-format json) || true
+  status=$(jq -r .status <<<"$answer") || true
+  case "$status" in
+    Accepted) echo "the notary accepted ${2##*/}: $id" ;;
+    Invalid | Rejected)
+      echo "the notary did not accept ${2##*/}:" >&2
+      notary log "$id" >&2
+      exit 1
+      ;;
+    *)
+      echo "the notary has not answered about ${2##*/}, and may still: $id" >&2
+      exit 1
+      ;;
+  esac
   "$retry" xcrun stapler staple -q "$2"
 }
 

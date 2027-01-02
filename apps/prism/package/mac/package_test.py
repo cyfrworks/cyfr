@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""What package.sh does with the certificate before it signs, on any machine:
-Apple's `security` is stood in for by one that says whose the certificate is at
-every turn, and fails where it is told to."""
+"""What package.sh does with the certificate before it signs, and how it asks the
+notary, on any machine: Apple's `security` is stood in for by one that says whose the
+certificate is at every turn, and fails where it is told to, and its notary by one
+that has the number 7 for whatever it is sent, and answers what it is told to."""
 
 import base64
 import os
@@ -26,6 +27,45 @@ case $1 in
   find-identity) echo "  1) $KNOWN \\"Developer ID Application: $WHO (ABCDE12345)\\"" ;;
 esac
 """
+
+
+NOTARY = """
+set -euo pipefail
+retry=retry
+retry() { echo "staples ${*: -1}"; }
+notary() {
+  echo "asks: $*" >&2
+  case $1 in
+    submit) [ "$ANSWERS" != refused ] || { echo "HTTP status code: 401" >&2; return 69; }; echo '{"id": "7", "message": "Successfully uploaded file"}' ;;
+    wait) [ "$ANSWERS" != silent ] || { echo '{"id": "7", "message": "Timeout of 1500.0 second(s) was reached"}'; return 124; }; echo "{\\"id\\": \\"7\\", \\"status\\": \\"$ANSWERS\\"}" ;;
+    log) echo '{"issues": "what was wrong"}' ;;
+  esac
+}
+"""
+
+
+class Notary(unittest.TestCase):
+    def asks(self, answers):
+        """What the script's own `notarise` ends with, and says, in the order of both."""
+        script = (HERE / "package.sh").read_text()
+        begins = script.index("notarise() {\n")
+        does = NOTARY + script[begins : script.index("\n}\n", begins) + 3] + 'notarise sent.zip shown/CYFR.app\necho "goes on"\n'
+        ran = subprocess.run(["bash", "-c", does], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={"PATH": os.environ["PATH"], "ANSWERS": answers})
+        return ran.returncode, ran.stdout.decode().splitlines()
+
+    def test_its_number_is_said_before_it_is_waited_for(self):
+        status, said = self.asks("Accepted")
+        self.assertEqual(status, 0, said)
+        self.assertEqual(said, ["asks: submit sent.zip --output-format json", "the notary has CYFR.app: 7", "asks: wait 7 --timeout 25m --output-format json",
+                                "the notary accepted CYFR.app: 7", "staples shown/CYFR.app", "goes on"])
+
+    def test_one_that_is_silent_or_says_no_staples_nothing(self):
+        for answers, last in (("silent", "the notary has not answered about CYFR.app, and may still: 7"), ("In Progress", "the notary has not answered about CYFR.app, and may still: 7"),
+                              ("Invalid", '{"issues": "what was wrong"}'), ("refused", "HTTP status code: 401")):
+            status, said = self.asks(answers)
+            self.assertNotEqual(status, 0, answers)
+            self.assertEqual(said[-1], last)
+            self.assertFalse([line for line in said if line.startswith(("staples", "goes on"))], answers)
 
 
 class Package(unittest.TestCase):
