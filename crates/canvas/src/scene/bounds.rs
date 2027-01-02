@@ -291,3 +291,49 @@ impl<'d> Scene<'d> {
         models + ways.values().sum::<u64>() <= MAX_SCENE_TEXTURES
     }
 }
+
+/// `canvas_bounds.json`: what the page that draws a canvas holds it to as well.
+#[cfg(test)]
+mod tests {
+    use prima::testkit::own_vectors;
+    use serde_json::{Value as Json, json};
+
+    use super::*;
+    use crate::ops::canvas::StrokePen;
+    use crate::scene::layout::{MARKER_WIDTH, PEN_WIDTH};
+
+    #[test]
+    fn a_page_is_told_the_bounds_a_canvas_is_held_to() {
+        let vectors = own_vectors("canvas_bounds");
+        vectors.assert_sections(
+            &["canvas", "solid_triangles", "stroke_width"],
+            // Those of one file are the inspector's.
+            &["asset"],
+        );
+        let bounds = json!({
+            "assets": MAX_ASSETS,
+            "assets_bytes": MAX_ASSET_BYTES,
+            "scenes": MAX_SCENES,
+            "scene_nodes": MAX_SCENE_NODES,
+            "scene_lights": MAX_LIGHTS,
+            "again_copies": MAX_COPIES,
+            "scene_copies": MAX_SCENE_COPIES,
+            "voxel_blocks": MAX_BLOCKS,
+            "scene_drawn": MAX_SCENE_DRAWN,
+            "scene_texture_bytes": MAX_SCENE_TEXTURES,
+            "scene_geometry_bytes": MAX_SCENE_GEOMETRY,
+        });
+        assert_eq!(*vectors.section("canvas"), bounds);
+        for (form, most) in vectors.section("solid_triangles").as_object().unwrap() {
+            let form: SolidForm = serde_json::from_value(Json::from(form.as_str())).unwrap();
+            assert_eq!(*most, triangles(form), "{form:?}");
+        }
+        for (pen, wide) in vectors.section("stroke_width").as_object().unwrap() {
+            let width = match serde_json::from_value(Json::from(pen.as_str())).unwrap() {
+                StrokePen::Pen => PEN_WIDTH,
+                StrokePen::Marker => MARKER_WIDTH,
+            };
+            assert_eq!(*wide, width, "{pen}");
+        }
+    }
+}

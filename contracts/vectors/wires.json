@@ -48,7 +48,7 @@
       "identity": ["crates/prima"],
       "login_directory": ["crates/emissary", "crates/prima", "web/prism/kernel"],
       "recovery_code": ["crates/sanctum"],
-      "registry_wire": ["crates/compendium"],
+      "registry_wire": ["crates/compendium", "crates/opus"],
       "sign_in": ["crates/prima"]
     }},
     {"pins": "The machine and the link", "awaited_by": ["crates/cyfrd", "crates/prima"], "files": {
@@ -63,6 +63,7 @@
   ],
   "beside": [
     "app_packages.json",
+    "canvas_bounds.json",
     "canvas_layout.json",
     "canvas_ops.json",
     "canvas_pointing.json",

@@ -33,10 +33,10 @@ export const EXTENSIONS: readonly string[] = [
 /** Geometry that only a decoder could check. */
 const PACKED = ["KHR_draco_mesh_compression", "KHR_mesh_quantization", "EXT_meshopt_compression", "KHR_meshopt_compression"];
 
-const JSON_BYTES = 4 * 1024 * 1024;
-const JSON_DEPTH = 64;
-const MAX_MORPH_WORK = 8_000_000;
-const MOST = { accessors: 16_384, elements: 3_000_000, meshes: 1024, primitives: 2048, materials: 256, textures: 128, pictures: 64, skins: 32, channels: 4096, keyframes: 1_000_000, springs: 256, spring_joints: 1024, colliders: 256 };
+export const JSON_BYTES = 4 * 1024 * 1024;
+export const JSON_DEPTH = 64;
+export const MAX_MORPH_WORK = 8_000_000;
+export const MOST = { accessors: 16_384, elements: 3_000_000, meshes: 1024, primitives: 2048, materials: 256, textures: 128, pictures: 64, skins: 32, channels: 4096, keyframes: 1_000_000, springs: 256, spring_joints: 1024, colliders: 256 };
 
 type Held = Record<string, unknown>;
 interface Named {

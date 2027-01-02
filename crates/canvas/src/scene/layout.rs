@@ -16,7 +16,7 @@ use prima::canvas::NodeId;
 
 use crate::ops::canvas::{
     Align, AlignLineUp, AlignSide, FormFieldsItemAsks, Hold, HoldSide, Kind, Layout, LayoutFlow,
-    LayoutLineUp, OutlinedKind, Placed, Rect,
+    LayoutLineUp, OutlinedKind, Placed, Rect, Stroke, StrokePen,
 };
 use crate::scene::doc::{Doc, Node};
 use crate::scene::kinds;
@@ -203,7 +203,7 @@ impl Tree {
         }
         side(match (&node.is, node.picture) {
             (Kind::Image(_), Some((width, _))) => width.min(WIDEST_PICTURE),
-            (Kind::Stroke(stroke), _) => reach(stroke.points.as_deref(), 0, stroke.width),
+            (Kind::Stroke(stroke), _) => reach(stroke, 0),
             (Kind::Group(_), _) if !node.inside.is_empty() => {
                 let Flow {
                     flow,
@@ -321,7 +321,7 @@ impl Tree {
                 return side((height * node.width).div_euclid(width));
             }
             (Kind::Stroke(stroke), _) => {
-                return side(reach(stroke.points.as_deref(), 1, stroke.width));
+                return side(reach(stroke, 1));
             }
             (Kind::Group(_), _) if node.inside.is_empty() => return made,
             _ if made > 0 && !matches!(node.is, Kind::Group(_)) => return made,
@@ -460,10 +460,20 @@ impl Tree {
     }
 }
 
+/// How wide the line of a stroke is that says nothing of it, by what it is drawn
+/// with (`canvas_bounds.json`).
+pub(crate) const PEN_WIDTH: u64 = 2;
+pub(crate) const MARKER_WIDTH: u64 = 5;
+
 /// How far the points of a stroke reach along one axis, with its line.
-fn reach(points: Option<&[u64]>, axis: usize, width: Option<u64>) -> i64 {
-    let along = points.unwrap_or_default().iter().skip(axis).step_by(2);
-    let furthest = along.max().copied().unwrap_or(0) + width.unwrap_or(1);
+fn reach(stroke: &Stroke, axis: usize) -> i64 {
+    let points = stroke.points.as_deref().unwrap_or_default();
+    let along = points.iter().skip(axis).step_by(2);
+    let width = match stroke.pen {
+        Some(StrokePen::Marker) => MARKER_WIDTH,
+        Some(StrokePen::Pen) | None => PEN_WIDTH,
+    };
+    let furthest = along.max().copied().unwrap_or(0) + stroke.width.unwrap_or(width);
     i64::try_from(furthest).unwrap_or(LARGEST_SIDE)
 }
 

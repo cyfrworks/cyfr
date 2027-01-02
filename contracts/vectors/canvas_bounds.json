@@ -1,0 +1,59 @@
+{
+  "comment": "How much a canvas and a file on it may hold, where the home that takes it and the page that draws it have to say one number: where a page says less, it draws a placeholder for what a home took, and a file past any of them is refused by both. crates/canvas holds its own to all of it (src/inspect/refuse.rs, src/scene/bounds.rs, src/scene/layout.rs), and so does Prism's application (web/prism/app/src/canvas). asset are the bounds of one file by the reason it is refused with past each, canvas those of the whole and of a scene, by what the page's budget calls them, solid_triangles what a solid is drawn with at most, by its form, and stroke_width how wide the line of a stroke is that says nothing of it, by what it is drawn with.",
+  "asset": {
+    "asset_bytes": 20000000,
+    "asset_picture_edge": 4096,
+    "asset_texture_memory": 201326592,
+    "asset_geometry_memory": 100663296,
+    "asset_drawn": 1000000,
+    "asset_vertices": 1000000,
+    "asset_nodes": 4096,
+    "asset_joints": 256,
+    "asset_names_long": 262144,
+    "asset_movements": 64,
+    "asset_morphs": 128,
+    "asset_morph_work": 8000000,
+    "asset_description_long": 4194304,
+    "asset_description_deep": 64,
+    "asset_accessors": 16384,
+    "asset_elements": 3000000,
+    "asset_meshes": 1024,
+    "asset_primitives": 2048,
+    "asset_materials": 256,
+    "asset_textures": 128,
+    "asset_pictures": 64,
+    "asset_skins": 32,
+    "asset_channels": 4096,
+    "asset_keyframes": 1000000,
+    "asset_springs": 256,
+    "asset_spring_joints": 1024,
+    "asset_colliders": 256
+  },
+  "canvas": {
+    "assets": 64,
+    "assets_bytes": 200000000,
+    "scenes": 8,
+    "scene_nodes": 1000,
+    "scene_lights": 8,
+    "again_copies": 10000,
+    "scene_copies": 50000,
+    "voxel_blocks": 262144,
+    "scene_drawn": 3000000,
+    "scene_texture_bytes": 268435456,
+    "scene_geometry_bytes": 268435456
+  },
+  "solid_triangles": {
+    "cuboid": 12,
+    "sphere": 960,
+    "cylinder": 128,
+    "cone": 96,
+    "capsule": 640,
+    "torus": 1536,
+    "plane": 2,
+    "wedge": 8
+  },
+  "stroke_width": {
+    "pen": 2,
+    "marker": 5
+  }
+}
