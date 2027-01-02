@@ -2409,11 +2409,11 @@ describe("the way back after a loss", () => {
     assert.equal(page.at("added-note").textContent, "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey.")
     await presses(page.at, "add-passkey")
     await until(() => page.at("added-note").textContent.startsWith("Your passkey is added."))
-    assert.equal(page.at("added-note").textContent, "Your passkey is added. Now sign in again on each computer, and confirm with it once for each CYFR. If you lost a computer and have not removed it in your CYFR, do that as soon as you are in.")
+    assert.equal(page.at("added-note").textContent, "Your passkey is added. Now sign in again on each computer, and confirm with it once for each CYFR. If a computer is gone for good and you have not removed it in your CYFR, do that as soon as you are in.")
     const [, above, asks] = readFileSync(new URL("../src/recover.html", import.meta.url), "utf8").match(/([\s\S]*)<div id="replacing-text">([\s\S]*?)<\/div>/)
     assert.match(above, /If you still have a computer, don't remove it first: an administrator may have to let it in again\.<\/p>\n<div class="actions"><button[^>]* id="replace">/, "said before the first press")
     for (const ends of ["passkey", "device", "recovery code", "publishing key", "CYFR app", "usually within five minutes"]) assert.ok(asks.includes(ends), ends)
-    for (const then of ["Then add a passkey and sign in again. Each CYFR asks for your new passkey once on each computer you haven't removed.</p>", "<p><strong>If you lost a computer, remove it in your CYFR too:</strong> then it stays out.</p>"]) assert.ok(asks.includes(then), then)
+    for (const then of ["Then add a passkey and sign in again. Each CYFR asks for your new passkey once on each computer you haven't removed.</p>", "<p><strong>If a computer is gone for good, remove it in your CYFR too:</strong> then it stays out.</p>"]) assert.ok(asks.includes(then), then)
   })
 
   test("whoever replaced everything here signs in to the app with the new passkey at the first press, and one that is kept stays the one asked for", async () => {

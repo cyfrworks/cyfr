@@ -48,7 +48,7 @@ import {named} from "../sign_in.js"
 import {$, attempt, focusOn, copiesCode, drawCode, keyRow, only, say, showRows, showWayBack, stillWaits, tell} from "../view.js"
 
 /** What is left to do where everything was replaced and a passkey was added. A computer that was lost is removed then by whoever could not do it before, as where it was their only one. */
-const AGAIN = "Now sign in again on each computer, and confirm with it once for each CYFR. If you lost a computer and have not removed it in your CYFR, do that as soon as you are in."
+const AGAIN = "Now sign in again on each computer, and confirm with it once for each CYFR. If a computer is gone for good and you have not removed it in your CYFR, do that as soon as you are in."
 
 export class Recovery {
   /** The account a typed code recovers; throws `not_a_code`, `typo`, `code_replaced` or, where there is none, as before its person finished getting their @name, `code_of_none`. */
