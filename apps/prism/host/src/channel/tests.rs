@@ -454,6 +454,102 @@ fn who_is_not_vouched_for_is_told_of_every_home() {
     assert!(rig.did().is_empty());
 }
 
+/// A number that the contract says.
+struct Said([u8; 32]);
+
+impl Draw for Said {
+    fn fill(&self, bytes: &mut [u8]) {
+        bytes.copy_from_slice(&self.0[..bytes.len()]);
+    }
+}
+
+/// A first admission is said word for word as `device.json` has it. What the home asks
+/// for another device, another number or another address, nobody is asked to sign.
+#[test]
+fn a_first_admission_is_said_as_the_contract_has_it() {
+    type Case = serde_json::Value;
+    let value = |it: &Case| json::read(it.to_string().as_bytes()).unwrap();
+    let bytes = |it: &Case| -> [u8; 32] {
+        let bytes = prima::b64::decode_url(it.as_str().unwrap()).unwrap();
+        bytes.try_into().unwrap()
+    };
+    let vectors = prima::testkit::vectors("device");
+    let all = vectors.section("admission");
+    let (steps, refused) = (&all["steps"], all["refused"].as_array().unwrap());
+    let word = |nth: usize| &steps[nth]["message"];
+    let own = prima::testkit::vectors("sign_in");
+    let own = &own.section("keys")[all["device"].as_str().unwrap()];
+    assert_eq!(home().as_str(), all["home"]);
+    let first = || match FromDevice::read(&value(word(0))) {
+        Ok(FromDevice::Hello(first)) => *first,
+        other => panic!("{other:?}"),
+    };
+    let Ok(FromDevice::LetInAnswer(answer)) = FromDevice::read(&value(word(6))) else {
+        panic!("{}", word(6));
+    };
+    let home_key = HomeKey::parse(word(7)["home_key"].as_str().unwrap()).unwrap();
+
+    // Up to the press, by whatever the home asks then.
+    let begun = |asks: &Case| {
+        let watch = Arc::new(FakeLockWatch::unlocked());
+        let holder = Arc::new(FakeHolder::new(bytes(&own["seed"]), watch.clone()));
+        let known = Known {
+            key: home_key,
+            client: None,
+        };
+        let draw = Arc::new(Said(bytes(&word(4)["attempt"])));
+        let mut channel = Channel::new(Some(known), draw);
+        let keys = signed_in(&holder, &watch);
+        let (home, directory, first) = (home(), directory(), first());
+        let device = Device {
+            keys: &keys,
+            home: &home,
+            directory: &directory,
+            name: &first.display_name,
+        };
+        let says = |out: Vec<Out>, nth: usize| {
+            let [Out::Send(Text(said))] = &out[..] else {
+                panic!("{out:?}");
+            };
+            let said: Case = serde_json::from_str(said).unwrap();
+            let mut wanted = word(nth).clone();
+            if nth == 0 {
+                // What seals its key is this test's holder's to say.
+                wanted["holder_kind"] = "chip".into();
+            }
+            assert_eq!(said, wanted);
+        };
+        let met = FakeHome::new(home.clone(), holder.key()).met(0);
+        let hears = |it: &Case| it.to_string();
+        assert_eq!(channel.start(first.admission, &device, 0), [Out::Look]);
+        channel.looked(Some(Ok(directory.clone())), &device, 0);
+        says(channel.opened(met, &device, 0), 0);
+        says(channel.text(&hears(word(1)), &device, 0), 2);
+        let waits = channel.text(&hears(word(3)), &device, 0);
+        assert!(
+            matches!(waits[..], [Out::Door(Door::Waits(_))]),
+            "{waits:?}"
+        );
+        says(channel.asks_to_confirm(&device, 0), 4);
+        let out = channel.text(&hears(asks), &device, 0);
+        let is_asked = matches!(out[..], [Out::Confirm(_)]);
+        if is_asked {
+            says(channel.confirmed((*answer).clone(), &device, 0), 6);
+            let out = channel.text(&hears(word(7)), &device, 0);
+            let is_in = |it: &Out| matches!(it, Out::Door(Door::Admitted(_)));
+            assert!(out.iter().any(is_in), "{out:?}");
+        }
+        is_asked
+    };
+    assert!(begun(word(5)));
+    let others = refused.iter().filter(|it| it["by"] == "glass");
+    let others: Vec<&Case> = others.collect();
+    assert_eq!(others.len(), 3);
+    for other in others {
+        assert!(!begun(&other["message"]), "{}", other["name"]);
+    }
+}
+
 /// What lets a new person in is used up by their passkey's word alone, so every hello
 /// brings it until the device is let in, and none after that.
 #[test]

@@ -648,6 +648,41 @@ fn the_app_waits_for_what_its_person_was_sent_to_sign() {
     assert_eq!(awaits(&app, &request), [false, false]);
 }
 
+/// A question ends by the link that its own page comes back with, which has the number of
+/// this app's. The home's number of it, a question before it and a sign-in's leave it open.
+#[test]
+fn a_link_back_ends_its_own_question_alone() {
+    let vectors = prima::testkit::own_vectors("native_sign_in");
+    let of = vectors.section("let_in");
+    let request = prima::json::read(of["request"].to_string().as_bytes()).unwrap();
+    let request = Request::read(&request).unwrap();
+    let Purpose::LetIn { attempt, .. } = request.purpose else {
+        panic!("{request:?}");
+    };
+    let mut ended = 0;
+    for case in of["returns"].as_array().unwrap() {
+        let mut app = App::waits_for_carol();
+        app.carol().is_mute = true;
+        app.presses_confirm();
+        // The same question, of this app's own number.
+        let own = app.carol().attempt;
+        let asked = Request {
+            challenge: request.challenge,
+            ..app.request_of("carol", LIFETIME_MS)
+        };
+        app.has_them_sign_this("carol", asked);
+        let encoded = prima::b64::encode_url;
+        let link = case["link"].as_str().unwrap();
+        app.comes_back(&link.replace(&encoded(&attempt), &encoded(&own)));
+        let (ends, why) = (case["ends"] == true, &case["why"]);
+        let left = if ends { "over" } else { "opened" };
+        assert_eq!(app.passkey(), json!({left: {}}), "{why}");
+        assert!(!app.says_unasked(), "{why}");
+        ended += usize::from(ends);
+    }
+    assert_eq!(ended, 1);
+}
+
 /// A page that ran out of time hands nothing over, and its person may begin
 /// again. So they may where they closed it, a while later.
 #[test]

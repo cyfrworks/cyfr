@@ -61,7 +61,8 @@ fn the_protocol_and_its_limits_are_the_hosts() {
         "protocol", "version", "scheme", "limits", "requests", "ends", "asked", "returns",
         "refused", "logs", "answers",
     ];
-    vectors.assert_sections(&read, &[]);
+    // What a page refuses is the page's, and a home's question `realm::confirming`'s.
+    vectors.assert_sections(&read, &["request_refusals", "let_in"]);
     assert_eq!(vectors.section("protocol"), "cyfr-native-sign-in/v3");
     assert_eq!(vectors.section("scheme"), SCHEME);
     let limits = vectors.section("limits");
