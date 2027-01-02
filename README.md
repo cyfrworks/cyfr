@@ -219,7 +219,7 @@ It is CYFR's if it says `Verified OK`, and then the name of your file and `OK`. 
 2. Press **Use your passkey** there, but only if you pressed **Sign in** in the app yourself just now. If the browser then asks to open CYFR, say yes.
 3. Back in the app, under **Add a CYFR**, paste its address, its setup link or an invitation. A CYFR on this computer is at `http://localhost:4000`. One on another computer has [a private link or an HTTPS address](#reaching-it-from-other-devices), such as `cyfr.example.com`.
 
-If it says **Waiting to be let in**, that CYFR knows you, but not this computer yet. Press **Confirm with your passkey**: your browser opens your account's page, which shows the same code. The CYFR opens in the app once you have confirmed there.
+If it says that your CYFR **asks for your passkey**, that CYFR knows you, but not this computer yet. Press **Let this computer in**: your browser opens your account's page, which shows the same code. The CYFR opens in the app once you have confirmed there.
 
 The name of your CYFR is at the top left. Press it to go to another of your CYFRs, or to add one.
 
