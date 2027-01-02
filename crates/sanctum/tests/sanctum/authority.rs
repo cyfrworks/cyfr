@@ -925,11 +925,11 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         ("invitation.create", "person home write external kernel"),
         ("invitation.revoke", "person home write external reduces"),
         ("pairing.expect", "person athanor write external kernel"),
+        ("pairing.expected", "person athanor read external"),
         (
             "pairing.remove",
             "person athanor write external fresh reduces",
         ),
-        ("pairing.expected", "person athanor read external"),
         (
             "session.end",
             "person athanor write external kernel reduces",

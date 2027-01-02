@@ -202,14 +202,6 @@ fn closes(why: &Refusal) -> Close {
     }
 }
 
-/// Whether the home speaks anything that a device does which reads as far as
-/// `reads`. One it has nothing in common with is told so as its channel closes.
-fn speaks_with(reads: u64) -> Result<(), Over> {
-    came::spoken(reads)
-        .map(drop)
-        .map_err(|_| Some(Close::TooOld))
-}
-
 /// `rejection` as the members an answer's error has.
 fn error_of(rejection: &GateRejection) -> json::Members {
     let written = serde_json::to_string(rejection).unwrap_or_default();
@@ -310,16 +302,29 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         }
     }
 
-    /// The next message of the device's within that time, read as one.
-    async fn hears_within(&mut self, within: Instant) -> Result<FromDevice, Over> {
+    /// The next message of the device's within that time, as `reads` takes it.
+    async fn hears_as(
+        &mut self,
+        within: Instant,
+        reads: impl Fn(&Value) -> Result<FromDevice, Close>,
+    ) -> Result<FromDevice, Over> {
         loop {
             match self.heard_within(within).await? {
-                Incoming::Text(text) => return read(&text).ok_or(Some(Close::Malformed)),
+                Incoming::Text(text) => {
+                    let said = json::read(text.as_bytes()).map_err(|_| Close::Malformed);
+                    return said.and_then(|said| reads(&said)).map_err(Some);
+                }
                 Incoming::Ping(ping) => self.pongs(&ping).await?,
                 Incoming::Pong => {}
                 Incoming::Close => return Err(None),
             }
         }
+    }
+
+    /// The next message of a device that has said how far it reads.
+    async fn hears_within(&mut self, within: Instant) -> Result<FromDevice, Over> {
+        let reads = |said: &Value| FromDevice::read(said).map_err(|_| Close::Malformed);
+        self.hears_as(within, reads).await
     }
 
     /// What a device answers that was asked to sign for `home`. One that
@@ -356,9 +361,8 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         let within = Instant::now() + UNPROVEN_WITHIN;
         loop {
             let (origin, ingress) = (self.at.origin.clone(), self.at.ingress);
-            match self.hears_within(within).await? {
+            match self.hears_as(within, FromDevice::opens).await? {
                 FromDevice::Hello(hello) => {
-                    speaks_with(hello.reads)?;
                     let asking = match self.devices().hello(&origin, ingress, *hello) {
                         Ok(asking) => asking,
                         Err(why) => return Err(self.refuses(&why).await),
@@ -375,7 +379,6 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                     certificate,
                     reads,
                 } => {
-                    speaks_with(reads)?;
                     let (devices, by) = (self.devices(), (&client_id, reads));
                     let asked = devices.connect(&origin, ingress, by, *certificate);
                     return self.proves(asked.await).await;
@@ -383,7 +386,6 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                 FromDevice::Renew {
                     client_id, reads, ..
                 } => {
-                    speaks_with(reads)?;
                     let (devices, by) = (self.devices(), (&client_id, reads));
                     return self.proves(devices.renew(&origin, ingress, by).await).await;
                 }
@@ -639,7 +641,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                         ) if client_id != own => return Some(Close::Unproven),
                         Some(
                             FromDevice::Renew { reads, .. } | FromDevice::Connect { reads, .. },
-                        ) if speaks_with(reads).is_err() => return Some(Close::TooOld),
+                        ) if came::spoken(reads).is_err() => return Some(Close::TooOld),
                         Some(FromDevice::Renew { reads, .. }) => {
                             devices.again(&caller, None, reads).await
                         }

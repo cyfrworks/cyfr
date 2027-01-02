@@ -7,9 +7,11 @@
 use prima::device::shown_code;
 use prima::device::wire::Admission;
 use prima::identity::sign_in::{LIFETIME_MS, PasskeyAnswer, Purpose, Request};
+use prima::task::Canceller;
 use sanctum::ops::{DecisionHandlers, DecisionList};
 use sanctum::testing::carol;
 use sanctum::{Greeted, LetIn, Waits};
+use tokio::task::JoinHandle;
 
 use super::door::home_of_three;
 use super::sessions::{ATTEMPT, NO_LONGER, device_of, home_of_both};
@@ -29,6 +31,33 @@ impl Home {
         let devices = self.sanctum.devices();
         let why = devices.confirmed(waits, &answer).await.err()?;
         Some(why.reason.as_str().to_owned())
+    }
+
+    /// Begins `says`, and waits until the home has asked the directory of an account for
+    /// it. What it answers comes once the first of these is cancelled.
+    async fn reads_for<T: Send + 'static>(
+        &self,
+        says: impl Future<Output = T> + Send + 'static,
+    ) -> (Canceller, JoinHandle<T>) {
+        let arrives = self.directory.slow();
+        self.directory.asked();
+        let said = tokio::spawn(says);
+        while self.directory.asked().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        (arrives, said)
+    }
+
+    /// The same of `answer`, which the device that `waits` says.
+    async fn says_answer(
+        &self,
+        waits: &Waits,
+        answer: &PasskeyAnswer,
+    ) -> (Canceller, JoinHandle<Result<LetIn, Refusal>>) {
+        let devices = self.sanctum.devices();
+        let (waits, answer) = (waits.clone(), answer.clone());
+        self.reads_for(async move { devices.confirmed(&waits, &answer).await })
+            .await
     }
 
     /// The open cards that `caller` is only told something by.
@@ -311,6 +340,120 @@ async fn a_passkey_that_is_taken_off_lets_nothing_in_before_or_after() {
         let told = home.waits(&alice).await.message;
         assert_eq!(told == NO_LONGER, answers_first);
     }
+}
+
+/// Said twice at once, an answer lets in once.
+#[tokio::test]
+async fn an_answer_that_is_said_twice_at_once_lets_in_once() {
+    let home = home();
+    home.alice().await;
+    let waits = home.waits(&alice()).await;
+    let signed = alice().passkey_answers(&home.asked(&waits).await);
+    let (first, by_first) = home.says_answer(&waits, &signed).await;
+    let (second, by_second) = home.says_answer(&waits, &signed).await;
+    first.cancel();
+    drop(by_first.await.unwrap().unwrap());
+    second.cancel();
+    let refused = by_second.await.unwrap().err().unwrap();
+    assert_eq!(refused.reason.as_str(), "let_in_over");
+}
+
+/// Whoever is kept out while the home reads the account they signed with brings no
+/// device in by that, then or once they are let in again.
+#[tokio::test]
+async fn whoever_is_kept_out_as_their_account_is_read_brings_no_device_in() {
+    let home = home_of_both();
+    let me = home.alice().await;
+    drop(home.bob_comes(&me).await);
+    let waits = home.waits(&bob()).await;
+    let signed = bob().passkey_answers(&home.asked(&waits).await);
+    let (arrives, said) = home.says_answer(&waits, &signed).await;
+    super::door::keeps_out(&home, &me, &bob()).await;
+    arrives.cancel();
+    let refused = said.await.unwrap().err().unwrap();
+    assert_eq!(refused.reason.as_str(), "removed");
+    super::door::lets_back(&home, &me, &bob()).await;
+    let refused = home.refused(&waits, signed).await;
+    assert_eq!(refused.as_deref(), Some("let_in_over"));
+}
+
+/// A passkey that the home learns is gone while it reads the account for an answer of
+/// that passkey lets nothing in: what it reads for the answer is older by then. Nor
+/// does one that the account lists again.
+#[tokio::test]
+async fn a_passkey_that_is_taken_off_as_its_account_is_read_lets_nothing_in() {
+    let alice = alice();
+    for (log, why) in [
+        (alice.without_its_passkey(), "signature_refused"),
+        (alice.with_its_passkey_again(), "let_in_over"),
+    ] {
+        let home = home();
+        home.alice().await;
+        let waits = home.waits(&alice).await;
+        let signed = alice.passkey_answers(&home.asked(&waits).await);
+        let (arrives, said) = home.says_answer(&waits, &signed).await;
+        home.directory.serve(&alice.identifier, log);
+        testing::follow_all(&home.sanctum).await;
+        arrives.cancel();
+        let refused = said.await.unwrap().err().unwrap();
+        assert_eq!(refused.reason.as_str(), why);
+        let told = home.waits(&alice).await.message;
+        assert_ne!(told, NO_LONGER, "it was never let in");
+    }
+}
+
+/// A device that its person removes while the home reads their account is out: as it
+/// says hello, as it renews its certificate, and where they signed for the setup token
+/// it brought, which stays unspent.
+#[tokio::test]
+async fn a_device_that_is_removed_as_its_account_is_read_is_out() {
+    let home = home();
+    let me = home.alice().await;
+    let alice = alice();
+    let devices = || home.sanctum.devices();
+
+    let let_in = home.lets_device_in(&alice).await;
+    let hello = alice.device_hello("Laptop", None);
+    let asking = devices().hello(ORIGIN, Ingress::Loopback, hello).unwrap();
+    let answer = alice.device_answers(asking.request(), None);
+    let it = devices();
+    let (arrives, greeted) = home
+        .reads_for(async move { it.answer(asking, &answer).await })
+        .await;
+    home.removes_device(&me, &alice).await;
+    arrives.cancel();
+    let Ok(Greeted::Waits(waits)) = greeted.await.unwrap() else {
+        panic!("it was removed meanwhile")
+    };
+    assert_eq!(waits.message, NO_LONGER);
+
+    drop(home.lets_device_in(&alice).await);
+    let by = (&let_in.standing.client_id, prima::device::came::READS);
+    let proving = devices().renew(ORIGIN, Ingress::Loopback, by).await;
+    let proving = proving.unwrap();
+    let proof = alice.device_proves(proving.challenge());
+    let it = devices();
+    let (arrives, renewed) = home
+        .reads_for(async move { it.proven(proving, &proof).await })
+        .await;
+    home.removes_device(&me, &alice).await;
+    arrives.cancel();
+    let refused = renewed.await.unwrap().err().unwrap();
+    assert_eq!(refused.reason.as_str(), "device_not_let_in");
+
+    drop(home.lets_device_in(&alice).await);
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let setup = || Some(Admission::Setup(Secret::new(token.expose_secret().clone())));
+    let Ok(Greeted::Waits(waits)) = home.says_hello(&alice, ORIGIN, setup()).await else {
+        panic!("it is asked for her passkey")
+    };
+    let signed = alice.passkey_answers(&home.asked(&waits).await);
+    let (arrives, said) = home.says_answer(&waits, &signed).await;
+    home.removes_device(&me, &alice).await;
+    arrives.cancel();
+    let refused = said.await.unwrap().err().unwrap();
+    assert_eq!(refused.reason.as_str(), "let_in_over");
+    drop(home.brings(&alice, ORIGIN, setup()).await.unwrap());
 }
 
 /// What a device brought is used once, as it is let in and no sooner: an invitation

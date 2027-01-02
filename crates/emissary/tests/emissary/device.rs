@@ -513,6 +513,41 @@ async fn a_device_that_waits_is_let_in_on_any_channel_by_the_last_it_asked() {
     }
 }
 
+/// An app that is too old for the home is told so, whatever else its channel's first
+/// message says and whether it is known here or comes to join: told anything else it
+/// would come again and again.
+#[tokio::test]
+async fn an_app_that_is_too_old_hears_that_before_anything_else() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    house.invites(&cookie).await;
+    let openings = vectors("device").section("openings").as_array().unwrap();
+    for (peers, opening) in (2..).zip(openings) {
+        let here = Device::opens(&house, bob()).await;
+        let joins = Device::opens_through(&house, bob(), peer(peers)).await;
+        for mut device in [here, joins] {
+            device.socket.says(&opening["message"]).await;
+            let name = &opening["name"];
+            let close = match (
+                opening.get("close"),
+                text(opening.get("opens").unwrap_or(name)),
+            ) {
+                (Some(close), _) => Close::ALL.into_iter().find(|it| it.name() == text(close)),
+                (None, "hello") => None,
+                // By no certificate does anybody connect whom the home does not know.
+                (None, _) => Some(Close::Unproven),
+            };
+            match close {
+                Some(close) => assert_eq!(device.closes().await, close.code(), "{name}"),
+                None => assert!(
+                    matches!(device.hears().await, FromHome::SignInRequest(_)),
+                    "{name}"
+                ),
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_channel_lets_in_nobody_the_home_does_not_and_reads_no_cookie() {
     let house = House::new();
