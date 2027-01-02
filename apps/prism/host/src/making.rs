@@ -1179,7 +1179,7 @@ impl Making {
 
     /// *Continue*: whoever comes back goes on with it.
     pub fn continues(&mut self, draw: &dyn Draw, now: Now) -> Vec<Act> {
-        let is_held = self.again.is_some();
+        let is_held = self.again.is_some_and(|at| now.steady < at);
         let Some(going) = self.going().filter(|it| it.rests()) else {
             return Vec::new();
         };
