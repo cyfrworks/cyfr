@@ -38,9 +38,9 @@
 #                mode keep out every user but cyfrd's and the link's, which
 #                root on the host is not kept from
 #   provisional  while no person is set up, a new installation is let
-#                through and served /setup, its live socket opens, and the
-#                ready path, which exists, and a path that does not answer
-#                the same 403
+#                through and served /login, which says where accounts live, and
+#                its live socket opens; /setup and the ready path, which exist,
+#                and a path that does not answer the same 403
 #   setup        the first person sets the home up with the setup link's
 #                token: the provisional installation's live socket ends, its
 #                next request is not served, and cyfrd answers that peer 403
@@ -60,7 +60,7 @@
 #                its live socket is ended, though nothing is asked on it, and the
 #                connection it holds and a new one are answered 403, as a
 #                stranger's are; its device, which says hello, is told that it
-#                was removed, where, and how it comes back; and the tunnel is cut
+#                is no longer let in, and how it comes back; and the tunnel is cut
 #                within a minute or so, and opens again as far as that hello
 #   back         on each computer: its person lets it back in there, and the device
 #                stands as it says hello by the same installation, with no
@@ -84,10 +84,13 @@
 #                do: a direct path opens between the two houses, and a
 #                connection by it goes on while the relay is gone
 #   replaced     alice replaces everything of her account: what her computer had
-#                open ends, the key that it had is refused, and by the one it
-#                has since it says
+#                open ends, and it is told that it is no longer let in. It says
 #                hello at the same installation, with no door open, and comes in
 #                by her new passkey
+#   returned     by a setup link that is made anew (cyfr setup-link), which the
+#                link is open to though two people are there, somebody whose
+#                account is new comes in from the other house and administers the
+#                home; once it is used the link is closed again
 #   kept         once the stand-in's map offers a second region, which a
 #                start that chooses its region takes and whose node the
 #                link would then name, the link service started again, and
@@ -143,7 +146,7 @@ READY=/api/health/ready
 # of the first person, alice, whose computer is the far one, and of bob, whose
 # is the near one.
 HOSTPORT="" HOME_KEY="" TOKEN="" BOB=""
-DIR_PID="" DIR_PORT="" GATEWAY="" HOUSES="" STREET="" RELAY="" SETUP_TOKEN=""
+DIR_PID="" DIR_PORT="" GATEWAY="" HOUSES="" STREET="" RELAY="" SETUP_TOKEN="" AGAIN_TOKEN=""
 # How the routers give ports to what goes out (router.go).
 PORTS=anew
 
@@ -160,7 +163,7 @@ for secret in sys.argv[1:]:
         text = text.replace(secret, "<redacted>")
 lines = [line for line in text.splitlines(True) if not any(ch in line for ch in "█▀▄")]
 sys.stdout.write("".join(lines))
-' "${TOKEN:-}" "${BOB:-}" "${SETUP_TOKEN:-}"
+' "${TOKEN:-}" "${BOB:-}" "${SETUP_TOKEN:-}" "${AGAIN_TOKEN:-}"
 }
 
 step() { echo; echo "==> $*"; }
@@ -618,12 +621,12 @@ out="$(docker run --rm --name "$OTHER" --network none --user "$other_uid:$other_
 [ "$status" = 3 ] || fail "a container of user $other_uid with the socket's volume mounted was not refused for permission (exit $status): $out"
 ok "a container of user $other_uid, not 10001/10003, with the socket's volume mounted: $out"
 
-step "provisional: while no person is set up, a new installation is served the setup surface and /device/websocket alone"
+step "provisional: while no person is set up, a new installation is served /login and /device/websocket alone"
 P="$(new_key "$FAR" provisional)"
 ask "$FAR" provisional name=provisional
-status="$(through_socket /setup "$P")" || fail "the tunnel listener's socket did not answer: $status"
-served "$status" || fail "cyfrd answered the provisional key's GET /setup $status"
-ok "cyfrd answers the provisional key's GET /setup $status on its socket"
+status="$(through_socket /login "$P")" || fail "the tunnel listener's socket did not answer: $status"
+served "$status" || fail "cyfrd answered the provisional key's GET /login $status"
+ok "cyfrd answers the provisional key's GET /login $status on its socket"
 
 step "names: the link tells whoever is let in where the relay sees it, and no address of its own networks"
 # Any key is let in while no person is set up, this one and no other step's.
@@ -639,9 +642,9 @@ TOKEN="$(json "$out" cookie)"
 [ -n "$PERSON" ] && [ -n "$TOKEN" ] || fail "setup made no person and session"
 ok "the first person $PERSON is set up under the setup token, with a session of theirs"
 ask "$FAR" ended name=provisional
-status="$(through_socket /setup "$P")" || fail "the tunnel listener's socket did not answer: $status"
-[ "$status" = 403 ] || fail "cyfrd answered the once provisional key's GET /setup $status after setup, not 403"
-ok "cyfrd answers the once provisional key's GET /setup 403 on its socket"
+status="$(through_socket /login "$P")" || fail "the tunnel listener's socket did not answer: $status"
+[ "$status" = 403 ] || fail "cyfrd answered the once provisional key's GET /login $status after setup, not 403"
+ok "cyfrd answers the once provisional key's GET /login 403 on its socket"
 
 step "unlisted: an installation on no list gets no connection"
 U="$(new_key "$FAR" unlisted)"
@@ -672,7 +675,7 @@ while read -r who at where; do
   ok "$who removed the device via pairing.remove"
   ask "$at" removed "name=$who"
   theirs "$at" "$who" told
-  ok "$who's device says hello and is told that it was removed, and how it comes back"
+  ok "$who's device says hello and is told that it is no longer let in, and how it comes back"
   status="$(through_socket "$READY" "$L")" || fail "the tunnel listener's socket did not answer: $status"
   [ "$status" = 403 ] || fail "cyfrd answered the removed key $status, not 403"
   ok "cyfrd answers the removed key 403 on its socket"
@@ -781,17 +784,32 @@ replaces() {
   its_own "$2" "$1"
   out="$(person replace "who=$1" "stand_in=http://127.0.0.1:$DIR_PORT" "computer.container=$2" "computer.installation=$1" \
     "computer.key=$(cat "$WORK/$1.key")" "computer.origin=http://$HOSTPORT" "computer.home_key=$HOME_KEY")" || fail "$1 did not replace everything"
-  ok "$1 replaced everything of their account, and their computer's old key is refused"
-  ask "$2" removed "name=$1"
-  out="$(person anew "who=$1" "computer.container=$2" "computer.installation=$1" \
-    "computer.key=$(cat "$WORK/$1.key")" "computer.origin=http://$HOSTPORT" "computer.home_key=$HOME_KEY")" || fail "$1's computer does not come in by its new key"
   [ -n "$(json "$out" device)" ] || fail "$1's computer answered $out"
-  ok "$1's computer is let in by its new key, with $1's new passkey, and nobody had to open the door"
+  ok "$1 replaced everything of their account, and their computer is told that it is no longer let in"
+  ask "$2" removed "name=$1"
+  theirs "$2" "$1" back
+  ok "$1's computer is let back in by $1's new passkey, and nobody had to open the door"
   ask "$2" reaches "name=$1" within=30
 }
 
 step "replaced: alice replaced everything of her account, and her only computer keeps its place at the link"
 replaces alice "$FAR"
+
+step "returned: a setup link lets somebody new in by the private link, where people are there already"
+R="$(new_key "$FAR" carol)"
+ask "$FAR" unlisted name=carol
+cyfr_cli setup-link --yes </dev/null >"$WORK/setup-again.log" 2>&1 || fail "cyfr setup-link failed: $(grep -v -e 'cyfr://' -e '/setup#' "$WORK/setup-again.log" | tail -n 20)"
+AGAIN_TOKEN="$(sed -nE 's|.*/setup#([0-9a-f]{64}).*|\1|p' "$WORK/setup-again.log" | tail -1)"
+[ -n "$AGAIN_TOKEN" ] || fail "cyfr setup-link printed no setup link"
+await "cyfrd to hold a link again after cyfr setup-link" 90 link_held
+out="$(person returns who=carol "directory=http://dir.test:$DIR_PORT" "stand_in=http://127.0.0.1:$DIR_PORT" "setup_token=$AGAIN_TOKEN" \
+  "computer.container=$FAR" "computer.installation=carol" "computer.key=$R" "computer.origin=http://$HOSTPORT" "computer.home_key=$HOME_KEY")" || fail "carol does not come in by the setup link"
+[ -n "$(json "$out" device)" ] || fail "carol's computer answered $out"
+ok "carol's computer, which was on no list, came by the private link with the setup link, and she administers the CYFR"
+its_own "$FAR" carol
+status="$(through_socket /login "$U")" || fail "the tunnel listener's socket did not answer: $status"
+[ "$status" = 403 ] || fail "cyfrd answered an unlisted key $status once the setup link was used, not 403"
+ok "once it is used, nobody else comes by it"
 
 step "kept: with a second region on offer, the link service started again, then made again, keeps its region and its link"
 : >"$WORK/relay/next"

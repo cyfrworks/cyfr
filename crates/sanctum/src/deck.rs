@@ -51,7 +51,7 @@ use crate::handlers::BINDING;
 use crate::instead;
 use crate::ops::SystemBroaden;
 use crate::ops::system::{self, AnsweredOn, AnsweredOnKind as On, SystemSettleArgs, Verdict};
-use crate::people::{Belief, RETURN_PATH};
+use crate::people::{self, Belief, RETURN_PATH, signs_for};
 use crate::ports::{BegunBy, Credentials, OfTheCrew};
 use crate::rows::{
     AnswerRow, AthanorRow, CardEvent, CardKind, CardRow, CardState, Carried, EntryRow, Kept,
@@ -933,6 +933,7 @@ pub(crate) fn news(
         kept_from: None,
         put_away: Vec::new(),
         answered_on: None,
+        signed_by: None,
     })
 }
 
@@ -1639,11 +1640,12 @@ fn is_confirmed(
     let stood = defining.stood.or(replacing.stood);
     let stood = stood.or(through.stood).or(lending.stood);
     if let Some(mut row) = named {
-        // A signature is good for a while, and for what its card said. One
-        // that was not used in it, or that was given for a thing that stands
-        // otherwise by now, lets nothing on: its person is asked anew.
+        // A signature is good for a while, for what its card said and for as long as
+        // its key signs for them. One that was not used in it, that was given for a
+        // thing that stands otherwise by now, or whose key is gone lets nothing on:
+        // its person is asked anew.
         if is_signed(&row, now) {
-            if row.stood == stood {
+            if row.stood == stood && is_signed_still(&rows, &row, found.person).map_err(read)? {
                 return Ok(());
             }
             lapse(&rows, &mut row).map_err(read)?;
@@ -1757,6 +1759,7 @@ fn is_confirmed(
         kept_from: None,
         put_away: Vec::new(),
         answered_on: None,
+        signed_by: None,
     };
     raise(&rows, &mut row).map_err(read)?;
     Err(GateRejection::confirm(card))
@@ -1931,6 +1934,15 @@ pub(crate) fn undefines(
     Ok(())
 }
 
+/// Whether the key that signed `row` for `person`, if one did, signs for them still. What
+/// it said yes to is not done by it once it is gone.
+fn is_signed_still(rows: &Rows<'_, '_>, row: &CardRow, person: PersonId) -> Kept<bool> {
+    match &row.signed_by {
+        Some(signer) => signs_for(rows, person, signer),
+        None => Ok(row.verdict != Some(Verdict::Sign)),
+    }
+}
+
 /// Uses up the signature `admission` was repeated with: the card its
 /// person signed for this very call, which nothing has used.
 pub(crate) fn confirmed<'x>(
@@ -1947,7 +1959,7 @@ pub(crate) fn confirmed<'x>(
     if row.state == CardState::Spent {
         return Err(USED);
     }
-    if !is_signed(&row, now) {
+    if !is_signed(&row, now) || !is_signed_still(&rows, &row, found.person)? {
         return Err(NOT_SIGNED);
     }
     // What it said may be so no more since the call was let in.
@@ -3575,6 +3587,7 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
         kept_from: None,
         put_away: Vec::new(),
         answered_on: None,
+        signed_by: None,
     };
     if asker_is_over(&row) {
         forget_passing(&mut row)?;
@@ -3631,6 +3644,8 @@ pub(crate) struct Settlement {
     pub(crate) card: CardId,
     pub(crate) revision: u64,
     pub(crate) verdict: Verdict,
+    /// The key that signed it, which was verified.
+    pub(crate) signed_by: Option<Digest>,
 }
 
 impl Settlement {
@@ -3639,6 +3654,7 @@ impl Settlement {
             card: args.card,
             revision: args.revision,
             verdict: args.verdict,
+            signed_by: None,
         }
     }
 }
@@ -3840,6 +3856,10 @@ pub(crate) fn settle(
     row.state = CardState::Settled;
     row.verdict = Some(settlement.verdict);
     row.answered_on = answered_on(&rows, found)?;
+    row.signed_by = settlement.signed_by;
+    if !is_signed_still(&rows, &row, found.person)? {
+        return Ok(Err(people::REFUSED));
+    }
     match settlement.verdict {
         Verdict::AllowOnce if row.asker.starts_with(TURN) => {
             row.deadline = Some(now + TURN_USE_MS);

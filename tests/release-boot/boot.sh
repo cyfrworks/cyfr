@@ -33,11 +33,11 @@
 #             were given; so does whom the door allows, and nobody else; each
 #             athanor is filled with the reagents that ship.
 #   devices   a person's devices over the channel they speak
-#             (tests/browser/device.mjs): one whose person has a session here
-#             waits until they answer it there; it signs for a change they asked
-#             for, by the card's reference, and no other key does; one they
-#             refuse, and one they remove, is let in no more until they sign for
-#             it.
+#             (tests/browser/device.mjs): it waits until its person's passkey
+#             lets it in there, and gets nothing meanwhile; it signs for a change
+#             they asked for, by the card's reference, and no other key does;
+#             once they remove it, it is let in no more until they sign for it,
+#             and by nobody else's passkey.
 #   refuses   a home is not opened, exit 78 and by the reason's name, for a
 #             description with a member it does not have, for a folder others
 #             may read, while a restore was begun and is not declared, and by a
@@ -144,7 +144,7 @@ cell_new "$CELL"
 SEEDED="$WORK/seeded"
 cell_new "$SEEDED"
 seeded="$(cell_seed "$SEEDED" '{
-  "administrator": "alice", "people": ["bob", "carol"], "allowed": ["dave", "frank"],
+  "administrator": "alice", "people": ["bob", "carol"], "allowed": ["dave"],
   "shared_threads": [{"title": "Plans", "by": "alice", "with": ["bob"]}], "pairs": [["bob", "carol"]]
 }')"
 [ -n "$seeded" ] || fail "no home was written"
@@ -334,11 +334,9 @@ say "each athanor is filled with the shipped reagents"
 # --- devices ---------------------------------------------------------------
 
 step "a person's devices, over their own channel"
-session[frank]="$(field "$(asks "$SEEDED" person frank)" token)"
-LOG_SECRETS+=("${session[frank]}")
-CELL_ACCOUNTS="$(cell_accounts_file "$SEEDED")" node "$ROOT/tests/release-boot/devices.mjs" "$SEEDED" dave frank <<<"${session[dave]} ${session[frank]}" ||
+CELL_ACCOUNTS="$(cell_accounts_file "$SEEDED")" node "$ROOT/tests/release-boot/devices.mjs" "$SEEDED" dave bob <<<"${session[dave]}" ||
   fail "a device is not let in, does not sign, or is not kept out, as its person says"
-say "one their person refuses is kept out until they sign for it; one they admit waits for them, signs for what they and it ask for, is let in no more once it is removed, and is once they sign for it"
+say "it waits for its person, signs for what they and it ask for, is let in no more once it is removed, and is once they, and nobody else, sign for it"
 stops "$SEEDED"
 for kept in keyring.json floor; do [ -s "$SEEDED/teller/$kept" ] || fail "the teller made no $kept of its own"; done
 say "the teller made its own keys and its own floor"

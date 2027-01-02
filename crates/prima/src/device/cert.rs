@@ -36,11 +36,11 @@ const FIELDS: [&str; 10] = [
 /// What a certificate says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Terms {
-    /// The device's key, as its account's log names it.
+    /// The device's key.
     pub kid: Digest,
     /// What the home calls the device.
     pub client_id: Id,
-    /// The account the key is of.
+    /// The account of the device's person.
     pub identifier: Identifier,
     /// The last entry of the account's log as the home had read it.
     pub head: Digest,

@@ -88,8 +88,8 @@ fn has(folder: &Path, person: PersonId, many: u32) {
         ),
         (
             "sanctum_devices",
-            "device_kid, person_id, name, state, at",
-            format!("'d{athanor}' || i, '{person}', '', 'removed', 0"),
+            "device_kid, device_key, person_id, name, signing_kid, state, at, here_at",
+            format!("'d{athanor}' || i, '', '{person}', '', '', 'removed', 0, 0"),
         ),
         (
             "sanctum_standings",

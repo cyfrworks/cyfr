@@ -280,7 +280,7 @@ async fn called(names: &[&str]) -> (Home, Caller, Vec<PersonId>) {
         let person = testing::neighbour(&home.sanctum, number).await;
         testing::comes(&home.sanctum, person).await;
         home.directory
-            .names(&format!("neighbour-{number}.dir.test"), name);
+            .names(&testing::neighbours_account(number), name);
         others.push(person);
     }
     testing::reads_names(&home.sanctum).await;
@@ -329,7 +329,7 @@ async fn a_card_names_everybody_who_reads_what_is_said() {
             named.contains("You") && !read_by.contains("more"),
             "{read_by}"
         );
-        for account in ["did:", "per_", "usr_", ".dir.test"] {
+        for account in ["did:", "per_", "usr_"] {
             assert!(!read_by.contains(account), "{read_by}");
         }
         shown.push((under(&card, "In"), read_by));
@@ -468,7 +468,7 @@ async fn a_chat_is_told_who_reads_what_was_begun_from_it() {
         let named = if begun_there { "You, @ann, @bea" } else { "" };
         assert_eq!(under(&told, "Read by"), named);
         let all = serde_json::to_string(&told.facts).unwrap();
-        for hidden in ["per_", "usr_", ".dir.test"] {
+        for hidden in ["per_", "usr_"] {
             assert!(!all.contains(hidden), "{all}");
         }
     }

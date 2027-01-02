@@ -208,6 +208,7 @@ impl Answering {
 async fn answered(depleted: bool, left: bool) -> BTreeSet<Cell> {
     let at_home = Answering::new().await;
     let (home, account) = (&at_home.home, alice());
+    drop(home.lets_device_in(&account).await);
 
     // Each is raised while there is room: a card takes room to ask.
     let mut cards = Vec::new();

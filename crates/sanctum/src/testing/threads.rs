@@ -540,6 +540,11 @@ pub async fn revision(sanctum: &Sanctum, account: &str) -> u64 {
     read.await.expect("the home's people are read")
 }
 
+/// The account of `neighbour`'s `number`.
+pub fn neighbours_account(number: u64) -> String {
+    format!("per_{number:064x}")
+}
+
 /// Someone the home lets in, with an athanor of their own, who never signed
 /// in: what the door's rows come to, without the door. Each `number` is
 /// another person.
@@ -550,7 +555,7 @@ pub async fn neighbour(sanctum: &Sanctum, number: u64) -> PersonId {
         let rows = core.rows_mut(tx);
         rows.add_person(&PersonRow {
             id,
-            account: format!("neighbour-{number}.dir.test"),
+            account: neighbours_account(number),
             administrator: false,
             admitted: true,
             rev: 1,

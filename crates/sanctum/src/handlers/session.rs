@@ -18,7 +18,7 @@ use prima::{Class, OpDecl, Operation, PersonId, Reason, Refusal, ScopeId, Seq, S
 
 use crate::called::quoted;
 use crate::cards::{Also, Arguments, Called, Says};
-use crate::devices::{begins, locks, may_ask, proves};
+use crate::devices::{begins, locks, proves};
 use crate::gate::malformed;
 use crate::ops::session::{Device, DeviceState as State, Others, Session, SessionChangesSubject};
 use crate::ops::{
@@ -27,7 +27,7 @@ use crate::ops::{
     SessionRevokeOthersAnswer, SessionUnlock, SessionUnlockAnswer, SessionWhose,
     SessionWhoseAnswer,
 };
-use crate::people::{SESSIONS, Sessions, end_session, end_sessions_where, held_of};
+use crate::people::{SESSIONS, Sessions, end_session, end_sessions_where};
 use crate::projection::{Picture, Telling, projects};
 use crate::rows::{DeviceState, Kept, SessionRow};
 use crate::tables::Rows;
@@ -75,38 +75,26 @@ fn said(answer: &Value) -> Result<SessionUnlockAnswer, Refusal> {
     serde_json::from_str(&json::write(answer)).map_err(|_| UNSAID)
 }
 
-/// The devices of `person` that are let in, are suspended or are out, with when
-/// each was last here: `now`, if it `is_here`. One that waits is asked about
-/// elsewhere.
+/// The devices of `person`, with when each was last here: `now`, if it `is_here`.
 fn listed(
     rows: &Rows<'_, '_>,
     person: PersonId,
     is_here: impl Fn(&Digest) -> bool,
     now: u64,
 ) -> Result<Vec<Device>, Refusal> {
-    let Some(of) = rows.person(person)? else {
-        return Ok(Vec::new());
-    };
-    let account = held_of(&of)?;
-    let mut devices = Vec::new();
-    for row in rows.devices_of(person)? {
-        let state = match row.state {
-            DeviceState::Waiting => continue,
+    let devices = rows.devices_of(person)?.into_iter().map(|row| Device {
+        at: row.at,
+        calls_itself: row.calls_itself,
+        device: row.kid.to_string(),
+        here_at: if is_here(&row.kid) { now } else { row.here_at },
+        name: row.name,
+        state: match row.state {
             DeviceState::Admitted => State::Admitted,
-            DeviceState::Removed if row.suspended => State::Suspended,
-            DeviceState::Removed if may_ask(rows, &account, &row)? => State::KeyGone,
+            DeviceState::Suspended => State::Suspended,
             DeviceState::Removed => State::Removed,
-        };
-        devices.push(Device {
-            at: row.at,
-            calls_itself: row.calls_itself,
-            device: row.kid.to_string(),
-            here_at: if is_here(&row.kid) { now } else { row.here_at },
-            name: row.name,
-            state,
-        });
-    }
-    Ok(devices)
+        },
+    });
+    Ok(devices.collect())
 }
 
 /// The sessions of `person` that go on, as `held` knows of each, the newest

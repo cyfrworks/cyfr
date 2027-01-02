@@ -113,10 +113,9 @@ operations:
       title: Who is signed in
 
   # The person's sessions that go on, the newest first, the last that one
-  # frame holds, and a page of their devices here: first those that are let in,
-  # or may be again, then those that were removed, each the newest first. A
-  # device that waits is in `pairing.waiting`. No part of a session's token is
-  # said.
+  # frame holds, and a page of their devices here: first those that are let in or
+  # suspended, then those that were removed, each the newest first. No part of a
+  # session's token is said.
   session.list:
     summary: Where you are signed in, and your devices here.
     effect: read
@@ -254,14 +253,12 @@ $defs:
       # itself something else since, that.
       name: { type: string, minLength: 1, maxLength: 64 }
       calls_itself: { type: string, minLength: 1, maxLength: 64 }
-      # Suspended is one that a restore put out, for which its person has not
-      # answered since: it waits where it came by until they let it back in
-      # there, with a passkey, or remove it. Key gone is one that is out
-      # and may ask to come back until they remove it: its own key, or the passkey that
-      # had let it in, was taken off their account and its key is listed still, or its
-      # computer's place at the CYFR's link is kept. Removed is every other that is out.
-      state: { type: string, enum: [admitted, key_gone, removed, suspended] }
-  # The id of the device's key, as the account's log names it.
+      # Suspended is one that a restore put out, until its person lets it back in
+      # there, with a passkey, or removes it. Removed is one that they removed, or
+      # whose passkey, the one that let it in, was taken off their account: they let it
+      # back in there the same way.
+      state: { type: string, enum: [admitted, removed, suspended] }
+  # The name of the device's key: the digest of its public half.
   DeviceKey: { type: string, minLength: 1, maxLength: 71 }
   Session:
     type: object

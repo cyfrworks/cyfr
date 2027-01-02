@@ -33,13 +33,16 @@ const control = "127.0.0.1:7000"
 // carries, the peer's tunnel key (apps/codex/internal/link).
 const peerHeader = "X-Cyfr-Link-Peer"
 
-// readyPath answers 200 to any caller cyfrd serves, and is outside
-// the setup surface a provisional peer is served.
+// readyPath answers 200 to any caller cyfrd serves, and is none of the
+// little that a provisional peer is served.
 const readyPath = "/api/health/ready"
 
-// livePath is the WebSocket liveSocket opens: the devices', which is in the
-// setup surface.
-const livePath = "/device/websocket"
+// loginPath says where accounts live, and livePath is the WebSocket liveSocket
+// opens, the devices'. A provisional peer is served both.
+const (
+	loginPath = "/login"
+	livePath  = "/device/websocket"
+)
 
 // holder is one computer with the CYFR application on it: each installation
 // a cyfr-dial of its own (app.go), under a key of its own, with what it holds
@@ -250,9 +253,9 @@ func (h *holder) againStep(q url.Values, say sayer) error {
 }
 
 // provisionalStep, while no person is set up: a connection of NAME's
-// opens, /setup is served, the ready path and a path that does not exist both
-// answer the one refusal, 403, and NAME's live socket opens and answers a
-// ping. The refusal is kept for the steps after setup.
+// opens, /login is served, which says where accounts live, and NAME's live
+// socket opens and answers a ping. /setup, the ready path and a path that does
+// not exist all answer the one refusal, 403. The refusal is kept for the steps after setup.
 func (h *holder) provisionalStep(q url.Values, say sayer) error {
 	name, p, err := h.named(q)
 	if err != nil {
@@ -262,19 +265,19 @@ func (h *holder) provisionalStep(q url.Values, say sayer) error {
 		return fmt.Errorf("%s was not let through: %v", name, err)
 	}
 	say("%s is let through: cyfr-dial answers its CONNECT 200", name)
-	setup, err := h.get(p.by, "/setup", 20*time.Second)
+	login, err := h.get(p.by, loginPath, 20*time.Second)
 	if err != nil {
-		return fmt.Errorf("%s's GET /setup was not answered: %v", name, err)
+		return fmt.Errorf("%s's GET %s was not answered: %v", name, loginPath, err)
 	}
-	if !setup.served() {
-		return fmt.Errorf("%s's GET /setup answered %v, not the setup page", name, setup)
+	if !login.served() {
+		return fmt.Errorf("%s's GET %s answered %v, not the sign-in page", name, loginPath, login)
 	}
-	say("%s: GET /setup answered %d", name, setup.status)
+	say("%s: GET %s answered %d", name, loginPath, login.status)
 	var nonce [6]byte
 	rand.Read(nonce[:])
 	absent := "/link-proof-absent-" + hex.EncodeToString(nonce[:])
 	var refusals []answer
-	for _, path := range []string{readyPath, absent} {
+	for _, path := range []string{absent, readyPath, "/setup"} {
 		a, err := h.get(p.by, path, 20*time.Second)
 		if err != nil {
 			return fmt.Errorf("%s's GET %s was not answered: %v", name, path, err)
@@ -283,12 +286,12 @@ func (h *holder) provisionalStep(q url.Values, say sayer) error {
 			return fmt.Errorf("%s's GET %s answered %v, not 403", name, path, a)
 		}
 		refusals = append(refusals, a)
-	}
-	if refusals[0] != refusals[1] {
-		return fmt.Errorf("the refusals differ, so they show a route: %s answered %v and %s %v", readyPath, refusals[0], absent, refusals[1])
+		if a != refusals[0] {
+			return fmt.Errorf("the refusals differ, so they show a route: %s answered %v and %s %v", absent, refusals[0], path, a)
+		}
 	}
 	h.refusal = refusals[0]
-	say("%s: GET %s, which exists, and GET %s, which does not, answered the same 403", name, readyPath, absent)
+	say("%s: GET %s and GET /setup, which exist, and GET %s, which does not, answered the same 403", name, readyPath, absent)
 	if err := h.liveSocket(p, nil); err != nil {
 		return fmt.Errorf("%s's live socket: %v", name, err)
 	}
@@ -331,14 +334,14 @@ func (h *holder) endedStep(q url.Values, say sayer) error {
 		return fmt.Errorf("%s's live socket is not closed in 20 s", name)
 	}
 	say("%s's live socket is closed", name)
-	next, err := h.get(p.by, "/setup", 10*time.Second)
+	next, err := h.get(p.by, loginPath, 10*time.Second)
 	switch {
 	case err != nil:
-		say("%s's next request, GET /setup, is not carried: %v", name, err)
+		say("%s's next request, GET %s, is not carried: %v", name, loginPath, err)
 	case next == h.refusal:
-		say("%s's next request, GET /setup, answered the tunnel listener's 403", name)
+		say("%s's next request, GET %s, answered the tunnel listener's 403", name, loginPath)
 	default:
-		return fmt.Errorf("%s's next request, GET /setup, answered %v", name, next)
+		return fmt.Errorf("%s's next request, GET %s, answered %v", name, loginPath, next)
 	}
 	return nil
 }

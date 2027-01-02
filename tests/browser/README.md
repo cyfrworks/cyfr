@@ -170,9 +170,8 @@ The publish proof alone goes on from there to the screens a home serves
 
 `device.mjs` makes its key in the proof's own process, and speaks
 `/device/websocket` frame by frame. A device that is not let in waits
-(`greetDevice`) until its person signs there that it is (`letsIn`) or refuses it
-where they are signed in (`refuseDevice`), and one that is let in signs a card it
-reads by its reference (`confirmCard`). Its log has every frame's type and each
+(`greetDevice`) until its person signs there that it is (`letsIn`), and one that is
+let in signs a card it reads by its reference (`confirmCard`). Its log has every frame's type and each
 close with its code, and no argument, signature or token.
 
 **Redaction.** `redact` replaces each secret it is given by `[secret]`, and the
