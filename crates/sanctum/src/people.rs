@@ -39,6 +39,7 @@ use tokio::time::timeout;
 
 use crate::Core;
 use crate::authority::StandingKind;
+use crate::clock::holds;
 use crate::deck;
 use crate::devices;
 use crate::entropy;
@@ -70,7 +71,8 @@ const SESSION_MS: u64 = 14 * 24 * 60 * 60 * 1_000;
 /// account's pages, which takes the place of the home's own.
 const BORROWED_MS: u64 = 4 * 60 * 60 * 1_000;
 const AWAY_MS: u64 = 10 * 60 * 1_000;
-/// How much of that is over before it is written anew.
+/// How much of that is over before it is written anew, and how far the home's clock may
+/// step back without an end to such a session.
 const SEEN_MS: u64 = 60 * 1_000;
 /// Where on a home what an account signed comes back to: the kernel's own
 /// page, which hands a sign-in or a confirmation on.
@@ -862,6 +864,20 @@ async fn closed(core: &Arc<Core>, account: &str) -> Result<(), Refusal> {
 /// `at_latest`.
 fn seen_at(now: u64, at_latest: u64) -> u64 {
     at_latest.min(now + AWAY_MS)
+}
+
+impl Session {
+    /// Whether it has no longer left at `now` than its page had it go on for. On a
+    /// computer that isn't its person's, where the clock was put back since, it is over
+    /// for good: it would go on for longer than was said.
+    fn keeps_time(&self, now: WallTime) -> bool {
+        let keeps =
+            self.at_latest.is_none() || holds(now.0, self.expires_at().0, AWAY_MS + SEEN_MS);
+        if !keeps {
+            self.going.over.cancel();
+        }
+        keeps
+    }
 }
 
 /// Has `session`, which goes on, go on until `until` in `tx`, where that is later.
@@ -1704,14 +1720,18 @@ impl People {
         });
         let row = found.await?;
         let going = self.core.sessions.of(row.id, WallTime(row.expires_at));
+        let session = Session {
+            id: row.id,
+            going: going.ok_or(NOBODY)?,
+            at_latest: row.at_latest.map(WallTime),
+        };
+        if !session.keeps_time(self.core.store.now()) {
+            return Err(NOBODY);
+        }
         Ok(PersonCaller {
             person: row.person,
             ingress,
-            session: Some(Session {
-                id: row.id,
-                going: going.ok_or(NOBODY)?,
-                at_latest: row.at_latest.map(WallTime),
-            }),
+            session: Some(session),
             device: None,
         })
     }
@@ -1723,8 +1743,8 @@ impl People {
             return Ok(());
         };
         let until = move |now| seen_at(now, at_latest.0);
-        let now = self.core.store.now().0;
-        if until(now) < session.expires_at().0 + SEEN_MS {
+        let now = self.core.store.now();
+        if !session.keeps_time(now) || until(now.0) < session.expires_at().0 + SEEN_MS {
             return Ok(());
         }
         let (core, id) = (self.core.clone(), session.id);
