@@ -23,7 +23,7 @@
 #      nothing after it touched, and a run whose object could not be
 #      removed keeps everything of its own after that object. Another
 #      directory named under a run prefix is not touched, since a run may
-#      keep its own on purpose.
+#      keep its own on purpose, until rule 5 finds it old.
 #   2. Old images. An image tagged cyfr-locus:in-<h> or cyfr:in-<h>
 #      (scripts/image.sh), or cyfr-install-screen:in-<h> (the
 #      install-screen proof's, tests/install-screen-proof/prepare.sh),
@@ -48,13 +48,15 @@
 #   4. Old run directories. A $JANITOR_TMP/cyfr-t.* run directory of the
 #      partition runner that is this user's, more than three days old, and
 #      whose runner-pid names no live process, goes.
-#   5. Old logs and scratch. Every entry of this user's directly in
-#      $JANITOR_TMP, a file or a directory, unchanged for seven days: the
-#      stages' logs (cyfr-stage.*), the proofs' evidence (cyfr-evidence.*)
-#      and whatever a check or its tools left in the TMPDIR
-#      scripts/heavy-check.sh gave them. A run directory (rule 4), an
-#      install-screen scratch directory (rule 1) and the record of the
-#      host's load and its previous file (rule 8) are not this rule's.
+#   5. Old logs and scratch. An entry of this user's directly in
+#      $JANITOR_TMP, a file or a directory, whose name a run or what it
+#      started gives (RUN_NAMES_PATTERN and RUN_NAMES_LEFT,
+#      scripts/lib/run-names.sh), and in which nothing changed for seven
+#      days: neither it nor anything below it. One whose inside cannot all
+#      be read stays. People keep their own things in that folder too, and
+#      whatever has another name is theirs, however old. A run directory
+#      (rule 4) and an install-screen scratch directory (rule 1) are not
+#      this rule's.
 #   6. Old records. Under each image's lock, the dead pids in <h>.uses go.
 #      No lock file is ever removed.
 #   7. Unpinned base images. The install-screen proof's cache of Ubuntu
@@ -77,13 +79,13 @@
 #      its name, replacing the file there, so the two files hold the last
 #      64 to 128 MiB of lines.
 #
-# A directory a rule has decided to remove goes with `rm -rf`; when that
-# fails and nothing is mounted at or below it, the folders in it of this
-# user's that their owner cannot read, write or enter (a Go test's
-# read-only pack parts, a module cache) are given those modes, folders
-# only and no symlink followed, and `rm -rf` runs once more. A mount
-# below it, of another filesystem or bound from this one, keeps its
-# modes. Nothing else widens what goes.
+# A directory a rule has decided to remove goes with `rm -rf`, unless
+# something is mounted at or below it, of another filesystem or bound from
+# this one: then nothing in it is touched, and the run fails and says so.
+# Where `rm -rf` fails, the folders in it of this user's that their owner
+# cannot read, write or enter (a Go test's read-only pack parts, a module
+# cache) are given those modes, folders only and no symlink followed, and
+# `rm -rf` runs once more. Nothing else widens what goes.
 #
 # It prints `removed <kind> <name>`, or `would remove <kind> <name>` with
 # --dry-run, which removes nothing, and `kept <kind> <name>: <reason>` for
@@ -99,9 +101,8 @@
 # HEAVY_CHECK_LOCK (default /tmp/cyfr-heavy-check.lock) names heavy-check's
 # lock, beside which the holder records lie; JANITOR_TMP (default the
 # folder scripts/lib/run-names.sh's run_names_root gives, /var/tmp/cyfr)
-# the folder of the runs' logs and scratch alone, since rule 5 sweeps
-# everything old of this user's in it; the image lock directory is the one
-# `scripts/image.sh --lock-dir` prints.
+# the folder of the runs' logs and scratch; the image lock directory is the
+# one `scripts/image.sh --lock-dir` prints.
 #
 # Every listing a rule reads (Docker's objects, the worktrees, the
 # directories) is checked before the rule uses it: one that fails is named
@@ -148,30 +149,33 @@ removed() { if $dry; then echo "would remove $1 $2"; else echo "removed $1 $2"; 
 kept() { echo "kept $1 $2: $3"; }
 failure() { echo "failed $1 $2: $3"; failed=1; }
 
-# remove_tree PATH: PATH gone, by `rm -rf`, and when that fails, PATH is
-# a directory and nothing is mounted at or below it, by `rm -rf` again
-# once this user's folders in it are open to this user to read, write and
-# enter (the header's paragraph on removal).
+# remove_tree KIND PATH: PATH gone, or a failure that says why it stands
+# (the header's paragraph on removal).
 remove_tree() {
+  if [ -d "$2" ] && [ ! -L "$2" ] && mount_below "$2"; then failure "$1" "$2" 'something is mounted in it, or that cannot be told'
+  elif $dry || forced_away "$2"; then removed "$1" "$2"
+  else failure "$1" "$2" 'rm -rf failed'
+  fi
+}
+forced_away() {
   rm -rf -- "$1" 2>/dev/null && return 0
   [ -d "$1" ] && [ ! -L "$1" ] || return 1
-  ! mount_below "$1" || return 1
   find "$1" -type d -user "$(id -u)" ! -perm -u=rwx -exec chmod u+rwx -- {} \; 2>/dev/null
   rm -rf -- "$1"
 }
 
 # mount_below PATH: 0 when a mount of this process's mount table lies at
-# or below PATH, or PATH cannot be resolved; mountinfo's fifth field is
+# or below PATH, or PATH cannot be resolved or the table read; mountinfo's fifth field is
 # the mount point, its space, tab, newline and backslash written in octal.
 # A bind mount from the same filesystem shares its device number, which
 # find -xdev therefore cannot tell apart.
 mount_below() {
-  local real target
-  real=$(realpath -e -- "$1") || return 0
+  local real table target
+  real=$(realpath -e -- "$1") && table=$(cat /proc/self/mountinfo) && [ -n "$table" ] || return 0
   while read -r _ _ _ _ target _; do
     printf -v target '%b' "$target"
     if [ "$target" = "$real" ] || [[ $target == "$real"/* ]]; then return 0; fi
-  done </proc/self/mountinfo
+  done <<<"$table"
   return 1
 }
 
@@ -298,10 +302,7 @@ while IFS= read -r -d '' dir; do
   [[ ${dir##*/} =~ $scratch_pattern ]] || continue
   [ -O "$dir" ] || continue
   directory_free "$dir" "${BASH_REMATCH[2]}" || continue
-  if $dry; then removed directory "$dir"
-  elif remove_tree "$dir"; then removed directory "$dir"
-  else failure directory "$dir" 'rm -rf failed'
-  fi
+  remove_tree directory "$dir"
 done <"$lists/scratch"
 
 # Rule 2. The tags the repository's worktrees produce today. Without the
@@ -353,6 +354,25 @@ live_uses() {
 }
 
 now=$(date +%s)
+# drop_image TAG SECONDS WORDS: TAG gone, without force, when no container in
+# any state uses it and it was created more than SECONDS ago, which WORDS say.
+# A lookup that fails says nothing of its containers: it stays, and the run fails.
+drop_image() {
+  local created used out
+  created=$(docker image inspect -f '{{.Created}}' "$1" 2>/dev/null) || return 0
+  created=$(date -d "$created" +%s 2>/dev/null) || created=
+  if ! used=$(docker ps -a --filter "ancestor=$1" --format '{{.ID}}' 2>&1); then
+    failure image "$1" "its containers could not be listed: $used"
+  elif [ -n "$used" ]; then
+    kept image "$1" 'a container uses it'
+  elif [ -z "$created" ] || [ $((now - created)) -le "$2" ]; then
+    kept image "$1" "it is younger than $3"
+  elif $dry || out=$(docker image rm "$1" 2>&1); then
+    removed image "$1"
+  else
+    failure image "$1" "$out"
+  fi
+}
 : >"$lists/images"
 if $worktrees; then
   listed images 'labelled images' docker image ls --filter label=works.cyfr.image-inputs --format '{{.Repository}}:{{.Tag}}'
@@ -365,22 +385,8 @@ while IFS= read -r tag; do
   if [ -n "${produced[$tag]+set}" ]; then kept image "$tag" 'a worktree produces it'; continue; fi
   if ! take_lock "$h"; then kept image "$tag" 'its lock stayed held for two hours'; continue; fi
   uses=$(live_uses "$h" | tr '\n' ' ')
-  created=$(docker image inspect -f '{{.Created}}' "$tag" 2>/dev/null) || created=
-  created=$(date -d "$created" +%s 2>/dev/null) || created=
-  if ! docker image inspect "$tag" >/dev/null 2>&1; then
-    :
-  elif [ -n "$uses" ]; then
-    kept image "$tag" "a live use names it (pid ${uses% })"
-  elif [ -n "$(docker ps -a --filter "ancestor=$tag" --format '{{.ID}}' 2>/dev/null)" ]; then
-    kept image "$tag" 'a container uses it'
-  elif [ -z "$created" ] || [ $((now - created)) -le 86400 ]; then
-    kept image "$tag" 'it is younger than 24 hours'
-  elif $dry; then
-    removed image "$tag"
-  elif out=$(docker image rm "$tag" 2>&1); then
-    removed image "$tag"
-  else
-    failure image "$tag" "$out"
+  if [ -n "$uses" ]; then kept image "$tag" "a live use names it (pid ${uses% })"
+  else drop_image "$tag" 86400 '24 hours'
   fi
   release_lock
 done <"$lists/images"
@@ -396,22 +402,7 @@ listed tags 'image tags' docker image ls --format '{{.Repository}}:{{.Tag}}' || 
 while IFS= read -r tag; do
   [[ $tag =~ ^(cyfr|cyfr-locus):[^:]+$ ]] || continue
   [[ ! $tag =~ ^(cyfr-locus|cyfr):in-[0-9a-f]{20}$ ]] && [ "${tag#*:}" != '<none>' ] || continue
-  created=$(docker image inspect -f '{{.Created}}' "$tag" 2>/dev/null) || continue
-  created=$(date -d "$created" +%s 2>/dev/null) || created=
-  # A lookup that fails says nothing of the tag's containers: it is kept.
-  if ! used=$(docker ps -a --filter "ancestor=$tag" --format '{{.ID}}' 2>&1); then
-    failure image "$tag" "its containers could not be listed: $used"
-  elif [ -n "$used" ]; then
-    kept image "$tag" 'a container uses it'
-  elif [ -z "$created" ] || [ $((now - created)) -le 604800 ]; then
-    kept image "$tag" 'it is younger than seven days'
-  elif $dry; then
-    removed image "$tag"
-  elif out=$(docker image rm "$tag" 2>&1); then
-    removed image "$tag"
-  else
-    failure image "$tag" "$out"
-  fi
+  drop_image "$tag" 604800 'seven days'
 done <"$lists/tags"
 
 # Rule 3.
@@ -431,23 +422,22 @@ while IFS= read -r -d '' dir; do
   [ -O "$dir" ] || continue
   pid=$(cat "$dir/runner-pid" 2>/dev/null) || pid=
   if alive "$pid"; then kept directory "$dir" "its runner $pid is alive"; continue; fi
-  if $dry; then removed directory "$dir"
-  elif remove_tree "$dir"; then removed directory "$dir"
-  else failure directory "$dir" 'rm -rf failed'
-  fi
+  remove_tree directory "$dir"
 done <"$lists/runs"
 
 # Rule 5.
 listed logs 'old logs and scratch' \
   find "$TMP_ROOT" -mindepth 1 -maxdepth 1 -user "$(id -u)" -mmin +10080 \
-    ! -name 'cyfr-t.*' ! -name 'cyfr-*-install-screen.*' ! -path "$RECORDS" ! -path "$RECORDS.1" -print0
+    ! -name 'cyfr-t.*' ! -name 'cyfr-*-install-screen.*' -print0
 while IFS= read -r -d '' entry; do
-  [ -O "$entry" ] || continue
-  if [ -d "$entry" ] && [ ! -L "$entry" ]; then kind=directory; else kind=file; fi
-  if $dry; then removed "$kind" "$entry"
-  elif remove_tree "$entry"; then removed "$kind" "$entry"
-  else failure "$kind" "$entry" 'rm -rf failed'
+  [[ ${entry##*/} =~ $RUN_NAMES_PATTERN || ${entry##*/} =~ $RUN_NAMES_LEFT ]] && [ -O "$entry" ] || continue
+  kind=file
+  if [ -d "$entry" ] && [ ! -L "$entry" ]; then
+    kind=directory
+    if ! young=$(find "$entry" -mmin -10080 -print -quit 2>/dev/null); then kept directory "$entry" 'what is in it cannot all be read'; continue; fi
+    if [ -n "$young" ]; then kept directory "$entry" "$young changed within seven days"; continue; fi
   fi
+  remove_tree "$kind" "$entry"
 done <"$lists/logs"
 
 # Rule 6.
@@ -504,10 +494,7 @@ if [ -n "$cache" ] && [ -n "$base_lock" ] && [ -d "$cache" ]; then
       [ -O "$dir" ] || continue
       if [ -n "${pinned[$sum]+set}" ]; then kept base-image "$dir" 'a worktree pins it'; continue; fi
       if [ -n "$(find "$dir" -maxdepth 0 -mmin -1440)" ]; then kept base-image "$dir" 'it changed within 24 hours'; continue; fi
-      if $dry; then removed base-image "$dir"
-      elif remove_tree "$dir"; then removed base-image "$dir"
-      else failure base-image "$dir" 'rm -rf failed'
-      fi
+      remove_tree base-image "$dir"
     done <"$lists/sets"
     exec 7>&- 2>/dev/null || :
   fi

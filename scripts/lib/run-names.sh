@@ -27,6 +27,18 @@
 #       The extended regular expression a name made from a prefix matches,
 #       capturing the seed and the pid. It is the one definition a cleanup
 #       matches.
+#   RUN_NAMES_LEFT
+#       The extended regular expression of the other names that our runs, and
+#       what they start, give what they leave in run_names_root's folder: each
+#       begins with what made it and ends in the random letters or the pid that
+#       told it from the next one. They are a script's or a test's own
+#       (cyfr-<what>.<random>, cyfr-<what>-<pid or random number>, and no date
+#       of eight digits), a stage's logs and a
+#       proof's evidence (cyfr-stage.*, cyfr-evidence.*), a crate's tests'
+#       (<crate>-<what>-<pid>-<n>), the containment's (contain.*), Go's for its
+#       builds and its tests (go-build<n>, Test<Name><n>, hostd.<n>) and the
+#       browser's of the page proofs (com.google.Chrome.*). Whatever somebody
+#       put there by hand has a name of their own and matches none.
 #   run_names_free_port
 #       Prints a port between RUN_NAMES_PORT_FIRST and RUN_NAMES_PORT_LAST
 #       (20000 and 29999, set when this file is sourced; a test narrows
@@ -41,6 +53,7 @@
 #       every port it tried is held; 69 when python3 is missing.
 
 RUN_NAMES_PATTERN='^cyfr-([0-9a-f]{10})-([0-9]+)-'
+RUN_NAMES_LEFT='^(cyfr-(stage|evidence)\..+|cyfr-[a-z][a-z-]*(\.[A-Za-z0-9_]{6,10}|-([0-9]{4,7}|[0-9]{9,10})(-[a-z0-9-]+)?)|(aqua|arca|cyfrd|opus|prism)(-[a-z]+)*-[0-9]{4,7}(-[0-9]+)?(\.[a-z]+)?|contain(-registry)?\.[A-Za-z0-9]{6}|go-build[0-9]+|hostd\.[0-9]+|Test[A-Z].*[0-9]{4,}|\.?com\.google\.Chrome\..+)$'
 RUN_NAMES_PORT_FIRST=20000
 RUN_NAMES_PORT_LAST=29999
 
