@@ -1244,7 +1244,6 @@ PREFIX_SPECS=(
   'tests/compose-proof/run.sh:STANDIN_IMAGE="${PROOF_RUN_PREFIX:-}cyfr-tailscale-standin:'
   'tests/tailnet-real/run.sh:STANDIN="${PROOF_RUN_PREFIX:-}cyfr-tailscale-standin:'
   'tests/slice-proof/stack.mjs:const name = `${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-slice-'
-  'enterprise/test/boot.sh:project=${PROOF_RUN_PREFIX:-}cyfr-hostd-boot-'
   'tests/update-proof/run.sh:RUN="${PROOF_RUN_PREFIX:-$(run_names_prefix "$ROOT")}update-proof-'
   'tests/compose-proof/tailscale-standin/proof.sh:RUN="${PROOF_RUN_PREFIX:-}cyfr-standin-proof-'
   'tests/compose-proof/tailscale-standin/proof.sh:IMAGE="${PROOF_RUN_PREFIX:-}cyfr-tailscale-standin:'
