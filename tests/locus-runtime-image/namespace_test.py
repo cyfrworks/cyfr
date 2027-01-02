@@ -440,12 +440,9 @@ class Work(unittest.TestCase):
 
     ATTEMPT = {"execution_id": "exec_measured"}
 
-    def served(self, clean=True, entered=True):
-        execution_id = self.ATTEMPT["execution_id"]
-        event = {"v": 1, "type": "event", "name": "engine.authority_entered", "measurements": {},
-                 "metadata": {"execution_id": execution_id, "reference": namespace.PROBE_REF}}
-        complete = {"v": 1, "type": "complete", "execution_id": execution_id, "clean": clean}
-        control = [json.dumps(frame, separators=(",", ":")) for frame in ([event] if entered else []) + [complete]]
+    def served(self, clean=True):
+        complete = {"v": namespace.CONTROL_VERSION, "type": "complete", "execution_id": self.ATTEMPT["execution_id"], "clean": clean}
+        control = [json.dumps(complete, separators=(",", ":"))]
         return {"relay": list(namespace.WORK_CALLS), "control": control, "stderr": b""}
 
     def calls(self, let=True):
@@ -464,11 +461,6 @@ class Work(unittest.TestCase):
         with self.assertRaises(SystemExit) as failed:
             namespace.judge_work(self.served(clean=False), self.calls(), self.ATTEMPT)
         self.assertIn("complete and clean", str(failed.exception.code).splitlines()[0])
-
-    def test_a_control_stream_without_the_authoritys_event_fails(self):
-        with self.assertRaises(SystemExit) as failed:
-            namespace.judge_work(self.served(entered=False), self.calls(), self.ATTEMPT)
-        self.assertIn("entered the work's authority", str(failed.exception.code).splitlines()[0])
 
     def test_an_answer_that_is_not_the_holding_calls_fails(self):
         for output in ({"results": [{"ok": "nothing"}, {"ok": {"size": namespace.HOLD_BYTES // 2 - 1}}, {"ok": "nothing"}],

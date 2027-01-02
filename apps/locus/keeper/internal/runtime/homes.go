@@ -416,7 +416,6 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 	}
 	o := NewOpening(h.ctx, hello.Home, next, known.Key, h.keys.Clock)
 	o.reports, o.signs = it.reports, h.locus.Sign
-	h.service.begins(o)
 	it.opening, it.ended = o, nil
 	go h.listens(it, o)
 	go h.knows(it, o, known)

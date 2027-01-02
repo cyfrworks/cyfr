@@ -347,20 +347,6 @@ fn args_of(case: &serde_json::Value) -> String {
     body["args"].to_string()
 }
 
-#[tokio::test]
-async fn a_batch_of_events_is_taken_whole_or_not_at_all() {
-    let (home, _worker) = home(vec![], FakeCustody::default()).await;
-    let events = vectors("host_api").section("events_report");
-    let callback = Callback::ReportEvents;
-    let taken = report(&home.opus, callback, &args_of(events)).await;
-    assert_eq!(taken, (200, text(&events["answer"]).to_owned()));
-    let off = &events["off_roster"];
-    let refused = report(&home.opus, callback, &args_of(off)).await;
-    let read: serde_json::Value = serde_json::from_str(&refused.1).unwrap();
-    assert_eq!(refused.0, 200);
-    assert_eq!(read, json!({ "error": off["error"], "v": 5 }));
-}
-
 /// A runner's exit ends what it held where the opening it names is this one
 /// and its worker service says it as the wire has words for.
 #[tokio::test]
@@ -385,7 +371,7 @@ async fn an_exit_is_taken_as_the_vectors_say() {
         let (run, _, runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
         for case in &refusals {
             let answered = report(&home.opus, Callback::RunnerExited, &ours(case, &runner)).await;
-            let refused = format!(r#"{{"v":5,"error":{}}}"#, case["error"]);
+            let refused = format!(r#"{{"v":6,"error":{}}}"#, case["error"]);
             assert_eq!(answered, (200, refused));
             assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
         }
@@ -408,7 +394,6 @@ fn every_section_is_somebody_s() {
             "connection_cases",
             "egress_pin_cases",
             "egress_pin_internal_purposes",
-            "events_report",
             "guarded_cases",
             "pin_refusal_names",
             "question_cases",
@@ -418,7 +403,6 @@ fn every_section_is_somebody_s() {
             // `locus::calls`.
             "calls",
             "egress_policy_cases",
-            "max_report_events",
             "pinned_urls",
         ],
         &[

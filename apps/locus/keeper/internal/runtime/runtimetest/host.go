@@ -362,7 +362,7 @@ func (h *Host) serve(a *stream.Asked) {
 	switch {
 	case err != nil:
 		return
-	case isReport(op):
+	case op == "runner_exited":
 		h.serveReport(a, body)
 		return
 	}
@@ -421,10 +421,7 @@ func (h *Host) serve(a *stream.Asked) {
 	}, answer)
 }
 
-// isReport is whether op is one of a worker service's own reports.
-func isReport(op string) bool { return op == "runner_exited" || op == "report_events" }
-
-// serveReport answers a report plain from the test's script, true by
+// serveReport answers the service's own report plain from the test's script, true by
 // default. It carries no header: it is the service's, whose stream it is.
 func (h *Host) serveReport(a *stream.Asked, body []byte) {
 	decoded, err := wirejson.Read(body)
@@ -449,7 +446,7 @@ func (h *Host) serveReport(a *stream.Asked, body []byte) {
 
 func (h *Host) refuse(a *stream.Asked, why string, status int) {
 	h.record(Request{Op: a.Op, Refused: why})
-	_ = a.Answer(context.Background(), status, []byte(`{"v":5,"error":"`+why+`"}`))
+	_ = a.Answer(context.Background(), status, []byte(`{"v":6,"error":"`+why+`"}`))
 }
 
 // sealer seals one half of an answer.

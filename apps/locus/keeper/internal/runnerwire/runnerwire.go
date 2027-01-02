@@ -82,7 +82,7 @@ const (
 )
 
 // Refusal is a refusal for Reason. Field is the path of the member it
-// refuses (clean, keys.attempt.fence, metadata.status), or "" for one
+// refuses (clean, keys.attempt.fence), or "" for one
 // that refuses no member; an unknown member's path is its name as the
 // peer spelled it.
 type Refusal struct {

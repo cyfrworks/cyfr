@@ -52,9 +52,6 @@ type PoolOptions struct {
 	// does (PoolEvent), in the order the pool decided them; it must not
 	// block or panic: a mailbox's Put.
 	Owner func(PoolEvent)
-	// Events takes each operator event a runner forwards, with the opening
-	// that started what it is of; it must not block or panic.
-	Events func(*Opening, runnerwire.Event)
 	// WatchdogGrace is each handle's watch's grace.
 	WatchdogGrace time.Duration
 	// IdleTTL is how long a runner kept idle for its athanor stays
@@ -1145,7 +1142,7 @@ func (s *poolState) refill() {
 func (s *poolState) spawn() *pooled {
 	o := HandleOptions{
 		ID: newRunnerID(), ServiceID: s.o.ServiceID, Boot: s.o.Boot, Keeper: s.o.Keeper,
-		Command: s.o.Command, Owner: s.put, Events: s.o.Events, Shared: s.o.Shared,
+		Command: s.o.Command, Owner: s.put, Shared: s.o.Shared,
 		WatchdogGrace: s.o.WatchdogGrace, Log: s.o.Log,
 	}
 	if s.o.handle != nil {

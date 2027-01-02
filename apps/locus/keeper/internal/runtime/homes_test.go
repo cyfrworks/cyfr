@@ -538,7 +538,7 @@ func TestAHomeByAnotherSecretBeginsAnewInAnyGeneration(t *testing.T) {
 			}
 			restored := r.restored(r.host, 3)
 			_, s := r.dials(restored)
-			if status, _ := askOver(t, s, "status", []byte(`{"v":5,"op":"status","args":{}}`)); status != 200 {
+			if status, _ := askOver(t, s, "status", []byte(`{"v":6,"op":"status","args":{}}`)); status != 200 {
 				t.Fatalf("the restored home was answered %d", status)
 			}
 			if why := r.refusedAs(r.host); why != locusstream.BadMAC {

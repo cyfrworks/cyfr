@@ -3,15 +3,15 @@
 
 //! The shape every request and answer of the worker protocol shares.
 //!
-//! A request is `{"v":5,"op":…,"args":{…}}`. An answer is `{"v":5,"ok":…}`
-//! and nothing more, or `{"v":5,"error":…}` with that refusal's own
+//! A request is `{"v":6,"op":…,"args":{…}}`. An answer is `{"v":6,"ok":…}`
+//! and nothing more, or `{"v":6,"error":…}` with that refusal's own
 //! members. The version is read before anything else: a request at another
 //! version is `unknown_version`, and an answer at another is lost.
 
 use crate::json::{self, MAX_DEPTH, MAX_VALUES, Members, Value};
 
 /// The version every request and answer carries as `v`.
-pub const VERSION: u64 = 5;
+pub const VERSION: u64 = 6;
 
 /// The header a request's signature travels in.
 pub const AUTH_HEADER: &str = "x-cyfr-auth";

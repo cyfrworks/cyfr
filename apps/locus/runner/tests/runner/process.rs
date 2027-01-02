@@ -91,10 +91,10 @@ fn a_reagent_runs_from_assign_to_complete() {
     let mut service = Service::start();
     let job = guest(&test_wasm("echo"), r#"{"a":1,"b":[2,3]}"#);
     service.assign(&job, Box::new(standard));
-    let complete = service.frame(SOON);
+    let complete = service.line(SOON);
     assert_eq!(
         complete,
-        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true})
+        json!({"v": 2, "type": "complete", "execution_id": job.execution_id, "clean": true})
     );
     assert_eq!(service.ops(), ["attach", "fetch_artifact", "complete"]);
     let complete = &service.calls_of("complete")[0];
@@ -162,7 +162,7 @@ fn a_reagent_asks_for_each_secret_and_names_the_contract_bounds_out_are_refused_
                        {"secret": "PROBE\nKEY"}]}),
     );
     service.assign(&job, disclosing("the-value"));
-    let complete = service.frame(SOON);
+    let complete = service.line(SOON);
     assert_eq!(complete["clean"], Value::Bool(true), "{complete}");
     let output = output(&service);
     let results = output["results"].as_array().expect("the results");
@@ -195,9 +195,8 @@ fn a_reagent_asks_for_each_secret_and_names_the_contract_bounds_out_are_refused_
 #[test]
 fn a_secret_value_and_the_names_the_contract_bounds_out_are_in_nothing_the_runner_sends() {
     // Every call the service end opened (its op, signed header and opened
-    // body), every relay frame and every control line, the events the
-    // service forwards to CYFR among them. The output the complete carries
-    // is the reagent's own words, which hold what its reads were answered,
+    // body), every relay frame and every control line. The output the
+    // complete carries is the reagent's own words, which hold what its reads were answered,
     // the value and each refusal's sentence: it is checked for that, and
     // left out of the scan.
     let value = "sk-probe-7c1d0e";
@@ -209,16 +208,8 @@ fn a_secret_value_and_the_names_the_contract_bounds_out_are_in_nothing_the_runne
                        {"secret": "PROBE\nKEY"}]}),
     );
     service.assign(&job, disclosing(value));
-    let mut lines = Vec::new();
-    loop {
-        let line = service.line(SOON);
-        let last = line["type"] != "event";
-        lines.push(line);
-        if last {
-            break;
-        }
-    }
-    assert_eq!(lines.last().expect("a close")["clean"], true, "{lines:?}");
+    let mut lines = vec![service.line(SOON)];
+    assert_eq!(lines[0]["clean"], true, "{lines:?}");
     service.close_control();
     assert_eq!(service.exit(SOON).code(), Some(0));
     lines.extend(service.rest(Duration::from_secs(1)));
@@ -264,9 +255,7 @@ fn a_secret_value_and_the_names_the_contract_bounds_out_are_in_nothing_the_runne
         sent.iter().any(|text| text.contains("PROBE_HIDDEN")),
         "{sent:?}"
     );
-    // An event's string is cut to 256 bytes, so the overlong name is looked
-    // for cut so, which the whole name holds too.
-    for needle in [value, &long[..256], "PROBE\nKEY", "PROBE\\nKEY"] {
+    for needle in [value, &long, "PROBE\nKEY", "PROBE\\nKEY"] {
         assert!(
             sent.iter().all(|text| !text.contains(needle)),
             "{needle:?} was sent: {sent:?}"
@@ -279,7 +268,7 @@ fn a_secret_value_and_the_names_the_contract_bounds_out_are_in_nothing_the_runne
 fn failed(job: &Job) -> (Service, Value, Option<Value>) {
     let mut service = Service::start();
     service.assign(job, Box::new(standard));
-    let frame = service.frame(SOON);
+    let frame = service.line(SOON);
     let fail = service
         .calls_of("fail")
         .first()
@@ -344,7 +333,7 @@ fn a_run_past_its_budget_is_stopped_and_its_runner_is_not_clean() {
     let (_service, frame, fail) = failed(&job);
     assert_eq!(
         frame,
-        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": false})
+        json!({"v": 2, "type": "complete", "execution_id": job.execution_id, "clean": false})
     );
     let fail = fail.expect("a fail");
     assert_eq!(fail["error"], "Execution timeout after 1000ms");
@@ -583,7 +572,7 @@ fn a_reagents_bytes_run_only_when_they_are_its_digest() {
             _ => standard(call, job),
         }),
     );
-    service.frame(SOON);
+    service.line(SOON);
     assert_eq!(
         service.calls_of("fail")[0].args["outcome"]["error"],
         "Execution error: the reagent's bytes do not match its digest"
@@ -601,7 +590,7 @@ fn a_reagent_whose_bytes_are_not_answered_fails_to_fetch() {
             _ => standard(call, job),
         }),
     );
-    service.frame(SOON);
+    service.line(SOON);
     assert_eq!(
         service.calls_of("fail")[0].args["outcome"]["error"],
         "Execution error: the reagent's bytes could not be fetched"
@@ -619,10 +608,10 @@ fn a_close_cyfr_refuses_ends_the_runner_with_an_exit_naming_the_attempt() {
             _ => standard(call, job),
         }),
     );
-    let exit = service.frame(SOON);
+    let exit = service.line(SOON);
     assert_eq!(
         exit,
-        json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
+        json!({"v": 2, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
     );
     assert_eq!(service.exit(SOON).code(), Some(1));
 }
@@ -638,7 +627,7 @@ fn an_attach_cyfr_refuses_leaves_the_attempt_open_and_ends_the_runner() {
             _ => standard(call, job),
         }),
     );
-    let exit = service.frame(SOON);
+    let exit = service.line(SOON);
     assert_eq!(exit["type"], "exit");
     assert_eq!(exit["open"], json!([job.attempt]));
     assert_eq!(service.ops(), ["attach"]);
@@ -656,7 +645,7 @@ fn an_attach_cyfr_answers_with_a_failure_has_closed_the_attempt() {
             _ => standard(call, job),
         }),
     );
-    let complete = service.frame(SOON);
+    let complete = service.line(SOON);
     assert_eq!(complete["type"], "complete");
     assert_eq!(complete["clean"], true);
     assert_eq!(service.ops(), ["attach"]);
@@ -673,10 +662,10 @@ fn the_relays_end_ends_the_runner_with_an_exit_naming_what_it_held() {
             _ => standard(call, job),
         }),
     );
-    let exit = service.frame(SOON);
+    let exit = service.line(SOON);
     assert_eq!(
         exit,
-        json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
+        json!({"v": 2, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
     );
     assert_eq!(service.exit(SOON).code(), Some(1));
 }
@@ -690,7 +679,7 @@ fn a_runner_whose_standard_error_is_closed_ends_with_its_own_status_and_its_exit
     let mut service = Service::start_with_stderr_closed();
     let job = guest(&test_wasm("echo"), "{}");
     service.assign(&job, Box::new(standard));
-    assert_eq!(service.frame(SOON)["type"], "complete");
+    assert_eq!(service.line(SOON)["type"], "complete");
     service.close_control();
     assert_eq!(service.exit(SOON).code(), Some(0));
 
@@ -704,8 +693,8 @@ fn a_runner_whose_standard_error_is_closed_ends_with_its_own_status_and_its_exit
         }),
     );
     assert_eq!(
-        service.frame(SOON),
-        json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
+        service.line(SOON),
+        json!({"v": 2, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
     );
     assert_eq!(service.exit(SOON).code(), Some(1));
 }
@@ -723,10 +712,10 @@ fn the_relays_end_while_a_guest_runs_ends_the_runner_at_once() {
             _ => standard(call, job),
         }),
     );
-    let exit = service.frame(Duration::from_secs(10));
+    let exit = service.line(Duration::from_secs(10));
     assert_eq!(
         exit,
-        json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
+        json!({"v": 2, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
     );
     assert_eq!(service.exit(SOON).code(), Some(1));
 }
@@ -799,38 +788,9 @@ fn the_channels_end_while_a_subtree_runs_ends_the_runner_once_it_completes() {
     let job = guest(&test_wasm("echo"), "{}");
     service.assign(&job, Box::new(standard));
     service.close_control();
-    let complete = service.frame(SOON);
+    let complete = service.line(SOON);
     assert_eq!(complete["type"], "complete");
     assert_eq!(service.exit(SOON).code(), Some(0));
-}
-
-#[test]
-fn the_runner_sends_its_engine_event_and_its_storage_events_on_its_control_channel() {
-    let mut service = Service::start();
-    let job = probe("in-turn", json!({"ops": [{"exists": "notes/a.txt"}]}));
-    service.assign(
-        &job,
-        Box::new(|call, job| match call.op.as_str() {
-            "storage" => Reply::Ok(json!({"path": call.args["path"], "exists": true})),
-            _ => standard(call, job),
-        }),
-    );
-    let event = service.line(SOON);
-    assert_eq!(
-        event,
-        json!({"v": 1, "type": "event", "name": "engine.authority_entered", "measurements": {},
-               "metadata": {"execution_id": job.execution_id, "reference": job.reference}})
-    );
-    let mut storage = service.line(SOON);
-    let duration = storage["measurements"]["duration_ms"].take();
-    assert!(duration.is_u64(), "{duration}");
-    assert_eq!(
-        storage,
-        json!({"v": 1, "type": "event", "name": "storage.call", "measurements": {"duration_ms": null},
-               "metadata": {"entry_ref": job.reference, "action": "exists", "status": "ok"}})
-    );
-    assert_eq!(service.frame(SOON)["type"], "complete");
-    assert_eq!(output(&service)["results"], json!([{"ok": {"flag": true}}]));
 }
 
 #[test]
@@ -848,7 +808,7 @@ fn a_guests_environment_is_the_defaults_its_call_came_with_and_nothing_else() {
         );
         let mut service = Service::start();
         service.assign(&Job::new(PROBE, &call), Box::new(standard));
-        service.frame(SOON);
+        service.line(SOON);
         let output = output(&service);
         assert_eq!(
             output["results"],
@@ -880,11 +840,11 @@ fn a_denial_report_whose_answer_is_lost_is_sent_once_and_the_run_goes_on() {
             _ => standard(call, job),
         }),
     );
-    let complete = service.frame(SOON);
+    let complete = service.line(SOON);
     // What the report did is unknown, so the runner is not reused.
     assert_eq!(
         complete,
-        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": false})
+        json!({"v": 2, "type": "complete", "execution_id": job.execution_id, "clean": false})
     );
     assert_eq!(service.calls_of("record_denial").len(), 1);
     let output = output(&service);
@@ -926,7 +886,7 @@ fn a_renewal_whose_answer_is_lost_is_sent_again_and_the_run_goes_on() {
             _ => standard(call, job),
         }),
     );
-    let complete = service.frame(Duration::from_secs(120));
+    let complete = service.line(Duration::from_secs(120));
     assert_eq!(complete["clean"], false);
     let renewals = service.calls_of("renew");
     assert_eq!(renewals.len(), 2);
@@ -978,10 +938,10 @@ fn a_reagent_importing_cyfr_host_interfaces_its_grant_lacks_runs_and_cyfr_refuse
             },
         ),
     );
-    let complete = service.frame(SOON);
+    let complete = service.line(SOON);
     assert_eq!(
         complete,
-        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true})
+        json!({"v": 2, "type": "complete", "execution_id": job.execution_id, "clean": true})
     );
     assert_eq!(
         service.ops(),
@@ -1041,7 +1001,7 @@ fn a_reagents_text_output_is_recorded_as_its_string_whatever_json_it_spells() {
         let (service, frame, fail) = failed(&job);
         assert_eq!(
             frame,
-            json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true}),
+            json!({"v": 2, "type": "complete", "execution_id": job.execution_id, "clean": true}),
             "{name}: {}",
             service.errors()
         );
@@ -1060,14 +1020,14 @@ fn a_guests_output_past_the_room_its_close_carries_fails_its_attempt_in_its_sent
         let job = probe("echo", json!({"text": "x".repeat(bytes)}));
         let mut service = Service::start();
         service.assign(&job, Box::new(standard));
-        let frame = service.frame(SOON);
+        let frame = service.line(SOON);
         (service, job, frame)
     };
 
     let (service, job, frame) = run(700 * 1024);
     assert_eq!(
         frame,
-        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true})
+        json!({"v": 2, "type": "complete", "execution_id": job.execution_id, "clean": true})
     );
     assert!(service.calls_of("fail").is_empty(), "{:?}", service.ops());
     assert_eq!(
@@ -1080,7 +1040,7 @@ fn a_guests_output_past_the_room_its_close_carries_fails_its_attempt_in_its_sent
     let (service, job, frame) = run(800 * 1024);
     assert_eq!(
         frame,
-        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true})
+        json!({"v": 2, "type": "complete", "execution_id": job.execution_id, "clean": true})
     );
     assert!(
         service.calls_of("complete").is_empty(),
@@ -1112,7 +1072,7 @@ fn an_output_of_more_values_than_cyfr_reads_fails_its_attempt_in_its_sentence() 
 #[test]
 fn a_host_answer_at_the_depth_bound_is_read_and_one_past_it_ends_the_attempt() {
     // An answer nested past the bound ends its attempt in a sentence, and
-    // the runner goes on: its fetch's answer here, `{"v":5,"ok":[...]}`.
+    // the runner goes on: its fetch's answer here, `{"v":6,"ok":[...]}`.
     for (depth, error) in [
         (
             MAX_DEPTH,
@@ -1127,7 +1087,7 @@ fn a_host_answer_at_the_depth_bound_is_read_and_one_past_it_ends_the_attempt() {
     ] {
         let mut service = Service::start();
         let job = guest(&test_wasm("echo"), "{}");
-        let answer = format!(r#"{{"v":5,"ok":{}}}"#, support::nested(depth - 1));
+        let answer = format!(r#"{{"v":6,"ok":{}}}"#, support::nested(depth - 1));
         service.assign(
             &job,
             Box::new(move |call, job| match call.op.as_str() {
@@ -1135,7 +1095,7 @@ fn a_host_answer_at_the_depth_bound_is_read_and_one_past_it_ends_the_attempt() {
                 _ => standard(call, job),
             }),
         );
-        let frame = service.frame(SOON);
+        let frame = service.line(SOON);
         assert_eq!(frame["type"], "complete", "{depth}");
         assert_eq!(
             service.calls_of("fetch_artifact").len(),
@@ -1163,7 +1123,7 @@ fn a_control_line_nested_past_the_depth_bound_is_refused_and_the_runner_goes_on(
     }
     let job = guest(&test_wasm("echo"), "{}");
     service.assign(&job, Box::new(standard));
-    assert_eq!(service.frame(SOON)["type"], "complete");
+    assert_eq!(service.line(SOON)["type"], "complete");
     service.close_control();
     assert_eq!(service.exit(SOON).code(), Some(0));
     let errors = service.errors();
@@ -1175,7 +1135,7 @@ fn a_control_line_nested_past_the_depth_bound_is_refused_and_the_runner_goes_on(
 fn a_relay_frame_nested_past_the_depth_bound_closes_the_relay_and_ends_the_runner_in_order() {
     let mut service = Service::start();
     let job = guest(&test_wasm("echo"), "{}");
-    let frame = format!(r#"{{"v":1,"x":{}}}"#, support::nested(MAX_DEPTH));
+    let frame = format!(r#"{{"v":2,"x":{}}}"#, support::nested(MAX_DEPTH));
     service.assign(
         &job,
         Box::new(move |call, job| match call.op.as_str() {
@@ -1183,10 +1143,10 @@ fn a_relay_frame_nested_past_the_depth_bound_closes_the_relay_and_ends_the_runne
             _ => standard(call, job),
         }),
     );
-    let exit = service.frame(SOON);
+    let exit = service.line(SOON);
     assert_eq!(
         exit,
-        json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
+        json!({"v": 2, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
     );
     assert_eq!(service.exit(SOON).code(), Some(1));
 }
@@ -1243,8 +1203,8 @@ fn a_frame_the_runner_refuses_is_answered_with_a_close_naming_its_code_and_nothi
             }),
         );
         assert_eq!(
-            service.frame(SOON),
-            json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]}),
+            service.line(SOON),
+            json!({"v": 2, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]}),
             "{json}"
         );
         let status = service.exit(SOON);
@@ -1385,8 +1345,8 @@ fn a_service_that_sends_a_refused_frame_and_goes_away_unread_does_not_hold_the_r
         }),
     );
     assert_eq!(
-        service.frame(SOON),
-        json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
+        service.line(SOON),
+        json!({"v": 2, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
     );
     assert_eq!(service.exit(SOON).code(), Some(1));
 }
@@ -1394,34 +1354,23 @@ fn a_service_that_sends_a_refused_frame_and_goes_away_unread_does_not_hold_the_r
 #[test]
 fn a_frame_of_the_runners_own_sent_to_it_is_logged_ignored_and_the_runner_goes_on() {
     let v = support::fixture("runner_control.json");
-    let mut lines: Vec<String> = v["valid"]
+    let lines: Vec<String> = v["valid"]
         .as_array()
         .expect("the valid lines")
         .iter()
         .filter(|case| case["sender"] == "runner")
         .map(|case| case["line"].as_str().expect("a line").to_owned())
         .collect();
-    assert!(lines.len() >= 5, "{lines:?}");
-    lines.push(
-        v["events"]["valid"][0]["line"]
-            .as_str()
-            .expect("an event line")
-            .to_owned(),
-    );
+    assert!(lines.len() >= 4, "{lines:?}");
     let mut service = Service::start();
     for line in &lines {
-        let line = if line.ends_with('\n') {
-            line.clone()
-        } else {
-            format!("{line}\n")
-        };
-        service.send_line(line.as_bytes());
+        service.send_line(format!("{line}\n").as_bytes());
     }
     let job = guest(&test_wasm("echo"), "{}");
     service.assign(&job, Box::new(standard));
     assert_eq!(
-        service.frame(SOON),
-        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true})
+        service.line(SOON),
+        json!({"v": 2, "type": "complete", "execution_id": job.execution_id, "clean": true})
     );
     service.close_control();
     assert_eq!(service.exit(SOON).code(), Some(0));
@@ -1786,8 +1735,8 @@ fn a_digest_whose_compile_failed_is_fetched_and_compiled_again_by_its_next_attem
     let first = guest(&test_wasm("math"), "{}");
     service.assign(&first, Box::new(standard));
     assert_eq!(
-        service.frame(SOON),
-        json!({"v": 1, "type": "complete", "execution_id": first.execution_id, "clean": true})
+        service.line(SOON),
+        json!({"v": 2, "type": "complete", "execution_id": first.execution_id, "clean": true})
     );
     let second = first.child(&test_wasm("math"), &compute("{}"));
     first
@@ -1797,8 +1746,8 @@ fn a_digest_whose_compile_failed_is_fetched_and_compiled_again_by_its_next_attem
         .push(second.clone());
     service.send_line(&cyfr_runner::control::encode(&second.assign()).expect("an assign"));
     assert_eq!(
-        service.frame(SOON),
-        json!({"v": 1, "type": "complete", "execution_id": second.execution_id, "clean": true})
+        service.line(SOON),
+        json!({"v": 2, "type": "complete", "execution_id": second.execution_id, "clean": true})
     );
     let attempts = |op: &str| -> Vec<String> {
         service
@@ -1828,99 +1777,6 @@ fn a_digest_whose_compile_failed_is_fetched_and_compiled_again_by_its_next_attem
 // What a guest can make the runner hold or write
 // ============================================================================
 
-/// The most resident memory a runner (built for its tests) holds while a
-/// guest floods it with events: what it holds running an ordinary reagent,
-/// and room besides.
-const FLOOD_RESIDENT_KIB: u64 = 192 * 1024;
-
-#[test]
-fn a_guest_flooding_its_events_is_paced_and_its_close_follows_its_fail() {
-    // The probe writes forever on a node consenting no request bytes: each
-    // write is refused in its first poll, before any host call, and is one
-    // `storage.call` event.
-    let mut service = Service::start();
-    let first = warmed(&mut service, Box::new(standard));
-    let mut job = first
-        .child(
-            PROBE,
-            &call(
-                "test:probe/api@0.1.0#repeat",
-                json!({"op": {"write-filled": ["flood.bin", 1]}, "times": 1u64 << 50}),
-            ),
-        )
-        .bound(json!({"max_request_size": 0}));
-    job.timeout_ms = 3_000;
-    assign_next(&mut service, &first, &job);
-    let pid = service.pid();
-    let mut highest = 0;
-    let mut events = 0u64;
-    let mut failed_at = None;
-    let frame = loop {
-        highest = highest.max(support::resident_kib(pid));
-        if failed_at.is_none() && !service.calls_of("fail").is_empty() {
-            failed_at = Some(std::time::Instant::now());
-        }
-        let line = service.line(SOON);
-        if line["type"] != "event" {
-            break line;
-        }
-        events += 1;
-    };
-    let closed = failed_at.map(|at| at.elapsed()).unwrap_or_default();
-    eprintln!(
-        "flood: {events} events, at most {highest} KiB resident, complete {closed:?} after fail"
-    );
-    assert_eq!(frame["type"], "complete", "{frame}");
-    assert!(events > 1, "the guest's events reached the service");
-    assert!(
-        highest < FLOOD_RESIDENT_KIB,
-        "the runner held {highest} KiB, past {FLOOD_RESIDENT_KIB}"
-    );
-    // The close waits behind at most the queue's lines.
-    assert!(
-        closed < Duration::from_secs(2),
-        "complete came {closed:?} after fail"
-    );
-    assert_eq!(
-        service.calls_of("fail")[0].args["outcome"]["error"],
-        "Execution timeout after 3000ms"
-    );
-    assert_eq!(
-        service.ops(),
-        ["attach", "fetch_artifact", "complete", "attach", "fail"]
-    );
-    // Past the runner's events' budget an event is dropped and noted: the
-    // first in a line of its own, the rest counted at the attempt's end.
-    service.close_control();
-    assert_eq!(service.exit(SOON).code(), Some(0));
-    let errors = service.errors();
-    let said: Vec<&str> = errors
-        .lines()
-        .filter(|line| line.contains("past the runner's budget"))
-        .collect();
-    assert_eq!(said.len(), 2, "{errors}");
-    assert_eq!(
-        said[0],
-        format!(
-            "cyfr-runner: {}'s events are past the runner's budget of {} at once and {} a \
-             second; the event storage.call and the rest past it are not sent",
-            job.execution_id,
-            cyfr_runner::control::EVENT_BURST,
-            cyfr_runner::control::EVENTS_PER_SECOND
-        ),
-        "{errors}"
-    );
-    let more: u64 = said[1]
-        .strip_prefix(&format!(
-            "cyfr-runner: {} logged an event past the runner's budget ",
-            job.execution_id
-        ))
-        .and_then(|rest| rest.strip_suffix(" more times"))
-        .and_then(|count| count.parse().ok())
-        .unwrap_or_else(|| panic!("{errors}"));
-    assert!(more > 0, "{errors}");
-}
-
 #[test]
 fn a_guest_causing_one_log_line_after_another_is_logged_once_with_a_count() {
     // The probe asks forever for a secret by a name carrying a control
@@ -1938,8 +1794,8 @@ fn a_guest_causing_one_log_line_after_another_is_logged_once_with_a_count() {
     job.timeout_ms = 1_000;
     assign_next(&mut service, &first, &job);
     assert_eq!(
-        service.frame(SOON),
-        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": false})
+        service.line(SOON),
+        json!({"v": 2, "type": "complete", "execution_id": job.execution_id, "clean": false})
     );
     assert_eq!(
         service.calls_of("fail")[0].args["outcome"]["error"],
@@ -1989,12 +1845,12 @@ fn a_budget_ends_its_attempt_whatever_the_compile_thread_is_doing() {
     job.timeout_ms = 300;
     let started = std::time::Instant::now();
     service.assign(&job, Box::new(standard));
-    let complete = service.frame(SOON);
+    let complete = service.line(SOON);
     let took = started.elapsed();
     eprintln!("slow_validate: closed {took:?} after its assign under a 300 ms budget");
     assert_eq!(
         complete,
-        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": false})
+        json!({"v": 2, "type": "complete", "execution_id": job.execution_id, "clean": false})
     );
     assert_eq!(
         service.calls_of("fail")[0].args["outcome"]["error"],
@@ -2051,13 +1907,13 @@ fn a_guest_reads_no_input_arguments_or_environment_and_its_writes_reach_no_chann
     // (engine.rs's the_cli_probe_reads_and_writes_what_its_context_holds).
     let mut service = Service::start();
     let mut job = guest(&hostile("cli_probe"), "");
-    let forged = json!({"v": 1, "type": "complete", "execution_id": job.execution_id,
+    let forged = json!({"v": 2, "type": "complete", "execution_id": job.execution_id,
                         "clean": false, "forged": true});
     job.input = compute(&forged.to_string()).into_bytes();
     service.assign(&job, Box::new(standard));
     assert_eq!(
-        service.frame(SOON),
-        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true})
+        service.line(SOON),
+        json!({"v": 2, "type": "complete", "execution_id": job.execution_id, "clean": true})
     );
     assert_eq!(
         spelled(&service),
@@ -2209,7 +2065,7 @@ fn the_runner_adopts_descriptor_3_as_its_control_channel() {
     let mut service = Service::start_on(support::Control::Descriptor3, &[]);
     let job = guest(&test_wasm("echo"), r#"{"a":1}"#);
     service.assign(&job, Box::new(standard));
-    assert_eq!(service.frame(SOON)["clean"], true);
+    assert_eq!(service.line(SOON)["clean"], true);
     service.close_control();
     assert_eq!(service.exit(SOON).code(), Some(0));
 }
@@ -2259,7 +2115,7 @@ fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_ru
             _ => standard(call, job),
         }),
     );
-    assert_eq!(service.frame(SOON)["clean"], true);
+    assert_eq!(service.line(SOON)["clean"], true);
     assert_eq!(output(&service), json!(0));
     assert_eq!(service.ops(), ["attach", "fetch_artifact", "complete"]);
     let call_hex = prima::digest::encode_hex(&job.call_key);
@@ -2350,7 +2206,7 @@ fn a_partial_control_line_of_exactly_the_bound_waits_for_its_newline_and_one_byt
     service.send_line(b"\n");
     let job = guest(&test_wasm("echo"), "{}");
     service.assign(&job, Box::new(standard));
-    assert_eq!(service.frame(SOON)["clean"], true);
+    assert_eq!(service.line(SOON)["clean"], true);
     service.close_control();
     assert_eq!(service.exit(SOON).code(), Some(0));
     assert!(

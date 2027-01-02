@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -122,8 +123,8 @@ func (k Kind) Sender() Side { return kinds[k].sender }
 
 // Ops are the host API callbacks a host_call names
 // (Prima.RunnerRelay.ops/0): every callback but attached_fetch, which a
-// service posts for an attached fetch, and the service's own reports,
-// runner_exited and report_events; a fresh list each call.
+// service posts for an attached fetch, and the service's own report,
+// runner_exited; a fresh list each call.
 func Ops() []string {
 	return []string{"attach", "renew", "complete", "fail", "push_deltas", "oauth_token", "take_rate",
 		"fetch_artifact", "storage", "admit_child", "tool_call", "record_denial", "release_child", "egress_pin",
@@ -796,13 +797,13 @@ func valid(t relayValue, s string) bool {
 	case attemptValue:
 		return macenvelope.Text(s)
 	case opValue:
-		return word(Ops(), s)
+		return slices.Contains(Ops(), s)
 	case signedHeaderValue:
 		return len(s) <= workerauth.MaxCallHeaderBytes && printable(s, 0x20, 0x7e)
 	case pinValue:
 		return pinned.ValidID(s)
 	case methodValue:
-		return word(network.Methods(), s)
+		return slices.Contains(network.Methods(), s)
 	case pathValue:
 		return len(s) <= MaxPathBytes && strings.HasPrefix(s, "/") && (s == "/" || printable(s[1:], 0x21, 0x7e))
 	case callIDValue:
@@ -810,7 +811,7 @@ func valid(t relayValue, s string) bool {
 	case connectionValue:
 		return codeLike(s, 31, "-_")
 	case purposeValue:
-		return word(Purposes(), s)
+		return slices.Contains(Purposes(), s)
 	case urlValue:
 		if len(s) > MaxURLBytes || !printable(s, 0x21, 0x7e) {
 			return false
@@ -1130,7 +1131,7 @@ func CloseCode(r Refusal) (string, bool) {
 // (the runner's pin past its expires_at when its fetch arrived). Any
 // other why is a lost answer, pin_lost.
 func PinCode(why string) string {
-	if word(pinWhys(), why) {
+	if slices.Contains(pinWhys(), why) {
 		return "pin_" + why
 	}
 	return "pin_lost"
@@ -1139,5 +1140,5 @@ func PinCode(why string) string {
 // PinWhy is the why PinCode names code for, and false for another code.
 func PinWhy(code string) (string, bool) {
 	why, isPin := strings.CutPrefix(code, "pin_")
-	return why, isPin && word(pinWhys(), why)
+	return why, isPin && slices.Contains(pinWhys(), why)
 }

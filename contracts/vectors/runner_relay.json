@@ -282,12 +282,12 @@
     {
       "why": "host_call: the runner's egress_pin call for https://api.example.com/v1/items?page=2, its header signed with worker_auth.json's attempt call key over its call fields and its body sealed with the attempt seal key and body_iv",
       "from": "runner",
-      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"host_call\",\"op\":\"egress_pin\",\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=8d732f2cc8301b6949cb629e6a5b2feed2867d8fa29447fc9d8975ead45f59e9 mac=OvtRV1GAv4dqe6kcA6zTfazkuKwWMXW5iK51OqyhzC0\",\"body\":\"c0xHeXM3UzF0cmU0dWJxN2N2RmRqOEVTWmxocUtMNVNabWZzX0FiLWhkWjdTZEZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJEb2FUSV9lZGQtc3I1OEZYUGtGNVdqemhTQUN3a1JqcWJOa2NkUUpIb1lFeW4yMVNsT2M2dGVfY3BNUlYwMldqZ0pIWGFuUF9teGVDUTYzQmNBRFFPYlEwQXFlQUViVnQxbHpfakFn\"}"
+      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"host_call\",\"op\":\"egress_pin\",\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=629e948171e909897f0bfefac9d2f718fd525b078271381603d906762799e231 mac=mGNS6Nd3jXFWuv5iA3q9BcyjpOBHXcouuOY7d3QhjHs\",\"body\":\"c0xHeXM3UzF0cmU0dWJxN3BlRlI1M25fUm9DOGxyMUcyNWxfTlFiLWhkWjdTOUZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJEb2FUSV9lZGQtc3I1OEZYUGtGNVdqemhTQUN3a1JqcWJOa2NkUUpIb1lFeW4yMVNsT2M2dGVfY3BNUlYwMldqZ0pIWGFuUF9teGVDUTYzQmNBRFFPYlEwQXFlQUViVnQxbHpfakFn\"}"
     },
     {
       "why": "host_answer: CYFR's 200 to that call, relayed: the pin pin_2mT0c1Fh sealed with the attempt seal key and answer_iv",
       "from": "service",
-      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"host_answer\",\"re\":0,\"status\":200,\"left\":0,\"body\":\"d01IQ3c4VEZ4c2ZJeWNyTGI5WmJtbHVrelJRQjVVTmU1eDd1MUY0eVlwZ2tNUmhEOFVCcmxiMDFmUlFGekh0bVBwcUktYmNrN2hiMUZlZDVyNUF4UHQwNVJNTDczRy1ocFcyWVJtejdLSUUyZVkzQmFfNWdtekFsWll4ZThEejRadEdzcFh3dUR6dWtTYUNQQmpSbFVRcGpFQXByaDk0aWFySjZBR2RVLVkxUExwekdZSXhhTWM1czMtTWk4aFp6TGhvbVM4c1NvaDgtZWxCUll0WjNUZkZHeGMwa2VQY0FQR29mbGwzMDVoRUxTM2xoZzMxbA==\"}"
+      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":0,\"kind\":\"host_answer\",\"re\":0,\"status\":200,\"left\":0,\"body\":\"d01IQ3c4VEZ4c2ZJeWNyTEc4Tm16WmxQZDV5WGl6OFZFbGd6Y2w0eVlwZ2tNeGhEOFVCcmxiMDFmUlFGekh0bVBwcUktYmNrN2hiMUZlZDVyNUF4UHQwNVJNTDczRy1ocFcyWVJtejdLSUUyZVkzQmFfNWdtekFsWll4ZThEejRadEdzcFh3dUR6dWtTYUNQQmpSbFVRcGpFQXByaDk0aWFySjZBR2RVLVkxUExwekdZSXhhTWM1czMtTWk4aFp6TGhvbVM4c1NvaDgtZWxCUll0WjNUZkZHeGMwa2VQY0FQR29mbGwzMDVoRUxTM2xoZzMxbA==\"}"
     },
     {
       "why": "fetch: a GET through the pin CYFR granted",
@@ -357,7 +357,7 @@
     },
     {
       "from": "service",
-      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":9,\"kind\":\"attached_refusal\",\"re\":4,\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305251900 nonce=n_host_attached_fetch body=3cf1b2af2a1077d4632bdcbe4f250be4443b15b51cb5fae6ef9caaf564f65359 mac=kFeW523HdxYEgIQ3yfQQaiBFkfv6NHagfOvIhGUepAI\",\"left\":0,\"body\":\"b2FLanBLV21wNmlwcXFzQ0ZhLUdPYm1ia2tDWFh2bHIxejBoR0gxdGRTX2p3RHZNNmxwU3dpc2dCRG9nZGtvRFVhcmU5N3JUNmdpQWZkbGZTQVpWYjNzRkdIQXRuYUtJanpnaDBjcE1sR3NLdFBmVmVQTlZNOUpJRldPZ3VTY3BHQld5WnlrVVJfV3FLSl9hMFlzNWhTWUpXQTFMOW1jUGdSN2VFcWtTTjZHd2ZFRENacUJlZXBONDZQQVNQcS1ESnBoYjBFSDlXcHhxSzJZZTVTOFZ5dFZHMGpvZDF6Q18wWFNiUWloMmYwUXQ2c005MXZkWUpxa1FSaEdZcUFFeWFtdzMteFdWVDExUXhvbw==\"}",
+      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":9,\"kind\":\"attached_refusal\",\"re\":4,\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305251900 nonce=n_host_attached_fetch body=34b21bb9d89f49aba34623973f57cf5f280da7257ef5dfa798f441d748961748 mac=lWGUnl68tkOJn1B9utT-hvFTOpHLXLi8sZ57QvVmyAA\",\"left\":0,\"body\":\"b2FLanBLV21wNmlwcXFzQ0FWSk1IZGItSTRjVHR3RkFmZGxGbjMxdGRTX2p3anZNNmxwU3dpc2dCRG9nZGtvRFVhcmU5N3JUNmdpQWZkbGZTQVpWYjNzRkdIQXRuYUtJanpnaDBjcE1sR3NLdFBmVmVQTlZNOUpJRldPZ3VTY3BHQld5WnlrVVJfV3FLSl9hMFlzNWhTWUpXQTFMOW1jUGdSN2VFcWtTTjZHd2ZFRENacUJlZXBONDZQQVNQcS1ESnBoYjBFSDlXcHhxSzJZZTVTOFZ5dFZHMGpvZDF6Q18wWFNiUWloMmYwUXQ2c005MXZkWUpxa1FSaEdZcUFFeWFtdzMteFdWVDExUXhvbw==\"}",
       "why": "attached_refusal: CYFR's refusal before admission, the call's header as posted and its answer sealed as received, naming the fetch's call id"
     },
     {
@@ -368,7 +368,7 @@
     {
       "why": "host_call: a call whose answer comes in pieces",
       "from": "runner",
-      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":5,\"kind\":\"host_call\",\"op\":\"egress_pin\",\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=8d732f2cc8301b6949cb629e6a5b2feed2867d8fa29447fc9d8975ead45f59e9 mac=OvtRV1GAv4dqe6kcA6zTfazkuKwWMXW5iK51OqyhzC0\",\"body\":\"c0xHeXM3UzF0cmU0dWJxN2N2RmRqOEVTWmxocUtMNVNabWZzX0FiLWhkWjdTZEZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJEb2FUSV9lZGQtc3I1OEZYUGtGNVdqemhTQUN3a1JqcWJOa2NkUUpIb1lFeW4yMVNsT2M2dGVfY3BNUlYwMldqZ0pIWGFuUF9teGVDUTYzQmNBRFFPYlEwQXFlQUViVnQxbHpfakFn\"}"
+      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":5,\"kind\":\"host_call\",\"op\":\"egress_pin\",\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=629e948171e909897f0bfefac9d2f718fd525b078271381603d906762799e231 mac=mGNS6Nd3jXFWuv5iA3q9BcyjpOBHXcouuOY7d3QhjHs\",\"body\":\"c0xHeXM3UzF0cmU0dWJxN3BlRlI1M25fUm9DOGxyMUcyNWxfTlFiLWhkWjdTOUZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJEb2FUSV9lZGQtc3I1OEZYUGtGNVdqemhTQUN3a1JqcWJOa2NkUUpIb1lFeW4yMVNsT2M2dGVfY3BNUlYwMldqZ0pIWGFuUF9teGVDUTYzQmNBRFFPYlEwQXFlQUViVnQxbHpfakFn\"}"
     },
     {
       "why": "host_answer: its status and how long the answer is, none of which came yet",
@@ -388,7 +388,7 @@
     {
       "why": "host_call: a call whose answer never comes whole",
       "from": "runner",
-      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":6,\"kind\":\"host_call\",\"op\":\"egress_pin\",\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=8d732f2cc8301b6949cb629e6a5b2feed2867d8fa29447fc9d8975ead45f59e9 mac=OvtRV1GAv4dqe6kcA6zTfazkuKwWMXW5iK51OqyhzC0\",\"body\":\"c0xHeXM3UzF0cmU0dWJxN2N2RmRqOEVTWmxocUtMNVNabWZzX0FiLWhkWjdTZEZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJEb2FUSV9lZGQtc3I1OEZYUGtGNVdqemhTQUN3a1JqcWJOa2NkUUpIb1lFeW4yMVNsT2M2dGVfY3BNUlYwMldqZ0pIWGFuUF9teGVDUTYzQmNBRFFPYlEwQXFlQUViVnQxbHpfakFn\"}"
+      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":6,\"kind\":\"host_call\",\"op\":\"egress_pin\",\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=629e948171e909897f0bfefac9d2f718fd525b078271381603d906762799e231 mac=mGNS6Nd3jXFWuv5iA3q9BcyjpOBHXcouuOY7d3QhjHs\",\"body\":\"c0xHeXM3UzF0cmU0dWJxN3BlRlI1M25fUm9DOGxyMUcyNWxfTlFiLWhkWjdTOUZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJEb2FUSV9lZGQtc3I1OEZYUGtGNVdqemhTQUN3a1JqcWJOa2NkUUpIb1lFeW4yMVNsT2M2dGVfY3BNUlYwMldqZ0pIWGFuUF9teGVDUTYzQmNBRFFPYlEwQXFlQUViVnQxbHpfakFn\"}"
     },
     {
       "why": "host_answer: its status and first piece",
@@ -403,7 +403,7 @@
     {
       "why": "host_call: a call that is not answered",
       "from": "runner",
-      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":7,\"kind\":\"host_call\",\"op\":\"egress_pin\",\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=8d732f2cc8301b6949cb629e6a5b2feed2867d8fa29447fc9d8975ead45f59e9 mac=OvtRV1GAv4dqe6kcA6zTfazkuKwWMXW5iK51OqyhzC0\",\"body\":\"c0xHeXM3UzF0cmU0dWJxN2N2RmRqOEVTWmxocUtMNVNabWZzX0FiLWhkWjdTZEZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJEb2FUSV9lZGQtc3I1OEZYUGtGNVdqemhTQUN3a1JqcWJOa2NkUUpIb1lFeW4yMVNsT2M2dGVfY3BNUlYwMldqZ0pIWGFuUF9teGVDUTYzQmNBRFFPYlEwQXFlQUViVnQxbHpfakFn\"}"
+      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":7,\"kind\":\"host_call\",\"op\":\"egress_pin\",\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=629e948171e909897f0bfefac9d2f718fd525b078271381603d906762799e231 mac=mGNS6Nd3jXFWuv5iA3q9BcyjpOBHXcouuOY7d3QhjHs\",\"body\":\"c0xHeXM3UzF0cmU0dWJxN3BlRlI1M25fUm9DOGxyMUcyNWxfTlFiLWhkWjdTOUZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJEb2FUSV9lZGQtc3I1OEZYUGtGNVdqemhTQUN3a1JqcWJOa2NkUUpIb1lFeW4yMVNsT2M2dGVfY3BNUlYwMldqZ0pIWGFuUF9teGVDUTYzQmNBRFFPYlEwQXFlQUViVnQxbHpfakFn\"}"
     },
     {
       "why": "host_answer: no answer reached the service",
@@ -438,12 +438,12 @@
     {
       "why": "attached_refusal: the call's header and the first piece of CYFR's answer",
       "from": "service",
-      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":20,\"kind\":\"attached_refusal\",\"re\":9,\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305251900 nonce=n_host_attached_fetch body=3cf1b2af2a1077d4632bdcbe4f250be4443b15b51cb5fae6ef9caaf564f65359 mac=kFeW523HdxYEgIQ3yfQQaiBFkfv6NHagfOvIhGUepAI\",\"left\":261,\"body\":\"b2FLanBLV21wNg==\"}"
+      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":20,\"kind\":\"attached_refusal\",\"re\":9,\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305251900 nonce=n_host_attached_fetch body=34b21bb9d89f49aba34623973f57cf5f280da7257ef5dfa798f441d748961748 mac=lWGUnl68tkOJn1B9utT-hvFTOpHLXLi8sZ57QvVmyAA\",\"left\":261,\"body\":\"b2FLanBLV21wNg==\"}"
     },
     {
       "why": "attached_refusal: the rest of it",
       "from": "service",
-      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":21,\"kind\":\"attached_refusal\",\"re\":9,\"header\":null,\"left\":0,\"body\":\"aXBxcXNDRmEtR09ibWJra0NYWHZscjF6MGhHSDF0ZFNfandEdk02bHBTd2lzZ0JEb2dka29EVWFyZTk3clQ2Z2lBZmRsZlNBWlZiM3NGR0hBdG5hS0lqemdoMGNwTWxHc0t0UGZWZVBOVk05SklGV09ndVNjcEdCV3laeWtVUl9XcUtKX2EwWXM1aFNZSldBMUw5bWNQZ1I3ZUVxa1NONkd3ZkVEQ1pxQmVlcE40NlBBU1BxLURKcGhiMEVIOVdweHFLMlllNVM4Vnl0Vkcwam9kMXpDXzBYU2JRaWgyZjBRdDZzTTkxdmRZSnFrUVJoR1lxQUV5YW13My14V1ZUMTFReG9v\"}"
+      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":21,\"kind\":\"attached_refusal\",\"re\":9,\"header\":null,\"left\":0,\"body\":\"aXBxcXNDQVZKTUhkYi1JNGNUdHdGQWZkbEZuMzF0ZFNfandqdk02bHBTd2lzZ0JEb2dka29EVWFyZTk3clQ2Z2lBZmRsZlNBWlZiM3NGR0hBdG5hS0lqemdoMGNwTWxHc0t0UGZWZVBOVk05SklGV09ndVNjcEdCV3laeWtVUl9XcUtKX2EwWXM1aFNZSldBMUw5bWNQZ1I3ZUVxa1NONkd3ZkVEQ1pxQmVlcE40NlBBU1BxLURKcGhiMEVIOVdweHFLMlllNVM4Vnl0Vkcwam9kMXpDXzBYU2JRaWgyZjBRdDZzTTkxdmRZSnFrUVJoR1lxQUV5YW13My14V1ZUMTFReG9v\"}"
     },
     {
       "why": "fetch_end: the refused attached fetch ends",
@@ -624,7 +624,7 @@
       "why": "an attached_refusal after a frame of the same fetch was relayed",
       "receiver": "runner",
       "after": 10,
-      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":6,\"kind\":\"attached_refusal\",\"re\":3,\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305251900 nonce=n_host_attached_fetch body=06099906d6c79432a5db9cca5aad9e47825b55bee2856a22a9dd23758e260ed0 mac=YQMB2WafqrezgDgEMNFiFjo0EfmMZ_2F5mOkKzLpoiY\",\"left\":0,\"body\":\"b2FLanBLV21wNmlwcXFzQzF5cjNZMURpS1N4Yy1mVXBWNGZhVlgxdGRTX2p4VHZNNmxwU3dpc2dCRG9nZGtvRFVhcmU5N3JUNmdpQWZkbGZTQVpWYjNzRkdIQXRuYUtJanpnaDBjcE1sR3NLdFBmVmVQTlZNOUpJRldPZ3VTY3BHQld5WnlrVVJfV3FLSl9hMFlzNWhTWUpXQTFMOW1jUGdSN2VFcWtTTjZHd2ZFRENacUJlZXBONDZQQVNQcS1ESnBoYjBFSDlXcHhxSzJZZTVTOFZ5dFZHMGpvZDF6Q18wWFNiUWloMmYwUXQ2c005MXZkWUpxa1FSaEdZcUFFeWFtdzMteFdWVDExUXhvbw==\"}",
+      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":6,\"kind\":\"attached_refusal\",\"re\":3,\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305251900 nonce=n_host_attached_fetch body=34b21bb9d89f49aba34623973f57cf5f280da7257ef5dfa798f441d748961748 mac=lWGUnl68tkOJn1B9utT-hvFTOpHLXLi8sZ57QvVmyAA\",\"left\":0,\"body\":\"b2FLanBLV21wNmlwcXFzQ0FWSk1IZGItSTRjVHR3RkFmZGxGbjMxdGRTX2p3anZNNmxwU3dpc2dCRG9nZGtvRFVhcmU5N3JUNmdpQWZkbGZTQVpWYjNzRkdIQXRuYUtJanpnaDBjcE1sR3NLdFBmVmVQTlZNOUpJRldPZ3VTY3BHQld5WnlrVVJfV3FLSl9hMFlzNWhTWUpXQTFMOW1jUGdSN2VFcWtTTjZHd2ZFRENacUJlZXBONDZQQVNQcS1ESnBoYjBFSDlXcHhxSzJZZTVTOFZ5dFZHMGpvZDF6Q18wWFNiUWloMmYwUXQ2c005MXZkWUpxa1FSaEdZcUFFeWFtdzMteFdWVDExUXhvbw==\"}",
       "reason": "wrong_answer"
     },
     {
@@ -1055,7 +1055,7 @@
       "why": "an attached_refusal whose first piece has no header",
       "receiver": "runner",
       "after": 30,
-      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":20,\"kind\":\"attached_refusal\",\"re\":9,\"header\":null,\"left\":0,\"body\":\"b2FLanBLV21wNmlwcXFzQ0ZhLUdPYm1ia2tDWFh2bHIxejBoR0gxdGRTX2p3RHZNNmxwU3dpc2dCRG9nZGtvRFVhcmU5N3JUNmdpQWZkbGZTQVpWYjNzRkdIQXRuYUtJanpnaDBjcE1sR3NLdFBmVmVQTlZNOUpJRldPZ3VTY3BHQld5WnlrVVJfV3FLSl9hMFlzNWhTWUpXQTFMOW1jUGdSN2VFcWtTTjZHd2ZFRENacUJlZXBONDZQQVNQcS1ESnBoYjBFSDlXcHhxSzJZZTVTOFZ5dFZHMGpvZDF6Q18wWFNiUWloMmYwUXQ2c005MXZkWUpxa1FSaEdZcUFFeWFtdzMteFdWVDExUXhvbw==\"}",
+      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":20,\"kind\":\"attached_refusal\",\"re\":9,\"header\":null,\"left\":0,\"body\":\"b2FLanBLV21wNmlwcXFzQ0FWSk1IZGItSTRjVHR3RkFmZGxGbjMxdGRTX2p3anZNNmxwU3dpc2dCRG9nZGtvRFVhcmU5N3JUNmdpQWZkbGZTQVpWYjNzRkdIQXRuYUtJanpnaDBjcE1sR3NLdFBmVmVQTlZNOUpJRldPZ3VTY3BHQld5WnlrVVJfV3FLSl9hMFlzNWhTWUpXQTFMOW1jUGdSN2VFcWtTTjZHd2ZFRENacUJlZXBONDZQQVNQcS1ESnBoYjBFSDlXcHhxSzJZZTVTOFZ5dFZHMGpvZDF6Q18wWFNiUWloMmYwUXQ2c005MXZkWUpxa1FSaEdZcUFFeWFtdzMteFdWVDExUXhvbw==\"}",
       "reason": "invalid_field",
       "field": "header"
     },
@@ -1063,7 +1063,7 @@
       "why": "an attached_refusal whose header is given twice",
       "receiver": "runner",
       "after": 31,
-      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":21,\"kind\":\"attached_refusal\",\"re\":9,\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305251900 nonce=n_host_attached_fetch body=3cf1b2af2a1077d4632bdcbe4f250be4443b15b51cb5fae6ef9caaf564f65359 mac=kFeW523HdxYEgIQ3yfQQaiBFkfv6NHagfOvIhGUepAI\",\"left\":0,\"body\":\"aXBxcXNDRmEtR09ibWJra0NYWHZscjF6MGhHSDF0ZFNfandEdk02bHBTd2lzZ0JEb2dka29EVWFyZTk3clQ2Z2lBZmRsZlNBWlZiM3NGR0hBdG5hS0lqemdoMGNwTWxHc0t0UGZWZVBOVk05SklGV09ndVNjcEdCV3laeWtVUl9XcUtKX2EwWXM1aFNZSldBMUw5bWNQZ1I3ZUVxa1NONkd3ZkVEQ1pxQmVlcE40NlBBU1BxLURKcGhiMEVIOVdweHFLMlllNVM4Vnl0Vkcwam9kMXpDXzBYU2JRaWgyZjBRdDZzTTkxdmRZSnFrUVJoR1lxQUV5YW13My14V1ZUMTFReG9v\"}",
+      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":21,\"kind\":\"attached_refusal\",\"re\":9,\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305251900 nonce=n_host_attached_fetch body=34b21bb9d89f49aba34623973f57cf5f280da7257ef5dfa798f441d748961748 mac=lWGUnl68tkOJn1B9utT-hvFTOpHLXLi8sZ57QvVmyAA\",\"left\":0,\"body\":\"aXBxcXNDQVZKTUhkYi1JNGNUdHdGQWZkbEZuMzF0ZFNfandqdk02bHBTd2lzZ0JEb2dka29EVWFyZTk3clQ2Z2lBZmRsZlNBWlZiM3NGR0hBdG5hS0lqemdoMGNwTWxHc0t0UGZWZVBOVk05SklGV09ndVNjcEdCV3laeWtVUl9XcUtKX2EwWXM1aFNZSldBMUw5bWNQZ1I3ZUVxa1NONkd3ZkVEQ1pxQmVlcE40NlBBU1BxLURKcGhiMEVIOVdweHFLMlllNVM4Vnl0Vkcwam9kMXpDXzBYU2JRaWgyZjBRdDZzTTkxdmRZSnFrUVJoR1lxQUV5YW13My14V1ZUMTFReG9v\"}",
       "reason": "invalid_field",
       "field": "header"
     },
@@ -1087,7 +1087,7 @@
       "why": "an attached_refusal after one that came whole",
       "receiver": "runner",
       "after": 32,
-      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":22,\"kind\":\"attached_refusal\",\"re\":9,\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305251900 nonce=n_host_attached_fetch body=3cf1b2af2a1077d4632bdcbe4f250be4443b15b51cb5fae6ef9caaf564f65359 mac=kFeW523HdxYEgIQ3yfQQaiBFkfv6NHagfOvIhGUepAI\",\"left\":0,\"body\":\"b2FLanBLV21wNmlwcXFzQ0ZhLUdPYm1ia2tDWFh2bHIxejBoR0gxdGRTX2p3RHZNNmxwU3dpc2dCRG9nZGtvRFVhcmU5N3JUNmdpQWZkbGZTQVpWYjNzRkdIQXRuYUtJanpnaDBjcE1sR3NLdFBmVmVQTlZNOUpJRldPZ3VTY3BHQld5WnlrVVJfV3FLSl9hMFlzNWhTWUpXQTFMOW1jUGdSN2VFcWtTTjZHd2ZFRENacUJlZXBONDZQQVNQcS1ESnBoYjBFSDlXcHhxSzJZZTVTOFZ5dFZHMGpvZDF6Q18wWFNiUWloMmYwUXQ2c005MXZkWUpxa1FSaEdZcUFFeWFtdzMteFdWVDExUXhvbw==\"}",
+      "json": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":22,\"kind\":\"attached_refusal\",\"re\":9,\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305251900 nonce=n_host_attached_fetch body=34b21bb9d89f49aba34623973f57cf5f280da7257ef5dfa798f441d748961748 mac=lWGUnl68tkOJn1B9utT-hvFTOpHLXLi8sZ57QvVmyAA\",\"left\":0,\"body\":\"b2FLanBLV21wNmlwcXFzQ0FWSk1IZGItSTRjVHR3RkFmZGxGbjMxdGRTX2p3anZNNmxwU3dpc2dCRG9nZGtvRFVhcmU5N3JUNmdpQWZkbGZTQVpWYjNzRkdIQXRuYUtJanpnaDBjcE1sR3NLdFBmVmVQTlZNOUpJRldPZ3VTY3BHQld5WnlrVVJfV3FLSl9hMFlzNWhTWUpXQTFMOW1jUGdSN2VFcWtTTjZHd2ZFRENacUJlZXBONDZQQVNQcS1ESnBoYjBFSDlXcHhxSzJZZTVTOFZ5dFZHMGpvZDF6Q18wWFNiUWloMmYwUXQ2c005MXZkWUpxa1FSaEdZcUFFeWFtdzMteFdWVDExUXhvbw==\"}",
       "reason": "wrong_answer"
     },
     {
@@ -1102,7 +1102,7 @@
       "receiver": "runner",
       "after": 30,
       "json_fill": {
-        "prefix": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":20,\"kind\":\"attached_refusal\",\"re\":9,\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305251900 nonce=n_host_attached_fetch body=3cf1b2af2a1077d4632bdcbe4f250be4443b15b51cb5fae6ef9caaf564f65359 mac=kFeW523HdxYEgIQ3yfQQaiBFkfv6NHagfOvIhGUepAI\",\"left\":0,\"body\":\"",
+        "prefix": "{\"v\":2,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":20,\"kind\":\"attached_refusal\",\"re\":9,\"header\":\"v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305251900 nonce=n_host_attached_fetch body=34b21bb9d89f49aba34623973f57cf5f280da7257ef5dfa798f441d748961748 mac=lWGUnl68tkOJn1B9utT-hvFTOpHLXLi8sZ57QvVmyAA\",\"left\":0,\"body\":\"",
         "repeat": "YWFh",
         "times": 21845,
         "suffix": "YWE=\"}"
@@ -1204,8 +1204,8 @@
         "attempt": "att 1",
         "kind": "host_call",
         "op": "egress_pin",
-        "header": "v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=51704e302c20e3ffcb81c74410b46cd8ec696bd3147587aee582978c8a3eb3fe mac=71rsSb-SCrBx4DAcpbAUGWmPbSF5-4xwdIHJpaktXIo",
-        "body": "c0xHeXM3UzF0cmU0dWJxNzhmMHN4RzR3TjliMG42WUlrczNXVGdiLWhkWjdTZEZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJTcDczbl9Qc2E0c0gzdEVET2dVWWIwSDhGU0dKZ0dXeVFLaEZCRWQ2MUl3X3RrQkswTmQtek1iUmpmZ1p5bWlMdWREZkRoUC1sMWJDTnBXRUlFbTlZZFIw"
+        "header": "v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=a1f7a7cbc46a5dd54a02e4d68579eb4484baee1090122030da7a57185532b7b7 mac=c2qglkj8MF0RDm8DC00RB1H8gvbykwRGSaDsBqqxYQU",
+        "body": "c0xHeXM3UzF0cmU0dWJxN0p1MGdyTmJkRnc0aUlhVWNMek5GaHdiLWhkWjdTOUZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJTcDczbl9Qc2E0c0gzdEVET2dVWWIwSDhGU0dKZ0dXeVFLaEZCRWQ2MUl3X3RrQkswTmQtek1iUmpmZ1p5bWlMdWREZkRoUC1sMWJDTnBXRUlFbTlZZFIw"
       },
       "member": "attempt"
     },
@@ -1216,8 +1216,8 @@
         "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
         "kind": "host_call",
         "op": "runner_exited",
-        "header": "v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=51704e302c20e3ffcb81c74410b46cd8ec696bd3147587aee582978c8a3eb3fe mac=71rsSb-SCrBx4DAcpbAUGWmPbSF5-4xwdIHJpaktXIo",
-        "body": "c0xHeXM3UzF0cmU0dWJxNzhmMHN4RzR3TjliMG42WUlrczNXVGdiLWhkWjdTZEZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJTcDczbl9Qc2E0c0gzdEVET2dVWWIwSDhGU0dKZ0dXeVFLaEZCRWQ2MUl3X3RrQkswTmQtek1iUmpmZ1p5bWlMdWREZkRoUC1sMWJDTnBXRUlFbTlZZFIw"
+        "header": "v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=a1f7a7cbc46a5dd54a02e4d68579eb4484baee1090122030da7a57185532b7b7 mac=c2qglkj8MF0RDm8DC00RB1H8gvbykwRGSaDsBqqxYQU",
+        "body": "c0xHeXM3UzF0cmU0dWJxN0p1MGdyTmJkRnc0aUlhVWNMek5GaHdiLWhkWjdTOUZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJTcDczbl9Qc2E0c0gzdEVET2dVWWIwSDhGU0dKZ0dXeVFLaEZCRWQ2MUl3X3RrQkswTmQtek1iUmpmZ1p5bWlMdWREZkRoUC1sMWJDTnBXRUlFbTlZZFIw"
       },
       "member": "op"
     },
@@ -1229,7 +1229,7 @@
         "kind": "host_call",
         "op": "egress_pin",
         "header": "v1\tkind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249602 nonce=n_7d3e9a body=8d89a63e64585e5309ba47870f778758ae2fb697687b36d428426f7ffa26f036 mac=HtAhqtNiO2AXVsvDcnh3uIRwzDlOVhVW0lEniSmt1Yg",
-        "body": "c0xHeXM3UzF0cmU0dWJxNzhmMHN4RzR3TjliMG42WUlrczNXVGdiLWhkWjdTZEZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJTcDczbl9Qc2E0c0gzdEVET2dVWWIwSDhGU0dKZ0dXeVFLaEZCRWQ2MUl3X3RrQkswTmQtek1iUmpmZ1p5bWlMdWREZkRoUC1sMWJDTnBXRUlFbTlZZFIw"
+        "body": "c0xHeXM3UzF0cmU0dWJxN0p1MGdyTmJkRnc0aUlhVWNMek5GaHdiLWhkWjdTOUZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJTcDczbl9Qc2E0c0gzdEVET2dVWWIwSDhGU0dKZ0dXeVFLaEZCRWQ2MUl3X3RrQkswTmQtek1iUmpmZ1p5bWlMdWREZkRoUC1sMWJDTnBXRUlFbTlZZFIw"
       },
       "member": "header"
     },
@@ -1241,7 +1241,7 @@
         "kind": "host_call",
         "op": "egress_pin",
         "header": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "body": "c0xHeXM3UzF0cmU0dWJxNzhmMHN4RzR3TjliMG42WUlrczNXVGdiLWhkWjdTZEZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJTcDczbl9Qc2E0c0gzdEVET2dVWWIwSDhGU0dKZ0dXeVFLaEZCRWQ2MUl3X3RrQkswTmQtek1iUmpmZ1p5bWlMdWREZkRoUC1sMWJDTnBXRUlFbTlZZFIw"
+        "body": "c0xHeXM3UzF0cmU0dWJxN0p1MGdyTmJkRnc0aUlhVWNMek5GaHdiLWhkWjdTOUZnTWRXRThsTHdGMmRsZ0pqOWE5NXllajhzQzdtQ0xNWU1oMjJTcDczbl9Qc2E0c0gzdEVET2dVWWIwSDhGU0dKZ0dXeVFLaEZCRWQ2MUl3X3RrQkswTmQtek1iUmpmZ1p5bWlMdWREZkRoUC1sMWJDTnBXRUlFbTlZZFIw"
       },
       "member": "header"
     },
@@ -2363,7 +2363,7 @@
         "args": {
           "attempts": []
         },
-        "plaintext": "{\"v\":5,\"op\":\"renew\",\"op\":\"attach\",\"args\":{\"attempts\":[]}}",
+        "plaintext": "{\"v\":6,\"op\":\"renew\",\"op\":\"attach\",\"args\":{\"attempts\":[]}}",
         "reason": null
       },
       {
@@ -2730,7 +2730,7 @@
         "args": {
           "attempts": []
         },
-        "plaintext": "{\"v\":5,\"op\":\"renew\",\"args\":{\"attempts\":[]},\"more\":1}",
+        "plaintext": "{\"v\":6,\"op\":\"renew\",\"args\":{\"attempts\":[]},\"more\":1}",
         "reason": "malformed_call"
       },
       {
@@ -2740,7 +2740,7 @@
         "args": {
           "attempts": []
         },
-        "plaintext": "{\"v\":5,\"op\":\"renew\",\"args\":[]}",
+        "plaintext": "{\"v\":6,\"op\":\"renew\",\"args\":[]}",
         "reason": "malformed_call"
       },
       {
@@ -2750,7 +2750,7 @@
         "args": {
           "attempts": []
         },
-        "plaintext": "{\"v\":5,\"op\":\"no_such_op\",\"args\":{}}",
+        "plaintext": "{\"v\":6,\"op\":\"no_such_op\",\"args\":{}}",
         "reason": "malformed_call"
       },
       {

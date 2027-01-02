@@ -15,8 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
-	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
@@ -39,19 +37,6 @@ type controlVectors struct {
 	Valid         json.RawMessage `json:"valid"`
 	Invalid       json.RawMessage `json:"invalid"`
 	DecodeOnly    json.RawMessage `json:"decode_only"`
-	Events        struct {
-		MaxLineBytes   int `json:"max_line_bytes"`
-		MaxStringBytes int `json:"max_string_bytes"`
-		Budget         struct {
-			Burst     int `json:"burst"`
-			PerSecond int `json:"per_second"`
-		} `json:"budget"`
-		Roster    json.RawMessage `json:"roster"`
-		Valid     json.RawMessage `json:"valid"`
-		Invalid   json.RawMessage `json:"invalid"`
-		Cut       json.RawMessage `json:"cut"`
-		Unwritten json.RawMessage `json:"unwritten"`
-	} `json:"events"`
 }
 
 func loadControl(t *testing.T) controlVectors {
@@ -92,24 +77,6 @@ func validCases(t *testing.T, raw json.RawMessage, least int) []validCase {
 	return cases
 }
 
-// eventCase is an event of the vectors and its line.
-type eventCase struct {
-	Why     string          `json:"why"`
-	Message json.RawMessage `json:"message"`
-	Line    string          `json:"line"`
-}
-
-func eventCases(t *testing.T, raw json.RawMessage, least int) []eventCase {
-	t.Helper()
-	var cases []eventCase
-	for _, c := range wiretest.Cases(t, raw, least) {
-		var v eventCase
-		wiretest.Decode(t, c, &v, []string{"why", "message", "line"})
-		cases = append(cases, v)
-	}
-	return cases
-}
-
 func withNewline(line []byte) []byte { return append(slices.Clip(line), '\n') }
 
 // refusal is err's refusal, the zero Refusal for another error.
@@ -138,15 +105,6 @@ func hexKey(t *testing.T, s string) macenvelope.Key {
 // input's bytes as text, its keys' call and seal in hex.
 func controlMessage(t *testing.T, raw json.RawMessage) Message {
 	t.Helper()
-	var peek struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal(raw, &peek); err != nil {
-		t.Fatal(err)
-	}
-	if Type(peek.Type) == TypeEvent {
-		return eventMessage(t, raw)
-	}
 	var m struct {
 		Type       string  `json:"type"`
 		Assignment *string `json:"assignment"`
@@ -199,35 +157,6 @@ func controlMessage(t *testing.T, raw json.RawMessage) Message {
 	return nil
 }
 
-// eventMessage is the event a vector's message spells, its metadata's
-// integers as uint64.
-func eventMessage(t *testing.T, raw json.RawMessage) Event {
-	t.Helper()
-	var e struct {
-		Type         string            `json:"type"`
-		Name         string            `json:"name"`
-		Measurements map[string]uint64 `json:"measurements"`
-		Metadata     json.RawMessage   `json:"metadata"`
-	}
-	wiretest.Decode(t, raw, &e, []string{"type", "name", "measurements", "metadata"})
-	decoder := json.NewDecoder(bytes.NewReader(e.Metadata))
-	decoder.UseNumber()
-	var metadata map[string]any
-	if err := decoder.Decode(&metadata); err != nil || metadata == nil {
-		t.Fatalf("metadata %s: %v", e.Metadata, err)
-	}
-	for name, v := range metadata {
-		if n, ok := v.(json.Number); ok {
-			u, err := strconv.ParseUint(string(n), 10, 64)
-			if err != nil {
-				t.Fatalf("metadata %s: %v", name, err)
-			}
-			metadata[name] = u
-		}
-	}
-	return Event{Name: e.Name, Measurements: e.Measurements, Metadata: metadata}
-}
-
 func sameMessage(a, b Message) bool {
 	switch a := a.(type) {
 	case Assign:
@@ -268,18 +197,14 @@ func refusedAs(t *testing.T, why string, line []byte, reason Reason, field strin
 
 func TestTheControlFiguresAreTheVectors(t *testing.T) {
 	v := loadControl(t)
-	got := []int{ControlVersion, MaxLineBytes, MaxInputBytes, MaxOpen,
-		MaxEventLineBytes, MaxEventStringBytes, EventBurst, EventsPerSecond}
-	want := []int{v.Version, v.MaxLineBytes, v.MaxInputBytes, v.MaxOpen,
-		v.Events.MaxLineBytes, v.Events.MaxStringBytes, v.Events.Budget.Burst, v.Events.Budget.PerSecond}
+	got := []int{ControlVersion, MaxLineBytes, MaxInputBytes, MaxOpen}
+	want := []int{v.Version, v.MaxLineBytes, v.MaxInputBytes, v.MaxOpen}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the figures %v, the vectors' %v", got, want)
 	}
-	// The line holds the largest input in base64 with room beside it, an
-	// exit fits the runner_exited report it becomes, and an event's line
-	// is the channel's smaller one.
-	if MaxLineBytes < (MaxInputBytes+2)/3*4+1<<20 || MaxOpen*(256+4) >= hostapi.MaxBodyBytes ||
-		MaxEventLineBytes >= MaxLineBytes || EventsPerSecond > EventBurst {
+	// The line holds the largest input in base64 with room beside it, and
+	// an exit fits the runner_exited report it becomes.
+	if MaxLineBytes < (MaxInputBytes+2)/3*4+1<<20 || MaxOpen*(256+4) >= hostapi.MaxBodyBytes {
 		t.Error("the bounds do not hold each other")
 	}
 }
@@ -410,9 +335,6 @@ func TestEveryTypeHasAValidVectorAndEveryReasonAnInvalidOne(t *testing.T) {
 	for _, c := range validCases(t, v.Valid, 7) {
 		types[controlMessage(t, c.Message).Type()] = true
 	}
-	for _, c := range eventCases(t, v.Events.Valid, 11) {
-		types[controlMessage(t, c.Message).Type()] = true
-	}
 	for _, ty := range Types() {
 		if !types[ty] {
 			t.Errorf("no valid %s", ty)
@@ -443,203 +365,10 @@ func TestEveryTypeHasAValidVectorAndEveryReasonAnInvalidOne(t *testing.T) {
 
 func TestTheSendersAreTheServiceForWhatItAsksAndAnswersAndTheRunnerForTheRest(t *testing.T) {
 	want := map[Type]Side{TypeAssign: Service, TypeCancelChild: Service, TypeVouched: Service, TypeChild: Runner, TypeRecipient: Runner, TypeComplete: Runner,
-		TypeExit: Runner, TypeEvent: Runner, "start": ""}
+		TypeExit: Runner, "start": ""}
 	for ty, side := range want {
 		if ty.Sender() != side {
 			t.Errorf("%s is sent by %q", ty, ty.Sender())
-		}
-	}
-}
-
-// memberType is a roster member's type as the vectors spell it.
-func memberType(t *testing.T, raw json.RawMessage) MemberType {
-	t.Helper()
-	var m struct {
-		Type  *string   `json:"type"`
-		OneOf *[]string `json:"one_of"`
-		Or    *string   `json:"or"`
-	}
-	wiretest.Decode(t, raw, &m, nil)
-	switch {
-	case m.Type != nil && m.OneOf == nil && m.Or == nil:
-		kinds := map[string]MemberKind{"integer": MemberInteger, "string": MemberString}
-		if kinds[*m.Type] == 0 {
-			t.Fatalf("a member of type %q", *m.Type)
-		}
-		return MemberType{Kind: kinds[*m.Type]}
-	case m.Type == nil && m.OneOf != nil && m.Or == nil:
-		return MemberType{Kind: MemberOneOf, Words: *m.OneOf}
-	case m.Type == nil && m.OneOf != nil && *m.Or == "http_status":
-		return MemberType{Kind: MemberOneOf, Words: *m.OneOf, HTTPStatus: true}
-	}
-	t.Fatalf("a member type %s", raw)
-	return MemberType{}
-}
-
-// orderedMembers are an object's members in the vectors' order, the
-// wire's.
-func orderedMembers(t *testing.T, raw json.RawMessage) []EventMember {
-	t.Helper()
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	if tok, err := decoder.Token(); err != nil || tok != json.Delim('{') {
-		t.Fatalf("no object: %s", raw)
-	}
-	members := []EventMember{}
-	for decoder.More() {
-		tok, err := decoder.Token()
-		if err != nil {
-			t.Fatal(err)
-		}
-		var typ json.RawMessage
-		if err := decoder.Decode(&typ); err != nil {
-			t.Fatal(err)
-		}
-		members = append(members, EventMember{Name: tok.(string), Type: memberType(t, typ)})
-	}
-	return members
-}
-
-func TestTheRosterIsTheVectorsEventByEventAndMemberByMemberInWireOrder(t *testing.T) {
-	v := loadControl(t)
-	var want []EventEntry
-	for _, raw := range wiretest.Cases(t, v.Events.Roster, 5) {
-		var e struct {
-			Name         string          `json:"name"`
-			Measurements json.RawMessage `json:"measurements"`
-			Metadata     json.RawMessage `json:"metadata"`
-		}
-		wiretest.Decode(t, raw, &e, []string{"name", "measurements", "metadata"})
-		want = append(want, EventEntry{Name: e.Name, Measurements: orderedMembers(t, e.Measurements), Metadata: orderedMembers(t, e.Metadata)})
-	}
-	if got := Roster(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the roster %v, the vectors' %v", got, want)
-	}
-}
-
-func TestEveryValidEventEncodesToItsLineAndDecodesToItsMessage(t *testing.T) {
-	v := loadControl(t)
-	names := map[string]bool{}
-	for _, c := range eventCases(t, v.Events.Valid, 11) {
-		want := eventMessage(t, c.Message)
-		names[want.Name] = true
-		if !strings.HasSuffix(c.Line, "\n") || len(c.Line)-1 > MaxEventLineBytes {
-			t.Errorf("%s: a line of %d bytes", c.Why, len(c.Line))
-		}
-		if got, err := Encode(want); err != nil || string(got) != c.Line {
-			t.Errorf("%s: encodes to %q, %v", c.Why, got, err)
-		}
-		decodesTo(t, c.Why, []byte(c.Line), want)
-	}
-	for _, e := range Roster() {
-		if !names[e.Name] {
-			t.Errorf("no valid %s", e.Name)
-		}
-	}
-	if len(names) != len(Roster()) {
-		t.Errorf("valid events of %d names", len(names))
-	}
-}
-
-// A system_time is a current clock's in microseconds: after 2026-01-01
-// and within the integer domain, which nanoseconds now pass.
-func TestSystemTimeIsMicrosecondsSinceTheEpoch(t *testing.T) {
-	v := loadControl(t)
-	times := 0
-	for _, c := range eventCases(t, v.Events.Valid, 11) {
-		if at, ok := eventMessage(t, c.Message).Measurements["system_time"]; ok {
-			times++
-			if at <= 1_767_225_600_000_000 || at > macenvelope.MaxInteger {
-				t.Errorf("%s: a system_time of %d", c.Why, at)
-			}
-		}
-	}
-	now := time.Now()
-	if times == 0 || now.UnixMicro() > macenvelope.MaxInteger || now.UnixNano() <= macenvelope.MaxInteger {
-		t.Errorf("%d system_times, now %d µs", times, now.UnixMicro())
-	}
-}
-
-func TestEveryInvalidEventLineIsRefusedWithItsRefusal(t *testing.T) {
-	v := loadControl(t)
-	refusals := map[Refusal]bool{}
-	for _, raw := range wiretest.Cases(t, v.Events.Invalid, 35) {
-		var c struct {
-			Why     string `json:"why"`
-			Line    string `json:"line"`
-			Refusal struct {
-				Reason string  `json:"reason"`
-				Field  *string `json:"field"`
-			} `json:"refusal"`
-		}
-		wiretest.Decode(t, raw, &c, []string{"why", "line", "refusal"})
-		r := Refusal{Reason: Reason(c.Refusal.Reason)}
-		if c.Refusal.Field != nil {
-			r.Field = *c.Refusal.Field
-		}
-		refusals[r] = true
-		refusedAs(t, c.Why, []byte(c.Line), r.Reason, r.Field)
-		if r.Reason == OversizeLine && len(c.Line) != MaxEventLineBytes+1 {
-			t.Errorf("%s: a line of %d bytes", c.Why, len(c.Line))
-		}
-	}
-	for _, r := range []Refusal{{InvalidField, "name"}, {UnknownField, "measurements.bytes"}, {UnknownField, "metadata.authority"},
-		{MissingField, "measurements.system_time"}, {MissingField, "metadata.status"}, {WrongType, "measurements.duration_ms"},
-		{WrongType, "metadata.entry_ref"}, {InvalidField, "measurements.duration_ms"}, {InvalidField, "measurements.system_time"},
-		{InvalidField, "metadata.status"}, {Oversize, "metadata.action"}, {OversizeLine, ""}} {
-		if !refusals[r] {
-			t.Errorf("no event line refused %v", r)
-		}
-	}
-}
-
-func TestEveryCutEventEncodesWithItsLongStringsCutOnACharacterBoundary(t *testing.T) {
-	v := loadControl(t)
-	long, inside := false, false
-	for _, c := range eventCases(t, v.Events.Cut, 6) {
-		want := eventMessage(t, c.Message)
-		if got, err := Encode(want); err != nil || string(got) != c.Line {
-			t.Errorf("%s: encodes to %q, %v", c.Why, got, err)
-		}
-		m, err := Decode([]byte(c.Line))
-		read, isEvent := m.(Event)
-		if err != nil || !isEvent || !reflect.DeepEqual(read.Measurements, want.Measurements) {
-			t.Errorf("%s: the line decodes to %v, %v", c.Why, m, err)
-			continue
-		}
-		for name, value := range want.Metadata {
-			held := read.Metadata[name]
-			s, isString := value.(string)
-			if !isString || len(s) <= MaxEventStringBytes {
-				if !reflect.DeepEqual(held, value) {
-					t.Errorf("%s: %s reads %v", c.Why, name, held)
-				}
-				continue
-			}
-			long = long || len(s) == MaxEventStringBytes+1
-			inside = inside || !utf8.ValidString(s[:MaxEventStringBytes])
-			// The longest prefix within the bound that ends on a boundary.
-			h, _ := held.(string)
-			if !strings.HasPrefix(s, h) || len(h) > MaxEventStringBytes || len(h) <= MaxEventStringBytes-4 ||
-				!utf8.ValidString(h) || !utf8.ValidString(s[len(h):]) {
-				t.Errorf("%s: %s is cut to %d bytes", c.Why, name, len(h))
-			}
-		}
-	}
-	if !long || !inside {
-		t.Errorf("a string of one byte past the bound %v, one whose cut falls inside a character %v", long, inside)
-	}
-}
-
-func TestEveryUnwrittenEventIsRefusedByTheEncoder(t *testing.T) {
-	v := loadControl(t)
-	for _, raw := range wiretest.Cases(t, v.Events.Unwritten, 3) {
-		var c struct {
-			Why     string          `json:"why"`
-			Message json.RawMessage `json:"message"`
-		}
-		wiretest.Decode(t, raw, &c, []string{"why", "message"})
-		if line, err := Encode(eventMessage(t, c.Message)); line != nil || refusal(err) == (Refusal{}) {
-			t.Errorf("%s: %q, %v", c.Why, line, err)
 		}
 	}
 }
@@ -746,13 +475,8 @@ func TestAnInputAndAnExitAtTheirBoundRoundTripAndOnePastIsRefused(t *testing.T) 
 	if _, err := Encode(exit); refusal(err) != (Refusal{InvalidField, "open"}) {
 		t.Errorf("an exit past the bound: %v", err)
 	}
-	over, _ := json.Marshal(map[string]any{"v": 1, "type": "exit", "runner": exit.Runner, "open": exit.Open})
+	over, _ := json.Marshal(map[string]any{"v": ControlVersion, "type": "exit", "runner": exit.Runner, "open": exit.Open})
 	refusedAs(t, "an exit past the bound", over, Oversize, "open")
-}
-
-func storageEvent() Event {
-	return Event{Name: "storage.call", Measurements: map[string]uint64{"duration_ms": 3},
-		Metadata: map[string]any{"entry_ref": "r:local.daily-report", "action": "read", "status": "ok"}}
 }
 
 // Encode refuses what Decode would refuse, naming the member as Decode
@@ -767,23 +491,6 @@ func TestEncodeRefusesWhatDecodeWouldRefuse(t *testing.T) {
 		}
 		change(a.Keys.Attempt)
 		return a
-	}
-	event := func(change func(*Event)) Event {
-		e := storageEvent()
-		change(&e)
-		return e
-	}
-	metadata := func(name string, v any) Event {
-		return event(func(e *Event) { e.Metadata[name] = v })
-	}
-	http := func(status any) Event {
-		return Event{Name: "http.request", Measurements: map[string]uint64{"duration_ms": 1, "system_time": 1},
-			Metadata: map[string]any{"entry_ref": "c", "method": "GET", "hostname": "h", "status": status}}
-	}
-	for _, status := range []any{uint64(100), uint64(599), 200, "timeout"} {
-		if _, err := Encode(http(status)); err != nil {
-			t.Errorf("an http.request of status %v: %v", status, err)
-		}
 	}
 	for i, c := range []struct {
 		m    Message
@@ -805,64 +512,10 @@ func TestEncodeRefusesWhatDecodeWouldRefuse(t *testing.T) {
 		{withAttempt(func(a macenvelope.Message) { a["fence"] = "2" }), Refusal{InvalidField, "keys.attempt.fence"}},
 		{withAttempt(func(a macenvelope.Message) { a["generation"] = -1 }), Refusal{InvalidField, "keys.attempt.generation"}},
 		{withAttempt(func(a macenvelope.Message) { a["athanor_id"] = "ath 1" }), Refusal{InvalidField, "keys.attempt.athanor_id"}},
-		{event(func(e *Event) { e.Name = "storage.write" }), Refusal{InvalidField, "name"}},
-		{event(func(e *Event) { e.Measurements = nil }), Refusal{MissingField, "measurements.duration_ms"}},
-		{event(func(e *Event) { e.Measurements["bytes"] = 1 }), Refusal{UnknownField, "measurements.bytes"}},
-		{event(func(e *Event) { e.Measurements["duration_ms"] = 1 << 53 }), Refusal{InvalidField, "measurements.duration_ms"}},
-		{event(func(e *Event) { delete(e.Metadata, "status") }), Refusal{MissingField, "metadata.status"}},
-		{metadata("status", "timeout"), Refusal{InvalidField, "metadata.status"}},
-		{metadata("status", uint64(200)), Refusal{InvalidField, "metadata.status"}},
-		{metadata("action", nil), Refusal{InvalidField, "metadata.action"}},
-		{metadata("action", "\xff"), Refusal{InvalidField, "metadata.action"}},
-		{metadata("action", 7), Refusal{InvalidField, "metadata.action"}},
-		{metadata("authority", "{}"), Refusal{UnknownField, "metadata.authority"}},
-		{http(uint64(99)), Refusal{InvalidField, "metadata.status"}},
-		{http(600), Refusal{InvalidField, "metadata.status"}},
-		{http("200"), Refusal{InvalidField, "metadata.status"}},
-		{http("ok"), Refusal{InvalidField, "metadata.status"}},
-		{http(200.0), Refusal{InvalidField, "metadata.status"}},
 	} {
 		if line, err := Encode(c.m); line != nil || refusal(err) != c.want {
 			t.Errorf("%d: %v, %v where %v is due", i, line, err, c.want)
 		}
-	}
-}
-
-// An event's line still past the bound once its strings are cut is no
-// frame; the same event with one string short is.
-func TestAnEventPastTheLineBoundOnceCutIsRefusedAndOneWithinItIsWritten(t *testing.T) {
-	escaped := strings.Repeat("\x01", MaxEventStringBytes)
-	e := Event{Name: "http.request", Measurements: map[string]uint64{"duration_ms": 1, "system_time": 1},
-		Metadata: map[string]any{"entry_ref": escaped, "method": escaped, "hostname": escaped, "status": uint64(200)}}
-	if _, err := Encode(e); refusal(err) != (Refusal{OversizeLine, ""}) {
-		t.Errorf("a line past the bound: %v", err)
-	}
-	e.Metadata["hostname"] = "h"
-	line, err := Encode(e)
-	if err != nil {
-		t.Fatal(err)
-	}
-	decodesTo(t, "a line within the bound", line, e)
-}
-
-func TestAnEventNamesTheExecutionsItsMetadataCarries(t *testing.T) {
-	v := loadControl(t)
-	named := 0
-	for _, c := range eventCases(t, v.Events.Valid, 11) {
-		e := eventMessage(t, c.Message)
-		var want []string
-		for _, name := range []string{"execution_id", "parent_execution_id"} {
-			if id, ok := e.Metadata[name].(string); ok {
-				want = append(want, id)
-			}
-		}
-		named += len(want)
-		if got := e.Executions(); !slices.Equal(got, want) {
-			t.Errorf("%s names %v", c.Why, got)
-		}
-	}
-	if named == 0 {
-		t.Error("no event names an execution")
 	}
 }
 
@@ -899,7 +552,7 @@ func TestNoAssignPrintsItsAssignmentInputOrKeys(t *testing.T) {
 // whatever order a map gives them.
 func TestAnUnknownMemberIsTheFirstByName(t *testing.T) {
 	for range 20 {
-		_, err := Decode([]byte(`{"v":1,"type":"exit","runner":"run_1","open":[],"z":1,"b":1,"y":1,"a":1}`))
+		_, err := Decode([]byte(`{"v":2,"type":"exit","runner":"run_1","open":[],"z":1,"b":1,"y":1,"a":1}`))
 		if refusal(err) != (Refusal{UnknownField, "a"}) {
 			t.Fatalf("%v", err)
 		}

@@ -212,7 +212,7 @@ pub fn allowed() -> Vec<Allowed> {
         },
         // Time. `clock_gettime` is served by the vDSO and made only where
         // the vDSO cannot read the machine's clocksource; the runner reads
-        // the clock once an event (its events' budget) and at every timer.
+        // the clock at every timer.
         // The binary imports no other vDSO-served call (`gettimeofday`,
         // `time`, `getcpu`), and rustix's own vDSO reader is not linked.
         // `restart_syscall` is the kernel's own resumption of an

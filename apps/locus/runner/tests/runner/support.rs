@@ -376,9 +376,9 @@ pub struct Call {
 
 /// How the script answers a call.
 pub enum Reply {
-    /// `{"v": 5, "ok": value}`.
+    /// `{"v": 6, "ok": value}`.
     Ok(Value),
-    /// `{"v": 5, "error": name, ...fields}`.
+    /// `{"v": 6, "error": name, ...fields}`.
     Error(&'static str, Value),
     /// This plain answer, sealed as given.
     Plain(Vec<u8>),
@@ -393,13 +393,13 @@ pub enum Reply {
     /// This frame's JSON, as given, and then the service goes away: it
     /// reads nothing more, and its end of the stream closes.
     FrameThenGone(Vec<u8>),
-    /// `{"v": 5, "ok": value}`, then the service's end of the stream closed.
+    /// `{"v": 6, "ok": value}`, then the service's end of the stream closed.
     OkThenEnd(Value),
-    /// `{"v": 5, "ok": value}` after this long, written from a thread of its
+    /// `{"v": 6, "ok": value}` after this long, written from a thread of its
     /// own while the service reads on; its writing is logged, just before
     /// it is written, as a call of op `answered:<op>`.
     Later(Duration, Value),
-    /// `{"v": 5, "ok": value}` once the condition holds, written from a
+    /// `{"v": 6, "ok": value}` once the condition holds, written from a
     /// thread of its own, and logged as `Later`'s is once it is written.
     When(Box<dyn Fn() -> bool + Send>, Value),
 }
@@ -486,8 +486,8 @@ pub fn warmed(service: &mut Service, script: Script) -> Job {
     );
     service.assign(&first, script);
     assert_eq!(
-        service.frame(Duration::from_secs(60)),
-        json!({"v": 1, "type": "complete", "execution_id": first.execution_id, "clean": true})
+        service.line(Duration::from_secs(60)),
+        json!({"v": 2, "type": "complete", "execution_id": first.execution_id, "clean": true})
     );
     first
 }
@@ -714,9 +714,16 @@ impl Service {
         let collected = stderr.clone();
         let stderr_reader = child.stderr.take().map(|mut errors| {
             std::thread::spawn(move || {
-                let mut bytes = Vec::new();
-                errors.read_to_end(&mut bytes).expect("read runner stderr");
-                *collected.lock().expect("stderr") = bytes;
+                let mut piece = [0u8; 4096];
+                loop {
+                    match errors.read(&mut piece).expect("read runner stderr") {
+                        0 => return,
+                        read => collected
+                            .lock()
+                            .expect("stderr")
+                            .extend_from_slice(&piece[..read]),
+                    }
+                }
             })
         });
         Service {
@@ -841,17 +848,6 @@ impl Service {
         serde_json::from_str(&line).expect("a JSON line")
     }
 
-    /// The next control line that is not an event.
-    pub fn frame(&self, within: Duration) -> Value {
-        let until = Instant::now() + within;
-        loop {
-            let line = self.line(until.saturating_duration_since(Instant::now()));
-            if line["type"] != "event" {
-                return line;
-            }
-        }
-    }
-
     /// Every line until the runner's output ends.
     pub fn rest(&self, within: Duration) -> Vec<Value> {
         let until = Instant::now() + within;
@@ -897,6 +893,7 @@ impl Service {
             .map_or(Ok(()), std::thread::JoinHandle::join)
     }
 
+    /// What it wrote on its standard error so far.
     pub fn errors(&self) -> String {
         String::from_utf8_lossy(&self.stderr.lock().expect("stderr")).into_owned()
     }
@@ -988,7 +985,7 @@ fn ok(call: &Call, fields: &CallFields, value: Value) -> Vec<u8> {
         Some(public_key) => disclosed(public_key, fields, value.as_str().expect("a text")),
         None => value,
     };
-    json!({"v": 5, "ok": value}).to_string().into_bytes()
+    json!({"v": 6, "ok": value}).to_string().into_bytes()
 }
 
 /// The stack of the service end's relay thread, which reads a request
@@ -1176,7 +1173,7 @@ pub fn relay_fetching(
             }
             Reply::Ok(value) => (Some(200), as_cyfr(&keyed, &call, &fields, value)),
             Reply::Error(name, extra) => {
-                let mut answer = json!({"v": 5, "error": name});
+                let mut answer = json!({"v": 6, "error": name});
                 if let Value::Object(extra) = extra {
                     answer.as_object_mut().expect("an object").extend(extra);
                 }
@@ -1408,7 +1405,7 @@ pub fn refusal_as(
     message: &str,
     signed: &Signed,
 ) -> Upstream {
-    let answer = json!({"v": 5, "error": "guest_error", "type": kind, "message": message,
+    let answer = json!({"v": 6, "error": "guest_error", "type": kind, "message": message,
                         "call_id": call_id});
     answered_refusal(job, &answer, signed)
 }
@@ -1466,7 +1463,7 @@ fn as_cyfr(keyed: &Keyed, call: &Call, fields: &CallFields, mut value: Value) ->
     if admits.is_empty() {
         return seal(keyed, fields, ok(call, fields, value));
     }
-    let plain = json!({"v": 5, "ok": admits}).to_string().into_bytes();
+    let plain = json!({"v": 6, "ok": admits}).to_string().into_bytes();
     let sealed = fields
         .seal(&keyed.keys.seal, Half::Admits, &plain, &random_iv())
         .expect("what admits a child seals");
@@ -1562,7 +1559,7 @@ impl Post for Scripted {
         let reached = match (self.script)(&call, &self.job) {
             Reply::Ok(value) => Some(as_cyfr(&keyed, &call, &fields, value)),
             Reply::Error(name, extra) => {
-                let mut answer = json!({"v": 5, "error": name});
+                let mut answer = json!({"v": 6, "error": name});
                 if let Value::Object(extra) = extra {
                     answer.as_object_mut().expect("an object").extend(extra);
                 }
@@ -1600,17 +1597,6 @@ pub fn deep_stack(test: fn()) {
         .expect("a test thread")
         .join()
         .expect("the test passes");
-}
-
-/// The runner's resident memory, in KiB.
-pub fn resident_kib(pid: u32) -> u64 {
-    std::fs::read_to_string(format!("/proc/{pid}/status"))
-        .unwrap_or_default()
-        .lines()
-        .find_map(|line| line.strip_prefix("VmRSS:"))
-        .and_then(|rest| rest.split_whitespace().next())
-        .and_then(|kib| kib.parse().ok())
-        .unwrap_or(0)
 }
 
 /// How many times each needle is in the writable memory of process `pid`

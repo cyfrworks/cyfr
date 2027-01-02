@@ -26,12 +26,12 @@ use crate::mac::{self, Field, InvalidField};
 use crate::secret::eq_ct;
 
 /// The version a hello names, which the protocol negotiated names too.
-pub const VERSION: u64 = 6;
+pub const VERSION: u64 = 7;
 /// The protocol both ends name as they begin TLS.
-pub const ALPN: &[u8] = b"cyfr-locus/6";
+pub const ALPN: &[u8] = b"cyfr-locus/7";
 /// The label both ends draw a connection's own bytes by, which no other
 /// connection has.
-pub const EXPORTER: &str = "EXPORTER-cyfr-locus/6";
+pub const EXPORTER: &str = "EXPORTER-cyfr-locus/7";
 const HELLO: &str = "cyfr-locus/v1/runtime/hello";
 
 /// The bytes before every payload: four of the length of all that follows
@@ -79,13 +79,7 @@ pub const AGAIN_AFTER_MS: (u64, u64) = (100, 5_000);
 pub fn is_reserved(op: &str) -> bool {
     matches!(
         op,
-        "attach"
-            | "renew"
-            | "complete"
-            | "fail"
-            | "release_child"
-            | "runner_exited"
-            | "report_events"
+        "attach" | "renew" | "complete" | "fail" | "release_child" | "runner_exited"
     )
 }
 
