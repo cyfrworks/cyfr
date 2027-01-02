@@ -164,7 +164,7 @@ fn admitted(bytes: &[u8]) -> Result<(), Refusal> {
 }
 
 /// The functions of a reagent whose bytes are `bytes` and whose WIT is
-/// `wit`, as their document: what `prima::form` reads a call by.
+/// `wit`, as their document: what a call is read by (`json_form.json`).
 pub(crate) fn read(bytes: &[u8], wit: &Files) -> Result<Value, Refusal> {
     if bytes.len() > MAX_REAGENT_BYTES {
         return Err(TOO_LARGE);

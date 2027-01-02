@@ -87,7 +87,7 @@ pub struct EntryView {
     pub manifest: Digest,
     pub description: String,
     pub provenance: Provenance,
-    /// A reagent's functions, as `prima::form` reads them.
+    /// A reagent's functions, as `json_form.json` notes them.
     pub functions: Option<json::Value>,
 }
 
