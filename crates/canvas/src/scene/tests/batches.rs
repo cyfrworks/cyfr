@@ -500,9 +500,12 @@ fn a_row_without_cells_is_refused_and_says_what_is_missing() {
             .refused(),
         "row_without_cells"
     );
+    // So is a new row of a table that is there, which whoever wrote it can mend.
+    assert_eq!(
+        board.hand(json!([sets(json!([about]))])).refused(),
+        "row_without_cells"
+    );
     // What it is about can be said of a row by itself, where that is there.
-    let newer = board.hand(json!([sets(json!([about]))])).changed();
-    assert_eq!(newer, told(&[("t", "rows.r2")]));
     let r1 = json!({ "key": "r1", "about": { "node": "n" } });
     board.hand(json!([sets(json!([r1]))])).applied();
     let t = board.doc.get(&id("t")).unwrap();
@@ -513,6 +516,11 @@ fn a_row_without_cells_is_refused_and_says_what_is_missing() {
     // A row may be empty for whoever says so.
     let empty = json!({ "key": "r2", "cells": [] });
     board.hand(json!([sets(json!([empty]))])).applied();
+    // One that somebody took out is told as that, and not as one to fill.
+    let gone = json!({ "set": { "node": "t", "without": ["rows.r2"] } });
+    board.hand(json!([gone])).applied();
+    let newer = board.hand(json!([sets(json!([about]))])).changed();
+    assert_eq!(newer, told(&[("t", "rows.r2")]));
 }
 
 /// A table of a canvas from before that rule is changed like any other, with a

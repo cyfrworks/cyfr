@@ -6,7 +6,8 @@
 //! asset has a name already, that one is of another kind than it is to be
 //! shown as, and that a revision is somebody else's. Of the asset a turn is
 //! told with its sources. What depends on a node that is stored is an answer
-//! (`changed`), and never one of these.
+//! (`changed`), and never one of these, but for a bound that is passed and for
+//! a row that is new to its table.
 
 use prima::{Class, Reason, Refusal};
 
