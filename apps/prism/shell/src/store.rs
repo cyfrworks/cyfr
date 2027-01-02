@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! The one file of what the device keeps (`prism_host::kept`), for the
-//! person who runs the program alone. It is read as the program starts, and
-//! written whole or not at all: a program that ends in the middle leaves the
+//! person who runs the program alone. It is read as the program starts, again where
+//! it could not be, and written whole or not at all: a program that ends in the middle leaves the
 //! one that was there. Where it can't be written, one whose person wants no more
 //! what it has is set aside by another name, which needs no room.
 
@@ -32,15 +32,22 @@ impl Store {
     /// that does not read nothing is taken, and it stands until the next is
     /// written.
     pub(crate) fn open(folder: PathBuf) -> (Self, Result<Kept, Unread>) {
-        let read = match found(&folder) {
-            Ok(read) => read,
-            Err(why) => {
-                eprintln!("what this app keeps could not be read: {why}");
-                Err(Unread)
-            }
-        };
-        let written = Mutex::new(read.clone().unwrap_or_default());
-        (Self { folder, written }, read)
+        let written = Mutex::default();
+        let store = Self { folder, written };
+        let found = store.finds();
+        (store, found)
+    }
+
+    /// The same as it is now, for a program that could not read it before.
+    pub(crate) fn finds(&self) -> Result<Kept, Unread> {
+        let written = &self.written;
+        let mut written = written.lock().unwrap_or_else(PoisonError::into_inner);
+        let read = found(&self.folder).unwrap_or_else(|why| {
+            eprintln!("what this app keeps could not be read: {why}");
+            Err(Unread)
+        });
+        *written = read.clone().unwrap_or_default();
+        read
     }
 
     /// Keeps `kept` in the place of all before, and answers what came of it. Where
@@ -160,7 +167,7 @@ mod tests {
     fn account(signed_in: bool, seq: u64) -> Kept {
         let digit = "7".repeat(64);
         let account = format!(
-            r#"{{"identifier": "per_{digit}", "handle": "alice", "seq": {seq}, "head": "sha256:{digit}", "signed_in": {signed_in}}}"#
+            r#"{{"identifier": "per_{digit}", "handle": "alice", "seq": {seq}, "head": "sha256:{digit}", "key": "sha256:{digit}", "signed_in": {signed_in}}}"#
         );
         let account = Account::read(&json::read(account.as_bytes()).unwrap());
         let mut kept = Kept::default();
@@ -209,10 +216,25 @@ mod tests {
         assert_eq!(fs::read(folder.0.join(FILE)).unwrap(), half);
         store.keep(account(true, 1));
         assert_eq!(folder.open().1, Ok(account(true, 1)));
-        // Nor is what is there and cannot be opened taken for nothing.
-        fs::remove_file(folder.0.join(FILE)).unwrap();
-        fs::create_dir(folder.0.join(FILE)).unwrap();
-        assert_eq!(folder.open().1, Err(Unread));
+    }
+
+    /// Nor is what is there and can't be opened taken for nothing. It is found once it
+    /// can be, and is what was written last from then on.
+    #[test]
+    fn what_cannot_be_opened_is_found_once_it_can_be() {
+        let folder = Folder::new("found");
+        folder.open().0.keep(account(true, 1));
+        let (file, away) = (folder.0.join(FILE), folder.0.join("away"));
+        fs::rename(&file, &away).unwrap();
+        fs::create_dir(&file).unwrap();
+        let (store, read) = folder.open();
+        assert_eq!((read, store.finds()), (Err(Unread), Err(Unread)));
+        fs::remove_dir(&file).unwrap();
+        fs::rename(&away, &file).unwrap();
+        assert_eq!(store.finds(), Ok(account(true, 1)));
+        folder.stuck();
+        assert_eq!(store.keep(account(false, 2)), Written::Aside);
+        assert_eq!(folder.open().1, Ok(account(true, 1).aside()));
     }
 
     #[test]

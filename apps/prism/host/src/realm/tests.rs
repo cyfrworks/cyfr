@@ -126,6 +126,8 @@ struct App {
     is_full: bool,
     /// Whether nothing there can be set aside either.
     is_stuck: bool,
+    /// Whether what is kept can't be read.
+    is_unread: bool,
     /// After how many more writes it has none.
     is_full_after: Option<usize>,
     /// What was there before and after each write, with what the device's key was.
@@ -217,6 +219,7 @@ impl App {
             kept: None,
             is_full: false,
             is_stuck: false,
+            is_unread: false,
             is_full_after: None,
             cuts: Vec::new(),
             life: Vec::new(),
@@ -247,11 +250,9 @@ impl App {
         let mut app = Self::new();
         app.holder = Arc::new(FakeHolder::empty(app.watch.clone()));
         let keys = Keys::new(app.holder.clone(), app.watch.clone(), Box::new(|_| ()));
-        let sign_in = SignIn::new(app.holder.clone(), directory(), None);
+        let sign_in = SignIn::new(app.holder.clone(), directory());
         app.homes = homes_of(keys, sign_in.with_passkeys(has_passkeys));
-        let now = app.now();
-        let acts = app.homes.begin(Ok(Kept::default()), None, now);
-        app.done(acts);
+        app.starts(None);
         app
     }
 
@@ -410,6 +411,12 @@ impl App {
                     continue;
                 }
                 Act::Unmade { webview } => format!("unmade {webview}"),
+                Act::Find => {
+                    let (found, now) = (self.found(), self.now());
+                    let more = self.homes.found(found, now);
+                    self.done(more);
+                    continue;
+                }
                 Act::Keep(kept) => {
                     let before = self.kept.clone().unwrap_or_default();
                     match &mut self.is_full_after {
@@ -419,13 +426,19 @@ impl App {
                     }
                     self.may_end_with(before.clone());
                     // As the shell's store does it (`shell/src/store.rs`).
-                    let came = match (self.is_full, before.is_called_off_by(&kept)) {
+                    // Nothing is known there of what it could not read.
+                    let is_known = !self.homes.owes.is_unread();
+                    let calls_off = is_known && before.is_called_off_by(&kept);
+                    let came = match (self.is_full, calls_off) {
                         (false, _) => Written::Done,
                         (true, true) if !self.is_stuck => Written::Aside,
                         (true, _) => Written::Not,
                     };
                     match came {
-                        Written::Done => self.kept = Some((*kept).clone()),
+                        // Another file is there then.
+                        Written::Done => {
+                            (self.kept, self.is_unread) = (Some((*kept).clone()), false);
+                        }
                         Written::Aside => self.kept = Some(before.clone().aside()),
                         Written::Not => {}
                     }
@@ -3494,25 +3507,6 @@ fn a_main_window_that_cannot_be_made_is_given_up() {
 /// Rule 7: whatever key the device has and whatever a caller holds, no home is dialed
 /// and nothing is signed before its person says who they are.
 #[test]
-fn whoever_is_signed_out_since_nothing_kept_reads_is_told_so() {
-    let watch = Arc::new(FakeLockWatch::unlocked());
-    let holder = Arc::new(FakeHolder::empty(watch.clone()));
-    let mut app = App::new();
-    let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
-    app.homes = homes_of(keys, SignIn::new(holder, directory(), None));
-    let now = app.now();
-    let acts = app.homes.begin(Err(Unread), None, now);
-    app.done(acts);
-    assert_eq!(
-        app.shown["page"],
-        json!({"page": "sign_in", "step": "failed", "why": "unread"})
-    );
-    // They sign in as anybody does.
-    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
-    assert_eq!(app.shown["page"]["step"], "waiting");
-}
-
-#[test]
 fn a_person_who_is_signed_out_reaches_no_home() {
     let watch = Arc::new(FakeLockWatch::unlocked());
     let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
@@ -3532,8 +3526,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     assert_eq!(app.homes.keys().key(), None);
 
     // The whole of a sign-in, on the page the host itself presents.
-    let acts = app.homes.begin(Ok(Kept::default()), None, now);
-    app.done(acts);
+    app.starts(None);
     assert_eq!(
         app.shown["page"],
         json!({"page": "sign_in", "step": "start", "accounts": "account.example"})
@@ -3681,9 +3674,7 @@ fn the_page_of_a_sign_in_says_what_the_system_asks_a_passkey_for() {
     let act = |name: &str| json!({"page": "sign_in", "act": {name: {}}});
     let mut app = App::new();
     app.homes.sign_in = following(&app.holder, false).with_passkeys(true);
-    let now = app.now();
-    let acts = app.homes.begin(Ok(Kept::default()), None, now);
-    app.done(acts);
+    app.starts(None);
     app.did();
     let start = page(json!({"step": "start", "passkey": true}));
     assert_eq!(app.shown["page"], start);
@@ -3763,11 +3754,9 @@ fn an_attempt_expires_by_the_date() {
     let holder = Arc::new(FakeHolder::empty(watch.clone()));
     let mut app = App::new();
     let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
-    let sign_in = SignIn::new(holder, directory(), None);
+    let sign_in = SignIn::new(holder, directory());
     app.homes = homes_of(keys, sign_in);
-    let now = app.now();
-    let acts = app.homes.begin(Ok(Kept::default()), None, now);
-    app.done(acts);
+    app.starts(None);
     app.begins_without_a_home();
     let ends = app.now().steady + ATTEMPT_MS;
     while app.now().steady < ends {
@@ -4036,9 +4025,7 @@ fn a_providers_code_goes_to_the_session_that_asked() {
     assert_eq!(app.heard.pop().unwrap()["refusal"]["reason"], "malformed");
     // On a cold start nobody has asked.
     let mut app = App::new();
-    let now = app.now();
-    let acts = app.homes.begin(Ok(Kept::default()), Some(&link), now);
-    app.done(acts);
+    app.starts(Some(&link));
     assert_eq!(app.shown["page"], not_finished);
 }
 
@@ -4320,9 +4307,7 @@ fn nobody_signs_in_where_the_lock_cannot_be_watched() {
         let mut app = App::new();
         let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
         app.homes = homes_of(keys, following(&holder, signed_in));
-        let now = app.now();
-        let acts = app.homes.begin(Ok(Kept::default()), None, now);
-        app.done(acts);
+        app.starts(None);
         let said = json!({"page": "sign_in", "step": "failed", "why": "lock_unwatched"});
         for _ in 0..2 {
             assert_eq!(app.shown["page"], said, "signed in: {signed_in}");

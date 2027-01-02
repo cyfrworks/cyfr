@@ -135,7 +135,7 @@ impl Keys {
         self.key.ok_or(HolderError::SignedOut)
     }
 
-    /// Whether the device's key opens here, whoever is signed in. None while
+    /// Whether the device's key opens here, whoever's it is. None while
     /// nothing can tell.
     pub(crate) fn opens(&self) -> Option<bool> {
         if !self.is_unlocked() {
@@ -183,6 +183,7 @@ mod tests {
     use crate::{
         keys::{CardFace, Seed, SignInRequest, Standing},
         outside::{Draw, SystemDraw},
+        signin::Account,
         testkit::{confirm_signing, directory},
     };
     use prima::device::came::Came;
@@ -378,8 +379,13 @@ mod tests {
     fn nothing_of_a_seed_stays_in_memory() {
         let store = Arc::new(Turned((&SystemDraw as &dyn Draw).bytes()));
         let watch = Arc::new(FakeLockWatch::unlocked());
-        let account = following(&Arc::new(FakeHolder::new([3; 32], watch.clone())), true);
-        let sign_in = SignIn::new(store.clone(), directory(), account.account().cloned());
+        let of = following(&Arc::new(FakeHolder::new([3; 32], watch.clone())), true);
+        let of = of.account().cloned().map(|it| Account {
+            key: store.key().unwrap().kid(),
+            ..it
+        });
+        let mut sign_in = SignIn::new(store.clone(), directory());
+        sign_in.belongs_to(of);
         let mut keys = Keys::new(store.clone(), watch, Box::new(|_| ()));
         keys.follow(&sign_in);
 
@@ -407,7 +413,7 @@ mod tests {
         };
         assert_eq!(left_by(&store, confirms), 0, "to confirm a change");
 
-        let mut begins = SignIn::new(store.clone(), directory(), None);
+        let mut begins = SignIn::new(store.clone(), directory());
         let offers = || assert!(!begins.start(&SystemDraw, 1).is_empty());
         assert_eq!(left_by(&store, offers), 0, "to offer a key");
 

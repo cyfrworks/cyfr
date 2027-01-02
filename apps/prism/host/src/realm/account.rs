@@ -18,7 +18,9 @@ use crate::links::{GrantState, Page as Address, Return};
 use crate::oauth::{Authorizing, Handed, Returned};
 use crate::outside::{Now, Steady, Tries};
 use crate::signin::{self, Directory, Failure, Step};
-use crate::system::page::{KEY_UNOPENED, Left, Notice, Page, Passkey, SignInAct, SignInPage};
+use crate::system::page::{
+    KEY_UNOPENED, Left, Notice, Page, Passkey, SignInAct, SignInPage, UNREAD,
+};
 use crate::update::is_newer;
 use crate::way::leads_to_a_home;
 use crate::wire::Raw;
@@ -56,14 +58,16 @@ fn page_of(
                 Failure::AccountNewer => "account_newer",
                 Failure::NoKey => "no_key",
                 Failure::KeyUnopened => KEY_UNOPENED,
-                Failure::Unread => "unread",
+                Failure::Unread => UNREAD,
                 Failure::KeyLocked => "key_locked",
                 Failure::LockUnwatched => "lock_unwatched",
                 Failure::NoBrowser => "no_browser",
             }
             .to_owned(),
-            passkey,
-            others: others && why == Failure::KeyUnopened,
+            // They go on once what is kept reads, and by no other way.
+            passkey: passkey && why != Failure::Unread,
+            // Whose CYFRs are kept is not known then.
+            others: others && why == Failure::KeyUnopened || why == Failure::Unread,
         },
     }
 }
@@ -90,24 +94,24 @@ impl Homes {
     }
 
     /// The process started, with what the one before `kept` and the link it
-    /// was started with. Whoever is signed out is asked to sign in,
-    /// and told so where that is because nothing that was kept reads.
+    /// was started with. Whoever is signed out is asked to sign in. Where what was kept
+    /// can't be read nothing is begun, and they are told so.
     pub fn begin(&mut self, kept: Result<Kept, Unread>, link: Option<&str>, now: Now) -> Vec<Act> {
-        if kept.is_err() {
-            self.step = Step::Failed(Failure::Unread);
-        }
-        let is_read = kept.is_ok();
-        self.kept = kept.unwrap_or_default();
+        let Ok(kept) = kept else {
+            return self.cannot_begin(link, now);
+        };
+        self.kept = kept;
         self.owes.begins(&self.kept);
+        self.sign_in.belongs_to(self.kept.account.clone());
         self.sign_in.clears_keys();
         let mut acts = Vec::new();
         self.does_what_is_owed(now, &mut acts);
         let (pending, begun) = (self.kept.pending, self.kept.begun.clone());
         acts.extend(self.follow_lock(now));
         // The program is another release than it last ran as. A newer one is
-        // said once, below. What could not be read is not written over for it.
+        // said once, below.
         let before = self.kept.release.clone();
-        if is_read && before.as_ref() != Some(&self.release) {
+        if before.as_ref() != Some(&self.release) {
             let release = self.release.clone();
             self.keeps(|kept| kept.release = Some(release), &mut acts);
         }
@@ -170,7 +174,7 @@ impl Homes {
         if waits || !self.sign_in.is_by_key() {
             return;
         }
-        match self.keys.opens() {
+        match self.key_opens() {
             Some(true) => {
                 self.key_opened(now, acts);
                 acts.extend(self.wake(now));
@@ -190,6 +194,15 @@ impl Homes {
             }
             // It is locked.
             None => {}
+        }
+    }
+
+    /// Whether the device's key is theirs and opens. None while nothing can tell.
+    fn key_opens(&self) -> Option<bool> {
+        if self.sign_in.has_its_key() {
+            self.keys.opens()
+        } else {
+            Some(false)
         }
     }
 
@@ -309,6 +322,9 @@ impl Homes {
         if self.owes.is_unsettled() && !matches!(act, SignInAct::Remove) {
             return self.says_that_it_stands(page, now, acts);
         }
+        if self.owes.is_unread() && matches!(act, SignInAct::Start) {
+            return self.reads_what_is_kept(Some(page), now, acts);
+        }
         self.says_no_more_how();
         // On a computer that knows nobody their home is asked for first: what their
         // passkey signs for that says who they are too.
@@ -324,7 +340,7 @@ impl Homes {
         if begins && !self.trial.is_over {
             // What is begun names the key of this device where it opens, and
             // whoever was out for that alone need not begin.
-            match self.keys.opens() {
+            match self.key_opens() {
                 Some(true) => self.key_opened(now, acts),
                 Some(false) => drop(self.sign_in.shut()),
                 None => {}
@@ -366,6 +382,9 @@ impl Homes {
     /// A link brought the person back from the system's browser.
     pub fn returned(&mut self, link: &str, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
+        if self.waits_with(link) {
+            return acts;
+        }
         match Return::parse(link) {
             Some(back @ Return::Grant { .. }) => {
                 let of = self.grants.returned(back, now.wall);

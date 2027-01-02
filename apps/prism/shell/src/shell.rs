@@ -189,7 +189,6 @@ impl Shell {
         clock: Arc<dyn Clock>,
         platform: Platform,
         store: Store,
-        account: Option<Account>,
     ) -> Self {
         let Platform {
             holder,
@@ -209,7 +208,7 @@ impl Shell {
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
         let directory = Address::parse(DIRECTORY).expect("an address");
         let passkeys = prism_platform::passkeys(directory.home().host());
-        let sign_in = SignIn::new(holder, directory.clone(), account);
+        let sign_in = SignIn::new(holder, directory.clone());
         let sign_in = sign_in.with_passkeys(passkeys.is_some());
         let runtime = tauri::async_runtime::handle().inner().clone();
         let dial = Dial {
@@ -583,6 +582,10 @@ impl Shell {
             Act::Keep(kept) => {
                 let came = self.store.keep(*kept);
                 self.with(|homes, now| homes.was_kept(came, now));
+            }
+            Act::Find => {
+                let found = self.store.finds();
+                self.with(|homes, now| homes.found(found, now));
             }
             Act::Open(address) => open::address(self, &address.0),
             Act::Ask(ask) => self.asks(ask),

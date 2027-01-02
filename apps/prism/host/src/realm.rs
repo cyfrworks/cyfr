@@ -141,6 +141,8 @@ pub enum Act {
     /// Everything that the next start is to find, in the place of all before.
     /// `Homes::was_kept` is told what came of it.
     Keep(Box<Kept>),
+    /// Reads what is kept again, which could not be read. `Homes::found` is told it.
+    Find,
     /// Opens the account pages, in the window the system has for a sign-in or
     /// else in its browser.
     Open(Text),
@@ -3366,6 +3368,7 @@ impl Homes {
             .chain(self.trial.again)
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
+            .chain(self.owes.reads_at())
             .chain(self.silence_is_due())
             .chain(self.confirming_is_due(now))
             .min()
@@ -3383,6 +3386,9 @@ impl Homes {
             self.tries_key(now, &mut acts);
         }
         self.keeps_again(now, &mut acts);
+        if self.owes.reads_at().is_some_and(|at| now.steady >= at) {
+            self.reads_what_is_kept(None, now, &mut acts);
+        }
         self.confirming_is_over(now, &mut acts);
         self.reads_again(now, &mut acts);
         self.leaves_unanswered(now, &mut acts);

@@ -2044,10 +2044,7 @@ fn a_device_that_was_put_out_behind_a_lock_shows_nothing_of_that_home() {
 #[test]
 fn what_ends_behind_a_lock_is_said_after_it() {
     let mut app = App::behind_a_lock();
-    let acts = app
-        .homes
-        .begin(Ok(Kept::default()), Some(&to_nothing()), app.now());
-    app.done(acts);
+    app.starts(Some(&to_nothing()));
     assert!(app.is_dark(), "{}", app.shown);
     app.enters(DeviceState::Unlocked);
     assert_eq!(app.shown["page"]["notice"], "not_finished");

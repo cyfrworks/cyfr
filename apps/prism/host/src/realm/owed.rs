@@ -17,26 +17,46 @@
 //! **Where the disk takes nothing, that is said,** and the next start goes by the more
 //! careful of what was wanted and what is there: whoever asked to be out is out, and
 //! nothing is removed (`Kept::aside`).
+//!
+//! **What can't be read isn't what isn't there.** Until the record reads the start
+//! waits, with the link it came with: nothing is begun, no key is let go, and nothing is
+//! written over what is there but that everything goes, as its person said. It is read
+//! again after a while by itself, and as its person presses for it.
 
 use std::collections::VecDeque;
 
 use prima::{Class, GateRejection};
 
+use super::adding::AGAIN_MS;
 use super::leaving::Goes;
 use super::{Act, Homes};
-use crate::kept::{Kept, Owed, Written};
+use crate::bridge::FormEnd;
+use crate::kept::{Kept, Owed, Unread, Written};
 use crate::keys::HolderError;
-use crate::outside::Now;
+use crate::outside::{Now, Steady};
 use crate::refusals::refused;
+use crate::signin::{Failure, Step};
 use crate::system::page::Left;
 
 /// What the disk has, and what waits for it to have something else.
 #[derive(Default)]
 pub(super) struct Owes {
     disk: Kept,
+    /// The start that waits, while what the disk has can't be read.
+    unread: Option<Unbegun>,
     /// What each write has it say that nobody was told of yet.
     handed: VecDeque<Kept>,
     waits: Option<Waits>,
+}
+
+/// A start that waits for what is kept to be read.
+struct Unbegun {
+    /// The link that it came with, or the last that came since.
+    link: Option<String>,
+    /// When it is read again.
+    again: Steady,
+    /// The page on which its person pressed for that.
+    asked_on: Option<u64>,
 }
 
 /// What comes once the write `by` is over.
@@ -78,7 +98,22 @@ struct Stays {
 impl Owes {
     /// The process started, and found this.
     pub(super) fn begins(&mut self, kept: &Kept) {
-        self.disk = kept.clone();
+        (self.disk, self.unread) = (kept.clone(), None);
+    }
+
+    /// Whether what the disk has can't be read.
+    pub(super) fn is_unread(&self) -> bool {
+        self.unread.is_some()
+    }
+
+    /// When it is read again.
+    pub(super) fn reads_at(&self) -> Option<Steady> {
+        self.unread.as_ref().map(|it| it.again)
+    }
+
+    /// Whether `kept` may be put in the place of what the disk has.
+    pub(super) fn may_write(&self, kept: &Kept) -> bool {
+        !self.is_unread() || kept.owed == Some(Owed::Removal)
     }
 
     pub(super) fn is_handed(&mut self, kept: &Kept) {
@@ -90,7 +125,7 @@ impl Owes {
             return;
         };
         match came {
-            Written::Done => self.disk = handed,
+            Written::Done => (self.disk, self.unread) = (handed, None),
             Written::Aside => self.disk = std::mem::take(&mut self.disk).aside(),
             Written::Not => {}
         }
@@ -123,6 +158,59 @@ impl Owes {
 }
 
 impl Homes {
+    /// The process started, and what is kept can't be read: it begins once that can be.
+    pub(super) fn cannot_begin(&mut self, link: Option<&str>, now: Now) -> Vec<Act> {
+        self.owes.unread = Some(Unbegun {
+            link: link.map(str::to_owned),
+            again: now.steady + AGAIN_MS,
+            asked_on: None,
+        });
+        self.step = Step::Failed(Failure::Unread);
+        let mut acts = self.follow_lock(now);
+        self.ask_to_sign_in(now, &mut acts);
+        acts
+    }
+
+    /// Keeps `link` for the start that waits, if one does.
+    pub(super) fn waits_with(&mut self, link: &str) -> bool {
+        let unread = self.owes.unread.as_mut();
+        unread.map(|it| it.link = Some(link.to_owned())).is_some()
+    }
+
+    /// Has what is kept read again, as it is time or its person pressed for it on that
+    /// `page`.
+    pub(super) fn reads_what_is_kept(&mut self, page: Option<u64>, now: Now, acts: &mut Vec<Act>) {
+        if let Some(unread) = &mut self.owes.unread {
+            (unread.again, unread.asked_on) = (now.steady + AGAIN_MS, page);
+            acts.push(Act::Find);
+        }
+    }
+
+    /// What the disk has now, for a start that waits for it.
+    pub fn found(&mut self, kept: Result<Kept, Unread>, now: Now) -> Vec<Act> {
+        // That everything goes is being written over it.
+        if self.owes.is_unsettled() {
+            return Vec::new();
+        }
+        let Some(unread) = &mut self.owes.unread else {
+            return Vec::new();
+        };
+        let mut acts = Vec::new();
+        if kept.is_ok() {
+            let link = unread.link.take();
+            let said = self.sign_in_page.take();
+            self.step = Step::Start;
+            acts.extend(self.begin(kept, link.as_deref(), now));
+            if let Some(page) = said {
+                self.close_page(page, FormEnd::Done, now, &mut acts);
+            }
+        } else if let Some(page) = unread.asked_on.take() {
+            self.says_on(page, still_unread(), now, &mut acts);
+        }
+        self.tell(&mut acts);
+        acts
+    }
+
     /// Whether the next start comes to what is kept now, whatever could not be written:
     /// whoever asked to be out is, by what was set aside for that too.
     pub(super) fn is_nothing_lost(&self) -> bool {
@@ -224,13 +312,17 @@ impl Homes {
             }
             Then::Removes(page) => {
                 let why = Some(not_begun());
-                self.calls_off(
-                    Stays {
-                        why,
-                        ..Stays::on(page)
-                    },
-                    acts,
-                );
+                let stays = Stays {
+                    why,
+                    ..Stays::on(page)
+                };
+                if self.owes.is_unread() {
+                    // What is there is as it was, and nothing of it is to be taken back.
+                    (self.kept.owed, self.unkept) = (None, None);
+                    self.says_called_off(stays, now, acts);
+                } else {
+                    self.calls_off(stays, acts);
+                }
                 is_unkept
             }
             Then::Stays(stays) if is_owed => {
@@ -282,7 +374,9 @@ impl Homes {
     /// told. They are there then, and are signed out by nothing but their word.
     fn removes_all(&mut self, page: u64, now: Now, acts: &mut Vec<Act>) {
         if let Err(why) = self.sign_in.drops_key() {
-            let why = Some(not_removed(why));
+            // Where what was kept could not be read, that it goes is written over it.
+            let is_all_here = self.sign_in.account().is_some();
+            let why = Some(not_removed(why, is_all_here));
             return self.calls_off(
                 Stays {
                     why,
@@ -334,15 +428,41 @@ impl Stays {
     }
 }
 
-/// Why nothing was removed here: a key of theirs is here still.
-fn not_removed(why: HolderError) -> GateRejection {
-    let message = if why == HolderError::Locked {
-        "This computer’s keyring is locked, so nothing was removed. Unlock it and try again."
+/// Why nothing is begun yet, for whoever pressed for it.
+fn still_unread() -> GateRejection {
+    refused(
+        Class::Unavailable,
+        "still_unread",
+        "It still can’t be read.",
+    )
+}
+
+/// Why nothing was removed here, or not all where the rest is gone: a key of theirs is
+/// here still.
+fn not_removed(why: HolderError, is_all_here: bool) -> GateRejection {
+    let reason = if is_all_here {
+        "key_not_deleted"
     } else {
-        "This app’s key couldn’t be deleted here, so nothing was removed. To shut this \
-         computer out all the same, remove it under Security in each of your CYFRs."
+        "key_stays"
     };
-    refused(Class::Unavailable, "key_not_deleted", message)
+    let message = match (why, is_all_here) {
+        (HolderError::Locked, true) => {
+            "This computer’s keyring is locked, so nothing was removed. Unlock it and try again."
+        }
+        (HolderError::Locked, false) => {
+            "This computer’s keyring is locked, so this app’s key is still here. Unlock it \
+             and try again."
+        }
+        (_, true) => {
+            "This app’s key couldn’t be deleted here, so nothing was removed. To shut this \
+             computer out all the same, remove it under Security in each of your CYFRs."
+        }
+        (_, false) => {
+            "This app’s key couldn’t be deleted here. To shut this computer out all the \
+             same, remove it under Security in each of your CYFRs."
+        }
+    };
+    refused(Class::Unavailable, reason, message)
 }
 
 /// The same where that it is begun could not be written down.

@@ -10,11 +10,12 @@
 
 use std::collections::HashMap;
 
-use super::adding::{LINK, account, second_of_two};
+use super::adding::{LINK, account, link_of, second_of_two};
 use super::leaving::{answer, first_page, how, kept};
 use super::*;
 use crate::kept::Owed;
 use crate::keys::Holder;
+use crate::realm::adding::AGAIN_MS;
 use crate::realm::leaving::ANSWERS_MS;
 
 /// What there was to be found or to be read, one after another.
@@ -63,9 +64,11 @@ enum Event {
     Fills,
     /// The host hears late of what is written, or hears of all of it.
     Late,
+    /// What is kept can't be read, or can be again.
+    Unread,
 }
 
-const EVENTS: [Event; 17] = [
+const EVENTS: [Event; 18] = [
     Event::SignsOut,
     Event::Out,
     Event::Removes,
@@ -83,6 +86,7 @@ const EVENTS: [Event; 17] = [
     Event::Stuck,
     Event::Fills,
     Event::Late,
+    Event::Unread,
 ];
 
 /// How it stands as it begins.
@@ -93,6 +97,8 @@ enum Start {
     Asked,
     /// The device's key does not open: everything came here from another computer.
     KeyShut,
+    /// They are signed in, and what is kept can't be read.
+    Unread,
 }
 
 /// What they were told last of a removal.
@@ -105,7 +111,7 @@ enum Removal {
     No,
     /// It is called off, and the disk has it still.
     Stands,
-    /// The key is gone, and the rest goes yet.
+    /// The key is gone and the rest goes yet, or the key is what is left of it.
     GoesOn,
     Done,
 }
@@ -159,13 +165,13 @@ fn has_any(kept: &Kept) -> bool {
 impl Start {
     /// Whether they are signed in as it begins, by a key that is well.
     fn is_in(self) -> bool {
-        matches!(self, Self::SignedIn | Self::Asked)
+        self != Self::KeyShut
     }
 
     /// What the disk and the key's keeper have as it begins.
     fn has(self) -> (Kept, FakeHolder) {
         let app = match self {
-            Self::SignedIn | Self::Asked => kept(),
+            Self::SignedIn | Self::Asked | Self::Unread => kept(),
             Self::KeyShut => {
                 let app = second_of_two();
                 app.holder.shuts(true);
@@ -213,8 +219,13 @@ impl<'a> World<'a> {
         let mut app = match start {
             // They are at a thread.
             Start::SignedIn | Start::Asked => kept(),
-            Start::KeyShut => started(&has.0, &has.1),
+            Start::KeyShut | Start::Unread => started(&has.0, &has.1),
         };
+        if start == Start::Unread {
+            app.is_unread = true;
+            app.starts_again();
+            assert_eq!(app.shown["page"]["why"], "unread");
+        }
         if start == Start::KeyShut {
             for _ in 0..6 {
                 app.pass(1_000);
@@ -229,6 +240,7 @@ impl<'a> World<'a> {
         let page = app.shown["page"].clone();
         Self {
             start,
+            has_threads: app.homes.is_signed_in(),
             app,
             mind: Mind {
                 has: true,
@@ -237,7 +249,6 @@ impl<'a> World<'a> {
                 is_lost: false,
             },
             page,
-            has_threads: start.is_in(),
             is_well: true,
             was_stuck: false,
             was_unheard: false,
@@ -250,7 +261,12 @@ impl<'a> World<'a> {
     /// Whether what stands there offers to have everything removed.
     fn offers_removal(&self) -> bool {
         let page = &self.page;
-        page["page"] == "sign_out" || page["page"] == "sign_in" && page["why"] == "key_unopened"
+        page["page"] == "sign_out" || page["why"] == "key_unopened" || self.is_unread()
+    }
+
+    /// Whether what stands there says that what is kept can't be read.
+    fn is_unread(&self) -> bool {
+        self.page["why"] == "unread"
     }
 
     /// Does `event`, where it can be. Answers whether it could.
@@ -261,6 +277,7 @@ impl<'a> World<'a> {
         self.hears(before);
         let before = self.mind;
         let is_theirs = self.page["page"] == "sign_out";
+        let is_by_key = is_theirs || self.is_unread();
         // Whoever quits is asked there too where something is not sent.
         let is_leaving = is_theirs || self.page["page"] == "unsent";
         let mut ends = false;
@@ -346,13 +363,14 @@ impl<'a> World<'a> {
                     self.app.hears_of_writes();
                 }
             }
+            Event::Unread => self.app.is_unread = !self.app.is_unread,
             _ => return false,
         }
         // It ends by itself too where its last window is closed.
         ends |= self.app.comes().contains(&"quit".to_owned());
         self.hears(before);
         if event == Event::Removes {
-            self.was_answered(is_theirs);
+            self.was_answered(is_by_key);
         }
         if ends {
             return self.starts_again();
@@ -362,13 +380,13 @@ impl<'a> World<'a> {
 
     /// Whoever pressed heard what came of it, and nobody who can have everything removed
     /// is sent round.
-    fn was_answered(&mut self, is_signed_in: bool) {
+    fn was_answered(&mut self, is_by_key: bool) {
         let (app, heard) = (&self.app, self.mind.removal);
         if app.holds_writes {
             return;
         }
-        // Whoever is not signed in has no key that is of use to anybody.
-        let is_in_the_way = is_signed_in || app.is_full;
+        // A key that does not open is of use to nobody.
+        let is_in_the_way = is_by_key || app.is_full;
         if heard == Removal::Asked {
             self.is_wrong("they pressed, and heard nothing");
         } else if !is_in_the_way && heard != Removal::Done {
@@ -416,7 +434,12 @@ impl<'a> World<'a> {
         self.mind.is_out &= !self.app.homes.is_signed_in();
         self.app.comes();
         self.hears(before);
-        let has = has_any(&self.app.homes.kept);
+        // What can't be read is there as it was.
+        let kept = match self.is_unread() {
+            true => self.app.kept.as_ref().unwrap(),
+            false => &self.app.homes.kept,
+        };
+        let has = has_any(kept);
         self.mind = Mind {
             has,
             removal: Removal::Unasked,
@@ -470,7 +493,7 @@ impl<'a> World<'a> {
                             Removal::No
                         }
                         "removal_stands" => Removal::Stands,
-                        "removal_goes_on" => Removal::GoesOn,
+                        "removal_goes_on" | "key_stays" => Removal::GoesOn,
                         _ => self.mind.removal,
                     };
                 }
@@ -537,6 +560,7 @@ impl<'a> World<'a> {
         self.app.holder.comes_back();
         (self.app.is_full, self.app.is_stuck) = (false, false);
         (self.app.is_full_after, self.app.holds_writes) = (None, false);
+        self.app.is_unread = false;
         self.app.hears_of_writes();
         for _ in 0..2 {
             let before = self.mind;
@@ -774,6 +798,110 @@ fn whoever_quits_while_a_removal_is_written_has_it() {
     }
 }
 
+/// What is kept and can't be read stays as it is, and the key with it: nothing is begun,
+/// and nobody is another's. It is read again by itself, and as they press for it.
+#[test]
+fn nothing_is_taken_away_where_what_is_kept_cannot_be_read() {
+    for presses_for_it in [false, true] {
+        let mut app = kept();
+        let (was, key) = (app.kept.clone(), app.holder.key());
+        app.is_unread = true;
+        app.starts_again();
+        let said = json!({"page": "sign_in", "step": "failed", "why": "unread", "others": true});
+        assert_eq!(app.shown["page"], said);
+        app.did();
+        presses(&mut app, "start");
+        assert_eq!(app.did(), ["say \"still_unread\""]);
+        app.pass(5 * AGAIN_MS);
+        assert_eq!(app.did(), [""; 0]);
+        assert_eq!(app.shown["page"], said);
+        assert_eq!((&app.kept, app.holder.key()), (&was, key));
+        app.is_unread = false;
+        match presses_for_it {
+            true => presses(&mut app, "start"),
+            false => app.pass(AGAIN_MS),
+        }
+        assert!(app.homes.is_signed_in() && app.homes.sign_in_page.is_none());
+        assert_eq!(app.keeps(), [("alice".to_owned(), true)]);
+        assert_eq!(app.holder.key(), key);
+    }
+}
+
+/// The link that the process was started with waits with it: what they signed in their
+/// browser signs them in as soon as what is kept reads.
+#[test]
+fn a_link_waits_for_what_is_kept_to_be_read() {
+    let (mut app, alice) = (kept(), FakeLog::new(1));
+    app.signs_out();
+    app.submits(&answer("sign_out"));
+    app.begins();
+    let link = link_of(&app.homes.sign_in.attempt().unwrap(), &alice);
+    app.is_unread = true;
+    app.starts_by(Some(&link));
+    assert_eq!(app.shown["page"]["why"], "unread");
+    app.is_unread = false;
+    app.pass(AGAIN_MS);
+    assert_eq!(app.shown["page"]["step"], "signing_in");
+    app.reads_log(&alice);
+    assert!(app.homes.is_signed_in());
+}
+
+/// One that comes later takes its place, and nobody is told that they did not ask for
+/// what this app may have asked for.
+#[test]
+fn the_last_link_is_what_waits_for_what_is_kept_to_be_read() {
+    let mut app = kept();
+    app.is_unread = true;
+    app.starts_by(Some(&format!(
+        "{SCHEME}:/account/none?attempt={}",
+        "A".repeat(43)
+    )));
+    app.comes_back(LINK);
+    assert_eq!(app.shown["page"]["why"], "unread");
+    app.is_unread = false;
+    app.pass(AGAIN_MS);
+    assert!(app.homes.is_signed_in());
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(app.shown["page"]["offered"], LINK);
+}
+
+/// What can't be read goes where its person says so, and by nothing else.
+#[test]
+fn everything_is_removed_where_what_is_kept_cannot_be_read() {
+    for fails in ["nothing", "the disk", "the keyring"] {
+        let mut app = kept();
+        let was = app.kept.clone();
+        app.is_unread = true;
+        app.starts_again();
+        (app.is_full, app.is_stuck) = (fails == "the disk", true);
+        app.holder.lock(fails == "the keyring");
+        app.did();
+        presses(&mut app, "remove");
+        let said = app.did().into_iter().find(|it| it.starts_with("say"));
+        match fails {
+            "nothing" => assert_eq!(said, None),
+            "the disk" => {
+                assert_eq!(said.unwrap(), "say \"removal_not_written\"");
+                assert_eq!((&app.kept, app.holder.holds()), (&was, Holds::Own));
+                assert_eq!(app.shown["page"]["why"], "unread");
+                app.is_full = false;
+                presses(&mut app, "remove");
+            }
+            _ => {
+                assert_eq!(said.unwrap(), "say \"key_stays\"");
+                assert_eq!((app.keeps(), app.holder.holds()), (Vec::new(), Holds::Own));
+                app.holder.lock(false);
+                presses(&mut app, "remove");
+            }
+        }
+        assert_eq!(app.shown["page"], first_page("removed"), "{fails}");
+        assert_eq!(
+            (app.keeps(), app.holder.holds()),
+            (Vec::new(), Holds::Nothing)
+        );
+    }
+}
+
 /// That something could not be kept is told while it is so. Once it is kept after all,
 /// nobody is told of it any more who was not by then.
 #[test]
@@ -862,6 +990,11 @@ fn what_is_owed_to_whoever_is_signed_in_is_what_they_were_told_in_every_order() 
 #[test]
 fn what_is_owed_where_the_key_does_not_open_is_what_they_were_told_in_every_order() {
     in_every_order(Start::KeyShut);
+}
+
+#[test]
+fn what_is_owed_where_what_is_kept_cannot_be_read_is_what_they_were_told_in_every_order() {
+    in_every_order(Start::Unread);
 }
 
 /// An order that says which it was where the host itself ends in it.

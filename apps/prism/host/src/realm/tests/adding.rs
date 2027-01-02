@@ -198,17 +198,42 @@ impl App {
         self.done(acts);
     }
 
+    /// The process starts, with `link`, and the record has whoever this app is of.
+    pub(super) fn starts(&mut self, link: Option<&str>) {
+        let mut kept = Kept::default();
+        if let Some(account) = self.homes.sign_in.account() {
+            kept.take_account(account.clone());
+        }
+        self.kept = Some(kept.clone());
+        let now = self.now();
+        let acts = self.homes.begin(Ok(kept), link, now);
+        self.done(acts);
+    }
+
+    /// What whoever reads what is kept finds now.
+    pub(super) fn found(&self) -> Result<Kept, Unread> {
+        if self.is_unread {
+            Err(Unread)
+        } else {
+            Ok(self.kept.clone().unwrap_or_default())
+        }
+    }
+
     /// The process ends, and another starts with what was kept.
     pub(super) fn starts_again(&mut self) {
-        let kept = self.kept.clone().unwrap();
-        let sign_in = SignIn::new(self.holder.clone(), directory(), kept.account.clone());
+        self.starts_by(None);
+    }
+
+    /// The same by `link`.
+    pub(super) fn starts_by(&mut self, link: Option<&str>) {
+        let sign_in = SignIn::new(self.holder.clone(), directory());
         let keys = Keys::new(self.holder.clone(), self.watch.clone(), Box::new(|_| ()));
         self.homes = homes_of(keys, sign_in);
         self.shown = Json::Null;
         self.did.clear();
         self.sent.values_mut().for_each(VecDeque::clear);
         let now = self.now();
-        let acts = self.homes.begin(Ok(kept), None, now);
+        let acts = self.homes.begin(self.found(), link, now);
         self.done(acts);
     }
 }
@@ -954,9 +979,7 @@ fn a_link_that_is_pressed_first_stands_there_once_its_person_is_signed_in() {
     for starts in [false, true] {
         let mut app = App::known();
         if starts {
-            let now = app.now();
-            let acts = app.homes.begin(Ok(Kept::default()), Some(LINK), now);
-            app.done(acts);
+            app.starts(Some(LINK));
         } else {
             app.comes_back(LINK);
         }
@@ -1111,6 +1134,48 @@ fn a_key_of_another_computer_has_its_person_sign_in_again() {
     assert_eq!(app.homes.keys().key(), Some(app.holder.key()));
     assert_eq!(app.homes.shown(), Some(&origin("carol")));
     app.is_there_again(&log);
+}
+
+/// Somebody else signs in, and the disk takes nothing of it. At the next start it has
+/// whoever was here before, and the key of the one who is not written down is theirs by
+/// nothing: a home that let it in asks them as it asks any new device.
+#[test]
+fn nobody_goes_on_by_the_key_of_another_whom_the_disk_never_had() {
+    for was_in in [false, true] {
+        let (alice, bob) = (FakeLog::new(1), FakeLog::new(2));
+        let mut app = App::known();
+        let carol = FakeHome::new(origin("carol"), app.holder.key());
+        app.doors.insert(CAROL.to_owned(), carol);
+        app.carol().lets = Lets::Wait;
+        let account = app.kept.as_mut().unwrap().account.as_mut();
+        account.unwrap().signed_in = was_in;
+        app.is_full = true;
+        app.signs_in(&bob, "bob");
+        let bobs = app.holder.key();
+        app.closes();
+        app.lists();
+        app.adds(CAROL);
+        let request = app.page_opened();
+        app.signs_as(&bob, &request);
+        assert_eq!(app.row_of(CAROL).get("note"), None, "bob is in there");
+
+        app.is_full = false;
+        app.starts_again();
+        app.tries_the_key();
+        assert!(!app.homes.is_signed_in());
+        assert_eq!(app.homes.account_id(), Some(alice.account()));
+        assert_eq!(app.holder.holds(), Holds::Nothing);
+        // The rig draws what it drew for bob, and another key by the next.
+        app.begins();
+        app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
+        app.signs_in(&alice, "alice");
+        assert_ne!(app.holder.key(), bobs);
+        app.carol().heard.clear();
+        app.lists();
+        app.adds(CAROL);
+        assert_eq!(app.came_of(), "waits");
+        assert_eq!(app.carol().heard, ["hello", "sign_in_answer", "let_in"]);
+    }
 }
 
 #[test]

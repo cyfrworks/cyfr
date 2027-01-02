@@ -87,7 +87,7 @@ export type HostPage =
   /** `instead` where the system had no passkey to give. */
   | { page: "sign_in"; step: "waiting"; accounts: string; instead?: true }
   | { page: "sign_in"; step: "signing_in"; accounts: string; waits?: Holdup }
-  /** Where the computer's key does not open (`key_unopened`) everything can be removed there, with what is kept of `others`. */
+  /** Where the computer's key does not open (`key_unopened`), or what is kept can't be read (`unread`), everything can be removed there, with what is kept of `others`. */
   | { page: "sign_in"; step: "failed"; why: Failure; passkey?: true; others?: true };
 
 /** What the host asks before it does what the application asked for. */

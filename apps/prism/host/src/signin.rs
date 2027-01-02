@@ -131,6 +131,9 @@ pub struct Account {
     pub handle: Option<String>,
     pub seq: u64,
     pub head: Digest,
+    /// The ID of the key that they signed in with here. No other is theirs, whatever
+    /// key is here.
+    pub key: Digest,
     /// Whether the person signed in and has not signed out since. Nothing is
     /// connected while they have not.
     pub signed_in: bool,
@@ -345,9 +348,9 @@ pub struct SignIn {
     phase: Phase,
     /// What this app began of late, the last one last.
     begun: Vec<Attempt>,
-    /// Whether the device has a key for whoever comes by a home first, and is of no
-    /// account yet.
-    is_arriving: bool,
+    /// The ID of the key that the device has for whoever comes by a home first. It is of
+    /// no account yet.
+    arriving: Option<Digest>,
     /// Whether the device's key does not open.
     is_shut: bool,
     /// Whether the system gives this app the passkeys of the account pages.
@@ -355,15 +358,15 @@ pub struct SignIn {
 }
 
 impl SignIn {
-    /// `directory` is the one the app's account is of.
-    pub fn new(holder: Arc<dyn Holder>, directory: Address, account: Option<Account>) -> Self {
+    /// `directory` is the one the app's account is of. It is of none yet.
+    pub fn new(holder: Arc<dyn Holder>, directory: Address) -> Self {
         Self {
             holder,
             directory,
-            account,
+            account: None,
             phase: Phase::Idle,
             begun: Vec::new(),
-            is_arriving: false,
+            arriving: None,
             is_shut: false,
             has_passkeys: false,
         }
@@ -418,9 +421,33 @@ impl SignIn {
         !matches!(self.phase, Phase::Idle)
     }
 
-    /// The device's own key, unless it does not open.
+    /// The device is whose the record of what was kept says: of `account`, or of nobody.
+    /// The key that is here is theirs only if it is the one that they signed in with.
+    /// Another is nobody's, and goes: it is somebody's whom that could not be written
+    /// down for, or the record is of another time than the key.
+    pub fn belongs_to(&mut self, account: Option<Account>) {
+        self.account = account;
+        if self.holder.key().is_some() && !self.has_its_key() {
+            self.holder.disown_device();
+        }
+    }
+
+    /// The ID of the key that is theirs who are here.
+    fn its(&self) -> Option<Digest> {
+        let account = self.account.as_ref().map(|it| it.key);
+        self.arriving.or(account)
+    }
+
+    /// Whether the key that is here is theirs who are, and nobody else's.
+    pub(crate) fn has_its_key(&self) -> bool {
+        let own = self.holder.key().map(|key| key.kid());
+        own.is_some() && own == self.its()
+    }
+
+    /// The device's own key, unless it does not open or is not theirs who are here.
     pub fn known(&self) -> Option<PublicKey> {
-        self.holder.key().filter(|_| !self.is_shut)
+        let key = self.holder.key()?;
+        (!self.is_shut && self.its() == Some(key.kid())).then_some(key)
     }
 
     /// Whether the person signed in, and has not signed out since. They are
@@ -458,11 +485,6 @@ impl SignIn {
         now: Wall,
     ) -> Vec<Act> {
         self.begun = begun;
-        // Whoever came by a home first has not said who they are before the process
-        // ended.
-        if self.account.is_none() {
-            self.holder.disown_device();
-        }
         let Some(attempt) = kept else {
             return Vec::new();
         };
@@ -485,24 +507,24 @@ impl SignIn {
         draw: &dyn Draw,
         now: Wall,
     ) -> Result<(), HolderError> {
-        if self.account.is_some() || self.is_arriving {
+        if self.account.is_some() || self.is_arriving() {
             return Ok(());
         }
         let attempt = Attempt::of(draw, now);
-        leaving_no_seed(|| self.holder.create_pending(&attempt))?;
+        let made = leaving_no_seed(|| self.holder.create_pending(&attempt))?;
         self.holder.adopt()?;
-        (self.is_arriving, self.is_shut) = (true, false);
+        (self.arriving, self.is_shut) = (Some(made.kid()), false);
         Ok(())
     }
 
     /// Whether the device has such a key, and nobody has said yet whose it is.
     pub(crate) fn is_arriving(&self) -> bool {
-        self.is_arriving
+        self.arriving.is_some()
     }
 
     /// Nobody said it, and that key is nobody's any more.
     pub(crate) fn comes_no_more(&mut self) {
-        if std::mem::take(&mut self.is_arriving) {
+        if self.arriving.take().is_some() {
             self.holder.disown_device();
         }
     }
@@ -511,11 +533,9 @@ impl SignIn {
     /// `state` and as its directory `called` it: the device is theirs, and they are
     /// signed in.
     pub(crate) fn came_as(&mut self, state: &State, called: &Called) -> Vec<Act> {
-        if std::mem::take(&mut self.is_arriving) {
-            vec![self.is_in(state, called)]
-        } else {
-            Vec::new()
-        }
+        let key = self.arriving.take();
+        let is_in = key.map(|key| self.is_in(state, called, key));
+        is_in.into_iter().collect()
     }
 
     // ----- A sign-in.
@@ -786,22 +806,24 @@ impl SignIn {
             return self.ends(Step::Failed(Failure::UnknownPasskey));
         }
         // It has the key it had, where that is theirs and opens.
-        let is_theirs = self.seen_of(account).is_some() && self.known().is_some();
-        let has_key = if is_theirs {
+        let had = self.known().filter(|_| self.seen_of(account).is_some());
+        let key = if let Some(key) = had {
             let _ = self.holder.destroy_pending();
-            Ok(())
+            Ok(key)
         } else {
             // It was made here, and opened as it was.
-            self.holder.adopt().map(|()| self.is_shut = false)
+            let made = self.holder.adopt().map(|()| self.is_shut = false);
+            made.and_then(|()| self.holder.key().ok_or(HolderError::Absent))
         };
-        if let Err(error) = has_key {
-            return self.ends(Step::Failed(error.into()));
-        }
+        let key = match key {
+            Ok(key) => key.kid(),
+            Err(error) => return self.ends(Step::Failed(error.into())),
+        };
         let Directory::Answered { handle, .. } = directory else {
             return Vec::new();
         };
         let is_in = Act::SignedIn(*account);
-        vec![Act::Forget, self.is_in(&state, handle), is_in]
+        vec![Act::Forget, self.is_in(&state, handle, key), is_in]
     }
 
     /// The head of `account`'s log as it was seen last, where this app is of it.
@@ -825,9 +847,9 @@ impl SignIn {
         seen.into_iter().collect()
     }
 
-    /// Whoever `state` is of is signed in. What their passkey signed says so, and
-    /// nothing else does.
-    fn is_in(&mut self, state: &State, called: &Called) -> Act {
+    /// Whoever `state` is of is signed in, with the device's key of the ID `key`. What
+    /// their passkey signed says so, and nothing else does.
+    fn is_in(&mut self, state: &State, called: &Called, key: Digest) -> Act {
         let held = self.account.take();
         let held = held.filter(|it| it.identifier == state.identifier);
         let account = Account {
@@ -835,6 +857,7 @@ impl SignIn {
             handle: called.after(held.and_then(|it| it.handle).as_ref()),
             seq: state.seq,
             head: state.head,
+            key,
             signed_in: true,
         };
         self.account = Some(account.clone());
@@ -928,7 +951,7 @@ impl SignIn {
 
     /// Everything is removed here: the device is nobody's.
     pub fn removed(&mut self) -> Vec<Act> {
-        (self.phase, self.account, self.is_arriving) = (Phase::Idle, None, false);
+        (self.phase, self.account, self.arriving) = (Phase::Idle, None, None);
         // What somebody began here is of them too.
         self.begun.clear();
         let _ = self.holder.destroy_pending();
@@ -947,6 +970,7 @@ impl Account {
             ),
             ("seq".to_owned(), self.seq.into()),
             ("head".to_owned(), self.head.to_string().as_str().into()),
+            ("key".to_owned(), self.key.to_string().as_str().into()),
             ("signed_in".to_owned(), Value::Bool(self.signed_in)),
         ]);
         if let Some(handle) = &self.handle {
@@ -957,13 +981,14 @@ impl Account {
 
     pub fn read(value: &Value) -> Result<Self, Unfit> {
         let fields = Fields::of(value, "account")?;
-        let all = ["identifier", "seq", "head", "signed_in"];
+        let all = ["identifier", "seq", "head", "key", "signed_in"];
         fields.only("account", &all, &["handle"])?;
         Ok(Self {
             identifier: fields.need("identifier", |it| Identifier::parse(it.as_text()?))?,
             handle: fields.may("handle", |it| Some(it.as_text()?.to_owned()))?,
             seq: fields.need("seq", Value::as_integer)?,
             head: fields.need("head", |it| Digest::parse(it.as_text()?).ok())?,
+            key: fields.need("key", |it| Digest::parse(it.as_text()?).ok())?,
             signed_in: fields.need("signed_in", Value::as_bool)?,
         })
     }

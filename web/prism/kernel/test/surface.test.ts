@@ -646,19 +646,21 @@ test("whoever is asked to sign in again is told what became of their account and
   }
 });
 
-test("where this computer's key does not open, everything can be removed there, with the CYFRs of other accounts", async () => {
-  const { shows, button, form, answered, labels, wait } = surfaced();
-  const { page, taken } = vectors.pages.find(({ page }: Json) => page.why === "key_unopened");
-  const token = shows({ t: "page", page }, null);
-  const all = "Remove everything from this computer";
-  assert.deepEqual(labels(), ["Try again", all]);
-  button(all).click();
-  assert.match(form().textContent, /its key and its CYFRs, those of other accounts too\./);
-  wait(GUARD_MS);
-  button("Remove").click();
-  await settle();
-  const { submit } = taken.find(({ submit }: Json) => "remove" in submit.act);
-  assert.deepEqual(answered, [{ t: "submit", submit, token }]);
+test("where this computer's key does not open, or what is kept can't be read, everything can be removed there, with the CYFRs of other accounts", async () => {
+  for (const why of ["key_unopened", "unread"]) {
+    const { shows, button, form, answered, labels, wait } = surfaced();
+    const { page, taken } = vectors.pages.find(({ page }: Json) => page.why === why);
+    const token = shows({ t: "page", page }, null);
+    const all = "Remove everything from this computer";
+    assert.deepEqual(labels(), ["Try again", all]);
+    button(all).click();
+    assert.match(form().textContent, /its key and its CYFRs, those of other accounts too\./);
+    wait(GUARD_MS);
+    button("Remove").click();
+    await settle();
+    const { submit } = taken.find(({ submit }: Json) => "remove" in submit.act);
+    assert.deepEqual(answered, [{ t: "submit", submit, token }]);
+  }
 });
 
 test("a CYFR that waits for a computer's new key says so, and one that is silent by its link says what that can be and who can help", () => {

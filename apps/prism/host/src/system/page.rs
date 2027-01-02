@@ -308,8 +308,9 @@ pub enum SignInPage {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         held_up: bool,
     },
-    /// Where the device's key does not open (`KEY_UNOPENED`) everything can be
-    /// removed there, which takes what is kept of `others` too.
+    /// Where the device's key does not open (`KEY_UNOPENED`), or what is kept can't be
+    /// read (`UNREAD`), everything can be removed there, which takes what is kept of
+    /// `others` too.
     Failed {
         why: String,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -322,11 +323,14 @@ pub enum SignInPage {
 /// Why nobody is signed in who was, and did not sign out.
 pub const KEY_UNOPENED: &str = "key_unopened";
 
+/// Why nobody is signed in where what is kept can't be read.
+pub const UNREAD: &str = "unread";
+
 impl SignInPage {
     /// Whether everything that is kept here can be removed there: its person did not
     /// sign out, and was not asked then.
     fn removes(&self) -> bool {
-        matches!(self, Self::Failed { why, .. } if why == KEY_UNOPENED)
+        matches!(self, Self::Failed { why, .. } if why == KEY_UNOPENED || why == UNREAD)
     }
 }
 

@@ -43,7 +43,7 @@ const FAILED: Record<Failure, string> = {
   key_locked: "Your computer’s keyring is locked. Unlock it, then try again.",
   lock_unwatched: "This app can’t tell when this computer is locked, so it signs nothing here. Use CYFR in your browser.",
   key_unopened: "This app’s key doesn’t open on this computer. You may have moved to a new one. Sign in again, and it gets a new key.",
-  unread: "What this app kept on this computer couldn’t be read. Sign in again, then add your CYFRs again.",
+  unread: "What this app keeps on this computer can’t be read. Nothing was changed, and it keeps trying. If it stays so, remove everything, then sign in again.",
   no_browser: "No browser opened. Set a default browser, then try again.",
 };
 /** What the waiting page says beside where to go on: how long there is, and what to do where the browser's page never came or was closed, of which nothing tells the app. */
@@ -141,7 +141,7 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
       return void form.ask(title, lead, [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Sign in", closes: "Close", onward: true, above: [...told, ...above], below: was || [...newcomer, ...link] });
     }
     case "failed":
-      return void form.ask("You aren’t signed in", FAILED[page.why], [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Try again", closes: "Close", onward: true, above, below: [...(page.passkey ? [browser()] : []), ...(page.why === "key_unopened" ? [removes(page.others)] : [])] });
+      return void form.ask("You aren’t signed in", FAILED[page.why], [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Try again", closes: "Close", onward: true, above, below: [...(page.passkey ? [browser()] : []), ...(page.why === "key_unopened" || page.why === "unread" ? [removes(page.others)] : [])] });
     // The system's own window lies over this page, and asks for a signature: it has no face, and stands at the top, where it is seen.
     case "passkey":
       return void form.ask(...TOUCHES[page.touch](page.accounts), [moving(), browser()], undefined, { face: FACE, closes: "Cancel", under: true });

@@ -149,8 +149,8 @@ fn called(home: &Home) -> String {
     }
 }
 
-/// How long until what could not be written is tried again.
-const KEEP_AGAIN_MS: Millis = 30_000;
+/// How long until what could not be written, or read, is tried again.
+pub(super) const AGAIN_MS: Millis = 30_000;
 
 /// What a home says, as it is shown beside the host's own words: on one line,
 /// without what nobody sees, and no longer than is read at a glance. Nothing
@@ -193,6 +193,9 @@ impl Homes {
     }
 
     fn writes(&mut self, acts: &mut Vec<Act>) {
+        if !self.owes.may_write(&self.kept) {
+            return;
+        }
         self.writes.0 += 1;
         self.owes.is_handed(&self.kept);
         acts.push(Act::Keep(Box::new(self.kept.clone())));
@@ -214,7 +217,7 @@ impl Homes {
     /// person is told, once and before they leave, and it is tried again.
     pub fn was_kept(&mut self, came: Written, now: Now) -> Vec<Act> {
         let is_kept = came == Written::Done;
-        self.unkept = (!is_kept).then(|| now.steady + KEEP_AGAIN_MS);
+        self.unkept = (!is_kept).then(|| now.steady + AGAIN_MS);
         self.writes.1 = self.writes.0.min(self.writes.1 + 1);
         self.owes.is_told(came);
         let mut acts = Vec::new();
@@ -244,7 +247,7 @@ impl Homes {
     /// Has what could not be written tried again once it is time.
     pub(super) fn keeps_again(&mut self, now: Now, acts: &mut Vec<Act>) {
         if let Some(at) = self.unkept.as_mut().filter(|at| now.steady >= **at) {
-            *at = now.steady + KEEP_AGAIN_MS;
+            *at = now.steady + AGAIN_MS;
             self.writes(acts);
         }
     }

@@ -45,7 +45,7 @@ impl Draw for Drawn {
 fn begun(directory: &str, attempt: &Json, at: u64) -> (SignIn, Vec<Act>) {
     let holder = FakeHolder::empty(Arc::new(FakeLockWatch::unlocked()));
     let directory = Address::parse(directory).unwrap();
-    let mut sign_in = SignIn::new(Arc::new(holder), directory, None);
+    let mut sign_in = SignIn::new(Arc::new(holder), directory);
     let acts = sign_in.start(&Drawn(Mutex::new(Some(bytes(attempt)))), at);
     (sign_in, acts)
 }

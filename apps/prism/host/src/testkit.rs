@@ -476,9 +476,12 @@ pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
         handle: Some("alice".to_owned()),
         seq,
         head,
+        key: holder.key().kid(),
         signed_in,
     };
-    SignIn::new(holder.clone(), directory(), Some(account))
+    let mut sign_in = SignIn::new(holder.clone(), directory());
+    sign_in.belongs_to(Some(account));
+    sign_in
 }
 
 /// What there is to say of a home, as its person's list has it.

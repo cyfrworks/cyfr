@@ -3,7 +3,8 @@
 
 //! What the device keeps between one start of the program and the next: the
 //! account, a sign-in that waits for its return, and the homes with what each
-//! calls this device. The device's key is none of it: that is `Holder`'s.
+//! calls this device. The device's key is none of it: that is `Holder`'s. The account
+//! names it by its ID, and no other is theirs.
 //!
 //! Each home is kept with the account it was added under. Whoever signs out
 //! sees none of theirs and finds them again, and another account begins with
@@ -42,8 +43,8 @@ use crate::wire::{Fields, Unfit, text};
 
 const VERSION: u64 = 1;
 
-/// There is a record, and it does not read: nothing is known of what was
-/// kept.
+/// There is a record, and it can't be read: nothing is known of what was kept, but
+/// that it is there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unread;
 
@@ -565,7 +566,7 @@ mod tests {
         let digest = format!("sha256:{}", "7".repeat(64));
         json!({
             "v": 1,
-            "account": {"identifier": ALICE, "handle": "alice", "seq": 3, "head": digest, "signed_in": true},
+            "account": {"identifier": ALICE, "handle": "alice", "seq": 3, "head": digest, "key": digest, "signed_in": true},
             "pending": {
                 "attempt": "A".repeat(43), "expires_at": 9,
             },

@@ -21,7 +21,7 @@ impl Device {
         let watch = Arc::new(FakeLockWatch::unlocked());
         let holder = Arc::new(FakeHolder::empty(watch));
         Self {
-            sign_in: SignIn::new(holder.clone(), directory(), None),
+            sign_in: SignIn::new(holder.clone(), directory()),
             holder,
             draw: FakeDraw::default(),
             log: FakeLog::new(1),
@@ -84,7 +84,8 @@ impl Device {
     fn restarted(&mut self, kept: Option<Attempt>, link: Option<&str>, now: Millis) -> Vec<Act> {
         let account = self.sign_in.account().cloned();
         let begun = self.sign_in.begun().to_vec();
-        self.sign_in = SignIn::new(self.holder.clone(), directory(), account);
+        self.sign_in = SignIn::new(self.holder.clone(), directory());
+        self.sign_in.belongs_to(account);
         self.sign_in.started(kept, begun, link, now)
     }
 }
@@ -584,11 +585,11 @@ fn what_is_kept_reads_back() {
     assert_eq!(Attempt::read(&account.to_json()), Err(Unfit("attempt")));
 }
 
-/// A process that ended at any moment of an adoption leaves a record behind.
-/// Whatever becomes of that, the device keeps the key that it has, and nothing is
-/// asked.
+/// A process that ended at any moment of an adoption leaves a record behind. The key
+/// that it names is theirs still, and one that was taken in its place and never written
+/// down is nobody's. Nothing is asked.
 #[test]
-fn a_stale_record_never_costs_the_device_its_key() {
+fn a_key_that_the_record_does_not_name_is_nobodys() {
     for is_adopted in [true, false] {
         let mut device = Device::signed_out();
         let attempt = device.start(0);
@@ -600,9 +601,28 @@ fn a_stale_record_never_costs_the_device_its_key() {
         let key = Some(device.holder.key());
         let acts = device.restarted(Some(attempt), None, 5);
         assert_eq!(acts, [Act::Forget, Act::Show(Step::Start)]);
-        assert_eq!(device.sign_in.known(), key);
-        assert_eq!(device.holder.holds(), Holds::Own);
+        assert_eq!(device.sign_in.known(), key.filter(|_| !is_adopted));
+        let holds = [Holds::Own, Holds::Nothing][usize::from(is_adopted)];
+        assert_eq!(device.holder.holds(), holds);
     }
+}
+
+/// Nor is one theirs that came in the place of theirs as the app ran, as where its
+/// folder was put back from elsewhere.
+#[test]
+fn a_key_that_came_in_the_place_of_theirs_is_nobodys() {
+    let mut device = Device::new();
+    device.signs_in(0);
+    let (theirs, other) = (device.holder.key(), Attempt::of(&device.draw, 1));
+    assert_eq!(device.sign_in.known(), Some(theirs));
+    device.holder.create_pending(&other).unwrap();
+    device.holder.adopt().unwrap();
+    assert_eq!(device.sign_in.known(), None);
+    let others = device.holder.key();
+    device.sign_in.sign_out();
+    device.signs_in(2);
+    assert_eq!(device.sign_in.known(), Some(device.holder.key()));
+    assert!(![theirs, others].contains(&device.holder.key()));
 }
 
 /// A key that does not open proves nothing, and whoever signs in by their passkey has
