@@ -33,15 +33,29 @@ pub const APART: [&str; 1] = [graph::RUNNER];
 /// generator reads them each time it reads the catalog, which it holds to
 /// them. What a change of any contract affects is this crate's to say, and its
 /// tests hold what it says to the contracts that are there.
-const READ_BY: [(&str, &[&str]); 8] = [
+const READ_BY: [(&str, &[&str]); 19] = [
+    (".github/workflows/", &["workspace-check"]),
+    ("Dockerfile", &["cyfrd", "workspace-check"]),
+    ("Dockerfile.locus", &["workspace-check"]),
     ("contracts/", &["contracts-gen", "workspace-check"]),
     ("contracts/authority.json", &["sanctum"]),
+    ("contracts/catalog/canvas.yaml", &["sanctum"]),
+    ("contracts/catalog/message.yaml", &["sanctum"]),
+    ("contracts/catalog/run.yaml", &["sanctum"]),
+    ("contracts/catalog/thread.yaml", &["emissary", "sanctum"]),
     ("contracts/generated/conformance/", &["cyfrd", "emissary"]),
+    ("scripts/ci/world-checks.sh", &["workspace-check"]),
+    (
+        "scripts/release/enterprise.Dockerfile",
+        &["workspace-check"],
+    ),
     ("seed/", &["aqua", "compendium", "opus"]),
-    ("tests/fixtures/canvas_assets/", &["canvas"]),
+    ("tests/fixtures/canvas_assets/", &["aqua", "canvas"]),
     ("tests/teller-proof/probe.json", &["compendium"]),
     ("tests/teller-proof/question_probe.json", &["compendium"]),
     ("tests/wasm/", &["compendium"]),
+    ("web/prism/app/src/programs.ts", &["opus"]),
+    ("web/prism/app/src/unanswered.ts", &["emissary"]),
 ];
 
 /// What every reader of a vector is tested against again, in each language,
@@ -941,7 +955,7 @@ mod tests {
         let said = of(&["contracts/authority.json"]);
         assert_eq!(said[0], "contracts-gen sanctum workspace-check");
         assert_eq!(said[1], "aqua contracts-gen cyfrd sanctum workspace-check");
-        let beside = of(&["contracts/catalog/thread.yaml"]);
+        let beside = of(&["contracts/catalog/note.yaml"]);
         let readers = "contracts-gen workspace-check";
         assert_eq!(beside[..2], [readers, readers]);
     }
@@ -1604,6 +1618,60 @@ mod tests {
             .chain([ROSTER, ALLOWED, PRISM]);
         let gone: Vec<&str> = places.filter(|place| !is_there(place)).collect();
         assert_eq!(gone, [""; 0], "they are not in this tree");
+    }
+
+    /// Whatever a crate is built or tested from, outside of its own folder,
+    /// changes that crate.
+    #[test]
+    fn a_file_that_a_crate_includes_changes_it() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = root.canonicalize().unwrap();
+        let workspace = Workspace::read(&root).unwrap();
+        let (mut sources, mut read, mut unsaid) = (vec![root.join("crates")], 0, Vec::new());
+        while let Some(at) = sources.pop() {
+            if at.is_dir() {
+                let entries = std::fs::read_dir(at).unwrap();
+                sources.extend(entries.map(|entry| entry.unwrap().path()));
+                continue;
+            }
+            if at.extension().is_none_or(|it| it != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&at).unwrap();
+            let named = |from: &std::path::Path| {
+                from.strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            // What is of no crate is of every one (`OF_EVERY_CRATE`).
+            let Some(reader) = workspace.holding(&named(&at)) else {
+                continue;
+            };
+            let reader = &reader.name;
+            for included in included(&text) {
+                let Ok(file) = at.parent().unwrap().join(included).canonicalize() else {
+                    continue;
+                };
+                let file = named(&file);
+                read += 1;
+                if !by(&workspace, &[file.clone()], false)
+                    .changed
+                    .contains(reader)
+                {
+                    unsaid.push(format!("{file} is read by {reader}"));
+                }
+            }
+        }
+        assert!(read > 30, "{read}");
+        assert_eq!(unsaid, [""; 0]);
+    }
+
+    /// What `text` has the compiler read in, each as it is written.
+    fn included(text: &str) -> impl Iterator<Item = &str> {
+        let calls = ["include_str!(", "include_bytes!("];
+        let calls = calls.into_iter().flat_map(|call| text.split(call).skip(1));
+        calls.filter_map(|rest| rest.trim_start().strip_prefix('"')?.split('"').next())
     }
 
     /// Each suite of Prism's is of the native client or of one of the parts,
