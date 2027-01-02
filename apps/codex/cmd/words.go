@@ -63,7 +63,7 @@ WHAT IT DOES
 It stops CYFR, restores every part and starts CYFR again; with --no-start, CYFR stays stopped. If it refuses, nothing in the folder has changed. If it fails or is interrupted after it began to replace, CYFR cannot start until you run the same 'cyfr restore <backup>' again, which starts from the beginning.
 
 AFTERWARDS
-The people of the backup are back with everything of theirs, and everyone is signed out. Shared credentials and Always allow answers are gone. Each device waits until its owner confirms it with their passkey. The ` + restoreSuspends + `. ` + restoreAdmits + `, until an administrator removes them again. ` + restoredPrograms + `
+The people of the backup are back with everything of theirs, and everyone is signed out. Shares and Always allow answers are gone. Each device waits until its owner confirms it with their passkey. The ` + restoreSuspends + `. ` + restoreAdmits + `, until an administrator removes them again. ` + restoredPrograms + `
 
 The private link stays as it is now if you made a new one with 'cyfr access link rotate' after the backup.
 

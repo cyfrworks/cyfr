@@ -387,7 +387,7 @@ A JSON text is read strictly. A member that is there twice is refused, and so ar
 
 **Bytes.** A `list<u8>` costs about 98 bytes of memory for each byte on its way in. So a JSON caller can hand a function about 250 KiB of `list<u8>` and receive about 130 KiB. A function that moves larger files for JSON callers takes and returns them as padded base64 in a `string`.
 
-**A canonical name** is the interface's name, `#`, and the function: `api#forecast`, or `model:chat/chat@1.0.0#chat` for an interface of a package. It has at most 512 bytes.
+**A canonical name** is the interface's name, `#`, and the function: `api#forecast`, or `model:chat/chat@1.0.0#chat` for an interface of a package. It has at most 200 characters.
 
 ## The manifest
 

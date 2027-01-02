@@ -620,7 +620,7 @@ cyfr restore 20261016T120000Z      # restores one
 
 A restore replaces all that CYFR holds now, on the release the backup was made on. It needs free space on the disk holding CYFR's folder for the backup's size plus about 5%, and checks a copy of the backup before it replaces anything. If CYFR's folder holds a `Caddyfile`, `.env.locus`, or Compose override that the backup lacks, move that file aside first or the restore is refused (restoring the same folder from an update's backup removes an unchanged release `Caddyfile` that the update added when there was none). At a terminal it asks you to type the name of CYFR's folder first. If `cyfr up` says a restore was interrupted, run the same `cyfr restore` command again. After a restore, nothing runs for anyone by itself:
 
-- everyone has to sign in again, and shared credentials and everything that was always allowed are gone. Each device waits until its person confirms it with their passkey;
+- everyone has to sign in again, and shares and **Always allow** answers are gone. Each device waits until its person confirms it with their passkey;
 - credentials, connected chats and scripts, schedules, webhooks and feeds are suspended until each person presses **Use again** for their own under **Settings → Security**;
 - someone you removed after the backup was made can sign in again. Remove them again;
 - a program's sign-in works as it did when the backup was made.
