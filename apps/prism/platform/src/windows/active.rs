@@ -96,7 +96,9 @@ unsafe extern "system" fn hears(
 ) -> LRESULT {
     let key = window.0 as isize;
     match message {
-        WM_ACTIVATE | WM_NCACTIVATE => {
+        WM_ACTIVATE | WM_NCACTIVATE
+            if message == WM_ACTIVATE || std::env::var_os("NOK2").is_none() =>
+        {
             if let Some(tells) = TELLS.with_borrow(|all| all.get(&key).cloned()) {
                 tells();
             }

@@ -123,6 +123,19 @@ static class Hand {
         Console.WriteLine(Whose(GetAncestor(WindowFromPoint(at), 2)));
         Press(at, said[0] == "press");
         return 0;
+      case "order":
+        uint who; GetWindowThreadProcessId(GetForegroundWindow(), out who);
+        Console.Write("front {0}:", who);
+        var left = 7;
+        EnumWindows((window, _) => {
+          Box b; uint process;
+          if (!IsWindowVisible(window) || IsIconic(window) || !GetWindowRect(window, out b) || b.right - b.left < 50 || left-- <= 0) return true;
+          GetWindowThreadProcessId(window, out process);
+          Console.Write(" [{0} {1} {2},{3} {4}x{5}]", process, Title(window), b.left, b.top, b.right - b.left, b.bottom - b.top);
+          return true;
+        }, IntPtr.Zero);
+        Console.WriteLine();
+        return 0;
       case "front":
         Console.WriteLine(Whose(GetForegroundWindow()));
         return 0;
