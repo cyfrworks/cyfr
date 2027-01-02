@@ -8,7 +8,7 @@
 // they are signed out, and as the home begins again.
 
 import type { Program, ProgramInstallAnswer } from "./gen/program.ts";
-import { type Kernel, Refused } from "./kernel.ts";
+import { type Kernel, Refused, isRefusedFor } from "./kernel.ts";
 import { isAquas, titleOf } from "./known.ts";
 import { type Course, type Models, type Standing, type Step, after, cameOf, isAtRest, isReady, isStale, listedAt, standingOf, standsBy, unansweredBy } from "./standing.ts";
 import { why } from "./thread.ts";
@@ -18,12 +18,11 @@ const NOWHERE = "locus_unavailable";
 /** Why an install is not begun while another goes on: whoever asks how it stands is told of that one. */
 const GOES_ON = "program_being_installed";
 /** Why nothing is done with a program that became another since its list was read. */
-const CHANGED = "program_changed";
+export const CHANGED = "program_changed";
 /** How long until a program that is being installed is asked about once more. */
 const INSTALLS_MS = 3_000;
 
 type Name = string;
-const isRefusedFor = (error: unknown, reason: string): error is Refused => error instanceof Refused && error.refusal.reason === reason;
 /** Whether what was to be done with `one` is the same with `other`. */
 const isAlike = (one: Program, other: Program) => one.command === other.command && one.way === other.way && "kept" in one.folder === "kept" in other.folder;
 

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 
+import { LONGEST } from "../src/card.ts";
 import { OTHER_PERSON } from "./stub-roster.ts";
 import { VAULT_PUT } from "../../test/fixture-calls.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
@@ -940,7 +941,7 @@ test("cards that are set aside are counted in the bar, with when the first runs 
   await settle();
   const count = kernel.header.elements.at(-1) as FakeElement;
   const [soon, late] = [Date.now() + 600_000, Date.now() + 7_200_000];
-  const at = new Date(soon).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const at = new Date(soon).toLocaleTimeString(undefined, { timeStyle: "short" });
   const press = (label: string) => kernel.system.querySelectorAll("button").find((made) => made.textContent === label)?.click();
   const cards = [{ ...line, deadline: late }, { ...line, card: CARD.replace(/.$/, "1"), title: "Send another?", deadline: soon }];
   for (const [seq, data] of cards.entries()) kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: seq + 1, data });
@@ -948,7 +949,7 @@ test("cards that are set aside are counted in the bar, with when the first runs 
   // What is set aside is counted with when the first of it runs out: setting a card aside stops no deadline.
   kernel.clock.advance(GUARD_MS);
   press("Later");
-  assert.deepEqual([count.hidden, count.textContent, kernel.system.querySelectorAll("h2")[0]?.textContent], [false, `1 card, until ${new Date(late).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`, "Send another?"]);
+  assert.deepEqual([count.hidden, count.textContent, kernel.system.querySelectorAll("h2")[0]?.textContent], [false, `1 card, until ${new Date(late).toLocaleTimeString(undefined, { timeStyle: "short" })}`, "Send another?"]);
   kernel.clock.advance(GUARD_MS);
   press("Later");
   assert.deepEqual([count.hidden, count.textContent, kernel.system.open], [false, `2 cards, one until ${at}`, false]);
@@ -982,7 +983,10 @@ test("a card says how long it may still be answered, and so does the count once 
   asks(1, {});
   assert.equal(time(), undefined);
   asks(2, { deadline: now + 121_000 });
-  assert.match(time() ?? "", /^This can be answered until (31 Dec, )?\d\d:\d\d\.$/);
+  // By its reader's own clock, as every other time they read, and with the day where that is not today.
+  const ends = new Date(now + 121_000);
+  const [day, at] = [ends.toLocaleDateString(undefined, { day: "numeric", month: "short" }), ends.toLocaleTimeString(undefined, { timeStyle: "short" })];
+  assert.ok([`This can be answered until ${at}.`, `This can be answered until ${day}, ${at}.`].includes(time() ?? ""), time());
   kernel.clock.advance(GUARD_MS);
   passes(2_000);
   assert.equal(time(), "This can be answered for 119 more seconds.");
@@ -1013,7 +1017,10 @@ test("a card says how long it may still be answered, and so does the count once 
   assert.deepEqual([count, kernel.system.elements.find((made) => made.getAttribute("class") === "time")].map((made) => made?.getAttribute("translate")), ["no", "no"]);
   press("Later");
   // The widest it ever says stands behind it, so that it is as wide from the first.
-  assert.deepEqual(count.getAttribute("data-room")?.split("\n"), ["1 card, out of time", "1 card, for 120 more seconds", "1 card, until 30 Sept, 00:00"]);
+  assert.deepEqual(count.getAttribute("data-room")?.split("\n"), ["1 card, out of time", "1 card, for 120 more seconds", `1 card, ${LONGEST[1]}`]);
+  // The room is kept for a time as its reader's clock writes one, with its day.
+  const wide = new Date(2000, 8, 30, 22, 0);
+  assert.equal(LONGEST[1], `until ${wide.toLocaleDateString(undefined, { day: "numeric", month: "short" })}, ${wide.toLocaleTimeString(undefined, { timeStyle: "short" })}`);
   // Of two, the first that runs out is counted.
   asks(3, { card: OTHER_CARD, deadline: now + 40_000 });
   kernel.clock.advance(GUARD_MS);
@@ -1465,7 +1472,7 @@ test("signing out is asked once for a press, however busy the home is", async ()
   kernel.home.greet();
   kernel.own.querySelectorAll("button").find((made) => made.textContent === "Sign out")?.click();
   await waits(kernel.clock, 3);
-  assert.deepEqual([kernel.posts.length, kernel.status.textContent], [1, "You are still signed in. This CYFR couldn’t be reached."]);
+  assert.deepEqual([kernel.posts.length, kernel.status.textContent], [1, "You are still signed in. Try again in a moment."]);
 });
 
 test("a sign-in at a busy home is said to wait, and goes on once the home reads it", async () => {
@@ -2370,8 +2377,15 @@ test("signing out is asked at the home's own door, and only a session is offered
   refusing.home.greet();
   refusing.own.querySelectorAll("button").find((made) => made.textContent === "Sign out")?.click();
   await settle();
-  assert.equal(refusing.status.textContent, "You are still signed in. This CYFR couldn’t be reached.");
+  // It answered, and did not do it: it was reached.
+  assert.equal(refusing.status.textContent, "You are still signed in. Try again in a moment.");
   refusing.end();
+  const away = await document_({ unreached: true });
+  away.home.greet();
+  away.own.querySelectorAll("button").find((made) => made.textContent === "Sign out")?.click();
+  await settle();
+  assert.equal(away.status.textContent, "You are still signed in. This CYFR couldn’t be reached.");
+  away.end();
 });
 
 test("whoever was signed out reads that, and not how a stranger comes in: over a reload too, until somebody signs in or is refused", async () => {

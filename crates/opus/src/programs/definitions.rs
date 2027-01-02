@@ -279,8 +279,9 @@ impl Programs<'_> {
         changed.await
     }
 
-    /// Removes a program. What ran of it ends in the same commit, and what
-    /// it was given is given to nobody any more. Its folder is removed at
+    /// Removes a program, if it is as it was when its person looked. What ran
+    /// of it ends in the same commit, and what it was given is given to nobody
+    /// any more. Its folder is removed at
     /// the service afterwards, however long that takes.
     pub async fn delete(&self, op: Admitted<ProgramDelete>) -> Result<String, Refusal> {
         let opus = self.opus.clone();
@@ -289,6 +290,9 @@ impl Programs<'_> {
             let owner = op.enter(tx)?;
             let rows = tx.athanor(&owner);
             let program = rows::program(&rows, &op.args().program)?.ok_or(NO_PROGRAM)?;
+            if program.revision != op.args().seen {
+                return Err(CHANGED_SINCE);
+            }
             written_down(&rows)?;
             opus.programs()
                 .ends_all(tx, &rows, &program.server, &Over::REMOVED)?;

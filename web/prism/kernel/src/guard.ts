@@ -4,10 +4,10 @@
 // What holds back every press that answers, sends or changes something: in a
 // card, a form, the bar and the kernel's own page alike.
 
+import { GUARD_MS } from "../../shared/src/port.ts";
 import { el } from "./dom.ts";
 
-/** Nothing that gives anything to anybody is pressed this soon after it is shown. */
-export const GUARD_MS = 400;
+export { GUARD_MS };
 
 /** How long the keys rest, once a window of the system's gave the keyboard back, before one is meant for what stands here. */
 export const REST_MS = 1_000;

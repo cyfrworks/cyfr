@@ -11,7 +11,7 @@ import { type Has, type Keyed, keyFor, keyed } from "./keyed.ts";
 import { calledOf, isAquas } from "./known.ts";
 import { type Ground, turns } from "./parts.ts";
 import { aquaStands, says } from "./standing.ts";
-import { uses } from "./settings/aqua.ts";
+import { WENT_ELSEWHERE, uses } from "./settings/aqua.ts";
 import { AWAY } from "./standing-view.ts";
 import { type Standings, standingsOf } from "./standings.ts";
 import { why } from "./thread.ts";
@@ -47,8 +47,9 @@ const programOf = ({ is, all }: Read) => (is && "program" in is ? all.find(({ pr
 /** What whoever has a key is told, while nobody is their Aqua: whose it is and that one press uses it, where it goes to a service, and else where the one they are given is set up if it is for a model: of a key nobody knows what it is for. */
 export const keySays = (has: Has, called: (person: string) => string | undefined): string => {
   if ("elsewhere" in has) return `${called(has.elsewhere) ?? "Someone"} shares a key with you. If it’s for a model, set it up under Your Aqua.`;
-  const { service, by } = has;
-  return `${by === undefined ? "You have a key" : `${called(by) ?? "Someone"} shares a key`} for ${service.title}${by === undefined ? "" : " with you"}. Use it, and your Aqua can reply.`;
+  const { service, shared } = has;
+  const whose = !shared ? `You have a key for ${service.title}` : shared.by === undefined ? `A key for ${service.title} is shared with you` : `${called(shared.by) ?? "Someone"} shares a key for ${service.title} with you`;
+  return `${whose}. Use it, and your Aqua can reply.`;
 };
 /** What the one press for it is called. */
 const KEY_PRESS = { own: "Use your key", shared: "Use the key shared with you" };
@@ -145,7 +146,9 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     // It is pressed once: what comes of it is read, which may take a moment in a place that is new.
     takes.disabled = true;
     const { reagent, model, title } = shared.service;
-    await uses(ground, { model: { reagent, model } }, title).catch((error) => void ([trouble.textContent, takes.disabled] = [why(error, "That couldn’t be done."), false]));
+    const given = await uses(ground, { model: { reagent, model } }, title).catch((error) => void ([trouble.textContent, takes.disabled] = [why(error, "That couldn’t be done."), false]));
+    // The role went to another meanwhile, on another screen: that is said, and the page shows who has it.
+    if (given === false) trouble.textContent = WENT_ELSEWHERE;
     again();
   }, { class: "primary", hidden: "" });
   let by: string | undefined;
@@ -165,7 +168,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     // Whoever has one that goes elsewhere is told that, and whoever has none has somebody to ask, and that is the one thing to do first.
     asks.hidden = by === undefined || is !== undefined;
     const key = found !== "failed" && found.key && "service" in found.key ? found.key : undefined;
-    [takes.hidden, takes.disabled, takes.textContent] = [key === undefined, false, KEY_PRESS[key?.by === undefined ? "own" : "shared"]];
+    [takes.hidden, takes.disabled, takes.textContent] = [key === undefined, false, KEY_PRESS[key?.shared ? "shared" : "own"]];
     sets.classList.toggle("primary", lacks && asks.hidden && takes.hidden);
   };
   const turn = turns();

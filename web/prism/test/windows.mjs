@@ -279,12 +279,12 @@ async function behind() {
   await enters();
   await page.call(APP, click, ".rail button", "Settings");
   for (const where of ["Your Aqua", "Programs"]) {
-    await home.programs.answers("program.create", PROGRAM);
+    const { revision } = (await home.programs.answers("program.create", PROGRAM)).ok.created;
     await page.call(APP, click, ".sections button", where);
     await offers("Install", `the program, in ${where}`);
     await page.waitFor(KERNEL, "the keyboard at the application", () => document.activeElement?.tagName === "IFRAME");
     const close = await another();
-    await home.programs.answers("program.delete", PROGRAM);
+    await home.programs.answers("program.delete", { program: PROGRAM.program, seen: revision });
     await close();
     await page.devtools("Page.bringToFront");
     await offers("Set up", `the program gone from ${where}`);

@@ -28,6 +28,7 @@ export type ToolserverCreateAnswer = { created: Kept };
 
 /** Disconnect a tool server. */
 export interface ToolserverDeleteArgs {
+  seen: Revision;
   server: Name;
 }
 export type ToolserverDeleteAnswer = { deleted: { server: Name } };
@@ -158,7 +159,7 @@ export const operations = {
       "labels": {
         "server": "Server"
       },
-      "sentence": "Its tools are no longer offered, and what you always allowed of them is cleared. If this server is a program of yours that no other server uses, the program stops, and stays under Automation → Programs with its folder.",
+      "sentence": "Its tools are no longer offered, and what you always allowed of them is cleared. If this server is a program of yours that no other server uses, the program stops, and stays under Settings → Programs with its folder.",
       "title": "Disconnect this server"
     }
   },

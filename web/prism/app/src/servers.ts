@@ -4,10 +4,10 @@
 // The servers whose tools a person's Aqua and reagents may use: which
 // there are, what each offers, and one of its tools tried by hand.
 
-import { button, el, focuses } from "./dom.ts";
+import { button, el, focuses, leadsBack } from "./dom.ts";
 import type { At, FailingFor, Patterns, Server, ServerState } from "./gen/toolserver.ts";
 import { Refused } from "./kernel.ts";
-import { Choices, type Field, type Ground, type Listing, Missing, Page, facts, part, pill, row, turns } from "./parts.ts";
+import { Choices, type Field, type Ground, type Listing, Missing, Page, facts, fillsIn, inRow, part, pill, row, turns, unleft } from "./parts.ts";
 import { nothingYet } from "./nothing.ts";
 import { programChoices } from "./programs.ts";
 import { type NamedWords, named } from "./rows.ts";
@@ -66,18 +66,25 @@ interface Stands {
   count: number;
 }
 const isSame = (one: Stands, other: Stands) => one.state === other.state && one.reason === other.reason && one.count === other.count;
-const whyOf = ({ state, reason }: Stands) => (state !== "failing" ? undefined : reason ? FAILING[reason] : "It isn’t answering as it should.");
+/** What whoever administers this CYFR does about an address it doesn't send to, where anybody else asks them. */
+const ALLOWS = "This CYFR doesn’t send to its address. Press Change to give its https address. To allow a private host, name it in CYFR_PRIVATE_EGRESS_TARGETS in .env on the computer CYFR runs on, then run cyfr up.";
+/** Why it fails, said to who reads it: `runs` where they administer this CYFR. */
+const whyOf = ({ state, reason }: Stands, runs: boolean) => (state !== "failing" ? undefined : reason === "address" && runs ? ALLOWS : reason ? FAILING[reason] : "It isn’t answering as it should.");
 /** Whether it is still to answer, as it is or as it starts: how it stands is another in a moment, without anybody's doing. */
 const isComing = ({ state, reason }: Pick<Stands, "state" | "reason">) => state === "unasked" || reason === "starting";
 /** How often the list is read again while one in it is still to answer. */
 const ASKED_EVERY = 3000;
 /** Why it may offer something else later, or nothing where what it said stands. */
-const unsettled = (stands: Stands): string | undefined => (stands.state === "unasked" ? "It hasn’t answered yet. Its tools are listed once it has." : stands.state === "failing" ? `Its tools aren’t known right now. ${whyOf(stands)}` : undefined);
+const unsettled = (stands: Stands, runs: boolean): string | undefined => (stands.state === "unasked" ? "It hasn’t answered yet. Its tools are listed once it has." : stands.state === "failing" ? `Its tools aren’t known right now. ${whyOf(stands, runs)}` : undefined);
+
+/** Why nothing is done with a server that became another since its list was read. */
+const CHANGED = "server_changed";
 
 const toolsOf = ({ tools }: Record<string, any>): { tools?: Patterns } => (tools === "all" ? {} : { tools });
 
 export function servers(ground: Ground, page: Page): () => void {
   const { kernel } = ground;
+  const runs = ground.people.me?.administrator === true;
   const has: Has = { programs: new Choices("You have no program that is a tool server"), credentials: new Choices("You have no credential a tool server could use") };
   void has.programs.offer(() => programChoices(ground, "mcp"));
   void has.credentials.offer(() => credentialChoices(ground, "api_key", "oauth"));
@@ -100,11 +107,11 @@ export function servers(ground: Ground, page: Page): () => void {
     about = server;
     return detail.chooses();
   };
-  /** The form that stands in the detail, and what it is there for. */
-  let editing: { form: HTMLElement; says: string } | undefined;
+  /** The form that stands in the detail. */
+  let editing: HTMLElement | undefined;
   /** `form` was to be shown: one that another took the place of meanwhile stands nowhere. */
-  const edits = (form: HTMLElement, says = "A change is open"): void => {
-    if (form.isConnected) editing = { form, says };
+  const edits = (form: HTMLElement): void => {
+    if (form.isConnected) editing = form;
   };
   /** How each server stands, as the reading that began last says it: a reading is numbered as it begins, and what an earlier one says after that is old. */
   const known = new Map<string, { at: number; stands: Stands }>();
@@ -146,7 +153,7 @@ export function servers(ground: Ground, page: Page): () => void {
   };
   const list = page.list(
     async () => ({ items: await all() }),
-    ({ server, reached, state, reason, tools }, again) => {
+    ({ server, revision, reached, state, reason, tools }, again) => {
       const reachedAt = "url" in reached ? reached.url : `Program: ${reached.program}`;
       const change = async () => {
         const { shows, says } = chooses(server);
@@ -162,7 +169,7 @@ export function servers(ground: Ground, page: Page): () => void {
       const tells = (stands: Stands) => {
         const { state, count } = stands;
         const status = state === "connected" ? pill("Connected", "good") : isComing(stands) ? pill("Connecting") : pill("Failing", "bad");
-        meta.replaceChildren(status, [reachedAt, `${count.toLocaleString()} ${count === 1 ? "tool" : "tools"}`, whyOf(stands)].filter(Boolean).join(" · "));
+        meta.replaceChildren(status, [reachedAt, `${count.toLocaleString()} ${count === 1 ? "tool" : "tools"}`, whyOf(stands, runs)].filter(Boolean).join(" · "));
       };
       standing.set(server, tells);
       tells(known.get(server)?.stands ?? { state, reason, count: tools });
@@ -171,10 +178,11 @@ export function servers(ground: Ground, page: Page): () => void {
         meta,
         button("Its tools", () => chooses(server).shows(offered(server))),
         button("Change", change),
-        page.act("toolserver.delete", { server }, () => {
+        page.removes("toolserver.delete", { server, seen: revision }, CHANGED, async (isGone) => {
           // What stood open of it is of nothing any more.
-          if (about === server) chooses().shows();
-          again();
+          if (isGone && about === server) chooses().shows();
+          await again();
+          if (!isGone) leadsBack(inRow(list.element, server));
         }),
       );
     },
@@ -208,7 +216,7 @@ export function servers(ground: Ground, page: Page): () => void {
           // Where its tools are shown anew, that says how it stands.
           if (offers?.server !== server || offers.list === list) hears(server, at, stands);
         }
-        const says = unsettled(stands);
+        const says = unsettled(stands, runs);
         return { items: tools, next, anew, says, asks: says === undefined ? undefined : () => check(server) };
       },
       ({ tool, description }, _, called) => row(called, description, button("Try it", () => tried(server, tool, called))),
@@ -235,7 +243,7 @@ export function servers(ground: Ground, page: Page): () => void {
     });
     form.setAttribute("open", "");
     shows(part(title, description !== undefined && el("p", {}, description), facts({ takes: input_schema }), form, returned, button("All its tools", () => chooses(server).shows(offered(server)))));
-    edits(form, `${quoted(title)} is open to try`);
+    edits(form);
   }
   /** The form that connects a server, begun empty or `filled` in with what was handed back, for a server of that name. */
   const connects = (filled?: { server: string; at: At; tools?: Patterns }) =>
@@ -257,10 +265,7 @@ export function servers(ground: Ground, page: Page): () => void {
       tools: tools ? tools.join(", ") || "None" : "All it offers",
     });
   /** Why nothing is opened over a form that stands open: what its person filled in there is theirs to send or to leave first. */
-  const unleft = (): string | undefined => {
-    const open = editing?.form.isConnected && editing.form.hasAttribute("open") ? editing.says : connect.hasAttribute("open") ? "Connect this server is open" : undefined;
-    return open && `${open}, and what you filled in there is still there. Send or close it, and then open this again.`;
-  };
+  const stands = (): string | undefined => unleft(editing) ?? unleft(connect);
   /**
    * Opens what was handed back, once its person asks for it. It is filled in as it was sent only where nothing moved: the
    * server at the revision it was sent for, and the credential it names still the very same. Anywhere else the form opens
@@ -278,8 +283,8 @@ export function servers(ground: Ground, page: Page): () => void {
     if (!isWanted()) return undefined;
     if (entry !== undefined && has.credentials.state !== "whole") return "Your credentials couldn’t be read just now.";
     // Whatever was opened or typed while that was read stays as it is.
-    const open = unleft();
-    if (open) return open;
+    const inTheWay = stands();
+    if (inTheWay) return inTheWay;
     const called = (entry: string) => all.find((one) => one.entry === entry)?.name ?? "a credential that is no longer there";
     const isHeld = entry === undefined || all.some((one) => one.entry === entry);
     const is = inspected && "server" in inspected ? inspected.server : undefined;
@@ -290,11 +295,13 @@ export function servers(ground: Ground, page: Page): () => void {
       const form = page.form("toolserver.update", fieldsOf(has, isAsSent ? filled : is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), list.again()), `Change ${server}`, undefined, { of: () => server });
       shows(form);
       edits(form);
+      if (isAsSent) fillsIn(form);
       page.again(form, isAsSent ? undefined : { why: is.revision === seen ? `The credential you gave ${server} has changed.` : `${server} was changed since you sent this, so the form shows it as it is now.`, was: sentOf(filled, called) });
       return undefined;
     }
     const isAsSent = seen === undefined && isHeld;
     connect = isAsSent ? connects({ ...filled, server }) : connects();
+    if (isAsSent) fillsIn(connect);
     connecting.replaceChildren(connect);
     page.again(connect, isAsSent ? undefined : { why: seen === undefined ? "The credential you gave it has changed." : `${server} is gone, so this is the form for a new server.`, was: sentOf(filled, called, server) });
     return undefined;

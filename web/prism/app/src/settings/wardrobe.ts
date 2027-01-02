@@ -59,7 +59,9 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
   const [, parts] = read;
   /** What they wore as this was opened. */
   const was = whole.avatar;
-  const element = el("section", { class: "wardrobe", "aria-label": `The avatar of ${name}` });
+  /** What they are called, which is what its person reads: the name they are known by is shown to nobody. */
+  const called = () => whole.title ?? name;
+  const element = el("section", { class: "wardrobe", "aria-label": `The avatar of ${called()}` });
   /** Which of the things to choose is open: the colours of the character, a slot, or the light. */
   let open = "fur";
   /** The keys as they are drawn now, by what each is. */
@@ -101,7 +103,7 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
     const answer = await page.does(() => kernel.call("crew.set", wearing(whole, avatar)), "That avatar wasn’t saved. Choose again.");
     isBusy = false;
     if (answer && "changed" in answer) {
-      page.say(`${name} was changed elsewhere, so nothing was saved. Choose again.`);
+      page.say(`${called()} was changed elsewhere, so nothing was saved. Choose again.`);
       whole = (await page.does(look, "They couldn’t be read again.")) ?? whole;
     } else if (answer) {
       const { avatar: _, ...rest } = whole;
@@ -171,7 +173,7 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
     element.replaceChildren(
       el("div", { class: "wardrobe-head" },
         picture,
-        el("div", { class: "what" }, el("p", {}, el("strong", {}, name), el("span", { class: "quiet", role: "status" }, whole.avatar ? " Avatar, as you chose it" : " Avatar, by their name")), key("shuffle", "Shuffle", () => keeps(shuffled(parts), "shuffle"))),
+        el("div", { class: "what" }, el("p", {}, el("strong", {}, called()), el("span", { class: "quiet", role: "status" }, whole.avatar ? " Avatar, as you chose it" : " Avatar, by their name")), key("shuffle", "Shuffle", () => keeps(shuffled(parts), "shuffle"))),
         el("div", { class: "acts" },
           key("was", "As it was", () => keeps(was && held(was), "was"), { class: "quiet", disabled: isAsItWas() ? "" : undefined }),
           key("over", "Start over", () => keeps(undefined, "over"), { class: "quiet", disabled: whole.avatar ? undefined : "" }),

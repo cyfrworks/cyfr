@@ -4,7 +4,7 @@
     "operations": {"message.send": {"kernel_only": false, "door": "sync"}, "canvas.read": {"kernel_only": false, "door": "sync"}, "canvas.asset": {"kernel_only": false, "door": "http"}, "system.settle": {"kernel_only": true, "door": "sync"}, "vault.intake": {"kernel_only": true, "door": "sync"}, "vault.put": {"kernel_only": true, "door": "sync"}},
     "streams": {"thread.events": {"kernel_only": false, "lane": "interactive"}, "canvas.changes": {"kernel_only": false, "lane": "interactive"}, "canvas.presence": {"kernel_only": false, "lane": "bulk"}, "system.cards": {"kernel_only": true, "lane": "system"}}
   },
-  "limits": {"message_bytes": 262144, "message_depth": 64, "args_bytes": 1048576, "beside_bytes": 4096, "draft_bytes": 65536, "address_chars": 2048, "copy_chars": 65536, "path_chars": 1024, "accept": 16, "download_bytes": 64000000, "asset_bytes": 20000000, "picked": 16, "picked_bytes": 20000000, "picked_together_bytes": 64000000},
+  "limits": {"message_bytes": 262144, "message_depth": 64, "args_bytes": 1048576, "beside_bytes": 4096, "draft_bytes": 196608, "address_chars": 2048, "copy_chars": 65536, "path_chars": 1024, "accept": 16, "download_bytes": 64000000, "asset_bytes": 20000000, "picked": 16, "picked_bytes": 20000000, "picked_together_bytes": 64000000},
   "refusals": [
     {"reason": "kernel_only", "class": "forbidden", "message": "Only CYFR itself does that."},
     {"reason": "use_asset", "class": "invalid_argument", "message": "That picture or 3D model couldn’t be loaded."},
@@ -172,9 +172,9 @@
     {"why": "as deep as a message is", "msg": {"t": "op", "id": 1, "op": "message.send", "args": {"a": 0}, "idem": "k1"}, "fill": {"at": "/args/a", "depth": 64}},
     {"why": "one deeper", "msg": {"t": "op", "id": 1, "op": "message.send", "args": {"a": 0}, "idem": "k1"}, "fill": {"at": "/args/a", "depth": 65}, "refusal": "unsendable"},
     {"why": "far deeper", "msg": {"t": "op", "id": 1, "op": "message.send", "args": {"a": 0}, "idem": "k1"}, "fill": {"at": "/args/a", "depth": 400}, "refusal": "unsendable"},
-    {"why": "a draft as long as one is", "msg": {"t": "draft", "draft": ""}, "fill": {"at": "/draft", "chars": 65536}},
-    {"why": "a byte longer", "msg": {"t": "draft", "draft": ""}, "fill": {"at": "/draft", "chars": 65537}, "refusal": "too_large"},
-    {"why": "one of fewer characters, and more bytes", "msg": {"t": "draft", "draft": ""}, "fill": {"at": "/draft", "chars": 32769, "of": "é"}, "refusal": "too_large"},
+    {"why": "a draft as long as one is", "msg": {"t": "draft", "draft": ""}, "fill": {"at": "/draft", "chars": 196608}},
+    {"why": "a byte longer", "msg": {"t": "draft", "draft": ""}, "fill": {"at": "/draft", "chars": 196609}, "refusal": "too_large"},
+    {"why": "one of fewer characters, and more bytes", "msg": {"t": "draft", "draft": ""}, "fill": {"at": "/draft", "chars": 98305, "of": "é"}, "refusal": "too_large"},
     {"why": "text to copy, counted in characters", "msg": {"t": "host", "id": 1, "act": "copy", "arg": ""}, "fill": {"at": "/arg", "chars": 65536, "of": "é"}},
     {"why": "a character more", "msg": {"t": "host", "id": 1, "act": "copy", "arg": ""}, "fill": {"at": "/arg", "chars": 65537}, "refusal": "malformed"},
     {"why": "an address as long as one is", "msg": {"t": "host", "id": 1, "act": "open_link", "arg": "https://example.com/"}, "fill": {"at": "/arg", "chars": 2048}},

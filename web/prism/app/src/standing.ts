@@ -186,6 +186,8 @@ export function standingOf(is: Course | undefined, { revision, folder }: Pick<Pr
 }
 
 const BY_HAND = "It can’t be installed or updated from here. Do it in its terminal, following its maker’s instructions.";
+/** The same of one that is not there at all: its terminal has nothing to run, and only one that is set up anew is installed here. */
+const NOT_HERE = "It can’t be installed from here. Remove it, then add it with Set up.";
 const NOT_DONE: Record<Extract<ProgramInstallAnswer, { not_done: unknown }>["not_done"]["why"], Came> = {
   failed: { says: "The install or update failed. Check that it can connect to its maker’s hosts and that its folder has room, then try again." },
   signed_out: { says: "Sign in to it first, then try again.", first: "sign_in" },
@@ -211,7 +213,7 @@ export function standsBy({ is, version, account, installs, updates }: Extract<Pr
     case "installing":
       return { state: "installing", version };
     case "missing":
-      return { state: "missing", ...of(installs) };
+      return { state: "missing", ...of(installs), ...(!installs && { why: NOT_HERE }) };
     case "outdated":
       return { state: "outdated", ...of(updates) };
     case "blocked":

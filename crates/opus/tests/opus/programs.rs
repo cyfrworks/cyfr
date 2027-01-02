@@ -426,11 +426,20 @@ impl Home {
         Ok(read(answered.await?.get()))
     }
 
+    /// Removes the program `name` as it is now.
     async fn deletes(&self, name: &str) -> Result<Value, GateRejection> {
+        let listed = self.lists().await;
+        let it = listed.iter().find(|it| it["program"] == name);
+        let seen = it.expect("it is there")["revision"].as_u64().unwrap();
+        self.deletes_at(name, seen).await
+    }
+
+    /// Removes the program `name`, which its person saw at the revision `seen`.
+    async fn deletes_at(&self, name: &str, seen: u64) -> Result<Value, GateRejection> {
         let first = self.opus.clone();
         let answered = self.sanctum.gate().answer::<ProgramDelete>(
             &self.who,
-            raw(&json!({ "program": name })),
+            raw(&json!({ "program": name, "seen": seen })),
             |call| Box::pin(async move { ProgramHandlers::delete(&*first, call).await }),
             sanctum::unrepeatable,
         );

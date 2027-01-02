@@ -38,8 +38,11 @@ export type Page = (typeof PAGES)[number];
 /** Where in the application its person is: on which page, and in which thread. */
 export type Whereabouts = { page: Page; thread?: string };
 
-/** The most a draft is, as UTF-8. */
-export const DRAFT_BYTES = 64 * 1024;
+/** Nothing that gives anything to anybody, or throws anything away, is pressed this soon after it is shown. */
+export const GUARD_MS = 400;
+
+/** The most a draft is, as UTF-8: more than the longest message is, whatever it is written in. */
+export const DRAFT_BYTES = 192 * 1024;
 
 /** A file of a message's: the thread it is in, the message, and its place among that message's files. */
 export type FileOf = { thread: string; message: string; index: number };

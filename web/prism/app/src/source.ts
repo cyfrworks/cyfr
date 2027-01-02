@@ -8,7 +8,7 @@ import { textOf } from "./blobs.ts";
 import { button, el, focuses } from "./dom.ts";
 import type { EntryInspectAnswer, Found } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
-import { Choices, type Form, type Ground, Missing, type Page, Rows, type There, bytes, isAt, part, row, untilCancelled } from "./parts.ts";
+import { Choices, type Form, type Ground, Missing, type Page, Rows, type There, bytes, fillsIn, isAt, isBegun, part, row, staysTyped, untilCancelled } from "./parts.ts";
 import { BUILT_NOTHING } from "./reasons.ts";
 import { type Column, has, rows } from "./rows.ts";
 import { type Choice, quoted } from "../../shared/src/names.ts";
@@ -159,8 +159,8 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
   let edited: Edit | undefined;
   /** Which file was opened last: one that comes later takes the place of none. */
   let editing = 0;
-  /** What is typed is not saved. An editor that was closed was given up. */
-  const isUnsaved = () => edited !== undefined && edited.form.hasAttribute("open") && edited.area.value !== edited.begun;
+  /** What is typed is not saved, in an editor that is folded too: one that was cancelled is there no more. */
+  const isUnsaved = () => edited !== undefined && edited.area.value !== edited.begun;
   /** Takes the editor away, and nothing from a file that was asked for since. */
   const empties = () => {
     edited = undefined;
@@ -187,6 +187,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
   function isInTheWay(): boolean {
     if (!edited || !isUnsaved()) return false;
     page.say(`What you typed in ${quoted(edited.called)} isn’t saved. Save it or cancel it first.`);
+    edited.form.setAttribute("open", "");
     focuses(edited.area);
     return true;
   }
@@ -240,6 +241,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     // What a field makes of its lines is no change of its person's.
     const at: Edit = { ...opened, form, area, begun: area.value };
     edited = at;
+    staysTyped(form);
     form.setAttribute("open", "");
     open.replaceChildren(form);
     untilCancelled(form, from, empties);
@@ -272,6 +274,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     },
   );
 
+  staysTyped(add);
   const [addedAt, addedText] = [add.querySelector("input") as HTMLInputElement, add.querySelector("textarea") as HTMLTextAreaElement];
 
   /** Keeps what is typed and not saved, as the page is left. */
@@ -281,7 +284,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
       const { path, called, text, revision, area } = edited;
       was.edit = { file: { path, called, text, revision }, typed: area.value };
     }
-    if (add.hasAttribute("open") && (addedAt.value !== "" || addedText.value !== "")) was.added = [addedAt.value, addedText.value];
+    if (isBegun(add) && (addedAt.value !== "" || addedText.value !== "")) was.added = [addedAt.value, addedText.value];
     if (!was.edit && !was.added) return;
     const all = unsaved.get(kernel) ?? new Map<string, Unsaved>();
     unsaved.set(kernel, all.set(own, was));
@@ -297,6 +300,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
       form.querySelector(".form-panel")?.prepend(note);
       form.addEventListener("toggle", () => void (form.hasAttribute("open") || note.remove()));
       form.setAttribute("open", "");
+      fillsIn(form);
     };
     if (was.edit) {
       const { form, area } = opens(was.edit.file);

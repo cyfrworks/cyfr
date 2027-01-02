@@ -333,13 +333,13 @@ test("an Aqua stands in one of a few named ways, by what it uses and how that st
   assert.deepEqual(of({ is: { nobody: true } }, undefined, undefined), ["unset", "Not set up", false, false]);
   assert.deepEqual(of({ is: { nobody: true } }, program(), stands(ready)), ["unset", "Not set up", false, false]);
   // Whoever is it uses a model that a key goes to, one that none goes to, or one that is asked where nobody here knows.
-  assert.deepEqual(of({ is: { asked: "a.example", fits: true, lent: [] } }, undefined, undefined), ["ready", "Ready", true, true]);
-  assert.deepEqual(of({ is: { asked: "a.example", fits: false, lent: [] } }, undefined, undefined), ["cannot", "No key", true, false]);
+  assert.deepEqual(of({ is: { asked: "a.example", fits: true, mine: true, lent: [] } }, undefined, undefined), ["ready", "Ready", true, true]);
+  assert.deepEqual(of({ is: { asked: "a.example", fits: false, mine: false, lent: [] } }, undefined, undefined), ["cannot", "No key", true, false]);
   assert.deepEqual(of({ is: undefined }, undefined, undefined), ["own", "", true, true]);
   // One that is set up stays so, whether or not its program answers now, or is there at all.
   assert.deepEqual(of(uses, undefined, undefined), ["cannot", "Program removed", true, false]);
   assert.deepEqual(of(uses, program(), undefined), ["away", "Not ready", true, false]);
-  assert.deepEqual([aquaStands({ is: { asked: "a.example", fits: false, lent: [] } }, undefined, undefined).tone, aquaStands(uses, undefined, undefined).tone], ["warn", "warn"]);
+  assert.deepEqual([aquaStands({ is: { asked: "a.example", fits: false, mine: false, lent: [] } }, undefined, undefined).tone, aquaStands(uses, undefined, undefined).tone], ["warn", "warn"]);
   const ways: [Stands, string, string, boolean][] = [
     [ready, "ready", "Ready", true],
     [{ state: "signed_in", plan: "Max" }, "ready", "Ready", true],

@@ -146,7 +146,10 @@ function folder(ground: Ground, at: string, puts?: Puts): View {
     page.feedback("Not every file was put here: see below.");
     return asked;
   };
-  const fails = (file: Placed, error: unknown) => waits(file, `${file.isPart ? "Only a part of it was put here." : "It wasn’t put here."} ${why(error, "")}`.trim(), "Try again");
+  /** Whether nobody knows what became of a call: it was sent, and its answer was lost. */
+  const isLost = (error: unknown) => error instanceof Refused && error.refusal.class === "uncertain";
+  // A write whose answer was lost may have been done, all of it: that is said, and not that it was not.
+  const fails = (file: Placed, error: unknown) => waits(file, isLost(error) ? "CYFR didn’t confirm that it was put here. Check the file here before you try again." : `${file.isPart ? "Only a part of it was put here." : "It wasn’t put here."} ${why(error, "")}`.trim(), "Try again");
   /** Asks whether `file` is to take the place of another, which is there: it is replaced once its person was shown it, and then that very one. */
   const asks = async (file: Placed): Promise<void> => {
     let asked: HTMLElement | undefined;

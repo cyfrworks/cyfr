@@ -1325,6 +1325,7 @@
       "calls": [
         {
           "args": {
+            "seen": 1,
             "server": "a"
           },
           "expect": "accepted",
@@ -1332,6 +1333,7 @@
         },
         {
           "args": {
+            "seen": 9007199254740991,
             "server": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "accepted",
@@ -1339,6 +1341,7 @@
         },
         {
           "args": {
+            "seen": 1,
             "server": "a",
             "x_unknown": 1
           },
@@ -1347,18 +1350,69 @@
         },
         {
           "args": [
+            9007199254740991,
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           ],
           "expect": "refused",
           "why": "as a list of its members"
         },
         {
-          "args": {},
+          "args": {
+            "server": "a"
+          },
+          "expect": "refused",
+          "why": "seen left out"
+        },
+        {
+          "args": {
+            "seen": null,
+            "server": "a"
+          },
+          "expect": "refused",
+          "why": "seen null"
+        },
+        {
+          "args": {
+            "seen": 0,
+            "server": "a"
+          },
+          "expect": "refused",
+          "why": "seen one below its least"
+        },
+        {
+          "args": {
+            "seen": 9007199254740992,
+            "server": "a"
+          },
+          "expect": "refused",
+          "why": "seen one past its most"
+        },
+        {
+          "args": {
+            "seen": 1.5,
+            "server": "a"
+          },
+          "expect": "refused",
+          "why": "seen a fraction"
+        },
+        {
+          "args": {
+            "seen": "1",
+            "server": "a"
+          },
+          "expect": "refused",
+          "why": "seen a text"
+        },
+        {
+          "args": {
+            "seen": 1
+          },
           "expect": "refused",
           "why": "server left out"
         },
         {
           "args": {
+            "seen": 1,
             "server": null
           },
           "expect": "refused",
@@ -1366,6 +1420,7 @@
         },
         {
           "args": {
+            "seen": 1,
             "server": ""
           },
           "expect": "refused",
@@ -1373,6 +1428,7 @@
         },
         {
           "args": {
+            "seen": 1,
             "server": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "refused",
@@ -1380,6 +1436,7 @@
         },
         {
           "args": {
+            "seen": 1,
             "server": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "accepted",
@@ -1387,6 +1444,7 @@
         },
         {
           "args": {
+            "seen": 1,
             "server": 1
           },
           "expect": "refused",
