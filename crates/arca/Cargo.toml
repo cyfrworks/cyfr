@@ -22,7 +22,7 @@ rusqlite = { workspace = true, features = ["backup"] }
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["sync", "time"] }
+tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
 arca = { workspace = true, features = ["testkit"] }

@@ -64,6 +64,10 @@ const TEND_EVERY: Duration = Duration::from_secs(1);
 /// How many ends that only the home's own list says are written down in one
 /// commit.
 const WRITTEN_AT_ONCE: usize = 64;
+/// How often a change that a run begins with is made at most, where each time
+/// before ran past the time a transaction has, and how long after that.
+const TIMES: u32 = 5;
+const AGAIN_AFTER: Duration = Duration::from_millis(100);
 /// How long a close that is asked again is answered as it was.
 const KEPT_MS: u64 = 10 * 60 * 1_000;
 
@@ -802,19 +806,23 @@ pub(crate) fn written_down(rows: &AthanorTx<'_, '_>) -> Result<bool, Refusal> {
 }
 
 /// What `f` does in a transaction of the writer, which does it again where that
-/// ran past its time (`arca::insists`): a machine that stood still for a moment
-/// is no reason why a run cannot be. Whoever asked for the run is told that
-/// once, and the same by the same key for good.
+/// ran past its time: it was undone, and a machine that stood still for a moment
+/// is no reason why a run cannot be. Whoever asked for the run is told that once,
+/// and the same by the same key for good.
 pub(crate) async fn insists<T: Send + 'static>(
     store: &Store,
     f: impl Fn(&WriteTx<'_>) -> Result<T, Refusal> + Send + Sync + 'static,
 ) -> Result<T, Refusal> {
     let f = Arc::new(f);
-    let writes = || {
+    let mut times = 1;
+    loop {
         let f = f.clone();
-        store.write(Lane::Normal, move |tx| f(tx))
-    };
-    arca::insists(writes).await
+        match store.write(Lane::Normal, move |tx| f(tx)).await {
+            Err(why) if arca::ran_over(&why) && times < TIMES => times += 1,
+            done => return done,
+        }
+        tokio::time::sleep(AGAIN_AFTER).await;
+    }
 }
 
 /// Whether a refusal says the home could not decide, and not that it

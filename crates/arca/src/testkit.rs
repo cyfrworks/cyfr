@@ -293,8 +293,10 @@ pub fn is_there(store: &Store, committed: u64) -> bool {
 }
 
 /// Gives every transaction of `store` from here on the time one has in a home
-/// that is served, and no more. It is for the few tests that say of their home
-/// what that time is there for: a machine that is busy enough fails them.
+/// that is served, and no more: a statement of it that still runs after a
+/// quarter of a second is stopped, and it is at its end by two. It is for the
+/// few tests that say of their home what those times are there for: a machine
+/// that is busy enough fails them.
 pub fn keeps_time(store: &Store) {
     let Workers::Asker(held) = &*store.0.workers else {
         panic!("it is a home of `opening_with_domains`")

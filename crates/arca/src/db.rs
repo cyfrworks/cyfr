@@ -18,6 +18,7 @@ use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension as _, Stateme
 use crate::error::StoreError;
 use crate::guard::{Mode, Names, SCOPE};
 use crate::points::Point;
+use crate::store::LONGEST;
 
 /// How long a transaction waits for one of another process.
 const PATIENCE: Duration = Duration::from_millis(250);
@@ -58,8 +59,11 @@ struct Wires {
     /// Whose rows the views show.
     scope: Mutex<Option<String>>,
     since: Instant,
-    /// In microseconds after `since`, when what runs is stopped.
+    /// In microseconds after `since`, from when a statement that runs is
+    /// stopped.
     deadline: AtomicU64,
+    /// The same, by when a transaction is at its end or comes to nothing.
+    last: AtomicU64,
     /// How many frames the journal had after the last commit.
     frames: AtomicU64,
 }
@@ -179,6 +183,7 @@ impl Db {
             scope: Mutex::default(),
             since: Instant::now(),
             deadline: AtomicU64::new(NO_DEADLINE),
+            last: AtomicU64::new(NO_DEADLINE),
             frames: AtomicU64::new(0),
         });
         let on = wires.clone();
@@ -231,20 +236,26 @@ impl Db {
         self.under(mode, None, |conn| Ok(look(&conn.prepare(sql)?)))
     }
 
-    /// Stops what runs from `budget` on, or lets it run.
+    /// Stops a statement that runs from `budget` on, and has what is open be
+    /// at its end by the longest time a transaction may take, or lets it run.
+    /// SQLite looks once in many steps of a statement, however often that is
+    /// run, and knows nothing of what was done beside its statements.
     pub(crate) fn limit(&self, budget: Option<Duration>) {
-        let deadline = budget.map_or(NO_DEADLINE, |budget| {
-            let budget = u64::try_from(budget.as_micros()).unwrap_or(NO_DEADLINE);
-            self.wires.micros().saturating_add(budget)
-        });
+        let now = self.wires.micros();
+        let after = |time: Duration| {
+            let time = u64::try_from(time.as_micros()).unwrap_or(NO_DEADLINE);
+            now.saturating_add(time)
+        };
+        let deadline = budget.map_or(NO_DEADLINE, after);
+        let last = budget.map_or(NO_DEADLINE, |budget| after(budget.max(LONGEST)));
         self.wires.deadline.store(deadline, Ordering::Relaxed);
+        self.wires.last.store(last, Ordering::Relaxed);
     }
 
-    /// Whether what runs is past its time. SQLite looks once in many steps
-    /// of a statement, however often that is run. It does not know of what
-    /// was done beside its statements.
+    /// Whether what is open is past the time by which it had to be at its
+    /// end.
     pub(crate) fn late(&self) -> bool {
-        self.wires.micros() >= self.wires.deadline.load(Ordering::Relaxed)
+        self.wires.micros() >= self.wires.last.load(Ordering::Relaxed)
     }
 
     /// Folds the journal into the file and empties it. Where a snapshot

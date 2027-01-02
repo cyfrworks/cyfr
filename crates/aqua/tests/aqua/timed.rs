@@ -2,8 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a person does in a home whose transactions have the time they have
-//! where it is served: a quarter of a second each, and not as long as they
-//! take. Every other test of Aqua has a home that lets them.
+//! where it is served, and not as long as they take: a statement that still
+//! runs after a quarter of a second is stopped, and none is written that is
+//! not at its end by two. Every other test of Aqua has a home that lets them.
 
 use opus::testkit::Scripted;
 use sanctum::testing::person;
@@ -36,8 +37,9 @@ async fn sends(home: &Home, key: &str, said: &Value) -> MessageSendAnswer {
 }
 
 /// The first thing that is said in a home is said there for the first time,
-/// which takes it longer than ever after. It is said and answered all the
-/// same, with what it attaches.
+/// which takes it longer than ever after: on a slow machine longer than the
+/// quarter second, and the store writes what came to its end late. It is
+/// said and answered, with what it attaches.
 #[tokio::test]
 async fn the_first_message_of_a_home_is_said_and_answered_in_the_time_it_has() {
     let home = served(Scripted::default().then(ended(&says("Hello."))));

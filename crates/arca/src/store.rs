@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use prima::{Activation, Generation, HomeId, Mark, Refusal, RestoreId};
+use prima::{Activation, Generation, HomeId, Mark, RestoreId};
 use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
@@ -21,7 +21,7 @@ use tokio::sync::{oneshot, watch};
 use crate::blob::{Blobs, Depot, Quota};
 use crate::domain::DomainSpec;
 use crate::engine::{Engine, Heads, Machine, Watch};
-use crate::error::{StoreError, ran_over};
+use crate::error::StoreError;
 use crate::event::Head;
 use crate::holding;
 use crate::lease::{Claim, LEASE_MS, MARGIN_MS};
@@ -34,40 +34,16 @@ use crate::tx::{ReadTx, WriteTx};
 use crate::wait::{Alarms, within};
 use crate::witness::SecurityCap;
 
-/// How long a transaction may run. A renewal of the lease waits for one at
-/// most, and has many times as long.
+/// How long a transaction has: a statement of it that still runs then is
+/// stopped.
 pub(crate) const BUDGET: Duration = Duration::from_millis(250);
-/// How long one may that says it needs longer (`Store::write_within`).
+/// How long one has that says it needs longer (`Store::write_within`), and by
+/// when every one is at its end or comes to nothing. A renewal of the lease
+/// waits for one at most, and has many times as long.
 pub const LONGEST: Duration = Duration::from_secs(2);
 /// How often at least whoever renews the lease looks at the clock while it
 /// waits, and how long at most it waits before it tries again.
 const TICK: Duration = Duration::from_millis(250);
-/// How often at most something is done where each time before a transaction
-/// of it ran past its time, and how long after that.
-const TIMES: u32 = 5;
-const AGAIN_AFTER: Duration = Duration::from_millis(100);
-
-/// Does `work`, and does it again where a transaction of it ran past its
-/// time. That one was undone, and a machine that stood still for a moment, or
-/// does for the first time what it does faster ever after, is no reason why
-/// `work` cannot be done. Whoever asked for it is told that it took too long
-/// once it did each time.
-///
-/// `work` is what can begin anew: all that it keeps is in its rows, and what
-/// it took up before them it takes up again.
-pub async fn insists<T, F>(work: impl Fn() -> F) -> Result<T, Refusal>
-where
-    F: Future<Output = Result<T, Refusal>>,
-{
-    let mut times = 1;
-    loop {
-        match work().await {
-            Err(why) if ran_over(&why) && times < TIMES => times += 1,
-            done => return done,
-        }
-        tokio::time::sleep(AGAIN_AFTER).await;
-    }
-}
 
 /// Unix milliseconds, by the machine's clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -477,9 +453,14 @@ impl Store {
     /// Runs `f` as one transaction of the writer. It commits when `f`
     /// answers `Ok`, even if nobody waits for it any more.
     ///
-    /// `f` has a quarter of a second. One that takes longer is undone and
-    /// answers `Timeout`, whatever it says itself. It is stopped at a
-    /// statement: between two, nothing can stop it, and the writer does
+    /// `f` has a quarter of a second. A statement of it that still runs
+    /// then is stopped, and `f` is undone and answers `Timeout`, whatever it
+    /// says itself. One that comes to its end later than that is what it
+    /// would have been in time, if it does within two seconds: undoing what
+    /// is done gains nothing. After those it begins no statement, and is
+    /// undone. The home's log says each that took longer than it had.
+    ///
+    /// Between two statements nothing can stop it, and the writer does
     /// nothing else until it returns. So `f` works on its rows and waits
     /// for nothing: no file, no lock, no other task.
     pub async fn write<T, E, F>(&self, lane: Lane, f: F) -> Result<T, E>
@@ -497,8 +478,8 @@ impl Store {
             .await
     }
 
-    /// `write` for one that says it needs longer, and how long. It has no
-    /// longer than two seconds: a renewal of the lease may wait behind it.
+    /// `write` for one whose statements need longer, and how long. It has
+    /// no longer than two seconds: a renewal of the lease may wait behind it.
     pub async fn write_within<T, E, F>(&self, lane: Lane, budget: Duration, f: F) -> Result<T, E>
     where
         F: for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E> + Send + 'static,

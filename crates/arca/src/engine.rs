@@ -295,17 +295,36 @@ pub(crate) struct Faults {
     last: RefCell<HashMap<At, u64>>,
 }
 
-/// What the home's log says of a transaction that ran past its time: what it
-/// was, how long it took of the time it had, and the last statement of its
-/// own that it came to. Each is the code's own name or a duration, and none is
-/// of a row.
-fn ran_late(what: &str, (domain, statement): At, took: Duration, budget: Duration) -> String {
-    let (took, budget) = (took.as_millis(), budget.as_millis());
+/// What became of a transaction that took longer than the time it had.
+#[derive(Debug, Clone, Copy)]
+enum Late {
+    /// It came to its end within the longest time one may take, and is what
+    /// it would have been in time.
+    AtItsEnd,
+    /// A statement of it was stopped, or it was not at its end by then.
+    Undone,
+}
+
+/// What the home's log says of a transaction that took longer than the time
+/// it had: what it was, what became of it, how long it took of that time, and
+/// the last statement of its own that it came to. Each is the code's own name
+/// or a duration, and none is of a row.
+fn ran_late(
+    what: &str,
+    late: Late,
+    (domain, statement): At,
+    times: (Duration, Duration),
+) -> String {
+    let (took, budget) = (times.0.as_millis(), times.1.as_millis());
+    let came_to = match late {
+        Late::AtItsEnd => "came to its end late",
+        Late::Undone => "ran past its time and came to nothing",
+    };
     let at = match statement {
         "" => "before its first statement".to_owned(),
         _ => format!("at {domain}{statement}"),
     };
-    format!("arca: {what} ran past its time: {took} ms of {budget} ms, {at}")
+    format!("arca: {what} {came_to}: {took} ms of {budget} ms, {at}")
 }
 
 pub(crate) fn here(machine: &dyn Machine, locked: bool) -> Here {
@@ -475,8 +494,10 @@ impl Engine {
             // One that ran over is told by the last statement of its own, and
             // not by what the writer did after it.
             self.faults.at.set(own.get());
-            // What it did between two statements took time as well, whatever
-            // it says that came of it.
+            // What it did between two statements took time as well. One that
+            // is at its end within the longest time a transaction may take is
+            // what it says: nothing is gained by undoing what is done, and
+            // the lease has room for that long.
             if self.db.late() {
                 self.broken.replace(Some(StoreError::Timeout));
             }
@@ -524,7 +545,8 @@ impl Engine {
 
     /// Runs what a domain wrote, for as long as a transaction may. One that
     /// panicked or was stopped comes to nothing, whatever it says. One that
-    /// ran past its time is said in the home's log, once (`ran_late`).
+    /// took longer than `budget` is said in the home's log, once, whatever
+    /// became of it (`ran_late`).
     fn guarded<T>(
         &self,
         what: &str,
@@ -539,18 +561,27 @@ impl Engine {
         let done = catch_unwind(AssertUnwindSafe(work));
         self.db.limit(None);
         self.faults.now.set(done.is_err());
+        let took = began.elapsed();
+        let says = |late: Late| {
+            if let Some(budget) = budget.filter(|budget| took > *budget) {
+                let at = self.faults.at.get();
+                eprintln!("{}", ran_late(what, late, at, (took, budget)));
+            }
+        };
         // Whatever it comes to is not this opening's to say any more.
         self.owns()?;
         match (done, self.broken.take()) {
             (Err(_), _) => Err(StoreError::Internal),
             (Ok(_), Some(why)) => {
-                if let (StoreError::Timeout, Some(budget)) = (&why, budget) {
-                    let at = self.faults.at.get();
-                    eprintln!("{}", ran_late(what, at, began.elapsed(), budget));
+                if why == StoreError::Timeout {
+                    says(Late::Undone);
                 }
                 Err(why)
             }
-            (Ok(done), None) => Ok(done),
+            (Ok(done), None) => {
+                says(Late::AtItsEnd);
+                Ok(done)
+            }
         }
     }
 
@@ -654,8 +685,13 @@ impl Engine {
         }
     }
 
-    /// Fails once nothing more can come of the transaction that is open.
+    /// Fails once nothing more can come of the transaction that is open: a
+    /// statement of it was stopped, or it is not at its end by the longest
+    /// time one may take, and begins no statement after that.
     fn going(&self) -> Result<(), StoreError> {
+        if self.db.late() {
+            self.broken.replace(Some(StoreError::Timeout));
+        }
         self.broken.borrow().clone().map_or(Ok(()), Err)
     }
 
@@ -1168,22 +1204,20 @@ mod tests {
 
     const HEAD: Head = Head::new("note.changed");
 
-    /// The line of a transaction that ran past its time names what it was, by
-    /// how much, and the statement it came to last, or that it came to none.
+    /// The line of a transaction that took longer than it had names what it
+    /// was, what became of it, by how much, and the last statement of its own
+    /// that it came to, or that it came to none.
     #[test]
     fn a_transaction_that_ran_over_is_told_by_what_it_was_and_how_long_it_took() {
-        let (took, budget) = (Duration::from_micros(312_900), Duration::from_millis(250));
-        let told = ran_late(
-            "a write (Write, Normal)",
-            ("aqua_", "ADD_TURN"),
-            took,
-            budget,
-        );
-        let line = "arca: a write (Write, Normal) ran past its time: 312 ms of 250 ms, at \
+        let times = (Duration::from_micros(312_900), Duration::from_millis(250));
+        let write = "a write (Write, Normal)";
+        let told = ran_late(write, Late::AtItsEnd, ("aqua_", "ADD_TURN"), times);
+        let line = "arca: a write (Write, Normal) came to its end late: 312 ms of 250 ms, at \
                     aqua_ADD_TURN";
         assert_eq!(told, line);
-        let told = ran_late("a read", At::default(), took, budget);
-        let line = "arca: a read ran past its time: 312 ms of 250 ms, before its first statement";
+        let told = ran_late("a read", Late::Undone, At::default(), times);
+        let line = "arca: a read ran past its time and came to nothing: 312 ms of 250 ms, \
+                    before its first statement";
         assert_eq!(told, line);
     }
 
