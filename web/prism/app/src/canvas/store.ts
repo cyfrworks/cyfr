@@ -202,6 +202,8 @@ export class CanvasStore {
   readonly #told = new Map<NodeId, Revision>();
   /** What is filled in and not sent, by the form's node. Where the thread's desk holds it (`Desk.forms`) it outlasts this store, and is laid against each form as that is read. */
   readonly #drafts: Map<NodeId, Draft>;
+  /** How often each draft that was sent had been typed into as it was. */
+  readonly #sent = new WeakMap<Draft, number>();
   /** Whether a reading was begun here before: what was typed under it is not the next one's. */
   #isBegun = false;
   readonly #held = new Map<NodeId, Held>();
@@ -221,8 +223,6 @@ export class CanvasStore {
 
   constructor(port: CanvasPort, thread: string, noticed: (notice: Notice) => void = () => {}, isMine: (person: string) => boolean = () => false, drafts = new Map<NodeId, Draft>()) {
     this.#drafts = drafts;
-    // None of what was kept is on its way: whatever sent it is gone.
-    for (const held of drafts.values()) held.sending = false;
     this.#port = port;
     this.thread = thread;
     this.#noticed = noticed;
@@ -274,6 +274,11 @@ export class CanvasStore {
 
   /** Nobody looks at it any more. */
   end(): void {
+    // A form that is on its way was sent, however that ends: it is not kept, to be found filled in and sent a second time. What was typed into it since is.
+    for (const [node, held] of this.#drafts) {
+      if (held.sending && this.#sent.get(held) === held.edits) this.#drafts.delete(node);
+      held.sending = false;
+    }
     this.#halt();
     this.#ended = true;
     this.#watchers.clear();
@@ -906,6 +911,7 @@ export class CanvasStore {
     const edits = held.edits;
     const reading = this.#reading;
     held.sending = true;
+    this.#sent.set(held, edits);
     this.#touched(node);
     const outcome = await this.act(node, seen, { sent });
     held.sending = false;

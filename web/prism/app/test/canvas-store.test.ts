@@ -357,6 +357,27 @@ test("what is filled in in a form lies with the thread: another view of its canv
   again.open();
   await settle();
   assert.equal(again.draft("signup"), undefined);
+  // A form that was sent, and left before the home answered, is not found filled in by whoever opens the thread again: it is sent once.
+  for (const typedSince of [false, true]) {
+    const slow = new FakeHome({ ...answers, "canvas.act": () => new Promise(() => {}) });
+    const sent = new CanvasStore(slow, THREAD, () => {}, () => false, kept);
+    sent.open();
+    await settle();
+    sent.fill("signup", seen(sent, "signup"), "name", { words: "Cy" });
+    void sent.send("signup", seen(sent, "signup") as never);
+    await settle();
+    assert.equal(sent.draft("signup")?.sending, true);
+    // What was typed into it since was sent to nobody, and is kept.
+    if (typedSince) sent.fill("signup", seen(sent, "signup"), "name", { words: "Cyd" });
+    sent.end();
+    const back = new CanvasStore(new FakeHome(answers), THREAD, () => {}, () => false, kept);
+    back.open();
+    await settle();
+    assert.deepEqual([...(back.draft("signup")?.values ?? [])], typedSince ? [["name", { words: "Cyd" }]] : []);
+    assert.equal(back.draft("signup")?.sending ?? false, false);
+    back.end();
+    kept.clear();
+  }
 });
 
 test("a form that changes under a draft keeps what was typed, lays it against the new fields, and lists what has no field as not sent", async () => {
