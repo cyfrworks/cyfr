@@ -31,6 +31,7 @@ import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
 import { madeAqua, uses } from "../src/settings/aqua.ts";
 import { keySays } from "../src/first.ts";
+import { unanswered } from "../src/unanswered.ts";
 import { keyFor } from "../src/keyed.ts";
 import { standingsOf } from "../src/standings.ts";
 import { fitting, misfit } from "../src/settings/credentials.ts";
@@ -6239,6 +6240,13 @@ test("an answer that somebody else gave as the Aqua than the page takes for it h
   for (let turn = 0; turn < 6; turn++) await settle();
   assert.equal(kernel.asked("crew.list").length, 1);
   view.end?.();
+});
+
+test("where this CYFR itself is at fault, whoever administers it is told what to look at, and anybody else whom to tell", () => {
+  for (const why of ["nothing_runs", "fault"] as const) {
+    assert.match(unanswered(why, true, "Your Aqua").says, /If that doesn’t help, run cyfr access status on the computer CYFR runs on\.$/, why);
+    assert.match(unanswered(why, false, "Your Aqua").says, /If that doesn’t help, tell an administrator\.$/, why);
+  }
 });
 
 test("a key that several people share names none of them, and whoever is added beside an Aqua of another screen is not said to be it", async () => {

@@ -1332,12 +1332,22 @@ test("an account is connected at a provider this CYFR has a client at: signed fo
   void forms.secret();
   choose("oauth");
   await answer({ ok: { providers: { providers: [], more: false } } });
+  // Who adds one is said to whoever reads it: a member is sent to an administrator.
+  await until(() => ops().at(-1) === "athanor.get");
+  await answer({ ok: { athanor: { administrator: false } } });
   const none = "This CYFR has no provider set up yet. Ask an administrator to add one.";
   assert.equal(said(), none);
   const calls = home.sent.length;
   submit();
   await settle();
   assert.deepEqual([said(), home.sent.length], [none, calls]);
+  // Whoever administers this CYFR adds one in this form, and is told how.
+  choose("chat");
+  choose("oauth");
+  await answer({ ok: { providers: { providers: [], more: false } } });
+  await until(() => ops().at(-1) === "athanor.get");
+  await answer({ ok: { athanor: { administrator: true } } });
+  assert.equal(said(), "This CYFR has no provider set up yet. Add one here first: choose “Client at a provider, for everyone here” as its kind.");
   // An answer that comes after another kind was chosen is nothing to that one.
   choose("oauth");
   choose("chat");

@@ -9,7 +9,7 @@
 
 import { codeOf } from "../../shared/src/code.ts";
 import type { Guard } from "./guard.ts";
-import { type Home, readList, readWays } from "./home.ts";
+import { type Home, administers, readList, readWays } from "./home.ts";
 import { el } from "./dom.ts";
 import { type Filled, FormDialog, field, hidden, line, told } from "./form.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
@@ -82,7 +82,8 @@ const PUBLISHING = "cyfr_pt_";
 /** Which way a provider's page brings its person back, as `vault.authorize` is told it. */
 const RETURNS = { browser: "browser", app: "native" } as const;
 
-const NO_PROVIDER = "This CYFR has no provider set up yet. Ask an administrator to add one.";
+/** That there is nowhere to connect an account yet, and who adds a provider: whoever administers this CYFR does it in this form, and is told how. */
+const noProvider = (administrator: boolean) => `This CYFR has no provider set up yet. ${administrator ? `Add one here first: choose ${quoted(KINDS.oauth_client[0])} as its kind.` : "Ask an administrator to add one."}`;
 
 /** The most secrets one bundle is made of. */
 const BUNDLED = 16;
@@ -392,6 +393,8 @@ export class Forms extends FormDialog {
       fold.remove();
     };
     const chosen = () => held?.kind ?? (kind.value as keyof typeof KINDS);
+    /** What is said where there is no provider to connect an account at: as for anybody, until it is known who reads it. */
+    let none = noProvider(false);
     let back: string | undefined | null = null;
     const says = () => void (note.textContent = becomes(chosen(), seen.checked, back));
     this.#address((at) => {
@@ -440,7 +443,7 @@ export class Forms extends FormDialog {
       };
       rest.replaceChildren(note, ...fields[of]());
       if (of === "bundle") another();
-      if (of === "oauth" && !held) void this.#providers(at, () => chosen() === "oauth");
+      if (of === "oauth" && !held) void this.#providers(at, () => chosen() === "oauth", (says) => void (none = says));
       if (of === "registry" && !held)
         void this.#registry().then((host) => {
           theirs = host;
@@ -517,7 +520,7 @@ export class Forms extends FormDialog {
       const wrong = sent && (misdirected(sent.destination) ?? misplaced(sent.placement, of));
       if (wrong) return { refusal: refused("invalid_argument", "destination_unread", wrong) };
       if (of === "oauth") {
-        if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", NO_PROVIDER) };
+        if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", none) };
         const asked = bySpaces.read(scopes.value, held?.scopes);
         return this.does("vault.authorize", { ...as, name: named, provider: at.value, ...sent, returns: RETURNS[this.home.shownIn], ...(asked.length > 0 ? { scopes: asked } : {}) }, live);
       }
@@ -551,14 +554,19 @@ export class Forms extends FormDialog {
     return filled;
   }
 
-  /** Fills `at` with the providers an account can be connected at, while the form is open and `wanted` is so. */
-  async #providers(at: HTMLSelectElement, wanted: () => boolean): Promise<void> {
+  /** Fills `at` with the providers an account can be connected at, while the form is open and `wanted` is so. Where there is none it says so, and `says` what: to whoever administers this CYFR, how one is added. */
+  async #providers(at: HTMLSelectElement, wanted: () => boolean, says: (none: string) => void): Promise<void> {
     const form = this.open;
     at.replaceChildren();
     const providers = await readList(this.home, "vault.providers", "providers", "provider");
     if (this.open !== form || !wanted()) return;
     at.replaceChildren(...(providers ?? []).map(({ provider }) => el("option", { value: String(provider) }, String(provider))));
-    if (!providers?.length) this.status.textContent = providers ? NO_PROVIDER : "The providers couldn’t be read. Close this and try again.";
+    if (!providers) return void (this.status.textContent = "The providers couldn’t be read. Close this and try again.");
+    if (providers.length > 0) return;
+    const none = noProvider(administers(await this.home.call("athanor.get", {})));
+    if (this.open !== form || !wanted()) return;
+    says(none);
+    this.status.textContent = none;
   }
 
   /** The host of the one registry its person or this home uses that is under the host of its accounts, as an account service's own is: what that service makes keys for. */
