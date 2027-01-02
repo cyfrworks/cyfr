@@ -422,10 +422,9 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 		athanor, folder, id, route string
 		m                          *machine
 		// charge is their share of the pool's charges, what their start
-		// added to the other people's and what the test's own end of their
-		// session and reset of their folder left of it; record is their
-		// record's bytes and image their image (imageOf), as their start
-		// left them.
+		// added to the other people's, record their record's bytes and image
+		// their image (imageOf), as their start left them and then the test's
+		// own end of their session and retirement of their folder.
 		charge uint64
 		record []byte
 		image  string
@@ -498,6 +497,7 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 				t.Errorf("at the step %s, %s's folder's retirement answered %v", step, last.athanor, m)
 			}
 			last.charge = last.charge + othersCharged() - before
+			last.record = recordOf(k.kept, last.athanor)
 		}
 		o := &other{athanor: "ath_at_" + step, folder: "vlt_at_" + step}
 		before := othersCharged()
