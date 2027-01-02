@@ -81,8 +81,6 @@ pub struct Ordered {
     pub kind: EntryKind,
     /// When it is to be over, in Unix milliseconds, whatever its size.
     pub deadline: Integer,
-    /// Whether what it depends on is to be resolved anew.
-    pub resolve: bool,
     pub files: Files,
     pub libraries: Vec<Library>,
 }
@@ -185,7 +183,6 @@ fn order(home: HomeId, body: &[u8]) -> Result<Ordered, Unread> {
             "athanor_id",
             "language",
             "target_type",
-            "resolve",
             "deadline",
             "sources",
         ],
@@ -195,8 +192,6 @@ fn order(home: HomeId, body: &[u8]) -> Result<Ordered, Unread> {
         return Err(Unread::InvalidField);
     }
     let kind = pairing(&members)?;
-    let resolve = members.get("resolve").and_then(Value::as_bool);
-    let resolve = resolve.ok_or(Unread::InvalidField)?;
     let deadline = members.get("deadline").and_then(whole);
     let deadline = deadline.ok_or(Unread::InvalidField)?.clone();
     let mut spans = 0;
@@ -223,7 +218,6 @@ fn order(home: HomeId, body: &[u8]) -> Result<Ordered, Unread> {
         athanor: athanor.to_owned(),
         kind,
         deadline,
-        resolve,
         files,
         libraries,
     })
@@ -810,7 +804,6 @@ mod tests {
                 (text("target_type"), text("language"))
             });
             assert_eq!(read.deadline.as_str(), deadline, "{name}");
-            assert_eq!(read.resolve, fields["resolve"], "{name}");
             let mut files = read.files.clone();
             files.sort_unstable();
             if let Some(listed) = fields.get("sources") {

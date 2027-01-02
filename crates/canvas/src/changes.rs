@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use arca::{EitherRead, ScopedRead as _, Store, StoreError, Value};
+use prima::answer::TO_A_PERSON;
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal, Seq, ThreadRef};
 use sanctum::{Event, Grant, Items, Source};
@@ -22,7 +23,7 @@ use crate::open::{NOT_FOUND, is_there};
 use crate::ops::CanvasChanges;
 use crate::ops::canvas::{Batch, BatchGoneItem, Change};
 use crate::ports::OwnThreads;
-use crate::read::TO_A_PERSON;
+
 use crate::rows::{CHANGED, REPLAYED, load, load_gone_after, revision, sound};
 use crate::scene::bounds::MAX_ASSETS;
 use crate::scene::doc::Doc;

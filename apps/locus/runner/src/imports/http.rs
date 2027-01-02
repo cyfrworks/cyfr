@@ -74,11 +74,9 @@
 //! `MAX_HOPS`.
 //!
 //! What an answer means for its attempt is recorded when it arrives,
-//! whether or not its guest reads it (`Watcher`): its `http.request`
-//! event when its head arrives (or with `error` when it ends with none),
-//! sent from the watcher's own task in no order among the run's requests,
-//! and the relay's refusal reported to CYFR; an attached answer lost or
-//! uncertain leaves the relay in doubt, so its runner is not reused.
+//! whether or not its guest reads it (`Watcher`): the relay's refusal is
+//! reported to CYFR, and an attached answer lost or uncertain leaves the relay
+//! in doubt, so its runner is not reused.
 //!
 //! The guest's URL, headers and body, which may carry its credentials, are
 //! held in cleared types from their reading to their sending, refusal or
@@ -90,7 +88,7 @@ use std::pin::Pin as Pinned;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::task::{Context, Poll};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use prima::b64;
 use prima::json::MAX_SAFE_INTEGER;
@@ -112,7 +110,6 @@ use zeroize::Zeroizing;
 use super::bindings::cyfr::host::http::{self, Method, Request, Response};
 use super::{Error, Guest, Run, Ticket, args, ended, guarded_over, run_of};
 use crate::budget;
-use crate::control::{Event, Meta};
 use crate::host::{Outcome, Reading};
 use crate::relay::{
     Connection, Ended, Fetch, Header, Headers, Opener, Outgoing, Taken, Unfetched, Watch,
@@ -292,8 +289,7 @@ const PURPOSE: &str = "fetch";
 pub struct Asked {
     pub method: String,
     pub url: Zeroizing<String>,
-    /// The URL's host as the guest wrote it, which sentences and events
-    /// name.
+    /// The URL's host as the guest wrote it, which sentences name.
     pub host: String,
     pub(super) origin: Origin,
     /// The URL as `Url::canonical` spells it, by which a redirect's hop is
@@ -467,7 +463,7 @@ fn part(text: Option<&str>) -> Part {
     text.map(|text| Zeroizing::new(text.to_owned()))
 }
 
-/// A URL's parts as `URI.parse/1` reads them, with its port.
+/// A URL's parts, with its port.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Url {
     pub scheme: Option<String>,
@@ -551,7 +547,7 @@ impl Url {
             && self.userinfo.is_none()
     }
 
-    /// The URL as `URI.to_string/1` writes it, its host lowercased, so a
+    /// The URL written again from its parts, its host lowercased, so a
     /// redirect's hop is known however the guest's library spells its
     /// scheme and host: the port only when it is not the scheme's default,
     /// an IPv6 host in brackets.
@@ -1188,7 +1184,6 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
         request: Request,
     ) -> wasmtime::Result<Result<Response, Error>> {
         let run = run_of(accessor);
-        let started = Instant::now();
         let lifted = lifted_bytes(&request);
         // The first poll: the request's number, the request read against
         // its room, its permits and its argument's room, and its redirect
@@ -1219,14 +1214,7 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
             };
             let ending = Ending::new();
             let reading = BodyRead(ending.clone());
-            Watcher::start(
-                &run,
-                &sent,
-                EventFields::of(&run, &asked, started),
-                asked.to(),
-                ticket.clone(),
-                ending.clone(),
-            );
+            Watcher::start(&run, &sent, asked.to(), ticket.clone(), ending.clone());
             match head(&run, &asked, &mut sent.fetch).await {
                 Ok(head) => break (sent, ending, reading, head),
                 // An end the relay gave is recorded by the watcher; the
@@ -1366,7 +1354,7 @@ async fn end_of(
         if let Some(refused) = ending.refused() {
             return Ok(Err(super::failed(&refused.kind, refused.message)));
         }
-        if let (_, Some(end)) = watch.now() {
+        if let Some(end) = watch.ended() {
             return Ok(match ended_as(&end, &to, &limits) {
                 None => Ok(()),
                 Some(refused) => Err(super::failed(&refused.kind, refused.message)),
@@ -1537,17 +1525,13 @@ pub(super) async fn record(
     ended(Callback::RecordDenial, &outcome)
 }
 
-/// What a fetch's answer means for its attempt, recorded once each as it
-/// arrives, whoever reads it: its `http.request` event when its head
-/// arrives, or with `error` when it ends with none, and the relay's
-/// refusal reported to CYFR under the request's ticket. The watcher holds
-/// its attempt's host weakly: once the attempt is gone there is nothing to
-/// record for it.
+/// What a fetch's answer means for its attempt, recorded once as it ends,
+/// whoever reads it: the relay's refusal, reported to CYFR under the
+/// request's ticket. The watcher holds its attempt's host weakly: once the
+/// attempt is gone there is nothing to record for it.
 pub struct Watcher {
     settling: tokio::sync::Mutex<()>,
-    evented: AtomicBool,
     settled: AtomicBool,
-    fields: EventFields,
     to: To,
     limits: Limits,
     watch: Watch,
@@ -1563,19 +1547,10 @@ pub struct Watcher {
 impl Watcher {
     /// Watch `sent`'s answer for its attempt, `run`, from now until its
     /// end, beside its guest's reads.
-    fn start(
-        run: &Run,
-        sent: &Sent,
-        fields: EventFields,
-        to: To,
-        ticket: Ticket,
-        ending: Arc<Ending>,
-    ) {
+    fn start(run: &Run, sent: &Sent, to: To, ticket: Ticket, ending: Arc<Ending>) {
         let watcher = Arc::new(Watcher {
             settling: tokio::sync::Mutex::new(()),
-            evented: AtomicBool::new(false),
             settled: AtomicBool::new(false),
-            fields,
             to,
             limits: run.limits.clone(),
             watch: sent.fetch.watch(),
@@ -1605,22 +1580,14 @@ impl Watcher {
 
     /// Record what has arrived and is not yet recorded, once; whether the
     /// fetch has ended and everything of it is recorded. One settling at a
-    /// time: a caller waits for one already under way, its event sent and
-    /// its report answered or failed, so the attempt that settles its
-    /// fetches before it closes waits for what its watchers are reporting.
+    /// time: a caller waits for one already under way, its report answered
+    /// or failed, so the attempt that settles its fetches before it closes
+    /// waits for what its watchers are reporting.
     pub async fn settle(&self, host: &crate::attempt::Host) -> bool {
         let _settling = self.settling.lock().await;
-        let (status, end) = self.watch.now();
-        if let Some(status) = status
-            && !self.evented.swap(true, Ordering::SeqCst)
-        {
-            self.fields
-                .send(host, Meta::Integer(u64::from(status)))
-                .await;
-        }
         // The fetch is recorded once its end has come and its body's
         // reading is over, which may still end it past its size.
-        let Some(end) = end else {
+        let Some(end) = self.watch.ended() else {
             return false;
         };
         if !self.ending.done.load(Ordering::SeqCst) {
@@ -1642,9 +1609,6 @@ impl Watcher {
             .ending
             .refused()
             .or_else(|| ended_as(&end, &self.to, &self.limits));
-        if !self.evented.swap(true, Ordering::SeqCst) {
-            self.fields.send(host, Meta::text("error")).await;
-        }
         let ticket = self.ticket.lock().expect("a watcher's ticket").take();
         if let (Some(refused), Some(ticket)) = (refused, &ticket) {
             // A report whose answer is too deep ends nothing here: the
@@ -1660,50 +1624,5 @@ impl Watcher {
     /// Whether everything of the fetch is recorded.
     pub fn settled(&self) -> bool {
         self.settled.load(Ordering::SeqCst)
-    }
-}
-
-/// What a request's `http.request` event names, beside its status: its
-/// entry, method and the host it asked for, and when it began.
-#[derive(Clone)]
-pub struct EventFields {
-    entry_ref: String,
-    method: String,
-    hostname: String,
-    started: Instant,
-}
-
-impl EventFields {
-    pub(super) fn of(run: &Run, asked: &Asked, started: Instant) -> EventFields {
-        EventFields {
-            entry_ref: run.entry_ref.clone(),
-            method: asked.method.clone(),
-            hostname: asked.host.clone(),
-            started,
-        }
-    }
-
-    /// Send the event with `status`, an HTTP status or why it has none; its
-    /// `system_time` in microseconds since the epoch, as the roster takes it.
-    pub async fn send(&self, host: &crate::attempt::Host, status: Meta) {
-        let system_time = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| {
-                u64::try_from(since.as_micros()).unwrap_or(u64::MAX)
-            });
-        host.event(Event {
-            name: "http.request",
-            measurements: vec![
-                ("duration_ms", super::storage::elapsed_ms(self.started)),
-                ("system_time", system_time),
-            ],
-            metadata: vec![
-                ("entry_ref", Meta::text(&self.entry_ref)),
-                ("method", Meta::text(&self.method)),
-                ("hostname", Meta::text(&self.hostname)),
-                ("status", status),
-            ],
-        })
-        .await;
     }
 }

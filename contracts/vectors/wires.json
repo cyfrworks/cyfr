@@ -13,7 +13,7 @@
       "locus_roles": [],
       "locus_settings": [],
       "locus_stream": ["crates/opus", "crates/prima"],
-      "runner_control": ["crates/opus"],
+      "runner_control": [],
       "runner_relay": [],
       "wire_json": ["crates/prima"],
       "worker_api": ["crates/prima"],
@@ -48,7 +48,7 @@
       "identity": ["crates/prima"],
       "login_directory": ["crates/emissary", "crates/prima", "web/prism/kernel"],
       "recovery_code": ["crates/prima"],
-      "registry_wire": ["crates/compendium", "crates/prima"],
+      "registry_wire": ["crates/compendium", "crates/opus", "crates/prima"],
       "sign_in": ["crates/prima"]
     }},
     {"pins": "The machine and the link", "awaited_by": ["crates/cyfrd", "crates/prima"], "files": {
@@ -63,6 +63,7 @@
   ],
   "beside": [
     "app_packages.json",
+    "canvas_bounds.json",
     "canvas_layout.json",
     "canvas_ops.json",
     "canvas_pointing.json",

@@ -204,7 +204,7 @@ impl Operation for Send {
 impl Operation for Stop {
     const NAME: OpName = OpName::declared("thread.stop");
     const DECL: &'static OpDecl = &{
-        let mut decl = declared(Self::NAME, ScopeClass::Athanor, Replay::Safe);
+        let mut decl = declared(Self::NAME, ScopeClass::Athanor, Replay::Keyed);
         decl.reduces_authority = Reduces::Yes;
         decl
     };
@@ -518,12 +518,20 @@ impl Handlers for Roster {
                 }
                 "thread.stop" => {
                     let thread = of.thread.clone();
+                    let store = of.sanctum.store().clone();
                     let first = move |call: Admitted<Stop>| -> Answered<Value> {
                         Box::pin(async move {
                             let of = call.args().thread.to_string();
                             thread.stopped.lock().unwrap().push(of);
                             let last = thread.said.borrow().last().cloned();
                             let works = last.is_some_and(|it| it["turn"]["state"] == "working");
+                            // As the real one, which writes down that it was asked also
+                            // where nothing goes on.
+                            let ends = store.write(Lane::Control, move |tx| {
+                                drop(call.enter(tx)?);
+                                call.takes_away(tx)
+                            });
+                            ends.await?;
                             Ok(if works {
                                 thread.turn("stopped");
                                 json!({ "stopped": { "turn": TURN } })
@@ -532,7 +540,10 @@ impl Handlers for Roster {
                             })
                         })
                     };
-                    gate.answer::<Stop>(&caller, raw, first, unrepeatable).await
+                    let again = |_: Repeat<Stop>| -> Answered<Value> {
+                        Box::pin(async { Ok(json!({ "idle": {} })) })
+                    };
+                    gate.answer::<Stop>(&caller, raw, first, again).await
                 }
                 "canvas.asset" => {
                     let first =

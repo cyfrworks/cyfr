@@ -1731,24 +1731,106 @@ async fn no_note_is_ever_taken_for_one_that_was_thrown_away() {
     assert_eq!(again, [r#"{"added":{"note":"1"}}"#; 2]);
 }
 
-/// A home that is given no release passes no athanor that was made: each stays
-/// owed what one ships, for the first opening that has one.
+/// A turn is told which note is too long for it and how long it is, and where
+/// the next page begins.
 #[tokio::test]
-async fn an_athanor_stays_owed_what_ships_until_a_home_opens_that_brings_it() {
+async fn a_turn_is_told_of_a_note_too_long_for_it_and_reads_on() {
+    let script = Scripted::default()
+        .then(ended(&calls("note-list", "{}")))
+        .then(ended(&says("One is long.")));
+    let home = home(script);
+    testing::resident(&home.sanctum, me()).await;
+    let long = "\u{1f30a}".repeat(8_192);
+    let note = json!({ "at": 1, "body": long, "by": "person", "note": "7" });
+    let answer = json!({ "notes": { "next": "7", "notes": [note] } });
+    home.tool_says(&answer, ScopeSet::new());
+    home.say("k1", "What do I know?").await;
+    home.carry().await;
+    let told = prima::json::write(&home.runs.started()[1].input);
+    let row = r#"{\"at\":1,\"by\":\"person\",\"left_out\":{\"body\":32770},\"note\":\"7\"}"#;
+    assert!(
+        told.contains(row) && told.contains(r#"\"next\":\"7\""#),
+        "{told}"
+    );
+}
+
+/// However long what they wrote is, whoever asks for a list is sent each page of
+/// it, and comes to the last.
+#[tokio::test]
+async fn a_list_of_what_is_long_is_as_many_pages_as_it_needs() {
+    use prima::answer::{TO_A_PERSON, bytes};
+    let home = home(Scripted::default());
+    // Three bytes to a letter.
+    let (note, text) = ("說".repeat(8_000), "說".repeat(16_000));
+    for nth in 0..25_u32 {
+        let key: &'static str = format!("n{nth}").leak();
+        op!(
+            &home,
+            NoteHandlers::add,
+            NoteAdd,
+            key,
+            json!({ "body": note })
+        );
+    }
+    for nth in 0..9_u32 {
+        let (name, key) = (format!("m{nth}"), format!("c{nth}"));
+        let args = json!({
+            "name": name, "title": name, "seen": 0, "text": text,
+            "brain": { "model": { "reagent": "r:local.openrouter", "model": "m-1" } },
+        });
+        op!(&home, CrewHandlers::set, CrewSet, key.leak(), args);
+    }
+    let (mut notes, mut pages, mut args) = (Vec::new(), 0, json!({}));
+    loop {
+        let answer = op!(&home, NoteHandlers::list, NoteList, "l", args);
+        assert!(bytes(&answer) <= TO_A_PERSON, "{}", bytes(&answer));
+        let NoteListAnswer::Notes { notes: page, next } = answer;
+        notes.extend(page.into_iter().map(|it| it.note));
+        pages += 1;
+        match next {
+            Some(next) => args = json!({ "before": next }),
+            None => break,
+        }
+    }
+    let all: Vec<_> = (1..=25).rev().map(|it| it.to_string()).collect();
+    assert_eq!((notes, pages), (all, 3));
+    let (mut crew, mut args) = (Vec::new(), json!({}));
+    loop {
+        let answer = op!(&home, CrewHandlers::list, CrewList, "l", args);
+        assert!(bytes(&answer) <= TO_A_PERSON + 512, "{}", bytes(&answer));
+        let CrewListAnswer::Crew { members, next, .. } = answer;
+        crew.extend(members.into_iter().map(|it| it.name));
+        match next {
+            Some(next) => args = json!({ "after": next }),
+            None => break,
+        }
+    }
+    crew.retain(|name| name.starts_with('m'));
+    assert_eq!(
+        crew,
+        (0..9).map(|nth| format!("m{nth}")).collect::<Vec<_>>()
+    );
+}
+
+/// A home that is given no release is owed nothing of one. The first opening
+/// that has one owes it to every athanor, and brings it.
+#[tokio::test]
+async fn an_athanor_made_without_a_release_is_brought_the_first_there_is() {
     let home = home(Scripted::default());
     testing::resident(&home.sanctum, me()).await;
     let made = sanctum::AthanorMade { person: me() };
     owes(&home, sanctum::ATHANOR_MADE, me().to_string(), json!(made)).await;
-    assert_eq!(delivers(&home.aqua, "aqua.fill").await, Ok(Delivery::Idle));
+    let passed = delivers(&home.aqua, "aqua.fill").await;
+    assert!(matches!(passed, Ok(Delivery::Passed(_))), "{passed:?}");
     assert_eq!(crew(&home).await.0.revision, 0);
 
     let (sanctum, opus) = (home.sanctum.clone(), home.opus.clone());
     let canvas = aqua::testkit::canvas(&sanctum);
     let brings = aqua::Aqua::new(sanctum, opus, canvas, Arc::new(NoQuota));
-    let shipped = aqua::seed::Shipped::read(&compendium::testkit::seed_folder()).unwrap();
+    let shipped = super::seed::shipped();
     let brings = brings.shipping(Some(shipped.clone()));
-    let passed = delivers(&brings, "aqua.fill").await;
-    assert!(matches!(passed, Ok(Delivery::Passed(_))), "{passed:?}");
+    let owed = home.sanctum.owes_follow().await.unwrap();
+    brings.brings(&owed).await.unwrap();
     let (aqua, _) = crew(&home).await;
     assert_eq!((&*aqua.text, aqua.shipped), (shipped.soul(), true));
 }

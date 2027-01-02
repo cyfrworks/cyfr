@@ -46,6 +46,8 @@ export interface ScheduleSetArgs {
 }
 export type ScheduleSetAnswer = { asked: { card: CardId } } | { set: { next?: Time; revision: Revision; schedule: StandingId } };
 
+export type CameTo = "running" | "done" | "failed" | "stopped" | "lapsed" | "uncertain" | "unstarted" | "gone";
+
 export type CardId = string;
 
 export interface Cron {
@@ -59,6 +61,7 @@ export type Exact = boolean;
 
 export interface Last {
   at: Time;
+  came_to: CameTo;
   run?: RunId;
 }
 

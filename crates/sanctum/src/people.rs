@@ -1293,12 +1293,15 @@ pub(crate) fn make_athanor(
     Ok(rows.emit(made.id, record)?)
 }
 
+/// How many people are read at once where all of them are.
+pub(crate) const AT_ONCE: usize = 100;
+
 /// Everyone the home knows, in the order of their accounts.
 pub(crate) fn everyone(rows: &Rows<'_, '_>) -> Kept<Vec<PersonRow>> {
     let mut known: Vec<PersonRow> = Vec::new();
     loop {
         let after = known.last().map_or("", |person| person.account.as_str());
-        let page = rows.people_after(after)?;
+        let page = rows.people_after(after, AT_ONCE)?;
         if page.is_empty() {
             return Ok(known);
         }

@@ -209,8 +209,14 @@ async fn whoever_shows_the_key_and_cannot_prove_it_is_not_taken_for_the_locus() 
         (usual(certificate(&p256), &p256), ""),
         (usual(certificate(&key), &p256), ""),
         // Another protocol, or none that is said.
-        (config(certificate(&key), &key, &TLS13, &[b"h2"]), ""),
-        (config(certificate(&key), &key, &TLS13, &[]), "protocol"),
+        (
+            config(certificate(&key), &key, &TLS13, &[b"h2"]),
+            "of another release",
+        ),
+        (
+            config(certificate(&key), &key, &TLS13, &[]),
+            "of another release",
+        ),
         // TLS as it was before.
         (config(certificate(&key), &key, &TLS12, &[ALPN]), ""),
     ] {
@@ -466,7 +472,7 @@ async fn a_role_that_answers_in_the_clear_is_said_to_be_of_another_version() {
     let Err(NoLocus::Unreached(why)) = reached else {
         panic!("it is reached");
     };
-    assert_eq!(why, OTHER_VERSION);
+    assert_eq!(why, OTHER_RELEASE);
 }
 
 /// A role that has a certificate makes one of another role with it, and shows both.

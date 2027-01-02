@@ -7,57 +7,13 @@ import (
 	"context"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
-	"github.com/cyfr/locus/keeper/internal/runnerwire"
 )
 
 // The handle's state driven where no runner shapes the case: its events'
 // arithmetic at arrivals a runner's own clock spaces, and its failure while
 // its place is asked for.
-
-// A runner that keeps exactly to its own budget has its events forwarded by
-// a budget that counts whole milliseconds of its clock, so no gap's fraction
-// of one is lost. The runner spends its budget on its own clock
-// (control.rs), its guest emitting an event every 0.4 ms for 10 s.
-func TestTheEventsBudgetCountsAsTheElixirHandleCounts(t *testing.T) {
-	start := time.Unix(1_000_000, 0)
-	var at time.Duration
-	forwarded := 0
-	s := &handleState{o: HandleOptions{ID: "runner_budget", Clock: func() time.Time { return start.Add(at) },
-		Events: func(*Opening, runnerwire.Event) { forwarded++ }, Log: &testLog{}},
-		holds: map[string]string{"exec_1": "att_1"}, budget: float64(runnerwire.EventBurst), clockZero: start}
-	ev := runnerwire.Event{Name: "engine.authority_entered", Measurements: map[string]uint64{},
-		Metadata: map[string]any{"execution_id": "exec_1", "reference": "r"}}
-	burst, rate := float64(runnerwire.EventBurst), float64(runnerwire.EventsPerSecond)
-	// The runner's budget, on its clock in seconds.
-	runnerLeft, runnerAt := burst, time.Duration(0)
-	// The budget the handle keeps, in whole milliseconds.
-	elixirLeft, elixirAt := burst, int64(0)
-	sent, elixir := 0, 0
-	for at = 0; at < 10*time.Second; at += 400 * time.Microsecond {
-		runnerLeft = min(burst, runnerLeft+(at-runnerAt).Seconds()*rate)
-		runnerAt = at
-		if runnerLeft < 1 {
-			continue
-		}
-		runnerLeft--
-		sent++
-		s.forwarded(ev)
-		now := at.Milliseconds()
-		elixirLeft = min(burst, elixirLeft+float64(now-elixirAt)*rate/1000)
-		elixirAt = now
-		if elixirLeft >= 1 {
-			elixirLeft--
-			elixir++
-		}
-	}
-	if forwarded != elixir {
-		t.Fatalf("of %d events the runner wrote within its budget, the handle forwarded %d and the Elixir handle %d",
-			sent, forwarded, elixir)
-	}
-}
 
 // placedAsCancelled is a keeper that places only once its caller has
 // stopped waiting, as one whose `placed` crossed the caller's cancel: the

@@ -237,10 +237,9 @@ func TestAClosePastItsWaitLeavesThePlaceInTheKeepersAccount(t *testing.T) {
 var keptProgram = []map[string]any{{"name": "kept", "command": "/bin/sh", "env_names": []string{}, "home": "kept"}}
 var keptEnv = map[string]map[string]string{"kept": {}}
 
-// A home's reset while an open's make of it is in flight is conflict;
-// once the make is answered, the reset ends the session in it and the
-// home is empty on its disk.
-func TestAHomeResetBesideAMakeInFlightIsConflict(t *testing.T) {
+// A home's retirement while an open's make of it is in flight is conflict; once the
+// make is answered, it ends the session in the home and the home is gone.
+func TestAHomesRetirementBesideAMakeInFlightIsConflict(t *testing.T) {
 	ck := backendsKeeper(t)
 	c, k := backendsOn(t, ck, backends.SystemClock{})
 	o := c.Owner(testAthanor, "mcp_kept", 1)
@@ -261,9 +260,9 @@ func TestAHomeResetBesideAMakeInFlightIsConflict(t *testing.T) {
 	case <-time.After(60 * time.Second):
 		t.Fatal("the open never asked for its home's make")
 	}
-	reset := map[string]any{"op": "reset", "athanor": testAthanor, "home_id": "vlt_root"}
-	if a := c.Control(t, "home", reset); a.Code() != "conflict" {
-		t.Fatalf("a reset beside the make answered %s", a.Raw)
+	retired := map[string]any{"athanor": testAthanor, "home_id": "vlt_root"}
+	if a := c.Control(t, "retire_home", retired); a.Code() != "conflict" {
+		t.Fatalf("a retirement beside the make answered %s", a.Raw)
 	}
 	close(hold)
 	id := <-opening
@@ -272,20 +271,18 @@ func TestAHomeResetBesideAMakeInFlightIsConflict(t *testing.T) {
 	if gone(filepath.Join(made, "f")) {
 		t.Fatal("what the session wrote is not in its home")
 	}
-	if a := c.Control(t, "home", reset); a.Body["state"] != "empty" {
-		t.Fatalf("the reset: %s", a.Raw)
+	if a := c.Control(t, "retire_home", retired); a.Status != 200 {
+		t.Fatalf("the retirement: %s", a.Raw)
 	}
-	if gone(made) || !gone(filepath.Join(made, "f")) {
-		t.Fatal("the reset left the home's file, or no home")
+	if !gone(made) {
+		t.Fatal("the retirement left the home")
 	}
 }
 
-// A home message makes no disk and touches no other athanor's home: a
-// reset of a home no disk holds answers empty and a retirement absent, and
-// a reset of a home another athanor's disk holds is conflict, and through
-// each the keeper's disks and kept uids are what they were (the role once
-// had the keeper make the home, and its athanor's disk, to answer).
-func TestAHomeMessageMakesNoDiskAndTouchesNoOtherAthanorsHome(t *testing.T) {
+// A retirement makes no disk and touches no other athanor's home: one of a home no
+// disk holds is answered as any, and one of a home another athanor's disk holds is
+// conflict, and through each the keeper's disks and kept uids are what they were.
+func TestARetirementMakesNoDiskAndTouchesNoOtherAthanorsHome(t *testing.T) {
 	ck := backendsKeeper(t)
 	c, _ := backendsOn(t, ck, backends.SystemClock{})
 	if _, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeMake, Home: "vlt_other", Athanor: aHome + "/ath_other"}).(protocol.HomeMade); !ok {
@@ -295,31 +292,30 @@ func TestAHomeMessageMakesNoDiskAndTouchesNoOtherAthanorsHome(t *testing.T) {
 	if len(before.Index) != 1 || len(before.Records) != 1 {
 		t.Fatalf("before the messages the keeper holds %+v", before)
 	}
-	for _, m := range []struct{ op, home, state, code string }{
-		{"reset", "vlt_none", "empty", ""}, {"retire", "vlt_none", "absent", ""}, {"reset", "vlt_other", "", "conflict"},
-	} {
-		a := c.Control(t, "home", map[string]any{"op": m.op, "athanor": testAthanor, "home_id": m.home})
-		if m.code != "" && a.Code() != m.code || m.code == "" && (a.Status != 200 || a.Body["state"] != m.state) {
-			t.Fatalf("a %s of %s answered %s", m.op, m.home, a.Raw)
+	for _, m := range []struct{ home, code string }{{"vlt_none", ""}, {"vlt_other", "conflict"}} {
+		a := c.Control(t, "retire_home", map[string]any{"athanor": testAthanor, "home_id": m.home})
+		if a.Code() != m.code || m.code == "" && a.Status != 200 {
+			t.Fatalf("a retirement of %s answered %s", m.home, a.Raw)
 		}
 		if after := ck.keptState(t); !reflect.DeepEqual(after, before) {
-			t.Fatalf("a %s of %s changed the keeper's disks or kept uids:\n%+v\nwas\n%+v", m.op, m.home, after, before)
+			t.Fatalf("a retirement of %s changed the keeper's disks or kept uids:\n%+v\nwas\n%+v", m.home, after, before)
 		}
 	}
 }
 
-// The homes list gathers every page of the keeper's: past one page of
-// 512, every home is answered.
-func TestTheHomesListGathersEveryPage(t *testing.T) {
+// The list of disks gathers every page of the keeper's: a disk whose homes take
+// more than one is answered as one, with every home.
+func TestTheListOfDisksGathersEveryPage(t *testing.T) {
 	ck := backendsKeeper(t)
 	c, _ := backendsOn(t, ck, backends.SystemClock{})
-	for i := 0; i < 513; i++ {
+	for i := 0; i < 2*protocol.MaxDiskList+1; i++ {
 		id := fmt.Sprintf("vlt_%03d", i)
 		ck.ask(t, protocol.Request{Type: protocol.TypeHomeMake, Home: id, Athanor: aPerson})
 	}
-	a := c.Control(t, "homes", map[string]any{})
-	if homes, _ := a.Body["homes"].([]any); len(homes) != 513 {
-		t.Fatalf("homes answered %d", len(homes))
+	a := c.Control(t, "disks", map[string]any{})
+	disks, _ := a.Body["disks"].([]any)
+	if len(disks) != 1 || len(disks[0].(map[string]any)["home_ids"].([]any)) != 2*protocol.MaxDiskList+1 {
+		t.Fatalf("disks answered %s", a.Raw)
 	}
 }
 

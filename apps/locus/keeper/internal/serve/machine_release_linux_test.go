@@ -38,7 +38,7 @@ func sweepRoutes(s *server) {
 	s.endIdleMachines()
 }
 
-// @Opus2's (4521 fail 2): a VM killed at rest whose clear is refused once.
+// A VM killed at rest whose clear is refused once.
 func TestAVMWhoseClearWasRefusedOnceIsReleasedBySweeps(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1")
@@ -72,8 +72,8 @@ func TestAVMWhoseClearWasRefusedOnceIsReleasedBySweeps(t *testing.T) {
 	}
 }
 
-// @Fable3's (4742 fail 2): a VM whose VMM exits under a session, its clear
-// refused once: released, and nothing of it charged, once a sweep clears.
+// A VM whose VMM exits under a session, its clear refused once: released, and
+// nothing of it charged, once a sweep clears.
 func TestAVMWhoseClearWasRefusedOnceIsReleasedByALaterSweep(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1", "vlt_a2")
@@ -158,11 +158,10 @@ func TestTheNextVMBootsAtTheLastOnesReleaseAndNotBefore(t *testing.T) {
 	}
 }
 
-// @Fable3's (5499's first note): a VM's boot fails after its route is made and the guard
-// refuses the clear; the next start's boot fails too and its withdrawal is
-// answered; the third boots. All three are of one machine, so of one route
-// id. What does the next sweep's retry of the first clear do to the running
-// VM's route?
+// A VM's boot fails after its route is made and the guard refuses the clear;
+// the next start's boot fails too and its withdrawal is answered; the third
+// boots. All three are of one machine, so of one route id: the next sweep's
+// retry of the first clear leaves the running VM's route as it is.
 func TestAStaleClearDoesNotTakeARebootedVMsRoute(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1", "vlt_a2", "vlt_a3")
@@ -257,8 +256,7 @@ func TestARetriedClearIsForItsOwnBootsRoute(t *testing.T) {
 
 // A boot whose route the guard refuses, after an earlier boot's clear was
 // refused, owes no clear of its own: the earlier boot's is owed under the
-// id it was admitted under, and no sweep asks a clear under the later id
-// (5788's note).
+// id it was admitted under, and no sweep asks a clear under the later id.
 func TestAnOwedClearKeepsTheIDItWasOwedUnder(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1", "vlt_a2")

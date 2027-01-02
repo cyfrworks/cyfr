@@ -277,6 +277,7 @@ All cross-language wire vectors live in `contracts/vectors/`, covering the ident
 | `canvas_scene.json` | One page with a node of every kind and its assets; change items, late pages, and what the reader has after each; presence | Rust (`canvas`), TypeScript (the application) |
 | `canvas_ops.json` | A document, a batch, a writer, and the result: applied, `changed`, or refused, with undo, keyed lists, `face`, `source`, and `made_from` | Rust (`canvas`), TypeScript (the application) |
 | `canvas_pointing.json` | Parts of a glTF file, `surface` from whole and broken tags, and each outcome of resolving a `Pointing` | Rust (`canvas`), TypeScript (the application) |
+| `canvas_bounds.json` | How much a canvas and a file on it may hold where the home that takes it and the page that draws it say one number, and how wide a stroke is that says nothing of it | Rust (`canvas`), TypeScript (the application) |
 | `canvas_layout.json` | A document and every node's rectangle: the home works them out, and Prism asserts that it draws them | Rust (`canvas`), TypeScript (the application) |
 | `teller_wire.json` | Teller jobs, answers, and every refusal | Rust (two processes) |
 | `placements.json` | Where in a request a credential goes, as the one text it is sealed as, and what a person may type for it | Rust (`prima`, the generator), TypeScript (the browser kernel) |
@@ -286,7 +287,7 @@ All cross-language wire vectors live in `contracts/vectors/`, covering the ident
 | `locus_homes.json` | The file a Locus knows a home by, its own identity, and the public file a home takes its Locus's key from | Rust (`prima`, Teller), Go (`apps/locus/keeper`, `apps/codex`, `enterprise`) |
 | `frame_policy.json` | The two browser content policies Emissary serves verbatim: the kernel document's, and the application frame's sandbox and policy ([emissary.md](emissary.md) §4.5) | Rust, TypeScript |
 
-The four `canvas_` vectors are specified in [canvas.md](canvas.md) §7. Browser sign-in stays pinned by `sign_in.json`.
+The `canvas_` vectors are specified in [canvas.md](canvas.md) §7. Browser sign-in stays pinned by `sign_in.json`.
 
 `contracts/authority.json` is an authorization decision table rather than a wire vector. It defines who may call each operation, which owners raise a `line` (`canvas` among them), which surfaces may settle each card kind with which verdicts, and which operations require confirmation. Sanctum compiles it in, and the authority-plane suite verifies runtime behavior against it.
 

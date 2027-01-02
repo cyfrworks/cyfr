@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package brainwire is the brain wire, version 23, a driver's side, for
+// Package brainwire is the brain wire, version 24, a driver's side, for
 // every brain driver (cmd/cyfr-claude-code, cmd/cyfr-codex, cmd/cyfr-acp):
 // contracts/vectors/brain_wire.json defines it (its "comment") and binds this
-// package and the holder (Opus.Brain.Wire) to the same lines. Commands come
+// package and the holder (crates/opus/src/locus/brain) to the same lines. Commands come
 // from the holder on standard input, events go to it on standard output,
 // one JSON object per line, each read strictly. Beside the wire it holds
 // what every driver does the same way: a line reader with its bound, the
@@ -35,7 +35,7 @@ import (
 )
 
 const (
-	Version      = 23
+	Version      = 24
 	MaxLineBytes = 1 << 20
 	// MaxLineValues is the most values of a line, however few bytes they are
 	// written in. A line nests as deep as any document of the wires
@@ -45,11 +45,10 @@ const (
 	MaxList       = 1000
 	// MaxDetailBytes bounds an own tool's detail (Detail).
 	MaxDetailBytes = 2048
-	// MaxQuestionBytes bounds the words of a program's question, its
-	// options' and its fields' (the vector's `text`).
+	// MaxQuestionBytes bounds the words of a program's question and of each
+	// of its options (the vector's `text`).
 	MaxQuestionBytes = 8192
-	// MaxOptions bounds a question's options, a form's fields and a field's
-	// options.
+	// MaxOptions bounds a question's options.
 	MaxOptions = 16
 	// What a request made with a provider's key is held to (keys.go): the bytes
 	// of its path, how many headers either way and their bytes together, the
@@ -82,11 +81,9 @@ const (
 	Unchanged = "unchanged"
 	// What a `refused` that is no plain refusal says (the vector's
 	// `refusals`): the program has no documented way to do it at the version
-	// installed; it may have been done, so nobody asks it again; and its own
-	// documented removal passed over the session, as it will again.
+	// installed, and it may have been done, so nobody asks it again.
 	Unsupported = "unsupported"
 	Uncertain   = "uncertain"
-	Skipped     = "skipped"
 	// uuidPrefix starts what a post's uuid is derived from.
 	uuidPrefix = "cyfr-brain-post\x00"
 	// MaxToolsBytes bounds a start's tools as the line writes them
@@ -137,7 +134,6 @@ const (
 	tQuestionKind
 	tOptions
 	tAbout
-	tForm
 	tOutcome
 	tKeys
 	tProvider
@@ -173,7 +169,7 @@ var programs = []string{Missing, Blocked, Outdated, Available, Unknown}
 var changes = []string{Installed, Changed, Unchanged, Unknown}
 var offers = []string{"install", "update"}
 var errorTypes = []string{"invalid_request", "authentication", "rate_limited", "usage_limited", "overloaded", "timed_out", "provider_error", "unknown_model"}
-var refusals = []string{Unsupported, Uncertain, Skipped}
+var refusals = []string{Unsupported, Uncertain}
 
 // Providers are whose key a program may ask with, Methods what it may ask
 // with one, and unsents why a request came to nothing (the vector's).
@@ -201,7 +197,7 @@ const (
 var kinds = []string{KindRead, KindEdit, KindRun, KindSearch, KindFetch, KindOther}
 
 // What a program's question is (the vector's `question_kinds`): leave to
-// run a tool of its own, a pick among its options, or fields to fill.
+// run a tool of its own, a pick among its options, or something to fill in.
 const (
 	QuestionPermission = "permission"
 	QuestionChoice     = "choice"
@@ -222,22 +218,13 @@ const (
 
 var optionKinds = []string{AllowOnce, AllowAlways, RejectOnce, RejectAlways, OptionOther}
 
-// The types of a form's field (the vector's `field_types`): `enum` takes
-// one of its options, `enums` several.
-var fieldTypes = []string{"string", "number", "integer", "boolean", "enum", "enums"}
-
-// The formats a string field may name (the vector's `formats`), as the
-// programs document them.
-var formats = []string{"email", "uri", "date", "date-time"}
-
 // What a reply does (the vector's `outcomes`).
 const (
-	Chosen    = "chosen"
-	Submitted = "submitted"
-	Declined  = "declined"
+	Chosen   = "chosen"
+	Declined = "declined"
 )
 
-var outcomes = []string{Chosen, Submitted, Declined}
+var outcomes = []string{Chosen, Declined}
 
 // Commands are the messages the holder writes.
 var Commands = map[string]Spec{
@@ -249,11 +236,10 @@ var Commands = map[string]Spec{
 	"answer": {[]string{"t", "id", "ask", "content", "is_error"}, nil,
 		map[string]fieldType{"id": tID, "ask": tID, "content": tString, "is_error": tBoolean}},
 	"models": {[]string{"t", "id"}, []string{"keys"}, map[string]fieldType{"id": tID, "keys": tKeys}},
-	"forget": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
 	"update": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"status": {[]string{"t", "id"}, []string{"keys"}, map[string]fieldType{"id": tID, "keys": tKeys}},
-	"reply": {[]string{"t", "id", "question", "outcome"}, []string{"choice", "form"},
-		map[string]fieldType{"id": tID, "question": tID, "outcome": tOutcome, "choice": tID, "form": tObject}},
+	"reply": {[]string{"t", "id", "question", "outcome"}, []string{"choice"},
+		map[string]fieldType{"id": tID, "question": tID, "outcome": tOutcome, "choice": tID}},
 	"more": {[]string{"t", "id", "bytes"}, nil, map[string]fieldType{"id": tID, "bytes": tCount}},
 	"response": {[]string{"t", "id", "status", "headers"}, nil,
 		map[string]fieldType{"id": tID, "status": tStatus, "headers": tHeaders}},
@@ -280,9 +266,9 @@ var Events = map[string]Spec{
 		map[string]fieldType{"gen": tCount, "work": tID, "call": tID, "name": tString, "kind": tKind, "phase": tPhase, "detail": tDetail}},
 	"ask": {[]string{"t", "gen", "ask", "name", "arguments"}, []string{"work"},
 		map[string]fieldType{"gen": tCount, "work": tID, "ask": tID, "name": tString, "arguments": tObject}},
-	"question": {[]string{"t", "gen", "question", "kind", "decline"}, []string{"work", "text", "options", "form", "about"},
+	"question": {[]string{"t", "gen", "question", "kind", "decline"}, []string{"work", "text", "options", "about"},
 		map[string]fieldType{"gen": tCount, "work": tID, "question": tID, "kind": tQuestionKind, "text": tText, "decline": tBoolean,
-			"options": tOptions, "form": tForm, "about": tAbout}},
+			"options": tOptions, "about": tAbout}},
 	"unasked": {[]string{"t", "gen", "question"}, []string{"work"},
 		map[string]fieldType{"gen": tCount, "work": tID, "question": tID}},
 	"usage": {[]string{"t", "gen", "accounting"}, []string{"work", "result", "total", "models"},
@@ -296,7 +282,6 @@ var Events = map[string]Spec{
 		map[string]fieldType{"id": tID, "models": tModels, "access": tChoices, "default": tID}},
 	"status": {[]string{"t", "id", "program", "offers"}, []string{"version", "account", "plan", "connections"},
 		map[string]fieldType{"id": tID, "program": tProgram, "offers": tOffers, "version": tID, "account": tAccount, "plan": tPlan, "connections": tIDs}},
-	"forgot": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
 	"updated": {[]string{"t", "id", "change"}, []string{"before", "after"},
 		map[string]fieldType{"id": tID, "change": tChange, "before": tID, "after": tID}},
 	"woke":       {[]string{"t"}, nil, map[string]fieldType{}},
@@ -528,36 +513,26 @@ func messageOK(t string, members map[string]json.RawMessage, s Spec) bool {
 }
 
 // questionOK says whether a question's members stand together: words and
-// options beside a permission or a choice, a form beside a form alone, its
-// words only where the program gives some beyond its fields, and what it
-// is about beside a permission alone.
+// options beside a permission or a choice, neither options nor what it is
+// about beside a form, and that beside a permission alone.
 func questionOK(members map[string]json.RawMessage) bool {
 	has := func(name string) bool { _, ok := members[name]; return ok }
 	switch Str(members, "kind") {
 	case QuestionPermission:
-		return has("text") && has("options") && !has("form")
+		return has("text") && has("options")
 	case QuestionChoice:
-		return has("text") && has("options") && !has("form") && !has("about")
+		return has("text") && has("options") && !has("about")
 	case QuestionForm:
-		return has("form") && !has("options") && !has("about")
+		return !has("options") && !has("about")
 	}
 	return false
 }
 
 // replyOK says whether a reply's members stand together: a choice beside
-// chosen, a form beside submitted, and neither beside declined.
+// chosen alone.
 func replyOK(members map[string]json.RawMessage) bool {
 	_, choice := members["choice"]
-	_, form := members["form"]
-	switch Str(members, "outcome") {
-	case Chosen:
-		return choice && !form
-	case Submitted:
-		return form && !choice
-	case Declined:
-		return !choice && !form
-	}
-	return false
+	return choice == (Str(members, "outcome") == Chosen)
 }
 
 // statusOK says whether a status's members stand together as the wire
@@ -692,12 +667,9 @@ func ofType(ft fieldType, raw json.RawMessage) bool {
 	case tOutcome:
 		return OneOf(raw, outcomes)
 	case tOptions:
-		return boundedList(raw, MaxOptions, "id", optionOK)
+		return optionsOK(raw)
 	case tAbout:
 		return aboutOK(raw)
-	case tForm:
-		m, ok := objectOf(raw, "fields")
-		return ok && boundedList(m["fields"], MaxOptions, "name", fieldOK)
 	case tPlan:
 		var s string
 		return isString(raw) && json.Unmarshal(raw, &s) == nil && IsPlan(s)
@@ -892,13 +864,6 @@ func textLines(text string) []string {
 
 func isString(raw json.RawMessage) bool { return len(raw) > 0 && raw[0] == '"' }
 
-// isNumber says whether a member is a JSON number: neither null nor any
-// other kind of value.
-func isNumber(raw json.RawMessage) bool {
-	raw = bytes.TrimSpace(raw)
-	return len(raw) > 0 && (raw[0] == '-' || (raw[0] >= '0' && raw[0] <= '9'))
-}
-
 // IsCount is a whole number from 0, written as JSON writes one.
 func IsCount(raw json.RawMessage) bool {
 	if len(raw) == 0 || len(raw) > 20 {
@@ -991,30 +956,17 @@ func ToolsBytes(tools []Tool) (int, error) {
 	return len(list), err
 }
 
-// boundedList says whether raw is a list of 1 to most entries, each
-// entryOK, whose member `key` names each once.
-func boundedList(raw json.RawMessage, most int, key string, entryOK func(json.RawMessage) bool) bool {
-	var entries []map[string]json.RawMessage
-	if len(raw) == 0 || raw[0] != '[' || json.Unmarshal(raw, &entries) != nil || len(entries) == 0 || len(entries) > most {
-		return false
-	}
+// optionsOK says whether raw is a question's options, 1 to MaxOptions: each the
+// program's id, no other's, its words for it and what it is.
+func optionsOK(raw json.RawMessage) bool {
 	seen := map[string]bool{}
-	for _, entry := range entries {
-		raw, _ := json.Marshal(entry)
-		name := Str(entry, key)
-		if entry == nil || !entryOK(raw) || seen[name] {
-			return false
-		}
-		seen[name] = true
-	}
-	return true
-}
-
-// optionOK is one option of a question: the program's id and words for it
-// and what it is.
-func optionOK(raw json.RawMessage) bool {
-	m, ok := objectOf(raw, "id", "label", "is")
-	return ok && ofType(tID, m["id"]) && ofType(tText, m["label"]) && OneOf(m["is"], optionKinds)
+	return listOf(raw, func(r json.RawMessage) bool {
+		m, ok := objectOf(r, "id", "label", "is")
+		id := Str(m, "id")
+		again := seen[id]
+		seen[id] = true
+		return ok && !again && ofType(tID, m["id"]) && ofType(tText, m["label"]) && OneOf(m["is"], optionKinds)
+	}) && len(seen) > 0 && len(seen) <= MaxOptions
 }
 
 // aboutOK is the program's own tool a permission is for, as `own` names
@@ -1026,87 +978,6 @@ func aboutOK(raw json.RawMessage) bool {
 	}
 	_, detail := m["detail"]
 	return ok && ofType(tString, m["name"]) && ofType(tKind, m["kind"]) && (!detail || ofType(tDetail, m["detail"]))
-}
-
-// fieldOK is one field of a form: its name, the words it shows, its type,
-// and what may stand beside that type, its limits among them.
-func fieldOK(raw json.RawMessage) bool {
-	var m map[string]json.RawMessage
-	if json.Unmarshal(raw, &m) != nil || m == nil {
-		return false
-	}
-	known := map[string]fieldType{"name": tID, "title": tText, "type": tString, "description": tText, "required": tBoolean,
-		"secret": tBoolean, "other": tBoolean, "min_length": tCount, "max_length": tCount, "min_items": tCount, "max_items": tCount}
-	for name, value := range m {
-		if name == "options" || name == "minimum" || name == "maximum" || name == "format" {
-			continue
-		}
-		ft, ok := known[name]
-		if !ok || !ofType(ft, value) {
-			return false
-		}
-	}
-	if _, ok := m["name"]; !ok {
-		return false
-	}
-	if _, ok := m["title"]; !ok || !OneOf(m["type"], fieldTypes) {
-		return false
-	}
-	pick := OneOf(m["type"], []string{"enum", "enums"})
-	_, options := m["options"]
-	_, secret := m["secret"]
-	_, other := m["other"]
-	if options != pick || (secret && Str(m, "type") != "string") || (other && !pick) || !limitsOK(m) {
-		return false
-	}
-	return !options || boundedList(m["options"], MaxOptions, "value", func(raw json.RawMessage) bool {
-		o, ok := objectOf(raw, "value", "label")
-		return ok && ofType(tText, o["value"]) && ofType(tText, o["label"])
-	})
-}
-
-// limitsOK says whether a field's limits stand beside its type alone, each
-// least at most its most: a number's beside a number or an integer, a
-// length and a format beside a string, a count of picks beside an enums.
-func limitsOK(m map[string]json.RawMessage) bool {
-	typ := Str(m, "type")
-	beside := map[string]bool{
-		"minimum": typ == "number" || typ == "integer", "maximum": typ == "number" || typ == "integer",
-		"min_length": typ == "string", "max_length": typ == "string", "format": typ == "string",
-		"min_items": typ == "enums", "max_items": typ == "enums",
-	}
-	for name, ok := range beside {
-		if _, has := m[name]; has && !ok {
-			return false
-		}
-	}
-	if f, has := m["format"]; has && !OneOf(f, formats) {
-		return false
-	}
-	least, most := map[string]float64{}, map[string]float64{}
-	for _, pair := range [][2]string{{"minimum", "maximum"}, {"min_length", "max_length"}, {"min_items", "max_items"}} {
-		for i, name := range pair {
-			raw, has := m[name]
-			if !has {
-				continue
-			}
-			var n float64
-			if !isNumber(raw) || json.Unmarshal(raw, &n) != nil {
-				return false
-			}
-			if i == 0 {
-				least[pair[0]] = n
-			} else {
-				most[pair[0]] = n
-			}
-		}
-		l, hasL := least[pair[0]]
-		h, hasH := most[pair[0]]
-		if hasL && hasH && l > h {
-			return false
-		}
-	}
-	return true
 }
 
 func idNameOK(raw json.RawMessage) bool {

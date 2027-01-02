@@ -131,11 +131,17 @@ impl ChatBridge for Platforms {
 
     /// A line for each: a chat, an id and what was written there, or an id
     /// alone of what did not reach anyone. One that is `lost` never will, and
-    /// one that is `there` did.
+    /// one that is `there` did. What was written `at` a time says that first.
     fn parse_push(&self, raw: &RawPush) -> Result<Vec<Pushed>, BridgeError> {
         let text = std::str::from_utf8(&raw.body).map_err(|_| BridgeError::Malformed)?;
         let read = |line: &str| match line.splitn(3, ' ').collect::<Vec<_>>()[..] {
-            [chat, message, body] => Pushed::Said(wrote(chat, message, body)),
+            ["at", at, said] => match said.splitn(3, ' ').collect::<Vec<_>>()[..] {
+                [chat, message, body] => {
+                    Pushed::Said(wrote(chat, message, body), at.parse().unwrap())
+                }
+                _ => panic!("{said}"),
+            },
+            [chat, message, body] => Pushed::Said(wrote(chat, message, body), u64::MAX),
             ["there", message] => Pushed::Arrived(message.to_owned()),
             ["lost", message] => Pushed::Refused(message.to_owned()),
             _ => Pushed::Undelivered(line.to_owned()),
@@ -680,7 +686,6 @@ async fn given_back(chats: &Chats, channel: StandingId) {
 /// and though it was paused in between, and a stop stops what goes on there.
 #[tokio::test]
 async fn a_message_that_comes_again_takes_a_chat_back_to_no_earlier_day() {
-    const TOMORROW: &str = "thr_01a0a514-a25b-770b-b745-a62792bb8798";
     const DAY: u64 = 24 * 60 * 60 * 1_000;
     let mut chats = Chats::new().await;
     let channel = chats.paired().await;
@@ -717,6 +722,9 @@ async fn a_message_that_comes_again_takes_a_chat_back_to_no_earlier_day() {
     assert_eq!(stopped.last().unwrap(), crate::support::THREAD);
 }
 
+/// The thread of the day after the one of `THREAD`.
+const TOMORROW: &str = "thr_01a0a514-a25b-770b-b745-a62792bb8798";
+
 #[tokio::test]
 async fn a_stop_is_a_stop_and_no_message() {
     let mut chats = Chats::new().await;
@@ -725,13 +733,35 @@ async fn a_stop_is_a_stop_and_no_message() {
     // Before anything was written there, and when nothing is going on.
     assert_eq!(chats.writes("77", "/stop").await, Ok(()));
     assert_eq!(chats.hears().await.1, nothing);
+    let before = chats.place;
     assert_eq!(chats.writes("77", "Hi").await, Ok(()));
     assert_eq!(chats.writes("77", " /stop ").await, Ok(()));
     assert_eq!(chats.hears().await.1, nothing);
+    // Each comes again once something goes on: that is none it was for.
+    let idle = chats.place;
+    let stopped = chats.house.thread.stopped.lock().unwrap().len();
     chats.house.thread.turn("working");
+    for (stop, body) in [(before, "/stop"), (idle, " /stop ")] {
+        assert_eq!(chats.delivered("77", stop, body).await, Ok(()));
+        chats.hears_nothing().await;
+    }
+    assert_eq!(chats.house.thread.stopped.lock().unwrap().len(), stopped);
     assert_eq!(chats.writes("77", "/stop").await, Ok(()));
     assert_eq!(chats.hears().await.1, "Stopped.");
     assert_eq!(chats.sent(), ["Hi"]);
+    // So does one that stopped something.
+    let stop = chats.place;
+    let stopped = chats.house.thread.stopped.lock().unwrap().len();
+    chats.house.thread.turn("working");
+    assert_eq!(chats.delivered("77", stop, "/stop").await, Ok(()));
+    chats.hears_nothing().await;
+    // Nor is anything of it said once the chat is in another thread.
+    *chats.house.thread.today.lock().unwrap() = TOMORROW;
+    assert_eq!(chats.writes("77", "Still up").await, Ok(()));
+    chats.house.thread.turn("working");
+    assert_eq!(chats.delivered("77", stop, "/stop").await, Ok(()));
+    chats.hears_nothing().await;
+    assert_eq!(chats.house.thread.stopped.lock().unwrap().len(), stopped);
 }
 
 #[tokio::test]

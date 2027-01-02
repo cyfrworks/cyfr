@@ -1423,6 +1423,17 @@ pub async fn follow_all(sanctum: &Sanctum) {
     followed.expect("the accounts are looked for");
 }
 
+/// The accounts of those the home follows by now, in the order of their ids.
+pub async fn followed(sanctum: &Sanctum) -> Vec<String> {
+    let core = sanctum.core.clone();
+    let here = sanctum.core.store.read(move |tx| {
+        let here = core.rows(tx).people_here(tx.now().0);
+        here.map_err(Refusal::from)
+    });
+    let here = here.await.expect("the people are looked for").into_iter();
+    here.map(|person| person.account).collect()
+}
+
 /// Has `person` be someone the home follows from here on: theirs is a
 /// session that goes on, opened as no door opens one.
 pub async fn comes(sanctum: &Sanctum, person: PersonId) {

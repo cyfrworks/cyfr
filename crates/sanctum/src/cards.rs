@@ -325,9 +325,6 @@ prima::lengths_only! {
     Fact { label, value }
 }
 
-/// The most bytes of the path of a file or a folder of a person's, with the slash
-/// that a folder's ends in. A card shows any of them whole.
-pub const MAX_PATH_BYTES: usize = 1_024;
 /// The most facts a list of names is shown in, beside how many they are.
 const NAME_PIECES: usize = 3;
 

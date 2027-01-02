@@ -99,7 +99,7 @@ func TestAnEndWhileAProgramWaitsIsNoCrash(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { r.clock.Advance(ms(lb.CrashWindowMs)) }() // lets an open that is held go
-			for n := 1; n <= lb.MaxCrashes+1; n++ {
+			for n := 1; n <= len(lb.RestartBackoffMs)+1; n++ {
 				opened := answerWithin(t, r.async(func() backendstest.Answer { return r.openOf(t, o, n, nil) }), "an open after ends while waiting")
 				if opened.Status != 200 {
 					t.Fatalf("open %d: %s", n, opened.Raw)

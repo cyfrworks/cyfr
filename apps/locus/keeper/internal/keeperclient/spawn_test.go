@@ -435,8 +435,8 @@ func TestAFaultFollowsTheExitHeldForTheConnection(t *testing.T) {
 	}
 }
 
-// A spawn whose argv or environment is not UTF-8 text is refused unsent, as
-// Prima refuses it, never sent with its bytes replaced.
+// A spawn whose argv or environment is not UTF-8 text is refused unsent,
+// never sent with its bytes replaced.
 func TestASpawnWhoseTextIsNoUTF8IsRefusedUnsent(t *testing.T) {
 	c, p, _ := newPeer(t)
 	for _, req := range []protocol.Request{
@@ -479,7 +479,7 @@ func TestARequestPastTheLineBoundIsRefusedUnsentAndMarkupIsWrittenAsIs(t *testin
 	}
 }
 
-// Opus3's: a spawn whose request the keeper's reader accepts but whose line
+// A spawn whose request the keeper's reader accepts but whose line
 // encoding/json writes past the keeper's bound is either refused before it
 // is sent or answered; it never waits on a reply that will not come.
 func TestASpawnOfMuchMarkupIsNeverLeftUnanswered(t *testing.T) {

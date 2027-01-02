@@ -7,12 +7,15 @@
 //! and cursors.
 
 use arca::WallTime;
-use prima::{Activation, CardId, GateRejection, OpName, Seq, SessionId};
+use prima::{
+    Activation, CardId, Class, GateRejection, OpName, Reason, Refusal, Seq, SessionId, Stage,
+};
 use sanctum::{Outcome, RawCall, Session};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+use crate::socket::MAX_SYNC_FRAME_BYTES;
 use crate::{Release, kernel};
 
 /// The one version of this protocol.
@@ -20,7 +23,7 @@ pub const VERSION: u64 = 1;
 
 /// The bounds either end counts on, as the wire names them.
 pub const LIMITS: [(&str, u64); 9] = [
-    ("frame_bytes", crate::socket::MAX_SYNC_FRAME_BYTES as u64),
+    ("frame_bytes", MAX_SYNC_FRAME_BYTES as u64),
     ("streams", kernel::MAX_STREAMS as u64),
     ("calls", kernel::MAX_CALLS as u64),
     ("sockets", kernel::MAX_SOCKETS as u64),
@@ -30,6 +33,13 @@ pub const LIMITS: [(&str, u64); 9] = [
     ("ping_ms", kernel::PING_EVERY.as_millis() as u64),
     ("unanswered_pings", kernel::MAX_UNANSWERED as u64),
 ];
+
+const TOO_LARGE: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("answer_too_large"),
+    "The answer is too long to be sent.",
+)
+.at(Stage::Surface);
 
 /// Why a stream is over: there is no more of it, what follows its reader's
 /// place is sent again no more, it did not open, the right it was read by
@@ -344,8 +354,13 @@ impl Ready {
 }
 
 impl Ret {
+    /// It in one frame: an answer that none holds is refused.
     pub fn write(&self) -> String {
-        written(self)
+        let whole = written(self);
+        if whole.len() <= MAX_SYNC_FRAME_BYTES {
+            return whole;
+        }
+        written(&Self::of(self.id, Err(TOO_LARGE.into())))
     }
 }
 
@@ -382,6 +397,25 @@ mod tests {
             assert_eq!(raw.idem.as_deref(), case["idem"].as_str());
             let card = raw.confirmation.map(|card| card.to_string());
             assert_eq!(card.as_deref(), case["confirmation"].as_str());
+        }
+    }
+
+    /// The longest that fits goes out as it is, and one byte more as a refusal:
+    /// an app takes a longer frame for a broken connection.
+    #[test]
+    fn an_answer_that_no_frame_holds_is_refused_in_one() {
+        let around = r#"{"t":"ret","id":7,"ok":""}"#.len();
+        for (letters, fits) in [
+            (MAX_SYNC_FRAME_BYTES - around, true),
+            (MAX_SYNC_FRAME_BYTES - around + 1, false),
+        ] {
+            let answer = to_raw_value(&"a".repeat(letters)).unwrap();
+            let frame = Ret::of(7, Ok(answer.into())).write();
+            assert!(frame.len() <= MAX_SYNC_FRAME_BYTES);
+            let read: serde_json::Value = serde_json::from_str(&frame).unwrap();
+            assert_eq!((&read["id"], read["ok"].is_string()), (&7.into(), fits));
+            let reason = read["refusal"]["reason"].as_str();
+            assert_eq!(reason, (!fits).then_some("answer_too_large"));
         }
     }
 

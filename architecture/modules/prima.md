@@ -245,14 +245,16 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | `websocket` | By the feature of its name. The client's half of a WebSocket, as bytes: a home's to a chat platform, and the native host's to a home | — |
 | `canvas` | `Pointing` and the shapes inside it (§3.5) | `canvas_pointing.json` (shape and bounds; [Canvas](canvas.md) reads the outcomes) |
 | `link` | The link's text, `cyfr-link-control/v1`, and the name a home's lasting key gives it | `link.json` |
-| `entry` | `EntryRef`, version ordering, and path safety | `entry_refs.json` |
+| `entry` | `EntryRef`, version ordering, path safety, and how long a function's name is | `entry_refs.json` |
+| `file` | What a person's files may be called: as they are stored, as a run reaches them, and as a manifest names them | — |
+| `answer` | How much one answer holds: 31 KiB to a turn, inside the 32 KiB it keeps of a result, and 240 KiB to anybody else, inside one `/sync` frame. A list ends early, with `next`, before it passes that, and has one item at the least. What is still longer than a turn keeps is told it in short: whatever is long in a row or a head, a text, a list or an object, is left out and named with its size (`left_out`), and where the next page or piece begins stays | — |
 | `model` | Chat grammar between Aqua and a model reagent | `model_chat.json` |
 | `mask` | Masked forms of a secret and streaming matcher | `locus_backends.json` (masking sections) |
 | `chat` | `ChatBridge`, `Inbound`, and `Outbound` shared by bridges and the gateway ([emissary.md](emissary.md) §4) | — |
 | `ingress` | `Ingress` and `AcceptedIngress` ([cyfr-host.md](cyfr-host.md) §4.5) | — |
 | `task` | `Tasks` for spawning work without depending on `cyfrd` ([cyfr-host.md](cyfr-host.md) §4.3); `BoxFuture` for async `dyn` ports | — |
 | `picture` | Which kind a PNG, JPEG, or WebP is and how large, by its header | — |
-| `piece` | The pieces that what is longer than one answer is handed out in | — |
+| `piece` | The pieces that what is longer than one answer is handed out in, each measured as it is written out. One of a file, a log or a result fits a turn, whoever reads it | — |
 | `words` | What somebody wrote, as it is shown beside words of the home's; counts, values, and times in words | `names.json` |
 | `limits` | How much may be held at once, and how deep calls may nest (§3.4) | — |
 | `flow` | `wider(read_scopes, shared_thread, seats)`: set arithmetic computing which sources some thread participant cannot open. `sanctum::Flow::clear` applies it in the committing transaction of what a turn writes ([sanctum.md](sanctum.md) §4.11) | — |

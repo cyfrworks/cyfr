@@ -8,28 +8,29 @@
 //! 0 when its control channel ends with nothing running, 1 when it ends
 //! otherwise (after an `exit` frame where it has one to write), 69 when its
 //! system-call filter cannot be installed or its engine cannot be built,
-//! and 78 when its environment is refused or names a channel it was not
-//! given or cannot connect to. A panic aborts it (`cyfr_runner::end_on_panic`),
-//! and its keeper reports the exit.
+//! and 78 when its environment is refused or a channel it takes is not
+//! open. A panic aborts it (`cyfr_runner::end_on_panic`), and its keeper
+//! reports the exit.
 //!
-//! Its control channel is descriptor 3, or standard input and output when
-//! `RUNTIME_CONTROL_FD` is 0; its relay is descriptor 4, or the unix socket
-//! `RUNTIME_RELAY_SOCKET` names, which it connects to at once: a socket it
-//! cannot connect to ends it with 78, as a descriptor that is not open
-//! does. Both channels are held before its system-call filter
-//! (`cyfr_runner::filter`) is installed, which allows neither `socket` nor
-//! `connect`, and before its engine is made, while no other thread exists. The loop runs on a thread of `STACK_BYTES`, the stack the
-//! JSON reader needs at its deepest (`cyfr_runner::wire`), and so does each
-//! worker.
+//! Its control channel is the socket on descriptor 3 and its relay the one
+//! on descriptor 4, as its keeper hands them. Both are held before its
+//! system-call filter (`cyfr_runner::filter`) is installed and before its
+//! engine is made, while no other thread exists. The loop runs on a thread
+//! of `STACK_BYTES`, the stack the JSON reader needs at its deepest
+//! (`cyfr_runner::wire`), and so does each worker.
 
-use std::os::fd::{FromRawFd as _, OwnedFd};
+use std::os::fd::{FromRawFd as _, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
 
-use cyfr_runner::control::{Environment, Lines, Relay, Writer};
+use cyfr_runner::control::{Environment, Lines, Writer};
 use cyfr_runner::engine::Engine;
 use cyfr_runner::subtree::serve;
 use cyfr_runner::wire::STACK_BYTES;
+
+/// The descriptor of the control channel, and of the relay.
+const CONTROL_FD: RawFd = 3;
+const RELAY_FD: RawFd = 4;
 
 fn main() -> ExitCode {
     cyfr_runner::end_on_panic();
@@ -40,42 +41,13 @@ fn main() -> ExitCode {
             return ExitCode::from(78);
         }
     };
-    // Each descriptor is adopted once: one named for both channels is no
-    // pair the keeper hands, and is refused before either is adopted.
-    if environment.relay == Relay::Fd(environment.control_fd) {
-        cyfr_runner::log_line!(
-            "cyfr-runner: the control descriptor {} is the relay's",
-            environment.control_fd
-        );
+    let Some(control) = adopt(CONTROL_FD) else {
+        cyfr_runner::log_line!("cyfr-runner: the control descriptor {CONTROL_FD} is not open");
         return ExitCode::from(78);
-    }
-    let control = match environment.control_fd {
-        0 => None,
-        fd => match adopt(fd) {
-            Some(stream) => Some(stream),
-            None => {
-                cyfr_runner::log_line!("cyfr-runner: the control descriptor {fd} is not open");
-                return ExitCode::from(78);
-            }
-        },
     };
-    let relay = match &environment.relay {
-        Relay::Fd(fd) => match adopt(*fd) {
-            Some(stream) => Some(stream),
-            None => {
-                cyfr_runner::log_line!("cyfr-runner: the relay descriptor {fd} is not open");
-                return ExitCode::from(78);
-            }
-        },
-        Relay::Socket(path) => match UnixStream::connect(path) {
-            Ok(stream) => Some(stream),
-            Err(error) => {
-                cyfr_runner::log_line!(
-                    "cyfr-runner: the relay socket {path} cannot be connected: {error}"
-                );
-                return ExitCode::from(78);
-            }
-        },
+    let Some(relay) = adopt(RELAY_FD) else {
+        cyfr_runner::log_line!("cyfr-runner: the relay descriptor {RELAY_FD} is not open");
+        return ExitCode::from(78);
     };
     // From here every call the runner makes, on every thread it starts, is
     // one its list allows (`cyfr_runner::filter`); a runner that cannot
@@ -106,8 +78,8 @@ fn main() -> ExitCode {
 fn run(
     environment: Environment,
     engine: std::sync::Arc<Engine>,
-    control: Option<UnixStream>,
-    relay: Option<UnixStream>,
+    control: UnixStream,
+    relay: UnixStream,
 ) -> u8 {
     // As many workers as the runner's processors (`available_parallelism`
     // reads its quota), so a reagent's children need not wait for each
@@ -136,39 +108,17 @@ fn run(
     // loop (`cyfr_runner::subtree::serve`); its reagent's work on the
     // workers.
     let status = runtime.block_on(async move {
-        let relay_at = match relay {
-            Some(stream) => match nonblocking(stream) {
-                Some(stream) => Some(stream),
-                None => return 78,
-            },
-            None => None,
+        let (Some(control), Some(relay)) = (nonblocking(control), nonblocking(relay)) else {
+            return 78;
         };
-        match control {
-            None => {
-                let control = Writer::start(tokio::io::stdout());
-                serve(
-                    environment,
-                    engine,
-                    Lines::new(tokio::io::stdin()),
-                    control,
-                    relay_at,
-                )
-                .await
-            }
-            Some(stream) => {
-                let Some(stream) = nonblocking(stream) else {
-                    return 78;
-                };
-                let (reader, writer) = stream.into_split();
-                let control = Writer::start(writer);
-                serve(environment, engine, Lines::new(reader), control, relay_at).await
-            }
-        }
+        let (reader, writer) = control.into_split();
+        let control = Writer::start(writer);
+        serve(environment, engine, Lines::new(reader), control, relay).await
     });
-    // A blocking stdin read may never finish. `shutdown_background()`
-    // calls `pthread_detach` on exiting workers, which can race on glibc
-    // 2.39 and 2.41 (BZ #19951). Forgetting the runtime skips detach and
-    // lets the process exit immediately with its status.
+    // The process ends here, so the runtime is not shut down: dropped, it
+    // would wait for its workers, and `shutdown_background()` calls
+    // `pthread_detach` on exiting ones, which can race on glibc 2.39 and 2.41
+    // (BZ #19951).
     std::mem::forget(runtime);
     status
 }
@@ -179,25 +129,18 @@ fn nonblocking(stream: UnixStream) -> Option<tokio::net::UnixStream> {
 }
 
 /// The stream on descriptor `fd`, when one is open there.
-fn adopt(fd: u32) -> Option<UnixStream> {
-    let raw = i32::try_from(fd).ok()?;
-    // A descriptor below 3 is standard input, output or error, never a
-    // channel; one that is not open has no entry here.
-    if raw < 3 || std::fs::symlink_metadata(format!("/proc/self/fd/{raw}")).is_err() {
-        return None;
-    }
-    // SAFETY: the descriptor is open (above), and was given to this
-    // process by the keeper that started it (descriptors 3 and 4, its
-    // socketpairs' ends) or, for the control channel, named by the
-    // environment it set. Nothing else in the process names it: `main`
-    // adopts the control descriptor and the relay's once each, before any
-    // other thread or file is opened, and refuses a control descriptor
-    // equal to the relay's before adopting either, so the `OwnedFd` is its
-    // one owner and closes it once.
+fn adopt(fd: RawFd) -> Option<UnixStream> {
+    // One that is not open has no entry here.
+    std::fs::symlink_metadata(format!("/proc/self/fd/{fd}")).ok()?;
+    // SAFETY: the descriptor is open (above), and was given to this process
+    // by the keeper that started it. Nothing else in the process names it:
+    // `main` adopts descriptors 3 and 4 once each, before any other thread
+    // or file is opened, so the `OwnedFd` is its one owner and closes it
+    // once.
     #[expect(
         unsafe_code,
         reason = "nothing safe adopts an inherited descriptor: the one place this crate does"
     )]
-    let owned = unsafe { OwnedFd::from_raw_fd(raw) };
+    let owned = unsafe { OwnedFd::from_raw_fd(fd) };
     Some(UnixStream::from(owned))
 }

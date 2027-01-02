@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use prima::answer::{MAX_RESULT_BYTES, begins, told};
 use prima::json::{self, Document, Value};
 use prima::{
     CardId, Class, MessageId, Reason, Refusal, ScopeSet, SharedThreadId, ThreadId, ThreadRef,
@@ -133,17 +134,23 @@ pub enum ToolOutcome {
     Uncertain,
 }
 
-/// The most bytes of one result that a turn keeps and its brain is told.
-pub const MAX_RESULT_BYTES: usize = 32 * 1024;
+/// What the beginning of a result ends with.
+const CUT: &str = " [cut: the rest was too long]";
 
 impl ToolOutcome {
+    /// What an operation of CYFR's answered, as `prima::answer::told` has it.
+    pub fn answered(answer: Value) -> Self {
+        Self::of(told(answer))
+    }
+
     /// What was answered. One past `MAX_RESULT_BYTES` is its beginning, as a
     /// text that says so.
     pub fn of(answer: Value) -> Self {
         let mut text = json::write(&answer);
         if text.len() > MAX_RESULT_BYTES {
-            text.truncate(text.floor_char_boundary(MAX_RESULT_BYTES));
-            text = json::write(&Value::Text(text + " [cut: the rest was too long]"));
+            // Within the quotes around it.
+            let kept = begins(&text, MAX_RESULT_BYTES - CUT.len() - 2);
+            text = json::write(&Value::Text(format!("{kept}{CUT}")));
         }
         // What was just written reads.
         Document::parse(&text).map_or(Self::Uncertain, Self::Done)

@@ -3,8 +3,8 @@
 
 # A runner's log line is written by `cyfr_runner::log_line!`, which ignores
 # a failed write: `eprintln!` panics when standard error is closed (its
-# service has died), and a panic aborts the runner. Standard output is the
-# control channel when RUNTIME_CONTROL_FD is 0, so nothing prints to it.
+# service has died), and a panic aborts the runner. Nothing reads its
+# standard output, so nothing prints to it.
 # The tests' own diagnostics allow `eprintln!` where they use it.
 #
 # The workspace's rule against starting work nobody supervises
@@ -13,6 +13,6 @@
 disallowed-macros = [
     { path = "std::eprintln", reason = "a failed write panics; use cyfr_runner::log_line!" },
     { path = "std::eprint", reason = "a failed write panics; use cyfr_runner::log_line!" },
-    { path = "std::println", reason = "standard output may be the control channel" },
-    { path = "std::print", reason = "standard output may be the control channel" },
+    { path = "std::println", reason = "nobody reads standard output; use cyfr_runner::log_line!" },
+    { path = "std::print", reason = "nobody reads standard output; use cyfr_runner::log_line!" },
 ]

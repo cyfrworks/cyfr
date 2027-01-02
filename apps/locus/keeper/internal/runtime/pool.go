@@ -52,9 +52,6 @@ type PoolOptions struct {
 	// does (PoolEvent), in the order the pool decided them; it must not
 	// block or panic: a mailbox's Put.
 	Owner func(PoolEvent)
-	// Events takes each operator event a runner forwards, with the opening
-	// that started what it is of; it must not block or panic.
-	Events func(*Opening, runnerwire.Event)
 	// WatchdogGrace is each handle's watch's grace.
 	WatchdogGrace time.Duration
 	// IdleTTL is how long a runner kept idle for its athanor stays
@@ -1145,7 +1142,7 @@ func (s *poolState) refill() {
 func (s *poolState) spawn() *pooled {
 	o := HandleOptions{
 		ID: newRunnerID(), ServiceID: s.o.ServiceID, Boot: s.o.Boot, Keeper: s.o.Keeper,
-		Command: s.o.Command, Owner: s.put, Events: s.o.Events, Shared: s.o.Shared,
+		Command: s.o.Command, Owner: s.put, Shared: s.o.Shared,
 		WatchdogGrace: s.o.WatchdogGrace, Log: s.o.Log,
 	}
 	if s.o.handle != nil {
@@ -1156,13 +1153,12 @@ func (s *poolState) spawn() *pooled {
 	return r
 }
 
-// newRunnerID is a runner's id, as Prima.UUID7.generate_id("runner") makes
-// one: "runner_" and a UUID of version 7, its first 48 bits the Unix
-// milliseconds and the rest random.
+// newRunnerID is a runner's id: "runner_" and a UUID of version 7, its first
+// 48 bits the Unix milliseconds and the rest random.
 func newRunnerID() string { return newID("runner") }
 
-// newID is a fresh id of prefix: the prefix, an underscore and a UUID
-// version 7 (Prima.UUID7.generate_id/1).
+// newID is a fresh id of prefix: the prefix, an underscore and a UUID version
+// 7.
 func newID(prefix string) string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {

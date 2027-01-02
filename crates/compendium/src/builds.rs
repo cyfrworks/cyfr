@@ -698,8 +698,7 @@ impl Builds {
             move |tx| {
                 let rows = tx.athanor(&op.enter(tx)?);
                 let (libraries, makers, mut drew_on) = libraries(&core, &rows, &op, &named)?;
-                let tree = sources::needed(&rows, &entry)?;
-                has_read(&op, &tree.drew_on);
+                let tree = core.source_for(&op, &rows, &entry)?;
                 drew_on.absorb(&tree.drew_on);
                 let others = rows::forked_from(&rows, &entry)?;
                 Ok::<_, Refusal>((tree, (libraries, makers, others), drew_on))

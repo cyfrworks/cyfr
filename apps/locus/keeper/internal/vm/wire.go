@@ -129,6 +129,13 @@ const (
 	// command line, NetArg=<inner>,<gateway>, which its first process sets
 	// its card to (guard.GuestLink).
 	NetArg = "cyfr.net"
+	// PrivateArg names, on the same command line, the private hosts the
+	// operator named, as the host's guard resolved them: IPv4 addresses and
+	// CIDRs, a comma between two. The guest's guard passes what its spaces
+	// ask of them on, and the host's judges it. MaxPrivateBytes bounds them,
+	// well inside what a kernel's command line may be (2,048 bytes).
+	PrivateArg      = "cyfr.private"
+	MaxPrivateBytes = 1024
 	// MemoryArg names the most memory a person's VM may have, in MiB, on
 	// the same command line, which its boot's own does not say.
 	MemoryArg = "cyfr.memory"
@@ -280,15 +287,15 @@ func ParseHello(line []byte) (Hello, error) {
 // device itself (root=/dev/vda ro) and pci=off.
 //   - page_reporting.page_reporting_order=0: the balloon's free-page
 //     reporting reports free blocks of every size, so what a finished
-//     session freed goes back to the host while the guest runs (P12: 82.5%
+//     session freed goes back to the host while the guest runs (82.5%
 //     within 60 s); the kernel's own order reports only 2 MiB blocks, and
-//     a session's memory is freed in smaller pieces (P12: 0.1%). It returns
+//     a session's memory is freed in smaller pieces (0.1%). It returns
 //     only freed pages: the page cache the guest's first process drops each
 //     second (cmd/cyfr-guest's giveBackCache) comes back so, 1.2 GB of it
 //     within 13 s.
 //   - i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd: no probe of a
 //     legacy keyboard controller's extra ports, about 450 ms of a boot
-//     (P12: ready in 0.67 s against 1.12). The controller itself stays:
+//     (ready in 0.67 s against 1.12). The controller itself stays:
 //     reboot=k resets the machine through it, which is how Firecracker
 //     learns the guest has ended.
 //   - lsm=landlock,yama: no SELinux or AppArmor label in the guest. The

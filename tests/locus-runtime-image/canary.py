@@ -365,7 +365,7 @@ def run_guest(stack, plane, reflector, athanor, attached_value, disclosed_value=
     planted = list((plants or {}).values())
     needles = [value.encode() for value in (attached_value, disclosed_value, *planted) if value] + [marker.encode()]
     try:
-        expect(stack.start(attempt)[1] == {"v": 5, "ok": True}, f"{athanor}: the canary's run starts")
+        expect(stack.start(attempt)[1] == {"v": 6, "ok": True}, f"{athanor}: the canary's run starts")
         runner = memory.attached_runner(stack, plane, attempt)
         complete = plane.wait_seen("complete", execution_id, BOOT_S)[0]
         service_pid = stack.service_pid()
@@ -378,7 +378,7 @@ def run_guest(stack, plane, reflector, athanor, attached_value, disclosed_value=
         finally:
             if plants:
                 plant(stack, HOME_UNPLANT, runner["home"], plants)
-        expect(stack.kill(execution_id)[1] == {"v": 5, "ok": True},
+        expect(stack.kill(execution_id)[1] == {"v": 6, "ok": True},
                f"{athanor}: with every dump read, the attempt is killed while its close is held")
         exits = runners.exit_reports(plane, attempt, 15)
         runners.wait_gone(stack, runner, stack.release_grace_ms / 1000 + 10, "the canary runner's process to be gone")
@@ -416,9 +416,8 @@ def reflected(fetched):
 
 
 def sent(plane, execution_id):
-    """Everything the runner or the service sent the control plane for the attempt: its calls and reports by its
-    execution, and every batch of operator events, which names none."""
-    return plane.seen(None, execution_id) + plane.seen("report_events")
+    """Everything the runner or the service sent the control plane for the attempt: its calls and its report."""
+    return plane.seen(None, execution_id)
 
 
 def plant_values():

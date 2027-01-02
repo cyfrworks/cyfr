@@ -19,9 +19,11 @@
 # a person's session carried before it was `:session`, as the atom and
 # as the words (cosign's keyless OIDC issuer is another thing, and
 # neither pattern reads it); and the words that asked a person to
-# create an account, since what a person gets is their @name. Other
-# retired module and function names are not listed: a call to one fails
-# to compile.
+# create an account, since what a person gets is their @name; and the
+# modules of CYFR's Elixir version by the name of the one that wires were
+# explained by (`Prima.` and a capital: the crate's own are `prima::`), since
+# no compiler reads a comment. Other retired module and function names are
+# not listed: a call to one fails to compile.
 # Each name is matched as a word or inside an identifier, never inside
 # an English word that merely contains its letters; the free words
 # "org" and "project" are not gated (OCI annotations, Go module paths
@@ -52,8 +54,10 @@ paths='apps wit scripts tests .github Caddyfile docker-compose.yml Dockerfile Do
 # Codex's own words for its questions, as its approval screen words each
 # request and choice, are held in one file of its driver's and shown to the
 # person exactly as Codex has them; nothing of CYFR's wording is in it.
+# The WIT of shipped reagents, which the stand-ins' crates and a vector have
+# as it was shipped, names the grammar of its events by such a module.
 # This script spells every pattern it refuses.
-excl=':(exclude)**/node_modules/** :(exclude)**/package-lock.json :(exclude)**/priv/static/** :(exclude)tests/locus-backends-image/fake-claude.mjs :(exclude)tests/locus-backends-image/fake-acp.mjs :(exclude)apps/locus/keeper/cmd/cyfr-acp/antigravity_words.go :(exclude)apps/locus/keeper/cmd/cyfr-codex/codex_words.go :(exclude)scripts/ci/vocabulary.sh'
+excl=':(exclude)**/node_modules/** :(exclude)**/package-lock.json :(exclude)**/priv/static/** :(exclude)tests/locus-backends-image/fake-claude.mjs :(exclude)tests/locus-backends-image/fake-acp.mjs :(exclude)apps/locus/keeper/cmd/cyfr-acp/antigravity_words.go :(exclude)apps/locus/keeper/cmd/cyfr-codex/codex_words.go :(exclude)tests/wasm/*/wit/chat.wit :(exclude)scripts/ci/vocabulary.sh'
 fail=0
 # A path the list names that is gone, or a pattern git grep cannot
 # read (exit 2 or more), fails: either would end that part of the
@@ -126,6 +130,7 @@ for p in \
   ':"oidc"|:oidc([^A-Za-z0-9_?!]|$)' \
   '\b[Oo][Ii][Dd][Cc] [Ss][Ee][Ss][Ss][Ii][Oo][Nn][Ss]?\b' \
   '\b[Cc]reat(e|ing) (an|your) account\b' \
+  '\bPrima\.[A-Z]' \
   ; do
   status=0
   hits="$(git grep -In "$regex" "$p" -- $paths $excl)" || status=$?

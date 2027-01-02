@@ -294,6 +294,7 @@ fn how_far_a_bot_was_read_and_what_a_chat_was_told_is_the_homes_own_to_keep() {
         "emissary_bridge_cursors",
         "emissary_bridge_owed",
         "emissary_bridge_sent",
+        "emissary_idle_stops",
     ];
     assert_eq!(held, expected.map(|name| (name, TableScope::Home)));
 }
@@ -574,10 +575,10 @@ fn a_folder(of: &str) -> Folder {
 }
 
 /// The home in `folder`, opened as far as its rows, and all that the rest of it
-/// is opened with: the release in `seed` among it.
+/// is opened with: the release in `seed` among it, where it has one.
 fn opening(
     folder: &Folder,
-    seed: &std::path::Path,
+    seed: Option<&std::path::Path>,
 ) -> (LeaseKeeper, Opened, Description, Prepared) {
     let opening = opening_in(&folder.0, None, DOMAINS, &clock()).unwrap();
     let hello = Answer::Hello {
@@ -598,7 +599,9 @@ fn opening(
         patience: Patience::begins(),
     };
     let mut told = crate::description::tests::least();
-    told["seed"] = seed.to_str().into();
+    if let Some(seed) = seed {
+        told["seed"] = seed.to_str().into();
+    }
     let mut description = crate::description::tests::described(&told).ok().unwrap();
     let prepared = Prepared::of(&mut description).unwrap_or_else(|why| panic!("{why}"));
     (opening.lease, opened, description, prepared)
@@ -607,6 +610,13 @@ fn opening(
 /// Opens the home in `folder` with the release in `seed`, and closes it. It
 /// answers how that went, and what had begun of it.
 async fn opens(folder: &Folder, seed: &std::path::Path) -> (Result<(), Stop>, Vec<String>) {
+    opens_with(folder, Some(seed)).await
+}
+
+async fn opens_with(
+    folder: &Folder,
+    seed: Option<&std::path::Path>,
+) -> (Result<(), Stop>, Vec<String>) {
     let (lease, opened, description, prepared) = opening(folder, seed);
     let store = opened.store.clone();
     let root = Scope::root(tokio::runtime::Handle::current());
@@ -706,6 +716,20 @@ async fn a_home_opens_once_every_athanor_has_its_release_and_not_with_one_that_c
     }
     // As it was shipped, it opens again.
     assert_eq!(opens(&folder, &shipped).await.0, Ok(()));
+}
+
+/// Without a release nobody is left owed one, so that the home comes to rest.
+/// The first opening that has one brings it to them all.
+#[tokio::test]
+async fn a_home_of_no_release_is_owed_nothing_and_follows_the_first_it_is_given() {
+    let (folder, seed) = (a_folder("bare"), a_folder("bare-seed"));
+    peopled(&folder).await;
+    assert_eq!(opens_with(&folder, None).await.0, Ok(()));
+    let held = ["compendium_versions", "aqua_crew"];
+    assert_eq!(held.map(|of| rows(&folder, of)), [0, 0]);
+    assert_eq!(opens(&folder, &releases(&seed.0, &[])).await.0, Ok(()));
+    let versions = 2 * compendium::SHIPPED.len();
+    assert_eq!(held.map(|of| rows(&folder, of)), [versions, 4]);
 }
 
 /// Either consumer that gives up on an athanor ends the opening by its name
@@ -932,7 +956,7 @@ async fn a_scroll_there_is_no_room_for_waits_for_the_opening_that_has_some() {
     assert_eq!(rows(&folder, "compendium_versions"), versions(0));
 
     // Each opening says that it is short, and of whom: of nothing told.
-    let (lease, opened, _, prepared) = opening(&folder, &shipped);
+    let (lease, opened, _, prepared) = opening(&folder, Some(&shipped));
     let root = Scope::root(tokio::runtime::Handle::current());
     let base = Foundation::new(opened.store, opened.cap);
     let home = wiring::home(

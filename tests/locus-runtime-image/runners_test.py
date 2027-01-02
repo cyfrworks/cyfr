@@ -104,8 +104,7 @@ class Since(unittest.TestCase):
         self.assertEqual(runners.since(STACK, self.plane(
             {"t": 0, "op": "fetch_artifact", "refused": "bad_mac"}, own,
             {"t": 2, "op": "fetch_artifact", "execution_id": "exec_2"},
-            {"t": 2, "op": "fetch_artifact", "refused": "unsealable", "execution_id": "exec_2"},
-            {"t": 2, "op": "report_events", "report": {}}), "exec_1", 1), [own])
+            {"t": 2, "op": "fetch_artifact", "refused": "unsealable", "execution_id": "exec_2"}), "exec_1", 1), [own])
 
 class RunnerWorkers(unittest.TestCase):
     """A runner's workers counted from its threads' names, read here by sh from this process's own threads."""
@@ -140,7 +139,7 @@ class SpinnerSettlement(unittest.TestCase):
                          wait_for=mock.Mock(side_effect=lambda predicate, _timeout, _what: predicate()))
 
     def stack(self):
-        return mock.Mock(watchdog_grace_ms=100, release_grace_ms=100, start=mock.Mock(return_value=(200, {"v": 5, "ok": True})),
+        return mock.Mock(watchdog_grace_ms=100, release_grace_ms=100, start=mock.Mock(return_value=(200, {"v": 6, "ok": True})),
                          cpu_share=mock.Mock(side_effect=[1.0, 0.0]), attempts=mock.Mock(return_value=[]),
                          runners=mock.Mock(return_value={"busy": 0, "tainted": 0, "idle": 1}))
 

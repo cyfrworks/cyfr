@@ -38,11 +38,7 @@ pub(crate) const SPECS: [ConsumerSpec; 8] = [
 /// Starts every consumer, each as a task of its own name.
 pub(crate) fn start(engine: &Engine, shipped: Option<Arc<Shipped>>) {
     let sanctum = &engine.sanctum;
-    // A home that is given no release leaves every athanor that is made owed
-    // one: `aqua.fill` begins with the first it is given.
-    if let Some(shipped) = shipped {
-        sanctum.consumes(fill::Fill::new(sanctum, shipped));
-    }
+    sanctum.consumes(fill::Fill::new(sanctum, shipped));
     sanctum.consumes(wake::Wake(engine.clone()));
     sanctum.consumes(work::Work(engine.clone()));
     sanctum.consumes(card::Settled(engine.clone()));
@@ -61,13 +57,10 @@ pub(crate) async fn deliver(
 ) -> Result<arca::Delivery, arca::StoreError> {
     let (store, engine) = (engine.store().clone(), engine.clone());
     match name {
-        "aqua.fill" => match shipped {
-            Some(shipped) => {
-                let fill = fill::Fill::new(&engine.sanctum, shipped);
-                store.deliver(&Arc::new(fill)).await
-            }
-            None => Ok(arca::Delivery::Idle),
-        },
+        "aqua.fill" => {
+            let fill = fill::Fill::new(&engine.sanctum, shipped);
+            store.deliver(&Arc::new(fill)).await
+        }
         "aqua.wake" => store.deliver(&Arc::new(wake::Wake(engine))).await,
         "aqua.work" => store.deliver(&Arc::new(work::Work(engine))).await,
         "aqua.card" => store.deliver(&Arc::new(card::Settled(engine))).await,

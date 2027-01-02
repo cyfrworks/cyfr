@@ -11,12 +11,11 @@ import (
 )
 
 // nonces are the nonces the session messages and closes of each owner
-// version of one home carried (Prima's text, "Nonces"): one seen at that
-// version within its window is replay, and a version holding lb.MaxNonces
-// live nonces refuses another nonce_cache_full, as does a home holding
-// maxHomeNonces over all its versions, which it may name as many of as it likes.
-// A version's nonces outlive its owner, since a close asks nothing of its
-// owner's standing.
+// version of one home carried: one seen at that version within its window is
+// replay, and a version holding lb.MaxNonces live nonces refuses another
+// nonce_cache_full, as does a home holding maxHomeNonces over all its versions,
+// which it may name as many of as it likes. A version's nonces outlive its
+// owner, since a close asks nothing of its owner's standing.
 //
 // One instant judges a request: the one it came at or, where one that came
 // later was judged before it, that one's. At it admit, under the nonces'

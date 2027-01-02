@@ -1451,7 +1451,7 @@ jobs:
       matrix:
         include:
           - of: its boot, disk and sessions
-            cases: machine_boots disk_and_boot boot_identity routes_and_names two_homes_in_vm shared_in_vm packs_in_vm scratch_in_vm vmm_killed folders_in_vm removal_in_vm
+            cases: machine_boots disk_and_boot boot_identity routes_and_names private_host_from_vm two_homes_in_vm shared_in_vm packs_in_vm scratch_in_vm vmm_killed folders_in_vm removal_in_vm
           - of: its memory and the pool
             cases: ledger_one_vm ledger_pressure cache_given_back memory_follows_need quiet_vm_gives_back two_write_at_once
           - of: its sleep

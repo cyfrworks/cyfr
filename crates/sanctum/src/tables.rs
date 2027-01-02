@@ -78,13 +78,28 @@ arca::domain! {
     }
 }
 
+/// Whether the home follows the account of the person `p` at `:now`: they are
+/// paused, or something here stands on it. Whoever is read, and told to the
+/// registry, is by this and by nothing else.
+macro_rules! followed {
+    () => {
+        "(p.paused <> 0 \
+         OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) \
+         OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state = 'admitted') \
+         OR EXISTS (SELECT 1 FROM sanctum_standings st JOIN sanctum_athanors a ON a.athanor_id = st.athanor_id WHERE a.person_id = p.person_id AND st.state = 'active') \
+         OR EXISTS (SELECT 1 FROM sanctum_shares sh JOIN sanctum_athanors a ON a.athanor_id = sh.athanor_id WHERE a.person_id = p.person_id AND sh.state = 'live') \
+         OR p.person_id IN (SELECT by_person FROM sanctum_door WHERE kind = 'invitation' AND expires_at > :now) \
+         OR p.administrator = 1 AND p.person_id IN (SELECT a.person_id FROM sanctum_vault_entries c JOIN sanctum_athanors a ON a.athanor_id = c.athanor_id WHERE c.kind = 'oauth_client' AND c.state = 'live'))"
+    };
+}
+
 arca::statements! { SanctumTables;
     PERSON = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after, unread FROM sanctum_people WHERE person_id = :person_id";
     PERSON_OF = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after, unread FROM sanctum_people WHERE account = :account";
     PEOPLE = query "SELECT count(*) AS count FROM sanctum_people";
     ADMINISTRATORS = query "SELECT count(*) AS count FROM sanctum_people WHERE administrator = 1 AND state = 'admitted' AND NOT (paused = 2 AND read_at = 0)";
-    PEOPLE_AFTER = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after, unread FROM sanctum_people WHERE account > :after ORDER BY account LIMIT 101";
-    PEOPLE_HERE = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after, unread FROM sanctum_people p WHERE state = 'admitted' AND (paused <> 0 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state = 'admitted') OR EXISTS (SELECT 1 FROM sanctum_standings st JOIN sanctum_athanors a ON a.athanor_id = st.athanor_id WHERE a.person_id = p.person_id AND st.state = 'active') OR EXISTS (SELECT 1 FROM sanctum_shares sh JOIN sanctum_athanors a ON a.athanor_id = sh.athanor_id WHERE a.person_id = p.person_id AND sh.state = 'live') OR person_id IN (SELECT by_person FROM sanctum_door WHERE kind = 'invitation' AND expires_at > :now) OR administrator = 1 AND person_id IN (SELECT a.person_id FROM sanctum_vault_entries c JOIN sanctum_athanors a ON a.athanor_id = c.athanor_id WHERE c.kind = 'oauth_client' AND c.state = 'live')) ORDER BY person_id";
+    PEOPLE_AFTER = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after, unread FROM sanctum_people WHERE account > :after ORDER BY account LIMIT :most";
+    PEOPLE_HERE = query concat!("SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after, unread FROM sanctum_people p WHERE state = 'admitted' AND ", followed!(), " ORDER BY person_id");
     ADD_PERSON = insert sanctum_people (person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_after, unread);
     SET_PERSON = update sanctum_people set "administrator = :administrator, state = :state, security_rev = :security_rev, account_log = :account_log, read_at = :read_at, paused = :paused, closed_after = :closed_after, unread = :unread" where "person_id = :person_id";
 
@@ -144,8 +159,8 @@ arca::statements! { SanctumTables;
 
     DOOR = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE door_id = :door_id";
     DOOR_BY = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE token_hash = :token_hash";
-    DOOR_RULES_AFTER = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE kind IN ('allow', 'deny') AND door_id > :after ORDER BY door_id LIMIT 101";
-    DOOR_INVITATIONS_AFTER = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE kind = 'invitation' AND expires_at > :now AND door_id > :after ORDER BY door_id LIMIT 101";
+    DOOR_RULES_AFTER = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE kind IN ('allow', 'deny') AND door_id > :after ORDER BY door_id LIMIT :most";
+    DOOR_INVITATIONS_AFTER = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE kind = 'invitation' AND expires_at > :now AND door_id > :after ORDER BY door_id LIMIT :most";
     INVITATIONS_OVER = query "SELECT count(*) AS count FROM sanctum_door WHERE kind = 'invitation' AND expires_at <= :now";
     ADD_DOOR = insert sanctum_door (door_id, kind, token_hash, label, expires_at, by_person, at);
     DROP_DOOR = delete sanctum_door where "door_id = :door_id";
@@ -174,7 +189,7 @@ arca::statements! { SanctumTables;
     CHANNEL = query "SELECT standing_id, athanor_id, platform, bot, opener, verify_hash, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE standing_id = :standing_id";
     CHANNEL_BY = query "SELECT standing_id, athanor_id, platform, bot, opener, verify_hash, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE token_hash = :token_hash";
     CHANNELS = query "SELECT standing_id, athanor_id, platform, bot, opener, verify_hash, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE platform IS NOT NULL ORDER BY standing_id";
-    CHANNELS_AFTER = query "SELECT standing_id, athanor_id, platform, bot, opener, verify_hash, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE athanor_id = :athanor_id AND standing_id > :after ORDER BY standing_id LIMIT 101";
+    CHANNELS_AFTER = query "SELECT standing_id, athanor_id, platform, bot, opener, verify_hash, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE athanor_id = :athanor_id AND standing_id > :after ORDER BY standing_id LIMIT :most";
     CHANNELS_BY_TOKEN = query "SELECT count(*) AS count FROM sanctum_channels c JOIN sanctum_standings s ON s.standing_id = c.standing_id WHERE c.athanor_id = :athanor_id AND c.token_hash IS NOT NULL AND s.state <> 'revoked'";
     ADD_CHANNEL = insert sanctum_channels (standing_id, athanor_id, platform, bot, opener, verify_hash, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash);
     SET_CHANNEL = update sanctum_channels set "chat = :chat, external_user = :external_user, paired_by = :paired_by, allow_once = :allow_once, code_hash = :code_hash, code_expires_at = :code_expires_at, code_tries = :code_tries" where "standing_id = :standing_id";
@@ -220,7 +235,7 @@ arca::statements! { SanctumTables;
     // By the first change to each, which is that it was made (`raise`).
     CARDS_ABOUT = query "SELECT card_id, athanor_id, kind, asker, number, digest, code, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, signed_by FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND digest = :digest ORDER BY (SELECT min(e.seq) FROM sanctum_card_events e WHERE e.card_id = sanctum_cards.card_id) DESC";
     CARDS_ALLOWED = query "SELECT card_id, athanor_id, kind, asker, number, digest, code, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, signed_by FROM sanctum_cards WHERE athanor_id = :athanor_id AND state = 'settled' AND verdict IN ('allow_once', 'sign') ORDER BY seq";
-    CARD_EVENTS_AFTER = query "SELECT e.seq, e.athanor_id, e.card_id, e.revision, e.state, e.verdict, e.deadline FROM sanctum_card_events e JOIN sanctum_cards c ON c.card_id = e.card_id WHERE e.athanor_id = :athanor_id AND e.seq > :seq AND (c.asked_of IS NULL OR c.asked_of = :through) AND (c.kept_from IS NULL OR c.kept_from IS NOT :through) ORDER BY e.seq LIMIT 500";
+    CARD_EVENTS_AFTER = query "SELECT e.seq, e.athanor_id, e.card_id, e.revision, e.state, e.verdict, e.deadline FROM sanctum_card_events e JOIN sanctum_cards c ON c.card_id = e.card_id WHERE e.athanor_id = :athanor_id AND e.seq > :seq AND (c.asked_of IS NULL OR c.asked_of = :through) AND (c.kept_from IS NULL OR c.kept_from IS NOT :through) ORDER BY e.seq LIMIT :most";
     LAST_CARD_SEQ = query "SELECT coalesce(max(last), 0) AS seq FROM sanctum_card_places";
     LAST_CARD_TOLD = query "SELECT coalesce(max(e.seq), :last) AS seq FROM sanctum_card_events e JOIN sanctum_cards c ON c.card_id = e.card_id WHERE e.seq > :last AND c.asked_of = :through";
     CARD_EVENTS_AT = query "SELECT count(*) AS count FROM sanctum_card_events WHERE seq = :seq";
@@ -232,7 +247,7 @@ arca::statements! { SanctumTables;
 
     ANSWER = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND line = :line";
     ANSWER_NAMED = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE answer_id = :answer_id";
-    ANSWERS_AFTER = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND answer_id > :after AND (until IS NULL OR until > :now) ORDER BY answer_id LIMIT 101";
+    ANSWERS_AFTER = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND answer_id > :after AND (until IS NULL OR until > :now) ORDER BY answer_id LIMIT :most";
     ANSWERS_ALOUD = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND kind = 'aloud' AND thread = :thread ORDER BY line";
     ANSWERS_OF_KIND = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND kind = :kind";
     ANSWERS_SIGNED_WITH = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE entry = :entry AND definition IS NOT NULL ORDER BY named, line";
@@ -241,6 +256,9 @@ arca::statements! { SanctumTables;
     DROP_ANSWERS_OF = delete sanctum_answers where "athanor_id = :athanor_id AND definition = :definition";
     DROP_ANSWERS_SIGNED = delete sanctum_answers where "athanor_id = :athanor_id AND definition IS NOT NULL";
     DROP_ANSWERS_BY_ENTRY = delete sanctum_answers where "entry = :entry";
+    DROP_ANSWERS_BEFORE = delete sanctum_answers
+        where "(entry = :entry OR share IN (SELECT s.share_id FROM sanctum_shares s WHERE s.entry_id = :entry))
+            AND bound IS NOT :bound";
     DROP_ANSWERS_BY_SHARE = delete sanctum_answers where "share = :share";
     ADD_ANSWER = insert sanctum_answers (answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition);
 
@@ -310,7 +328,7 @@ arca::statements! { SanctumTables;
     // Whoever may be seated, which is whoever the home lets in whose athanor
     // is live (`live::whose`), each with what it last read of their name.
     NAMED = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id = :person_id";
-    NAMED_AFTER = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id > :after ORDER BY p.person_id LIMIT 101";
+    NAMED_AFTER = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id > :after ORDER BY p.person_id LIMIT :most";
     // Everyone who may be seated and is called so, or by no name.
     PEOPLE_CALLED = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND n.name IS :name ORDER BY p.person_id";
     // The same of one person, whether or not the home lets them in.
@@ -322,13 +340,13 @@ arca::statements! { SanctumTables;
     INVITED_BY = query "SELECT b.person_id, b.account, n.name FROM sanctum_people p JOIN sanctum_people b ON b.person_id = p.invited_by AND b.state = 'admitted' JOIN sanctum_athanors a ON a.person_id = b.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = b.person_id WHERE p.person_id = :person_id";
     SET_INVITED_BY = update sanctum_people set "invited_by = :invited_by" where "person_id = :person_id";
     NAME_ANSWERED = query "SELECT count(*) AS count FROM sanctum_names WHERE person_id = :person_id AND read_at IS NOT NULL";
-    // Whoever may be seated whose name is due: the home follows them at `now`, as
-    // `PEOPLE_HERE` has them, and the registry never answered of them, or
+    // Whoever may be seated whose name is due: the home follows them at `now`
+    // (`followed`), and the registry never answered of them, or
     // answered at `before` or earlier. Nobody else is told to the registry.
     // Whoever was asked of longest ago comes first, and before them whoever
     // never was. One of them is asked the same of at the moment of asking.
-    NAMES_DUE = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND (n.read_at IS NULL OR n.read_at <= :before) AND (p.paused <> 0 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state = 'admitted') OR EXISTS (SELECT 1 FROM sanctum_standings st WHERE st.athanor_id = a.athanor_id AND st.state = 'active') OR EXISTS (SELECT 1 FROM sanctum_shares sh WHERE sh.athanor_id = a.athanor_id AND sh.state = 'live') OR p.person_id IN (SELECT by_person FROM sanctum_door WHERE kind = 'invitation' AND expires_at > :now) OR p.administrator = 1 AND EXISTS (SELECT 1 FROM sanctum_vault_entries c WHERE c.athanor_id = a.athanor_id AND c.kind = 'oauth_client' AND c.state = 'live')) ORDER BY coalesce(n.asked_at, -1), p.person_id LIMIT :most";
-    NAME_DUE = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id = :person_id AND (n.read_at IS NULL OR n.read_at <= :before) AND (p.paused <> 0 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state = 'admitted') OR EXISTS (SELECT 1 FROM sanctum_standings st WHERE st.athanor_id = a.athanor_id AND st.state = 'active') OR EXISTS (SELECT 1 FROM sanctum_shares sh WHERE sh.athanor_id = a.athanor_id AND sh.state = 'live') OR p.person_id IN (SELECT by_person FROM sanctum_door WHERE kind = 'invitation' AND expires_at > :now) OR p.administrator = 1 AND EXISTS (SELECT 1 FROM sanctum_vault_entries c WHERE c.athanor_id = a.athanor_id AND c.kind = 'oauth_client' AND c.state = 'live'))";
+    NAMES_DUE = query concat!("SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND (n.read_at IS NULL OR n.read_at <= :before) AND ", followed!(), " ORDER BY coalesce(n.asked_at, -1), p.person_id LIMIT :most");
+    NAME_DUE = query concat!("SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id = :person_id AND (n.read_at IS NULL OR n.read_at <= :before) AND ", followed!());
     // What was read of someone without a name counts as never answered.
     AWAIT_NAME = update sanctum_names set "read_at = NULL" where "person_id = :person_id AND name IS NULL";
     ADD_NAME = insert sanctum_names (person_id, name, read_at, asked_at);
@@ -378,6 +396,11 @@ fn text(value: impl ToString) -> Bound {
 /// A count or a time. None of them comes near the most a column holds.
 fn number(value: u64) -> Bound {
     Bound::Integer(i64::try_from(value).unwrap_or(i64::MAX))
+}
+
+/// How many rows at most.
+fn count(most: usize) -> Bound {
+    number(most as u64)
 }
 
 fn flag(value: bool) -> Bound {
@@ -1657,10 +1680,11 @@ impl Rows<'_, '_> {
         self.one(ATHANOR, Binds(vec![("athanor_id", text(id))]))
     }
 
-    /// A page of the people the home knows, in the order of their accounts,
-    /// after `after`: one more than a page holds says another follows.
-    pub(crate) fn people_after(&self, after: &str) -> Kept<Vec<PersonRow>> {
-        self.many(PEOPLE_AFTER, Binds(vec![("after", text(after))]))
+    /// The people the home knows, in the order of their accounts, after
+    /// `after`, at most `most` of them.
+    pub(crate) fn people_after(&self, after: &str, most: usize) -> Kept<Vec<PersonRow>> {
+        let binds = Binds(vec![("after", text(after)), ("most", count(most))]);
+        self.many(PEOPLE_AFTER, binds)
     }
 
     pub(crate) fn thread(&self, id: SharedThreadId) -> Kept<Option<SharedThreadRow>> {
@@ -1732,16 +1756,26 @@ impl Rows<'_, '_> {
         self.one(DOOR, Binds(vec![("door_id", text(id))]))
     }
 
-    /// A page of the door's rules, in the order of their accounts, after
-    /// `after`: one more than a page holds says another follows.
-    pub(crate) fn door_rules_after(&self, after: &str) -> Kept<Vec<DoorRow>> {
-        self.many(DOOR_RULES_AFTER, Binds(vec![("after", text(after))]))
+    /// The door's rules, in the order of their accounts, after `after`, at
+    /// most `most` of them.
+    pub(crate) fn door_rules_after(&self, after: &str, most: usize) -> Kept<Vec<DoorRow>> {
+        let binds = Binds(vec![("after", text(after)), ("most", count(most))]);
+        self.many(DOOR_RULES_AFTER, binds)
     }
 
     /// The same of the invitations nobody has used that are good at `now`, in
     /// the order of their ids.
-    pub(crate) fn door_invitations_after(&self, after: &str, now: u64) -> Kept<Vec<DoorRow>> {
-        let binds = Binds(vec![("after", text(after)), ("now", number(now))]);
+    pub(crate) fn door_invitations_after(
+        &self,
+        after: &str,
+        now: u64,
+        most: usize,
+    ) -> Kept<Vec<DoorRow>> {
+        let binds = Binds(vec![
+            ("after", text(after)),
+            ("now", number(now)),
+            ("most", count(most)),
+        ]);
         self.many(DOOR_INVITATIONS_AFTER, binds)
     }
 
@@ -1814,10 +1848,18 @@ impl Rows<'_, '_> {
     }
 
     /// The chats of `athanor`'s from the one after `after`, in the order
-    /// they were asked for: a page of them, and one more where there is
-    /// more.
-    pub(crate) fn channels_after(&self, athanor: AthanorId, after: &str) -> Kept<Vec<ChannelRow>> {
-        let binds = Binds(vec![("athanor_id", text(athanor)), ("after", text(after))]);
+    /// they were asked for, at most `most` of them.
+    pub(crate) fn channels_after(
+        &self,
+        athanor: AthanorId,
+        after: &str,
+        most: usize,
+    ) -> Kept<Vec<ChannelRow>> {
+        let binds = Binds(vec![
+            ("athanor_id", text(athanor)),
+            ("after", text(after)),
+            ("most", count(most)),
+        ]);
         self.many(CHANNELS_AFTER, binds)
     }
 
@@ -1939,11 +1981,12 @@ impl Rows<'_, '_> {
         self.one(NAMED, Binds(vec![("person_id", text(person))]))
     }
 
-    /// A page of those who may be seated, in the order of their ids, after
-    /// `after`: one more than a page holds says another follows.
-    pub(crate) fn named_after(&self, after: Option<PersonId>) -> Kept<Vec<NamedRow>> {
+    /// Those who may be seated, in the order of their ids, after `after`, at
+    /// most `most` of them.
+    pub(crate) fn named_after(&self, after: Option<PersonId>, most: usize) -> Kept<Vec<NamedRow>> {
         let after = after.map_or_else(String::new, |after| after.to_string());
-        self.many(NAMED_AFTER, Binds(vec![("after", text(after))]))
+        let binds = Binds(vec![("after", text(after)), ("most", count(most))]);
+        self.many(NAMED_AFTER, binds)
     }
 
     /// What the home last read of the name of `person`, who may be let in no
@@ -2051,11 +2094,13 @@ impl Rows<'_, '_> {
         &self,
         (athanor, through): (AthanorId, Option<Through>),
         seq: u64,
+        most: usize,
     ) -> Kept<Vec<CardEvent>> {
         let binds = Binds(vec![
             ("athanor_id", text(athanor)),
             ("through", maybe(through, text)),
             ("seq", number(seq)),
+            ("most", count(most)),
         ]);
         self.many(CARD_EVENTS_AFTER, binds)
     }
@@ -2173,17 +2218,19 @@ impl Rows<'_, '_> {
     }
 
     /// The standing answers of `athanor` that hold at `now`, from the one
-    /// after `after`: a page of them, and one more where there is more.
+    /// after `after`, at most `most` of them.
     pub(crate) fn answers_after(
         &self,
         athanor: AthanorId,
         after: &str,
         now: u64,
+        most: usize,
     ) -> Kept<Vec<AnswerRow>> {
         let binds = Binds(vec![
             ("athanor_id", text(athanor)),
             ("after", text(after)),
             ("now", number(now)),
+            ("most", count(most)),
         ]);
         self.many(ANSWERS_AFTER, binds)
     }
@@ -2881,6 +2928,13 @@ impl RowsMut<'_, '_> {
     /// Drops every answer that names the credential, whoever gave it.
     pub(crate) fn drop_answers_by_entry(&self, entry: EntryId) -> Kept<()> {
         self.takes(DROP_ANSWERS_BY_ENTRY, Binds(vec![("entry", text(entry))]))
+    }
+
+    /// Drops every answer that names the credential, or a share of it, as it stood
+    /// otherwise than `bound`, whoever gave it.
+    pub(crate) fn drop_answers_before(&self, entry: EntryId, bound: &Digest) -> Kept<()> {
+        let binds = vec![("entry", text(entry)), ("bound", text(bound))];
+        self.takes(DROP_ANSWERS_BEFORE, Binds(binds))
     }
 
     /// Drops every answer that names the share, whoever gave it.

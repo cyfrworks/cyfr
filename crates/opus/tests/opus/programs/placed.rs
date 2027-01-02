@@ -809,13 +809,13 @@ async fn what_is_left_while_a_node_is_cleared_is_cleared_after() {
     }
     let node = group.at(ONE);
     assert_eq!(node.kept().len(), 2);
-    node.holds(Operation::Home);
+    node.holds(Operation::RetireHome);
     let _speaks = home.speaks();
     home.deletes("shell").await.unwrap();
     // The folder of the first is on its way out.
-    node.until_heard(Operation::Home).await;
+    node.until_heard(Operation::RetireHome).await;
     home.deletes("another").await.unwrap();
-    node.lets_go(Operation::Home);
+    node.lets_go(Operation::RetireHome);
     let left = "SELECT 1 FROM opus_disks_left";
     let gone = async {
         while !node.kept().is_empty() || !read_by_hand(&folder, left).is_empty() {
@@ -856,7 +856,7 @@ async fn a_node_is_rid_of_an_athanor_that_was_erased() {
     home.opus.settle().await.unwrap();
     let _speaks = home.speaks();
     let gone = async {
-        while !group.at(ONE).kept().is_empty() || !read_by_hand(&folder, left).is_empty() {
+        while !group.at(ONE).disks().is_empty() || !read_by_hand(&folder, left).is_empty() {
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
     };

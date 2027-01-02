@@ -54,6 +54,15 @@ impl std::error::Error for InvalidEntryRef {}
 
 /// The most bytes a reference spans.
 pub const MAX_REF_BYTES: usize = 200;
+/// The most characters of the canonical name of a reagent's function, such as
+/// `api#fetch`, as the contract has it wherever one is named
+/// (`contracts/catalog/run.yaml`).
+pub const MAX_FUNCTION_CHARS: usize = 200;
+
+/// Whether a function may be called `name`, by how long it is.
+pub fn is_function_name(name: &str) -> bool {
+    (1..=MAX_FUNCTION_CHARS).contains(&name.chars().count())
+}
 
 /// Lowercase letters, digits and inner hyphens.
 fn is_label(text: &str) -> bool {

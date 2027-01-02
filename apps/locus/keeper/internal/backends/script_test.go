@@ -137,8 +137,9 @@ type scriptKeeper struct {
 	asked       int                // spawns asked
 	placesHeld  map[string]bool
 	releases    int
-	graces      []int64  // the grace of each release asked, in order
-	homeAsks    []string // each home ask: its type, home, athanor and ceiling
+	graces      []int64          // the grace of each release asked, in order
+	homeAsks    []string         // each home ask: its type, home and athanor
+	listedAfter *protocol.Cursor // what the last page asked for follows
 	signals     []string
 	resizes     [][2]uint64
 	packs       int
@@ -341,14 +342,10 @@ func (k *scriptKeeper) Spawn(req protocol.Request) (Spawn, error) {
 
 func (k *scriptKeeper) Ask(ctx context.Context, req protocol.Request) (any, error) {
 	refused := func(code string) error { return &keeperclient.Refusal{Code: code} }
-	homeAsk := strings.HasPrefix(req.Type, "home_") || strings.HasPrefix(req.Type, "packs_") || req.Type == protocol.TypeDiskRemove
-	if strings.HasPrefix(req.Type, "home_") && req.Type != protocol.TypeHomeList {
+	homeAsk := strings.HasPrefix(req.Type, "home_") || strings.HasPrefix(req.Type, "packs_") || strings.HasPrefix(req.Type, "disk_")
+	if strings.HasPrefix(req.Type, "home_") {
 		k.mu.Lock()
-		ask := strings.TrimSpace(req.Type + " " + req.Home + " " + req.Athanor)
-		if req.AthanorMax != nil {
-			ask = fmt.Sprintf("%s %d", ask, *req.AthanorMax)
-		}
-		k.homeAsks = append(k.homeAsks, ask)
+		k.homeAsks = append(k.homeAsks, strings.TrimSpace(req.Type+" "+req.Home+" "+req.Athanor))
 		k.mu.Unlock()
 	}
 	if homeAsk && !k.homesKept {
@@ -380,51 +377,44 @@ func (k *scriptKeeper) Ask(ctx context.Context, req protocol.Request) (any, erro
 			_ = json.Unmarshal(raw, &m)
 		}
 		return protocol.NewHomeMeasured(req.ID, m.Bytes), nil
-	case protocol.TypeHomeReset, protocol.TypeHomeRetire:
-		raw, err := k.next(ctx, "home_reset")
+	case protocol.TypeHomeRetire:
+		raw, err := k.next(ctx, "home_retire")
 		if err != nil {
 			return nil, err
 		}
-		code, _ := text(raw)
-		switch {
-		case code == "retired": // no disk holds the home
-			return protocol.NewHomeRetired(req.ID), nil
-		case code != "" && code != "made":
+		if code, _ := text(raw); code != "" && code != "retired" {
 			return nil, refused(code)
 		}
-		if req.Type == protocol.TypeHomeRetire {
-			k.mu.Lock()
-			delete(k.made, keptBy{req.Athanor, req.Home})
-			k.mu.Unlock()
-			return protocol.NewHomeRetired(req.ID), nil
-		}
-		return protocol.NewHomeMade(req.ID, 20001), nil
-	case protocol.TypeHomeList:
-		raw, err := k.next(ctx, "home_list")
+		k.mu.Lock()
+		delete(k.made, keptBy{req.Athanor, req.Home})
+		k.mu.Unlock()
+		return protocol.NewHomeRetired(req.ID), nil
+	case protocol.TypeDiskList:
+		k.mu.Lock()
+		k.listedAfter = req.After
+		k.mu.Unlock()
+		raw, err := k.next(ctx, "disk_list")
 		if err != nil {
 			return nil, err
 		}
 		if raw != nil {
-			var page struct {
-				Homes []protocol.KeptHome `json:"homes"`
-				Next  string              `json:"next"`
-			}
+			page := protocol.NewDisks(req.ID, nil, false)
 			_ = json.Unmarshal(raw, &page)
-			for i := range page.Homes { // the vectors name an athanor as its home does
-				page.Homes[i].Athanor = locushomes.In(req.HomeID, page.Homes[i].Athanor)
+			for i := range page.Disks { // the vectors name an athanor as its home does
+				page.Disks[i].Athanor = locushomes.In(req.HomeID, page.Disks[i].Athanor)
 			}
-			return protocol.NewHomes(req.ID, page.Homes, page.Next), nil
+			return page, nil
 		}
 		k.mu.Lock()
 		defer k.mu.Unlock()
-		homes := make([]protocol.KeptHome, 0, len(k.made))
+		entries := make([]protocol.DiskEntry, 0, len(k.made))
 		for it := range k.made {
 			if home, _ := locushomes.Of(it.athanor); home == req.HomeID {
-				homes = append(homes, protocol.KeptHome{Home: it.home, Athanor: it.athanor})
+				entries = append(entries, protocol.DiskEntry{Athanor: it.athanor, Home: it.home})
 			}
 		}
-		slices.SortFunc(homes, func(a, b protocol.KeptHome) int { return strings.Compare(a.Home, b.Home) })
-		return protocol.NewHomes(req.ID, homes, ""), nil
+		slices.SortFunc(entries, protocol.DiskEntry.Compare)
+		return protocol.NewDisks(req.ID, entries, false), nil
 	case protocol.TypeDiskRemove:
 		k.mu.Lock()
 		k.diskRemoves++

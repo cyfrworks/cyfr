@@ -56,11 +56,11 @@ func TestEachRowOfTheTableIsOfItsListsFamily(t *testing.T) {
 	}
 }
 
-// The table is the one Prima's judgment of an address is held to beside it
+// The table is held to what a home's judgment of an address is held to
 // (crates/prima/src/net.rs), by contracts/vectors/egress_blocks.json: each
 // address there is in the class it has, by itself and in every form an IPv6
 // address carries it, and no row of the table is for an address it lacks.
-func TestTheTableIsTheOnePrimaIsHeldTo(t *testing.T) {
+func TestTheTableHasEachAddressInItsClass(t *testing.T) {
 	data, err := os.ReadFile("../../../../contracts/vectors/egress_blocks.json")
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +108,7 @@ func TestTheTableIsTheOnePrimaIsHeldTo(t *testing.T) {
 	private := "private"
 	for _, c := range vector.Addresses {
 		if c.Guard != nil && c.Refused == nil {
-			t.Errorf("the guard refuses %s, which Prima lets through", c.Address)
+			t.Errorf("the guard refuses %s, which a home lets through", c.Address)
 		}
 		judge(c.Address, c.Guard, "")
 		if !c.Address.Is4() {

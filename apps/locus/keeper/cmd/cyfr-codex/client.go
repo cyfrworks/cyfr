@@ -16,8 +16,8 @@ import (
 )
 
 // client asks one app-server one request at a time, away from the driver's
-// loop: a start until its thread is open, and a listing, a removal or a
-// status for as long as each takes. Its errors are the driver's own
+// loop: a start until its thread is open, and a listing or a status for as
+// long as each takes. Its errors are the driver's own
 // sentences, never Codex's or the system's words, since a refusal carries
 // them to the wire.
 type client struct {
@@ -85,7 +85,7 @@ func (c *client) read(build func(id string) []byte, result any) (*refusal, error
 // own, so a start of many steps, a long thread read back page by page among
 // them, goes on for as long as Codex goes on answering. A var, so a test can
 // shorten it.
-var answerWait = 150 * time.Second
+var answerWait = brainwire.AnswerWait
 
 // answer writes the request `build` makes, reads to its answer and writes
 // the lines `then` that follow one, all within answerWait. A write that fails
@@ -250,15 +250,12 @@ type aside struct{ stop, ended chan struct{} }
 
 // once runs `work` with an app-server of its own, closed before what it
 // answers is written; `failed` answers one that did not start. All of it ends
-// at `bound`, where that is set, and each answer at its own.
+// at `bound`.
 func (d *driver) once(bound time.Duration, failed func(error) error, work func(c *client) func() error) error {
 	d.apart(func(stop <-chan struct{}) (func() error, *client) {
-		if bound > 0 {
-			within, done := brainwire.Within(bound, stop)
-			defer done()
-			stop = within
-		}
-		c, err := openClient(d.spawn, stop)
+		within, done := brainwire.Within(bound, stop)
+		defer done()
+		c, err := openClient(d.spawn, within)
 		if err != nil {
 			return func() error { return failed(err) }, nil
 		}

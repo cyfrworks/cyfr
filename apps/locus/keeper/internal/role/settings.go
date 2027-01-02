@@ -77,9 +77,8 @@ var variables = append([]Variable{
 }, logVariables...)
 
 // buildsVariables are the names the builds role reads, in the order
-// Builds reads them: the builds', then the log's. The port is read
-// in any length, as Elixir's Integer.parse/1 reads one.
-// contracts/vectors/locus_settings.json's builds section holds each.
+// Builds reads them: the builds', then the log's. The port is read in any
+// length. contracts/vectors/locus_settings.json's builds section holds each.
 var buildsVariables = append([]Variable{
 	{Name: "LOCUS_BUILDS_BIND", Setting: "bind", Accepted: "an IPv4 or IPv6 address", Default: "0.0.0.0"},
 	{Name: "LOCUS_BUILDS_PORT", Setting: "port", Accepted: "a port from 0 to 65535", Default: 4100, Min: 0, Max: 65535},
@@ -211,13 +210,13 @@ func Builds(environ []string) (BuildsSettings, error) {
 	var s BuildsSettings
 	s.Bind = orDefault(env, buildsVariables, "LOCUS_BUILDS_BIND")
 	if _, ok := pinned.Family(s.Bind); !ok {
-		return BuildsSettings{}, fmt.Errorf("LOCUS_BUILDS_BIND=%s is not %s.", inspect(s.Bind), named("LOCUS_BUILDS_BIND").Accepted)
+		return BuildsSettings{}, fmt.Errorf("LOCUS_BUILDS_BIND=%s is not %s.", shown(s.Bind), named("LOCUS_BUILDS_BIND").Accepted)
 	}
 	port := named("LOCUS_BUILDS_PORT")
 	s.Port = port.Default.(int)
 	if text, ok := trimmed(env, port.Name); ok {
 		if s.Port, ok = integerIn(text, port.Min, port.Max); !ok {
-			return BuildsSettings{}, fmt.Errorf("%s=%s is not %s.", port.Name, inspect(text), port.Accepted)
+			return BuildsSettings{}, fmt.Errorf("%s=%s is not %s.", port.Name, shown(text), port.Accepted)
 		}
 	}
 	if s.TimeoutMs, err = whole(env, named("LOCUS_BUILDS_TIMEOUT_MS")); err != nil {
@@ -310,15 +309,14 @@ func whole(env map[string]string, v Variable) (int, error) {
 	}
 	n, err := strconv.Atoi(value)
 	if len(value) > v.MaxLength || !wholePattern.MatchString(value) || err != nil || n < v.Min || n > v.Max {
-		return 0, fmt.Errorf("%s=%s must be %s from %d to %d.", v.Name, inspect(value), v.Accepted, v.Min, v.Max)
+		return 0, fmt.Errorf("%s=%s must be %s from %d to %d.", v.Name, shown(value), v.Accepted, v.Min, v.Max)
 	}
 	return n, nil
 }
 
-// integerIn is text read as Elixir's Integer.parse/1 reads a whole value,
-// a decimal integer of any length with a sign before it allowed, and
-// whether it is from min to max (max not negative): the digits past the
-// leading zeros are counted before any is converted, so no spelling
+// integerIn is text read as a decimal integer of any length, with a sign before
+// it allowed, and whether it is from min to max (max not negative): the digits
+// past the leading zeros are counted before any is converted, so no spelling
 // converts more than an int holds.
 func integerIn(text string, min, max int) (int, bool) {
 	if !portPattern.MatchString(text) {
@@ -340,11 +338,11 @@ func integerIn(text string, min, max int) (int, bool) {
 func logSettings(env map[string]string) (level, format string, err error) {
 	level = orDefault(env, logVariables, "LOCUS_LOG_LEVEL")
 	if !slices.Contains(logLevels, level) {
-		return "", "", fmt.Errorf("LOCUS_LOG_LEVEL=%s is not a Logger level; use one of %s.", inspect(level), strings.Join(logLevels, ", "))
+		return "", "", fmt.Errorf("LOCUS_LOG_LEVEL=%s is not a log level; use one of %s.", shown(level), strings.Join(logLevels, ", "))
 	}
 	format = orDefault(env, logVariables, "LOCUS_LOG_FORMAT")
 	if !slices.Contains(logFormats, format) {
-		return "", "", fmt.Errorf("LOCUS_LOG_FORMAT=%s is not a log format; use %s.", inspect(format), strings.Join(logFormats, " or "))
+		return "", "", fmt.Errorf("LOCUS_LOG_FORMAT=%s is not a log format; use %s.", shown(format), strings.Join(logFormats, " or "))
 	}
 	return level, format, nil
 }
@@ -355,113 +353,21 @@ func cleanAbsolute(dir string) bool {
 	return filepath.IsAbs(dir) && filepath.Clean(dir) == dir
 }
 
-// Elixir's Inspect.Opts defaults, which inspect/1 shows a binary under:
-// the characters a string is shown in, and the bytes a binary that is no
-// printable string is.
-const (
-	printableLimit = 4096
-	byteLimit      = 200
-)
+// maxShown is the most bytes of a refused value that a message shows.
+const maxShown = 200
 
-// inspect is a refused value as Elixir's inspect/1 shows it, so a message
-// is the settings vector's: a string whose first printableLimit characters are
-// printable (String.printable?/2) in double quotes, escaped as
-// Code.Identifier.escape/3 escapes it and ending in <> ... past the limit;
-// any other value its bytes in decimal, <<52, 49>>, ending in , ... past
-// byteLimit.
-func inspect(value string) string {
-	if !printable(value) {
-		b := []byte("<<")
-		for i := 0; i < len(value); i++ {
-			if i == byteLimit {
-				b = append(b, ", ..."...)
-				break
-			}
-			if i > 0 {
-				b = append(b, ", "...)
-			}
-			b = strconv.AppendInt(b, int64(value[i]), 10)
-		}
-		return string(append(b, ">>"...))
+// shown is a refused value as a message shows it, in double quotes, each
+// character that would not be seen for what it is escaped; of a longer value it is
+// the beginning, and says so.
+func shown(value string) string {
+	if len(value) <= maxShown {
+		return strconv.Quote(value)
 	}
-	b := []byte{'"'}
-	for count, i := 0, 0; i < len(value); count++ {
-		if count == printableLimit {
-			return string(append(b, `" <> ...`...))
-		}
-		// #{ is one step of the limit, as Elixir counts it.
-		if strings.HasPrefix(value[i:], "#{") {
-			b, i = append(b, `\#{`...), i+2
-			continue
-		}
-		r, size := utf8.DecodeRuneInString(value[i:])
-		if escaped, ok := escapes[r]; ok {
-			b = append(b, escaped...)
-		} else if size == 1 && r == utf8.RuneError {
-			b = appendHex(append(b, `\x`...), uint32(value[i]), 2)
-		} else {
-			b = appendChar(b, r)
-		}
-		i += size
+	cut := maxShown
+	for cut > maxShown-utf8.UTFMax && !utf8.RuneStart(value[cut]) {
+		cut--
 	}
-	return string(append(b, '"'))
-}
-
-// escapes are the characters a string shows escaped by a letter, its
-// double quote and backslash among them (Code.Identifier's escape_map/1).
-var escapes = map[rune]string{
-	'"': `\"`, '\\': `\\`, '\a': `\a`, '\b': `\b`, 0x7f: `\d`, 0x1b: `\e`,
-	'\f': `\f`, '\n': `\n`, '\r': `\r`, '\t': `\t`, '\v': `\v`,
-}
-
-// printable is String.printable?/2 at printableLimit characters: whether
-// each of the first is printable ASCII, one escapes shows by a letter, or
-// a code point from U+00A0 to U+D7FF, U+E000 to U+FFFD or U+10000 on.
-func printable(value string) bool {
-	for count, i := 0, 0; i < len(value) && count < printableLimit; count++ {
-		r, size := utf8.DecodeRuneInString(value[i:])
-		if _, escaped := escapes[r]; size == 1 && r == utf8.RuneError || !(r >= 0x20 && r <= 0x7e || escaped || printableRange(r)) {
-			return false
-		}
-		i += size
-	}
-	return true
-}
-
-func printableRange(r rune) bool {
-	return r >= 0xa0 && r <= 0xd7ff || r >= 0xe000 && r <= 0xfffd || r >= 0x10000
-}
-
-// appendChar is Code.Identifier's escape_char/2: a code point Elixir
-// shows as \uXXXX because it looks like another or like none (spaces,
-// joiners, bidirectional controls), a printable one as itself, and any
-// other as \xHH, \x{HHHH} or \x{HHHHHH}, \0 for NUL.
-func appendChar(b []byte, r rune) []byte {
-	switch {
-	case r == 0:
-		return append(b, `\0`...)
-	case r == 0xfeff || r >= 0x2061 && r <= 0x2064 || r == 0x061c || r == 0x200e || r == 0x200f ||
-		r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 || r >= 0xfff9 && r <= 0xfffc ||
-		r == 0x200c || r == 0x200d || r == 0x034f || r == 0x00a0 || r == 0x200b || r == 0x2060 ||
-		r == 0x2028 || r == 0x2029 || r >= 0x2000 && r <= 0x200a || r == 0x205f:
-		return appendHex(append(b, `\u`...), uint32(r), 4)
-	case r >= 0x20 && r <= 0x7e || printableRange(r):
-		return utf8.AppendRune(b, r)
-	case r < 0x100:
-		return appendHex(append(b, `\x`...), uint32(r), 2)
-	case r < 0x10000:
-		return append(appendHex(append(b, `\x{`...), uint32(r), 4), '}')
-	default:
-		return append(appendHex(append(b, `\x{`...), uint32(r), 6), '}')
-	}
-}
-
-// appendHex appends n as digits upper-case hexadecimal digits.
-func appendHex(b []byte, n uint32, digits int) []byte {
-	for shift := 4 * (digits - 1); shift >= 0; shift -= 4 {
-		b = append(b, "0123456789ABCDEF"[n>>shift&0xf])
-	}
-	return b
+	return strconv.Quote(value[:cut]) + "…"
 }
 
 // BackendsSettings are the backends role's, read from its environment by
@@ -492,13 +398,13 @@ func Backends(environ []string) (BackendsSettings, error) {
 	var s BackendsSettings
 	s.Bind = orDefault(env, backendsVariables, "LOCUS_BACKENDS_BIND")
 	if _, ok := pinned.Family(s.Bind); !ok {
-		return BackendsSettings{}, fmt.Errorf("LOCUS_BACKENDS_BIND=%s is not %s.", inspect(s.Bind), named("LOCUS_BACKENDS_BIND").Accepted)
+		return BackendsSettings{}, fmt.Errorf("LOCUS_BACKENDS_BIND=%s is not %s.", shown(s.Bind), named("LOCUS_BACKENDS_BIND").Accepted)
 	}
 	port := named("LOCUS_BACKENDS_PORT")
 	s.Port = port.Default.(int)
 	if text, ok := trimmed(env, port.Name); ok {
 		if s.Port, ok = integerIn(text, port.Min, port.Max); !ok {
-			return BackendsSettings{}, fmt.Errorf("%s=%s is not %s.", port.Name, inspect(text), port.Accepted)
+			return BackendsSettings{}, fmt.Errorf("%s=%s is not %s.", port.Name, shown(text), port.Accepted)
 		}
 	}
 	if s.LogLevel, s.LogFormat, err = logSettings(env); err != nil {

@@ -108,7 +108,7 @@ operations:
     caller: any
     scope: athanor
     kernel_only: false
-    replay: safe
+    replay: keyed
     reduces_authority: true
     recorded: true
     resource: { arg: thread, kind: thread }
@@ -495,6 +495,8 @@ $defs:
       - reagent_missing
       # It is here, and its person switched it off.
       - reagent_off
+      # The version of it that is in use is allowed here no more.
+      - reagent_unusable
       # There is no such program, or it is none to think with.
       - program_missing
       # The program is not installed, or not in a version that works.

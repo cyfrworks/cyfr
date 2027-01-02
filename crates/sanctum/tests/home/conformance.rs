@@ -556,7 +556,7 @@ macro_rules! elsewhere {
 elsewhere! {
     Send = "message.send", Says, Write, Thread, Any, [External];
     Stop = "thread.stop", OfOwn, Write, Athanor, Any, [External],
-        replay: Replay::Safe, reduces_authority: Reduces::Yes, resource: of("thread");
+        reduces_authority: Reduces::Yes, resource: of("thread");
     Run = "run.start", Runs, Execute, Athanor, Person, [External, Turn],
         turn_card: Some(TurnCard::None), resource: of("entry");
     Act = "canvas.act", Acts, Write, Thread, Person, [External], resource: of("node");

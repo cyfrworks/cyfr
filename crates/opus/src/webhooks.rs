@@ -583,8 +583,7 @@ impl Webhooks<'_> {
         let listed = self.opus.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let after = op.args().after.map(|id| id.to_string());
-            let found = triggers::after(&rows, WEBHOOKS, &after.unwrap_or_default())?;
-            let (found, more) = triggers::page(found);
+            let found: Vec<Webhook> = triggers::after(&rows, WEBHOOKS, &after.unwrap_or_default())?;
             let shown = |it: Webhook| {
                 let id = it.id.to_string();
                 let last = rows.one(LAST_DELIVERY, [("standing_id", Value::Text(&id))])?;
@@ -602,6 +601,7 @@ impl Webhooks<'_> {
             };
             let webhooks = found.into_iter().map(shown);
             let webhooks: Vec<_> = webhooks.collect::<Result<_, Refusal>>()?;
+            let (webhooks, more) = triggers::page(webhooks, &op);
             let next = webhooks.last().filter(|_| more).map(|it| it.webhook);
             Ok(WebhookListAnswer::Webhooks { webhooks, next })
         });

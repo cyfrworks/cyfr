@@ -14,8 +14,8 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerapi"
 )
 
-// vectors is the part of contracts/vectors/worker_api.json that holds
-// Prima.WorkerWire at a function's boundary.
+// vectors is the part of contracts/vectors/worker_api.json that holds the
+// bodies at a function's boundary.
 type vectors struct {
 	Version           int `json:"version"`
 	MaxBodyBytes      int `json:"max_body_bytes"`
@@ -53,14 +53,13 @@ type vectors struct {
 		Bytes  string          `json:"bytes"`
 	} `json:"answer_writes"`
 	KeeperRefusals []struct {
-		Why    string  `json:"why"`
-		Code   *string `json:"code" wire:"null,required"`
-		Answer string  `json:"answer"`
+		Why    string `json:"why"`
+		Code   string `json:"code"`
+		Answer string `json:"answer"`
 		// Held by workerapi's test, which reads each refusal itself.
-		Reason     json.RawMessage `json:"reason"`
-		Message    json.RawMessage `json:"message"`
-		Held       json.RawMessage `json:"held" wire:"optional"`
-		ElixirOnly bool            `json:"elixir_only" wire:"optional"`
+		Reason  json.RawMessage `json:"reason"`
+		Message json.RawMessage `json:"message"`
+		Held    json.RawMessage `json:"held" wire:"optional"`
 	} `json:"keeper_refusals"`
 }
 
@@ -212,14 +211,11 @@ func TestEveryKeeperRefusalIsAnsweredTheStartsRefusalPrimaReads(t *testing.T) {
 	v := load(t)
 	answered := map[string]bool{}
 	for _, c := range v.KeeperRefusals {
-		if c.ElixirOnly {
-			continue
-		}
 		var held map[string]any
 		if len(c.Held) > 0 {
 			held = read(t, c.Held).(map[string]any)
 		}
-		w := StartRefusal(workerapi.KeeperRefusal(*c.Code, held))
+		w := StartRefusal(workerapi.KeeperRefusal(c.Code, held))
 		if got := written(t, w); got != c.Answer {
 			t.Errorf("%s: %s, want %s", c.Why, got, c.Answer)
 		}

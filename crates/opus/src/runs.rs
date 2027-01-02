@@ -1422,6 +1422,64 @@ mod tests {
         }
     }
 
+    /// A page says that there is more: whoever is told that has read what the next
+    /// run had.
+    #[tokio::test]
+    async fn whoever_is_told_that_there_are_more_runs_has_read_what_the_next_had() {
+        let Turned { opus, sanctum, .. } = with_a_turn().await;
+        let (me, lent) = (people().seated[0], ScopeId::Shared(people().thread));
+        let of = opus.clone();
+        let begun = sanctum.store().write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
+            let (entry, input) = (EntryRef::parse("r:local.http").unwrap(), json::read(b"{}"));
+            let (input, drew_on) = (input.unwrap(), ScopeSet::new());
+            let begins = |_| {
+                let new = NewRun {
+                    person: me,
+                    standing: None,
+                    thread: None,
+                    origin: Origin::Interactive,
+                    entry: &entry,
+                    function: "api#fetch",
+                    input: &input,
+                    drew_on: &drew_on,
+                    key: None,
+                };
+                of.begin(&rows, new).map(|begun| begun.id)
+            };
+            (0..=50).map(begins).collect::<Result<Vec<_>, _>>()
+        });
+        let runs = begun.await.unwrap();
+        let lists = async || {
+            let (caller, opus) = (person(me), opus.clone());
+            let all = RunListArgs {
+                before: None,
+                named: None,
+                open: None,
+            };
+            let listed = sanctum.gate().answer::<RunList>(
+                &caller,
+                RawCall::of(&all).unwrap(),
+                |call| Box::pin(async move { RunHandlers::list(&opus, call).await }),
+                sanctum::unrepeatable,
+            );
+            listed.await.unwrap()
+        };
+        let clean = lists().await;
+        assert!(!clean.read.contains(&lent));
+        assert!(clean.answer.get().contains("\"next\""));
+        // The last, which no more than that it is there is told of.
+        let last = runs.into_iter().min().unwrap();
+        assert!(!clean.answer.get().contains(&last.to_string()));
+        let reads = sanctum.store().write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
+            let all = ScopeSet::from_iter([rows.scope(), lent]);
+            rows::reads(&rows, &rows::run(&rows, last)?.unwrap(), &all)
+        });
+        reads.await.unwrap();
+        assert!(lists().await.read.contains(&lent));
+    }
+
     /// A turn that was asked beside a shared thread calls a run with what
     /// others said there. When its person's seat is gone, the run says which
     /// thread of theirs it came of, and nothing of what was said.

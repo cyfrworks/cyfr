@@ -19,8 +19,8 @@ import (
 // of a place no spawn named (Drop), its spawn in the pool backends, naming
 // the place (Spawn), and the role's other asks (Ask): what a home is known by
 // (homekeys), the pool, its report of a home for the pool route, a kept home's
-// make, measure, reset and retirement, the pages of the list of a home's kept
-// homes, a person's packs and the removal of an athanor's disk. In the image it
+// make, measure and retirement, the pages of the list of a home's disks, a
+// person's packs and the removal of an athanor's disk. In the image it
 // is the keeper itself, through the role's client (Keepers); in the tests a
 // scripted keeper, and the keeper's own server for the root tests.
 //
@@ -80,9 +80,9 @@ func Keepers(c *keeperclient.Client) Keeper { return clientKeeper{c} }
 
 // ofHome is the keeper as the part of one home asks it: every athanor the part
 // names is asked for as that home's, a list is asked for of that home alone, and
-// a kept home listed is named with the athanor as the home knows it. So no home
-// can as much as name another's athanor, and none is shown another's kept home:
-// a list that has one is an answer that does not read.
+// a disk listed is named with the athanor as the home knows it. So no home can as
+// much as name another's athanor, and none is shown another's disk: a list that
+// has one is an answer that does not read.
 type ofHome struct {
 	Keeper
 	home string
@@ -104,23 +104,26 @@ func (k ofHome) Ask(ctx context.Context, req protocol.Request) (any, error) {
 	if req.Athanor != "" {
 		req.Athanor = locushomes.In(k.home, req.Athanor)
 	}
-	if req.Type == protocol.TypeHomeList {
+	if req.Type == protocol.TypeDiskList {
 		req.HomeID = k.home
+		if e, is := req.After.Disk(); is {
+			req.After = protocol.AfterDisk(protocol.DiskEntry{Athanor: locushomes.In(k.home, e.Athanor), Home: e.Home})
+		}
 	}
 	reply, err := k.Keeper.Ask(ctx, req)
-	page, isPage := reply.(protocol.Homes)
+	page, isPage := reply.(protocol.Disks)
 	if err != nil || !isPage {
 		return reply, err
 	}
-	its := make([]protocol.KeptHome, len(page.Homes))
-	for i, kept := range page.Homes {
-		home, athanor := locushomes.Of(kept.Athanor)
+	its := make([]protocol.Disk, len(page.Disks))
+	for i, disk := range page.Disks {
+		home, athanor := locushomes.Of(disk.Athanor)
 		if home != k.home {
-			return nil, errors.New("backends: the keeper listed a kept home that is another home's")
+			return nil, errors.New("backends: the keeper listed a disk that is another home's")
 		}
-		its[i] = protocol.KeptHome{Home: kept.Home, Athanor: athanor}
+		its[i] = protocol.Disk{Athanor: athanor, Homes: disk.Homes}
 	}
-	page.Homes = its
+	page.Disks = its
 	return page, nil
 }
 

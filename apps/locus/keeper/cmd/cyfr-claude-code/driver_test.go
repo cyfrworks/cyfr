@@ -777,85 +777,41 @@ func TestAPermissionIsTheSDKsOwnOptionsAndWaitsForItsPerson(t *testing.T) {
 	}
 }
 
-// AskUserQuestion is one form with no words above its fields, a field per
-// question, its words said once as the title and its short header not
-// passed on, a single pick and a multi-select each with the person's own
-// words beside the options; the answers go back keyed by the question, as
-// the SDK documents, and declining denies the call.
-func TestClaudesQuestionsAreOneFormAndTheirAnswersGoBackKeyedByTheQuestion(t *testing.T) {
-	s := startDriver(t)
-	startFresh(s, map[string]any{})
-	q := questionOf(t, s, "ask questions")
-	options := func(labels ...string) []any {
-		out := []any{}
-		for _, l := range labels {
-			out = append(out, map[string]any{"value": l, "label": l})
-		}
-		return out
-	}
-	want := map[string]any{"fields": []any{
-		map[string]any{"name": "q1", "title": "Which colour?", "type": "enum", "required": true, "options": options("Red", "Blue"), "other": true},
-		map[string]any{"name": "q2", "title": "Which sizes?", "type": "enums", "required": true, "options": options("S", "L"), "other": true},
-	}}
-	if q["kind"] != "form" || q["text"] != nil || q["decline"] != true || !reflect.DeepEqual(q["form"], want) {
-		t.Fatalf("the questions are one form: %v", q)
-	}
-	given := replied(t, s, q, map[string]any{"outcome": "submitted", "form": map[string]any{"q1": "Teal, my own", "q2": []any{"S", "L"}}})
-	var got struct {
-		Behavior     string `json:"behavior"`
-		UpdatedInput struct {
-			Questions []any             `json:"questions"`
-			Answers   map[string]string `json:"answers"`
-		} `json:"updatedInput"`
-	}
-	if json.Unmarshal([]byte(given), &got) != nil || got.Behavior != "allow" || len(got.UpdatedInput.Questions) != 2 ||
-		!reflect.DeepEqual(got.UpdatedInput.Answers, map[string]string{"Which colour?": "Teal, my own", "Which sizes?": "S, L"}) {
-		t.Fatalf("the answers go back keyed by the question, the questions with them: %s", given)
-	}
-	q = questionOf(t, s, "ask questions")
-	if given := replied(t, s, q, map[string]any{"outcome": "declined"}); given != `{"behavior":"deny","message":"CYFR does not grant permission in a turn."}` {
-		t.Fatalf("declining denies the call: %s", given)
-	}
-}
-
-// An MCP server's form is a form, a field per property in its order, and is
-// accepted with the person's values or declined, as MCP documents.
-func TestAServersFormIsAFormAcceptedOrDeclined(t *testing.T) {
-	s := startDriver(t)
-	startFresh(s, map[string]any{})
-	q := questionOf(t, s, "ask form")
-	want := map[string]any{"fields": []any{
-		map[string]any{"name": "name", "title": "Name", "type": "string", "required": true},
-		map[string]any{"name": "key", "title": "key", "type": "string", "description": "Yours", "secret": true},
-		map[string]any{"name": "count", "title": "count", "type": "integer"},
-		map[string]any{"name": "ok", "title": "ok", "type": "boolean"},
-		map[string]any{"name": "pick", "title": "pick", "type": "enum", "options": []any{map[string]any{"value": "a", "label": "A"}, map[string]any{"value": "b", "label": "B"}}},
-		map[string]any{"name": "one", "title": "one", "type": "enum", "options": []any{map[string]any{"value": "c", "label": "C"}}},
-		map[string]any{"name": "many", "title": "many", "type": "enums", "options": []any{map[string]any{"value": "x", "label": "x"}, map[string]any{"value": "y", "label": "y"}}},
-	}}
-	if q["kind"] != "form" || q["text"] != "Tell me about you" || q["decline"] != true || !reflect.DeepEqual(q["form"], want) {
-		t.Fatalf("the server's form is a form: %v", q)
-	}
-	given := replied(t, s, q, map[string]any{"outcome": "submitted", "form": map[string]any{"name": "Ada", "key": "SECRET-VALUE", "count": 3, "many": []any{"x"}}})
-	if given != `{"action":"accept","content":{"count":3,"key":"SECRET-VALUE","many":["x"],"name":"Ada"}}` {
-		t.Fatalf("the values go back as its content: %s", given)
-	}
-	q = questionOf(t, s, "ask form")
-	if !reflect.DeepEqual(q["form"], want) {
-		t.Fatalf("its fields keep the schema's order each time: %v", q["form"])
-	}
-	if given := replied(t, s, q, map[string]any{"outcome": "declined"}); given != `{"action":"decline"}` {
-		t.Fatalf("declining declines it: %s", given)
-	}
-	if strings.Contains(s.stderr.String(), "SECRET-VALUE") {
-		t.Fatal("no value of a form is logged")
+// A form is carried once, with the words above it and nothing of what it asks
+// for, and told no the SDK's way, after which the turn goes on: Claude's own
+// questions, an MCP server's form and a page it would have opened, each
+// whatever it asks for and however much it says.
+func TestAFormIsDeclinedWhateverItAsksForAndTheTurnGoesOn(t *testing.T) {
+	denied, declined := `{"behavior":"deny","message":"CYFR does not grant permission in a turn."}`, `{"action":"decline"}`
+	for words, want := range map[string][2]any{
+		"ask questions": {nil, denied}, "ask nothing": {nil, denied}, "ask form": {"Tell me about you", declined},
+		"ask by address": {"Sign in there", declined}, "ask nested": {"More", declined}, "ask patterned": {"Code", declined},
+		"ask without a schema": {"Anything", declined}, "ask form at length": {strings.Repeat("words ", 2000)[:brainwire.MaxQuestionBytes], declined},
+	} {
+		t.Run(words, func(t *testing.T) {
+			s := startDriver(t)
+			startFresh(s, map[string]any{})
+			q := questionOf(t, s, words)
+			form := map[string]any{"t": "question", "gen": q["gen"], "work": "trn_1", "question": q["question"], "kind": "form", "decline": true}
+			if want[0] != nil {
+				form["text"] = want[0]
+			}
+			if !reflect.DeepEqual(q, form) {
+				t.Fatalf("the form is carried by its words alone: %v", q)
+			}
+			if given := replied(t, s, q, map[string]any{"outcome": "declined"}); given != want[1] {
+				t.Fatalf("Claude Code is told no as its SDK documents it: %s", given)
+			}
+			if got := answerJobs(s); len(got) != 1 {
+				t.Fatalf("once: %v", got)
+			}
+		})
 	}
 }
 
 // A reply that does not fit its question is refused and nothing reaches
-// Claude Code: a choice not offered, a decline where there is none, a form
-// that lacks a needed answer or whose answer is not of its question, a
-// question not waited on.
+// Claude Code: a choice not offered, a decline where there is none, a choice
+// where there is none, a question not waited on.
 func TestAReplyThatDoesNotFitIsRefusedAndWrittenNowhere(t *testing.T) {
 	for _, c := range []struct {
 		words string
@@ -863,12 +819,8 @@ func TestAReplyThatDoesNotFitIsRefusedAndWrittenNowhere(t *testing.T) {
 	}{
 		{"ask permission", map[string]any{"outcome": "chosen", "choice": "always"}},
 		{"ask permission", map[string]any{"outcome": "declined"}},
-		{"ask permission", map[string]any{"outcome": "submitted", "form": map[string]any{}}},
-		{"ask questions", map[string]any{"outcome": "submitted", "form": map[string]any{"q1": "Red"}}},
-		{"ask questions", map[string]any{"outcome": "submitted", "form": map[string]any{"q1": "Red", "q2": "S"}}},
 		{"ask questions", map[string]any{"outcome": "chosen", "choice": "declined"}},
-		{"ask form", map[string]any{"outcome": "submitted", "form": map[string]any{"count": 3}}},
-		{"ask form", map[string]any{"outcome": "submitted", "form": map[string]any{"name": "Ada"}, "question": "question-9"}},
+		{"ask form", map[string]any{"outcome": "declined", "question": "question-9"}},
 	} {
 		t.Run(fmt.Sprint(c.reply), func(t *testing.T) {
 			s := startDriver(t)
@@ -917,33 +869,28 @@ func TestAQuestionTheProgramSettlesItselfIsUnasked(t *testing.T) {
 	}
 }
 
-// What the wire cannot carry, a form by address, a schema of another type, a
-// question past the wire's bound, is answered nothing: the turn is
+// A permission past the wire's bound is answered nothing: the turn is
 // interrupted and the driver ends `asked`, once what it spent is said.
-func TestAQuestionTheWireCannotCarryEndsTheTurnAsked(t *testing.T) {
-	for _, words := range []string{"ask by address", "ask nested", "ask at length"} {
-		t.Run(words, func(t *testing.T) {
-			s := startDriver(t)
-			startFresh(s, map[string]any{})
-			postText(s, "stp_post", words)
-			if status := s.exit(); status != 1 {
-				t.Fatalf("the driver ends with 1: %d", status)
-			}
-			var got []string
-			for e := range s.events {
-				got = append(got, e["t"].(string))
-				if e["t"] == "ending" && e["why"] != "asked" {
-					t.Fatalf("the holder is told asked: %v", e)
-				}
-			}
-			if !reflect.DeepEqual(got, []string{"usage", "ending"}) {
-				t.Fatalf("no question is shown, and what the turn spent is said: %v", got)
-			}
-			jobs := s.jobs()
-			if last := jobs[len(jobs)-1]; last["op"] != "interrupt" || len(answerJobs(s)) != 0 {
-				t.Fatalf("the turn is interrupted and nothing answered: %v", jobs)
-			}
-		})
+func TestAPermissionTheWireCannotCarryEndsTheTurnAsked(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	postText(s, "stp_post", "ask at length")
+	if status := s.exit(); status != 1 {
+		t.Fatalf("the driver ends with 1: %d", status)
+	}
+	var got []string
+	for e := range s.events {
+		got = append(got, e["t"].(string))
+		if e["t"] == "ending" && e["why"] != "asked" {
+			t.Fatalf("the holder is told asked: %v", e)
+		}
+	}
+	if !reflect.DeepEqual(got, []string{"usage", "ending"}) {
+		t.Fatalf("no question is shown, and what the turn spent is said: %v", got)
+	}
+	jobs := s.jobs()
+	if last := jobs[len(jobs)-1]; last["op"] != "interrupt" || len(answerJobs(s)) != 0 {
+		t.Fatalf("the turn is interrupted and nothing answered: %v", jobs)
 	}
 }
 
@@ -970,76 +917,6 @@ func TestRememberIsOnlyAnAllowRuleForThePersonsSettings(t *testing.T) {
 		if o.(map[string]any)["is"] == "allow_always" {
 			t.Fatalf("no rule, no remember: %v", q["options"])
 		}
-	}
-}
-
-// A form's reply holding a value that is JSON null, or a key the question did
-// not ask, is refused, nothing reaches Claude Code, and the question is still
-// open to a reply that fits.
-func TestAReplyWithANullOrAKeyNotAskedIsRefusedAndTheQuestionStaysOpen(t *testing.T) {
-	for _, c := range []struct {
-		words string
-		form  map[string]any
-		fits  map[string]any
-	}{
-		{"ask form", map[string]any{"name": nil}, map[string]any{"name": "Ada"}},
-		{"ask form", map[string]any{"name": "Ada", "unknown": 1}, map[string]any{"name": "Ada"}},
-		{"ask questions", map[string]any{"q1": nil, "q2": nil}, map[string]any{"q1": "Red", "q2": []any{"S"}}},
-		{"ask questions", map[string]any{"q1": "Red", "q2": []any{"S"}, "q3": "x"}, map[string]any{"q1": "Red", "q2": []any{"S"}}},
-	} {
-		t.Run(fmt.Sprint(c.form), func(t *testing.T) {
-			s := startDriver(t)
-			startFresh(s, map[string]any{})
-			q := questionOf(t, s, c.words)
-			s.send(map[string]any{"t": "reply", "id": "stp_wrong", "question": q["question"], "outcome": "submitted", "form": c.form})
-			if e := s.next(); e["t"] != "refused" || e["why"] != nil {
-				t.Fatalf("the reply is refused: %v", e)
-			}
-			if got := answerJobs(s); len(got) != 0 {
-				t.Fatalf("nothing reaches Claude Code: %v", got)
-			}
-			replied(t, s, q, map[string]any{"outcome": "submitted", "form": c.fits})
-		})
-	}
-}
-
-// Each limit MCP documents for a form's field goes out on the wire beside its
-// type: a number's least and most, a text's least and most length and its
-// format, a multi-pick's least and most count.
-func TestAFormsFieldsCarryTheLimitsTheirServerDocuments(t *testing.T) {
-	s := startDriver(t)
-	startFresh(s, map[string]any{})
-	q := questionOf(t, s, "ask bounded")
-	want := []any{
-		map[string]any{"name": "count", "title": "count", "type": "integer", "minimum": 1.0, "maximum": 3.0},
-		map[string]any{"name": "share", "title": "share", "type": "number", "minimum": 0.5, "maximum": 2.5},
-		map[string]any{"name": "name", "title": "name", "type": "string", "min_length": 2.0, "max_length": 40.0},
-		map[string]any{"name": "mail", "title": "mail", "type": "string", "format": "email"},
-		map[string]any{"name": "site", "title": "site", "type": "string", "format": "uri"},
-		map[string]any{"name": "day", "title": "day", "type": "string", "format": "date"},
-		map[string]any{"name": "at", "title": "at", "type": "string", "format": "date-time"},
-		map[string]any{"name": "sizes", "title": "sizes", "type": "enums", "min_items": 1.0, "max_items": 2.0,
-			"options": []any{map[string]any{"value": "s", "label": "s"}, map[string]any{"value": "l", "label": "l"}}},
-	}
-	if got := q["form"].(map[string]any)["fields"]; !reflect.DeepEqual(got, want) {
-		t.Fatalf("each limit is carried beside its type:\n%v\nnot\n%v", got, want)
-	}
-}
-
-// A limit the wire does not carry is never dropped: a pattern, a step, an
-// exclusive bound, another format, a count that is no whole number. The
-// question ends the turn asked.
-func TestAFieldsLimitTheWireDoesNotCarryEndsTheTurnAsked(t *testing.T) {
-	for _, words := range []string{"ask patterned", "ask stepped", "ask above", "ask host", "ask half picks"} {
-		t.Run(words, func(t *testing.T) {
-			s := startDriver(t)
-			startFresh(s, map[string]any{})
-			postText(s, "stp_post", words)
-			got := s.until("ending")
-			if got[len(got)-1]["why"] != "asked" || strings.Contains(s.output(), `"t":"question"`) {
-				t.Fatalf("the question is not carried and the turn ends asked: %v", got)
-			}
-		})
 	}
 }
 
@@ -1133,14 +1010,9 @@ func TestATurnsErrorIsTypedByWhatItsResultSays(t *testing.T) {
 			if fmt.Sprint(errs) != fmt.Sprintf("[%s: %s]", want[0], want[1]) {
 				t.Fatalf("one error, %s: %v", want[0], errs)
 			}
-			// No error ends the session, nor has it removed.
+			// No error ends the session.
 			postText(s, "stp_again", "hello")
 			s.until("idle")
-			for _, job := range s.jobs() {
-				if job["op"] == "forget" {
-					t.Fatalf("a session is never dropped for an error: %v", job)
-				}
-			}
 		})
 	}
 }
@@ -1484,17 +1356,10 @@ func TestModelsAreListedWithOrWithoutAStart(t *testing.T) {
 	}
 }
 
-// A listing or a removal whose bridge asks the person, says nothing
-// in time, ends or is killed has no answer, and is refused: a removal as
-// uncertain once it may have been asked for, and plainly when it was not.
-func TestAJobThatIsNotAnsweredIsRefused(t *testing.T) {
-	was := answerWait
-	answerWait = 300 * time.Millisecond
-	t.Cleanup(func() { answerWait = was })
-	for reply, uncertain := range map[string]any{
-		`{"t":"asked"}`: "uncertain", "silence": "uncertain", "end": "uncertain", "killed": "uncertain", `{"t":"left"}`: "uncertain",
-		`{"t":"failed","words":"PROGRAM-WORDS"}`: nil,
-	} {
+// A listing whose bridge asks the person, ends, is killed or fails has no
+// answer, and is refused.
+func TestAListingThatIsNotAnsweredIsRefused(t *testing.T) {
+	for _, reply := range []string{`{"t":"asked"}`, "silence", "end", "killed", `{"t":"failed","words":"PROGRAM-WORDS"}`} {
 		t.Run(reply, func(t *testing.T) {
 			t.Setenv("FAKE_REPLY", reply)
 			s := startDriver(t)
@@ -1503,47 +1368,10 @@ func TestAJobThatIsNotAnsweredIsRefused(t *testing.T) {
 			if e := s.expect("refused"); e["id"] != "j" || e["why"] != nil {
 				t.Fatalf("a listing is refused plainly: %v", e)
 			}
-			s.send(map[string]any{"t": "forget", "id": "f", "session": "0b0c3b1e-2f43-4c5e-9d8a-1f6e2a7c9b30"})
-			if e := s.expect("refused"); e["id"] != "f" || e["why"] != uncertain {
-				t.Fatalf("a removal is refused %v: %v", uncertain, e)
-			}
 			if status := s.end(); status != 0 {
 				t.Fatalf("the driver goes on until its input ends: %d", status)
 			}
 		})
-	}
-}
-
-// A session is forgotten by a bridge of its own, beside the one that runs,
-// whose own session is not; the driver closed meanwhile ends that bridge and
-// answers nothing.
-func TestASessionIsForgottenBesideTheOneThatRuns(t *testing.T) {
-	s := startDriver(t)
-	running, other := startFresh(s, map[string]any{}), "0b0c3b1e-2f43-4c5e-9d8a-1f6e2a7c9b30"
-	s.send(map[string]any{"t": "forget", "id": "f1", "session": running})
-	if e := s.expect("refused"); e["why"] != nil {
-		t.Fatalf("the running session is refused plainly, to be asked again: %v", e)
-	}
-	s.send(map[string]any{"t": "forget", "id": "f2", "session": other})
-	if e := s.expect("forgot"); e["id"] != "f2" || e["session"] != other {
-		t.Fatalf("the other is forgotten: %v", e)
-	}
-	if jobs := s.jobs(); jobs[len(jobs)-1]["op"] != "forget" || jobs[len(jobs)-1]["session"] != other {
-		t.Fatalf("the removal is of that session: %v", jobs)
-	}
-	postText(s, "stp_post", "hello")
-	s.until("idle")
-	s.end()
-
-	t.Setenv("FAKE_REPLY", "silence")
-	closed := startDriver(t)
-	closed.expect("hello")
-	closed.send(map[string]any{"t": "forget", "id": "stp_unanswered", "session": other})
-	for len(closed.jobs()) == 0 {
-		time.Sleep(5 * time.Millisecond) // sleep-ok: the condition is the stand-in's own record of the job
-	}
-	if status := closed.end(); status != 0 || strings.Contains(closed.output(), "stp_unanswered") {
-		t.Fatalf("a closed driver answers nothing: %d %s", status, closed.output())
 	}
 }
 
@@ -1563,7 +1391,7 @@ func TestTheBridgeIsGivenThePersonsOwnClaudeCodeAlone(t *testing.T) {
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	s := startDriverWith(t, home, []string{"claude"})
 	s.expect("hello")
-	for _, command := range []map[string]any{{"t": "models", "id": "j"}, {"t": "forget", "id": "j", "session": "x"}, {"t": "start", "gen": 0, "config": map[string]any{}}} {
+	for _, command := range []map[string]any{{"t": "models", "id": "j"}, {"t": "start", "gen": 0, "config": map[string]any{}}} {
 		s.send(command)
 		s.next()
 	}
@@ -1575,7 +1403,7 @@ func TestTheBridgeIsGivenThePersonsOwnClaudeCodeAlone(t *testing.T) {
 	more := startDriverWith(t, home, []string{"claude", "--dangerously-skip-permissions"})
 	more.expect("hello")
 	more.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}})
-	if status := more.exit(); status != 1 || more.why() != "unrunnable" || len(more.jobs()) != 3 {
+	if status := more.exit(); status != 1 || more.why() != "unrunnable" || len(more.jobs()) != 2 {
 		t.Fatalf("a command of more than its path runs nothing: %d %s", status, more.output())
 	}
 }

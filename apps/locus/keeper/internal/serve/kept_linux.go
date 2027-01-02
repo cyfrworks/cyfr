@@ -392,7 +392,7 @@ func (s *server) unmakeKept(uid int) {
 // athanor's, before the home's lock is taken (lockKept): no assign reaches
 // a kept role's place (handleAssign), so the athanor read before the lock
 // is its place's under it too. Its start holds the home's lock until the
-// spawn is held, so a reset or a retirement of the home, which takes that
+// spawn is held, so a retirement of the home, which takes that
 // lock, finds every session of it; and it registers the spawn live under
 // the uid's lock in the same step that finds the uid not retiring, so the
 // uid's full retirement, which runs only once no spawn of the uid is live,
@@ -823,9 +823,8 @@ func (s *server) retireKept(sp *spawn, grace time.Duration, notify bool) {
 // handleHome answers a home request under the home's lock, each helper it
 // runs under the disk's uid's lock: `home_make` makes the home on its
 // athanor's disk (makeHome), `home_measure` answers the bytes allocated
-// under the home, `home_reset` ends the home's sessions and makes it again
-// empty, and `home_retire` ends them and removes the home from its disk
-// (retireHome). A request of a home another athanor's disk holds is
+// under the home, and `home_retire` ends the home's sessions and removes it
+// from its disk (retireHome). A request of a home another athanor's disk holds is
 // refused before the home's lock is taken (lockKept), and nothing changes.
 func (s *server) handleHome(c *client, req *protocol.Request) {
 	if s.keepsNoHomes(c, req) {
@@ -849,7 +848,7 @@ func (s *server) handleHome(c *client, req *protocol.Request) {
 		s.measureInMachine(c, req, at)
 	case at.image && s.wall:
 		// An image's homes are inside it, which the host never walks: only
-		// its person's VM measures, resets or retires one.
+		// its person's VM measures or retires one.
 		s.homeInMachine(c, req, at)
 	case at.image:
 		s.log.Warn("%s %s refused: kept home %s is on a disk image, which only its person's VM reaches, and this machine runs none: %s", req.Type, req.ID, req.Home, s.wallWhy)
@@ -1034,9 +1033,8 @@ func (s *server) recordDisk(what, athanor, homeID string) (home.Disk, string) {
 }
 
 // retireHome ends every session of the home at, by its group, as a release
-// does, and then, as the disk's uid, makes the home again empty for a
-// `home_reset` or removes it for a `home_retire`; the home's lock is held,
-// so no session of it starts meanwhile. Nothing else of the disk is
+// does, and then, as the disk's uid, removes it; the home's lock is held, so no
+// session of it starts meanwhile. Nothing else of the disk is
 // touched: its other homes, their sessions, its work folder and its uid
 // stay. A session whose group outlives its kill refuses the request, which
 // changes nothing more. A retirement removes the folder before its record:
@@ -1044,26 +1042,17 @@ func (s *server) recordDisk(what, athanor, homeID string) (home.Disk, string) {
 // folder, which the next retirement, or a make, settles.
 func (s *server) retireHome(c *client, req *protocol.Request, at keptAt) {
 	if !s.endHomeSessions(at) {
-		s.log.Warn("%s %s: a session of kept home %s outlived its group's kill", req.Type, req.ID, req.Home)
+		s.log.Warn("home_retire %s: a session of kept home %s outlived its group's kill", req.ID, req.Home)
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeInternal))
 		return
-	}
-	op := home.OpRemove
-	if req.Type == protocol.TypeHomeReset {
-		op = home.OpReset
 	}
 	lock := s.keptLock(at.uid)
 	lock.Lock()
-	_, err := s.runHomeHelper(KeptAccount(at.uid), home.HelperSpec{Op: op, Path: at.path, UID: at.uid})
+	_, err := s.runHomeHelper(KeptAccount(at.uid), home.HelperSpec{Op: home.OpRemove, Path: at.path, UID: at.uid})
 	lock.Unlock()
 	if err != nil {
-		s.log.Error("%s %s: kept home %s of uid %d: %v", req.Type, req.ID, req.Home, at.uid, err)
+		s.log.Error("home_retire %s: kept home %s of uid %d: %v", req.ID, req.Home, at.uid, err)
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeInternal))
-		return
-	}
-	if op == home.OpReset {
-		s.log.Info("kept home %s of uid %d reset", req.Home, at.uid)
-		s.send(c, protocol.NewHomeMade(req.ID, at.uid))
 		return
 	}
 	s.homeRetired(c, req, at)
@@ -1100,7 +1089,7 @@ func (s *server) homeRetired(c *client, req *protocol.Request, at keptAt) {
 // follows, on its reader's time, which the home's lock never waits for. It
 // answers whether every one's group was found empty. A session in a VM has
 // its group in the guest, whose keeper ends what is left of the home's
-// sessions there before it resets or retires the home: here it is ended
+// sessions there before it retires the home: here it is ended
 // once it is retired.
 func (s *server) endHomeSessions(at keptAt) bool {
 	s.mu.Lock()
@@ -1128,39 +1117,40 @@ func (s *server) endHomeSessions(at keptAt) bool {
 	return ended
 }
 
-// handleHomeList answers a `home_list` with the page of the kept homes of the
-// home it names after its `after`, at most protocol.MaxHomeListIDs, naming the
-// last as `next` when more follow: every one that a disk's record of that home
-// holds, with the athanor whose disk holds it, from the keeper's index.
-func (s *server) handleHomeList(c *client, req *protocol.Request) {
+// handleDiskList answers a `disk_list` with the page after its `after` of the disks
+// of the home it names, at most protocol.MaxDiskList entries, from the keeper's
+// index: every disk that has a record, also one that holds no kept home.
+func (s *server) handleDiskList(c *client, req *protocol.Request) {
 	if s.keepsNoHomes(c, req) {
 		return
 	}
 	s.mu.Lock()
 	s.keptMaps()
-	homes := []protocol.KeptHome{}
+	after, isAfter := req.After.Disk()
+	entries := []protocol.DiskEntry{}
+	lists := func(e protocol.DiskEntry) {
+		if !isAfter || e.Compare(after) > 0 {
+			entries = append(entries, e)
+		}
+	}
 	for athanor, d := range s.disks {
 		if homeOf(athanor) != req.HomeID {
 			continue
 		}
+		if len(d.Homes) == 0 {
+			lists(protocol.DiskEntry{Athanor: athanor})
+		}
 		for _, id := range d.Homes {
-			homes = append(homes, protocol.KeptHome{Home: id, Athanor: athanor})
+			lists(protocol.DiskEntry{Athanor: athanor, Home: id})
 		}
 	}
 	s.mu.Unlock()
-	slices.SortFunc(homes, func(a, b protocol.KeptHome) int { return strings.Compare(a.Home, b.Home) })
-	after := req.After.ID()
-	at, found := slices.BinarySearchFunc(homes, after, func(h protocol.KeptHome, id string) int { return strings.Compare(h.Home, id) })
-	if found {
-		at++
+	slices.SortFunc(entries, protocol.DiskEntry.Compare)
+	more := len(entries) > protocol.MaxDiskList
+	if more {
+		entries = entries[:protocol.MaxDiskList]
 	}
-	homes = homes[at:]
-	next := ""
-	if len(homes) > protocol.MaxHomeListIDs {
-		homes = homes[:protocol.MaxHomeListIDs]
-		next = homes[len(homes)-1].Home
-	}
-	s.send(c, protocol.NewHomes(req.ID, homes, next))
+	s.send(c, protocol.NewDisks(req.ID, entries, more))
 }
 
 // measureHome answers the bytes allocated under a kept home, measured as

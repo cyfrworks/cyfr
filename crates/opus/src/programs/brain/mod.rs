@@ -137,7 +137,7 @@ impl Programs<'_> {
     /// rests as it was started: with the same settings and tools, on the
     /// session `start` goes on with, with its person's packs and credentials
     /// as they are now, and with nothing done to the program since at its
-    /// terminal, or by its updating or forgetting. An account that was renewed
+    /// terminal, or by its updating. An account that was renewed
     /// since, or whose token has run out, is as it was for one that is at
     /// something. Any other of the thread's is ended.
     ///

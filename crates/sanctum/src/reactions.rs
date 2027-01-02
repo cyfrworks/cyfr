@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use arca::{AthanorGrant, Delivered, Domain, End, EndingCap, PurgeCap, SeatCheck, WriteTx};
-use prima::{Class, PersonId, Reason, Refusal, ScopeId, SharedThreadId};
+use prima::{AthanorId, Class, PersonId, Reason, Refusal, ScopeId, SharedThreadId};
 
 use crate::Core;
 use crate::events::{SEAT_CHANGED, SeatChanged};
@@ -99,15 +99,11 @@ impl Reactions {
         }
     }
 
-    /// Whether the athanor `record` is of is there still and is not being
-    /// erased, whether or not the home lets its person in: for a consumer that
-    /// keeps something of an athanor and enters none. What it kept of one that is
-    /// gone would be deleted by nobody.
-    pub fn is_there(&self, tx: &WriteTx<'_>, record: &Delivered<'_>) -> Result<bool, Refusal> {
-        let Some(ScopeId::Athanor(id)) = record.scope() else {
-            return Ok(false);
-        };
-        let row = self.core.rows(tx).athanor(id)?;
+    /// Whether `athanor` is there still and is not being erased, whether or not
+    /// the home lets its person in: for who keeps something of an athanor and
+    /// enters none. What is kept of one that is gone would be deleted by nobody.
+    pub fn is_there(&self, tx: &WriteTx<'_>, athanor: AthanorId) -> Result<bool, Refusal> {
+        let row = self.core.rows(tx).athanor(athanor)?;
         Ok(row.is_some_and(|row| row.state != AthanorState::Purging))
     }
 
