@@ -48,10 +48,11 @@ jobs:
           tells() { tr -d '\000' <err | tr -d '\r' | awk 'index($0,"TRACE-TRY"){p=index($0,"made behind")||index($0,"while it is made")} p' | grep -a -E "$1" | sed 's/^/== t: /'; }
           one() { echo "== $1"; shift; "$@" >out 2>err; echo "== ended with $?"; grep -E ": (ok|FAILED)$" out | grep -E "made" | sed 's/^/== /'; }
           Z='step by|panicked|did not|waits for it|press on|goes to|to_the_front|focused|asked;|hears|whoever'
-          export -n ONLY
-          for m in with without; do one "K1 $m the mend" env $([ $m = with ] || echo NOMEND=1) ONLY="$A" "$B"; tells 'K1 after|make |pressed|panicked|did not|hand is there|to_the_front|whoever'; done
-          for n in 1 2 3; do for c in yes no; do
-            one "K1 and K2 by the wall, comes $c, $n" env COMES=$c ONLY="$A|$Q" "$B"; tells "$Z"; sleep 22
-            one "K2 by itself, comes $c, $n" env COMES=$c PRISM_WALL_TRY="$Q" "$B"; tells "$Z"; sleep 22
-          done; done
-          for c in yes no; do one "whole wall, comes $c" env COMES=$c "$B"; tells "$Z"; done
+          Z="$Z|has focus|THE KEYBOARD|what main"
+          for d in "" DROP=1; do for m in "" NOMEND=1; do one "K1 $d $m" env $d $m ONLY="$A" "$B"; tells 'K1 after|make |pressed|panicked|did not|hand is there|to_the_front|whoever|asked'; done; done
+          export COMES=no LIGHT=1
+          for n in 1 2 3; do
+            one "K1 and K2 by the wall, $n" env ONLY="$A|$Q" "$B"; tells "$Z"
+            one "K2 by itself, $n" env PRISM_WALL_TRY="$Q" "$B"; tells "$Z"
+            one "whole wall, $n" "$B"; tells "$Z"
+          done
