@@ -81,7 +81,7 @@ pub enum Saved {
 
 /// The application's pages, each by its name, and each section of its settings
 /// as one.
-const PAGES: [&str; 15] = [
+const PAGES: [&str; 16] = [
     "thread",
     "entries",
     "automation",
@@ -92,6 +92,7 @@ const PAGES: [&str; 15] = [
     "settings.chats",
     "settings.devices",
     "settings.aqua",
+    "settings.programs",
     "settings.servers",
     "settings.registries",
     "settings.usage",

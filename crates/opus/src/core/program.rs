@@ -456,9 +456,8 @@ pub(crate) struct Driver {
     /// Whether its program loads its person's packs.
     pub(crate) packs: bool,
     /// The most of one tool's description its program takes, in UTF-16 code
-    /// units, and the most bytes of all of a turn's tools.
+    /// units.
     pub(crate) max_description: Option<usize>,
-    pub(crate) max_tools: Option<usize>,
     /// The providers its program asks with a key it is never shown,
     pub(crate) asks: &'static [Provider],
     /// and the variables the driver sets to have it do so.
@@ -471,7 +470,6 @@ impl Driver {
             word: "cyfr-claude-code",
             packs: true,
             max_description: Some(16_384),
-            max_tools: None,
             asks: &[Provider::Anthropic],
             sets: &[
                 "ANTHROPIC_BASE_URL",
@@ -483,7 +481,6 @@ impl Driver {
             word: "cyfr-codex",
             packs: true,
             max_description: None,
-            max_tools: None,
             asks: &[Provider::Openai],
             sets: &[],
         },
@@ -491,7 +488,6 @@ impl Driver {
             word: "cyfr-antigravity",
             packs: false,
             max_description: None,
-            max_tools: Some(57_000),
             asks: &[],
             sets: &[],
         },
@@ -499,7 +495,6 @@ impl Driver {
             word: "cyfr-opencode",
             packs: false,
             max_description: None,
-            max_tools: None,
             asks: &[Provider::Anthropic, Provider::Openai, Provider::Xai],
             sets: &["OPENCODE_CONFIG_CONTENT"],
         },
@@ -507,7 +502,6 @@ impl Driver {
             word: "cyfr-grok",
             packs: false,
             max_description: None,
-            max_tools: None,
             asks: &[Provider::Xai],
             sets: &["GROK_XAI_API_BASE_URL", "XAI_API_KEY"],
         },
@@ -766,13 +760,8 @@ mod tests {
         let shipped: Value = serde_json::from_slice(&shipped).unwrap();
         let ours = Driver::ALL.map(|it| {
             let mut tools = json!({});
-            for (name, most) in [
-                ("max_description", it.max_description),
-                ("max_bytes", it.max_tools),
-            ] {
-                if let Some(most) = most {
-                    tools[name] = json!(most);
-                }
+            if let Some(most) = it.max_description {
+                tools["max_description"] = json!(most);
             }
             let keys = json!({ "providers": it.asks, "sets": it.sets });
             json!([it.word, it.packs, tools, keys])

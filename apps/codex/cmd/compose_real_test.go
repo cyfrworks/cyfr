@@ -350,7 +350,7 @@ func TestUpdateRefusesBeforeTheLockAndAnyRecovery(t *testing.T) {
 
 	var out bytes.Buffer
 	err := runHomeUpdate(context.Background(), &out, &out, updateOptions{yes: true})
-	if err == nil || !strings.HasPrefix(err.Error(), "Your CYFR's database has the layout a0a0a0a0a0a0…") {
+	if err == nil || !strings.HasPrefix(err.Error(), "Release "+version.Version+" cannot use your CYFR's database, so ") {
 		t.Fatalf("the update answered %v\n%s", err, out.String())
 	}
 	if len(reads) != 2 || reads[0][0] != "ps" || strings.Join(reads[1], " ") != "exec c0ffee "+schemaAsk {

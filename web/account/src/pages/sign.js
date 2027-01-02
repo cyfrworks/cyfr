@@ -7,15 +7,16 @@
 // and sends nothing to its own server. It signs in, confirms a change and lets
 // a computer in, whose answer goes to the app there (`let_in.js`), and
 // signs nothing for a registry: whoever gets such a signature can use it, so
-// the account's own pages alone ask for one (`publishing.js`). The recovery
-// code is offered for as long as the request lasts, its page carrying it
+// the account's own pages alone ask for one (`publishing.js`). Once the
+// request's time is over the page says so by itself, and leads back to the
+// CYFR. The recovery code is offered until then, its page carrying the request
 // (`recover.js`): a passkey this browser holds may be on no account, which the
 // CYFR alone finds. A sign-in has the way of somebody with no account beside
 // the passkey, from the start and no smaller (`showWays`): it leads to the page
 // that makes one, which carries the request too (`new.js`).
 
-import {refuse} from "../encoding.js"
-import {answeredBy} from "./common.js"
+import {Refusal, refuse} from "../encoding.js"
+import {answeredBy, untilOver} from "./common.js"
 import {answer, digest, fragment, named, parseFragment, readRequest} from "../sign_in.js"
 import {$, attempt, factRow, only, saidOnWays, showWays, tell} from "../view.js"
 import {letsIn} from "./let_in.js"
@@ -34,12 +35,9 @@ export function showAsked(doc, id, request, change) {
   $(doc, `${id}-by`).textContent = `Asked by ${request.audience}, where your answer goes. Close this page if you did not expect that.`
 }
 
-/** Whether the time of `request` has passed at `now`. */
-export const isLate = (request, now) => now >= request.expires_at
-
 /** `request` while its time at `now` has not passed: throws `expired`, carrying the request. */
 function current(request, now) {
-  if (isLate(request, now)) refuse("expired", {request})
+  if (now >= request.expires_at) refuse("expired", {request})
   return request
 }
 
@@ -96,15 +94,18 @@ export async function run(doc, env) {
   // A change is signed by somebody who has an @name.
   showWays(doc, request.purpose === "sign_in")
   only(doc, "ask")
+  // Nobody goes on with a request past its time, in whatever way.
+  const isOver = untilOver(doc, env, request.expires_at, () => {
+    tell(doc, "refused-text", new Refusal("expired", {request}))
+    only(doc, "refused")
+  })
   const button = $(doc, "use-passkey")
   button.addEventListener("click", () =>
     attempt(doc, button, "ask-error", async () => {
       try {
         await goBack(request, env, () => sign(request, env))
       } catch (error) {
-        // Nobody goes on with a request past its time, in whatever way.
-        if (error.detail?.request) for (const id of ["ways", "recover-way", "what-by"]) $(doc, id).hidden = true
-        throw saidOnWays(doc, error)
+        if (!isOver()) throw saidOnWays(doc, error)
       }
     })
   )

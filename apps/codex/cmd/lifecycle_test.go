@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -468,5 +469,33 @@ func TestTheFirstRunIgnoresTheSnapshots(t *testing.T) {
 		if !slices.Contains(lines, want) {
 			t.Errorf(".gitignore lacks %s:\n%s", want, got)
 		}
+	}
+}
+
+// A question that Enter does not answer, at the end of the input (Ctrl-D) or in
+// the middle of a line, or an interrupt ends, leaves what is said next on a line of
+// its own. Enter ends the line itself, and gives the answer or the one in brackets.
+func TestAQuestionWithoutAnAnswerEndsItsLine(t *testing.T) {
+	const asked = "Update your CYFR? (yes/no) [no]: "
+	for typed, want := range map[string][2]string{
+		"":      {"", asked + "\n"},
+		"ye":    {"", asked + "\n"},
+		"\n":    {"no", asked},
+		"yes\n": {"yes", asked},
+	} {
+		var out bytes.Buffer
+		answer, err := ask(t.Context(), bufio.NewReader(strings.NewReader(typed)), &out, "Update your CYFR? (yes/no)", "no")
+		if err != nil || answer != want[0] || out.String() != want[1] {
+			t.Errorf("%q answered %q (%v) and left %q, want %q and %q", typed, answer, err, out.String(), want[0], want[1])
+		}
+	}
+	in, began := blockAfter(t)
+	var out bytes.Buffer
+	err := interruptAt(t, began, func(ctx context.Context) error {
+		_, err := ask(ctx, bufio.NewReader(in), &out, "Update your CYFR? (yes/no)", "no")
+		return err
+	})
+	if !errors.Is(err, context.Canceled) || out.String() != asked+"\n" {
+		t.Errorf("an interrupt answered %v and left %q", err, out.String())
 	}
 }

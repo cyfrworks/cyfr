@@ -506,7 +506,8 @@ func TestInitTellsAnAccountOutsideTheSudoGroups(t *testing.T) {
 // An account outside the sudo and admin groups, on a machine lacking
 // Docker and the profile, is given one line for both: Docker's sudo line,
 // then the one command that loads the profile, whose input is the profile
-// alone; nothing runs.
+// alone, and is told that the administrator runs a cyfr of their own for it;
+// nothing runs.
 func TestInitTellsAnAccountOutsideTheSudoGroupsBothCommands(t *testing.T) {
 	s := standInMachine(t)
 	s.appArmor = true
@@ -517,7 +518,7 @@ func TestInitTellsAnAccountOutsideTheSudoGroupsBothCommands(t *testing.T) {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
 	target := apparmor.Target(apparmor.ProfileName)
-	want := "CYFR needs Docker on this machine.\nThe part of CYFR that runs reagents and programs needs the AppArmor profile " + apparmor.ProfileName + ", which is not loaded on this machine.\nYour account, " + account + ", is not in the sudo or admin group, so cyfr cannot run commands as root. Ask an administrator of this machine to run this:\n  sudo sh -c " + shellQuote([]string{"apt-get update &&\n" +
+	want := "CYFR needs Docker on this machine.\nThe part of CYFR that runs reagents and programs needs the AppArmor profile " + apparmor.ProfileName + ", which is not loaded on this machine.\nYour account, " + account + ", is not in the sudo or admin group, so cyfr cannot run commands as root. Ask an administrator of this machine to install the cyfr command for their own account, then run this:\n  sudo sh -c " + shellQuote([]string{"apt-get update &&\n" +
 		"    apt-get install -y -o DPkg::Lock::Timeout=-1 --no-install-recommends docker.io docker-compose-v2 apparmor &&\n" +
 		"    systemctl enable --now docker &&\n" +
 		"    usermod -aG docker " + account}) + " &&\n  cyfr apparmor-profile | sudo sh -c 'cat > " + target + " && apparmor_parser -r -W " + target + "'\n"

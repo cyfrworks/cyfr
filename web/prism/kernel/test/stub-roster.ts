@@ -21,6 +21,8 @@ export const FILES: Record<string, Buffer> = {
   "data/notes.md": Buffer.from(`# Notes\n\nSee [the docs](https://docs.example/a) and ${HOSTILE}\n`),
   "data/pixel.png": Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"),
   "data/reports/long.txt": Buffer.from("0123456789".repeat(5000)),
+  // Whoever is here was shown around: what is new to a person is offered in a test of its own.
+  "data/prism-appearance.json": Buffer.from(`${JSON.stringify({ version: 1, theme: "system", lens: "studio", around: "done" })}\n`),
 };
 /** How much of a file one answer holds. */
 const PIECE = 32_768;
@@ -107,7 +109,7 @@ export function reads(op: string, args: Json): Json | undefined {
     case "crew.list":
       return { crew: { members: [{ name: "Ada", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, retired: false, revision: 1, shipped: true, text: "You write.", tools: [] }] } };
     case "crew.inspect":
-      return { crew: { crew: { name: args.name, revision: 1, retired: false, offered: false, release: args.name === "rules" ? { text: "Be kind." } : { ...(args.name === "Ada" ? { text: `You write what you are asked to write. ${"You say what you are not sure of, and ask before you guess. ".repeat(6)}` } : {}), brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, tools: [] }, ...(args.name === "Ada" ? { text: "You write." } : {}) } } };
+      return { crew: { crew: { name: args.name, revision: 1, retired: false, offered: false, release: args.name === "rules" ? { revision: 1, text: "Be kind." } : { revision: 1, ...(args.name === "Ada" ? { text: `You write what you are asked to write. ${"You say what you are not sure of, and ask before you guess. ".repeat(6)}` } : {}), brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, tools: [] }, ...(args.name === "Ada" ? { text: "You write." } : {}) } } };
     case "memory.list":
     case "memory.recall": {
       const memories = [{ memory: "m1", at: AT, kind: "aqua", text: args.about ? `About ${args.about}` : HOSTILE }];

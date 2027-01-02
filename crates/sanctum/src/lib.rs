@@ -532,9 +532,12 @@ impl Sanctum {
     ///
     /// A home whose teller does not say by which key it is known opens to
     /// nobody: no device of anyone's would say a word to it.
+    ///
+    /// Whoever signed in at an address that the home has no more is signed out.
     pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
         Box::pin(async {
-            self.core.vouched().await?;
+            let home_key = self.core.vouched().await?.home_key;
+            self.core.leaves_addresses(home_key).await?;
             self.ways().told().await?;
             Ok(())
         })

@@ -266,6 +266,9 @@ fn change(rows: &EitherRead<'_, '_>, row: &ChangeRow) -> Result<Event<ThreadEven
     let why = turn
         .as_ref()
         .and_then(|turn| unanswered::why(&turn.state.phase));
+    let says = turn
+        .as_ref()
+        .and_then(|turn| unanswered::says(&turn.state.phase));
     let is_installed = why == Some(Unanswered::ProgramInstalling);
     let program = turn
         .filter(|_| is_installed)
@@ -276,6 +279,7 @@ fn change(rows: &EitherRead<'_, '_>, row: &ChangeRow) -> Result<Event<ThreadEven
             id: row.turn,
             member: row.member.clone(),
             program,
+            says,
             state,
             why,
         }),

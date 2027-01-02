@@ -273,7 +273,7 @@ pub fn shows_again(turn: &Turn<'_>) {
         Ordering::Release,
     );
     if sees.app == Stands::Shown {
-        to_the_front(&main);
+        to_the_front(turn, &main);
     } else {
         let _ = main.request_user_attention(Some(UserAttentionType::Informational));
     }
@@ -360,7 +360,7 @@ fn focused(turn: &Turn<'_>, (label, nth): (&'static str, usize), has: bool) {
                 !cfg!(windows) && is_from_it && WAS_HANDED_ON.load(Ordering::Acquire);
             if !is_given_back {
                 WAS_HANDED_ON.store(true, Ordering::Release);
-                to_the_front(&asking);
+                to_the_front(turn, &asking);
             }
         }
         #[cfg(target_os = "linux")]
@@ -379,14 +379,19 @@ fn focused(turn: &Turn<'_>, (label, nth): (&'static str, usize), has: bool) {
 /// done. The framework has only the engine's word there, which is of its page.
 #[cfg(windows)]
 fn asks_windows(turn: &Turn<'_>) {
-    let front = [SYSTEM, MAIN].into_iter().find(|label| {
-        let window = turn.app().get_webview_window(label);
-        let window = window.and_then(|it| it.hwnd().ok());
-        window.is_some_and(prism_platform::is_in_front)
-    });
-    for (label, has) in whose::now().missed(front) {
+    for (label, has) in whose::now().missed(in_front(turn.app())) {
         focused(turn, (label, last_of(label).load(Ordering::Acquire)), has);
     }
+}
+
+/// Which of the two is in front, by Windows' own word.
+#[cfg(windows)]
+fn in_front(app: &AppHandle) -> Option<&'static str> {
+    [SYSTEM, MAIN].into_iter().find(|label| {
+        let window = app.get_webview_window(label);
+        let window = window.and_then(|it| it.hwnd().ok());
+        window.is_some_and(prism_platform::is_in_front)
+    })
 }
 
 /// How long the page of a window in front may be without the keyboard. Where WebView2
@@ -765,6 +770,8 @@ pub fn make<R: Resource>(
     made: R,
 ) -> tauri::Result<()> {
     let app = turn.app();
+    #[cfg(target_os = "macos")]
+    prism_platform::hears_of_the_dock();
     // Before there is anything to lie over: it takes the engine a while to make
     // a window, and `arrange` comes after that.
     #[cfg(windows)]
@@ -938,7 +945,7 @@ pub fn make<R: Resource>(
         is_on_screen(&window, false);
     } else if stands == Stands::Shown {
         #[cfg(windows)]
-        to_the_front(&window);
+        to_the_front(turn, &window);
     } else if stands == Stands::Unseen {
         if let Some(by) = sees.calls {
             calls_by(app, by);
@@ -1181,10 +1188,11 @@ pub fn brings(turn: &Turn<'_>, by: By) {
     // A window on its way has the keyboard only where the program is in front.
     #[cfg(target_os = "macos")]
     prism_platform::comes_forward();
-    // To Windows the start that was pressed for handed on its right to the front.
+    // To Windows the start that was pressed for handed on its right to the front. What
+    // waits has it once the application is there.
     #[cfg(not(target_os = "linux"))]
-    if let Some(window) = asking.or(main) {
-        to_the_front(&window);
+    if let Some(window) = asking.or(main).filter(|_| !(is_on_its_way && waits(app))) {
+        to_the_front(turn, &window);
     }
     #[cfg(not(target_os = "linux"))]
     let _ = by;
@@ -1234,8 +1242,19 @@ fn comes_first(
     }
 }
 
-/// Gives `window` the keyboard, on Windows where that lets this program.
-fn to_the_front(window: &tauri::WebviewWindow) {
+/// Gives `window` the keyboard, on Windows where that lets this program. Whoever was
+/// here as the turn began may have gone since: it takes the engine a while to make a
+/// window, and a system gives the front to a program that has not heard of it. So
+/// Windows or the X server is asked, and whoever went is called, as one is who was on
+/// their way and did not come.
+fn to_the_front(turn: &Turn<'_>, window: &tauri::WebviewWindow) {
+    if let Keyboard::In(label) = whose::now()
+        && prism_platform::is_another_in_front()
+    {
+        focused(turn, (label, last_of(label).load(Ordering::Acquire)), false);
+        whose::is_now(turn, |_| Keyboard::Coming(Instant::now()));
+        return whose::settles(turn);
+    }
     #[cfg(windows)]
     if let Ok(window) = window.hwnd() {
         prism_platform::front(window);
@@ -1365,8 +1384,8 @@ pub fn arrange(turn: &Turn<'_>) {
     // has it where the application had it, and the application where what
     // asked had it as it went.
     match (system, whose::now()) {
-        (Some(system), Keyboard::In(MAIN)) if !waits(app) => to_the_front(&system),
-        (None, Keyboard::Ours | Keyboard::Coming(_)) => to_the_front(&main),
+        (Some(system), Keyboard::In(MAIN)) if !waits(app) => to_the_front(turn, &system),
+        (None, Keyboard::Ours | Keyboard::Coming(_)) => to_the_front(turn, &main),
         _ => {}
     }
 }

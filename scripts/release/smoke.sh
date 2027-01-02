@@ -190,6 +190,12 @@ does() {
 says() { grep -qF -- "$1" "$work/said" || { cat "$work/said" >&2; fail "it does not say: $1"; }; }
 answers() { curl --silent --fail --max-time 5 "http://localhost:$port/" 2>/dev/null | grep -q '/_k/[0-9a-f]*\.js'; }
 in_data() { docker run --rm --network none --volume "$home/data:/data" "$tools" sh -c "$1"; }
+# holding: which files of CYFR's folder have one of the lines on standard input in
+# them, read as root, since this account may not read what the two programs keep.
+holding() {
+  docker run --rm --interactive --network none --volume "$home:/cyfr:ro" "$tools" \
+    sh -c 'cat >/tmp/lines && find /cyfr -type f -exec grep -lF -f /tmp/lines {} +' || true
+}
 of() { docker inspect --format "$2" "$(project_of)-$1-1"; }
 
 # --- a first run -----------------------------------------------------------
@@ -198,7 +204,6 @@ does 'a first run' up
 answers || fail "nothing answers at http://localhost:$port"
 says "http://localhost:$port/setup#"
 link=$(grep -oE 'setup#[0-9a-f]{64}' "$work/said" | sort -u)
-! grep -rqF -- "${link#setup#}" "$home" 2>/dev/null || fail 'the setup token is in a file'
 [ "$(wc -l <<<"$link")" = 1 ] || fail 'a first run gives more than one setup link'
 ok 'cyfr up sets a CYFR up, tells its setup link, and it answers on this machine'
 
@@ -214,7 +219,10 @@ ok 'cyfr up sets a CYFR up, tells its setup link, and it answers on this machine
 400 0:0 /data/locus/homes/$(sed -n 's/^CYFR_INSTANCE_ID=//p' "$home/.env").json" ] || fail 'the folders are not their users alone'
 [ "$(of cyfrd '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}}') $(of teller '{{.Config.User}}')" = '10001:10001 true 10002:10001' ] || fail 'the two programs are not two users'
 [ "$(of cyfrd '{{range .Config.Env}}{{println .}}{{end}}' | grep -c '^CYFR')" = 0 ] || fail 'cyfrd is told something by its environment'
-! grep -q KEYRING "$home/.env" || fail 'a keyring is in .env'
+# A key is 32 bytes in base64url. The teller's own file is found, so the look is one.
+secrets=$(in_data 'cat /data/teller/keyring.json' | grep -oE '"[A-Za-z0-9_-]{43}"' | tr -d '"') || fail 'the teller has no key'
+found=$(holding <<<"$secrets"$'\n'"${link#setup#}")
+[ "$found" = /cyfr/data/teller/keyring.json ] || fail "the keys to the home's data, or the setup token, are in: $found"
 in_data 'cat /data/home/home.json' >"$work/home.json"
 python3 -I - "$work/home.json" "$home/.env" "$root/contracts/vectors/host_control.json" <<'PY'
 import json, re, sys
@@ -227,7 +235,7 @@ assert home["home_id"] == env["CYFR_INSTANCE_ID"], "the home's id"
 known = set().union(*(one["description"] for one in vector["descriptions"]))
 assert set(home) <= known, set(home) - known
 PY
-ok 'each program has its own folder, no key is in .env or in an environment, and home.json opens no tunnel'
+ok 'each program has its own folder, the keys are in the teller'\''s alone and the setup token in no file, and home.json opens no tunnel'
 running() { docker ps --filter "label=com.docker.compose.project=$(project_of)" --format '{{.Label "com.docker.compose.service"}}' | sort | paste -sd ' '; }
 [ "$(running)" = 'cyfrd locus locus-guard teller' ] || fail "what runs is $(running)"
 does 'how it is reached' access status

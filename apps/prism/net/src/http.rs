@@ -21,6 +21,7 @@ use hyper::header::{
 use hyper::rt::{Read, ReadBufCursor, Write};
 use hyper::{Method, Request, StatusCode};
 use prism_host::prima::device::whose::HomeKey;
+use prism_host::prima::link::is_refused;
 use prism_host::whose::Met;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::runtime::Handle;
@@ -362,10 +363,25 @@ impl Way {
         let answered = timeout(WHOSE.within, asks).await.ok().flatten();
         match answered.ok_or(Unmet::Silent)? {
             (StatusCode::OK, body) => whose.holds(question, &body.ok_or(Unmet::NoHome)?),
-            (status, _) if cannot_now(status) => Err(Unmet::Silent),
+            (status, body) if self.says_nothing(status, body.as_deref().unwrap_or_default()) => {
+                Err(Unmet::Silent)
+            }
             // Somebody is there who knows nothing of that.
             (_, _) => Err(Unmet::NoHome),
         }
+    }
+
+    /// Whether an answer of this `status`, by what it `said`, says nothing of who
+    /// is there. Whoever gives it may give another before long. And a home refuses
+    /// a device that it does not list at its link whatever that asks for, whose it
+    /// is too, for as long as their tunnel stands. After that there is nobody, and
+    /// it is the same before: the tunnel leads to who has the link's key, and to no
+    /// other. That it says so proves nothing of it. Whatever else is forbidden there
+    /// is an answer as at any address.
+    pub(crate) fn says_nothing(&self, status: StatusCode, said: &[u8]) -> bool {
+        let is_unlisted =
+            status == StatusCode::FORBIDDEN && self.place.link().is_some() && is_refused(said);
+        is_unlisted || status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
     }
 
     /// The home is known by `key` from now on. What was open before nobody held
@@ -390,11 +406,6 @@ impl Way {
         *held(&self.session) = session;
         is_one
     }
-}
-
-/// Whether whoever answers so may answer otherwise before long.
-pub(crate) fn cannot_now(status: StatusCode) -> bool {
-    status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
 }
 
 /// The one cookie that `headers` give. What it is called is the home's to

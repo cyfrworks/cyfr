@@ -122,6 +122,7 @@ export interface TurnChange {
   id: TurnId;
   member?: Name;
   program?: Name;
+  says?: string;
   state: "working" | "waiting" | "paused" | "answered" | "stopped" | "failed";
   why?: Unanswered;
 }

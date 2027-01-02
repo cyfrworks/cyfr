@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package brainwire is the brain wire, version 22, a driver's side, for
+// Package brainwire is the brain wire, version 23, a driver's side, for
 // every brain driver (cmd/cyfr-claude-code, cmd/cyfr-codex, cmd/cyfr-acp):
 // contracts/vectors/brain_wire.json defines it (its "comment") and binds this
 // package and the holder (Opus.Brain.Wire) to the same lines. Commands come
@@ -35,7 +35,7 @@ import (
 )
 
 const (
-	Version      = 22
+	Version      = 23
 	MaxLineBytes = 1 << 20
 	// MaxLineValues is the most values of a line, however few bytes they are
 	// written in. A line nests as deep as any document of the wires

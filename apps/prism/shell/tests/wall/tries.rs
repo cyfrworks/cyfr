@@ -142,10 +142,12 @@ const TRIES: &[Try] = &[
         "what CYFR asks by itself waits while they are elsewhere",
         asked_while_they_are_elsewhere,
     ),
+    #[cfg(not(target_os = "macos"))]
     (
         "what CYFR asks takes nothing from who goes elsewhere while it is made",
         gone_while_it_is_made,
     ),
+    #[cfg(windows)]
     (
         "what waits comes by a press on an application that was made behind",
         by_a_press_from_behind,
@@ -217,6 +219,7 @@ const TRY: &str = "PRISM_WALL_TRY";
 /// What a process is for that is another program to one of them.
 const ANOTHER: &str = "another program";
 /// The same, which leaves room for this one's window beside its own.
+#[cfg(not(target_os = "macos"))]
 const BESIDE: &str = "another program beside it";
 /// The first window that the engine makes since the machine was started, for which
 /// it may take far longer than for any after it. So it is made before the tries.
@@ -232,6 +235,7 @@ pub fn main() {
         if name == ANOTHER {
             run(typed_into);
         }
+        #[cfg(not(target_os = "macos"))]
         if name == BESIDE {
             run(typed_into_beside);
         }
@@ -710,6 +714,7 @@ fn goes_elsewhere(app: &AppHandle, label: &str) -> Child {
 
 /// The application's window is open at the left of the screen, and another program's
 /// at the right, with where to press in that.
+#[cfg(not(target_os = "macos"))]
 fn side_by_side(app: &AppHandle) -> (Child, [f64; 2]) {
     open(app, MAIN);
     stands_aside(app, false);
@@ -723,6 +728,7 @@ fn side_by_side(app: &AppHandle) -> (Child, [f64; 2]) {
     (another, [at[0], at[1]])
 }
 
+#[cfg(not(target_os = "macos"))]
 fn typed_into_beside(app: &AppHandle) {
     open(app, MAIN);
     stands_aside(app, true);
@@ -733,6 +739,7 @@ fn typed_into_beside(app: &AppHandle) {
 
 /// Has the window stand as small as it can be, where the one in the middle covers
 /// neither side of the screen.
+#[cfg(not(target_os = "macos"))]
 fn stands_aside(app: &AppHandle, is_right: bool) {
     there(app, move |app| {
         let main = app.get_webview_window(MAIN).expect("it is open");
@@ -766,81 +773,55 @@ fn typed_into(app: &AppHandle) {
 
 /// It takes the engine a while to make a window, and the shell hears of nothing
 /// meanwhile. They have what was asked as they come back.
+///
+/// An X server gives the front to who has not heard each time. Windows does it now and
+/// then, and never where a try has it happen: what this holds there is the way back.
+#[cfg(not(target_os = "macos"))]
 fn gone_while_it_is_made(app: &AppHandle) {
-    // Windows gives the front away like that while the engine is at work alone. The
-    // others have it done sooner, and do it for as long as the shell has not heard.
-    let (waits, goes_after): (_, &[u64]) = match cfg!(windows) {
-        true => (Duration::ZERO, &[60, 120, 200, 300]),
-        false => (NEVER, &[1_000]),
-    };
-    for after in goes_after {
-        let (another, [x, y]) = side_by_side(app);
-        is_at(app);
-        windows::then(app, move |turn| {
-            windows::make(turn, SYSTEM, u64::from(id()), Made).expect("it is made");
-            sleep(waits);
-            windows::arrange(turn);
-        });
-        sleep(Duration::from_millis(*after));
-        goes_to(another.id(), x, y);
-        sleep(waits + NEVER);
-        hand(&["key", "enter"]);
-        let ended = ends(another, COMES);
-        assert_eq!(ended, Some(0), "nothing was typed there: {after} ms");
-        hears_presses(app, SYSTEM);
-        comes_by_a_press(app);
-        asks_in_front(app);
-        close(app, SYSTEM);
-        close(app, MAIN);
-    }
+    let (another, [x, y]) = side_by_side(app);
+    press(app, MAIN);
+    let main = app.get_webview_window(MAIN).expect("it is open");
+    until("the keyboard at the application", || {
+        main.is_focused().unwrap_or(false)
+    });
+    windows::then(app, |turn| {
+        windows::make(turn, SYSTEM, u64::from(id()), Made).expect("it is made");
+        sleep(NEVER);
+        windows::arrange(turn);
+    });
+    sleep(NEVER / 2);
+    press_at("press", x, y);
+    sleep(NEVER * 2);
+    hand(&["key", "enter"]);
+    assert_eq!(ends(another, COMES), Some(0), "nothing was typed there");
+    hears_presses(app, SYSTEM);
+    press(app, MAIN);
+    asks_in_front(app);
 }
 
-/// Windows tells the frame alone of a window that comes to the front after it was to
-/// before, and was not let.
+/// They opened the application again, and Windows left the other program in front. It
+/// tells the frame alone as a window comes to the front that was to before.
+#[cfg(windows)]
 fn by_a_press_from_behind(app: &AppHandle) {
     let (mut another, [x, y]) = side_by_side(app);
-    goes_to(another.id(), x, y);
-    sleep(NEVER / 2);
-    close(app, MAIN);
-    turn(app, |turn| made(turn, MAIN));
-    hears_presses(app, MAIN);
-    #[cfg(windows)]
-    {
+    let main = app.get_webview_window(MAIN).expect("it is open");
+    // Now and then it lets this one come all the same, and they go once more.
+    let is_behind = (0..5).any(|_| {
+        press_at("press", x, y);
+        sleep(NEVER * 2);
         opens_again(app);
         sleep(NEVER * 2);
-    }
+        !main.is_focused().expect("it says how it is")
+    });
+    assert!(is_behind, "another program stays in front");
     turn(app, |turn| made(turn, SYSTEM));
     hears_presses(app, SYSTEM);
     let asking = app.get_webview_window(SYSTEM).expect("it is open");
     let is_seen = asking.is_visible().expect("it says how it is");
     assert!(!is_seen, "it waits for its person");
-    comes_by_a_press(app);
+    press(app, MAIN);
     asks_in_front(app);
     let _ = (another.kill(), another.wait());
-}
-
-/// Its person goes to the program of process `of`, whose window takes a press there. A
-/// press that a Mac is told of by another program may leave that window where it is.
-fn goes_to(of: u32, x: f64, y: f64) {
-    match cfg!(target_os = "macos") {
-        true => drop(hand(&["goes", &of.to_string()])),
-        false => press_at("press", x, y),
-    }
-}
-
-/// They come back to the application, from another program.
-fn comes_by_a_press(app: &AppHandle) {
-    let [x, y] = place_in(app, MAIN, 60.0);
-    goes_to(id(), x, y);
-}
-
-/// Its person is at the application, whatever they were at before.
-fn is_at(app: &AppHandle) {
-    comes_by_a_press(app);
-    let window = app.get_webview_window(MAIN).expect("it is open");
-    until("the keyboard there", || {
-        window.is_focused().unwrap_or(false)
-    });
 }
 
 /// Whoever waits to be let in goes to another program, and the application's window

@@ -59,8 +59,8 @@ pub use parked::{Became, LOG_KEPT, Parked, SeenTo, Unseen};
 pub use replica::{CopyStatus, Replica, Upkeep};
 pub use storage::{RowQuota, StorageAllowance, StorageCeiling};
 pub use store::{
-    FileStanding, Lane, LeaseKeeper, LeaseLost, OpenError, Opening, ReserveState, Store, Waits,
-    WallTime,
+    FileStanding, LONGEST, Lane, LeaseKeeper, LeaseLost, OpenError, Opening, ReserveState, Store,
+    Waits, WallTime,
 };
 pub use tx::{
     AthanorRead, AthanorTx, Changed, EitherRead, HomeRead, HomeTx, Params, PurgeTx, Purged, ReadTx,

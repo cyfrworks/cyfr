@@ -579,7 +579,7 @@ Remove-Item -LiteralPath (Join-Path $beside "prism.exe")
 Opens $app -stays 1 | Out-Null
 if ((Sums) -ne $old -or (Lies)) { throw "the older one took something of the newer one, or left $(Lies)" }
 
-"is one of the two, and whole, where two are installed at once"
+"is the newer one, and whole, where two are installed at once"
 $ended = @{}
 foreach ($pair in ($Installer, $Installer), ($Older, $Installer), ($Installer, $Older)) {
   foreach ($nth in 0..9) {
@@ -589,22 +589,43 @@ foreach ($pair in ($Installer, $Installer), ($Older, $Installer), ($Installer, $
     $two = Start-Process $pair[1] "/S /UPDATE" -PassThru
     foreach ($run in $one, $two) { if (-not $run.WaitForExit(60000)) { $run.Kill(); throw "an installer did not end beside another" } }
     $codes = "$($one.ExitCode) and $($two.ExitCode)"
-    if (0 -notin $one.ExitCode, $two.ExitCode) { throw "neither was installed: $codes" }
-    if ((Sums) -notin $old, $new -or (Lies)) { throw "two at once, $(70 * $nth) ms apart, ended with ${codes}: it is neither the one nor the other, and there is $(Lies)" }
+    if (($pair[0] -eq $Installer -and $one.ExitCode) -or ($pair[1] -eq $Installer -and $two.ExitCode)) { throw "the newer one was not installed beside another: $codes" }
+    if ((Sums) -ne $new -or (Lies)) { throw "two at once, $(70 * $nth) ms apart, ended with ${codes}: it is not the newer one, or there is $(Lies)" }
     $ended[$codes]++
   }
 }
 "  ended with $(($ended.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value)" }) -join ", ")"
+
+"is there again where it is installed right after it was removed"
+$holds = Join-Path $data "contexts"
 foreach ($nth in 0..5) {
   IsOlder
-  Start-Process $uninstaller "/S"
-  Start-Sleep -Milliseconds (150 * $nth)
-  $code = Run $Installer "/S"
-  Until "the uninstaller did not end" 60 { -not (Get-Process Un, uninstall -ErrorAction Ignore) }
-  # Whichever came first, and both where one was done as the other began.
-  if (Test-Path $entry) { Installed $Version; if ((Sums) -ne $new) { throw "removed and installed at once, it is not whole" } }
-  elseif (Test-Path -LiteralPath $folder) { throw "removed and installed at once, there is $(Get-ChildItem -LiteralPath $folder | ForEach-Object Name)" }
+  # As WebView2 holds it for a moment after the app has ended, and the uninstaller waits.
+  New-Item -ItemType Directory -Force $holds | Out-Null
+  Set-Content (Join-Path $holds "held") "by WebView2"
+  $reads = Reads (Join-Path $holds "held")
+  # This comes back at once: the uninstaller goes on as a copy of itself.
+  Run $uninstaller "/S" | Out-Null
+  if ($nth % 2) { Until "the app was not removed" 60 { -not (Test-Path $entry) } }
+  $code = Run $Installer "/S" { Start-Sleep -Seconds 2; $reads.Dispose() }
+  if ($code) { throw "installed right after it was removed, it ended with $code" }
+  Until "the uninstaller did not end" 60 { -not (Get-Process Un -ErrorAction Ignore) }
+  # One that began before the uninstaller's copy did was first.
+  if ($nth % 2 -or (Test-Path $entry)) { Installed $Version; if ((Sums) -ne $new) { throw "installed right after it was removed, it is not whole" } }
+  elseif (Test-Path -LiteralPath $folder) { throw "it was removed after it was installed, and there is $(Get-ChildItem -LiteralPath $folder | ForEach-Object Name)" }
 }
+
+"changes nothing where another installer is at work and does not end"
+IsOlder
+$lock = [Threading.Mutex]::new($true, "Local\cyfr-installs")
+foreach ($file in $Installer, $uninstaller) {
+  $code = Run $file "/S"
+  Until "the uninstaller did not end" 60 { -not (Get-Process Un -ErrorAction Ignore) }
+  if ($file -eq $Installer -and $code -ne 2) { throw "it ended with $code beside one that is at work" }
+  if ((Sums) -ne $old -or (Lies) -or -not (Test-Path $entry)) { throw "it changed something beside one that is at work" }
+}
+$lock.ReleaseMutex()
+$lock.Dispose()
 $code = Run $Installer "/S"
 if ($code) { throw "the installer ended with $code" }
 
