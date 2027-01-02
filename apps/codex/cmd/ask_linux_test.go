@@ -35,6 +35,7 @@ func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
 		defer done()
 		for line := range strings.Lines(text) {
 			_, _ = io.WriteString(at, line)
+			time.Sleep(50 * time.Millisecond) // sleep-ok: whoever reads the pipe would show this line by now, were it written
 		}
 		answer, err := ask(context.Background(), bufio.NewReader(os.Stdin), at, question, "no")
 		_ = os.WriteFile(os.Getenv(askedChild), []byte(answer), 0o600)
@@ -45,10 +46,13 @@ func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
 	}
 	const asked = question + " [no]: "
 	stands := strings.ReplaceAll(text, "\n", "\r\n") + asked
-	for _, c := range []struct{ to, line string }{
-		{"a pipe that shows it", `"$0" "$@" 2>&1 | tee "$LOG"`},
-		{"a pipe that hides it", `"$0" "$@" 2>&1 | cat > "$LOG"`},
-		{"a file", `exec "$0" "$@" > "$LOG" 2>&1`},
+	for _, c := range []struct {
+		to, line string
+		times    int
+	}{
+		{"a pipe that shows it", `"$0" "$@" 2>&1 | tee "$LOG"`, 2},
+		{"a pipe that hides it", `"$0" "$@" 2>&1 | cat > "$LOG"`, 1},
+		{"a file", `exec "$0" "$@" > "$LOG" 2>&1`, 1},
 	} {
 		t.Run(c.to, func(t *testing.T) {
 			ptmx, pts := openTerminal(t)
@@ -64,7 +68,7 @@ func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
 			seen := make(chan string, 1)
 			go func() {
 				shown, buf := "", make([]byte, 4096)
-				for !strings.HasSuffix(shown, stands) {
+				for len(shown) < c.times*len(stands) {
 					n, err := ptmx.Read(buf)
 					if shown += string(buf[:n]); err != nil {
 						break
@@ -75,8 +79,8 @@ func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
 			}()
 			select {
 			case shown := <-seen:
-				if !strings.HasSuffix(shown, stands) {
-					t.Errorf("the terminal shows %q, want %q last", shown, stands)
+				if want := strings.Repeat(stands, c.times); shown != want {
+					t.Errorf("the terminal shows %q, want %q", shown, want)
 				}
 			case <-time.After(10 * time.Second):
 				t.Errorf("no question last at the terminal within 10 s")
