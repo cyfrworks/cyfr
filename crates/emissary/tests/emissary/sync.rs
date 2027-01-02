@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use prima::Ingress;
-use sanctum::testing::{FakeCustody, SESSION_MS, deny};
+use sanctum::testing::{FakeCustody, SESSION_MS, alice, bob, deny};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt as _;
 
@@ -722,6 +722,53 @@ async fn a_quiet_socket_and_its_streams_end_at_the_sessions_own_time() {
     );
     for end in said {
         assert_eq!(end, json!({ "t": "end", "id": 1, "reason": "revoked" }));
+    }
+}
+
+/// A session on a computer that isn't its person's goes on by what its page says over
+/// its socket, and ends ten minutes after the last of that.
+#[tokio::test]
+async fn a_borrowed_computers_session_goes_on_while_its_page_is_there() {
+    let house = House::new();
+    let alices = house.alice().await;
+    let code = house.invites(&alices).await;
+    let minutes = |many: u64| house.clock.advance_ms(many * 60_000);
+    let stops = json!({ "thread": THREAD });
+    for (door, account, brings) in [
+        ("/auth/sign-in", alice(), json!({})),
+        ("/auth/invite", bob(), json!({ "code": code })),
+    ] {
+        let asked = house.page(Ask::post(door, &json!({ "borrowed": true })));
+        let asked = asked.await.json()["request"].as_str().unwrap().to_owned();
+        let mut signed = brings;
+        signed["signed"] = account.passkey_signs(&asked).into();
+        // That is said as what to sign is asked for, and not after.
+        let mut late = signed.clone();
+        late["borrowed"] = true.into();
+        let late = house.page(Ask::post(door, &late)).await;
+        assert_eq!(late.why().1, "body_unreadable");
+        let answer = house.page(Ask::post(door, &signed)).await;
+        let (cookie, rest) = answer
+            .header("set-cookie")
+            .and_then(|it| it.split_once(';'))
+            .unwrap();
+        assert!(!rest.contains("Max-Age"), "the browser drops it: {rest}");
+        let cookie = cookie.to_owned();
+
+        let mut kernel = Kernel::ready(&house, &cookie).await;
+        for n in 1..=4 {
+            minutes(8);
+            let said = kernel.calls(n, "thread.stop", stops.clone()).await;
+            assert_eq!(said["ok"], json!({ "idle": {} }));
+        }
+        drop(kernel);
+        minutes(9);
+        let there = house.calls(&cookie, "thread.stop", &stops).await;
+        assert_eq!(there.status, 200);
+        // What is asked at a door without a page is no page that is open.
+        minutes(1);
+        let gone = house.calls(&cookie, "thread.stop", &stops).await;
+        assert_eq!(gone.status, 401);
     }
 }
 

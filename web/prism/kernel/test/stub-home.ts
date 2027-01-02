@@ -83,6 +83,8 @@ export interface StubHome {
   opened: Opened[];
   /** Every text frame a kernel sent over `/sync`, in order. */
   heard: string[];
+  /** What each page that asked what to sign said of its computer. */
+  borrowed: unknown[];
   /** The canvas page returned for today's thread. */
   get canvas(): Json | undefined;
   set canvas(page: Json | undefined);
@@ -110,8 +112,6 @@ export interface StubHome {
   answers(title: string, verdict: string): void;
   /** The word of an invitation's link, which lets one person in. */
   invite(): string;
-  /** A device's one-time ticket, as its shell gets one over the device channel. */
-  ticket(): string;
   /** Its person's programs, where it was given any. */
   programs: StubPrograms | undefined;
   /** Ends every session: each kernel is told, and no cookie is one any more. */
@@ -238,6 +238,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   const opened: Opened[] = [];
   const heard: string[] = [];
+  const borrowed: unknown[] = [];
   const invalidCalls: string[] = [];
   const invalid = (op: string, args: unknown) => {
     const why = callProblem(op, args);
@@ -267,7 +268,6 @@ export async function stubHome(options: Options): Promise<StubHome> {
   /** The one every socket is of where whoever asks is signed in. */
   const own = options.signedIn ? id("ses") : undefined;
   const challenges = new Set<string>();
-  const tickets = new Set<string>();
   const invitations = new Set<string>();
   // The home's own state, which outlasts a socket and a page.
   const cards = new Map<string, Json>();
@@ -1041,8 +1041,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
     }
     if (request.method === "POST" && ["/auth/sign-in", "/auth/invite"].includes(pathname)) {
       if (request.headers.origin !== origin) return void response.writeHead(403, shared).end();
-      const { signed, code } = await body(request);
+      const { signed, code, ...said } = await body(request);
       if (signed === undefined) {
+        borrowed.push(said);
         const challenge = toBase64Url(randomBytes(32));
         challenges.add(challenge);
         const asked = { audience: origin, challenge, expires_at: Date.now() + 300_000, protocol: "cyfr-sign-in/v1", purpose: "sign_in", return: `${origin}/login` };
@@ -1083,20 +1084,6 @@ export async function stubHome(options: Options): Promise<StubHome> {
       const next = from + ASSET_PIECE_BYTES;
       return send(200, { piece: { media: asset.media, size: bytes.length, base64: bytes.subarray(from, next).toString("base64"), ...(next < bytes.length ? { next } : {}) } });
     }
-    if (request.method === "GET" && pathname === "/auth/device/complete") {
-      return void response.writeHead(405, { ...shared, allow: "POST" }).end();
-    }
-    if (request.method === "POST" && pathname === "/auth/device/complete") {
-      // The ticket alone in a form, from this home's own page, spent by being read.
-      let form = "";
-      for await (const chunk of request) form += chunk;
-      const typed = request.headers["content-type"] === "application/x-www-form-urlencoded";
-      const spent = request.headers.origin === origin && typed && tickets.delete(new URLSearchParams(form).get("ticket") ?? "");
-      if (!spent) return void response.writeHead(403, shared).end();
-      const token = toBase64Url(randomBytes(32));
-      sessions.set(token, id("ses"));
-      return void response.writeHead(204, { ...shared, "set-cookie": `cyfr_session=${token}; HttpOnly; SameSite=Strict; Path=/` }).end();
-    }
     response.writeHead(404, shared).end();
   }
 
@@ -1132,6 +1119,7 @@ document.getElementById("sign").onclick = () => {
     signPage,
     opened,
     heard,
+    borrowed,
     probes,
     get canvas() {
       return canvas;
@@ -1188,11 +1176,6 @@ document.getElementById("sign").onclick = () => {
       const code = toBase64Url(randomBytes(32));
       invitations.add(code);
       return code;
-    },
-    ticket() {
-      const ticket = toBase64Url(randomBytes(32));
-      tickets.add(ticket);
-      return ticket;
     },
     signOut: ended,
     away(is) {

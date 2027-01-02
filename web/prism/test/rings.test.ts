@@ -393,20 +393,6 @@ test("an ask and a restore's checklist come by the same stream, and are answered
   end();
 });
 
-test("a device's ticket is taken once, in a form, from this home's own page and no other", async () => {
-  const redeem = (ticket: string, headers: Record<string, string>, body = `ticket=${ticket}`) =>
-    fetch(`${home.origin}/auth/device/complete`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...headers }, body });
-  const ticket = home.ticket();
-  // Another origin's page, a request that names no origin, and a body that is no form: none of them spends the ticket.
-  assert.equal((await redeem(ticket, { origin: home.accounts })).status, 403);
-  assert.equal((await redeem(ticket, {})).status, 403);
-  assert.equal((await redeem(ticket, { origin: home.origin, "content-type": "application/json" }, JSON.stringify({ ticket }))).status, 403);
-  const taken = await redeem(ticket, { origin: home.origin });
-  assert.equal(taken.status, 204);
-  assert.match(taken.headers.get("set-cookie") ?? "", /^cyfr_session=[\w-]+; HttpOnly; SameSite=Strict; Path=\/$/);
-  assert.equal((await redeem(ticket, { origin: home.origin })).status, 403);
-});
-
 test("a message is sent, its turn streams, and the line card it raises is settled by the kernel", async () => {
   const { app, answer, sys, end } = rings();
   const states: State[] = [];

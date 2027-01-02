@@ -321,6 +321,15 @@ test("a paired device is said to sign in again by itself where there is one, or 
   assert.deepEqual(rows().filter((made) => made.textContent.startsWith("Signed in ")).map((made) => made.querySelectorAll("p")[0]?.textContent), [`${signedIn(OPENED)} at https://home.example, opened by “Laptop”, this browser`, `${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000, opened by a device. It signs in again automatically. To stop it, remove it under Devices.`]);
 });
 
+test("a sign-in on a computer that isn't its person's says that it ends soon after its last page, and by when", async () => {
+  const { sessions } = (HELD["session.list"] as Json).listed;
+  const at = OPENED + 4 * 3_600_000;
+  const listed = [{ ...sessions[0], at_latest: at }, sessions[1]];
+  const { rows } = await shown({ "session.list": { ok: { listed: { more: false, sessions: listed, devices: [] } } } });
+  const clock = new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" });
+  assert.deepEqual(rows().filter((made) => made.textContent.startsWith("Signed in ")).map((made) => made.querySelectorAll("p")[0]?.textContent), [`${signedIn(OPENED)} at https://home.example, this browser. Ends about ten minutes after its last page closes, by ${clock} at the latest.`, `${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`]);
+});
+
 test("of two devices of one name the page says which is this computer, and when each came and was last here", async () => {
   const [old, now] = [OPENED - 86_400_000, OPENED];
   const devices = [{ at: now, here_at: now + 60_000, device: "k7", name: "mira-laptop", state: "admitted" }, { at: old, here_at: old + 60_000, device: "k6", name: "mira-laptop", state: "admitted" }];

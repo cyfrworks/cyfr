@@ -1462,7 +1462,7 @@ impl Cards {
             if row.kind != CardKind::Fresh {
                 return Err(UNSIGNED);
             }
-            // The account's own key signed the very record the card
+            // A passkey, or a device that is let in, signed the very record the card
             // holds, at the address the card was raised at.
             let (request, _) = deck::signing(&row)?;
             let signed = Signed::read(&signed)?;

@@ -30,7 +30,7 @@ use prism_host::making::Question;
 use prism_host::oauth::{CALLBACK_PATH, Handed, Redeem};
 use prism_host::outside::Now;
 use prism_host::prima::device::login::{self, Unnamed};
-use prism_host::prima::device::unlock::{COMPLETE_FORM, COMPLETE_PATH};
+use prism_host::prima::device::unlock::{COMPLETE_FIELD, COMPLETE_PATH};
 use prism_host::prima::device::whose::HomeKey;
 use prism_host::prima::identity::Identifier;
 use prism_host::prima::identity::grammar::{Address, Home};
@@ -259,8 +259,7 @@ fn handed(answer: Option<http::Answer>) -> Handed {
 
 /// Redeems a ticket for the session it is of, which `way` keeps.
 async fn redeems(way: &Way, ticket: &str) -> bool {
-    let [_, field] = COMPLETE_FORM;
-    let form = (FORM, format!("{field}={ticket}"));
+    let form = (FORM, format!("{COMPLETE_FIELD}={ticket}"));
     let to = (COMPLETE_PATH, As::Page);
     let answer = way.posts(to, form, Vec::new(), WORD).await;
     answer.is_some_and(|it| it.status == StatusCode::OK && way.keeps(&it.headers))

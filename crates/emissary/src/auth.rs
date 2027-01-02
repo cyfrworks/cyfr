@@ -7,13 +7,15 @@
 //! Each of the first is asked twice by the home's own page: for what to
 //! sign, and then with what was signed. An account signs in by its key
 //! alone, sets the home up by the home's one token beside it, or comes in
-//! by an invitation's code beside it. To open a browser session, a device
-//! unlocks it at the home and hands the browser one ticket to redeem.
+//! by an invitation's code beside it. A device that is let in has its session
+//! another way: its app redeems the one ticket that the home gave it.
 //! Sanctum decides each admission, and a cookie no script reads holds the session.
+
+use std::time::Duration;
 
 use hyper::header::{CACHE_CONTROL, SET_COOKIE};
 use hyper::{Request, StatusCode};
-use prima::device::unlock::COMPLETE_FORM;
+use prima::device::unlock::COMPLETE_FIELD;
 use prima::device::whose::Question;
 use prima::identity::grammar::Home as Address;
 use prima::link::PeerKey;
@@ -34,7 +36,7 @@ use crate::site::{self, ANOTHER_ORIGIN};
 
 /// The most a door's body spans.
 const MAX_DOOR_BYTES: usize = 64 * 1024;
-/// What a device's browser posts its ticket as.
+/// What a device's app posts its ticket as.
 const FORM: &str = "application/x-www-form-urlencoded";
 
 const NOT_A_FORM: Refusal = surface(
@@ -49,11 +51,14 @@ const NO_QUESTION: Refusal = surface(
     "This request doesn't ask which CYFR this is.",
 );
 
-/// What a door is asked: for what to sign, or with what was signed and what
-/// its account brings beside it.
+/// What a door is asked: for what to sign, and whether the computer is the asker's,
+/// or with what was signed and what its account brings beside it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Asked {
+    /// Said as what to sign is asked for: the computer isn't whoever's who asks.
+    #[serde(default, deserialize_with = "prima::op::present")]
+    borrowed: Option<bool>,
     #[serde(default, deserialize_with = "prima::op::present")]
     signed: Option<String>,
     /// The home's setup token.
@@ -74,9 +79,13 @@ fn people(home: &Home, arrived: Arrived) -> People {
     home.sanctum.people().at(arrived.client)
 }
 
-/// The answer that has the page at `origin` keep the session it was given.
-fn opened(session: &NewSession, origin: &str) -> Result<Answer, GateRejection> {
-    let cookie = site::keeps(&session.token, origin).ok_or(ANOTHER_ORIGIN)?;
+/// The answer that has the browser at `origin` keep the session it was given: for what is
+/// left of that, or until it is closed for one that is passing.
+fn opened(home: &Home, session: &NewSession, origin: &str) -> Result<Answer, GateRejection> {
+    let now = home.sanctum.store().now().0;
+    let left = session.expires_at.0.saturating_sub(now);
+    let lasts = (!session.is_passing).then(|| Duration::from_millis(left));
+    let cookie = site::keeps(&session.token, lasts, origin).ok_or(ANOTHER_ORIGIN)?;
     let mut answer = said(&Nothing {});
     answer.headers_mut().insert(SET_COOKIE, cookie);
     Ok(answer)
@@ -111,6 +120,7 @@ pub(crate) async fn door(
 ) -> Result<Answer, GateRejection> {
     let body = body(request, MAX_DOOR_BYTES).await?;
     let Asked {
+        borrowed,
         signed,
         token,
         code,
@@ -121,9 +131,14 @@ pub(crate) async fn door(
         if token.is_some() || code.is_some() {
             return Err(NOT_JSON.into());
         }
+        let people = people.borrowing(borrowed.unwrap_or_default());
         let request = people.challenge(&origin).await?.request;
         return Ok(said(&ToSign { request }));
     };
+    // The home knows that of what it asked.
+    if borrowed.is_some() {
+        return Err(NOT_JSON.into());
+    }
     let answer = SignInAnswer {
         signed,
         origin: origin.clone(),
@@ -140,34 +155,22 @@ pub(crate) async fn door(
         }
         _ => return Err(NOT_JSON.into()),
     };
-    opened(&session, &origin)
+    opened(home, &session, &origin)
 }
 
-/// The ticket a form holds: the one field of that name, as it was typed.
-/// What a form's other field holds is not read, and a form of any other
-/// field is none.
+/// The ticket a form holds, which is its one field. A form of any other field
+/// is none.
 fn ticket_of(form: &[u8]) -> Option<Secret<String>> {
     let form = std::str::from_utf8(form).ok()?;
-    let mut ticket = None;
-    for field in form.split('&') {
-        let (name, value) = field.split_once('=')?;
-        if !COMPLETE_FORM.contains(&name) {
-            return None;
-        }
-        // A ticket is written in characters a form sends as they are.
-        let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
-        if name == "ticket" && (ticket.is_some() || !value.bytes().all(plain)) {
-            return None;
-        }
-        if name == "ticket" {
-            ticket = Some(value);
-        }
-    }
-    ticket.map(|ticket| Secret::new(ticket.to_owned()))
+    let (name, ticket) = form.split_once('=')?;
+    // A ticket is written in characters a form sends as they are.
+    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
+    let is_one = name == COMPLETE_FIELD && ticket.bytes().all(plain);
+    is_one.then(|| Secret::new(ticket.to_owned()))
 }
 
-/// Redeems the device's one-use ticket from the home's browser page at
-/// `origin` and sets the session cookie.
+/// Redeems the device's one-use ticket, which its app posts as `origin`, and sets
+/// the session cookie.
 pub(crate) async fn unlock(
     home: &Home,
     arrived: Arrived,
@@ -178,7 +181,7 @@ pub(crate) async fn unlock(
     let ticket = ticket_of(&form).ok_or(NOT_A_FORM)?;
     let devices = home.sanctum.devices().at(arrived.client);
     let session = devices.redeem(&ticket, &origin, arrived.ingress).await?;
-    opened(&session, &origin)
+    opened(home, &session, &origin)
 }
 
 /// What a person came back from their provider's page with, as the home's
@@ -216,12 +219,11 @@ mod tests {
         let ticket = "kWv9JM-SnFKinXOrSQ1Vln_O2Arkef-2GgvR8NdiTd4";
         let held = |form: &str| ticket_of(form.as_bytes()).is_some();
         assert!(held(&format!("ticket={ticket}")));
-        assert!(held(&format!("_csrf_token=x%2By&ticket={ticket}")));
-        assert!(held(&format!("ticket={ticket}&_csrf_token=")));
         for form in [
             String::new(),
             "ticket".to_owned(),
-            "_csrf_token=x".to_owned(),
+            format!("token={ticket}"),
+            format!("next=x&ticket={ticket}"),
             format!("ticket={ticket}&ticket={ticket}"),
             format!("ticket={ticket}&next=%2F"),
             format!("ticket={ticket}&"),
