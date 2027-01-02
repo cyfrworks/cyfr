@@ -799,19 +799,6 @@ pub const MAX_HEADER_VALUE_BYTES: usize = 8_192;
 /// The most bytes a request's URL spans.
 pub const MAX_URL_BYTES: usize = 8_192;
 
-fn method(text: &str) -> Option<Method> {
-    Some(match text {
-        "GET" => Method::Get,
-        "HEAD" => Method::Head,
-        "POST" => Method::Post,
-        "PUT" => Method::Put,
-        "PATCH" => Method::Patch,
-        "DELETE" => Method::Delete,
-        "OPTIONS" => Method::Options,
-        _ => return None,
-    })
-}
-
 /// An attached request's id: 16 bytes in unpadded base64url.
 pub fn is_call_id(text: &str) -> bool {
     b64::decode_url(text).is_some_and(|bytes| bytes.len() == 16)
@@ -852,7 +839,7 @@ pub fn read_attached_fetch(args: &Members) -> Option<AttachedRequest> {
         ask_no: ask_no(args)?,
         call_id: text(args, "call_id").filter(|id| is_call_id(id))?,
         connection: text(args, "connection").filter(|name| is_value(name))?,
-        method: method(args.get("method")?.as_text()?)?,
+        method: Method::parse(args.get("method")?.as_text()?)?,
         url: text(args, "url").filter(|url| url.len() <= MAX_URL_BYTES && is_fetchable(url))?,
         headers: headers.iter().map(header).collect::<Option<_>>()?,
         body,
@@ -1681,7 +1668,7 @@ mod tests {
                 ask_no: integer(&expected["ask_no"]),
                 call_id: text(&expected["call_id"]).into(),
                 connection: text(&expected["connection"]).into(),
-                method: method(text(&expected["method"])).unwrap(),
+                method: Method::parse(text(&expected["method"])).unwrap(),
                 url: text(&expected["url"]).into(),
                 headers: headers
                     .iter()

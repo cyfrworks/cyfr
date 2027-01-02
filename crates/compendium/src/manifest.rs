@@ -9,7 +9,7 @@
 //! is refused and never lowered. It says what a run may try to reach, and
 //! grants none of it.
 
-use prima::dest::HostPattern;
+use prima::dest::{HostPattern, Method};
 use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::json::{self, Members, Value};
@@ -57,7 +57,6 @@ const OF_WHAT_RUNS: [&str; 7] = [
     "tincture",
 ];
 
-const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 const STORAGE: [&str; 6] = ["read", "write", "append", "list", "delete", "exists"];
 /// What a canvas may do to a card of its thread.
 const ACTS: [&str; 4] = ["answer.words", "dismiss", "change.words", "change.params"];
@@ -258,7 +257,7 @@ fn egress(value: &Value) -> Result<Egress, Refusal> {
         .schemes
         .iter()
         .all(|it| it == "https" || it == "http")
-        && egress.methods.iter().all(|it| METHODS.contains(&&**it))
+        && egress.methods.iter().all(|it| Method::parse(it).is_some())
         && egress.domains.iter().all(domain);
     known.then_some(egress).ok_or(INVALID)
 }
