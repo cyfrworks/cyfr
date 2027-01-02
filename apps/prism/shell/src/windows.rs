@@ -397,9 +397,13 @@ pub fn hears_the_front(app: &AppHandle) {
 
 /// Another program's window is in front, or was a moment ago. The host is told from
 /// whichever thread it is that knows, as what their person pressed after that may be on
-/// its way. The thread that has the windows finds anew who has the keyboard.
+/// its way, and that thread does nothing else for it: it may be the one that hears of the
+/// next. The thread that has the windows finds anew who has the keyboard.
 fn is_gone(app: &AppHandle) {
-    whose::tells(app, Homes::is_left);
+    // The wall's tries have windows and no host.
+    if let Some(shell) = app.try_state::<Shell>() {
+        shell.tells(Homes::is_left);
+    }
     turns::is_told(app, |turn| {
         if let Keyboard::In(label) = whose::now() {
             focused(turn, (label, last_of(label).load(Ordering::Acquire)), false);
