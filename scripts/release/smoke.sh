@@ -46,6 +46,8 @@ done
 [ -n "$locus" ] || refuse "$usage"
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+# shellcheck source=../lib/run-names.sh
+. "$root/scripts/lib/run-names.sh"
 name=${PROOF_RUN_PREFIX:-}cyfr-release-smoke-$$
 work=$(mktemp -d "${TMPDIR:-/tmp}/$name.XXXXXX")
 home=$work/$name
@@ -114,7 +116,7 @@ printf 'FROM %s\nLABEL run.cyfr.smoke=%s\n' "$image" "$old" | docker build --qui
 made+=("$name-old")
 digest() { docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$1" | sed -n 's/^.*@//p' | head -n 1; }
 # A port nobody has, and one of 200 networks nobody else is likely on.
-port=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+port=$(run_names_free_port)
 net=172.16.$((RANDOM % 200 + 20))
 releases=$work/releases
 for version in "$old" "$new"; do

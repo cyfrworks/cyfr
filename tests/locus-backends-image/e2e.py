@@ -298,9 +298,10 @@ def http_status(url, host=None):
 
 
 def pick_port(bind_addr):
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind((bind_addr, 0))
-        return sock.getsockname()[1]
+    """A port no proof is given by chance: below those the kernel hands out (scripts/lib/run-names.sh)."""
+    script = '. "$1" && run_names_free_port "$2"'
+    return int(subprocess.run(["bash", "-c", script, "bash", os.path.join(ROOT, "scripts/lib/run-names.sh"), bind_addr],
+                              check=True, capture_output=True, text=True).stdout)
 
 
 def redact_diagnostics(value, *masked):

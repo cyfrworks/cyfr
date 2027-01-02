@@ -39,11 +39,11 @@
 #       builds and its tests (go-build<n>, Test<Name><n>, hostd.<n>) and the
 #       browser's of the page proofs (com.google.Chrome.*). Whatever somebody
 #       put there by hand has a name of their own and matches none.
-#   run_names_free_port
+#   run_names_free_port [ADDRESS]
 #       Prints a port between RUN_NAMES_PORT_FIRST and RUN_NAMES_PORT_LAST
 #       (20000 and 29999, set when this file is sourced; a test narrows
-#       them after) that a bind on 127.0.0.1 finds free, so nothing listens
-#       on it there or on the wildcard address. It tries consecutive ports
+#       them after) that a bind on ADDRESS (default 127.0.0.1) finds free, so
+#       nothing listens on it there or on the wildcard address. It tries consecutive ports
 #       from a random one, wrapping within the range, at most 50 of them.
 #       The range lies
 #       below the kernel's ephemeral ports (32768 and up on Linux), so a
@@ -119,13 +119,14 @@ run_names_free_port() {
   python3 -I -c '
 import random, socket, sys
 first, last, tries = (int(a) for a in sys.argv[1:4])
+address = sys.argv[4]
 size = last - first + 1
 start = random.randrange(size)
 for i in range(tries):
     port = first + (start + i) % size
     probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        probe.bind(("127.0.0.1", port))
+        probe.bind((address, port))
     except OSError:
         continue
     finally:
@@ -133,7 +134,7 @@ for i in range(tries):
     print(port)
     sys.exit(0)
 sys.exit(3)
-' "$RUN_NAMES_PORT_FIRST" "$RUN_NAMES_PORT_LAST" "$tries" || status=$?
+' "$RUN_NAMES_PORT_FIRST" "$RUN_NAMES_PORT_LAST" "$tries" "${1:-127.0.0.1}" || status=$?
   case $status in
     0) return 0 ;;
     3) echo "run_names_free_port: no free port in $RUN_NAMES_PORT_FIRST-$RUN_NAMES_PORT_LAST after $tries tries" >&2 ;;

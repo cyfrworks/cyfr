@@ -176,6 +176,14 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
   bindable "$port" || fail "port $port does not bind"
 done
 
+begin 'a port is looked for on the address that is named'
+python3 -I -c 'import socket, sys, time
+s = socket.socket(); s.bind(("127.0.0.2", int(sys.argv[1]))); s.listen(); print("held", flush=True); time.sleep(60)' "$port" >"$S/elsewhere" & elsewhere=$!
+for _ in $(seq 50); do [ -s "$S/elsewhere" ] && break; sleep 0.1; done
+[ "$(RUN_NAMES_PORT_FIRST=$port RUN_NAMES_PORT_LAST=$port; run_names_free_port)" = "$port" ] || fail "a port held on 127.0.0.2 is not free on 127.0.0.1"
+if (RUN_NAMES_PORT_FIRST=$port RUN_NAMES_PORT_LAST=$port; run_names_free_port 127.0.0.2) 2>/dev/null; then fail 'a port held on 127.0.0.2 is free there'; fi
+kill "$elsewhere"
+
 # Two neighbouring ports this test can hold, both free now.
 first=
 for _ in 1 2 3 4 5 6 7 8 9 10; do

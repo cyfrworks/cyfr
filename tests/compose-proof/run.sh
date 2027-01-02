@@ -192,10 +192,6 @@ mkdir -m 755 "$WORK"
 # Helpers
 # ---------------------------------------------------------------------------
 
-pick_port() {
-  python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
-}
-
 jget() {
   python3 -I -c '
 import json, sys
@@ -1029,14 +1025,14 @@ project_new() {
   fi
   ok "built $CYFR and $STANDIN_IMAGE"
 
-  FREE_PORT="$(pick_port)"
-  PROXY_PUBLISH="127.0.0.1:$(pick_port)"
+  FREE_PORT="$(run_names_free_port)"
+  PROXY_PUBLISH="127.0.0.1:$(run_names_free_port)"
   while [ "$PROXY_PUBLISH" = "127.0.0.1:$FREE_PORT" ]; do
-    PROXY_PUBLISH="127.0.0.1:$(pick_port)"
+    PROXY_PUBLISH="127.0.0.1:$(run_names_free_port)"
   done
 
   step "starting local account directory stand-in"
-  DIR_PORT="$(pick_port)"
+  DIR_PORT="$(run_names_free_port)"
   python3 -I "$ROOT/tests/registry-stand-in/standin.py" \
     --address 0.0.0.0 --port "$DIR_PORT" --origin "http://dir.test:$DIR_PORT" \
     --state "$WORK/dir.state.json" --ready-file "$WORK/dir.ready" >"$WORK/dir.log" 2>&1 &
