@@ -24,7 +24,15 @@ main a { display: inline-block; margin: 16px; }
 /* A link that is handed on is read and copied whole. */
 .link { font-family: var(--font-mono); user-select: all; }
 .warning { color: var(--status-warn); }
-.outside { max-width: 30rem; margin: 12vh auto 0; padding: 0 16px; }
+/* What stands there while nobody is signed in is the column of the app's own first page, in the middle: Aqua by herself, a large title, what there is to say in the middle under it, and the one key across it. */
+.outside { display: flex; flex-direction: column; gap: 14px; max-width: 360px; margin: 10vh auto 0; padding: 0 16px 24px; }
+.outside .mark { margin-bottom: 6px; }
+.outside h2 { margin: 0; font-size: 27px; line-height: 1.2; letter-spacing: -0.025em; text-align: center; text-wrap: balance; }
+.outside > p { margin: 0; color: var(--ink-secondary); text-align: center; text-wrap: balance; }
+.outside button.approve { width: 100%; min-height: 44px; }
+.outside label.check { justify-content: center; }
+.outside details.more { text-align: center; }
+.outside details.more p { text-wrap: balance; }
 .outside:empty { display: none; }
 aside q { display: block; max-height: 9rem; overflow: auto; }
 aside p, aside q, .row p, dialog p, dialog h2, .outside p, dt, dd, pre { overflow-wrap: anywhere; }
