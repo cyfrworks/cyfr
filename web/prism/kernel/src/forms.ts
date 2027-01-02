@@ -25,10 +25,13 @@ import { type Choice, type Names, type Sits, account as accountSaid, apart, call
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
 
+/** A chat app that CYFR has a bridge to. */
+type ChatApp = keyof typeof channelPlatform;
+const isBridged = (platform: string): platform is ChatApp => Object.hasOwn(channelPlatform, platform);
 /** What the chat app `platform` is called, where CYFR has a bridge to it. */
-export const chatApp = (platform: string): string | undefined => (channelPlatform as Record<string, string>)[platform];
+export const chatApp = (platform: string): string | undefined => (isBridged(platform) ? channelPlatform[platform] : undefined);
 /** What has to be stored to pair with a bot in each chat app, and what else than a bot's token `channel.pair` takes of it: its name there, its person's word for it, and its kind. */
-const CHATS: Record<string, [stored: string, beside?: [arg: string, label: string, kind: Credential["kind"]]]> = {
+const CHATS: Record<ChatApp, [stored: string, beside?: [arg: string, label: string, kind: Credential["kind"]]]> = {
   telegram: ["a Chat bot token for api.telegram.org"],
   slack: ["two Chat bot tokens for slack.com: your bot’s own, and its app-level token", ["opened_with", "Connects with", "chat"]],
   discord: ["a Chat bot token for discord.com and *.discord.gg, with the methods GET and POST"],
@@ -91,7 +94,7 @@ const NOTHING = "You have nothing to share yet. Only an API key that reagents an
 const NARROW = "Someone who uses one could reach everything at its host. Limit it to a path such as /v1 under Credentials first.";
 const CHOOSE = "Choose one";
 /** What has to be stored to pair with a bot in the chat app `platform`, and where that is done. */
-const stored = (platform: string): string => `${chatApp(platform)} needs ${CHATS[platform]?.[0]}. Add what is missing under Settings → Credentials first.`;
+const stored = (platform: ChatApp): string => `${channelPlatform[platform]} needs ${CHATS[platform][0]}. Add what is missing under Settings → Credentials first.`;
 /** What a token of one's own is let to: what any paired chat is. */
 const LETS = "It writes as you, to your Aqua and in any thread you are in, and reads the replies. It can stop your Aqua, and deny any card that waits for you. It can allow a card once only if you allow that in Security.";
 
@@ -663,14 +666,17 @@ export class Forms extends FormDialog {
     const [bot, name, needs] = [live("chat"), el("input", { required: "", maxlength: "80", autocomplete: "off" }), el("div")];
     /** The other credential the chosen app needs, as `channel.pair` takes it. */
     let beside = (): Record<string, string> => ({});
+    /** The chat app that is chosen, or none for a script or an app of their own. */
+    const app = () => (isBridged(platform.value) ? platform.value : undefined);
     const chosen = () => {
       // What was said of the one chosen before is not of this one.
       this.status.textContent = "";
-      const [, [arg, label, kind] = []] = CHATS[platform.value] ?? [];
+      const its = app();
+      const [arg, label, kind] = (its && CHATS[its][1]) ?? [];
       const held = kind && live(kind);
       beside = () => (arg && held?.value ? { [arg]: held.value } : {});
-      if (platform.value === OWN) needs.replaceChildren(field("Name", name), el("p", {}, LETS));
-      else needs.replaceChildren(...(bot.value ? [field("Bot", bot), ...(label && held ? [field(label, held)] : [])] : []), el("p", {}, stored(platform.value)));
+      if (!its) needs.replaceChildren(field("Name", name), el("p", {}, LETS));
+      else needs.replaceChildren(...(bot.value ? [field("Bot", bot), ...(label && held ? [field(label, held)] : [])] : []), el("p", {}, stored(its)));
     };
     platform.addEventListener("change", chosen);
     chosen();
@@ -679,9 +685,10 @@ export class Forms extends FormDialog {
       "Anyone who sends the code to your bot, or has your script’s token, can talk to your Aqua as you.",
       [field("Chat app", platform), needs],
       async (live) => {
-        if (platform.value === OWN) return this.does("channel.create", { label: name.value.trim() }, live);
-        if (!bot.value) return { refusal: refused("setup_required", "bot_required", stored(platform.value)) };
-        return this.does("channel.pair", { platform: platform.value, bot: bot.value, ...beside() }, live);
+        const its = app();
+        if (!its) return this.does("channel.create", { label: name.value.trim() }, live);
+        if (!bot.value) return { refusal: refused("setup_required", "bot_required", stored(its)) };
+        return this.does("channel.pair", { platform: its, bot: bot.value, ...beside() }, live);
       },
       { called },
     );
