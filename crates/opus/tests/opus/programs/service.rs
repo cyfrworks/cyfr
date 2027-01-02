@@ -634,13 +634,18 @@ async fn an_opening_removes_nothing_while_somebody_cannot_be_read() {
     let next = Home::opened(&folder, backends, at);
     next.opus.settle().await.unwrap();
     next.backends.holds(Operation::Disks);
+    next.backends.holds(Operation::RemoveDisk);
     let _speaks = next.speaks();
     next.backends.until_heard(Operation::Disks).await;
     next.backends.holds(Operation::Disks);
     next.backends.lets_go(Operation::Disks);
     next.backends.until_answered(Operation::Disks).await;
     // By the next look the one before it is over.
-    next.backends.until_heard(Operation::Disks).await;
+    tokio::select! {
+        biased;
+        () = next.backends.until_heard(Operation::RemoveDisk) => panic!("a disk is removed"),
+        () = next.backends.until_heard(Operation::Disks) => {}
+    }
     assert_eq!(next.backends.disks(), stays);
     next.backends.lets_go(Operation::Disks);
     next.gives_up().await;
