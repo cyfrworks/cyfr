@@ -77,14 +77,16 @@ pub fn spelled(value: &Value) -> Value {
                 let member = |(name, value): (&String, &Value)| (name.clone(), spelled(value));
                 members.iter().map(member).collect()
             }
-            _ => value.clone(),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => value.clone(),
         };
     };
     let times = usize::try_from(times.as_u64().unwrap()).unwrap();
     match what {
         Value::String(text) => text.repeat(times).into(),
         Value::Array(items) => vec![spelled(&items[0]); times].into(),
-        _ => panic!("{what} is not repeated"),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => {
+            panic!("{what} is not repeated")
+        }
     }
 }
 

@@ -1656,7 +1656,7 @@ mod tests {
                 };
                 let file = named(&file);
                 read += 1;
-                if !by(&workspace, &[file.clone()], false)
+                if !by(&workspace, std::slice::from_ref(&file), false)
                     .changed
                     .contains(reader)
                 {
