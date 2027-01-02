@@ -410,6 +410,7 @@ fn page_focused(turn: &Turn<'_>, label: &'static str, has: bool) {
     /// How often each of the two engines said something.
     static SAID: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
     let said = &SAID[usize::from(label == SYSTEM)];
+    eprintln!("TRACE     page of {label} has {has}");
     let nth = said.fetch_add(1, Ordering::AcqRel) + 1;
     if has {
         return;
@@ -419,6 +420,7 @@ fn page_focused(turn: &Turn<'_>, label: &'static str, has: bool) {
             && is_at(turn.app(), label)
             && let Some(window) = turn.app().get_webview_window(label)
         {
+            eprintln!("TRACE     page of {label} is given it");
             let _ = tell(&window, |webview| {
                 prism_platform::page_hears(&webview.controller())
             });

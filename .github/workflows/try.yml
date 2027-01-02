@@ -15,7 +15,7 @@ jobs:
         with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
   wall:
     needs: documents
-    strategy: { fail-fast: false, matrix: { on: [windows-11-arm], part: [1, 2, 3] } }
+    strategy: { fail-fast: false, matrix: { on: [windows-11-arm], part: [1, 2, 3, 4, 5] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -46,7 +46,7 @@ jobs:
           B=$(jq -r 'select(.target.name? == "wall") | .executable // empty' json | tr '\\' / | tail -1); echo "$B"
           cd apps/prism/shell
           HANDONLY=1 "$B" >/dev/null 2>&1; T="each press has CYFR's menu come, wherever the one before was let go"; ok=0; bad=0
-          for n in $(seq 1 60); do
+          for n in $(seq 1 45); do
             if PRISM_WALL_TRY="$T" "$B" >/dev/null 2>err; then ok=$((ok+1)); else bad=$((bad+1)); echo "== RED $n"; [ $((bad-ok)) -gt 12 ] && { cat err | tr -d "\000\r" | head -20; break; }; tr -d '\000\r' <err | grep -a -E "NOTE|TRACE|did not" | tail -n 45 | sed 's/^/== t: /'; fi
           done
           echo "== $ok green, $bad red"; tr -d "\000\r" <err | grep -a NOTE | sed "s/^/== last: /"
