@@ -730,10 +730,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** Draws the canvas of the thread this is, over the application's one way out: read, followed and written as the home has it. */
   function draws(of: string): void {
-    tiles = new Tiles(kernel, of, live);
+    tiles = new Tiles(kernel, of, live, desk.answers);
     canvas = canvasView({
       port: canvasPort(kernel),
       tiles,
+      drafts: desk.forms,
       thread: of,
       live,
       shared: isShared(of),

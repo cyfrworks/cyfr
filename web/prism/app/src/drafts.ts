@@ -19,6 +19,7 @@
 // nobody knows, wait for their writer: a later one can mean something else
 // without the one before it.
 
+import type { Draft as FormDraft } from "./canvas/store.ts";
 import type { Args } from "./catalog.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { PickedFile, Kernel } from "./kernel.ts";
@@ -99,9 +100,23 @@ const written = new WeakMap<Draft, number>();
 let writes = 0;
 
 /** Where one thread's drafts lie. The page of that thread shows it, whichever page of it is open. */
+/** What somebody picked and wrote for a tile's question and did not send, and the question it is for. */
+export interface Answering {
+  question: string;
+  picked: number[];
+  words: string;
+}
+
 export class Desk {
   /** What is being written. */
   draft: Draft = BLANK;
+  /**
+   * What else its person began in this thread and did not send: an answer to a tile, by the tile, and what they filled in
+   * in a form of its canvas, by its node. It lies here with the thread as the message does that is being written, so that
+   * looking elsewhere and coming back loses none of it. The host is handed none of it: it is there while the page is.
+   */
+  readonly answers = new Map<string, Answering>();
+  readonly forms = new Map<string, FormDraft>();
   /** What its person sent and is not said yet, in the order they sent it. The first is the one that is said next, or is on its way. */
   going: Going[] = [];
   /** What did not go, while something else was being written. */
@@ -306,6 +321,8 @@ export class Desk {
   /** Nothing lies here any more, and nothing will. What waited to be said is not said. */
   ends(): void {
     [this.isOver, this.draft, this.unsent, this.holds, this.last, this.asked] = [true, BLANK, [], undefined, undefined, undefined];
+    this.answers.clear();
+    this.forms.clear();
     for (const one of this.going.filter(({ left }) => !left)) this.#ends(one, undefined);
     this.going = [];
     this.without();

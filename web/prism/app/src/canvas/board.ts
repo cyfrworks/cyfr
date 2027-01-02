@@ -32,7 +32,7 @@ import { assetInterrupted } from "./port.ts";
 import { type CanvasFit, budgetOf, pixelRatio, preflightAsset, preflightCanvas } from "./preflight.ts";
 import { type Clock, CLOCK, Presence } from "./presence.ts";
 import { Sent } from "./sent.ts";
-import { CanvasStore, type Notice, type Told, labelOf, saidOf } from "./store.ts";
+import { CanvasStore, type Draft, type Notice, type Told, labelOf, saidOf } from "./store.ts";
 import type { Acted, CanvasPort, NodeId, NodeView, Op, Part, Pick, Point, Pointing, Placed, Where } from "./types.ts";
 import { ACTED, kindOf, propsOf } from "./types.ts";
 import { type StageLoad, Viewports } from "./viewport3d.ts";
@@ -42,6 +42,8 @@ export interface CanvasOptions {
   port: CanvasPort;
   /** The tiles of the thread this is the canvas of. */
   tiles: Tiles;
+  /** What its person filled in in forms of this canvas and did not send, where the thread keeps that beyond this view. */
+  drafts?: Map<NodeId, Draft>;
   thread: string;
   live?: boolean;
   /** Whether others are seated in this thread. */
@@ -219,7 +221,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   undo.replaceChildren(symbol("undo"), el("span", {}, "Undo"));
   const bar = el("header", { class: "cv-bar" }, el("strong", { class: "cv-name" }, "Canvas"), status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, adding, undo, flip, more);
 
-  const store = new CanvasStore(port, thread, notice, (person) => name(person) === "You");
+  const store = new CanvasStore(port, thread, notice, (person) => name(person) === "You", options.drafts);
   const presence = new Presence(
     port,
     thread,

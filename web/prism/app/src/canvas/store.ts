@@ -200,7 +200,10 @@ export class CanvasStore {
   #assets: Map<AssetId, Asset> | undefined;
   /** The highest revision each ID was told anything at, a removal's included. */
   readonly #told = new Map<NodeId, Revision>();
-  readonly #drafts = new Map<NodeId, Draft>();
+  /** What is filled in and not sent, by the form's node. Where the thread's desk holds it (`Desk.forms`) it outlasts this store, and is laid against each form as that is read. */
+  readonly #drafts: Map<NodeId, Draft>;
+  /** Whether a reading was begun here before: what was typed under it is not the next one's. */
+  #isBegun = false;
   readonly #held = new Map<NodeId, Held>();
   #inside: Map<NodeId | undefined, NodeView[]> | undefined;
   /** Each reading has its own number: what an earlier one asked for is dropped. */
@@ -216,7 +219,10 @@ export class CanvasStore {
   /** What was written here and is not on the screen as the home's yet, in the order it was written: the places it gives are shown at once. */
   #unseen: Folded[] = [];
 
-  constructor(port: CanvasPort, thread: string, noticed: (notice: Notice) => void = () => {}, isMine: (person: string) => boolean = () => false) {
+  constructor(port: CanvasPort, thread: string, noticed: (notice: Notice) => void = () => {}, isMine: (person: string) => boolean = () => false, drafts = new Map<NodeId, Draft>()) {
+    this.#drafts = drafts;
+    // None of what was kept is on its way: whatever sent it is gone.
+    for (const held of drafts.values()) held.sending = false;
     this.#port = port;
     this.thread = thread;
     this.#noticed = noticed;
@@ -237,7 +243,8 @@ export class CanvasStore {
   /**
    * Begins a reading: from the first page, with nothing kept. What an
    * earlier reading read, held, typed, queued or sent on its way is not this
-   * one's.
+   * one's. What the thread kept of forms from before this store is the first
+   * reading's.
    */
   open(): void {
     if (this.#ended) return;
@@ -246,7 +253,9 @@ export class CanvasStore {
     this.#facts.clear();
     this.#assets = undefined;
     this.#told.clear();
-    this.#drafts.clear();
+    // What the thread kept for its person from before this store lies there for its first reading, which holds each to the form it meets.
+    if (this.#isBegun) this.#drafts.clear();
+    this.#isBegun = true;
     this.#inside = undefined;
     this.revision = 0;
     this.standing = "reading";

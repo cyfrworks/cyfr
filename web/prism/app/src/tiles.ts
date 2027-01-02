@@ -8,6 +8,7 @@
 // authority: nothing here settles anything of the kernel's.
 
 import { type Child, type View, button, el, sure } from "./dom.ts";
+import type { Answering } from "./drafts.ts";
 import type { Act, Tile } from "./gen/tile.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { drawn } from "./markdown.ts";
@@ -50,9 +51,13 @@ export class Tiles {
   readonly #pictured = new Map<string, Record<string, unknown>>();
   readonly #changed = new Set<() => void>();
 
-  constructor(kernel: Pick<Kernel, "call" | "follow">, thread: string, live = true) {
+  /** What its person began for a question of each tile and did not send, which outlasts the page where the thread's desk holds it (`Desk.answers`). */
+  readonly answers: Map<string, Answering>;
+
+  constructor(kernel: Pick<Kernel, "call" | "follow">, thread: string, live = true, answers = new Map<string, Answering>()) {
     this.#kernel = kernel;
     this.thread = thread;
+    this.answers = answers;
     this.#live = live;
     this.#follow();
   }
@@ -382,6 +387,19 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
     });
     const picks = choices.length > 0;
     const words = (field = el("textarea", { rows: "2", maxlength: "4096", "aria-label": picks ? "Words with your answer" : "Your answer", placeholder: picks ? "Add a few words, if you like" : "Write your answer" }));
+    // What was begun for this very question before, on this page or as the thread was last open, stands in it again. Begun for another, it is nothing to this one.
+    const begun = tiles.answers.get(id);
+    if (begun && begun.question === tile.question) {
+      for (const at of begun.picked) if (choices[at]) choices[at].input.checked = true;
+      words.value = begun.words;
+    } else tiles.answers.delete(id);
+    const keeps = () => {
+      const picked = choices.flatMap(({ input }, at) => (input.checked ? [at] : []));
+      if (picked.length === 0 && words.value === "") tiles.answers.delete(id);
+      else tiles.answers.set(id, { question: tile.question as string, picked, words: words.value });
+    };
+    words.addEventListener("input", keeps);
+    for (const { input } of choices) input.addEventListener("change", keeps);
     const send: HTMLButtonElement = button("Answer", async () => {
       const picked = choices.flatMap(({ input }, at) => (input.checked ? [at] : []));
       const written = words.value.trim();
@@ -389,6 +407,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       isAnswering = true;
       const isTold = await does(() => tiles.answer(tile, picked, written), "Told your Aqua.", send, tile.question);
       isAnswering = false;
+      if (isTold) tiles.answers.delete(id);
       // It was refused, and the question is another by now or none: what was written for it is in no field any more.
       if (!isTold && written !== "" && shown?.question !== tile.question) unsent(written);
     }, { class: "send" });
@@ -418,6 +437,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       else {
         field = undefined;
         form.replaceChildren();
+        tiles.answers.delete(id);
         if (!brief) acts.append(dismiss);
       }
       if (written !== "") unsent(written);

@@ -546,6 +546,28 @@ test("an answer of one's own that is on its way is not said to be unsent, whatev
   assert.deepEqual(said(made), ["Told your Aqua.", ""]);
 });
 
+test("what was picked and written for a tile's question lies with the thread: whoever looks elsewhere and comes back finds it, for that question alone", async () => {
+  const { kernel, held } = home([where()]);
+  const answers = new Map();
+  const first = await drawn(new Tiles(kernel.as, OWN, true, answers), fixtureId("til", 1));
+  (first.tagged("input")[1] as Page).checked = true;
+  (first.tagged("input")[1] as Page).dispatch("change");
+  (first.tagged("textarea")[0] as Page).value = "Our own box";
+  (first.tagged("textarea")[0] as Page).dispatch("input");
+  // The page is left, and the thread is opened again: another view, over what the thread kept.
+  const again = await drawn(new Tiles(kernel.as, OWN, true, answers), fixtureId("til", 1));
+  assert.deepEqual([(again.tagged("input") as Page[]).map(({ checked }) => checked), (again.tagged("textarea")[0] as Page).value], [[false, true], "Our own box"]);
+  // Sent, it lies there no more.
+  again.button("Answer").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual([kernel.asked("tile.act").at(-1)?.acts, answers.size], [[{ answer: { tile: fixtureId("til", 1), question: "3f9a0c1d2e4b5a69", picked: [1], words: "Our own box" } }], 0]);
+  // What was begun for a question that is another by the time the thread is opened again is nothing to that one.
+  answers.set(fixtureId("til", 1), { question: "3f9a0c1d2e4b5a69", picked: [0], words: "Old words" });
+  held.set(fixtureId("til", 1), where({ revision: 3, title: "And where should it sleep?", question: "ffffffffffffffff" }));
+  const other = await drawn(new Tiles(kernel.as, OWN, true, answers), fixtureId("til", 1));
+  assert.deepEqual([(other.tagged("input") as Page[]).map(({ checked }) => checked), (other.tagged("textarea")[0] as Page).value, answers.size], [[false, false], "", 0]);
+});
+
 test("a dismissal in a shared thread says whom it is for before the second press", async () => {
   const { kernel } = home([tile(fixtureId("til", 1), { by: "usr_other" })]);
   const made = await drawn(new Tiles(kernel.as, SHARED), fixtureId("til", 1));
