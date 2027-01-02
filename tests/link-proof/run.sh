@@ -87,6 +87,10 @@
 #                open ends, and it is told that it is no longer let in. It says
 #                hello at the same installation, with no door open, and comes in
 #                by her new passkey
+#   returned     by a setup link that is made anew (cyfr setup-link), which the
+#                link is open to though two people are there, somebody whose
+#                account is new comes in from the other house and administers the
+#                home; once it is used the link is closed again
 #   kept         once the stand-in's map offers a second region, which a
 #                start that chooses its region takes and whose node the
 #                link would then name, the link service started again, and
@@ -142,7 +146,7 @@ READY=/api/health/ready
 # of the first person, alice, whose computer is the far one, and of bob, whose
 # is the near one.
 HOSTPORT="" HOME_KEY="" TOKEN="" BOB=""
-DIR_PID="" DIR_PORT="" GATEWAY="" HOUSES="" STREET="" RELAY="" SETUP_TOKEN=""
+DIR_PID="" DIR_PORT="" GATEWAY="" HOUSES="" STREET="" RELAY="" SETUP_TOKEN="" AGAIN_TOKEN=""
 # How the routers give ports to what goes out (router.go).
 PORTS=anew
 
@@ -159,7 +163,7 @@ for secret in sys.argv[1:]:
         text = text.replace(secret, "<redacted>")
 lines = [line for line in text.splitlines(True) if not any(ch in line for ch in "█▀▄")]
 sys.stdout.write("".join(lines))
-' "${TOKEN:-}" "${BOB:-}" "${SETUP_TOKEN:-}"
+' "${TOKEN:-}" "${BOB:-}" "${SETUP_TOKEN:-}" "${AGAIN_TOKEN:-}"
 }
 
 step() { echo; echo "==> $*"; }
@@ -790,6 +794,22 @@ replaces() {
 
 step "replaced: alice replaced everything of her account, and her only computer keeps its place at the link"
 replaces alice "$FAR"
+
+step "returned: a setup link lets somebody new in by the private link, where people are there already"
+R="$(new_key "$FAR" carol)"
+ask "$FAR" unlisted name=carol
+cyfr_cli setup-link --yes </dev/null >"$WORK/setup-again.log" 2>&1 || fail "cyfr setup-link failed: $(grep -v -e 'cyfr://' -e '/setup#' "$WORK/setup-again.log" | tail -n 20)"
+AGAIN_TOKEN="$(sed -nE 's|.*/setup#([0-9a-f]{64}).*|\1|p' "$WORK/setup-again.log" | tail -1)"
+[ -n "$AGAIN_TOKEN" ] || fail "cyfr setup-link printed no setup link"
+await "cyfrd to hold a link again after cyfr setup-link" 90 link_held
+out="$(person returns who=carol "directory=http://dir.test:$DIR_PORT" "stand_in=http://127.0.0.1:$DIR_PORT" "setup_token=$AGAIN_TOKEN" \
+  "computer.container=$FAR" "computer.installation=carol" "computer.key=$R" "computer.origin=http://$HOSTPORT" "computer.home_key=$HOME_KEY")" || fail "carol does not come in by the setup link"
+[ -n "$(json "$out" device)" ] || fail "carol's computer answered $out"
+ok "carol's computer, which was on no list, came by the private link with the setup link, and she administers the CYFR"
+its_own "$FAR" carol
+status="$(through_socket /login "$U")" || fail "the tunnel listener's socket did not answer: $status"
+[ "$status" = 403 ] || fail "cyfrd answered an unlisted key $status once the setup link was used, not 403"
+ok "once it is used, nobody else comes by it"
 
 step "kept: with a second region on offer, the link service started again, then made again, keeps its region and its link"
 : >"$WORK/relay/next"

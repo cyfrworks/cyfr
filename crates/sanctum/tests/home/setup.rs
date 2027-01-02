@@ -626,6 +626,48 @@ async fn a_home_is_set_up_through_the_link_for_an_hour() {
     drop(token);
 }
 
+/// A setup link is the way back in where no administrator is left: by the private
+/// link too, for an hour, though people are there. It opens the door as an invitation
+/// does, and what makes an administrator is the token alone.
+#[tokio::test]
+async fn a_setup_link_opens_the_link_where_people_are_there_already() {
+    let home = home_of_three();
+    home.alice().await;
+    let link = home.sanctum.link();
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let brings = |token: &str| Some(Admission::Setup(Secret::new(token.to_owned())));
+    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+    for byte in 1..=16 {
+        assert_eq!(link.admit(peer(byte)).await, Some(true), "{byte}");
+    }
+    assert_eq!(link.admit(peer(17)).await, Some(false));
+
+    // Nobody comes in by that without it: not somebody new, and no new computer of
+    // somebody's who is here.
+    let nobody = home.comes_through(peer(1), &bob(), None).await;
+    assert_eq!(why(nobody), not_admitted());
+    let other = home.comes_through(peer(1), &alice(), None).await;
+    assert_eq!(why(other).1, "device_not_expected");
+    let another = brings(&"0".repeat(64));
+    let none = home.comes_through(peer(1), &bob(), another).await;
+    assert_eq!(why(none), closed());
+
+    let brought = brings(token.expose_secret());
+    let his = home.comes_through(peer(1), &bob(), brought).await.unwrap();
+    let him = device_of(&his);
+    assert!(home.administers(&him).await);
+    assert_eq!(home.reach(&peer(1)).await, Reach::Standing(person_of(&him)));
+    // It is spent, and the door closed with it.
+    assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
+
+    drop(home.sanctum.mint_setup_token().await.unwrap());
+    home.clock.advance_ms(60 * MINUTE_MS - 1);
+    assert_eq!(home.reach(&peer(2)).await, Reach::Joining);
+    home.clock.advance_ms(1);
+    assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
+}
+
 /// Her computer keeps its place in the list of those the link lets through. Until
 /// she lets it back in it hears there that it is out and how it comes back, and
 /// nothing else: no invitation that is open and no restore gets it further. Then it

@@ -9,6 +9,8 @@
 //   setup     draws both accounts, publishes them to the local directory
 //             stand-in, and has alice set the home up with the setup token.
 //   join      has `who` join by an invitation that alice makes them.
+//   returns   has `who`, whose account is new, come in by their computer with the
+//             setup token, at a home that has people: they administer it.
 //   expect    has `who` say that they add a computer of theirs, for which the
 //             link then lets a hello of theirs through (pairing.expect).
 //   add       has `who`'s device say hello from there, and `who` let it in
@@ -100,11 +102,11 @@ async function isTold(one) {
   return { device: one.device.kid };
 }
 
-/** Has the device say hello from its computer, `meanwhile` be done on its channel, and `then` once it stands. */
-async function saysHello(one, { meanwhile = async () => {}, then = (channel) => asks("the device", channel) } = {}) {
+/** Has the device say hello from its computer with what it brings (`admission`), `meanwhile` be done on its channel, and `then` once it stands. */
+async function saysHello(one, { admission = null, meanwhile = async () => {}, then = (channel) => asks("the device", channel) } = {}) {
   const computer = await on(cfg.computer);
   try {
-    const { channel, outcome } = greetDevice(one.device, computer.options);
+    const { channel, outcome } = greetDevice(one.device, { ...computer.options, admission });
     await meanwhile(channel);
     return { device: one.device.kid, ...(await then(await stands("the device", outcome))) };
   } finally {
@@ -113,7 +115,8 @@ async function saysHello(one, { meanwhile = async () => {}, then = (channel) => 
 }
 
 /** Has the device say hello and its person let it in there, where what they sign says whether it was `removed`. */
-const comesIn = (one, removed) => saysHello(one, {
+const comesIn = (one, removed, more = {}) => saysHello(one, {
+  ...more,
   async meanwhile(channel) {
     const { request } = await letsIn(channel, (request) => passkeyAnswers(one.account, request), { timeoutMs: WITHIN_MS });
     assert.equal(request.removed ?? false, removed);
@@ -143,6 +146,14 @@ const acts = {
     const { invited } = await owner.confirmed("invitation.create", { label: cfg.who });
     return { identifier: account.identifier, cookie: (await home.join(account, invited.code)).cookie };
   },
+  returns: (one) => comesIn(one, false, {
+    admission: { setup: cfg.setup_token },
+    async then(channel) {
+      const { result, error } = await channel.intent("athanor.get");
+      channel.close();
+      assert.equal(result?.athanor.administrator, true, `the setup link makes no administrator: ${JSON.stringify(error)}`);
+    },
+  }),
   async expect({ session, device }) {
     const { expected } = await session.call("pairing.expect", { open: true });
     assert.ok(expected?.links.app?.includes("/open#1/") && expected.links.app.endsWith(`/${cfg.computer.home_key}`), "the page is given no plain link of the home's");
@@ -176,6 +187,7 @@ if (!Object.hasOwn(acts, cfg.action)) {
   console.error(`unknown action: ${cfg.action}`);
   process.exit(64);
 }
+if (cfg.action === "returns") for (const account of accountsOf(cfg.accounts_file, cfg.directory, [cfg.who])) await published(cfg.stand_in, account);
 const people = cfg.action === "setup" ? {} : accountsIn(cfg.accounts_file);
 const account = people[cfg.who];
 console.log(JSON.stringify(await acts[cfg.action]({

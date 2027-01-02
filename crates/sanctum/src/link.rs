@@ -37,9 +37,9 @@ use crate::rows::{DeviceState, Kept, LinkPeerRow, PersonRow};
 use crate::tables::Rows;
 use crate::{Core, door};
 
-/// How long the home can be set up through the link from when its setup token
-/// was made. Whoever has the setup link is its first administrator, and through
-/// the link that is from anywhere. At the home's other addresses it stays good.
+/// How long the home's setup token opens the link from when it was made. Whoever
+/// has the setup link administers the home, and through the link that is from
+/// anywhere. At the home's other addresses it stays good.
 const SETUP_MS: u64 = 60 * 60 * 1_000;
 /// How long a computer of somebody's is expected.
 const EXPECTS_MS: u64 = 10 * 60 * 1_000;
@@ -135,8 +135,9 @@ pub enum Reach {
     /// accounts live and say a device's hello, and nothing else. It hears so by that,
     /// and comes back in by it. It has connections of its own for it.
     Kept,
-    /// The home is open to someone new, or a computer of somebody's is expected:
-    /// it may do the same, among so many strangers.
+    /// The home is open to someone new, by an invitation or by a setup token like
+    /// that, or a computer of somebody's is expected: it may do the same, among so
+    /// many strangers.
     Joining,
     Refused,
 }
@@ -496,22 +497,20 @@ fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, open: bool, now: u64) -> Kept<R
             return Ok(Reach::Kept);
         }
     }
-    if rows.people()? == 0 {
-        // Whoever comes to set the home up brings its token, and there is
-        // one to bring.
-        let open = rows
-            .setup()?
-            .is_some_and(|row| row.spent_at.is_none() && now.saturating_sub(row.at) < SETUP_MS);
-        Ok(if open {
-            Reach::Provisional
-        } else {
-            Reach::Refused
-        })
-    } else if open || rows.invitations_open(now)? > 0 {
-        Ok(Reach::Joining)
+    let sets_up = rows
+        .setup()?
+        .is_some_and(|row| row.spent_at.is_none() && now.saturating_sub(row.at) < SETUP_MS);
+    Ok(if rows.people()? == 0 {
+        // Nobody comes here but to set the home up.
+        match sets_up {
+            true => Reach::Provisional,
+            false => Reach::Refused,
+        }
+    } else if open || sets_up || rows.invitations_open(now)? > 0 {
+        Reach::Joining
     } else {
-        Ok(Reach::Refused)
-    }
+        Reach::Refused
+    })
 }
 
 /// Lists the installation `peer` for the `device` of `person`'s that is let in through
