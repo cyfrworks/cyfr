@@ -157,10 +157,18 @@ def registry_checks():
     check(status == 200 and isinstance(version, str), "the registry answers its policy version", text)
 
     status, text, _ = own.request("GET", "/account/config.json")
-    want = jcs({"directory": base, "registry": base, "policy": {"version": version, "url": base + "/v1/legal/version"}})
+    want = jcs({"directory": base, "registry": base, "policy": {"version": version, "url": base + "/v1/legal/terms/" + version}})
     check(status == 200 and text == want,
           "the account service's configuration names its own directory, itself as the registry and its policy",
           (status, text, want))
+
+    status, text, _ = own.request("GET", "/v1/legal/terms/" + version)
+    terms = json.loads(text) if status == 200 else {}
+    check(sorted(terms) == ["content_markdown", "name", "policy_version", "title"] and terms["policy_version"] == version
+          and terms["title"].strip() and terms["content_markdown"].strip(),
+          "the address the configuration names has the terms' title and text, as cyfr.run serves them", (status, text))
+    status, _, _ = own.request("GET", "/v1/legal/terms/of-before")
+    check(status == 404, "and another version of them is not there", status)
 
     status, text, _ = own.request("GET", "/.well-known/cyfr-registry.json")
     said = json.loads(text) if status == 200 else {}
@@ -237,7 +245,7 @@ def registry_checks():
     served = StandIn("registry-origin", "--origin", "https://dir.test")
     status, text, _ = served.request("GET", "/account/config.json")
     want = jcs({"directory": "https://dir.test", "registry": "https://dir.test",
-                "policy": {"version": version, "url": "https://dir.test/v1/legal/version"}})
+                "policy": {"version": version, "url": "https://dir.test/v1/legal/terms/" + version}})
     check(status == 200 and text == want,
           "a stand-in started with --origin names that origin as its directory and registry, its policy under it",
           (status, text, want))

@@ -387,7 +387,7 @@ describe("/account/sign", () => {
   test("lets a computer in by words of its own, and hands the answer to the app alone", async () => {
     for (const [name, title, home] of [
       ["let_in", "Let this computer in?", "https://alice.example"],
-      ["let_in_back", "Let this removed computer back in?", "https://alice.example"],
+      ["let_in_back", "Let this computer back in?", "https://alice.example"],
       ["let_in_by_link", "Let this computer in?", "nxcp, by private link"]
     ]) {
       const {request, digest: signed} = signIn.requests[name]
@@ -638,7 +638,7 @@ describe("/account/new", () => {
   })
 
   test("a name that the registry gives to nobody asks for another, and says why, for the account that is made", async () => {
-    for (const [code, why] of [["RESERVED", "That name is reserved. Choose another."], ["INVALID_USERNAME", "Use lowercase letters, digits and single hyphens, 39 at most."]]) {
+    for (const [code, why] of [["RESERVED", "That name is reserved. Choose another."], ["NAMESPACE_RESERVED", "That name is reserved. Choose another."], ["INVALID_USERNAME", "Use lowercase letters, digits and single hyphens, 39 at most."]]) {
       const net = world({policy: null})
       net.refused.set("official", code)
       const doc = documentFor("new")
@@ -992,6 +992,42 @@ describe("/account/app and /account/passkeys", () => {
     for (const [text, said] of Object.entries(cases)) {
       const page = await openedByApp(text)
       assert.deepEqual([page.shown(), page.at("refused-text").textContent, page.went], [["refused"], said, []], text)
+    }
+  })
+
+  test("opened with what is no request of the app's, as the contract lists them, each page that takes one asks nobody for anything", async () => {
+    const prompt = async () => assert.fail("a passkey was asked for")
+    for (const {why, request} of nativeSignIn.request_refusals) {
+      for (const [page, run, before] of [["app", appRun, ""], ["new", createdRun, "app="], ["recover", recoveryRun, "app="]]) {
+        const net = world()
+        const doc = documentFor(page)
+        const fetch = () => assert.fail("the account service was asked")
+        await run(doc, {...environment({assert: prompt, create: prompt}, {...net, fetch}), location: {hash: `#${before}${fragment(request)}`}, navigate: () => assert.fail("navigated")})
+        const shown = doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)
+        assert.deepEqual([shown, doc.getElementById("refused-text").textContent], [["refused"], "This link does not work here."], `${page}: ${why}`)
+      }
+    }
+  })
+
+  test("of the links that come back while a computer waits to be let in, its page leads back by the one that ends the question, and by no other", async () => {
+    const {request, returns} = nativeSignIn.let_in
+    const ends = returns.filter((one) => one.ends).map(({link}) => link)
+    assert.ok(ends.length === 1 && returns.length > 1)
+    for (const [page, run, before] of [["sign", run_sign, ""], ["new", createdRun, "request="]]) {
+      const doc = documentFor(page)
+      const at = (id) => doc.getElementById(id)
+      const went = []
+      const env = environment(await authenticator(identity.keys.passkey_1, null), world({policy: null}), {now: request.expires_at - 1})
+      await run(doc, {...env, location: {hash: `#${before}${fragment(request)}`}, navigate: (url) => went.push(url)})
+      env.clock.now++
+      if (page === "new") {
+        at("name").value = "alice"
+        at("name").handlers.input()
+        await at("create").click()
+        await at("saved").click()
+      } else await at("use-passkey").click()
+      await at("return").click()
+      assert.deepEqual(went, ends, page)
     }
   })
 
