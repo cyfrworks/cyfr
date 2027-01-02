@@ -544,11 +544,16 @@ test("where the system asks for the passkey itself, each page says what it is fo
   for (const [nth, says, keys] of [
     // The first page has two keys alone: the one that signs in, and the one for whoever has no account, which is made in the app where the system has a window for passkeys. The browser as another way to sign in is offered where somebody needs it, and not before. It is the same where the key that signs in leads to the page that asks for a CYFR.
     [0, new RegExp(`^Welcome to CYFR${TAGLINE}Sign inGet your @name$`), ["Sign in", "Get your @name"]],
-    [1, new RegExp(`^Welcome to CYFR${TAGLINE}Sign inGet your @name$`), ["Sign in", "Get your @name"]],
-    [2, new RegExp(`^Welcome to CYFR${TAGLINE}Sign inGet your @nameSign in to add the CYFR from your link\\.$`), ["Sign in", "Get your @name"]],
+    // Whoever made their account here and is not in by it yet is told that the name is theirs, in the place of what CYFR is, and is offered no other.
+    [1, /^Welcome to CYFR@ada is yours\. Sign in with your passkey\.Sign in$/, ["Sign in"]],
+    [2, new RegExp(`^Welcome to CYFR${TAGLINE}Sign inGet your @name$`), ["Sign in", "Get your @name"]],
+    [3, new RegExp(`^Welcome to CYFR${TAGLINE}Sign inGet your @nameSign in to add the CYFR from your link\\.$`), ["Sign in", "Get your @name"]],
     // What the passkey is asked for is said as the system asks, once: one touch says who is there. Whose passkey is not this computer's to give signs in in their browser, and is told that they come back.
-    [3, new RegExp(`^Use your passkeyThis computer asks for your cyfr\\.run passkey\\.${offers}Cancel$`), [other, "Cancel"]],
-    [4, new RegExp(`^You aren’t signed inYour account doesn’t list that passkey.*Try another, or use your browser\\.Try again${offers}$`), ["Try again", other]],
+    [4, new RegExp(`^Use your passkeyThis computer asks for your cyfr\\.run passkey\\.${offers}Cancel$`), [other, "Cancel"]],
+    [5, new RegExp(`^You aren’t signed inYour account doesn’t list that passkey.*Try another, or use your browser\\.Try again${offers}$`), ["Try again", other]],
+    // A passkey of no account is said in the words of the account's own page.
+    [6, new RegExp(`^You aren’t signed inThis passkey isn’t linked to an account\\. Use another passkey or your recovery code, or start over with “Get your @name” if you didn’t finish creating it\\.Try again${offers}$`), ["Try again", other]],
+    [7, new RegExp(`^You aren’t signed inThis computer has no keyring.*Try again@ada is yours\\. Sign in with your passkey\\.${offers}$`), ["Try again", other]],
   ] as [number, RegExp, string[]][]) {
     shows({ t: "page", page: pages[nth] }, null);
     assert.match(form().textContent, says);
@@ -569,7 +574,7 @@ test("where the system asks for the passkey itself, each page says what it is fo
       assert.match(form().textContent, /^Continue in your browserSign in at cyfr\.run, in your browser, then you come back here\./, key);
     }
   }
-  assert.equal(pages.length, 5);
+  assert.equal(pages.length, 8);
   // Where the system has no window for passkeys and the key that signs in opens no browser either, the account is made in the browser: the page that waits for it says so.
   const token = shows({ t: "page", page: { page: "sign_in", step: "start", accounts: "cyfr.run", first: true } }, null);
   button("Get your @name").click();
@@ -1163,6 +1168,8 @@ test("a name is asked for as its person stops typing, and is theirs to send once
   // It is asked by the name as it would be, without its @, and said under the field.
   assert.equal(await types(" @ada ", "free"), "@ada is free.");
   assert.equal(await types("ada", "taken"), "@ada is taken.");
+  // The one that they began here and did not finish is theirs still.
+  assert.equal(await types("ada", "yours"), "@ada is yours.");
   assert.equal(await types("ada", "none"), "That can’t be a name.");
   // Nothing is sent before the terms are ticked: the page says what is missing.
   const before = answered.length;
@@ -1245,13 +1252,15 @@ test("a recovery code stands whole, its first word over its groups, is covered a
 
 test("whoever stopped halfway is told how often their passkey is asked, and may begin anew under another name", async () => {
   for (const [why, says] of [["one that was begun here and not finished", "Two touches of your passkey finish it: one for the terms, one for your name."], ["the same where the terms are accepted already", "One touch of your passkey finishes it."]] as const) {
-    for (const [label, act] of [["Continue", { go_on: {} }], ["Get a different @name", { another: {} }]] as const) {
+    // Whoever leaves it keeps what was begun, and comes back to it.
+    for (const [label, act] of [["Continue", { go_on: {} }], ["Get a different @name", { another: {} }], ["Escape", { cancel: {} }]] as const) {
       const { shows, button, form, answered, labels, wait } = surfaced();
       const token = shows({ t: "page", page: vectors.pages.find((it: Json) => it.why === why).page }, null);
       assert.equal(form().textContent, `Finish getting @ada${says}ContinueNot you? Get a different @name`);
       assert.deepEqual(labels(), ["Continue", "Get a different @name"]);
       wait(GUARD_MS);
-      button(label).click();
+      if (label === "Escape") form().dispatch("cancel");
+      else button(label).click();
       await settle();
       assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "making", act }, token }, label);
     }
@@ -1326,6 +1335,7 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
     ["one that was told nothing of what they signed, since no passkey that their account lists did that", /passkeyYour account doesn’t list that passkey\. Try another\.CE.*55d8Let this computer inBackSigned in/],
     ["the same where their account's record could not be trusted", /passkeyYour account’s record couldn’t be verified, so nothing was sent\.CE.*55d8Let this computer inBackSigned in/],
     ["the same where that record is of a later release than this app", /passkeyUpdate this app to use this account here\.CE.*55d8Let this computer inBackSigned in/],
+    ["the same where there is no such account", /passkeyThis passkey isn’t linked to an account\. Use another passkey or your recovery code, or start over with “Get your @name” if you didn’t finish creating it\.CE.*55d8Let this computer inBackSigned in/],
     ["one that no browser was opened for", /passkeyNo browser opened\. Set a default browser, then try again\.CE.*55d8Let this computer inBackSigned in/],
     ["one whose clock is too far from this device's", /passkeyThis computer’s clock may be wrong\. Set it, then try again\.CE.*55d8Let this computer inBackSigned in/],
     ["one whose person took too long", /passkeyThat took too long\. Try again\.CE.*55d8Let this computer inBackSigned in/],

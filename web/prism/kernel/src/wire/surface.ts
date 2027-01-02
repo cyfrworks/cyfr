@@ -29,8 +29,8 @@ export type HomeRow = { home: string; name: string; origin: string; by_link?: tr
 export type LetsIn = { home: string; name: string; origin: string; by_link?: true; code: string; removed?: true };
 /** Whose passkey signed in a browser for this computer, and for which home: `accounts` is the host of the account service, `origin` the address that was signed, and `code` the one of this device's key. Nothing is done by it before they have said that it is theirs. */
 export type Computer = { account: AccountFace; accounts: string; home: string; name: string; origin: string; by_link?: true; code: string };
-/** Why what a passkey signed does not hold by its account's record: the account does not list that passkey, the record could not be trusted, or it is of a later release than this app. */
-export type Unheld = "unknown_passkey" | "not_trusted" | "account_newer";
+/** Why what a passkey signed does not hold by its account's record: the account does not list that passkey, the record could not be trusted, it is of a later release than this app, or that passkey is of no account, as one of an account that was not finished. */
+export type Unheld = "unknown_passkey" | "not_trusted" | "account_newer" | "no_such_account";
 
 /** The terms of the account service as they are now: their `version`, what they are called, and their `text` in Markdown. */
 export type Terms = { version: string; title: string; text: string };
@@ -101,8 +101,8 @@ export type HostPage =
   | { page: "update"; step: "fetched"; newer: string; command: string; copied?: true }
   /** `offered` is a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person. `adding` is the home that is gone to from this page, where there is one, with what came of the last try: nothing while there is nothing to say of it yet, and no home before it is known where a link leads. `origin` is where it has this computer wait, where that is another address of its than `home`. `invited` where an invitation goes with what was given. With `passkey` the system asks for the passkey itself, and the browser is the other way. `confirms` is what it asks for now: the page is of that alone. `first` where this computer knows nobody: the home that its person gives is the one their passkey says who they are at. `computer` is what a browser brought for an account that is not here yet, which waits for its person's word. `elsewhere` where the system had no passkey to give for the home that is gone to: the page asks where theirs is, and is of that alone. `named` for as long as the page stands that whoever has their name since just now adds a home on. */
   | { page: "homes"; homes: HomeRow[]; account?: AccountFace; first?: true; adds?: true; elsewhere?: true; named?: true; computer?: Computer; adding?: { home?: string; name?: string; origin?: string; by_link?: true; invited?: true; note?: Note }; offered?: string; passkey?: true; confirms?: LetsIn }
-  /** It names nobody, whoever was signed in last. `first` where the key that signs in leads to the page that asks for a home, and opens no browser. `left` is how they left just now, and whether everything was removed then. `offered` says that a link was pressed elsewhere, which is kept until they are signed in. With `passkey` the system asks for the passkey itself, and the browser is the other way. */
-  | { page: "sign_in"; step: "start"; accounts: string; first?: true; passkey?: true; offered?: true; left?: "signed_out" | "removed" }
+  /** It names nobody, whoever was signed in last. `first` where the key that signs in leads to the page that asks for a home, and opens no browser. `yours` is the name of the account that was made here, whose person is not in by it yet. `left` is how they left just now, and whether everything was removed then. `offered` says that a link was pressed elsewhere, which is kept until they are signed in. With `passkey` the system asks for the passkey itself, and the browser is the other way. */
+  | { page: "sign_in"; step: "start"; accounts: string; first?: true; passkey?: true; yours?: string; offered?: true; left?: "signed_out" | "removed" }
   | { page: "sign_in"; step: "passkey"; accounts: string }
   | { page: "sign_in"; step: "waiting"; accounts: string }
   /** The system had no passkey to give: its person says where theirs is. */
@@ -110,7 +110,7 @@ export type HostPage =
   /** `held_up` where the account's record cannot be had yet, and is asked for again. */
   | { page: "sign_in"; step: "signing_in"; accounts: string; held_up?: true }
   /** Where the computer's key does not open (`key_unopened`), or what is kept can't be read (`unread`), everything can be removed there, with what is kept of `others`. */
-  | { page: "sign_in"; step: "failed"; why: Failure; passkey?: true; others?: true }
+  | { page: "sign_in"; step: "failed"; why: Failure; passkey?: true; yours?: string; others?: true }
   | Making;
 
 /** What the host asks before it does what the application asked for. */

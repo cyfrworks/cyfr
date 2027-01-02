@@ -137,8 +137,8 @@ export function making<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
         void calls(mine, "name", { name }).then((came) => {
           if (nth !== asked || !("ok" in came)) return;
           const { name: as, is } = came.ok as { name?: unknown; is?: unknown };
-          said.textContent = is === "free" ? `@${as} is free.` : is === "taken" ? `@${as} is taken.` : is === "none" ? "That can’t be a name." : "";
-          said.setAttribute("class", is === "free" ? "said good" : "said bad");
+          said.textContent = is === "free" ? `@${as} is free.` : is === "yours" ? `@${as} is yours.` : is === "taken" ? `@${as} is taken.` : is === "none" ? "That can’t be a name." : "";
+          said.setAttribute("class", is === "free" || is === "yours" ? "said good" : "said bad");
         });
       }, STOPS_MS);
     };
@@ -209,6 +209,8 @@ export function making<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
       void form.ask("The terms changed", `Accept them to get @${page.name}.`, [drawn(page.terms)], () => sends(mine, does({ accept: { terms: page.terms.version } })), { face: FACE, sends: "Accept", closes: "Cancel", callsOff: true, above });
       return true;
     case "finish": {
+      // Whoever leaves it keeps what was begun, and comes back to it.
+      mine.no = { t: "submit", submit: does({ cancel: {} }) };
       if (page.why === "no_passkey") {
         void form.ask(`Finish getting @${page.name}`, GONE(page.name), [], () => sends(mine, does({ another: {} })), { face: FACE, sends: "Start again", closes: "Close", onward: true, above });
         return true;

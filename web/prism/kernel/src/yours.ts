@@ -98,6 +98,7 @@ const UNHELD: Record<Unheld, string> = {
   unknown_passkey: "Your account doesn’t list that passkey. Try another.",
   not_trusted: "Your account’s record couldn’t be verified, so nothing was sent.",
   account_newer: "Update this app to use this account here.",
+  no_such_account: "This passkey isn’t linked to an account. Use another passkey or your recovery code, or start over with “Get your @name” if you didn’t finish creating it.",
 };
 const NOT_IN = "It answered, but this computer didn’t get in this time.";
 /** What stands there shows by no key that it is the CYFR that is meant. A computer whose date is days off takes the right one for it too. */

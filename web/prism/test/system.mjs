@@ -292,6 +292,8 @@ async function run(keep, pictures) {
         assert.ok(gaps.length === 2 && gaps.every((gap) => gap >= 12), `${name} at ${size.width}: ${gaps}`);
       }
       await sized(WINDOW);
+      // A window that changed holds its keys until the host says again that they count: it says so once the window has come to rest.
+      await sleep(200);
       await says({ t: "arm", token, nth: 2 }).then(ready);
       // The end of an address is there however long it is.
       const said = await call(() => document.querySelector("dialog[open] .asked dd").textContent);

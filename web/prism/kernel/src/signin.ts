@@ -68,6 +68,8 @@ const OPENS = (accounts: string) => `Your browser opens at ${accounts}.`;
 const NEWCOMER = "New to CYFR? You get your @name there.";
 /** What the system asks a passkey of `accounts` for. Its own window names the site and no more. */
 const TOUCH = (accounts: string): [title: string, says: string] => ["Use your passkey", `This computer asks for your ${accounts} passkey.`];
+/** What the first page says to whoever made their account here and is not in by it yet: the name is theirs, and their passkey signs them in. */
+const YOURS = (name: string) => `@${name} is yours. Sign in with your passkey.`;
 /** What the first window says to whoever pressed a link to a CYFR: it waits here for them, and has its place once they are signed in. */
 const LINK_KEPT = "Sign in to add the CYFR from your link.";
 /** What a page that signs in is called for whoever hears it: its title greets, or says what happened, and never what the key under it says. */
@@ -97,18 +99,19 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
   if (page.step === "start" || page.step === "failed") isNaming = false;
   switch (page.step) {
     case "start": {
-      const { offered, passkey, first } = page;
+      const { offered, passkey, first, yours } = page;
       // Whoever has no account gets one: in the app where the system has a window for passkeys, by a key of its own, and else in the browser, by that key where the key that signs in opens none, and on the page that opens anyway where it does. That is said to whoever signed out too: the page is the same, and names nobody.
-      const newcomer = passkey ? [key("Get your @name", { new: {} }, "quiet wide")] : first ? [key("Get your @name", { browse: {} }, "quiet wide", () => void (isNaming = true))] : [quiet(`${OPENS(page.accounts)} ${NEWCOMER}`)];
+      // Whoever made their account here has their name already, and is told so in the place of what CYFR is: nobody is offered another.
+      const newcomer = yours !== undefined ? [] : passkey ? [key("Get your @name", { new: {} }, "quiet wide")] : first ? [key("Get your @name", { browse: {} }, "quiet wide", () => void (isNaming = true))] : [quiet(`${OPENS(page.accounts)} ${NEWCOMER}`)];
       const link = offered ? [quiet(LINK_KEPT)] : [];
       // What came of signing out passes over the page, which is the first page besides and names nobody.
       const told = page.left ? [passing(LEFT[page.left])] : [];
-      return void form.ask("Welcome to CYFR", TAGLINE, [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Sign in", closes: "Close", onward: true, above: [...told, ...above], below: [...newcomer, ...link] });
+      return void form.ask("Welcome to CYFR", yours === undefined ? TAGLINE : YOURS(yours), [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Sign in", closes: "Close", onward: true, above: [...told, ...above], below: [...newcomer, ...link] });
     }
     case "failed":
       // Where what is kept can't be read, trying again helps only while that is of a moment: the key that leads on removes it, and is asked once more.
       if (page.why === "unread") return void form.ask(...UNREAD, [removes(page.others, "approve wide"), key("Try again", { start: {} }, "quiet wide")], undefined, { face: FACE, callsOff: true, above });
-      return void form.ask("You aren’t signed in", FAILED[page.why], [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Try again", closes: "Close", onward: true, above, below: [...(page.passkey ? [browser()] : []), ...(page.why === "key_unopened" ? [quiet(removes(page.others, "plain"))] : [])] });
+      return void form.ask("You aren’t signed in", FAILED[page.why], [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Try again", closes: "Close", onward: true, above, below: [...(page.yours === undefined ? [] : [quiet(YOURS(page.yours))]), ...(page.passkey ? [browser()] : []), ...(page.why === "key_unopened" ? [quiet(removes(page.others, "plain"))] : [])] });
     // The system's own window lies over this page, and asks for a signature: it has no face, and stands at the top, where it is seen.
     case "passkey":
       return void form.ask(...TOUCH(page.accounts), [moving(), browser()], undefined, { face: FACE, closes: "Cancel", under: true });
