@@ -17,7 +17,7 @@ use flate2::write::GzEncoder;
 use prima::{Class, Reason, Refusal};
 
 /// Files by their path below a root.
-pub(crate) type Files = BTreeMap<String, Vec<u8>>;
+pub type Files = BTreeMap<String, Vec<u8>>;
 
 const INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,

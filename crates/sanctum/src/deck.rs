@@ -13,6 +13,7 @@ use prima::confirm::{Detail, MAX_ITEMS, Preview, Record, Reference};
 use prima::dest::{self, Destination, Method, Scheme, Target};
 use prima::digest::Digest;
 use prima::entry::EntryKind;
+use prima::file::MAX_PATH_BYTES;
 use prima::identity::grammar::{self, Address, Home};
 use prima::identity::sign_in::{LIFETIME_MS, Purpose, Request, fragment};
 use prima::json::{self, Value};
@@ -35,10 +36,9 @@ use crate::authority::{self, LineName, StandingKind};
 use crate::called::{self, quoted};
 use crate::cards::{
     Allowed, Also, Arguments, Attachable, Checked, Confirmed, Content, Defined, Defining,
-    Definition, Disclosure, EntryField, Fact, FactKind, Lent, Line, LineKind, MAX_PATH_BYTES,
-    Program, ProgramKey, StorageAction, ToolServer, ToolVersion, WRITE_NOT_SHOWN, Withdrawal,
-    credential_sent, credential_shown, is_of, one_of_several, pieces, preview, spelled,
-    spelled_but, unshowable,
+    Definition, Disclosure, EntryField, Fact, FactKind, Lent, Line, LineKind, Program, ProgramKey,
+    StorageAction, ToolServer, ToolVersion, WRITE_NOT_SHOWN, Withdrawal, credential_sent,
+    credential_shown, is_of, one_of_several, pieces, preview, spelled, spelled_but, unshowable,
 };
 use crate::channels;
 use crate::custody::Reader;
@@ -2739,7 +2739,7 @@ pub(crate) fn answers(
     now: u64,
 ) -> Result<(Vec<system::Answer>, bool), Refusal> {
     const PAGE: usize = 50;
-    let mut page = rows.answers_after(athanor, after, now)?;
+    let mut page = rows.answers_after(athanor, after, now, PAGE + 1)?;
     let more = page.len() > PAGE;
     page.truncate(PAGE);
     let read = |row: AnswerRow| {

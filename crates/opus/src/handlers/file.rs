@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
+use prima::answer::{self, Piece};
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal, b64};
 use sanctum::{Admitted, Repeat};
@@ -19,41 +20,15 @@ use crate::ops::{
     FileWithdraw, FileWithdrawAnswer, FileWrite, FileWriteAnswer,
 };
 
-/// The most bytes of a file one answer has.
-const PIECE_BYTES: usize = 32 * 1024;
 /// The most of a folder, and the most offers, one answer lists.
 const FILES: usize = 200;
 const OFFERS: usize = 16;
 
-const NO_PIECE: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("piece_invalid"),
-    "You can't read from there. Continue from the point the last piece gave.",
-);
 const NOT_BASE64: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("content_invalid"),
     "The file's content isn't valid base64.",
 );
-
-/// The piece of `bytes` that begins at `from`, and where the next one does.
-/// None begins past the end, nor within a character of a text.
-fn piece(bytes: &[u8], from: Option<u64>) -> Result<(file::Piece, Option<u64>), Refusal> {
-    let from = usize::try_from(from.unwrap_or_default()).map_err(|_| NO_PIECE)?;
-    if from > 0 && from >= bytes.len() {
-        return Err(NO_PIECE);
-    }
-    let end = bytes.len().min(from + PIECE_BYTES);
-    let (piece, end) = match std::str::from_utf8(bytes) {
-        Ok(text) => {
-            let end = text.floor_char_boundary(end);
-            let held = text.get(from..end).ok_or(NO_PIECE)?;
-            (file::Piece::Text(held.to_owned()), end)
-        }
-        Err(_) => (file::Piece::Base64(b64::encode(&bytes[from..end])), end),
-    };
-    Ok((piece, (end < bytes.len()).then_some(end as u64)))
-}
 
 /// What one answer has of `found`, which is one more than it lists where
 /// there are any more.
@@ -247,7 +222,11 @@ impl FileHandlers for Opus {
         Box::pin(async move {
             let from = call.args().from;
             let (Held { revision, size, .. }, bytes) = self.files().read(call).await?;
-            let (content, next) = piece(&bytes, from)?;
+            let (piece, next) = answer::piece(&bytes, from, answer::TO_A_TURN)?;
+            let content = match piece {
+                Piece::Text(text) => file::Piece::Text(text),
+                Piece::Base64(text) => file::Piece::Base64(text),
+            };
             Ok(FileReadAnswer::Piece {
                 revision,
                 size,

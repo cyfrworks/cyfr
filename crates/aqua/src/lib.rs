@@ -100,8 +100,7 @@ impl Aqua {
     }
 
     /// The same, bringing each athanor what is `shipped` of Aqua. Without it
-    /// nothing is brought, and every athanor that is made stays owed it until
-    /// a home opens with one.
+    /// nothing is brought until a home opens with one.
     #[must_use]
     pub fn shipping(self, shipped: Option<seed::Shipped>) -> Self {
         Self {

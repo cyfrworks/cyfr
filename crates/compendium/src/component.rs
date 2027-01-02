@@ -90,6 +90,12 @@ const TOO_LARGE: Refusal = Refusal::new(
     "The entry is too large.",
 );
 
+const NAME_TOO_LONG: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("wit_invalid"),
+    "A function's name, with the interface it is in, can have at most 200 characters.",
+);
+
 /// The features no reagent may use, by wasmparser's names: each one its
 /// defaults admit and the runner's engine does not turn on
 /// (`contracts/vectors/reagent_features.json`).
@@ -664,6 +670,9 @@ fn entry(
     function: &Function,
     room: &mut Room,
 ) -> Result<Value, Refusal> {
+    if !prima::form::is_name(name) {
+        return Err(NAME_TOO_LONG);
+    }
     room.named(name, &function.docs)?;
     let (params, result) = signature(resolve, function, room)?;
     let formed = |ty: &Value| prima::form::Type::read(ty).is_ok();
@@ -1450,6 +1459,22 @@ pub(crate) mod tests {
             .find(|(_, it)| it.name == "w1")
             .unwrap();
         assert_eq!(world.1.exports.len(), 5);
+    }
+
+    /// One that is longer could be started by nobody but another reagent, and no
+    /// answer could name it.
+    #[test]
+    fn a_function_is_called_as_every_call_can_name_it() {
+        for (letters, fits) in [(200, true), (201, false)] {
+            // With the `api#` before it.
+            let name = "a".repeat(letters - 4);
+            let text =
+                format!("package a:b;\nworld w {{ export api: interface {{ {name}: func(); }} }}");
+            let resolve = folder(&wit(&text)).unwrap();
+            let world = resolve.worlds.iter().next().unwrap().0;
+            let written = exported(&resolve, world, &mut Room::new()).map(drop);
+            assert_eq!(written, if fits { Ok(()) } else { Err(NAME_TOO_LONG) });
+        }
     }
 
     #[test]

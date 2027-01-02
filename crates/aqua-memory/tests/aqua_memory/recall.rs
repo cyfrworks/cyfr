@@ -262,6 +262,35 @@ async fn nothing_a_person_types_breaks_the_search() {
     assert!(home.texts(&memory, me(), "?!").await.is_empty());
 }
 
+/// As many as a page has are one page, and long ones are as many pages as
+/// they need for each to be sent.
+#[tokio::test]
+async fn the_last_page_says_that_it_is_and_long_ones_are_on_more() {
+    let word = "說".repeat(1_990);
+    for (long, sizes) in [("", vec![50, 50]), (word.as_str(), vec![40, 40, 20])] {
+        let home = Home::new().await;
+        let mut source = FakeCaptureSource::default();
+        for number in 1..=100 {
+            let text = format!("{number:>3} {long}");
+            source = source.message(own(), message_of(number, &text, drawn_from(None)));
+        }
+        let memory = home.memory(source);
+        home.says(own(), (1..=100).map(message_id)).await;
+        memory.catches_up().await.unwrap();
+        let (mut listed, mut args) = (Vec::new(), json!({}));
+        loop {
+            let (page, next) = home.lists(&memory, me(), args).await.unwrap();
+            assert!(prima::answer::bytes(&page) <= prima::answer::TO_A_PERSON);
+            listed.push(page.len());
+            match next {
+                Some(next) => args = json!({ "before": next }),
+                None => break,
+            }
+        }
+        assert_eq!((listed.iter().sum::<usize>(), listed), (100, sizes));
+    }
+}
+
 #[tokio::test]
 async fn what_is_remembered_is_listed_a_page_at_a_time() {
     let home = Home::new().await;

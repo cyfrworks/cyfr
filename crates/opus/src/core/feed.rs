@@ -18,9 +18,8 @@ const ARGS_BYTES: usize = 4_096;
 const RESULT_BYTES: usize = 65_536;
 const LABEL_CHARS: usize = 80;
 const ACTION_LABEL_CHARS: usize = 40;
-const NAME_BYTES: usize = 48;
+const NAME_BYTES: usize = 64;
 const PICK_BYTES: usize = 63;
-const FUNCTION_BYTES: usize = 512;
 const ACTIONS: usize = 8;
 
 /// A feed's binding, held to its grammar.
@@ -61,7 +60,7 @@ enum Does {
 }
 
 /// The same as whoever types one is told it.
-pub(crate) const NAMES: &str = "lowercase letters, digits and hyphens, such as page-title: at most 48, and not starting \
+pub(crate) const NAMES: &str = "lowercase letters, digits and hyphens, such as page-title: at most 64, and not starting \
      with a hyphen.";
 
 /// A lowercase letter or a digit, and then those and hyphens.
@@ -123,7 +122,7 @@ pub(crate) fn is_function(name: &str) -> bool {
         Some((from, function)) => (Some(from), function),
         None => (None, name),
     };
-    name.len() <= FUNCTION_BYTES && from.is_none_or(interface) && is_label(function)
+    prima::form::is_name(name) && from.is_none_or(interface) && is_label(function)
 }
 
 fn text(value: &Value) -> Reads<&str> {
@@ -338,6 +337,30 @@ mod tests {
 
     use super::*;
     use crate::core::fire::{Cron, Due, next};
+
+    /// The contract has the numbers, and what the code holds a name to is them.
+    #[test]
+    fn a_name_is_as_long_as_the_contract_lets_it_be() {
+        use crate::ops::{FeedSetArgs, RunStartArgs};
+        use serde_json::json;
+        let run = |function: usize| {
+            let args =
+                json!({ "entry": "r:local.a", "function": "f".repeat(function), "input": {} });
+            prima::op::read::<RunStartArgs>(&args.to_string()).is_ok()
+        };
+        let feed = |name: usize, function: usize| {
+            let args = json!({
+                "name": "n".repeat(name), "label": "A", "entry": "r:local.a", "shape": {},
+                "function": "f".repeat(function), "input": {}, "every_minutes": 5,
+            });
+            prima::op::read::<FeedSetArgs>(&args.to_string()).is_ok()
+        };
+        let most = prima::form::MAX_NAME_CHARS;
+        assert_eq!((run(most), run(most + 1)), (true, false));
+        assert!(feed(NAME_BYTES, most));
+        assert!(!feed(NAME_BYTES + 1, most) && !feed(NAME_BYTES, most + 1));
+        assert!(is_name(&"n".repeat(NAME_BYTES)) && !is_name(&"n".repeat(NAME_BYTES + 1)));
+    }
 
     fn value(of: &serde_json::Value) -> Value {
         json::read(of.to_string().as_bytes()).unwrap()

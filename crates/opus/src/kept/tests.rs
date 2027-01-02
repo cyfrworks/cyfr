@@ -1172,7 +1172,8 @@ async fn a_result_that_is_being_read_stays_to_its_last_piece() {
     let mut home = Home::open().await;
     let (athanor, person) = (home.athanor(), people().seated[0]);
     let root = home.among(move |rows| admitted(rows, person, None)).await;
-    let returned = "x".repeat(50_000);
+    // Each is written longer in an answer than it is kept, and longer once more.
+    let returned = "\"x\n".repeat(17_000);
     home.ends(root, RunEnd::Completed(Json::from(returned.as_str())))
         .await;
     let known = home.store().write(Lane::Normal, move |tx| {
@@ -1192,6 +1193,8 @@ async fn a_result_that_is_being_read_stays_to_its_last_piece() {
         };
         let call = home.admits::<RunGet>(args).await;
         let answer = RunHandlers::get(&home.opus, call).await.unwrap();
+        let told = prima::answer::bytes(&answer);
+        assert!(told <= prima::answer::MAX_RESULT_BYTES, "{told}");
         let RunGetAnswer::Run { output, next, .. } = answer;
         read.push_str(&output.unwrap());
         // From the first piece on they are over what they may store.
@@ -1202,7 +1205,7 @@ async fn a_result_that_is_being_read_stays_to_its_last_piece() {
             break;
         }
     }
-    assert_eq!(read, format!("\"{returned}\""));
+    assert_eq!(read, json::write(&Json::from(returned.as_str())));
     home.clock.advance_ms(LATELY_MS);
     home.opus.looks_after_runs(&mut None).await.unwrap();
     let told = home.among(move |rows| Ok(rows::view(rows, root)?.is_some()));

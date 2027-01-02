@@ -647,7 +647,11 @@ async fn told_page(home: &Home, args: &Value) -> (Vec<Tile>, Option<TileId>) {
         panic!("{told:?}")
     };
     let told = write(told.value());
-    assert!(told.len() <= aqua_core::MAX_RESULT_BYTES, "{}", told.len());
+    assert!(
+        told.len() <= prima::answer::MAX_RESULT_BYTES,
+        "{}",
+        told.len()
+    );
     // One that was cut as text would be no such answer.
     let TileListAnswer::Tiles { tiles, next } = serde_json::from_str(&told).unwrap();
     (tiles, next)
@@ -707,7 +711,7 @@ async fn a_tile_too_long_to_tell_is_cut_and_the_next_one_is_reached() {
         assert!(text.starts_with(&first.text) && !first.text.is_empty());
         assert!(words.is_none_or(|it| it.starts_with(told) && !told.is_empty()));
         let whole = serde_json::to_string(first).unwrap().len();
-        assert!(whole > aqua_core::MAX_RESULT_BYTES - 1_100, "{whole}");
+        assert!(whole > prima::answer::MAX_RESULT_BYTES - 1_100, "{whole}");
 
         args["after"] = json!(next);
         let (tiles, next) = told_page(&home, &args).await;

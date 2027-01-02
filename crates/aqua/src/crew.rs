@@ -8,6 +8,7 @@
 
 use arca::{AthanorTx, ScopedRead, ScopedTx, Value};
 use opus::Programs;
+use prima::answer;
 use prima::digest::Digest;
 use prima::op::Bounded;
 use prima::words::quoted;
@@ -96,7 +97,7 @@ fn unsaid_tools(name: &str) -> Vec<String> {
 }
 
 /// How many of the crew a person has at most, and how many are listed at
-/// once: what fits one answer, each as long as it may be.
+/// once, at most.
 const MOST: u64 = 64;
 const PAGE: usize = 12;
 
@@ -815,17 +816,17 @@ impl Crew {
     }
 
     /// The person's Aqua, and the members of their crew by name: those after
-    /// `name`, as many as one answer holds, and the name the rest are after if
-    /// there are more.
+    /// `name`, as many as `room` has beside the Aqua, and the name the rest are
+    /// after if there are more.
     pub fn list(
         rows: &impl ScopedRead,
         name: Option<&str>,
+        room: usize,
     ) -> Result<(crew::Aqua, Vec<Member>, Option<String>), Refusal> {
         let aqua = one(rows, SOUL)?.map_or_else(|| Ok(unwritten()), |row| aqua(&row))?;
         let is = Self::is_aqua(rows)?;
-        let mut members = after(rows, "member", name.unwrap_or(""), PAGE as u64 + 1)?;
-        let more = members.len() > PAGE;
-        members.truncate(PAGE);
+        let aqua = crew::Aqua { is, ..aqua };
+        let members = after(rows, "member", name.unwrap_or(""), PAGE as u64 + 1)?;
         let mut listed = Vec::new();
         for row in &members {
             let member = shown(rows, row)?;
@@ -834,8 +835,11 @@ impl Crew {
                 ..member
             });
         }
+        let held = answer::listed(&listed, PAGE, room.saturating_sub(answer::bytes(&aqua)));
+        let more = listed.len() > held;
+        listed.truncate(held);
         let next = listed.last().filter(|_| more).map(|last| last.name.clone());
-        Ok((crew::Aqua { is, ..aqua }, listed, next))
+        Ok((aqua, listed, next))
     }
 
     /// Gives the role of the person's Aqua to another of their crew, unless it is

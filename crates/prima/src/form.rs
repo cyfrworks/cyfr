@@ -15,6 +15,15 @@ use crate::json::{Float, Members, Value};
 /// The most types nested in one another, which is WebAssembly's own bound.
 const MAX_DEPTH: usize = 100;
 
+/// The most characters of a function's canonical name, such as `api#fetch`, as
+/// the contract has it wherever one is named (`contracts/catalog/run.yaml`).
+pub const MAX_NAME_CHARS: usize = 200;
+
+/// Whether a function may be called `name`, by how long it is.
+pub fn is_name(name: &str) -> bool {
+    (1..=MAX_NAME_CHARS).contains(&name.chars().count())
+}
+
 /// A type a value of JSON can be of.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {

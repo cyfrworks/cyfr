@@ -5,10 +5,11 @@
 //! guarded call is asked about, the answers that stand, and who has them.
 
 use prima::confirm::Reference;
+use prima::file::MAX_PATH_BYTES;
 use prima::identity::grammar::Home as Address;
 use prima::teller::CredentialKind;
 use sanctum::authority::StandingKind;
-use sanctum::cards::{MAX_PATH_BYTES, StorageAction, WRITE_NOT_SHOWN, Withdrawal};
+use sanctum::cards::{StorageAction, WRITE_NOT_SHOWN, Withdrawal};
 use sanctum::ops::system::CardLine;
 use sanctum::ops::{SystemAnswers, SystemBroaden, SystemCard, SystemForget};
 use sanctum::testing::{

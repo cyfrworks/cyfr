@@ -5,9 +5,10 @@
 
 use std::sync::Arc;
 
-use aqua_core::{Asks, MAX_RESULT_BYTES, Mark, NewMessage, links};
+use aqua_core::{Asks, Mark, NewMessage, links};
 use arca::{Lane, ScopedRead, StoreError, Tx as _, WriteTx};
-use prima::json::Document;
+use prima::answer::{self, TO_A_TURN, begins};
+use prima::json::{self, Document};
 use prima::op::Projected;
 use prima::task::BoxFuture;
 use prima::{Actor, Class, Reason, Refusal, ScopeId, ScopeSet, Seq, ThreadRef};
@@ -446,7 +447,8 @@ impl CrewHandlers for Aqua {
     fn list(&self, call: Admitted<CrewList>) -> BoxFuture<'_, Result<CrewListAnswer, Refusal>> {
         Box::pin(self.engine.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
-            let (aqua, members, next) = Crew::list(&rows, call.args().after.as_deref())?;
+            let room = answer::room(call.execution().is_some());
+            let (aqua, members, next) = Crew::list(&rows, call.args().after.as_deref(), room)?;
             let you = match call.execution() {
                 Some(Execution::Turn { turn, .. }) => turns::by(&rows, turn)?,
                 Some(Execution::Run { .. }) | None => None,
@@ -544,34 +546,33 @@ impl NoteHandlers for Aqua {
         Box::pin(self.engine.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
             let before = call.args().before.as_deref().map(numbered).transpose()?;
-            let mut found = Notes::list(&rows, before, notes::PAGE + 1)?;
-            let more = found.len() as u64 > notes::PAGE;
-            found.truncate(notes::PAGE as usize);
-            let next = found
-                .last()
-                .filter(|_| more)
-                .map(|note| note.number.to_string());
-            let mut listed = Vec::new();
-            for note in found {
-                // Whoever reads a note has read what it was written from.
-                for scope in note.source_scopes.iter() {
-                    call.drew_on(*scope);
-                }
-                listed.push(Note {
-                    at: note.at.0,
-                    body: note.body,
-                    by: if note.by_aqua {
-                        Wrote::Aqua
-                    } else {
-                        Wrote::Person
-                    },
-                    note: note.number.to_string(),
-                });
+            let found = Notes::list(&rows, before, notes::PAGE as u64 + 1)?;
+            let (read, mut notes): (Vec<_>, Vec<_>) = found
+                .into_iter()
+                .map(|note| {
+                    let told = Note {
+                        at: note.at.0,
+                        body: note.body,
+                        by: if note.by_aqua {
+                            Wrote::Aqua
+                        } else {
+                            Wrote::Person
+                        },
+                        note: note.number.to_string(),
+                    };
+                    (note.source_scopes, told)
+                })
+                .unzip();
+            let room = answer::room(call.execution().is_some());
+            let held = answer::listed(&notes, notes::PAGE, room);
+            let more = notes.len() > held;
+            notes.truncate(held);
+            // Whoever reads a note has read what it was written from.
+            for scope in read.iter().take(held).flat_map(ScopeSet::iter) {
+                call.drew_on(*scope);
             }
-            Ok(NoteListAnswer::Notes {
-                next,
-                notes: listed,
-            })
+            let next = notes.last().filter(|_| more).map(|note| note.note.clone());
+            Ok(NoteListAnswer::Notes { next, notes })
         }))
     }
 
@@ -591,10 +592,6 @@ impl NoteHandlers for Aqua {
     }
 }
 
-/// The most one answer that lists several tiles is, in bytes as it is
-/// written: a turn is told all of it, and which tile comes next. What is not
-/// of a tile is well within the rest of what a turn is told.
-const LISTED_BYTES: usize = MAX_RESULT_BYTES - 1024;
 /// The most tiles one answer lists.
 const LISTED: usize = 15;
 
@@ -643,27 +640,12 @@ fn listed(reach: &Reach, stands: &StandsRow, tile: TileRow) -> Tile {
     }
 }
 
-/// As much of the beginning of `text` as is written in `most` bytes, and how
-/// many bytes that is.
-fn begins(text: &str, most: usize) -> Result<(&str, usize), Refusal> {
-    let mut bytes = 0;
-    for (at, c) in text.char_indices() {
-        // Without the quotes around it.
-        let next = bytes + written(&c)?.len() - 2;
-        if next > most {
-            return Ok((&text[..at], bytes));
-        }
-        bytes = next;
-    }
-    Ok((text, bytes))
-}
-
 /// `tile` as an answer of its own holds it: whole, or with its text and its
 /// answer's words cut to what is left beside all else it says. Neither takes
 /// more than half of that while the other needs it. All else a tile says is
 /// never too much by itself.
 fn fitted(mut tile: Tile) -> Result<Tile, Refusal> {
-    if written(&tile)?.len() <= LISTED_BYTES {
+    if written(&tile)?.len() <= TO_A_TURN {
         return Ok(tile);
     }
     let text = std::mem::take(&mut tile.text);
@@ -671,14 +653,13 @@ fn fitted(mut tile: Tile) -> Result<Tile, Refusal> {
     let words = answer.map(|it| std::mem::take(&mut it.words));
     let words = words.unwrap_or_default();
     tile.cut = Some(true);
-    let room = LISTED_BYTES.saturating_sub(written(&tile)?.len());
-    let (_, of_words) = begins(&words, room / 2)?;
-    let (text, of_text) = begins(&text, room - of_words)?;
+    let room = TO_A_TURN.saturating_sub(written(&tile)?.len());
+    let long = |text: &str| json::text_len(text) - 2;
+    let of_words = long(begins(&words, room / 2));
+    let text = begins(&text, room - of_words);
     text.clone_into(&mut tile.text);
     if let Some(answer) = &mut tile.answer {
-        begins(&words, room - of_text)?
-            .0
-            .clone_into(&mut answer.words);
+        begins(&words, room - long(text)).clone_into(&mut answer.words);
     }
     Ok(tile)
 }
@@ -724,7 +705,7 @@ fn list_tiles(
         };
         // With the comma after it.
         bytes += written(&tile)?.len() + 1;
-        if !tiles.is_empty() && (bytes > LISTED_BYTES || tiles.len() == LISTED) {
+        if !tiles.is_empty() && (bytes > TO_A_TURN || tiles.len() == LISTED) {
             break;
         }
         read.absorb(&written_from);

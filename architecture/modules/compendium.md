@@ -131,7 +131,7 @@ Compendium runs two outbox consumers:
 
 | Compendium's consumer | Of | Reaction, committed with its cursor |
 |---|---|---|
-| `compendium.fill` | `sanctum.athanor.made`, `sanctum.athanor.follow` | Stores and activates the five seed entries in a new athanor; in an existing one, stores the newer seed versions of the release and advances the activations that follow it (§4.9) |
+| `compendium.fill` | `sanctum.athanor.made`, `sanctum.athanor.follow` | Stores and activates the seed entries (`SHIPPED`) in a new athanor; in an existing one, stores the newer seed versions of the release and advances the activations that follow it (§4.9) |
 | `compendium.purge` | `sanctum.athanor.purging` | Deletes the athanor's entries, versions, activations, builds, sources, registries, and their blobs under Arca's `PurgeCap<'x>` for it: a deletion-only capability bound to this transaction that reads no content |
 
 ## 4. Core mechanics and invariants
@@ -297,6 +297,6 @@ CI lane: `kernel-fortress.yml`; `seed/` itself runs in `fast-product.yml` with t
 Compendium publishes its contracts and test doubles:
 
 - **Types.** `EntryRef`, `Manifest`, `VersionId`, `Runnable`, `BuildOrder`, and `BuildOutput`, with their serde representations frozen by vectors.
-- **`compendium::testkit::Shelf`.** An in-memory `Entries` preloaded with the five seed versions, answering `runnable` from the real manifests. Opus and Aqua build against it.
+- **`compendium::testkit::Shelf`.** An in-memory `Entries` preloaded with the seed versions, answering `runnable` from the real manifests. Opus and Aqua build against it.
 - **`compendium::testkit::FakeBuilds`.** A `BuildRunner` returning a fixed artifact for a known source and every refusal defined in `locus_builds.json`.
 - **`compendium::testkit::facts()`.** A table-driven `sanctum::EntryFacts` backed by `Shelf`.

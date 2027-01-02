@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use arca::{ScopedRead, Value};
+use prima::answer;
 use prima::canvas::{NodeId, Pointing};
 use prima::digest::Digest;
 use prima::{Class, PersonId, Reason, Refusal};
@@ -23,10 +24,6 @@ use crate::scene::doc::{Doc, Node};
 use crate::scene::{pointing, view};
 use crate::tables::{ACTS_AFTER, ActRow, integer};
 
-/// The most bytes of one answer: inside one frame of a person's socket, and
-/// inside what a turn keeps of a result.
-pub(crate) const TO_A_PERSON: usize = 240 * 1024;
-const TO_A_TURN: usize = 31 * 1024;
 /// What an answer is beside what is listed in it.
 const AROUND: usize = 256;
 
@@ -116,11 +113,7 @@ pub(crate) fn answers(
 ) -> Result<CanvasReadAnswer, Refusal> {
     let args = call.args();
     let after = args.after.as_deref();
-    let most = if call.execution().is_some() {
-        TO_A_TURN
-    } else {
-        TO_A_PERSON
-    };
+    let most = answer::room(call.execution().is_some());
     match &args.of {
         None => canvas(call, doc, doc.after(after), most),
         Some(Look::Nodes(nodes)) => {

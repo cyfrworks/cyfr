@@ -247,7 +247,9 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | `link` | The link's text, `cyfr-link-control/v1`, and the name a home's lasting key gives it | `link.json` |
 | `mcp` | Message shapes and error codes | `mcp_wire.json` |
 | `entry` | `EntryRef`, version ordering, and path safety | `entry_refs.json` |
-| `form` | JSON representation of a reagent's typed functions | `json_form.json` |
+| `file` | What a person's files may be called: as they are stored, as a run reaches them, and as a manifest names them | — |
+| `form` | JSON representation of a reagent's typed functions, and how long a function's name is | `json_form.json` |
+| `answer` | How much one answer holds: 31 KiB to a turn, inside the 32 KiB it keeps of a result, and 240 KiB to anybody else, inside one `/sync` frame. A list ends early, with `next`, before it passes that, and has one item at the least. What is read a piece at a time fits a turn, whoever reads it | — |
 | `model` | Chat grammar between Aqua and a model reagent | `model_chat.json` |
 | `mask` | Masked forms of a secret and streaming matcher | `locus_backends.json` (masking sections) |
 | `chat` | `ChatBridge`, `Inbound`, and `Outbound` shared by bridges and the gateway ([emissary.md](emissary.md) §4) | — |

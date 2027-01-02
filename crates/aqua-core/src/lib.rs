@@ -35,8 +35,8 @@ pub use tiles::{
 };
 pub use turn::{
     BrainEnd, BrainRequest, CallId, Decision, Delta, EndReason, HeldWrite, MAX_MESSAGE_CHARS,
-    MAX_RESULT_BYTES, Message, NewMessage, OwnThreadKind, PendingCall, Phase, Place, ScheduleNote,
-    Settlement, StepRecord, StopReason, TilesSpec, TimerId, ToolCall, ToolList, ToolOutcome,
-    Transcript, TurnBudget, TurnEvent, TurnState, WaitFor, step,
+    Message, NewMessage, OwnThreadKind, PendingCall, Phase, Place, ScheduleNote, Settlement,
+    StepRecord, StopReason, TilesSpec, TimerId, ToolCall, ToolList, ToolOutcome, Transcript,
+    TurnBudget, TurnEvent, TurnState, WaitFor, step,
 };
 pub use words::{Board, Picture, Pointed, Sight};

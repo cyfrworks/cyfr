@@ -154,7 +154,7 @@ impl Deck {
                     let waiting = waiting.filter(|row| !deck::is_put_away(row, &found));
                     waiting.map(|row| CardEvent::of(&row)).collect()
                 }
-                Some(after) => rows.card_events_after((athanor, through), after)?,
+                Some(after) => rows.card_events_after((athanor, through), after, PAGE)?,
             };
             // A full page is read on from its end, and anything less from
             // the last change there is.

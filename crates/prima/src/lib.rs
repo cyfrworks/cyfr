@@ -14,6 +14,7 @@
 compile_error!("prima's `testkit` feature is for tests: a release build must not enable it");
 
 pub mod actor;
+pub mod answer;
 pub mod b64;
 pub mod canvas;
 pub mod chat;
@@ -22,6 +23,7 @@ pub mod dest;
 pub mod device;
 pub mod digest;
 pub mod entry;
+pub mod file;
 pub mod flow;
 pub mod form;
 pub mod id;

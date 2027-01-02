@@ -6,14 +6,15 @@
 
 use aqua_core::{
     Board, BrainEnd, BrainRequest, CANVAS_APPLY, CANVAS_READ, CallId, Decision, Delta, EndReason,
-    Inside, MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message, NewMessage, OwnThreadKind, PUT_TILES,
-    PendingCall, Phase, Picture, Place, Pointed, SAY_ALOUD, ScheduleNote, Settlement, StepRecord,
-    StopReason, TileEdit, TileOf, TilesSpec, TimerId, ToolCall, ToolList, ToolOutcome, Transcript,
-    TurnBudget, TurnEvent, TurnState, WaitFor, Widening, step,
+    Inside, MAX_MESSAGE_CHARS, Message, NewMessage, OwnThreadKind, PUT_TILES, PendingCall, Phase,
+    Picture, Place, Pointed, SAY_ALOUD, ScheduleNote, Settlement, StepRecord, StopReason, TileEdit,
+    TileOf, TilesSpec, TimerId, ToolCall, ToolList, ToolOutcome, Transcript, TurnBudget, TurnEvent,
+    TurnState, WaitFor, Widening, step,
 };
+use prima::answer::{self, MAX_RESULT_BYTES, Piece};
 use prima::canvas::{PartName, Pick, Pointing};
 use prima::digest::Digest;
-use prima::json::{self, Document, Value};
+use prima::json::{self, Document, Value, object};
 use prima::testkit::{read_back, stored};
 use prima::{
     AthanorId, CardId, Class, MessageId, Reason, Refusal, Revision, ScopeId, ScopeSet,
@@ -1371,12 +1372,47 @@ fn an_answer_longer_than_a_message_is_several() {
 
 #[test]
 fn a_result_too_long_to_keep_is_its_beginning() {
-    let long = Value::Text("é".repeat(MAX_RESULT_BYTES));
-    let ToolOutcome::Done(kept) = ToolOutcome::of(long) else {
-        panic!("it was done")
-    };
-    assert!(kept.bytes() < MAX_RESULT_BYTES + 100, "{}", kept.bytes());
-    assert!(kept.value().as_text().unwrap().ends_with("too long]"));
+    for long in ["é", "\"", "\u{1}"] {
+        let ToolOutcome::Done(kept) = ToolOutcome::of(Value::Text(long.repeat(MAX_RESULT_BYTES)))
+        else {
+            panic!("it was done")
+        };
+        // As it is written, however much of it is escaped once more.
+        let bytes = MAX_RESULT_BYTES - 16..=MAX_RESULT_BYTES;
+        assert!(bytes.contains(&kept.bytes()), "{long:?} {}", kept.bytes());
+        assert!(kept.value().as_text().unwrap().ends_with("too long]"));
+    }
+}
+
+/// What is read a piece at a time reaches a turn whole, with the place where the
+/// next piece begins.
+#[test]
+fn a_piece_is_kept_as_it_was_answered() {
+    for whole in [
+        "plain".repeat(20_000).into_bytes(),
+        "\"quoted\"\n".repeat(9_000).into_bytes(),
+        "說明".repeat(20_000).into_bytes(),
+        vec![0xff; 90_000],
+    ] {
+        let (piece, next) = answer::piece(&whole, None, answer::TO_A_TURN).unwrap();
+        let (name, text) = match piece {
+            Piece::Text(text) => ("text", text),
+            Piece::Base64(text) => ("base64", text),
+        };
+        let said = object([(
+            "piece",
+            object([
+                ("content", object([(name, text.as_str().into())])),
+                ("next", next.unwrap().into()),
+                ("revision", u64::MAX.into()),
+                ("size", u64::MAX.into()),
+            ]),
+        )]);
+        let ToolOutcome::Done(kept) = ToolOutcome::of(said.clone()) else {
+            panic!("it was done")
+        };
+        assert!(*kept.value() == said, "{name}");
+    }
 }
 
 #[test]
