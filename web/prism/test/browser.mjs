@@ -171,13 +171,24 @@ async function driven(address, isOurs, finds, ends) {
   const went = [];
   /** What each origin that no server has answers with. */
   const served = new Map();
+  /** Asks the browser. What it never answers is told of by its name. */
   const send = (method, params = {}, sessionId) =>
-    new Promise((resolve, reject) => {
+    within(new Promise((resolve, reject) => {
       if (lost) throw lost;
       const id = next++;
       asked.set(id, { resolve, reject, method, sessionId });
       socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-    });
+    }), `the browser's answer to ${method}`, OPEN_MS);
+  /**
+   * A key or a press that was on its way to a page that is gone went with it, and Chrome answers it never. One that the page that stays has is
+   * answered before that page answers what it is asked after it: whatever is not by then is let go.
+   */
+  const letsGo = async () => {
+    const going = [...asked].filter(([, { method }]) => method.startsWith("Input."));
+    if (going.length === 0) return;
+    await send("Runtime.evaluate", { expression: "0" }, page).catch(() => {});
+    for (const [id, { resolve }] of going) if (asked.delete(id)) resolve();
+  };
 
   /** What each page was asked as it was attached to, by its session. It is asked once: it tells of a context it has once, and never again. A frame's page waits for that before any script of its own runs. */
   const heard = new Map();
@@ -213,6 +224,7 @@ async function driven(address, isOurs, finds, ends) {
       drops(params.sessionId);
       // A page that is gone answers nothing it was asked.
       for (const [id, { reject, sessionId }] of asked) if (sessionId === params.sessionId) asked.delete(id), reject(new Error("the page is gone"));
+      void letsGo();
     }
     else if (method === "Runtime.executionContextCreated" && params.context.auxData?.isDefault) held?.set(params.context.id, params.context);
     else if (method === "Runtime.executionContextDestroyed") held?.delete(params.executionContextId);
