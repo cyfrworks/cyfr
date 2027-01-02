@@ -154,6 +154,20 @@ impl Newcomer {
         assert!(self.app.homes.is_signed_in());
     }
 
+    /// Their passkey signs them in to `account`, as it does anybody.
+    fn signs_in(&mut self, account: &Identifier) {
+        let now = self.app.now();
+        let (homes, mut acts) = (&mut self.app.homes, Vec::new());
+        let begins = homes.sign_in.start(&*homes.draw, now.wall);
+        homes.signed(begins, now, &mut acts);
+        self.app.done(acts);
+        self.touches();
+        let directory = self.accounts.reads(account);
+        let acts = self.app.homes.account_read(account, &directory, now);
+        self.app.done(acts);
+        assert!(self.app.homes.is_signed_in());
+    }
+
     /// What is kept to be finished, by the names.
     fn unfinished(&self) -> Vec<String> {
         let kept = self.app.kept.as_ref().unwrap();
@@ -614,19 +628,7 @@ fn whoever_has_their_name_hears_so_at_the_next_start() {
     assert_eq!(new.app.did(), [""; 0]);
     assert_eq!((new.step(), &new.page()["yours"]), ("start", &json!("ada")));
     // They sign in by their passkey, and it is said no more.
-    let now = new.app.now();
-    let begins = new.app.homes.sign_in.start(&*new.app.homes.draw, now.wall);
-    let mut acts = Vec::new();
-    new.app.homes.signed(begins, now, &mut acts);
-    new.app.done(acts);
-    let ask = new.app.asked.clone().unwrap();
-    new.app.asked = Some(ask);
-    new.touches();
-    let account = new.accounts.names["ada"];
-    let directory = new.accounts.reads(&account);
-    let now = new.app.now();
-    let acts = new.app.homes.account_read(&account, &directory, now);
-    new.app.done(acts);
+    new.signs_in(&new.accounts.names["ada"].clone());
     assert!(new.app.homes.is_signed_in());
     assert!(new.unfinished().is_empty());
 }
@@ -660,23 +662,62 @@ fn whoever_cannot_be_in_here_hears_that_the_name_is_theirs() {
 /// whoever opens the computer then may be somebody else, and its passkey says who is.
 #[test]
 fn after_a_lock_their_passkey_signs_what_is_left() {
+    for is_taken in [true, false] {
+        let mut new = Newcomer::begins();
+        new.goes();
+        if is_taken {
+            let bob = crate::testkit::FakeLog::new(2).account();
+            new.accounts.names.insert("ada".to_owned(), bob);
+        } else {
+            "v2".clone_into(&mut new.accounts.terms);
+        }
+        new.answers();
+        let step = ["terms", "another"][usize::from(is_taken)];
+        assert_eq!(new.step(), step);
+        new.app.enters(DeviceState::Locked);
+        new.app.enters(DeviceState::Unlocked);
+        assert_eq!(new.step(), step);
+        let (act, what) = if is_taken {
+            (act("rename", &json!({"name": "ada-2"})), &["name"][..])
+        } else {
+            (
+                act("accept", &json!({"terms": "v2"})),
+                &["terms", "name"][..],
+            )
+        };
+        new.app.submits(&act);
+        new.answers();
+        for what in what {
+            assert!(!new.app.homes.is_signed_in());
+            assert_eq!(new.app.asked_over["what"], *what);
+            new.touches();
+            new.answers();
+        }
+        assert!(new.app.homes.is_signed_in());
+    }
+}
+
+/// Whoever signs in to it before it has its name is in, and may have it finished later.
+#[test]
+fn whoever_signs_in_without_their_name_still_finds_it_here() {
     let mut new = Newcomer::begins();
     new.goes();
-    let bob = crate::testkit::FakeLog::new(2).account();
-    new.accounts.names.insert("ada".to_owned(), bob);
+    for _ in 0..2 {
+        new.answers_one(true);
+    }
+    new.app.submits(&act("cancel", &json!({})));
+    new.app.questions.clear();
+    let account = Identifier::of(&Entry::read(&new.accounts.log[0]).unwrap());
+    new.signs_in(&account);
+    assert_eq!(new.app.homes.account_id(), Some(account));
+    assert_eq!(new.unfinished(), ["ada"]);
+    let now = new.app.now();
+    let acts = new.app.homes.sign_out(now);
+    new.app.done(acts);
+    new.is_new();
     new.answers();
-    assert_eq!(new.step(), "another");
-    new.app.enters(DeviceState::Locked);
-    new.app.enters(DeviceState::Unlocked);
-    assert_eq!(new.step(), "another");
-    new.app.submits(&act("rename", &json!({"name": "ada-2"})));
-    new.answers();
-    assert!(!new.app.homes.is_signed_in());
-    assert_eq!(new.app.asked_over["what"], "name");
-    new.touches();
-    new.answers();
-    assert!(new.app.homes.is_signed_in());
-    assert_eq!(new.page()["account"]["name"], "ada-2");
+    new.finishes();
+    assert!(new.unfinished().is_empty());
 }
 
 /// What comes of a question that was asked for an account before is nothing to this one.
