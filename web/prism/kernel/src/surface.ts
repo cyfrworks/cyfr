@@ -54,7 +54,7 @@ function notSent(homes: string[], once: string): string {
 }
 
 /** What is asked of whoever leaves with something not sent, when that is gone, and the yes. */
-const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], sign_out: ["Sign out?", "you sign out", "Sign out"], newer: ["Start the new version of CYFR?", "the new version starts", "Start"] } as const;
+const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], newer: ["Start the new version of CYFR?", "the new version starts", "Start"] } as const;
 
 /** Of the app that goes on without its window: where it is seen then, what that is for, and how it is ended there. */
 const STAYS = {
@@ -292,8 +292,13 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
   }
 
   /** What its person wrote that is not sent holds back once that they leave. */
-  function unsent(mine: Presented, form: FormDialog, { leaving, homes, deadline }: Extract<HostPage, { page: "unsent" }>): void {
+  function unsent(mine: Presented, form: FormDialog, { leaving, homes }: Extract<HostPage, { page: "unsent" }>): void {
     const [title, once, yes] = LEAVING[leaving];
+    void form.ask(title, notSent(homes, once), [], () => sends(mine, { page: "unsent" }), { sends: yes, closes: "Cancel" });
+  }
+
+  /** Whoever signs out says whether everything of theirs goes from this computer too. */
+  function signsOut(mine: Presented, form: FormDialog, { unsent, others, deadline }: Extract<HostPage, { page: "sign_out" }>): void {
     const left = el("p", {});
     if (deadline !== undefined) {
       mine.passes = () => {
@@ -303,7 +308,9 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
       };
       mine.passes();
     }
-    void form.ask(title, notSent(homes, once), deadline === undefined ? [] : [left], () => sends(mine, { page: "unsent" }), { sends: yes, closes: "Cancel" });
+    const removes = `Giving this computer away? Remove everything: this app’s key and its CYFRs${others ? ", those of other accounts too" : ""}. Nothing in the CYFRs changes.`;
+    const act = (act: Extract<Submission, { page: "sign_out" }>["act"]): Submission => ({ page: "sign_out", act });
+    void form.ask("Sign out?", unsent.length > 0 ? notSent(unsent, "you sign out") : "Your CYFRs stay in this app for when you sign in again.", [el("p", {}, removes), ...(deadline === undefined ? [] : [left])], () => sends(mine, act({ sign_out: {} })), { sends: "Sign out", closes: "Cancel", beside: [goes(mine, form, "Sign out and remove everything from this computer", act({ remove: {} }))] });
   }
 
   /** The app goes on once its window is closed, which goes as they have read this. */
@@ -439,6 +446,7 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
     else if (page.page === "notice") says(form, page);
     else if (page.page === "update") update(mine, form, page);
     else if (page.page === "unsent") unsent(mine, form, page);
+    else if (page.page === "sign_out") signsOut(mine, form, page);
     else if (page.page === "stays") stays(mine, form, page);
     // One there is nothing to show of stands in nobody's way: the host goes on with what waits.
     else say(mine, { t: "closed" });

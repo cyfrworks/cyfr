@@ -5,12 +5,11 @@
 // what it waits for, and why it came to nothing. The
 // surface draws them with what it draws every page of its own with.
 
-import { account } from "../../shared/src/names.ts";
 import { el } from "./dom.ts";
 import type { FormDialog } from "./form.ts";
 import type { Guard } from "./guard.ts";
 import type { Outcome } from "./outcome.ts";
-import type { AccountFace, Failure, FromSurface, Holdup, HostPage, Submission, Taken, Touch } from "./wire/surface.ts";
+import type { Failure, FromSurface, Holdup, HostPage, Submission, Taken, Touch } from "./wire/surface.ts";
 import { moving, trouble } from "./yours.ts";
 
 /** What the surface draws a page of its own with, for the presentation `Mine` that the page is of. */
@@ -39,7 +38,6 @@ const FAILED: Record<Failure, string> = {
   no_key: "This computer has no keyring for this app to keep your key in, so nobody can sign in here. Use CYFR in your browser.",
   key_locked: "Your computer’s keyring is locked. Unlock it, then try again.",
   lock_unwatched: "This app can’t tell when this computer is locked, so it signs nothing here. Use CYFR in your browser.",
-  other_account: "That was a different account. Try again with this one, or use another.",
   key_unopened: "This app’s key doesn’t open on this computer. You may have moved to a new one. Sign in again, and it gets a new key.",
   unread: "What this app kept on this computer couldn’t be read. Sign in again, then add your CYFRs again.",
   no_browser: "No browser opened. Set a default browser, then try again.",
@@ -81,8 +79,8 @@ const when = (at: number): string => {
   const year = day.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" as const };
   return `on ${day.toLocaleDateString("en-GB", { day: "numeric", month: "long", ...year })} at ${day.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 };
-/** What begins a sign-in is called: with whose account, where this app has one that holds a name. */
-const signsIn = (its?: AccountFace): string => (its?.name ? `Sign in as @${its.name}` : "Sign in");
+/** What came of it that they signed out just now. */
+const LEFT = { signed_out: "You’re signed out.", removed: "You’re signed out, and everything was removed from this computer." } as const;
 
 export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: Mine, form: FormDialog, page: Extract<HostPage, { page: "sign_in" }>): void {
   const { guard, sends, goes, aside } = by;
@@ -90,36 +88,22 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
   // Whoever leaves a sign-in that is under way calls it off.
   if (page.step === "passkey" || page.step === "waiting" || page.step === "signing_in") mine.no = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } } };
   const again = () => signIn(by, mine, form, page);
-  /** The account this app has, what begins with another, and what has any of them forgotten here. */
-  const held = ({ account: its, others }: { account?: AccountFace; others?: true }) => {
-    const forget = its && `Remove ${account(its.id, its.name)} from this computer?`;
-    return [
-      ...(forget ? [
-        el("p", { class: "account" }, account(its.id, its.name)),
-        el("div", { class: "beside" },
-          goes(mine, form, "Use another account", { page: "sign_in", act: { another: {} } }),
-          guard.button("Remove this account", () => aside(mine, form, again, forget, "This app removes its CYFRs and the key it signed in with. Nothing in them changes. Your CYFRs list this computer until you remove it there.", [], () => ({ page: "sign_in", act: { forget: {} } }), "Remove", "Keep"))),
-      ] : []),
-      ...(others ? [
-        el("p", {}, "This computer also keeps the CYFRs of another account."),
-        guard.button("Remove them", () => aside(mine, form, again, "Remove the other accounts from this computer?", "This app removes their CYFRs. Nothing in them changes.", [], () => ({ page: "sign_in", act: { forget_others: {} } }), "Remove", "Keep")),
-      ] : []),
-    ];
-  };
+  /** What has everything of theirs removed here, for whoever's account lists this computer no more. */
+  const removes = () => guard.button("Remove everything from this computer", () => aside(mine, form, again, "Remove everything from this computer?", "This app removes its CYFRs and its key. Nothing in the CYFRs changes.", [], () => ({ page: "sign_in", act: { remove: {} } }), "Remove", "Keep"));
   /** The other way, where the system asks for the passkey itself. */
   const browser = () => goes(mine, form, "Use your browser instead", { page: "sign_in", act: { browse: {} } });
   switch (page.step) {
     case "start": {
-      const begins = page.passkey ? `This computer asks for your ${page.accounts} passkey. If it is new to your account, it asks twice.` : `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`;
+      const begins = page.passkey ? `This computer asks for your ${page.accounts} passkey. If this computer is new to your account, it asks twice.` : `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`;
       const newcomer = page.passkey ? NEWCOMER_HERE : NEWCOMER;
       const [title, sentence, tells] = page.taken
         ? ["Sign in again", `${TAKEN[page.taken.how]} ${when(page.taken.at)}. Sign in again on this computer.`, [NOT_YOU[page.taken.how](page.accounts)]] as const
-        : ["Sign in to CYFR", begins, page.account ? [] : page.offered ? [newcomer] : [newcomer, LINK_LATER]] as const;
-      const says = [...tells, ...(page.offered ? [LINK_KEPT] : [])].map((says) => el("p", {}, says));
-      return void form.ask(title, sentence, [...says, ...(page.passkey ? [browser()] : []), ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
+        : ["Sign in to CYFR", begins, page.offered ? [newcomer] : [newcomer, LINK_LATER]] as const;
+      const says = [...(page.left ? [LEFT[page.left]] : []), ...tells, ...(page.offered ? [LINK_KEPT] : [])].map((says) => el("p", {}, says));
+      return void form.ask(title, sentence, [...says, ...(page.passkey ? [browser()] : []), ...(page.taken ? [removes()] : [])], () => act({ start: {} }), { sends: "Sign in", closes: "Close", onward: true });
     }
     case "failed":
-      return void form.ask("You aren’t signed in", FAILED[page.why], [...(page.passkey ? [browser()] : []), ...held(page)], () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
+      return void form.ask("You aren’t signed in", FAILED[page.why], page.passkey ? [browser()] : [], () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
     case "passkey":
       return void form.ask(...TOUCHES[page.touch](page.accounts), [browser()], undefined, { closes: "Cancel", under: true });
     case "waiting":

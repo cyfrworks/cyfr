@@ -665,23 +665,34 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "updated", why: "answered" });
   step("an update is asked, fetched and put in place on one page, and its command is copied by the host");
 
-  for (const leaving of ["quit", "sign_out"]) {
-    const token = `unsent-${leaving}`;
-    await says({ t: "page", showing: { token, seq: 5, home: null }, page: { page: "unsent", leaving, homes: ["Alice", "Bob"], ...(leaving === "sign_out" ? { deadline: Date.now() + 60_000 } : {}) } });
+  const signsOut = { page: "sign_out", unsent: [] };
+  for (const [token, leaves] of Object.entries({
+    "unsent-quit": { page: "unsent", leaving: "quit", homes: ["Alice", "Bob"] },
+    "sign-out": { ...signsOut, deadline: Date.now() + 60_000 },
+    "sign-out-unsent": { ...signsOut, unsent: ["Alice", "Bob"], others: true, deadline: Date.now() + 60_000 },
+  })) {
+    await says({ t: "page", showing: { token, seq: 5, home: null }, page: leaves });
     await arms(token);
     await picture(token);
-    // Return stays: what is not sent goes by a press of its own.
+    // Return stays: whoever leaves does so by a press of its own.
     await page.type("\n");
     await until("they stay", async () => (await asked()).at(-1)[1].token === token);
     assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token }]);
     await says({ t: "close", token, why: "answered" });
   }
-  await says({ t: "page", showing: { token: "unsent", seq: 6, home: null }, page: { page: "unsent", leaving: "quit", homes: ["Alice"] } });
-  await arms("unsent");
-  await press("Quit");
-  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "unsent" }, token: "unsent" }]);
-  await says({ t: "close", token: "unsent", why: "answered" });
-  step("whoever leaves something unsent is told where, stays by Return, and goes by the page's own key");
+  for (const [nth, [leaves, key, submit]] of [
+    [{ page: "unsent", leaving: "quit", homes: ["Alice"] }, "Quit", { page: "unsent" }],
+    [signsOut, "Sign out", { page: "sign_out", act: { sign_out: {} } }],
+    [signsOut, "Sign out and remove everything from this computer", { page: "sign_out", act: { remove: {} } }],
+  ].entries()) {
+    const token = `leaves-${nth}`;
+    await says({ t: "page", showing: { token, seq: 6, home: null }, page: leaves });
+    await arms(token);
+    await press(key);
+    assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit, token }]);
+    await says({ t: "close", token, why: "answered" });
+  }
+  step("whoever leaves is told what is not sent, stays by Return, and goes by the page's own keys: one of them has everything removed");
 
   for (const seen of ["dock", "clock", "panel", "nowhere"]) {
     const token = `stays-${seen}`;
@@ -715,17 +726,21 @@ async function run(keep, pictures) {
     const token = `sign-in-${nth}`;
     await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
-    await picture(`sign-in-${signIn.step}${signIn.touch ? `-${signIn.touch}` : ""}${signIn.passkey ? "-here" : ""}${signIn.instead ? "-instead" : ""}${signIn.account ? "-again" : ""}${signIn.others ? "-others" : ""}`);
+    await picture(`sign-in-${signIn.step}${signIn.touch ? `-${signIn.touch}` : ""}${signIn.passkey ? "-here" : ""}${signIn.instead ? "-instead" : ""}${signIn.offered ? "-offered" : ""}${signIn.left ? `-${signIn.left}` : ""}${signIn.taken ? `-${signIn.taken.how}` : ""}`);
     if (signIn.step === "passkey") await saidAbove(token);
+    // Whoever's account lists this computer no more has everything removed there, and may think better of it.
+    if (signIn.taken) {
+      await press("Remove everything from this computer");
+      await ready();
+      await press("Keep");
+      await ready();
+    }
     // Return begins a sign-in, and does not call one off that is under way.
     const before = (await asked()).length;
     await page.type("\n");
     assert.deepEqual((await asked()).slice(before).map(([, { submit }]) => submit.act), ["start", "failed"].includes(signIn.step) ? [{ start: {} }] : [], signIn.step);
     if (signIn.step === "failed") await says({ t: "say", token, refusal: { class: "unavailable", reason: "busy", message: "Not now.", stage: "surface" } });
   }
-  await ready();
-  await press("Use another account");
-  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "sign_in", act: { another: {} } }, token: `sign-in-${signIns.length - 1}` }]);
   step("each step of a sign-in is shown in the app's window, and Return begins one and ends none");
 
   const answers = {
