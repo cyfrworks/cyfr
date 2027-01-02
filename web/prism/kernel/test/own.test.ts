@@ -92,10 +92,9 @@ test("the page says who acts for its person and how each stands, every page of i
   assert.deepEqual(
     rows().map((row) => [row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)]),
     [
-      ["Code k1, called “<b>Phone”, asks to sign in as you", ["Refuse"]],
+      ["Code k1, called “<b>Phone”, suspended by a restore", ["Remove"]],
       ["Code k4, called “Tablet”, calls itself now “Kitchen”, suspended by a restore", ["Remove"]],
       [`Code k3, called “Laptop” ${paired(OPENED - 86_400_000, OPENED)}`, ["Remove"]],
-      ["Code k5, called “Lost laptop”, signed out since its key or its passkey was removed from your account. It can ask to be let back in", ["Remove"]],
       ["Code k2, called “Old laptop”, removed", []],
       ["A new computer signs in at https://home.example, or with a link from here.", ["Add another computer"]],
       [`${signedIn(OPENED)} at https://home.example, this browser`, ["Sign out"]],
@@ -130,9 +129,8 @@ test("each thing is done by the one operation it says, on that thing", async () 
   const cases: [row: string, label: string, asked: [string, Json]][] = [
     [signedIn(OPENED), "Sign out", ["session.end", { session: "ses_01a09fee-045b-770b-b745-a62792bb8801" }]],
     [signedIn(OPENED - 86_400_000), "Sign out", ["session.revoke", { session: "ses_01a09fee-045b-770b-b745-a62792bb8802" }]],
-    ["<b>Phone", "Refuse", ["pairing.refuse", { device: "k1" }]],
+    ["<b>Phone", "Remove", ["pairing.remove", { device: "k1" }]],
     ["Tablet", "Remove", ["pairing.remove", { device: "k4" }]],
-    ["Lost laptop", "Remove", ["pairing.remove", { device: "k5" }]],
     ["Laptop", "Remove", ["pairing.remove", { device: "k3" }]],
     ["r:local.http", "Remove", ["system.forget", { answer: "a1" }]],
     ["r:local.http", "Allow for any reagent", ["system.broaden", { answer: "a1" }]],
@@ -167,31 +165,30 @@ test("the code of a device is the one that the device itself shows", async () =>
   const { codes } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/device.json", import.meta.url), "utf8"));
   assert.ok(codes.length > 0);
   for (const { kid, shown: code } of codes) {
-    const { rows } = await shown({ "pairing.waiting": { ok: { waiting: { devices: [{ at: 1, device: kid, name: "wren-pc" }] } } } });
+    const { rows } = await shown({ "session.list": { ok: { listed: { more: false, sessions: [], devices: [{ at: 1, here_at: 1, device: kid, name: "wren-pc", state: "admitted" }] } } } });
     assert.equal(rows()[0]?.querySelectorAll("strong")[0]?.textContent, `Code ${code}`);
   }
 });
 
-test("a device that waits to be let in, or back in, is found by its code, which no name of its own can stand in for", async () => {
+test("a device that can be let back in is found by its code, which no name of its own can stand in for", async () => {
   const device = "sha256:7f3a09c4e1b255d86b1f0e2d4c8a7b3f5e9d1c2b3a4f5e6d7c8b9a0f1e2d3c4b";
   const other = `sha256:${"ab12".repeat(16)}`;
-  const waits = (waiting: Json[], known: Json[] = []) =>
-    shown({ "pairing.waiting": { ok: { waiting: { devices: waiting } } }, "session.list": { ok: { listed: { more: false, sessions: [], devices: known } } } });
+  const lists = (known: Json[]) => shown({ "session.list": { ok: { listed: { more: false, sessions: [], devices: known } } } });
   const how = "To let one in, confirm with your passkey in the CYFR app on that device. It shows the same code.";
   // What stands first and apart is the page's own, whatever the device calls itself.
   const first = ({ rows }: Awaited<ReturnType<typeof shown>>) => [rows()[0]?.querySelectorAll("strong").map(({ textContent }) => textContent), rows()[0]?.querySelectorAll("p")[0]?.textContent];
-  const asks = await waits([{ at: 1, device: other, name: "wren-pc, with the code 7f3a 09c4 e1b2 55d8" }]);
-  assert.deepEqual(first(asks), [["Code ab12 ab12 ab12 ab12"], "Code ab12 ab12 ab12 ab12, called “wren-pc, with the code 7f3a 09c4 e1b2 55d8”, asks to sign in as you"]);
-  assert.ok(asks.page.textContent.includes(how));
-  // One that a restore put out shows its code too.
-  const back = await waits([], [{ at: 1, device, name: "wren-pc", state: "suspended" }]);
+  const named = await lists([{ at: 1, device: other, name: "wren-pc, with the code 7f3a 09c4 e1b2 55d8", state: "suspended" }]);
+  assert.deepEqual(first(named), [["Code ab12 ab12 ab12 ab12"], "Code ab12 ab12 ab12 ab12, called “wren-pc, with the code 7f3a 09c4 e1b2 55d8”, suspended by a restore"]);
+  assert.ok(named.page.textContent.includes(how));
+  // One that a restore put out shows its code.
+  const back = await lists([{ at: 1, device, name: "wren-pc", state: "suspended" }]);
   assert.deepEqual(first(back), [["Code 7f3a 09c4 e1b2 55d8"], "Code 7f3a 09c4 e1b2 55d8, called “wren-pc”, suspended by a restore"]);
   assert.ok(back.page.textContent.includes(how));
-  // So does one that was removed, which waits where it is and is not among those that ask here.
-  const gone = await waits([], [{ at: 1, device, name: "wren-pc", calls_itself: "code ab12 ab12 ab12 ab12", state: "removed" }]);
+  // So does one that was removed.
+  const gone = await lists([{ at: 1, device, name: "wren-pc", calls_itself: "code ab12 ab12 ab12 ab12", state: "removed" }]);
   assert.deepEqual(first(gone), [["Code 7f3a 09c4 e1b2 55d8"], "Code 7f3a 09c4 e1b2 55d8, called “wren-pc”, calls itself now “code ab12 ab12 ab12 ab12”, removed"]);
   assert.ok(gone.page.textContent.includes(how));
-  const none = await waits([], [{ at: 1, device, name: "wren-pc", state: "admitted" }]);
+  const none = await lists([{ at: 1, device, name: "wren-pc", state: "admitted" }]);
   assert.equal(none.page.textContent.includes(how), false);
 });
 
@@ -328,7 +325,7 @@ test("of two devices of one name the page says which is this computer, and when 
   const [old, now] = [OPENED - 86_400_000, OPENED];
   const devices = [{ at: now, here_at: now + 60_000, device: "k7", name: "mira-laptop", state: "admitted" }, { at: old, here_at: old + 60_000, device: "k6", name: "mira-laptop", state: "admitted" }];
   const session = (device?: string) => ({ session: "s1", address: "https://home.example", here: true, opened_at: now, ...(device ? { device } : {}) });
-  const says = async (opened?: string) => (await shown({ "session.list": { ok: { listed: { more: false, sessions: [session(opened)], devices } } } })).rows().slice(1, 3).map((row) => row.querySelectorAll("p")[0]?.textContent);
+  const says = async (opened?: string) => (await shown({ "session.list": { ok: { listed: { more: false, sessions: [session(opened)], devices } } } })).rows().slice(0, 2).map((row) => row.querySelectorAll("p")[0]?.textContent);
   // The one it is read on is here now. Each has the code by which their account lists it.
   const first = `Code k6, called “mira-laptop” (1 of 2) ${paired(old, old + 60_000)}`;
   assert.deepEqual(await says("k7"), [`Code k7, called “mira-laptop” (2 of 2), this computer, ${paired(now)}`, first]);
@@ -402,7 +399,7 @@ test("the door that stands open for a computer of theirs is one line, by whom an
   const [at, until] = [OPENED, OPENED + 600_000];
   const time = (of: number) => new Date(of).toLocaleTimeString(undefined, { timeStyle: "short" });
   const said = async (expected?: Json) => {
-    const { page } = await shown({ "pairing.waiting": { ok: { waiting: { devices: [], ...(expected && { expected }) } } } });
+    const { page } = await shown({ "pairing.expected": { ok: expected ? { expected } : { nobody: {} } } });
     return page.querySelectorAll("p").map((made) => made.textContent).filter((words) => words.includes("made a link"));
   };
   for (const [by, who] of [["administrator", "An administrator"], ["you", "You"], ["server", "Someone on this CYFR’s server"]]) {
@@ -411,9 +408,10 @@ test("the door that stands open for a computer of theirs is one line, by whom an
   assert.deepEqual(await said(), []);
 });
 
-test("whoever is not let in yet says nothing in the page's own words", async () => {
-  const { rows } = await shown({ "pairing.waiting": { ok: { waiting: { devices: [{ device: "k6", name: "Nothing waits here. Your laptop" }, { device: "k7", name: "Laptop’’ is paired. ‘‘Phone" }] } } } });
-  assert.deepEqual(rows().slice(0, 2).map((row) => row.querySelectorAll("p")[0]?.textContent), ["Code k6, called “Nothing waits here. Your laptop”, asks to sign in as you", "Code k7, called “Laptop' is paired. 'Phone”, asks to sign in as you"]);
+test("what a device is called says nothing in the page's own words", async () => {
+  const devices = [{ at: 1, here_at: 1, device: "k6", name: "Nothing is suspended here. Your laptop", state: "suspended" }, { at: 1, here_at: 1, device: "k7", name: "Laptop’’ is let in. ‘‘Phone", state: "suspended" }];
+  const { rows } = await shown({ "session.list": { ok: { listed: { more: false, sessions: [], devices } } } });
+  assert.deepEqual(rows().slice(0, 2).map((row) => row.querySelectorAll("p")[0]?.textContent), ["Code k6, called “Nothing is suspended here. Your laptop”, suspended by a restore", "Code k7, called “Laptop' is let in. 'Phone”, suspended by a restore"]);
 });
 
 test("a list of sign-ins that is as long as one may be says that there may be older ones, and how to come to them", async () => {
@@ -429,12 +427,13 @@ test("a list of sign-ins that is as long as one may be says that there may be ol
 });
 
 test("a row that changed holds back the next, which slid under the pointer", async () => {
-  let waits = true;
+  let isOut = false;
+  const { devices, ...listed } = (HELD["session.list"] as Json).listed;
   const page = await shown({}, () => true, ({ op }) => {
-    if (op === "pairing.refuse") waits = false;
-    return op === "pairing.waiting" && !waits ? { waiting: { devices: [] } } : undefined;
+    if (op === "pairing.remove") isOut = true;
+    return op === "session.list" && isOut ? { listed: { ...listed, devices: devices.map((one: Json) => (one.device === "k1" ? { ...one, state: "removed" } : one)) } } : undefined;
   });
-  assert.deepEqual(acts(await page.press("<b>Phone", "Refuse")), [["pairing.refuse", { device: "k1" }]]);
+  assert.deepEqual(acts(await page.press("<b>Phone", "Remove")), [["pairing.remove", { device: "k1" }]]);
   assert.deepEqual(await page.press("Tablet", "Remove", true), []);
   assert.deepEqual(acts(await page.press("Tablet", "Remove")), [["pairing.remove", { device: "k4" }]]);
 });
@@ -503,7 +502,7 @@ test("a chat's change is read from the home once it is done, says why when it is
 test("what could not be read is said, and is not shown as nothing", async () => {
   const refusal = { class: "unavailable", reason: "busy", message: "Busy.", stage: "handler" };
   assert.equal((await shown()).status(), "");
-  for (const op of ["system.answers", "pairing.waiting", "session.list", "vault.list", "channel.list", "schedule.list", "feed.list", "webhook.list", "athanor.get", "settings.ways"]) assert.equal((await shown({ [op]: { refusal } })).status(), "Some of this couldn’t be read. Open this page again.", op);
+  for (const op of ["system.answers", "pairing.expected", "session.list", "vault.list", "channel.list", "schedule.list", "feed.list", "webhook.list", "athanor.get", "settings.ways"]) assert.equal((await shown({ [op]: { refusal } })).status(), "Some of this couldn’t be read. Open this page again.", op);
 });
 
 test("a list that could not be read is said where it would stand, beside what was read, and never as none", async () => {
@@ -515,7 +514,7 @@ test("a list that could not be read is said where it would stand, beside what wa
   assert.deepEqual(await said(nothing), ["None."]);
   assert.deepEqual(await said({ ...nothing, "webhook.list": refusal }), ["Your webhooks couldn’t be read."]);
   assert.deepEqual(await said({ "webhook.list": refusal, "feed.list": refusal }), ["Your feeds couldn’t be read.", "Your webhooks couldn’t be read."]);
-  for (const [op, words] of [["pairing.waiting", "Who asks to sign in"], ["system.answers", "What is always allowed"], ["channel.list", "Your chats"], ["vault.list", "Your credentials"]] as const) assert.deepEqual(await said({ [op]: refusal }), [`${words} couldn’t be read.`]);
+  for (const [op, words] of [["pairing.expected", "Whether a link for a new computer works"], ["system.answers", "What is always allowed"], ["channel.list", "Your chats"], ["vault.list", "Your credentials"]] as const) assert.deepEqual(await said({ [op]: refusal }), [`${words} couldn’t be read.`]);
   // One answer tells of both.
   assert.deepEqual(await said({ ...nothing, "schedule.list": { ok: { schedules: { schedules: [] } } }, "session.list": refusal }), ["Your devices couldn’t be read.", "Your sign-ins couldn’t be read.", "None."]);
 });
@@ -528,13 +527,13 @@ test("the page is not shown over what came while it was read", async () => {
 
 test("a press that was on its way before the page was there, or as a card over it went, gives nobody anything", async () => {
   const early = await shown();
-  assert.deepEqual(await early.press("<b>Phone", "Refuse", true), []);
+  assert.deepEqual(await early.press("<b>Phone", "Remove", true), []);
   early.button("Invite someone").click();
   assert.equal(early.page.querySelectorAll("h2")[0]?.textContent, "Security");
   early.pass();
   early.forms.guard.arm();
-  assert.deepEqual(await early.press("<b>Phone", "Refuse", true), []);
-  assert.deepEqual(acts(await early.press("<b>Phone", "Refuse")), [["pairing.refuse", { device: "k1" }]]);
+  assert.deepEqual(await early.press("<b>Phone", "Remove", true), []);
+  assert.deepEqual(acts(await early.press("<b>Phone", "Remove")), [["pairing.remove", { device: "k1" }]]);
 });
 
 test("every button of the page is pressed while the line does not say who is signed in: only what takes something away is done, and the rest once it says so", async () => {
@@ -553,8 +552,8 @@ test("every button of the page is pressed while the line does not say who is sig
     return { sent: sent.sort(), page };
   };
   const before = await all(false);
-  // What refuses, removes, pauses or stops is done whoever is signed in. Nothing that gives back, broadens, resumes or invites is.
-  assert.deepEqual(before.sent, ["Pause", "Refuse", "Remove", "Remove", "Remove", "Remove", "Remove", "Remove", "Sign out", "Sign out", "Sign out everywhere else", "Stop it allowing cards", "Stop it allowing cards"]);
+  // What removes, pauses or stops is done whoever is signed in. Nothing that gives back, broadens, resumes or invites is.
+  assert.deepEqual(before.sent, ["Pause", "Remove", "Remove", "Remove", "Remove", "Remove", "Remove", "Sign out", "Sign out", "Sign out everywhere else", "Stop it allowing cards", "Stop it allowing cards"]);
   assert.equal(before.page.querySelectorAll("h2")[0]?.textContent, "Security");
   // Once the line says who is signed in, the rest is done too.
   const after = await all(true);
@@ -602,13 +601,11 @@ test("no two things of the page are called the same, and each button is of what 
   for (const turned of [false, true]) {
     const listed = <One>(all: One[]) => (turned ? [...all].reverse() : all);
     const { rows, pass, answer } = await shown({
-      "pairing.waiting": { ok: { waiting: { devices: listed(devices.slice(0, 2)) } } },
-      // One that asks to come in and one that is here are told apart as well.
-      "session.list": { ok: { listed: { more: false, sessions: [], devices: listed(devices.slice(2)).map((one) => ({ ...one, state: "suspended", calls_itself: "Lap\u200btop" })) } } },
+      "session.list": { ok: { listed: { more: false, sessions: [], devices: listed(devices).map((one) => ({ ...one, state: "suspended", calls_itself: "Lap\u200btop" })) } } },
       "system.answers": { ok: { answers: { more: false, answers: listed(names.map((name, nth) => ({ answer: `a${nth}`, line: "ask", caller: "Your Aqua and everyone in your crew", about: titled(name), may_be_for_any: false }))) } } },
       "channel.list": { ok: { channels: { more: false, channels: listed(chats) } } },
       "vault.list": { ok: { entries: { more: false, entries: listed(entries) } } },
-      "pairing.refuse": refusal, "pairing.remove": refusal, "system.forget": refusal, "channel.update": refusal, "system.reenable": refusal,
+      "pairing.remove": refusal, "system.forget": refusal, "channel.update": refusal, "system.reenable": refusal,
     });
     const says = rows().map((row) => row.querySelectorAll("p")[0]?.textContent as string);
     assert.equal(new Set(says).size, says.length);
@@ -620,8 +617,7 @@ test("no two things of the page are called the same, and each button is of what 
       return (await answer())[0]?.[1];
     };
     for (const [nth, name] of called.entries()) {
-      const isIn = nth >= 2;
-      assert.deepEqual(await does(name, isIn ? ", calls itself now “Laptop”, suspended" : ", asks", isIn ? "Remove" : "Refuse"), { device: `k${nth}` });
+      assert.deepEqual(await does(name, ", calls itself now “Laptop”, suspended", "Remove"), { device: `k${nth}` });
       assert.deepEqual(await does(name, " at ", "Pause"), { channel: fixtureId("std", nth + 1), paused: true });
       assert.deepEqual(await does(name, " suspended", "Use again"), { item: fixtureId("ent", nth + 1) });
       assert.deepEqual(await does(`Your Aqua and everyone in your crew always allowed: ${about[nth]}`, "", "Remove"), { answer: `a${nth}` });
@@ -640,54 +636,34 @@ test("what is allowed for good is said to the last space, as the card said it", 
   assert.match(style, /(^|, )\.row p[^{]*\{ white-space: pre-wrap; \}/m);
 });
 
-test("a computer that is let in while the page stands waits there no more, and is among those that can be removed", async () => {
+test("a computer that is let in while the page stands is among those that can be removed, and has no key once it is removed", async () => {
   const device = "sha256:" + "ab12".repeat(16);
-  const pc = { device, name: "Spare computer", at: 1 };
+  const pc = { device, name: "Spare computer", at: 1, here_at: 2 };
   const [mine, other] = (HELD["session.list"] as Json).listed.sessions;
-  let isIn = false;
+  let stands: "admitted" | "removed" | undefined;
   const made = await shown({}, () => true, ({ op }) => {
-    if (op === "pairing.waiting") return { waiting: { devices: isIn ? [] : [pc] } };
-    if (op === "session.list") return { listed: { more: false, devices: isIn ? [{ ...pc, here_at: 2, state: "admitted" }] : [], sessions: isIn ? [mine, { ...other, session: "s-new", device }] : [mine] } };
+    if (op === "session.list") return { listed: { more: false, devices: stands ? [{ ...pc, state: stands }] : [], sessions: stands === "admitted" ? [mine, { ...other, session: "s-new", device }] : [mine] } };
     return undefined;
   });
   const keys = () => made.rows().filter(isOf(pc.name)).map((row) => row.querySelectorAll("button").map((key) => key.textContent));
-  assert.deepEqual(keys(), [["Refuse"]]);
-  // The keyboard is on the key that goes, and then on the page.
-  const refuse = made.button("Refuse");
-  refuse.focus();
-  isIn = true;
+  assert.deepEqual(keys(), []);
   const { id } = made.home.sent.find(({ t, stream }) => t === "sub" && stream === "session.changes") as Json;
   made.home.say({ t: "ev", id, seq: 1, data: { resync: {} } });
-  made.home.say({ t: "ev", id, seq: 2, data: { item: { refresh: true, data: {} } } });
-  await made.answer();
+  let seq = 1;
+  const reads = () => (made.home.say({ t: "ev", id, seq: ++seq, data: { item: { refresh: seq === 2, data: {} } } }), made.answer());
+  stands = "admitted";
+  await reads();
   assert.deepEqual(keys(), [["Remove"]]);
-  assert.ok(document.activeElement === (made.page as unknown));
   // A press that was on its way to what stood there does nothing.
   assert.deepEqual(await made.press(pc.name, "Remove", true), []);
   assert.ok(made.page.textContent.includes("opened by “Spare computer”"));
-});
-
-test("a device that is let in is not offered to be refused where only half of the page could be read again", async () => {
-  const [mine] = (HELD["session.list"] as Json).listed.sessions;
-  const pc = { device: "k8", name: "Spare computer", at: 1 };
-  for (const [fails, keys] of [["pairing.waiting", [["Remove"]]], ["session.list", [["Refuse"]]]] as const) {
-    // The one that is read goes first to let it in, and then to have it wait.
-    let isIn = fails === "session.list";
-    const answers: Record<string, Json> = {};
-    const made = await shown(answers, () => true, ({ op }) => {
-      if (op === "pairing.waiting") return { waiting: { devices: isIn ? [] : [pc] } };
-      if (op === "session.list") return { listed: { more: false, sessions: [mine], devices: isIn ? [{ ...pc, here_at: 2, state: "admitted" }] : [] } };
-      return undefined;
-    });
-    isIn = !isIn;
-    answers[fails] = refusal;
-    const { id } = made.home.sent.find(({ t, stream }) => t === "sub" && stream === "session.changes") as Json;
-    made.home.say({ t: "ev", id, seq: 1, data: { resync: {} } });
-    made.home.say({ t: "ev", id, seq: 2, data: { item: { refresh: true, data: {} } } });
-    await made.answer();
-    assert.match(made.page.textContent, /This page may be out of date\./);
-    assert.deepEqual(made.rows().filter(isOf(pc.name)).map((row) => row.querySelectorAll("button").map((key) => key.textContent)), keys, fails);
-  }
+  // The keyboard is on the key that goes, and then on the page.
+  const remove = made.rows().find(isOf(pc.name))?.querySelectorAll("button")[0] as FakeElement;
+  remove.focus();
+  stands = "removed";
+  await reads();
+  assert.deepEqual(keys(), [[]]);
+  assert.ok(document.activeElement === (made.page as unknown));
 });
 
 test("the keyboard stays at its key as the page is read again, also where that is drawn anew", async () => {
@@ -696,7 +672,6 @@ test("the keyboard stays at its key as the page is read again, also where that i
   const later = { ...other, session: "s-later", opened_at: OPENED - 60_000 };
   let [sessions, isIn] = [[mine, other], false];
   const made = await shown({}, () => true, ({ op }) => {
-    if (op === "pairing.waiting") return { waiting: { devices: isIn ? [] : [{ at: 1, device: "k8", name: "Spare computer" }] } };
     if (op === "session.list") return { listed: { more: false, sessions, devices: isIn ? [...devices, { at: 1, here_at: 2, device: "k8", name: "Spare computer", state: "admitted" }] : devices } };
     return undefined;
   });

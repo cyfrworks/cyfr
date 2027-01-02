@@ -215,7 +215,7 @@ test("the door for a new computer is opened from Security where a private link i
   assert.deepEqual(words(own), ["Open this link on the new computer", "It opens in the CYFR app, or says where to get the app.", PLAIN, TO_YOURSELF, `One new computer of yours can ask to be let in with this link until ${at}.`]);
   assert.deepEqual(own.form().querySelectorAll("button").map((made) => made.textContent), ["Cancel the link", "Close", "Copy"]);
   await own.press("Cancel the link");
-  assert.deepEqual([own.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), words(own)], [[{ open: true }, { open: false }], ["Cancelled", "The link for adding your computer was cancelled. If a computer already asked, it’s still waiting to be let in."]]);
+  assert.deepEqual([own.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), words(own)], [[{ open: true }, { open: false }], ["Cancelled", "The link for adding your computer was cancelled."]]);
 
   const theirs = await opened("security", { answers: DOORS });
   await theirs.press("Let someone add a computer");
@@ -227,7 +227,7 @@ test("the door for a new computer is opened from Security where a private link i
   assert.deepEqual(theirs.calls.filter(({ op }) => op === "door.expect").map(({ args }) => args), [{ account: BOB, open: true }]);
   assert.deepEqual(words(theirs), ["Send them this link", "They open it on their new computer. It opens in the CYFR app, or says where to get the app.", PLAIN, `One new computer of @bob (…b0b0b0b0) can ask to be let in with this link until ${at}.`, "The link alone lets nobody in: they confirm with their own passkey. While it works, their Security page shows that an administrator made it."]);
   await theirs.press("Cancel the link");
-  assert.deepEqual([theirs.calls.filter(({ op }) => op === "door.expect").map(({ args }) => args).at(-1), words(theirs)], [{ account: BOB, open: false }, ["Cancelled", "The link for adding a computer of @bob (…b0b0b0b0) was cancelled. If a computer already asked, it’s still waiting to be let in."]]);
+  assert.deepEqual([theirs.calls.filter(({ op }) => op === "door.expect").map(({ args }) => args).at(-1), words(theirs)], [{ account: BOB, open: false }, ["Cancelled", "The link for adding a computer of @bob (…b0b0b0b0) was cancelled."]]);
 });
 
 test("Security says each way a new computer comes by: the address where there is one, the private link's door where there may be one, and no door where the home says that it has no link", async () => {
@@ -258,16 +258,16 @@ test("Security says each way a new computer comes by: the address where there is
 
 test("a door that stands open is said on Security with the way to call it off, whoever opened it, and a page whose door's time is up says so and has nothing left to call off", async () => {
   const expected = { at: UNTIL - 600_000, until: UNTIL, by: "administrator" };
-  const page = await opened("security", { answers: { ...DOORS, "pairing.waiting": () => ({ ok: { waiting: { devices: [], expected } } }) } });
+  const page = await opened("security", { answers: { ...DOORS, "pairing.expected": () => ({ ok: expected ? { expected } : { nobody: {} } }) } });
   const row = page.form().all.filter((made) => made.getAttribute("class") === "row").find((made) => /made a link/.test(made.textContent))!;
   assert.deepEqual([row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)], [`An administrator made a link for a new computer of yours. It works until ${new Date(UNTIL).toLocaleTimeString(undefined, { timeStyle: "short" })}.`, ["Cancel the link"]]);
   // Where the home refuses, the page says so: its person did not ask for that link, and has to know that it still works.
-  const busy = await opened("security", { answers: { ...DOORS, "pairing.waiting": () => ({ ok: { waiting: { devices: [], expected } } }), "pairing.expect": () => ({ refusal: { class: "unavailable", reason: "busy", message: "Try again in a moment.", stage: "room" } }) } });
+  const busy = await opened("security", { answers: { ...DOORS, "pairing.expected": () => ({ ok: expected ? { expected } : { nobody: {} } }), "pairing.expect": () => ({ refusal: { class: "unavailable", reason: "busy", message: "Try again in a moment.", stage: "room" } }) } });
   await busy.press("Cancel the link");
   assert.deepEqual([busy.status(), busy.form().querySelectorAll("h2")[0]?.textContent, busy.form().textContent.includes("made a link for a new computer of yours")], ["Try again in a moment.", "Security", true]);
   await page.press("Cancel the link");
   // Its person's own press closes whatever anybody opened for their account.
-  assert.deepEqual([page.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), page.form().querySelectorAll("h2, p").filter((made) => made.textContent !== "").map((made) => made.textContent)], [[{ open: false }], ["Cancelled", "The link for adding your computer was cancelled. If a computer already asked, it’s still waiting to be let in."]]);
+  assert.deepEqual([page.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), page.form().querySelectorAll("h2, p").filter((made) => made.textContent !== "").map((made) => made.textContent)], [[{ open: false }], ["Cancelled", "The link for adding your computer was cancelled."]]);
 
   const over = await opened("security", { answers: { ...DOORS, "pairing.expect": () => ({ ok: { expected: { links: { app: PLAIN }, expires_at: Date.now() - 1 } } }) } });
   await over.press("Add another computer");
@@ -298,7 +298,7 @@ test("no page that has to do with a new computer says door: that is our own name
   const reads = (page: Awaited<ReturnType<typeof opened>>) => void said.push(page.form().textContent);
   const expected = { at: UNTIL - 600_000, until: UNTIL, by: "server" };
   for (const ways of [{ app: true, browser: "https://cyfr.example" }, { app: false, browser: "https://cyfr.example" }, { app: false }, undefined]) {
-    const page = await opened("security", { answers: { ...DOORS, "settings.ways": () => (ways ? { ok: { ways } } : refused("not_found")), "pairing.waiting": () => ({ ok: { waiting: { devices: [], expected } } }) } });
+    const page = await opened("security", { answers: { ...DOORS, "settings.ways": () => (ways ? { ok: { ways } } : refused("not_found")), "pairing.expected": () => ({ ok: expected ? { expected } : { nobody: {} } }) } });
     reads(page);
     if (ways?.app === false) continue;
     await page.press("Add another computer");
