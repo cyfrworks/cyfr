@@ -738,10 +738,11 @@ async fn a_stop_is_a_stop_and_no_message() {
     assert_eq!(chats.sent(), ["Hi"]);
     // It comes again once something else goes on: that is none it was for.
     let stop = chats.place;
+    let stopped = chats.house.thread.stopped.lock().unwrap().len();
     chats.house.thread.turn("working");
     assert_eq!(chats.delivered("77", stop, "/stop").await, Ok(()));
     chats.hears_nothing().await;
-    assert_eq!(chats.house.thread.stopped.lock().unwrap().len(), 1);
+    assert_eq!(chats.house.thread.stopped.lock().unwrap().len(), stopped);
 }
 
 #[tokio::test]

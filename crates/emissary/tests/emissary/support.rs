@@ -530,12 +530,19 @@ impl Handlers for Roster {
                 }
                 "thread.stop" => {
                     let thread = of.thread.clone();
+                    let store = of.sanctum.store().clone();
                     let first = move |call: Admitted<Stop>| -> Answered<Value> {
                         Box::pin(async move {
                             let of = call.args().thread.to_string();
                             thread.stopped.lock().unwrap().push(of);
                             let last = thread.said.borrow().last().cloned();
                             let works = last.is_some_and(|it| it["turn"]["state"] == "working");
+                            // As the real one: it changes something where it ends a turn.
+                            let ends = store.write(Lane::Control, move |tx| {
+                                drop(call.enter(tx)?);
+                                if works { call.takes_away(tx) } else { Ok(()) }
+                            });
+                            ends.await?;
                             Ok(if works {
                                 thread.turn("stopped");
                                 json!({ "stopped": { "turn": TURN } })

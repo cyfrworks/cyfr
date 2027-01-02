@@ -245,7 +245,7 @@ async fn a_delivery_nobody_signed_is_nobodys() {
 /// taken by nobody, however well it is signed.
 #[tokio::test]
 async fn what_was_written_long_ago_is_taken_no_more() {
-    let mut chats = Chats::new().await;
+    let mut chats = Chats::posted(|custody| custody).await;
     let channel = chats.paired_by_post().await;
     chats
         .reports(channel, "old 77 21 Long ago\n77 22 Just now")
