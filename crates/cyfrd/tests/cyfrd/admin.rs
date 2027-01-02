@@ -274,7 +274,15 @@ fn what_a_consumer_gave_up_on_is_told_of_and_seen_to() {
     assert_eq!((again.code, &*again.out, &*again.said), (0, said, ""));
     let dump = dumps(&|dump| dump["seen_to"][0]["what"] == "passed");
     assert_eq!(dump["given_up"][0]["records"], 1);
-    let gone = sees_to("dismiss", "902", &description);
+    // It is refused for as long as another consumer has yet to come to it.
+    let until = Instant::now() + WITHIN;
+    let gone = loop {
+        let gone = sees_to("dismiss", "902", &description);
+        if gone.said != "cyfrd: somebody is not through with that record yet\n" {
+            break gone;
+        }
+        assert!(Instant::now() < until, "somebody never comes to it");
+    };
     let said = format!("record 902 is let go of, and this stays undone:\n  opus.card: {undone}\n");
     assert_eq!((gone.code, &*gone.out, &*gone.said), (0, &*said, ""));
     let dump = dumps(&|dump| dump["given_up"] == json!([]));
