@@ -74,6 +74,9 @@ fn says(why: &str) -> Option<&'static str> {
         "reagent_off" => {
             "The reagent that asks the model is switched off. Choose a version of it under Entries, then ask again."
         }
+        "reagent_unusable" => {
+            "This CYFR can’t use the chosen version of the reagent that asks the model any more. Choose another version of it under Entries, then ask again."
+        }
         "program_missing" => {
             "There is no program with the chosen name. Add that program, or choose another."
         }

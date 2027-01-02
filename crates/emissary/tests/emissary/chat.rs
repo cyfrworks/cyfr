@@ -685,7 +685,6 @@ async fn given_back(chats: &Chats, channel: StandingId) {
 /// and though it was paused in between, and a stop stops what goes on there.
 #[tokio::test]
 async fn a_message_that_comes_again_takes_a_chat_back_to_no_earlier_day() {
-    const TOMORROW: &str = "thr_01a0a514-a25b-770b-b745-a62792bb8798";
     const DAY: u64 = 24 * 60 * 60 * 1_000;
     let mut chats = Chats::new().await;
     let channel = chats.paired().await;
@@ -722,6 +721,9 @@ async fn a_message_that_comes_again_takes_a_chat_back_to_no_earlier_day() {
     assert_eq!(stopped.last().unwrap(), crate::support::THREAD);
 }
 
+/// The thread of the day after the one of `THREAD`.
+const TOMORROW: &str = "thr_01a0a514-a25b-770b-b745-a62792bb8798";
+
 #[tokio::test]
 async fn a_stop_is_a_stop_and_no_message() {
     let mut chats = Chats::new().await;
@@ -730,16 +732,31 @@ async fn a_stop_is_a_stop_and_no_message() {
     // Before anything was written there, and when nothing is going on.
     assert_eq!(chats.writes("77", "/stop").await, Ok(()));
     assert_eq!(chats.hears().await.1, nothing);
+    let before = chats.place;
     assert_eq!(chats.writes("77", "Hi").await, Ok(()));
     assert_eq!(chats.writes("77", " /stop ").await, Ok(()));
     assert_eq!(chats.hears().await.1, nothing);
+    // Each comes again once something goes on: that is none it was for.
+    let idle = chats.place;
+    let stopped = chats.house.thread.stopped.lock().unwrap().len();
     chats.house.thread.turn("working");
+    for (stop, body) in [(before, "/stop"), (idle, " /stop ")] {
+        assert_eq!(chats.delivered("77", stop, body).await, Ok(()));
+        chats.hears_nothing().await;
+    }
+    assert_eq!(chats.house.thread.stopped.lock().unwrap().len(), stopped);
     assert_eq!(chats.writes("77", "/stop").await, Ok(()));
     assert_eq!(chats.hears().await.1, "Stopped.");
     assert_eq!(chats.sent(), ["Hi"]);
-    // It comes again once something else goes on: that is none it was for.
+    // So does one that stopped something.
     let stop = chats.place;
     let stopped = chats.house.thread.stopped.lock().unwrap().len();
+    chats.house.thread.turn("working");
+    assert_eq!(chats.delivered("77", stop, "/stop").await, Ok(()));
+    chats.hears_nothing().await;
+    // Nor is anything of it said once the chat is in another thread.
+    *chats.house.thread.today.lock().unwrap() = TOMORROW;
+    assert_eq!(chats.writes("77", "Still up").await, Ok(()));
     chats.house.thread.turn("working");
     assert_eq!(chats.delivered("77", stop, "/stop").await, Ok(()));
     chats.hears_nothing().await;

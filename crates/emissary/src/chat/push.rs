@@ -14,7 +14,7 @@ use prima::{Class, Refusal, StandingId};
 use sanctum::{Client, MacScheme, PresentedMac};
 
 use super::bot::Bot;
-use super::{Gateway, lock, may_pass};
+use super::{Gateway, REPEATS_FOR_MS, lock, may_pass};
 use crate::serve::surface;
 use crate::site::only;
 use crate::tables::Word;
@@ -32,10 +32,6 @@ const LATER: Refusal = surface(
     "delivery_not_taken_yet",
     "This couldn't be accepted right now.",
 );
-
-/// For how long a platform sends again what was not taken: Meta for seven days,
-/// and no other posts. It is well within what the key of a message is kept for.
-const REPEATS_FOR_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
 
 /// The most a challenge spans.
 const MAX_CHALLENGE_BYTES: usize = 128;

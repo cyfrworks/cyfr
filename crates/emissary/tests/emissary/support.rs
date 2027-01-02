@@ -537,10 +537,11 @@ impl Handlers for Roster {
                             thread.stopped.lock().unwrap().push(of);
                             let last = thread.said.borrow().last().cloned();
                             let works = last.is_some_and(|it| it["turn"]["state"] == "working");
-                            // As the real one: it changes something where it ends a turn.
+                            // As the real one, which writes down that it was asked also
+                            // where nothing goes on.
                             let ends = store.write(Lane::Control, move |tx| {
                                 drop(call.enter(tx)?);
-                                if works { call.takes_away(tx) } else { Ok(()) }
+                                call.takes_away(tx)
                             });
                             ends.await?;
                             Ok(if works {
