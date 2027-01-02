@@ -363,7 +363,7 @@ func TestACommandOfAnotherRootThanTheHostingsIsRefused(t *testing.T) {
 	here := daemons(t)
 	// What somebody made by hand, or a start that failed, is no hosting either.
 	emptied, zeroed := filepath.Join(here, "emptied"), filepath.Join(here, "zeroed")
-	if err := errors.Join(os.MkdirAll(filepath.Join(emptied, "homes"), 0o700), os.Mkdir(zeroed, 0o700), os.WriteFile(databaseOf(zeroed), nil, 0o600)); err != nil {
+	if err := errors.Join(os.MkdirAll(filepath.Join(emptied, "homes"), 0o700), os.WriteFile(filepath.Join(emptied, "homes", ".keep"), nil, 0o600), os.Mkdir(zeroed, 0o700), os.WriteFile(databaseOf(zeroed), nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	for _, root := range []string{here, filepath.Join(here, "nowhere"), emptied, zeroed} {

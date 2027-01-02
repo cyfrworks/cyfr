@@ -337,7 +337,8 @@ while no cyfr-hostd serves the homes and none of it can change: ` + "`node stop`
 first.
 
 --on-disk is for deleting what is here before a snapshot is put back. It goes by what is
-on the disk alone, so it answers where hostd.db is damaged or gone too. It prints what is
+on the disk, so it answers where hostd.db is damaged or gone too, and by hostd.db where it
+reads, which knows a home whose folder was lost. It prints what is
 beside hostd.db and beside each home's folders as well, and "-" for each hostname. It is
 no list for a snapshot.
 

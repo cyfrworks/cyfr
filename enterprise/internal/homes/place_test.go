@@ -128,7 +128,7 @@ func TestAHomeThatIsPutBackIsAsItWasByItsUsersThen(t *testing.T) {
 	if err := errors.Join(os.Chmod(at.run(), 0o700), os.Mkdir(at.incoming(), 0o700)); err != nil {
 		t.Fatal(err)
 	}
-	parts, err := OnDisk(filepath.Dir(filepath.Dir(now.Folder)), func(store.Home) (string, error) { return "", nil })
+	parts, err := OnDisk(filepath.Dir(filepath.Dir(now.Folder)), nil, func(store.Home) (string, error) { return "", nil })
 	if err != nil || len(parts) != 1 {
 		t.Fatalf("there is %+v, %v", parts, err)
 	}

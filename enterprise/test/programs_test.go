@@ -602,7 +602,13 @@ func TestANodeThatStartsEndsWhatIsLeftOfAHome(t *testing.T) {
 		// As before a restore, where hostd.db may not read or be gone.
 		"by what is on the disk alone": func() {
 			h := homes.Host{Groups: groups, DrainWithin: within}
-			if err := h.Quiets(t.Context(), n.Root); err != nil {
+			if err := h.Quiets(t.Context(), n.Root, nil); err != nil {
+				t.Error(err)
+			}
+		},
+		"as one of the node's own, whose folder is gone": func() {
+			h := homes.Host{Groups: groups, DrainWithin: within}
+			if err := h.Quiets(t.Context(), t.TempDir(), []string{home.ID}); err != nil {
 				t.Error(err)
 			}
 		},

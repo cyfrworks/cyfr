@@ -42,6 +42,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -437,6 +438,30 @@ func (l *Locus) Kept(ctx context.Context, home store.Home) (string, error) {
 		return "", fmt.Errorf("what the home's programs keep: %w", err)
 	}
 	return filepath.Join(l.Folder, privatePart.name, keptPart.name, home.ID), kept.Close()
+}
+
+// KeptBeside are the folders of what programs keep of every home that is none of these:
+// of another node's home whose programs run here, or of one that nothing is left of but that.
+func (l *Locus) KeptBeside(these []homes.Part) (paths []string, err error) {
+	kept, err := l.enter(privatePart.name, keptPart.name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("what the homes' programs keep: %w", err)
+	}
+	defer kept.Close()
+	all, err := names(kept)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(all)
+	for _, id := range all {
+		if homes.IsID(id) && !slices.ContainsFunc(these, func(one homes.Part) bool { return one.ID == id }) {
+			paths = append(paths, filepath.Join(l.Folder, privatePart.name, keptPart.name, id))
+		}
+	}
+	return paths, nil
 }
 
 // Keeps is whether the home's programs keep anything: a disk, or the record of
