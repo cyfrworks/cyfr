@@ -123,6 +123,15 @@ const EVENTS: [Event; 23] = [
     Event::Late,
 ];
 
+impl Event {
+    /// Whether it changes only how things are around them. An order that ends with one
+    /// comes to what it does without: nothing was written since, and all is well again as
+    /// they go on.
+    fn is_around_them(self) -> bool {
+        matches!(self, Self::Locks | Self::Silent | Self::Fails(_))
+    }
+}
+
 /// How it stands as it begins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Start {
@@ -292,15 +301,14 @@ fn is_of_this(page: &Json) -> bool {
 }
 
 impl<'a> World<'a> {
-    /// Where something is written they are at a thread, which takes its time.
+    /// Where they write something they are at a thread in truth, which takes its time.
     fn new(
         start: Start,
         has: &(Kept, FakeHolder),
-        has_threads: bool,
+        they_write: bool,
         starts: &'a mut Starts,
     ) -> Self {
-        let has_threads = has_threads && start.is_in();
-        let mut app = if has_threads {
+        let mut app = if they_write && start.is_in() {
             kept()
         } else {
             started(&has.0, &has.1)
@@ -330,7 +338,7 @@ impl<'a> World<'a> {
             page,
             brings: None,
             fails: None,
-            has_threads,
+            has_threads: start.is_in(),
             is_well: true,
             was_stuck: false,
             was_unheard: false,
@@ -348,12 +356,38 @@ impl<'a> World<'a> {
                 && (page["taken"].is_object() || page["why"] == "key_unopened")
     }
 
-    /// Does `event`, where it can be. Answers whether it could.
-    fn does(&mut self, event: Event) -> bool {
+    /// They had the time to read what is there, and heard all that came.
+    fn waits(&mut self) {
         let before = self.mind;
         self.app.pass(READ_MS);
         self.app.comes();
         self.hears(before);
+    }
+
+    /// Whether `event` can be now.
+    fn can_be(&self, event: Event) -> bool {
+        let is_signed_in = self.app.homes.is_signed_in();
+        let is_at_sign_in = self.page["page"] == "sign_in";
+        match event {
+            Event::SignsOut => is_signed_in,
+            Event::Out => self.page["page"] == "sign_out",
+            Event::Removes => self.offers_removal(),
+            Event::Cancels => !self.page.is_null(),
+            Event::ClosesWindow => self.app.homes.surface.instance().is_some(),
+            Event::SignsIn => is_at_sign_in,
+            Event::Begins => is_at_sign_in && !self.is_signing_in(),
+            Event::Returns => self.brings.is_some(),
+            Event::Writes => is_signed_in && self.has_threads,
+            _ => true,
+        }
+    }
+
+    /// Does `event`, where it can be. Answers whether it could.
+    fn does(&mut self, event: Event) -> bool {
+        self.waits();
+        if !self.can_be(event) {
+            return false;
+        }
         let before = self.mind;
         let is_theirs = self.page["page"] == "sign_out";
         // Whoever quits is asked there too where something is not sent.
@@ -361,19 +395,16 @@ impl<'a> World<'a> {
         let mut ends = false;
         match event {
             Event::SignsOut => {
-                if !self.app.homes.is_signed_in() {
-                    return false;
-                }
                 // What they were told before was not of this.
                 self.mind.is_lost &= self.mind.is_out;
                 self.mind.is_out = true;
                 self.app.signs_out();
             }
-            Event::Out if is_theirs => {
+            Event::Out => {
                 self.mind.is_out = true;
                 self.app.submits(&answer("sign_out"));
             }
-            Event::Removes if self.offers_removal() => {
+            Event::Removes => {
                 self.mind.removal = Removal::Asked;
                 if is_theirs {
                     self.app.submits(&answer("remove"));
@@ -387,7 +418,7 @@ impl<'a> World<'a> {
                 let act = json!({"page": "sign_in", "act": {"cancel": {}}});
                 self.app.submits(&act);
             }
-            Event::Cancels if !self.page.is_null() => {
+            Event::Cancels => {
                 // The page stands until they hear what came of their last press.
                 let stays = self.app.homes.is_in_doubt();
                 if is_leaving && !stays {
@@ -395,7 +426,7 @@ impl<'a> World<'a> {
                 }
                 self.app.closes();
             }
-            Event::ClosesWindow if self.app.homes.surface.instance().is_some() => {
+            Event::ClosesWindow => {
                 let closes = self.app.closes_the_window();
                 if closes {
                     self.page = Json::Null;
@@ -404,18 +435,11 @@ impl<'a> World<'a> {
                     self.mind.is_out = false;
                 }
             }
-            Event::SignsIn if self.page["page"] == "sign_in" => self.signs_in(),
-            Event::Begins if self.page["page"] == "sign_in" && !self.is_signing_in() => {
-                self.begins();
-            }
-            Event::Returns if self.brings.is_some() => return self.starts_again_by(true),
+            Event::SignsIn => self.signs_in(),
+            Event::Begins => self.begins(),
+            Event::Returns => return self.starts_again_by(true),
             Event::Link => self.app.comes_back(LINK),
-            Event::Writes => {
-                if !self.app.homes.is_signed_in() || !self.has_threads {
-                    return false;
-                }
-                self.app.writes("something more");
-            }
+            Event::Writes => self.app.writes("something more"),
             Event::Quits => ends = self.app.quits().contains(&"quit".to_owned()),
             Event::Starts => return self.starts_again(),
             Event::AMinute => self.app.pass(ANSWERS_MS + READ_MS),
@@ -442,7 +466,6 @@ impl<'a> World<'a> {
                     self.app.hears_of_writes();
                 }
             }
-            _ => return false,
         }
         // It ends by itself too where its last window is closed.
         ends |= self.app.comes().contains(&"quit".to_owned());
@@ -1115,28 +1138,35 @@ fn the_page_of_a_removal_stands_until_the_disk_says_what_came_of_it() {
 fn in_every_order(start: Start) {
     const MANY: usize = 3;
     let (mut starts, mut wrong) = (Starts::default(), BTreeMap::new());
-    let has = start.has();
-    let (mut orders, mut tried) = (VecDeque::from([Vec::new()]), 0);
-    while let Some(before) = orders.pop_front() {
-        for event in EVENTS {
-            let mut events = before.clone();
-            events.push(event);
-            let has_threads = events.contains(&Event::Writes);
+    let (has, mut tried) = (start.has(), 0);
+    // Each that is gone on from, with what can be after it.
+    let mut orders = VecDeque::from([(Vec::new(), EVENTS.to_vec())]);
+    while let Some((before, next)) = orders.pop_front() {
+        for event in &next {
+            let events = [&before[..], &[*event]].concat();
+            let goes_on = events.len() < MANY;
+            if event.is_around_them() {
+                orders.extend(goes_on.then(|| (events, next.clone())));
+                continue;
+            }
+            let they_write = events.contains(&Event::Writes);
             let order = Order { start, events };
-            let mut world = World::new(start, &has, has_threads, &mut starts);
-            // Where one of them can't be done, no more of it is tried.
+            let mut world = World::new(start, &has, they_write, &mut starts);
             if !order.events.iter().all(|event| world.does(*event)) {
                 continue;
             }
             tried += 1;
+            let mut can_be = EVENTS.to_vec();
+            if goes_on {
+                world.waits();
+                can_be.retain(|event| world.can_be(*event));
+            }
             world.gets_out();
-            match world.wrong {
-                Some(why) => {
-                    let (_, many) = wrong.entry(why).or_insert_with(|| (order.to_string(), 0));
-                    *many += 1;
-                }
-                None if order.events.len() < MANY => orders.push_back(order.events.clone()),
-                None => {}
+            if let Some(why) = world.wrong {
+                let (_, many) = wrong.entry(why).or_insert_with(|| (order.to_string(), 0));
+                *many += 1;
+            } else if goes_on {
+                orders.push_back((order.events.clone(), can_be));
             }
         }
     }
