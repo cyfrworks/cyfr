@@ -255,11 +255,18 @@ impl Homes {
     }
 
     /// Whether somebody whom this computer does not know is in their browser for a home,
-    /// or what they signed there is looked at.
+    /// or what they signed there is on its way. Once it asks them something they are
+    /// back.
     pub(super) fn is_first_under_way(&self) -> bool {
+        let is_away = |it: &Confirming| {
+            let waits = &it.waits;
+            matches!(
+                waits,
+                Waits::Opened { .. } | Waits::Signed { .. } | Waits::Brought(_)
+            )
+        };
         let mut confirms = self.homes.iter().filter_map(|it| it.confirms.as_ref());
-        self.is_first
-            && confirms.any(|it| !matches!(it.waits, Waits::Pressed { .. } | Waits::Asked(_)))
+        self.is_first && confirms.any(is_away)
     }
 
     /// When the next of them is over, or the log of one is read again.
@@ -609,7 +616,9 @@ impl Homes {
                 account: Box::new(state),
                 called,
             };
-            return self.waits_for(&home, waits, until, now, acts);
+            self.waits_for(&home, waits, until, now, acts);
+            // Its page may have been closed while they were away.
+            return self.asks_for_a_home_again(now, acts);
         }
         self.brings(
             &home,

@@ -86,6 +86,11 @@ fn what_came_through_a_browser_waits_for_their_word() {
     });
     assert_eq!(app.shown["page"]["computer"], computer);
     assert!(is_nowhere(&app) && !app.homes.is_signed_in());
+    assert_eq!(
+        app.called.last(),
+        Some(&Some(Calls::Word)),
+        "they are called"
+    );
     act(&mut app, "add_computer");
     assert!(app.homes.is_signed_in());
     assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
@@ -164,6 +169,78 @@ fn a_window_that_is_closed_meanwhile_comes_back() {
     assert!(app.did().contains(&"quit".to_owned()));
     assert!(!app.homes.sign_in.is_arriving() && app.homes.homes.is_empty());
     assert_eq!(app.holder.holds(), Holds::Nothing);
+}
+
+/// A computer that is locked meanwhile has lost nothing, and says nothing to anybody
+/// until it is open again.
+#[test]
+fn a_lock_takes_nothing_from_whoever_comes_first() {
+    for has_passkeys in [false, true] {
+        let mut app = new(has_passkeys);
+        app.adds(CAROL);
+        let enters = |app: &mut App, state: DeviceState| {
+            app.watch.enter(state);
+            let now = app.now();
+            let acts = app.homes.device(state, now);
+            app.done(acts);
+        };
+        enters(&mut app, DeviceState::Locked);
+        let log = FakeLog::new(1);
+        if has_passkeys {
+            app.gives(&log);
+            app.reads_log(&log);
+        } else {
+            let request = app.page_opened();
+            app.signs_as(&log, &request);
+        }
+        assert!(!app.carol().heard.contains(&"let_in_answer".to_owned()));
+        enters(&mut app, DeviceState::Unlocked);
+        if !has_passkeys {
+            act(&mut app, "add_computer");
+        }
+        app.pass(10_000);
+        assert!(app.homes.is_signed_in());
+        assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+    }
+}
+
+/// What they are asked at last is no errand of theirs in a browser: whoever closes it
+/// has not added this computer, and the program ends as by any first page.
+#[test]
+fn whoever_closes_what_asks_whose_it_is_has_added_nothing() {
+    let mut app = new(false);
+    app.adds(CAROL);
+    let request = app.page_opened();
+    app.signs_as(&FakeLog::new(1), &request);
+    app.did();
+    app.dismisses();
+    assert!(app.did().contains(&"quit".to_owned()));
+    assert!(is_nowhere(&app) && !app.homes.is_signed_in());
+    assert_eq!(app.holder.holds(), Holds::Nothing);
+}
+
+/// A link that is pressed while they are away for another home waits behind that one,
+/// and stands in the field once they are in.
+#[test]
+fn a_link_that_is_pressed_meanwhile_waits_for_the_first() {
+    let mut app = new(false);
+    app.adds(CAROL);
+    let request = app.page_opened();
+    app.comes_back(LINK);
+    assert!(app.shown["page"].get("offered").is_none());
+    assert_eq!(app.shown["page"]["adding"]["home"], CAROL);
+    app.signs_as(&FakeLog::new(1), &request);
+    act(&mut app, "add_computer");
+    assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+    assert_eq!(app.shown["page"]["offered"], LINK);
+
+    // Where nobody is away it takes the place of what stood there.
+    let mut app = new(true);
+    app.adds(CAROL);
+    app.comes_back(LINK);
+    assert_eq!(app.shown["page"]["offered"], LINK);
+    assert!(app.shown["page"].get("adding").is_none());
+    assert!(app.homes.homes.is_empty());
 }
 
 /// Whoever has no CYFR yet says who they are without one. The key that was made for

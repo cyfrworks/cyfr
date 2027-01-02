@@ -492,7 +492,8 @@ impl Homes {
     pub(super) fn was_pressed(&mut self, link: &str, now: Now, acts: &mut Vec<Act>) {
         // While its person is in their browser nobody would see one take the
         // place of another.
-        let is_seen = self.is_signed_in() || !self.sign_in.is_under_way();
+        let is_away = self.sign_in.is_under_way() || self.is_first_under_way();
+        let is_seen = self.is_signed_in() || !is_away;
         if !is_seen && self.offered.is_some() {
             return;
         }
@@ -500,10 +501,7 @@ impl Homes {
             link: link.to_owned(),
             at: now.wall,
         });
-        if !self.is_signed_in() && self.may_come_first() && !self.sign_in.is_under_way() {
-            return self.asks_for_a_home(now, acts);
-        }
-        if !self.is_signed_in() {
+        if !self.is_signed_in() && (is_away || !self.may_come_first()) {
             // It is kept until they are, and the page that asks them to says so.
             return self.follow_step(now, acts);
         }
@@ -512,7 +510,11 @@ impl Homes {
         if let Some(page) = self.switcher_page() {
             self.adds_no_more(page, now, acts);
         }
-        self.lists_homes(now, acts);
+        if self.is_signed_in() {
+            self.lists_homes(now, acts);
+        } else {
+            self.asks_for_a_home(now, acts);
+        }
     }
 
     /// Goes to a home for the page that asked, by the way its person gave: to the
@@ -1021,13 +1023,15 @@ impl Homes {
                 note: it.told.clone(),
             })
         };
+        // Who is away for their first home comes back to that one's page.
+        let offered = (self.offered.as_ref()).filter(|_| !self.is_first_under_way());
         Page::Homes {
             homes: self.listed().map(row).collect(),
             account: account.map(Into::into),
             first: self.is_first,
             adds: self.adds,
             adding: self.adding.as_ref().map(going),
-            offered: self.offered.as_ref().map(|it| it.link.clone()),
+            offered: offered.map(|it| it.link.clone()),
             passkey: self.sign_in.has_passkeys(),
             confirms: self.lets_in(),
             computer: self.would_add(),
