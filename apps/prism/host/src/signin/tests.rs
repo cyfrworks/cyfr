@@ -625,6 +625,48 @@ fn a_directory_that_does_not_answer_decides_nothing() {
     assert!(!device.sign_in.is_signed_in());
 }
 
+/// It may be one account that cannot be read, closed since its person called their
+/// sign-in off: whoever presses once more may have another, and is asked who they are.
+#[test]
+fn a_sign_in_that_was_called_off_keeps_nobody_out_for_long() {
+    for answers in [Directory::Closed, Directory::Unreachable] {
+        let mut device = Device::new();
+        let account = device.log.account();
+        let pending = device.start(0);
+        device.sign_in.returned(&device.done(&pending), 1);
+        device.read(2);
+        device.sign_in.cancel(3);
+        // It may be that the key is on the account: that is asked, and comes first.
+        assert!(device.sign_in.start(&device.draw, 3).is_empty());
+        for _ in 0..3 {
+            let now = device.sign_in.due().unwrap_or(4);
+            device.sign_in.tick(now);
+            assert!(device.sign_in.read(&account, &answers, now).is_empty());
+        }
+        let acts = device.sign_in.start(&device.draw, 9_000);
+        assert_eq!(acts, [Act::Show(Step::Failed(Failure::Unreachable))]);
+        // Also while that is asked.
+        device.sign_in.tick(9_000);
+        let acts = device.sign_in.start(&device.draw, 9_001);
+        let [
+            Act::Forget,
+            Act::Keep(next),
+            Act::Show(Step::Waiting { .. }),
+            ..,
+        ] = &acts[..]
+        else {
+            panic!("{acts:?}");
+        };
+        let next = next.clone();
+        // What comes of the one before is heard by nobody.
+        assert!(device.sign_in.read(&account, &answers, 9_002).is_empty());
+        device.log = with_passkey(2);
+        let acts = device.goes_through(&device.done(&next), 9_003);
+        assert!(is_in(&acts), "{acts:?}");
+        assert_eq!(device.sign_in.known_kid(), Some(next.kid));
+    }
+}
+
 /// Whoever is back has done their part. They hear that it goes on, and once
 /// each time what it waits for becomes another thing.
 #[test]

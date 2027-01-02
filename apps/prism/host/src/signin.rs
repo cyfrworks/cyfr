@@ -485,7 +485,7 @@ enum Phase {
     Waiting(Pending, By),
     /// The log is being read, or will be again at `again`, and the entry sent.
     /// `signed` is what signs the person in after it, where they still wait,
-    /// and `told` what they were told holds it up. `here` is there where the
+    /// and `told` what they were told holds it up, as they waited or pressed. `here` is there where the
     /// system's passkeys sign.
     Reading {
         pending: Pending,
@@ -668,23 +668,36 @@ impl SignIn {
 
     fn starts(&mut self, here: bool, draw: &dyn Draw, now: Wall) -> Vec<Act> {
         let is_in = self.is_signed_in();
+        let mut acts = Vec::new();
         match &mut self.phase {
-            Phase::Idle | Phase::Checking { .. } if is_in => return Vec::new(),
+            Phase::Idle | Phase::Checking { .. } if is_in => return acts,
             Phase::Idle | Phase::Checking { .. } => {}
             // The key of the attempt before waits for a directory that does
             // not answer. It is asked now, since nobody can be signed in
-            // without it.
+            // without it, and its person is told.
             Phase::Reading {
-                again,
+                again: again @ Some(_),
                 signed: None,
+                told: told @ None,
                 ..
-            } if again.is_some() => {
-                *again = Some(now);
+            } => {
+                (*again, *told) = (Some(now), Some(Holdup::Unread));
                 return vec![Act::Show(Step::Failed(Failure::Unreachable))];
             }
-            Phase::Reading { .. } | Phase::Waiting(..) => return Vec::new(),
+            // It may be that account alone that cannot be read, and whoever presses
+            // once more of another: the key before is asked after no more.
+            Phase::Reading {
+                signed: None,
+                told: Some(_),
+                ..
+            } => {
+                acts = self.destroys();
+                self.phase = Phase::Idle;
+            }
+            Phase::Reading { .. } | Phase::Waiting(..) => return acts,
         }
-        self.begins(here, draw, now)
+        acts.extend(self.begins(here, draw, now));
+        acts
     }
 
     /// Offers a new key to the account whose passkey the person uses: in the
@@ -1155,9 +1168,9 @@ impl SignIn {
             let is_news = signed.is_some() && told != Some(why);
             let phase = Phase::Reading {
                 pending,
+                told: signed.as_ref().map(|_| why).or(told),
                 signed,
                 here,
-                told: Some(why),
                 again: Some(now.saturating_add(wait)),
                 wait: (wait * 2).min(LAST_RETRY_MS),
             };

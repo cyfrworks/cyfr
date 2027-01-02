@@ -218,7 +218,7 @@ impl Homes {
                     self.present_step(now, acts);
                 }
                 signin::Act::SignedIn(_) => {
-                    (self.step, self.left) = (Step::Start, None);
+                    self.step = Step::Start;
                     if let Some(page) = self.sign_in_page.take() {
                         self.close_page(page, FormEnd::Done, now, acts);
                     }
