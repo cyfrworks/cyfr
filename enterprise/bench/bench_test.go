@@ -50,6 +50,9 @@ const (
 	count  = 20
 	rounds = 5
 	quiet  = 100 * time.Millisecond
+	// wakesWithin is how long a home is asked that says when to ask again: it did not come to be open for now,
+	// as on a machine that has much to do, and is tried again by then.
+	wakesWithin = time.Minute
 )
 
 // The ceilings of the real programs. A home alone is to be woken in the time
@@ -68,11 +71,14 @@ type bench struct {
 	// real is whether its homes are the real programs'. Those do not say yet
 	// that they rest, and are closed by their operator.
 	real bool
+	// late are the homes that were asked again, each by its id, since that was last looked at, and rested
+	// those that nobody was in for so long between two visits that they may have closed.
+	late, rested *sync.Map
 }
 
 func starts(t *testing.T, homesOf int, quiet time.Duration) bench {
 	t.Helper()
-	b := bench{T: t}
+	b := bench{T: t, late: new(sync.Map), rested: new(sync.Map)}
 	b.Node = hosttest.StartIn(t, os.Getenv("CYFR_BENCH_DIR"), homesOf, func(c *homes.Config, h *homes.Host) {
 		if b.real = hosttest.Real(h); !b.real {
 			c.Quiet = quiet
@@ -81,11 +87,25 @@ func starts(t *testing.T, homesOf int, quiet time.Duration) bench {
 	return b
 }
 
-// visit asks the home once, by a connection of its own, and is how long that
-// took to its first byte and, of a fake one, what it is.
+// visit asks the home, by a connection of its own, and is how long that took to
+// its first byte and, of a fake one, what it is. Where the answer says when to ask
+// again that is done, and is in how long it took.
 func (b bench) visit(home hosttest.Home) (time.Duration, fakehome.Answer) {
 	b.T.Helper()
+	began := time.Now()
 	took, got, text, err := b.Times(home.Host, "/")
+	for err == nil && got.StatusCode == http.StatusServiceUnavailable {
+		after, none := strconv.Atoi(got.Header.Get("Retry-After"))
+		wait := time.Duration(after) * time.Second
+		if none != nil || time.Since(began)+wait > wakesWithin {
+			break
+		}
+		b.late.Store(home.ID, true)
+		time.Sleep(wait)
+		before := time.Since(began)
+		took, got, text, err = b.Times(home.Host, "/")
+		took += before
+	}
 	var answer fakehome.Answer
 	switch {
 	case err != nil || got.StatusCode >= 500 || got.StatusCode == http.StatusMisdirectedRequest:
@@ -135,13 +155,19 @@ func TestTwentyHomesWakeAtOnceAndClose(t *testing.T) {
 		mu         sync.Mutex
 		cold, warm []time.Duration
 		closing    []time.Duration
+		late       int
 	)
+	opened := map[string]int64{}
 	for round := range rounds {
 		var all sync.WaitGroup
 		for _, home := range b.Homes {
 			all.Go(func() {
+				began := time.Now()
 				woke, _ := b.visit(home)
 				again, _ := b.visit(home)
+				if time.Since(began)-woke >= quiet {
+					b.rested.Store(home.ID, true)
+				}
 				mu.Lock()
 				defer mu.Unlock()
 				cold, warm = append(cold, woke), append(warm, again)
@@ -150,9 +176,15 @@ func TestTwentyHomesWakeAtOnceAndClose(t *testing.T) {
 		all.Wait()
 		closing = append(closing, b.closes(b.Homes))
 		for id, row := range b.Rows() {
-			// Each was opened once in each round.
-			if row.State != store.Closed || row.Generation != int64(round+1) {
-				t.Errorf("%s is written down as %+v", id, row)
+			// Each was opened once in each round. One that was asked again, or may have closed between the
+			// two visits, was so once at the least.
+			_, isLate := b.late.LoadAndDelete(id)
+			_, hasRested := b.rested.LoadAndDelete(id)
+			if more := row.Generation - opened[id]; row.State != store.Closed || more < 1 || more > 1 && !isLate && !hasRested {
+				t.Errorf("%s is written down as %+v, and was opened %d times before round %d", id, row, opened[id], round+1)
+			}
+			if opened[id] = row.Generation; isLate {
+				late++
 			}
 		}
 	}
@@ -161,6 +193,14 @@ func TestTwentyHomesWakeAtOnceAndClose(t *testing.T) {
 	t.Logf("woken    p50 %s, p95 %s, most %s", at(cold, 50), at(cold, 95), at(cold, 100))
 	t.Logf("open     p50 %s, p95 %s, most %s", at(warm, 50), at(warm, 95), at(warm, 100))
 	t.Logf("all closed after %s at the most", at(closing, 100))
+	if late > 0 {
+		t.Logf("%d were asked again, since they were not open in their time:", late)
+		for line := range strings.Lines(b.Log.String()) {
+			if strings.Contains(line, `"level":"WARN"`) {
+				t.Log(strings.TrimSpace(line))
+			}
+		}
+	}
 
 	// One alone, as most are woken.
 	one := starts(t, 1, quiet)

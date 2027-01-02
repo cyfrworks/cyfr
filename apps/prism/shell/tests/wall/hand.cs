@@ -135,10 +135,9 @@ static class Hand {
         foreach (var window in Windows(new[] { uint.Parse(said[1]) })) {
           var found = AutomationElement.FromHandle(window.Key).FindFirst(TreeScope.Descendants, key_);
           if (found == null) continue;
-          var at_ = DateTime.Now;
-          Console.Error.WriteLine("NOTE found in {0}: enabled {1}, off screen {2}, at {3}, focus {4}", window.Value, found.Current.IsEnabled, found.Current.IsOffscreen, found.Current.BoundingRectangle, found.Current.HasKeyboardFocus);
+          // What Windows says of it, where the press comes to nothing.
+          Console.Error.WriteLine("a press by no hand on \"{0}\" of \"{1}\", enabled {2}, out of sight {3}", said[2], window.Value, found.Current.IsEnabled, found.Current.IsOffscreen);
           ((InvokePattern)found.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
-          Console.Error.WriteLine("NOTE invoked in {0} ms", (DateTime.Now - at_).TotalMilliseconds);
           return 0;
         }
         Console.Error.WriteLine("no key is called {0}", said[2]);

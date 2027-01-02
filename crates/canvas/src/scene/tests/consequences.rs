@@ -47,7 +47,7 @@ fn what_holds_on_to_a_node_goes_with_it_and_what_names_it_besides_is_cleared() {
     let mut board = Board::default();
     let table = json!({ "add": { "node": "t", "is": { "table": {
         "columns": [{ "key": "c" }],
-        "rows": [{ "key": "r", "cells": ["x"], "about": { "node": "a" } }, { "key": "q", "about": { "node": "b" } }] } } } });
+        "rows": [{ "key": "r", "cells": ["x"], "about": { "node": "a" } }, { "key": "q", "cells": [], "about": { "node": "b" } }] } } } });
     let annotation = json!({ "add": { "node": "n", "is": { "annotation": {
         "about": { "node": "k" }, "text": "This one" } } } });
     let inspector = json!({ "add": { "node": "i", "is": { "inspector": { "of": "a" } } } });

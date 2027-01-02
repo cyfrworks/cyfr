@@ -357,7 +357,7 @@ The catalog is closed: an unknown kind or property is refused at decoding. A kin
 | Kind | Properties | Needs | Made w × h |
 |---|---|---|---|
 | `box` | `title`, `text`, `tone`, `shows` (a tile), `layout` | `title` or `shows` | 320 × content |
-| `table` | `columns` (`words`, `figure`, `date`), `rows` (`cells`, `about`: the thing a row describes), `sort_by`, `falling` | `columns` | 480 × 320 |
+| `table` | `columns` (`words`, `figure`, `date`), `rows` (`cells`, `about`: the thing a row describes), `sort_by`, `falling` | `columns`, and `cells` in each new row | 480 × 320 |
 | `form` | `title`, `fields` (`words`, `figure`, `date`, `one`, `many`, `yes_or_no`), `send` | `fields`, `send` | 360 × content |
 | `chart` | `title`, `drawn_as` (`line`, `bar`, `area`, `scatter`, `pie`), `along`, `series`, `decimals`, `unit` | `drawn_as`, `series` | 480 × 320 |
 | `inspector` | `of` (a node), `shows` (its properties) | `of` | 320 × content |

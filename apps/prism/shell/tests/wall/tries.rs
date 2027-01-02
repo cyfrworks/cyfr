@@ -274,11 +274,7 @@ pub fn main() {
     let first = Command::new(&this).env(TRY, FIRST).spawn();
     let ended = ends(first.expect("it starts"), FIRST_COMES + COMES);
     let mut failed = u32::from(!says_how(FIRST, ended == Some(0)));
-    let only = std::env::var("ONLY").unwrap_or_default();
     for (name, _) in TRIES {
-        if !only.is_empty() && !only.split('|').any(|it| *name == it) {
-            continue;
-        }
         let its = Command::new(&this).env(TRY, name).spawn();
         let ended = ends(its.expect("it starts"), COMES * 4);
         failed += u32::from(!says_how(name, ended == Some(0)));
@@ -1687,13 +1683,13 @@ fn goes_for_another_alone(app: &AppHandle) {
     let key = "const key = document.createElement('button');
          key.textContent = 'Allow once';
          key.addEventListener('click', () => heard.push('click'));
-         globalThis.made = []; globalThis.nodes = [];
-         const tells = (what) => globalThis.made.push(what + ' ' + Math.round(performance.now()));
-         for (const it of ['click', 'pointerdown', 'mousedown', 'mouseup', 'keydown', 'focus', 'blur', 'focusin', 'focusout'])
-             addEventListener(it, (e) => tells(it + (e.target === key ? '*' : '') + (e.isTrusted ? '' : '-')), true);
-         tells('there');
          document.body.replaceChildren(key)";
-    says(app, SYSTEM, key);
+    let key = match std::env::var("PLANT").as_deref() {
+        Ok("none") => key.replace("heard.push('click')", "0"),
+        Ok("twice") => key.replace("heard.push('click')", "heard.push('click', 'click')"),
+        _ => key.to_owned(),
+    };
+    says(app, SYSTEM, &key);
     let asking = app.get_webview_window(SYSTEM).expect("it is open");
     let window = asking.hwnd().expect("it has one");
     let said = Arc::new(Mutex::new(Vec::new()));
@@ -1721,16 +1717,9 @@ fn goes_for_another_alone(app: &AppHandle) {
         while Instant::now() < most {
             looks();
         }
-        if !comes(|| heard(app, SYSTEM).matches("click").count() == nth) {
-            let made = || asks(app, SYSTEM, "globalThis.made");
-            eprintln!("NOTE round {nth}: heard {}, made {:?}, has the focus {:?}, window {:?}, looked {} went {}, front {}", heard(app, SYSTEM), made(), asks(app, SYSTEM, "document.hasFocus()"), asking.is_focused(), looked.get(), went.get(), hand(&["front"]).trim_end());
-            for again in 1..=3 {
-                let did = Command::new(HAND).args(["acts", &id().to_string(), "Allow once"]).output().expect("it was made");
-                sleep(NEVER);
-                eprintln!("NOTE pressed once more, {again}: {} {}, made {:?}", did.status.success(), String::from_utf8_lossy(&did.stderr).trim_end(), made());
-            }
-            panic!("it did not come: the key's press");
-        }
+        let came = || heard(app, SYSTEM).matches("click").count();
+        comes(|| came() >= nth);
+        assert_eq!(came(), nth, "its page heard {}", heard(app, SYSTEM));
     }
     let (looked, went) = (looked.get(), went.get());
     assert_eq!(went, 0, "another was in front, of {looked} looks");

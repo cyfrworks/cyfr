@@ -430,6 +430,15 @@ impl Draft {
     /// Writes the members `given` gives, and leaves the others as they are.
     fn merges(&mut self, id: &NodeId, what: &str, given: Json) -> Step<()> {
         let there = self.doc.get(id).and_then(|node| node.value(what)).cloned();
+        // What is said of a row that somebody took out is told as that. One that
+        // nobody wrote before is new, and needs cells of its own.
+        if there.is_none() && kinds::list_of(what) == "rows" && given.get("cells").is_none() {
+            let node = self.doc.get(id).filter(|_| !self.is_own(id));
+            return Err(match node.and_then(|node| node.mark(what)) {
+                Some(_) => Stop::News(self.is_none(id, what)),
+                None => no::ROW.into(),
+            });
+        }
         let whole = match (there, given) {
             (Some(Json::Object(mut there)), Json::Object(given)) => {
                 there.extend(given);

@@ -109,7 +109,7 @@ fn going(board: &Board, since: u64, ops: &[Json]) -> Json {
 /// about: whatever becomes of the rest, the two are by themselves.
 fn with_its_own(board: &Board, ops: &Json) -> Json {
     let (mut ops, nth) = (ops.clone(), board.revision());
-    let row = json!([{ "key": format!("r{nth}") }]);
+    let row = json!([{ "key": format!("r{nth}"), "cells": [] }]);
     let row = json!({ "set": { "node": "free", "to": { "table": { "rows": row } } } });
     let note = note(&format!("free_{nth}"));
     ops.as_array_mut().unwrap().extend([row, note]);
@@ -144,7 +144,7 @@ fn flat() -> impl Strategy<Value = Json> {
         3 => (hold("any"), hold("any")).prop_map(|(from, to)| json!({ "connector": { "from": from, "to": to } })),
         1 => hold("any").prop_map(|about| json!({ "annotation": { "about": about, "text": "x" } })),
         2 => (hold("any"), param()).prop_map(|(about, key)| json!({ "table": {
-            "columns": [{ "key": "c" }], "rows": [{ "key": key, "about": about }, { "key": "z" }] } })),
+            "columns": [{ "key": "c" }], "rows": [{ "key": key, "cells": ["1"], "about": about }, { "key": "z", "cells": [] }] } })),
         3 => (a("model"), param()).prop_map(|(node, param)| json!({ "slider": {
             "label": "s", "moves": { "node": node, "param": param } } })),
         1 => a("any").prop_map(|of| json!({ "inspector": { "of": of } })),

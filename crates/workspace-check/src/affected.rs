@@ -1192,7 +1192,7 @@ mod tests {
                 "consent hosting seed stack",
             ),
             (
-                "seed/entries/local/r/openai/2.1.0/reagent.wasm",
+                "seed/entries/local/r/openai/2.1.1/reagent.wasm",
                 "consent hosting runner seed stack",
             ),
             ("crates/sanctum/src/people.rs", "account consent"),

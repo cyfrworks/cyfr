@@ -113,7 +113,10 @@ pub fn build_body(chat: &Chat) -> Value {
                 "function": {
                     "name": t.name,
                     "description": t.description,
-                    "parameters": t.parameters
+                    "parameters": t.parameters,
+                    // OpenRouter may ask a provider that makes a tool strict
+                    // where nothing is said of it: every member is then required.
+                    "strict": false
                 }
             })
         })
@@ -747,8 +750,8 @@ mod tests {
         assert_eq!(messages[4]["content"][2]["file"]["filename"], "notes.pdf");
 
         let tools = body["tools"].as_array().unwrap();
-        assert_eq!(tools[0]["type"], "function");
-        assert_eq!(tools[0]["function"]["name"], "files.read");
+        let function = json!({"name": "files.read", "description": "read", "parameters": {"type": "object"}, "strict": false});
+        assert_eq!(tools[..], [json!({"type": "function", "function": function})]);
 
         let sent = chat_request("https://gw.example/router", &chat);
         assert_eq!(sent.url, "https://gw.example/router/chat/completions");
