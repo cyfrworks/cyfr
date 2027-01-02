@@ -49,11 +49,8 @@ import uuid
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from driver import VECTORS, Driver  # noqa: E402
 from harness import ROOT, Stack, eventually, expect, owner_of, probe, require_docker  # noqa: E402
-
-with open(os.path.join(ROOT, "contracts", "vectors", "brain_wire.json"), encoding="utf-8") as _vectors:
-    VECTORS = json.load(_vectors)
-EVENTS = VECTORS["events"]
 
 OWNER = owner_of("brain-grok")
 HOME = "mcp_brain-grok"
@@ -69,61 +66,10 @@ FILES = {
 with open(os.path.join(ROOT, "seed", "aqua", "aqua.md"), encoding="utf-8") as _shipped:
     SYSTEM = _shipped.read() * 2
 LATER = "You are its cook now.\n" + SYSTEM + "Check your wording today."
-TIMEOUT_S = 60
 
 
-class Driver:
-    """One run session of the driver, spoken to as the holder speaks to it."""
-
-    def __init__(self, c, key, program=PROGRAM):
-        self.c = c
-        status, opened = c.open(OWNER, program["name"], key=key, argv=[], home_id=HOME)
-        expect(status == 200 and opened["resumed"] is False, "a run session of the brain row opens fresh", opened)
-        self.session = opened["session"]
-        self.after = 0
-        self.pending = []
-        self.lines = []
-
-    def send(self, command):
-        status, answer = self.c.send(OWNER, self.session, [json.dumps(command)])
-        expect(status == 200 and answer["status"] == "running", f"the driver takes {command['t']}", answer)
-
-    def event(self):
-        while not self.pending:
-            lines, self.after, running = self.c.lines_until(OWNER, self.session, lambda got: got, self.after,
-                                                            timeout_s=TIMEOUT_S)
-            expect(running or lines, "the driver still runs", self.session)
-            for line in lines:
-                self.lines.append(line)
-                event = json.loads(line)
-                spec = EVENTS.get(event.get("t"))
-                expect(spec is not None and set(spec["fields"]) <= set(event)
-                       and set(event) <= set(spec["fields"]) | set(spec["optional"]),
-                       "every line the driver writes is an event of the wire, with exactly its members", line)
-                self.pending.append(event)
-        return self.pending.pop(0)
-
-    def expect(self, t, what):
-        event = self.event()
-        expect(event["t"] == t, what, event)
-        return event
-
-    def until_each(self, *types):
-        """The events up to the first moment one of each of `types` has come, in whatever order they come."""
-        got = []
-        while not all(any(e["t"] == t for e in got) for t in types):
-            got.append(self.event())
-        return got
-
-    def until(self, t):
-        got = []
-        while True:
-            got.append(self.event())
-            if got[-1]["t"] == t:
-                return got
-
-    def close(self):
-        self.c.close(OWNER, self.session)
+def open_driver(c, key):
+    return Driver(c, OWNER, HOME, PROGRAM["name"], key)
 
 
 def harnesses(stack):
@@ -182,7 +128,7 @@ def main():
         expect(status == 200, "an owner of the brain row, kept, is synced", synced)
 
         # ————— status and models, with no program running —————
-        d = Driver(c, "brain-lists")
+        d = open_driver(c, "brain-lists")
         hello = d.expect("hello", "the driver's first line is its hello")
         expect(hello["v"] == VECTORS["version"] and hello["driver"] == "cyfr-grok", "hello names the driver", hello)
         d.send({"t": "status", "id": "sts_1"})
@@ -199,7 +145,7 @@ def main():
         d.close()
 
         # ————— a new session —————
-        d = Driver(c, "brain-one")
+        d = open_driver(c, "brain-one")
         first = started(d, config={"model": "grok-4.7", "effort": "low", "access": "full-access"})
         expect(first == {"t": "started", "session": first["session"], "fresh": True, "held": [], "version": "2.0.25"},
                "a new session, holding nothing, naming no account", first)
@@ -214,7 +160,7 @@ def main():
             "its usage counts the cached input once", usage)
 
         # ————— CYFR's tool, in two sessions at once —————
-        b = Driver(c, "brain-beside")
+        b = open_driver(c, "brain-beside")
         second = started(b)["session"]
         work(b, "trn_b")
         asks = [(driver, post(driver, name, "read notes", until="ask")) for driver, name in ((d, "trn_1"), (b, "trn_b"))]
@@ -274,7 +220,7 @@ def main():
         expect(at_end.get("cancelled") is True, "the close cancelled the turn, as the program was told", sorted(at_end))
 
         # ————— a new process goes on with the session —————
-        d = Driver(c, "brain-two")
+        d = open_driver(c, "brain-two")
         again = started(d, session=first, system=LATER)
         expect(again["session"] == first and again["fresh"] is False, "the session goes on", again)
         work(d, "trn_3")
@@ -285,7 +231,7 @@ def main():
         expect("led by []" in said(post(d, "trn_3", "hello")), "they are handed once")
 
         # ————— gone, and forget —————
-        g = Driver(c, "brain-gone")
+        g = open_driver(c, "brain-gone")
         g.expect("hello", "another process says hello")
         g.send({"t": "start", "gen": 7, "session": str(uuid.uuid4()), "config": {}})
         g.expect("gone", "a session that is not there is gone")

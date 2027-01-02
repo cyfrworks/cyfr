@@ -61,12 +61,8 @@ import uuid
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from driver import PACKS, TIMEOUT_S, VECTORS, Driver  # noqa: E402
 from harness import ROOT, Stack, ending, eventually, expect, owner_of, probe, read_output, require_docker  # noqa: E402
-from packs import held  # noqa: E402
-
-with open(os.path.join(ROOT, "contracts", "vectors", "brain_wire.json"), encoding="utf-8") as _vectors:
-    VECTORS = json.load(_vectors)
-EVENTS = VECTORS["events"]
 
 OWNER, OTHER = owner_of("brain-claude-code"), owner_of("brain-claude-other")
 HOME, OTHER_HOME = "mcp_brain-claude-code", "mcp_brain-claude-other"
@@ -86,65 +82,14 @@ FILES = {
 SYSTEM = "You are a crew member of this athanor."
 WORK = "trn_brain_1"
 LISTED = [("default", ["low", "medium", "high"]), ("fake-opus", ["low", "medium", "high", "max"]), ("fake-haiku", [])]
-TIMEOUT_S = 60
-# The person's packs switched on, as the keeper binds them at
-# /run/cyfr/scrolls: one named by its manifest, one by its folder, and one
-# holding no skill.
-PACKS = {
-    "notes/README.md": (b"a pack of no skill\n", False),
-    "pstack/.claude-plugin/plugin.json": (b'{"name": "pstack"}\n', False),
-    "pstack/skills/poteto-mode/SKILL.md": (b"---\nname: poteto-mode\ndescription: be exact\n---\nSay what changed, then stop.\n",
-                                           False),
-    "taste/skills/taste/SKILL.md": (b"Make it plain.\n", False),
-}
 
 
-class Driver:
-    """One run session of the driver, spoken to as the holder speaks to it."""
+class Claude(Driver):
+    """A driver of Claude Code, read past its hello."""
 
     def __init__(self, c, key, packs=None, owner=OWNER, home=HOME, program=PROGRAM["name"]):
-        """Opens a run session of `key`, read past its hello; given `packs`, with those packs held and named, as
-        Opus opens one."""
-        self.c, self.owner = c, owner
-        lifetime, digest = held(c, owner, program, key, home, packs) if packs else (None, None)
-        status, opened = c.open(owner, program, key=key, argv=[], home_id=home, lifetime=lifetime, packs=digest)
-        expect(status == 200 and opened["resumed"] is False, "a run session of the brain row opens fresh", opened)
-        self.session = opened["session"]
-        self.after = 0
-        self.pending = []
-        self.lines = []
+        super().__init__(c, owner, home, program, key, packs)
         self.hello = self.expect("hello", f"{key}: the driver's first line is its hello")
-
-    def send(self, command):
-        status, answer = self.c.send(self.owner, self.session, [json.dumps(command)])
-        expect(status == 200 and answer["status"] == "running", f"the driver takes {command['t']}", answer)
-
-    def event(self):
-        while not self.pending:
-            lines, self.after, running = self.c.lines_until(self.owner, self.session, lambda got: got, self.after,
-                                                            timeout_s=TIMEOUT_S)
-            expect(running or lines, "the driver still runs", self.session)
-            for line in lines:
-                self.lines.append(line)
-                event = json.loads(line)
-                spec = EVENTS.get(event.get("t"))
-                expect(spec is not None and set(spec["fields"]) <= set(event)
-                       and set(event) <= set(spec["fields"]) | set(spec["optional"]),
-                       "every line the driver writes is an event of the wire, with exactly its members", line)
-                self.pending.append(event)
-        return self.pending.pop(0)
-
-    def expect(self, t, what):
-        event = self.event()
-        expect(event["t"] == t, what, event)
-        return event
-
-    def until(self, t):
-        got = []
-        while True:
-            got.append(self.event())
-            if got[-1]["t"] == t:
-                return got
 
     def ask(self, t, **members):
         """The one answer to a command that is not a delivery's."""
@@ -176,9 +121,6 @@ class Driver:
         self.lines += lines
         expect(not running and lines and lines[-1] == ending(why), what, lines)
         return [json.loads(line) for line in lines]
-
-    def close(self):
-        self.c.close(self.owner, self.session)
 
 
 def programs(stack):
@@ -239,7 +181,7 @@ def main():
         for owner, home in ((OWNER, HOME), (OTHER, OTHER_HOME)):
             folder(c, f'mkdir -p "$(dirname {CLAUDE})" && ln -s {FAKE} {CLAUDE}', owner=owner, home=home)
             plant(c, ".npmrc", "registry=http://127.0.0.1:9/\n@anthropic-ai:registry=http://127.0.0.1:9/\n", owner=owner, home=home)
-            d = Driver(c, f"brain-sdk-{home}", owner=owner, home=home)
+            d = Claude(c, f"brain-sdk-{home}", owner=owner, home=home)
             needs = {"program": "outdated", "version": "2.1.353"}
             stands = d.ask("status")
             expect(stands == {"t": "status", "id": "status_1", **needs, "offers": ["update"]}, "without it the program needs an update", stands)
@@ -267,7 +209,7 @@ def main():
         plant(c, SIGN_IN, '{"FAKE-SIGNIN-CANARY":"the sign-in a person made"}')
 
         # ————— a status and a listing —————
-        d = Driver(c, "brain-one")
+        d = Claude(c, "brain-one")
         expect(d.hello["v"] == VECTORS["version"] and d.hello["driver"] == "cyfr-claude-code" and len(d.hello["boot"]) == 32,
                "hello names the wire's version, the driver and a boot of its own", d.hello)
         stands = d.ask("status")
@@ -393,7 +335,7 @@ def main():
                "and the question is answered by nobody")
 
         # ————— the person's packs, loaded by the program as its own —————
-        d = Driver(c, "brain-packs", packs=PACKS)
+        d = Claude(c, "brain-packs", packs=PACKS)
         expect(d.start(system=SYSTEM)["t"] == "started", "a start with the packs answers started")
         _, said = d.turn("stp_skills", "skills")
         expect(said == ["Skills: pstack:poteto-mode, taste:taste."],
@@ -405,7 +347,7 @@ def main():
         d.close()
 
         # ————— a new process resumes the session, under its own settings —————
-        d = Driver(c, "brain-two")
+        d = Claude(c, "brain-two")
         resumed = d.start(session=session, config={"model": "fake-opus"}, system="Changed.", pending=["stp_post_1", "stp_never"])
         expect(resumed == {"t": "started", "session": session, "fresh": False, "held": ["stp_post_1"], "version": "2.1.353"},
                "the resumed session is the same, and held names the post its history holds", resumed)
@@ -417,19 +359,19 @@ def main():
         d.close()
 
         # ————— a start naming an access the driver does not list runs nothing —————
-        d = Driver(c, "brain-unlisted-access")
+        d = Claude(c, "brain-unlisted-access")
         d.send({"t": "start", "gen": 7, "config": {"access": "bypassPermissions"}})
         d.ended("unfit", "a start naming an access the driver does not list ends it, unfit")
 
         # ————— a session the folder does not hold, and one it cannot say —————
-        d = Driver(c, "brain-three")
+        d = Claude(c, "brain-three")
         expect(d.start(session=str(uuid.uuid4())) == {"t": "gone"}, "a resume of a session the folder does not hold is gone")
         other = d.start()["session"]
         d.turn("stp_post_4", "say hello")
         for how, hide, show in (("cannot be listed", "chmod 0 .claude/projects/*", "chmod 700 .claude/projects/*"),
                                 ("is not there", "mv .claude/projects .claude/aside", "mv .claude/aside .claude/projects")):
             folder(c, hide)
-            unlisted = Driver(c, f"brain-unlisted-{how.split()[0]}")
+            unlisted = Claude(c, f"brain-unlisted-{how.split()[0]}")
             unlisted.send({"t": "start", "gen": 5, "session": session, "config": {}})
             unlisted.ended("uncertain", f"a session whose folder {how} is uncertain, never gone")
             refused = d.ask("forget", session=session)
@@ -449,7 +391,7 @@ def main():
         expect(running["t"] == "refused" and "why" not in running, "the running session is not forgotten", running)
 
         # ————— another athanor: its own folder and sign-in —————
-        theirs = Driver(c, "brain-other", owner=OTHER, home=OTHER_HOME)
+        theirs = Claude(c, "brain-other", owner=OTHER, home=OTHER_HOME)
         stands = theirs.ask("status")
         expect(stands["account"] == "signed_out", "the first's sign-in is not the other's", stands)
         expect(theirs.start()["t"] == "started", "the other starts a session of its own beside the first's")
@@ -461,13 +403,13 @@ def main():
         seen += d.lines + theirs.lines
         d.close()
         theirs.close()
-        theirs = Driver(c, "brain-other-two", owner=OTHER, home=OTHER_HOME)
+        theirs = Claude(c, "brain-other-two", owner=OTHER, home=OTHER_HOME)
         expect(theirs.start(session=other) == {"t": "gone"}, "the first's session is not in the other's folder")
         theirs.close()
 
         # ————— no other program runs in Claude Code's place —————
         for name, why in (("nowhere", "unrunnable"), ("another", "unsupported")):
-            d = Driver(c, f"brain-{name}", program=name)
+            d = Claude(c, f"brain-{name}", program=name)
             expect(d.ask("models")["t"] == "refused", f"{WRONG[name]} lists nothing")
             d.send({"t": "start", "gen": 1, "config": {}})
             d.ended(why, f"{WRONG[name]} runs nothing")
@@ -475,7 +417,7 @@ def main():
 
         # ————— a command the wire refuses ends the driver —————
         for i, refused in enumerate(r for r in VECTORS["refuse"] if r["from"] == "holder"):
-            r = Driver(c, f"brain-refused-{i}")
+            r = Claude(c, f"brain-refused-{i}")
             status, answer = c.send(OWNER, r.session, [refused["line"]])
             expect(status == 200, f"the line is written: {refused['name']}", answer)
             lines, _after, running = c.lines_until(OWNER, r.session, lambda got: False, r.after, timeout_s=TIMEOUT_S)
