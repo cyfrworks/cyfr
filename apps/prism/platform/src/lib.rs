@@ -155,6 +155,12 @@ pub fn copy(text: &str) -> io::Result<()> {
     system::copy(text)
 }
 
+/// Has the file at `to` opened by the access list of the one at `from`, where that has one.
+#[cfg(unix)]
+pub fn keeps_list(from: &Path, to: &Path) -> io::Result<()> {
+    system::keeps_list(from, to)
+}
+
 /// Marks the file at `path` as one that came from elsewhere, so that the
 /// system asks its person before it is run. Linux has no such mark.
 #[cfg(not(target_os = "linux"))]

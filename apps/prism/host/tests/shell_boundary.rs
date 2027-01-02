@@ -344,7 +344,7 @@ fn each_crate_is_built_of_what_was_reviewed() {
                 "cbc +block-padding +zeroize",
                 "crypto-bigint",
                 "hkdf",
-                "rustix +process +std",
+                "rustix +fs +process +std",
                 "sha2",
                 "zbus +blocking-api +tokio",
             ],
