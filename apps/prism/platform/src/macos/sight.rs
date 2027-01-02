@@ -10,6 +10,8 @@ use std::ffi::c_void;
 unsafe extern "C" {
     safe fn prism_window_hide(window: usize);
     safe fn prism_window_hide_no_more();
+    safe fn prism_program_hears_of_the_dock();
+    safe fn prism_window_in_dock(window: usize) -> u8;
     safe fn prism_program_comes_forward();
 }
 
@@ -22,6 +24,32 @@ pub fn hides(window: *const c_void) {
 /// It is to be seen again, whether it is out of sight by now or on its way.
 pub fn hides_no_more() {
     prism_window_hide_no_more();
+}
+
+/// How a window stands with the Dock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InDock {
+    No,
+    /// It is there, or on its way there.
+    Yes,
+    /// It is on its way back.
+    Leaves,
+}
+
+/// Has `in_dock` know of each window from now. It is called on the main thread, before
+/// there is one.
+pub fn hears_of_the_dock() {
+    prism_program_hears_of_the_dock();
+}
+
+/// How the program's own `window` stands with the Dock. It is called on the main
+/// thread.
+pub fn in_dock(window: *const c_void) -> InDock {
+    match prism_window_in_dock(window.addr()) {
+        0 => InDock::No,
+        1 => InDock::Yes,
+        _ => InDock::Leaves,
+    }
 }
 
 /// Has the program be the one in front, as its person presses for it. It is called

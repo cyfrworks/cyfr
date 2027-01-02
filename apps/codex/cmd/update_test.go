@@ -494,7 +494,7 @@ func TestARefusedUpdateAfterTheProgramStepSaysCyfrItselfChanged(t *testing.T) {
 		says    string
 	}{
 		"another schema": {string(shippedCompose(t)), map[string]string{"schema.out": "booting\nCYFR_SCHEMA=" + schemaOther + "\n"}, false,
-			"A database cannot be moved from one to the other, so nothing was stopped, and nothing else was changed" + replaced + ".\n"},
+			"Release 0.9.0 cannot use your CYFR's database, so nothing was stopped, and nothing else was changed" + replaced + ".\n"},
 		"a newer release":  {newer, nil, false, "never takes CYFR back to an older release"},
 		"no bundled stack": {"services:\n  web:\n    image: nginx\n", nil, false, "so it is not one that cyfr update can update; nothing else was changed" + replaced + ".\n"},
 		"a step before the stop": {string(shippedCompose(t)), map[string]string{"config.out": "not json"}, true,
@@ -1580,18 +1580,20 @@ func (s *updateScenario) nothingRan() {
 // the release the home is on, that the release's compose file replaces
 // its own, each managed image line that changes and where the release
 // notes are; then it asks.
-// No, or no answer, changes nothing and says so, as no failure; with no
+// No, or no answer, changes nothing and says so, as no failure, the latter on a
+// line of its own; with no
 // terminal and no --yes the change is shown and not made; yes makes it.
 func TestUpdateShowsTheChangeAndAsks(t *testing.T) {
 	compose := strings.ReplaceAll(string(shippedCompose(t)), "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:0.8.0@"+digestOld)
 	for name, c := range map[string]struct {
 		terminal bool
 		answer   string
+		ends     string
 		says     string
 	}{
-		"no":          {true, "no\n", ""},
-		"no answer":   {true, "", ""},
-		"no terminal": {false, "yes\n", "Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes to update without asking"},
+		"no":          {true, "no\n", "", ""},
+		"no answer":   {true, "", "\n", ""},
+		"no terminal": {false, "yes\n", "", "Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes to update without asking"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newUpdateScenario(t, []byte(compose), nil)
@@ -1599,7 +1601,7 @@ func TestUpdateShowsTheChangeAndAsks(t *testing.T) {
 			var out bytes.Buffer
 			err := runHomeUpdate(context.Background(), &out, &out, updateOptions{})
 			switch {
-			case c.says == "" && (err != nil || !strings.HasSuffix(out.String(), "Update your CYFR? (yes/no) [no]: Nothing changed. Run 'cyfr update' again when you want this release.\n")):
+			case c.says == "" && (err != nil || !strings.HasSuffix(out.String(), "Update your CYFR? (yes/no) [no]: "+c.ends+"Nothing changed. Run 'cyfr update' again when you want this release.\n")):
 				t.Fatalf("a declined update answered %v:\n%s", err, out.String())
 			case c.says != "" && (err == nil || err.Error() != c.says):
 				t.Fatalf("the update answered %v, want %q:\n%s", err, c.says, out.String())
@@ -1648,7 +1650,7 @@ func TestTheSchemaReadsRefusalSaysNoValueOfEnv(t *testing.T) {
 	}
 	var out bytes.Buffer
 	err := runHomeUpdate(context.Background(), &out, &out, updateOptions{yes: true})
-	if err == nil || !strings.HasPrefix(err.Error(), "cyfr update could not read which layout") {
+	if err == nil || !strings.HasPrefix(err.Error(), "cyfr update could not tell whether release 0.9.0 can use your CYFR's database (") {
 		t.Fatalf("the update answered %v", err)
 	}
 	if strings.Contains(err.Error(), keyBase) || strings.Contains(out.String(), keyBase) {
@@ -1796,16 +1798,16 @@ func TestUpdateQuestionEndsOnAnInterrupt(t *testing.T) {
 // stopped, snapshotted or written.
 func TestUpdateRefusesAnotherSchemaBeforeAnythingStops(t *testing.T) {
 	unreadable := func(reason string) string {
-		return "cyfr update could not read which layout your CYFR's database has (" + reason + "), and release 0.9.0 runs only on its own; nothing was stopped or changed. Fix the cause and run 'cyfr update' again"
+		return "cyfr update could not tell whether release 0.9.0 can use your CYFR's database (" + reason + "); nothing was stopped or changed. Fix the cause and run 'cyfr update' again"
 	}
 	for name, c := range map[string]struct{ out, exit, want string }{
 		"another schema": {"booting\nCYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.8.0\n", "0",
-			"Your CYFR's database has the layout a0a0a0a0a0a0…, and release 0.9.0 runs only on one with the layout 5e5e5e5e5e5e…. A database cannot be moved from one to the other, so nothing was stopped or changed.\nYour CYFR works as it did. To keep it, put its own cyfr command back: run 'cyfr update --version 0.8.0'.\n" + filesFirst + "To start over on release 0.9.0, keeping nothing of this CYFR: run 'cyfr uninstall', delete CYFR's folder by hand (with sudo, because CYFR's containers own data/), remove the volumes it names, then install release 0.9.0 with: curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | CYFR_VERSION=0.9.0 sh"},
+			otherSchemaBuilt + ".\n" + startsOver},
 		"another schema, its release unread": {"CYFR_SCHEMA=" + schemaOther + "\n", "0",
-			"Your CYFR's database has the layout a0a0a0a0a0a0…, and release 0.9.0 runs only on one with the layout 5e5e5e5e5e5e…. A database cannot be moved from one to the other, so nothing was stopped or changed.\nYour CYFR works as it did. To keep it, put its own cyfr command back: run 'cyfr update --version <its release>'.\n" + filesFirst + "To start over on release 0.9.0, keeping nothing of this CYFR: run 'cyfr uninstall', delete CYFR's folder by hand (with sudo, because CYFR's containers own data/), remove the volumes it names, then install release 0.9.0 with: curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | CYFR_VERSION=0.9.0 sh"},
+			strings.ReplaceAll(strings.Replace(otherSchemaBuilt, "stay on release 0.8.0", "stay as it is", 1), "0.8.0", "<its release>") + ".\n" + startsOver},
 		"no answer":         {"booting\n", "0", unreadable("0 lines begin with CYFR_SCHEMA=, instead of one")},
 		"two answers":       {"CYFR_SCHEMA=" + schemaRelease + "\nCYFR_SCHEMA=" + schemaRelease + "\n", "0", unreadable("2 lines begin with CYFR_SCHEMA=, instead of one")},
-		"not a fingerprint": {"CYFR_SCHEMA=sha256:" + schemaRelease + "\n", "0", unreadable(`the answer "sha256:` + schemaRelease + `" is no fingerprint of a database layout`)},
+		"not a fingerprint": {"CYFR_SCHEMA=sha256:" + schemaRelease + "\n", "0", unreadable(`the answer "sha256:` + schemaRelease + `" is not a database schema fingerprint`)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
@@ -1830,7 +1832,7 @@ func TestUpdateRefusesAnotherSchemaBeforeAnythingStops(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.answer("schema.exit", "1")
 	out, err := s.run(context.Background())
-	if err == nil || !strings.HasPrefix(err.Error(), "cyfr update could not read which layout your CYFR's database has (") || !strings.HasSuffix(err.Error(), "), and release 0.9.0 runs only on its own; nothing was stopped or changed. Fix the cause and run 'cyfr update' again") {
+	if err == nil || !strings.HasPrefix(err.Error(), "cyfr update could not tell whether release 0.9.0 can use your CYFR's database (") || !strings.HasSuffix(err.Error(), "); nothing was stopped or changed. Fix the cause and run 'cyfr update' again") {
 		t.Fatalf("a failed read answered %v\n%s", err, out)
 	}
 	if s.hasCall("pull ") {
@@ -1855,7 +1857,7 @@ func TestUpdateReadsTheSchemaOfAStoppedCyfrOffline(t *testing.T) {
 	s := stopped(t)
 	s.answer("schema.out", "CYFR_SCHEMA="+schemaOther+"\n")
 	out, err := s.run(context.Background())
-	if err == nil || !strings.HasPrefix(err.Error(), "Your CYFR's database has the layout a0a0a0a0a0a0…, and release 0.9.0 runs only on one with the layout 5e5e5e5e5e5e…") {
+	if err == nil || !strings.HasPrefix(err.Error(), "Release 0.9.0 cannot use your CYFR's database, so nothing was stopped or changed.\n") {
 		t.Fatalf("a stopped cyfr of another schema answered %v\n%s", err, out)
 	}
 	if got, want := s.log(), s.schemaRead(false); !slices.Equal(got, want) {
@@ -1870,7 +1872,7 @@ func TestUpdateReadsTheSchemaOfAStoppedCyfrOffline(t *testing.T) {
 	s = stopped(t)
 	s.answer("schema.err", "Unable to find image 'ghcr.io/cyfrworks/cyfr:0.8.0' locally\n")
 	s.answer("schema.exit", "125")
-	if _, err := s.run(context.Background()); err == nil || !strings.HasPrefix(err.Error(), "cyfr update could not read which layout your CYFR's database has (docker run failed: exit status 125: Unable to find image") {
+	if _, err := s.run(context.Background()); err == nil || !strings.HasPrefix(err.Error(), "cyfr update could not tell whether release 0.9.0 can use your CYFR's database (docker run failed: exit status 125: Unable to find image") {
 		t.Fatalf("a stopped cyfr whose image is missing answered %v", err)
 	}
 	if got, want := s.log(), s.schemaRead(false); !slices.Equal(got, want) {

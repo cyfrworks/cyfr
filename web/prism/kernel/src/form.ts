@@ -93,19 +93,10 @@ export class FormDialog {
       if (stays || this.#leaves) event.preventDefault();
       if (!stays) this.end();
     });
-    trapFocus(this.dialog, () => this.#reached());
+    trapFocus(this.dialog);
   }
 
   readonly #controls = () => [...this.dialog.querySelectorAll<Control>("input, select, textarea, button")];
-
-  /** What Tab goes round: each control that takes a press now, and what opens or closes a part of the page. Nothing of a part that is closed is among them. */
-  #reached(): HTMLElement[] {
-    const inSight = (it: HTMLElement) => {
-      const shut = it.closest("details:not([open])");
-      return !shut || (it.tagName.toLowerCase() === "summary" && it.parentElement === shut);
-    };
-    return [...this.dialog.querySelectorAll<HTMLElement>("input, select, textarea, button, summary")].filter((it) => !(it as Control).disabled && inSight(it));
-  }
 
   /**
    * Whether what stands there is a word of the kernel's that only just came: one with nothing to send, within the

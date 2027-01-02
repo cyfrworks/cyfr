@@ -70,6 +70,16 @@ pub(super) mod program {
             });
         table
             .operation::<
+                ::opus::ops::ProgramInput,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.input(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::opus::ops::ProgramInspect,
             >({
                 let owner = owner.clone();
@@ -193,6 +203,7 @@ pub(super) mod program {
         held.operation::<::opus::ops::ProgramEmpty>().await;
         held.operation::<::opus::ops::ProgramErrors>().await;
         held.operation::<::opus::ops::ProgramFolder>().await;
+        held.operation::<::opus::ops::ProgramInput>().await;
         held.operation::<::opus::ops::ProgramInspect>().await;
         held.operation::<::opus::ops::ProgramInstall>().await;
         held.operation::<::opus::ops::ProgramList>().await;

@@ -1,82 +1,52 @@
-name: The proof on Windows 11, with what was made already
-permissions:
-  contents: read
-  actions: read
-concurrency:
-  group: ${{ github.ref }}
-  cancel-in-progress: true
-env:
-  CARGO_INCREMENTAL: 0
-  KEPT_DAYS: 1
+name: The menu that hears the mouse, tried
+on: { push: { branches: ["try/na-proof-win*"] } }
+permissions: { contents: read }
+concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
+defaults: { run: { shell: bash } }
 jobs:
-  windows-proof:
-    name: The installer, proved on Windows (${{ matrix.architecture }}, ${{ matrix.n }})
-    runs-on: ${{ matrix.machine }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        architecture:
-        - arm64
-        - x64
-        machine:
-        - windows-11-arm
-        n:
-        - 1
-        - 2
-    defaults:
-      run:
-        shell: bash
+  documents:
+    runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - name: Set up Node
-      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      with:
-        node-version: 26
-        package-manager-cache: false
-    - name: Set out the package
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        path: package
-        run-id: '53181949412'
-        github-token: ${{ github.token }}
-        name: cyfr-windows-${{ matrix.architecture }}-test
-    - name: Set out the two that were made for the proof
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: beside-windows-${{ matrix.architecture }}-test
-        path: beside
-        run-id: '53181949412'
-        github-token: ${{ github.token }}
-    - name: Set out the homes
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: homes-${{ matrix.machine == 'windows-11-arm' && 'arm64' || 'amd64' }}
-        path: homes
-        run-id: '53181949412'
-        github-token: ${{ github.token }}
-    - name: Set up what the proof is driven by
-      run: 'set -euo pipefail
-
-        npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
-
-        tests/prism-app-proof/machine/emulator.sh
-
-        '
-    - name: Test it as its person uses it
-      env:
-        PROOF_MACHINE: homes/machine
-      run: node tests/prism-app-proof/proof.mjs package/*.exe beside pictures
-    - name: Set the pictures aside
-      if: always()
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-      with:
-        name: pictures-windows-${{ matrix.architecture }}-${{ matrix.n }}
-        path: pictures
-        retention-days: ${{ env.KEPT_DAYS }}
-'on':
-  push:
-    branches:
-    - try/na-proof-win*
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 26 }
+      - run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund && npm run build --prefix web/prism
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
+  wall:
+    needs: documents
+    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], part: [1, 2] } }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 45
+    steps:
+      - if: matrix.on == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          $wsl = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
+          New-Item -Path $wsl -Force | Out-Null
+          Set-ItemProperty -Path $wsl -Name Debugger -Value 'none.exe'
+          Stop-Process -Name WWAHost, StartMenuExperienceHost, wsl, OneDrive -Force -ErrorAction SilentlyContinue
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: native-documents, path: web/prism }
+      - if: runner.os == 'Linux'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 26 }
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q; sudo apt-get install -y -q $(grep -v '^#' apps/prism/webview-packages.txt)
+          sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
+          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+      - run: |
+          set +e; set +o pipefail
+          M=apps/prism/Cargo.toml; A="what CYFR asks takes nothing from who goes elsewhere while it is made"; Q="what waits comes by a press on an application that was made behind"; E="what CYFR asks by itself waits while they are elsewhere"
+          cargo test --manifest-path $M --locked -p prism --test wall --no-run --message-format json 2>err >json; grep -A9 "^error" err | head -60
+          B=$(jq -r 'select(.target.name? == "wall") | .executable // empty' json | tr '\\' / | tail -1); echo "$B"
+          cd apps/prism/shell
+          HANDONLY=1 "$B" >/dev/null 2>&1; T="each press has CYFR's menu come, wherever the one before was let go"; ok=0; bad=0
+          for n in $(seq 1 80); do
+            if PRISM_WALL_TRY="$T" "$B" >/dev/null 2>err; then ok=$((ok+1)); else bad=$((bad+1)); echo "== RED $n"; tr -d '\000\r' <err | grep -a -E "NOTE|did not" | sed 's/^/== t: /'; fi
+          done
+          echo "== $ok green, $bad red"

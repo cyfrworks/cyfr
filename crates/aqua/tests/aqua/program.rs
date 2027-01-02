@@ -550,7 +550,10 @@ async fn a_program_that_cannot_answer_says_whether_it_is_to_be_installed_or_sign
         let thread = home.say("k1", "Hello.").await;
         home.carry().await;
         assert_eq!(last(&home, thread).await, "Failed", "{how} {is}");
-        assert_eq!(unanswered(&home, thread).await, Some(why), "{how} {is}");
+        let turn = last_change(&home, thread).await;
+        assert_eq!(turn.why, Some(why), "{how} {is}");
+        // The home knows no more of it than the reason says.
+        assert_eq!(turn.says, None, "{how} {is}");
     }
 }
 
@@ -570,6 +573,18 @@ async fn a_program_that_does_not_start_says_what_would_have_it_start() {
         assert_eq!(why, Some(Unanswered::ProgramNotReady), "{ends}");
         assert!(program.heard("post").is_empty());
     }
+
+    // What no reason names is told in the home's own sentence for it.
+    let ending = |told: &Value| {
+        (told["t"] == "start").then(|| vec![json!({ "t": "ending", "why": "unsupported" })])
+    };
+    let (home, _, _service) = thinking(ending).await;
+    let thread = home.say("k1", "Hello.").await;
+    home.carry().await;
+    let turn = last_change(&home, thread).await;
+    assert_eq!(turn.why, Some(Unanswered::ProgramFailed));
+    let says = "The program can't be used the way it is installed.";
+    assert_eq!(turn.says.as_deref(), Some(says));
 
     let (home, _, service) = thinking(|_| None).await;
     service.refuses(Operation::Open, Code::HomeOverCap);
@@ -702,7 +717,10 @@ async fn a_program_is_told_what_waits_and_goes_on_with_its_session_for_what_is_a
         panic!("{before:?}")
     };
     assert!(waits.starts_with("CYFR said:"), "{waits}");
-    assert!(waits.ends_with(r#"{"asked":"What do I know?"}"#), "{waits}");
+    assert!(
+        waits.ends_with(r#"{"asked":["What do I know?"],"waits":["Notes"]}"#),
+        "{waits}"
+    );
 
     says_yes(&home).await;
     home.carry().await;
@@ -1080,7 +1098,7 @@ async fn what_her_stop_held_back_is_told_to_a_program_that_spoke_after_it() {
     home.tool_says(&asked_on(card()), ScopeSet::new());
     fires(&home, schedule, 1).await;
     home.carry().await;
-    assert_eq!(last(&home, thread).await, "Waiting");
+    assert_eq!(last(&home, thread).await, "Paused");
 
     let says = |key: &'static str, body: &'static str| {
         let said = json!({ "body": body, "thread": thread });
@@ -1843,7 +1861,7 @@ async fn a_turn_goes_on_with_no_session_whose_name_was_given_away_while_it_waite
     home.tool_says(&asked_on(card()), ScopeSet::new());
     fires(&home, schedule, 1).await;
     home.carry().await;
-    assert_eq!(last(&home, thread).await, "Waiting");
+    assert_eq!(last(&home, thread).await, "Paused");
 
     is_slow.store(true, Ordering::Relaxed);
     says_yes(&home).await;
@@ -1887,7 +1905,7 @@ async fn a_program_is_told_what_another_said_whose_session_is_called_the_same() 
     home.tool_says(&asked_on(card()), ScopeSet::new());
     fires(&home, schedule, 1).await;
     home.carry().await;
-    assert_eq!(last(&home, thread).await, "Waiting");
+    assert_eq!(last(&home, thread).await, "Paused");
 
     thinks_with(&home, "second", "c2").await;
     asks_in(&home, thread, "Hello.").await;
@@ -1949,7 +1967,7 @@ async fn a_turn_that_goes_on_from_a_card_has_read_what_its_session_heard_meanwhi
     home.tool_says(&asked_on(card()), ScopeSet::new());
     fires(&home, schedule, 1).await;
     home.carry().await;
-    assert_eq!(last(&home, thread).await, "Waiting");
+    assert_eq!(last(&home, thread).await, "Paused");
     let waits = *turns_of(&home, thread).await.last().unwrap();
     has_read(&home, waits, &[]).await;
 
@@ -1992,4 +2010,156 @@ async fn a_turn_that_goes_on_from_a_card_goes_on_with_no_session_that_was_said_t
         Value::Null
     );
     has_read(&home, waits, &[]).await;
+}
+
+/// A program that ends its turn without a word is said to have failed, and not
+/// that a model said nothing: its person is led to their programs.
+#[tokio::test]
+async fn a_program_that_says_nothing_is_told_of_as_a_program() {
+    let rests = |told: &Value| {
+        (told["t"] == "post").then(|| {
+            vec![
+                json!({ "t": "accepted", "id": told["id"] }),
+                json!({ "t": "idle", "answered": [told["id"]], "stop": "end_turn" }),
+            ]
+        })
+    };
+    let (home, _, _service) = thinking(rests).await;
+    let thread = home.say("k1", "Hello.").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Failed");
+    let why = unanswered(&home, thread).await;
+    assert_eq!(why, Some(Unanswered::ProgramFailed));
+}
+
+/// More is asked while a program answers than it is told at once. It is told all
+/// of it, in as many turns as that takes, and none is answered that it was not
+/// told.
+#[tokio::test]
+async fn a_program_is_told_all_that_was_asked_while_it_was_at_work() {
+    let (home, program, _service) = thinking(|_| None).await;
+    let thread = home.say("k0", "Begin.").await;
+    for part in 1..=10 {
+        let body = format!("Pending {part}: {}", "a".repeat(29_980));
+        assert_eq!(home.say(&format!("k{part}"), &body).await, thread);
+    }
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    let posts = program.heard("post");
+    // Which of them each turn answers: each once, and in their order.
+    let asked = posts.iter().flat_map(|post| {
+        let told = [texts(&post["context"]), texts(&post["content"])].concat();
+        let parts = told.into_iter().filter_map(|said| {
+            let (_, rest) = said.split_once("Pending ")?;
+            rest.split_once(':')?.0.parse::<u32>().ok()
+        });
+        parts.collect::<Vec<_>>()
+    });
+    assert_eq!(asked.collect::<Vec<_>>(), (1..=10).collect::<Vec<_>>());
+    assert_eq!(posts.len(), 3);
+}
+
+/// A program is told the newest of what was said where it is asked beside,
+/// whatever long messages come before that, and that there was more.
+#[tokio::test]
+async fn a_program_is_told_the_newest_of_a_thread_it_is_asked_beside() {
+    let (home, program, _service) = thinking(|_| None).await;
+    testing::resident(&home.sanctum, me()).await;
+    let thread = testing::people().thread;
+    testing::sits(&home.sanctum, thread, &[me()]).await;
+    let long = "Notes from the meeting. ".repeat(1_200);
+    let mut said: Vec<_> = (0..10).map(|part| format!("Part {part}. {long}")).collect();
+    said.push("Tuesday at three.".to_owned());
+    for (at, body) in said.iter().enumerate() {
+        let says = json!({ "thread": thread, "body": body });
+        home.send(&person(me()), &format!("k{at}"), says)
+            .await
+            .unwrap();
+    }
+    let aside = json!({ "thread": thread, "aside": true, "body": "When did we agree to meet?" });
+    home.send(&person(me()), "aside", aside).await.unwrap();
+    home.carry().await;
+    let posts = program.heard("post");
+    let [post] = &posts[..] else {
+        panic!("{} posts", posts.len())
+    };
+    assert_eq!(texts(&post["content"]), ["When did we agree to meet?"]);
+    let context = texts(&post["context"]);
+    let [beside] = &context[..] else {
+        panic!("{} blocks", context.len())
+    };
+    assert!(beside.ends_with(r#""said":"Tuesday at three."}"#));
+    assert!(beside.contains("Part 9.") && !beside.contains("Part 0."));
+    assert!(beside.contains("Not all of its latest messages are here"));
+}
+
+/// A turn of hers waits at a card as she says something and stops it before her
+/// program is told. That turn goes on by her yes, which tells the program what
+/// came of its call and nothing else: what she had said is still to be told, and
+/// is with what she says next.
+#[tokio::test]
+async fn what_a_program_was_not_told_is_told_it_though_an_older_turn_went_on_since() {
+    use super::assistant::{asked_on, fires, hears, schedule, workspace};
+    let (home, program, _service) = thinking(listens()).await;
+    testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(&home).await;
+    let schedule = schedule(&home, thread, "What do I know?").await;
+    home.tool_says(&asked_on(card()), ScopeSet::new());
+    fires(&home, schedule, 1).await;
+    home.carry().await;
+    let held_back = "It is about tennis.";
+    let says = json!({ "body": held_back, "thread": thread });
+    home.send(&person(me()), "k1", says).await.unwrap();
+    let work = home.begun().expect("the next turn begins");
+    home.stop(me(), thread).await.unwrap();
+    drop(work);
+    assert_eq!(program.heard("post").len(), 1);
+
+    home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
+    testing::settle(&home.sanctum, me(), card(), true).await;
+    hears(&home, "aqua.card").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    asks_in(&home, thread, "And what else?").await;
+    asks_in(&home, thread, "Is that all?").await;
+    let posts = program.heard("post");
+    let told = |nth: usize| {
+        texts(&posts[nth]["context"])
+            .join("\n")
+            .matches(held_back)
+            .count()
+    };
+    assert_eq!((posts.len(), [told(1), told(2), told(3)]), (4, [0, 1, 0]));
+}
+
+/// More was held back by her stop than her program is told at once. It is told
+/// the newest of that with what she says next, and the rest with what she says
+/// after: each once.
+#[tokio::test]
+async fn what_was_too_much_to_be_told_at_once_is_told_next() {
+    let (home, program, _service) = thinking(|_| None).await;
+    let thread = home.say("k0", "Begin.").await;
+    home.carry().await;
+    for part in 1..=10 {
+        let body = format!("Part {part}: {}", "a".repeat(29_980));
+        home.say(&format!("k{part}"), &body).await;
+    }
+    let work = home.begun().expect("the first of them is answered");
+    home.stop(me(), thread).await.unwrap();
+    drop(work);
+    for body in ["And now?", "And then?", "And after that?"] {
+        asks_in(&home, thread, body).await;
+    }
+    let posts = program.heard("post");
+    let parts = |nth: usize| {
+        let told = texts(&posts[nth]["context"]).join("\n");
+        let parts = (1..=10).filter(|part| told.contains(&format!("Part {part}:")));
+        (
+            parts.collect::<Vec<u32>>(),
+            told.contains("is left out here"),
+        )
+    };
+    assert_eq!(parts(1), ((3..=10).collect(), true));
+    assert_eq!(parts(2), (vec![1, 2], false));
+    assert_eq!(parts(3), (vec![], false));
 }

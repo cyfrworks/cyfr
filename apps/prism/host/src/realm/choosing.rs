@@ -68,7 +68,7 @@ impl Homes {
         let key = key.filter(|_| is_private_host(shown.host()));
         let end = key.and_then(|key| key.get(key.len().checked_sub(4)?..));
         let apart = match end {
-            Some(end) => format!("private link …{end}"),
+            Some(end) => format!("{end}, by private link"),
             None => {
                 let (_, address) = shown.as_str().split_once("://").unwrap_or_default();
                 address.to_owned()

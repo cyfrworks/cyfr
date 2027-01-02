@@ -17,6 +17,8 @@ mod bare;
 #[cfg(target_os = "linux")]
 #[path = "toolservers/live.rs"]
 mod live;
+#[path = "toolservers/orders.rs"]
+mod orders;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
@@ -290,6 +292,11 @@ impl Home {
     /// `result`.
     fn answers(&self, result: Value) {
         let id = self.asked.fetch_add(1, Ordering::Relaxed) + 1;
+        self.returns(id, &result);
+    }
+
+    /// The same of the one that has the number `id`.
+    fn returns(&self, id: u64, result: &Value) {
         let body = json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string();
         self.responds(
             200,

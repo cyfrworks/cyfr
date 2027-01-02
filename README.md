@@ -15,7 +15,7 @@ CYFR is a workspace for working with AI, on a machine of your own. You talk ther
   <img src="https://img.shields.io/badge/status-alpha-orange" alt="Status: alpha" />
 </p>
 
-CYFR works end to end and is tested hard, but it is still in alpha. Between releases a change of the database can mean starting over with a new one, behaviour changes without a compatibility layer, and there is no support promise. Read the release notes before you update.
+CYFR works end to end and is tested hard, but it is still in alpha. A newer release may not be able to use your CYFR's database: you then stay on the release you have, or start over and lose everything in your CYFR, including invited members' private threads and files. Behaviour changes without a compatibility layer, and there is no support promise. Read the release notes before you update.
 
 ## Prompts aren't permissions
 
@@ -79,12 +79,13 @@ On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker if it is missing an
 
 ### 3. Set up its first administrator
 
-`cyfr up` ends on a **setup link**. At a terminal it prints two, for the same thing, unless the private link is off:
+`cyfr up` ends on a **setup link**. It prints your chosen way first, and below it the other ways to use it:
 
-- **For the [CYFR app](#the-cyfr-app), on any computer.** It begins with `cyfr://`. Sign in to the app, and paste it under **Add a CYFR**. It works from anywhere, so it is good for an hour.
-- **For a browser on the computer CYFR runs on.** It begins with `http://localhost:4000/setup#`. Open it there and press **Set up this CYFR**. It is good until it is used.
+- **In a browser at your address,** if you chose one. It begins with that address, such as `https://cyfr.example.com/setup#`. Open it once that address works, and press **Set up this CYFR**.
+- **In the [CYFR app](#the-cyfr-app), on any computer,** unless the private link is off. It begins with `cyfr://`. Sign in to the app, and paste it under **Add a CYFR**. It works from anywhere, so it is good for an hour.
+- **In a browser on the computer CYFR runs on.** It begins with `http://localhost:4000/setup#`. Open it there and press **Set up this CYFR**.
 
-Either one is a key: the first person to use it becomes the administrator of this CYFR. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR, signed in as its administrator.
+All of them use the same one-time key: the first person to use any of them becomes the administrator of this CYFR. Until then, nobody can sign in without the setup link. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code on paper, apart from your computer and not in its bag. It is the way back if you lose your passkeys, and anyone who has it can open your account. Then you are back in your CYFR, signed in as its administrator.
 
 The link is shown once and kept nowhere. If you lost it, make a new one:
 
@@ -102,25 +103,24 @@ ssh -L 4000:127.0.0.1:4000 you@your-server
 
 Run that on your own computer, leave it open, and open the link in your browser there. With the private link you need none of this.
 
-If you chose an address for a browser, `cyfr up` prints the setup link at it too, for once that address answers.
-
 ### 4. Give Aqua a model
 
 CYFR does not bundle a free model; Aqua calls a model provider or coding program of your choice:
 
 - **OpenAI (`r:local.openai`, paid):** billed per token by OpenAI through your API key for `api.openai.com`.
 - **OpenRouter (`r:local.openrouter`, paid and free-tier models):** one API key for the models of many providers, [free ones](https://openrouter.ai/docs/guides/routing/model-variants/free) among them, within OpenRouter's limits and terms.
-- **A coding program you already have a subscription or account for:** add it under **Automation → Programs**, as [Programs](#programs) says. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add a crew member**) set **Model or program** to **A program of yours** and choose it under **For a program: its name**.
+- **A coding program you already have a subscription or account for:** Claude Code, OpenAI Codex, Antigravity, OpenCode or Grok Build. CYFR installs it, and you sign in to it with your own plan.
 
-Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs your API key for it:
+**Settings → Your Aqua** leads you in two steps until your Aqua has something to answer with:
 
-1. In **Settings → Credentials**, press **Add a credential**.
-2. Give it a name, choose **API key**, paste the key, and name the host it may be sent to: `api.openai.com`.
-3. CYFR asks you to sign for it: in a browser with your passkey, and you come back to the same tab; in the app as you unlock your computer.
+1. **Connect a program or a key.** One is enough. Press **Set up** beside a program: you sign once to add it, CYFR installs it, and you sign in on its maker's own page. Or press **Add key** beside a service: give the key a name, choose **API key**, paste it, and name the host it may be sent to, `api.openai.com` or `openrouter.ai`. For another service that works like OpenAI's, read on below first.
+2. **Choose what your Aqua uses:** what you connected, and which of its models.
 
-Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. With **Always allow** you are not asked again for that use.
+CYFR asks you to sign for what you add: in a browser with your passkey, and you come back to the same page; in the app as you unlock your computer.
 
-**With OpenRouter instead,** make an account there and add its API key in **Settings → Credentials**, for `openrouter.ai`. In **Settings → Your Aqua**, press **Change** on your Aqua or **Add a crew member**, set **Model or program** to **A model**, choose `r:local.openrouter` under **For a model: its reagent**, and type the model's full ID under **Which model**. [OpenRouter's free models](https://openrouter.ai/models?max_price=0) end in `:free`.
+The word at the top of that page then says **Ready**, and **Ask Aqua** takes you to **Today**. With a key, a card asks the first time whether it may be used. With **Always allow** you are not asked again for that use. A program that can't tell whether it is signed in says **Sign-in unconfirmed**: your Aqua's first answer shows it.
+
+**With an OpenRouter key,** type the model's full ID under **Model**. [OpenRouter's free models](https://openrouter.ai/models?max_price=0) end in `:free`.
 
 **With a service that works like OpenAI's,** open **Entries**, press **Details** beside `r:local.openai`, then **Change its defaults**, and set `base_url` to its `https` address, without a port, like `{"base_url": "https://models.example.com"}`. The reagent adds `/v1/responses` and `/v1/models` to it. Your key has to be for that address. The change applies to everything that uses that reagent.
 
@@ -227,6 +227,8 @@ The name of your CYFR is at the top left. Press it to go to another of your CYFR
 
 When it starts, the app tells you if there is a newer release. Press **Update**. On macOS and Windows it restarts as the new one. On Linux it checks the new package and shows the command that installs it. Run that, then quit CYFR and open it again.
 
+On a Mac, CYFR updates itself if you put it in **Applications** yourself, or in a folder of your own. Anywhere else, it says so and what to do instead, and changes nothing.
+
 If you pressed **Not now**, or the release came while the app was open, press the name of your CYFR at the top left and choose **Update to \<version\>…**.
 
 Keep the app and your CYFR at the same release. If it cannot open your CYFR, it says which one to update.
@@ -261,7 +263,7 @@ It sends no usage data and no crash reports, and it does not start with your com
 
 - **What stays after a removal** is what the app keeps for you, as in the table above, unless you tick **Delete the application data** on Windows. So does its cache, on a Mac in `~/Library/Caches/works.cyfr.prism` and on Linux in `~/.cache/works.cyfr.prism`. To delete all of it, delete these folders too, and remove the computer from [your devices](https://cyfr.run/account/devices).
 - **Giving the computer away?** First press **Sign out of this app** in **Settings → Security**. On the page that comes, press **Remove this account**. That deletes the app's key and the list of your CYFRs from it. Your passkey stays, in the browser or in the system. Sign the computer out of the Google or Apple account or the password manager that keeps it, or delete it there if it is only on this computer. Then remove the app, and remove the computer from [your devices](https://cyfr.run/account/devices).
-- **A lost or stolen computer:** [remove it](#if-a-computer-is-lost-or-stolen).
+- **A computer that is lost, or that somebody else had:** [what to do](#if-a-computer-is-lost-or-stolen).
 - **The screen lockers `swaylock` and `hyprlock`** do not tell the app that the screen is locked: changes can be approved behind them.
 
 ## Using CYFR
@@ -280,12 +282,12 @@ Open CYFR's address in a browser, or open it in the app. Your threads and the pa
 **Pages**
 
 - **Entries** holds your reagents and scrolls. You can look one up, choose the version you use or switch it off, get one from a registry, or write and build your own. You can also see and run a reagent's functions there, and read each file of a scroll.
-- **Automation** shows every run and what it returned. Below it are schedules, feeds, webhooks and programs. A schedule starts a reagent, or writes your Aqua a note: in one thread, or in that day's **Today**.
+- **Automation** shows every run and what it returned. Below it are schedules, feeds and webhooks. A schedule starts a reagent, or writes your Aqua a note: in one thread, or in that day's **Today**.
 - **Files** holds your files. You can offer a copy to someone you share a thread with.
-- **Settings** is a list of pages. The first is **Security**, which in a browser is also in the bar at the top. Then come how CYFR looks, credentials, shares, connected chats, devices, your Aqua with its crew, their faces, memory and notes, tool servers, registries and usage; and **This CYFR**, with who you are here and what was decided. An administrator also has its limits there, and **People**.
-- **?** beside a page's title says what to do there first.
+- **Settings** is a list of pages. The first is **Security**, which in a browser is also in the bar at the top. Then come how CYFR looks, credentials, shares, connected chats, devices, your Aqua with its crew, their faces, memory and notes, programs, tool servers, registries and usage; and **This CYFR**, with who you are here and what was decided. An administrator also has its limits there, and **People**.
+- Some pages have a **?** beside the title. It says what to do there first.
 
-**Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. Always applies to that reagent and what the card names, in each version you choose from the same maker. A reagent of the same name from another registry, or signed with another key, is a different reagent, and CYFR asks again. If you go back to an older version, a later one asks for everything again until you choose it again. A card waits five minutes for you, and says until when. If you don't answer in time, what it asked about isn't done, but nothing is refused permanently: your Aqua says what was not done, and you can ask it again when you are back. A run's own time limit is paused while it waits for you.
+**Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. When it asks about writing a file, the card shows what would be written, or what would change in the file that is already there. You answer no, once, or always. Always applies to that reagent and what the card names, in each version you choose from the same maker. A reagent of the same name from another registry, or signed with another key, is a different reagent, and CYFR asks again. If you go back to an older version, a later one asks for everything again until you choose it again. A card waits five minutes for you, and says until when. If you don't answer in time, what it asked about isn't done, but nothing is refused permanently: your Aqua says what was not done, and you can ask it again when you are back. A run's own time limit is paused while it waits for you.
 
 **Later** sets a card aside without answering it. A count says how many cards are waiting, and pressing it shows them again. The five minutes keep running. A card you sign for something you have just asked for in that tab has no Later: **Cancel** takes you back to where you asked. **Settings → Security** lists what you always allow, and you can remove it there. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you, which waits until you look. That run has ended by then, so you cannot allow it once: what you always allow there applies from the next run.
 
@@ -293,7 +295,7 @@ Open CYFR's address in a browser, or open it in the app. Your threads and the pa
 
 When the provider gives you a new key, press **Replace** beside the old one in **Settings → Credentials**. The card you sign names each tool server, program, webhook and connected chat that has the old one, and says whether it continues with the new one. For everything else you had allowed with the old one, a card asks you again.
 
-**Connected chats.** **Connect a chat** in **Settings → Chats** lets you talk to your Aqua from Telegram, Slack, Discord or WhatsApp, through a bot of yours. That chat app can read what you and Aqua write there. A card there says the same as in CYFR, including the page and the kind of a request, and how long you have to answer. If you answer too late, the chat tells you that the card has expired. In a chat you can say no to a card. You can allow once only if you turned that on for the chat (**Settings → Security**, under **Chats**), and never always. A card that a chat cannot show in full can be refused there, and allowed only in CYFR.
+**Connected chats.** **Connect a chat** in **Settings → Chats** lets you talk to your Aqua from Telegram, Slack, Discord or WhatsApp, through a bot of yours. That chat app can read what you and Aqua write there. A card there says the same as in CYFR, including the page and the kind of a request, and how long you have to answer. If you answer too late, the chat tells you that the card has expired. In a chat you can say no to a card. You can allow once only if you turned that on for the chat (**Settings → Security**, under **Chats**), and never always. A card that a chat cannot show in full can be refused there, and allowed only in CYFR. That includes every card about writing a file: what would be written is shown only in CYFR.
 
 **A script of yours.** Press **Connect a chat** in **Settings → Chats**, and choose *A script or app of your own*. You get a token, shown once. A script is a chat like any other: it talks with your Aqua, and Aqua decides which tools to use. It has three calls, `message.send`, `thread.stop` and `system.settle`, and two streams, `thread.events` and `system.cards`. With the token it writes as you, to your Aqua and in any thread you are in. There it can read only what it wrote and what comes of that. It can stop your Aqua, and refuse any card that waits for you. It can allow something once only if you turned that on for it in **Settings → Security**, under **Chats**, and never always. To end it, press **Disconnect this chat** beside it in **Settings → Chats**.
 
@@ -348,19 +350,23 @@ CYFR=https://your-cyfr.example TOKEN=the-token node ask.mjs "What is on my list 
 
 ### Programs
 
-A program is a command installed on the server, which Locus runs, each session in a sandbox of its own. If the machine can run virtual machines, each person's programs run in a virtual machine of their own. A program has a memory limit, whatever it asks for. In a virtual machine, all the programs of one person share at most 8 GiB by default, or less if the machine has less. Without one, each session may use half of the memory Locus has for its work, or 384 MiB if half is less. The memory a program sees is not guaranteed. Add one under **Automation → Programs**, with a name, the command, and one of three uses:
+A program is a command installed on the server, which Locus runs, each session in a sandbox of its own. If the machine can run virtual machines, each person's programs run in a virtual machine of their own. A program has a memory limit, whatever it asks for. In a virtual machine, all the programs of one person share at most 8 GiB by default, or less if the machine has less. Without one, each session may use half of the memory Locus has for its work, or 384 MiB if half is less. The memory a program sees is not guaranteed.
+
+**Settings → Programs** lists your programs. Each program for your Aqua shows its status and a button for the next step (such as **Install**, **Update**, **Sign in**, **Refresh** or **Ask Aqua**). **Settings** on its row has the rest: its folder, its sessions, **Hosts it couldn’t reach**, **Change** and **Remove this program**. Under **Add a program** are the five that CYFR knows, and **Set up** beside each opens a window that installs it and signs you in. You can close the window at any time: an install continues without it. CYFR gives each of them a folder of up to 5,120 megabytes and lets it connect to every public host. **Change** sets other limits. A program is not installed or updated while its terminal is open or an Aqua is answering with it.
+
+Under **Run your own command** you add any other program, with a name, the command, and one of three uses:
 
 | Use | For |
 |---|---|
 | **A terminal you open** | A program you type to |
 | **A tool server** | An MCP server that runs as a command, which you then add under **Settings → Tool servers** |
-| **The program your Aqua uses** | A coding program in place of a model. The command is its driver, then the program: `cyfr-claude-code claude` or `cyfr-codex codex`, say. The other drivers are `cyfr-antigravity`, `cyfr-opencode` and `cyfr-grok` |
+| **The program your Aqua uses** | Another copy of one of the five, with your own limits, variables or keys. The command is its driver, then the program: `cyfr-claude-code claude` or `cyfr-codex codex`, say. The other drivers are `cyfr-antigravity`, `cyfr-opencode` and `cyfr-grok` |
 
-Under **Folder size in megabytes, or 0 for none**, set how large its kept folder may be. With 0, its folder is deleted when the session ends; if you set a kept folder to 0, it is erased with everything in it. **Its folder** shows how full it is while the program runs, and can empty it. A program's sign-in is stored in its folder, so a program you sign in to needs a kept folder. Locus comes with the drivers, but with none of the coding programs: for a program used as **The program your Aqua uses** with a kept folder, press **Install or update** on its row once it is added. That runs its maker's own installer in its folder, with no access to anything else of yours. Then press **Sign in** (if the installer asks you to sign in first, press **Sign in** and run **Install or update** again). The hosts of its maker have to be among those it may reach. Under **Can connect to**, choose **Every public host** or **Only these hosts**. With **Only these hosts**, any other host looks to the program as if it did not exist: **Hosts it couldn’t reach** on its row, and below its terminal, shows which it asked for and lets you add one. Never put a credential into the command: everything the program starts can read it there.
+Under **Folder size in megabytes, or 0 for none**, set how large its kept folder may be. With 0, its folder is deleted when the session ends; if you set a kept folder to 0, it is erased with everything in it. **Its folder** shows how full it is while the program runs, and can empty it. A program's sign-in is stored in its folder, so a program you sign in to needs a kept folder. Locus comes with the drivers, but with none of the coding programs: **Install** runs the program's own installer, from its maker, in its folder, with no access to anything else of yours. The hosts of its maker have to be among those it may reach. Under **Can connect to**, choose **Every public host** or **Only these hosts**. With **Only these hosts**, any other host looks to the program as if it did not exist: **Hosts it couldn’t reach** under **Settings** on its row, and below its terminal, shows which hosts it asked for and lets you add one. Never put a credential into the command: everything the program starts can read it there.
 
-Claude Code, Codex, OpenCode, and Grok can use either an existing subscription or account sign-in in their kept folder, or a pay-as-you-go API key from your credentials; Antigravity takes no key and uses **Sign in** alone. For those four, add the key under **Settings → Credentials**, where no program can read it, then press **Add a key** under **Provider keys, which the program never sees**, pick the **Provider**, set **Its address** first if you ask that provider through a custom gateway (leave it empty for the provider's own address), and choose the key by its name: `anthropic` for Claude Code, `openai` for Codex, `xai` for Grok, and any of the three for OpenCode. CYFR adds the key to each request as it leaves, so the program never has it.
+Claude Code, Codex, OpenCode, and Grok can use either an existing subscription or account sign-in in their kept folder, or a pay-as-you-go API key from your credentials; Antigravity takes no key and uses **Sign in** alone. For those four, add the key under **Settings → Credentials**, where no program can read it. Then press **Change** on the program, open **Advanced**, press **Add a key** under **Provider keys, which the program never sees**, and pick the **Provider**: Anthropic for Claude Code, OpenAI for Codex, xAI for Grok, and any of the three for OpenCode. Set **Its address** first if you ask that provider through a custom gateway (leave it empty for the provider's own address), and choose the key by its name. CYFR adds the key to each request as it leaves, so the program never has it.
 
-On the program's row under **Automation → Programs**, end a terminal session by pressing **Watch the one opened \<time\>** and then **Close this terminal** (**Stop watching** leaves the session open). End a brain or a tool server with **End the one opened \<time\>**. A program that Aqua thinks with also has tools of its own. CYFR shows no cards for those: the sandbox is what limits them.
+Under **Settings** on the program's row, end a session with **End the one opened \<time\>**. To look at one in a terminal first, press **Watch the one opened \<time\>**: **Close this terminal** then ends it, and **Stop watching** leaves it open. A program that Aqua thinks with also has tools of its own. CYFR shows no cards for those: the sandbox is what limits them.
 
 ### Reagents
 
@@ -368,7 +374,7 @@ A CYFR ships five: `r:local.http` reads the web, `r:local.files` finds, reads an
 
 ### Tool servers
 
-**Settings → Tool servers** adds an MCP server at an address, or a program of yours that is one. If you disconnect the last server that uses a program, the program stops running as a server, and stays under **Automation → Programs** with its folder. If it ended by itself, **Its last errors** shows the last of its errors there, unless it keeps a folder or CYFR couldn't check the errors for your credentials. A server at a private address is refused, unless `CYFR_PRIVATE_EGRESS_TARGETS` in `.env` names it.
+**Settings → Tool servers** adds an MCP server at an address, or a program of yours that is one. If you disconnect the last server that uses a program, the program stops running as a server, and stays under **Settings → Programs** with its folder. If it ended by itself, **Its last errors** shows the last of its errors there, unless it keeps a folder or CYFR couldn't check the errors for your credentials. A server at a private address is refused, unless `CYFR_PRIVATE_EGRESS_TARGETS` in `.env` names it.
 
 ## Reaching it from other devices
 
@@ -415,13 +421,13 @@ Over the private link, a new computer of someone who is already a member can ask
 
 If the private link is the only way, no account at Google or GitHub can be connected under **Settings → Credentials**: those send your browser back to a web address, and CYFR then has none.
 
-Choose a browser address once. A change of address signs out every browser. Accounts and passkeys stay.
+Choose a browser address once. When CYFR starts without an address it had, every browser that signed in there is signed out for good, even if the address comes back later. That goes for a browser on CYFR's own computer too, unless it signed in at `localhost`. Another port is another address. Turning an address off and back on while CYFR is stopped does not sign anyone out. Accounts, passkeys and devices stay.
 
-**Tailscale.** Turn on HTTPS certificates on the DNS page of the Tailscale admin console. `cyfr` prints a link where you approve the machine; with `--tailscale-auth-key-file` it joins without one. The machine is called `cyfr` there unless you give another name with `--hostname`. That name becomes public, since the certificate is listed in logs anyone can search.
+**Tailscale.** Turn on HTTPS certificates on the DNS page of the Tailscale admin console. `cyfr` prints a link where you approve the machine; with `--tailscale-auth-key-file` it joins without one. While the first `cyfr up` waits for you there, press Ctrl-C to start CYFR without Tailscale; you can add it later with `cyfr access`. The machine is called `cyfr` there unless you give another name with `--hostname`. That name becomes public, since the certificate is listed in logs anyone can search.
 
 **A domain.** Point the domain's DNS at the server and open ports 80 and 443. Caddy gets the certificate. `CYFR_HTTP_PORT` and `CYFR_HTTPS_PORT` in `.env` move the ports on this machine. A public certificate is still issued only if the domain's own ports 80 and 443 lead to them.
 
-**Your own proxy.** It runs on the same machine and forwards to `127.0.0.1:4001`, or to the address you give with `--publish`. Do not forward to CYFR's own port, `4000`: CYFR can take anyone it brings there for someone at its own computer. It has to pass on `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade. Without `X-Forwarded-Proto`, or with `127.0.0.1:4001` as the `Host`, which is what nginx sends unless told otherwise, CYFR serves nobody who comes through the proxy, and says so there and in `docker compose logs cyfrd`. If the scheme or the port in `Host` differs from what the browser uses, nobody can sign in: the CYFR app then names both addresses, and the log names the one CYFR was told. `--proxy-hops 1` means that CYFR trusts this one proxy to say who is calling. For nginx, `cyfr` prints the site with your address filled in and writes it to `nginx-site.conf` in CYFR's folder. It does not change nginx itself, and leaves that file alone once you have changed it. This is the site for `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
+**Your own proxy.** It runs on the same machine and forwards to `127.0.0.1:4001`, or to the address you give with `--publish`. Do not forward to CYFR's own port, `4000`: CYFR can take anyone it brings there for someone at its own computer. It has to pass on `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade. Without `X-Forwarded-Proto`, or with `127.0.0.1:4001` as the `Host`, which is what nginx sends unless told otherwise, CYFR serves nobody who comes through the proxy, and says so there and in `docker compose logs cyfrd`. If the scheme or the port in `Host` differs from what the browser uses, nobody can sign in: the CYFR app then names both addresses, and the log names the one CYFR was told. `--proxy-hops 1` means that CYFR trusts this one proxy to say who is calling. For nginx, `cyfr` prints the site with your address filled in and writes it to `nginx-site.conf` in CYFR's folder. It does not change nginx itself, and leaves that file alone once you have changed it. Copy it into nginx's configuration folder and replace the two `ssl_certificate` paths in the copy with your certificate and key: nginx will not start or reload if any site points to a missing file. Check with `nginx -t`, then reload nginx. This is the site for `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -432,8 +438,9 @@ map $http_upgrade $connection_upgrade {
 server {
     listen 8443 ssl;
     server_name cyfr.example.com;
-    ssl_certificate     /etc/ssl/certs/cyfr.example.com.pem;
-    ssl_certificate_key /etc/ssl/private/cyfr.example.com.key;
+    # Put the paths of your own certificate and its key here.
+    ssl_certificate     /path/to/your/certificate.pem;
+    ssl_certificate_key /path/to/your/certificate.key;
 
     location / {
         proxy_pass http://127.0.0.1:4001;
@@ -450,12 +457,12 @@ server {
 }
 ```
 
-HAProxy passes on `Host` and the WebSocket upgrade by itself, but neither `X-Forwarded` header until you tell it to. This is its part for the same CYFR, in `haproxy.cfg`:
+HAProxy passes on `Host` and the WebSocket upgrade by itself, but neither `X-Forwarded` header until you tell it to. This is the matching section in `haproxy.cfg`, with the path to a file containing your certificate and key after `crt`:
 
 ```haproxy
 frontend cyfr_https
     mode http
-    bind :8443 ssl crt /etc/ssl/private/cyfr.example.com.pem
+    bind :8443 ssl crt /path/to/your/certificate-and-key.pem
     option forwardfor
     http-request set-header X-Forwarded-Proto https
     default_backend cyfr
@@ -484,10 +491,27 @@ A new member signs in with their own `@name` and has an athanor of their own. A 
 
 ## If a computer is lost or stolen
 
-From another computer or phone, in this order. Steps 1 and 2 take effect at once, 3 and 4 usually within five minutes. To **Sign** takes a passkey where you are, or the CYFR app. Without either, go to *Not sure what it had* below.
+**You have it back, but somebody may have looked?** Remove nothing first: not the computer in a CYFR, and not its **Device** at cyfr.run.
+
+1. [Use your recovery code](https://cyfr.run/account/recover), press **Replace everything**, and again where it asks. It ends every passkey, device, recovery code and publishing key of your account.
+2. Save the new code, and **Add a passkey**.
+3. Sign in again on each of your computers. The CYFR app signs itself out first, usually within five minutes. Sign in there, and open **Your CYFRs**: each one says that this computer has a new key. Press **Confirm** there once, with the new passkey.
+
+Then see *Was it unlocked?* below.
+
+A computer that you did remove first, in a CYFR or at cyfr.run, can't come back by itself over the private link. If it is your only one, an administrator of that CYFR has to help you in.
+
+**All you have is a new computer and your recovery code?** Nothing here needs a CYFR you are signed in to.
+
+1. [Use your recovery code](https://cyfr.run/account/recover), and **Add a passkey**. If the lost computer is signed in to your Google or Apple account, or to your password manager, sign it out there first: the new passkey would reach it too.
+2. On the same page, press **Remove** beside the old passkey and beside the lost computer's **Device**. That signs it out of each CYFR, usually within five minutes. If the code was with the computer, press **Replace everything** instead, save the new code, and add a passkey again.
+3. Open your CYFR. If it has an address for a browser, sign in there. If it has only the private link, get [the CYFR app](#the-cyfr-app) and sign in first. Then ask an administrator for a link to [add a computer](#reaching-it-from-other-devices), which works for ten minutes, and paste it. If you run that CYFR yourself, `cyfr access link expect <your name>` on its computer prints one.
+4. If you pressed **Replace everything**, remove the lost computer in **Settings → Security** as soon as you are in.
+
+**It is gone, and you have another computer or phone.** In this order. Steps 1 and 2 take effect at once, 3 and 4 usually within five minutes. To **Sign** takes a passkey where you are, or the CYFR app. If you have neither, do as with a new computer, above.
 
 1. **If it ran the CYFR app:** in each of your CYFRs, open **Settings → Security**. Under **Devices**, press **Remove** beside it. On the card that comes, note the **Code**, and press **Sign**.
-2. In **Settings → Security**, under **Where you are signed in**, press **Sign out everywhere else**, and **Sign**. If it is not there, no other browser is signed in. It does not remove a computer with the CYFR app: step 1 does.
+2. In **Settings → Security**, under **Where you’re signed in**, press **Sign out everywhere else**, and **Sign**. If it is not there, no other browser is signed in. It does not remove a computer with the CYFR app: step 1 does.
 3. **If it ran the CYFR app:** at [cyfr.run/account/devices](https://cyfr.run/account/devices), press **Remove** beside the **Device** with the same code. If you missed it, go by the date it was added, or remove each **Device** you are unsure of.
 4. **If it had a passkey of yours:**
    - Sign it out of your Google or Apple account, or the password manager that keeps your passkeys, or remove it there. Otherwise your next passkey reaches it too. Leave the old passkey there until the end, or you may lock yourself out.
@@ -495,9 +519,9 @@ From another computer or phone, in this order. Steps 1 and 2 take effect at once
 
 Browsers that used the old passkey have to sign in again. If a computer that you still have was removed with it, the app on that one says **Waiting to be let in**: confirm there with a passkey you have left.
 
-**Not sure what it had, or was your recovery code with it?** Do steps 1 and 2, and sign it out of the account that keeps your passkeys, as in step 4. Then [use your recovery code](https://cyfr.run/account/recover) and press **Replace everything**, and again where it asks. It ends every passkey, device, recovery code and publishing key of your account. Save the new code, **Add a passkey**, and sign in again.
+**It is gone, and you are not sure what it had, or your recovery code was with it?** On another computer, do steps 1 and 2, and sign it out of the account that keeps your passkeys, as in step 4. Then [use your recovery code](https://cyfr.run/account/recover) and press **Replace everything**, and again where it asks. It ends every passkey, device, recovery code and publishing key of your account. Save the new code, **Add a passkey**, and sign in again.
 
-**Was it unlocked?** Some things keep running after all this. Look through **Always allowed** in **Settings → Security**, the chats and scripts in **Settings → Chats**, unused invitations in **Settings → People**, and the schedules in **Automation**.
+**Was it unlocked?** Some things keep running after all this. Look through **Always allowed** in **Settings → Security**, the chats and scripts in **Settings → Chats**, and the schedules in **Automation**. An administrator also looks at the unused invitations in **Settings → People**.
 
 **Can't do any of this now?** An administrator can remove you from the CYFR at once, and the thief with you: in **Settings → People**, by **Remove from this CYFR** beside your name. That stops your schedules, ends your shares and what others shared with you by name, and takes you out of shared threads. Your threads, files, memory and credentials stay sealed until they allow you again.
 
@@ -575,6 +599,8 @@ It stops CYFR, copies it into `backups/<UTC time>/` in CYFR's folder, and starts
 - the programs' folders, with their sign-ins;
 - `.env`, `docker-compose.yml`, the release's other files, `Caddyfile`, `.env.locus`, any Compose override file (`compose.override.yml`, `compose.override.yaml`, `docker-compose.override.yml`, or `docker-compose.override.yaml`) if there is one, and the file of certificates that `CYFR_CERTIFICATE_ROOTS` names. If `docker-compose.yml`, `Caddyfile`, `.env.locus`, or the override file is a link, the backup keeps the file it points to: a restore writes through a link that is already there and leaves the link in place, or creates a plain file if there is none.
 
+**A backup restores the release it was made on, not a newer one.** A restore puts your CYFR back as it was, on the release the backup was made on. To go to a newer release, use [`cyfr update`](#updating).
+
 A database without its keys opens no credential, so the two always go together. Anyone who has a backup has your CYFR, its keys, and its local settings: keep backups private, as you keep CYFR, and keep one on another machine too. No command removes a backup: delete the old ones yourself.
 
 **Is a backup lost or stolen?** Run `cyfr access link rotate`: until then, anyone who has it can pose as your CYFR at its [private link](#reaching-it-from-other-devices). That protects nothing else in the backup: revoke its credentials at the services that gave them to you.
@@ -605,7 +631,12 @@ It updates the `cyfr` command to the newest release, then your CYFR to the same 
 
 At the switch, `cyfr update` removes settings declared by the old release's verified `.env.example` and omitted by the new one. It lists the names it removes and keeps the original `.env` in the backup. If you save `.env` during the update, nothing is switched and CYFR starts again as it was; run `cyfr update` again. Use the old release's `cyfr` to restore a backup with settings the new release does not know. An unknown `CYFR_*` name with no verified retirement still causes a refusal.
 
-A release runs only on a database with its own layout. If the new release has a different layout, `cyfr update` says so and refuses before anything stops. `docker-compose.yml` and `Caddyfile` are replaced by the release's; yours are in the backup. If the new release does not start, the command says how to restore the backup.
+`docker-compose.yml` and `Caddyfile` are replaced by the release's; yours are in the backup. If the new release does not start, the command says how to restore the backup.
+
+**If the new release cannot use your CYFR's database,** `cyfr update` says so and refuses before anything stops. Nothing in your CYFR has changed, and it can stay on its release: you do not have to do anything. Starting over on the new one deletes everything in your CYFR, including invited members' private threads and files. Before you start over:
+
+- While CYFR runs, everyone can download their own files, on their **Files** page. Threads cannot be downloaded.
+- If you might want to go back, run `cyfr backup`, then move `backups/` out of CYFR's folder: everything in that folder is deleted. A backup restores the release it was made on, not a newer one.
 
 ### Uninstalling
 

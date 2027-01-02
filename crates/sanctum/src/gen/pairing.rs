@@ -204,7 +204,7 @@ pub mod pairing {
             args_schema: None,
             title: "Remove this device",
             sentence: Some(
-                "It is signed out of this CYFR, along with every browser it opened, and can't confirm anything for you until you let it back in, on that device, with your passkey.",
+                "It is signed out of this CYFR, along with every browser it opened, and can't confirm anything for you until you let it back in there with your passkey. If you press Replace everything afterwards, an administrator may have to help you back in.",
             ),
         };
         type Args = PairingRemoveArgs;

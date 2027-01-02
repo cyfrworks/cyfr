@@ -625,9 +625,7 @@ func TestGroksModelsAreASessionsOfItsOwn(t *testing.T) {
 		!reflect.DeepEqual(e["access"], []any{map[string]any{"id": "full-access", "name": "Agent"}}) {
 		t.Fatalf("each model with its efforts, and Grok's one access: %v", e)
 	}
-	if left := fakeSessions(s.home); len(left) != 0 {
-		t.Fatalf("the listing leaves no session: %v", left)
-	}
+	waitForCloseFixture(t, func() bool { return len(fakeSessions(s.home)) == 0 })
 	s.send(startCommand("", map[string]any{"model": "grok-4.7", "effort": "low", "access": "full-access"}, filesTool))
 	s.expect("started")
 	t.Setenv("FAKE_SIGNED_OUT", "1")

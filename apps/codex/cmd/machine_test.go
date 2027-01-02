@@ -224,6 +224,8 @@ const fakeRecord = "CYFR_CMD_TEST_FAKE_RECORD"
 // record; ok is false for any other run.
 func runStandIn() (status int, ok bool) {
 	switch name := filepath.Base(os.Args[0]); {
+	case os.Getenv(replacesItselfBy) != "":
+		return runReplacesItself(), true
 	case (name == "curl" || name == "sh") && os.Getenv(fakeRecord) != "":
 		f, err := os.OpenFile(os.Getenv(fakeRecord), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {

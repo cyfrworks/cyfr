@@ -38,7 +38,7 @@ pub(crate) const LET_IN: (&str, &str) = ("device.let_in", "Let this device in");
 
 /// Who raises what a person is told of a device of theirs.
 const TELLS: &str = "device";
-const TITLE: &str = "Another device, not this one, was let in with your passkey";
+const TITLE: &str = "A device was let in with your passkey";
 /// How long that waits to be read, for whoever is signed in nowhere else.
 const TOLD_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 
@@ -170,7 +170,7 @@ impl Devices {
             rows.set_device_here(&kid, now)?;
             let athanor = rows.athanor_of(of)?.ok_or(NOT_LET_IN)?;
             tells(&rows, &athanor, &device, now)?;
-            Ok(rows.add_decision(&mut decision(of, &request, now))?)
+            Ok(rows.add_decision(&mut decision(of, now))?)
         });
         let_in.await
     }
@@ -186,7 +186,7 @@ impl Devices {
 }
 
 /// What is written down of it, as of any change that its person made.
-fn decision(person: PersonId, request: &Request, now: u64) -> DecisionRow {
+fn decision(person: PersonId, now: u64) -> DecisionRow {
     DecisionRow {
         id: 0,
         person,
@@ -195,15 +195,12 @@ fn decision(person: PersonId, request: &Request, now: u64) -> DecisionRow {
         named: LET_IN.0.to_owned(),
         stream: false,
         scope: None,
-        digest: request.digest(),
-        bytes: 0,
+        digest: None,
         idem: None,
-        keyed: false,
         admitted: true,
         refusal: None,
         at: now,
         ended_at: Some(now),
-        answer_bytes: 0,
         came_to: Some(CameTo::Done),
         read_scopes: None,
         more: 0,

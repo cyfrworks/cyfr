@@ -19,7 +19,7 @@ var (
 THE FIRST START
 It puts the release's files in the folder, each of them verified, and writes .env with new keys. At a terminal it turns on the private link, by which the CYFR app reaches your CYFR from anywhere, and asks how you want to open CYFR in a browser on your other devices. Without a terminal it asks nothing and turns nothing on: CYFR is reached from this computer only. 'cyfr access' asks again at any time.
 
-Then it pulls the images, starts CYFR and prints the setup link. Open it in your browser on this computer to become the administrator. It works until it is used. Over SSH it also prints the ssh command that brings the link to your own computer. With the private link on, it prints a second link, for the CYFR app on any computer, good for an hour. The links are shown once and not saved; 'cyfr setup-link' makes new ones.
+Then it pulls the images, starts CYFR and prints the setup link, which makes you its administrator and works once. First comes the way you chose: a browser at your address, or the CYFR app on any computer, where the link is good for an hour. The other ways to use it follow, including a browser on this computer (with an ssh command if you are connected over SSH). The link is shown once and not saved; 'cyfr setup-link' makes a new one.
 
 One computer holds one CYFR. If Docker already has one from another folder, cyfr up names that folder and writes nothing.
 
@@ -46,7 +46,7 @@ WHAT RUNS
 Exit status 3: CYFR started, but Tailscale does not serve it, because the tailnet machine is not ready. The message says what to do.
 Exit status 4: CYFR runs, but locus did not start completely, so programs, reagents or builds cannot run. The message says which, and why.`
 
-	backupLong = `Back up CYFR into backups/<UTC timestamp>/ in its folder: ~/cyfr, or the full path that CYFR_FOLDER names. 'cyfr restore' restores a backup. 'cyfr update' makes one before it changes anything.
+	backupLong = `Back up CYFR into backups/<UTC timestamp>/ in its folder: ~/cyfr, or the full path that CYFR_FOLDER names. 'cyfr restore' restores a backup. A backup restores the release it was made on, not a newer one. 'cyfr update' makes one before it changes anything.
 
 A backup holds everything in CYFR: its database, files and keys, the programs' folders with their sign-ins, the private link, .env, docker-compose.yml, Caddyfile, .env.locus, an override file of Docker Compose's, and a certificate file that CYFR_CERTIFICATE_ROOTS names. A file that only the override names is not in it.
 
@@ -86,7 +86,7 @@ It shows what changes and asks; --yes does not ask, and without a terminal and w
 
 The release's docker-compose.yml and Caddyfile replace yours. If you edited one of them, it shows which lines and asks, even with --yes; without a terminal the update is then refused. In .env, settings that the release no longer has are removed, and a setting you had not changed gets the release's new value. Your own files are in the backup.
 
-A release opens only a database of its own layout. If the new release has another one, the update is refused before anything stops.
+If the new release cannot use your CYFR's database, the update is refused before anything stops. Your CYFR can then stay on its release. Starting over on the new one deletes everything in your CYFR, including invited members' private threads and files.
 
 If the update fails before the new release is in place, the old one is started again. If it fails later, CYFR stays stopped, and the command prints how to restore the backup.
 
@@ -122,7 +122,7 @@ const setupLinkLong = `Make a new setup link for the CYFR in CYFR's folder, ~/cy
 
 Whoever opens it signs in with their account and becomes an administrator of this CYFR. So it is also the way back in if no administrator is left. The setup link before it stops working.
 
-It opens in a browser on this computer until it is used. With the private link on, a second link opens the CYFR app on any computer, good for an hour. Neither is saved anywhere.
+It opens in a browser on this computer and at CYFR's address if it has one. With the private link on, it also opens in the CYFR app on any computer (good for an hour). The way you chose is printed first. It works once and is not saved anywhere.
 
 A running CYFR is stopped for a few seconds and started again. At a terminal it asks first; --yes does not ask.`
 

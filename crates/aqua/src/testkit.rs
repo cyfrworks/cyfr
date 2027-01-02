@@ -36,6 +36,14 @@ use crate::tables::{
     TurnRow, integer,
 };
 
+/// All that the Aqua nobody changed is offered of `catalog`, as a program is told
+/// it, asked alone or `beside` a shared thread.
+pub fn offered_to_programs(catalog: &prima::Catalog, beside: bool) -> Vec<opus::BrainTool> {
+    let tools = crate::brain::offered(catalog, &crate::crew::Crew::unwritten().tools, beside);
+    let told = crate::brain::told(catalog, &tools, beside);
+    crate::brain::for_program(&told).unwrap()
+}
+
 /// The canvases of `sanctum`'s threads, where nobody has a file to bring in.
 pub fn canvas(sanctum: &Arc<Sanctum>) -> Arc<Canvas> {
     Arc::new(Canvas::new(
@@ -59,9 +67,22 @@ pub const TILES_READ_BEFORE: &str = "card.list";
 /// puts in a thread was called a tile.
 pub const BEFORE_TILES: &str = "
     PRAGMA ignore_check_constraints = ON;
+    DROP INDEX aqua_turns_answered;
+    ALTER TABLE aqua_turns DROP COLUMN thinks_with;
+    ALTER TABLE aqua_turns ADD COLUMN settled_call TEXT;
     ALTER TABLE aqua_turns ADD COLUMN settled_allowed INTEGER;
-    UPDATE aqua_turns SET settled_allowed = settled_as = 'allowed' WHERE settled_as IS NOT NULL;
-    ALTER TABLE aqua_turns DROP COLUMN settled_as;
+    UPDATE aqua_turns SET (settled_call, settled_allowed) = (
+        SELECT json_extract(it.value, '$.call.id'), json_extract(it.value, '$.settled') = 'allowed'
+        FROM json_each(aqua_turns.state, '$.pending') it
+        WHERE json_extract(it.value, '$.settled') IS NOT NULL
+    ) WHERE is_settled = 1;
+    ALTER TABLE aqua_turns DROP COLUMN is_settled;
+    UPDATE aqua_turns SET state = replace(replace(replace(state,
+        '\",\"settled\":\"allowed\"}', '\"}'), '\",\"settled\":\"denied\"}', '\"}'),
+        '\",\"settled\":\"unanswered\"}', '\"}');
+    ALTER TABLE aqua_turns DROP COLUMN began_with;
+    ALTER TABLE aqua_turns DROP COLUMN brain_missed;
+    ALTER TABLE aqua_settled DROP COLUMN record;
     ALTER TABLE aqua_settled ADD COLUMN allowed INTEGER NOT NULL DEFAULT 0;
     UPDATE aqua_settled SET allowed = settled_as = 'allowed';
     ALTER TABLE aqua_settled DROP COLUMN settled_as;
@@ -268,7 +289,7 @@ arca::statements! { Older;
 }
 
 /// The columns that later migrations give a table those leave.
-const ADDED_SINCE: [&str; 10] = [
+const ADDED_SINCE: [&str; 14] = [
     "stopped_at",
     "waits",
     "record",
@@ -279,6 +300,10 @@ const ADDED_SINCE: [&str; 10] = [
     "began_after",
     "settled_as",
     "avatar",
+    "is_settled",
+    "began_with",
+    "brain_missed",
+    "thinks_with",
 ];
 
 /// A table that a later migration makes.

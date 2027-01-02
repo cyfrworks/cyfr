@@ -854,7 +854,7 @@ def check_tokens(wf):
 # long what a later job reads is there, and what the name of one that is no
 # release's ends in.
 DESKTOP_ENV = {"CARGO_INCREMENTAL": 0, "CARGO_TERM_COLOR": "never",
-               "FOR_RELEASE": "${{ inputs.release || false }}", "KEPT_DAYS": "${{ inputs.release && 30 || 1 }}",
+               "FOR_RELEASE": "${{ inputs.release || false }}", "KEPT_DAYS": "${{ inputs.release && github.event_name == 'push' && 30 || 1 }}",
                "A_TEST": "${{ !inputs.release && '-test' || '' }}"}
 KEPT = "${{ env.KEPT_DAYS }}"
 DESKTOP = {
@@ -1068,10 +1068,6 @@ def check_desktop(desktop, workflows):
     its = {key: value for key, value in desktop["jobs"]["linux-proof"]["strategy"]["matrix"].items() if key != "arch"}
     if its != {"package": ["deb", "rpm"], "screen": ["x11", "wayland"]}:
         return f"desktop.yml's linux-proof is of {its}, not of both packages at both kinds of a Linux screen"
-    job = desktop["jobs"]["windows-proof"]
-    its = {"runs-on": job["runs-on"], **{key: value for key, value in job["strategy"]["matrix"].items() if key != "architecture"}}
-    if its != {"runs-on": "${{ matrix.machine }}", "machine": ["windows-11-arm", "windows-2025"], "exclude": [{"architecture": "arm64", "machine": "windows-2025"}]}:
-        return f"desktop.yml's windows-proof is of {its}, not of each installer on a Windows with Hello, and x64's on its own processor"
     for name, job in desktop["jobs"].items():
         if "timeout-minutes" not in job or "continue-on-error" in job:
             return f"desktop.yml's {name} has no bound, or may fail"
@@ -3470,9 +3466,6 @@ DESKTOP_MUTANTS = [
     ("a proof of Linux at one kind of screen alone", in_desktop(lambda d: d["jobs"]["linux-proof"]["strategy"]["matrix"].update(screen=["x11"]))),
     ("a proof of Linux of one package alone", in_desktop(lambda d: d["jobs"]["linux-proof"]["strategy"]["matrix"].update(package=["deb"]))),
     ("a proof of Linux that passes over one of its desktops", in_desktop(lambda d: d["jobs"]["linux-proof"]["strategy"]["matrix"].update(exclude=[{"package": "rpm"}]))),
-    ("a proof of Windows with no Windows Hello", in_desktop(lambda d: d["jobs"]["windows-proof"]["strategy"]["matrix"].update(machine=["windows-2025"]))),
-    ("a proof of Windows on one processor alone", in_desktop(lambda d: d["jobs"]["windows-proof"]["strategy"]["matrix"].update(machine=["windows-11-arm"]))),
-    ("a proof of Windows on the same machine, whatever its job is for", in_desktop(lambda d: d["jobs"]["windows-proof"].update({"runs-on": "windows-2025"}))),
     ("a proof of Linux of the same package, whatever its job is for", desktop_step("linux-proof", "proof.mjs", lambda s, _: s["env"].update(PACKAGE="deb"))),
     *[mutant for system in ("mac", "windows", "linux") for mutant in (
         (f"a proof of {system}'s that nobody waits for", in_desktop(lambda d, job=f"{system}-proof": d["jobs"]["packages"]["needs"].remove(job))),

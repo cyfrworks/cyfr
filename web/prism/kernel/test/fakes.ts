@@ -282,6 +282,7 @@ export class FakeElement {
   set hidden(is: boolean) {
     if (is) this.attributes.set("hidden", "");
     else this.attributes.delete("hidden");
+    this.#document.changed("hidden");
   }
 
   get value(): string {
@@ -303,7 +304,7 @@ export class FakeElement {
 
   set disabled(disabled: boolean) {
     this.#disabled = disabled;
-    this.#document.changed();
+    this.#document.changed("disabled");
   }
 
   append(...children: (FakeElement | string)[]): void {
@@ -358,11 +359,11 @@ export class FakeElement {
     return false;
   }
 
-  /** The nearest of this element and those it is in that is a part of the page which is closed, the one selector anything here asks by. */
-  closest(selector: string): FakeElement | null {
-    if (selector !== "details:not([open])") throw new Error(`closest("${selector}") is not faked`);
-    for (let at: FakeElement | undefined = this; at; at = at.parent) if (at.tagName === "details" && !at.attributes.has("open")) return at;
-    return null;
+  /** Whether it is there to be seen: neither it nor what it is in is hidden, and it is in no part of the page that is closed, but for what opens that. */
+  checkVisibility(): boolean {
+    const { parent } = this;
+    const isShut = parent?.tagName === "details" && !parent.attributes.has("open") && this.tagName !== "summary";
+    return !this.hidden && !isShut && (parent?.checkVisibility() ?? true);
   }
 
   get parentElement(): FakeElement | undefined {
@@ -408,8 +409,11 @@ export class FakeElement {
     return this.querySelectorAll("input, select").every((field) => field.disabled || !asked(field) || field.value !== "");
   }
 
+  /** Gives it the keyboard, as a browser does: nothing that is disabled or not to be seen takes it, and what it is in hears of it. */
   focus(): void {
+    if (this.disabled || !this.checkVisibility()) return;
     this.#document.activeElement = this;
+    for (let at: FakeElement | undefined = this; at; at = at.parent) at.dispatch("focusin", { target: this });
   }
 
   blur(): void {
@@ -441,16 +445,17 @@ export class FakeDocument {
   tell(type: string): void {
     for (const [heard, run] of this.heard) if (heard === type) run({ type, target: globalThis });
   }
-  /** What watches the page for a change of what stands in it. */
-  readonly watching = new Set<() => void>();
-  #told = false;
-  /** Tells them of a change once the step that made it is over, as a browser does, however many it made. */
-  changed(): void {
-    if (this.#told || this.watching.size === 0) return;
-    this.#told = true;
-    queueMicrotask(() => {
-      this.#told = false;
-      for (const run of this.watching) run();
+  /** What watches the page for a change of what stands in it, each with the attributes it hears of. */
+  readonly watching = new Map<() => void, readonly string[]>();
+  readonly #told = new Set<() => void>();
+  /** Tells them of a change, of `attribute` where it is one's, once the step that made it is over, as a browser does, however many it made. */
+  changed(attribute?: string): void {
+    const isFirst = this.#told.size === 0;
+    for (const [run, hears] of this.watching) if (attribute === undefined || hears.includes(attribute)) this.#told.add(run);
+    if (isFirst && this.#told.size > 0) queueMicrotask(() => {
+      const told = [...this.#told];
+      this.#told.clear();
+      for (const run of told) run();
     });
   }
   readonly body = new FakeElement(this, "body");
@@ -552,8 +557,8 @@ export function fakeDocument(): FakeDocument {
     constructor(run: () => void) {
       this.#run = run;
     }
-    observe(): void {
-      document.watching.add(this.#run);
+    observe(_: unknown, { attributeFilter = [] }: { attributeFilter?: string[] }): void {
+      document.watching.set(this.#run, attributeFilter);
     }
   };
   return document;

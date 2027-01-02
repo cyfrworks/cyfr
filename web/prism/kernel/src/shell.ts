@@ -23,6 +23,7 @@ import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
 import { account } from "../../shared/src/names.ts";
 import { RUNS } from "../../shared/src/runs.ts";
+import { addedBy } from "../../shared/src/setups.ts";
 import { type Fault, type FromHost, type Place, type Refused, isObject, isPlace } from "./wire/port.ts";
 
 /** What a door answered, with its status and its headers. */
@@ -76,12 +77,19 @@ const isRefused = (outcome: Outcome): boolean =>
   "refusal" in outcome && (outcome.refusal.stage !== "surface" || [UNREAD, CLOSING].includes(outcome.refusal.reason)) && !["uncertain", "confirmation_required"].includes(outcome.refusal.class) && outcome.refusal.reason !== AT_WORK;
 /** That a link's page cannot say whether its link is still good: nobody who is not signed in is told what a word is worth. */
 const CHECKED = "Whether it still works is checked once you are signed in.";
-/** What the page says while nobody is signed in, under what its button is called: what a link does, or who lets people into this CYFR and what to do without a place in it. */
+/** What the page says while nobody is signed in, under what its button is called: what a link does, or who lets people into this CYFR and what to do without a place in it: also for whoever installed it and is to be its first, since nobody who is not signed in is told whether it is set up. */
 const OPENS: Record<keyof typeof DOORS, readonly [title: string, ...says: string[]]> = {
   setup: ["Set up this CYFR", `Anyone who signs in with this link becomes an administrator of this CYFR. ${CHECKED}`],
   invite: ["Join this CYFR", `This link lets one person into this CYFR: the first to sign in with it. ${CHECKED}`, RUNS],
-  sign_in: ["Sign in to this CYFR", "Its administrators invite people. Not a member yet? Ask one of them to invite you."],
+  sign_in: ["Sign in to this CYFR", "Its administrators invite people. Not a member yet? Ask one of them to invite you.", "Just installed it? Open the setup link that cyfr up printed, or make a new one with cyfr setup-link."],
 };
+/** What it says in the place of who is let in here to somebody who was signed in on it: by their own press, or not, and then what it may have been. The home ends a sign-in without a word of why. */
+const OUT = {
+  pressed: ["You’re signed out", "Sign in again to continue."],
+  ended: ["You were signed out", "Sign in again to continue. This happens after 14 days, when the passkey is removed from your account, or when you sign this browser out on another device."],
+} as const;
+/** Where the tab keeps which of these it was. */
+const WAS = "cyfr.out";
 /** What the kernel's line says until the home has said who is signed in, and where it did not. */
 const READING = "Reading who is signed in…";
 /** How much room a field that has the focus keeps below the kernel's line, for the ring around it. */
@@ -213,6 +221,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let notice = "";
   /** What is said of it to somebody who is not signed in, and to nobody else. */
   let unsigned = "";
+  /** How whoever was signed in here came to be so no more, until somebody is again. */
+  let out: keyof typeof OUT | undefined;
+  /** Its person pressed *Sign out*. */
+  let leaves = false;
   /** Whether the account that did not sign in is one its recovery code mends. */
   let mends = false;
 
@@ -221,6 +233,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     {
       ready,
       revoke(reason, release) {
+        // As another session takes its place, or its page is opened anew, nobody was signed out.
+        if (!signedIn.hidden && reason !== "mismatch" && reason !== "session_changed") wasOut(leaves ? "pressed" : "ended");
+        leaves = false;
         // The session is over first: nothing it began may load a frame or open a form from here on.
         signedIn.hidden = true;
         unload(reason === "mismatch" ? "catalog_mismatch" : "epoch_over");
@@ -250,7 +265,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
           return browser.leave("/");
         }
         if (waiting && reason === "no_session") invited(waiting);
-        else stand(reason === "mismatch" ? older(release) : notice || unsigned || undefined);
+        else {
+          // Whoever signed in and was refused is told that, and not to do it again.
+          if (unsigned) wasOut();
+          stand(reason === "mismatch" ? older(release) : notice || unsigned || undefined);
+        }
         notice = unsigned = "";
         waiting = undefined;
         signIn.focus();
@@ -274,7 +293,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   globalThis.addEventListener?.("resize", () => fits());
   const { guard } = browser;
   const forms = new Forms(confirmations, () => layer.open, guard, { alone, shown: () => void (fits(), signedIn.hidden || who()), copy: (text) => copied(browser.copy(text)), changed: () => void ((changed = true), renews()) });
-  const bar = new Bar(guard, () => layer.open || forms.dialog.open, () => gives());
+  // Firefox gives a frame no focus while a key is being handled, as the one that answered: it is given once that is over, where nothing has it yet.
+  const bar = new Bar(guard, () => layer.open || forms.dialog.open, () => (gives(), browser.clock.after(0, gives)));
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     removes: ({ device }) => confirmations.call("pairing.remove", { device: device?.key }),
@@ -324,8 +344,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     status.textContent = said ?? (browser.pages ? "Sign in to open this CYFR." : "This CYFR has no account service to sign in with.");
     signIn.hidden = browser.pages === "";
     // A link's page says in the middle of it what the link does, and has the way on there too.
-    const opens = signIn.hidden ? undefined : OPENS[door.kind];
-    const [title = "", ...says] = opens ?? [];
+    const opens = signIn.hidden ? undefined : out && door.kind === "sign_in" ? OUT[out] : OPENS[door.kind];
+    const [title = "", ...all]: readonly string[] = opens ?? [];
+    // What the home's own refusal tells already is not told twice.
+    const says = all.filter((one) => !said?.includes(one));
     outside.replaceChildren(...(opens ? [el("h2", {}, title), ...says.map((one) => el("p", {}, one)), el("p", {}, `You sign in with your account at ${new URL(browser.pages).host} and come back here.`), on] : []), ...(mends ? [el("a", { href: `${new URL(browser.pages).origin}/account/recover` }, "Use your recovery code")] : []));
     on.textContent = signIn.textContent;
     return layer;
@@ -436,7 +458,17 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     return "";
   }
 
+  /** Keeps how whoever was signed in came to be so no more, over a reload too, or nothing of it. */
+  function wasOut(how?: keyof typeof OUT): void {
+    out = how;
+    try {
+      if (how) browser.store.setItem(WAS, how);
+      else browser.store.removeItem(WAS);
+    } catch {}
+  }
+
   function ready(told: Ready): void {
+    wasOut();
     signIn.hidden = true;
     outside.replaceChildren();
     signedIn.hidden = false;
@@ -463,14 +495,16 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       void confirmations.signed(card, revision, signed).then(({ asked, title, from, outcome }) => {
         if (began !== session) return;
         works();
+        /** The program that one press added, for the application to go on with: its window says by itself that it is there, and no notice lies over that. One that its person filled in is theirs to go on with. */
+        const program = !("refusal" in outcome) && asked?.op === "program.create" && addedBy(asked.args) && from === shown?.hash ? String(asked.args.program) : undefined;
         if ("refusal" in outcome) {
           // What the home refused once it was signed for is the application's to fill in again, where it asked for it: the call goes back to it, once.
           if (asked && from !== undefined && isRefused(outcome)) handed = { from, refused: { op: asked.op, args: asked.args, why: outcome.refusal.message } };
         } else if (asked) {
           // It is done, and may have changed what the application read as it was loaded meanwhile, whoever asked for it.
-          shown?.tell({ ...home(), signed: true });
+          shown?.tell({ ...home(), signed: true, ...(program !== undefined && { program }) });
         }
-        forms.done(asked, outcome, title);
+        if (program === undefined) forms.done(asked, outcome, title);
         forms.rests();
         hand();
         layer.raise();
@@ -539,10 +573,19 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     for (const said of [layer.notice, forms.notice]) [said.textContent, said.hidden] = [TAKEN, false];
     return true;
   }
-  /** Gives the application the focus where nothing has it and nothing of the kernel's is open: what it shows is before its person's eyes, and what they type is for it. What waited to be said until then comes first. */
+  /**
+   * Gives the application the focus where nothing has it and nothing of the
+   * kernel's is open: what it shows is before its person's eyes, and what
+   * they type is for it. What waited to be said until then comes first. One
+   * that has not spoken yet is given none, and has it as it first speaks: its
+   * frame may hold no document of its own yet, and a browser that draws a
+   * frame in a process of its own does not always pass on to the document
+   * that comes what the frame was given before. The page then says that the
+   * frame has the focus, and what is typed goes to nobody.
+   */
   function gives(): void {
     forms.frees();
-    if (!asking.dialog && (document.activeElement ?? document.body) === document.body) shown?.focus();
+    if (!asking.dialog && shown?.spoke() && (document.activeElement ?? document.body) === document.body) shown.focus();
   }
 
   /** Holds where its person is, in the tab too: it is where they come back to from the account's pages. */
@@ -580,8 +623,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     let spoke = false;
     const heard = (data: unknown) => {
       if (!spoke && status.textContent === BUSY) status.textContent = "";
-      if (!spoke) gives();
+      const first = !spoke;
       [spoke, silent] = [true, SILENT_MS];
+      if (first) gives();
       // It is there to have heard what it was handed.
       if (handed?.to === bridge) handed = undefined;
       bridge.heard(data);
@@ -666,7 +710,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   // Asked at a door, and not over the socket: the answer takes the session's cookie away, and the socket is told the session is over.
   // It names the session this page is of, and is asked once for each press: the browser may have another's cookie by then.
   signOut.addEventListener("click", async () => {
-    if (!(await browser.post("/api/v2/call/session.end", JSON.stringify({ session: own })))?.ok) status.textContent = "You are still signed in. This CYFR couldn’t be reached.";
+    leaves = true;
+    if ((await browser.post("/api/v2/call/session.end", JSON.stringify({ session: own })))?.ok) return;
+    leaves = false;
+    status.textContent = "You are still signed in. This CYFR couldn’t be reached.";
   });
 
   // What waited for a form to close is loaded once it has.
@@ -696,9 +743,15 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   looks();
   whose();
   const header = el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, bar.element, aside);
+  // A press of the pointer on the line leaves the keyboard where it is: what it opens gives that back as it closes. What the bar asks may be marked, and copied.
+  header.addEventListener("mousedown", (event) => void (bar.element.contains(event.target as Node) || event.preventDefault()));
   new MutationObserver(() => asking.moves()).observe(header, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
   document.body.append(header, stage, forms.dialog, layer.dialog);
   const left = confirmations.returned();
+  try {
+    const was = browser.store.getItem(WAS);
+    if (was === "pressed" || was === "ended") out = was;
+  } catch {}
   const { page } = browser;
   if (page === "/setup" || page === "/invite") {
     // Each is opened by a link with one word in it, used once. Whatever this tab had left for is dropped, so the

@@ -487,6 +487,70 @@ func TestHalfOfWhatWasTakenAwayIsNoWordThatAStandbyGoesOn(t *testing.T) {
 	eventually(t, "the node that asks still is told", func() bool { return bucket.Get(key+dismiss) != nil }, a)
 }
 
+// The node that stood by looks at what is said while it takes that away itself. Its list comes in pages:
+// the first has what asked it to stand by, and by the next nothing is there, nor that the standby is over.
+// Nobody asks it then, and it says to nobody that it does not stand by.
+func TestAStandbyThatIsTakenAwayWhileItIsListedIsNotRefused(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	keeps(t, a, b, home)
+	var mu sync.Mutex
+	letters := map[string][]byte{}
+	for _, key := range lettersIn(bucket) {
+		letters[key] = bucket.Get(key)
+	}
+	bucket.Sees(func(key string, text []byte) {
+		mu.Lock()
+		defer mu.Unlock()
+		if strings.HasPrefix(key, saidAt) {
+			letters[key] = text
+		}
+	})
+	id := a.stand(home).ID
+	if err := a.clear(home); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "nothing that they said is left", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
+	a.stops() // It would take away what is said again.
+	bucket.Sees(nil)
+
+	// All of it is there again as that node begins to list it, and is gone as it lists the rest.
+	waits, there := make(chan struct{}), make(chan struct{})
+	isThere, begins := sync.OnceFunc(func() { close(there) }), sync.OnceFunc(func() { close(waits) })
+	t.Cleanup(isThere)
+	var pages, torn atomic.Int64
+	bucket.Breaks(func(r *http.Request) int {
+		query := r.URL.Query()
+		if r.Method != http.MethodGet || !strings.HasPrefix(query.Get("prefix"), saidAt) {
+			return 0
+		}
+		if query.Get("start-after") == "" {
+			begins()
+			<-there
+			pages.Add(1)
+		} else if torn.CompareAndSwap(0, 1) {
+			if err := b.box.Delete(t.Context(), id, kinds...); err != nil {
+				t.Error(err)
+			}
+		}
+		return 0
+	})
+	<-waits
+	for key, text := range letters {
+		bucket.Put(key, text)
+	}
+	for _, kind := range []string{appoint, dismiss} {
+		if bucket.Get(saidAt+id+"/"+kind) == nil {
+			t.Fatalf("there is no %s in %v", kind, lettersIn(bucket))
+		}
+	}
+	isThere()
+	eventually(t, "that node has listed it, and looked again", func() bool { return torn.Load() > 0 && pages.Load() >= 3 }, b)
+	if left := lettersIn(bucket); len(left) > 0 {
+		t.Errorf("there is %v", left)
+	}
+}
+
 // The node that has the home is lost, and the one that stands by for it was put back, or was not.
 // Somebody who has the bucket's key alone writes a claim that names a node nobody knows: what the
 // one that stands by has of the home is the last there is, and stays.

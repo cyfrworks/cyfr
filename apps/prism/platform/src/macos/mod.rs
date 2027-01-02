@@ -17,6 +17,7 @@ use crate::sealed::Files;
 
 mod clipboard;
 mod enclave;
+mod exchange;
 mod hold;
 mod later;
 pub mod notices;
@@ -33,6 +34,7 @@ mod session;
 mod sight;
 
 pub use clipboard::copy;
+pub use exchange::{exchange, exchanges};
 pub use hold::{hold, shows_over, stands_alone};
 pub(crate) use later::calls_back;
 pub use passkey::passkeys;
@@ -41,7 +43,7 @@ pub use publish::{NO_LINKS, move_new};
 pub use quarantine::came_from_elsewhere;
 pub use quit::quits;
 pub use refuse::refuse;
-pub use sight::{comes_forward, hides, hides_no_more};
+pub use sight::{InDock, comes_forward, hears_of_the_dock, hides, hides_no_more, in_dock};
 
 pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
     let watch = Arc::new(screen::Screen);

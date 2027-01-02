@@ -126,7 +126,7 @@ try {
   await desk.locator("#add-code").click();
   const second = await readShownCode(desk, secrets);
   await desk.locator("#saved").click();
-  await desk.locator("#code-note", { hasText: "Your new recovery code may not work until this is done." }).waitFor({ timeout: 15_000 });
+  await desk.locator("#code-note", { hasText: "Keep both recovery codes until this is done. The new one may not work yet." }).waitFor({ timeout: 15_000 });
   await desk.locator("#replace").click();
   await desk.locator("#account-error", { hasText: "Try again in" }).waitFor({ timeout: 15_000 });
   assert.equal(await desk.locator("#show-code").isVisible(), false, "no other code is given meanwhile");

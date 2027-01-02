@@ -39,9 +39,6 @@ static class Hand {
   [DllImport("user32")] static extern bool PeekMessage(out Message message, IntPtr window, uint first, uint last, uint takes);
   [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
   [DllImport("user32")] static extern IntPtr GetForegroundWindow();
-  [DllImport("user32")] static extern bool AttachThreadInput(uint one, uint other, bool are);
-  [DllImport("user32")] static extern IntPtr SetFocus(IntPtr window);
-  [DllImport("kernel32")] static extern uint GetCurrentThreadId();
 
   /// The windows on the screen of the processes `of`, and what each is called. One
   /// that is put away is visible to Windows, and to nobody else.
@@ -120,16 +117,6 @@ static class Hand {
       case "front":
         Console.WriteLine(Whose(GetForegroundWindow()));
         return 0;
-      case "drops":
-        // For so many milliseconds the page in front lets go of the keyboard again
-        // and again, and its window keeps it, as where a screen reader presses.
-        for (var until = Environment.TickCount + int.Parse(said[1]); Environment.TickCount < until; Thread.Sleep(20)) {
-          uint process, here = GetCurrentThreadId(), there = GetWindowThreadProcessId(GetForegroundWindow(), out process);
-          AttachThreadInput(here, there, true);
-          SetFocus(IntPtr.Zero);
-          AttachThreadInput(here, there, false);
-        }
-        return 0;
       case "taskbar":
         // The button that the taskbar has for the program's windows.
         var named = Process.GetProcessById(int.Parse(said[1])).ProcessName;
@@ -178,7 +165,7 @@ static class Hand {
           foreach (var page in Children(engine, "--type=renderer")) Process.GetProcessById((int)page).Kill();
         return 0;
       default:
-        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key, down, again or up, and a or enter, close PID, end PID, front, drops MS, taskbar PID or listens MS");
+        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key, down, again or up, and a or enter, close PID, end PID, front, taskbar PID or listens MS");
         return 2;
     }
   }

@@ -26,6 +26,9 @@ export async function here(env) {
   return {config, directory: directory(config.directory, env.fetch), registry: registry(config.registry, env.fetch)}
 }
 
+/** The longest a browser's timer waits: one set for longer runs at once. */
+const LONGEST_TIMER_MS = 2 ** 31 - 1
+
 const proofOf = ({authenticatorData, clientData, signature}) => ({authenticator_data: authenticatorData, client_data: clientData, signature})
 
 /**
@@ -57,14 +60,16 @@ export async function answeredBy(env, challenge, own = null) {
 /**
  * The account a passkey proves: an assertion over a challenge (`answeredBy`),
  * drawn for it alone unless `asked` is what it signs, whose user handle names
- * the account where the person picked it, then its log, which must list that
- * passkey, and the assertion verified by the key listed. An assertion that does
+ * the account where the person picked it, then its log, which is there
+ * (`no_such_account`) and must list that passkey, and the assertion verified by the key listed. An assertion that does
  * not verify is `not_proven`. `answer` is the assertion.
  */
 export async function namedByPasskey(env, dir, own = null, asked = env.random(32)) {
   const picked = await answeredBy(env, asked, own)
   if (!picked.identifier) refuse("no_account")
-  const {state, entries} = await dir.read(picked.identifier)
+  const {state, entries} = await dir.read(picked.identifier).catch((error) => {
+    throw error.reason === "not_found" && !own ? new Refusal("no_such_account") : error
+  })
   const passkey = state.keys.find((key) => key.kind === "passkey" && key.credential_id === b64(picked.credentialId))
   if (!passkey) refuse("unknown_passkey")
   const {origin, host} = directoryOrigin(dir.url)
@@ -73,7 +78,7 @@ export async function namedByPasskey(env, dir, own = null, asked = env.random(32
 }
 
 /**
- * Run `ends` once, as soon as the time `expiresAt` of what the app asked is
+ * Run `ends` once, as soon as the time `expiresAt` of what was asked is
  * over: also while somebody only looks at the page, or comes back to it after
  * the computer slept. Answers whether it is over, which it stays.
  */
@@ -86,7 +91,7 @@ export function untilOver(doc, env, expiresAt, ends) {
     }
     return over
   }
-  const waits = () => isOver() || env.after(expiresAt - env.now(), waits)
+  const waits = () => isOver() || env.after(Math.min(expiresAt - env.now(), LONGEST_TIMER_MS), waits)
   doc.addEventListener("visibilitychange", isOver)
   waits()
   return isOver

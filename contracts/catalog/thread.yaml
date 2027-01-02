@@ -427,7 +427,10 @@ $defs:
     required: [id, state]
     properties:
       id: { $ref: "#/$defs/TurnId" }
-      state: { type: string, enum: [working, waiting, answered, stopped, failed] }
+      # `waiting` is at a card, in a turn that goes on and does nothing else
+      # meanwhile. `paused` is over but for
+      # a card that it left: nothing of it runs, and the answer takes it up.
+      state: { type: string, enum: [working, waiting, paused, answered, stopped, failed] }
       # Which one of the crew answers this turn. Their person's Aqua itself
       # does where this is left out. Who answers the next is not said by it.
       member: { $ref: "#/$defs/Name" }
@@ -436,6 +439,10 @@ $defs:
       # What its person calls the program that is being installed, where that is
       # why, and nowhere else.
       program: { $ref: "#/$defs/Name" }
+      # What kept the program from answering, in this home's own words, where
+      # `program_failed` is why and it knows more than that, and nowhere else.
+      # Nothing that a program wrote is in it.
+      says: { type: string, minLength: 1, maxLength: 400 }
   # Why somebody's Aqua gave no answer. It thinks with a model, asked through
   # a reagent that sends a provider its key, or with a program.
   Unanswered:

@@ -273,7 +273,7 @@ fn is_offered(app: &AppHandle, bus: &DBusConnection) -> Result<(), glib::Error> 
                     Some(Does::Opens) => windows::comes(&app, press.take()),
                     Some(Does::Quits) => {
                         if let Some(shell) = app.try_state::<Shell>() {
-                            windows::is_kept(&app, &shell, press.take());
+                            shell.quits(windows::By::Desktop(press.take()));
                         }
                     }
                     None => {}
