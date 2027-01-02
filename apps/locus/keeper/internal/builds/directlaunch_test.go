@@ -285,7 +285,7 @@ func TestATinctureBuildsWithNpm(t *testing.T) {
 	t.Setenv("NPM_TOKEN", "an-npm-token")
 	manifest := `{"name":"t","version":"1.0.0","scripts":{"build":"mkdir -p dist && echo hi > dist/index.html && env > dist/env.txt"}}`
 	lock := `{"name":"t","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"t","version":"1.0.0"}}}`
-	plan, err := Prepare(context.Background(), request("javascript", "tincture", false, "package.json", manifest, "package-lock.json", lock), Options{})
+	plan, err := Prepare(context.Background(), request("javascript", "tincture", "package.json", manifest, "package-lock.json", lock), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +328,7 @@ impl exports::api::Guest for Echo {
     }
 }
 `
-	plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", lib, "wit/world.wit", world), Options{})
+	plan, err := Prepare(context.Background(), request("rust", "reagent", "src/lib.rs", lib, "wit/world.wit", world), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestAReagentThatEmbedsLibrariesBuildsWithCargoAndWac(t *testing.T) {
 		}
 		return b
 	}
-	req := request("rust", "reagent", false)
+	req := request("rust", "reagent")
 	for _, path := range []string{"src/lib.rs", "wit/embedder.wit", "Cargo.toml", "Cargo.lock"} {
 		req.Sources = append(req.Sources, builderprotocol.Source{Path: path, Bytes: read("embedder/" + path)})
 	}
@@ -506,7 +506,7 @@ impl Guest for Clock {
     }
 }
 `
-	plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", library,
+	plan, err := Prepare(context.Background(), request("rust", "reagent", "src/lib.rs", library,
 		"wit/my clock.wit", clock, "wit/deps/clocks/wall-clock.wit", clocks), Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -540,7 +540,7 @@ impl exports::api::Guest for Consumer {
 }
 `
 	embedding := func(files ...string) builderprotocol.Request {
-		req := request("rust", "reagent", false, append([]string{"src/lib.rs", consumer, "wit/world.wit", world,
+		req := request("rust", "reagent", append([]string{"src/lib.rs", consumer, "wit/world.wit", world,
 			"Cargo.lock", lib[builderprotocol.ReagentLockfile]}, files...)...)
 		req.Libraries = []builderprotocol.Library{{Reference: "r:local.clock:1.0.0", Digest: digest, Wasm: wasm,
 			Wit: []builderprotocol.Source{{Path: "my clock.wit", Bytes: []byte(clock)}}}}
@@ -592,7 +592,7 @@ func TestTwoBuildsHomesCargoHomesAndNpmCachesAreTheirOwnAndGoWithThem(t *testing
 	names := []string{"HOME", "CARGO_HOME", "npm_config_cache"}
 	var builds []map[string]string
 	for range 2 {
-		plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "pub fn f() {}"), Options{})
+		plan, err := Prepare(context.Background(), request("rust", "reagent", "src/lib.rs", "pub fn f() {}"), Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -650,7 +650,7 @@ func TestALaunchedBuildReceivesTheThreeNamesAndNoOther(t *testing.T) {
 	t.Setenv("LC_CTYPE", "C.UTF-8")
 	t.Setenv("HTTP_PROXY", "http://proxy.invalid")
 	t.Setenv("LOCUS_BUILDS_TIMEOUT_MS", "270001")
-	plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "pub fn f() {}"), Options{})
+	plan, err := Prepare(context.Background(), request("rust", "reagent", "src/lib.rs", "pub fn f() {}"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

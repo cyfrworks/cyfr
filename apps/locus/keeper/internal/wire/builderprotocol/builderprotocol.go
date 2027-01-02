@@ -54,7 +54,7 @@ import (
 
 const (
 	// Version is the protocol every body carries.
-	Version = 4
+	Version = 5
 	// Service is the service's name within the MAC domain.
 	Service = "builds"
 	// WindowMs is how far a header's ts may be from the verifier's clock,
@@ -320,7 +320,6 @@ type Request struct {
 	AthanorID  string
 	Language   string
 	TargetType string
-	Resolve    bool
 	Deadline   string
 	Sources    []Source
 	Libraries  []Library
@@ -329,7 +328,7 @@ type Request struct {
 // requestFields are a request's members but libraries, which a reagent's
 // request may leave out and a tincture's has not: a tincture embeds no
 // library.
-var requestFields = []string{"version", "athanor_id", "language", "target_type", "resolve", "deadline", "sources"}
+var requestFields = []string{"version", "athanor_id", "language", "target_type", "deadline", "sources"}
 
 // ReadRequest reads a build request's body strictly: its size, then
 // every member and bound, in Prima's order.
@@ -353,9 +352,6 @@ func ReadRequest(body []byte) (Request, *ReadError) {
 	r.AthanorID = id
 	if r.Language, r.TargetType, err = pairing(wire); err != nil {
 		return Request{}, err
-	}
-	if r.Resolve, ok = wire["resolve"].(bool); !ok {
-		return Request{}, field("invalid_field", "resolve")
 	}
 	if r.Deadline, ok = whole(wire["deadline"]); !ok {
 		return Request{}, field("invalid_field", "deadline")

@@ -140,7 +140,7 @@ async fn an_order_reaches_the_role_whole_and_its_files_come_back() {
     // It says which home asks, and names the athanor as that one does.
     assert_eq!(ordered.home, home());
     assert_eq!(ordered.athanor, asked.athanor.to_string());
-    assert_eq!((ordered.kind, ordered.resolve), (asked.kind, false));
+    assert_eq!(ordered.kind, asked.kind);
     assert_eq!(ordered.files, asked.files);
     let [sent] = ordered.libraries.as_slice() else {
         panic!("one library")
@@ -228,9 +228,9 @@ async fn each_refusal_of_the_role_is_its_own() {
 /// The lines of a tincture of one file, `index.html`, whose result says of
 /// it what a test says.
 fn lies(digest: &Digest, size: u64) -> Vec<String> {
-    let piece = r#"{"bytes":"PHA+","path":"index.html","seq":1,"type":"output","version":4}"#;
+    let piece = r#"{"bytes":"PHA+","path":"index.html","seq":1,"type":"output","version":5}"#;
     let result = format!(
-        r#"{{"language":"javascript","outputs":[{{"digest":"{digest}","path":"index.html","size":{size}}}],"target_type":"tincture","type":"result","version":4}}"#
+        r#"{{"language":"javascript","outputs":[{{"digest":"{digest}","path":"index.html","size":{size}}}],"target_type":"tincture","type":"result","version":5}}"#
     );
     vec![piece.to_owned(), result]
 }
@@ -246,7 +246,7 @@ async fn what_is_none_of_the_wires_is_no_build() {
     let honest = lies(&Digest::of(b"<p>"), 3);
     assert_eq!(run(honest.clone()).await, Ok(()));
     let many = |at: usize| {
-        format!(r#"{{"bytes":"AA==","path":"{at}","seq":{at},"type":"output","version":4}}"#)
+        format!(r#"{{"bytes":"AA==","path":"{at}","seq":{at},"type":"output","version":5}}"#)
     };
     for (what, lines) in [
         ("a digest of other bytes", lies(&Digest::of(b"<b>"), 3)),
@@ -261,11 +261,11 @@ async fn what_is_none_of_the_wires_is_no_build() {
         ("a line past its bound", vec!["x".repeat(1_079_592)]),
         (
             "another version",
-            vec![honest[1].replace("\"version\":4", "\"version\":5")],
+            vec![honest[1].replace("\"version\":5", "\"version\":6")],
         ),
         ("no line of the wire", vec!["<html>".to_owned()]),
         ("another question's answer", {
-            let of = r#"{"language":"rust","outputs":[{"digest":"D","path":"reagent.wasm","size":0}],"target_type":"reagent","type":"result","version":4}"#;
+            let of = r#"{"language":"rust","outputs":[{"digest":"D","path":"reagent.wasm","size":0}],"target_type":"reagent","type":"result","version":5}"#;
             vec![of.replace('D', &Digest::of(b"").to_string())]
         }),
     ] {

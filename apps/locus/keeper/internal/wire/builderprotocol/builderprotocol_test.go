@@ -102,7 +102,6 @@ type fields struct {
 	AthanorID     string            `json:"athanor_id"`
 	Language      string            `json:"language"`
 	TargetType    string            `json:"target_type"`
-	Resolve       bool              `json:"resolve"`
 	Deadline      json.Number       `json:"deadline"`
 	Sources       map[string]string `json:"sources" wire:"optional"`
 	SourcesCount  *int              `json:"sources_count"`
@@ -478,7 +477,6 @@ func TestEveryAcceptedHeaderVerifies(t *testing.T) {
 // their count and digest.
 type read struct {
 	AthanorID, Language, TargetType string
-	Resolve                         bool
 	Deadline                        string
 	Count                           int
 	Sources                         map[string]string
@@ -488,8 +486,8 @@ type read struct {
 
 func compareRead(t *testing.T, name string, got Request, f fields) {
 	t.Helper()
-	want := read{AthanorID: f.AthanorID, Language: f.Language, TargetType: f.TargetType, Resolve: f.Resolve, Deadline: f.Deadline.String(), Libraries: f.Libraries}
-	have := read{AthanorID: got.AthanorID, Language: got.Language, TargetType: got.TargetType, Resolve: got.Resolve, Deadline: got.Deadline, Count: len(got.Sources)}
+	want := read{AthanorID: f.AthanorID, Language: f.Language, TargetType: f.TargetType, Deadline: f.Deadline.String(), Libraries: f.Libraries}
+	have := read{AthanorID: got.AthanorID, Language: got.Language, TargetType: got.TargetType, Deadline: got.Deadline, Count: len(got.Sources)}
 	for _, l := range got.Libraries {
 		h := sha256.Sum256(l.Wasm)
 		if "sha256:"+hex.EncodeToString(h[:]) != l.Digest {

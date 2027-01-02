@@ -345,7 +345,7 @@ Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `wa
 |---|---|---|
 | Runtime | The home's stream, `cyfr-locus/6` | `locus_stream.json`, `worker_api.json`, `worker_auth.json`, `wire_json.json`, `instance_wire.json`, `authority_wire.json`, `locus_pool.json`, `locus_roles.json`, `host_api.json`, `guest_error.json` |
 | Builds | Client, over TLS | `locus_builds.json` |
-| Backends | Client, over TLS | `locus_backends.json`, `program_logins.json` |
+| Backends | Client, over TLS | `locus_backends.json` |
 
 A home running without Locus starts normally and refuses `run`, `build`, and `program` operations.
 

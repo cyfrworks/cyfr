@@ -467,7 +467,9 @@ impl Case {
                 let pages = each().flat_map(|page| cases(&page["disks"]));
                 let disks = pages.map(|disk| answer::Disk {
                     athanor: text(&disk["athanor"]).to_owned(),
-                    home_ids: cases(&disk["homes"])
+                    home_ids: disk["homes"]
+                        .as_array()
+                        .unwrap()
                         .iter()
                         .map(|id| text(id).to_owned())
                         .collect(),
@@ -689,7 +691,7 @@ async fn the_listener_refuses_what_the_service_refuses() {
 
 #[tokio::test(start_paused = true)]
 async fn owners_are_held_as_the_service_holds_them() {
-    assert_eq!(plays("control_sequences").await, 46);
+    assert_eq!(plays("control_sequences").await, 45);
 }
 
 #[tokio::test(start_paused = true)]

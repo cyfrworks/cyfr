@@ -21,11 +21,6 @@ pub(crate) mod calls;
 pub(crate) mod host;
 pub(crate) mod http;
 mod keep;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no surface shows where a program signs in yet")
-)]
-pub(crate) mod logins;
 mod members;
 pub(crate) mod pool;
 pub(crate) mod stream;

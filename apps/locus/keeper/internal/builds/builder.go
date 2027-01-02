@@ -62,7 +62,7 @@
 // seed, a read-only Cargo home whose registry cache is copied into the
 // build's own; and the network, through which crates.io and the npm
 // registry resolve its dependencies. A Rust build carrying a Cargo.lock
-// builds --locked to it, and one carrying none, or asked to resolve,
+// builds --locked to it, and one carrying none
 // resolves one. A tincture builds only from its lockfile: one without
 // package-lock.json beside its package.json is refused before anything
 // runs, and npm ci installs exactly what the lockfile pins. Install
@@ -274,14 +274,10 @@ func unshadowed(sources map[string][]byte, libraries int) error {
 	return nil
 }
 
-// rustPlan is a reagent's plan: the sources less their lock when asked to
-// resolve, their own Cargo.toml or the template, the host's WIT where they
+// rustPlan is a reagent's plan: the sources, their own Cargo.toml or the template, the host's WIT where they
 // carry none of their own, each library's WIT and bytes in its folder, the
 // Cargo seed, and the WASM named after its crate.
 func rustPlan(req builderprotocol.Request, sources map[string][]byte, env map[string]string, o Options) (*Plan, error) {
-	if req.Resolve {
-		delete(sources, "Cargo.lock")
-	}
 	manifest, own := sources["Cargo.toml"]
 	if !own {
 		manifest = []byte(Template)

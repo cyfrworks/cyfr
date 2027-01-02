@@ -262,7 +262,7 @@ func buildBody(athanor, language, target string, deadline time.Duration, files .
 	}
 	b, _ := json.Marshal(map[string]any{
 		"version": builderprotocol.Version, "athanor_id": athanor, "language": language, "target_type": target,
-		"resolve": false, "deadline": time.Now().Add(deadline).UnixMilli(), "sources": sources,
+		"deadline": time.Now().Add(deadline).UnixMilli(), "sources": sources,
 	})
 	return b
 }
