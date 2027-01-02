@@ -30,7 +30,7 @@ use sanctum::testing::{
     Directory, NoQuota, Outside, Parts, alice, archive, athanor_kept, athanor_of, deny, people,
     resident,
 };
-use sanctum::{Admitted, Caller, Followed, Foundation, Sanctum, Unfollowed};
+use sanctum::{Admitted, Caller, EntryFacts, Followed, Foundation, Sanctum, Unfollowed};
 use serde::Serialize;
 
 use crate::seed::{holding, release, scroll, signs_in, tincture};
@@ -610,6 +610,13 @@ async fn a_stored_version_that_is_allowed_no_more_costs_itself_alone() {
     assert_eq!(inspects("r:local.b:1.0.0").await, Ok(()));
     assert_eq!(open.runs(hers, "r:local.a").await, None);
     assert_eq!(open.runs(hers, "r:local.b").await, version("1.0.0"));
+    // Nor does whoever asks what is in use fail for it.
+    let uses = open.sanctum.store().read(move |tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, hers));
+        let used = |named| Ok::<_, Refusal>(Facts.in_use(&rows, &entry(named))?.is_some());
+        Ok::<_, Refusal>((used("r:local.a")?, used("r:local.b")?))
+    });
+    assert_eq!(uses.await, Ok((false, true)));
     open.removes(&alice, "r:local.a").await;
     open.closes().await;
 }

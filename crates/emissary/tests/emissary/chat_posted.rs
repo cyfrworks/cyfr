@@ -247,10 +247,12 @@ async fn a_delivery_nobody_signed_is_nobodys() {
 async fn what_was_written_long_ago_is_taken_no_more() {
     let mut chats = Chats::posted(|custody| custody).await;
     let channel = chats.paired_by_post().await;
-    chats
-        .reports(channel, "old 77 21 Long ago\n77 22 Just now")
-        .await;
-    assert_eq!(chats.sent(), ["Just now"]);
+    let now = chats.house.sanctum.store().now().0;
+    let days = |days: u64| now - days * 24 * 60 * 60 * 1_000;
+    let (past, within) = (days(7) - 1, days(7) + 60_000);
+    let posted = format!("at {past} 77 21 Long ago\nat {within} 77 22 Lately");
+    chats.reports(channel, &posted).await;
+    assert_eq!(chats.sent(), ["Lately"]);
 }
 
 /// What cannot be looked at now is to be posted again, and is then taken.

@@ -131,15 +131,16 @@ impl ChatBridge for Platforms {
 
     /// A line for each: a chat, an id and what was written there, or an id
     /// alone of what did not reach anyone. One that is `lost` never will, and
-    /// one that is `there` did.
+    /// one that is `there` did. What was written `at` a time says that first.
     fn parse_push(&self, raw: &RawPush) -> Result<Vec<Pushed>, BridgeError> {
         let text = std::str::from_utf8(&raw.body).map_err(|_| BridgeError::Malformed)?;
         let read = |line: &str| match line.splitn(3, ' ').collect::<Vec<_>>()[..] {
-            // Written long ago.
-            ["old", chat, said] => {
-                let (message, body) = said.split_once(' ').unwrap();
-                Pushed::Said(wrote(chat, message, body), 0)
-            }
+            ["at", at, said] => match said.splitn(3, ' ').collect::<Vec<_>>()[..] {
+                [chat, message, body] => {
+                    Pushed::Said(wrote(chat, message, body), at.parse().unwrap())
+                }
+                _ => panic!("{said}"),
+            },
             [chat, message, body] => Pushed::Said(wrote(chat, message, body), u64::MAX),
             ["there", message] => Pushed::Arrived(message.to_owned()),
             ["lost", message] => Pushed::Refused(message.to_owned()),
