@@ -1054,7 +1054,7 @@ On every host the build also refuses an application bundle that names a storage 
 
 ### 5.2 Native command boundary
 
-The main WebView reaches two application commands and the system WebView five. That is a property of the packaged program, established six ways.
+The main WebView reaches two application commands and the system WebView six. That is a property of the packaged program, established six ways.
 
 **1. Every application command is declared.** Tauri leaves a command registered with `invoke_handler` open to every WebView unless the application declares its commands. `shell/build.rs` therefore declares all eight through the application manifest, which makes each one deny-by-default behind its own permission. A command that is registered but not declared fails the build. The roster is closed: eight, and no other.
 
