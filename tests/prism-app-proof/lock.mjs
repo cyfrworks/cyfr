@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 
 import { until } from "./waits.mjs";
-import { pages, SAYS } from "./pages.mjs";
+import { isAt, pages, SAYS } from "./pages.mjs";
 
 /** What a credential is called whose storing the lock comes between. */
 const KEPT = "Kept over the lock";
@@ -32,7 +32,8 @@ export async function lock(desk, hosts, said) {
   }
   async function isBack() {
     const began = performance.now();
-    await desk.sees(SAYS.live(host));
+    // Also where a card stands over its page again.
+    await until("the app back at its home", async () => isAt(await desk.shows(), host));
     assert.ok((await desk.sockets(host)) > 0);
     if (desk.isThere) assert.ok(!(await desk.isAsked()), "the system asks whether its person is there");
     return `${((performance.now() - began) / 1000).toFixed(1)} s`;
@@ -63,7 +64,7 @@ export async function lock(desk, hosts, said) {
     await app.comesTo(SAYS.store);
     await app.signs();
     await desk.isThere();
-    await app.closes();
+    // That it is stored has no page of its own: the app's window goes, and the page shows it.
     await desk.sees(KEPT);
     await desk.picture("signed-after-it");
     said(`unlocked, it is back at its home in ${back} and signs nothing by itself: the card is there again, and once its person has signed, what they asked for is done`);

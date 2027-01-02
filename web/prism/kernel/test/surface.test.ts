@@ -589,8 +589,8 @@ test("the way on has the focus where it gives nothing away, a field where there 
     [signIn({ step: "signing_in", accounts: "cyfr.run" }), "the dialog"],
     [page({ page: "homes", homes: [] }), "a field"],
     // What is only read.
-    [page({ page: "notice", notice: "not_finished" }), "the dialog"],
-    [page({ page: "notice", notice: "not_confirmed" }), "the dialog"],
+    [page({ page: "notice", notice: "not_finished" }), "OK"],
+    [page({ page: "notice", notice: "not_confirmed" }), "OK"],
     [page({ page: "works" }), "Close"],
     // What could give something away.
     [{ t: "ask", ask: "open_link", facts }, "Cancel"],
@@ -1357,7 +1357,7 @@ test("the list of homes marks one that has something new, beside what waits ther
   const { page } = vectors.pages.find(({ page }: Json) => page.homes?.some((home: Json) => home.new)) as { page: HostPage };
   shows({ t: "page", page }, null);
   const rows = form().querySelectorAll("button").filter((made) => made.getAttribute("class") === "opens");
-  assert.deepEqual(rows.map((made) => made.textContent), ["AAlicealice.exampleOpen nowConnected", "BBobbob.exampleOpenConnected1 card waitingNew"]);
+  assert.deepEqual(rows.map((made) => made.textContent), ["AAlicealice.exampleBackConnected", "BBobbob.exampleOpenConnected1 card waitingNew"]);
 });
 
 test("the list of homes opens one, adds one, and says what became of it without losing what was typed", async () => {
@@ -1366,7 +1366,7 @@ test("the list of homes opens one, adds one, and says what became of it without 
   const taken = takes((page) => page.page === "homes");
   shows({ t: "page", page }, null);
   // Each CYFR stands by its letters, its name and where it is, with how it stands under them. The one that is open has no key that opens it.
-  assert.match(form().textContent, /^Your CYFRsAAlicealice\.exampleOpen nowConnected2 cards waitingRenameRemoveBBobbob\.exampleSigned out\.Trying again…RenameRemoveAddSigned in as @aliceSign out$/);
+  assert.match(form().textContent, /^Your CYFRsAAlicealice\.exampleBackConnected2 cards waitingRenameRemoveBBobbob\.exampleSigned out\.Trying again…RenameRemoveAddSigned in as @aliceSign out$/);
   assert.equal(form().getAttribute("data-face"), "list");
   // Whoever opens the list to go to another CYFR types nothing: the dialog has the focus, and no field.
   assert.equal(document.activeElement, form());
@@ -1376,9 +1376,9 @@ test("the list of homes opens one, adds one, and says what became of it without 
   // The whole row is the key that opens its CYFR.
   const rows = () => form().querySelectorAll("button").filter((made) => made.getAttribute("class") === "opens");
   // One that is signed out has none: nothing of it is there to be opened.
-  assert.deepEqual(rows().map((made) => made.textContent), ["AAlicealice.exampleOpen nowConnected2 cards waiting"]);
+  assert.deepEqual(rows().map((made) => made.textContent), ["AAlicealice.exampleBackConnected2 cards waiting"]);
   const first = shows({ t: "page", page: { ...page, homes: (page as Json).homes.map((home: Json) => ({ ...home, state: "live" })) } }, null);
-  assert.deepEqual(rows().map((made) => made.textContent), ["AAlicealice.exampleOpen nowConnected2 cards waiting", "BBobbob.exampleOpenConnected"]);
+  assert.deepEqual(rows().map((made) => made.textContent), ["AAlicealice.exampleBackConnected2 cards waiting", "BBobbob.exampleOpenConnected"]);
   (rows()[1] as FakeElement).click();
   assert.deepEqual(answered.at(-1), { t: "submit", submit: taken.get("show"), token: first });
   // One is opened at a time.
@@ -1579,8 +1579,8 @@ test("an app that is locked because the keyring is says so, and has the keyring 
   const row = { home: alice.origin, name: "Alice", origin: alice.origin, state: "locked", waiting: 0, shown: true };
   // Locked as the computer is, it names no keyring and offers nothing for it.
   shows({ t: "page", page: { page: "homes", homes: [row] } }, null);
-  assert.match(form().textContent, /^Your CYFRsAAlicealice\.exampleOpen nowLockedRenameRemove/);
-  assert.deepEqual(labels(), ["AAlicealice.exampleOpen nowLocked", "Rename", "Remove", "Add"]);
+  assert.match(form().textContent, /^Your CYFRsAAlicealice\.exampleBackLockedRenameRemove/);
+  assert.deepEqual(labels(), ["AAlicealice.exampleBackLocked", "Rename", "Remove", "Add"]);
   // A keyring that is locked has a page of its own, with the one thing there is to do: nothing opens before it does.
   const token = shows({ t: "page", page: { page: "homes", homes: [{ ...row, state: "key_locked" }] } }, null);
   // The title says how it stands and the key what to do about it. For whoever hears it the window is called by what it is for.
@@ -1655,14 +1655,17 @@ test("a sign-out that goes by itself counts the time there is to stay", (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_790_000_000_000 });
   const { shows, form, looks } = surfaced();
   shows({ t: "page", page: { page: "sign_out", unsent: ["Alice"], deadline: Date.now() + 60_000 } }, null);
-  const left = () => (looks(), form().textContent.match(/You are .*?\./)?.[0]);
+  // It says what is about to happen, and not what is done: nothing is signed out before that.
+  const left = () => (looks(), form().textContent.match(/Signing out.*?[.…]/)?.[0]);
   const said = [left()];
   for (const ms of [500, 58_500, 999, 1, 5_000]) {
     t.mock.timers.setTime(Date.now() + ms);
     said.push(left());
   }
-  const counts = ["60 seconds", "60 seconds", "1 second", "1 second"].map((left) => `You are signed out in ${left}.`);
-  assert.deepEqual(said, [...counts, "You are being signed out.", "You are being signed out."]);
+  const counts = ["60 seconds", "60 seconds", "1 second", "1 second"].map((left) => `Signing out in ${left}.`);
+  assert.deepEqual(said, [...counts, "Signing out…", "Signing out…"]);
+  // It stands in the middle, as the line over it.
+  assert.deepEqual(form().querySelectorAll("p").filter((made) => made.textContent.startsWith("Signing out")).map((made) => made.getAttribute("class")), ["lead"]);
 });
 
 test("an account that holds no name is said by the end of its id alone, on the line and on the list", () => {

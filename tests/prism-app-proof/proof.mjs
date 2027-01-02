@@ -226,7 +226,7 @@ async function slice() {
   await app.looksAtSettings();
   await stores(desk, "OpenAI", KEY, said);
   await app.goesTo("Today");
-  said("a model's key is sealed in the app's own form; the desktop's question whether it is them is called off, which signs nothing, and asked again; known by their own, they have it stored, and one press closes what says so");
+  said("a model's key is sealed in the app's own form; the desktop's question whether it is them is called off, which signs nothing, and asked again; known by their own, they have it stored, which the page shows and no window says");
   await app.usesKey();
   said("one press on Today has their Aqua use that key: the first of their crew is added, and is their Aqua");
 
@@ -257,7 +257,9 @@ async function slice() {
   await desk.picture("the-menu-at-the-name");
   await app.leavesMenu();
   await app.comesToAll("home.test");
-  said("the name leads on by the pointer and by a key, and to the list of them all where a screen reader presses it");
+  await app.goesBackByRow("home.test");
+  await desk.sees(SAYS.live("home.test"));
+  said("the name leads on by the pointer and by a key, and to the list of them all where a screen reader presses it; the list is left by Escape, and by the row of the home that is open");
   await app.adds("work.test", work.setup);
   await app.leavesAround();
   await app.isIn("Today");
@@ -280,7 +282,8 @@ async function slice() {
   await home.release();
   await desk.sees(SAYS.request);
   const shown = await desk.shows();
-  assert.ok(shown.includes(SAYS.live("work.test")));
+  // The page under a card takes nothing and says nothing but that something is open: which home it is, its window's title says.
+  assert.ok(shown.includes(`frame: ${SAYS.title("work.test")}`));
   assert.ok(!shown.includes(SAYS.another), "the card waits for no menu, and comes in its place");
   await desk.sees("https://home.test");
   await desk.picture("a-card-of-the-other-home");

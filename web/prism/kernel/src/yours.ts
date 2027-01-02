@@ -367,7 +367,8 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     // One that let this computer in no more and has not said why yet is asked again: it is opened by no press, since nothing is there.
     const said = note ? ofRow(note, byLink) : state === "signed_out" ? { says: "Signed out.", tries: true as const } : undefined;
     const acts: Record<"again" | "browser" | "confirm" | "open" | "stop", [label: string, act: Act]> = { stop: ["Cancel", { stop: {} }], again: ["Ask again", { add: { address: home } }], browser: ["Open in browser", { browse: { home } }], confirm: ["Confirm", { confirm: { home } }], open: ["Open again", { show: { home } }] };
-    const open: [label: string, act: Act] = [shown ? "Open now" : "Open", { show: { home } }];
+    // The one that is open is the way back to it, for whoever came to the list and wants nothing of it.
+    const open: [label: string, act: Act] = [shown ? "Back" : "Open", { show: { home } }];
     const opens = said?.does ? said.does.map((it) => acts[it]) : !said || (said.away && state === "lost") ? [open] : [];
     // What lets go of something is a key of its own, and never the whole row.
     const press = said?.does?.includes("stop") ? undefined : opens[0];
@@ -400,7 +401,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
       : state === undefined
         ? []
         : [state === "lost" ? spin() : el("span", { class: `dot ${state === "live" ? "live" : "rests"}`, "aria-hidden": "true" }), el(part, {}, STANDS[state]), ...(waiting > 0 ? [el(part, { class: "badge" }, `${waiting} ${waiting === 1 ? "card" : "cards"} waiting`)] : []), ...(isNew ? [el(part, { class: "badge" }, "New")] : [])];
-    const whole = [el("span", { class: "top" }, ...named(name, origin, byLink), ...(press ? [el("span", { class: press[0] === "Open now" ? "now" : "does" }, press[0])] : [])), ...(stands.length > 0 ? [el(part, { class: "stands" }, ...stands)] : [])];
+    const whole = [el("span", { class: "top" }, ...named(name, origin, byLink), ...(press ? [el("span", { class: "does" }, press[0])] : [])), ...(stands.length > 0 ? [el(part, { class: "stands" }, ...stands)] : [])];
     // The whole row is the key that opens its CYFR, or does the one thing there is to do about it: what else there is stands under it.
     let head: HTMLElement = el("div", { class: "opens" }, ...whole);
     if (press) {
