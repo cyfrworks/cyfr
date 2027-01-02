@@ -267,6 +267,9 @@ pub fn main() {
         run(*tries);
     }
     make_hand();
+    if std::env::var_os("HANDONLY").is_some() {
+        exit(0);
+    }
     let this = std::env::current_exe().expect("this program");
     let first = Command::new(&this).env(TRY, FIRST).spawn();
     let ended = ends(first.expect("it starts"), FIRST_COMES + COMES);
@@ -1678,6 +1681,11 @@ fn goes_for_another_alone(app: &AppHandle) {
     let key = "const key = document.createElement('button');
          key.textContent = 'Allow once';
          key.addEventListener('click', () => heard.push('click'));
+         globalThis.made = []; globalThis.nodes = [];
+         const tells = (what) => globalThis.made.push(what + ' ' + Math.round(performance.now()));
+         for (const it of ['click', 'pointerdown', 'mousedown', 'mouseup', 'keydown', 'focus', 'blur', 'focusin', 'focusout'])
+             addEventListener(it, (e) => tells(it + (e.target === key ? '*' : '') + (e.isTrusted ? '' : '-')), true);
+         tells('there');
          document.body.replaceChildren(key)";
     says(app, SYSTEM, key);
     let asking = app.get_webview_window(SYSTEM).expect("it is open");
@@ -1707,9 +1715,16 @@ fn goes_for_another_alone(app: &AppHandle) {
         while Instant::now() < most {
             looks();
         }
-        until("the key's press", || {
-            heard(app, SYSTEM).matches("click").count() == nth
-        });
+        if !comes(|| heard(app, SYSTEM).matches("click").count() == nth) {
+            let made = || asks(app, SYSTEM, "globalThis.made");
+            eprintln!("NOTE round {nth}: heard {}, made {:?}, has the focus {:?}, window {:?}, looked {} went {}, front {}", heard(app, SYSTEM), made(), asks(app, SYSTEM, "document.hasFocus()"), asking.is_focused(), looked.get(), went.get(), hand(&["front"]).trim_end());
+            for again in 1..=3 {
+                let did = Command::new(HAND).args(["acts", &id().to_string(), "Allow once"]).output().expect("it was made");
+                sleep(NEVER);
+                eprintln!("NOTE pressed once more, {again}: {} {}, made {:?}", did.status.success(), String::from_utf8_lossy(&did.stderr).trim_end(), made());
+            }
+            panic!("it did not come: the key's press");
+        }
     }
     let (looked, went) = (looked.get(), went.get());
     assert_eq!(went, 0, "another was in front, of {looked} looks");
