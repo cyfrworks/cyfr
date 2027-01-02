@@ -10,7 +10,7 @@ use super::{Json, value};
 use crate::device::Id;
 use crate::device::proof::{LIFETIME_MS, Proof};
 use crate::device::unlock::{
-    COMPLETE_FORM, COMPLETE_PATH, Contradictory, LOCK, REFRESH_INTERVAL_MS, SESSION_LIFETIME_MS,
+    COMPLETE_FIELD, COMPLETE_PATH, Contradictory, LOCK, REFRESH_INTERVAL_MS, SESSION_LIFETIME_MS,
     Storage, TICKET_BYTES, TICKET_LIFETIME_MS, Ticket, UNLOCK, Unlock, Unredeemed, challenged,
     read_lock,
 };
@@ -49,9 +49,6 @@ fn the_exchange_is_the_vectors() {
             "operations",
             "refresh_interval_ms",
             "session_lifetime_ms",
-            // The pages the device serves its own browser on its loopback,
-            // which the device alone answers.
-            "shell",
             "ticket_bytes",
             "ticket_lifetime_ms",
             "units",
@@ -63,11 +60,9 @@ fn the_exchange_is_the_vectors() {
     assert_eq!(exchange["refresh_interval_ms"], REFRESH_INTERVAL_MS);
     let complete = &exchange["http"]["unlock_complete"];
     assert_eq!(exchange["http"].as_object().unwrap().len(), 1);
-    assert_eq!(complete.as_object().unwrap().len(), 4);
-    assert_eq!(complete["get"], COMPLETE_PATH);
+    assert_eq!(complete.as_object().unwrap().len(), 2);
     assert_eq!(complete["post"], COMPLETE_PATH);
-    assert_eq!(complete["fragment"], COMPLETE_FORM[1]);
-    assert_eq!(complete["form"], Json::from(COMPLETE_FORM.to_vec()));
+    assert_eq!(complete["form"], COMPLETE_FIELD);
 }
 
 #[test]

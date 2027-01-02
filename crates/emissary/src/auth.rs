@@ -7,15 +7,15 @@
 //! Each of the first is asked twice by the home's own page: for what to
 //! sign, and then with what was signed. An account signs in by its key
 //! alone, sets the home up by the home's one token beside it, or comes in
-//! by an invitation's code beside it. To open a browser session, a device
-//! unlocks it at the home and hands the browser one ticket to redeem.
+//! by an invitation's code beside it. A device that is let in has its session
+//! another way: its app redeems the one ticket that the home gave it.
 //! Sanctum decides each admission, and a cookie no script reads holds the session.
 
 use std::time::Duration;
 
 use hyper::header::{CACHE_CONTROL, SET_COOKIE};
 use hyper::{Request, StatusCode};
-use prima::device::unlock::COMPLETE_FORM;
+use prima::device::unlock::COMPLETE_FIELD;
 use prima::device::whose::Question;
 use prima::identity::grammar::Home as Address;
 use prima::link::PeerKey;
@@ -36,7 +36,7 @@ use crate::site::{self, ANOTHER_ORIGIN};
 
 /// The most a door's body spans.
 const MAX_DOOR_BYTES: usize = 64 * 1024;
-/// What a device's browser posts its ticket as.
+/// What a device's app posts its ticket as.
 const FORM: &str = "application/x-www-form-urlencoded";
 
 const NOT_A_FORM: Refusal = surface(
@@ -158,31 +158,19 @@ pub(crate) async fn door(
     opened(home, &session, &origin)
 }
 
-/// The ticket a form holds: the one field of that name, as it was typed.
-/// What a form's other field holds is not read, and a form of any other
-/// field is none.
+/// The ticket a form holds, which is its one field. A form of any other field
+/// is none.
 fn ticket_of(form: &[u8]) -> Option<Secret<String>> {
     let form = std::str::from_utf8(form).ok()?;
-    let mut ticket = None;
-    for field in form.split('&') {
-        let (name, value) = field.split_once('=')?;
-        if !COMPLETE_FORM.contains(&name) {
-            return None;
-        }
-        // A ticket is written in characters a form sends as they are.
-        let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
-        if name == "ticket" && (ticket.is_some() || !value.bytes().all(plain)) {
-            return None;
-        }
-        if name == "ticket" {
-            ticket = Some(value);
-        }
-    }
-    ticket.map(|ticket| Secret::new(ticket.to_owned()))
+    let (name, ticket) = form.split_once('=')?;
+    // A ticket is written in characters a form sends as they are.
+    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
+    let is_one = name == COMPLETE_FIELD && ticket.bytes().all(plain);
+    is_one.then(|| Secret::new(ticket.to_owned()))
 }
 
-/// Redeems the device's one-use ticket from the home's browser page at
-/// `origin` and sets the session cookie.
+/// Redeems the device's one-use ticket, which its app posts as `origin`, and sets
+/// the session cookie.
 pub(crate) async fn unlock(
     home: &Home,
     arrived: Arrived,
@@ -231,12 +219,11 @@ mod tests {
         let ticket = "kWv9JM-SnFKinXOrSQ1Vln_O2Arkef-2GgvR8NdiTd4";
         let held = |form: &str| ticket_of(form.as_bytes()).is_some();
         assert!(held(&format!("ticket={ticket}")));
-        assert!(held(&format!("_csrf_token=x%2By&ticket={ticket}")));
-        assert!(held(&format!("ticket={ticket}&_csrf_token=")));
         for form in [
             String::new(),
             "ticket".to_owned(),
-            "_csrf_token=x".to_owned(),
+            format!("token={ticket}"),
+            format!("next=x&ticket={ticket}"),
             format!("ticket={ticket}&ticket={ticket}"),
             format!("ticket={ticket}&next=%2F"),
             format!("ticket={ticket}&"),

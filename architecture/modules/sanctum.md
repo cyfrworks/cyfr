@@ -26,7 +26,7 @@ Sanctum answers one authorization question for the entire home: **may this calle
 - Runs, catalog entries, or assistant turns.
 - Network listeners. Emissary terminates protocols and hands Sanctum caller proofs.
 - Card rendering. Sanctum stores and settles card records; Prism's system surface, a chat bridge, or the command line renders them.
-- Account key custody. Account keys live at the directory and on user devices; Sanctum holds only the person's identifier and the last verified log head.
+- Account key custody. Account keys live at the directory and on user devices; Sanctum holds what is public of the person's account as it was last verified (`prima::identity::State`), and no private key and no recovery code.
 
 ## 2. Layer, language, binary, and dependency rules
 
@@ -188,7 +188,7 @@ Every Sanctum table lives in the `Security` scope, so no other crate can query i
 
 | Table | Holds |
 |---|---|
-| `sanctum_people` | Person identifier, administrator flag, state, `security_rev`, directory log head, last-read timestamp, outage pause level (`0` active, `1` externally reached standings paused, `2` all work paused), the home's last outbox record as the account was last closed, and who invited them where somebody did |
+| `sanctum_people` | Person identifier, administrator flag, state, `security_rev`, their account as it was last verified (`prima::identity::State`), last-read timestamp, outage pause level (`0` active, `1` externally reached standings paused, `2` all work paused), the home's last outbox record as the account was last closed, and who invited them where somebody did |
 | `sanctum_names` | Person, the name their account holds at the registry (none for an account holding none), when the registry last answered of it, and when it was last asked |
 | `sanctum_athanors` | *athanor*. Person (unique), state (`live`, `archived`, `purging`), `security_rev` |
 | `sanctum_shared_threads` | *thread*. Kind (`group`, `pair`), title, `pair_of`, creator, state (`open`, `closed`, `purging`), `audience_rev`, `security_rev` |

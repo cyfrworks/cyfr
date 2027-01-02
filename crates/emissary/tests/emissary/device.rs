@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! A device's own channel (`contracts/vectors/device.json`): how one is let
-//! in, what it asks as its person, how it unlocks the browser beside it,
+//! in, what it asks as its person, how it unlocks a session,
 //! and how its channel ends.
 
 use std::sync::LazyLock;
@@ -267,7 +267,7 @@ impl Device {
         }
     }
 
-    /// The ticket that unlocks the browser beside it.
+    /// The ticket that unlocks a session.
     async fn ticket(&mut self) -> String {
         let begun = self.calls("int_1", "session.unlock", json!({})).await;
         let begun = begun.unwrap();
@@ -280,13 +280,13 @@ impl Device {
     }
 }
 
-/// Where a device's browser is unlocked, as every device's shell reads it
+/// Where a device's session is unlocked, as every device's app reads it
 /// (`contracts/vectors/device_unlock.json`).
 fn unlock_at() -> &'static Value {
     &vectors("device_unlock").section("exchange")["http"]["unlock_complete"]
 }
 
-/// What a device's browser posts to be unlocked.
+/// What a device's app posts for its session.
 fn completes(ticket: &str) -> Ask {
     Ask::verb("POST", text(&unlock_at()["post"]))
         .header("content-type", "application/x-www-form-urlencoded")
@@ -316,7 +316,7 @@ impl House {
 }
 
 #[tokio::test]
-async fn a_first_device_sets_the_home_up_and_unlocks_the_browser_beside_it() {
+async fn a_first_device_sets_the_home_up_and_unlocks_a_session() {
     let house = House::new();
     let token = house.sanctum.mint_setup_token().await.unwrap();
     let mut device = Device::opens(&house, alice()).await;
@@ -339,14 +339,11 @@ async fn a_first_device_sets_the_home_up_and_unlocks_the_browser_beside_it() {
     assert!(login.text().contains(&named), "{}", login.text());
 
     let ticket = device.ticket().await;
-    // A form holds the fields the vectors name, and no other.
-    let fields: Vec<&str> = unlock_at()["form"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(text)
-        .collect();
-    assert_eq!(fields, prima::device::unlock::COMPLETE_FORM);
+    // A form holds the field the vectors name, and no other.
+    assert_eq!(
+        text(&unlock_at()["form"]),
+        prima::device::unlock::COMPLETE_FIELD
+    );
     for (unread, why) in [
         (
             Ask::post(text(&unlock_at()["post"]), &json!({ "ticket": ticket })),
@@ -1095,8 +1092,8 @@ async fn a_device_that_locks_ends_the_sync_it_unlocked_and_no_other() {
     beside.hears_nothing().await;
 }
 
-/// A device that set the home up over its channel, with the browser beside
-/// it unlocked: what the home calls it, and the cookie the browser keeps.
+/// A device that set the home up over its channel, with a session unlocked:
+/// what the home calls the device, and the session's cookie.
 async fn set_up(house: &House) -> (Device, Id, String) {
     let token = house.sanctum.mint_setup_token().await.unwrap();
     let mut device = Device::opens(house, alice()).await;
