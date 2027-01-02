@@ -472,7 +472,7 @@ Each need is a credential, by a name of your own: a lowercase letter, then up to
 | `fields` | | The names your code reads it by, for a need without `attach` |
 | `required` | | `true` unless said |
 
-**Attach it.** With `attach`, a request names the need as its `connection`, and CYFR adds the credential on the way out. The reagent never holds it, and it is masked in the answer. Prism stores every credential so that it can only be attached.
+**Attach it.** With `attach`, a request names the need as its `connection`, and CYFR adds the credential on the way out. The reagent never holds it, and it is masked in the answer. A credential can only be attached, unless its person lets code see it.
 
 Without `attach`, the reagent reads the value itself with [`secrets.get`](#cyfrhostsecrets--get-and-token). That works only with a credential its person lets code see. A run that has read one starts no other run and calls no tool.
 
