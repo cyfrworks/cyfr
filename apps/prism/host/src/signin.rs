@@ -22,7 +22,13 @@
 //!
 //! **The person is signed in by their passkey,** for this attempt and for the
 //! key that was made for it. Cancelling, `none`, expiry and a restart each
-//! leave the app signed out, whatever the log lists.
+//! leave the app signed out, whatever the log lists, and **what signs nobody in is
+//! adopted by nobody**: the account and the key that were here stay, and the one
+//! that was offered goes, also where its entry was sent by then.
+//!
+//! **Nobody is named beforehand.** The passkey that is used says whose account it
+//! is, whoever was signed in here last. A key of this device that the account
+//! lists already is enough then, and another account gets a new one.
 //!
 //! A return link is transport and no evidence: another program may imitate it,
 //! and what it brings is held to the log.
@@ -60,8 +66,7 @@ pub fn is_in_time(expires_at: Wall, now: Wall) -> bool {
     now < expires_at && expires_at - now <= ATTEMPT_MS + CLOCK_MS
 }
 
-/// How long after its attempt a key is kept for a directory that does not
-/// answer.
+/// How long after an attempt a late return of it is known for this app's own.
 pub const KEPT_MS: Millis = 24 * 3_600_000;
 
 const FIRST_RETRY_MS: Millis = 250;
@@ -95,16 +100,10 @@ pub struct Pending {
     pub attempt: Attempt,
     /// The offered key's name.
     pub kid: Digest,
-    /// The account the attempt is for, once there is one.
-    pub account: Option<Identifier>,
-    /// Whether the entry that lists the key was sent to that account's
-    /// directory. Until then no log can have it.
-    pub is_sent: bool,
 }
 
 impl Attempt {
-    /// Whether what came of it is asked after still, and a late return of it
-    /// known.
+    /// Whether a late return of it is known still.
     fn is_of_late(&self, now: Wall) -> bool {
         now < self.expires_at.saturating_add(KEPT_MS)
     }
@@ -112,35 +111,25 @@ impl Attempt {
 
 impl Pending {
     pub fn to_json(&self) -> Value {
-        let mut members = Members::from([
+        Value::Object(Members::from([
             (
                 "attempt".to_owned(),
                 self.attempt.id.encoded().as_str().into(),
             ),
             ("kid".to_owned(), self.kid.to_string().as_str().into()),
             ("expires_at".to_owned(), self.attempt.expires_at.into()),
-        ]);
-        if let Some(account) = &self.account {
-            members.insert("account".to_owned(), account.to_string().as_str().into());
-        }
-        if self.is_sent {
-            members.insert("sent".to_owned(), Value::Bool(true));
-        }
-        Value::Object(members)
+        ]))
     }
 
     pub fn read(value: &Value) -> Result<Self, Unfit> {
         let fields = Fields::of(value, "pending")?;
-        let all = ["attempt", "kid", "expires_at"];
-        fields.only("pending", &all, &["account", "sent"])?;
+        fields.only("pending", &["attempt", "kid", "expires_at"], &[])?;
         Ok(Self {
             attempt: Attempt {
                 id: fields.need("attempt", |it| AttemptId::parse(it.as_text()?))?,
                 expires_at: fields.need("expires_at", Value::as_integer)?,
             },
             kid: fields.need("kid", |it| Digest::parse(it.as_text()?).ok())?,
-            account: fields.may("account", |it| Identifier::parse(it.as_text()?))?,
-            is_sent: fields.may("sent", Value::as_bool)?.unwrap_or(false),
         })
     }
 }
@@ -342,13 +331,8 @@ pub enum Failure {
     NotTrusted,
     /// The account's record is of a later release than this app.
     AccountNewer,
-    /// The directory does not answer. It is asked again.
-    Unreachable,
     /// The device could not make a key, or keep one.
     NoKey,
-    /// The person signed in to another account than the one that was asked
-    /// for.
-    OtherAccount,
     /// The key this app signed in with does not open here.
     KeyUnopened,
     /// What was kept here does not read, so nobody knows who was signed in.
@@ -391,8 +375,8 @@ pub enum Holdup {
 pub enum Touch {
     /// It says whose account it is. A second one lets this device into that.
     First,
-    /// It says that its person is there. Their account lists this device, as far
-    /// as this app knows.
+    /// It says the same on a device that has a key. Where the account lists that
+    /// it is the only one.
     Only,
     /// It lets this device into the account.
     Second,
@@ -455,15 +439,16 @@ struct Here {
 enum Signs {
     /// That it is used for this attempt.
     Use,
-    /// The entry that lists the offered key, by the passkey of that name.
-    Entry(Box<Entry>, Vec<u8>),
+    /// The entry that lists the offered key, by the passkey of this account that
+    /// is called so.
+    Entry(Identifier, Box<Entry>, Vec<u8>),
 }
 
 impl Signs {
     fn challenge(&self, pending: &Pending) -> Digest {
         match self {
             Self::Use => asked_of(pending),
-            Self::Entry(entry, _) => Digest::of(entry.signing_bytes().as_bytes()),
+            Self::Entry(_, entry, _) => Digest::of(entry.signing_bytes().as_bytes()),
         }
     }
 }
@@ -482,23 +467,23 @@ enum Phase {
     Idle,
     /// The person signs.
     Waiting(Pending, By),
-    /// The log is being read, or will be again at `again`, and the entry sent.
-    /// `signed` is what signs the person in after it, where they still wait,
-    /// and `told` what they were told holds it up. `here` is there where the
-    /// system's passkeys sign.
+    /// The log of `account` is being read, or will be again at `again`.
+    /// `signed` is what signs the person in after it, and where that is an entry
+    /// `is_sent` says that it went there. `told` is what they were told holds it
+    /// up, and `here` is there where the system's passkeys sign.
     Reading {
         pending: Pending,
-        signed: Option<Signed>,
+        account: Identifier,
+        signed: Signed,
+        is_sent: bool,
         here: Option<Here>,
         told: Option<Holdup>,
         again: Option<Wall>,
         wait: Millis,
     },
     /// The person is signed in, and the log is read, or will be again at
-    /// `again`, for whether it still lists the device. `forgets` is that they
-    /// have the account forgotten here once it does not.
+    /// `again`, for whether it still lists the device.
     Checking {
-        forgets: bool,
         again: Option<Wall>,
         wait: Millis,
     },
@@ -586,8 +571,7 @@ impl SignIn {
     /// part of: what they sign, or that to be written.
     pub fn is_under_way(&self) -> bool {
         match &self.phase {
-            Phase::Waiting(..) => true,
-            Phase::Reading { signed, .. } => signed.is_some(),
+            Phase::Waiting(..) | Phase::Reading { .. } => true,
             Phase::Idle | Phase::Checking { .. } => false,
         }
     }
@@ -650,7 +634,7 @@ impl SignIn {
                 return acts;
             }
         }
-        self.ends(Step::Start, now)
+        self.ends(Step::Start)
     }
 
     /// The person begins.
@@ -668,53 +652,17 @@ impl SignIn {
     }
 
     fn starts(&mut self, here: bool, draw: &dyn Draw, now: Wall) -> Vec<Act> {
-        let is_in = self.is_signed_in();
-        match &mut self.phase {
-            Phase::Idle | Phase::Checking { .. } if is_in => return Vec::new(),
-            Phase::Idle | Phase::Checking { .. } => {}
-            // The key of the attempt before waits for a directory that does
-            // not answer. It is asked now, since nobody can be signed in
-            // without it.
-            Phase::Reading {
-                again,
-                signed: None,
-                ..
-            } if again.is_some() => {
-                *again = Some(now);
-                return vec![Act::Show(Step::Failed(Failure::Unreachable))];
-            }
-            Phase::Reading { .. } | Phase::Waiting(..) => return Vec::new(),
+        if self.is_signed_in() || self.is_under_way() {
+            return Vec::new();
         }
-        let account = self.account.as_ref().map(|it| it.identifier);
-        self.begins(account, here, draw, now)
+        self.begins(here, draw, now)
     }
 
-    /// The person begins, and it is not for the account this app has: what they
-    /// sign says for which. Until the key is on another one the app stays
-    /// that account's.
-    pub fn start_another(&mut self, draw: &dyn Draw, now: Wall) -> Vec<Act> {
-        let mut acts = Vec::new();
-        match &self.phase {
-            Phase::Idle | Phase::Checking { .. } if !self.is_signed_in() => {}
-            // The key of an attempt before is asked after no more.
-            Phase::Reading { .. } => acts = self.destroys(),
-            Phase::Idle | Phase::Waiting(..) | Phase::Checking { .. } => return acts,
-        }
-        self.phase = Phase::Idle;
-        acts.extend(self.begins(None, self.has_passkeys, draw, now));
-        acts
-    }
-
-    /// Offers a new key to `account`, or to whichever the person picks: in the
-    /// system's own window for a passkey where that is asked `here`, and else on
-    /// the account pages.
-    fn begins(
-        &mut self,
-        account: Option<Identifier>,
-        here: bool,
-        draw: &dyn Draw,
-        now: Wall,
-    ) -> Vec<Act> {
+    /// Offers a new key to the account whose passkey the person uses: in the
+    /// system's own window for one where that is asked `here`, and else on the
+    /// account pages. Until the key is on another account the app stays the one's
+    /// it was.
+    fn begins(&mut self, here: bool, draw: &dyn Draw, now: Wall) -> Vec<Act> {
         let attempt = Attempt {
             id: AttemptId::draw(draw),
             expires_at: now.saturating_add(ATTEMPT_MS),
@@ -726,8 +674,6 @@ impl SignIn {
         let pending = Pending {
             attempt,
             kid: key.kid(),
-            account,
-            is_sent: false,
         };
         let mut request = Members::from([
             ("v".to_owned(), VERSION.into()),
@@ -738,9 +684,6 @@ impl SignIn {
             ),
             ("expires_at".to_owned(), attempt.expires_at.into()),
         ]);
-        if let Some(account) = &pending.account {
-            request.insert("account".to_owned(), account.to_string().as_str().into());
-        }
         if let Some(known) = self.known_kid() {
             request.insert("known".to_owned(), known.to_string().as_str().into());
         }
@@ -753,10 +696,7 @@ impl SignIn {
         if self.begun.len() >= MAX_BEGUN {
             self.begun.remove(0);
         }
-        self.begun.push(Pending {
-            account: None,
-            ..pending.clone()
-        });
+        self.begun.push(pending.clone());
         let mut acts = Vec::new();
         // Whoever was in by a key that does not open signs in anew.
         if let Some(account) = self.account.as_mut().filter(|it| it.signed_in) {
@@ -770,8 +710,10 @@ impl SignIn {
         });
         acts.extend(match here {
             Some(here) => {
-                let is_known = pending.account.is_some() && self.known().is_some();
-                let touch = if is_known { Touch::Only } else { Touch::First };
+                let touch = match self.known() {
+                    Some(_) => Touch::Only,
+                    None => Touch::First,
+                };
                 self.asks(pending, here, Signs::Use, touch)
             }
             None => {
@@ -790,7 +732,7 @@ impl SignIn {
             challenge: signs.challenge(&pending),
             by: match &signs {
                 Signs::Use => None,
-                Signs::Entry(_, by) => Some(by.clone()),
+                Signs::Entry(_, _, by) => Some(by.clone()),
             },
         };
         self.phase = Phase::Waiting(pending, By::Passkey(here, signs));
@@ -837,33 +779,24 @@ impl SignIn {
         }
         let given = match came {
             Ok(given) => given,
-            Err(Ungiven::Closed) => return self.ends(Step::Start, now),
+            Err(Ungiven::Closed) => return self.ends(Step::Start),
             Err(Ungiven::Nothing) => return self.opens_pages(true),
         };
         let signed = match signs {
             Signs::Use => given
                 .answers(*pending.attempt.id.bytes())
-                .map(|proof| (Some(proof.identifier), Signed::Proof(Box::new(proof)))),
-            Signs::Entry(entry, _) => {
+                .map(|proof| (proof.identifier, Signed::Proof(Box::new(proof)))),
+            Signs::Entry(account, entry, _) => {
                 let mut entry = entry.clone();
                 entry.signature = Some(Signature::Passkey(given.assertion));
-                Some((pending.account, Signed::Entry(entry)))
+                Some((*account, Signed::Entry(entry)))
             }
         };
         let Some((account, signed)) = signed else {
-            return self.ends(Step::Failed(Failure::UnknownPasskey), now);
-        };
-        if pending.account.is_some() && pending.account != account {
-            return self.ends(Step::Failed(Failure::OtherAccount), now);
-        }
-        let pending = Pending {
-            account,
-            ..pending.clone()
+            return self.ends(Step::Failed(Failure::UnknownPasskey));
         };
         let here = Some(here.clone());
-        let mut acts = vec![Act::Show(Step::SigningIn(None))];
-        acts.extend(self.reads(pending, Some(signed), here));
-        acts
+        self.reads(pending.clone(), account, signed, here)
     }
 
     /// The entry that puts the key of this attempt on the account of `state`, by
@@ -929,7 +862,7 @@ impl SignIn {
     }
 
     /// A link came back. One that the open attempt does not wait for changes
-    /// nothing. One for another account than was asked for ends the attempt.
+    /// nothing.
     pub fn returned(&mut self, back: &Return, now: Wall) -> Vec<Act> {
         if !self.awaits(back, now) {
             return Vec::new();
@@ -941,42 +874,45 @@ impl SignIn {
             account, signed, ..
         } = back
         else {
-            return self.ends(Step::Failed(Failure::NotAnswered), now);
+            return self.ends(Step::Failed(Failure::NotAnswered));
         };
-        if pending.account.is_some_and(|it| it != *account) {
-            return self.ends(Step::Failed(Failure::OtherAccount), now);
-        }
-        let pending = Pending {
-            account: Some(*account),
-            ..pending.clone()
-        };
+        let pending = pending.clone();
         let mut acts = self.asks_no_more();
-        acts.push(Act::Show(Step::SigningIn(None)));
-        acts.extend(self.reads(pending, Some(signed.clone()), None));
+        acts.extend(self.reads(pending, *account, signed.clone(), None));
         acts
     }
 
-    fn reads(&mut self, pending: Pending, signed: Option<Signed>, here: Option<Here>) -> Vec<Act> {
-        let Some(account) = pending.account else {
-            return Vec::new();
-        };
+    /// What was signed for the attempt is held to the log of `account`, which is
+    /// read for that.
+    fn reads(
+        &mut self,
+        pending: Pending,
+        account: Identifier,
+        signed: Signed,
+        here: Option<Here>,
+    ) -> Vec<Act> {
         self.phase = Phase::Reading {
             pending,
+            account,
             signed,
+            is_sent: false,
             here,
             told: None,
             again: None,
             wait: FIRST_RETRY_MS,
         };
-        vec![Act::Read(account)]
+        vec![Act::Show(Step::SigningIn(None)), Act::Read(account)]
     }
 
-    /// The attempt is over and signs nobody in. A key that was sent to an
-    /// account may be listed there by now, and is asked after. Any other is on
-    /// no account, and goes. What the system asked for it is asked no more.
-    fn ends(&mut self, shown: Step, now: Wall) -> Vec<Act> {
+    /// The attempt is over and signs nobody in, so nothing of it is adopted: the
+    /// account and the key that were here stay, and the offered one goes, whether
+    /// or not an account lists it by now. What the system asked for it is asked no
+    /// more.
+    fn ends(&mut self, shown: Step) -> Vec<Act> {
         let mut acts = self.asks_no_more();
-        acts.extend(self.settles(shown, now));
+        self.phase = Phase::Idle;
+        acts.extend(self.destroys());
+        acts.push(Act::Show(shown));
         acts
     }
 
@@ -984,40 +920,6 @@ impl SignIn {
     fn asks_no_more(&self) -> Vec<Act> {
         let asks = matches!(self.phase, Phase::Waiting(_, By::Passkey(..)));
         asks.then_some(Act::Unask).into_iter().collect()
-    }
-
-    fn settles(&mut self, shown: Step, now: Wall) -> Vec<Act> {
-        let shown = Act::Show(shown);
-        let is_asked_after = |pending: &Pending| pending.is_sent && pending.attempt.is_of_late(now);
-        match std::mem::replace(&mut self.phase, Phase::Idle) {
-            Phase::Waiting(pending, _) if is_asked_after(&pending) => {
-                let mut acts = vec![shown];
-                acts.extend(self.reads(pending, None, None));
-                acts
-            }
-            Phase::Reading {
-                pending,
-                again,
-                wait,
-                ..
-            } if is_asked_after(&pending) => {
-                self.phase = Phase::Reading {
-                    pending,
-                    signed: None,
-                    here: None,
-                    told: None,
-                    again,
-                    wait,
-                };
-                vec![shown]
-            }
-            Phase::Waiting(..) | Phase::Reading { .. } => {
-                let mut acts = self.destroys();
-                acts.push(shown);
-                acts
-            }
-            Phase::Idle | Phase::Checking { .. } => vec![shown],
-        }
     }
 
     /// The pending key and its record go. One the holder cannot destroy is
@@ -1034,46 +936,53 @@ impl SignIn {
 
     /// The system says that it opened no browser at `address`: an attempt that
     /// waits for that is over, and its person is told why.
-    pub fn unopened(&mut self, address: &str, now: Wall) -> Vec<Act> {
+    pub fn unopened(&mut self, address: &str) -> Vec<Act> {
         if !self.is_at(address) {
             return Vec::new();
         }
-        self.ends(Step::Failed(Failure::NoBrowser), now)
+        self.ends(Step::Failed(Failure::NoBrowser))
     }
 
     /// The page at `address` was put away, and nothing came of it: an attempt
     /// that waits for that is over.
-    pub fn unreturned(&mut self, address: &str, now: Wall) -> Vec<Act> {
+    pub fn unreturned(&mut self, address: &str) -> Vec<Act> {
         if !self.is_at(address) {
             return Vec::new();
         }
-        self.ends(Step::Start, now)
+        self.ends(Step::Start)
+    }
+
+    /// Whether what puts the key here on the account went there. Whoever cancels by
+    /// then may have it listed all the same.
+    pub(crate) fn is_sent(&self) -> bool {
+        matches!(self.phase, Phase::Reading { is_sent: true, .. })
     }
 
     /// The person cancels.
-    pub fn cancel(&mut self, now: Wall) -> Vec<Act> {
-        match self.phase {
-            Phase::Idle | Phase::Checking { .. } => Vec::new(),
-            Phase::Waiting(..) | Phase::Reading { .. } => self.ends(Step::Start, now),
-        }
-    }
-
-    /// Has the log read for whether it still lists this device: as the app
-    /// starts, and where a home lets the device in no more. Nobody who is
-    /// signed out is asked after.
-    pub fn check(&mut self) -> Vec<Act> {
-        if self.is_signed_in() {
-            self.checks(false)
+    pub fn cancel(&mut self) -> Vec<Act> {
+        if self.is_under_way() {
+            self.ends(Step::Start)
         } else {
             Vec::new()
         }
     }
 
-    /// The same for whoever pressed for it, signed in or not: they have the
-    /// account forgotten here, and its key was not deleted. It is forgotten once
-    /// the log does not list that any more.
-    pub fn check_to_forget(&mut self) -> Vec<Act> {
-        self.checks(true)
+    /// Has the log read for whether it still lists this device: as the app
+    /// starts, where a home lets the device in no more, and where its key could not
+    /// be deleted for whoever has everything removed here. Nobody who is signed out
+    /// is asked after.
+    pub fn check(&mut self) -> Vec<Act> {
+        let is_free = !self.is_checking() && !self.is_under_way();
+        match &self.account {
+            Some(account) if is_free && self.is_signed_in() => {
+                self.phase = Phase::Checking {
+                    again: None,
+                    wait: FIRST_RETRY_MS,
+                };
+                vec![Act::Read(account.identifier)]
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Whether the log is on its way, for whether it still lists this device.
@@ -1081,49 +990,15 @@ impl SignIn {
         matches!(self.phase, Phase::Checking { again: None, .. })
     }
 
-    /// Whoever has asked to have the account forgotten has asked until the log is
-    /// read, whatever else it is read for.
-    fn checks(&mut self, mut forgets: bool) -> Vec<Act> {
-        if let Phase::Checking {
-            forgets: asked,
-            again,
-            ..
-        } = &mut self.phase
-        {
-            *asked |= forgets;
-            forgets = *asked;
-            if again.is_none() {
-                return Vec::new();
-            }
-        }
-        match (&self.phase, &self.account) {
-            (Phase::Idle | Phase::Checking { .. }, Some(account)) => {
-                self.phase = Phase::Checking {
-                    forgets,
-                    again: None,
-                    wait: FIRST_RETRY_MS,
-                };
-                vec![Act::Read(account.identifier)]
-            }
-            (_, _) => Vec::new(),
-        }
-    }
-
     /// What the log says of the device. One that lists its key no more signs its
     /// person out and ends that key, whether or not it opens: the account stays
     /// the app's, with how that came about, for its person to sign in to again.
     /// One that does not follow says nothing that is believed.
-    fn checked(
-        &mut self,
-        directory: &Directory,
-        (forgets, wait): (bool, Millis),
-        now: Wall,
-    ) -> Vec<Act> {
+    fn checked(&mut self, directory: &Directory, wait: Millis, now: Wall) -> Vec<Act> {
         self.phase = Phase::Idle;
         let known = self.holder.key().map(|key| key.kid());
         let (Some(known), Some(account)) = (known, &mut self.account) else {
-            // A key that is not there is listed for nothing.
-            return if forgets { self.removed() } else { Vec::new() };
+            return Vec::new();
         };
         let seen = Some((account.seq, account.head));
         match reconcile(directory, &account.identifier, seen, &known, None) {
@@ -1139,7 +1014,6 @@ impl SignIn {
                     .into_iter()
                     .collect()
             }
-            Reconciled::Absent(_) if forgets => self.removed(),
             Reconciled::Absent(state) => {
                 (account.seq, account.head) = (state.seq, state.head);
                 account.signed_in = false;
@@ -1158,7 +1032,6 @@ impl SignIn {
             Reconciled::NotTrusted | Reconciled::Newer => Vec::new(),
             Reconciled::Unreachable => {
                 self.phase = Phase::Checking {
-                    forgets,
                     again: Some(now.saturating_add(wait)),
                     wait: (wait * 2).min(LAST_CHECK_MS),
                 };
@@ -1171,10 +1044,10 @@ impl SignIn {
     fn asks_of(&self) -> Option<Identifier> {
         match &self.phase {
             Phase::Reading {
-                pending,
+                account,
                 again: None,
                 ..
-            } => pending.account,
+            } => Some(*account),
             Phase::Checking { again: None, .. } => self.account.as_ref().map(|it| it.identifier),
             _ => None,
         }
@@ -1186,30 +1059,26 @@ impl SignIn {
         if self.asks_of() != Some(*account) {
             return Vec::new();
         }
-        if let Phase::Checking {
-            forgets,
-            again: None,
-            wait,
-        } = self.phase
-        {
-            return self.checked(directory, (forgets, wait), now);
+        if let Phase::Checking { again: None, wait } = self.phase {
+            return self.checked(directory, wait, now);
         }
         let Phase::Reading {
             pending,
             signed,
+            is_sent,
             here,
-            told,
             again: None,
-            wait,
+            ..
         } = &self.phase
         else {
             return Vec::new();
         };
-        let (mut pending, here, told, wait) = (pending.clone(), here.clone(), *told, *wait);
-        let is_late = now >= pending.attempt.expires_at;
         // Too late it signs nobody in, and its person hears that.
-        let late = signed.as_ref().filter(|_| is_late).map(|_| Failure::HeldUp);
-        let signed = signed.clone().filter(|_| !is_late);
+        if now >= pending.attempt.expires_at {
+            return self.ends(Step::Failed(Failure::HeldUp));
+        }
+        let (pending, signed, here) = (pending.clone(), signed.clone(), here.clone());
+        let is_sent = *is_sent;
         let held = self.account.as_ref().filter(|it| it.identifier == *account);
         let seen = held.map(|it| (it.seq, it.head));
         let found = reconcile(
@@ -1219,20 +1088,6 @@ impl SignIn {
             &pending.kid,
             self.known_kid().as_ref(),
         );
-        // It is tried again, and whoever waits for it is told what of, once.
-        let waits = |pending, signed: Option<Signed>, here, why| {
-            let is_news = signed.is_some() && told != Some(why);
-            let phase = Phase::Reading {
-                pending,
-                signed,
-                here,
-                told: Some(why),
-                again: Some(now.saturating_add(wait)),
-                wait: (wait * 2).min(LAST_RETRY_MS),
-            };
-            let shown = is_news.then_some(Step::SigningIn(Some(why)));
-            (phase, shown.map(Act::Show))
-        };
         // The pages hold what they hand back to the log themselves. Here it is the
         // first that is read of it.
         let unproven = match here {
@@ -1240,66 +1095,48 @@ impl SignIn {
             None => Failure::NotListed,
         };
         let state = match found {
-            // Nobody signs that the account is closed: its log may list the
-            // offered key by now, and is read again for that.
+            // Nobody signs that the account is closed: it may be open again.
             Reconciled::Unreachable | Reconciled::Closed => {
-                let (phase, shown) = waits(pending, signed, here, Holdup::Unread);
-                self.phase = phase;
-                return match late {
-                    Some(why) => self.ends(Step::Failed(why), now),
-                    None => shown.into_iter().collect(),
-                };
+                return self.waits(Holdup::Unread, now);
             }
             Reconciled::Absent(state) => {
                 // The one thing an app puts on an account: the entry that its
                 // person signed, for the key of this attempt, where it follows.
-                if let Some(Signed::Entry(entry)) = &signed
-                    && signed.as_ref().is_some_and(|it| it.is_by(&state, &pending))
+                if let Signed::Entry(entry) = &signed
+                    && signed.is_by(&state, &pending)
                 {
-                    let entry = entry.clone();
-                    if pending.is_sent {
-                        let (phase, shown) = waits(pending, signed, here, Holdup::Untaken);
-                        self.phase = phase;
-                        return shown.into_iter().collect();
+                    if is_sent {
+                        return self.waits(Holdup::Untaken, now);
                     }
-                    pending.is_sent = true;
-                    let keeps = Act::Keep(pending.clone());
-                    self.phase = Phase::Reading {
-                        pending,
-                        signed,
-                        here,
-                        told,
-                        again: None,
-                        wait,
-                    };
-                    return vec![keeps, Act::Append(*account, entry)];
+                    if let Phase::Reading { is_sent, .. } = &mut self.phase {
+                        *is_sent = true;
+                    }
+                    return vec![Act::Append(*account, entry.clone())];
                 }
                 // The first of the two says whose account it is, and the second
                 // puts the key on it.
-                if let (Some(proof @ Signed::Proof(by)), Some(here)) = (&signed, here) {
-                    let entry = proof
+                if let (Signed::Proof(by), Some(here)) = (&signed, here) {
+                    let entry = signed
                         .is_by(&state, &pending)
                         .then(|| Self::entry_of(&state, &here, &by.credential_id, now))
                         .flatten();
                     return match entry {
                         Some(entry) => {
-                            let signs = Signs::Entry(entry, by.credential_id.clone());
+                            let signs = Signs::Entry(*account, entry, by.credential_id.clone());
                             self.asks(pending, here, signs, Touch::Second)
                         }
-                        None => self.is_nobodys(Some(Failure::UnknownPasskey)),
+                        None => self.ends(Step::Failed(Failure::UnknownPasskey)),
                     };
                 }
-                return self.is_nobodys(signed.map(|_| Failure::NotListed).or(late));
+                return self.ends(Step::Failed(Failure::NotListed));
             }
-            Reconciled::NotTrusted => return self.is_nobodys(Some(Failure::NotTrusted)),
-            Reconciled::Newer => return self.is_nobodys(Some(Failure::AccountNewer)),
+            Reconciled::NotTrusted => return self.ends(Step::Failed(Failure::NotTrusted)),
+            Reconciled::Newer => return self.ends(Step::Failed(Failure::AccountNewer)),
             Reconciled::Listed(state) => {
                 // That it is listed says that a passkey signed for it. That one
                 // was used for this attempt, its proof has to say by itself.
-                if let Some(proof @ Signed::Proof(_)) = &signed
-                    && !proof.is_by(&state, &pending)
-                {
-                    return self.is_nobodys(Some(unproven));
+                if matches!(signed, Signed::Proof(_)) && !signed.is_by(&state, &pending) {
+                    return self.ends(Step::Failed(unproven));
                 }
                 // A process that ended between adopting the key and forgetting
                 // its record finds it the device's already.
@@ -1315,18 +1152,15 @@ impl SignIn {
                     adopted.and_then(|()| has_it(self).then_some(()).ok_or(HolderError::Absent))
                 };
                 if let Err(error) = adopted {
-                    return self.is_nobodys(Some(error.into()));
+                    return self.ends(Step::Failed(error.into()));
                 }
                 state
             }
             Reconciled::ListedAsKnown(state) => {
                 // It has the key it had. Whoever signs in by that has to have
                 // used a passkey of the account for this very attempt.
-                if signed
-                    .as_ref()
-                    .is_some_and(|it| !it.is_by(&state, &pending))
-                {
-                    return self.is_nobodys(Some(unproven));
+                if !signed.is_by(&state, &pending) {
+                    return self.ends(Step::Failed(unproven));
                 }
                 self.destroys();
                 state
@@ -1335,32 +1169,36 @@ impl SignIn {
         let Directory::Answered { handle, .. } = directory else {
             return Vec::new();
         };
-        // Which account the key is of is known from here. What the passkey
-        // signed for this attempt signs its person in, and nothing else does.
+        // What the passkey signed for this attempt signs its person in, and
+        // nothing else does.
         let account = Account {
             identifier: *account,
             handle: handle.after(held.and_then(|it| it.handle.as_ref())),
             seq: state.seq,
             head: state.head,
-            signed_in: signed.is_some() || self.is_signed_in(),
+            signed_in: true,
             taken: None,
         };
         self.account = Some(account.clone());
         self.phase = Phase::Idle;
-        let is_in = signed.map(|_| Act::SignedIn(account.identifier));
-        let mut acts = vec![Act::Forget, Act::Remember(account)];
-        acts.extend(is_in);
-        acts.extend(late.map(|why| Act::Show(Step::Failed(why))));
-        acts
+        let is_in = Act::SignedIn(account.identifier);
+        vec![Act::Forget, Act::Remember(account), is_in]
     }
 
-    /// The offered key is on no account and goes, and its person is told `why`
-    /// where they wait for it.
-    fn is_nobodys(&mut self, why: Option<Failure>) -> Vec<Act> {
-        self.phase = Phase::Idle;
-        let mut acts = self.destroys();
-        acts.extend(why.map(|why| Act::Show(Step::Failed(why))));
-        acts
+    /// The log is read again after a while, and whoever waits for it is told `what`
+    /// for, unless they were told that last.
+    fn waits(&mut self, what: Holdup, now: Wall) -> Vec<Act> {
+        let Phase::Reading {
+            told, again, wait, ..
+        } = &mut self.phase
+        else {
+            return Vec::new();
+        };
+        *again = Some(now.saturating_add(*wait));
+        *wait = (*wait * 2).min(LAST_RETRY_MS);
+        let is_news = told.replace(what) != Some(what);
+        let shown = is_news.then_some(Act::Show(Step::SigningIn(Some(what))));
+        shown.into_iter().collect()
     }
 
     /// When `tick` has something to do, if nothing happens before.
@@ -1369,14 +1207,9 @@ impl SignIn {
             Phase::Idle => None,
             Phase::Waiting(pending, _) => Some(pending.attempt.expires_at),
             Phase::Checking { again, .. } => *again,
-            Phase::Reading {
-                pending,
-                signed,
-                again,
-                ..
-            } => {
-                let ends = signed.as_ref().map(|_| pending.attempt.expires_at);
-                [ends, *again].into_iter().flatten().min()
+            Phase::Reading { pending, again, .. } => {
+                let ends = pending.attempt.expires_at;
+                Some(again.map_or(ends, |again| ends.min(again)))
             }
         }
     }
@@ -1387,7 +1220,7 @@ impl SignIn {
         }
         match &mut self.phase {
             Phase::Idle => Vec::new(),
-            Phase::Waiting(..) => self.ends(Step::Failed(Failure::Expired), now),
+            Phase::Waiting(..) => self.ends(Step::Failed(Failure::Expired)),
             Phase::Checking { again, .. } => {
                 *again = None;
                 let account = self.account.as_ref();
@@ -1398,27 +1231,22 @@ impl SignIn {
             }
             Phase::Reading {
                 pending,
+                account,
                 signed,
+                is_sent,
                 again,
                 ..
             } => {
-                if signed.is_some() && now >= pending.attempt.expires_at {
-                    return self.ends(Step::Failed(Failure::HeldUp), now);
-                }
-                if !pending.attempt.is_of_late(now) {
-                    self.phase = Phase::Idle;
-                    return self.destroys();
+                if now >= pending.attempt.expires_at {
+                    return self.ends(Step::Failed(Failure::HeldUp));
                 }
                 *again = None;
                 // Whether the entry came there is not known: it is sent again,
                 // and a directory that has it says so.
-                let act = |account| match signed {
-                    Some(Signed::Entry(entry)) if pending.is_sent => {
-                        Act::Append(account, entry.clone())
-                    }
-                    _ => Act::Read(account),
-                };
-                pending.account.map(act).into_iter().collect()
+                vec![match signed {
+                    Signed::Entry(entry) if *is_sent => Act::Append(*account, entry.clone()),
+                    _ => Act::Read(*account),
+                }]
             }
         }
     }
@@ -1436,10 +1264,15 @@ impl SignIn {
         vec![Act::Remember(account.clone())]
     }
 
-    /// Destroys the device's key, for a person who has the account forgotten
-    /// here. Where it stays the account does too, to be forgotten again, and
-    /// where it is locked away this press has its person asked to open that.
+    /// Destroys the device's key, for a person who has everything of theirs
+    /// removed here. Where it stays the account does too, to be removed again, and
+    /// where it is locked away this press has its person asked to open that. One
+    /// that the account lists no more, or that does not open, is of use to nobody,
+    /// and keeps nothing here.
     pub fn drops_key(&self) -> Result<(), HolderError> {
+        if self.is_shut || self.account.as_ref().is_some_and(|it| it.taken.is_some()) {
+            return Ok(());
+        }
         match self.holder.destroy_device() {
             Ok(()) | Err(HolderError::Absent) => Ok(()),
             Err(why) => {
@@ -1457,7 +1290,7 @@ impl SignIn {
         self.holder.clears();
     }
 
-    /// Its person has the account forgotten here: the device is nobody's.
+    /// Everything is removed here: the device is nobody's.
     pub fn removed(&mut self) -> Vec<Act> {
         self.phase = Phase::Idle;
         self.account = None;

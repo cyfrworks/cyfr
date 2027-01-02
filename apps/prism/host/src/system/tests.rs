@@ -1206,9 +1206,9 @@ fn a_surface_is_made_only_once_the_last_is_gone() {
             taken: None,
             accounts: "account.example".into(),
             passkey: false,
-            account: None,
             others: false,
             offered: false,
+            left: None,
         })
     };
     let mut surface = Surface::new(Arc::new(FakeDraw::default()));
@@ -1396,9 +1396,9 @@ fn a_window_its_person_closes_is_a_way_out() {
             taken: None,
             accounts: "account.example".into(),
             passkey: false,
-            account: None,
             others: false,
             offered: false,
+            left: None,
         })
     };
     for works in [false, true] {
@@ -1433,9 +1433,9 @@ fn a_page_that_is_closed_is_over() {
         taken: None,
         accounts: "account.example".into(),
         passkey: false,
-        account: None,
         others: false,
         offered: false,
+        left: None,
     }));
     let heard = desk.closed();
     assert_eq!(heard, ["unanswered", "closed answered", "destroyed"]);
@@ -1883,6 +1883,24 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
     assert!(desk.surface.close(number, now).is_empty());
 }
 
+/// What is said of a page that waits behind another is said once it is there.
+#[test]
+fn a_page_that_waits_says_why_it_was_not_done_as_it_comes() {
+    let mut desk = Desk::new();
+    let first = desk.page(Page::Notice(Notice::NotKept));
+    let now = desk.now();
+    let (second, acts) = (desk.surface).queue_page(None, Page::Notice(Notice::NotFinished), now);
+    assert!(desk.heard(acts).is_empty());
+    let no = refused(Class::Unavailable, "not_reached", "It was not reached.");
+    let acts = desk.surface.finish(second, no, now);
+    assert!(desk.heard(acts).is_empty());
+    let acts = desk.surface.close(first, now);
+    assert_eq!(
+        desk.heard(acts),
+        ["closed answered", "shown", "say: not_reached"]
+    );
+}
+
 #[test]
 fn a_page_that_says_something_else_is_presented_anew() {
     let mut desk = Desk::new();
@@ -1890,9 +1908,9 @@ fn a_page_that_says_something_else_is_presented_anew() {
         taken: None,
         accounts: "account.example".into(),
         passkey: false,
-        account: None,
         others: false,
         offered: false,
+        left: None,
     }));
     desk.arm();
     desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));
@@ -1974,7 +1992,7 @@ fn security() -> Page {
     Page::Form(Box::new(form::Shown {
         form: Form::Security,
         accounts: "account.example".into(),
-        entry: None,
+        of: None,
         done: None,
     }))
 }
@@ -2056,9 +2074,9 @@ fn a_request_that_is_given_up_takes_its_page_away() {
         taken: None,
         accounts: "account.example".into(),
         passkey: false,
-        account: None,
         others: false,
         offered: false,
+        left: None,
     }));
     let now = desk.now();
     let (behind, acts) = desk.surface.queue_page(
@@ -2108,9 +2126,9 @@ fn a_surface_that_was_there_first_is_made_again() {
         taken: None,
         accounts: "account.example".into(),
         passkey: false,
-        account: None,
         others: false,
         offered: false,
+        left: None,
     }));
     assert_eq!(owned(&mut desk), ["destroyed", "shown"]);
     desk.arm();

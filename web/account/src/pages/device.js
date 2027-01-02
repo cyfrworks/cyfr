@@ -20,8 +20,8 @@
 // somebody else is there, a first signature names the account, the page says
 // whose it is, and a second one, by the same passkey, signs the entry. The page
 // says before each what it is for, and before the second whose account the app
-// comes into. An app that has an account takes no other's, so what this browser
-// remembers of another is not gone by then, and nobody is offered an @name.
+// comes into. The app says nothing of who was signed in there before: whoever
+// signs is who is in.
 //
 // Anybody can write a link here, with a key of their own in it, and whoever
 // follows it lets that key into their account. So the page says who alone is to
@@ -111,7 +111,6 @@ export async function signedFor(env, place, request, own, {asks = () => {}, name
     if (session === null) asks(FIRST)
     session = await namedByPasskey(env, place.directory, own, await asked(request))
     const {identifier} = session
-    if (request.account && identifier !== request.account) refuse("other_account", {name: await shownName(place, request.account).catch(() => null)})
     inTime()
     const whose = await named({identifier, key: session.passkey})
     inTime()
@@ -140,7 +139,6 @@ export async function run(doc, env) {
   for (const page of ["new", "recover"]) $(doc, `${page}-link`).setAttribute("href", `${page}#device=${env.location.hash.slice(1)}`)
   const memory = remembered(env.storage)
   let own = memory.account()
-  if (own && request.account && own.identifier !== request.account) own = null
   /** Shows whose passkey is asked for next: the one this browser remembers, or whichever the person picks. */
   const shows = async () => {
     if (own) {
@@ -151,7 +149,7 @@ export async function run(doc, env) {
       name.then(says)
     }
     for (const id of ["who", "other-way"]) $(doc, id).hidden = own === null
-    $(doc, "new-way").hidden = own !== null || request.account !== undefined
+    $(doc, "new-way").hidden = own !== null
     // The one passkey that is asked for may be another than the phone's.
     $(doc, "phone-way").hidden = own !== null
   }

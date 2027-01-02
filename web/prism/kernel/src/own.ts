@@ -315,7 +315,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     more("What already runs for you keeps running."),
     ...(home.shownIn === "browser" ? [el("p", {}, "Signing out somewhere else, or removing a device, needs your passkey."), more(`No passkey here? Do it in the CYFR app${home.accounts && `, or use your recovery code at ${home.accounts}`}.`)] : []),
     area(({ known }) => known?.some(({ state }) => state === "admitted") === false, (isNone) => (isNone ? [] : [el("p", {}, STAYS_PAIRED), more(SIGNS_IN_AGAIN)])),
-    ...(signOut ? [el("h3", {}, "This app"), el("div", { class: "row" }, el("p", {}, "Signing out closes every CYFR in this app. Anything you wrote and didn’t send is lost."), gives("Sign out of this app", signsOut, "takes"))] : []),
+    ...(signOut ? [el("h3", {}, "This app"), el("div", { class: "row" }, el("p", {}, "Signing out closes every CYFR in this app. You choose what stays on this computer."), gives("Sign out of this app", signsOut, "takes"))] : []),
     // The home spells out what an answer is about, as on the card: every space of it counts.
     area(({ answers }) => answers, (answers) => part("Always allowed", (answers ?? []).map(({ answer, caller, about, may_be_for_any }) => {
       const broaden: Act[] = may_be_for_any === true ? [["Allow for any reagent", "system.broaden", { answer }]] : [];

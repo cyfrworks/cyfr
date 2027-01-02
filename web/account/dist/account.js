@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: b51feb155a4318fd
+// Built from web/account/src by web/account/build.mjs: cdc58a8911d00356
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "b51feb155a4318fd";
+  var BUILD = "cdc58a8911d00356";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -691,15 +691,14 @@
   }
   async function readRequest2(map, now) {
     if (!isObject(map)) invalid("request");
-    fields(map, FIELDS, ["account", "known"]);
+    fields(map, FIELDS, ["known"]);
     check(map, "v", (v) => v === VERSION);
     binary(map, "attempt", ATTEMPT_BYTES);
     const device = await keyOf({ pub: binary(map, "key", KEY_BYTES2) });
     check(map, "expires_at", isMs);
-    if (Object.hasOwn(map, "account")) check(map, "account", isIdentifier);
     if (Object.hasOwn(map, "known")) check(map, "known", isDigest);
     endsInTime(map.expires_at, now);
-    return { attempt: map.attempt, device, expiresAt: map.expires_at, account: map.account, known: map.known };
+    return { attempt: map.attempt, device, expiresAt: map.expires_at, known: map.known };
   }
   var asked = ({ attempt: attempt2, device: { kid: kid2 } }) => sha256(utf8(jcs({ protocol: PROTOCOL3, attempt: attempt2, kid: kid2 })));
   var back = (place) => `${native_sign_in_default.scheme}:/account/${place}`;
@@ -1212,9 +1211,7 @@
     if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return request ? `${UNSHOWN} Ask for the change again at ${request.audience}.` : UNSHOWN;
     if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait);
     if (error instanceof Refusal && MALFORMED.includes(error.reason)) return WORDS.bad_link;
-    if (error instanceof Refusal && error.reason === "other_account") return `The CYFR app belongs to ${error.detail.name ?? "another account"}. Use a passkey of that account, or choose \u201CUse another account\u201D in the app.`;
     if (error instanceof Refusal && error.reason === "passkey_gone") return `The passkey this browser knew for ${error.detail.name} is no longer on that account. Press \u201CUse your passkey\u201D again, and choose the one you use now.`;
-    if (error instanceof Refusal && error.reason === "code_of_another") return `That recovery code is for another account than the CYFR app\u2019s. Type the code of ${error.detail.name ?? "the app\u2019s account"}, or choose \u201CUse another account\u201D in the app.`;
     if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again.";
     if (refusedPasskey(error)) return WORDS.cancelled;
     if (error?.name === "InvalidStateError") return WORDS.already_held;
@@ -1631,7 +1628,6 @@
       if (session === null) asks2(FIRST);
       session = await namedByPasskey(env2, place.directory, own, await asked(request));
       const { identifier: identifier2 } = session;
-      if (request.account && identifier2 !== request.account) refuse("other_account", { name: await shownName(place, request.account).catch(() => null) });
       inTime();
       const whose = await named2({ identifier: identifier2, key: session.passkey });
       inTime();
@@ -1659,7 +1655,6 @@
     for (const page of ["new", "recover"]) $(doc, `${page}-link`).setAttribute("href", `${page}#device=${env2.location.hash.slice(1)}`);
     const memory = remembered(env2.storage);
     let own = memory.account();
-    if (own && request.account && own.identifier !== request.account) own = null;
     const shows = async () => {
       if (own) {
         const { identifier: identifier2 } = own;
@@ -1669,7 +1664,7 @@
         name.then(says);
       }
       for (const id of ["who", "other-way"]) $(doc, id).hidden = own === null;
-      $(doc, "new-way").hidden = own !== null || request.account !== void 0;
+      $(doc, "new-way").hidden = own !== null;
       $(doc, "phone-way").hidden = own !== null;
     };
     const forgets = () => {
@@ -2869,9 +2864,7 @@
     enter.addEventListener(
       "click",
       () => attempt(doc, enter, "enter-error", async () => {
-        const opened = await Recovery.open(env2, place, $(doc, "code-input").value);
-        if (app?.account && opened.identifier !== app.account) refuse("code_of_another", { name: await shownName(place, app.account).catch(() => null) });
-        recovery2 = opened;
+        recovery2 = await Recovery.open(env2, place, $(doc, "code-input").value);
         forgetsOthers();
         await goAhead();
         $(doc, "code-input").value = "";

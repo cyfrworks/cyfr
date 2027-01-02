@@ -28,7 +28,7 @@ use prima::link::PlainLink;
 use prima::net::is_this_computer;
 use prima::op::{IdempotencyKey, Lane, Replay};
 use prima::refusal::{CARD_REFUSED, STILL_AT_WORK};
-use prima::{CardId, Class, EntryId, GateRejection, PersonId, SessionId, ThreadRef, b64};
+use prima::{CardId, Class, GateRejection, PersonId, SessionId, ThreadRef, b64};
 use semver::Version;
 use zeroize::Zeroizing;
 
@@ -36,6 +36,7 @@ use self::account::Trial;
 use self::adding::Adding;
 use self::confirming::Confirming;
 use self::held_back::{HeldBack, Silence};
+use self::leaving::Leaves;
 use self::ways::Drawn;
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
@@ -62,7 +63,7 @@ use crate::sync::{self, Call, Owner, Reading, State, Sync};
 use crate::system::card::{Card, CardState, Verdict};
 use crate::system::form::{self, AUTHORIZE, Came, Done, Form, REMOVE, is_unsaid};
 use crate::system::menu::{Entry, Offer};
-use crate::system::page::{Fact, HomesAct, MAX_LISTED, Note, Notice, Page, Submit};
+use crate::system::page::{Fact, HomesAct, Left, MAX_LISTED, Note, Notice, Page, Submit};
 use crate::system::port::{Asks, HomeFace, ToSystem};
 use crate::system::{self, Asked, Busy, Next, Place, Settle, Surface, Waits};
 use crate::transport::{Errand, Line, Net, Post};
@@ -138,7 +139,7 @@ pub enum Act {
         webview: &'static str,
     },
     /// Everything that the next start is to find, in the place of all before.
-    /// `Homes::was_kept` is told whether it could be written.
+    /// `Homes::was_kept` is told what came of it.
     Keep(Box<Kept>),
     /// Opens the account pages, in the window the system has for a sign-in or
     /// else in its browser.
@@ -704,6 +705,8 @@ pub struct Homes {
     writes: (u64, u64),
     /// When it is tried again, where it could not be written.
     unkept: Option<Steady>,
+    /// Whether its person was told that, since the last that could be.
+    is_unkept_told: bool,
     /// The home that is gone to for the page that asks to add one.
     adding: Option<Adding>,
     /// A link to a home that was pressed elsewhere, until its person sends it or
@@ -719,6 +722,10 @@ pub struct Homes {
     /// The page a sign-in is on, and what it says.
     sign_in_page: Option<u64>,
     step: Step,
+    /// How its person just left, for the page that is there then.
+    left: Option<Left>,
+    /// What the disk says is owed to them.
+    owes: owed::Owes,
     trial: Trial,
     /// Whether the last page of the host's own that there was closed, and
     /// nothing was sent from it.
@@ -825,12 +832,15 @@ impl Homes {
             kept: Kept::default(),
             writes: (0, 0),
             unkept: None,
+            is_unkept_told: false,
             adding: None,
             offered: None,
             confirmed: VecDeque::new(),
             adds: false,
             offering: None,
             step: Step::Start,
+            left: None,
+            owes: owed::Owes::default(),
             trial: Trial::default(),
             dismissed: false,
             leaving: None,
@@ -1964,11 +1974,11 @@ impl Homes {
 
     // ----- CYFR's own forms.
 
-    fn form_page(&self, form: Form, entry: Option<EntryId>, done: Option<Done>) -> Page {
+    fn form_page(&self, form: Form, of: Option<form::Of>, done: Option<Done>) -> Page {
         Page::Form(Box::new(form::Shown {
             form,
             accounts: self.sign_in.accounts(),
-            entry,
+            of,
             done,
         }))
     }
@@ -2117,7 +2127,7 @@ impl Homes {
     /// Takes a page or a question off the list of what is open, with whatever
     /// it followed.
     fn unopen(&mut self, number: u64, now: Now, acts: &mut Vec<Act>) -> Option<Opened> {
-        self.stays_by(number);
+        self.stays_by(number, acts);
         self.outlasts_page(number);
         let opened = self.opened.remove(&number)?;
         if let Opened::Form(open) = &opened
@@ -2235,7 +2245,9 @@ impl Homes {
                 }
                 system::Act::SignOut { asked } => {
                     self.close_page(asked.page, FormEnd::Done, now, acts);
-                    acts.extend(self.sign_out(now));
+                    // What was said beside that page is asked in its place.
+                    self.leaving = None;
+                    acts.extend(self.asks_to_sign_out(now));
                 }
                 system::Act::Remove { home, device } => {
                     let args = Raw::of(&object([("device", device.as_str().into())]));
@@ -2363,15 +2375,15 @@ impl Homes {
             }
             Submit::Homes(HomesAct::SignOut) => {
                 // The list is there again where they stay.
-                if self.is_unsent() {
-                    self.show_rows(now, acts);
-                }
+                self.show_rows(now, acts);
                 acts.extend(self.asks_to_sign_out(now));
             }
-            Submit::SignIn(act) => self.signs_in(act, now, acts),
+            Submit::SignIn(act) => self.signs_in(number, act, now, acts),
             Submit::Update => self.update_begins(number, now, acts),
             Submit::LetGo => self.lets_go(number, now, acts),
-            Submit::Leave { leaving } => self.leaves(leaving, now, acts),
+            Submit::Leave { leaving } => self.leaves(Leaves::Ends(leaving), now, acts),
+            Submit::SignOut { removes: false } => self.leaves(Leaves::SignOut, now, acts),
+            Submit::SignOut { removes: true } => self.removes(number, acts),
             // Whoever quits there has not taken it that the app goes on.
             Submit::Quit => {
                 self.close_page(number, FormEnd::Done, now, acts);
@@ -2451,9 +2463,14 @@ impl Homes {
         text: Zeroizing<String>,
         now: Now,
     ) -> Vec<Act> {
+        if command == Command::SystemClosed && self.is_in_doubt() {
+            return Vec::new();
+        }
         let done = self.surface.respond(instance, command, text, now.steady);
-        self.goes_on_beside(&done);
-        self.on_surface(now, |_| done)
+        let mut acts = Vec::new();
+        self.goes_on_beside(&done, &mut acts);
+        acts.extend(self.on_surface(now, |_| done));
+        acts
     }
 
     /// The surface of `instance` could not be made.
@@ -2467,8 +2484,10 @@ impl Homes {
     /// `system_gone` is told next.
     pub fn system_dismissed(&mut self, instance: u64, now: Now) -> Vec<Act> {
         let done = self.surface.dismissed(instance, now.steady);
-        self.closes_by_window(&done, now);
-        self.on_surface(now, |_| done)
+        let mut acts = Vec::new();
+        self.closes_by_window(&done, now, &mut acts);
+        acts.extend(self.on_surface(now, |_| done));
+        acts
     }
 
     /// The person is about to close it, and it stays: what they typed in it
@@ -2927,7 +2946,12 @@ impl Homes {
                 Vec::new()
             }
             FromApp::Draft(draft) => {
+                let is_more =
+                    !draft.0.is_empty() && self.homes[at].draft.as_ref() != Some(&draft.0);
                 self.homes[at].draft = Some(draft.0);
+                if is_more {
+                    self.writes_on(now, acts);
+                }
                 Vec::new()
             }
             FromApp::Page(place) => {
@@ -2987,8 +3011,8 @@ impl Homes {
                 self.surfaced(shown, now, acts);
                 self.reply(asker, &Reply::Shown, acts);
             }
-            HostAct::Form(form, entry) => {
-                let page = self.form_page(form, entry, None);
+            HostAct::Form(form, of) => {
+                let page = self.form_page(form, of, None);
                 let open = Open {
                     follows: form.follows(),
                     ..Open::of(home, Some(asker), form)
@@ -3523,6 +3547,7 @@ mod door;
 mod held_back;
 mod leaving;
 mod news;
+mod owed;
 pub mod sight;
 #[cfg(test)]
 mod tests;

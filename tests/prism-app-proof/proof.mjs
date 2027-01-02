@@ -108,16 +108,32 @@ async function signsIn(held, then, tells) {
   return after;
 }
 
-/** With the home at `host` open, whose window goes as its person signs out: they are asked to sign in, also by a start of the app, and are at that home again once they have. */
+/** With the home at `host` open, whose window goes as its person signs out: they are asked to sign in by a page that names nobody, also by a start of the app, and are at that home again once they have. Returns the passkey as it is after that. */
 async function signsOut(host, held) {
   await app.signsOut();
   await until("the home's window gone", async () => !(await desk.shows()).includes(host));
+  assert.ok(!(await desk.shows()).includes(`@${NAME}`), "it says who was signed in");
   await desk.picture("signed-out");
   await desk.opens();
-  await signsIn(held, SAYS.live(host), SAYS.signedInAgain);
+  const again = await signsIn(held, SAYS.live(host), SAYS.signedInAgain);
   if (desk.notices) await openAgain(desk);
   await desk.picture("signed-in-again");
-  said("signed out with a home open, the app asks its person to sign in, which a start of it leads to, and is at that home again once they have");
+  said("signed out with a home open, which is asked about first, the app asks its person to sign in and says of nobody that they were there, which a start of it leads to, and is at that home again after one touch");
+  return again;
+}
+
+/** Gives the computer away: everything of theirs goes from it as they sign out. So the app is as on its first day, also once it is started again, and whoever signs in then has no CYFR there. */
+async function removesAll(held) {
+  await app.leavesMenu();
+  await app.signsOut(SAYS.removes);
+  await desk.picture("everything-removed");
+  await desk.closes();
+  await desk.opens();
+  await desk.sees(SAYS.signIn);
+  await signsIn(held, SAYS.first, SAYS.word);
+  assert.match(await desk.shows(), SAYS.signedIn(NAME));
+  await desk.picture("signed-in-anew");
+  said("whoever has everything removed as they sign out leaves nothing there: the app opens as for somebody new, and whoever signs in has no CYFR in it");
 }
 
 /** Closes the app and opens it again, where it is at `host` by itself. */
@@ -151,6 +167,7 @@ async function opensLicences() {
   said("the app's menu opens the list of everything of others in its package, as the system opens a text");
 }
 
+/** Everything a person does from their first day on. Returns their passkey as it is at the end. */
 async function slice() {
   // ── somebody with an account ────────────────────────────────
   await desk.browses(`https://${ACCOUNTS}/account/new`);
@@ -198,9 +215,10 @@ async function slice() {
     await opensAgain("home.test");
     await app.goesTo(THREAD);
     await readsPicture(desk, said);
-    await signsOut("home.test", again);
+    const later = await signsOut("home.test", again);
     await opensLicences();
-    return said("what its person signs for is not shown here: this machine cannot ask whether they are there");
+    said("what its person signs for is not shown here: this machine cannot ask whether they are there");
+    return later;
   }
 
   // ── what its Aqua thinks with ───────────────────────────────
@@ -208,7 +226,7 @@ async function slice() {
   await app.looksAtSettings();
   await stores(desk, "OpenAI", KEY, said);
   await app.goesTo("Today");
-  said("a model's key is sealed in the app's own form; the desktop's question whether it is them is called off, which signs nothing, and asked again; known by their own, they have it stored, and one press closes what says so");
+  said("a model's key is sealed in the app's own form; the desktop's question whether it is them is called off, which signs nothing, and asked again; known by their own, they have it stored, which the page shows and no window says");
   await app.usesKey();
   said("one press on Today has their Aqua use that key: the first of their crew is added, and is their Aqua");
 
@@ -239,7 +257,9 @@ async function slice() {
   await desk.picture("the-menu-at-the-name");
   await app.leavesMenu();
   await app.comesToAll("home.test");
-  said("the name leads on by the pointer and by a key, and to the list of them all where a screen reader presses it");
+  await app.goesBackByRow("home.test");
+  await desk.sees(SAYS.live("home.test"));
+  said("the name leads on by the pointer and by a key, and to the list of them all where a screen reader presses it; the list is left by Escape, and by the row of the home that is open");
   await app.adds("work.test", work.setup);
   await app.leavesAround();
   await app.isIn("Today");
@@ -262,7 +282,8 @@ async function slice() {
   await home.release();
   await desk.sees(SAYS.request);
   const shown = await desk.shows();
-  assert.ok(shown.includes(SAYS.live("work.test")));
+  // The page under a card takes nothing and says nothing but that something is open: which home it is, its window's title says.
+  assert.ok(shown.includes(`frame: ${SAYS.title("work.test")}`));
   assert.ok(!shown.includes(SAYS.another), "the card waits for no menu, and comes in its place");
   await desk.sees("https://home.test");
   await desk.picture("a-card-of-the-other-home");
@@ -322,19 +343,20 @@ async function slice() {
   await readsPicture(desk, said);
 
   // ── signed out, and in again ────────────────────────────────
-  await signsOut("home.test", again);
+  const later = await signsOut("home.test", again);
 
   await opensLicences();
 
   for (const each of [home, work]) await each.rested();
   said("each home's teller ended by nothing but its own rest");
+  return later;
 }
 
 /** The homes that the app has: the second is added by what is signed for. */
 const HOMES = desk.isThere ? ["home.test", "work.test"] : ["home.test"];
 try {
   await desk.installs(packaged);
-  await slice();
+  const held = await slice();
   if (desk.locks) await lock(desk, HOMES, said);
   else said("the lock is not shown here: this desktop has no locker");
   await desk.closes();
@@ -343,6 +365,7 @@ try {
   await wall(desk, home, "home.test", said, work && desk.isThere ? "work.test" : undefined);
   await desk.closes();
   await update(desk, { packaged, older }, HOMES, said);
+  await removesAll(held);
   said("done");
   console.log(`          nearest to what was given for it: ${nearest()}`);
 } catch (why) {

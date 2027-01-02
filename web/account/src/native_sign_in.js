@@ -7,7 +7,7 @@
 // and the two links that bring its person back. The app is `prism-host`
 // (apps/prism/host/src/signin.rs).
 
-import {binary, check, fields, invalid, isDigest, isIdentifier, isMs, isObject, jcs, refuse, sha256, utf8} from "./encoding.js"
+import {binary, check, fields, invalid, isDigest, isMs, isObject, jcs, refuse, sha256, utf8} from "./encoding.js"
 import {keyOf} from "./identity.js"
 import {fragment} from "./sign_in.js"
 // The contract itself, of which the build takes the limits and the scheme along (build.mjs).
@@ -29,23 +29,23 @@ export function endsInTime(expiresAt, now) {
 
 /**
  * Read a request from its JSON map as it is at `now`: `{attempt, device,
- * expiresAt, account, known}`, with `device` the offered key as a log lists it,
+ * expiresAt, known}`, with `device` the offered key as a log lists it,
  * `expiresAt` when the app takes no answer any more, and, of an app that has
- * them, `account` its account and `known` the kid of the key it already holds.
+ * one, `known` the kid of the key it already holds: whose account it was of is
+ * not said, and no matter.
  * One that ends later than any the app makes does is refused
  * (`ends_too_late`): a link that is to lie about until somebody follows it.
  */
 export async function readRequest(map, now) {
   if (!isObject(map)) invalid("request")
-  fields(map, FIELDS, ["account", "known"])
+  fields(map, FIELDS, ["known"])
   check(map, "v", (v) => v === VERSION)
   binary(map, "attempt", ATTEMPT_BYTES)
   const device = await keyOf({pub: binary(map, "key", KEY_BYTES)})
   check(map, "expires_at", isMs)
-  if (Object.hasOwn(map, "account")) check(map, "account", isIdentifier)
   if (Object.hasOwn(map, "known")) check(map, "known", isDigest)
   endsInTime(map.expires_at, now)
-  return {attempt: map.attempt, device, expiresAt: map.expires_at, account: map.account, known: map.known}
+  return {attempt: map.attempt, device, expiresAt: map.expires_at, known: map.known}
 }
 
 /** The 32 bytes a passkey signs to say that it was used for this request, and for its key alone. */

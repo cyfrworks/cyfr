@@ -39,6 +39,7 @@ pub mod release;
 pub mod routes;
 pub mod saving;
 pub mod signin;
+pub mod store;
 pub mod sync;
 pub mod system;
 #[cfg(feature = "testkit")]

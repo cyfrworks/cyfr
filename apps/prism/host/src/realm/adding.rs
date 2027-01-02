@@ -50,7 +50,7 @@ use super::{Act, Calls, Enrolled, Homes, Offered, Silence, Unenrolled};
 use crate::bridge::FormEnd;
 use crate::by_link::{ByLink, TunnelKey, Unled};
 use crate::channel::{Door, Known};
-use crate::kept::{Client, Kept, KeptHome};
+use crate::kept::{Client, Kept, KeptHome, There};
 use crate::lock::DeviceState;
 use crate::outside::{Millis, Now, Wall};
 use crate::refusals::refused;
@@ -169,17 +169,21 @@ fn newer_link() -> prima::GateRejection {
 }
 
 impl Homes {
-    /// Changes what the next start finds.
+    /// Changes what the next start finds. Where it comes to let in somebody else by that,
+    /// or nobody, and it can't be kept, they are told, whatever they were told of anything
+    /// before.
     pub(super) fn keeps(&mut self, change: impl FnOnce(&mut Kept), acts: &mut Vec<Act>) {
         let before = self.kept.clone();
         change(&mut self.kept);
         if self.kept != before {
+            self.is_unkept_told &= self.kept.lets_in() == before.lets_in();
             self.writes(acts);
         }
     }
 
     fn writes(&mut self, acts: &mut Vec<Act>) {
         self.writes.0 += 1;
+        self.owes.is_handed(&self.kept);
         acts.push(Act::Keep(Box::new(self.kept.clone())));
     }
 
@@ -195,19 +199,34 @@ impl Homes {
         self.unkept.is_none() && write <= self.writes.1
     }
 
-    /// Whether what was last to be kept could be written. Where it could not
+    /// What is there after the last of it was to be kept. Where it could not be written
     /// its person is told, once and before they leave, and it is tried again.
-    pub fn was_kept(&mut self, is_kept: bool, now: Now) -> Vec<Act> {
-        let is_known = self.unkept.is_some();
+    pub fn was_kept(&mut self, there: There, now: Now) -> Vec<Act> {
+        let is_kept = self.owes.is_told(there);
         self.unkept = (!is_kept).then(|| now.steady + KEEP_AGAIN_MS);
         self.writes.1 = self.writes.0.min(self.writes.1 + 1);
+        let mut acts = Vec::new();
         if is_kept {
-            return self.says_what_it_has();
+            acts.extend(self.says_what_it_has());
         }
-        if is_known {
-            return Vec::new();
+        // What became of a removal is said where they pressed for it.
+        let is_said = self.settles(now, &mut acts) || self.is_unkept_told;
+        let is_told = !is_said && !is_kept && !self.is_nothing_lost();
+        if !is_kept && !is_told {
+            return acts;
         }
-        self.says_first(Notice::NotKept, now)
+        self.is_unkept_told = is_told;
+        // One that they have not read yet is true no more, or this one says the same.
+        let is_it = |page: &Page| matches!(page, Page::Notice(Notice::NotKept));
+        let before = self.surface.page(is_it);
+        let unread = before.filter(|page| !self.surface.has_up(*page));
+        if let Some(page) = unread {
+            self.close_page(page, FormEnd::Done, now, &mut acts);
+        }
+        if is_told && before == unread {
+            acts.extend(self.says_first(Notice::NotKept, now));
+        }
+        acts
     }
 
     /// Has what could not be written tried again once it is time.

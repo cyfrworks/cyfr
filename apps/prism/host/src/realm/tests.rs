@@ -12,7 +12,7 @@ use serde_json::{Value as Json, json};
 
 use super::*;
 use crate::by_link::ByLink;
-use crate::kept::{Kept, Unread};
+use crate::kept::{Kept, There, Unread};
 use crate::keys::{Holder as _, HolderError, Presence as _};
 use crate::links::{AttemptId, SCHEME};
 use crate::oauth::Handed;
@@ -20,12 +20,13 @@ use crate::outside::{Clock as _, Millis};
 use crate::passkeys::Ungiven;
 use crate::routes::Route;
 use crate::signin::{ATTEMPT_MS, Attempt, Called, Directory};
+use crate::store::Store;
 use crate::system::GUARD_MS;
 use crate::system::menu::Choice;
 use crate::testkit::{
-    CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeHome, FakeLockWatch, FakeLog,
-    FakePresence, FakeTransport, Holds, Lets, at_the_doors, confirm_signing, directory, following,
-    wait_for,
+    CATALOG_DIGEST, Fails, FakeClock, FakeDraw, FakeFolder, FakeHolder, FakeHome, FakeLockWatch,
+    FakeLog, FakePresence, FakeTransport, Holds, Lets, at_the_doors, confirm_signing, directory,
+    following, wait_for,
 };
 use crate::transport::{Socket, Unmet};
 use crate::whose::Met;
@@ -121,9 +122,19 @@ struct App {
     prompts: Vec<CardFace>,
     /// What a form was told of its calls, and of what it follows.
     heard: Vec<Json>,
-    /// What was last to be kept, and whether the disk has no room for more.
+    /// What a start finds, and the folder that has it.
     kept: Option<Kept>,
-    is_full: bool,
+    folder: Arc<FakeFolder>,
+    in_folder: Kept,
+    store: Store<Arc<FakeFolder>>,
+    /// What was there before and after each write, with what the device's key was.
+    cuts: Vec<(Kept, Holds)>,
+    /// The same with all that the host's own pages said, one after another.
+    life: Vec<owed::Life>,
+    /// Whether the host does not hear of a write for now, and what was there after each
+    /// that it did not.
+    holds_writes: bool,
+    unheard_writes: VecDeque<There>,
     /// What else there was to do, each in a word.
     did: Vec<String>,
     /// The words of what the surface was last told is refused.
@@ -168,7 +179,7 @@ impl App {
         let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
         let keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
         let mut homes = homes_of(keys, following(&holder, true));
-        let mut doors = BTreeMap::new();
+        let (mut doors, folder) = (BTreeMap::new(), Arc::<FakeFolder>::default());
         for name in ["alice", "bob"] {
             let door = FakeHome::new(origin(name), holder.key());
             let known = Some(door.known());
@@ -203,7 +214,13 @@ impl App {
             prompts: Vec::new(),
             heard: Vec::new(),
             kept: None,
-            is_full: false,
+            store: Store::open(folder.clone()).0,
+            folder,
+            in_folder: Kept::default(),
+            cuts: Vec::new(),
+            life: Vec::new(),
+            holds_writes: false,
+            unheard_writes: VecDeque::new(),
             did: Vec::new(),
             said: String::new(),
             copies: None,
@@ -290,6 +307,8 @@ impl App {
 
     fn done(&mut self, acts: Vec<Act>) {
         let now = self.now();
+        // What the host says of a write is done after all that it said before.
+        let mut next = Vec::new();
         for act in at_the_doors(&mut self.homes, &mut self.doors, acts, now) {
             let word = match act {
                 Act::Net { home, net } => {
@@ -319,13 +338,17 @@ impl App {
                         let rows = told["page"]["homes"].as_array().into_iter().flatten();
                         let homes = rows.filter_map(|it| it["home"].as_str());
                         self.listed.extend(homes.map(str::to_owned));
+                        self.life.push(owed::Life::Shows(told["page"].clone()));
                         (self.shown, self.arm) = (told, 0);
                     } else if told["t"] == "arm" {
                         self.arm = told["nth"].as_u64().unwrap();
                     } else if told["t"] == "close" && told["why"] != "replaced" {
                         self.seen.push("closed".to_owned());
+                        self.life.push(owed::Life::Closes);
                     } else if told["t"] == "say" {
                         self.did.push(format!("say {}", told["refusal"]["reason"]));
+                        let reason = told["refusal"]["reason"].as_str().unwrap();
+                        self.life.push(owed::Life::Says(reason.to_owned()));
                         self.said = told["refusal"]["message"].as_str().unwrap().to_owned();
                     } else if told["t"] == "ret" || told["t"] == "changes" {
                         assert_eq!(told["token"], self.shown["showing"]["token"]);
@@ -351,6 +374,7 @@ impl App {
                 // The platform says so.
                 Act::DestroySystem { instance } => {
                     self.windows[1] += 1;
+                    self.life.push(owed::Life::Closes);
                     let now = self.now();
                     let acts = self.homes.system_gone(instance, now);
                     self.done(acts);
@@ -362,13 +386,19 @@ impl App {
                 }
                 Act::Unmade { webview } => format!("unmade {webview}"),
                 Act::Keep(kept) => {
+                    self.sets_the_folder();
                     let before = self.kept.clone().unwrap_or_default();
-                    if !self.is_full {
-                        self.kept = Some((*kept).clone());
+                    self.may_end_with(before.clone());
+                    let there = self.store.keep(&kept);
+                    self.in_folder = self.folder.finds();
+                    self.kept = Some(self.in_folder.clone());
+                    self.may_end_with(self.in_folder.clone());
+                    if self.holds_writes {
+                        self.unheard_writes.push_back(there);
+                    } else {
+                        let now = self.now();
+                        next.extend(self.homes.was_kept(there, now));
                     }
-                    let now = self.now();
-                    let acts = self.homes.was_kept(!self.is_full, now);
-                    self.done(acts);
                     match of_the_account(&before, &kept) {
                         Some(word) => word,
                         None => continue,
@@ -462,6 +492,26 @@ impl App {
             !(asks && self.homes.is_unseen()),
             "it asks where nobody sees it"
         );
+        if !next.is_empty() {
+            self.done(next);
+        }
+    }
+
+    /// What a test said that a start finds is in the folder too.
+    fn sets_the_folder(&mut self) {
+        let kept = self.kept.clone().unwrap_or_default();
+        if self.in_folder != kept {
+            self.in_folder = kept.clone();
+            self.folder = FakeFolder::of(&kept);
+            self.store = Store::open(self.folder.clone()).0;
+        }
+    }
+
+    /// The program could end now, and the next start find `kept`.
+    fn may_end_with(&mut self, kept: Kept) {
+        self.cuts.push((kept.clone(), self.holder.holds()));
+        let holder = self.holder.as_it_is();
+        self.life.push(owed::Life::Finds(Box::new(kept), holder));
     }
 
     /// The network is told by which way a home is reached.
@@ -1491,13 +1541,16 @@ fn the_programs_menu_leads_to_what_is_the_hosts_own() {
         (&app.did, &app.shown),
         (&vec!["licences".to_owned()], &before)
     );
-    // Signing out takes it and everything else away.
+    // Signing out asks how, and takes it and everything else away.
     presses(&mut app, Entry::SignOut);
+    app.comes();
+    assert_eq!(app.shown["page"]["page"], "sign_out");
+    app.submits(&json!({"page": "sign_out", "act": {"sign_out": {}}}));
     assert!(!app.homes.is_signed_in());
     assert_eq!(
         app.shown["page"],
         json!({"page": "sign_in", "step": "start", "accounts": "account.example",
-            "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
+            "left": "signed_out"})
     );
     // With no home shown there is no page of one.
     presses(&mut app, Entry::Security);
@@ -2700,14 +2753,12 @@ fn the_list_says_who_is_signed_in_and_signs_them_out() {
     assert_eq!(app.did(), ["say \"malformed\""]);
     assert!(app.homes.is_signed_in());
     app.submits(&json!({"page": "homes", "act": {"sign_out": {}}}));
+    app.submits(&json!({"page": "sign_out", "act": {"sign_out": {}}}));
     assert!(!app.homes.is_signed_in());
-    let page = &app.shown["page"];
-    assert_eq!(
-        (&page["page"], &page["step"]),
-        (&json!("sign_in"), &json!("start"))
-    );
-    assert_eq!(page["accounts"], "account.example");
-    assert_eq!(page["account"]["name"], "alice");
+    // The page is the one that somebody new has, and names nobody.
+    let page = json!({"page": "sign_in", "step": "start", "accounts": "account.example",
+        "left": "signed_out"});
+    assert_eq!(app.shown["page"], page);
 }
 
 /// A list that is opened while nobody is signed in names nobody, though the
@@ -2755,7 +2806,6 @@ fn a_sign_in_that_no_browser_opened_for_says_so() {
         (&page["step"], &page["why"]),
         (&json!("failed"), &json!("no_browser"))
     );
-    assert_eq!(page["account"]["name"], "alice");
     assert_eq!(app.homes.sign_in.attempt(), None);
     // Said once more, where nothing waits, it changes nothing.
     let acts = app.homes.not_opened(&opened, now);
@@ -3526,8 +3576,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     app.done(acts);
     assert_eq!(
         app.shown["page"],
-        json!({"page": "sign_in", "step": "start", "accounts": "account.example",
-            "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
+        json!({"page": "sign_in", "step": "start", "accounts": "account.example"})
     );
     app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
     assert_eq!(app.did(), ["keep", "open"]);
@@ -3758,6 +3807,8 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     opens(&mut app, "security");
     let old = app.homes.generation;
     app.responds(Command::SystemCall, json!({"t": "sign_out", "id": 1}));
+    assert_eq!(app.comes(), [""; 0], "they are asked first");
+    app.submits(&json!({"page": "sign_out", "act": {"sign_out": {}}}));
     assert_eq!(
         app.did(),
         [format!("destroy {old}"), "remember false".to_owned()]
@@ -3765,7 +3816,7 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     assert_eq!(
         app.shown["page"],
         json!({"page": "sign_in", "step": "start", "accounts": "account.example",
-            "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
+            "left": "signed_out"})
     );
     assert_eq!(app.homes.keys().key(), None);
     let now = app.now();
@@ -4355,13 +4406,12 @@ fn nobody_signs_in_where_the_lock_cannot_be_watched() {
         let now = app.now();
         let acts = app.homes.begin(Ok(Kept::default()), None, now);
         app.done(acts);
-        let said = json!({"page": "sign_in", "step": "failed", "why": "lock_unwatched",
-            "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}});
-        assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
-        for begins in ["start", "another"] {
-            app.submits(&json!({"page": "sign_in", "act": {(begins): {}}}));
-            assert_eq!(app.shown["page"], said, "{begins}, signed in: {signed_in}");
+        let said = json!({"page": "sign_in", "step": "failed", "why": "lock_unwatched"});
+        for _ in 0..2 {
+            assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
+            app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
         }
+        assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
         // The account's log is read as at every start. No key is made, and no
         // page opened to add one.
         let read = ["read"];
@@ -4426,6 +4476,7 @@ mod carried;
 mod confirming;
 mod leaving;
 mod news;
+mod owed;
 mod replaced;
 mod sight;
 mod ways;
@@ -4578,6 +4629,17 @@ fn an_update_says_what_is_not_sent_before_it_goes() {
     app.begins_update();
     assert_eq!(app.did(), ["update 2.2.0"]);
     assert!(installs(&mut app), "they agreed to it");
+
+    // And wrote more since, while it is fetched: that was of less.
+    let mut app = App::live();
+    writes(&mut app);
+    app.hears_of("2.2.0");
+    app.begins_update();
+    app.writes("half a loaf");
+    assert!(!installs(&mut app));
+    assert_eq!(app.update()["unsent"], json!(["alice"]));
+    app.begins_update();
+    assert!(installs(&mut app));
 
     // Written while the page stands, which did not say so yet.
     let mut app = App::live();

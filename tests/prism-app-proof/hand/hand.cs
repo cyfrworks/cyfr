@@ -52,6 +52,7 @@ static class Hand
     {
         [ControlType.Button] = "button", [ControlType.Edit] = "entry", [ControlType.Image] = "image", [ControlType.Hyperlink] = "link",
         [ControlType.Text] = "text", [ControlType.Window] = "frame", [ControlType.Document] = "document web",
+        [ControlType.StatusBar] = "status bar",
     };
 
     static string RoleOf(AutomationElement of)
@@ -99,7 +100,8 @@ static class Hand
             // What stands in a window's bar of menus is a menu, closed or open.
             if (within is "menu bar" && role is "menu item") role = "menu";
             var box = at.Cached.BoundingRectangle;
-            if (!box.IsEmpty && box.Width > 0 && box.Height > 0 && !at.Cached.IsOffscreen)
+            // What a page says to whoever does not see it stands in a status, and may be out of sight.
+            if (!box.IsEmpty && box.Width > 0 && box.Height > 0 && (within is "status bar" || !at.Cached.IsOffscreen))
             {
                 found.Add(new(role, Said(at, role), (int)(box.X + box.Width / 2), (int)(box.Y + box.Height / 2), (int)box.Width, (int)box.Height));
             }
@@ -176,13 +178,15 @@ static class Hand
         }
     }
 
-    /// Keys by their names, each with what is held beside it, for as many as follow: `alt+F4`, `alt+Tab+Tab`.
+    static readonly Dictionary<string, byte> Held = new() { ["alt"] = 0x12, ["ctrl"] = 0x11, ["win"] = 0x5B };
+
+    /// Keys by their names, each with all that is held beside it, for as many as follow: `alt+F4`, `alt+Tab+Tab`, `win+ctrl+Return`.
     static void Keys(IEnumerable<string> names)
     {
         foreach (var name in names)
         {
             var parts = name.Split('+');
-            byte[] held = parts[0] switch { "alt" => [0x12], "win" => [0x5B], _ => [] };
+            byte[] held = [.. parts.TakeWhile(Held.ContainsKey).Select(it => Held[it])];
             foreach (var one in held) keybd_event(one, 0, 0, 0);
             foreach (var part in parts[held.Length..]) Key(part switch { "Return" => 0x0D, "Escape" => 0x1B, "Tab" => 0x09, "F4" => 0x73, _ => (byte)VkKeyScanW(part[0]) });
             foreach (var one in held) keybd_event(one, 0, 2, 0);
