@@ -23,13 +23,6 @@ func init() {
 	restoreCmd.Flags().BoolVar(&restoreForce, "force", false, "If CYFR's database is damaged, restore over it without asking whether another server still uses it. Nothing else is skipped")
 }
 
-// The statuses cyfrd ends with that a restore reads (contracts/vectors/host_control.json).
-const (
-	exitFaulted = 70
-	exitHeld    = 75
-	exitRefused = 78
-)
-
 // checkExpr has cyfrd find a home whole, with nobody serving it: it takes the
 // home's lock before it reads anything, so it says that somebody has the home
 // whether or not the database reads.
@@ -69,7 +62,7 @@ func (u *updater) askHome(ctx context.Context, what string) (status int, said st
 // has not, or has another by the number of.
 var strangeMigration = regexp.MustCompile(`^(?:this release does not know [a-z_]+'s migration (\d+)|the home had another [a-z_]+ migration (\d+) than this release has)$`)
 
-// otherSchema is whether said, with exitRefused, is how cyfrd refuses a database
+// otherSchema is whether said, with access.ExitRefused, is how cyfrd refuses a database
 // that a release of another schema had last, which it says once it has found the
 // home nobody's else: one that a restore after an update that failed replaces. The
 // migration's number is written as cyfrd writes one, in four digits or as many more
@@ -89,13 +82,17 @@ func otherSchema(said string) bool {
 // all given to its user yet.
 const noHome = "there is no home in the folder"
 
+// noHolders is how cyfrd fails where it is asked who has such a database, which holds
+// no table to read it from.
+const noHolders = "the transaction failed"
+
 var leftHalf = []string{
 	"the description at " + access.HomeDescription + " cannot be read",
 	"the description: folder is another user's, or is not shut to every other",
 	"the machine does not let this user write the home's files",
 }
 
-// halfWritten is whether said, with exitRefused, is how cyfrd refuses a home that a
+// halfWritten is whether said, with access.ExitRefused, is how cyfrd refuses a home that a
 // restore cut short may have left.
 func halfWritten(said string) bool { return said == noHome || slices.Contains(leftHalf, said) }
 
@@ -120,15 +117,15 @@ func (r *restorer) checkHome() (damage string, err error) {
 			return "", errors.New("cyfr restore was interrupted")
 		case err != nil:
 			return "", fmt.Errorf("The current database could not be checked (%v), so nothing was restored over it", err)
-		case status == 0, status == exitRefused && otherSchema(said):
+		case status == 0, status == access.ExitRefused && otherSchema(said):
 			return "", nil
-		case held && status != exitHeld:
+		case held && status != access.ExitHeld:
 			return "", fmt.Errorf("After the stop another process still used CYFR's database, and it cannot be read now (cyfrd ended with status %d: %s), so nothing was restored over it. Once nothing uses it, run `%s` again", status, cmp.Or(said, "it said nothing"), restoreCommand(r.snap.dir))
-		case status == exitFaulted && access.SaysUnread(said), status == exitRefused && said == noHome:
+		case status == access.ExitFaulted && access.SaysUnread(said), status == access.ExitRefused && said == noHome:
 			return said, nil
-		case status == exitRefused && r.barredBy != "" && halfWritten(said):
+		case status == access.ExitRefused && r.barredBy != "" && halfWritten(said):
 			return said, nil
-		case status != exitHeld:
+		case status != access.ExitHeld:
 			return "", fmt.Errorf("The current database could not be checked (cyfrd ended with status %d: %s), so nothing was restored over it", status, cmp.Or(said, "it said nothing"))
 		case !time.Now().Add(liveSlotsPoll).Before(deadline):
 			return "", fmt.Errorf("Another process still uses CYFR's database %s after the stop (cyfrd: %s), so nothing was restored. Stop that process, then run `%s` again", liveSlotsWindow, said, restoreCommand(r.snap.dir))
@@ -160,7 +157,7 @@ func (r *restorer) refuseLiveHome() error {
 	ctx, cancel := r.detached(composeRunTimeout)
 	defer cancel()
 	status, said, err := r.askHome(ctx, liveSlotsExpr)
-	if err != nil || status != exitFaulted || !r.saysNoHolder(said) {
+	if err != nil || status != access.ExitFaulted || !r.saysNoHolder(said) {
 		return r.refuseLiveMembers()
 	}
 	return r.acceptUnread(damage)
@@ -168,9 +165,9 @@ func (r *restorer) refuseLiveHome() error {
 
 // saysNoHolder is whether said, what cyfrd failed with where it was asked who has
 // the damaged home, is that its database does not say: it does not read, or it
-// holds nothing, so there is no table to read it from.
+// holds nothing (noHolders).
 func (r *restorer) saysNoHolder(said string) bool {
-	return access.SaysUnread(said) || r.damage == noHome && said == "the transaction failed"
+	return access.SaysUnread(said) || r.damage == noHome && said == noHolders
 }
 
 // acceptUnread has a person at a terminal, or --force, take it on themselves
@@ -207,7 +204,7 @@ func (r *restorer) unansweredHolders(err error) bool {
 	if r.barredBy == "" || r.aside == "" || !errors.As(err, &failed) {
 		return false
 	}
-	return failed.status == exitFaulted && r.saysNoHolder(failed.said) || failed.status == exitRefused && halfWritten(failed.said)
+	return failed.status == access.ExitFaulted && r.saysNoHolder(failed.said) || failed.status == access.ExitRefused && halfWritten(failed.said)
 }
 
 // asideSaid is where the damaged home is set aside, by its path in CYFR's

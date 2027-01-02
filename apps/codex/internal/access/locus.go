@@ -115,7 +115,7 @@ func (e *Engine) locusStands(ctx context.Context) (down *LocusDown, since string
 	down = &LocusDown{Container: name}
 	switch {
 	case st.Status != "running":
-		down.Refused = st.ExitCode == exitRefused
+		down.Refused = st.ExitCode == ExitRefused
 		down.Stands = fmt.Sprintf("The part that runs them, locus, ended with status %d", st.ExitCode)
 		settled = down.Refused || !running(st.Status)
 	case st.Health == nil || st.Health.Status == "healthy":

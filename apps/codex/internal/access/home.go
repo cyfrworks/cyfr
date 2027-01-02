@@ -730,13 +730,15 @@ func (e *Engine) MakeSetupLink(ctx context.Context) (Result, error) {
 // `admin`, of the home of the container it runs in.
 func Ask(what string) []string { return []string{"admin", what, "--description", HomeDescription} }
 
-// The statuses a program ends with that a wait for it reads: exitRefused,
-// cyfrd's and Locus's, when it is not to be started again until somebody acts (a
-// description, a database or a bar cyfrd refuses, a profile Locus does),
-// exitFaulted when cyfrd failed, which the next start may not.
+// The statuses a program ends with that somebody goes by
+// (contracts/vectors/host_control.json): ExitRefused, cyfrd's and Locus's, when it
+// is not to be started again until somebody acts (a description, a database or a
+// bar cyfrd refuses, a profile Locus does), ExitFaulted when cyfrd failed, which
+// the next start may not, and ExitHeld when another process has the home.
 const (
-	exitRefused = 78
-	exitFaulted = 70
+	ExitFaulted = 70
+	ExitHeld    = 75
+	ExitRefused = 78
 )
 
 // sameEnds is how many starts one after another end with the same fault before
@@ -863,7 +865,7 @@ func (e *Engine) containerState(ctx context.Context, name string) (containerStat
 // waitHealthy waits until cyfrd says it is open (`cyfrd admin roster`),
 // within limit, answering why it did not, or "". One that ends is started
 // again by Docker, and may open the next time; one that refuses its home
-// (exitRefused) never does, so it is stopped and the wait ends. So does the
+// (ExitRefused) never does, so it is stopped and the wait ends. So does the
 // wait for one that ends with the same fault each time it is started
 // (sameEnds), and with nothing else between: it is stopped where its database
 // does not read, and left to Docker otherwise.
@@ -893,7 +895,7 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 			switch {
 			case err != nil:
 				last = err.Error()
-			case st.Status != "running" && st.ExitCode == exitRefused:
+			case st.Status != "running" && st.ExitCode == ExitRefused:
 				return CyfrService + " refused to open this CYFR" + stopped(name, ", and was stopped")
 			case st.Status == "exited" || st.Status == "dead":
 				return fmt.Sprintf("%s exited with status %d before it was open", CyfrService, st.ExitCode)
@@ -903,7 +905,7 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 					break
 				}
 				said := ""
-				if st.ExitCode == exitFaulted {
+				if st.ExitCode == ExitFaulted {
 					// Of that run alone: Docker may have begun another since.
 					said = e.lastSaid(ctx, name, []string{"--since", st.StartedAt, "--until", st.FinishedAt}, cyfrdFault)
 				}
