@@ -133,9 +133,9 @@ impl GateRejection {
 }
 
 /// What whoever asked is told of a fault of the home's own, whichever it is: its
-/// reason says that.
-pub const FAULT: &str =
-    "Something went wrong in this CYFR. Try again. If that doesn't help, tell an administrator.";
+/// reason says that. What was asked may have been done all the same.
+pub const FAULT: &str = "Something went wrong in this CYFR. Check what changed before you try again. If it happens \
+     again, tell an administrator.";
 
 /// An owner raises no card for its caller's own call: the Gate did before
 /// it. So one that refuses for want of a confirmation has met a defect, and

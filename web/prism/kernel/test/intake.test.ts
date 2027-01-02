@@ -1485,7 +1485,7 @@ test("a group is chosen as it is called, for everybody who sits there: who they 
   field("With").dispatch("change");
   field("Which thread").value = LENT_IN;
   assert.match(field("Which thread").elements[1]?.textContent ?? "", /and 1 more$/);
-  assert.match(dialog.textContent, /see its name, kind and hosts, also after you change them, and that it is yours\. They never see the key\./);
+  assert.match(dialog.textContent, /see its name, kind and hosts, also after you change them, and that it is yours\. They never see the key itself\./);
   assert.match(dialog.textContent, /Everyone in that thread can use it, also those whose names aren’t shown\. In a group, so can anyone who joins later\./);
   // The fourth of them is another by now. The thread is called as it was, and is what is asked for.
   submit();

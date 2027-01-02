@@ -1652,7 +1652,7 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
         Why::Timeout => (
             Class::Timeout,
             "send_timeout",
-            "The server didn't answer in time. Try again later.",
+            "The server stopped answering. Check what happened before you try again.",
         ),
         Why::ConnectFailed => (
             Class::Unavailable,
@@ -1662,7 +1662,7 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
         Why::TlsFailed => (
             Class::Unavailable,
             "tls_failed",
-            "The server's certificate isn't trusted, so nothing was sent.",
+            "CYFR couldn't connect to the server securely. Check its address.",
         ),
         Why::Unmaskable => (
             Class::Internal,

@@ -330,7 +330,8 @@ const UNCHARGED: Refusal = Refusal::new(
 pub(crate) const OVER_QUOTA: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("storage_quota_reached"),
-    "Your storage here is full. Delete files you don't need, then try again.",
+    "Your storage here is full. Delete files you don't need, or ask an administrator for more \
+     room. Then try again.",
 );
 
 const NOT_THERE: Refusal = Refusal::new(

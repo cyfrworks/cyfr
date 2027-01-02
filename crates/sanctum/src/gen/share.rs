@@ -66,7 +66,7 @@ pub mod share {
             args_schema: None,
             title: "Change who this is shared with",
             sentence: Some(
-                "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the key. You can stop sharing at any time.",
+                "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the key itself. You can stop sharing at any time.",
             ),
         };
         type Args = ShareAudienceArgs;
@@ -155,7 +155,7 @@ pub mod share {
             args_schema: None,
             title: "Share this",
             sentence: Some(
-                "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the key. You can stop sharing at any time.",
+                "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the key itself. You can stop sharing at any time.",
             ),
         };
         type Args = ShareCreateArgs;

@@ -49,7 +49,7 @@ fn says(why: &str) -> Option<&'static str> {
             "No key fits the address you set for this model. If someone shared a key with you, they may have stopped. Add a key for that address, or undo the change on the reagent’s page under Entries."
         }
         "key_refused" => {
-            "The model’s provider didn’t accept the key. Replace it under Settings → Credentials, then ask again."
+            "The model’s provider didn’t accept the key. Check it under Settings → Credentials, or ask whoever shared it with you to check it. Then ask again."
         }
         "model_unknown" => {
             "The model doesn’t exist at the provider. Choose another under Settings → Your Aqua."

@@ -139,7 +139,8 @@ async fn a_person_stores_as_much_as_the_home_lets_each() {
     let over = not_so(
         Class::Forbidden,
         "storage_quota_reached",
-        "Your storage here is full. Delete files you don't need, then try again.",
+        "Your storage here is full. Delete files you don't need, or ask an administrator for more \
+         room. Then try again.",
     );
     // A home that sets no ceiling has none.
     drop(blobs.charge(own, 1_000).await.unwrap());

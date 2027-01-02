@@ -606,7 +606,7 @@ async fn frames(
                     Err(_) => {
                         last = error(
                             "timeout",
-                            "The server didn't answer in time. Try again later.",
+                            "The server stopped answering. Check what happened before you try again.",
                         );
                         break;
                     }

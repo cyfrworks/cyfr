@@ -632,7 +632,7 @@ export class Forms extends FormDialog {
     const missing = (message: string): Outcome => ({ refusal: refused("invalid_argument", "missing", message) });
     return this.ask(
       SHARE,
-      "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the key. You can stop sharing at any time.",
+      "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the key itself. You can stop sharing at any time.",
       [field("What", what), field("With", audience), who, wide],
       async (live) => {
         const of = audience.value;

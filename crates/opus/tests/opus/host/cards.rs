@@ -233,8 +233,8 @@ async fn the_card_of_a_credential_says_the_page_and_the_kind_of_request() {
     assert_eq!(page.as_deref(), Some("/v1/me"));
     assert_eq!(says("Request method").as_deref(), Some("GET"));
     // First what happens, and last, where nobody has to judge it, how.
-    let so = "CYFR sends this credential to the address below. The reagent that asks for it never \
-              sees it.";
+    let so = "CYFR adds this credential to a request to the address below. The reagent that asks \
+              isn't shown it.";
     assert_eq!(raised.sentence.as_deref(), Some(so));
     assert_eq!(says("Address").as_deref(), Some("api.service.test"));
     let (last, others) = facts.split_last().unwrap();

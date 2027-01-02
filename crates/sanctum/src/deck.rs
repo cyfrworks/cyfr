@@ -1407,8 +1407,8 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
                 if of_line == Some(LineName::Credential) =>
             {
                 Some(
-                    "CYFR sends this credential to the address below. The reagent that asks for \
-                     it never sees it.",
+                    "CYFR adds this credential to a request to the address below. The reagent that \
+                     asks isn't shown it.",
                 )
             }
             authority::Card::Line
