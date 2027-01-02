@@ -38,7 +38,6 @@ use crate::ops::{
 use crate::tables::{MessageRow, StandsRow, ThreadKind, ThreadRow, TileRow, json as written};
 use crate::threads::{self, NewThread, ThreadChange, Threads};
 use crate::tiles::{Acted, NO_TILE, Reach, Tiles};
-
 use crate::turns::{self, Begun};
 use crate::{Aqua, canvas, events, lists};
 
