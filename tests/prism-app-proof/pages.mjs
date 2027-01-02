@@ -26,6 +26,9 @@ export const SAYS = {
   /** What that one's line of the menu says after its name. */
   isNew: " · New",
   signIn: "Sign in to CYFR",
+  /** What asks whoever signs out how, and its way on that leaves nothing of theirs there. */
+  signsOut: "Sign out?",
+  removes: "Sign out and remove everything from this computer",
   browser: "Continue in your browser",
   /** Whose account it is: by its name, and by the end of what it is known by. */
   signedIn: (name) => new RegExp(`Signed in as @${name} \\(…[0-9a-f]{8}\\)`),
@@ -92,9 +95,8 @@ export function pages(desk) {
     await until("the end of what shows them around", async () => !/^button: Skip$/m.test(await desk.shows()));
   }
   const app = {
-    /** Signs in as the app asks it: where it knows an account, by the key that names that. */
     async signsIn() {
-      await presses(await until("the key that signs in", async () => /^button: (Sign in( as @.+)?)$/m.exec(await desk.shows())?.[1]));
+      await presses("Sign in");
       await desk.sees(SAYS.browser);
     },
     /** Has their Aqua use the key they stored, in one press on Today: that adds the first of their crew, who is their Aqua by that. */
@@ -103,11 +105,14 @@ export function pages(desk) {
       await presses(SAYS.usesKey);
       await desk.sees(SAYS.ready);
     },
-    /** Signs out, in the list of their homes. */
-    async signsOut() {
+    /** Signs out, in the list of their homes, and says `how` as the app asks. Its first page names nobody then. */
+    async signsOut(how = "Sign out") {
       await app.looksAtHomes();
       await desk.presses("menu item", "Your CYFRs…");
       await presses("Sign out");
+      await desk.sees(SAYS.signsOut);
+      await desk.picture("asks-how-they-sign-out");
+      await presses(how);
       await desk.sees(SAYS.signIn);
     },
 
