@@ -962,6 +962,8 @@ pub mod thread {
         ReagentMissing,
         #[serde(rename = "reagent_off")]
         ReagentOff,
+        #[serde(rename = "reagent_unusable")]
+        ReagentUnusable,
         #[serde(rename = "program_missing")]
         ProgramMissing,
         #[serde(rename = "program_not_ready")]

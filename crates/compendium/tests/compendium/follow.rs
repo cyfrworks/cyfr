@@ -15,8 +15,8 @@ use arca::{
 };
 use compendium::ops::{
     EntryActivate, EntryActivateArgs, EntryDeactivate, EntryDeactivateArgs, EntryFork,
-    EntryForkArgs, EntryHandlers, EntryInspect, EntryRemove, EntryRemoveArgs, EntrySearch,
-    EntrySearchAnswer, EntrySearchArgs,
+    EntryForkArgs, EntryHandlers, EntryInspect, EntryInspectAnswer, EntryRemove, EntryRemoveArgs,
+    EntrySearch, EntrySearchAnswer, EntrySearchArgs,
 };
 use compendium::ports::{Facts, Fences};
 use compendium::testkit::FakeBuilds;
@@ -596,18 +596,26 @@ async fn a_stored_version_that_is_allowed_no_more_costs_itself_alone() {
     let both = [("r:local.a", "As written"), ("r:local.b", "")];
     assert_eq!(found, both.map(|(entry, says)| (entry.to_owned(), says)));
 
+    // It is not in use, wherever that is said.
+    let used: Vec<_> = entries.iter().map(|it| it.active.is_some()).collect();
+    assert_eq!(used, [false, true]);
+
     let inspects = async |named: &str| {
         let args = serde_json::from_value(serde_json::json!({ "entry": named })).unwrap();
         let call = open.admit::<EntryInspect>(&alice, args).await;
         let answer = EntryHandlers::inspect(&*open.compendium, call).await;
+        let used = |answer| match answer {
+            EntryInspectAnswer::Entry { active, .. } => active.is_some(),
+            _ => panic!("another answer"),
+        };
         answer
-            .map(|_| ())
+            .map(used)
             .map_err(|why| why.reason.as_str().to_owned())
     };
-    assert_eq!(inspects("r:local.a").await, Ok(()));
+    assert_eq!(inspects("r:local.a").await, Ok(false));
     let unusable = Err("version_unusable".to_owned());
     assert_eq!(inspects("r:local.a:1.0.0").await, unusable);
-    assert_eq!(inspects("r:local.b:1.0.0").await, Ok(()));
+    assert_eq!(inspects("r:local.b:1.0.0").await, Ok(true));
     assert_eq!(open.runs(hers, "r:local.a").await, None);
     assert_eq!(open.runs(hers, "r:local.b").await, version("1.0.0"));
     // Nor does whoever asks what is in use fail for it.

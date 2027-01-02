@@ -47,6 +47,7 @@ const UNANSWERED: Record<Unanswered, Told> = {
   nothing_said: { says: "The model gave no answer that could be read. Ask again, or choose another model.", way: THE_CREW },
   reagent_missing: { says: "The reagent that asks the model isn’t on this CYFR. Get it under Entries, or choose another.", way: ["Open Entries", { page: "entries" }] },
   reagent_off: { says: "The reagent that asks the model is switched off. Choose a version of it under Entries, then ask again.", way: ["Open Entries", { page: "entries" }] },
+  reagent_unusable: { says: "This CYFR can’t use the chosen version of the reagent that asks the model any more. Choose another version of it under Entries, then ask again.", way: ["Open Entries", { page: "entries" }] },
   program_missing: { says: "There is no program with the chosen name. Add that program, or choose another.", way: PROGRAMS },
   program_not_ready: { says: "The program isn’t installed, doesn’t start, or is too old. Install or update it, or choose a model or another program until then.", way: PROGRAMS, ofProgram: true },
   program_installing: { says: (_who, program) => `Your message is in the thread. ${named(program)} is being installed or updated. Write again once that’s done.`, way: PROGRAMS, ofProgram: true },

@@ -8,7 +8,7 @@
 /// say the most of what is meant where words are written apart. Writing that puts
 /// nothing between its words, as Chinese and Japanese do, is one word here from one
 /// mark to the next, as it is to the index: it is found by all of that, or by how it
-/// begins.
+/// begins (`BEGINS_FROM`).
 const MAX_WORDS: usize = 8;
 /// A word this long is looked for as the beginning of one too.
 const BEGINS_FROM: usize = 4;

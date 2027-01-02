@@ -1940,7 +1940,16 @@ async fn an_entry_says_what_it_was_written_from_whatever_is_made_of_it() {
     let ordered = home.does("build.compile", made.clone()).await;
     home.home.tasks.settle().await;
     let log = json!({ "entry": "r:local.made", "log": ordered["build"]["build"] });
-    assert_eq!(finds(log).await, told);
+    assert_eq!(finds(log.clone()).await, told);
+    // Nor is whoever asks for it under another entry told that it is none of that.
+    let mut another = log;
+    another["entry"] = json!("r:local.kept");
+    let refused = home
+        .answers(&home.turn, "entry.inspect", another, "another".to_owned())
+        .await;
+    let refused = refused.map(drop).unwrap_err();
+    assert_eq!(refused.refusal().reason.as_str(), "build_not_found");
+    assert_eq!(*refused.read(), told);
     let version = "r:local.made:1.1.0";
     let functions = json!({ "entry": version, "functions": true });
     assert_eq!(finds(functions).await, told);
@@ -2005,6 +2014,18 @@ async fn whoever_is_told_that_there_is_more_or_of_a_version_has_read_what_that_i
         let refused = refused.map(drop).unwrap_err();
         assert!(refused.read().contains(&shared), "{op}: {refused}");
     }
+
+    // And that a scroll has no such version.
+    home.ships_scroll("kept", "1.0.0", &[("SKILL.md", b"a")])
+        .await;
+    let scroll = json!({ "entry": "s:local.kept:1.0.0", "into": "s:alice.kept" });
+    home.does_in_a_turn("entry.fork", &scroll).await;
+    let version = json!({ "entry": "s:alice.kept:9.9.9" });
+    let refused = home
+        .answers(&home.turn, "entry.activate", version, "none".to_owned())
+        .await;
+    let refused = refused.map(drop).unwrap_err();
+    assert!(refused.read().contains(&shared), "{refused}");
 
     // Its person writes a source for it that is from nowhere.
     let text = manifest("n50", "1.0.0").replace("local", "alice");

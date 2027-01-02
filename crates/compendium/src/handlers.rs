@@ -14,6 +14,7 @@ use prima::{Class, EntryRef, Reason, Refusal, b64};
 use sanctum::{Admitted, Repeat};
 use serde::de::DeserializeOwned;
 
+use crate::activation::Active;
 use crate::activation::Follows;
 use crate::asking::{Acted, has_read};
 use crate::builds::{self, BuildState, BuildView, Builds};
@@ -254,7 +255,14 @@ fn described(
         return Err(NOT_FOUND);
     }
     let activated = rows::activated(rows, &name)?;
-    let active = activated.as_ref().map(|it| &it.active);
+    let manifests = rows::manifests(rows, &name)?;
+    let usable = |active: &&Active| {
+        let mut all = manifests.iter();
+        all.any(|it| it.entry.version() == Some(&*active.version))
+    };
+    // One that can't be used is not in use, and nothing here says it is.
+    let chosen = activated.as_ref().map(|it| &it.active);
+    let active = chosen.filter(usable);
     let changes = rows::last(rows, &name, activated.as_ref())?.changes;
     // Without a version, the page is of the source.
     let after = after.filter(|_| asked.version().is_some());
@@ -281,10 +289,9 @@ fn described(
     };
     let unused = match (&activated, &changes) {
         (Some(activated), Some(changes)) => {
-            let versions = rows::manifests(rows, &name)?;
             let uses = |it: &&Manifest| it.entry.version() == Some(&*activated.active.version);
-            match versions.iter().find(uses) {
-                Some(uses) => uses.unused(&versions, &changes.text)?,
+            match manifests.iter().find(uses) {
+                Some(uses) => uses.unused(&manifests, &changes.text)?,
                 None => Vec::new(),
             }
         }
@@ -292,7 +299,7 @@ fn described(
     };
     // Where the one that runs came from, or the last that was stored where
     // none does, as a list of entries has it.
-    let is = match active {
+    let is = match chosen {
         Some(active) => versions.iter().find(|it| it.version == active.version),
         None => versions.iter().max_by_key(|it| (it.stored_at, &it.version)),
     };

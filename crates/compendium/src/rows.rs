@@ -219,11 +219,21 @@ impl Record for Stored {
 /// What a stored version says of itself, by the rules there are now.
 struct Says(Option<Manifest>);
 
+impl Says {
+    /// What `manifest`, as it is stored, says of `version` of `entry`.
+    fn of(entry: &str, version: &str, manifest: &str) -> Result<Self, StoreError> {
+        let read = Manifest::read(&versioned(entry, version)?, manifest.as_bytes());
+        Ok(Self(read.ok()))
+    }
+}
+
 impl Record for Says {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let entry = versioned(row.text("entry")?, row.text("version")?)?;
-        let manifest = Manifest::read(&entry, row.text("manifest")?.as_bytes());
-        Ok(Self(manifest.ok()))
+        Self::of(
+            row.text("entry")?,
+            row.text("version")?,
+            row.text("manifest")?,
+        )
     }
 }
 
@@ -314,6 +324,7 @@ pub(crate) struct Found {
     /// Of the version that says what it is. None where it has a source alone.
     pub(crate) origin: Option<Origin>,
     pub(crate) description: String,
+    /// The version in use. None where it can't be used any more.
     pub(crate) active: Option<(String, Follows)>,
     /// As the version that says what it is (`Held`), or as its source.
     pub(crate) drew_on: ScopeSet,
@@ -332,11 +343,15 @@ impl Record for Found {
             });
         }
         // As it was written, whether or not it can be used now.
-        let manifest = json::read(row.text("manifest")?.as_bytes()).map_err(|_| CORRUPT)?;
+        let written = row.text("manifest")?;
+        let manifest = json::read(written.as_bytes()).map_err(|_| CORRUPT)?;
         let description = manifest.get("description").and_then(json::Value::as_text);
         let active = match (row.maybe("active")?, row.maybe("follows")?) {
             (Some(version), Some(follows)) => {
-                Some((version, Follows::of(&follows).ok_or(CORRUPT)?))
+                let follows = Follows::of(&follows).ok_or(CORRUPT)?;
+                // One that can't be used is not in use.
+                let Says(used) = Says::of(row.text("entry")?, &version, written)?;
+                used.map(|_| (version, follows))
             }
             _ => None,
         };

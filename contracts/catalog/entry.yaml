@@ -97,6 +97,7 @@ operations:
           entry: { $ref: "#/$defs/Entry" }
           # Of the active version, or of the last that was stored where none is.
           origin: { $ref: "#/$defs/Origin" }
+          # None where the one that was chosen is allowed here no more.
           active: { $ref: "#/$defs/Version" }
           follows: { $ref: "#/$defs/Follows" }
           # A later version than the active one, held and not chosen.
