@@ -495,7 +495,7 @@ A new member signs in with their own `@name` and has an athanor of their own. A 
 
 ## If a computer is lost or stolen
 
-**You have it back, but somebody may have looked?** Don't remove the computer in a CYFR first.
+**You have it back, but somebody may have looked?**
 
 1. [Use your recovery code](https://cyfr.run/account/recover), press **Replace everything**, and again where it asks. It ends every passkey, recovery code and publishing key of your account, and signs out every browser and computer of yours at every CYFR, usually within five minutes.
 2. Save the new code, and **Add a passkey**.
@@ -503,13 +503,13 @@ A new member signs in with their own `@name` and has an athanor of their own. A 
 
 Then see *Was it unlocked?* below.
 
-A computer that you did remove first can't come back by itself over the private link. If it is your only one, an administrator of that CYFR has to help you in.
+A computer that you removed comes back when you confirm on it with your passkey, over the private link too. Nobody has to help you. You need somebody only if your one computer is gone or was wiped, and your CYFR has nothing but its private link: then do as in step 3 below.
 
 **All you have is a new computer and your recovery code?** Nothing here needs a CYFR you are signed in to.
 
 1. [Use your recovery code](https://cyfr.run/account/recover), and **Add a passkey**. If the lost computer is signed in to your Google or Apple account, or to your password manager, sign it out there first: the new passkey would reach it too.
 2. On the same page, press **Remove** beside the old passkey. That signs out every browser and computer it let in, usually within five minutes. If the code was with the computer, press **Replace everything** instead, save the new code, and add a passkey again.
-3. Open your CYFR. If it has an address for a browser, sign in there. If it has only the private link, get [the CYFR app](#the-cyfr-app) and sign in first. Then ask an administrator for a link to [add a computer](#reaching-it-from-other-devices), which works for ten minutes, and paste it. If you run that CYFR yourself, `cyfr access link expect <your name>` on its computer prints one.
+3. Open your CYFR. If it has an address for a browser, sign in there. If it has only the private link, get [the CYFR app](#the-cyfr-app) and sign in first. Then ask an administrator for a link to [add a computer](#reaching-it-from-other-devices): at the very end of their **Settings → Security** they press **Let someone add a computer**, and then **Get a link**. Paste it within ten minutes, and confirm with your passkey. If you run that CYFR yourself, `cyfr access link expect <your name>` on its computer prints one.
 4. Remove the lost computer in **Settings → Security** as soon as you are in.
 
 **It is gone, and you have another computer or phone.** In this order. Steps 1 and 2 take effect at once, and step 3 usually within five minutes. To **Sign** takes a passkey where you are, or the CYFR app. If you have neither, do as with a new computer, above.
