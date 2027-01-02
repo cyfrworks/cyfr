@@ -77,15 +77,16 @@ const FAST: [&str; 7] = [
     "seed/",
 ];
 
-/// Outputs generated from all families together, including the digest, native
-/// host catalog, and Prism test argument schemas.
+/// Outputs generated from all families together: the digest, the native host's
+/// catalog, the words for Prism's pages, and Prism's test argument schemas.
 /// Each is what `contracts-gen check` found it to be, so it changes with a
 /// family or with the schema, and each of those is judged as itself.
-const OF_EVERY_FAMILY: [&str; 5] = [
+const OF_EVERY_FAMILY: [&str; 6] = [
     "apps/prism/host/src/gen/catalog.rs",
     "crates/cyfrd/src/gen/catalog_digest.rs",
     "web/prism/app/src/gen/catalog_digest.ts",
     "web/prism/kernel/src/gen/catalog_digest.ts",
+    "web/prism/shared/src/gen/words.ts",
     "web/prism/test/generated/call-arguments.json",
 ];
 

@@ -184,7 +184,7 @@ Each of Prism's trusted hosts keeps a single WebSocket with a home, and an exter
 
 `system.cards` is a declared stream on lane 0 and the sole channel through which any surface learns of a card: a `Line`, `Ask`, `FreshConfirmation`, or `News` ([sanctum.md](sanctum.md) §4.10). A `Signal` wakes the stream and Emissary reads Sanctum's rows, wording included, without altering them. Both of Prism's hosts and every chat channel render the exact same item.
 
-Each card goes exclusively to its target person. A `News` belongs solely to its subject—never sent to an administrator's session—and appears in Prism the next time that person signs in; one that tells of a device is not sent to that device.
+Each card goes exclusively to its target person. A `News` belongs solely to its subject—an administrator is sent their own ([sanctum.md](sanctum.md) §4.13) and nobody else's—and appears in Prism the next time that person signs in; one that tells of a device is not sent to that device.
 
 Settlement is a declared Sanctum operation routed through the Gate—`system.settle {card, revision, verdict}`—where Sanctum enforces its table of which surfaces may issue which verdicts. `system.settle`, `system.cards`, `vault.intake`, `vault.put`, and `vault.authorize` are among the names the catalog marks `kernel_only`: only a trusted host's own code calls them, from a generated list embedded in each host, and a host refuses them from the application ([prism.md](prism.md) §3.1, §4.7).
 
@@ -302,8 +302,8 @@ Rendered buttons are purely a UI convenience; Sanctum rejects any verdict above 
 
 A card that ends says how long it may be answered, by its own deadline and the home's clock as it is sent, so one that an outage held up says what is left of its time. No bridge changes a message it has sent: a card that ran out keeps its buttons, and whoever presses one is told in Sanctum's words that it has expired.
 
-- **Where it listens.** **Default:** direct chats only. **Override:** a paired person may address their own Aqua inside a platform group, where only their own messages invoke it.
-- **Ending.** A revoked or suspended standing drops the channel's subscriptions immediately. A declared restore suspends every channel, and a suspended channel receives nothing—not even a notification. The person sees their `News` in Prism after signing back in and pairs again from there.
+- **Where it listens.** Direct chats only. A bridge drops what is said in a platform's group, and every picture and file.
+- **Ending.** A revoked or suspended standing drops the channel's subscriptions immediately. A declared restore suspends every channel, and a suspended channel receives nothing—not even a notification. The person sees their `News` in Prism after signing back in, and gives the same chat back there by *Use again* ([sanctum.md](sanctum.md) §4.13).
 - **Third-party bridges.** Any third-party bridge connects as an ordinary API client presenting a channel token.
 
 ### 4.11 Bounds
@@ -343,7 +343,7 @@ No caller can raise any of these bounds. The connections of a listener are the a
 
 ## 5. Security rules
 
-- **No forged witnesses or secrets.** Emissary constructs no `Admitted<Op>` and holds no `SecurityCap` or `Secret<T>`; `trybuild` tests enforce each rule.
+- **No forged witnesses, and no stored secrets.** Emissary constructs no `Admitted<Op>` and holds no `SecurityCap`: their constructors are Sanctum's own, which its `trybuild` tests hold. What a stranger or a platform hands in, as a token or a pairing code, it carries to Sanctum in `Secret<T>`, and `workspace-check` names the files that may read one ([SECURITY.md](../SECURITY.md) §13). It is given no stored secret.
 - **Strict origin and credential separation.** Any request riding the session cookie is refused unless it carries the home's exact `Origin`; machine ingress is judged solely by its own credential, never by a cookie.
 - **Strangers hold little.** Whoever has proven nothing holds a bounded share of a listener's connections, counted by client and never by the proxy in front of them, and what they leave lying is given up after a minute (§4.11).
 - **Static serving carries no authority.** `/_app/` neither reads nor sets a cookie, the application's document has an opaque origin, and a frame navigation to any other route is refused before a session is read (§4.5).

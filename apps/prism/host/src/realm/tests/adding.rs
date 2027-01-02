@@ -142,6 +142,25 @@ impl App {
         entry
     }
 
+    /// The link by which their browser leads them back, where the passkey of `log` signed
+    /// that it was used on a computer that the account knows, or else for the key that is
+    /// offered, which the account lists by then.
+    pub(super) fn link_back(&self, log: &mut FakeLog, is_known: bool) -> String {
+        let id = self.homes.sign_in.attempt().unwrap();
+        let attempt = Attempt { id, expires_at: 0 };
+        let key = self.holder.create_pending(&attempt).unwrap();
+        if !is_known {
+            let entry = log.signs(key);
+            log.takes(entry.clone());
+            return link_of(id, &log.account(), &entry);
+        }
+        let proof = log.proves(&id, &key.kid()).to_json();
+        let signed = prima::json::object([("proof", proof)]);
+        let signed = prima::identity::sign_in::fragment(&signed);
+        let id = id.encoded();
+        format!("{SCHEME}:/account/done?attempt={id}&signed={signed}")
+    }
+
     /// Their browser leads them back from the account's pages, where the passkey of `log`
     /// signed for the key that is offered.
     pub(super) fn comes_back_with_its_key(&mut self, log: &FakeLog) -> Entry {
@@ -212,7 +231,7 @@ impl App {
 
     /// Something changes that the disk has no room for.
     pub(super) fn loses_a_change(&mut self) {
-        self.is_full = true;
+        self.folder.fails(Some(Fails::FULL));
         let mut acts = Vec::new();
         self.homes
             .keeps(|kept| kept.hushed = !kept.hushed, &mut acts);
@@ -221,15 +240,23 @@ impl App {
 
     /// The process ends, and another starts with what was kept.
     pub(super) fn starts_again(&mut self) {
-        let kept = self.kept.clone().unwrap();
-        let sign_in = SignIn::new(self.holder.clone(), directory(), kept.account.clone());
+        self.starts_by(None);
+    }
+
+    /// The same where a link starts it.
+    pub(super) fn starts_by(&mut self, link: Option<&str>) {
+        self.sets_the_folder();
+        let (store, kept) = Store::open(self.folder.clone());
+        let account = kept.as_ref().ok().and_then(|kept| kept.account.clone());
+        self.store = store;
+        let sign_in = SignIn::new(self.holder.clone(), directory(), account);
         let keys = Keys::new(self.holder.clone(), self.watch.clone(), Box::new(|_| ()));
         self.homes = homes_of(keys, sign_in);
         self.shown = Json::Null;
         self.did.clear();
         self.sent.values_mut().for_each(VecDeque::clear);
         let now = self.now();
-        let acts = self.homes.begin(Ok(kept), None, now);
+        let acts = self.homes.begin(kept, link, now);
         self.done(acts);
     }
 }
@@ -1325,10 +1352,11 @@ fn what_could_not_be_written_is_told_once_and_tried_again() {
         app.clock.pass(1_000);
         assert!(keeps(&app.homes.tick(app.now())));
         assert!(!keeps(&app.homes.tick(app.now())), "each time once");
-        assert!(app.homes.was_kept(Written::Not, app.now()).is_empty());
+        let there = There::is(app.folder.finds());
+        assert!(app.homes.was_kept(there, app.now()).is_empty());
     }
     // It could be, and the next that cannot is told again.
-    app.is_full = false;
+    app.folder.fails(None);
     app.pass(30_000);
     app.clock.pass(60_000);
     assert!(!keeps(&app.homes.tick(app.now())));

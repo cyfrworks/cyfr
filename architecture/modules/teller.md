@@ -125,7 +125,7 @@ All persistent state lives in the `teller/` directory, mode `0700`, owned by Tel
 | `import.json` | Only while the directory waits for a home's files (§4.8): the home, the transfer, and the private half of the import key, mode `0400`. No Teller serves from a directory that holds it |
 | `control.sock` | Only while a Teller serves (§4.8): the socket this program is asked for the three files above on, mode `0600`. Never part of a snapshot |
 
-Teller owns no database tables and emits no outbox events. It logs one structured line per job containing kind, entry ID, host, outcome, sizes, and duration—never a header, URL path, or secret value.
+Teller owns no database tables and emits no outbox events. It logs one structured line per job containing kind, entry ID, host, outcome, status, sizes, and duration—never a header, URL path or query, or secret value.
 
 ## 4. Core mechanics and invariants
 
@@ -347,7 +347,7 @@ Every change to Teller must preserve seven security invariants:
 
 1. Every plaintext is wrapped in `Secret<Vec<u8>>` from the moment it is opened and zeroed on drop. Copies made inside `rustls` and `hyper` are erased by process exit, which is why the idle timeout is short.
 2. No error, log line, or response holds a secret value, a header the caller supplied, or a decrypted length.
-3. The process runs with zero capabilities, `no_new_privs`, a read-only root filesystem, swap disabled for its cgroup, and a `64 MiB` memory limit.
+3. The process runs with zero capabilities, `no_new_privs`, a read-only root filesystem, swap disabled for its cgroup, and a `128 MiB` memory limit.
 4. Teller opens files only in its own `teller/` directory: at startup, when it persists the floor or a new key of its own, and when its operator asks for what it keeps (§4.8). The one file it reads elsewhere is who the home's Locus is, for each `disclose` (§4.6).
 5. Every allocation sized from wire input is capped before the declared size is trusted.
 6. Every comparison of a tag, signature, or secret runs in constant time.

@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use prima::json::{Value, read};
 use prima::op::{Lane, Replay};
 use prism_host::catalog::{Catalog, Operation, Stream};
-use prism_host::catalog_digest;
 
 fn contracts(name: &str) -> PathBuf {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -48,21 +47,6 @@ fn declared<'a>(families: &'a [(String, Value)], part: &str) -> Vec<(&'a str, &'
 fn is_kernels(it: &Value) -> bool {
     it.get("kernel_only")
         .is_some_and(|only| only.as_bool().unwrap())
-}
-
-#[test]
-fn the_digest_is_the_catalogs() {
-    let schema = std::fs::read(contracts("schema/catalog.schema.json")).unwrap();
-    let families = families();
-    let named: Vec<_> = families
-        .iter()
-        .map(|(name, family)| (&**name, family.clone()))
-        .collect();
-    let digest = catalog_digest::digest(&named, &read(&schema).unwrap()).unwrap();
-    assert!(
-        Catalog::GENERATED.agrees(Some(digest)),
-        "the host is not of this catalog, {digest}: run `cargo run -p contracts-gen -- write`"
-    );
 }
 
 #[test]

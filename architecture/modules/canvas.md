@@ -524,7 +524,7 @@ A shared canvas has no owner. Every seated person draws on it, and each person's
 
 This binds only what widens. A batch that everyone seated could have been told already, or that a standing `aloud` answer covers, raises no card and has the bounds of §4.4 alone.
 
-**One decision covers one thing.** The batch's digest is over the thread, `base`, every operation, each brought file's hash, size, media, and facts, and the disclosure itself. The question a card asks is that digest, the caller, the sources, and the audience as it stood. If any of them is another, a yes is no answer to it: a changed batch, a changed file, another member seated meanwhile, or another turn asks again. A file that changed since is caught twice, by its hash in the digest and by its revision in the commit.
+**One decision covers one thing.** The batch's digest is over the thread, `base`, every operation, each brought file's hash, size, media, and facts, and the disclosure itself. The question a card asks is that digest, the caller, the sources, and the audience as it stood. A yes is no answer to another question: a changed batch, a source beyond those it showed, a changed file, another member seated meanwhile, or another turn asks again. A file that changed since is caught twice, by its hash in the digest and by its revision in the commit.
 
 **Every value remembers where it came from.** The rule is one union, and it only grows:
 
