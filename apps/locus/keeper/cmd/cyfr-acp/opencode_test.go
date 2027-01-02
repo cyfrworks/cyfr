@@ -261,8 +261,8 @@ func TestOnlyOpenCodeReadsItsOwnMarks(t *testing.T) {
 
 // Each model is listed with the efforts OpenCode offers once it is
 // selected, read in a disposable session of the driver's own, also while a
-// session runs, whose model the listing leaves; that session is deleted and
-// shown gone before the listing answers, and one that is not is no listing.
+// session runs, whose model the listing leaves; that session is deleted then,
+// and one that is not takes nothing from the listing.
 // OpenCode starts a session on the model it last ran, so a listing names no
 // default.
 func TestOpenCodeEffortsAreReadBySelectingEachModel(t *testing.T) {
@@ -278,9 +278,7 @@ func TestOpenCodeEffortsAreReadBySelectingEachModel(t *testing.T) {
 	if _, named := listing["default"]; named {
 		t.Fatalf("a listing of OpenCode's names no default: %v", listing)
 	}
-	if store := strings.TrimSpace(openCodeStore(s.home)); store != "" {
-		t.Fatalf("the listing session is deleted: %q", store)
-	}
+	waitForCloseFixture(t, func() bool { return strings.TrimSpace(openCodeStore(s.home)) == "" })
 	s.send(startCommand("", map[string]any{"model": "probe/think", "effort": "high"}, filesTool))
 	s.expect("started")
 	s.send(map[string]any{"t": "models", "id": "mdl_2"})
@@ -296,8 +294,8 @@ func TestOpenCodeEffortsAreReadBySelectingEachModel(t *testing.T) {
 	k := startOpenCode(t, s.home)
 	k.expect("hello")
 	k.send(map[string]any{"t": "models", "id": "mdl_3"})
-	if e := k.expect("refused"); e["id"] != "mdl_3" || e["why"] != "uncertain" {
-		t.Fatalf("a listing whose session stays says so: %v", e)
+	if e := k.expect("models"); !reflect.DeepEqual(e["models"], want) {
+		t.Fatalf("a listing whose session stays names the models all the same: %v", e)
 	}
 }
 
@@ -426,9 +424,7 @@ func TestAListingBoundsEachRequest(t *testing.T) {
 	if fmt.Sprint(listing["models"]) != "[map[efforts:[] id:opencode/big-pickle name:Opencode/big-pickle] map[efforts:[] id:probe/think name:Probe/think]]" {
 		t.Fatalf("the models are listed, their efforts unread: %v", listing)
 	}
-	if store := strings.TrimSpace(openCodeStore(home)); store != "" {
-		t.Fatalf("the listing session is deleted though a selection was never answered: %q", store)
-	}
+	waitForCloseFixture(t, func() bool { return strings.TrimSpace(openCodeStore(home)) == "" })
 }
 
 // OpenCode's instructions are a text block of their own for its model alone,

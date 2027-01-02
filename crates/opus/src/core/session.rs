@@ -179,7 +179,6 @@ impl Over {
                 word,
                 "unfit"
                     | "dropped"
-                    | "too_many_tools"
                     | "signed_in"
                     | "asked"
                     | "uncertain"
@@ -250,7 +249,6 @@ impl Over {
                 "The program is signed in and uses that instead of the key you gave it. Sign it \
                  out in its terminal, or remove the key."
             }
-            "driver:too_many_tools" => "The program doesn't support this many tools.",
             "driver:uncertain" => {
                 "The program didn't say whether it still remembers what was said before."
             }
@@ -260,6 +258,17 @@ impl Over {
             _ => "It ended.",
         };
         sentence.into()
+    }
+
+    /// The same where nothing said before it that it is of a program.
+    pub(crate) fn says_of_program(&self) -> Cow<'static, str> {
+        let says = self.says();
+        for (it, program) in [("It ", "The program "), ("Its ", "The program's ")] {
+            if let Some(rest) = says.strip_prefix(it) {
+                return format!("{program}{rest}").into();
+            }
+        }
+        says
     }
 }
 
@@ -369,6 +378,21 @@ pub(crate) fn in_words(wait_ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_end_is_said_of_its_program() {
+        for (over, says) in [
+            (Over::exited(Some(3)), "The program ended with status 3."),
+            (
+                Over::refused("home_over_cap"),
+                "The program's folder is full.",
+            ),
+            (Over::SILENT, "The program was silent for too long."),
+            (Over::RENEWED, "A credential it uses was renewed."),
+        ] {
+            assert_eq!(over.says_of_program(), says);
+        }
+    }
 
     #[test]
     fn a_state_is_read_by_its_name() {

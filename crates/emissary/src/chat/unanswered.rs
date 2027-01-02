@@ -10,11 +10,15 @@
 use prima::words::quoted;
 
 /// What a chat is told of a turn that gave no answer, for the reason `why`
-/// where one is known, and of `program` where it is of one that is named.
+/// where one is known, of `program` where it is of one that is named, and in the
+/// `home`'s own words where it has some for what kept a program from answering.
 /// Where nothing is at fault, as Prism has it of a missing key, it is not said
 /// that the Aqua couldn’t answer.
-pub(super) fn told(why: Option<&str>, program: Option<&str>) -> String {
+pub(super) fn told(why: Option<&str>, program: Option<&str>, home: Option<&str>) -> String {
     let failed = "Your Aqua couldn’t answer.";
+    if let Some(home) = home {
+        return format!("{failed} {home} {THEN}");
+    }
     let says = why.and_then(says).map(|says| {
         let program = program.map(quoted);
         says.replace(PROGRAM, program.as_deref().unwrap_or("The program it uses"))
@@ -25,6 +29,9 @@ pub(super) fn told(why: Option<&str>, program: Option<&str>) -> String {
         Some(says) => format!("{failed} {says}"),
     }
 }
+
+/// What its person does about a program that failed, after the home's words.
+const THEN: &str = "If asking again doesn’t help, check the program under Programs.";
 
 /// The reasons at which nothing failed and nothing was lost.
 const NO_FAULT: [&str; 2] = ["key_missing", "program_installing"];
@@ -77,7 +84,7 @@ fn says(why: &str) -> Option<&'static str> {
             "Your message is kept. {program} is being installed or updated. Write again once that’s done."
         }
         "program_signed_out" => {
-            "The program it uses isn’t signed in. Sign in to it under Programs, or choose a model or another program."
+            "The program it uses isn’t signed in. Sign in to it under Settings → Programs, or choose a model or another program."
         }
         "program_denied" => {
             "The program it uses asked for something that can’t be allowed while it answers, and stopped. Ask another way, or choose a model or another program."
@@ -121,14 +128,17 @@ mod tests {
 
     #[test]
     fn a_missing_key_is_no_failure_and_every_other_reason_is_one() {
-        let key = told(Some("key_missing"), None);
+        let key = told(Some("key_missing"), None, None);
         assert!(key.starts_with("Your message is kept. "), "{key}");
         assert!(!key.contains("couldn’t answer"), "{key}");
-        let refused = told(Some("key_refused"), None);
+        let refused = told(Some("key_refused"), None, None);
         assert!(refused.starts_with("Your Aqua couldn’t answer. The model’s provider"));
         // A reason that is none of the catalog's, and none at all.
-        assert_eq!(told(Some("no_such"), None), "Your Aqua couldn’t answer.");
-        assert_eq!(told(None, None), "Your Aqua couldn’t answer.");
+        assert_eq!(
+            told(Some("no_such"), None, None),
+            "Your Aqua couldn’t answer."
+        );
+        assert_eq!(told(None, None, None), "Your Aqua couldn’t answer.");
     }
 
     /// A program that is being installed is named, and nothing failed.
@@ -139,12 +149,23 @@ mod tests {
             (Some("claude-code"), "“claude-code”"),
             (None, "The program it uses"),
         ] {
-            let said = told(Some("program_installing"), program);
+            let said = told(Some("program_installing"), program, None);
             assert_eq!(said, format!("Your message is kept. {named}{is}"));
         }
         // A screen says the same after words of its own.
         let prism = include_str!("../../../../web/prism/app/src/unanswered.ts");
         assert!(prism.contains(&format!("${{named(program)}}{is}`")));
+    }
+
+    /// What kept a program from answering is said where the home knows it, and
+    /// what to do about it as a screen says it.
+    #[test]
+    fn a_program_that_failed_is_told_of_in_the_homes_own_words() {
+        let home = "The program didn't respond in time.";
+        let said = told(Some("program_failed"), None, Some(home));
+        assert_eq!(said, format!("Your Aqua couldn’t answer. {home} {THEN}"));
+        let prism = include_str!("../../../../web/prism/app/src/unanswered.ts");
+        assert!(prism.contains(&format!("${{home}} {THEN}`")));
     }
 
     /// A chat and a screen say the same, of every reason there is but those

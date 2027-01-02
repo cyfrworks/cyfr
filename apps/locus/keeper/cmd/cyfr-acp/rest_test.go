@@ -109,9 +109,10 @@ func TestACommandLeftRunningIsToldAndAHelperIsNot(t *testing.T) {
 	}
 }
 
-// soon has a work that tells no end be over in a moment.
+// soon has a work that tells no end be over in a second: longer than a busy
+// host takes from giving a work to posting into it, which is quiet too.
 func soon(t *testing.T) {
-	brainwire.QuietWait = 100 * time.Millisecond
+	brainwire.QuietWait = time.Second
 	t.Cleanup(func() { brainwire.QuietWait = 30 * time.Second })
 }
 

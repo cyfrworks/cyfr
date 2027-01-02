@@ -69,7 +69,7 @@ function becomes(of: keyof typeof KINDS, seen: boolean, at: string | undefined |
 }
 
 /** Said after the one field of where a key goes that nobody can fill in but its person. */
-const REST_STAYS = "For a model provider, the rest can stay as it is.";
+const REST_STAYS = "For OpenAI, OpenRouter, and most other model providers, the rest can stay as it is.";
 /** What every key begins with that the page of an account service made to publish with. */
 const PUBLISHING = "cyfr_pt_";
 
@@ -816,7 +816,7 @@ export class Forms extends FormDialog {
     const came = await this.does(op, { ...args, open: false }, () => this.open === form);
     if (this.open !== form) return undefined;
     if ("refusal" in came) return void (this.status.textContent = came.refusal.message), came;
-    void this.ask("Cancelled", `${whose === undefined ? "The link for adding a computer of yours was cancelled." : `The link for adding a computer of ${whose} was cancelled.`} If a computer already asked, it still waits to be let in.`, []);
+    void this.ask("Cancelled", `${whose === undefined ? "The link for adding your computer was cancelled." : `The link for adding a computer of ${whose} was cancelled.`} If a computer already asked, it’s still waiting to be let in.`, []);
     return came;
   }
 

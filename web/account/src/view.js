@@ -10,18 +10,20 @@ import {Unreachable} from "./network.js"
 
 const WORDS = {
   unreachable: "CYFR could not be reached. Check your connection and try again.",
+  unanswered: "CYFR couldn't answer just now. Try again in a moment.",
+  full: "CYFR has no room for this now. Try again later.",
   expired: "This request has expired.",
   too_large: "This link does not work here.",
   invalid_fragment: "This link does not work here.",
   bad_link: "This link does not work here.",
-  sign_in_over: "This sign-in ran out of time. Start it again in the CYFR app.",
+  sign_in_over: "This sign-in timed out. Start it again in the CYFR app.",
   ends_too_late: "The CYFR app did not just make this link. Start again in the app. If you did not start there, close this page.",
   no_request: "The CYFR app opens this page when you sign in there.",
   bad_config: "This page is not set up correctly. Try again later.",
   gone: "This account no longer exists.",
   not_found: "This account is not known here.",
-  no_such_account: "This passkey opens no account. If you have another one for your @name, use that. If not, get your @name again, or use your recovery code.",
-  code_of_none: "No account was found for this recovery code. If you were still getting your @name, go back to “Get your @name” in the browser you began in and type the code there.",
+  no_such_account: "This passkey isn't linked to an account. Use another passkey or your recovery code, or start over with “Get your @name” if you didn't finish creating it.",
+  code_of_none: "No account was found for this recovery code. If you already pressed “I saved it” while getting your @name, go back to “Get your @name” in that browser to finish; otherwise start again.",
   no_account: "That passkey does not belong to an account here.",
   unverified: "This account cannot be used here: its list of keys does not check out.",
   spoiled: "This account was changed by a device alone, so it cannot be used as it is. Use your recovery code and replace everything.",
@@ -69,11 +71,12 @@ const UNSHOWN = "This page cannot show the whole change it is asked to sign, so 
 
 /** The plain words for what went wrong, with `request`, where there is one, as what it went wrong with. */
 export function words(error, request) {
-  if (error instanceof Unreachable) return WORDS.unreachable
+  if (error instanceof Unreachable) return error.isAnswered ? WORDS.unanswered : WORDS.unreachable
   if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return request ? `${UNSHOWN} Ask for the change again at ${request.audience}.` : UNSHOWN
   if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait)
   if (error instanceof Refusal && MALFORMED.includes(error.reason)) return WORDS.bad_link
   if (error instanceof Refusal && error.reason === "other_account") return `The CYFR app belongs to ${error.detail.name ?? "another account"}. Use a passkey of that account, or choose “Use another account” in the app.`
+  if (error instanceof Refusal && error.reason === "passkey_gone") return `The passkey this browser knew for ${error.detail.name} is no longer on that account. Press “Use your passkey” again, and choose the one you use now.`
   if (error instanceof Refusal && error.reason === "code_of_another") return `That recovery code is for another account than the CYFR app’s. Type the code of ${error.detail.name ?? "the app’s account"}, or choose “Use another account” in the app.`
   if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again."
   if (refusedPasskey(error)) return WORDS.cancelled

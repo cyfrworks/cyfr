@@ -214,7 +214,7 @@ func TestPreviewShowsBothHeadsAndTheAddressChange(t *testing.T) {
 		{Target{Browser: BrowserNone, Link: LinkOn}, append(slices.Clone(noAddress), stays)},
 	} {
 		changes := h.preview(c.to, "").AddressChanges
-		if !slices.Equal(changes, c.says) || !strings.Contains(changes[0], "for good once CYFR starts without it") {
+		if !slices.Equal(changes, c.says) || !strings.Contains(changes[0], "once CYFR starts without it") {
 			t.Errorf("to %+v the address changes %q", c.to, changes)
 		}
 		for _, change := range changes {

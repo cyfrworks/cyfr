@@ -48,7 +48,7 @@ import {named} from "../sign_in.js"
 import {$, attempt, focusOn, copiesCode, drawCode, keyRow, only, say, showRows, showWayBack, stillWaits, tell} from "../view.js"
 
 /** What is left to do where everything was replaced and a passkey was added. A computer that was lost is removed then by whoever could not do it before, as where it was their only one. */
-const AGAIN = "Now sign in again on each computer, and confirm with it once for each CYFR. If you lost a computer and have not removed it in your CYFR, do that as soon as you are in."
+const AGAIN = "Now sign in again on each computer, and confirm with it once for each CYFR. If a computer is gone for good and you have not removed it in your CYFR, do that as soon as you are in."
 
 export class Recovery {
   /** The account a typed code recovers; throws `not_a_code`, `typo`, `code_replaced` or, where there is none, as before its person finished getting their @name, `code_of_none`. */
@@ -202,10 +202,10 @@ export async function run(doc, env) {
       for (const id of ["make-for", "have-way"]) $(doc, id).hidden = true
       if (app) showWayToApp(doc, app)
       else showWayBack(doc, request)
-      if (change) $(doc, "late-says").textContent = "The request ran out of time meanwhile. Go back and ask for it again:"
+      if (change) $(doc, "late-says").textContent = "This request timed out. Go back and try again:"
       if (isAdded) return addedLate()
-      const what = app ? "The sign-in in the CYFR app" : change ? "The request" : "The sign-in"
-      say(doc, "over-note", `${what} ran out of time. You can still add a passkey here, and then ${change ? "go back and ask for it again" : "start it again there"}.`)
+      const [what, then] = app ? ["The sign-in in the CYFR app", "start again in the app"] : change ? ["This request", "go back and try again"] : ["The sign-in", "go back and sign in again"]
+      say(doc, "over-note", `${what} timed out. You can still add a passkey here, then ${then}.`)
       // Adding a passkey is the page's own way on until it is added.
       $(doc, "start-again").className = "button"
       // The link that had the keyboard is gone: what is said of that has it.
@@ -224,15 +224,25 @@ export async function run(doc, env) {
     $(doc, "replacing").hidden = !is
   }
 
+  /** The passkey added here last, or null where the account lists it no more. */
+  const added = () => {
+    const {landed, state} = recovery
+    return landed?.kind === "add_key" && state.keys.some(({kid}) => kid === landed.key.kid) ? landed.key : null
+  }
+
+  /** Has what this browser remembers of the account follow its log. */
+  const remembers = () => remembered(env.storage).follows(recovery.identifier, recovery.state.keys, added())
+
   const draw = () => {
+    remembers()
     const rows = listing(recovery).map((key) => keyRow(doc, key, (button) => act(button, () => recovery.removeKey(key.kid))))
     $(doc, "no-keys").hidden = rows.length > 0
     showRows(doc, rows)
     const {kind} = recovery.landed ?? {}
     say(doc, "removed-note", kind === "remove_key" ? "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account: press Replace everything." : "")
     const since = recovery.passkeysSinceReplaced()
-    const added = since === 1 ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works."
-    say(doc, "added-note", since === 0 ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : kind === "add_key" ? added : "")
+    const says = since === 1 ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works."
+    say(doc, "added-note", since === 0 ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : kind === "add_key" ? says : "")
     asksToReplace(false)
     for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery.spoiled
     say(doc, "spoiled", recovery.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "")
@@ -278,13 +288,10 @@ export async function run(doc, env) {
     )
   const act = (button, action) => (retryFirst() ? undefined : submits(button, action))
 
-  // Whose code was typed is here, and nobody else that this browser remembers,
-  // one that another tab signed in to since among them: the device page would ask
-  // for that one's passkey.
-  const forgetsOthers = () => {
-    const memory = remembered(env.storage)
-    if (memory.account()?.identifier !== recovery.identifier) memory.drop()
-  }
+  // On the way to the app whose code was typed is here, and nobody else that this
+  // browser remembers, one that another tab signed in to since among them: the
+  // device page would ask for that one's passkey.
+  const forgetsOthers = () => app && remembered(env.storage).leaves(recovery.identifier)
 
   const enter = $(doc, "enter-code")
   enter.addEventListener("click", () =>
@@ -300,6 +307,7 @@ export async function run(doc, env) {
   )
 
   const welcome = async () => {
+    remembers()
     $(doc, "make-name").textContent = await recovery.name()
     if (device !== null) $(doc, "make-what").textContent = "Sign in to the CYFR app"
     else for (const id of ["make-what", "added-what"]) showAsked(doc, id, request, change)
@@ -311,9 +319,8 @@ export async function run(doc, env) {
   // alone. Of several nobody knows which is here, and the browser shows them all.
   $(doc, "have-link").addEventListener("click", () => {
     forgetsOthers()
-    const memory = remembered(env.storage)
     const passkeys = recovery.state.keys.filter(({kind}) => kind === "passkey")
-    if (app && passkeys.length === 1 && memory.account() === null) memory.expects({identifier: recovery.identifier, key: passkeys[0]})
+    if (app && passkeys.length === 1) remembered(env.storage).expects({identifier: recovery.identifier, key: passkeys[0]})
   })
 
   const go = $(doc, "continue")
@@ -331,7 +338,9 @@ export async function run(doc, env) {
   make.addEventListener("click", async () => {
     await attempt(doc, make, "make-error", () => (recovery.pending ? recovery.submit() : recovery.addPasskey()))
     if (recovery.landed?.kind !== "add_key") return
-    remembered(env.storage).keep({identifier: recovery.identifier, key: recovery.landed.key})
+    // The app's page asks for the one that was just made, whichever was used here before.
+    if (app && added()) remembered(env.storage).keep({identifier: recovery.identifier, key: added()})
+    else remembers()
     if (isLate()) return addedLate()
     if (app) return goToDevice(env, device)
     isAdded = true

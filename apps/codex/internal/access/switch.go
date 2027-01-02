@@ -42,8 +42,8 @@ const LinkStaysOff = "CYFR's private link is off, so the CYFR app reaches CYFR o
 // noAddress is what changes where CYFR no longer has an address for a browser on
 // another device, and otherAddress where it has another.
 var noAddress = []string{
-	"Browsers on other devices no longer open CYFR. Their sign-ins at the old address end for good once CYFR starts without it. A browser on this computer stays signed in at `localhost`.",
-	"Whatever you gave the old address to no longer reaches CYFR: OAuth apps you registered with it, whoever calls your webhooks, and MCP clients.",
+	"Browsers on other devices will no longer reach CYFR. Every browser signed in at the old address (including on this computer) will be signed out permanently once CYFR starts without it. A browser on this computer stays signed in at `localhost`.",
+	"Anything using the old address will no longer reach CYFR: OAuth apps you registered with it, your webhook senders, and MCP clients.",
 }
 
 var otherAddress = []string{
