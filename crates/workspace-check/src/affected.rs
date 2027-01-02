@@ -217,6 +217,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "tooling",
         false,
         &[
+            "tests/image-pin-test.sh",
             ".github/",
             "Dockerfile*",
             "apps/codex/.goreleaser.yml",
@@ -259,6 +260,8 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "harness",
         true,
         &[
+            "Dockerfile",
+            "Dockerfile.locus",
             "scripts/lib/image-pin.sh",
             "tests/browser/",
             // How the proof of a server's install reads what `cyfr` prints, and
@@ -408,6 +411,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "slice",
         false,
         &[
+            "Dockerfile",
             "crates/cyfrd/",
             "scripts/lib/image-pin.sh",
             "tests/slice-proof/",
@@ -419,6 +423,8 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "desktop",
         false,
         &[
+            "Dockerfile",
+            "scripts/lib/image-pin.sh",
             "apps/prism/host/",
             "apps/prism/package/linux/",
             "apps/prism/platform/",
@@ -437,6 +443,8 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "consent",
         false,
         &[
+            "Dockerfile",
+            "Dockerfile.locus",
             "scripts/lib/image-pin.sh",
             "crates/cyfr-fixture/",
             "crates/sanctum/",
@@ -462,6 +470,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "hosting",
         false,
         &[
+            "Dockerfile.locus",
             "scripts/lib/image-pin.sh",
             ".trivyignore.yaml",
             "trivy-secret.yaml",
@@ -510,6 +519,8 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "homes",
         false,
         &[
+            "Dockerfile",
+            "Dockerfile.locus",
             "scripts/lib/image-pin.sh",
             "contracts/vectors/transport_security.json",
             "crates/emissary/",
@@ -668,6 +679,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "link",
         false,
         &[
+            "Dockerfile.locus",
             "scripts/lib/image-pin.sh",
             "Dockerfile",
             "Dockerfile.dockerignore",
@@ -730,7 +742,9 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
 
 /// What starts the one release cell and its outside world for the proofs of
 /// `CELL_PROOFS`.
-const CELL: [&str; 16] = [
+const CELL: [&str; 18] = [
+    "Dockerfile",
+    "Dockerfile.locus",
     "tests/teller-proof/cell.sh",
     "tests/teller-proof/home.mjs",
     "tests/lib/home.mjs",
@@ -1085,7 +1099,7 @@ mod tests {
             ),
             (
                 "Dockerfile.locus",
-                "backends builder compose locus seed tooling update",
+                "backends builder card chat compose consent harness homes hosting link locus seed shared-thread teller tooling update",
             ),
             (
                 ".dockerignore",
@@ -1156,9 +1170,10 @@ mod tests {
                 "scripts/lib/run-names.sh",
                 "compose harness homes hosting tooling update",
             ),
+            ("tests/image-pin-test.sh", "tooling"),
             (
                 "scripts/lib/image-pin.sh",
-                "backends builder card chat compose consent harness homes hosting link shared-thread slice stack teller tooling",
+                "backends builder card chat compose consent desktop harness homes hosting link shared-thread slice stack teller tooling",
             ),
             (
                 "tests/lib/candidate-release.sh",
@@ -1281,7 +1296,7 @@ mod tests {
             ("crates/emissary/src/http.rs", "homes link"),
             (
                 "Dockerfile",
-                "backends compose hosting link stack tooling update",
+                "backends card chat compose consent desktop harness homes hosting link shared-thread slice stack teller tooling update",
             ),
             (
                 "Dockerfile.dockerignore",
