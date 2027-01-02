@@ -184,7 +184,7 @@ static class Hand
         foreach (var name in names)
         {
             var parts = name.Split('+');
-            byte[] held = parts[0] switch { "alt" => [0x12], "win" => [0x5B], _ => [] };
+            byte[] held = parts is ["win", "ctrl", ..] ? [0x5B, 0x11] : parts[0] switch { "alt" => [0x12], "win" => [0x5B], _ => [] };
             foreach (var one in held) keybd_event(one, 0, 0, 0);
             foreach (var part in parts[held.Length..]) Key(part switch { "Return" => 0x0D, "Escape" => 0x1B, "Tab" => 0x09, "F4" => 0x73, _ => (byte)VkKeyScanW(part[0]) });
             foreach (var one in held) keybd_event(one, 0, 2, 0);
