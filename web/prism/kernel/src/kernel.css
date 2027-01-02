@@ -197,15 +197,14 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .meta { display: grid; flex: 1; min-width: 0; text-align: start; }
 .meta strong, .meta .host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meta .host { color: var(--ink-muted); font-size: 0.87rem; }
-/* Aqua over the title of a page that begins something. */
-.bust { display: grid; place-items: end center; width: 72px; height: 72px; overflow: hidden; border: 1px solid var(--border-default); border-radius: 20px; background: var(--surface-raised); }
-.bust svg { display: block; width: 74px; height: 74px; }
+/* Aqua over the title of a page that begins something: by herself, on the page's own ground. */
+.bust svg { display: block; width: 96px; height: 96px; }
 .hint, .runs { margin: 0 0 6px; color: var(--ink-muted); font-size: 0.87rem; }
 .hint { margin: 14px 0 0; }
 /* What says that the app goes on by itself. */
 .goes-on { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--ink-secondary); }
 .medal { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 20px; }
-.mark { margin-bottom: 24px; }
+.mark { display: grid; justify-items: center; margin-bottom: 20px; }
 .medal .glyph { width: 28px; height: 28px; }
 .medal.lock { background: var(--status-warn-soft); color: var(--status-warn); }
 .medal.update { background: var(--status-good-soft); color: var(--accent); }
@@ -222,32 +221,29 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 /* A page that only stands there while something goes on has no form: the other half of the room is under it. */
 .surface dialog[data-face][aria-busy][open]::after { content: ""; flex: 1 0 0; }
 [data-face] > * { box-sizing: border-box; flex: none; width: 100%; max-width: 360px; margin-inline: auto; }
-/* The form is as wide as the window, with the column in its middle: its foot has the whole width, which is the window's less its edges, and what closes the page the end of that. */
-[data-face] > form { max-width: none; padding-inline: max(0px, (100% - 360px) / 2); }
-[data-face] .foot { margin-inline: min(0px, (360px - 100vw + 56px) / 2); }
 /* The list has the whole window, from its top. A page that the system's own window lies over begins at the top too: that window covers all but the top of it. */
-[data-face="list"] > form { padding-inline: 0; }
-[data-face="list"] .foot { margin-inline: 0; }
 .surface dialog:is([data-face="list"], [data-under])[open]::before { content: none; }
 [data-face="list"] > * { max-width: none; }
 .surface dialog[data-face][data-under][open] { padding-top: 20px; }
-[data-face] h2 { margin-block: 0 10px; font-size: 27px; line-height: 1.2; letter-spacing: -0.025em; }
-[data-face] .lead { margin-block: 0 26px; color: var(--ink-secondary); text-wrap: balance; }
+/* The mark, the title and its line stand in the middle of the column, on every page alike, so that none jumps as one follows another. What is a list, a field, a box or a code keeps its own left edge. */
+[data-face] h2 { margin-block: 0 10px; font-size: 27px; line-height: 1.2; letter-spacing: -0.025em; text-align: center; text-wrap: balance; }
+[data-face] .lead { margin-block: 0 26px; color: var(--ink-secondary); text-align: center; text-wrap: balance; }
+[data-face="list"] h2 { text-align: start; }
 [data-face][data-under] .lead { margin-block-end: 14px; color: CanvasText; }
 [data-face] form { position: relative; display: flex; flex: 1 0 auto; flex-direction: column; gap: 14px; }
-[data-face] .answers { position: static; flex-wrap: nowrap; align-items: center; margin: 0; padding: 0; border: 0; background: none; }
-[data-face] .answers .status { flex: 1; text-align: left; }
+/* What such a page answers with: one key across the column, or two side by side, the one that gives nothing away first. What came of a press stands over them. */
+[data-face] .answers { position: static; align-items: center; gap: 10px; margin: 0; padding: 0; border: 0; background: none; }
+[data-face] .answers .status { text-align: center; }
+[data-face] .answers button { flex: 1; min-height: 44px; }
 [data-face] :is(input, button.approve, button.quiet) { min-height: 44px; }
 [data-face] input { padding-inline: 15px; border-radius: var(--radius-lg); }
 [data-face] button.wide { width: 100%; }
 [data-face] form > button.plain, [data-face] form > button.quiet:not(.wide) { align-self: flex-end; }
-/* What closes the page stands at the end of its last line, small: the window closes it too. */
-[data-face] button.safe { position: absolute; inset-block-end: 0; inset-inline-end: 0; min-height: 0; padding: 2px 4px; border: 0; background: none; color: var(--ink-secondary); font-size: 0.87rem; font-weight: var(--weight-medium); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 2.5px; }
 .foot, .ways { margin: 0; color: var(--ink-muted); font-size: 0.87rem; }
-.foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; min-height: 1.6em; margin: auto 0 0; padding: 12px 52px 0; }
+.foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; min-height: 1.6em; margin: auto 0 0; padding: 12px 0 0; }
 [data-face] :is(.foot, .ways, .quiet-line) button.plain { font-size: inherit; }
 /* What else a page says or has to press, under its keys: a quiet line, and a word in it that is a key. */
-.quiet-line { margin: 6px 0 0; color: var(--ink-secondary); font-size: 0.87rem; }
+.quiet-line { margin: 6px 0 0; color: var(--ink-secondary); font-size: 0.87rem; text-align: center; text-wrap: balance; }
 .quiet-line button.plain { padding-inline: 0; }
 [data-under] .quiet-line { font-size: 0.87rem; font-weight: var(--weight-normal); }
 [data-face="signin"] details.more { margin-top: 6px; }
@@ -256,12 +252,11 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 [data-face] > .passing:empty { opacity: 0; }
 /* Whose account a page signs in with: its first letter in a round mark, as the key under it names it. */
 .tile.who { width: 36px; height: 36px; border-radius: 50%; background: var(--action-bg); color: var(--action-ink); font-size: 15px; }
-/* The sign-in's pages: the key that goes on is as wide as the column, and so is the one that calls off what is under way, where that is all there is to press. */
+/* Where the one answer only says that a page was read, it looks as what goes on does. */
+[data-face="stays"] button.safe { border-color: var(--action-bg); background: var(--action-bg); color: var(--action-ink); }
+/* The sign-in's pages stand closer, key under key. */
 [data-face="signin"] form { gap: 10px; }
 [data-face="signin"] .chip { margin-bottom: 8px; }
-[data-face="signin"] .answers { flex-wrap: wrap; }
-[data-face="signin"] .answers .status { flex-basis: 100%; }
-[data-face="signin"] .answers .approve { flex: 1; }
 [data-face="signin"] :is(.moving, .trouble) { margin-bottom: 8px; }
 .ways { padding-top: 18px; border-top: 1px solid var(--border-default); color: var(--ink-secondary); }
 /* Where a link is pasted, its key stands in its line, and what came of it right under it. Each part has its row, so that the keyboard goes from the link to its key whatever stands below. */
@@ -332,14 +327,9 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 [data-face="list"] .runs { grid-row: 3; }
 [data-face="list"] .status { grid-row: 4; margin-top: 8px; }
 [data-face="list"] .foot { grid-area: 5 / 1 / auto / -1; }
-/* In the app's smallest window who is signed in begins at the left, and stays one line beside what closes the page. */
-@media (max-width: 26rem) {
-  .foot { padding-inline: 0 44px; justify-content: flex-start; }
-}
 /* In a narrow window, as with large letters, the page has less of an edge, and in a low one the whole page scrolls and not the list in it: the rows have the room. */
 @media (max-width: 24rem) {
   .surface dialog[data-face][open] { padding-inline: 16px; }
-  [data-face] .foot { margin-inline: min(0px, (360px - 100vw + 32px) / 2); }
   .cyfr .stands { padding-left: 0; }
   .cyfr .beside, .cyfr details.more { padding-left: 15px; }
 }
@@ -355,9 +345,4 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 [data-face] form > .lead { margin-block: 0; }
 [data-face] .link { overflow-wrap: anywhere; }
 [data-face="update"] form > p.link { padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); }
-[data-face="update"] .answers, [data-face="keyring"] .answers { gap: 10px; }
-[data-face="update"] .answers button { flex: 1; min-height: 44px; }
-[data-face="update"] .answers .status { flex-basis: 100%; }
-[data-face="update"] .answers { flex-wrap: wrap; }
-[data-face="update"] button.safe, [data-face="signin"] .answers > button.safe:last-child { position: static; flex: 1; min-height: 44px; padding: 7px 18px; border: 1px solid var(--border-strong); background: var(--surface-raised); color: var(--ink-primary); font-size: inherit; font-weight: var(--weight-semibold); text-decoration: none; }
 [hidden] { display: none; }

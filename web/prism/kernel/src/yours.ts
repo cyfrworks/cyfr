@@ -283,6 +283,8 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   /** Who is signed in, and the way out: with no CYFR yet no window has the menu that signs out. It is the last of the page, so that nothing stands between a link and the key that sends it. That line is there where nobody is signed in too: what closes the page stands at its end. */
   const last = (...parts: HTMLElement[]) => [el("p", { class: "foot" }, ...parts)];
   const foot = signedIn ? last(el("span", {}, signedIn), key("Sign out", { sign_out: {} }, "plain")) : last();
+  /** The browser as the place of a passkey that this computer has not: offered where the system asks for it, in the words every such page has, with what is done there. */
+  const there = (act: Act) => el("p", { class: "quiet-line" }, "Is your passkey in your browser? ", key("Confirm there", act, "plain"), ", then you come back here.");
   /** The way to a CYFR of one's own: the page that says how is the host's to name. */
   const ways = el("p", { class: "ways" }, "Don’t have one? ", key("Set up your own", { guide: {} }, "plain"));
   const address = (attributes: Record<string, string>, label: string) => {
@@ -307,18 +309,21 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     field.setSelectionRange(...at);
   };
 
-  // The system asks for a passkey in a window over this one, which says nothing of what is signed: that is said here, in the words of the account's page, and above that window.
+  // The system asks for a passkey in a window over this one, which says nothing of what is signed: that is said here, in the words of the account's page, and above that window. The other way is a key and no sentence: what is read has the room above that window, and no more.
   if (page.confirms) {
     const { home, by_link: linked, code, removed } = page.confirms;
     mine.no = { t: "submit", submit: does({ stop: {} }) };
     const facts = el("dl", { class: "asked" }, el("dt", {}, "CYFR"), el("dd", linked ? {} : { class: "address" }, asked(page.confirms)), el("dt", {}, "Code"), el("dd", { class: "code" }, code));
-    void form.ask(removed ? "Let this removed computer back in?" : "Let this computer in?", "", [facts, el("p", {}, "It can then read and do everything as you there, until you remove it."), key("Use your browser instead", { confirm: { home, in_browser: true } })], undefined, { closes: "Cancel", under: true });
+    void form.ask(removed ? "Let this removed computer back in?" : "Let this computer in?", "", [facts, el("p", {}, "It can then read and do everything as you there, until you remove it."), key("Confirm in your browser", { confirm: { home, in_browser: true } })], undefined, { closes: "Cancel", under: true });
     return;
   }
 
   // The keyring is locked, and nothing opens before it is not: the system's own window for it may have been put away, and a press asks for it again.
   if (!going && page.homes.some(({ state }) => state === "key_locked")) {
-    void form.ask("Your keyring is locked", "Your CYFRs open once it is unlocked.", [key("Unlock keyring", { unlock: {} }, "approve wide")], undefined, { face: "keyring", names: "Unlock your keyring", above: [medal("lock")], below: foot });
+    const unlock = key("Unlock keyring", { unlock: {} }, "approve wide");
+    void form.ask("Your keyring is locked", "Your CYFRs open once it is unlocked.", [unlock], undefined, { face: "keyring", names: "Unlock your keyring", above: [medal("lock")], below: foot });
+    // The key has the keyboard: it gives nothing away, since the system asks for the keyring's password itself. What is typed for the system's own window presses nothing here.
+    if (!guard.lent) unlock.focus({ preventScroll: true });
     return;
   }
 
@@ -330,7 +335,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     // While the account's page is open nothing more is to be pressed here, unless it was put away, and nothing at all while the CYFR is to answer.
     const came = cameOf(going.note as Note);
     const browser: Act = { confirm: { home, ...(page.passkey ? { in_browser: true } : {}) } };
-    const confirm = came === "pressed" || came === "signed" ? [] : came === "opened" ? [key("Open the page again", browser, "quiet wide")] : [key("Confirm with your passkey", { confirm: { home } }, "approve wide"), ...(page.passkey ? [key("Use your browser instead", browser, "quiet wide")] : [])];
+    const confirm = came === "pressed" || came === "signed" ? [] : came === "opened" ? [key("Open the page again", browser, "quiet wide")] : [key("Confirm with your passkey", { confirm: { home } }, "approve wide"), ...(page.passkey ? [there(browser)] : [])];
     const said = passkeyOf(going.note as Note, "Let this computer in with your passkey. It opens here then.");
     const chip = el("div", { class: "chip", role: "status" }, ...named(name, origin, byLink), spin("Waiting"));
     void form.ask("Waiting to be let in", "", [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), el("p", { class: "lead" }, said.says), ...(said.more ? [more(said.more)] : []), ...confirm, key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });

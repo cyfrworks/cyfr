@@ -20,7 +20,7 @@ import { showOwn } from "./own.ts";
 import { type Draws, signIn } from "./signin.ts";
 import { refused } from "./wire/rejection.ts";
 import type { FormName, FromSurface, HomeFace, HostPage, Notice, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
-import { goesOn, medal, menuOpen, more, moving, nothingPasted, tiled, trouble, yours } from "./yours.ts";
+import { aqua, goesOn, medal, menuOpen, more, moving, nothingPasted, tiled, trouble, yours } from "./yours.ts";
 
 /** What is said while the system asks whether its person is there, for as long as the card may be answered. Closing this window ends that, and the card is asked again. */
 const PRESENCE = "Your computer is asking if it’s you. Don’t see its window? Close this one and sign again.";
@@ -53,6 +53,10 @@ function notSent(homes: string[], once: string): string {
   return `You wrote something in ${all(homes.map((name) => quoted(name)))} that isn’t sent yet. It’ll be lost when ${once}.`;
 }
 
+/** What the page of whoever leaves with something not sent is called, over the key that says what they are about to do. */
+const UNSENT = "Something you wrote isn’t sent";
+/** Where that is, and when it is gone: the line under that title. */
+const unsentIn = (homes: string[], once: string): string => `It’s in ${all(homes.map((name) => quoted(name)))}. It’ll be lost when ${once}.`;
 /** What is asked of whoever leaves with something not sent, when that is gone, and the yes. */
 const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], sign_out: ["Sign out?", "you sign out", "Sign out"], newer: ["Start the new version of CYFR?", "the new version starts", "Start"] } as const;
 
@@ -276,8 +280,8 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
 
   /** Says what is over. It is only read, and its one key says that its person has. */
   function says(form: FormDialog, notice: Notice): void {
-    if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, []);
-    if (notice.notice === "not_confirmed") return void form.ask(...NOT_CONFIRMED, []);
+    if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, [], undefined, { face: "notice", above: [aqua()] });
+    if (notice.notice === "not_confirmed") return void form.ask(...NOT_CONFIRMED, [], undefined, { face: "notice", above: [aqua()] });
     if (notice.notice === "updated") return void form.ask(`CYFR is now ${notice.version}`, "The update is done.", [], undefined, { face: "update", above: [medal("update")] });
     if (notice.notice === "not_kept") return void form.ask(NOT_KEPT.title, "", [trouble({ says: NOT_KEPT.says, tries: true, more: NOT_KEPT.more })]);
     if (notice.notice === "unasked") {
@@ -303,12 +307,16 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
       };
       mine.passes();
     }
-    void form.ask(title, notSent(homes, once), deadline === undefined ? [] : [left], () => sends(mine, { page: "unsent" }), { sends: yes, closes: "Cancel" });
+    // Whoever signs out is asked in a page of its own kind. The others are pages of the app's own: the title says how things stand, and the window is called by what is asked.
+    const framed = leaving === "sign_out" ? {} : { face: "leaves", names: title, above: [aqua()] };
+    void form.ask(leaving === "sign_out" ? title : UNSENT, leaving === "sign_out" ? notSent(homes, once) : unsentIn(homes, once), deadline === undefined ? [] : [left], () => sends(mine, { page: "unsent" }), { sends: yes, closes: "Cancel", ...framed });
   }
 
   /** The app goes on once its window is closed, which goes as they have read this. */
   function stays(mine: Presented, form: FormDialog, { seen }: Extract<HostPage, { page: "stays" }>): void {
-    void form.ask("CYFR keeps running", STAYS[seen], [el("p", {}, TURNS_OFF)], undefined, { closes: "OK", callsOff: false, beside: [goes(mine, form, "Quit CYFR", { page: "stays" })] });
+    const quit = goes(mine, form, "Quit CYFR", { page: "stays" });
+    quit.setAttribute("class", "quiet wide");
+    void form.ask("CYFR keeps running", STAYS[seen], [], undefined, { face: "stays", closes: "OK", callsOff: false, above: [aqua()], below: [quit, el("p", { class: "quiet-line" }, TURNS_OFF)] });
   }
 
   /** A newer release of the app: its person says whether the app becomes it, and sees it fetched and put in place. Which CYFRs would not open in it is said before they agree. */

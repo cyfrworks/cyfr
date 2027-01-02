@@ -92,7 +92,7 @@ async function run(keep, pictures) {
       const boxes = parts.map((made) => made.getBoundingClientRect());
       const [top, bottom] = [Math.min(...boxes.map(({ top }) => top)), Math.max(...boxes.map(({ bottom }) => bottom))];
       const title = dialog.querySelector("h2").getBoundingClientRect();
-      return { over: top - parseFloat(getComputedStyle(dialog).paddingTop), under: (foot?.getBoundingClientRect().top ?? dialog.clientHeight) - bottom, left: title.left, right: dialog.clientWidth - title.right, wide: title.width };
+      return { over: top - parseFloat(getComputedStyle(dialog).paddingTop), under: (foot?.getBoundingClientRect().top ?? dialog.clientHeight - parseFloat(getComputedStyle(dialog).paddingBottom)) - bottom, left: title.left, right: dialog.clientWidth - title.right, wide: title.width };
     });
     if (column) {
       assert.ok(Math.abs(column.over - column.under) <= 32 && column.over > 0, `${name}: ${JSON.stringify(column)}`);
@@ -235,10 +235,10 @@ async function run(keep, pictures) {
     await picture(name);
     let token = name;
     if (page === first.page) {
-      // Whoever pastes a link and goes on by Tab comes to what closes the list or sends the address, and to nothing that signs out.
+      // Whoever pastes a link and goes on by Tab comes to what sends the address, and to nothing that signs out: no key of the page only closes it.
       await call(() => document.querySelector("dialog[open] input").focus());
       await tab();
-      assert.equal(await call(() => document.activeElement.textContent), "Close", "after the address");
+      assert.equal(await call(() => document.activeElement.textContent), "Add", "after the address");
       // Whoever has none yet is shown how one is started: the key names no address, which is the host's own.
       await press("Set up your own");
       assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { guide: {} } }, token }]);
@@ -268,7 +268,7 @@ async function run(keep, pictures) {
       // The end of an address is there however long it is.
       const said = await call(() => document.querySelector("dialog[open] .asked dd").textContent);
       assert.ok(page.confirms.by_link || page.confirms.origin.endsWith(said.replace("…", "")), said);
-      await press("Use your browser instead");
+      await press("Confirm in your browser");
       assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { confirm: { home: page.confirms.home, in_browser: true } } }, token }]);
       // Whoever lets go of it, by the key or by Escape, has the page that they pressed on, and no list that closes.
       for (const way of ["key", "escape"]) {

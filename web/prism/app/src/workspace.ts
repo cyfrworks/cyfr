@@ -80,10 +80,30 @@ export function workspace(transport: Transport): void {
   const heldUp = el("p", { class: "held-up", role: "status" });
   /** That CYFR has something open over this page, for whoever does not see it: said once as it comes, and not seen. */
   const asking = el("div", { class: "asking unseen", role: "status" });
-  /** What dims the page meanwhile, as under any dialog, where the host asks in a window of its own: one that has a bar lays its own over the page. It takes no press, and the page is as locked as its host has it. */
+  /** What dims the page meanwhile, as under any dialog, where the host asks in a window of its own: one that has a bar lays its own over the page. */
   const dimmed = el("div", { class: "asked", hidden: "" });
   let isAsked = false;
-  const dims = () => void (dimmed.hidden = !isAsked || hasBar);
+  /** What had the keyboard on the page as it was dimmed. */
+  let had: Element | null = null;
+  /**
+   * Dims the page for as long as its host has something open over it in a window of its own, and has it take nothing
+   * meanwhile, as under any dialog: the host holds its window against a hand, and no window's hold keeps out a press
+   * that a screen reader makes. What says that something is open stays to be heard.
+   */
+  const dims = () => {
+    const isHeld = isAsked && !hasBar;
+    if (isHeld === !dimmed.hidden) return;
+    if (isHeld) had = document.activeElement;
+    dimmed.hidden = !isHeld;
+    strip.inert = around.element.inert = isHeld;
+    main.inert = isHeld || threads.element.classList.contains("open");
+  };
+  /** What had the keyboard as the page was dimmed has it again once the page is its person's, unless something else on it has it or is to have it by then: a part that takes nothing loses the keyboard, and a browser gives it back to nothing. */
+  const givesBack = () => {
+    if (!dimmed.hidden) return;
+    if ([null, document.body].includes(focused() as HTMLElement | null) && (had as HTMLElement | null)?.isConnected) focuses(had as HTMLElement, { preventScroll: true });
+    had = null;
+  };
   /** The CYFR that is open, by its tile and its name. */
   const homeTile = el("span", { class: "home-tile", "aria-hidden": "true" });
   const homeName = el("strong", { class: "home-name" }, "CYFR");
@@ -120,6 +140,7 @@ export function workspace(transport: Transport): void {
         heads();
         ways();
         dims();
+        givesBack();
       }
       if (draft) drafts.restore(draft);
       // A call that nobody took up is of the session it was handed back in, and goes with it.
@@ -171,7 +192,7 @@ export function workspace(transport: Transport): void {
         else if (threadHere !== thread) brings(place, led === true, true);
         else {
           // What they are brought to is there already, maybe behind the list that is open over it.
-          if (main.inert) {
+          if (threads.element.classList.contains("open")) {
             drawer(false);
             focuses(main, { preventScroll: true });
           }
@@ -203,6 +224,7 @@ export function workspace(transport: Transport): void {
       cardsWait = waiting;
       ways();
       if (isDone) returns();
+      givesBack();
       // What it is, and not how many wait: that is counted where the way to the cards is. It is said as it becomes so, and no second time while it stands.
       const says = !isOpen ? "" : waiting === 0 ? "CYFR has something open. Close it to continue here." : "A card from this CYFR is open.";
       if (asking.textContent !== says) asking.textContent = says;
@@ -526,7 +548,7 @@ export function workspace(transport: Transport): void {
     threads.element.classList.toggle("open", open);
     listed.setAttribute("aria-expanded", String(open));
     outside.hidden = !open;
-    main.inert = open;
+    main.inert = open || !dimmed.hidden;
     if (open && focus) threads.focuses();
     else if (wasOpen && focus) focuses(listed);
     if (wasOpen && !open) uncovers();

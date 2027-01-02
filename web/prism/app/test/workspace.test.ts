@@ -1015,32 +1015,43 @@ test("a day nothing was said on yet begins with nothing to learn again", async (
   assert.deepEqual([mark.hidden, mark.tagged("p")[0]?.textContent], [false, "Today is your thread with your Aqua, a new one each day. Write to it below."]);
 });
 
-test("while CYFR has something open the page is dimmed where the host asks in a window of its own, and that is said once and not seen, with nothing of what it says", async () => {
+test("while CYFR has something open the page is dimmed and takes nothing where the host asks in a window of its own, and that is said once and not seen, with nothing of what it says", async () => {
   for (const [first, isDimmed] of [[{ bar: null }, true], [{}, false]] as const) {
     const { body, tells } = await opened(1200, {}, undefined, undefined, first);
     const asking = body.classed("asking")[0] as Page;
     const dimmed = body.classed("asked")[0] as Page;
+    // What of the page can be pressed or typed in: the strip, and the page that is shown. A press that no hand makes, as a screen reader's, is held by no window, and so by the page itself.
+    const [strip, main] = [body.classed("strip")[0] as Page, body.tagged("main")[0] as Page];
+    const takes = () => [strip, main].map((part) => !part.inert);
+    const words = body.tagged("textarea")[0] as Page;
+    words.focus();
     // What is said is for whoever does not see the page: no strip stands over it, in the colour of something that waits.
     assert.deepEqual([asking.getAttribute("role"), asking.classList.contains("unseen"), asking.textContent, dimmed.hidden], ["status", true, "", true]);
     // It is said once as it becomes so: a word that is written again is read again.
     const said: string[] = [];
-    let words = "";
-    Object.defineProperty(asking, "textContent", { get: () => words, set: (now: string) => void said.push((words = now)) });
+    let says = "";
+    Object.defineProperty(asking, "textContent", { get: () => says, set: (now: string) => void said.push((says = now)) });
+    assert.deepEqual(takes(), [true, true]);
     tells({ t: "sys_state", open: true, waiting: 0 });
     // A host that has a bar lays its own dialog over the page, and dims it with that.
-    assert.deepEqual([dimmed.hidden, words], [!isDimmed, "CYFR has something open. Close it to continue here."]);
+    assert.deepEqual([dimmed.hidden, said.at(-1), takes()], [!isDimmed, "CYFR has something open. Close it to continue here.", [!isDimmed, !isDimmed]]);
+    // What says so is there to be heard: it is no part of what takes nothing.
+    assert.deepEqual([asking.inert, asking.parentElement?.inert, strip.contains(asking), main.contains(asking)], [false, false, false, false]);
     tells({ t: "sys_state", open: true, waiting: 0 });
     tells({ t: "sys_state", open: true, waiting: 1, title: "Send your key?" });
-    assert.deepEqual([dimmed.hidden, words], [!isDimmed, "A card from this CYFR is open."]);
+    assert.deepEqual([dimmed.hidden, says], [!isDimmed, "A card from this CYFR is open."]);
     // How many wait is counted at the way to the cards, and is no word of this: another that comes says nothing again.
     tells({ t: "sys_state", open: true, waiting: 2, title: "Send your key?" });
     tells({ t: "sys_state", open: true, waiting: 3, title: "Send your key?" });
-    assert.deepEqual([dimmed.hidden, words], [!isDimmed, "A card from this CYFR is open."]);
+    assert.deepEqual([dimmed.hidden, says], [!isDimmed, "A card from this CYFR is open."]);
+    assert.deepEqual(takes(), [!isDimmed, !isDimmed]);
     tells({ t: "sys_state", open: false, waiting: 0 });
-    assert.deepEqual([dimmed.hidden, words], [true, ""]);
+    assert.deepEqual([dimmed.hidden, said.at(-1)], [true, ""]);
     assert.deepEqual(said, ["CYFR has something open. Close it to continue here.", "A card from this CYFR is open.", ""]);
-    // The dimming takes no press: the page is as locked as its host has it, and no more by this.
-    assert.equal(dimmed.children.length, 0);
+    // It never stays so: the page is its person's again, and what had the keyboard has it, as often as something opens and closes.
+    assert.deepEqual([takes(), document.activeElement === (words as unknown)], [[true, true], true]);
+    for (const open of [true, false, true, true, false]) tells({ t: "sys_state", open, waiting: open ? 1 : 0 });
+    assert.deepEqual([dimmed.hidden, takes(), document.activeElement === (words as unknown)], [true, [true, true], true]);
   }
 });
 
