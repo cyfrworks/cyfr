@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 7c156d2f9d7f8309
+// Built from web/account/src by web/account/build.mjs: 2975ec07ef0b0192
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "7c156d2f9d7f8309";
+  var BUILD = "2975ec07ef0b0192";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -566,7 +566,8 @@
   var app_exports = {};
   __export(app_exports, {
     readApp: () => readApp,
-    run: () => run
+    run: () => run,
+    saysWho: () => saysWho
   });
 
   // sign_in.js
@@ -1373,7 +1374,7 @@
     waits();
     return isOver;
   }
-  function endsForApp(doc, env2, own, { expiresAt, none }) {
+  function endsForApp(doc, env2, own, { expiresAt, none, over = "over" }) {
     const back2 = $(doc, "return");
     let link2;
     const ends = (section, leads) => {
@@ -1384,7 +1385,7 @@
       back2.disabled = false;
       only(doc, section);
     };
-    const isOver = untilOver(doc, env2, expiresAt, () => ends(link2 === void 0 ? "over" : "handed", none));
+    const isOver = untilOver(doc, env2, expiresAt, () => ends(link2 === void 0 ? over : "handed", none));
     back2.addEventListener("click", () => {
       isOver();
       env2.navigate(link2);
@@ -1497,6 +1498,7 @@
       return refuse(error.reason === "ends_too_late" ? "ends_too_late" : "bad_link");
     }
   }
+  var saysWho = (request, made) => doneLink(answer({ challenge: request.attempt }, made));
   async function run(doc, env2) {
     const text = env2.location.hash.slice(1);
     let request;
@@ -1522,7 +1524,7 @@
         if (app.isOver()) return;
         try {
           const { identifier: identifier2, answer: made } = await namedByPasskey(env2, place.directory, null, await asked(request));
-          app.hands(doneLink(answer({ challenge: request.attempt }, made)));
+          app.hands(saysWho(request, made));
           if (app.isOver()) return;
           const called2 = await shownName(place, identifier2).catch(() => identifier2);
           say(doc, "whose", `You are ${accountSaid({ identifier: identifier2, called: called2 })}.`);
@@ -1645,7 +1647,11 @@
   function showLetIn(doc, id, request) {
     $(doc, id).textContent = request.removed ? "Let this removed computer back in?" : "Let this computer in?";
     $(doc, `${id}-facts`).replaceChildren(...[["CYFR", [calledHome(request.audience)]], ["Code", [shortCode(request.kid)]]].flatMap((fact) => factRow(doc, fact)));
-    $(doc, `${id}-by`).textContent = "It can then read and do everything as you there, until you remove it.";
+    $(doc, `${id}-by`).textContent = "The CYFR app shows the same code. This computer can then read and do everything as you there, until you remove it.";
+  }
+  async function letInBy(env2, request, own = null) {
+    const made = await answeredBy(env2, await digest(request), own);
+    return made.identifier ? letInLink(answer(request, made)) : refuse("no_account");
   }
   function letsIn(doc, env2, request) {
     endsInTime(request.expires_at, env2.now());
@@ -1661,9 +1667,7 @@
       () => attempt(doc, button, "ask-error", async () => {
         if (app.isOver()) return;
         try {
-          const made = await answeredBy(env2, await digest(request));
-          if (!made.identifier) refuse("no_account");
-          app.hands(letInLink(answer(request, made)));
+          app.hands(await letInBy(env2, request));
         } catch (error) {
           if (!app.isOver()) throw saidOnWays(doc, error);
         }
@@ -1680,14 +1684,25 @@
         page: `app#${text}`,
         expiresAt: request2.expiresAt,
         none: noneLink(request2),
-        shows: (doc, id) => $(doc, id).textContent = "Sign in to the CYFR app"
+        shows: (doc, id) => $(doc, id).textContent = "Sign in to the CYFR app",
+        answers: async (env2, made) => saysWho(request2, await answeredBy(env2, await asked(request2), made))
       };
     }
-    const asked2 = params.get("request");
-    const request = asked2 && readRequest(parseFragment(asked2));
+    const signs = params.get("request");
+    const request = signs && readRequest(parseFragment(signs));
     if (request?.purpose !== "let_in") return null;
     endsInTime(request.expires_at, now);
-    return { page: `sign#${asked2}`, expiresAt: request.expires_at, none: noneLink(request), shows: (doc, id) => showLetIn(doc, id, request) };
+    return {
+      page: `sign#${signs}`,
+      expiresAt: request.expires_at,
+      none: noneLink(request),
+      shows: (doc, id) => showLetIn(doc, id, request),
+      answers: (env2, made) => letInBy(env2, request, made)
+    };
+  }
+  function goesToApp(doc, env2, { page, expiresAt, none }, over) {
+    $(doc, "care").hidden = false;
+    return endsForApp(doc, env2, page.split("#")[0], { expiresAt, none, over });
   }
   function showWayToApp(doc, { none }) {
     const again = $(doc, "start-again");
@@ -2099,18 +2114,23 @@
       showAsked(doc, "return-what", request);
       $(doc, "continue").textContent = `Open ${request.audience}`;
     }
+    if (app) {
+      app.shows(doc, "return-what");
+      $(doc, "continue").textContent = "Use your passkey";
+    }
     let isReturnOver = () => false;
+    let hands;
     const finish = () => {
       const account = { ...creation.made(), called: `@${creation.attempt.name}` };
-      if (app && env2.now() < app.expiresAt) return env2.navigate(app.page);
-      env2.readdress(request ? `sign#${params.get("request")}` : "passkeys");
+      env2.readdress(app ? app.page : request ? `sign#${params.get("request")}` : "passkeys");
       const ends = (section) => {
         showAccount(doc, section, account);
         only(doc, section);
       };
       if (app) {
-        showWayToApp(doc, app);
-        return ends("done-late");
+        for (const section of ["done-return", "done-late"]) showAccount(doc, section, account);
+        ({ isOver: isReturnOver, hands } = goesToApp(doc, env2, app, "done-late"));
+        return isReturnOver() || only(doc, "done-return");
       }
       if (!request) return ends("done");
       isReturnOver = untilOver(doc, env2, request.expires_at, () => {
@@ -2225,7 +2245,8 @@
       "click",
       () => attempt(doc, go, "return-error", async () => {
         try {
-          await goBack(request, env2, () => sign(request, env2, creation.made()));
+          if (app) hands(await app.answers(env2, creation.made()));
+          else await goBack(request, env2, () => sign(request, env2, creation.made()));
         } catch (error) {
           if (!isReturnOver()) throw error;
         }
@@ -2651,7 +2672,9 @@
       only(doc, "added-late");
       $(doc, "start-again").className = "button primary";
     };
+    let hands;
     const isLate = (app || request) && untilOver(doc, env2, app ? app.expiresAt : request.expires_at, () => {
+      if (hands) return;
       const isLeft = doc.activeElement === $(doc, "have-link");
       for (const id of ["make-for", "have-way"]) $(doc, id).hidden = true;
       if (app) showWayToApp(doc, app);
@@ -2726,7 +2749,7 @@
     );
     const welcome = async () => {
       $(doc, "make-name").textContent = await recovery2.name();
-      if (app) app.shows(doc, "make-what");
+      if (app) for (const id of ["make-what", "added-what"]) app.shows(doc, id);
       else for (const id of ["make-what", "added-what"]) showAsked(doc, id, request, change);
       $(doc, "have-link").setAttribute("href", app ? app.page : `sign#${params.get("request")}`);
       only(doc, "make");
@@ -2734,7 +2757,9 @@
     const go = $(doc, "continue");
     const goOn = () => attempt(doc, go, "return-error", async () => {
       try {
-        await goBack(request, env2, () => sign(request, env2, { identifier: recovery2.identifier, key: recovery2.landed.key }));
+        const made = { identifier: recovery2.identifier, key: recovery2.landed.key };
+        if (app) hands(await app.answers(env2, made));
+        else await goBack(request, env2, () => sign(request, env2, made));
       } catch (error) {
         if (!isLate()) throw error;
       }
@@ -2745,7 +2770,11 @@
       await attempt(doc, make, "make-error", () => recovery2.pending ? recovery2.submit() : recovery2.addPasskey());
       if (recovery2.landed?.kind !== "add_key") return;
       if (isLate()) return addedLate();
-      if (app) return env2.navigate(app.page);
+      if (app) {
+        env2.readdress(app.page);
+        ({ hands } = goesToApp(doc, env2, app, "added-late"));
+        return isLate() || only(doc, "added");
+      }
       isAdded = true;
       only(doc, "added");
       if (request.purpose === "sign_in") await goOn();

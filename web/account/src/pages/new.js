@@ -10,10 +10,9 @@
 // one to the CYFR, which asks anew, also where it runs out while somebody only
 // looks at the page. Either way it names the CYFR first: the
 // link here may be anybody's. On the way to the CYFR app (`for_app.js`), from its
-// sign-in with `app=` or with a `request=` that lets a computer in, the browser goes
-// back to the page that asked, with the request, once the name is the account's,
-// or, where the app takes no answer any more, its person is led back to the app to
-// begin again.
+// sign-in with `app=` or with a `request=` that lets a computer in, the same passkey
+// answers the app once the name is the account's, or, where that takes no answer
+// any more, its person is led back to it to begin again.
 //
 // The order: the name is checked at the registry and the policy, when the
 // registry names one, accepted by a checkbox beside its terms, drawn in the
@@ -51,7 +50,7 @@ import {attempts} from "../attempts.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {compose, isHandle, signWith as signRequest} from "../registry.js"
 import {here, showAccount, untilOver} from "./common.js"
-import {forApp, showWayToApp} from "./for_app.js"
+import {forApp, goesToApp} from "./for_app.js"
 import {goBack, showAsked, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
 import {readConfig, readTerms} from "../network.js"
@@ -337,21 +336,26 @@ export async function run(doc, env) {
     showAsked(doc, "return-what", request)
     $(doc, "continue").textContent = `Open ${request.audience}`
   }
-  // Whether the request's time is over, once the name is the account's.
+  if (app) {
+    app.shows(doc, "return-what")
+    $(doc, "continue").textContent = "Use your passkey"
+  }
+  // Whether the request's time is over, and what hands the app its answer, once the name is the account's.
   let isReturnOver = () => false
+  let hands
   // The name is the account's: the page's address is from here on the one its
   // new passkey is used at, so that loaded again it makes no second account.
   const finish = () => {
     const account = {...creation.made(), called: `@${creation.attempt.name}`}
-    if (app && env.now() < app.expiresAt) return env.navigate(app.page)
-    env.readdress(request ? `sign#${params.get("request")}` : "passkeys")
+    env.readdress(app ? app.page : request ? `sign#${params.get("request")}` : "passkeys")
     const ends = (section) => {
       showAccount(doc, section, account)
       only(doc, section)
     }
     if (app) {
-      showWayToApp(doc, app)
-      return ends("done-late")
+      for (const section of ["done-return", "done-late"]) showAccount(doc, section, account)
+      ;({isOver: isReturnOver, hands} = goesToApp(doc, env, app, "done-late"))
+      return isReturnOver() || only(doc, "done-return")
     }
     if (!request) return ends("done")
     isReturnOver = untilOver(doc, env, request.expires_at, () => {
@@ -471,7 +475,8 @@ export async function run(doc, env) {
   go.addEventListener("click", () =>
     attempt(doc, go, "return-error", async () => {
       try {
-        await goBack(request, env, () => sign(request, env, creation.made()))
+        if (app) hands(await app.answers(env, creation.made()))
+        else await goBack(request, env, () => sign(request, env, creation.made()))
       } catch (error) {
         if (!isReturnOver()) throw error
       }

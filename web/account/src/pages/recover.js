@@ -14,7 +14,7 @@
 //   be, with the way back to the CYFR;
 // - on the way to the CYFR app (`for_app.js`), from its sign-in with `app=` or
 //   with a `request=` that lets a computer in: a passkey is made in this browser,
-//   which then goes back to the page that asked, with the request. Once that is
+//   and answers the app once the person presses for it. Once the request is
 //   over the page says so, and a passkey is added all the same, and said to
 //   be, with the way back to the app to begin anew;
 // - by itself, the account's own page: add a passkey, remove one, add
@@ -39,7 +39,7 @@ import {Unreachable} from "../network.js"
 import {MAX_RECOVERY, next, signWith} from "../identity.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {appendOnce, here, listedPasskeys, listing, newPasskey, shownName, untilOver} from "./common.js"
-import {forApp, showWayToApp} from "./for_app.js"
+import {forApp, goesToApp, showWayToApp} from "./for_app.js"
 import {goBack, readSigned, showAsked, sign} from "./sign.js"
 import {named} from "../sign_in.js"
 import {$, attempt, focusOn, copiesCode, drawCode, keyRow, only, say, showRows, showWayBack, stillWaits, tell} from "../view.js"
@@ -188,10 +188,13 @@ export async function run(doc, env) {
     only(doc, "added-late")
     $(doc, "start-again").className = "button primary"
   }
+  // What hands the app its answer, once the passkey is added.
+  let hands
   // The request is over: what is done to the account here is not.
   const isLate =
     (app || request) &&
     untilOver(doc, env, app ? app.expiresAt : request.expires_at, () => {
+      if (hands) return
       const isLeft = doc.activeElement === $(doc, "have-link")
       for (const id of ["make-for", "have-way"]) $(doc, id).hidden = true
       if (app) showWayToApp(doc, app)
@@ -281,7 +284,7 @@ export async function run(doc, env) {
 
   const welcome = async () => {
     $(doc, "make-name").textContent = await recovery.name()
-    if (app) app.shows(doc, "make-what")
+    if (app) for (const id of ["make-what", "added-what"]) app.shows(doc, id)
     else for (const id of ["make-what", "added-what"]) showAsked(doc, id, request, change)
     $(doc, "have-link").setAttribute("href", app ? app.page : `sign#${params.get("request")}`)
     only(doc, "make")
@@ -291,7 +294,9 @@ export async function run(doc, env) {
   const goOn = () =>
     attempt(doc, go, "return-error", async () => {
       try {
-        await goBack(request, env, () => sign(request, env, {identifier: recovery.identifier, key: recovery.landed.key}))
+        const made = {identifier: recovery.identifier, key: recovery.landed.key}
+        if (app) hands(await app.answers(env, made))
+        else await goBack(request, env, () => sign(request, env, made))
       } catch (error) {
         if (!isLate()) throw error
       }
@@ -303,7 +308,11 @@ export async function run(doc, env) {
     await attempt(doc, make, "make-error", () => (recovery.pending ? recovery.submit() : recovery.addPasskey()))
     if (recovery.landed?.kind !== "add_key") return
     if (isLate()) return addedLate()
-    if (app) return env.navigate(app.page)
+    if (app) {
+      env.readdress(app.page)
+      ;({hands} = goesToApp(doc, env, app, "added-late"))
+      return isLate() || only(doc, "added")
+    }
     isAdded = true
     only(doc, "added")
     if (request.purpose === "sign_in") await goOn()

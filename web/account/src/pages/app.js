@@ -31,8 +31,8 @@
 // which is the app's own.
 //
 // A person with no account, or no passkey here, goes on from here to the page
-// that makes one, which carries the request (`new.js`, `recover.js`) and comes
-// back here with it. Once it is over, the page's address no longer holds the
+// that makes one, which carries the request (`new.js`, `recover.js`) and has that
+// passkey answer it. Once it is over, the page's address no longer holds the
 // request: loaded again, or found in the browser's history, it asks nobody
 // anything.
 
@@ -51,6 +51,9 @@ export function readApp(text, now) {
     return refuse(error.reason === "ends_too_late" ? "ends_too_late" : "bad_link")
   }
 }
+
+/** The link that hands the app the answer to its `request`, which `made`, an assertion over what it asks, is. */
+export const saysWho = (request, made) => doneLink(answer({challenge: request.attempt}, made))
 
 export async function run(doc, env) {
   const text = env.location.hash.slice(1)
@@ -76,7 +79,7 @@ export async function run(doc, env) {
       if (app.isOver()) return
       try {
         const {identifier, answer: made} = await namedByPasskey(env, place.directory, null, await asked(request))
-        app.hands(doneLink(answer({challenge: request.attempt}, made)))
+        app.hands(saysWho(request, made))
         if (app.isOver()) return
         // Where the registry does not say the name, the end of the account's ID stands for it.
         const called = await shownName(place, identifier).catch(() => identifier)

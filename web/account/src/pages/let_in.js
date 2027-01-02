@@ -17,7 +17,7 @@
 // the page says who alone is to go on.
 //
 // It may be the first that anybody does with an @name: whoever has none, or no
-// passkey here, goes on to the page that makes one and comes back with the request.
+// passkey here, goes on to the page that makes one, which answers the request with it.
 
 import {refuse} from "../encoding.js"
 import {endsInTime, letInLink, noneLink} from "../native_sign_in.js"
@@ -45,7 +45,13 @@ export const calledHome = (audience) => {
 export function showLetIn(doc, id, request) {
   $(doc, id).textContent = request.removed ? "Let this removed computer back in?" : "Let this computer in?"
   $(doc, `${id}-facts`).replaceChildren(...[["CYFR", [calledHome(request.audience)]], ["Code", [shortCode(request.kid)]]].flatMap((fact) => factRow(doc, fact)))
-  $(doc, `${id}-by`).textContent = "It can then read and do everything as you there, until you remove it."
+  $(doc, `${id}-by`).textContent = "The CYFR app shows the same code. This computer can then read and do everything as you there, until you remove it."
+}
+
+/** The link that hands the app the passkey's answer to `request`: of any the person picks, or of `own` alone (`answeredBy`). */
+export async function letInBy(env, request, own = null) {
+  const made = await answeredBy(env, await digest(request), own)
+  return made.identifier ? letInLink(answer(request, made)) : refuse("no_account")
 }
 
 /** The page for `request`, until the app has its answer. Throws `ends_too_late` for one that the app did not just open it with. */
@@ -63,9 +69,7 @@ export function letsIn(doc, env, request) {
     attempt(doc, button, "ask-error", async () => {
       if (app.isOver()) return
       try {
-        const made = await answeredBy(env, await digest(request))
-        if (!made.identifier) refuse("no_account")
-        app.hands(letInLink(answer(request, made)))
+        app.hands(await letInBy(env, request))
       } catch (error) {
         // Nobody is asked to try again once it is over, whatever became of the passkey.
         if (!app.isOver()) throw saidOnWays(doc, error)
