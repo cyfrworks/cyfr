@@ -8,6 +8,7 @@ import type { Program } from "./gen/program.ts";
 import { type Ground, pill } from "./parts.ts";
 import { type Act, nextOf, says } from "./standing.ts";
 import type { Standings } from "./standings.ts";
+import { toldTo } from "./unanswered.ts";
 
 /** A program's state and its next step as they stand in a row, drawn anew as they change. `does` is what the step does. */
 export function stand(standings: Standings, program: Program, isUsed: () => boolean, does: (act: Act) => unknown): { state: HTMLElement; version: HTMLElement; next: HTMLElement; why: HTMLElement; draws(): void } {
@@ -45,7 +46,7 @@ export function stand(standings: Standings, program: Program, isUsed: () => bool
 export const AWAY = "This CYFR can’t run programs right now. Try again in a few minutes.";
 /** Says once, at the top of a page of programs, that none runs here now, for as long as that is so. `tries` asks them again, where the page has no other way to. */
 export function away({ people }: Ground, standings: Standings, tries?: () => unknown): { element: HTMLElement; draws(): void } {
-  const tell = people.me?.administrator ? "run cyfr status on the computer CYFR runs on" : "tell an administrator";
+  const tell = toldTo(people.me?.administrator === true);
   const element = el("div", { class: "handed", role: "status", hidden: "" });
   const draws = () => {
     if (element.hidden === !standings.isAway) return;

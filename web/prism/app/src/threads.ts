@@ -757,9 +757,9 @@ export class Threads {
   }
 
   /** Made as something is pressed that begins a thread, it opens that once the home has answered: whoever went to a page meanwhile stays there, and has the thread in the list. */
-  opening(): (place: Place & { page: "thread" }) => void {
+  opening(): (place: Place & { page: "thread" }, done?: string) => void {
     const went = this.#went;
-    return (place) => void (this.#went === went && this.#ground.go(place));
+    return (place, done) => void (this.#went === went && this.#ground.go(place, done));
   }
 
   /** The thread its person has with `whom`, which begins where they have none yet. */
@@ -818,7 +818,7 @@ export class Threads {
       const open = (thread: string, fresh?: true) => {
         if (edits !== edited) return;
         empties();
-        opens({ page: "thread", thread, begun: true, ...(fresh && { fresh }) });
+        opens({ page: "thread", thread, begun: true, ...(fresh && { fresh }) }, fresh ? "The thread was made." : undefined);
       };
       const [whom, member] = [one.read(), crew.read()];
       const chosen = kind.value === "pair" ? one : kind.value === "crew" ? crew : undefined;

@@ -628,7 +628,8 @@ impl ToolServers<'_> {
         Ok(())
     }
 
-    /// Disconnects a server: what it offered is offered no more.
+    /// Disconnects a server, if it is as it was when its person looked: what
+    /// it offered is offered no more.
     pub async fn delete(&self, op: Admitted<ToolserverDelete>) -> Result<String, Refusal> {
         // It only takes away, and is done though the disk is nearly full.
         let opus = self.opus.clone();
@@ -636,6 +637,9 @@ impl ToolServers<'_> {
             let owner = op.enter(tx)?;
             let rows = tx.athanor(&owner);
             let server = rows::server(&rows, &op.args().server)?.ok_or(NO_SERVER)?;
+            if server.revision != op.args().seen {
+                return Err(CHANGED_SINCE);
+            }
             rows::remove(&rows, &server.name)?;
             let given = Defined::ToolServer(&server.name);
             opus.sanctum

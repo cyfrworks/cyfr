@@ -234,10 +234,14 @@ function drawField(view: NodeView, field: FormField, value: Value | undefined, d
     return el("fieldset", { class: "cv-field" }, el("legend", {}, label), ...choices);
   }
   if (field.asks === "yes_or_no") {
-    const box = el("input", { type: "checkbox", "data-key": field.key });
-    box.checked = value !== undefined && "yes" in value && value.yes;
-    box.addEventListener("change", () => fill({ yes: box.checked }));
-    return el("label", { class: "cv-field cv-choice" }, box, label);
+    // Two choices, and neither chosen until its person does: a box that is not ticked would say No and nothing alike.
+    const choices = ([["Yes", true], ["No", false]] as const).map(([word, yes]) => {
+      const box = el("input", { type: "radio", name: `${view.node}.${field.key}`, "data-key": `${field.key}.${yes ? "yes" : "no"}` });
+      box.checked = value !== undefined && "yes" in value && value.yes === yes;
+      box.addEventListener("change", () => void (box.checked && fill({ yes })));
+      return el("label", { class: "cv-choice" }, box, word);
+    });
+    return el("fieldset", { class: "cv-field" }, el("legend", {}, label), ...choices);
   }
   const input = el("input", { type: field.asks === "date" ? "date" : "text", inputmode: field.asks === "figure" ? "decimal" : undefined, autocomplete: "off", "data-key": field.key });
   input.value = value !== undefined && "words" in value ? value.words : "";

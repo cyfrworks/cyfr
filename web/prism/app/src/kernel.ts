@@ -31,6 +31,8 @@ export class Refused extends Error {
     this.refusal = refusal;
   }
 }
+/** Whether `error` is the home refusing for that very `reason`. */
+export const isRefusedFor = (error: unknown, reason: string): error is Refused => error instanceof Refused && error.refusal.reason === reason;
 
 /** What the host hands over from a file its person picked. */
 export interface PickedFile {
@@ -104,7 +106,8 @@ export class Kernel {
   }
 
   /**
-   * Calls an operation. Rejects with `Refused` when it was not done. Whoever makes the same call again after an answer
+   * Calls an operation. Rejects with `Refused` when it was not done, and with one of the class `uncertain` when it was
+   * sent and its answer was lost: nobody knows then whether it was. Whoever makes the same call again after an answer
    * that was lost gives the `key` it was made under: the home then answers as it answered the first, and does it once.
    */
   call<Name extends Operation>(op: Name, args: Args<Name>, key: string = crypto.randomUUID()): Promise<Answer<Name>> {
@@ -245,7 +248,7 @@ export class Kernel {
     } finally {
       setTimeout(() => {
         if (had !== document.body && focused() === document.body) focuses(had as HTMLElement, { preventScroll: true });
-      });
+      }, 0);
     }
   }
 

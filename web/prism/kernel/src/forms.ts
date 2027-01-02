@@ -9,7 +9,7 @@
 
 import { codeOf } from "../../shared/src/code.ts";
 import type { Guard } from "./guard.ts";
-import { type Home, readList, readWays } from "./home.ts";
+import { type Home, administers, readList, readWays } from "./home.ts";
 import { el } from "./dom.ts";
 import { type Filled, FormDialog, field, hidden, line, told } from "./form.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
@@ -43,10 +43,12 @@ const KINDS = { ...vaultCredentialKind, oauth: ACCOUNT } as const;
 /** The methods that a credential of each kind is sent with unless its person says others, in the order in which they choose one: none for what CYFR sends nowhere. */
 const METHODS = { api_key: "POST", bundle: "", chat: "POST", signing: "", registry: "GET, HEAD", oauth: "GET, POST", oauth_client: "" } as const satisfies Record<Credential["kind"] | "oauth", string>;
 
+/** Who gives a CYFR an address for browsers, and where: most who read it can't. */
+const GIVES_ONE = "An administrator can give it one: run “cyfr access browser” on the computer CYFR runs on.";
 /** What is said of a provider where it has no address to send a browser back to. */
-const NO_WAY_BACK = "This CYFR has no browser address for the provider to send you back to. Run “cyfr access browser” to give it one.";
+const NO_WAY_BACK = `This CYFR has no browser address for the provider to send you back to. ${GIVES_ONE}`;
 /** And of a script or a chat app, which has none to write to. */
-const NO_ADDRESS = "This CYFR has no address a script or chat app can reach. Run “cyfr access browser” to give it one.";
+const NO_ADDRESS = `This CYFR has no address a script or chat app can reach. ${GIVES_ONE}`;
 
 /** What becomes of a credential of each kind at a home, as the card that is signed for it says it too. `seen` is whether code may see a key, and `at` where a browser opens the home: undefined where none does, and null until the home has said it. */
 function becomes(of: keyof typeof METHODS, seen: boolean, at: string | undefined | null): string {
@@ -74,6 +76,7 @@ function becomes(of: keyof typeof METHODS, seen: boolean, at: string | undefined
 /** What the form for a new credential is called, and what it says of every secret. */
 const ADD = "Add a credential";
 const SEALED = "It is encrypted before it leaves this page.";
+const PAIR = "Connect a chat";
 const REST_STAYS = "For OpenAI, OpenRouter, and most other model providers, the rest can stay as it is.";
 /** What every key begins with that the page of an account service made to publish with. */
 const PUBLISHING = "cyfr_pt_";
@@ -81,7 +84,8 @@ const PUBLISHING = "cyfr_pt_";
 /** Which way a provider's page brings its person back, as `vault.authorize` is told it. */
 const RETURNS = { browser: "browser", app: "native" } as const;
 
-const NO_PROVIDER = "This CYFR has no provider set up yet. Ask an administrator to add one.";
+/** That there is nowhere to connect an account yet, and who adds a provider: whoever administers this CYFR does it in this form, and is told how. */
+const noProvider = (administrator: boolean) => `This CYFR has no provider set up yet. ${administrator ? `Add one here first: choose ${quoted(KINDS.oauth_client)} as its kind.` : "Ask an administrator to add one."}`;
 
 /** The most secrets one bundle is made of. */
 const BUNDLED = 16;
@@ -284,10 +288,10 @@ export class Forms extends FormDialog {
     void readWays(this.home).then((ways) => says(ways?.browser ?? ways?.network));
   }
 
-  /** What a script or a chat app is given, each by its name: a word, or what is made of the home's address. */
+  /** What a script or a chat app is given, each by its name: a word, or what is made of the home's address. Each is marked whole by one press, to be copied as it is. */
   #given(rows: readonly (readonly [name: string, value: string | ((at: string) => string)])[]): HTMLElement[] {
     const [list, none] = [el("dl"), el("p", { class: "warning", hidden: "" }, NO_ADDRESS)];
-    const draws = (at?: string) => list.replaceChildren(...rows.flatMap(([name, value]) => (typeof value === "string" ? [el("dt", {}, name), el("dd", {}, value)] : at ? [el("dt", {}, name), el("dd", {}, value(at))] : [])));
+    const draws = (at?: string) => list.replaceChildren(...rows.flatMap(([name, value]) => (typeof value === "string" ? [el("dt", {}, name), el("dd", { class: "link" }, value)] : at ? [el("dt", {}, name), el("dd", { class: "link" }, value(at))] : [])));
     draws();
     this.#address((at) => {
       draws(at);
@@ -397,6 +401,8 @@ export class Forms extends FormDialog {
       fold.remove();
     };
     const chosen = () => held?.kind ?? (kind.value as keyof typeof METHODS);
+    /** What is said where there is no provider to connect an account at: as for anybody, until it is known who reads it. */
+    let none = noProvider(false);
     let back: string | undefined | null = null;
     const says = () => void (note.textContent = becomes(chosen(), seen.checked, back));
     this.#address((at) => {
@@ -445,7 +451,7 @@ export class Forms extends FormDialog {
       };
       rest.replaceChildren(note, ...fields[of]());
       if (of === "bundle") another();
-      if (of === "oauth" && !held) void this.#providers(at, () => chosen() === "oauth");
+      if (of === "oauth" && !held) void this.#providers(at, () => chosen() === "oauth", (says) => void (none = says));
       if (of === "registry" && !held)
         void this.#registry().then((host) => {
           theirs = host;
@@ -522,7 +528,7 @@ export class Forms extends FormDialog {
       const wrong = sent && (misdirected(sent.destination) ?? misplaced(sent.placement, of));
       if (wrong) return { refusal: refused("invalid_argument", "destination_unread", wrong) };
       if (of === "oauth") {
-        if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", NO_PROVIDER) };
+        if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", none) };
         const asked = bySpaces.read(scopes.value, held?.scopes);
         return this.does("vault.authorize", { ...as, name: named, provider: at.value, ...sent, returns: RETURNS[this.home.shownIn], ...(asked.length > 0 ? { scopes: asked } : {}) }, live);
       }
@@ -556,14 +562,19 @@ export class Forms extends FormDialog {
     return filled;
   }
 
-  /** Fills `at` with the providers an account can be connected at, while the form is open and `wanted` is so. */
-  async #providers(at: HTMLSelectElement, wanted: () => boolean): Promise<void> {
+  /** Fills `at` with the providers an account can be connected at, while the form is open and `wanted` is so. Where there is none it says so, and `says` what: to whoever administers this CYFR, how one is added. */
+  async #providers(at: HTMLSelectElement, wanted: () => boolean, says: (none: string) => void): Promise<void> {
     const form = this.open;
     at.replaceChildren();
     const providers = await readList(this.home, "vault.providers", "providers", "provider");
     if (this.open !== form || !wanted()) return;
     at.replaceChildren(...(providers ?? []).map(({ provider }) => el("option", { value: String(provider) }, String(provider))));
-    if (!providers?.length) this.status.textContent = providers ? NO_PROVIDER : "The providers couldn’t be read. Close this and try again.";
+    if (!providers) return void (this.status.textContent = "The providers couldn’t be read. Close this and try again.");
+    if (providers.length > 0) return;
+    const none = noProvider(administers(await this.home.call("athanor.get", {})));
+    if (this.open !== form || !wanted()) return;
+    says(none);
+    this.status.textContent = none;
   }
 
   /** The host of the one registry its person or this home uses that is under the host of its accounts, as an account service's own is: what that service makes keys for. */
@@ -666,7 +677,8 @@ export class Forms extends FormDialog {
     const before = this.open;
     const entries = await readList(this.home, "vault.list", "entries", "entry");
     // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
-    if (!entries || called?.aborted || this.asked() || this.open !== before) return { state: "closed" };
+    if (called?.aborted || this.asked() || this.open !== before) return { state: "closed" };
+    if (!entries) return this.ask(PAIR, "Your credentials couldn’t be read. Close this and try again.", [], undefined, { called });
     const live = (of: Credential["kind"]) => choice(entries.filter(({ kind, state }) => kind === of && state === "live").map(({ entry, name }) => [String(entry), String(name)]));
     const platform = choice([...Object.entries(channelPlatform), [OWN, "A script or app of your own"]]);
     const [bot, name, needs] = [live("chat"), el("input", { required: "", maxlength: "80", autocomplete: "off" }), el("div")];
@@ -687,7 +699,7 @@ export class Forms extends FormDialog {
     platform.addEventListener("change", chosen);
     chosen();
     return this.ask(
-      "Connect a chat",
+      PAIR,
       "Anyone who sends the code to your bot, or has your script’s token, can talk to your Aqua as you.",
       [field("Chat app", platform), needs],
       async (live) => {
@@ -742,8 +754,12 @@ export class Forms extends FormDialog {
     const [title, what] = said[asked?.op ?? ""] ?? [signed, asked?.op === "toolserver.create" ? SERVED : BECAME[became ?? ""]];
     // An app that posts what is written to it asks where to, and for a word that is said here and never again.
     const { channel, verify_token: word, token, expires_at: until } = given;
+    const isCode = asked?.op === "channel.pair";
+    // A code is good for ten minutes, whichever app it is for: one that is given two things first has the least time left.
+    const lasts = isCode && Number.isSafeInteger(until) ? [el("p", {}, `It works for ten minutes, until ${new Date(until as number).toLocaleTimeString(undefined, { timeStyle: "short" })}.`)] : [];
     const posts = word
       ? [
+          ...lasts,
           el("p", {}, "First give the chat app these two. They are shown once."),
           ...this.#given([["Address", (at) => `${at}/chat/${asked?.args.platform}/${channel}`], ["Verify token", String(word)]]),
         ]
@@ -753,9 +769,9 @@ export class Forms extends FormDialog {
             el("p", {}, "What it writes, and your Aqua’s reply, appear in today’s thread. CYFR’s README has an example under “A script of yours”."),
             ...this.#given([["Send to", (at) => `${at}/api/v2/call/message.send`], ["Listen at", (at) => `${at.replace("http", "ws")}/sync`]]),
           ]
-        : asked?.op === "channel.pair" && Number.isSafeInteger(until)
-          ? [el("p", {}, `It works for ten minutes, until ${new Date(until as number).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.`)]
-          : [];
+        : lasts;
+    // A code goes into another app as it is: it stands by itself, marked whole by one press, with the key that copies it.
+    if (title && what && isCode) return void this.ask(title, "", [el("p", { class: "link" }, String(what)), ...posts], undefined, { next: this.#copies(String(what)) });
     if (title && what) void this.ask(title, String(what), posts, undefined, { next: token ? this.#copies(String(token)) : undefined });
   }
 

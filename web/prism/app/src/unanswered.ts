@@ -22,6 +22,8 @@ interface Told {
   ofProgram?: true;
 }
 
+/** What whoever reads that this CYFR itself is at fault does about it: whoever administers it looks at it, and anybody else tells them. */
+export const toldTo = (administrator: boolean): string => (administrator ? "run cyfr access status on the computer CYFR runs on" : "tell an administrator");
 /** That nothing was lost and nothing failed, where an Aqua has no key that fits its model: none yet, or none any more since one was removed or a share of one ended. */
 const KEPT = (who: string) => `Your message is in the thread. ${who} doesn’t have a key for this model.`;
 
@@ -60,10 +62,10 @@ const UNANSWERED: Record<Unanswered, Told> = {
   said_no: { says: "You said no to what was needed to ask the model. Ask again, and allow it this time." },
   run_stopped: { says: "The run that asked the model was stopped. Ask again if you like." },
   no_room: { says: "This CYFR’s disk is nearly full. Delete files you don’t need, then ask again. If that isn’t enough, an administrator has to free space on the computer it runs on.", way: ["Open Files", { page: "files" }] },
-  nothing_runs: { says: "This CYFR can’t run anything right now. Ask again in a few minutes. If that doesn’t help, tell an administrator." },
+  nothing_runs: { says: `This CYFR can’t run anything right now. Ask again in a few minutes. If that doesn’t help, ${toldTo(true)}.`, guest: `This CYFR can’t run anything right now. Ask again in a few minutes. If that doesn’t help, ${toldTo(false)}.` },
   spent: { says: "This answer used all the steps one answer allows. Ask to continue." },
   too_long: { says: "This answer took longer than one answer allows. Ask to continue, or ask for less at once." },
-  fault: { says: "Something went wrong in this CYFR. Check what changed before you ask again. If it happens again, tell an administrator." },
+  fault: { says: `Something went wrong in this CYFR. Check what changed before you ask again. If it happens again, ${toldTo(true)}.`, guest: `Something went wrong in this CYFR. Check what changed before you ask again. If it happens again, ${toldTo(false)}.` },
 };
 
 /**

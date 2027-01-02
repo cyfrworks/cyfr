@@ -5,10 +5,12 @@
 
 import { button, el } from "../dom.ts";
 import type { Audience, Offered, Share } from "../gen/share.ts";
+import { sharesOf } from "../keyed.ts";
 import { vaultCredentialKind } from "../../../shared/src/gen/words.ts";
-import { type Choice, apart, begun } from "../../../shared/src/names.ts";
-import { type Ground, type Listing, type Page, asks, empty, part, pill, row } from "../parts.ts";
+import { type Choice, apart, begun, quoted } from "../../../shared/src/names.ts";
+import { type Ground, type Listing, type Page, asks, empty, part, pill, row, turns } from "../parts.ts";
 import { nothingYet } from "../nothing.ts";
+import { listed } from "./credentials.ts";
 import { sharedChoices } from "../threads.ts";
 
 const usesToday = (count: number) => `${count.toLocaleString()} ${count === 1 ? "use" : "uses"} today`;
@@ -26,30 +28,7 @@ export function shares(ground: Ground, page: Page): void {
   /** What this person's credentials are called, and the threads they sit in, as they were when the list was read. */
   let names: Map<string, string> | undefined;
   let threads: (() => readonly Choice[]) | undefined;
-  const credentials = async () => {
-    const found: Choice[] = [];
-    for (let after: string | undefined, more = true; more; ) {
-      const answer = await kernel.call("vault.list", after ? { after } : {});
-      if (!("entries" in answer)) break;
-      for (const { entry, name } of answer.entries.entries) found.push([entry, name]);
-      after = answer.entries.entries.at(-1)?.entry;
-      more = answer.entries.more && after !== undefined;
-    }
-    return new Map(apart(found));
-  };
-  /** All they share and all that is shared with them. */
-  const all = async () => {
-    const [yours, others]: [Share[], Offered[]] = [[], []];
-    for (let after: string | undefined, more = true; more; ) {
-      const answer = await kernel.call("share.list", after ? { after } : {});
-      if (!("shares" in answer)) break;
-      yours.push(...answer.shares.yours);
-      others.push(...answer.shares.offered);
-      after = [answer.shares.yours.at(-1)?.share, answer.shares.offered.at(-1)?.share].filter((share) => share !== undefined).sort().at(-1);
-      more = answer.shares.more && after !== undefined;
-    }
-    return { yours, others };
-  };
+  const credentials = async () => new Map(apart((await listed(ground)).map(({ entry, name }): Choice => [entry, name])));
   const unread = el("div", { class: "acts", hidden: "" }, el("p", { class: "quiet", role: "status" }, "Some names couldn’t be read. You can still stop each share."), button("Try again", () => void list.again()));
   const read = async () => {
     // A share is listed and can be ended whether or not what it names could be read. What an earlier reading had is not said for this one.
@@ -64,29 +43,36 @@ export function shares(ground: Ground, page: Page): void {
   };
   const whom = (audience: Audience) => ("person" in audience ? people.shows(audience.person) : "thread" in audience ? sitters(audience.thread) : "everyone here");
   const uses = el("div", { class: "setting-detail" });
-  const look = async (share: string) => {
+  const looked = turns();
+  /** Shows who used the share `share` today, under what it is of and whom it is with: the last one that was asked for, and nothing of the one before while it is read. */
+  const look = async (share: string, credential: string, audience: Audience) => {
+    const isLast = looked();
+    uses.replaceChildren();
     const answer = await page.does(() => kernel.call("share.list", { share }));
-    if (!answer || !("uses" in answer)) return;
+    if (!isLast() || !answer || !("uses" in answer)) return;
     const rows = answer.uses.uses.map(({ person, count }) => row(people.shows(person), usesToday(count)));
-    uses.replaceChildren(part("Used today by", rows.length > 0 ? el("div", { class: "rows" }, ...rows) : empty("No one has used this share today.")));
+    uses.replaceChildren(part(`Used today: ${quoted(credential)}`, el("p", { class: "quiet" }, "Shared with ", whom(audience), "."), rows.length > 0 ? el("div", { class: "rows" }, ...rows) : empty("No one has used this share today.")));
+    uses.scrollIntoView?.({ block: "nearest" });
   };
   const offered = el("div", { class: "rows" });
   const noOffers = empty("Nothing is shared with you.");
   const list: Listing = page.list(
     async () => {
       await read();
-      const { yours, others } = await all();
+      const { yours, offered: others } = await sharesOf(kernel);
       const theirs = new Map(apart(others.map(({ share, name }) => [share, name])));
       offered.replaceChildren(...(others.length > 0 ? [] : [noOffers]), ...others.map(({ share, owner, kind, hosts }) => row(theirs.get(share), el("div", { class: "setting-meta" }, el("div", {}, people.shows(owner, (called) => `from ${called}`), ` · ${vaultCredentialKind[kind]} · may be sent to ${hosts.join(", ")}`)))));
       return { items: yours };
     },
-    ({ share, subject, audience, caps, state, used_today }, again, made) =>
-      row(
-        names === undefined ? "A credential that couldn’t be read" : (names.get(subject) ?? "A credential you no longer have"),
+    ({ share, subject, audience, caps, state, used_today }, again, made) => {
+      const credential = names === undefined ? "A credential that couldn’t be read" : (names.get(subject) ?? "A credential you no longer have");
+      return row(
+        credential,
         el("div", { class: "setting-meta" }, pill(STATES[state]), el("div", {}, whom(audience), ` · ${limits(caps)} · ${made} · ${usesToday(used_today)}`)),
-        button("Who used it", () => look(share)),
+        button("Who used it", () => look(share, credential, audience)),
         state === "live" && page.act("share.revoke", { share }, again),
-      ),
+      );
+    },
     () => nothingYet("Nothing shared yet", "Let a person, a thread or everyone here use a credential of yours. They use it and never see it.", asks(ground, page, "Share a credential", "share_form", list)),
     // A share has no name. When it was made tells it from any other, whatever else is the same of them.
     ({ share }) => [share, `Shared ${begun(share)}`],

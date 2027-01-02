@@ -108,6 +108,8 @@ export interface StubHome {
   shares(thread: Json): void;
   /** Raises a card of any kind as Sanctum would, and resolves to what its person answered. */
   raise(card: Json): Promise<string>;
+  /** Has the person answer the tile that is called `title` on another of their screens, with `words`. */
+  answersTile(title: string, words: string): void;
   /** Has the person answer the open card that is called `title` on another of their screens. */
   answers(title: string, verdict: string): void;
   /** The word of an invitation's link, which lets one person in. */
@@ -689,6 +691,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
         seen.set(args.thread, Math.max(seen.get(args.thread) ?? 0, Math.min(args.seq, journalOf(args.thread).length)));
         listsChanged();
         return { ok: { seen: {} } };
+      case "run.start":
+        return { ok: { started: { run: (reads("run.list", {}) as Json).runs.runs[0].run } } };
       case "thread.create": {
         const made = { id: id("thr"), kind: args.member ? "crew" : "workspace", title: args.title, archived: false, at: Date.now(), ...(args.member ? { member: args.member } : {}) };
         threads.splice(1, 0, made);
@@ -1146,6 +1150,11 @@ document.getElementById("sign").onclick = () => {
       const blob = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
       assets.set(blob, Buffer.from(bytes));
       return blob;
+    },
+    answersTile(title, words) {
+      const { thread: of, tile } = [...tiles.values()].find((held) => held.tile.title === title)!;
+      Object.assign(tile, { waits: false, answer: { picked: [], words, at: Date.now() }, revision: tile.revision + 1 });
+      tilesChanged(of);
     },
     say(data, of, files) {
       if (!files) return void say(data, of);

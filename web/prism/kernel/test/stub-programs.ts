@@ -96,6 +96,7 @@ export class StubPrograms {
         return { ok: { created: { program: args.program, revision: this.#revision } } };
       case "program.delete":
         if (!one) return none;
+        if (one.program.revision !== args.seen) return { refusal: { class: "conflict", reason: "program_changed", message: "The program was changed in the meantime. Look at it again.", stage: "handler" } };
         this.#all.splice(this.#all.indexOf(one), 1);
         return { ok: { deleted: { program: args.program } } };
       case "program.status":

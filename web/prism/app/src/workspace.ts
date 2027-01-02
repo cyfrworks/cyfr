@@ -7,7 +7,7 @@ import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
 import { type ThreadView, forgetsCanvases, threadView } from "./thread-view.ts";
 import { type Transport, isBrowsed } from "./bridge.ts";
-import { type View, button, el, focused, focuses, keepsFocus, uncovers } from "./dom.ts";
+import { type View, button, el, focused, focuses, keepsFocus, pressing, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { dressed, forgetsFaces } from "./faces.ts";
@@ -17,10 +17,10 @@ import { files } from "./files.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 import { Kernel, Refused } from "./kernel.ts";
 import { posture } from "./layout.ts";
-import type { Ground } from "./parts.ts";
+import { type Ground, discards, goesWith, unsent } from "./parts.ts";
 import { People } from "./people.ts";
 import type { Place } from "./places.ts";
-import { type Handed, type Home, type Page as PageName, SECTIONS } from "../../shared/src/port.ts";
+import { GUARD_MS, type Handed, type Home, type Page as PageName, SECTIONS } from "../../shared/src/port.ts";
 import { run } from "./runs.ts";
 import { unversioned } from "./published.ts";
 import { settings } from "./settings.ts";
@@ -240,9 +240,16 @@ export function workspace(transport: Transport): void {
   const appearance = new Appearance(kernel);
   const drafts = new Drafts(kernel, false);
   const trouble = el("p", { class: "trouble", role: "alert" });
+  /** What leads elsewhere while something stands filled in on the page that is open, with the way there. */
+  const led = el("p", { class: "led", role: "status" });
   const main = el("main", { class: "page", tabindex: "-1" });
   // A press that led to another page is none on that one: what was pressed is gone with the page it was on.
-  for (const used of ["input", "change", "click"]) main.addEventListener(used, ({ target }) => void (isUsed ||= main.contains(target as Node)));
+  for (const used of ["input", "change", "click"])
+    main.addEventListener(used, (event) => {
+      isUsed ||= main.contains(event.target as Node);
+      // Whoever turns to the page again leaves it no more: the next press of a way elsewhere is a first one.
+      if (leaving?.by !== event) stays();
+    });
   const people = new People(kernel);
   const says = (error: unknown) => void (trouble.textContent = why(error, "That couldn’t be done."));
   const ground: Ground = {
@@ -253,9 +260,8 @@ export function workspace(transport: Transport): void {
       open: (url) => void kernel.openLink(url).catch(says),
       copy: (text) => void kernel.copy(text).catch(says),
     },
-    go(place) {
-      go(place, true);
-      if (place.page === "thread" && place.begun) threadShown?.answers();
+    go(place, done, offered) {
+      if (go(place, true, { done, offered, again: () => ground.go(place) }) && place.page === "thread" && place.begun) threadShown?.answers();
     },
     get called() {
       return homeName.textContent ?? "";
@@ -327,7 +333,7 @@ export function workspace(transport: Transport): void {
 
   /** Brings its person to `place`, which was not chosen on this page: where they were before it was loaded, or where a notice of the host's leads. Where they sit there no more they are at today's. */
   function brings(place: Place, isToAnswer: boolean, focus = false): void {
-    go(place, focus);
+    if (!go(place, focus, { again: () => brings(place, isToAnswer, true) })) return;
     if (isToAnswer) threadShown?.answers();
     if (place.page !== "thread" || place.thread === undefined) return;
     const { thread } = place;
@@ -348,7 +354,51 @@ export function workspace(transport: Transport): void {
     shown.added?.(program);
   }
 
-  function go(place: Place, focus = false): void {
+  /** The way to `place`, as its key is called. */
+  const wayTo = (place: Place): string =>
+    place.page === "thread"
+      ? "Open the thread"
+      : place.page === "automation" && place.run !== undefined
+        ? "Open the run"
+        : `Open ${(place.page === "entries" && place.entry) || PAGES.find(([, , { page }]) => page === place.page)?.[0]}`;
+  /** The first press of a way elsewhere, from a page on which something stood filled in: where it led, what was said of it, and when. */
+  let leaving: { to: string; by: Event; says: string; since: number } | undefined;
+  /** Nobody is leaving any more: what was asked of that is asked no more. */
+  function stays(): void {
+    if (!leaving) return;
+    if (trouble.textContent === leaving.says) trouble.textContent = "";
+    leaving = undefined;
+  }
+  /**
+   * Goes to `place`, and says whether it did. What is filled in and not sent on the page that is open is said before
+   * that is left, by the rule the pages have inside them (`goesWith`): the question is asked of whoever pressed a way
+   * elsewhere, and a second press of the same way leaves, once the question could be read. Where nobody pressed one,
+   * and something that was `done`, a notice or a list leads on, the page stays and the way there is offered, unless it
+   * is `offered` where its person looks: to press that is to go `again`.
+   */
+  function go(place: Place, focus = false, { done, offered, again = () => void go(place, true) }: { done?: string | undefined; offered?: true | undefined; again?: () => void } = {}): boolean {
+    const filled = goesWith(main);
+    const by = pressing();
+    if (filled !== undefined && !by) {
+      led.replaceChildren(`${done ? `${done} ` : ""}${unsent(filled)}`, ...(offered ? [] : [" ", button(wayTo(place), again)]));
+      return false;
+    }
+    if (filled !== undefined && by) {
+      const [to, now] = [JSON.stringify(place), performance.now()];
+      if (leaving?.to !== to) {
+        stays();
+        leaving = { to, by, says: discards(filled), since: now };
+        trouble.textContent = leaving.says;
+        return false;
+      }
+      // Two presses in a row are one, as where the kernel asks.
+      if (now - leaving.since < GUARD_MS) {
+        leaving.by = by;
+        return false;
+      }
+    }
+    leaving = undefined;
+    led.replaceChildren();
     shown?.end?.();
     threadShown = threadHere = openedOn = broughtTo = undefined;
     trouble.textContent = "";
@@ -367,6 +417,7 @@ export function workspace(transport: Transport): void {
     threads.show(place);
     main.scrollTop = 0;
     if (focus) focuses(main, { preventScroll: true });
+    return true;
   }
 
   /**
@@ -510,7 +561,7 @@ export function workspace(transport: Transport): void {
     drafts.keeps((thread) => threads.sits(thread));
     // Whoever is brought back to where they sit no more is at today's: they chose nothing that could be told them as gone.
     const isTheirs = broughtTo === undefined || threads.has(broughtTo.thread, broughtTo.since);
-    if (isTheirs === false) return go({ page: "thread" }, main.contains(focused()));
+    if (isTheirs === false) return void go({ page: "thread" }, main.contains(focused()));
     if (isTheirs && broughtTo !== undefined) {
       const { thread, since, isToAnswer } = broughtTo;
       broughtTo = undefined;
@@ -642,7 +693,7 @@ export function workspace(transport: Transport): void {
 
   turns();
   for (const part of pressable) part.inert = true;
-  globalThis.document.body.append(around.element, strip, outside, el("div", { class: "notes" }, heldUp, asking, trouble), main, dimmed);
+  globalThis.document.body.append(around.element, strip, outside, el("div", { class: "notes" }, heldUp, asking, trouble, led), main, dimmed);
   void begin();
 }
 

@@ -50,10 +50,12 @@ function stands({ admitted, state }: Member): HTMLElement[] {
 
 /** What would come of removing somebody, by what the home has of them. */
 const REMOVES_YOU = "You are signed out everywhere. Your shares and schedules stop, and what others shared with you by name ends for good. You leave every shared thread, and your one-to-one threads close. Your threads, files, memory and credentials stay locked until an administrator allows you again.";
-const REMOVES_NOTHING = "They can no longer sign in. Nothing of theirs is kept here.";
+/** What is left of somebody whose athanor was erased, or who never had one. */
+const ERASED = "What they had here was erased.";
+const REMOVES_NOTHING = `They can no longer sign in. ${ERASED}`;
 const KEEPS_OUT = "They can’t come in, even with an invitation.";
 /** What came of that, by how the home says they stand after it. */
-const REMOVED = { live: "", archived: "What they had here stays locked until you allow them again.", purging: "What they had here is being erased.", erased: "Nothing of theirs is kept here." };
+const REMOVED = { live: "", archived: "What they had here stays locked until you allow them again.", purging: "What they had here is being erased.", erased: ERASED };
 /** What is said of somebody who was removed, by the `name` they have on the page and by how they stand `now`. That is not known where what was read of the list has them no more. */
 const wasRemoved = (name: string, now: Member | undefined) => `${name} was removed. ${now && !now.admitted ? REMOVED[now.state] : ""}`.trim();
 
@@ -71,7 +73,7 @@ export function people(ground: Ground, page: Page, viewer: Viewer): void {
 function everyone(ground: Ground, page: Page, me: Me, again: () => Promise<void>): Drawn {
   const { kernel, people: who } = ground;
   /** The row of each account on the page, and how whoever it is stands. */
-  const rows = new Map<string, { row: HTMLElement; member: Member }>();
+  const rows = new Map<string, { row: HTMLElement; member: Member; ends: HTMLElement[]; keeps: HTMLElement }>();
   /** Reads the page again, and says that whoever is of `account` was removed in the row it was done in: said above the list, it would push another row's button under the pointer. Where that row is there no more it is said under the list. It says a name that is an administrator's to read, and goes with the list. */
   const tells = async (account: string) => {
     const name = here.name(account);
@@ -91,6 +93,16 @@ function everyone(ground: Ground, page: Page, me: Me, again: () => Promise<void>
   let here = new Called();
   /** How many pieces of the list there are on the page: as many are read again, so that whoever was changed stands where they stood. */
   let pieces = 0;
+  /** How many administrators the pieces that were read have, and whether those are all of the list. */
+  let [administrators, isWhole] = [0, false];
+  /** Beside the one administrator of a list that was read whole nothing is offered that the home refuses: it keeps at least one. */
+  const keepsOne = () => {
+    for (const { member, ends, keeps } of rows.values()) {
+      const isOnly = isWhole && administrators === 1 && member.admitted && member.administrator;
+      for (const end of ends) end.hidden = isOnly;
+      keeps.hidden = !isOnly;
+    }
+  };
   const list = page.list(
     async (after) => {
       const names = after === undefined ? new Called() : here;
@@ -104,19 +116,25 @@ function everyone(ground: Ground, page: Page, me: Me, again: () => Promise<void>
         if (next === undefined) break;
       }
       pieces = after === undefined ? Math.max(pieces, 1) : pieces + 1;
+      administrators = (after === undefined ? 0 : administrators) + items.filter(({ member }) => member.admitted && member.administrator).length;
+      isWhole = next === undefined;
       return { items, next };
     },
     ({ member, names }) => {
       here = names;
       const { person, account, revision, admitted, administrator, state, bytes: kept, erasable, erasable_at } = member;
+      const ends = admitted ? [page.act(administrator ? "door.demote" : "door.promote", { account }, again), page.act("door.deny", { account }, () => tells(account), undefined, person === me.person ? REMOVES_YOU : state === "erased" ? REMOVES_NOTHING : undefined)] : [];
+      // In a `div`: a screen reader on Linux is told nothing of a `span` in a row (`test/untold.mjs`).
+      const keeps = el("div", { class: "quiet", hidden: "" }, "A CYFR keeps at least one administrator.");
       const made = row(
         names.shows(account),
         el("div", { class: "setting-meta" }, administrator && pill("Administrator"), ...stands(member), state !== "erased" && `${bytes(kept)} used${erasable_at === undefined ? "" : ` · Can be erased from ${when(erasable_at)}`}`),
-        admitted && page.act(administrator ? "door.demote" : "door.promote", { account }, again),
-        admitted && page.act("door.deny", { account }, () => tells(account), undefined, person === me.person ? REMOVES_YOU : state === "erased" ? REMOVES_NOTHING : undefined),
+        ...ends,
+        keeps,
         erasable && page.act("athanor.erase", { account }, again),
       );
-      rows.set(account, { row: made, member });
+      rows.set(account, { row: made, member, ends, keeps });
+      keepsOne();
       return made;
     },
     "No people here yet.",

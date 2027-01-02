@@ -75,7 +75,7 @@ async fn a_program_is_added_listed_changed_and_removed() {
         "github"
     );
     assert_eq!(home.lists().await.len(), 1);
-    let no = home.deletes("github").await.unwrap_err();
+    let no = home.deletes_at("github", 3).await.unwrap_err();
     assert_eq!(refused(&no), (Class::NotFound, "program_not_found"));
     changed["seen"] = 2.into();
     assert_eq!(
@@ -103,6 +103,31 @@ async fn nothing_that_was_opened_for_a_program_changes_the_next_of_its_name() {
         (&left["revision"], &left["command"]),
         (revision, &shell()["command"])
     );
+}
+
+/// Whoever removes a program removes the one they saw: one that was added since
+/// under its name stays as it is, with its folder and what runs of it.
+#[tokio::test]
+async fn a_program_is_removed_only_as_it_was_seen() {
+    let home = Home::open().await;
+    let mut args = shell();
+    args["folder"] = json!({ "kept": { "megabytes": 64 } });
+    let revision = |made: Value| made["created"]["revision"].as_u64().unwrap();
+    let first = revision(home.creates(&args).await.unwrap());
+    home.deletes_at("shell", first).await.unwrap();
+    let second = revision(home.creates(&args).await.unwrap());
+    home.opens("shell").await.unwrap();
+    let folder = home.keeps("shell").await.unwrap()["folder"]["folder"].clone();
+    let before = home.lists().await;
+
+    let no = home.deletes_at("shell", first).await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Conflict, "program_changed"));
+    assert_eq!(home.lists().await, before);
+    let kept = home.keeps("shell").await.unwrap();
+    assert_eq!(kept["folder"]["folder"], folder);
+
+    home.deletes_at("shell", second).await.unwrap();
+    assert!(home.lists().await.is_empty());
 }
 
 #[tokio::test]
