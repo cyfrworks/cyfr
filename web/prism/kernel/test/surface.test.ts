@@ -509,20 +509,19 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   const back = { step: "signing_in", accounts: "cyfr.run" };
   for (const [page, says] of [
     [back, /^Signing you in…Your part is done\.Cancel$/],
-    [{ ...back, waits: "unread" }, /^Signing you in…Your part is done\.Your account’s record can’t be read yet\.Trying again…DetailsIt is kept at cyfr\.run\..*Cancel$/],
-    [{ ...back, waits: "untaken" }, /^Signing you in…Your part is done\.Your account doesn’t list this computer yet\.Trying again…Detailscyfr\.run hasn’t added it yet.*Cancel$/],
+    [{ ...back, held_up: true }, /^Signing you in…Your part is done\.Your account’s record can’t be read yet\.Trying again…DetailsIt is kept at cyfr\.run\. You are signed in here once it can be read\.Cancel$/],
   ] as [Json, RegExp][]) {
     shows({ t: "page", page: { page: "sign_in", ...page } }, null);
-    assert.equal(moves(), page.waits ? 0 : 1);
+    assert.equal(moves(), page.held_up ? 0 : 1);
     const [said, keys, calls] = await step(page, "Cancel");
     assert.match(said, says);
     assert.doesNotMatch(said, /The page is in your browser/);
     assert.deepEqual([keys, calls], [["Cancel"], of("signing_in").get("cancel")]);
   }
   assert.match((await step({ step: "failed", why: "account_newer" }, "Try again"))[0], /Update this app to use this account here\./);
-  assert.match((await step({ step: "failed", why: "held_up" }, "Try again"))[0], /didn’t add this computer in time\. You did your part\. Try again in a while\./);
-  const [why, all, anew] = await step({ step: "failed", why: "not_listed" }, "Try again");
-  assert.match(why, /doesn’t list this computer/);
+  assert.match((await step({ step: "failed", why: "held_up" }, "Try again"))[0], /Your account’s record couldn’t be read in time\. You did your part\. Try again in a while\./);
+  const [why, all, anew] = await step({ step: "failed", why: "not_trusted" }, "Try again");
+  assert.match(why, /Your account’s record couldn’t be verified, so nobody was signed in\./);
   assert.deepEqual(all, ["Try again"]);
   assert.deepEqual(anew, of("failed").get("start"));
   assert.deepEqual((await step({ step: "failed", why: "expired" }, "Escape"))[2], "closed");
@@ -542,11 +541,9 @@ test("where the system asks for the passkey itself, each page says what it is fo
     // The first page has two keys alone: the one that signs in, and the one for whoever has no account, which the browser's page has the way for. The browser as another way to sign in is offered where somebody needs it, and not before.
     [0, new RegExp(`^Welcome to CYFR${TAGLINE}Sign inGet your @name$`), ["Sign in", "Get your @name"]],
     [1, new RegExp(`^Welcome to CYFR${TAGLINE}Sign inGet your @nameSign in to add the CYFR from your link\\.$`), ["Sign in", "Get your @name"]],
-    // What the passkey is asked for, and that it is asked twice of a computer that is new, is said as the system asks: each touch says what it is for. Whose passkey is not this computer's to give signs in in their browser, and is told that they come back.
-    [2, new RegExp(`^First: who you areThis computer asks for your cyfr\\.run passkey\\.${offers}Cancel$`), [other, "Cancel"]],
-    [3, new RegExp(`^Use your passkeyThis computer asks for your cyfr\\.run passkey\\.${offers}Cancel$`), [other, "Cancel"]],
-    [4, new RegExp(`^Once more, to add this computer to your accountUse the same passkey again\\.${offers}Cancel$`), [other, "Cancel"]],
-    [5, new RegExp(`^You aren’t signed inYour account doesn’t list that passkey.*Try another, or use your browser\\.Try again${offers}$`), ["Try again", other]],
+    // What the passkey is asked for is said as the system asks, once: one touch says who is there. Whose passkey is not this computer's to give signs in in their browser, and is told that they come back.
+    [2, new RegExp(`^Use your passkeyThis computer asks for your cyfr\\.run passkey\\.${offers}Cancel$`), [other, "Cancel"]],
+    [3, new RegExp(`^You aren’t signed inYour account doesn’t list that passkey.*Try another, or use your browser\\.Try again${offers}$`), ["Try again", other]],
   ] as [number, RegExp, string[]][]) {
     shows({ t: "page", page: pages[nth] }, null);
     assert.match(form().textContent, says);
@@ -566,7 +563,7 @@ test("where the system asks for the passkey itself, each page says what it is fo
       assert.match(form().textContent, key === other ? /^Continue in your browserSign in at cyfr\.run, in your browser, then you come back here\./ : /^Continue in your browserMake your account at cyfr\.run, in your browser: an @name and a passkey\. Then you come back here\./, key);
     }
   }
-  assert.equal(pages.length, 6);
+  assert.equal(pages.length, 4);
   // And where it had none to give, it says why there is a browser.
   shows({ t: "page", page: { page: "sign_in", step: "waiting", accounts: "cyfr.run", instead: true } }, null);
   assert.match(form().textContent, /^Continue in your browserThis computer gave this app no passkey\. Sign in at cyfr\.run, in your browser, then you come back here\./);
@@ -605,47 +602,6 @@ test("the way on has the focus where it gives nothing away, a field where there 
   }
 });
 
-test("whoever is asked to sign in again is told what became of their account and when, and what to do where that was somebody else", async () => {
-  const pages = vectors.pages.map(({ page }: Json) => page).filter((page: Json) => page.taken);
-  assert.deepEqual(pages.map(({ taken }: Json) => taken.how), ["replaced", "removed"]);
-  const day = new Date(pages[0].taken.at);
-  const year = day.getFullYear() === new Date().getFullYear() ? "" : ` ${day.getFullYear()}`;
-  const at = `on ${day.getDate()} ${day.toLocaleDateString("en-GB", { month: "long" })}${year} at ${String(day.getHours()).padStart(2, "0")}:${String(day.getMinutes()).padStart(2, "0")}`;
-  const all = "Wasn’t that you?Then someone else has your account. Tell an administrator of the CYFR you use to remove you there.";
-  const one = "Wasn’t that you?Then someone else can open your account. Use your recovery code at cyfr.run and press Replace everything.";
-  for (const [nth, [says, warns]] of ([["Your account’s keys were replaced", all], ["This computer was removed from your account", one]] as const).entries()) {
-    const { shows, button, form, answered, labels, wait } = surfaced();
-    shows({ t: "page", page: pages[nth] }, null);
-    // What became of it is the page's title, and when its one line, over the key that signs in: the title does not say what the key says. What to do where that was somebody else stands behind the question that asks so, and what removes everything here is the last of the page.
-    const reads = `${says}${at[0]?.toUpperCase()}${at.slice(1)}.Sign inYour browser opens at cyfr.run.${warns}Remove everything from this computer`;
-    assert.equal(form().textContent, reads);
-    assert.deepEqual([form().getAttribute("aria-label"), form().querySelectorAll("summary").map((made) => made.textContent)], ["Sign in to CYFR", ["Wasn’t that you?"]]);
-    // It is no notice that passes: nothing of the page goes by itself.
-    assert.equal(form().all.filter((made) => made.getAttribute("class") === "passing").length, 0);
-    // What was kept is there still, and goes once its person says so again: the page stands where they keep it.
-    const all = labels();
-    assert.deepEqual(all, ["Sign in", "Remove everything from this computer"]);
-    button(all[1] as string).click();
-    assert.match(form().textContent, nth === 0 ? /^Remove everything from this computer\?This app removes its key and its CYFRs\. Nothing in the CYFRs changes\./ : /its key and its CYFRs, those of other accounts too\. Nothing/);
-    button("Keep").click();
-    await settle();
-    assert.deepEqual([labels(), answered.length, form().textContent.startsWith(reads)], [all, 0, true]);
-    wait(GUARD_MS);
-    const taken = takes((page) => page.taken?.how === pages[nth].taken.how);
-    if (nth === 0) {
-      button("Sign in").click();
-      await settle();
-      assert.deepEqual(answered.map((it) => it.submit), [taken.get("start")]);
-      continue;
-    }
-    button(all[1] as string).click();
-    wait(GUARD_MS);
-    button("Remove").click();
-    await settle();
-    assert.deepEqual(answered.map((it) => it.submit), [taken.get("remove")]);
-  }
-});
-
 test("where this computer's key does not open, or what is kept can't be read, everything can be removed there, with the CYFRs of other accounts", async () => {
   for (const why of ["key_unopened", "unread"]) {
     const { shows, button, form, answered, labels, wait } = surfaced();
@@ -653,8 +609,15 @@ test("where this computer's key does not open, or what is kept can't be read, ev
     const token = shows({ t: "page", page }, null);
     const all = "Remove everything from this computer";
     assert.deepEqual(labels(), ["Try again", all]);
+    const reads = form().textContent;
     button(all).click();
-    assert.match(form().textContent, /its key and its CYFRs, those of other accounts too\./);
+    assert.match(form().textContent, /^Remove everything from this computer\?This app removes its key and its CYFRs, those of other accounts too\. Nothing in the CYFRs changes\./);
+    // What was kept is there still, and goes once its person says so again: the page stands where they keep it.
+    button("Keep").click();
+    await settle();
+    assert.deepEqual([labels(), answered.length, form().textContent], [["Try again", all], 0, reads]);
+    wait(GUARD_MS);
+    button(all).click();
     wait(GUARD_MS);
     button("Remove").click();
     await settle();
@@ -663,13 +626,13 @@ test("where this computer's key does not open, or what is kept can't be read, ev
   }
 });
 
-test("a CYFR that waits for a computer's new key says so, and one that is silent by its link says what that can be and who can help", () => {
+test("a CYFR that is silent by its link says what that can be and who can help, beside one that asks for a passkey", () => {
   const { shows, form } = surfaced();
   const { page } = vectors.pages.find(({ page }: Json) => page.homes?.some(({ note }: Json) => note?.unplaced)) as { page: Extract<HostPage, { page: "homes" }> };
-  const newKey = "This computer has a new key. Confirm with your passkey, on this device, to let it in.";
+  const asks = "Asks for your passkey.";
   const place = "That CYFR may not be running, or it doesn’t know this computer. On a computer that already opens that CYFR, open Security and press “Add another computer”. Or ask an administrator there for a link.";
   const sees = [
-    [`${newKey}Code 7f3a 09c4 e1b2 55d8`, newKey],
+    [`${asks}Code 7f3a 09c4 e1b2 55d8`, "CYFR asks for your passkey"],
     ["Couldn’t connect. It may not know this computer.Trying again…", `Couldn’t connect. That CYFR may not know this computer.Trying again…Details${place}`],
   ] as const;
   for (const [nth, [row, adding]] of sees.entries()) {
@@ -754,11 +717,13 @@ test("the list says what there is to know of a home in one sentence, keeps the r
   const { page } = vectors.pages.find(({ why }: Json) => why === "what there is to say of a home") as { page: Extract<HostPage, { page: "homes" }> };
   /** Of each: what stands in sight, whether something turns for a try that goes on, what Details holds, and the keys. */
   const said: [sees: RegExp, tries: boolean, more: RegExp | undefined, ...does: string[]][] = [
-    [/Waiting for you to let this computer in\.Code 7f3a 09c4 e1b2 55d8/, false, /^DetailsIt says: “This computer is new here\. Confirm with your passkey, on this device, to let it in\.”$/, "Confirm"],
+    [/Asks for your passkey\.Code 7f3a 09c4 e1b2 55d8/, false, /^DetailsIt says: “This computer is new here\. Confirm with your passkey, on this device, to let it in\.”$/, "Let in"],
     [/Didn’t let this computer in\.Code 7f3a 09c4 e1b2 55d8/, false, /^DetailsIt says: “This CYFR lets nobody in\.”$/, "Ask again"],
     [/No longer lets this computer in\.Code 7f3a 09c4 e1b2 55d8/, false, undefined, "Ask again"],
     [/No CYFR at this address\./, false, undefined, "Ask again"],
     [/This app can’t sign in there\./, false, /^DetailsIt uses a different account service than this app\.$/, "Open in browser"],
+    // One that said it let this computer in before anybody said who they are: nothing of its answer is used, and it can be asked again.
+    [/Its answer can’t be used\./, false, undefined, "Ask again"],
     [/Newer than this app\. Update the app\./, false, undefined, "Open in browser"],
     [/Older than this app\. Update this CYFR\./, false, /^DetailsRun “cyfr update” on the computer where it runs\.$/, "Open in browser"],
     [/Doesn’t match this app\. Update both\./, false, undefined, "Open in browser"],
@@ -797,7 +762,7 @@ test("the list says what there is to know of a home in one sentence, keeps the r
     assert.deepEqual([...new Set(words.map((made) => made.tagName))], [first ? "span" : "div"], row.name);
     assert.deepEqual(whole.map((made) => [made.tagName, made.all.find((part) => part.getAttribute("class") === "does")?.textContent]), [[first ? "button" : "div", first]], row.name);
     assert.deepEqual(card.all.filter((made) => made.tagName === "button" && made.getAttribute("class") === "quiet").map((made) => made.textContent), others, row.name);
-    const acts = (label: string) => (label === "Ask again" ? { add: { address: row.home } } : label === "Confirm" ? { confirm: { home: row.home } } : label === "Open again" || label === "Open" ? { show: { home: row.home } } : { browse: { home: row.home } });
+    const acts = (label: string) => (label === "Ask again" ? { add: { address: row.home } } : label === "Let in" ? { confirm: { home: row.home } } : label === "Open again" || label === "Open" ? { show: { home: row.home } } : { browse: { home: row.home } });
     let told = token;
     if (first) {
       (whole[0] as FakeElement).click();
@@ -840,14 +805,16 @@ test("of a CYFR that is reached by a private link no browser is offered, and no 
   // One that is at an address too is named by the way that is signed for, as the account's page names it.
   const both = vectors.pages.find(({ why }: Json) => String(why).startsWith("one of a home that is at an address, and has the device wait by its private link")).page;
   shows({ t: "page", page: both }, null);
-  assert.match(form().textContent, /^Waiting to be let inHHarbournxcp, by private linkThis computer’s code/);
+  assert.match(form().textContent, /^Harbour asks for your passkeyHHarbournxcp, by private linkThis computer’s code/);
   shows({ t: "page", page: { ...both, adding: undefined } }, null);
   assert.match((form().all.find((made) => made.getAttribute("class") === "cyfr") as FakeElement).textContent, /^HHarbournxcp, by private link/);
 
   let token = shows({ t: "page", page }, null);
-  assert.match(form().textContent, /^Waiting to be let inCCYFRnxcp, by private linkThis computer’s code7f3a 09c4 e1b2 55d8Let this computer in with your passkey\. It opens here then\.DetailsIt says: “This computer is new here\. Confirm with your passkey, on this device, to let it in\.”Confirm with your passkeyCancel/);
+  assert.match(form().textContent, /^CYFR asks for your passkeyCCYFRnxcp, by private linkThis computer’s code7f3a 09c4 e1b2 55d8DetailsIt says: “This computer is new here\. Confirm with your passkey, on this device, to let it in\.”Let this computer in/);
+  // One key, and no browser beside it. Whoever leaves the page lets go of that CYFR.
+  assert.deepEqual(labels().filter((label) => label !== "Sign out"), ["Let this computer in"]);
   wait(GUARD_MS);
-  button("Cancel").click();
+  form().dispatch("cancel");
   await settle();
   assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act: { stop: {} } }, token });
   // Where it leads is asked first: the page has nothing of a home yet, and names none.
@@ -874,7 +841,7 @@ test("over the system's own window the page says which CYFR lets in which comput
   for (const [why, sees] of [
     ["one that says what the system asks a passkey for", `Let this computer in?CYFRcarol.exampleCode7f3a 09c4 e1b2 55d8${then}`],
     // Of an address that has no room the end is there: what is before it may say anything.
-    ["the same of one in the list, at a long address, which its person had removed this device at", `Let this removed computer back in?CYFR…ody-else-whose-name-is-as-long-as-this.example:8443Code7f3a 09c4 e1b2 55d8${then}`],
+    ["the same of one in the list, at a long address, which its person had removed this device at", `Let this computer back in?CYFR…ody-else-whose-name-is-as-long-as-this.example:8443Code7f3a 09c4 e1b2 55d8${then}`],
     ["the same of one that is reached by a private link", `Let this computer in?CYFRnxcp, by private linkCode7f3a 09c4 e1b2 55d8${then}`],
   ] as const) {
     shows({ t: "page", page: of(why) }, null);
@@ -908,11 +875,11 @@ test("over the system's own window the page says which CYFR lets in which comput
   assert.match(form().textContent, /^Let this computer in\?/);
   // The page that it was pressed on offers the browser beside it, and only where there is another way.
   const waits = of("the same where the system asks for the passkey itself");
-  await does(waits, [["Confirm with your passkey", { confirm: { home } }], ["Confirm there", { confirm: { home, in_browser: true } }]]);
+  await does(waits, [["Let this computer in", { confirm: { home } }], ["Confirm there", { confirm: { home, in_browser: true } }]]);
   const instead = of("one whose person is at their account's page, as the system had no passkey to give");
   await does(instead, [["Open the page again", { confirm: { home, in_browser: true } }]]);
   shows({ t: "page", page: instead }, null);
-  assert.match(form().textContent, /55d8This computer gave this app no passkey\. Confirm in your browser, and it opens here automatically\.Open the page againCancel/);
+  assert.match(form().textContent, /passkeyThis computer gave this app no passkey\. Confirm in your browser, and it opens here automatically\.CE.*55d8Open the page againSigned in/);
 });
 
 test("the host hears once that its person is at something else of the list than what they sent: a menu, what asks them more, or a field", async () => {
@@ -1019,6 +986,69 @@ test("the page that adds a CYFR says what came of the last try in one shape: a s
   assert.match(told.textContent, /If the link is right, that CYFR may not be running, or the link may have expired or been replaced\. On a computer that already opens that CYFR, open Security and press “Add another computer”\. Or ask an administrator there for a link\.$/);
 });
 
+test("a computer that knows nobody is asked for its person's CYFR, and one touch there says who they are", async () => {
+  const { shows, button, form, answered, labels, wait, document } = surfaced();
+  const of = (said: string) => vectors.pages.find(({ why }: Json) => String(why).startsWith(said)) as { page: Extract<HostPage, { page: "homes" }>; taken: Json[] };
+  const first = of("the page that asks somebody whom this computer does not know for their CYFR");
+  const sent = (from: { taken: Json[] }, act: string) => from.taken.find(({ submit }) => act in submit.act)?.submit;
+  let token = shows({ t: "page", page: first.page }, null);
+  // The title asks, the key says what the press does, and whoever has no CYFR signs in by their passkey alone: nobody is named, and no line says who is signed in.
+  assert.equal(form().textContent, "Where’s your CYFR?Paste its address or the link you were given.Sign inSign in without one");
+  assert.deepEqual([labels(), form().getAttribute("data-face"), form().getAttribute("aria-label")], [["Sign in", "Sign in without one"], "add", "Sign in to CYFR"]);
+  (form().querySelectorAll("input")[0] as FakeElement).value = " https://carol.example ";
+  button("Sign in").click();
+  await settle();
+  assert.deepEqual(answered.at(-1), { t: "submit", submit: sent(first, "add"), token });
+  // One thing is begun at a time: the host tells the page anew for the next.
+  shows({ t: "page", page: { page: "homes", homes: [] } }, null);
+  token = shows({ t: "page", page: first.page }, null);
+  wait(GUARD_MS);
+  button("Sign in without one").click();
+  await settle();
+  assert.deepEqual(answered.at(-1), { t: "submit", submit: sent(first, "sign_in"), token });
+  // A link that was pressed elsewhere stands in the field, and is sent by nobody but its person.
+  const offered = of("the same where a link to one was pressed elsewhere, and the system asks for a passkey itself");
+  shows({ t: "page", page: offered.page }, null);
+  assert.match(form().textContent, /^Where’s your CYFR\?You opened a link to a CYFR\. Sign in with it if you know who sent it\.Sign in/);
+  assert.equal((form().querySelectorAll("input")[0] as FakeElement).value, offered.page.offered);
+  // Over the system's own window the page says what the one touch does, and that the CYFR is only asked: it may still say no. What is signed for stands there as on every such page.
+  const asks = of("what the system asks their passkey for there");
+  token = shows({ t: "page", page: asks.page }, null);
+  assert.equal(form().textContent, "Signing in to carol.exampleCYFRcarol.exampleCode7f3a 09c4 e1b2 55d8One touch signs you in and asks carol.example to let this computer in.Confirm in your browserCancel");
+  assert.deepEqual([form().getAttribute("data-under"), document.activeElement === form()], ["", true]);
+  wait(GUARD_MS);
+  button("Confirm in your browser").click();
+  await settle();
+  assert.deepEqual(answered.at(-1), { t: "submit", submit: sent(asks, "confirm"), token });
+  // While that CYFR has this computer wait, the page is the one of a CYFR that asks, and names nobody.
+  const waits = of("the same while the one they gave has the device wait, and their account's page is open for it");
+  shows({ t: "page", page: waits.page }, null);
+  assert.match(form().textContent, /^carol\.example asks for your passkeyConfirm in your browser\. It opens here automatically\.CEcarol\.exampleThis computer’s code7f3a 09c4 e1b2 55d8Open the page again$/);
+});
+
+test("what a browser brought for an account that is not here waits for its person's word: whose it is, which CYFR, and the code", async () => {
+  const of = (said: string) => vectors.pages.find(({ why }: Json) => String(why).startsWith(said)) as { page: Extract<HostPage, { page: "homes" }>; taken: Json[] };
+  const named = of("whose passkey signed it in a browser, and for which CYFR");
+  for (const [label, act] of [["Add this computer", "add_computer"], ["That’s not me", "stop"], ["Escape", "stop"]] as const) {
+    const { shows, button, form, answered, labels, wait, document } = surfaced();
+    const token = shows({ t: "page", page: named.page }, null);
+    // The title asks, and the line says where the code was seen: the browser's page showed the same one.
+    assert.equal(form().textContent, "Is this you?You signed in with your browser. It showed the same code.CEcarol.exampleAccount@aliceThis computer’s code7f3a 09c4 e1b2 55d8Add this computerThat’s not me");
+    assert.deepEqual([labels(), form().getAttribute("data-face")], [["Add this computer", "That’s not me"], "waits"]);
+    // Return adds nothing: the dialog has the focus.
+    assert.equal(document.activeElement, form());
+    wait(GUARD_MS);
+    if (label === "Escape") form().dispatch("cancel");
+    else button(label).click();
+    await settle();
+    assert.deepEqual(answered.at(-1), { t: "submit", submit: named.taken.find(({ submit }) => act in submit.act)?.submit, token }, label);
+  }
+  // Somebody who has no name is said by the end of their account's id, and a CYFR that a private link leads to by the end of that.
+  const { shows, form } = surfaced();
+  shows({ t: "page", page: of("the same of somebody who has no name, for a CYFR that is reached by a private link").page }, null);
+  assert.match(form().textContent, /^Is this you\?You signed in with your browser\. It showed the same code\.CCYFRnxcp, by private linkAccount\(…593fabb5\)This computer’s code/);
+});
+
 test("a CYFR that is gone to has the page to itself: only letting go of it is pressed while nothing is known, and one that has this computer wait is waited for", async () => {
   const { shows, button, form, answered, labels, wait, document } = surfaced();
   const trying = vectors.pages.find(({ why }: Json) => why === "the page while a home is gone to from it, of which there is nothing to say yet");
@@ -1041,14 +1071,17 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
   const waits = vectors.pages.find(({ why }: Json) => why === "one whose home has the device wait for its person: it is theirs by now");
   token = shows({ t: "page", page: waits.page }, null);
   // The code of this computer stands before the key: it is compared with the one on the account's page.
-  assert.match(form().textContent, /^Waiting to be let inCEcarol\.exampleThis computer’s code7f3a 09c4 e1b2 55d8Let this computer in with your passkey\. It opens here then\.DetailsIt says: “This computer is new here\. Confirm with your passkey, on this device, to let it in\.”Confirm with your passkeyCancelSigned in as @aliceSign out$/);
+  assert.match(form().textContent, /^carol\.example asks for your passkeyCEcarol\.exampleThis computer’s code7f3a 09c4 e1b2 55d8DetailsIt says: “This computer is new here\. Confirm with your passkey, on this device, to let it in\.”Let this computer inSigned in as @aliceSign out$/);
+  // It has one key. Why the CYFR asks is in its own words, under Details, and the page says nothing in their place.
+  assert.deepEqual(labels(), ["Let this computer in", "Sign out"]);
   // A CYFR that has no name yet is said once, by where it is.
   // It is a page of its own: nothing is typed on it, and no other CYFR is listed.
   assert.deepEqual([form().querySelectorAll("input").length, form().getAttribute("data-face")], [0, "waits"]);
   assert.equal(document.activeElement, form());
   wait(GUARD_MS);
-  for (const [label, act] of [["Confirm with your passkey", { confirm: { home: "https://carol.example" } }], ["Cancel", { stop: {} }]] as const) {
-    button(label).click();
+  for (const [label, act] of [["Let this computer in", { confirm: { home: "https://carol.example" } }], ["Escape", { stop: {} }]] as const) {
+    if (label === "Escape") form().dispatch("cancel");
+    else button(label).click();
     await settle();
     assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act }, token });
     token = shows({ t: "page", page: waits.page }, null);
@@ -1056,15 +1089,20 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
   }
   // What came of it is said in its place, and the key asks for it again.
   for (const [why, says] of [
-    ["one whose person is at their account's page for that", /55d8Confirm in your browser\. It opens here automatically\.Open the page againCancel/],
-    // Whoever pressed, and whoever signed, is asked for nothing more: there is only the way out.
-    ["one that is to say what its person signs, as they pressed for it", /55d8Waiting for its answer\.Cancel/],
-    ["one whose person signed it, and which has not answered yet", /55d8Confirmed with your passkey\. Waiting for its answer\.Cancel/],
-    ["one that no browser was opened for", /55d8No browser opened\. Set a default browser, then try again\.Confirm with your passkeyCancel/],
-    ["one whose clock is too far from this device's", /55d8This computer’s clock may be wrong\. Set it, then try again\.Confirm with your passkeyCancel/],
-    ["one whose person took too long", /55d8That took too long\. Try again\.Confirm with your passkeyCancel/],
-    ["one whose person used a passkey of another account", /55d8That passkey is for another account\. Use one for the account you’re signed in to here\.Confirm with your passkeyCancel/],
-    ["one that did not take what they signed", /55d8It wasn’t confirmed\. Try again\.DetailsIt says: “That took too long, or was asked again in the meantime\. Confirm with your passkey again\.”Confirm with your passkeyCancel/],
+    ["one whose person is at their account's page for that", /^carol\.example asks for your passkeyConfirm in your browser\. It opens here automatically\.CE.*55d8Open the page againSigned in/],
+    // Whoever pressed, and whoever signed, is asked for nothing more: leaving the page is the way out.
+    ["one that is to say what its person signs, as they pressed for it", /passkeyWaiting for its answer\.CE.*55d8Signed in/],
+    ["one whose person signed it, and which has not answered yet, or their account's record is being read before it is told", /passkeyConfirmed with your passkey\. Waiting for its answer\.CE.*55d8Signed in/],
+    ["the same where that record cannot be had yet: it is asked for again", /passkeyConfirmed with your passkey\. Your account’s record can’t be read yet\.CE.*55d8Trying again…Signed in/],
+    // What they signed does not hold by their account's record: the CYFR heard nothing of it, and the key asks again.
+    ["one that was told nothing of what they signed, since no passkey that their account lists did that", /passkeyYour account doesn’t list that passkey\. Try another\.CE.*55d8Let this computer inSigned in/],
+    ["the same where their account's record could not be trusted", /passkeyYour account’s record couldn’t be verified, so nothing was sent\.CE.*55d8Let this computer inSigned in/],
+    ["the same where that record is of a later release than this app", /passkeyUpdate this app to use this account here\.CE.*55d8Let this computer inSigned in/],
+    ["one that no browser was opened for", /passkeyNo browser opened\. Set a default browser, then try again\.CE.*55d8Let this computer inSigned in/],
+    ["one whose clock is too far from this device's", /passkeyThis computer’s clock may be wrong\. Set it, then try again\.CE.*55d8Let this computer inSigned in/],
+    ["one whose person took too long", /passkeyThat took too long\. Try again\.CE.*55d8Let this computer inSigned in/],
+    ["one whose person used a passkey of another account", /passkeyThat passkey is for another account\. Use one for the account you’re signed in to here\.CE.*55d8Let this computer inSigned in/],
+    ["one that did not take what they signed", /passkeyIt wasn’t confirmed\. Try again\.CE.*55d8DetailsIt says: “That took too long, or was asked again in the meantime\. Confirm with your passkey again\.”Let this computer inSigned in/],
   ] as const) {
     shows({ t: "page", page: vectors.pages.find((it: Json) => it.why === why).page }, null);
     assert.match(form().textContent, says, why);

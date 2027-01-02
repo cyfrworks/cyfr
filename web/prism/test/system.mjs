@@ -188,8 +188,10 @@ async function run(keep, pictures) {
       await page.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
       const [ends, inks] = await measured();
       assert.ok(ends > 0 && ends <= limits.passkey_room_px, `${what} ends at ${ends}`);
-      // The system dims all of it: black on white is the most there is, by night too.
-      assert.deepEqual(inks, ["rgb(255, 255, 255)", "rgb(0, 0, 0)"], `${what}, ${value}`);
+      // The system dims all of it: its own ground and its strongest ink are the most there is, black on white by day and white on its dark ground by night.
+      const [ground, ...ink] = inks;
+      const dark = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(ground).slice(1).every((part) => Number(part) < 64);
+      assert.deepEqual([value === "dark" ? dark : ground, ink], [value === "dark" ? true : "rgb(255, 255, 255)", [value === "dark" ? "rgb(255, 255, 255)" : "rgb(0, 0, 0)"]], `${what}, ${value}: ${inks}`);
     }
     await page.devtools("Emulation.setEmulatedMedia", { features: [] });
   };
@@ -227,7 +229,12 @@ async function run(keep, pictures) {
     "homes-asks-by-link": of("the same of one that is reached by a private link"),
     "homes-offered": of("a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person"),
     "homes-notes": of("what there is to say of a home"),
-    "homes-new-key": of("the homes of somebody whose computer has a new key: one that knew it by another, and one where nobody answers by its link, which may not know it"),
+    "homes-asked-anew": of("the homes of somebody after another was signed in here, whose computer has another key for each: one that has it wait, and one where nobody answers by its link, which may not know it"),
+    "homes-nobody-yet": of("the page that asks somebody whom this computer does not know for their CYFR: what their passkey signs for it says who they are"),
+    "homes-nobody-yet-offered": of("the same where a link to one was pressed elsewhere, and the system asks for a passkey itself"),
+    "homes-nobody-yet-asks": of("what the system asks their passkey for there"),
+    "homes-computer": of("whose passkey signed it in a browser, and for which CYFR: nothing is done by that before they have said that it is theirs"),
+    "homes-computer-by-link": of("the same of somebody who has no name, for a CYFR that is reached by a private link"),
   };
   for (const [name, page] of Object.entries(lists)) {
     await says({ t: "page", showing: { token: name, seq: 3, home: null }, page });
@@ -289,8 +296,21 @@ async function run(keep, pictures) {
       assert.deepEqual((await asked()).at(-1), ["system_call", { t: "begins", token }]);
     }
     if (name === "homes-waiting") {
-      await press("Confirm with your passkey");
+      await press("Let this computer in");
       assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { confirm: { home: "https://carol.example" } } }, token }]);
+    }
+    if (name === "homes-nobody-yet") {
+      // Whoever has no CYFR signs in by their passkey alone.
+      await press("Sign in without one");
+      assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { sign_in: {} } }, token }]);
+    }
+    if (name === "homes-computer") {
+      // Return adds nothing: the dialog has the keyboard, and the press that says it is theirs is one they mean.
+      const before = (await asked()).length;
+      await types("\n");
+      assert.equal((await asked()).length, before);
+      await press("Add this computer");
+      assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { add_computer: {} } }, token }]);
     }
     await says({ t: "close", token, why: "replaced" });
   }
@@ -742,10 +762,10 @@ async function run(keep, pictures) {
     const token = `sign-in-${nth}`;
     await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
-    await picture(`sign-in-${signIn.step}${signIn.touch ? `-${signIn.touch}` : ""}${signIn.passkey ? "-here" : ""}${signIn.instead ? "-instead" : ""}${signIn.offered ? "-offered" : ""}${signIn.left ? `-${signIn.left}` : ""}${signIn.taken ? `-${signIn.taken.how}` : ""}${signIn.why ? `-${signIn.why}` : ""}`);
+    await picture(`sign-in-${signIn.step}${signIn.passkey ? "-here" : ""}${signIn.instead ? "-instead" : ""}${signIn.offered ? "-offered" : ""}${signIn.left ? `-${signIn.left}` : ""}${signIn.held_up ? "-held-up" : ""}${signIn.why ? `-${signIn.why}` : ""}`);
     if (signIn.step === "passkey") await saidAbove(token);
-    // Whoever did not sign out themselves has everything removed there, and may think better of it.
-    if (signIn.taken || signIn.why === "key_unopened") {
+    // Whoever has a key here that does not open has everything removed there, and may think better of it.
+    if (signIn.why === "key_unopened") {
       await press("Remove everything from this computer");
       await ready();
       await press("Keep");

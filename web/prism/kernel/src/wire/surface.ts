@@ -16,27 +16,24 @@ export type HomeFace = { name: string; origin: string; account: AccountFace };
 /** One presentation, answered by its token once. It is of no home where it is the app's own. `rests` where its person may be typing for a prompt of the system's that is gone. */
 export type Showing = { token: string; seq: number; home: HomeFace | null; rests?: true };
 
-/** What came of it that a person was to let this device in by their passkey: their account's page is open for that, `instead` where the system had no passkey to give, they pressed for it and the home has not said yet what they sign, they signed it and the home has not answered yet, the system opened no browser, what they are to sign was out of time as the home said it, they did not in time, they used a passkey of another account, or the home did not take what they signed and says why. */
-export type Passkey = { opened: { instead?: true } } | { pressed: object } | { signed: object } | { no_browser: object } | { clock: object } | { over: object } | { other_account: object } | { refused: { says: string } };
+/** What came of it that a person was to let this device in by their passkey: their account's page is open for that, `instead` where the system had no passkey to give, they pressed for it and the home has not said yet what they sign, they signed it and their account's record is read or the home has not answered yet, `held_up` where that record cannot be had yet, what they signed does not hold by that record and the home was told nothing of it (`failed`), the system opened no browser, what they are to sign was out of time as the home said it, they did not in time, they used a passkey of another account, or the home did not take what they signed and says why. */
+export type Passkey = { opened: { instead?: true } } | { pressed: object } | { signed: { held_up?: true } } | { failed: { why: Unheld } } | { no_browser: object } | { clock: object } | { over: object } | { other_account: object } | { refused: { says: string } };
 
-/** What there is to say of a home beside how it is connected: by its name, with the home's own words where it has any, and with the code of this device's key where its person finds the device by it there. `new_key` where the home knew this device by another before, and `unplaced` where nobody answers by its link, which may be for not knowing it. */
-export type Note = { waits: { says: string; code: string; new_key?: true; passkey?: Passkey } } | { refused: { says: string; code: string } } | { ended: { code: string } } | { [name in "later" | "elsewhere"]?: { says: string } } | { [name in "unreached" | "unplaced" | "unrelayed" | "not_this_time" | "untrusted" | "another" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
+/** What there is to say of a home beside how it is connected: by its name, with the home's own words where it has any, and with the code of this device's key where its person finds the device by it there. `unplaced` where nobody answers by its link, which may be for not knowing it, and `unusable` where the home said that it let this device in before anybody said who they are: its answer is used for nothing. */
+export type Note = { waits: { says: string; code: string; passkey?: Passkey } } | { refused: { says: string; code: string } } | { ended: { code: string } } | { [name in "later" | "elsewhere"]?: { says: string } } | { [name in "unreached" | "unplaced" | "unrelayed" | "not_this_time" | "untrusted" | "another" | "no_home" | "unusable" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
 
 /** One home in the list of a person's own. It has no `state` before it is gone to: whoever signs in to an account that this app was not of sees the list first. `home` names it in this app, and `origin` is where it is shown to be. `by_link` where it has no address but the name that its private link gives it, which no browser has the way of. */
 export type HomeRow = { home: string; name: string; origin: string; by_link?: true; state?: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; new?: true; shown: boolean };
 
 /** What the system asks a passkey for, where that lets this computer in at a home: `origin` is the address that is signed, `code` the one of this device's key, and `removed` that its person had removed it there. */
 export type LetsIn = { home: string; name: string; origin: string; by_link?: true; code: string; removed?: true };
-/** What holds up the sign-in of whoever has done their part: the account's log cannot be read, or does not list this computer yet though its entry was sent. */
-export type Holdup = "unread" | "untaken";
-/** What the system asks for a passkey for: whose account it is, that its person is there where the account lists this computer, or to let this computer into the account. */
-export type Touch = "first" | "only" | "second";
-
-/** How an account came to list this computer no more: its recovery code replaced every key it had, or this one was taken off it. `at` is in milliseconds since 1970. */
-export type Taken = { how: "replaced" | "removed"; at: number };
+/** Whose passkey signed in a browser for this computer, and for which home: `origin` is the address that was signed, and `code` the one of this device's key. Nothing is done by it before they have said that it is theirs. */
+export type Computer = { account: AccountFace; home: string; name: string; origin: string; by_link?: true; code: string };
+/** Why what a passkey signed does not hold by its account's record: the account does not list that passkey, the record could not be trusted, or it is of a later release than this app. */
+export type Unheld = "unknown_passkey" | "not_trusted" | "account_newer";
 
 /** Why a sign-in ended without one. */
-export type Failure = "not_answered" | "expired" | "not_listed" | "unknown_passkey" | "held_up" | "not_trusted" | "account_newer" | "no_key" | "key_locked" | "lock_unwatched" | "key_unopened" | "unread" | "no_browser";
+export type Failure = "not_answered" | "expired" | "unknown_passkey" | "held_up" | "not_trusted" | "account_newer" | "no_key" | "key_locked" | "lock_unwatched" | "key_unopened" | "unread" | "no_browser";
 
 /** The kernel's own forms, by the names the host has for them. */
 export type FormName = "secret" | "pair" | "share" | "security";
@@ -79,14 +76,15 @@ export type HostPage =
   | { page: "update"; step: "fetching" | "installing"; newer: string }
   /** The system installs it, by this command of its person's, which is on the clipboard where they had it `copied`. */
   | { page: "update"; step: "fetched"; newer: string; command: string; copied?: true }
-  /** `offered` is a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person. `adding` is the home that is gone to from this page, where there is one, with what came of the last try: nothing while there is nothing to say of it yet, and no home before it is known where a link leads. `origin` is where it has this computer wait, where that is another address of its than `home`. `invited` where an invitation goes with what was given. With `passkey` the system asks for the passkey itself, and the browser is the other way. `confirms` is what it asks for now: the page is of that alone. */
-  | { page: "homes"; homes: HomeRow[]; account?: AccountFace; adds?: true; adding?: { home?: string; name?: string; origin?: string; by_link?: true; invited?: true; note?: Note }; offered?: string; passkey?: true; confirms?: LetsIn }
-  /** It names nobody, whoever was signed in last. `left` is how they left just now, and whether everything was removed then. `taken` is how their account came to list this computer no more, `at` which time: everything can be removed there, CYFRs of another account too where there are `others`. `offered` says that a link was pressed elsewhere, which is kept until they are signed in. With `passkey` the system asks for the passkey itself, and the browser is the other way. */
-  | { page: "sign_in"; step: "start"; accounts: string; passkey?: true; taken?: Taken; others?: true; offered?: true; left?: "signed_out" | "removed" }
-  | { page: "sign_in"; step: "passkey"; accounts: string; touch: Touch }
+  /** `offered` is a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person. `adding` is the home that is gone to from this page, where there is one, with what came of the last try: nothing while there is nothing to say of it yet, and no home before it is known where a link leads. `origin` is where it has this computer wait, where that is another address of its than `home`. `invited` where an invitation goes with what was given. With `passkey` the system asks for the passkey itself, and the browser is the other way. `confirms` is what it asks for now: the page is of that alone. `first` where this computer knows nobody: the home that its person gives is the one their passkey says who they are at. `computer` is what a browser brought for an account that is not here yet, which waits for its person's word. */
+  | { page: "homes"; homes: HomeRow[]; account?: AccountFace; first?: true; adds?: true; computer?: Computer; adding?: { home?: string; name?: string; origin?: string; by_link?: true; invited?: true; note?: Note }; offered?: string; passkey?: true; confirms?: LetsIn }
+  /** It names nobody, whoever was signed in last. `left` is how they left just now, and whether everything was removed then. `offered` says that a link was pressed elsewhere, which is kept until they are signed in. With `passkey` the system asks for the passkey itself, and the browser is the other way. */
+  | { page: "sign_in"; step: "start"; accounts: string; passkey?: true; offered?: true; left?: "signed_out" | "removed" }
+  | { page: "sign_in"; step: "passkey"; accounts: string }
   /** `instead` where the system had no passkey to give. */
   | { page: "sign_in"; step: "waiting"; accounts: string; instead?: true }
-  | { page: "sign_in"; step: "signing_in"; accounts: string; waits?: Holdup }
+  /** `held_up` where the account's record cannot be had yet, and is asked for again. */
+  | { page: "sign_in"; step: "signing_in"; accounts: string; held_up?: true }
   /** Where the computer's key does not open (`key_unopened`), or what is kept can't be read (`unread`), everything can be removed there, with what is kept of `others`. */
   | { page: "sign_in"; step: "failed"; why: Failure; passkey?: true; others?: true };
 
@@ -117,7 +115,7 @@ export type ToSurface =
 
 /** What a page of the app's own sends. */
 export type Submission =
-  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { confirm: { home: string; in_browser?: true } } | { browse: { home: string } } | { unlock: object } | { stop: object } | { guide: object } | { sign_out: object } }
+  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { confirm: { home: string; in_browser?: true } } | { add_computer: object } | { sign_in: object } | { browse: { home: string } } | { unlock: object } | { stop: object } | { guide: object } | { sign_out: object } }
   /** To `remove` everything that is kept here is offered to whoever did not sign out: where the account lists this computer no more, or its key does not open. */
   | { page: "sign_in"; act: { start: object } | { browse: object } | { remove: object } | { cancel: object } }
   /** To begin the update or, once it is fetched for the system to install, to have its command on the clipboard. */

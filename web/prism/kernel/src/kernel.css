@@ -112,8 +112,8 @@ p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left
 .surface .answers { background: var(--surface-ground); }
 /* What is signed for stands in a box of its own, raised from the ground. */
 .surface dialog :is(dl, pre.untrusted) { padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); }
-/* The system dims what lies behind its own window, and covers all but the top of it. So the words that say what it asks for have the strongest ink there is, by night too, and large letters, and nothing stands between them. */
-.surface dialog[data-under] { --surface-ground: Canvas; color-scheme: light; }
+/* The system dims what lies behind its own window, and covers all but the top of it. So the words that say what it asks for have the system's own ground and its strongest ink, by day and by night, and large letters, and nothing stands between them. */
+.surface dialog[data-under] { --surface-ground: Canvas; }
 [data-under] :is(h2, p, dt, dd) { margin-block: 0; color: CanvasText; font-weight: var(--weight-semibold); }
 [data-under] :is(p, dt, dd) { font-size: 1.15rem; }
 [data-under] h2 { margin-block-end: 6px; font-size: 1.3rem; font-weight: var(--weight-bold); }
@@ -264,6 +264,10 @@ form > details.more[open] > summary { margin-block-end: 12px; }
 [data-face="signin"] .chip { margin-bottom: 8px; }
 [data-face="signin"] :is(.moving, .trouble) { margin-bottom: 8px; }
 .ways { padding-top: 18px; border-top: 1px solid var(--border-default); color: var(--ink-secondary); }
+/* A page of one CYFR that has no line under its title keeps that far from it all the same. */
+[data-face="waits"] h2 + form { margin-top: 16px; }
+/* Where it is one key and no question before it, it stands in the middle, under no line. */
+.ways.alone { padding-top: 0; border-top: 0; text-align: center; }
 /* Where a link is pasted, its key stands in its line, and what came of it right under it. Each part has its row, so that the keyboard goes from the link to its key whatever stands below. */
 [data-face="add"] form, [data-face="list"] form { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; row-gap: 0; }
 [data-face="add"] form { grid-template-rows: repeat(7, auto) 1fr auto; }

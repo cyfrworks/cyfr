@@ -14,8 +14,8 @@ import { el } from "./dom.ts";
 import type { FormDialog } from "./form.ts";
 import type { Guard } from "./guard.ts";
 import type { Outcome } from "./outcome.ts";
-import type { Failure, FromSurface, Holdup, HostPage, Submission, Taken, Touch } from "./wire/surface.ts";
-import { aqua, behind, moving, trouble } from "./yours.ts";
+import type { Failure, FromSurface, HostPage, Submission } from "./wire/surface.ts";
+import { aqua, moving, trouble } from "./yours.ts";
 
 /** What the surface draws a page of its own with, for the presentation `Mine` that the page is of. */
 export interface Draws<Mine> {
@@ -34,9 +34,8 @@ const SIGN_IN_LASTS = "ten minutes";
 const FAILED: Record<Failure, string> = {
   not_answered: "You didn’t sign in in your browser. Try again when you’re ready.",
   expired: `That took longer than ${SIGN_IN_LASTS}. Try again.`,
-  not_listed: "Your account doesn’t list this computer. Try again.",
   unknown_passkey: "Your account doesn’t list that passkey. You may have removed it. Try another, or use your browser.",
-  held_up: "Your account didn’t add this computer in time. You did your part. Try again in a while.",
+  held_up: "Your account’s record couldn’t be read in time. You did your part. Try again in a while.",
   not_trusted: "Your account’s record couldn’t be verified, so nobody was signed in.",
   account_newer: "Update this app to use this account here.",
   no_key: "This computer has no keyring for this app to keep your key in, so nobody can sign in here. Use CYFR in your browser.",
@@ -55,23 +54,16 @@ const THERE = {
 };
 /** Whether the browser was opened by the key that gets a name, which the page that waits for it says: the host says of both ways only that it waits. It is so from that press until a page that begins anew. */
 let isNaming = false;
-/** What holds up the sign-in of whoever is back from `accounts` and has done their part. */
-const HELD: Record<Holdup, (accounts: string) => { says: string; more: string }> = {
-  unread: (accounts) => ({ says: "Your account’s record can’t be read yet.", more: `It is kept at ${accounts}. You are signed in here once it can be read.` }),
-  untaken: (accounts) => ({ says: "Your account doesn’t list this computer yet.", more: `${accounts} hasn’t added it yet. It may be busy. You are signed in here once it has.` }),
-};
+/** What holds up the sign-in of whoever has done their part: their account's record, which is kept at `accounts`, cannot be had yet. */
+const HELD = (accounts: string) => ({ says: "Your account’s record can’t be read yet.", more: `It is kept at ${accounts}. You are signed in here once it can be read.` });
 /** Which of the desktop app's own pages these are, for how they are laid out: the column in the middle of the window, as every such page. */
 const FACE = "signin";
 /** Where the key that signs in opens the browser, that is said before it does, with where it opens: what to look for there. */
 const OPENS = (accounts: string) => `Your browser opens at ${accounts}.`;
 /** What the first window says besides to whoever has no account: it is got on the page that opens. */
 const NEWCOMER = "New to CYFR? You get your @name there.";
-/** What the system asks a passkey of `accounts` for, each time it does. Its own window names the site and no more. */
-const TOUCHES: Record<Touch, (accounts: string) => [title: string, says: string]> = {
-  first: (accounts) => ["First: who you are", `This computer asks for your ${accounts} passkey.`],
-  only: (accounts) => ["Use your passkey", `This computer asks for your ${accounts} passkey.`],
-  second: () => ["Once more, to add this computer to your account", "Use the same passkey again."],
-};
+/** What the system asks a passkey of `accounts` for. Its own window names the site and no more. */
+const TOUCH = (accounts: string): [title: string, says: string] => ["Use your passkey", `This computer asks for your ${accounts} passkey.`];
 /** What the first window says to whoever pressed a link to a CYFR: it waits here for them, and has its place once they are signed in. */
 const LINK_KEPT = "Sign in to add the CYFR from your link.";
 /** What a page that signs in is called for whoever hears it: its title greets, or says what happened, and never what the key under it says. */
@@ -81,23 +73,6 @@ const LEFT = { signed_out: "You’re signed out.", removed: "You’re signed out
 const PASSES_MS = 6000;
 /** A moment after the page is there, so that it is said to whoever hears the page and not lost in the page's own coming. */
 const SAID_MS = 300;
-/** How the account came to list this computer no more, by the title of the page that asks its person to sign in again. */
-const TAKEN: Record<Taken["how"], string> = {
-  replaced: "Your account’s keys were replaced",
-  removed: "This computer was removed from your account",
-};
-/** What to do where that was somebody else, behind the question that asks so. Whoever replaced everything has all of the account, and nobody but who runs a CYFR can end that there. Whoever took one computer off has a key of it, which its recovery code ends. */
-const NOT_YOU = "Wasn’t that you?";
-const SOMEONE_ELSE: Record<Taken["how"], (accounts: string) => string> = {
-  replaced: () => "Then someone else has your account. Tell an administrator of the CYFR you use to remove you there.",
-  removed: (accounts) => `Then someone else can open your account. Use your recovery code at ${accounts} and press Replace everything.`,
-};
-/** When something was, as a line of its own: the year where it was another. */
-const when = (at: number): string => {
-  const day = new Date(at);
-  const year = day.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" as const };
-  return `On ${day.toLocaleDateString("en-GB", { day: "numeric", month: "long", ...year })} at ${day.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
-};
 /** What passes: a line that says `says` once the page is there, and goes by itself after `ms`. It is said politely, and stands over the page, not in it. */
 function passing(says: string, ms: number): HTMLElement {
   const line = el("p", { class: "passing", role: "status" });
@@ -123,31 +98,28 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
   const quiet = (...parts: (string | HTMLElement)[]) => el("p", { class: "quiet-line" }, ...parts);
   /** The other way, where the system asks for the passkey itself and its person's passkey is not this computer's to give: offered where that shows, in words that say that they come back. */
   const browser = () => quiet("Is your passkey in your browser? ", key("Sign in there", { browse: {} }, "plain", () => void (isNaming = false)), ", then you come back here.");
-  /** What has everything that is kept here removed, for whoever did not sign out and was not asked then: with the CYFRs of other accounts, where there are `others`. It is asked once more before it is done. */
+  /** What has everything that is kept here removed, where nobody can sign in with it: with the CYFRs of other accounts, where there are `others`. It is asked once more before it is done. */
   const removes = (others: true | undefined) => quiet(guard.button("Remove everything from this computer", () => aside(mine, form, again, "Remove everything from this computer?", `This app removes its key and its CYFRs${others ? ", those of other accounts too" : ""}. Nothing in the CYFRs changes.`, [], () => ({ page: "sign_in", act: { remove: {} } }), "Remove", "Keep"), { class: "plain" }));
   const above = [aqua()];
   if (page.step === "start" || page.step === "failed") isNaming = false;
   switch (page.step) {
     case "start": {
-      const { taken, offered, passkey } = page;
+      const { offered, passkey } = page;
       // Whoever has no account gets one in the browser: by a key of its own where the system asks for the passkey itself, and on the page that opens anyway where it does not. That is said to whoever signed out too: the page is the same, and names nobody.
       const newcomer = passkey ? [key("Get your @name", { browse: {} }, "quiet wide", () => void (isNaming = true))] : [quiet(`${OPENS(page.accounts)} ${NEWCOMER}`)];
       const link = offered ? [quiet(LINK_KEPT)] : [];
-      // What its person did not do themselves stays as the page's title, with when it was. They sign in again, or have everything of theirs removed here.
-      const was = taken && [...(passkey ? [] : [quiet(OPENS(page.accounts))]), behind(NOT_YOU, SOMEONE_ELSE[taken.how](page.accounts)), ...link, ...(passkey ? [browser()] : []), removes(page.others)];
       // What came of signing out passes over the page, which is the first page besides and names nobody.
       const told = page.left ? [passing(LEFT[page.left], PASSES_MS)] : [];
-      const [title, lead] = taken ? [TAKEN[taken.how], `${when(taken.at)}.`] : ["Welcome to CYFR", TAGLINE];
-      return void form.ask(title, lead, [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Sign in", closes: "Close", onward: true, above: [...told, ...above], below: was || [...newcomer, ...link] });
+      return void form.ask("Welcome to CYFR", TAGLINE, [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Sign in", closes: "Close", onward: true, above: [...told, ...above], below: [...newcomer, ...link] });
     }
     case "failed":
       return void form.ask("You aren’t signed in", FAILED[page.why], [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Try again", closes: "Close", onward: true, above, below: [...(page.passkey ? [browser()] : []), ...(page.why === "key_unopened" || page.why === "unread" ? [removes(page.others)] : [])] });
     // The system's own window lies over this page, and asks for a signature: it has no face, and stands at the top, where it is seen.
     case "passkey":
-      return void form.ask(...TOUCHES[page.touch](page.accounts), [moving(), browser()], undefined, { face: FACE, closes: "Cancel", under: true });
+      return void form.ask(...TOUCH(page.accounts), [moving(), browser()], undefined, { face: FACE, closes: "Cancel", under: true });
     case "waiting":
       return void form.ask("Continue in your browser", `${page.instead ? "This computer gave this app no passkey. " : ""}${THERE[isNaming && !page.instead ? "names" : "signs"](page.accounts)}`, [moving(), quiet(NO_PAGE)], undefined, { face: FACE, closes: "Cancel", above });
     case "signing_in":
-      return void form.ask("Signing you in…", "Your part is done.", [page.waits ? trouble({ ...HELD[page.waits](page.accounts), tries: true }) : moving()], undefined, { face: FACE, closes: "Cancel", above });
+      return void form.ask("Signing you in…", "Your part is done.", [page.held_up ? trouble({ ...HELD(page.accounts), tries: true }) : moving()], undefined, { face: FACE, closes: "Cancel", above });
   }
 }
