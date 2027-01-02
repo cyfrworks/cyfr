@@ -238,7 +238,7 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | `locus::recipient` | Who a disclosed value is sealed to: what the Locus signs for a key, and what the value is bound to | `host_api.json`, `locus_backends.json` |
 | `teller` | Jobs, answers, refusals, `Binding`, and `Recipient` | `teller_wire.json` |
 | `identity::directory` | What an account's directory answers whoever reads its log, page by page, and the registry beside it of the account's name. A home and the native host both read them | `registry_wire.json` (`answers`) |
-| `identity`, `confirm` | Key logs, sign-in requests, and confirmation records. A passkey or the recovery code changes an account; an entry that a device's key signs spoils its log until a recovery ([SECURITY.md](../SECURITY.md) §2.1) | Identity group ([contracts.md](contracts.md) §4.4) |
+| `identity`, `confirm` | Key logs, sign-in requests, and confirmation records. A passkey or the recovery code changes an account, which lists no other key ([SECURITY.md](../SECURITY.md) §2.1) | Identity group ([contracts.md](contracts.md) §4.4) |
 | `device::{wire, hello, cert, proof, unlock, login}` | The device protocol (§3.6) | `device.json`, `device_cert.json`, `device_unlock.json`, `login_directory.json` |
 | `device::whose` | How a home shows a device which one it is, asked at the start of each connection | `home_proof.json` |
 | `device::came` | How a device came on one connection, which both sides sign, and how far the two read of each other | `home_proof.json`, `device.json`, `device_cert.json` |
