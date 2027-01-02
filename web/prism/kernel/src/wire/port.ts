@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// What the application and its host say to each other over their one port,
-// the same here as in the CYFR app (contracts/vectors/host_bridge.json).
-// Every message names the epoch of its home's session. The kernel takes
+// How the kernel reads what the application says to it over their one port
+// (`shared/src/port.ts`). Every message names the epoch of its home's session. The kernel takes
 // shapes, never markup and never a name it does not know: what is no
 // message is refused for what is wrong with it, and does nothing.
 
 import { utf8 } from "../bytes.ts";
 import { serviceOf } from "../../../shared/src/services.ts";
-import { type Rejection, refused, uuidv7 } from "./rejection.ts";
+import { DRAFT_BYTES, type FromHost as Told, PAGES, type Page, type Rejection, type Saved, type ToHost as Said } from "../../../shared/src/port.ts";
+import { refused, uuidv7 } from "./rejection.ts";
 
 /** The most there is of each: of a message, in bytes of its JSON, and of what one holds. */
 export const LIMITS = {
@@ -18,7 +18,7 @@ export const LIMITS = {
   // The one message that may be larger: a call, of its arguments and of what is beside them.
   args_bytes: 1024 * 1024,
   beside_bytes: 4096,
-  draft_bytes: 64 * 1024,
+  draft_bytes: DRAFT_BYTES,
   address_chars: 2048,
   copy_chars: 65_536,
   path_chars: 1024,
@@ -30,61 +30,10 @@ export const LIMITS = {
   picked_together_bytes: 64_000_000,
 };
 
-/** The application to its host. */
-export type ToHost =
-  | { t: "op"; id: number; op: string; args: Record<string, unknown>; idem: string }
-  | { t: "sub"; id: number; stream: string; args: Record<string, unknown>; cursor?: string; credit: number }
-  | { t: "unsub"; id: number }
-  | { t: "credit"; id: number; n: number }
-  | { t: "asset"; id: number; thread: string; blob: string }
-  /** Of an `asset` or a `host` that waits. */
-  | { t: "cancel"; id: number }
-  /** What its person has not sent yet, for the host to hold. */
-  | { t: "draft"; draft: string }
-  /** Which of its pages its person is on, and in which thread, where that is one's page and not today's, for the host to hold. */
-  | ({ t: "page" } & Place)
-  /** Whether something is there that its person has not seen, and never what: the tab says so in its title. */
-  | { t: "unread"; unread: boolean }
-  | { t: "host"; id: number; act: "secret_form"; arg?: string }
-  | { t: "host"; id: number; act: "pair_form" | "share_form" | "security" | "homes" }
-  /** To ask again the cards that were set aside. */
-  | { t: "host"; id: number; act: "cards" }
-  /** An address, or plain text. */
-  | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
-  | { t: "host"; id: number; act: "download"; arg: Saved }
-  | { t: "host"; id: number; act: "pick"; arg: { accept: string[]; many: boolean } };
-
-/** The application's pages, each by its name. A host holds the one its person is on, and never anything of what the page shows. */
-export const PAGES = [
-  "thread", "entries", "automation", "files",
-  "settings.appearance", "settings.credentials", "settings.shares", "settings.chats", "settings.devices", "settings.aqua", "settings.programs", "settings.servers", "settings.registries", "settings.usage", "settings.people", "settings.home",
-] as const;
-export type Page = (typeof PAGES)[number];
-/** Where in the application its person is: on which page, and in which thread. */
-export type Place = { page: Page; thread?: string };
-
-/** What a person saves: a file of their own, or one attached to a message. */
-export type Saved = { kind: "file"; path: string } | { kind: "attachment"; thread: string; message: string; index: number };
-
-export type ToApp =
-  | { t: "ret"; id: number; ok: unknown }
-  | { t: "ret"; id: number; refusal: Rejection }
-  | { t: "ev"; id: number; seq: string; data: unknown }
-  | { t: "end"; id: number; reason: string };
-
-/** The one home of this page, as the application is told it. `epoch` counts its sessions here. */
-export type Home = { origin: string; name: string; epoch: number; activation: string; state: "live" | "lost" };
-
-/** A call of the application's own that its person signed for and the home then refused, and why in the home's words: handed back to it once, so that what was filled in for it need not be typed again. */
-export type Refused = { op: string; args: Record<string, unknown>; why: string };
-
-/** The host to the application. */
-export type FromHost =
-  | { epoch: number; msg: ToApp }
-  /** Whenever anything of the home changes. A draft it held comes with the first alone, and so do the page its person was on and that this host has a bar of its own. */
-  | { t: "home"; home: Home; bar?: true; draft?: string; page?: Page; thread?: string; entry?: string; signed?: true; refused?: Refused }
-  /** That the host is asking, and how many cards wait: never what one says. */
-  | { t: "sys_state"; open: boolean; waiting: number };
+/** The application to this host, which reads each member of a call's arguments. */
+export type ToHost = Said<Record<string, unknown>>;
+/** This host to the application: of a home whose session is over it says so on its own page. */
+export type FromHost = Told<"live" | "lost">;
 
 /** What a host refuses by itself: the class of each reason, and its words. */
 const FAULTS = {

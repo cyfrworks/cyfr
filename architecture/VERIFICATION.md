@@ -58,7 +58,7 @@ Proof responsibility climbs from zero-cost compile checks to live human walkthro
 | **2 — Crate** | Module behavior behind its facade using upstream `testkit` doubles | Seconds | Temp directory |
 | **3 — Contracts** | Cross-language wire vectors; single operation tested across all callers | < 1 min | In-process home |
 | **4 — Processes** | Real `cyfrd` + `cyfr-teller` killed at every write point; memory and log scanning | ~1 min | Both binaries |
-| **5 — Stack** | Shipped container images, Locus roles, three browsers, the CLI, and the packaged Prism app on its native engines *(Not built yet)* | Minutes–1 hr | GitHub Actions; for what only a person can show, the list of §8.1 |
+| **5 — Stack** | Shipped container images, Locus roles, three browsers, the CLI, and the packaged Prism app on its native engines | Minutes–1 hr | GitHub Actions; for what only a person can show, the list of §8.1 |
 | **6 — People** | Independent stranger walk by someone unfamiliar with the implementation | One session | Human tester |
 
 Most product and security rules belong in Layers 0 and 1. If a new rule can only be tested at Layer 4 or above, revisit where the decision lives.
@@ -95,7 +95,7 @@ Compile-fail tests are consolidated into one test target per crate and execute w
 One generated suite runs every catalog example across all callers ([contracts.md](modules/contracts.md) §4.5), paired with the **authority plane** driven by `contracts/authority.json`. Two exhaustive matrices guarantee zero coverage gaps:
 
 - **`callers × operations`:** Owner, another user, seated member, unseated member, administrator, each standing kind, reagent run, and Aqua turn.
-- **`cards × verdicts × surfaces`:** All four card kinds—`Line`, `Ask`, `FreshConfirmation`, and `News`, with `secret` lines and `once_only` lines each separated from other lines—crossed against every verdict and every surface (Prism's system surface, on each of its two hosts; chat channel with and without `allow_once`; and API key). Every listed triple must settle; every unlisted triple must be rejected. A `once_only` `Line` is exercised as its own row: `allow_once` settles from Prism alone, `allow_always` is rejected from every surface and leaves no standing answer, and a chat channel settles only `deny`, with `allow_once` enabled for it or not.
+- **`cards × verdicts × surfaces`:** All four card kinds—`Line`, `Ask`, `FreshConfirmation`, and `News`, with `secret` lines and `once_only` lines each separated from other lines—crossed against every verdict and every surface (Prism's system surface, on each of its two hosts; chat channel with and without `allow_once`). Every listed triple must settle; every unlisted triple must be rejected. A `once_only` `Line` is exercised as its own row: `allow_once` settles from Prism alone, `allow_always` is rejected from every surface and leaves no standing answer, and a chat channel settles only `deny`, with `allow_once` enabled for it or not.
 
 ### 4.5 Vectors
 
@@ -103,7 +103,7 @@ Every wire format shared across languages is pinned by a single vector file unde
 
 ### 4.6 Real-stack proofs
 
-Real-stack proofs assert observable behavior against the shipped `cyfrd`, `cyfr-teller`, `cyfr-hostd`, `cyfr-link`, and Locus container images, the headless `cyfr` CLI, and the packaged Prism app *(Not built yet)*. Proof families cover:
+Real-stack proofs assert observable behavior against the shipped `cyfrd`, `cyfr-teller`, `cyfr-hostd`, `cyfr-link`, and Locus container images, the headless `cyfr` CLI, and the packaged Prism app. Proof families cover:
 
 - **Identity, consent, sharing, and files:** `identity-proof`, `handle-proof` and `publish-proof` (host nightly), `join-proof`, `pairing-proof`, `approval-proof`, `share-proof`, `file-offer-proof`, and `tests/browser/run.sh` (the account's own pages, and what each browser does with the cookies of two homes).
 - **Locus, stack, and hosting:** `locus-runtime-image`, `locus-backends-image`, `builder-image`, `compose-proof`, `link-proof`, `tailnet-real`, `proxy-hsts`, `release-boot` (incl. `enterprise.sh` and `enterprise-image.sh`), `multi-home-smoke` (two homes under one `cyfr-hostd`), headless clean-Ubuntu server install/setup (`install-screen-proof` server half), `update-proof` (which first opens, on this tree, the database that the last published release archived, by a digest signed for its tag, and refuses a tree that changed a migration which shipped).
@@ -158,18 +158,18 @@ Fast static checks bundled in `workspace-check` (alongside `contracts-gen`) enfo
 | Check | Fails when |
 |---|---|
 | Dependency graph | Any Cargo edge violates [ARCHITECTURE.md](ARCHITECTURE.md) §2.2, references a *never shipped* crate, or duplicates an exclusive crate dependency; a command that names no package would build `cyfr-runner` or leave out another crate; or the crates `cyfr-runner` is built from hold two versions of one crate that is not on the check's list |
-| Prism workspace | `apps/prism/` has any edge into the home's workspace but `prism-host` → `prima`; its lint table or `rust-version` differs from the home workspace's; its `Cargo.lock` is not committed or a build of it runs without `--locked`; or its `deny.toml` admits a source other than crates.io, a git source, a license outside the home workspace's list, or an open advisory ([prism.md](modules/prism.md) §2) |
+| Prism workspace | `apps/prism/` has any edge into the home's workspace but `prism-host` → `prima`; its lint table or `rust-version` differs from the home workspace's, or a crate of it does not inherit them; its `Cargo.lock` is not committed; or its `deny.toml` admits a source other than crates.io, a git source, a license outside the home workspace's list, or an open advisory ([prism.md](modules/prism.md) §2) |
 | Unsafe code | Any control-plane crate, `canvas`, or `prism-host` omits `#![forbid(unsafe_code)]`; or `cyfr-runner`, which denies it, holds any but the one block that adopts the descriptors its keeper handed it |
 | SQL statements | `arca::testkit::check::<D>()` fails for any domain `D` |
 | Outbox coverage | Any outbox record lacks a consumer or any consumer names an unemitted record against the closed composition set ([arca.md](modules/arca.md) §4.4) |
-| Route admission | Any route omits an `AdmissionEntry` (and is not a door), or `contracts/admission.json`, `prima::AdmissionEntry`, Emissary's route table, and Architecture §5.3 diverge |
+| Route admission | Any route omits an `AdmissionEntry` (and is not a door), or `contracts/admission.json`, `prima::AdmissionEntry`, and Emissary's route table diverge (tests of `contracts-gen` and `emissary`) |
 | Task spawning | Any task spawns outside `Scope`, `cyfr-runner` excepted, which holds no home and whose whole process its keeper ends |
 | Secret exposure | `expose_secret` or `AcceptedIngress::seal` appears outside its allowlisted files |
 | Generated drift | Working tree differs from `contracts-gen write` |
 | Test artifacts | `testkit` is reachable from release builds, or `cyfr-fixture` appears in any image or release archive |
 | User vocabulary | Prohibited internal terms appear in user-facing text (`scripts/ci/vocabulary.sh`) |
 | License separation | Any Apache-licensed component depends on `enterprise/` (`scripts/ci/license-boundary.py`) |
-| Documentation links | Any broken relative link or section reference across official docs |
+| Documentation links | Any broken relative link or section reference across official docs, or one of those documents is not there |
 | Proofs that run | A proof in `tests/` is reached by no workflow and by no `nightly` row of `scripts/stages.tsv`, and does not say in its first lines that it is run by hand |
 
 Every check carries a planted violation test proving it actually fails on bad input, and errors out if zero files were scanned. Allowlists are widened only by explicit decision.
@@ -182,8 +182,8 @@ Pre-merge CI routes every PR to either the fast lane or the fortress lane based 
 
 | Lane | Workflow | Covered paths | Target time |
 |---|---|---|---|
-| **Fast** | `fast-product.yml` | `crates/aqua-core`, `crates/aqua`, `crates/aqua-memory`, `crates/canvas`, `crates/bridges`, `web/prism/app`, `seed/`, the Aqua, Memory, and `canvas` catalog families and all fragments generated from them, and prose: the documents at the root and in `architecture/`, and a crate's own README | < 5 min |
-| **Fortress** | `kernel-fortress.yml` | All other `contracts/`, `wit/`, `crates/{prima,arca,sanctum,teller,compendium,opus,emissary,cyfrd}`, `apps/prism`, `web/prism/{kernel,shared}`, `enterprise/`, `docker-compose.yml`, `Dockerfile`, `apps/locus`, `apps/codex`, and workflows | Path-gated proofs |
+| **Fast** | `fast-product.yml` | `crates/aqua-core`, `crates/aqua`, `crates/aqua-memory`, `crates/canvas`, `crates/bridges`, `web/prism/app`, `seed/`, the Aqua, Memory, and `canvas` catalog families and all fragments generated from them, and the documents beside the code: those at the root, and each README of a crate or a part of Prism | < 5 min |
+| **Fortress** | `kernel-fortress.yml` | All other `contracts/`, `wit/`, `crates/{prima,arca,sanctum,teller,compendium,opus,emissary,cyfrd}`, `apps/prism`, `web/prism/{kernel,shared}`, `enterprise/`, `docker-compose.yml`, `Dockerfile`, `apps/locus`, `apps/codex`, `architecture/`, and workflows | Path-gated proofs |
 
 A PR touching both sets runs both lanes. Any unrecognized path defaults to the fortress lane. `crates/canvas` and the `canvas` family are in the fast lane under the same escalations as Aqua (§6.3).
 

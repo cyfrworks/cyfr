@@ -6,6 +6,11 @@
 // the name they hold, a thread by who sits in it and its title, and two that
 // read alike told apart. No id is said whole.
 
+/** How soon a name is asked for again while the home has none of somebody: it asks a registry about whoever just came in. After the last of these it is `AGAIN_MS`. */
+export const SOON_MS = [2_000, 10_000, 60_000];
+/** How long after the names were read they are read again. */
+export const AGAIN_MS = 5 * 60_000;
+
 /** Everyone of a home by their id, each with the name they hold, or with none. */
 export type Names = ReadonlyMap<string, string | undefined>;
 /** One of the things to choose from: the value that is sent for it, and what it is called. */

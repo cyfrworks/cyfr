@@ -231,7 +231,7 @@ async fn a_guarded_call_is_answered_as_the_vectors_say() {
                     "service.test",
                     "api_key",
                     "Credential it asks for",
-                    "api_key",
+                    "api key",
                     "api_key",
                 ];
                 finds_nothing(shown, &again)

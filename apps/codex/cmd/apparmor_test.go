@@ -303,28 +303,63 @@ func TestUpdateLoadsBeforeItStops(t *testing.T) {
 	}
 }
 
-// An update whose release's profile is loaded names it in .env at the
-// switch and, once the stack is up, takes off the machine the profile .env
-// named before.
-func TestUpdateNamesItsProfileAndRetiresTheOld(t *testing.T) {
-	s := newUpdateScenario(t, shippedCompose(t), nil)
-	if err := access.EditEnvFile(".env", map[string]string{appArmorEnv: olderName}, nil); err != nil {
-		t.Fatal(err)
+// An update whose release's profile is loaded names it in .env at the switch and,
+// once the stack is up, names the profile .env named before with the command that
+// removes it: another CYFR on the machine may run under it, so root removes
+// nothing. Of a profile that is none of CYFR's, a person's own, nothing is said.
+func TestUpdateNamesItsProfileAndLeavesTheOld(t *testing.T) {
+	for _, old := range append([]string{olderName}, notCYFRs...) {
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		if err := access.EditEnvFile(".env", map[string]string{appArmorEnv: old}, nil); err != nil {
+			t.Fatal(err)
+		}
+		appArmorOn(t, old, name)
+		machine.passwordless = func() bool { return true }
+		machine.apply = func(_ io.Writer, commands []string) error {
+			t.Errorf("over %s root ran %q", old, commands)
+			return nil
+		}
+		out, err := s.run(context.Background())
+		if err != nil {
+			t.Fatalf("over %s the update answered %v\n%s", old, err, out)
+		}
+		if values, _ := access.ReadEnvValues(".env"); values[appArmorEnv] != name {
+			t.Errorf(".env names %q after the update, want %q", values[appArmorEnv], name)
+		}
+		says := "This CYFR no longer uses the AppArmor profile " + old + ". Another CYFR on this machine may. If none does, this command removes it:\n  sudo sh -c 'apparmor_parser -R /etc/apparmor.d/" + old + " && rm /etc/apparmor.d/" + old + "'\n"
+		if old == olderName && !strings.Contains(out, says) || old != olderName && strings.Contains(out, "apparmor_parser") {
+			t.Errorf("over %s the update says\n%s", old, out)
+		}
 	}
-	appArmorOn(t, olderName, name)
-	var applied [][]string
-	machine.passwordless = func() bool { return true }
-	machine.apply = func(_ io.Writer, commands []string) error { applied = append(applied, commands); return nil }
-	out, err := s.run(context.Background())
-	if err != nil {
-		t.Fatalf("update answered %v\n%s", err, out)
+}
+
+// notCYFRs are names of profiles that are none of CYFR's.
+var notCYFRs = []string{"usr.sbin.mysqld", "docker-default", "cyfr-locus-mine", olderName + "x", "../apparmor.d/" + olderName}
+
+// Nor does an uninstall give the command that removes such a profile, or a restore
+// the one that writes over it.
+func TestAProfileThatIsNotCYFRsIsLeftAlone(t *testing.T) {
+	for _, theirs := range notCYFRs {
+		s := newUninstallScenario(t)
+		if err := os.WriteFile(filepath.Join(s.dir, ".env"), []byte("CYFR_BROWSER=none\n"+appArmorEnv+"="+theirs+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		machine.system = func() string { return "linux" }
+		machine.appArmorLoaded = func(n string) (bool, bool) { return n == theirs, true }
+		if out, err := s.run(true); err != nil || strings.Contains(out, "AppArmor") {
+			t.Errorf("with %s cyfr uninstall answered %v\n%s", theirs, err, out)
+		}
 	}
-	if values, _ := access.ReadEnvValues(".env"); values[appArmorEnv] != name {
-		t.Errorf(".env names %q after the update, want %q", values[appArmorEnv], name)
-	}
-	old := "/etc/apparmor.d/" + olderName
-	if want := [][]string{{"apparmor_parser -R " + old, "rm " + old}}; !slices.EqualFunc(applied, want, slices.Equal) {
-		t.Errorf("root ran %q, want the older profile's removal alone", applied)
+	for _, theirs := range notCYFRs {
+		appArmorOn(t, apparmor.ProfileName)
+		t.Chdir(t.TempDir())
+		if err := os.WriteFile(".env", []byte(appArmorEnv+"="+theirs+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if restoredAppArmor(&out, "0.8.0"); out.Len() > 0 {
+			t.Errorf("with %s a restore says %s", theirs, out.String())
+		}
 	}
 }
 
@@ -384,9 +419,8 @@ func TestUninstallLeavesTheAppArmorProfile(t *testing.T) {
 	}
 }
 
-// A restored .env that names an AppArmor profile this machine has not
-// loaded, as a later update's start takes the profile it replaced off the
-// machine, is said before the restored stack starts, with the command
+// A restored .env that names an AppArmor profile of CYFR's this machine has not
+// loaded, as one that was removed since the backup, is said before the restored stack starts, with the command
 // that loads it through the restored release's own cyfr.
 func TestRestoreSaysHowToLoadTheRestoredReleasesProfile(t *testing.T) {
 	appArmorOn(t, apparmor.ProfileName)
@@ -398,7 +432,7 @@ func TestRestoreSaysHowToLoadTheRestoredReleasesProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore: %v\n%s", err, out)
 	}
-	want := "The restored .env names the AppArmor profile " + older + ", which is not loaded on this machine: an update since the backup may have removed it. Without it, release 0.8.0 cannot run reagents and programs. Load it with the cyfr command of release 0.8.0 (" + installScript + " | CYFR_VERSION=0.8.0 sh installs it):\n  " + fmt.Sprintf(loadAppArmorFormat, older) + "\n"
+	want := "The restored .env names the AppArmor profile " + older + ", which is not loaded on this machine: it may have been removed since the backup. Without it, release 0.8.0 cannot run reagents and programs. Load it with the cyfr command of release 0.8.0 (" + installScript + " | CYFR_VERSION=0.8.0 sh installs it):\n  " + fmt.Sprintf(loadAppArmorFormat, older) + "\n"
 	if !strings.Contains(out, want+"Starting release 0.8.0...\n") {
 		t.Errorf("the restore did not say, before its start, %q:\n%s", want, out)
 	}

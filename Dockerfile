@@ -93,7 +93,9 @@ FROM scratch
 LABEL org.opencontainers.image.source="https://github.com/cyfrworks/cyfr"
 LABEL org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=files /root-of/ /
-COPY LICENSE LICENSES/ /usr/share/doc/cyfr/
+COPY LICENSE /usr/share/doc/cyfr/
+# Where LICENSE says they are.
+COPY LICENSES/ /usr/share/doc/cyfr/LICENSES/
 COPY --from=programs /out/ /usr/local/bin/
 COPY --from=link /out/ /usr/local/bin/
 # Who vouches for the relays, which the link service alone asks: cyfrd and the

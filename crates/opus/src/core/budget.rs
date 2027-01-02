@@ -19,8 +19,6 @@ pub(crate) const DEPTH: DepthCap = DepthCap::new(8);
 pub(crate) enum Kind {
     /// The runs it has open under its root at once, and has started in all.
     Children,
-    /// The tools it is calling at once, and has called in all.
-    ToolCalls,
     /// What it has said.
     Emits,
 }
@@ -29,7 +27,6 @@ impl Kind {
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Children => "children",
-            Self::ToolCalls => "tool_calls",
             Self::Emits => "emits",
         }
     }
@@ -38,10 +35,6 @@ impl Kind {
     pub(crate) const fn most(self) -> Taken {
         match self {
             Self::Children => Taken { held: 8, spent: 64 },
-            Self::ToolCalls => Taken {
-                held: 8,
-                spent: 256,
-            },
             Self::Emits => Taken {
                 held: 0,
                 spent: 4_096,
@@ -80,23 +73,22 @@ mod tests {
 
     #[test]
     fn a_tree_holds_so_many_at_once_and_takes_so_many_in_all() {
-        for kind in [Kind::Children, Kind::ToolCalls] {
-            let most = kind.most();
-            let mut taken = Taken::default();
-            for n in 1..=most.held {
-                taken = hold(kind, taken).unwrap();
-                assert_eq!((taken.held, taken.spent), (n, n));
-            }
-            assert_eq!(hold(kind, taken), None, "{kind:?}");
-            // One that is over makes room for another, until none is left.
-            for _ in most.held..most.spent {
-                taken.held -= 1;
-                taken = hold(kind, taken).unwrap();
-            }
-            taken.held = 0;
-            assert_eq!(taken.spent, most.spent);
-            assert_eq!(hold(kind, taken), None, "{kind:?}");
+        let kind = Kind::Children;
+        let most = kind.most();
+        let mut taken = Taken::default();
+        for n in 1..=most.held {
+            taken = hold(kind, taken).unwrap();
+            assert_eq!((taken.held, taken.spent), (n, n));
         }
+        assert_eq!(hold(kind, taken), None);
+        // One that is over makes room for another, until none is left.
+        for _ in most.held..most.spent {
+            taken.held -= 1;
+            taken = hold(kind, taken).unwrap();
+        }
+        taken.held = 0;
+        assert_eq!(taken.spent, most.spent);
+        assert_eq!(hold(kind, taken), None);
     }
 
     #[test]

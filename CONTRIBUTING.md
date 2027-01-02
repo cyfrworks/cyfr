@@ -127,7 +127,7 @@ Two checks are required. Both must be green on the commit that is merged, even i
 
 On a pull request the fortress runs `codex-ci.yml` for a change of the command line and `keeper-ci.yml` for one of Locus's keeper, and its verdict waits for them. A push to `main` starts each by itself when it changes one of the paths that workflow lists. Beside the two checks run `locus-arm64.yml` for Locus's image on arm64, `license-lint.yml`, `codeql.yml` for code scanning of the languages a change touches, `security.yml` for advisories, and `release-rehearsal.yml`, which makes a release and runs it. Started by hand, that one makes the desktop app too, by `desktop.yml`.
 
-After a merge, `full.yml` runs every suite of `suites.yml` on amd64, and those that have an arm64 half on arm64 too: its matrix names them. A red merge is taken back by a person, on a pull request like any other. A green one is what the try-out home runs next, where one is set up (`tryout.yml`). `fuzz.yml` runs once a week, and `layer-cache.yml` keeps the image builds' cache. `one-check.yml` runs what `scripts/github-check.sh` asks for, and nothing waits for it.
+After a merge, `full.yml` runs all suites of `suites.yml` on amd64, and those that have an arm64 half on arm64 too. A red merge is taken back by a person, on a pull request like any other. A green one is what the try-out home runs next, where one is set up (`tryout.yml`). `fuzz.yml` runs once a week, and `layer-cache.yml` keeps the image builds' cache. `one-check.yml` runs what `scripts/github-check.sh` asks for, and nothing waits for it.
 
 ## Generated files
 

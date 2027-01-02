@@ -9,6 +9,7 @@ use aqua_core::{Asks, MAX_RESULT_BYTES, Mark, NewMessage, links};
 use arca::{Lane, ScopedRead, StoreError, Tx as _, WriteTx};
 use prima::json::Document;
 use prima::op::Projected;
+use prima::piece::{NO_PIECE, of_bytes};
 use prima::task::BoxFuture;
 use prima::{Actor, Class, Reason, Refusal, ScopeId, ScopeSet, Seq, ThreadRef};
 use sanctum::{Admitted, CallKey, Event, Execution, Grant, Repeat, Source};
@@ -51,11 +52,6 @@ const NOT_BASE64: Refusal = Refusal::new(
     Reason::new("attachment_malformed"),
     "An attached file couldn't be read.",
 );
-const NO_PIECE: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("piece_invalid"),
-    "You can't read from there. Continue from the point the last piece gave.",
-);
 const NO_NOTE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("note_name_malformed"),
@@ -67,9 +63,6 @@ const NO_THREAD_NAMED: Refusal = Refusal::new(
     Reason::new("thread_unnamed"),
     "Say which thread's tiles you want.",
 );
-
-/// The most bytes of an attached file one answer has.
-const PIECE_BYTES: usize = 32 * 1024;
 
 fn sent(message: &MessageRow) -> MessageSendAnswer {
     MessageSendAnswer::Sent {
@@ -206,14 +199,12 @@ impl MessageHandlers for Aqua {
                 return Err(NO_PIECE);
             }
             let bytes = self.engine.blobs.read(&blob).await?;
-            let from = usize::try_from(from).map_err(|_| NO_PIECE)?;
-            let end = bytes.len().min(from + PIECE_BYTES);
-            let piece = bytes.get(from..end).ok_or(NO_PIECE)?;
+            let (piece, next) = of_bytes(&bytes, Some(from))?;
             Ok(MessageAttachmentAnswer::Piece {
                 base64: prima::b64::encode(piece),
                 media_type: file.media_type,
                 name: file.name,
-                next: (end < bytes.len()).then_some(end as u64),
+                next,
                 size: file.size,
             })
         })

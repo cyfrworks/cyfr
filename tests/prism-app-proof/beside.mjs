@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-import { OPEN_MS, theirs } from "../../web/prism/test/browser.mjs";
+import { OPEN_MS, theirs, within } from "../../web/prism/test/browser.mjs";
 import { GITHUB } from "../slice-proof/stack.mjs";
 import { APP } from "./app.mjs";
 import { machine } from "./machine.mjs";
@@ -87,7 +87,8 @@ function hands([command, ...args]) {
       return did;
     });
     done = comes.catch(() => {});
-    return noted(byHand(does), HAND_MS, comes);
+    // It gives up by itself, unless the system never answers it.
+    return noted(byHand(does), HAND_MS, within(comes, `an end of ${byHand(does)}`, 3 * HAND_MS));
   }
   return { hand, rests: () => child.stdin.end() };
 }

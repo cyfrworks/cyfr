@@ -63,7 +63,7 @@ begin 'a part of its own is tested by its own row, and what a merge or a home is
 [ "$(planned scripts/measure/hosting/hostd/main.go)" = "$every hostd scripts-test" ] || fail "hostd: $(cat "$S/out")"
 [ "$(planned tests/lib/home.mjs)" = "$every harness" ] || fail "the harness: $(cat "$S/out")"
 [ "$(planned scripts/stack-files)" = "$every scripts-test" ] || fail "the stack: $(cat "$S/out")"
-[ "$(planned scripts/ci/world-checks.sh)" = "$every scripts-test" ] || fail "what blocks a scan: $(cat "$S/out")"
+[ "$(planned scripts/ci/world-checks.sh)" = "format $every clippy tests scripts-test" ] || fail "what blocks a scan: $(cat "$S/out")"
 
 begin 'a file at the root, which a row names with no slash, selects that row'
 [ "$(planned docker-compose.yml)" = "$every scripts-test tailnet-guard" ] || fail "the stack's services: $(cat "$S/out")"

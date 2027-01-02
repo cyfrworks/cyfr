@@ -10,16 +10,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use compendium::{PATH_BYTES, SET_BYTES, SET_FILES};
 use prima::digest::Digest;
 use serde::Serialize;
 
-/// The most of a set, and of one pack in it.
-const SET_FILES: usize = 8_192;
-const SET_BYTES: u64 = 128 * 1024 * 1024;
+/// The most of one pack in a set.
 const PACK_FILES: usize = 2_048;
 const FILE_BYTES: u64 = 20_000_000;
 const NAME_BYTES: usize = 240;
-const PATH_BYTES: usize = 255;
 const MANIFEST: &str = ".cyfr-packs.json";
 
 const BLOCK: usize = 512;

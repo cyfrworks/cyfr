@@ -125,6 +125,10 @@
         "fresh": { "$ref": "#/$defs/Fresh" },
         "replay": { "enum": ["safe", "keyed", "never"] },
         "reduces_authority": { "enum": [true, false, "by_card", "by_arguments"], "default": false },
+        "gives_room": {
+          "description": "It deletes what its person keeps and takes no authority away: a home whose disk is nearly full takes it all the same, for as long as what is kept for taking authority away is untouched.",
+          "type": "boolean"
+        },
         "recorded": { "type": "boolean", "default": true },
         "resource": {
           "type": "object",
