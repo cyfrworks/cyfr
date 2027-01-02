@@ -131,6 +131,8 @@ pub(crate) const MAX_SIGNING_CHARS: usize = 16_384;
 pub(crate) const MAX_FACTS: usize = 32;
 const MAX_LABEL_CHARS: usize = 80;
 pub(crate) const MAX_VALUE_CHARS: usize = 512;
+/// Why a line that no card can show whole is refused.
+pub(crate) const LINE_NOT_SHOWN: Reason = Reason::new("line_not_shown");
 /// How many facts a card has beside those that say where a credential goes.
 const BESIDE_WHERE: usize = 8;
 
@@ -291,12 +293,12 @@ const NO_ANSWER: Refusal = Refusal::new(
 );
 pub(crate) const UNSHOWN: Refusal = Refusal::new(
     Class::InvalidArgument,
-    Reason::new("line_not_shown"),
+    LINE_NOT_SHOWN,
     "This can't be shown on a card, so it can't be allowed.",
 );
 const MORE_THAN_A_CARD: Refusal = Refusal::new(
     Class::InvalidArgument,
-    Reason::new("line_not_shown"),
+    LINE_NOT_SHOWN,
     "This is more than a card can show, so nobody was asked and nothing was done. Do less at once.",
 );
 

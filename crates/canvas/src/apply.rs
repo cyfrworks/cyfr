@@ -14,7 +14,7 @@ use prima::canvas::NodeId;
 use prima::{
     AthanorId, CardId, Class, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet, ThreadRef,
 };
-use sanctum::cards::{Checked as Asking, Fact, Line, LineKind};
+use sanctum::cards::{Checked as Asking, Fact, LINE_NOT_SHOWN, Line, LineKind, MAX_FACTS};
 use sanctum::{Admitted, Clearance, Execution, Repeat, Said, asking};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
@@ -41,15 +41,9 @@ const MAX_ASSET: u64 = 20_000_000;
 /// others wait.
 const COMPUTED_AT_ONCE: usize = 2;
 const COMPUTED_FOR_ONE: usize = 1;
-/// How many of what is newer are told, and how many facts a card has.
+/// How many of what is newer are told.
 const TOLD: usize = 64;
-const FACTS: usize = 32;
 
-const TOO_LARGE: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("asset_too_large"),
-    "A file on a canvas can have at most 20 MB.",
-);
 const FILE_CHANGED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("file_changed"),
@@ -618,7 +612,7 @@ fn asks(
     let LineKind::Aloud { widening } = &kind else {
         return Err(INTERNAL);
     };
-    if facts.len() > FACTS {
+    if facts.len() > MAX_FACTS {
         return Err(refusals::DISCLOSURE_TOO_LONG);
     }
     // Another audience is another question.
@@ -645,7 +639,7 @@ fn asks(
     };
     // Sanctum puts its own facts first, and what is left of the card did not
     // hold the rest.
-    Err(if why.reason.as_str() == "line_not_shown" {
+    Err(if why.reason == LINE_NOT_SHOWN {
         refusals::DISCLOSURE_TOO_LONG
     } else {
         why

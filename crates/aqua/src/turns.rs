@@ -2131,9 +2131,7 @@ impl<'x> Turns<'_, '_, 'x> {
             Checked::Allowed(_) => refused(NOT_CLEARED),
             // Sanctum's own facts stand first, and what is left of the card did
             // not hold the rest.
-            Checked::Refused(why) if why.reason.as_str() == "line_not_shown" => {
-                refused(DISCLOSURE_TOO_LONG)
-            }
+            Checked::Refused(why) if why.reason == LINE_NOT_SHOWN => refused(DISCLOSURE_TOO_LONG),
             Checked::Refused(why) => refused(why),
         })
     }
