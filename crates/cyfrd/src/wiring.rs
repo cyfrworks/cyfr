@@ -617,13 +617,12 @@ fn is_short((what, followed): (&str, Followed)) -> Option<String> {
 }
 
 impl Home {
-    /// Settles what the last opening left undone, each part after those it
-    /// asks. Nobody is let in before it ends.
+    /// Settles what the last opening left undone that nobody may meet: who is let
+    /// in, and the runs that went on. Nobody is let in before it ends. Builds and
+    /// turns are taken up again once it is open (`start`).
     pub(crate) async fn settle(&self) -> Result<(), Refusal> {
         self.sanctum.settle().await?;
-        self.compendium.settle().await?;
-        self.opus.settle().await?;
-        self.aqua.settle().await
+        self.opus.settle().await
     }
 
     /// Has every athanor follow the release the home opens with. Nobody is let

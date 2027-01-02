@@ -40,7 +40,6 @@ use std::sync::Arc;
 use ::canvas::Canvas;
 use arca::{Lane, Quota, Value};
 use opus::Opus;
-use prima::task::BoxFuture;
 use prima::{Class, Refusal};
 use sanctum::{Execution, Sanctum};
 use tokio::sync::watch;
@@ -108,14 +107,6 @@ impl Aqua {
             shipped: shipped.map(Arc::new),
             ..self
         }
-    }
-
-    /// Settles what the last opening left undone. It runs before the Gate
-    /// opens, and nothing of Aqua's is owed then: a turn the home was closed
-    /// on is its person's row, which is entered by the turn's own carrying
-    /// once the home is open (`start`).
-    pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
-        Box::pin(async { Ok(()) })
     }
 
     /// Starts what Aqua does by itself: its consumers, and the carrying on

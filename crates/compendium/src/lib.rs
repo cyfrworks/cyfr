@@ -48,7 +48,6 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{BlobRef, Blobs, Charge, Quota, StagedBlob, Store};
-use prima::task::BoxFuture;
 use prima::{AthanorId, Class, EntryRef, Reason, Refusal, RunId, ScopeId};
 use sanctum::{Admitted, OutwardHttp, Sanctum};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
@@ -383,13 +382,6 @@ impl Compendium {
     /// Loading the entries a release ships into an athanor.
     pub fn seed(&self) -> Seed {
         Seed::new(self.core.clone())
-    }
-
-    /// Settles what the last opening left undone. It runs before the Gate
-    /// opens. A build it was running is gone on with by `start`, since
-    /// whoever ordered it may have to be let in for that.
-    pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
-        Box::pin(async { Ok(()) })
     }
 
     /// Starts what Compendium does by itself: it gives each athanor what the
