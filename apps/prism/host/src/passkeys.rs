@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The system's own window for a passkey, where it gives this app those of the
-//! account pages' site: then no browser is opened for one.
+//! The system's own window for a passkey, one that there is or a new one, where it
+//! gives this app those of the account pages' site: then no browser is opened for it.
 //!
 //! What is asked is always drawn up here, by whoever asks, and never brought in
 //! from elsewhere: a passkey signs whatever it is given, and its person reads
@@ -26,6 +26,9 @@ pub struct Ask {
     pub challenge: Digest,
     /// The name of the one that is asked, or none where its person picks.
     pub by: Option<Vec<u8>>,
+    /// Whether one may sign that is on a phone or a tablet, by a code which the
+    /// system shows for it. Else the system has one at hand, or none.
+    pub elsewhere: bool,
 }
 
 /// What a passkey signed. Nothing of it is held to anything yet.
@@ -50,7 +53,28 @@ impl Given {
     }
 }
 
-/// Why none signed.
+/// A new passkey for an account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Make {
+    /// The host of the account pages, whose passkey it is to be.
+    pub site: String,
+    pub challenge: [u8; 32],
+    /// What the passkey keeps of whose it is.
+    pub user_id: [u8; 32],
+    /// What its person finds it by among theirs.
+    pub name: String,
+}
+
+/// The passkey that was made, as the system gave it. Nothing of it is held to
+/// anything yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Made {
+    pub credential_id: Vec<u8>,
+    pub attestation: Vec<u8>,
+    pub client_data: Vec<u8>,
+}
+
+/// Why none signed, or none was made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ungiven {
     /// Its person closed the window.
@@ -65,4 +89,7 @@ pub trait Passkeys: Send + Sync {
     /// Asks the person for it. Dropped before that is answered, the window is
     /// taken away.
     fn ask<'a>(&'a self, ask: &'a Ask) -> BoxFuture<'a, Result<Given, Ungiven>>;
+
+    /// Has the person make one, in the same way.
+    fn make<'a>(&'a self, make: &'a Make) -> BoxFuture<'a, Result<Made, Ungiven>>;
 }

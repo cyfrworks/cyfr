@@ -16,6 +16,7 @@
 //! |---|---|---|
 //! | `Pressed`: what the home has them sign | half a minute | whatever else they are at on that page, sent or not; a link to a home that comes; the page's own end; a lock, or sleep |
 //! | `Asked`: the system's window | the request's time | that is closed, or the page that it stands over goes (`asking.rs`); the browser, where they go on there or its page is open still and hands it over |
+//! | `Elsewhere`: that they say where their passkey is, which the system has none of | the request's time | whichever way they go; the page's own end |
 //! | `Opened`: the account's page | the request's time | no browser opened, or its window was closed; the system's window, where they press for that |
 //! | `Signed`: the log of the account it names | the request's time | |
 //! | `Seen`: that its person adds this computer | the request's time | the page's own end |
@@ -46,6 +47,7 @@ use prima::identity::sign_in::{LIFETIME_MS, PasskeyAnswer, Purpose, Request, fra
 use prima::identity::{Identifier, State};
 use prima::link::is_private_host;
 
+use super::asking::Window;
 use super::{Act, Enrolled, Homes};
 use crate::links::{AttemptId, Return};
 use crate::outside::{Millis, Now, Steady};
@@ -55,8 +57,10 @@ use crate::system::page::{Computer, LetsIn, Note, Page, Passkey};
 use crate::system::port::AccountFace;
 use crate::wire::Text;
 
-/// Where the account's pages take what a home has a person sign.
-const SIGN_PATH: &str = "/account/sign";
+/// Where the account's pages take what a home has a person sign, and where it goes along
+/// as they make another passkey by their recovery code.
+const SIGN: &str = "/account/sign#";
+const RECOVER: &str = "/account/recover#request=";
 
 /// The most requests whose answers are known for what was asked here.
 const MAX_CONFIRMED: usize = 16;
@@ -82,10 +86,19 @@ pub(super) struct Confirming {
 enum Waits {
     /// Its person pressed, and it is to say what they sign.
     Pressed { in_browser: bool },
-    /// The system asks for their passkey, in its own window.
-    Asked(Request),
-    /// The account's page is open for it, `instead` of what the system asks.
-    Opened { request: Request, instead: bool },
+    /// The system asks for their passkey, in its own window: for one that is
+    /// `elsewhere`, on their phone, or not.
+    Asked { request: Request, elsewhere: bool },
+    /// It had none to give to somebody who is not known here, and they say where theirs
+    /// is.
+    Elsewhere(Request),
+    /// The account's page is open for it `at` this address, `instead` of what the system
+    /// asks.
+    Opened {
+        request: Request,
+        at: Text,
+        instead: bool,
+    },
     /// It is signed, and the log of the account that it names is read, or will be
     /// again at `again`.
     Signed {
@@ -111,7 +124,8 @@ impl Waits {
     fn request(&self) -> Option<&Request> {
         match self {
             Self::Pressed { .. } => None,
-            Self::Asked(request)
+            Self::Asked { request, .. }
+            | Self::Elsewhere(request)
             | Self::Opened { request, .. }
             | Self::Signed { request, .. }
             | Self::Seen { request, .. }
@@ -125,7 +139,7 @@ impl Waits {
     fn says(&self) -> Option<Passkey> {
         match self {
             Self::Pressed { .. } => Some(Passkey::Pressed {}),
-            Self::Asked(_) | Self::Seen { .. } => None,
+            Self::Asked { .. } | Self::Elsewhere(_) | Self::Seen { .. } => None,
             Self::Opened { instead, .. } => Some(Passkey::Opened { instead: *instead }),
             Self::Signed { again, .. } => Some(Passkey::Signed {
                 held_up: again.is_some(),
@@ -136,12 +150,13 @@ impl Waits {
 }
 
 impl Confirming {
-    /// The request that the account's page is open for.
-    fn opened(&self) -> Option<&Request> {
+    /// The request that the account's page is open for, and where.
+    fn opened(&self) -> Option<(&Request, &Text)> {
         match &self.waits {
-            Waits::Opened { request, .. } => Some(request),
+            Waits::Opened { request, at, .. } => Some((request, at)),
             Waits::Pressed { .. }
-            | Waits::Asked(_)
+            | Waits::Asked { .. }
+            | Waits::Elsewhere(_)
             | Waits::Signed { .. }
             | Waits::Seen { .. }
             | Waits::Brought(_) => None,
@@ -178,11 +193,6 @@ impl Confirming {
 /// Whether `request` was made for this attempt of the app's own.
 fn is_of(request: &Request, attempt: &AttemptId) -> bool {
     matches!(&request.purpose, Purpose::LetIn { attempt: its, .. } if attempt.is(its))
-}
-
-/// The account's page for `request`, where the account's pages are at `pages`.
-fn page_of(pages: &str, request: &Request) -> String {
-    format!("{pages}{SIGN_PATH}#{}", fragment(&request.to_json()))
 }
 
 impl Enrolled {
@@ -328,7 +338,12 @@ impl Homes {
             acts,
         );
         match self.what_waits_at(home) {
-            Some((Waits::Asked(request) | Waits::Opened { request, .. }, until)) => {
+            Some((
+                Waits::Asked { request, .. }
+                | Waits::Elsewhere(request)
+                | Waits::Opened { request, .. },
+                until,
+            )) => {
                 self.has_them_sign(home, request, in_browser, until, now, acts);
             }
             // They have done their part.
@@ -404,23 +419,38 @@ impl Homes {
         acts: &mut Vec<Act>,
     ) {
         if in_browser || !self.sign_in.has_passkeys() {
-            return self.opens_page(home, request, false, until, now, acts);
+            return self.opens_page((home, SIGN), request, false, until, now, acts);
         }
+        self.has_system_ask(home, request, false, until, now, acts);
+    }
+
+    /// The system asks for their passkey over `request`, one that is `elsewhere` or not.
+    fn has_system_ask(
+        &mut self,
+        home: &Home,
+        request: Request,
+        elsewhere: bool,
+        until: Steady,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
         let ask = Ask {
             site: self.sign_in.directory().home().host().to_owned(),
             challenge: request.digest(),
             by: None,
+            elsewhere,
         };
         // What it is for stands there before it is asked.
-        self.waits_for(home, Waits::Asked(request), until, now, acts);
-        self.has_asked(ask, acts);
+        let waits = Waits::Asked { request, elsewhere };
+        self.waits_for(home, waits, until, now, acts);
+        self.has_asked(Window::Ask(ask), acts);
     }
 
     /// Opens the account's page with `request`, `instead` of what the system had no
-    /// passkey for.
+    /// passkey for: the one that is this `page` of the account's.
     fn opens_page(
         &mut self,
-        home: &Home,
+        (home, page): (&Home, &str),
         request: Request,
         instead: bool,
         until: Steady,
@@ -430,16 +460,61 @@ impl Homes {
         if self.asks.is_some() {
             self.has_unasked(acts);
         }
-        let address = page_of(self.sign_in.directory().home().as_str(), &request);
-        acts.push(Act::Open(Text(address)));
-        self.waits_for(home, Waits::Opened { request, instead }, until, now, acts);
+        let pages = self.sign_in.directory().home();
+        let carried = fragment(&request.to_json());
+        let at = Text(format!("{}{page}{carried}", pages.as_str()));
+        acts.push(Act::Open(at.clone()));
+        let waits = Waits::Opened {
+            request,
+            at,
+            instead,
+        };
+        self.waits_for(home, waits, until, now, acts);
+    }
+
+    // ----- Where their passkey is, which the system had none of.
+
+    /// The home that somebody gave whom this computer does not know, where they are to
+    /// say that.
+    fn asks_where(&self) -> Option<(Home, Request, Steady)> {
+        self.homes.iter().find_map(|it| {
+            let confirms = it.confirms.as_ref()?;
+            match &confirms.waits {
+                Waits::Elsewhere(request) => {
+                    Some((it.home.clone(), request.clone(), confirms.until))
+                }
+                _ => None,
+            }
+        })
+    }
+
+    pub(super) fn is_asked_where(&self) -> bool {
+        self.first_waits()
+            .any(|it| matches!(it, Waits::Elsewhere(_)))
+    }
+
+    /// On their phone: the system shows for that what to scan.
+    pub(super) fn signs_elsewhere(&mut self, now: Now, acts: &mut Vec<Act>) {
+        self.confirming_is_over(now, acts);
+        if let Some((home, request, until)) = self.asks_where() {
+            self.has_system_ask(&home, request, true, until, now, acts);
+        }
+    }
+
+    /// They lost it: their recovery code makes another in the browser, which answers the
+    /// same.
+    pub(super) fn recovers(&mut self, now: Now, acts: &mut Vec<Act>) {
+        self.confirming_is_over(now, acts);
+        if let Some((home, request, until)) = self.asks_where() {
+            self.opens_page((&home, RECOVER), request, false, until, now, acts);
+        }
     }
 
     /// The home that the system asks a passkey for, and what is asked.
     pub(super) fn asked(&self) -> Option<(&Enrolled, &Request)> {
         self.homes.iter().find_map(|it| match &it.confirms {
             Some(Confirming {
-                waits: Waits::Asked(request),
+                waits: Waits::Asked { request, .. },
                 ..
             }) => Some((it, request)),
             _ => None,
@@ -476,18 +551,25 @@ impl Homes {
         acts: &mut Vec<Act>,
     ) {
         self.confirming_is_over(now, acts);
-        let Some((Waits::Asked(request), until)) = self.what_waits_at(home) else {
+        let waits = self.what_waits_at(home);
+        let Some((Waits::Asked { request, elsewhere }, until)) = waits else {
             return;
         };
+        let is_known = self.is_signed_in();
         let came = match came {
             Ok(given) => match given.answers(request.challenge) {
                 Some(answer) => return self.signed_for(answer, false, now, acts),
                 // It names no account of CYFR's.
                 None => Some(Passkey::OtherAccount {}),
             },
-            Err(Ungiven::Closed) => None,
-            Err(Ungiven::Nothing) => {
-                return self.opens_page(home, request, true, until, now, acts);
+            Err(Ungiven::Closed) if !elsewhere => None,
+            Err(Ungiven::Nothing) if is_known => {
+                return self.opens_page((home, SIGN), request, true, until, now, acts);
+            }
+            // Or they are back where they pressed for it.
+            Err(Ungiven::Closed | Ungiven::Nothing) => {
+                let waits = Waits::Elsewhere(request);
+                return self.waits_for(home, waits, until, now, acts);
             }
         };
         self.ends_waiting(|it, _| it == home, came, now, acts);
@@ -510,7 +592,7 @@ impl Homes {
         let in_time = confirms.filter(|it| !it.is_over(now));
         in_time
             .filter_map(Confirming::opened)
-            .any(|request| match back {
+            .any(|(request, _)| match back {
                 Return::LetIn(answer) => answer.is_to(request),
                 Return::None { attempt } => is_of(request, attempt),
                 Return::Done(_) | Return::Grant { .. } => false,
@@ -530,7 +612,7 @@ impl Homes {
         let found = self.homes.iter().find_map(|it| {
             let confirms = it.confirms.as_ref()?;
             let request = confirms.waits.request().filter(|it| answer.is_to(it))?;
-            let is_open = matches!(confirms.waits, Waits::Asked(_) | Waits::Opened { .. });
+            let is_open = matches!(confirms.waits, Waits::Asked { .. } | Waits::Opened { .. });
             let asked = (it.home.clone(), request.clone(), confirms.until);
             Some(is_open.then_some(asked))
         });
@@ -745,7 +827,7 @@ impl Homes {
         acts: &mut Vec<Act>,
     ) -> bool {
         self.confirming_is_over(now, acts);
-        let is_its = |_: &Home, it: &Confirming| it.opened().is_some_and(|it| is_of(it, attempt));
+        let is_its = |_: &Home, it: &Confirming| it.opened().is_some_and(|it| is_of(it.0, attempt));
         self.ends_waiting(is_its, Some(Passkey::Over {}), now, acts)
     }
 
@@ -758,10 +840,7 @@ impl Homes {
         now: Now,
         acts: &mut Vec<Act>,
     ) {
-        let pages = self.sign_in.directory().home().as_str().to_owned();
-        let is_its = |_: &Home, it: &Confirming| {
-            it.opened().is_some_and(|it| page_of(&pages, it) == address)
-        };
+        let is_its = |_: &Home, it: &Confirming| it.opened().is_some_and(|it| it.1.0 == address);
         self.ends_waiting(is_its, came, now, acts);
     }
 }

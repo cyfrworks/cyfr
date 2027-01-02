@@ -15,9 +15,10 @@ use crate::by_link::ByLink;
 use crate::kept::{Kept, Unread, Written};
 use crate::keys::{Holder as _, HolderError, Presence as _};
 use crate::links::{AttemptId, SCHEME};
+use crate::making::Question;
 use crate::oauth::Handed;
 use crate::outside::{Clock as _, Millis};
-use crate::passkeys::Ungiven;
+use crate::passkeys::{Make, Ungiven};
 use crate::routes::Route;
 use crate::signin::{ATTEMPT_MS, Attempt, Called, Directory};
 use crate::system::GUARD_MS;
@@ -29,6 +30,7 @@ use crate::testkit::{
 };
 use crate::transport::{Socket, Unmet};
 use crate::whose::Met;
+use crate::wire::Private;
 use crate::wire::Text;
 
 const ACT: &str = "act_01a09fee-045b-770b-b745-a62792bb8800";
@@ -102,6 +104,13 @@ struct App {
     pages: Vec<String>,
     through: Vec<(String, ByLink)>,
     /// What passkey the system was asked for last.
+    /// What the system was to make last, and the page that stood there then.
+    to_make: Option<Make>,
+    making_over: Json,
+    /// What the account service is asked, as an account is made here.
+    questions: VecDeque<(u64, Question)>,
+    /// What is to be on the clipboard and nowhere else.
+    secret: Option<(u64, Private)>,
     asked: Option<Ask>,
     /// The page that stood there as it was.
     asked_over: Json,
@@ -203,6 +212,10 @@ impl App {
             gone: Vec::new(),
             pages: Vec::new(),
             through: Vec::new(),
+            to_make: None,
+            making_over: Json::Null,
+            questions: VecDeque::new(),
+            secret: None,
             asked: None,
             asked_over: Json::Null,
             leads: None,
@@ -465,6 +478,19 @@ impl App {
                     "ask".to_owned()
                 }
                 Act::Unask => "unask".to_owned(),
+                Act::Make(make) => {
+                    self.making_over = self.shown["page"].clone();
+                    self.to_make = Some(make);
+                    "make".to_owned()
+                }
+                Act::Asks { number, question } => {
+                    self.questions.push_back((number, question));
+                    continue;
+                }
+                Act::CopySecret { page, text } => {
+                    self.secret = Some((page, text));
+                    "copy a secret".to_owned()
+                }
                 Act::Visit(home) => format!("visit {}", home.host()),
                 Act::Guide => "guide".to_owned(),
                 Act::Licences => "licences".to_owned(),

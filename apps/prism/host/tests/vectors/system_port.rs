@@ -9,6 +9,7 @@ use std::sync::Arc;
 use prima::identity::grammar::Home;
 use prima::testkit::{Vectors, cases, integer, own_vectors, text};
 use prima::{CardId, GateRejection, b64};
+use prism_host::Private;
 use prism_host::Raw;
 use prism_host::commands::Command;
 use prism_host::keys::{CardFace, Presence as _, PresenceError};
@@ -20,8 +21,8 @@ use prism_host::system::card::{AnsweredOn, Card, On, Verdict};
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
 use prism_host::system::page::{
     Computer, Fact, Going, HomeRow, HomesAct, Leaving, Left, LetsIn, MAX_ADDRESS_CHARS, MAX_LISTED,
-    MAX_NAME_CHARS, Note, Notice, Over, Page, Passkey, Seen, SignInAct, SignInPage, Submit,
-    UpdatePage,
+    MAX_NAME_CHARS, MakingAct, MakingPage, MakingStep, Note, Notice, Over, Page, Passkey, Reserved,
+    Seen, SignInAct, SignInPage, Signs, Submit, TermsFace, Trouble, Unfinished, Unmade, UpdatePage,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 use prism_host::system::{Act, Asked, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES, Waits};
@@ -146,6 +147,96 @@ fn note(json: &Json) -> Note {
     }
 }
 
+/// The one of `all` that is written as `json`.
+fn named<T: serde::Serialize>(json: &Json, all: impl IntoIterator<Item = T>) -> T {
+    let mut all = all.into_iter();
+    let it = all.find(|it| serde_json::to_value(it).unwrap() == *json);
+    it.unwrap_or_else(|| panic!("{json}"))
+}
+
+fn terms(json: &Json) -> Box<TermsFace> {
+    Box::new(TermsFace {
+        version: string(&json["version"]),
+        title: string(&json["title"]),
+        text: string(&json["text"]),
+    })
+}
+
+fn trouble(json: &Json) -> Trouble {
+    let (name, of) = json.as_object().unwrap().iter().next().unwrap();
+    match name.as_str() {
+        "unreached" => Trouble::Unreached {},
+        "too_often" => Trouble::TooOften {
+            until: of["until"].as_u64(),
+        },
+        "closed" => Trouble::Closed {},
+        "full" => Trouble::Full {},
+        "disk" => Trouble::Disk {},
+        other => panic!("{other}"),
+    }
+}
+
+fn making_step(json: &Json) -> MakingStep {
+    let name = || string(&json["name"]);
+    let trouble = json.get("trouble").map(trouble);
+    match text(&json["step"]) {
+        "name" => MakingStep::Name {
+            name: json.get("name").map(string),
+            terms: json.get("terms").map(terms),
+            trouble,
+        },
+        "passkey" => MakingStep::Passkey {
+            name: name(),
+            what: named(&json["what"], [Signs::New, Signs::Terms, Signs::Name]),
+        },
+        "code" => MakingStep::Code {
+            name: name(),
+            code: json.get("code").map(|it| Private::of(text(it))),
+            copied: json.get("copied").is_some(),
+        },
+        "saved" => MakingStep::Saved { name: name() },
+        "working" => MakingStep::Working {
+            name: name(),
+            trouble,
+        },
+        "another" => MakingStep::Another {
+            name: name(),
+            why: named(&json["why"], [Reserved::Taken, Reserved::Reserved]),
+        },
+        "terms" => MakingStep::Terms {
+            name: name(),
+            terms: terms(&json["terms"]),
+        },
+        "finish" => MakingStep::Finish {
+            name: name(),
+            touches: spelled(&json["touches"]),
+            why: json.get("why").map(|it| {
+                let all = [
+                    Unfinished::UnknownPasskey,
+                    Unfinished::NoPasskey,
+                    Unfinished::Unreached,
+                    Unfinished::TooOften,
+                ];
+                named(it, all)
+            }),
+        },
+        "failed" => MakingStep::Failed {
+            name: json.get("name").map(string),
+            why: named(
+                &json["why"],
+                [
+                    Unmade::NoKey,
+                    Unmade::NoWindow,
+                    Unmade::Unfit,
+                    Unmade::Clock,
+                    Unmade::Refused,
+                ],
+            ),
+        },
+        other => panic!("{other}"),
+    }
+}
+
 /// The page the host has, which is written as `json`.
 fn page_of(json: &Json) -> Page {
     match text(&json["page"]) {
@@ -196,7 +287,13 @@ fn page_of(json: &Json) -> Page {
                     code: string(&it["code"]),
                 })
             }),
+            elsewhere: json.get("elsewhere").is_some(),
+            named: json.get("named").is_some(),
         },
+        "making" => Page::Making(MakingPage {
+            accounts: string(&json["accounts"]),
+            step: making_step(json),
+        }),
         "update" => {
             let names = |name: &str| each(&json[name], string);
             let newer = string(&json["newer"]);
@@ -235,9 +332,11 @@ fn page_of(json: &Json) -> Page {
             "passkey" => SignInPage::Passkey {
                 accounts: string(&json["accounts"]),
             },
+            "elsewhere" => SignInPage::Elsewhere {
+                accounts: string(&json["accounts"]),
+            },
             "waiting" => SignInPage::Waiting {
                 accounts: string(&json["accounts"]),
-                instead: json.get("instead").is_some(),
             },
             "signing_in" => SignInPage::SigningIn {
                 accounts: string(&json["accounts"]),
@@ -386,6 +485,23 @@ fn submit_json(submit: &Submit) -> Json {
             HomesAct::SignOut => json!({"sign_out": {}}),
             HomesAct::SignIn => json!({"sign_in": {}}),
             HomesAct::AddComputer => json!({"add_computer": {}}),
+            HomesAct::Phone => json!({"phone": {}}),
+            HomesAct::New => json!({"new": {}}),
+            HomesAct::Lost => json!({"lost": {}}),
+        }}),
+        Submit::Making(act) => json!({"page": "making", "act": match act {
+            MakingAct::Make { name, terms } => json!({"make": {"name": name, "terms": terms}}),
+            MakingAct::Copy => json!({"copy": {}}),
+            MakingAct::Saved => json!({"saved": {}}),
+            MakingAct::Yes => json!({"yes": {}}),
+            MakingAct::Show => json!({"show": {}}),
+            MakingAct::Rename { name } => json!({"rename": {"name": name}}),
+            MakingAct::Accept { terms } => json!({"accept": {"terms": terms}}),
+            MakingAct::GoOn => json!({"go_on": {}}),
+            MakingAct::Another => json!({"another": {}}),
+            MakingAct::Again => json!({"again": {}}),
+            MakingAct::Browse => json!({"browse": {}}),
+            MakingAct::Cancel => json!({"cancel": {}}),
         }}),
         Submit::LetGo => json!({"page": "works", "act": {"let_go": {}}}),
         Submit::Leave { .. } => json!({"page": "unsent"}),
@@ -396,6 +512,9 @@ fn submit_json(submit: &Submit) -> Json {
             SignInAct::Start => json!({"start": {}}),
             SignInAct::Browse => json!({"browse": {}}),
             SignInAct::Remove => json!({"remove": {}}),
+            SignInAct::Phone => json!({"phone": {}}),
+            SignInAct::New => json!({"new": {}}),
+            SignInAct::Lost => json!({"lost": {}}),
             SignInAct::Cancel => json!({"cancel": {}}),
         }}),
     }
@@ -690,6 +809,10 @@ impl Desk {
                 Act::Call { asked, op, args } => {
                     self.asked = Some(asked);
                     json!({"call": {"op": op, "args": read_json(args.as_str())}})
+                }
+                Act::Looks { asked, name } => {
+                    self.asked = Some(asked);
+                    json!({"looks": name})
                 }
                 Act::Copy { asked, text } => {
                     self.asked = Some(asked);

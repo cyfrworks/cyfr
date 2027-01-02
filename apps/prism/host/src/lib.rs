@@ -29,6 +29,7 @@ pub mod kept;
 pub mod keys;
 pub mod links;
 pub mod lock;
+pub mod making;
 pub mod oauth;
 pub mod outside;
 pub mod passkeys;
@@ -50,4 +51,4 @@ pub mod whose;
 mod wire;
 
 pub use prima;
-pub use wire::{Raw, Text, Unfit, Wiped};
+pub use wire::{Private, Raw, Text, Unfit, Wiped};

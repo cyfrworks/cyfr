@@ -75,6 +75,11 @@ impl Identifier {
         Some(Self(Digest::from_bytes(decode_hex(digits)?)))
     }
 
+    /// Whose log `genesis` begins.
+    pub fn of(genesis: &Entry) -> Self {
+        Self(genesis.hash())
+    }
+
     /// The account a passkey's user handle names.
     pub fn from_user_id(text: &str) -> Option<Self> {
         let bytes = b64::decode_url(text)?.try_into().ok()?;
@@ -83,7 +88,11 @@ impl Identifier {
 
     /// A passkey's WebAuthn `user.id`: the hash's bytes, in base64url.
     pub fn user_id(&self) -> String {
-        b64::encode_url(self.0.as_bytes())
+        b64::encode_url(self.bytes())
+    }
+
+    pub fn bytes(&self) -> &[u8; 32] {
+        self.0.as_bytes()
     }
 
     fn read(value: &Value) -> Option<Self> {

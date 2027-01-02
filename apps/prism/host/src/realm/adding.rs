@@ -66,13 +66,14 @@ use crate::signin::ATTEMPT_MS;
 use crate::sync::{Older, State};
 use crate::system::page::{Going, HomeRow, MAX_NAME_CHARS, Note, Notice, Page, Passkey};
 use crate::way::{Astray, To, Way};
+use crate::wire::Text;
 
 /// A home that is gone to for the page of this number.
 pub(super) struct Adding {
     page: u64,
     at: At,
-    /// What the person gave, which is not written out here.
-    given: Digest,
+    /// What the person gave, which may be theirs alone.
+    given: Text,
     /// What the page says of the last try.
     told: Option<Note>,
     /// Whether it was given with an invitation.
@@ -224,8 +225,11 @@ impl Homes {
         if is_kept {
             acts.extend(self.says_what_it_has());
         }
-        // What became of a removal is said where they pressed for it.
+        // What became of a removal is said where they pressed for it, and so it is of an
+        // account that waits to be written down.
         let is_said = self.settles(now, &mut acts) || self.is_unkept_told;
+        let is_said = self.is_making_written() || is_said;
+        self.makes_what_is_written(now, &mut acts);
         let is_told = !is_said && !is_kept && !self.is_nothing_lost();
         if !is_kept && !is_told {
             return acts;
@@ -396,9 +400,9 @@ impl Homes {
         }
         let account = self.account_id();
         self.offered = None;
-        let given = Digest::of(pasted.trim().as_bytes());
+        let given = Text(pasted.trim().to_owned());
         if let Some(adding) = &mut self.adding
-            && (adding.page, adding.given, adding.over) == (page, given, false)
+            && (adding.page, &adding.given, adding.over) == (page, &given, false)
             && self.keys.is_unlocked()
         {
             // That home is gone to already: it is now, and is brought nothing
@@ -547,7 +551,7 @@ impl Homes {
     /// one here to which that leads, or to a new one.
     fn goes_to(
         &mut self,
-        (page, given): (u64, Digest),
+        (page, given): (u64, Text),
         sent: Sent,
         admission: Option<Admission>,
         now: Now,
@@ -690,6 +694,11 @@ impl Homes {
         };
         change(&mut kept);
         self.keeps(|it| it.put(kept), acts);
+    }
+
+    /// What somebody gave who is not signed in, as they say that they are new.
+    pub(super) fn given_first(&self) -> Option<Text> {
+        self.adding.as_ref().map(|it| it.given.clone())
     }
 
     /// Nothing is being added any more, and a home that was gone to for that, and
@@ -1068,6 +1077,8 @@ impl Homes {
             passkey: self.sign_in.has_passkeys(),
             confirms: self.lets_in(),
             computer: self.would_add(),
+            elsewhere: self.is_asked_where(),
+            named: self.is_named,
         }
     }
 

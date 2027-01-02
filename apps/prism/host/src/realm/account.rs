@@ -11,6 +11,7 @@
 use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 
+use super::asking::Window;
 use super::{Act, Calls, Homes, Opened};
 use crate::bridge::FormEnd;
 use crate::kept::{Kept, Owed, Unread};
@@ -43,7 +44,8 @@ fn page_of(
             left,
         },
         Step::Passkey => SignInPage::Passkey { accounts },
-        Step::Waiting { instead } => SignInPage::Waiting { accounts, instead },
+        Step::Elsewhere => SignInPage::Elsewhere { accounts },
+        Step::Waiting => SignInPage::Waiting { accounts },
         Step::SigningIn { is_held_up } => SignInPage::SigningIn {
             accounts,
             held_up: is_held_up,
@@ -120,6 +122,8 @@ impl Homes {
         self.tries_key(now, &mut acts);
         if self.is_signed_in() {
             self.comes_in(now, &mut acts);
+        } else {
+            self.goes_on_making(now, &mut acts);
         }
         self.ask_to_sign_in(now, &mut acts);
         // A grant is of the session that asked for it, and that ended with
@@ -239,6 +243,11 @@ impl Homes {
             Some(_) => Step::Failed(Failure::LockUnwatched),
             None => self.step.clone(),
         };
+        if step != Step::Failed(Failure::LockUnwatched)
+            && let Some(page) = self.making_page()
+        {
+            return page;
+        }
         let has = (self.kept.has_others(), self.offered.is_some());
         let passkey = self.sign_in.has_passkeys() && !self.asks_first();
         let of = (self.sign_in.accounts(), passkey);
@@ -261,6 +270,7 @@ impl Homes {
                     self.present_step(now, acts);
                 }
                 signin::Act::SignedIn(_) => {
+                    self.makes_no_more(acts);
                     self.step = Step::Start;
                     if let Some(page) = self.sign_in_page.take() {
                         self.close_page(page, FormEnd::Done, now, acts);
@@ -287,7 +297,7 @@ impl Homes {
                     );
                 }
                 signin::Act::Open(address) => acts.push(Act::Open(address)),
-                signin::Act::Ask(ask) => self.has_asked(ask, acts),
+                signin::Act::Ask(ask) => self.has_asked(Window::Ask(ask), acts),
                 signin::Act::Unask => self.has_unasked(acts),
                 signin::Act::Read(account) => acts.push(Act::Read(account)),
             }
@@ -303,7 +313,7 @@ impl Homes {
         }
     }
 
-    fn present_step(&mut self, now: Now, acts: &mut Vec<Act>) {
+    pub(super) fn present_step(&mut self, now: Now, acts: &mut Vec<Act>) {
         // What they pressed there last waits for the disk.
         if self.owes.is_unsettled() {
             return;
@@ -333,9 +343,9 @@ impl Homes {
             return self.asks_for_a_home(now, acts);
         }
         let begins = match act {
-            SignInAct::Start => true,
+            SignInAct::Start | SignInAct::Phone | SignInAct::Lost => true,
             SignInAct::Browse => !self.sign_in.is_under_way(),
-            SignInAct::Remove | SignInAct::Cancel => false,
+            SignInAct::New | SignInAct::Remove | SignInAct::Cancel => false,
         };
         if begins && !self.trial.is_over {
             // What is begun names the key of this device where it opens, and
@@ -354,9 +364,13 @@ impl Homes {
             _ if begins && self.keys.fault().is_some() => Vec::new(),
             SignInAct::Start => self.sign_in.start(&*self.draw, now.wall),
             SignInAct::Browse => self.sign_in.browse(&*self.draw, now.wall),
+            SignInAct::Phone => self.sign_in.start_elsewhere(&*self.draw, now.wall),
+            SignInAct::Lost => self.sign_in.recover(&*self.draw, now.wall),
             SignInAct::Remove => return self.removes(page, acts),
+            SignInAct::New => return self.makes_account(None, now, acts),
             SignInAct::Cancel => {
                 self.offered = None;
+                self.step = Step::Start;
                 self.sign_in.cancel()
             }
         };
@@ -504,6 +518,7 @@ impl Homes {
         let mut acts = Vec::new();
         self.signed(done, now, &mut acts);
         self.holds_to_the_log(account, directory, now, &mut acts);
+        self.making_read(account, directory, now, &mut acts);
         acts
     }
 

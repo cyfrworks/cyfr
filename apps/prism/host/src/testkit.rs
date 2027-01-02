@@ -31,7 +31,7 @@ use crate::keys::{
 use crate::links::AttemptId;
 use crate::lock::{DeviceState, Keys, LockWatch, WatchError};
 use crate::outside::{Clock, Draw, Millis, Now, Wall};
-use crate::passkeys::Given;
+use crate::passkeys::{Given, Made, Make};
 use crate::realm::Homes;
 use crate::routes::Route;
 use crate::signin::{Account, Attempt, SignIn};
@@ -595,16 +595,102 @@ pub fn directory() -> Address {
     Address::parse("https://account.example").expect("an address")
 }
 
+/// A passkey of somebody's, in whatever keeps theirs.
+pub struct FakePasskey {
+    key: p256::ecdsa::SigningKey,
+    id: [u8; 16],
+}
+
+impl FakePasskey {
+    /// The one of this number.
+    pub fn new(nth: u8) -> Self {
+        let key = p256::ecdsa::SigningKey::from_slice(&[nth; 32]).expect("a scalar");
+        // The name an authenticator has for it.
+        Self { key, id: [7; 16] }
+    }
+
+    pub fn id(&self) -> &[u8] {
+        &self.id
+    }
+
+    fn point(&self) -> [u8; 65] {
+        let point = self.key.verifying_key().to_sec1_point(false);
+        point.as_bytes().try_into().expect("an uncompressed point")
+    }
+
+    /// What a browser or a system says of what it was asked for at the account's pages.
+    fn said(what: &str, challenge: &Digest) -> String {
+        let asked = prima::b64::encode_url(challenge.as_bytes());
+        let origin = directory().home();
+        format!(
+            r#"{{"type":"{what}","challenge":"{asked}","origin":"{}","crossOrigin":false}}"#,
+            origin.as_str()
+        )
+    }
+
+    /// That its person is there and is who they are, with what else there `is`.
+    fn data(is: u8) -> Vec<u8> {
+        let site = Digest::of(directory().home().host().as_bytes());
+        let mut data = site.as_bytes().to_vec();
+        data.extend([0x05 | is, 0, 0, 0, 1]);
+        data
+    }
+
+    /// What it answers `challenge` with, at the account's pages.
+    fn asserts(&self, challenge: &Digest) -> Assertion {
+        use p256::ecdsa::signature::Signer as _;
+        let client_data = Self::said("webauthn.get", challenge);
+        let data = Self::data(0);
+        let of = Digest::of(client_data.as_bytes());
+        let message = [data.as_slice(), of.as_bytes()].concat();
+        let signature: p256::ecdsa::Signature = self.key.sign(&message);
+        Assertion {
+            authenticator_data: data,
+            client_data: client_data.into_bytes(),
+            signature: signature.to_der().as_bytes().to_vec(),
+        }
+    }
+
+    /// What a system that has it hands on of it, for the account of `user_id`.
+    pub fn gives(&self, user_id: &[u8; 32], challenge: &Digest) -> Given {
+        Given {
+            credential_id: self.id.to_vec(),
+            user_id: user_id.to_vec(),
+            assertion: self.asserts(challenge),
+        }
+    }
+
+    /// What a system hands on that has just made it.
+    pub fn made(&self, make: &Make) -> Made {
+        let challenge = Digest::from_bytes(make.challenge);
+        let point = self.point();
+        // It has a key with it, of a maker that says nothing of itself.
+        let mut data = Self::data(0x40);
+        data.extend([0; 16]);
+        data.extend([0, 16]);
+        data.extend(self.id);
+        data.extend(b"\xa5\x01\x02\x03\x26\x20\x01\x21\x58\x20");
+        data.extend(&point[1..33]);
+        data.extend(b"\x22\x58\x20");
+        data.extend(&point[33..]);
+        let mut attestation = b"\xa3\x63fmt\x64none\x67attStmt\xa0\x68authData\x58".to_vec();
+        attestation.push(u8::try_from(data.len()).expect("it is short"));
+        attestation.extend(data);
+        Made {
+            credential_id: self.id.to_vec(),
+            attestation,
+            client_data: Self::said("webauthn.create", &challenge).into_bytes(),
+        }
+    }
+}
+
 /// An account's log, kept by its recovery key. It lists one passkey from the
 /// beginning.
 pub struct FakeLog {
     recovery: SigningKey,
-    passkey: p256::ecdsa::SigningKey,
+    passkey: FakePasskey,
     entries: Vec<Entry>,
 }
-
-/// The name an authenticator has for the passkey of a `FakeLog`.
-const CREDENTIAL: [u8; 16] = [7; 16];
 
 impl FakeLog {
     pub fn new(seed: u8) -> Self {
@@ -613,14 +699,14 @@ impl FakeLog {
         let directory = directory();
         let mut log = Self {
             recovery,
-            passkey: p256::ecdsa::SigningKey::from_slice(&[seed; 32]).expect("a scalar"),
+            passkey: FakePasskey::new(seed),
             entries: Vec::new(),
         };
         log.append(Change::Genesis {
             directory,
             recovery: vec![public],
         });
-        log.lists(log.point(), CREDENTIAL);
+        log.lists(log.passkey.point(), log.passkey.id);
         log
     }
 
@@ -649,8 +735,7 @@ impl FakeLog {
     }
 
     pub fn account(&self) -> Identifier {
-        let genesis = self.entries[0].hash().hex();
-        Identifier::parse(&format!("per_{genesis}")).expect("a genesis names its account")
+        Identifier::of(&self.entries[0])
     }
 
     /// The last entry's number and hash.
@@ -661,13 +746,12 @@ impl FakeLog {
 
     /// It lists one more passkey, the `nth`, which nobody here has.
     pub fn goes_on(&mut self, nth: u8) {
-        let other = p256::ecdsa::SigningKey::from_slice(&[nth; 32]).expect("a scalar");
-        self.lists(point_of(&other), [nth; 16]);
+        self.lists(FakePasskey::new(nth).point(), [nth; 16]);
     }
 
     /// The passkey that signs here comes off.
     pub fn loses_passkey(&mut self) {
-        let kid = Digest::of(&self.point());
+        let kid = Digest::of(&self.passkey.point());
         self.append(Change::RemoveKey { kid });
     }
 
@@ -675,48 +759,17 @@ impl FakeLog {
         self.entries.iter().map(Entry::to_json).collect()
     }
 
-    fn point(&self) -> [u8; 65] {
-        point_of(&self.passkey)
-    }
-
-    /// What the passkey answers `challenge` with, at the account's pages.
-    fn asserts(&self, challenge: &Digest) -> Assertion {
-        use p256::ecdsa::signature::Signer as _;
-        let home = directory().home();
-        let asked = prima::b64::encode_url(challenge.as_bytes());
-        let client_data = format!(
-            r#"{{"type":"webauthn.get","challenge":"{asked}","origin":"{}","crossOrigin":false}}"#,
-            home.as_str()
-        );
-        // Its person is there, and is who they are.
-        let mut data = Digest::of(home.host().as_bytes()).as_bytes().to_vec();
-        data.extend([0x05, 0, 0, 0, 1]);
-        let of = Digest::of(client_data.as_bytes());
-        let message = [data.as_slice(), of.as_bytes()].concat();
-        let signature: p256::ecdsa::Signature = self.passkey.sign(&message);
-        Assertion {
-            authenticator_data: data,
-            client_data: client_data.into_bytes(),
-            signature: signature.to_der().as_bytes().to_vec(),
-        }
-    }
-
     /// What a system that has the passkey hands on of it.
     pub fn gives(&self, challenge: &Digest) -> Given {
-        let user_id = prima::b64::decode_url(&self.account().user_id());
-        Given {
-            credential_id: CREDENTIAL.to_vec(),
-            user_id: user_id.expect("it is encoded"),
-            assertion: self.asserts(challenge),
-        }
+        self.passkey.gives(self.account().bytes(), challenge)
     }
 
     fn answers(&self, challenge: [u8; 32], asked: &Digest) -> PasskeyAnswer {
         PasskeyAnswer {
             challenge,
             identifier: self.account(),
-            credential_id: CREDENTIAL.to_vec(),
-            assertion: self.asserts(asked),
+            credential_id: self.passkey.id.to_vec(),
+            assertion: self.passkey.asserts(asked),
         }
     }
 
@@ -731,9 +784,4 @@ impl FakeLog {
     pub fn lets_in(&self, request: &Request) -> PasskeyAnswer {
         self.answers(request.challenge, &request.digest())
     }
-}
-
-fn point_of(passkey: &p256::ecdsa::SigningKey) -> [u8; 65] {
-    let point = passkey.verifying_key().to_sec1_point(false);
-    point.as_bytes().try_into().expect("an uncompressed point")
 }
