@@ -30,6 +30,8 @@ import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
 import { madeAqua, uses } from "../src/settings/aqua.ts";
+import { keySays } from "../src/first.ts";
+import { keyFor } from "../src/keyed.ts";
 import { standingsOf } from "../src/standings.ts";
 import { fitting, misfit } from "../src/settings/credentials.ts";
 import { BUILT_NOTHING } from "../src/reasons.ts";
@@ -863,12 +865,12 @@ test("what the page of decisions leaves out, and what a program is held to, is s
   assert.ok(form(made, OWN).textContent.includes("Its memory is limited, whatever it asks for."));
 });
 
-test("where there is a limit on what a person keeps, the page says what goes once they are over it", async () => {
-  for (const [caps, hidden] of [[{ athanor_bytes: 1000 }, false], [{}, true]] as const) {
+test("the page says what goes once somebody is over their storage limit, also before there is one", async () => {
+  for (const caps of [{ athanor_bytes: 1000 }, {}]) {
     const { ground: on } = await ground({ "settings.get": () => ({ settings: { caps, revision: 1 } }) });
     const made = await shown(settings(on, "home"));
-    const said = made.classed("quiet").find((line) => line.textContent === "When you keep more than your limit, your oldest finished runs are deleted to make room.") as Page;
-    assert.equal(said.hidden, hidden);
+    const said = made.classed("quiet").find((line) => line.textContent === "If someone is over their storage limit, CYFR deletes their oldest finished runs to make room.") as Page;
+    assert.equal(said.hidden, false);
   }
 });
 
@@ -3420,6 +3422,7 @@ test("a program that CYFR knows is added, installed and signed in to in one wind
       return one ? { crew: { crew: { ...one, offered: false, release: { revision: 1 } } } } : refusal("crew_member_not_found", "Nobody in your crew has that name.", "not_found");
     },
     "crew.set": ({ name, title, brain }: Json) => (crew.push(member(name, title, brain)), { set: { revision: 1 } }),
+    "crew.make_aqua": ({ name }: Json) => (name === crew[0]?.name ? { made: {} } : { changed: { is: crew[0]?.name } }),
   });
   await sets("Claude Code");
   assert.deepEqual([windowOn(made).open, windowOn(made).tagged("h2")[0]?.textContent], [true, "Set up Claude Code"]);
@@ -3463,7 +3466,7 @@ test("a program that CYFR knows is added, installed and signed in to in one wind
   // It is offered to the Aqua: whoever uses it is added to the crew, called as the program is, once it is seen that nobody is known by that name.
   assert.equal(windowOn(made).classed("window-asks")[0]?.tagged("p")[0]?.textContent, "Use Claude Code for your Aqua?");
   await press("Use it");
-  assert.deepEqual([kernel.asked("crew.inspect")[0], kernel.asked("crew.set"), kernel.asked("crew.make_aqua")], [{ name: "claude-code" }, [{ name: "claude-code", title: "Claude Code", seen: 0, text: "", brain: { program: { name: "claude-code" } } }], []]);
+  assert.deepEqual([kernel.asked("crew.inspect")[0], kernel.asked("crew.set"), kernel.asked("crew.make_aqua")], [{ name: "claude-code" }, [{ name: "claude-code", title: "Claude Code", seen: 0, text: "", brain: { program: { name: "claude-code" } } }], [{ name: "claude-code" }]]);
   // Who has the role by that press is said by name, in the words that Make Aqua has.
   // They were asked for no name, and are called as the program: where that is changed is said once, here.
   assert.equal(windowOn(made).classed("window-asks")[0]?.tagged("p")[0]?.textContent, "Claude Code is your Aqua from your next message. You can change that name under Settings → Your Aqua.");
@@ -3719,7 +3722,7 @@ async function aquaPage({ programs = [], is = {}, brain, crew = [], keys = [], o
       held.is ??= name;
       return { set: { revision: now.revision } };
     },
-    "crew.make_aqua": ({ name, was }: Json) => (was !== held.is ? { changed: { ...(held.is !== undefined && { is: held.is }) } } : ((held.is = name), { made: {} })),
+    "crew.make_aqua": ({ name, was }: Json) => (name === held.is ? { made: {} } : was !== held.is ? { changed: { ...(held.is !== undefined && { is: held.is }) } } : ((held.is = name), { made: {} })),
     "entry.inspect": ({ entry: of }: Json) => ({ entry: { ...(reads("entry.inspect", { entry: of }) as Json).entry, described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: of.endsWith("openai") ? "https://api.openai.com" : "https://openrouter.ai/api/v1" } } } } }),
     "vault.list": () => vault(held.keys)({}),
     "share.list": () => ({ shares: { more: false, yours: [], offered } }),
@@ -4079,10 +4082,10 @@ test("one press gives the role to another of the crew and back, what is next abo
   assert.equal(said(), "Tom Hagen is your Aqua from your next message.");
   assert.deepEqual([kernel.asked("crew.make_aqua").at(-1), ready(), marks()[0]], [{ name: "tom", was: "codex" }, "Ready", ["Tom Hagen", ["Aqua", "Ready"], []]]);
   // Another was made it in another window: nothing is done here, which is said, and the page shows who is.
-  held.is = "codex";
+  held.is = "old";
   rowOf(made, "Codex").button("Make Aqua").click();
   await turnsOf();
-  assert.deepEqual([kernel.asked("crew.make_aqua").at(-1), held.is, marks()[1]], [{ name: "codex", was: "tom" }, "codex", ["Codex", ["Aqua", "Needs sign-in"], ["Sign in"]]]);
+  assert.deepEqual([kernel.asked("crew.make_aqua").at(-1), held.is, marks()], [{ name: "codex", was: "tom" }, "old", [["Tom Hagen", ["Ready"], ["Make Aqua"]], ["Codex", ["Needs sign-in"], ["Sign in", "Make Aqua"]], ["Old", ["Aqua", "Retired", "Ready"], []]]]);
   assert.match(made.textContent, /Your Aqua was changed elsewhere just now, so nothing was done\./);
   view.end?.();
 });
@@ -4137,7 +4140,7 @@ test("a key that goes where a service is asked connects it, a shared one too, an
   assert.deepEqual([lent.ready(), first.textContent], ["Not set up", "OpenAI keyShared with you@bob shares it with youUse the key shared with you"]);
   first.button("Use the key shared with you").click();
   await turnsOf();
-  assert.deepEqual([lent.kernel.asked("crew.set"), lent.kernel.asked("crew.make_aqua")], [[{ name: "openai", title: "OpenAI", seen: 0, text: "", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } }], []]);
+  assert.deepEqual([lent.kernel.asked("crew.set"), lent.kernel.asked("crew.make_aqua")], [[{ name: "openai", title: "OpenAI", seen: 0, text: "", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } }], [{ name: "openai" }]]);
   assert.deepEqual([lent.ready(), lent.made.classed("steps")[0]?.hidden, lent.rows()], ["Ready", true, [["OpenAI", ["Aqua", "Shared with you"], "OpenAI · gpt-5.2", ["Change OpenAI’s avatar", "Change"]]]]);
   lent.view.end?.();
   // One that is shared for an address of its own is named in the first step, with who shares it and how it is used.
@@ -6184,6 +6187,28 @@ test("an answer that somebody else gave as the Aqua than the page takes for it h
   view.end?.();
 });
 
+test("a key that several people share names none of them, and whoever is added beside an Aqua of another screen is not said to be it", async () => {
+  const [ADA, BOB] = [fixtureId("usr", 1), fixtureId("usr", 2)];
+  const offer = (n: number, owner: string, hosts = ["api.openai.com"]) => ({ share: fixtureId("shr", n), name: "OpenAI", kind: "api_key", hosts, owner });
+  const found = async (offered: Json[]) => {
+    const kernel = new FakeKernel({ "vault.list": { entries: { entries: [], more: false } }, "share.list": { shares: { yours: [], offered, more: false } } });
+    const has = await keyFor({ kernel: kernel.as });
+    return has && keySays(has, (person) => (person === ADA ? "@ada" : "@bob"));
+  };
+  // One person alone shares one that fits: it is theirs. Of two the home chooses, and no page says whose it takes.
+  assert.equal(await found([offer(1, ADA)]), "@ada shares a key for OpenAI with you. Use it, and your Aqua can reply.");
+  assert.equal(await found([offer(1, ADA), offer(2, ADA)]), "@ada shares a key for OpenAI with you. Use it, and your Aqua can reply.");
+  assert.equal(await found([offer(1, ADA), offer(2, BOB)]), "A key for OpenAI is shared with you. Use it, and your Aqua can reply.");
+  // Nobody was the Aqua as the crew was read, and another screen added one before this one: the new member has no role, and nothing says they have.
+  const kernel = new FakeKernel({
+    "crew.list": { crew: { aqua: { text: "", tools: [], revision: 1, shipped: true }, members: [] } },
+    "crew.inspect": refusal("crew_member_not_found", "Nobody in your crew has that name.", "not_found"),
+    "crew.set": { set: { revision: 1 } },
+    "crew.make_aqua": { changed: { is: "ada" } },
+  });
+  assert.deepEqual([await uses({ kernel: kernel.as }, { model: { reagent: "r:local.openai", model: "gpt-5.2" } } as never, "OpenAI"), kernel.asked("crew.make_aqua")], [false, [{ name: "openai" }]]);
+});
+
 test("whoever uses a program or a key is found by that alone: the Aqua stays, the first of the crew who does is made it as they are, and only where nobody does is one added", async () => {
   const one = (name: string, title: string, brain: Json, more: Json = {}) => member(name, title, brain, more);
   const [CLAUDE, CODEX] = [{ program: { name: "claude-code" } }, { program: { name: "openai-codex" } }];
@@ -6213,7 +6238,7 @@ test("whoever uses a program or a key is found by that alone: the Aqua stays, th
   assert.deepEqual((await press([tom, ada], "tom", { model: { reagent: "r:local.openrouter", model: "x" } }, "OpenRouter")).slice(0, 2), [{ title: "OpenRouter", isNew: true, hasOwn: false, isAdded: true }, [["openrouter", "OpenRouter"]]]);
   // Whoever is retired uses nothing, and only where nobody else does is one added: the first of all has the role by that.
   assert.deepEqual(await press([tom, one("luca", "Luca", CODEX, { retired: true })], "tom", CODEX, "OpenAI Codex"), [{ title: "OpenAI Codex", isNew: true, hasOwn: false, isAdded: true }, [["openai-codex", "OpenAI Codex"]], [{ name: "openai-codex", was: "tom" }]]);
-  assert.deepEqual(await press([], undefined, CODEX, "OpenAI Codex"), [{ title: "OpenAI Codex", isNew: true, hasOwn: false, isAdded: true }, [["openai-codex", "OpenAI Codex"]], []]);
+  assert.deepEqual(await press([], undefined, CODEX, "OpenAI Codex"), [{ title: "OpenAI Codex", isNew: true, hasOwn: false, isAdded: true }, [["openai-codex", "OpenAI Codex"]], [{ name: "openai-codex" }]]);
   // Whoever is found has a name of their person's choosing, and may have instructions of their own: what is said after the press goes by both.
   const own = one("luca", "Luca", CODEX, { text: "You write code." });
   const [given] = await press([tom, own], "tom", CODEX, "OpenAI Codex");

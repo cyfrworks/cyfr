@@ -49,6 +49,7 @@ function crewOf(brain?: Json, others: { name: string; title: string }[] = []): R
       return one ? { crew: { crew: { ...one, offered: false, release: { revision: 1 } } } } : refused("crew_member_not_found");
     },
     "crew.set": ({ name, title, brain }: Json) => (members.push(one(name, title, brain)), { set: { revision: 1 } }),
+    "crew.make_aqua": ({ name }: Json) => (name === members[0]?.name ? { made: {} } : { changed: { is: members[0]?.name } }),
   };
 }
 
@@ -780,8 +781,8 @@ test("whoever was given a key that goes to a service has their Aqua use it in on
   await at.press("Use the key shared with you");
   await at.turns();
   assert.deepEqual(at.asked("crew.set"), [{ name: "openai", title: "OpenAI", seen: 0, text: "", brain: OPENAI }]);
-  // They are the first of the crew, and so its Aqua: nothing more is asked for that.
-  assert.deepEqual([at.asked("crew.make_aqua"), says(), acts()], [[], "Your Aqua is ready. Write below.", ["Open Your Aqua"]]);
+  // They are the first of the crew, and so its Aqua: the home is asked to say so, since another screen may have added somebody first.
+  assert.deepEqual([at.asked("crew.make_aqua"), says(), acts()], [[{ name: "openai" }], "Your Aqua is ready. Write below.", ["Open Your Aqua"]]);
   // The line they write into names who answers from that press on, with no page opened or loaded anew.
   assert.equal(at.body.classed("composer")[0]?.tagged("textarea")[0]?.getAttribute("placeholder"), "Say something to OpenAI");
   // A key that goes to no service is none that one press uses: they are told where one for a model is set up, and whoever shares one is asked for none.

@@ -11,7 +11,7 @@ import { button, comesBack, el, focuses } from "../dom.ts";
 import type { Brain } from "../gen/crew.ts";
 import type { Program } from "../gen/program.ts";
 import type { Offered } from "../gen/share.ts";
-import { type Keyed, astray, goesThere, keyedAs, keysOf, usedBy } from "../keyed.ts";
+import { type Keyed, astray, goesThere, keyedAs, keysOf, sharedBy, usedBy } from "../keyed.ts";
 import { addable, isAquas, need, titleOf } from "../known.ts";
 import { type Ground, type Page, fills, inRow, isAt, metadata, onceFree, pill, row, turns } from "../parts.ts";
 import { setups } from "../setup.ts";
@@ -45,7 +45,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
   let apart: Offered[] = [];
   /** Whether a key of the person's own, or one that is shared with them, goes where each service is asked. */
   let has: { own: Set<Service>; lent: Set<Service> } = { own: new Set(), lent: new Set() };
-  /** Who shares the key that goes to each service, where one is shared. */
+  /** Who shares the key that goes to each service, where one person alone shares one. */
   let sharers = new Map<Service, string>();
   /** Of each service that a key of the person's own seems to be meant for, and that none goes to: what there is instead. */
   let instead = new Map<Service, string>();
@@ -122,8 +122,9 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
     const by = lent && sharers.get(lent);
     shared.replaceChildren(...(lent ? [row(`${lent.title} key`, metadata(pill("Shared with you", "good"), by === undefined ? false : `${people.name(by) ?? "Somebody"} shares it with you`), button("Use the key shared with you", async () => {
       const given = await page.does(() => uses(ground, { model: { reagent: lent.reagent, model: lent.model } }, lent.title));
-      if (!given) return;
-      if (given.isNew) page.feedback(madeAqua(given.title, given));
+      if (given === undefined) return;
+      // Where the role went to another meanwhile, the crew is read as it is now, which shows who has it.
+      if (given && given.isNew) page.feedback(madeAqua(given.title, given));
       changed();
       await reads();
     }, { class: "primary" }))] : []));
@@ -307,7 +308,10 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
       const goes = (held: Parameters<typeof goesThere>[0]) => new Set(SERVICES.filter(({ host }) => goesThere(held, host)));
       has = { own: goes(keys.is.own), lent: goes(keys.is.offered) };
       apart = keys.is.offered.filter((key) => !SERVICES.some(({ host }) => goesThere([key], host)));
-      sharers = new Map(SERVICES.flatMap((service) => keys.is.offered.filter((key) => goesThere([key], service.host)).slice(0, 1).map(({ owner }) => [service, owner] as const)));
+      sharers = new Map(SERVICES.flatMap((service) => {
+        const by = sharedBy(keys.is.offered, service)?.by;
+        return by === undefined ? [] : [[service, by] as const];
+      }));
       const { own } = keys.is;
       instead = new Map(SERVICES.flatMap((service) => {
         const all = astray(service, own).map(({ name, hosts }) => `Your key ${quoted(name)} is for ${hosts.join(" and ")}, not ${service.host}.`);

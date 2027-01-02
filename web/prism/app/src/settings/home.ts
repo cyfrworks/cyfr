@@ -46,8 +46,8 @@ function bytesOf(typed: string): number {
 
 /** What a CYFR holds everyone to, which its home tells and lets change only whoever administers it. */
 function limits({ kernel }: Ground, page: Page): HTMLElement {
-  // Said only where there is a limit to be over.
-  const over = el("p", { class: "quiet", hidden: "" }, "When you keep more than your limit, your oldest finished runs are deleted to make room.");
+  // Said whether or not there is a limit: whoever sets the first one reads what it does before they do.
+  const over = el("p", { class: "quiet" }, "If someone is over their storage limit, CYFR deletes their oldest finished runs to make room.");
   const loading = el("p", { class: "loading", role: "status" }, "Loading limits…");
   const caps = el("div", {}, loading);
   const names = { athanor_bytes: "Storage for each person, in GB", pairs_per_person: "One-to-one threads for each person", seats_per_thread: "People in one shared thread", shared_threads_made: "Shared threads each person may start" };
@@ -56,7 +56,6 @@ function limits({ kernel }: Ground, page: Page): HTMLElement {
     if (!answer) return;
     const { caps: held, revision } = answer.settings;
     const { athanor_bytes: most } = held;
-    over.hidden = most === undefined;
     const shown = { ...held, ...(most === undefined ? {} : { athanor_bytes: gigabytes(most) }) };
     const limits = Object.entries(names).map(([name, label]) => ({ name, label, value: shown[name as keyof typeof names] }));
     const digits = new Intl.NumberFormat(undefined, { maximumFractionDigits: DIGITS });

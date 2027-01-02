@@ -523,8 +523,8 @@ export interface Given {
 /**
  * Has whoever of the crew uses the program or the key of `brain` be the person's Aqua, in one press. Where the one who is
  * the Aqua uses it, nothing changes. Else the first of the crew who does is made the Aqua, as they are, with a model of
- * their own if they have one. Only where nobody does is one added, called `called`, who has the role by themselves where
- * they are the first. Resolves to who it is, or to `false` where the role went elsewhere meanwhile.
+ * their own if they have one. Only where nobody does is one added, called `called`, and given the role, which the first
+ * of a crew has by themselves. Resolves to who it is, or to `false` where the role went elsewhere meanwhile.
  */
 export async function uses({ kernel }: Pick<Ground, "kernel">, brain: Brain, called: string): Promise<Given | false> {
   const is = await gives(kernel, brain, called);
@@ -550,7 +550,8 @@ async function gives(kernel: Ground["kernel"], brain: Brain, called: string): Pr
   for (const taken = members.map(({ name }) => name); ; ) {
     const name = await freeName({ kernel }, called, taken);
     const answer = await kernel.call("crew.set", { name, title: called, seen: 0, text: "", brain });
-    if ("set" in answer) return (aqua.is === undefined || (await makes(name))) && { title: called, isNew: true, hasOwn: false, isAdded: true };
+    // The first of a crew has the role by being added, and the home says so where it is asked: another screen may have added somebody first, who has it then.
+    if ("set" in answer) return (await makes(name)) && { title: called, isNew: true, hasOwn: false, isAdded: true };
     if (taken.length > members.length + 8) return false;
     taken.push(name);
   }
