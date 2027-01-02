@@ -85,7 +85,7 @@ async fn a_full_canvas_is_drawn_on_and_read_whole() {
 async fn what_nobody_remembers_is_told_as_that() {
     let home = Home::new().await;
     let rows = |keys: &str| -> Json {
-        let keys = (0..100).map(|nth| json!({ "key": format!("{keys}{nth}") }));
+        let keys = (0..100).map(|nth| json!({ "key": format!("{keys}{nth}"), "cells": [] }));
         keys.collect()
     };
     let is = |keys: &str| json!({ "table": { "columns": [{ "key": "c" }], "rows": rows(keys) } });

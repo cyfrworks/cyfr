@@ -518,7 +518,7 @@ fn each_step_is_told_of_what_stands_there_by_then() {
         .hand(json!([note("a"), called("a", "Old"), note("g")]))
         .applied();
     let table = json!({ "add": { "node": "a", "name": "Prices", "is": { "table": { "columns": [{ "key": "c" }] } } } });
-    let rows = json!({ "set": { "node": "a", "to": { "table": { "rows": [{ "key": "p" }] } } } });
+    let rows = json!({ "set": { "node": "a", "to": { "table": { "rows": [{ "key": "p", "cells": ["2"] }] } } } });
     let to_front = |node: &str| json!({ "place": { "node": node, "at": { "after": "g" } } });
     let plain = json!({ "set": { "node": "a", "without": ["name"] } });
     let ops = json!([
@@ -531,7 +531,7 @@ fn each_step_is_told_of_what_stands_there_by_then() {
             r#"move a (note "New"): at: (after: "g")"#,
             r#"remove a (note "New")"#,
             r#"add a (table): columns: ((key: "c")), name: "Prices""#,
-            r#"change a (table "Prices"): rows: ((key: "p"))"#,
+            r#"change a (table "Prices"): rows: ((cells: ("2"), key: "p"))"#,
             r#"move a (table "Prices"): at: (after: "g")"#,
             r#"change a (table "Prices"): without: (name)"#,
             "remove a (table)",
@@ -553,12 +553,12 @@ fn what_falls_is_told_though_another_has_its_name() {
         ]))
         .applied();
     let falls = json!({ "set": { "node": "b", "without": ["params.p"] } });
-    let table = json!({ "add": { "node": "n4", "is": { "table": { "columns": [{ "key": "c" }], "rows": [{ "key": "z" }] } } } });
-    let rows = json!({ "set": { "node": "n4", "to": { "table": { "rows": [{ "key": "p" }] } } } });
+    let table = json!({ "add": { "node": "n4", "is": { "table": { "columns": [{ "key": "c" }], "rows": [{ "key": "z", "cells": ["1"] }] } } } });
+    let rows = json!({ "set": { "node": "n4", "to": { "table": { "rows": [{ "key": "p", "cells": ["2"] }] } } } });
     let told = [
         r#"change b (model): without: (params "p")"#,
-        r#"add n4 (table): columns: ((key: "c")), rows: ((key: "z"))"#,
-        r#"change n4 (table): rows: ((key: "p"))"#,
+        r#"add n4 (table): columns: ((key: "c")), rows: ((cells: ("1"), key: "z"))"#,
+        r#"change n4 (table): rows: ((cells: ("2"), key: "p"))"#,
         r#"also remove n4 (slider "Width")"#,
     ];
     let ops = json!([falls, table, rows]);
@@ -593,7 +593,7 @@ fn what_is_set_and_lost_again_is_told_as_lost() {
             { "bring": { "asset": "one", "file": "data/1.glb", "seen": 1 } },
             { "bring": { "asset": "two", "file": "data/2.glb", "seen": 1 } },
             note("a"), note("b"), note("c"), note("d"), align("a", "c"), scene("s"),
-            { "add": { "node": "t", "is": { "table": { "columns": [{ "key": "k" }], "rows": [{ "key": "r", "about": { "node": "c" } }] } } } },
+            { "add": { "node": "t", "is": { "table": { "columns": [{ "key": "k" }], "rows": [{ "key": "r", "cells": ["0"], "about": { "node": "c" } }] } } } },
             inside("s", json!({ "add": { "node": "m", "is": { "model": { "asset": "one" } } } })), hides(1),
         ]))
         .applied();

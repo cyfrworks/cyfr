@@ -442,7 +442,7 @@ fn no_change_is_longer_than_a_frame_holds() {
 fn a_batch_changes_no_more_than_the_home_waits_for() {
     let mut board = Board::default();
     let rows: Vec<Json> = (0..200)
-        .map(|nth| json!({ "key": format!("r{nth}") }))
+        .map(|nth| json!({ "key": format!("r{nth}"), "cells": [] }))
         .collect();
     for nth in 0..101 {
         let table = json!({ "columns": [{ "key": "c" }], "rows": rows });
@@ -473,7 +473,7 @@ fn remembers(board: &Board, node: &str) -> usize {
 
 fn table(node: &str, keys: &str, count: usize) -> Json {
     let rows: Vec<Json> = (0..count)
-        .map(|nth| json!({ "key": format!("{keys}{nth}") }))
+        .map(|nth| json!({ "key": format!("{keys}{nth}"), "cells": [] }))
         .collect();
     json!({ "add": { "node": node, "is": { "table": { "columns": [{ "key": "c" }], "rows": rows } } } })
 }
@@ -538,7 +538,7 @@ fn a_table_is_filled_anew_as_often_as_anyone_likes() {
     // Whoever read it on the first of them is told of a row that is there no
     // more, though nobody knows since when, and does nothing to it.
     let late = json!([{ "set": { "node": "t", "to": { "table": {
-        "rows": [{ "key": "day0_7" }] } } } }]);
+        "rows": [{ "key": "day0_7", "cells": [] }] } } } }]);
     let Came::Changed(newer) = board.aqua(first, late.clone()) else {
         panic!("it was written");
     };
@@ -688,7 +688,7 @@ fn a_node_with_any_number_of_marks_is_removed_and_put_back() {
     assert_eq!(board.timeless(), before);
     // Whoever read it before any of that is told, though nobody knows when.
     let late = json!([{ "set": { "node": "t", "to": { "table": {
-        "rows": [{ "key": "none7" }] } } } }]);
+        "rows": [{ "key": "none7", "cells": [] }] } } } }]);
     let Came::Changed(newer) = board.aqua(1, late) else {
         panic!("it was written");
     };

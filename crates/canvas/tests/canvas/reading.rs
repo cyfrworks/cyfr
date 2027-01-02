@@ -257,7 +257,7 @@ async fn an_answer_to_a_turn_says_what_it_was_worked_out_from() {
     writes(11, 1, json!([inside(note("first", "x"))])).await;
     writes(12, 2, json!([inside(note("last", "x"))])).await;
     writes(13, 3, json!([note("alone", "x")])).await;
-    let table = json!({ "add": { "node": "t", "is": { "table": { "columns": [{ "key": "c" }], "rows": [{ "key": "r", "about": { "node": "alone" } }] } } } });
+    let table = json!({ "add": { "node": "t", "is": { "table": { "columns": [{ "key": "c" }], "rows": [{ "key": "r", "cells": [], "about": { "node": "alone" } }] } } } });
     writes(14, 4, json!([table])).await;
     // One that somebody wrote over, and what it took is of it still.
     writes(15, 5, json!([text("alone", "y")])).await;
