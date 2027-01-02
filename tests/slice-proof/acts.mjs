@@ -54,11 +54,12 @@ export function person(page, kernel) {
     await page.call(kernel, shut);
   }
 
-  /** Has their Aqua use the key that goes to `service`, in one press on Today: that adds the first of their crew, who is their Aqua by that. */
+  /** Has their Aqua use the key that goes to `service`, in one press on Today: that adds the first of their crew, called as the service is, who is their Aqua by that. */
   async function usesKey(service) {
     await page.waitFor(APP, "what Today says of their key", welcomes, `You have a key for ${service}. Use it, and your Aqua can reply.`);
     await page.call(APP, click, ".first button", "Use your key");
     await page.waitFor(APP, "that their Aqua is ready", welcomes, "Your Aqua is ready. Write below.");
+    await page.waitFor(APP, "whom they write to by then", (name) => document.querySelector(".composer textarea").getAttribute("placeholder") === `Say something to ${name}`, service);
   }
 
   /** Asks to pair the chat app `app` with their bot `bot`, and with what it needs beside, each by its name. */
