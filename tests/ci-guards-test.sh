@@ -688,7 +688,7 @@ import os, subprocess, sys, tomllib, yaml
 root, workflows = sys.argv[1:]
 load = lambda *path: tomllib.load(open(os.path.join(*path), "rb"))
 packages = [load(root, member, "Cargo.toml")["package"]["name"] for member in load(root, "Cargo.toml")["workspace"]["members"]]
-SHARDS = ["first", "second"]
+SHARDS = ["first", "second", "third"]
 script = os.path.join(root, "scripts/ci/crate-shard.sh")
 listed = lambda shard: subprocess.run([script, "--list", shard], check=True, capture_output=True, text=True).stdout.split()
 apart = listed("apart")
@@ -734,7 +734,7 @@ shard_tree() {
   cp "$root/scripts/ci/crate-shard.sh" "$scratch/shards/scripts/ci/"
   cp "$root/.github/workflows/suites.yml" "$root/.github/workflows/fast-product.yml" "$scratch/shards/workflows/"
 }
-label="crate-shard.sh: each package of the workspace is tested on one machine of the two"
+label="crate-shard.sh: each package of the workspace is tested on one machine of the three"
 crate_shards "$root" "$root/.github/workflows" > "$scratch/out" 2> "$scratch/err"
 code=$?
 if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
@@ -746,13 +746,13 @@ while IFS='|' read -r kind file old new want; do
   code=$?
   if [ "$code" -eq 0 ] && grep -qxF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
 done <<'CASES'
-a package in no shard|scripts/ci/crate-shard.sh| emissary opus | emissary |the package opus is in 0 shards, not one
-a package in both|scripts/ci/crate-shard.sh| emissary opus | emissary opus cyfrd |the package cyfrd is in 2 shards, not one
+a package in no shard|scripts/ci/crate-shard.sh| opus prima | prima |the package opus is in 0 shards, not one
+a package in two|scripts/ci/crate-shard.sh| opus prima | opus prima cyfrd |the package cyfrd is in 2 shards, not one
 a package apart and in a shard|scripts/ci/crate-shard.sh|echo cyfr-runner|echo cyfr-runner opus|the package opus is in 2 shards, not one
-a name that is no package's|scripts/ci/crate-shard.sh| emissary opus | emissary opus planted |a shard holds planted, which is no package of the workspace
+a name that is no package's|scripts/ci/crate-shard.sh| opus prima | opus prima planted |a shard holds planted, which is no package of the workspace
 a new package that nobody placed|crates/prima/Cargo.toml|name = "prima"|name = "prima-two"|the package prima-two is in 0 shards, not one
-a suite of one shard|workflows/suites.yml|shard: [first, second]|shard: [first]|suites.yml workspace-tests runs on {'shard': ['first']}, not on each shard once
-a fast lane of one shard|workflows/fast-product.yml|shard: [first, second]|shard: [second]|fast-product.yml crates runs on {'shard': ['second']}, not on each shard once
+a suite of two shards|workflows/suites.yml|shard: [first, second, third]|shard: [first, second]|suites.yml workspace-tests runs on {'shard': ['first', 'second']}, not on each shard once
+a fast lane of one shard|workflows/fast-product.yml|shard: [first, second, third]|shard: [second]|fast-product.yml crates runs on {'shard': ['second']}, not on each shard once
 a suite of fewer packages|workflows/suites.yml|{{ matrix.shard }} --workspace --exclude cyfr-runner\n|{{ matrix.shard }} -p opus\n|suites.yml workspace-tests tests by ['scripts/ci/crate-shard.sh ${{ matrix.shard }} -p opus'], not by scripts/ci/crate-shard.sh ${{ matrix.shard }} --workspace --exclude cyfr-runner
 lints of all the crates together|workflows/suites.yml|--workspace --exclude cyfr-runner --all-targets|--workspace --all-targets|suites.yml workspace's step 'Lint every crate' builds what is apart beside the rest
 a main that builds all of them together|workflows/fast-product.yml|options='--workspace --exclude cyfr-runner'|options=--workspace|fast-product.yml crates's step 'Check which crates to build' builds what is apart beside the rest
@@ -765,9 +765,9 @@ shard_runs() { CARGO_PKG_NAME=$2 run "$root/scripts/ci/crate-shard.sh" --run "$1
 label="crate-shard.sh: a program of the shard runs, with its arguments and its own status"
 shard_runs first opus
 if [ "$code" -eq 7 ] && [ "$(cat "$scratch/out")" = 'ran an-argument' ]; then pass "$label"; else fail "$label"; fi
-label="crate-shard.sh: a program of the other shard does not, and is said to be the other's"
+label="crate-shard.sh: a program of another shard does not, and is said to be another's"
 shard_runs second opus
-if [ "$code" -eq 0 ] && [ "$(cat "$scratch/out")" = 'opus is of the other shard' ]; then pass "$label"; else fail "$label"; fi
+if [ "$code" -eq 0 ] && [ "$(cat "$scratch/out")" = 'opus is of another shard' ]; then pass "$label"; else fail "$label"; fi
 label="crate-shard.sh: a program of no shard is refused"
 shard_runs first planted
 check refused 'planted is in no shard'

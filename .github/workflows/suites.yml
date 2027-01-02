@@ -147,7 +147,7 @@ jobs:
       - name: Check that no crate builds for a release with its test doubles
         run: scripts/release-guards.sh
 
-  # Every crate's tests, on two machines (scripts/ci/crate-shard.sh).
+  # Every crate's tests, on three machines (scripts/ci/crate-shard.sh).
   workspace-tests:
     name: The whole workspace's tests (${{ matrix.shard }})
     if: contains(format(' {0} ', inputs.suites), ' workspace ')
@@ -156,7 +156,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [first, second]
+        shard: [first, second, third]
     env:
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
     steps:

@@ -178,7 +178,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [first, second]
+        shard: [first, second, third]
     env:
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
       CYFR_LINK_LOG: ${{ github.workspace }}/target/links.log
