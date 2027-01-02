@@ -38,7 +38,10 @@ export const SAYS = {
   named: (host) => `${host}, your CYFRs`,
   live: (host) => `Connected · ${host}`,
   locked: (host) => `Locked · ${host}`,
-  keyless: "Add an API key so your Aqua can reply",
+  keyless: "Connect a program you have a plan for, or an API key, so your Aqua can reply",
+  /** The first step of what shows whoever is new at a home around, and each step after it as far as the one of the home's name, which the app alone has. */
+  around: "This is your Aqua",
+  aroundSteps: ["Today and your threads", "Entries, Automation, Files", "This is the CYFR you are in."],
   carries: (name) => `Take ${name} off`,
   sent: (name) => `${name},`,
   // Cards, by what they ask, and what is said of one that was signed.
@@ -55,7 +58,7 @@ export const SAYS = {
   keepsRunning: "CYFR keeps running",
   keeps: "Keep running when the window is closed",
   quits: "Quit CYFR?",
-  newer: "Start the newer CYFR?",
+  newer: "Start the new version of CYFR?",
   // What its application says while the host asks something, and the host of a way back that leads to nothing.
   asks: "A card from this CYFR is open.",
   notFinished: "Account not connected",
@@ -78,6 +81,11 @@ export function pages(desk) {
     await presses("Add");
     await desk.sees(SAYS.live(host));
     await desk.sees(SAYS.keyless);
+  }
+  /** Leaves what shows them around, at whichever step of it they are. */
+  async function skips() {
+    await presses("Skip");
+    await until("the end of what shows them around", async () => !/^button: Skip$/m.test(await desk.shows()));
   }
   const app = {
     /** Signs in as the app asks it: where it knows an account, by the key that names that. */
@@ -113,6 +121,21 @@ export function pages(desk) {
       await desk.picture("all-homes");
       await presses("Close");
       await until("the list's end", async () => !(await desk.shows()).includes(SAYS.all));
+    },
+    /** Is shown around at a home they are new at, step by step as far as the one of the home's name, and leaves it there. */
+    async isShownAround() {
+      await desk.sees(SAYS.around);
+      for (const step of SAYS.aroundSteps) {
+        await presses("Next");
+        await desk.sees(step);
+      }
+      await desk.picture("shown-around");
+      await skips();
+    },
+    /** Leaves what shows them around, which stands beside the message box until they do. */
+    async leavesAround() {
+      await desk.sees(SAYS.around);
+      await skips();
     },
     /** Adds their first home, for which the app asks as they have none. */
     addsFirst: adds,
@@ -158,10 +181,10 @@ export function pages(desk) {
     },
     /** Sees that the thread before them is `title`. */
     isIn: (title) => until(`the thread ${title}`, async () => (await desk.shows()).split("\n").includes(`heading: ${title}`)),
-    /** Goes to today's. */
-    async goesToToday() {
-      await presses("Today");
-      await app.isIn("Today");
+    /** Goes to the thread `title`, by the list of them. */
+    async goesTo(title) {
+      await presses(title);
+      await app.isIn(title);
     },
 
     looksAtSettings: () => presses("Settings"),

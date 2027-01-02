@@ -99,6 +99,18 @@ enum Next {
     Turn(Does),
 }
 
+impl Next {
+    /// What a press comes to that has the host say `acts`, and `leads` to something.
+    fn led(by: By, acts: Vec<Act>, leads: bool) -> impl Iterator<Item = Self> {
+        windows::led(
+            Self::Turn(Box::new(windows::pressed)),
+            acts.into_iter().map(Self::from).collect(),
+            leads,
+            Self::Turn(Box::new(|turn| windows::brings(turn, by))),
+        )
+    }
+}
+
 impl From<Act> for Next {
     fn from(act: Act) -> Self {
         Self::Act(Box::new(act))
@@ -374,12 +386,7 @@ impl Shell {
             homes.attended(true);
             let (leads, acts) = then(homes, now);
             is_led = leads;
-            windows::led(
-                Next::Turn(Box::new(windows::pressed)),
-                acts.into_iter().map(Next::from).collect(),
-                leads,
-                Next::Turn(Box::new(|turn| windows::brings(turn, by))),
-            )
+            Next::led(by, acts, leads)
         });
         is_led
     }
@@ -427,7 +434,7 @@ impl Shell {
     pub(crate) fn quits(&self, by: By) -> bool {
         let goes_on = !prism_platform::session_ends();
         let mut is_kept = false;
-        self.pressed(by, |homes, now| {
+        let is_asked = self.pressed(by, |homes, now| {
             is_kept = goes_on && homes.is_unsent();
             let acts = if is_kept {
                 homes.quits(now)
@@ -440,7 +447,7 @@ impl Shell {
         if !is_kept {
             self.quit(0);
         }
-        is_kept
+        is_asked
     }
 
     /// The program ends: its person quit, or was told why there is no window.
@@ -662,15 +669,17 @@ impl Shell {
     }
 
     /// The person is about to close the window of `label`. Answers whether it
-    /// stays, and says first what goes with it.
+    /// stays, and says first what goes with it. What has it stay is before them by
+    /// that press, which may have come from a desktop's list of windows.
     pub(crate) fn leaves(&self, label: &str) -> bool {
         let made = held(&self.made).get(label).copied();
         let mut stays = false;
         if let Some(generation) = made {
-            self.with(|homes, now| {
+            self.comes(|homes, now| {
                 let told = homes.system_leaves(generation, now);
                 stays = told.is_some();
-                told.unwrap_or_default()
+                let leads = |acts| Next::led(By::Desktop(None), acts, true);
+                told.map(leads).into_iter().flatten()
             });
         }
         stays

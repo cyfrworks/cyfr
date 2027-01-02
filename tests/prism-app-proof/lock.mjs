@@ -53,12 +53,13 @@ export async function lock(desk, hosts, said) {
     said("the computer is locked: the question whether its person is there goes, the app leaves its home, and stays away");
     await desk.unlocks();
     const back = await isBack();
-    // What was asked for is asked again, and is done once it is signed.
+    // What was asked for is asked again, and is done once it is signed. The system's
+    // question and the card went with the lock, and the desktop may have given the
+    // keyboard to another program's window: what asks waits then until they come.
+    await desk.goesToApp?.();
     await desk.sees(SAYS.store);
     assert.doesNotMatch(await desk.shows(), new RegExp(`${KEPT}.* sent to`), "it is stored, and nobody signed");
     await desk.picture("unlocked");
-    // The system's question and the card went with the lock, and the desktop
-    // may have given the keyboard to another program's window.
     await app.comesTo(SAYS.store);
     await app.signs();
     await desk.isThere();

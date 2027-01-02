@@ -9,8 +9,9 @@
 # commands the product's own pass (the folder's, ~/.cyfr's where it is still
 # there, the volumes' and the profile's), and any other printed removal,
 # however written, a command twice, one missing, one printed of a folder that
-# is gone, or a profile of another shape fails. Exits 0 when every case is read
-# as it should be.
+# is gone, or a profile of another shape fails; and a text has none of some words
+# only where the program could have said each of them. Exits 0 when every case is
+# read as it should be.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=printed.sh
@@ -35,7 +36,7 @@ expect() {
 HOME_AT=http://localhost:4000
 TOKEN=$(printf '%064d' 7)
 OTHER=$(printf '%064d' 8)
-said() { printf '%s\n' "CYFR is running." "" "  Open on this computer: $HOME_AT/" "$@"; }
+said() { printf '%s\n' "CYFR is running." "" "$@" "" "Once CYFR is set up:" "  Open on this computer: $HOME_AT/"; }
 token_of() { said "$@" | setup_token "$HOME_AT"; }
 OPEN="Open $HOME_AT/setup#$TOKEN to set up its first administrator."
 expect "$TOKEN" "the link cyfr up gives" token_of "$OPEN"
@@ -44,6 +45,11 @@ expect "" "a link at another address" token_of "Open http://h-abcdefghijklmnop.l
 expect "" "a link in another sentence" token_of "The link is made, and it opens once CYFR runs: $HOME_AT/setup#$TOKEN"
 expect "" "two links" token_of "$OPEN" "Open $HOME_AT/setup#$OTHER to set up its first administrator."
 expect "" "the one link twice" token_of "$OPEN" "$OPEN"
+expect "$TOKEN" "the link, whatever comes before it" token_of "  Open on this computer: $HOME_AT/" "$OPEN"
+first() { said "$@" | link_first "$HOME_AT" && echo first; }
+expect first "the link before CYFR's address" first "$OPEN"
+expect "" "an address before the link" first "  Open on this computer: $HOME_AT/" "$OPEN"
+expect "" "an address and no link" first
 expect "" "a token cut short" token_of "Open $HOME_AT/setup#${TOKEN:1} to set up its first administrator."
 expect "" "a token too long" token_of "Open $HOME_AT/setup#0$TOKEN to set up its first administrator."
 
@@ -115,4 +121,21 @@ removals fail "no volumes' line" "$P" "$O" "$FOLDER" "$OWN" "$AA"
 removals fail "a profile .env names outside the product's shape" "../../home/proof" "$O" "$FOLDER" "$OWN" "$VOL" \
   "    sudo sh -c 'apparmor_parser -R /etc/apparmor.d/../../home/proof && rm /etc/apparmor.d/../../home/proof'"
 removals fail "an empty profile" "" "$O" "$FOLDER" "$OWN" "$VOL" "$AA"
+
+printf 'one\0CYFR is running.\0Join it? (yes/no)\0two' >"$dir/program"
+# none pass|fail NAME TEXT WORDS...: what says_none reads of TEXT for a program
+# that says "CYFR is running." and asks "Join it? (yes/no)".
+none() {
+  local want=$1 name=$2 got
+  printf '%s' "$3" >"$dir/text"
+  shift 3
+  if says_none "$dir/program" "$dir/text" "$@"; then got=pass; else got=fail; fi
+  if [ "$got" = "$want" ]; then echo "ok: $name ($got)"; else echo "FAIL: $name: read $got, want $want"; failed=1; fi
+}
+none pass "words the program has, and the text has not" "CYFR is stopped." "CYFR is running." "(yes/no)"
+none fail "the last of the words in the text" "Join it? (yes/no) [no]: " "CYFR is running." "(yes/no)"
+none fail "words the program says no more" "CYFR is stopped." "(yes/no)" "Shall it join?"
+none fail "a text that is empty" "" "(yes/no)"
+none fail "no words at all" "CYFR is stopped."
+if says_none "$dir/program" "$dir/no-text" "(yes/no)" 2>/dev/null; then echo "FAIL: a text that is not there: read pass"; failed=1; else echo "ok: a text that is not there (fail)"; fi
 exit "$failed"

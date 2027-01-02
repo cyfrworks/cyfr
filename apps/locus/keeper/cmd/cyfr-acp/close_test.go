@@ -68,10 +68,10 @@ func TestAStopBetweenListingRequestsLeavesTheHarnessForRemoval(t *testing.T) {
 		t.Fatalf("the listing could not make its session: %+v", why)
 	}
 	close(stop)
-	if _, err := o.selectEach(made.SessionID); !errors.Is(err, brainwire.ErrUnanswered) {
+	if _, err := o.selectEach(made.SessionID, time.Now().Add(time.Minute)); !errors.Is(err, brainwire.ErrUnanswered) {
 		t.Fatalf("a listing after its stop answered %v", err)
 	}
-	if !s.d.discard(o, made.SessionID, cwd) {
+	if !s.d.discard(o, made.SessionID) {
 		t.Fatal("the listing's harness could no longer remove its session")
 	}
 	s.end()
@@ -100,6 +100,44 @@ func TestACloseWhileGrokRemovesAListingsSession(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Nobody waits for what a listing leaves to be tidied up: it is answered once
+// the program named its models, and a second one and a start go on beside that.
+func TestAListingIsAnsweredBeforeItsSessionIsRemoved(t *testing.T) {
+	t.Setenv("FAKE_CLEAN_TAKES", "900ms")
+	s := startGrok(t, "")
+	s.expect("hello")
+	for _, id := range []string{"mdl_1", "mdl_2"} {
+		began := time.Now()
+		s.send(map[string]any{"t": "models", "id": id})
+		if e := s.expect("models"); len(e["models"].([]any)) != 2 {
+			t.Fatalf("the listing names both models: %v", e)
+		}
+		if took := time.Since(began); took >= 900*time.Millisecond {
+			t.Fatalf("the listing waited %v for its session to be removed", took)
+		}
+	}
+	waitForCloseFixture(t, func() bool { return len(fakeSessions(s.home)) == 0 })
+	endsWithinGrace(t, s)
+}
+
+// A program that opens no session in time is no reason to have a person wait:
+// the listing says so, and the session is removed all the same once it is there.
+func TestAListingEndsInTimeAndItsLateSessionIsRemoved(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(fakeEnv, "1")
+	t.Setenv("FAKE_OPENCODE", "1")
+	t.Setenv("FAKE_NEW_TAKES", "600ms")
+	s := startDriverWith(t, opencode, os.Getenv("HOME"), func(d *driver) { d.modelsWait = 300 * time.Millisecond })
+	s.expect("hello")
+	s.send(map[string]any{"t": "models", "id": "mdl_1"})
+	waitForCloseFixture(t, func() bool { return len(fakeSessions(s.home)) == 1 })
+	if e := s.expect("refused"); e["reason"] != "OpenCode did not list its models in time." || e["why"] != nil {
+		t.Fatalf("a listing past its time says so: %v", e)
+	}
+	waitForCloseFixture(t, func() bool { return len(fakeSessions(s.home)) == 0 })
+	endsWithinGrace(t, s)
 }
 
 func TestACloseWithAStatusAndATurnUsesOneDeadline(t *testing.T) {

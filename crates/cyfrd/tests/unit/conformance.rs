@@ -357,6 +357,17 @@ async fn every_example_is_read_or_refused_as_it_says() {
     );
 }
 
+/// An Aqua that nobody changed answers by each program CYFR ships: what it is
+/// offered, by all that is declared, is no more than any of them takes.
+#[test]
+fn what_an_aqua_is_offered_fits_every_program() {
+    for beside in [false, true] {
+        let tools = aqua::testkit::offered_to_programs(&catalog(), beside);
+        assert!(tools.len() > 20, "{}", tools.len());
+        assert_eq!(opus::testkit::programs::takes_not(&tools), [""; 0]);
+    }
+}
+
 #[test]
 fn what_runs_and_turns_alone_are_offered_is_asked_by_no_person() {
     let (callers, _) = callers();

@@ -38,7 +38,7 @@ const letInLink = (signed) => back(`let-in?answer=${fragment(signed)}`)
  */
 export const calledHome = (audience) => {
   const [, end] = BY_LINK.exec(audience) ?? []
-  return end ? `Private link …${end}` : audience
+  return end ? `${end}, by private link` : audience
 }
 
 /** The page for `request`, until the app has its answer. Throws `ends_too_late` for one that the app did not just open it with. */

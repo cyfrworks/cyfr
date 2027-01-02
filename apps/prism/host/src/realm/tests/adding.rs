@@ -106,14 +106,18 @@ impl App {
 
     /// A home ends its channel with the device, and says why.
     pub(super) fn hangs_up(&mut self, name: &str, why: Close) {
-        let at = self.homes.at(&origin(name)).unwrap();
+        self.hangs_up_at(&origin(name), why);
+    }
+
+    pub(super) fn hangs_up_at(&mut self, home: &Home, why: Close) {
+        let at = self.homes.at(home).unwrap();
         let socket = self.homes.homes[at].socket(Line::Device);
         let why = Closed {
             code: why.code(),
             reason: String::new(),
         };
         let now = self.now();
-        let acts = self.homes.closed(&origin(name), socket, Some(&why), now);
+        let acts = self.homes.closed(home, socket, Some(&why), now);
         self.done(acts);
     }
 
@@ -1512,10 +1516,10 @@ fn a_home_by_a_link_is_called_by_no_address() {
     app.done(acts);
     app.app(&host(1, "homes"));
     let offers = app.offers();
-    for told in ["CYFR (alice.example)", "* CYFR (private link …6mfp)"] {
+    for told in ["CYFR (alice.example)", "* CYFR (6mfp, by private link)"] {
         assert!(offers.iter().any(|it| it == told), "{offers:?}");
     }
-    assert_eq!(app.homes.title(), "CYFR (private link …6mfp) · CYFR");
+    assert_eq!(app.homes.title(), "CYFR (6mfp, by private link) · CYFR");
 }
 
 #[test]
@@ -1541,6 +1545,39 @@ fn a_link_that_leads_nowhere_says_why() {
         app.is_led(Err(came));
         assert_eq!(app.says_why(), format!("say \"{why}\""));
         assert!(app.through.is_empty() && app.keeps().is_empty());
+    }
+}
+
+/// A link is mended, and sent again while the app goes on trying the one before.
+/// Where that led is let go of, and no list has it as a home that came of it: by one
+/// that came, the page takes what was typed for done with.
+#[test]
+fn where_a_mistyped_link_led_is_in_no_list() {
+    for has_others in [true, false] {
+        let mut app = App::asks_to_add_by_a_link(Lets::In);
+        let carol = FakeHome::new(origin("carol"), app.holder.key());
+        app.doors.insert(CAROL.to_owned(), carol);
+        for home in [LINKED, CAROL] {
+            app.doors.get_mut(home).unwrap().is_away = true;
+        }
+        if !has_others {
+            let now = app.now();
+            for name in ["alice", "bob"] {
+                let acts = app.homes.remove(&origin(name), now);
+                app.done(acts);
+            }
+        }
+        for address in ["tcAbd", "tcAbe", "tcAbc"] {
+            app.adds(&LINK.replace("tcAbc", address));
+            app.is_led(Ok(()));
+            app.pass(1_000);
+            assert_eq!(app.came_of(), "unreached");
+        }
+        app.adds(CAROL);
+        assert_eq!(app.came_of(), "unreached");
+        app.stops();
+        let listed: Vec<_> = app.listed.iter().map(String::as_str).collect();
+        assert_eq!(listed, ["https://alice.example", "https://bob.example"]);
     }
 }
 

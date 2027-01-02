@@ -217,7 +217,7 @@ func (r *restorer) saySetAside() {
 	if r.aside == "" {
 		return
 	}
-	fmt.Fprintf(r.out, "The damaged database and the files beside it are in %s. Delete them once you no longer need them:\n  %s\n", r.asideSaid(), removal(r.asideSaid(), true))
+	fmt.Fprintf(r.out, "The damaged database and the files beside it are in %s. Delete them once you no longer need them:\n  %s\n", r.asideSaid(), removal(true, r.asideSaid()))
 }
 
 // startsAgain is what a person does after a restore that put nothing back.

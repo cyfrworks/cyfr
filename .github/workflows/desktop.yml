@@ -43,7 +43,9 @@ on:
         default: false
     # What signs it for macOS, and nothing else there is. GitHub looks each up
     # where it is read, so what the environment `signing` has is there for the
-    # jobs in it alone.
+    # jobs in it alone. Whoever calls this hands over every name all the same,
+    # also one that is empty where it calls: a name that is not handed over is
+    # empty in that environment too.
     secrets:
       APPLE_CERTIFICATE:
         required: true

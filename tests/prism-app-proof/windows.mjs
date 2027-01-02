@@ -121,7 +121,7 @@ const WINDOWS = {
         await run(join(process.env.LOCALAPPDATA, "CYFR", "uninstall.exe"), ["/S"]);
         // It goes on by a copy of itself, and Windows' own list says when it is through.
         const listed = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CYFR";
-        const goesOn = async () => /\bUn_\w+\.exe/i.test(await text(run("tasklist", ["/nh"])));
+        const goesOn = async () => /^Un\.exe/im.test(await text(run("tasklist", ["/nh"])));
         await until("the app's removal", async () => (await run("reg", ["query", listed], { check: false })).code !== 0 && !(await goesOn()));
       },
       /** By Windows' own line for what to open: what their press starts comes to the front. */

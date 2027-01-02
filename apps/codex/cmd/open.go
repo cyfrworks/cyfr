@@ -11,18 +11,25 @@ import (
 	"os/exec"
 	"runtime"
 
+	"github.com/cyfr/codex/internal/access"
 	"golang.org/x/term"
 )
 
-// launchBrowser hands address to this system's opener (browserCommand)
+// launchBrowser is handToOpener. A test stands in for it.
+var launchBrowser = handToOpener
+
+// handToOpener hands address to this system's opener (browserCommand)
 // without waiting for it, since an opener may wait for the browser to
-// exit, and answers only a failure to start it. A test stands in for it.
-var launchBrowser = func(address string) error {
+// exit, and answers only a failure to start it. It is started in a process
+// group of its own, as the browser it starts is then, which a Ctrl-C at this
+// terminal would end otherwise.
+func handToOpener(address string) error {
 	name, args := browserCommand(runtime.GOOS, address)
 	if _, err := exec.LookPath(name); err != nil {
 		return errors.New("no " + name + " to open it with")
 	}
 	opener := exec.Command(name, args...)
+	access.OwnProcessGroup(opener)
 	if err := opener.Start(); err != nil {
 		return err
 	}
