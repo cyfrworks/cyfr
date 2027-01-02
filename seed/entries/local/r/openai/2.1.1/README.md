@@ -10,7 +10,7 @@ It exports `model:chat/chat@1.0.0`, whose WIT is `src/wit/chat.wit`. Any later m
 - `describe` says what the reagent can do, without a key. Asked about a model, it adds that model's context window and output ceiling from a table in `src/src/openai.rs` (OpenAI's model listing reports neither), and declines a model it does not know as `unknown-model`.
 - `models` lists the models the key reaches.
 
-A provider's refusal is the result's `declined` case, part of the reagent's answer, never CYFR's error. A request that sets no `max-tokens` is sent 16,384, the default `describe` reports.
+A provider's refusal is the result's `declined` case, part of the reagent's answer, never CYFR's error. A request that sets no `max-tokens` is sent 16,384, the default `describe` reports. Each tool is sent with `strict` off, so the model may leave out what the tool doesn't require.
 
 ## The source
 

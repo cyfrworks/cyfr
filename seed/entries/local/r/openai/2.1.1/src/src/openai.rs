@@ -182,7 +182,10 @@ pub fn build_body(chat: &Chat) -> Value {
                 "type": "function",
                 "name": t.name,
                 "description": t.description,
-                "parameters": t.parameters
+                "parameters": t.parameters,
+                // Left out, OpenAI makes the tool strict where it can, and
+                // then the model must give every member, the optional ones too.
+                "strict": false
             })
         })
         .collect();
@@ -659,10 +662,8 @@ mod tests {
         assert_eq!(input.len(), 5);
 
         let tools = body["tools"].as_array().unwrap();
-        assert_eq!(tools[0]["type"], "function");
-        assert_eq!(tools[0]["name"], "files.read");
-        assert_eq!(tools[0]["parameters"]["type"], "object");
-        assert_eq!(tools[1]["type"], "web_search");
+        let tool = json!({"type": "function", "name": "files.read", "description": "read", "parameters": {"type": "object"}, "strict": false});
+        assert_eq!(tools[..], [tool, json!({"type": "web_search"})]);
 
         let sent = chat_request("https://gw.example/openai", &chat);
         assert_eq!(sent.url, "https://gw.example/openai/v1/responses");
