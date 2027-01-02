@@ -153,8 +153,8 @@ func (k *keeper) makeElsewhere(t *testing.T) (made *protocol.Request, asks []els
 	if m := k.reply(t); m["type"] != protocol.TypeHomeMade || m["uid"] != float64(testKeptFirst) {
 		t.Fatalf("the first make: %v", m)
 	}
-	if len(v.HomeElsewhere.Asks) != 3 {
-		t.Fatalf("the vector asks %d of another athanor, want a measure, a reset and a retirement", len(v.HomeElsewhere.Asks))
+	if len(v.HomeElsewhere.Asks) != 2 {
+		t.Fatalf("the vector asks %d of another athanor, want a measure and a retirement", len(v.HomeElsewhere.Asks))
 	}
 	return made, append([]elsewhereAsk{{v.HomeElsewhere.Again, v.HomeElsewhere.Reply}}, v.HomeElsewhere.Asks...)
 }
@@ -165,7 +165,7 @@ func refusal(id, code string) map[string]any {
 }
 
 // The vectors' home_elsewhere: a home made on one athanor's disk is
-// refused to another's, a make and each of its asks (a measure, a reset
+// refused to another's, a make and each of its asks (a measure
 // and a retirement), and a kept spawn in its place, and nothing changes:
 // the home's bytes, its listing, its record, the keeper's disks and kept
 // uids, and the other athanor's having no disk. No ask of the other's
@@ -205,8 +205,8 @@ func TestAHomeOnOneDiskIsRefusedToAnother(t *testing.T) {
 	if err != nil || len(disks) != 1 || !reflect.DeepEqual(disks[made.Athanor].Homes, []string{made.Home}) {
 		t.Fatalf("the records: %+v %v", disks, err)
 	}
-	if len(v.HomeElsewhere.Asks) != 3 {
-		t.Fatalf("the vector asks %d of another athanor, want a measure, a reset and a retirement", len(v.HomeElsewhere.Asks))
+	if len(v.HomeElsewhere.Asks) != 2 {
+		t.Fatalf("the vector asks %d of another athanor, want a measure and a retirement", len(v.HomeElsewhere.Asks))
 	}
 	path := k.s.cfg.Kept.HomePath(made.Athanor, made.Home)
 	kept := filepath.Join(path, "kept")
@@ -291,7 +291,7 @@ const refusedWithin = 2 * time.Second
 
 // The vectors' home_elsewhere while the home's own work holds its lock: a
 // measure of the home's own athanor's, held at its measure, under the
-// home's lock and its uid's. Another athanor's make, measure, reset and
+// home's lock and its uid's. Another athanor's make, measure and
 // retirement of the home, and a kept spawn of it in that athanor's place,
 // are each refused as the vector says within refusedWithin, never waiting
 // for the lock; let go, the home's own measure answers.
@@ -362,7 +362,7 @@ func TestAnotherAthanorIsRefusedAtOnceWhileTheHomesOwnWorkHoldsItsLock(t *testin
 	}
 }
 
-// A home on a disk being removed: another athanor's make, measure, reset
+// A home on a disk being removed: another athanor's make, measure
 // and retirement of it, and a kept spawn of it in that athanor's place, are
 // refused as the vector's home_elsewhere says, as when its disk is not
 // being removed, so the asker learns nothing of the removal; the same
@@ -446,7 +446,7 @@ func TestAMakeWaitingOnTheHomesLockIsRefusedOnceAnotherAthanorHasMadeTheHome(t *
 	}
 }
 
-// The vectors' homes_no_disk_holds: a measure, a reset and a retirement of
+// The vectors' homes_no_disk_holds: a measure and a retirement of
 // a home no disk holds are answered as the vector says, and make nothing:
 // the keeper's disks and kept uids are what they were, another person's
 // disk standing among them, and the athanor named has no disk.
@@ -464,8 +464,8 @@ func TestAHomeNoDiskHoldsIsAnsweredAndNothingIsMade(t *testing.T) {
 	if len(before.Index) != 1 || len(before.Records) != 1 || !before.Taken[testKeptFirst] {
 		t.Fatalf("before the asks the keeper holds %+v", before)
 	}
-	if len(v.Asks) != 3 {
-		t.Fatalf("the vector asks %d of a home no disk holds, want a measure, a reset and a retirement", len(v.Asks))
+	if len(v.Asks) != 2 {
+		t.Fatalf("the vector asks %d of a home no disk holds, want a measure and a retirement", len(v.Asks))
 	}
 	var athanor string
 	for _, ask := range v.Asks {
@@ -641,7 +641,7 @@ func TestAKeptSpawnInAnotherPersonsPlaceIsRefused(t *testing.T) {
 // own. Retiring one program's home ends that program's session alone, by
 // its group, and removes its folder alone: the other's session runs on,
 // its home, /work and the uid stay, and the disk's record no longer holds
-// the home. A reset empties one home under the same uid.
+// the home.
 func TestRetiringOneHomeLeavesThePersonsOthers(t *testing.T) {
 	k := keptKeeper(t)
 	uid := testKeptFirst

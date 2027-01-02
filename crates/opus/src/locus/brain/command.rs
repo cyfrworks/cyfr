@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+#[cfg(feature = "testkit")]
 use prima::digest::{Digest, encode_hex};
 use prima::json::{self, Members};
 
@@ -24,6 +25,7 @@ pub(crate) const MAX_TOOLS_BYTES: usize = 786_432;
 pub(crate) const MAX_TOOL_NAME_BYTES: usize = 128;
 
 /// What a post's uuid is derived from beside its id.
+#[cfg(feature = "testkit")]
 const UUID_PREFIX: &str = "cyfr-brain-post\0";
 
 /// One line of the home's. The driver answers each once, and the next is
@@ -186,6 +188,7 @@ pub(crate) fn tools_bytes(tools: &Vec<Tool>) -> usize {
 /// The uuid the post `id` reaches the program under, where the program
 /// takes one its client chooses. A turn or a result that names it names the
 /// post.
+#[cfg(feature = "testkit")]
 pub(crate) fn post_uuid(id: &Id) -> String {
     let digest = Digest::of(format!("{UUID_PREFIX}{}", id.as_str()).as_bytes());
     let mut bytes = [0; 16];

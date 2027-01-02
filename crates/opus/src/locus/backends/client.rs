@@ -18,12 +18,12 @@ use prima::mac::InvalidField;
 use prima::teller::SessionOwner;
 
 use super::answer::{
-    Answer, Closed, Disk, DiskAnswer, DiskState, Disks, Greeting, Healthy, Opened, OwnerReport,
-    PacksHeld, PacksTaken, Reading, Refused, Released, Renewal, RetiredHome, Statuses, Synced,
-    Written, read_answer,
+    Answer, Closed, Disk, DiskAnswer, DiskState, Disks, Greeting, Opened, OwnerReport, PacksHeld,
+    PacksTaken, Reading, Refused, Released, Renewal, RetiredHome, Statuses, Synced, Written,
+    read_answer,
 };
 use super::message::{
-    Close, Control, Open, Owner, OwnerEpoch, Process, Say, Session, Size, Sync, Unread, health_body,
+    Close, Control, Open, Owner, OwnerEpoch, Process, Say, Session, Size, Sync, Unread,
 };
 use super::{
     BackendsKey, Code, ControlHeader, InvokeHeader, MAX_RECV_WAIT_MS, NO_BOOT, Operation,
@@ -142,13 +142,6 @@ impl Backends {
             self.way.doubt.arises();
         }
         heard
-    }
-
-    /// Whether the service is there. It says so to anybody.
-    pub async fn health(&self) -> Asked<()> {
-        let (body, within) = (health_body(), Operation::Health.within_ms());
-        let healthy = self.post(Route::Health, None, &body, within).await;
-        healthy.map(|Healthy| ())
     }
 
     /// Says `control`, under a number of its own. A message that a later one

@@ -45,6 +45,7 @@ pub enum Why {
 }
 
 impl Why {
+    #[cfg(feature = "testkit")]
     pub const fn name(self) -> &'static str {
         match self {
             Self::NotJson => "not_json",
@@ -748,6 +749,7 @@ impl Control {
         written(self.to_json(), MAX_CONTROL_BYTES, CONTROL, Self::of)
     }
 
+    #[cfg(feature = "testkit")]
     pub fn read(body: &[u8]) -> Read<Self> {
         Self::of(&document(body, MAX_CONTROL_BYTES, CONTROL)?)
     }
@@ -1125,6 +1127,7 @@ impl Session {
         written(self.to_json(), MAX_SESSION_BYTES, SESSION, Self::of)
     }
 
+    #[cfg(feature = "testkit")]
     pub fn read(body: &[u8]) -> Read<Self> {
         Self::of(&document(body, MAX_SESSION_BYTES, SESSION)?)
     }
@@ -1304,6 +1307,7 @@ impl Close {
         written(self.to_json(), MAX_CONTROL_BYTES, CONTROL, Self::of)
     }
 
+    #[cfg(feature = "testkit")]
     pub fn read(body: &[u8]) -> Read<Self> {
         Self::of(&document(body, MAX_CONTROL_BYTES, CONTROL)?)
     }
@@ -1321,12 +1325,8 @@ impl Close {
     }
 }
 
-/// What asks the service whether it is there, and what it answers so: its
-/// version and nothing else.
-pub fn health_body() -> String {
-    json::write(&Written::of([("version", VERSION.into())]).end())
-}
-
+/// What asks the service whether it is there: its version and nothing else.
+#[cfg(feature = "testkit")]
 pub fn read_health(body: &[u8]) -> Read<()> {
     let value = document(body, super::MAX_HEALTH_BYTES, "health")?;
     Fields::of_body(&value)?

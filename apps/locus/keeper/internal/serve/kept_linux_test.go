@@ -1038,7 +1038,7 @@ func TestDiskListPagesTheDisksInOrder(t *testing.T) {
 // Where the machine's disks take the image form, a person's first home makes
 // their disk's record and then its image, with no folder: the homes are made
 // inside it, by their VM's keeper. A second home is recorded on the same
-// image, which stands as it was. A home of an image is measured, reset and
+// image, which stands as it was. A home of an image is measured and
 // retired by its person's VM alone: here, with none, each is refused. The
 // image is its disk's uid's, which the keeper makes it as: root alone does.
 func TestAnImageDiskIsRecordedAndMadeWithNoFolder(t *testing.T) {

@@ -201,7 +201,6 @@ async fn a_process_is_started_spoken_to_and_closed() {
     let home = Beside::new().await;
     home.backends.plays("echo-server", || echo);
     let client = home.client();
-    assert_eq!(client.health().await, Ok(()));
     let greeting = client.hello(GENERATION, "opening_3").await.unwrap();
     assert_eq!(greeting.boot, home.backends.boot());
 

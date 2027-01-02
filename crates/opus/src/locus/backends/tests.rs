@@ -18,8 +18,7 @@ use super::answer::{
     read_answer,
 };
 use super::message::{
-    Close, Control, Environment, Folder, Mode, Program, Say, Session, Size, Why, health_body,
-    read_health,
+    Close, Control, Environment, Folder, Mode, Program, Say, Session, Size, Why, read_health,
 };
 use super::*;
 use crate::testkit::locus::backends::answers::Told;
@@ -737,8 +736,8 @@ fn a_lifetime_is_of_the_one_start_it_was_minted_for() {
 
 #[test]
 fn whoever_asks_if_the_service_is_there_says_its_version_alone() {
-    assert_eq!(health_body(), format!(r#"{{"version":{VERSION}}}"#));
-    assert_eq!(read_health(health_body().as_bytes()), Ok(()));
+    let asks = format!(r#"{{"version":{VERSION}}}"#);
+    assert_eq!(read_health(asks.as_bytes()), Ok(()));
     let more = format!(r#"{{"key":1,"version":{VERSION}}}"#);
     assert!(read_health(more.as_bytes()).is_err());
 }

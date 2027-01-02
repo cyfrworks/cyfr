@@ -6,15 +6,7 @@
 //! answered.
 
 pub(crate) mod authority;
-#[cfg_attr(
-    not(feature = "testkit"),
-    expect(dead_code, reason = "a test's service speaks the other side of it")
-)]
 pub(crate) mod backends;
-#[cfg_attr(
-    not(feature = "testkit"),
-    expect(dead_code, reason = "a test's driver speaks the other side of it")
-)]
 pub(crate) mod brain;
 pub(crate) mod builds;
 pub(crate) mod calls;

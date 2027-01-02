@@ -22,11 +22,11 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::super::homes::named;
-use super::answers::Told;
+use super::answers::{Healthy, Told};
 use super::buffer::{MAX_BUFFER_BYTES, Output, TooLong};
 use super::{Does, Heard, Plays, Start};
 use crate::locus::backends::answer::{
-    Attested, Closed, Disk, DiskAnswer, DiskState, Disks, Ended, EndedBy, Entry, Greeting, Healthy,
+    Attested, Closed, Disk, DiskAnswer, DiskState, Disks, Ended, EndedBy, Entry, Greeting,
     HostReason, Opened, OwnerReport, OwnerState, PacksHeld, PacksTaken, ProgramReport,
     ProgramState, ProgramSummary, ReadBy, Reading, Refused, RefusedHost, Released, Renewal,
     Reported, RetiredHome, Statuses, Synced, Uids, Written,

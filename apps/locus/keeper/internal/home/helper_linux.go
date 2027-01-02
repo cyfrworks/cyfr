@@ -98,9 +98,8 @@ func (s HelperSpec) Validate() error {
 // directory, and restores the mode of an existing home; `measure` writes
 // the bytes the home holds to the result pipe, counting each entry's
 // allocated blocks and never following a symbolic link, zero for a home
-// not made; `reset` removes the home and makes it again empty; `remove`
-// removes the home, or the folder of temporary files. Neither of the last two
-// touches the disk's other homes or its work folder. Of what it reads it logs
+// not made; `remove` removes the home, or the folder of temporary files, and
+// touches neither the disk's other homes nor its work folder. Of what it reads it logs
 // the name alone of the first entry a removal could not take.
 func HelperMain() int {
 	log := logx.New("cyfr-locus")

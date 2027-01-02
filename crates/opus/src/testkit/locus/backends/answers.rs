@@ -10,7 +10,7 @@ use prima::locus::pool::Held;
 
 use crate::locus::backends::VERSION;
 use crate::locus::backends::answer::{
-    Attested, Closed, DiskAnswer, Disks, Ended, Greeting, Healthy, Opened, OwnerReport, PacksHeld,
+    Attested, Closed, DiskAnswer, Disks, Ended, Greeting, Opened, OwnerReport, PacksHeld,
     PacksTaken, ProgramReport, Reading, Refused, Released, Renewal, Reported, RetiredHome,
     Statuses, Synced, Written,
 };
@@ -34,6 +34,10 @@ fn all(members: Vec<(&'static str, Value)>) -> Value {
 fn list<T>(items: &[T], write: impl Fn(&T) -> Value) -> Value {
     Value::List(items.iter().map(write).collect())
 }
+
+/// The service is there, and speaks this version of the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Healthy;
 
 impl Told for Healthy {
     fn members(&self) -> Vec<(&'static str, Value)> {

@@ -389,7 +389,7 @@ func (s *server) bootFor(c *client, m *machine, at keptAt, what string) string {
 }
 
 // bootMachine boots m unless it runs, within machineBootWait, for what
-// needs it (a session, or a folder's reset or retirement, which its log
+// needs it (a session, or a folder's retirement, which its log
 // line names), and answers the code that is refused with: the device not
 // made, the VMM not started, its route not made or its relay unheard
 // (CodeUnavailable, or CodeGuardUnavailable for the route). Only a VM a

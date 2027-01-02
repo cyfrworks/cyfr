@@ -55,7 +55,7 @@ func homeAsk(typ, athanor, id string) string {
 // On the real kernel, two homes' people of one id have a disk each, of a uid of
 // its own, in their own home's folder, and a program of each sees its home where
 // a home of nobody's folder would be, with what it wrote and nothing of the
-// other's. A reset, a retirement, a measure, a list and a removal of the one's
+// other's. A retirement, a measure, a list and a removal of the one's
 // find the one's alone, and what only the other has is absent to them.
 func TestTwoHomesPeopleOfOneIDHaveADiskEach(t *testing.T) {
 	k := keptKeeper(t)
@@ -338,7 +338,7 @@ func TestTwoHomesPeopleOfOneIDHaveAVMEach(t *testing.T) {
 			t.Errorf("no guest was asked for %s: %v", what, named)
 		}
 	}
-	// The one's reset, retirement and removal are the one's VM's, and its
+	// The one's retirement and removal are the one's VM's, and its
 	// removal takes nothing of the other's.
 	image, record := k.kept.ImagePath(theirs), string(recordOf(k.kept, theirs))
 	if m := k.homeOp(t, protocol.TypeHomeRetire, "r", mine, "vlt_none"); m["type"] != protocol.TypeHomeRetired {

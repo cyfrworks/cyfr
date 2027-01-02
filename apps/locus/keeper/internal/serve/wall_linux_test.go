@@ -180,7 +180,7 @@ func TestAKeeperThatGivesNoWallSaysWhyAndTouchesNoDisk(t *testing.T) {
 
 // Where the wall is not given, a session of an image is refused with the
 // start line's reason in its log line, never as advice to give a device
-// (4742 fail 6); where it is, a reset of an image's home goes through the
+// where it is, a retirement of an image's home goes through the
 // person's VM (homeInMachine's tests).
 func TestAnImagesRefusalsSayWhatIsTrue(t *testing.T) {
 	k := newVMKeeper(t)

@@ -58,18 +58,6 @@ pub fn read_answer<A: Answer>(body: &[u8]) -> Read<A> {
     A::of(fields)
 }
 
-/// The service is there, and speaks this version of the wire.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Healthy;
-
-impl Answer for Healthy {
-    const NAMES: &'static [&'static str] = &[];
-
-    fn of(_: Fields<'_>) -> Read<Self> {
-        Ok(Self)
-    }
-}
-
 /// The identities the service has for processes that keep no home.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Uids {

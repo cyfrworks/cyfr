@@ -34,6 +34,7 @@ pub const VERSION: u64 = 15;
 pub const LABEL: &str = "cyfr-locus/v1/backends";
 
 /// The header an answer names the service's own start in.
+#[cfg(feature = "testkit")]
 pub const BOOT_HEADER: &str = "x-cyfr-boot";
 
 /// What a greeting names as the service's start: it is how one is learned.
@@ -41,6 +42,7 @@ pub const NO_BOOT: &str = "-";
 
 pub const MAX_CONTROL_BYTES: usize = 1024 * 1024;
 pub const MAX_SESSION_BYTES: usize = 16 * 1024 * 1024;
+#[cfg(feature = "testkit")]
 pub const MAX_HEALTH_BYTES: usize = 4096;
 /// The most values of a message. An answer with as many lines as the service
 /// keeps of one process has three for each.
@@ -103,11 +105,14 @@ pub const LITERAL_ENV_NAMES: [&str; 7] = [
     "DEBUG",
 ];
 /// What a terminal's process is told `TERM` is, where its program names none.
+#[cfg(feature = "testkit")]
 pub const TERMINAL_TYPE: &str = "xterm-256color";
 
 /// Where a message is posted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Route {
+    /// No home asks: the service's own machine does.
+    #[cfg(feature = "testkit")]
     Health,
     Control,
     Session,
@@ -115,10 +120,12 @@ pub enum Route {
 }
 
 impl Route {
+    #[cfg(feature = "testkit")]
     pub const ALL: [Self; 4] = [Self::Health, Self::Control, Self::Session, Self::Close];
 
     pub const fn path(self) -> &'static str {
         match self {
+            #[cfg(feature = "testkit")]
             Self::Health => "/locus/v1/backends/health",
             Self::Control => "/locus/v1/backends/control",
             Self::Session => "/locus/v1/backends/session",
@@ -129,6 +136,7 @@ impl Route {
     /// The most bytes of a body posted there, and of its answer.
     pub const fn most(self) -> usize {
         match self {
+            #[cfg(feature = "testkit")]
             Self::Health => MAX_HEALTH_BYTES,
             Self::Control | Self::Close => MAX_CONTROL_BYTES,
             Self::Session => MAX_SESSION_BYTES,
@@ -139,6 +147,7 @@ impl Route {
 /// What a home asks of the service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Operation {
+    #[cfg(feature = "testkit")]
     Health,
     Hello,
     Reconcile,
@@ -185,6 +194,7 @@ impl Operation {
 
     pub const fn name(self) -> &'static str {
         match self {
+            #[cfg(feature = "testkit")]
             Self::Health => "health",
             Self::Hello => "hello",
             Self::Reconcile => "reconcile",
@@ -212,6 +222,7 @@ impl Operation {
     /// so what is heard of a slow one is its answer.
     pub const fn within_ms(self) -> u64 {
         match self {
+            #[cfg(feature = "testkit")]
             Self::Health => 5_000,
             Self::Hello | Self::Reconcile | Self::Sync | Self::Renew | Self::Release => 10_000,
             Self::Recv | Self::Output => 10_000,
@@ -467,6 +478,7 @@ impl Lifetime {
 
     /// Whether it was minted for the service's start `boot`. No other start
     /// holds anything of it.
+    #[cfg(feature = "testkit")]
     pub fn is_of(&self, boot: &str) -> bool {
         let of = self.0.strip_prefix("lt_").and_then(|it| it.split_once('_'));
         of.is_some_and(|(tag, _)| tag == Self::tag(boot))

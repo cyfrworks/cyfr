@@ -45,7 +45,7 @@ const (
 	causeClose
 	causeIdle
 	causeOwner // its owner retired or lapsed
-	causeHome  // its home reset, retired, over its cap or gone
+	causeHome  // its home retired, over its cap or gone
 	causeRemoval
 	causeRelay // its relay lost or not attached
 	causeStdinTimeout
