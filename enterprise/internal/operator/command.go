@@ -53,7 +53,7 @@ type Command struct {
 	JSON bool `json:"json,omitempty"`
 	// OnDisk is of what is on the disk, whatever hostd.db says or whether it reads.
 	OnDisk bool `json:"on_disk,omitempty"`
-	// Stays is of what is on the disk and is another node's, and Ours and Theirs the word of
+	// Stays is of where nothing of a backup is put, since another node has the home, and Ours and Theirs the word of
 	// the operator on whose homes are of which hostd.db does not say it, by their ids.
 	Stays  bool     `json:"stays,omitempty"`
 	Ours   []string `json:"ours,omitempty"`
@@ -350,8 +350,11 @@ What programs keep is in that list only for this node's own homes. Programs of a
 node's home may run here too, and hostd.db alone says whose a home is. Where it does not
 say that, the command prints no list: it names each such folder, and asks. --ours answers
 for homes that are this node's, whose folders go into the list, and --theirs for another
-node's, whose folders stay. --stays prints the folders that stay, each on a line: no
-snapshot is to be put over them. Type --ours and --theirs there too.
+node's, whose folders stay.
+
+--stays prints, each on a line, where programs of other nodes' homes keep something, or
+may: no snapshot is to be put there. It asks of the homes of the snapshot too, so type it
+in the folder that the snapshot is in. Type --ours and --theirs there as well.
 
 --null prints the paths alone, each ended by a NUL, as xargs -0 reads them. A path may have a
 space in it, so nothing else is to be cut into words. --json prints the same for a program.`,

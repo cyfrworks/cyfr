@@ -437,12 +437,17 @@ func (l *Locus) Kept(ctx context.Context, home store.Home) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("what the home's programs keep: %w", err)
 	}
-	return filepath.Join(l.Folder, privatePart.name, keptPart.name, home.ID), kept.Close()
+	return l.KeptAt(home.ID), kept.Close()
 }
 
-// AllKept is where the programs of each home keep something here, whosever the home is and
-// whether or not they write there now.
-func (l *Locus) AllKept() (all []homes.Part, err error) {
+// KeptAt is where the programs of the home keep what they do, whether or not it is there.
+func (l *Locus) KeptAt(id string) string {
+	return filepath.Join(l.Folder, privatePart.name, keptPart.name, id)
+}
+
+// AllKept are the homes whose programs keep something here, whosever the home is and whether
+// or not they write there now.
+func (l *Locus) AllKept() (ids []string, err error) {
 	kept, err := l.enter(privatePart.name, keptPart.name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -451,17 +456,23 @@ func (l *Locus) AllKept() (all []homes.Part, err error) {
 		return nil, fmt.Errorf("what the homes' programs keep: %w", err)
 	}
 	defer kept.Close()
-	ids, err := names(kept)
-	if err != nil {
-		return nil, err
+	all, err := names(kept)
+	return slices.DeleteFunc(all, func(name string) bool { return !homes.IsID(name) }), err
+}
+
+// KeptIn are the homes of which a backup of this folder, as it is under that one, has
+// something that their programs kept.
+func (l *Locus) KeptIn(backup string) (ids []string, err error) {
+	all, err := os.ReadDir(filepath.Join(backup, l.KeptAt("")))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
 	}
-	slices.Sort(ids)
-	for _, id := range ids {
-		if homes.IsID(id) {
-			all = append(all, homes.Part{ID: id, Kept: filepath.Join(l.Folder, privatePart.name, keptPart.name, id)})
+	for _, one := range all {
+		if homes.IsID(one.Name()) {
+			ids = append(ids, one.Name())
 		}
 	}
-	return all, nil
+	return ids, err
 }
 
 // Keeps is whether the home's programs keep anything: a disk, or the record of

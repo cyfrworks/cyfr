@@ -301,7 +301,7 @@ func TestAMachineIsRestoredAfterItWentDown(t *testing.T) {
 				}
 				said, err = restores(t, root, backup, "--ours", id, "--theirs", other)
 			}
-			if err != nil || !strings.Contains(said, others+" stays") {
+			if err != nil || !strings.Contains(said, others+" is for a home that another node has") {
 				t.Fatalf("the steps ended with %v, and said %s", err, said)
 			}
 			for path, there := range map[string]bool{own: true, later: false, theirs: true, filepath.Join(root, "homes", id, "home"): true, filepath.Join(root, "homes", since, "home"): false} {
@@ -366,13 +366,62 @@ func TestWhatAHomeKeepsHereThatWentToAnotherNodeOutlivesARestore(t *testing.T) {
 		t.Fatalf("what its programs kept here as it went: %v", err)
 	}
 	eventually(t, "it is placed here by the node that has it", func() bool { return b.places("home.example", asksPlace)["is"] == "placed" })
+	a.ends(a.terminate)
+
+	// The programs have yet to keep anything here: what the home's had before is not put back.
+	unbars := func() {
+		t.Helper()
+		a := must(t, first, append(with, at)...)
+		if out, said, exit := types(t, first, "node", "unbar"); exit != operator.Done || !strings.Contains(out+said, home) {
+			t.Errorf("the restore is declared with %d: %q, %s", exit, out, said)
+		}
+		a.ends(a.terminate)
+	}
+	nothing := func(when string) {
+		t.Helper()
+		if _, err := os.Lstat(kept); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s what its programs kept here once is back: %v", when, err)
+		}
+	}
+	record := map[string][]byte{filepath.Join(first, "hostd.db"): nil, filepath.Join(first, "hostd.run"): nil}
+	for path := range record {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record[path] = text
+	}
+	if said, err := restores(t, first, backup, "--ours", home); err == nil || !strings.Contains(said, "another node's by hostd.db") {
+		t.Errorf("against hostd.db the steps ended with %v, and said %s", err, said)
+	}
+	if said, err := restores(t, first, backup); err != nil || !strings.Contains(said, kept+" is for a home that another node has") {
+		t.Fatalf("the steps ended with %v, and said %s", err, said)
+	}
+	nothing("once it is restored")
+	unbars()
+	nothing("once it is declared")
+	if err := os.Remove(filepath.Join(first, "hostd.db")); err != nil {
+		t.Fatal(err)
+	}
+	if said, err := restores(t, first, backup); err == nil || !strings.Contains(said, home+"  "+kept) {
+		t.Errorf("of a home that the backup alone has the steps ended with %v, and said %s", err, said)
+	}
+	if said, err := restores(t, first, backup, "--theirs", home); err != nil {
+		t.Fatalf("the steps ended with %v, and said %s", err, said)
+	}
+	nothing("once its operator said whose it is")
+	for path, text := range record {
+		if err := os.WriteFile(path, text, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	note := filepath.Join(kept, strings.Repeat("0b", 32), "since")
 	left := filepath.Join(first, "homes", home, "home")
 	if err := errors.Join(os.MkdirAll(filepath.Dir(note), 0o700), os.WriteFile(note, []byte("the other node's"), 0o600),
 		os.MkdirAll(left, 0o700), os.WriteFile(filepath.Join(left, "home.db"), []byte("left behind"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	a.ends(a.terminate)
 	was := under(t, kept)
 	is := func(when string) {
 		t.Helper()
@@ -382,7 +431,7 @@ func TestWhatAHomeKeepsHereThatWentToAnotherNodeOutlivesARestore(t *testing.T) {
 	}
 	// hostd.db says whose the home is, and once that is the backup's its operator does.
 	for _, whose := range [][]string{nil, {"--theirs", home}} {
-		if said, err := restores(t, first, backup, whose...); err != nil || !strings.Contains(said, kept+" stays") {
+		if said, err := restores(t, first, backup, whose...); err != nil || !strings.Contains(said, kept+" is for a home that another node has") {
 			t.Fatalf("by %q the steps ended with %v, and said %s", whose, err, said)
 		}
 		is("once it is restored")
@@ -390,15 +439,11 @@ func TestWhatAHomeKeepsHereThatWentToAnotherNodeOutlivesARestore(t *testing.T) {
 			t.Errorf("once more they ended with %v, and said %s", err, said)
 		}
 	}
-	a = must(t, first, append(with, at)...)
-	if out, said, exit := types(t, first, "node", "unbar"); exit != operator.Done || !strings.Contains(out+said, home) {
-		t.Errorf("the restore is declared with %d: %q, %s", exit, out, said)
-	}
+	unbars()
 	is("once it is declared")
 	if _, status := b.ask("home.example"); status != http.StatusOK {
 		t.Errorf("the node that has the home answers %d", status)
 	}
-	a.ends(a.terminate)
 	b.ends(b.terminate)
 }
 
@@ -419,11 +464,17 @@ func TestWhoseAHomeIsIsNotSaidAgainstHostdDB(t *testing.T) {
 	if out := does(t, root, append(parts, "--ours", id, "--theirs", other, "--null")...); !strings.Contains(out, own+"\x00") || strings.Contains(out, others) {
 		t.Errorf("what goes is %q", out)
 	}
-	if out := does(t, root, append(parts, "--stays")...); out != others+"\n" {
-		t.Errorf("what stays is %q", out)
-	}
-	if out := does(t, root, append(parts, "--stays", "--json")...); !strings.Contains(out, `"stays": [`) || !strings.Contains(out, others) {
-		t.Errorf("what stays is %q", out)
+	// What stays is asked where the backup is, and nowhere else.
+	refuses(t, root, "is no folder with a backup of "+root, append(parts, "--stays")...)
+	for folder, want := range map[string]bool{backsUp(t, root): true, "/": false} {
+		for _, as := range []string{"--null", "--json"} {
+			asks := hostd(t, append(parts, "--root", root, "--stays", as)...)
+			asks.Dir = folder
+			out, err := asks.Output()
+			if (err == nil) != want || strings.Contains(string(out), others) != want || strings.Contains(string(out), own) {
+				t.Errorf("in %s what stays is %q, %v", folder, out, err)
+			}
+		}
 	}
 	for _, typed := range [][]string{{"node", "parts", "--stays"}, {"node", "parts", "--ours", id}, append(parts, "--ours", "home.example"), append(parts, "--ours", id, "--theirs", id)} {
 		if _, said, exit := types(t, root, typed...); exit != operator.Misused {

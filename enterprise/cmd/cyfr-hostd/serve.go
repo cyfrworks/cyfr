@@ -813,7 +813,8 @@ func commands(ctx context.Context, root string, c operator.Command, oneUser bool
 // left of them ends first, by the settings of that one and by what is on the disk.
 func idle(ctx context.Context, root string, c operator.Command, oneUser bool) (operator.Answer, error) {
 	database := databaseOf(root)
-	var all, stays []homes.Part
+	var all []homes.Part
+	var stays []string
 	err := store.Idle(database, func() error {
 		o := options{root: root}
 		if had, err := last(root); err != nil {
@@ -843,8 +844,15 @@ func idle(ctx context.Context, root string, c operator.Command, oneUser bool) (o
 		if err != nil {
 			return err
 		}
+		if c.Stays {
+			brings, err := inBackup(root, locus)
+			if err != nil {
+				return err
+			}
+			kept = append(kept, brings...)
+		}
 		var ours []string
-		if ours, stays, err = operator.Settled(c, kept, says, unsaid); err != nil || c.Stays {
+		if ours, stays, err = operator.Settled(c, kept, locus.KeptAt, says, unsaid); err != nil || c.Stays {
 			return err
 		}
 		all, err = homes.OnDisk(root, ours, func(row store.Home) (string, error) { return locus.Kept(ctx, row) })
@@ -854,6 +862,24 @@ func idle(ctx context.Context, root string, c operator.Command, oneUser bool) (o
 		return operator.Answer{}, err
 	}
 	return operator.Idle(c, database, store.Beside(database), all, stays), nil
+}
+
+// inBackup are the homes of which the backup of the root has something that programs kept. It is
+// the one in the folder that the command is typed in, where whoever puts it back is, with each
+// path as it is from the root of the machine.
+func inBackup(root string, locus *locusdir.Locus) ([]string, error) {
+	from, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	database := databaseOf(filepath.Join(from, root))
+	if _, err = os.Lstat(database); errors.Is(err, fs.ErrNotExist) || err == nil && database == databaseOf(root) {
+		return nil, fmt.Errorf("--stays goes by the backup too, and %s is no folder with a backup of %s: type the command in the one that has it", from, root)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return locus.KeptIn(from)
 }
 
 // isBare is whether nothing at the root shows that a cyfr-hostd ever served homes there: a
