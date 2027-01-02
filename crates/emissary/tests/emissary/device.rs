@@ -366,8 +366,13 @@ async fn a_first_device_sets_the_home_up_and_unlocks_the_browser_beside_it() {
     }
     let unlocked = house.page(completes(&ticket)).await;
     assert_eq!((unlocked.status, unlocked.json()), (200, json!({})));
-    let cookie = unlocked.header("set-cookie").unwrap();
-    let cookie = cookie.split(';').next().unwrap().to_owned();
+    // It goes on while its device is there, so its cookie says no time of its own.
+    let (cookie, rest) = unlocked
+        .header("set-cookie")
+        .and_then(|it| it.split_once(';'))
+        .unwrap();
+    assert_eq!(rest, " HttpOnly; SameSite=Strict; Path=/");
+    let cookie = cookie.to_owned();
     assert!(house.lets(&cookie).await);
     // A ticket is good once.
     let again = house.page(completes(&ticket)).await;
