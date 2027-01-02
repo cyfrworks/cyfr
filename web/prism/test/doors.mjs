@@ -166,7 +166,7 @@ await proof(async (keep) => {
     part.scrollIntoView({ block: "center" });
     return { rows: [...part.querySelectorAll(".row")].map((row) => row.innerText.replace(/\s+/g, " ").trim()), says: [...part.querySelectorAll(":scope > p")].map((made) => made.textContent), keys: part.querySelectorAll("button, input, select").length };
   });
-  assert.deepEqual(reached, { rows: ["The CYFR app, by a private link On Only members and people who were invited get through.", "A browser, at home.example On Anyone can open the page. Only members can sign in."], says: ["To change this, run cyfr access on the computer CYFR runs on."], keys: 0 });
+  assert.deepEqual(reached, { rows: ["The CYFR app, by a private link Turned on Open to members and people who were invited.", "A browser, at home.example Turned on Open to anyone. Only members can sign in."], says: ["To change this, run cyfr access on the computer CYFR runs on."], keys: 0 });
   await shoot("9-this-cyfr-how-it-is-reached");
   await page.resize(360, 720);
   await sleep(200);

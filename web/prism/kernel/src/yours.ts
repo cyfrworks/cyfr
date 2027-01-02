@@ -83,7 +83,7 @@ const IN_ALREADY = `Already in a CYFR? On a computer that opens it, ${BY_SECURIT
 /** What lets one in who is new is used up with the first of them, and nobody new is answered by the link then: nor is a new computer of somebody who is in. */
 const USED_UP = "Couldn’t connect. The invitation may have been used. If you are in that CYFR already, this new computer needs a link of its own.";
 const USED_UP_MORE = `${OWN_LINK} If you are new there, ask the person who invited you for a new link, or whether that CYFR is running.`;
-const NOT_BY_LINK = "It may not be running, or its link may not be taking new computers right now.";
+const NOT_BY_LINK = `That CYFR may not be running, or the link has expired. ${OWN_LINK}`;
 const NO_RELAY = "This computer can’t reach the service that link goes through. Check that it is online.";
 /** Of one that only its link leads to, and that has not let this computer in by its key: what it may be, and who can help. */
 const NO_PLACE = `Nothing answered by the private link. That CYFR may not be running, or it doesn’t know this computer. ${OWN_LINK}`;
@@ -176,7 +176,7 @@ function ofLinked(note: Note, invited?: true): Said | undefined {
   const [is, says, code] = noted(note);
   const adding: Record<string, Said> = {
     later: { says: "That CYFR can’t let you in right now.", tries: true, more: own(says) },
-    unreached: invited ? { says: USED_UP, tries: true, more: USED_UP_MORE } : { says: "Couldn’t connect to that CYFR.", tries: true, more: NOT_BY_LINK },
+    unreached: invited ? { says: USED_UP, tries: true, more: USED_UP_MORE } : { says: "Couldn’t connect to that CYFR. If the link is old, ask for a new one.", tries: true, more: NOT_BY_LINK },
     unplaced: { says: "Couldn’t connect. That CYFR may not know this computer.", tries: true, more: NO_PLACE },
     unrelayed: { says: "Couldn’t connect to that CYFR.", tries: true, more: NO_RELAY },
     not_this_time: { says: "Couldn’t get in at that CYFR.", tries: true, more: NOT_IN },
@@ -354,7 +354,8 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   }
 
   const row = ({ home, name, origin, by_link: byLink, state, note, waiting, new: isNew, shown }: HomeRow) => {
-    const said = note && ofRow(note, byLink);
+    // One that let this computer in no more and has not said why yet is asked again: it is opened by no press, since nothing is there.
+    const said = note ? ofRow(note, byLink) : state === "signed_out" ? { says: "Signed out.", tries: true as const } : undefined;
     const acts: Record<"again" | "browser" | "confirm" | "open" | "stop", [label: string, act: Act]> = { stop: ["Cancel", { stop: {} }], again: ["Ask again", { add: { address: home } }], browser: ["Open in browser", { browse: { home } }], confirm: ["Confirm", { confirm: { home } }], open: ["Open again", { show: { home } }] };
     const open: [label: string, act: Act] = [shown ? "Open now" : "Open", { show: { home } }];
     const opens = said?.does ? said.does.map((it) => acts[it]) : !said || (said.away && state === "lost") ? [open] : [];
