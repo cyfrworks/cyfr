@@ -238,7 +238,7 @@ export const operations = {
         "entry": "Entry",
         "registry": "Registry"
       },
-      "sentence": "It is stored. It isn't used until you choose it.",
+      "sentence": "It is stored. It isn't used until you choose it, except where something names this exact version.",
       "title": "Get this"
     }
   },

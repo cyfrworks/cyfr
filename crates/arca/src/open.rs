@@ -971,6 +971,7 @@ mod tests {
             marks: Marks {
                 mark: 3,
                 reserve: 4,
+                kept: 0,
             },
             serves: true,
             replica: None,
@@ -1101,6 +1102,7 @@ mod tests {
             marks: Marks {
                 mark: 4_096,
                 reserve: 4_096,
+                kept: 0,
             },
             serves: true,
             replica: None,
@@ -1309,6 +1311,7 @@ mod tests {
             marks: Marks {
                 mark: 1,
                 reserve: 1,
+                kept: 0,
             },
             serves: true,
             replica: None,

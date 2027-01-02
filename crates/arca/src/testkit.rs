@@ -147,6 +147,7 @@ fn terms<'d>(clock: &Clock, floor: Option<Mark>, domains: &'d [DomainSpec]) -> T
         marks: Marks {
             mark: MARK,
             reserve: MARK,
+            kept: MARK / 2,
         },
         serves: true,
         replica: None,

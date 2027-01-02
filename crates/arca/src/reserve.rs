@@ -20,7 +20,7 @@ use prima::Activation;
 use crate::disk::{self, Content};
 use crate::engine::Machine;
 use crate::points::Point;
-use crate::store::ReserveState;
+use crate::store::{Lane, ReserveState};
 
 /// How often the disk is looked at.
 pub(crate) const EVERY: Duration = Duration::from_secs(5);
@@ -32,12 +32,16 @@ pub(crate) struct Marks {
     pub(crate) mark: u64,
     /// How long the file is.
     pub(crate) reserve: u64,
+    /// How much of what the file gave back is for taking authority away alone.
+    /// What gives room back is done above that.
+    pub(crate) kept: u64,
 }
 
 impl Marks {
     pub(crate) const HOME: Self = Self {
         mark: 64 * 1024 * 1024,
         reserve: 64 * 1024 * 1024,
+        kept: 32 * 1024 * 1024,
     };
 
     /// What has to be free for a home to take on more again. What the file
@@ -167,6 +171,18 @@ impl Reserve {
         }
     }
 
+    /// Whether anything is written in `lane` now: while the latch is turned only what
+    /// takes authority away, and what gives room back as long as more is free
+    /// than what is kept for the first. A disk that does not say has no more.
+    pub(crate) fn takes(&self, lane: Lane) -> bool {
+        match lane {
+            Lane::Control => true,
+            _ if self.state() == ReserveState::Ok => true,
+            Lane::Room => self.free().is_ok_and(|free| free > self.marks.kept),
+            Lane::Normal | Lane::Audit => false,
+        }
+    }
+
     /// What the disk has free now.
     pub(crate) fn free(&self) -> io::Result<u64> {
         self.machine.free(match &self.kept {
@@ -278,6 +294,7 @@ mod tests {
     const MARKS: Marks = Marks {
         mark: 100,
         reserve: 50,
+        kept: 25,
     };
 
     #[test]
@@ -327,6 +344,25 @@ mod tests {
         }
         monitor.end();
         assert_eq!(Arc::strong_count(&reserve), 1);
+    }
+
+    /// What is kept for taking authority away is there for nothing else, however
+    /// little is free, and what gives room back is done above it.
+    #[cfg(feature = "testkit")]
+    #[test]
+    fn what_gives_room_back_leaves_what_is_kept_for_taking_authority_away() {
+        let clock = crate::testkit::clock();
+        clock.leave_free(MARKS.clear());
+        let reserve = Reserve::memory(Arc::new(clock.clone()), MARKS);
+        let lanes = [Lane::Control, Lane::Room, Lane::Normal, Lane::Audit];
+        reserve.look(&|change| change().is_ok());
+        assert_eq!(lanes.map(|lane| reserve.takes(lane)), [true; 4]);
+        for (free, room) in [(MARKS.mark - 1, true), (26, true), (25, false), (0, false)] {
+            clock.leave_free(free);
+            reserve.look(&|change| change().is_ok());
+            let takes = lanes.map(|lane| reserve.takes(lane));
+            assert_eq!(takes, [true, room, false, false], "{free}");
+        }
     }
 
     /// Freeing the file gives back as much as it held. Whatever is free

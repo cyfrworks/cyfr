@@ -432,8 +432,8 @@ impl Entries {
 
     /// Removes an entry: its versions, its source and its builds.
     pub async fn remove(&self, op: Admitted<EntryRemove>) -> Result<Acted<EntryRef>, Refusal> {
-        let core = self.core.clone();
-        let removed = self.core.store().write(Lane::Normal, move |tx| {
+        let (core, lane) = (self.core.clone(), op.lane());
+        let removed = self.core.store().write(lane, move |tx| {
             let grant = op.enter(tx)?;
             let (rows, entry) = (tx.athanor(&grant), op.args().entry.clone());
             if entry.version().is_some() {

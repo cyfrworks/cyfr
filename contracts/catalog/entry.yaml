@@ -271,7 +271,7 @@ operations:
     comes_to: { pulled: done, asked: asked }
     words:
       title: Get this
-      sentence: It is stored. It isn't used until you choose it.
+      sentence: It is stored. It isn't used until you choose it, except where something names this exact version.
       labels: { entry: Entry, registry: Registry }
 
   # What would be public and where is asked of `entry.inspect` (`release`),
@@ -470,6 +470,7 @@ operations:
     kernel_only: false
     replay: safe
     reduces_authority: false
+    gives_room: true
     recorded: true
     resource: { arg: entry, kind: entry }
     args:

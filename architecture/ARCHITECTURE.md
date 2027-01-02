@@ -418,7 +418,7 @@ Any transaction removing authority increments that row's revision, but for the a
 
 ### 6.6 The storage reserve
 
-Every home reserves preallocated disk headroom. Below the low-water mark, the Gate admits only reads and authority-revoking operations (cards are judged by their verdict). Lease renewals, shutdown writes, and declared restores are never blocked. Reserve state is evaluated at startup and maintained in memory so entering the depleted latch requires no disk write.
+Every home reserves preallocated disk headroom. Below the low-water mark, the Gate admits only reads, authority-revoking operations (cards are judged by their verdict), and deletions that give room back, which leave half of the headroom to the revoking ones. Lease renewals, shutdown writes, and declared restores are never blocked. Reserve state is evaluated at startup and maintained in memory so entering the depleted latch requires no disk write.
 
 ### 6.7 Schema
 

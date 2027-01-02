@@ -176,6 +176,7 @@ const fn declared(
         fresh: None,
         replay: Replay::Keyed,
         reduces_authority: Reduces::No,
+        gives_room: false,
         recorded: true,
         resource,
         labels: &[],
@@ -580,7 +581,8 @@ fn home_of_parts(
             .with::<grants_of::Connect>()
             .with::<grants_of::Add>()
             .with::<grants_of::Issue>()
-            .with::<tally::Forget>(),
+            .with::<tally::Forget>()
+            .with::<tally::Clear>(),
         handlers: by_name.clone(),
         directory: directory.clone(),
         // What the teller is asked of is what the home's own rows keep.
@@ -1701,15 +1703,12 @@ async fn a_credential_is_stored_once_its_person_signed_for_it() {
         .iter()
         .map(|fact| (fact.label.as_str(), fact.value.as_str()))
         .collect();
-    // It is known by its name before its id, and the digest nobody reads is
-    // the last of it.
+    // It is known by its name alone, and the digest nobody reads is the last of it.
     let at = |label| facts.iter().position(|fact| fact.0 == label);
-    let on = format!("“OpenAI” ({KEY})");
     assert_eq!(facts[at("Name").unwrap()].1, "OpenAI");
-    assert_eq!(facts[at("On").unwrap()].1, on);
-    assert!(at("Name") < at("On"), "{facts:?}");
+    assert_eq!(at("On"), None, "{facts:?}");
     assert_eq!(
-        at("Fingerprint of what this secret is limited to"),
+        at("Fingerprint of what this credential is limited to"),
         Some(facts.len() - 1),
         "{facts:?}"
     );
@@ -3568,7 +3567,7 @@ async fn a_credentials_card_shows_what_its_secret_is_bound_to() {
     let bound = |card: &Card| {
         let facts = card.facts.iter();
         let fact =
-            facts.filter(|fact| fact.label == "Fingerprint of what this secret is limited to");
+            facts.filter(|fact| fact.label == "Fingerprint of what this credential is limited to");
         let said: Vec<_> = fact.map(|fact| fact.value.clone()).collect();
         assert_eq!(said.len(), 1, "{:?}", card.facts);
         said[0].clone()

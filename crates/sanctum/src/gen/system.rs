@@ -57,6 +57,7 @@ pub mod system {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[],
@@ -120,6 +121,7 @@ pub mod system {
             fresh: Some(::prima::op::Fresh::QuestionAlwaysAny),
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "answer",
@@ -133,7 +135,7 @@ pub mod system {
             args_schema: None,
             title: "Allow this for any reagent",
             sentence: Some(
-                "From now on, any reagent that asks for this is allowed, without asking you.",
+                "From now on, any reagent that asks for this is allowed, without asking you. What waits for the same is allowed too.",
             ),
         };
         type Args = SystemBroadenArgs;
@@ -193,6 +195,7 @@ pub mod system {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[],
@@ -256,6 +259,7 @@ pub mod system {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "answer",
@@ -326,6 +330,7 @@ pub mod system {
             fresh: Some(::prima::op::Fresh::RestoreReenable),
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: None,
             labels: &[("item", "What")],
@@ -411,6 +416,7 @@ pub mod system {
             fresh: None,
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::ByCard,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "card",
@@ -802,6 +808,12 @@ pub mod system {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Fact {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub aside: Option<bool>,
         pub label: String,
         pub untrusted: bool,
         pub value: String,

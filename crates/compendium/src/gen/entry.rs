@@ -61,6 +61,7 @@ pub mod entry {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
@@ -142,6 +143,7 @@ pub mod entry {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
@@ -235,6 +237,7 @@ pub mod entry {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "into",
@@ -546,6 +549,7 @@ pub mod entry {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
@@ -644,6 +648,7 @@ pub mod entry {
             fresh: Some(::prima::op::Fresh::Publication),
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
@@ -744,6 +749,7 @@ pub mod entry {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
@@ -758,7 +764,9 @@ pub mod entry {
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"registry\":{\"description\":\"Registry\",\"maxLength\":280,\"minLength\":8,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
             ),
             title: "Get this",
-            sentence: Some("It is stored. It isn't used until you choose it."),
+            sentence: Some(
+                "It is stored. It isn't used until you choose it, except where something names this exact version.",
+            ),
         };
         type Args = EntryPullArgs;
         type Answer = EntryPullAnswer;
@@ -823,6 +831,7 @@ pub mod entry {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: true,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
@@ -924,6 +933,7 @@ pub mod entry {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[],

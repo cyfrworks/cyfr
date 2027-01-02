@@ -415,6 +415,11 @@ pub(crate) fn holder(
     })
 }
 
+/// Whether `why` is that the disk is nearly full.
+fn is_full(why: &Refusal) -> bool {
+    *why == Refusal::from(StoreError::Depleted)
+}
+
 /// Once, and `met` written down as let in, in the one write.
 /// What it answers within is decided, and what it fails with is that nothing
 /// was.
@@ -576,16 +581,19 @@ impl Judge for Live {
                 return again(core, earlier, &row);
             }
             if !met.reduces {
-                let (held, of) = (core.clone(), met.clone());
-                let decided = core
-                    .store
-                    .write(Lane::Audit, move |tx| once(&held, tx, row, &of));
-                return match decided.await {
+                let writes = |lane| {
+                    let (held, of, row) = (core.clone(), met.clone(), row.clone());
+                    core.store.write(lane, move |tx| once(&held, tx, row, &of))
+                };
+                let mut decided = writes(Lane::Audit).await;
+                // What gives room back is written down where it is done.
+                if met.gives_room && matches!(&decided, Err(why) if is_full(why)) {
+                    decided = writes(Lane::Room).await;
+                }
+                return match decided {
                     // A home without room lets it in, and takes nothing on for
                     // it: neither does its row.
-                    Err(why) if met.light && why == Refusal::from(StoreError::Depleted) => {
-                        Ok(Recorded::First(None))
-                    }
+                    Err(why) if met.light && is_full(&why) => Ok(Recorded::First(None)),
                     // What `once` finds of an earlier call is that one's own.
                     decided => decided.map_err(unhanded)?,
                 };

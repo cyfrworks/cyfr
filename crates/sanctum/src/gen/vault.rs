@@ -83,6 +83,7 @@ pub mod vault {
             fresh: Some(::prima::op::Fresh::CredentialEntry),
             replay: ::prima::op::Replay::Never,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
@@ -96,7 +97,7 @@ pub mod vault {
                 ("destination.port", "Port"),
                 ("destination.scheme", "Protocol"),
                 ("name", "Name"),
-                ("placement", "Sent as, with {} for the secret"),
+                ("placement", "Sent as, with {} for the credential"),
                 ("provider", "Provider"),
                 ("scopes", "Access it asks for"),
             ],
@@ -120,7 +121,7 @@ pub mod vault {
             None
         }
     }
-    /// The key that a new secret is encrypted to, and whose it will be.
+    /// The key that a new credential is encrypted to, and whose it will be.
     pub struct VaultIntake;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -168,13 +169,14 @@ pub mod vault {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[],
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "The key that a new secret is encrypted to, and whose it will be.",
+            summary: "The key that a new credential is encrypted to, and whose it will be.",
             args_schema: None,
             title: "Add a credential",
             sentence: None,
@@ -249,6 +251,7 @@ pub mod vault {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[],
@@ -319,6 +322,7 @@ pub mod vault {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[],
@@ -336,7 +340,7 @@ pub mod vault {
             None
         }
     }
-    /// Store a credential, or replace its secret.
+    /// Store a credential, or replace it.
     pub struct VaultPut;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -431,6 +435,7 @@ pub mod vault {
             fresh: Some(::prima::op::Fresh::CredentialEntry),
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
@@ -447,10 +452,9 @@ pub mod vault {
                 ("destination.paths", "Paths, and everything below them"),
                 ("destination.port", "Port"),
                 ("destination.scheme", "Protocol"),
-                ("disclosable", "Reagents and programs can read it"),
                 ("kind", "Kind"),
                 ("name", "Name"),
-                ("placement", "Sent as, with {} for the secret"),
+                ("placement", "Sent as, with {} for the credential"),
                 ("provider", "Provider"),
             ],
             whether: &[],
@@ -468,7 +472,7 @@ pub mod vault {
                 ),
             ],
             as_written: &[],
-            summary: "Store a credential, or replace its secret.",
+            summary: "Store a credential, or replace it.",
             args_schema: None,
             title: "Store this credential",
             sentence: Some("Below is where CYFR sends it, and who can read it."),
@@ -530,6 +534,7 @@ pub mod vault {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
@@ -632,6 +637,7 @@ pub mod vault {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::ByArguments,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
@@ -996,7 +1002,7 @@ pub mod vault {
             '_,
             Result<VaultAuthorizeAnswer, ::prima::Refusal>,
         >;
-        /// The key that a new secret is encrypted to, and whose it will be.
+        /// The key that a new credential is encrypted to, and whose it will be.
         fn intake(
             &self,
             call: ::sanctum::Admitted<VaultIntake>,
@@ -1014,7 +1020,7 @@ pub mod vault {
             '_,
             Result<VaultProvidersAnswer, ::prima::Refusal>,
         >;
-        /// Store a credential, or replace its secret.
+        /// Store a credential, or replace it.
         fn put(
             &self,
             call: ::sanctum::Admitted<VaultPut>,
