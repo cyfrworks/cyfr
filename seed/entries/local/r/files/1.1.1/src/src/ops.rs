@@ -242,79 +242,99 @@ fn line_end(text: &str) -> &'static str {
     }
 }
 
+/// An edit as it is applied: `content` in the place of the original lines
+/// `start` to `end`, or after line `start` where it `inserts`.
+struct Planned {
+    start: usize,
+    end: usize,
+    inserts: bool,
+    content: String,
+}
+
+impl Planned {
+    /// Nothing where the edit names no line.
+    fn of(edit: LineEdit) -> Option<Self> {
+        let action = edit.action.unwrap_or(EditAction::Replace);
+        let inserts = action == EditAction::Insert;
+        let start = edit.start.unwrap_or(1);
+        let end = edit.end.filter(|_| !inserts).unwrap_or(start) as usize;
+        let start = start.max(u32::from(!inserts)) as usize;
+        let content = edit.content.filter(|_| action != EditAction::Delete);
+        (start <= end).then(|| Self {
+            start,
+            end,
+            inserts,
+            content: content.unwrap_or_default(),
+        })
+    }
+}
+
+/// The edits from the highest start line down, an insert after a line before
+/// the edit of that line, so that none moves a line another one names.
+fn plan(edits: Vec<LineEdit>) -> Result<Vec<Planned>, Failure> {
+    let mut planned: Vec<Planned> = edits.into_iter().filter_map(Planned::of).collect();
+    planned.sort_by_key(|e| (std::cmp::Reverse(e.start), !e.inserts));
+    let mut named = 0;
+    for e in planned.iter().rev() {
+        let line = e.start;
+        let what = if e.inserts && line < named {
+            format!("An insert after line {line} stands among lines that another edit names.")
+        } else if !e.inserts && line <= named {
+            format!("Two edits name line {line}.")
+        } else {
+            named = named.max(e.end);
+            continue;
+        };
+        let message = format!("{what} Nothing was changed: make one edit of them.");
+        return Err(refused("overlapping_edits", message));
+    }
+    Ok(planned)
+}
+
 pub(crate) async fn edit<S: Storage>(
     s: &S,
     path: &str,
     edits: Vec<LineEdit>,
 ) -> Result<Edited, Failure> {
     require(path)?;
+    let planned = plan(edits)?;
     let text = read_utf8(s, path).await?;
-    // Each line keeps its own ending, so a line no edit touches is written
+    // Each line beside its own ending, so a line no edit touches is written
     // back byte for byte. A written line takes the file's.
-    let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
+    let mut lines: Vec<(&str, &str)> = text
+        .split_inclusive('\n')
+        .map(|whole| whole.split_at(whole.lines().next().unwrap_or_default().len()))
+        .collect();
     let eol = line_end(&text);
 
-    let mut planned: Vec<(usize, usize, EditAction, String)> = edits
-        .into_iter()
-        .map(|e| {
-            let start = e.start.unwrap_or(1) as usize;
-            let end = e.end.map_or(start, |end| end as usize);
-            (
-                start,
-                end,
-                e.action.unwrap_or(EditAction::Replace),
-                e.content.unwrap_or_default(),
-            )
-        })
-        .collect();
-    // Every edit's lines are the original file's: applying from the
-    // highest start down leaves the lines above each edit unmoved. The
-    // sort is stable, so equal starts apply in the order given.
-    planned.sort_by_key(|e| std::cmp::Reverse(e.0));
-
+    let there = lines.len();
     let mut applied = 0usize;
-    for (start, end, action, content) in planned {
-        let new_lines = || content.lines().map(|line| format!("{line}{eol}"));
-        match action {
-            EditAction::Replace => {
-                let s = start.saturating_sub(1);
-                if s < lines.len() {
-                    let e = end.min(lines.len());
-                    if s < e {
-                        lines.drain(s..e);
-                    }
-                    lines.splice(s..s, new_lines());
-                    applied += 1;
-                }
-            }
-            EditAction::Insert => {
-                let at = start.min(lines.len());
-                lines.splice(at..at, new_lines());
-                applied += 1;
-            }
-            EditAction::Delete => {
-                let (s, e) = (start.saturating_sub(1), end.min(lines.len()));
-                if s < e {
-                    lines.drain(s..e);
-                    applied += 1;
-                }
-            }
-        }
+    for e in &planned {
+        let range = if e.inserts {
+            e.start.min(there)..e.start.min(there)
+        } else if e.start <= there {
+            e.start - 1..e.end.min(there)
+        } else {
+            continue;
+        };
+        lines.splice(range, e.content.lines().map(|line| (line, eol)));
+        applied += 1;
     }
 
     // Every line but the last ends; the last ends only when the file's
-    // last line did.
+    // last line did, or when it is empty and would be no line without.
     let total = lines.len();
-    for (i, line) in lines.iter_mut().enumerate() {
-        if i + 1 < total || text.ends_with('\n') {
-            if !line.ends_with('\n') {
-                line.push_str(eol);
+    for (i, (line, end)) in lines.iter_mut().enumerate() {
+        if i + 1 < total || text.ends_with('\n') || line.is_empty() {
+            if end.is_empty() {
+                *end = eol;
             }
-        } else if let Some(bare) = line.strip_suffix('\n') {
-            *line = bare.strip_suffix('\r').unwrap_or(bare).to_string();
+        } else {
+            *end = "";
         }
     }
-    put_back(s, path, &text, lines.concat()).await?;
+    let new = lines.iter().flat_map(|(line, end)| [*line, *end]).collect();
+    put_back(s, path, &text, new).await?;
     Ok(Edited {
         edits_applied: n32(applied),
         total_lines: n32(total),

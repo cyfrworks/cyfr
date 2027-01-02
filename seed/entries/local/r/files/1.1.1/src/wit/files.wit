@@ -113,11 +113,18 @@ world reagent {
         }
 
         /// Apply edits to a file's lines. Every edit's lines are the
-        /// original file's: edits apply from the highest start line down,
-        /// and edits with the same start apply in the order given. Where
-        /// the file is gone or holds other bytes than were read of it, as it
-        /// is about to be written, it is left as it is, reason `changed`.
-        /// The same bytes saved again are no change.
+        /// original file's, whatever the others do. Where two replace or
+        /// delete the same line, or one inserts between two lines that
+        /// another replaces or deletes, nothing is changed, reason
+        /// `overlapping_edits`. Of inserts after the same line, the one
+        /// given last comes first. A replace or a delete of lines the file
+        /// does not have is not applied, and an insert after such a line
+        /// goes to the file's end. A new line ends as the file's first one
+        /// does. The last line has no line break where the file's last had
+        /// none, unless it is empty. Where the file is gone or holds other
+        /// bytes than were read of it, as it is about to be written, it is
+        /// left as it is, reason `changed`. The same bytes saved again are
+        /// no change.
         edit: async func(path: string, edits: list<line-edit>) -> result<edited, failure>;
 
         /// Replace `find`, wherever a file says exactly that, with
