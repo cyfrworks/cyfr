@@ -1036,7 +1036,7 @@ pub(crate) async fn with(
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use arca::Lane;
     use sanctum::testing::athanor_of;
@@ -1156,11 +1156,13 @@ mod tests {
     }
 
     /// Whoever is told of one folder is told from all that is in it, however
-    /// many threads that is, in the time a transaction of a home has.
+    /// many threads that is, within a quarter of a second. The test has a
+    /// clock of its own for that: a home's store writes what is at its end
+    /// later, and stops only a statement that runs so long by itself.
     #[tokio::test]
     async fn a_folder_of_files_that_are_each_from_elsewhere_is_told_of_in_time() {
         const MANY: u64 = 5_000;
-        const A_HOMES: Duration = Duration::from_millis(250);
+        const IN_TIME: Duration = Duration::from_millis(250);
         let home = home();
         let me = athanor_of(home.sender);
         let thread = |n: u64| {
@@ -1193,14 +1195,16 @@ mod tests {
         });
         puts.await.unwrap();
         let store = home.opus.sanctum.store();
-        let told = store.write_within(Lane::Normal, A_HOMES, move |tx| {
+        let told = store.write(Lane::Normal, move |tx| {
+            let began = Instant::now();
             let rows = tx.athanor(&arca::testkit::athanor(tx, me));
             let folder = FolderPath::parse("data/").unwrap();
             let listed = list(&rows, &folder, "", 10)?;
             let from = listed_from(&rows, &folder, &listed)?;
-            Ok::<_, Refusal>((listed.len(), from))
+            Ok::<_, Refusal>((listed.len(), from, began.elapsed()))
         });
-        let (listed, from) = told.await.unwrap();
+        let (listed, from, took) = told.await.unwrap();
+        assert!(took < IN_TIME, "{took:?}");
         assert_eq!(listed, 2);
         assert_eq!(from, (0..MANY).map(thread).collect());
     }

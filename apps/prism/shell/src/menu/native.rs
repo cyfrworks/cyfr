@@ -90,7 +90,7 @@ fn place(main: &WebviewWindow) -> tauri::Result<Position> {
     Ok(place.to_physical::<i32>(large).into())
 }
 
-/// Has the page take no press while the menu is open. Windows 11 may have that
+/// Has the page take no press while the menu is open. Windows may have that
 /// menu hear nothing of the pointer, where it rests a moment after the press that
 /// the menu came by, and a press on a line goes through to the page then.
 #[cfg(windows)]

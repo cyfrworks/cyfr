@@ -5,7 +5,8 @@
 //!
 //! Each of CYFR's windows says when it has it and when it has it no more, and none
 //! says where it went then. So each turn finds first what that comes to by now. On
-//! Windows no window says so, and the system is asked there.
+//! Windows no window says so, and the system is asked there, which says by itself when
+//! another program's window comes to the front.
 
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
@@ -204,8 +205,5 @@ pub(super) fn tells(app: &AppHandle, what: impl FnOnce(&mut Homes, Now) -> Vec<A
 /// before them it gives no notice, and it counts for how often it called them. So it
 /// is told wherever the keyboard comes to be CYFR's, or is so no more.
 pub(super) fn attends(app: &AppHandle, is: bool) {
-    tells(app, |homes, _| {
-        homes.attended(is);
-        Vec::new()
-    });
+    tells(app, |homes, now| homes.attended(is, now));
 }

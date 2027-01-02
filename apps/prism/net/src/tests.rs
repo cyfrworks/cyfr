@@ -17,7 +17,7 @@ use prism_host::assets::DESK_CACHE_BYTES;
 use prism_host::by_link::{ByLink, Unled};
 use prism_host::catalog::Catalog;
 use prism_host::channel::{Known, STEP_MS};
-use prism_host::kept::Kept;
+use prism_host::kept::{Kept, There};
 use prism_host::keys::PublicKey;
 use prism_host::links::GrantState;
 use prism_host::lock::DeviceState;
@@ -434,8 +434,8 @@ impl Program for App {
             match act {
                 Act::Net { home, net } => net.carry(&home, self.network.get().unwrap()),
                 Act::Keep(kept) => {
+                    acts.extend(homes.was_kept(There::is((*kept).clone()), now));
                     *held(&self.kept) = *kept;
-                    acts.extend(homes.was_kept(true, now));
                 }
                 Act::CreateSystem { instance } => {
                     acts.extend(homes.system_listen(instance, now));

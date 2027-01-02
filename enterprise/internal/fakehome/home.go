@@ -101,8 +101,10 @@ const (
 	declaredFile = "declared"
 	// drainWithin is how long what was asked has to be answered.
 	drainWithin = 10 * time.Second
-	// tellerWithin is how long its teller has to be there.
-	tellerWithin = 5 * time.Second
+	// answeredWithin is how long one opening waits for its teller and its witness in all, however often it asks
+	// them, as cyfrd does (ANSWERED_WITHIN).
+	answeredWithin  = 10 * time.Second
+	askedAgainAfter = 50 * time.Millisecond
 	// lingers is how long what it leaves behind stays, if nobody ends it.
 	lingers = "60"
 )
@@ -206,10 +208,11 @@ func (h *home) run() (why string, err error) {
 			return "supervisor_gone", nil
 		}
 	}
-	if _, err := asks(h.told.Teller, 0, tellerWithin); err != nil {
+	patience := time.Now().Add(answeredWithin)
+	if _, err := asks(h.told.Teller, 0, time.Until(patience)); err != nil {
 		return "teller_absent", err
 	}
-	if h.known, err = h.witnessed(nil); err != nil {
+	if h.known, err = h.witnessedBy(patience, nil); err != nil {
 		return unwitnessed(err), err
 	}
 	held, err := locks(h.told.Folder)
@@ -241,7 +244,7 @@ func (h *home) run() (why string, err error) {
 	if h.fault == "end-opened" {
 		return "panicked", errors.New("as it was told")
 	}
-	if _, err := asks(h.told.Teller, h.generation, tellerWithin); err != nil {
+	if _, err := asks(h.told.Teller, h.generation, time.Until(patience)); err != nil {
 		return "teller_absent", err
 	}
 	// A restore that was declared is run by this opening.
@@ -249,7 +252,7 @@ func (h *home) run() (why string, err error) {
 		return "corrupt", err
 	}
 	// Before anybody is let in.
-	if _, err := h.witnessed(&store.Mark{Generation: h.generation, AuthorityRev: h.authority}); err != nil {
+	if _, err := h.witnessedBy(patience, &store.Mark{Generation: h.generation, AuthorityRev: h.authority}); err != nil {
 		return unwitnessed(err), err
 	}
 	given := os.NewFile(uintptr(h.told.ListenerFD), "listener")
@@ -656,7 +659,7 @@ func (h *home) answer(w http.ResponseWriter, r *http.Request) {
 	session, _ := unix.Getsid(0)
 	var beside *Teller
 	if r.URL.Path == "/teller" {
-		beside, _ = asks(h.told.Teller, h.generation, tellerWithin)
+		beside, _ = asks(h.told.Teller, h.generation, answeredWithin)
 	}
 	h.mu.Lock()
 	authority := h.authority

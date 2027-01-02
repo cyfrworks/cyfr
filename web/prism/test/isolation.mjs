@@ -578,4 +578,4 @@ await proof(async (keep) => {
   home = keep(await stubHome({ dist: copy.dist }));
   await hostile().catch(said);
   console.log(`\n${passed} steps passed in ${ENGINE}`);
-}, 120_000);
+});

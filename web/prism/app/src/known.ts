@@ -2,8 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 // What CYFR comes with a way to for a person's Aqua: the programs it has a
-// driver for, beside those that are there, and the services that it asks for a
-// model with a key.
+// driver for, beside those that are there.
 
 import type { Program } from "./gen/program.ts";
 import { Refused } from "./kernel.ts";
@@ -13,20 +12,6 @@ import { KNOWN, type Known, adds, knownOf } from "../../shared/src/setups.ts";
 
 /** What a program asks of its person before it answers. */
 export const need = ({ isFree }: Known) => (isFree ? "Free models, no sign-in needed" : "Your own plan");
-
-/** A service whose models an Aqua uses by a key, through a reagent that every CYFR comes with. */
-export interface Service {
-  title: string;
-  reagent: string;
-  /** Where the key goes, and nowhere else. */
-  host: string;
-  /** The one its reagent's own example asks for. */
-  model: string;
-}
-export const SERVICES: readonly Service[] = [
-  { title: "OpenAI", reagent: "r:local.openai", host: "api.openai.com", model: "gpt-5.2" },
-  { title: "OpenRouter", reagent: "r:local.openrouter", host: "openrouter.ai", model: "openai/gpt-5.2" },
-];
 
 /** Whether `program` is one that an Aqua may use. */
 export const isAquas = ({ way }: Pick<Program, "way">) => way === "brain";

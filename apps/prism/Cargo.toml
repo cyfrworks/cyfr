@@ -76,7 +76,7 @@ toml = { version = "1.2.3", default-features = false, features = ["parse", "serd
 webview2-com = { version = "0.39.1", default-features = false }
 windows = { version = "0.62.2", default-features = false, features = ["Data_Xml_Dom", "Security_Credentials_UI", "UI_Notifications", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Power", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_System_TpmBaseServices", "Win32_System_Variant", "Win32_System_WinRT", "Win32_UI_Accessibility", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "std"] }
 windows-future = { version = "0.3.2", default-features = false, features = ["std"] }
-zbus = { version = "5.19.0", default-features = false, features = ["blocking-api", "tokio"] }
+zbus = { version = "5.19.3", default-features = false, features = ["blocking-api", "tokio"] }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 
 # What a person installs carries no symbols. Nor does it name a path of the
@@ -93,5 +93,25 @@ debug = false
 # Every test of a home that is reached signs and checks with real keys, which
 # without this takes most of the suite's time.
 [profile.dev.package.curve25519-dalek]
+opt-level = 3
+debug = false
+
+[profile.dev.package.p256]
+opt-level = 3
+debug = false
+
+[profile.dev.package.primeorder]
+opt-level = 3
+debug = false
+
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+debug = false
+
+[profile.dev.package.prima]
+opt-level = 2
+debug = false
+
+[profile.dev.package.sha2]
 opt-level = 3
 debug = false

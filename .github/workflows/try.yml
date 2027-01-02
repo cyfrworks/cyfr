@@ -1,52 +1,32 @@
-name: The menu that hears the mouse, tried
+name: What is heard and not seen, tried
 on: { push: { branches: ["try/na-proof-win*"] } }
-permissions: { contents: read }
+permissions: { contents: read, actions: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
+env: { RUN: "53303679593" }
 jobs:
-  documents:
-    runs-on: ubuntu-latest
+  proof:
+    strategy: { fail-fast: false, matrix: { architecture: [arm64, x64], nth: [1, 2] } }
+    runs-on: windows-11-arm
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with: { node-version: 26 }
-      - run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund && npm run build --prefix web/prism
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
-  wall:
-    needs: documents
-    strategy: { fail-fast: false, matrix: { on: [macos-latest, macos-15, windows-2025, windows-11-arm, ubuntu-24.04] } }
-    runs-on: ${{ matrix.on }}
-    timeout-minutes: 45
-    steps:
-      - if: matrix.on == 'windows-11-arm'
-        shell: pwsh
-        run: |
-          $wsl = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
-          New-Item -Path $wsl -Force | Out-Null
-          Set-ItemProperty -Path $wsl -Name Debugger -Value 'none.exe'
-          Stop-Process -Name WWAHost, StartMenuExperienceHost, wsl, OneDrive -Force -ErrorAction SilentlyContinue
-      - if: runner.os == 'Windows'
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { node-version: 26, package-manager-cache: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: native-documents, path: web/prism }
-      - if: runner.os == 'Linux'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with: { node-version: 26 }
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q; sudo apt-get install -y -q $(grep -v '^#' apps/prism/webview-packages.txt)
-          sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
-          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
-      - run: rustup component add clippy && cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism -p prism-platform --all-targets -- -D warnings
-        continue-on-error: true
+        with: { name: "cyfr-windows-${{ matrix.architecture }}-test", path: package, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: "beside-windows-${{ matrix.architecture }}-test", path: beside, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: homes-arm64, path: homes, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
       - run: |
+          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+          tests/prism-app-proof/machine/emulator.sh
+      - env: { PROOF_MACHINE: homes/machine }
+        run: |
           set +e; set +o pipefail
-          M=apps/prism/Cargo.toml; A="what CYFR asks takes nothing from who goes elsewhere while it is made"; Q="what waits comes by a press on an application that was made behind"
-          cargo test --manifest-path $M --locked -p prism --test wall --no-run --message-format json 2>err >json; grep -A9 "^error" err | head -40
-          B=$(jq -r 'select(.target.name? == "wall") | .executable // empty' json | tr '\\' / | tail -1); echo "$B"
-          whole() { grep -E ": (ok|FAILED)" out | sed 's/^/== /'; grep -A4 "panicked" err | sed 's/^/== err: /' | head -60; }
-          for n in 1 2; do echo "== the whole wall, $n"
-            if [ "$RUNNER_OS" = Linux ]; then PRISM_WALL="$B" tests/prism-app-proof/tries.sh >out 2>err; else (cd apps/prism/shell && "$B" >../../../out 2>../../../err); fi
-            echo "== ended with $?"; whole; done
+          node tests/prism-app-proof/proof.mjs package/*.exe beside pictures >out 2>&1; c=$?
+          tr -d '\r' <out | sed 's/^/== /'; echo "== ended with $c"; exit $c
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: "pictures-${{ matrix.architecture }}-${{ matrix.nth }}", path: pictures, retention-days: 1 }

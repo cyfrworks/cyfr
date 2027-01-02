@@ -315,9 +315,17 @@ await proof(async (keep) => {
 
   // ── a flood ─────────────────────────────────────────────────
   const much = await counts();
-  const line = `\u001b[3${"1"}m${"flood ".repeat(12)}\u001b[0m\r\n`;
-  for (let nth = 0; nth < 40; nth++) at.writes(line.repeat(5_000));
+  const parts = 40;
+  for (let nth = 1; nth <= parts; nth++) at.writes(`\u001b[31m${nth} ${"flood ".repeat(12)}\u001b[0m\r\n`.repeat(5_000));
   at.writes("\r\nit is over\r\n");
+  // How long all of it takes is the machine's affair. The page's is that it goes on, part after part.
+  for (let part = 0; part < parts; ) {
+    part = await page.waitFor(APP, `more of the flood than part ${part}, or its end`, (was, parts) => {
+      const now = document.querySelector(".screen .lines").children[1].textContent;
+      const is = now.includes("it is over") ? parts : Math.max(...[...now.matchAll(/(\d+) flood/g)].map(([, nth]) => Number(nth)));
+      return is > was && is;
+    }, part, parts);
+  }
   await sees("the end of the flood", "it is over");
   const longest = await much();
   const left = await see();

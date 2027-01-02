@@ -342,6 +342,8 @@ A canvas is a flat set of nodes. Each has:
 
 **A scene is right-handed and Y-up, in metres at the asset boundary**, as glTF defines it: one metre in an asset is 1,000,000 here. `pose.turn` applies about X, then Y, then Z, each about the node's own turned axes. `scene.unit` chooses only the unit a length is shown in.
 
+**A `set` that says nothing of its node is refused** (`set_changes_nothing`), and never answered as done: one with no member, an empty kind or rectangle, a list of nothing, or an entry that gives no more than the key of one that is there, or of a model's part no `material` and no `hidden`. What says that something is as it is already is done.
+
 **Lists whose entries have a key merge by it.** `rows`, `columns`, `fields`, `series`, `params`, and `blocks` go by `key`, and `parts` by `node_index`. A `set` changes the entries it names and the members it gives, each entry has its own revision (`params.hole_spacing`), and `without: ["rows.r7"]` takes one out. A part's key is its place in the file, written one way (`parts.3`, never `parts.03`), and any other is refused. Two people editing two parameters both keep their edit. Every other value is replaced whole.
 
 **What holds on to a node goes when it goes.** A `connector`, `annotation`, `measure`, or `inspector` that names a removed node, and a `slider` or `toggle` that moves a removed node's parameter or a parameter that is taken out, is removed in the same batch. A table row's `about`, an `align_to`, and a scene's `opens_at` are cleared instead. No accepted batch leaves a name that names nothing.
@@ -357,7 +359,7 @@ The catalog is closed: an unknown kind or property is refused at decoding. A kin
 | Kind | Properties | Needs | Made w × h |
 |---|---|---|---|
 | `box` | `title`, `text`, `tone`, `shows` (a tile), `layout` | `title` or `shows` | 320 × content |
-| `table` | `columns` (`words`, `figure`, `date`), `rows` (`cells`, `about`: the thing a row describes), `sort_by`, `falling` | `columns` | 480 × 320 |
+| `table` | `columns` (`words`, `figure`, `date`), `rows` (`cells`, `about`: the thing a row describes), `sort_by`, `falling` | `columns`, and `cells` in each new row | 480 × 320 |
 | `form` | `title`, `fields` (`words`, `figure`, `date`, `one`, `many`, `yes_or_no`), `send` | `fields`, `send` | 360 × content |
 | `chart` | `title`, `drawn_as` (`line`, `bar`, `area`, `scatter`, `pie`), `along`, `series`, `decimals`, `unit` | `drawn_as`, `series` | 480 × 320 |
 | `inspector` | `of` (a node), `shows` (its properties) | `of` | 320 × content |
@@ -537,7 +539,7 @@ A shared canvas has no owner. Every seated person draws on it, and each person's
 - **A turn** takes `Writer::Flow`. The committing transaction calls `sanctum::Flow::clear` with the turn's `read_scopes`, the scopes of every brought file, and the batch's digest. `commit_shared` accepts only the `Cleared<'x>` made in its own transaction, and compares its digest and thread before writing.
 - **One batch asks once.** When the audience is wider, nothing is written, and one `aloud` line is raised for the whole batch. The turn is answered `asked` and waits.
 
-**The card shows all of it, or the batch is refused.** `scene::disclosure` writes out, in the batch's own order, everything the batch would put in front of others, in words and not as JSON: each operation with its node, kind, and name; every property it writes, in full, coordinates and points included; and, for each brought file, its path, kind, size in bytes, hash, picture size, and the name of every part and movement. Sanctum puts its own facts first (where, who reads there, what was drawn on). If the rest does not fit what is left of the card's 32 facts of 512 characters, no card is raised. The batch is refused as `disclosure_too_long`, in fixed words that name the card's limit, and the turn draws less at a time or leaves it to its person. Nothing is counted in place of being shown.
+**The card shows all of it, or the batch is refused.** `scene::disclosure` writes out, in the batch's own order, everything the batch would put in front of others, in words and not as JSON: each operation with its node, and the kind and name of what stands there once the operations before it are done; every property it writes, in full, coordinates and points included; and, for each brought file, its path, kind, size in bytes, hash, picture size, and the name of every part and movement. What follows from the operations comes after them. Whatever falls with something else is told as gone, also where the batch gives its name to another node. Whatever stays and ends otherwise than the card has said so far is told as it ends, also where an earlier operation of the batch set it. An undo says what it moves. One thing is not told: that what the batch adds itself is lost again within it. Sanctum puts its own facts first (where, who reads there, what was drawn on). If the rest does not fit what is left of the card's 32 facts of 512 characters, no card is raised. The batch is refused as `disclosure_too_long`, in fixed words that name the card's limit, and the turn draws less at a time or leaves it to its person. Nothing is counted in place of being shown.
 
 This binds only what widens. A batch that everyone seated could have been told already, or that a standing `aloud` answer covers, raises no card and has the bounds of §4.4 alone.
 
@@ -940,7 +942,7 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 
 | Step | Budget |
 |---|---|
-| The transaction of a full batch on a full canvas | under 100 ms, inside Arca's 250 ms deadline |
+| The transaction of a full batch on a full canvas | under 100 ms, of the 2 s Arca gives a transaction, each of whose statements has 250 ms ([arca.md](arca.md) §4.2) |
 | One page of `canvas.read`; one asset piece | under 20 ms; under 5 ms |
 | Inspecting a 20 MB asset, off the writer thread | under 300 ms |
 | From commit to another reader's change item, on one machine | under 50 ms |

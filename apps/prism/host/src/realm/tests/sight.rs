@@ -5,6 +5,7 @@
 //! first, what waits for them, and when it ends after all.
 
 use super::*;
+use crate::realm::leaving::READS_MS;
 use crate::realm::sight::Closes;
 use crate::system::page::Seen;
 
@@ -368,6 +369,7 @@ fn an_app_that_nothing_shows_goes_on_only_where_its_person_wants_that() {
     let waits = app.homes.what_waits();
     assert!(!waits.stays && waits.has_picture, "a panel may come yet");
     assert_eq!(app.closes_it(Seen::Nowhere), None);
+    assert_eq!(app.did(), ["quit"]);
     app.turns_staying();
     assert!(app.homes.what_waits().stays);
     assert_eq!(app.closes_it(Seen::Nowhere), Some(false));
@@ -392,6 +394,21 @@ fn an_app_that_nothing_shows_goes_on_only_where_its_person_wants_that() {
     assert!(app.says_so());
 }
 
+/// Where the app does not go on without it, the window stays for what is not sent, and
+/// the next close ends the app.
+#[test]
+fn a_close_that_ends_the_app_is_held_back_by_what_is_not_sent() {
+    let mut app = App::live();
+    app.writes("half a");
+    assert_eq!(app.closes_it(Seen::Nowhere), Some(false));
+    assert_eq!(app.shown["page"]["page"], "unsent");
+    let now = app.now();
+    app.homes.is_come(true, now);
+    app.pass(READS_MS);
+    assert_eq!(app.closes_it(Seen::Nowhere), None);
+    assert_eq!(app.did(), ["quit"]);
+}
+
 /// What came behind the page that says that the app goes on, or stood there before
 /// it, waits as the rest: no window of the host's stays, and they are called for a
 /// card once more.
@@ -401,7 +418,7 @@ fn no_window_stays_once_they_have_read_that_it_goes_on() {
         assert_eq!(app.closes_it(Seen::Dock), Some(true));
     }] {
         let mut app = App::live();
-        app.homes.attended(true);
+        app.attended(true);
         app.closes_it(Seen::Dock);
         app.card("bob", &line(7));
         app.called.clear();

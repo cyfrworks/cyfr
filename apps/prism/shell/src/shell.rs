@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::Duration;
 
 use prism_host::assets::DESK_CACHE_BYTES;
@@ -28,6 +28,7 @@ use prism_host::realm::sight::Closes;
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
 use prism_host::signin::{Account, SignIn};
+use prism_host::store::Store;
 use prism_host::system::page::Seen;
 use prism_host::transport::{Program, Telling, Transport as _};
 use prism_host::update::PAGE as RELEASES;
@@ -41,7 +42,7 @@ use tokio::sync::Notify;
 
 use crate::links::Early;
 use crate::rest::{copy, dialog, grants, open, pick, save};
-use crate::store::Store;
+use crate::store::OnDisk;
 use crate::update::Updates;
 use crate::windows::{By, Does, Turn};
 use crate::{computer, menu, notice, windows};
@@ -148,7 +149,7 @@ pub struct Shell {
     passkeys: Option<Arc<dyn Passkeys>>,
     session: Mutex<Option<Session>>,
     network: Network,
-    store: Store,
+    store: Store<OnDisk>,
     updates: Updates,
     clock: Arc<dyn Clock>,
     homes: Mutex<Homes>,
@@ -188,7 +189,7 @@ impl Shell {
         app: AppHandle,
         clock: Arc<dyn Clock>,
         platform: Platform,
-        store: Store,
+        store: Store<OnDisk>,
         account: Option<Account>,
     ) -> Self {
         let Platform {
@@ -372,6 +373,17 @@ impl Shell {
         self.comes(|homes, now| then(homes, now).into_iter().map(Next::from));
     }
 
+    /// Tells the host something, and no more, from a thread that is to hear the next at
+    /// once. What the host says to it is done by the ticking, which this wakes.
+    pub(crate) fn tells(&self, then: impl FnOnce(&mut Homes, Now) -> Vec<Act>) {
+        {
+            let mut homes = held(&self.homes);
+            let acts = then(&mut homes, self.clock.now());
+            held(&self.acts).extend(acts.into_iter().map(Next::from));
+        }
+        self.changed.notify_one();
+    }
+
     /// Tells it what its person does by a press for CYFR. They are here as the host
     /// hears of that, and where it `then` leads to something they have that before
     /// them by the press, once all the windows are there that come of it. Answers
@@ -383,8 +395,9 @@ impl Shell {
     ) -> bool {
         let mut is_led = false;
         self.comes(|homes, now| {
-            homes.attended(true);
-            let (leads, acts) = then(homes, now);
+            let mut acts = homes.attended(true, now);
+            let (leads, then) = then(homes, now);
+            acts.extend(then);
             is_led = leads;
             Next::led(by, acts, leads)
         });
@@ -432,27 +445,19 @@ impl Shell {
     /// and did not send holds it back once, and says so before them. A desktop that
     /// ends their session waits for nobody.
     pub(crate) fn quits(&self, by: By) -> bool {
-        let goes_on = !prism_platform::session_ends();
-        let mut is_kept = false;
-        let is_asked = self.pressed(by, |homes, now| {
-            is_kept = goes_on && homes.is_unsent();
-            let acts = if is_kept {
-                homes.quits(now)
-            } else {
-                Vec::new()
+        self.pressed(by, |homes, now| {
+            let acts = match prism_platform::session_ends() {
+                true => homes.session_ends(now),
+                false => homes.quits(now),
             };
             let ends = acts.iter().any(|it| matches!(it, Act::Quit { .. }));
-            (is_kept && !ends, acts)
-        });
-        if !is_kept {
-            self.quit(0);
-        }
-        is_asked
+            (!ends, acts)
+        })
     }
 
     /// The program ends: its person quit, or was told why there is no window.
     pub fn quit(&self, code: i32) {
-        // Whatever the system says from now on meets no decision.
+        // The host is not asked about every end, and nothing is signed after any.
         self.with(Homes::signs_no_more);
         notice::ends();
         #[cfg(target_os = "linux")]
@@ -493,8 +498,10 @@ impl Shell {
     /// does this too.
     fn carry_all(&self) {
         while !held(&self.acts).is_empty() {
-            let Ok(_carrying) = self.carrying.try_lock() else {
-                return;
+            let _carrying = match self.carrying.try_lock() {
+                Ok(carrying) => carrying,
+                Err(TryLockError::Poisoned(carrying)) => carrying.into_inner(),
+                Err(TryLockError::WouldBlock) => return,
             };
             while let Some(next) = { held(&self.acts).pop_front() } {
                 match next {
@@ -575,8 +582,8 @@ impl Shell {
             Act::CopyCommand { page, command } => copy::command(self, page, &command),
             Act::Redeem(code) => self.network.hand_in(code),
             Act::Keep(kept) => {
-                let is_kept = self.store.keep(*kept);
-                self.with(|homes, now| homes.was_kept(is_kept, now));
+                let there = self.store.keep(&kept);
+                self.with(|homes, now| homes.was_kept(there, now));
             }
             Act::Open(address) => open::address(self, &address.0),
             Act::Ask(ask) => self.asks(ask),

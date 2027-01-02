@@ -14,8 +14,8 @@ use std::time::Duration;
 use std::time::Instant;
 
 use prism_host::commands::{DOCUMENT_START, MAIN, SYSTEM, document_of, is_embedded};
-use prism_host::realm::Calls;
 use prism_host::realm::sight::Closes;
+use prism_host::realm::{Calls, Homes};
 #[cfg(target_os = "macos")]
 use prism_platform::InDock;
 #[cfg(windows)]
@@ -157,7 +157,7 @@ fn stays_open(turn: &Turn<'_>, shell: &Shell, label: &str) -> bool {
         return true;
     }
     match shell.closes(label == SYSTEM, crate::tray::seen(app)) {
-        Closes::Ends => shell.quits(By::Desktop(None)),
+        Closes::Ends => false,
         // What is said first comes before them by that press, and is no news to them.
         Closes::Held => true,
         // The application's is only out of sight, with its page as it is.
@@ -370,6 +370,8 @@ fn focused(turn: &Turn<'_>, (label, nth): (&'static str, usize), has: bool) {
         // once they are back.
         if label == MAIN {
             presses::takes();
+        } else {
+            whose::tells(app, Homes::is_left);
         }
         turns::decides(app);
     }
@@ -381,6 +383,45 @@ fn focused(turn: &Turn<'_>, (label, nth): (&'static str, usize), has: bool) {
 fn asks_windows(turn: &Turn<'_>) {
     for (label, has) in whose::now().missed(in_front(turn.app())) {
         focused(turn, (label, last_of(label).load(Ordering::Acquire)), has);
+    }
+}
+
+/// Has the host know at once whenever another program's window comes to the front.
+#[cfg(windows)]
+pub fn hears_the_front(app: &AppHandle) {
+    let its = app.clone();
+    if let Err(why) = prism_platform::goes_from_front(move || is_gone(&its)) {
+        eprintln!("whether another program comes to the front is not told: {why}");
+    }
+}
+
+/// The window that asks has the keyboard no more. The host is told at once, from
+/// whichever thread it is that knows, as what their person pressed after that may be on
+/// its way, and that thread does nothing else for it: it may be the one that hears of the
+/// next.
+fn is_left(app: &AppHandle) {
+    // The wall's tries have windows and no host.
+    if let Some(shell) = app.try_state::<Shell>() {
+        shell.tells(Homes::is_left);
+    }
+}
+
+/// Another program's window is in front, or was a moment ago. The thread that has the
+/// windows finds anew who has the keyboard.
+fn is_gone(app: &AppHandle) {
+    is_left(app);
+    turns::is_told(app, |turn| {
+        if let Keyboard::In(label) = whose::now() {
+            focused(turn, (label, last_of(label).load(Ordering::Acquire)), false);
+        }
+    });
+}
+
+/// Asks Windows whether another program's window is in front, as something is said in the
+/// one that asks. No other system is asked off the thread that has the windows.
+pub fn asks_who_is_in_front(app: &AppHandle) {
+    if cfg!(windows) && prism_platform::is_another_in_front() {
+        is_gone(app);
     }
 }
 
@@ -909,7 +950,13 @@ pub fn make<R: Resource>(
             #[cfg(windows)]
             turns::is_told(&its, move |turn| page_focused(turn, label, has));
             #[cfg(not(windows))]
-            turns::is_told(&its, move |turn| focused(turn, (label, nth), has));
+            {
+                let is_last = last_of(label).load(Ordering::Acquire) == nth;
+                if label == SYSTEM && is_last && !has {
+                    is_left(&its);
+                }
+                turns::is_told(&its, move |turn| focused(turn, (label, nth), has));
+            }
         }
     });
     // Windows is done with the one and the other by the turn after that. It may be in
@@ -988,8 +1035,8 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
         WindowEvent::Focused(true) if label == MAIN && shell.has(MAIN) => {
             shell.with(|homes, now| homes.wake(now));
         }
-        WindowEvent::Focused(_)
-        | WindowEvent::Moved(_)
+        // Who has the keyboard is told in a turn (`focused`).
+        WindowEvent::Moved(_)
         | WindowEvent::Resized(_)
         | WindowEvent::ScaleFactorChanged { .. }
             if label == SYSTEM =>
@@ -1063,10 +1110,7 @@ pub(crate) fn tell(
 }
 
 fn disturbed(shell: &Shell) {
-    shell.with(|homes, now| {
-        homes.system_disturbed(now);
-        Vec::new()
-    });
+    shell.with(Homes::system_disturbed);
 }
 
 /// What the framework does not tell: that the system window came to be

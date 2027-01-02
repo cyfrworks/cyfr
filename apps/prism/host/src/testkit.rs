@@ -4,6 +4,7 @@
 //! Stand-ins for the machine and the network, for tests.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::io;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -24,6 +25,7 @@ use prima::task::BoxFuture;
 use prima::{AthanorId, CardId, PersonId};
 
 use crate::by_link::TunnelKey;
+use crate::kept::Kept;
 use crate::keys::{
     Attended, CardFace, ConfirmRecord, Holder, HolderError, HolderKind, Presence, PresenceError,
     PresenceKind, PublicKey, Seed, Signature, Standing, Unattended,
@@ -35,6 +37,7 @@ use crate::passkeys::Given;
 use crate::realm::Homes;
 use crate::routes::Route;
 use crate::signin::{Account, Attempt, SignIn};
+use crate::store::{Folder, Store};
 use crate::system::page::{Note, Page};
 use crate::transport::{Errand, Net, Post, Socket, Transport};
 use crate::wire::Text;
@@ -227,8 +230,135 @@ impl LockWatch for FakeLockWatch {
     }
 }
 
-/// What a holder has: the device's own seed, and one that is pending.
+/// What goes wrong in a `FakeFolder`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fails {
+    /// So many steps go well yet that change something.
+    pub after: usize,
+    /// The first after them is done all the same, and says that it was not.
+    pub is_done: bool,
+    /// Only what needs room fails.
+    pub is_full: bool,
+    /// Nothing can be read either from there on.
+    pub is_blind: bool,
+}
+
+impl Fails {
+    /// There is no room from now on.
+    pub const FULL: Self = Self {
+        after: 0,
+        is_done: false,
+        is_full: true,
+        is_blind: false,
+    };
+    /// Nothing can be changed from now on.
+    pub const STUCK: Self = Self {
+        is_full: false,
+        ..Self::FULL
+    };
+    /// The steps that change something as one record is written: itself, its name, and
+    /// what was set aside before.
+    pub const STEPS: usize = 3;
+}
+
 #[derive(Default)]
+struct Files {
+    by_name: BTreeMap<String, Vec<u8>>,
+    fails: Option<Fails>,
+}
+
+/// A folder in memory, each step of which may fail.
+#[derive(Default)]
+pub struct FakeFolder(Mutex<Files>);
+
+impl FakeFolder {
+    /// One where a start finds `kept`.
+    pub fn of(kept: &Kept) -> Arc<Self> {
+        let folder = Arc::<Self>::default();
+        Store::open(folder.clone()).0.keep(kept);
+        folder
+    }
+
+    /// What a start finds, whatever fails here now.
+    pub fn finds(&self) -> Kept {
+        let by_name = held(&self.0).by_name.clone();
+        let files = Files {
+            by_name,
+            fails: None,
+        };
+        let read = Store::open(Arc::new(Self(Mutex::new(files)))).1;
+        read.unwrap_or_default()
+    }
+
+    pub fn fails(&self, fails: Option<Fails>) {
+        held(&self.0).fails = fails;
+    }
+
+    /// The names of the files that are there.
+    pub fn names(&self) -> Vec<String> {
+        held(&self.0).by_name.keys().cloned().collect()
+    }
+
+    /// Does one step, as it goes wrong or does not.
+    fn changes(
+        &self,
+        needs_room: bool,
+        does: impl FnOnce(&mut BTreeMap<String, Vec<u8>>),
+    ) -> io::Result<()> {
+        let mut files = held(&self.0);
+        let fails = match &mut files.fails {
+            Some(Fails { after, .. }) if *after > 0 => {
+                *after -= 1;
+                None
+            }
+            Some(fails) if needs_room || !fails.is_full => Some(std::mem::take(&mut fails.is_done)),
+            _ => None,
+        };
+        if fails != Some(false) {
+            does(&mut files.by_name);
+        }
+        fails.map_or(Ok(()), |_| Err(io::ErrorKind::StorageFull.into()))
+    }
+}
+
+impl Folder for Arc<FakeFolder> {
+    fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
+        let files = held(&self.0);
+        let is_blind = files.fails.is_some_and(|it| it.after == 0 && it.is_blind);
+        if is_blind {
+            return Err(io::ErrorKind::Other.into());
+        }
+        Ok(files.by_name.get(name).cloned())
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        let all = self.changes(true, |files| {
+            files.insert(name.to_owned(), bytes.to_vec());
+        });
+        // Some of it is there by then.
+        let half = bytes.get(..bytes.len() / 2).unwrap_or_default().to_vec();
+        all.inspect_err(|_| {
+            held(&self.0).by_name.entry(name.to_owned()).or_insert(half);
+        })
+    }
+
+    fn rename(&self, of: &str, by: &str) -> io::Result<()> {
+        if !held(&self.0).by_name.contains_key(of) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        self.changes(false, |files| {
+            let file = files.remove(of);
+            files.extend(file.map(|file| (by.to_owned(), file)));
+        })
+    }
+
+    fn remove(&self, name: &str) -> io::Result<()> {
+        self.changes(false, |files| drop(files.remove(name)))
+    }
+}
+
+/// What a holder has: the device's own seed, and one that is pending.
+#[derive(Debug, Default, Clone)]
 struct Seeds {
     own: Option<[u8; 32]>,
     pending: Option<[u8; 32]>,
@@ -303,6 +433,21 @@ impl FakeHolder {
         held(&self.seeds).is_shut = is_shut;
     }
 
+    /// Another that holds what this one does now, as a start of the program finds it.
+    pub fn as_it_is(&self) -> Self {
+        let other = Self::empty(self.watch.clone());
+        *held(&other.seeds) = held(&self.seeds).clone();
+        other.lock(self.is_locked());
+        other.is_away.store(self.is_away(), Ordering::Release);
+        other
+    }
+
+    /// The same in a word, by which two are told apart.
+    pub fn as_a_word(&self) -> String {
+        let (is_locked, is_away) = (&self.is_locked, &self.is_away);
+        format!("{:?} {is_locked:?} {is_away:?}", held(&self.seeds))
+    }
+
     /// How often its person was asked to open what keeps the keys.
     pub fn asked(&self) -> usize {
         self.asked.load(Ordering::Acquire)
@@ -317,6 +462,19 @@ impl FakeHolder {
     /// known all the same.
     pub fn goes_away(&self) {
         self.is_away.store(true, Ordering::Release);
+    }
+
+    pub fn is_away(&self) -> bool {
+        self.is_away.load(Ordering::Acquire)
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.is_locked.load(Ordering::Acquire)
+    }
+
+    /// It answers again.
+    pub fn comes_back(&self) {
+        self.is_away.store(false, Ordering::Release);
     }
 
     fn open(&self) -> Result<MutexGuard<'_, Seeds>, HolderError> {
@@ -565,6 +723,7 @@ pub fn directory() -> Address {
 
 /// An account's log, kept by its recovery key, and by a passkey once it has one
 /// (`passkey`).
+#[derive(Clone)]
 pub struct FakeLog {
     recovery: SigningKey,
     passkey: p256::ecdsa::SigningKey,

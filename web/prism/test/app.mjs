@@ -154,8 +154,9 @@ await proof(async (keep) => {
       await press(section, ".sections button");
       await looks(section);
       if (section !== "Your Aqua") continue;
-      // What CYFR has for one of the crew is one long line: it is scrolled in its own box.
-      await press("Change", ".row button");
+      // What CYFR has for the role is one long line: it is scrolled in its own box.
+      await page.waitFor(APP, "the role's own row", () => [...document.querySelectorAll(".row")].some((row) => row.querySelector("strong")?.textContent === "Your Aqua"));
+      await page.call(APP, () => [...document.querySelectorAll(".row")].find((row) => row.querySelector("strong")?.textContent === "Your Aqua").querySelector("button").click());
       await page.waitFor(APP, "the words CYFR comes with", () => document.querySelector(".ships pre")?.checkVisibility());
       assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".ships, .ships button")].filter((made) => made.getBoundingClientRect().right > document.querySelector(".page").getBoundingClientRect().right).map((made) => made.className)), [], `beside what its person wrote, ${held}`);
       await looks(section);
@@ -721,7 +722,7 @@ await proof(async (keep) => {
     const next = () => void (--globalThis.framesLeft > 0 && requestAnimationFrame(next));
     next();
   });
-  await until("the way to the newest message", () => page.call(APP, () => globalThis.framesLeft <= 0), 60_000);
+  await until("the way to the newest message", () => page.call(APP, () => globalThis.framesLeft <= 0));
   await pressAt();
   await page.waitFor(APP, "the panel of what the pointer pressed", () => document.querySelector(".cv-world-panel:not([hidden]) h3") !== null);
   step("a control in the world's panel is the node's own and acts in the home, an item is pointed at in the chat, and a press of the pointer opens what it meets");
@@ -943,4 +944,4 @@ await proof(async (keep) => {
   const expected = /favicon\.ico|focus-without-user-activation|probe\/docs/;
   assert.deepEqual(page.troubles.filter((trouble) => !expected.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
-}, 240_000);
+});

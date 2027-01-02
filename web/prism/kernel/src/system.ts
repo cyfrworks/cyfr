@@ -20,12 +20,13 @@ sheet.replaceSync(face + tokens + style);
 document.adoptedStyleSheets = [sheet];
 
 const guard = new Guard(() => performance.now());
-guard.watch(window, () => !document.hasFocus());
+// Whether another window is in front is the host's to say.
+guard.watch(window);
 
 const host = native();
 if (host) {
   // An answer the host refuses is of a presentation that is gone.
-  const { tell, looks } = surface(guard, (token, answer) => void host.invoke(commandOf(answer), { message: JSON.stringify({ ...answer, token }) }).catch(() => {}));
+  const { tell, looks } = surface(guard, (under, answer) => void host.invoke(commandOf(answer), { message: JSON.stringify({ ...answer, ...under }) }).catch(() => {}));
   setInterval(looks, 50);
   void host.invoke("system_listen", { channel: host.channel((message) => tell(message as ToSurface)) });
 }

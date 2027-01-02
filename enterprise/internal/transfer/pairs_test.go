@@ -305,14 +305,17 @@ func TestWhicheverOfTheTwoIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 							home := p.home
 							p.keyring = a.is(host).Teller.Keyring
 							p.keeps(toBefore, to)
-							id := ""
+							id, free := "", func() {}
 							for _, at := range come[:reached+1] {
 								if at != now && (at == told || at == said) || at == "claimed, and known" && now == said {
 									continue
 								}
-								free := func() {}
+								// What is held at one point is let go only as the next is held: between the two a node
+								// could go further than that.
 								if point, is := points[at]; is {
 									free = holds(bucket, point.refuses)
+								} else {
+									free()
 								}
 								if at == said {
 									a.stops()
@@ -348,8 +351,8 @@ func TestWhicheverOfTheTwoIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 								case at == "claimed there" && now == said:
 									a.stops()
 								}
-								free()
 							}
+							free()
 							open := p.ends(to, order)
 							// Only a home that had come to the other node, and was deleted here for that, is
 							// lost with what that one has of it.

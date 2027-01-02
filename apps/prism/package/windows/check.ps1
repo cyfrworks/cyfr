@@ -92,6 +92,13 @@ function Shown {
     @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object CommandLine -Like "*--type=renderer*").Count
 }
 
+# A shortcut leads to the app, and the app is called by its name there.
+function Leads($one) {
+  $item = (New-Object -ComObject Shell.Application).NameSpace((Split-Path $one)).ParseName((Split-Path -Leaf $one))
+  $leads = "$($item.GetLink.Path) as $($item.ExtendedProperty("System.AppUserModel.ID"))"
+  if ($leads -ne "$app as $called") { throw "$one leads to $leads" }
+}
+
 # The app is there, for this person alone, of the version it says.
 function Installed($version) {
   $there = @(Get-ChildItem -LiteralPath $folder -Force | ForEach-Object Name | Sort-Object)
@@ -100,9 +107,7 @@ function Installed($version) {
   if ($says -ne $version) { throw "installed is $says, not $version" }
   foreach ($one in $shortcuts) {
     if (-not (Test-Path -LiteralPath $one)) { throw "there is no $one" }
-    $item = (New-Object -ComObject Shell.Application).NameSpace((Split-Path $one)).ParseName((Split-Path -Leaf $one))
-    $leads = "$($item.GetLink.Path) as $($item.ExtendedProperty("System.AppUserModel.ID"))"
-    if ($leads -ne "$app as $called") { throw "$one leads to $leads" }
+    Leads $one
   }
   foreach ($one in @($entry) + $schemes) {
     $everybody = $one.Replace("HKCU:", "HKLM:")
@@ -251,14 +256,17 @@ function Lies($in = $folder) { @(Get-ChildItem -LiteralPath $in -Filter "cyfr-ne
 Add-Type -TypeDefinition @"
   using System; using System.Diagnostics; using System.IO;
   public static class Installs {
-    // Kills it so many microseconds after a file is there, or after it is there no more.
-    public static void Cut(string installer, string file, bool gone, long then) {
-      using (var run = Process.Start(installer, "/S /UPDATE")) {
-        while (!File.Exists(file) && !run.HasExited) { }
-        while (gone && File.Exists(file) && !run.HasExited) { }
-        for (var since = Stopwatch.StartNew(); since.ElapsedTicks * 1000000 / Stopwatch.Frequency < then && !run.HasExited; ) { }
-        try { run.Kill(); } catch { }
+    // Kills it so many microseconds after a file is there, or after it is there no more,
+    // and says whether it did: no such file was there before, and it was still at work.
+    public static bool Cut(string installer, string arguments, string file, bool gone, long then) {
+      if (File.Exists(file)) throw new IOException(file + " was there before the installer");
+      using (var run = Process.Start(installer, arguments)) {
+        while (!File.Exists(file)) if (run.HasExited) return false;
+        while (gone && File.Exists(file)) if (run.HasExited) return false;
+        for (var since = Stopwatch.StartNew(); since.ElapsedTicks * 1000000 / Stopwatch.Frequency < then; ) if (run.HasExited) return false;
+        try { run.Kill(); } catch (InvalidOperationException) { }
         run.WaitForExit();
+        return run.ExitCode == -1;
       }
     }
     // Reads a file as soon as it is written, and for so many seconds, and lets nobody
@@ -399,21 +407,28 @@ if ($line -notlike "*$link*") { throw "the link did not reach the app: $line" }
 
 "is installed over by hand, and leaves its shortcuts what their person gave them"
 $shell = New-Object -ComObject WScript.Shell
-foreach ($one in $shortcuts) {
-  $link = $shell.CreateShortcut($one)
-  ($link.Hotkey, $link.WindowStyle, $link.Description) = ("Alt+Ctrl+K", 3, "mine")
-  $link.Save()
+function Gives {
+  foreach ($one in $shortcuts) {
+    $link = $shell.CreateShortcut($one)
+    ($link.Hotkey, $link.WindowStyle, $link.Description) = ("Alt+Ctrl+K", 3, "mine")
+    $link.Save()
+  }
 }
+function Keeps($what) {
+  foreach ($one in $shortcuts) {
+    Leads $one
+    $link = $shell.CreateShortcut($one)
+    $has = "$($link.Hotkey) $($link.WindowStyle) $($link.Description)"
+    if ($has -ne "Alt+Ctrl+K 3 mine") { throw "${what}, $one has only this of its person's: $has" }
+  }
+}
+Gives
 # As it is in a folder that was copied back from a disc.
 Set-ItemProperty -LiteralPath $app IsReadOnly $true
 $code = Run $Installer "/S"
 if ($code) { throw "the installer ended with $code" }
 Installed $Version
-foreach ($one in $shortcuts) {
-  $link = $shell.CreateShortcut($one)
-  $has = "$($link.Hotkey) $($link.WindowStyle) $($link.Description)"
-  if ($has -ne "Alt+Ctrl+K 3 mine") { throw "$one has only this of its person's: $has" }
-}
+Keeps "installed over by hand"
 
 "is left as it is while another program has a file of it open, and opens again where it was open"
 foreach ($file in $app, $dial) {
@@ -558,17 +573,19 @@ if (-not [Installs]::Keeps($Installer, "/P", $app)) { throw "it was removed firs
 Installed $Version
 
 "waits for whoever reads what it lays, and gives the older one nothing of it where they go on"
-foreach ($file in $laid) {
-  IsOlder
-  $says = [Installs]::Read($Installer, (Join-Path $beside $file), 3)
-  if ($says -ne "read, and it ended with 0" -or (Sums) -ne $new -or (Lies)) { throw "$file was $says, and there is $(Lies)" }
-}
-foreach ($file in "prism.exe", "cyfr-dial.exe", "release") {
-  IsOlder
-  $says = [Installs]::Read($Installer, (Join-Path $beside $file), 60)
-  if ($says -ne "read, and it ended with 2" -or (Sums) -ne $old) { throw "$file was $says, and it is not as it was" }
-  Opens $app -stays 1 | Out-Null
-  if ((Sums) -ne $old -or (Lies)) { throw "opened after $file was read, it took something, or left $(Lies)" }
+foreach ($seconds in 3, 60) {
+  foreach ($file in $laid) {
+    IsOlder
+    $says = [Installs]::Read($Installer, (Join-Path $beside $file), $seconds)
+    # It gives up only for who goes on. Whoever opens a file once the installer has looked at
+    # it comes too late to hold it up: then the newer one is there, and its next start makes
+    # it whole and clears the rest.
+    $is = switch ($says) { "read, and it ended with 0" { $new } "read, and it ended with 2" { $old } default { throw "$file was $says" } }
+    if ($seconds -eq 3 -and $is -eq $old) { throw "$file was read for a moment, and it gave up" }
+    if ((Sum $app) -ne $is.Split(" ")[0] -or ($is -eq $old -and (Sums) -ne $old)) { throw "$file was $says, and it is not what it was to be" }
+    Opens $app -stays 1 | Out-Null
+    if ((Sums) -ne $is -or (Lies)) { throw "opened after $file was $says, it is not whole, or there is $(Lies)" }
+  }
 }
 
 "gives nothing that lies there whole to an app of another release"
@@ -583,14 +600,17 @@ if ((Sums) -ne $old -or (Lies)) { throw "the older one took something of the new
 $ended = @{}
 foreach ($pair in ($Installer, $Installer), ($Older, $Installer), ($Installer, $Older)) {
   foreach ($nth in 0..9) {
+    # Never in the same instant: two of NSIS's own, with nothing of CYFR's in them, then end
+    # with 2 on Arm as they unpack, a few times in a hundred, and from 20 ms on never.
+    $apart = 35 + 70 * $nth
     IsOlder
     $one = Start-Process $pair[0] "/S /UPDATE" -PassThru
-    Start-Sleep -Milliseconds (70 * $nth)
+    Start-Sleep -Milliseconds $apart
     $two = Start-Process $pair[1] "/S /UPDATE" -PassThru
     foreach ($run in $one, $two) { if (-not $run.WaitForExit(60000)) { $run.Kill(); throw "an installer did not end beside another" } }
     $codes = "$($one.ExitCode) and $($two.ExitCode)"
-    if (($pair[0] -eq $Installer -and $one.ExitCode) -or ($pair[1] -eq $Installer -and $two.ExitCode)) { throw "the newer one was not installed beside another: $codes" }
-    if ((Sums) -ne $new -or (Lies)) { throw "two at once, $(70 * $nth) ms apart, ended with ${codes}: it is not the newer one, or there is $(Lies)" }
+    if (($pair[0] -eq $Installer -and $one.ExitCode) -or ($pair[1] -eq $Installer -and $two.ExitCode)) { throw "the newer one was not installed beside another, $apart ms apart: $codes" }
+    if ((Sums) -ne $new -or (Lies)) { throw "two at once, $apart ms apart, ended with ${codes}: it is not the newer one, or there is $(Lies)" }
     $ended[$codes]++
   }
 }
@@ -635,7 +655,7 @@ $seen = @{}
 # program, with each of the others in its place or whole beside it.
 function Stopped($file, $gone, $then) {
   IsOlder
-  [Installs]::Cut($Installer, (Join-Path $beside $file), $gone, $then)
+  $cut = [Installs]::Cut($Installer, "/S /UPDATE", (Join-Path $beside $file), $gone, $then)
   $at = "stopped at ${file}, $gone, ${then}"
   $there, $lies, $was, $is = (Sums).Split(" "), (Sums $beside).Split(" "), $old.Split(" "), $new.Split(" ")
   $which = if ($there[0] -eq $was[0]) { "the older one" } elseif ($there[0] -eq $is[0]) { "the newer one" } else { throw "${at}: the program is neither" }
@@ -644,14 +664,15 @@ function Stopped($file, $gone, $then) {
     $right = if ($which -eq "the older one") { $there[$nth] -eq $was[$nth] } else { $there[$nth] -eq $is[$nth] -or ($of -eq $Version -and $lies[$nth] -eq $is[$nth]) }
     if (-not $right) { throw "${at}: $which, and not its $($files[$nth])" }
   }
-  $seen[$which]++
+  # One that was through by then was not stopped.
+  if ($cut) { $seen[$which]++ }
   $which
 }
 foreach ($file in $laid) {
   foreach ($then in 0, 2000, 20000) { Stopped $file $false $then | Out-Null }
   foreach ($then in 0, 200, 1000, 5000, 50000) { Stopped $file $true $then | Out-Null }
 }
-"  stopped $(($seen.Values | Measure-Object -Sum).Sum) times: $(($seen.GetEnumerator() | ForEach-Object { "$($_.Key) $($_.Value)" }) -join ", ")"
+"  stopped $(($seen.Values | Measure-Object -Sum).Sum) times of 40: $(($seen.GetEnumerator() | ForEach-Object { "$($_.Key) $($_.Value)" }) -join ", ")"
 if ($seen.Count -ne 2) { throw "it was stopped on one side alone" }
 # Opened then, the newer one is whole, the older one is as it was, and nothing else is there.
 foreach ($file in "prism.exe", "cyfr-dial.exe") {
@@ -672,6 +693,102 @@ $code = Run $Installer "/S /UPDATE"
 if ($code) { throw "the installer ended with $code over what was stopped" }
 if ((Sums) -ne $new) { throw "installed over that, it is not the newer one" }
 Installed $Version
+
+"writes no shortcut in an update, and each in one step where it is installed by hand, wherever that is stopped"
+function Shortcuts { ($shortcuts | ForEach-Object { "$(Sum $_) $((Get-Item -LiteralPath $_).LastWriteTimeUtc.Ticks)" }) -join " " }
+Gives
+$were = Shortcuts
+IsOlder
+$code = Run $Installer "/S /UPDATE"
+if ($code) { throw "the installer ended with $code" }
+if ((Shortcuts) -ne $were) { throw "the update wrote a shortcut" }
+if ([Installs]::Cut("$env:SystemRoot\System32\cmd.exe", "/c exit 0", "$($shortcuts[0]).next", $false, 0)) { throw "one that writes no shortcut counts as stopped at it" }
+$stops = $waits = 0
+foreach ($one in $shortcuts) {
+  foreach ($gone in $false, $true) {
+    $before = $stops
+    foreach ($then in 0, 50, 200, 1000, 5000) {
+      if ([Installs]::Cut($Installer, "/S", "$one.next", $gone, $then)) { $stops++ }
+      if (Test-Path -LiteralPath "$one.next") { $waits++ }
+      Remove-Item -LiteralPath "$one.next" -ErrorAction Ignore
+      Keeps "stopped as it wrote $one"
+    }
+    if ($stops -eq $before) { throw "no installer was stopped as it wrote $one, $gone" }
+  }
+}
+"  stopped $stops times of 20, $waits of them with one written and not in its place yet"
+if (-not $waits) { throw "no installer was stopped between the two" }
+
+"leaves a shortcut what its person gave it while it cannot be opened, or opened and not read, for a moment or for longer"
+foreach ($how in "/S", "/S /UPDATE") {
+  foreach ($seconds in 3, 60) {
+    $held = Held "None" "ReadWrite, Delete"
+    $held[1].Lock(0, $held[1].Length)
+    $code = Run $Installer $how {
+      param($run)
+      $end = [DateTime]::UtcNow.AddSeconds($seconds)
+      while (-not $run.HasExited -and [DateTime]::UtcNow -lt $end -and -not ($shortcuts | Where-Object { Test-Path -LiteralPath "$_.next" })) { Start-Sleep -Milliseconds 20 }
+      $held | ForEach-Object Dispose
+    }
+    if ($code) { throw "the installer ended with $code" }
+    Keeps "held for $seconds s and installed by $how"
+  }
+}
+
+"takes away what an installer that was stopped had written beside a shortcut, whatever it writes itself"
+function Beside { @($shortcuts | ForEach-Object { Get-ChildItem -LiteralPath (Split-Path $_) -Filter "CYFR*" } | ForEach-Object Name) -join " " }
+foreach ($how in "/S /NS", "/S /UPDATE", "/S") {
+  foreach ($one in $shortcuts) { Set-Content -LiteralPath "$one.next" "of one that was stopped" }
+  $code = Run $Installer $how
+  if ($code) { throw "the installer ended with $code" }
+  if ((Beside) -ne "CYFR.lnk CYFR.lnk") { throw "by $how there is $(Beside)" }
+  Keeps "installed by $how"
+}
+foreach ($one in $shortcuts) { Set-Content -LiteralPath "$one.next" "of one that was stopped" }
+$reads = $shortcuts | ForEach-Object { Reads "$_.next" }
+Run $uninstaller "/S" | Out-Null
+Start-Sleep -Seconds 3
+$reads | ForEach-Object Dispose
+Until "the uninstaller did not end" 60 { -not (Get-Process Un -ErrorAction Ignore) }
+if (Beside) { throw "removed, there is $(Beside)" }
+$code = Run $Installer "/S"
+if ($code) { throw "the installer ended with $code" }
+Installed $Version
+
+"leaves one in an update that leads elsewhere, to a program or to what has no path"
+foreach ($where in "$env:SystemRoot\notepad.exe", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}") {
+  foreach ($one in $shortcuts) {
+    Remove-Item -LiteralPath $one
+    $link = $shell.CreateShortcut($one)
+    $link.TargetPath = $where
+    $link.Save()
+  }
+  $were = Shortcuts
+  $code = Run $Installer "/S /UPDATE"
+  if ($code) { throw "the installer ended with $code" }
+  if ((Shortcuts) -ne $were) { throw "the update wrote over one that leads to $where" }
+}
+
+"puts a shortcut right that leads nowhere, and makes none where its person wants none"
+# One whose installer was stopped as it wrote it in place, at its first byte or after its head.
+$header = [IO.File]::ReadAllBytes($shortcuts[0])[0..75]
+foreach ($how in "/S /UPDATE", "/S") {
+  foreach ($bytes in [byte[]]::new(0), [byte[]]$header) {
+    foreach ($one in $shortcuts) { [IO.File]::WriteAllBytes($one, $bytes) }
+    $code = Run $Installer $how
+    if ($code) { throw "the installer ended with $code" }
+    Installed $Version
+  }
+}
+foreach ($how in "/S /UPDATE", "/S /NS") {
+  Remove-Item -LiteralPath $shortcuts
+  $code = Run $Installer $how
+  if ($code) { throw "the installer ended with $code" }
+  if (Beside) { throw "by $how there is $(Beside) again" }
+  $code = Run $Installer "/S"
+  if ($code) { throw "the installer ended with $code" }
+  Installed $Version
+}
 Remove-Item -LiteralPath $whole, $newest -Recurse -Force
 # Nor can an installer that was stopped take away what it unpacked for itself.
 Get-ChildItem -LiteralPath $env:TEMP -Filter "ns*.tmp" | Remove-Item -Recurse -Force -ErrorAction Ignore

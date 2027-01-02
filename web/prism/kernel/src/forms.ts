@@ -18,6 +18,7 @@ import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
 import { isByLink } from "../../shared/src/address.ts";
 import { misdirected } from "../../shared/src/destinations.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
+import { serviceOf } from "../../shared/src/services.ts";
 import { type Choice, type Names, type Sits, account as accountSaid, apart, called as calledHere, lendable, quoted, sharedThreads } from "../../shared/src/names.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
@@ -69,6 +70,9 @@ function becomes(of: keyof typeof KINDS, seen: boolean, at: string | undefined |
 }
 
 /** Said after the one field of where a key goes that nobody can fill in but its person. */
+/** What the form for a new credential is called, and what it says of every secret. */
+const ADD = "Add a credential";
+const SEALED = "It is encrypted before it leaves this page.";
 const REST_STAYS = "For OpenAI, OpenRouter, and most other model providers, the rest can stay as it is.";
 /** What every key begins with that the page of an account service made to publish with. */
 const PUBLISHING = "cyfr_pt_";
@@ -297,8 +301,16 @@ export class Forms extends FormDialog {
     this.end();
   }
 
-  /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. With `entry`, for what that credential of theirs holds instead: it stays the one it is for whatever names it. Whoever opens it, the application is down before it is drawn. */
-  async secret(called?: AbortSignal, entry?: string): Promise<Filled> {
+  /**
+   * Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. With `entry`,
+   * for what that credential of theirs holds instead: it stays the one it is for whatever names it. With `service`, for a
+   * key of the service that is known by that name (`services.ts`): the form asks for the key alone and says where it goes.
+   * All else of it stands filled in by what is known of it here, folded under one key, where its person changes it as in
+   * any other; what is wrong in there opens it. What is sealed, sent and signed for is what the whole form would send.
+   * Whoever opens it, the application is down before it is drawn.
+   */
+  async secret(called?: AbortSignal, { entry, service }: { entry?: string; service?: string } = {}): Promise<Filled> {
+    const known = serviceOf(service);
     let held: Held | undefined;
     if (entry !== undefined) {
       const before = this.open;
@@ -352,6 +364,31 @@ export class Forms extends FormDialog {
     };
     const more = this.guard.button("Add another", another, {}, "nothing");
     const rest = el("div");
+    /** Whether the form asks for the key alone, with all else of it folded: for a service that is known, for as long as what is asked for is a key. */
+    let isAlone = known !== undefined;
+    /** Where the key goes, said under it where it is asked for alone. */
+    const goesTo = el("small", { id: "key-goes" });
+    if (isAlone) secret.setAttribute("aria-describedby", goesTo.id);
+    const alone = el("div", { class: "told" }, field("API key", secret), goesTo);
+    const fold = el("details", { class: "more" }, el("summary", {}, "More options"), field("Name", name), field("Kind", kind), rest);
+    // What has to be filled in and is not says so where it is: its fold is open by then.
+    fold.addEventListener("invalid", () => void (fold.open = true), true);
+    const saysWhere = () => {
+      const to = destinationOf(hosts.value, "", "").hosts;
+      goesTo.textContent = `${to.length > 0 ? `CYFR sends it only to ${to.join(", ")}. ` : ""}${SEALED}`;
+    };
+    /** Has the form be the whole one, as for any credential: what is asked for is no key alone any more. */
+    const whole = () => {
+      if (!isAlone) return;
+      isAlone = false;
+      const title = this.dialog.querySelector("h2");
+      if (title) title.textContent = ADD;
+      alone.parentElement?.before(el("p", { class: "lead" }, SEALED));
+      alone.remove();
+      secret.removeAttribute("aria-describedby");
+      fold.before(field("Name", name), field("Kind", kind), rest);
+      fold.remove();
+    };
     const chosen = () => held?.kind ?? (kind.value as keyof typeof KINDS);
     let back: string | undefined | null = null;
     const says = () => void (note.textContent = becomes(chosen(), seen.checked, back));
@@ -391,7 +428,7 @@ export class Forms extends FormDialog {
       this.status.textContent = "";
       says();
       const fields: Record<typeof of, () => HTMLElement[]> = {
-        api_key: () => [field("Secret", secret), ...goes(el("p", {}, REST_STAYS)), whose(), el("label", { class: "check" }, seen, el("span", {}, "Reagents and programs can read it, once you allow that on a card"))],
+        api_key: () => [...(isAlone ? [] : [field("Secret", secret)]), ...goes(el("p", {}, REST_STAYS)), whose(), el("label", { class: "check" }, seen, el("span", {}, "Reagents and programs can read it, once you allow that on a card"))],
         bundle: () => [more, whose()],
         chat: () => [field("Secret", secret), ...goes()],
         signing: () => [field("Secret", secret)],
@@ -435,8 +472,12 @@ export class Forms extends FormDialog {
       ticks();
       goesHome();
     });
-    kind.addEventListener("change", asks);
+    kind.addEventListener("change", () => {
+      whole();
+      asks();
+    });
     hosts.addEventListener("input", offer);
+    hosts.addEventListener("input", saysWhere);
     placement.addEventListener("input", () => {
       isTheirs = true;
       offer();
@@ -453,47 +494,58 @@ export class Forms extends FormDialog {
     const kept = (control: HTMLInputElement, was = "") => (control.value === was ? was : control.value.trim());
     const as = held ? { entry: held.entry, revision: held.revision + 1 } : { entry: newEntry(), revision: 1 };
     const filled = this.ask(
-      !held ? "Add a credential" : held.kind === "oauth" ? `Connect ${quoted(held.name)} again` : `Replace ${quoted(held.name)}`,
+      isAlone ? `Add your ${known?.title} key` : !held ? ADD : held.kind === "oauth" ? `Connect ${quoted(held.name)} again` : `Replace ${quoted(held.name)}`,
       held
         ? `${held.kind === "oauth" ? "It stays as it is until you have signed in." : `Once this is done, CYFR no longer uses the old one.${held.disclosable ? " Reagents and programs that read it may still have it. Revoke it where you got it, too." : ""}`} Tool servers and programs that use it continue with the new one if it still fits them. The card names each. What you always allowed for it asks again.`
-        : "It is encrypted before it leaves this page.",
-      [field("Name", name), ...(held ? [] : [field("Kind", kind)]), rest],
+        : isAlone ? "" : SEALED,
+      isAlone ? [alone, fold] : [field("Name", name), ...(held ? [] : [field("Kind", kind)]), rest],
       async (live) => {
-        const of = chosen();
-        const named = kept(name, held?.name);
-        // Said before anything is sealed or signed. What is read here is what is sent: the form stands still until it is answered.
-        const sent = isPlaced(of) ? said() : undefined;
-        const wrong = sent && (misdirected(sent.destination) ?? misplaced(sent.placement, of));
-        if (wrong) return { refusal: refused("invalid_argument", "destination_unread", wrong) };
-        if (of === "oauth") {
-          if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", NO_PROVIDER) };
-          const asked = bySpaces.read(scopes.value, held?.scopes);
-          return this.does("vault.authorize", { ...as, name: named, provider: at.value, ...sent, returns: RETURNS[this.home.shownIn], ...(asked.length > 0 ? { scopes: asked } : {}) }, live);
-        }
-        const client = of === "oauth_client" ? { id: kept(id, held?.client?.id), sign_in_url: kept(page, held?.client?.sign_in_url), exchange_url: kept(exchange, held?.client?.exchange_url) } : undefined;
-        const trades = client && (client.exchange_url === held?.client?.exchange_url ? held.destination : tradedAt(client.exchange_url));
-        const unread = client && (["sign_in_url", "exchange_url"] as const).find((one) => !isAddress(client[one]));
-        if (unread || (client && !trades)) return { refusal: refused("invalid_argument", "client_addresses_refused", unread === "sign_in_url" ? `${quoted(PAGE)}: write the whole address, such as https://id.example.com/authorize.` : `${quoted(EXCHANGE)}: write the whole address, such as https://id.example.com/token.`) };
-        const names = bundled.map(({ key }) => key.value.trim());
-        if (new Set(names).size < names.length) return { refusal: refused("invalid_argument", "fields_alike", "Give each secret of the bundle a name of its own.") };
-        const document = of === "bundle" ? Object.fromEntries(bundled.map(({ value }, nth) => [names[nth], value.value])) : documentOf(of, secret.value);
-        const to = trades ? { destination: trades } : (sent ?? {});
-        const why = unfit(of, document);
-        if (why) return { refusal: refused("invalid_argument", "secret_unfit", why) };
-        const typed: Credential = { name: named, kind: of, disclosable: of === "bundle" || seen.checked, provider: kept(provider, held?.provider), ...to, ...(client ? { client } : {}) };
-        const answer = await this.home.call("vault.intake", {});
-        if (!live() || "refusal" in answer) return answer;
-        const intake = readIntake(answer.ok);
-        if (!intake) return { refusal: unreadable() };
-        const args = await sealedPut(intake, typed, document, as);
-        // Cancelled while it was sealed: nothing of it is sent.
-        if (!live()) return answer;
-        return this.does("vault.put", args, live);
+        const outcome = await sends(live);
+        // What is wrong with anything but the key is in the fold.
+        if (isAlone && "refusal" in outcome && outcome.refusal.class !== "confirmation_required" && outcome.refusal.reason !== "secret_unfit") fold.open = true;
+        return outcome;
       },
       { called },
     );
+    const sends = async (live: () => boolean): Promise<Outcome> => {
+      const of = chosen();
+      const named = kept(name, held?.name);
+      // Said before anything is sealed or signed. What is read here is what is sent: the form stands still until it is answered.
+      const sent = isPlaced(of) ? said() : undefined;
+      const wrong = sent && (misdirected(sent.destination) ?? misplaced(sent.placement, of));
+      if (wrong) return { refusal: refused("invalid_argument", "destination_unread", wrong) };
+      if (of === "oauth") {
+        if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", NO_PROVIDER) };
+        const asked = bySpaces.read(scopes.value, held?.scopes);
+        return this.does("vault.authorize", { ...as, name: named, provider: at.value, ...sent, returns: RETURNS[this.home.shownIn], ...(asked.length > 0 ? { scopes: asked } : {}) }, live);
+      }
+      const client = of === "oauth_client" ? { id: kept(id, held?.client?.id), sign_in_url: kept(page, held?.client?.sign_in_url), exchange_url: kept(exchange, held?.client?.exchange_url) } : undefined;
+      const trades = client && (client.exchange_url === held?.client?.exchange_url ? held.destination : tradedAt(client.exchange_url));
+      const unread = client && (["sign_in_url", "exchange_url"] as const).find((one) => !isAddress(client[one]));
+      if (unread || (client && !trades)) return { refusal: refused("invalid_argument", "client_addresses_refused", unread === "sign_in_url" ? `${quoted(PAGE)}: write the whole address, such as https://id.example.com/authorize.` : `${quoted(EXCHANGE)}: write the whole address, such as https://id.example.com/token.`) };
+      const names = bundled.map(({ key }) => key.value.trim());
+      if (new Set(names).size < names.length) return { refusal: refused("invalid_argument", "fields_alike", "Give each secret of the bundle a name of its own.") };
+      const document = of === "bundle" ? Object.fromEntries(bundled.map(({ value }, nth) => [names[nth], value.value])) : documentOf(of, secret.value);
+      const to = trades ? { destination: trades } : (sent ?? {});
+      const why = unfit(of, document);
+      if (why) return { refusal: refused("invalid_argument", "secret_unfit", why) };
+      const typed: Credential = { name: named, kind: of, disclosable: of === "bundle" || seen.checked, provider: kept(provider, held?.provider), ...to, ...(client ? { client } : {}) };
+      const answer = await this.home.call("vault.intake", {});
+      if (!live() || "refusal" in answer) return answer;
+      const intake = readIntake(answer.ok);
+      if (!intake) return { refusal: unreadable() };
+      const args = await sealedPut(intake, typed, document, as);
+      // Cancelled while it was sealed: nothing of it is sent.
+      if (!live()) return answer;
+      return this.does("vault.put", args, live);
+    };
     asks();
     if (held) opens(held);
+    if (known) {
+      [name.value, hosts.value] = [known.title, known.host];
+      offer();
+      saysWhere();
+    }
     return filled;
   }
 
@@ -648,7 +700,7 @@ export class Forms extends FormDialog {
       // One whose answer was lost may be done. It is not asked for twice: its person starts another. A pairing takes the place of the one that waits, and a token is one more, beside one that nobody holds.
       const isLost = outcome.refusal.class === "uncertain" || outcome.refusal.reason === DONE_BEFORE;
       const first = isLost && asked?.op === "channel.create" ? [el("p", {}, `${asked.args.label} may already be under Settings → Chats, with a token nobody saw. If it is, disconnect it there before you start again.`)] : [];
-      const anew = { "channel.create": () => void this.pair(), "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? undefined : String(asked?.args.entry)) }[asked?.op ?? ""];
+      const anew = { "channel.create": () => void this.pair(), "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? {} : { entry: String(asked?.args.entry) }) }[asked?.op ?? ""];
       const [title, what, again] = (outcome.refusal.reason === SHOWN_NO_MORE && TAKEN_AWAY[asked?.op ?? ""]) || [];
       if (title) return void this.ask(title(quoted(String(asked?.args.label))), `${outcome.refusal.message} ${what}`, [], undefined, { next: again && anew ? [again, anew] : undefined });
       // What became of it elsewhere is said as it is, and nothing beside it says that it was not done.
@@ -668,8 +720,9 @@ export class Forms extends FormDialog {
       const { open: _, ...of } = asked.args;
       return this.#expected(asked.op, of, given, asked.op === "pairing.expect" ? undefined : (whose ?? accountSaid(String(asked.args.account), undefined)));
     }
+    // A credential that was stored has no page of its own: its form is done with, and the page it was asked from shows it.
+    if (asked?.op === "vault.put") return;
     const said: Record<string, [title: string, what: unknown]> = {
-      "vault.put": ["Stored", asked?.args.name],
       "share.create": ["Shared", "It can be used now. You can stop sharing under Settings → Shares."],
       "channel.pair": ["Send this code to your bot", given.code],
       "channel.create": [`Give this token to ${asked?.args.label}. It is shown once`, given.token],

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What its person wrote in threads that is not sent, as they leave.
+//! How its person leaves: what they wrote in threads and did not send, and what
+//! of theirs stays on this computer.
 //!
 //! It is held in memory alone, so it is gone once they quit or sign out, or a
 //! newer app takes this one's place. The first press of any is held back for
@@ -11,10 +12,20 @@
 //! that cannot say it: the page has a while to come, and whoever closes its window
 //! was told, whatever that showed them.
 //!
+//! **Whoever signs out is asked each time,** whatever they pressed for it: whether
+//! that is all, or whether everything that is kept of theirs is to be removed from
+//! this computer. They are seldom there again to say so once they are out.
+//!
 //! **Whoever signs out and walks away means it.** So that goes by itself after
 //! a while that the page counts from when it was before them, and nobody who finds
 //! it there later can call it off. Until then it waits: nothing is lost that nobody
-//! was told of.
+//! was told of. Nothing is removed by itself. Where the program ends before they
+//! said how, or that they stay, the next start has them signed out (`Owed`).
+//!
+//! **What they said holds for what they were shown.** Once something more is written
+//! and not sent, no word and no while from before that counts.
+//!
+//! What is owed to them by then, and how everything is removed, is `owed.rs`'s.
 
 use super::{Act, Homes};
 use crate::outside::{Millis, Now, Steady, Wall};
@@ -37,10 +48,18 @@ const STANDS_MS: Millis = 10_000;
 /// How long a sign-out waits for its person, who may be gone by then.
 pub(super) const ANSWERS_MS: Millis = 60_000;
 
+/// How they leave.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Leaves {
+    /// The program ends.
+    Ends(Leaving),
+    SignOut,
+}
+
 /// What was held back, and since when.
 #[derive(Clone, Copy)]
 pub(super) struct Held {
-    leaving: Leaving,
+    by: Leaves,
     /// The page that says so. None where it was said beside a form, or its
     /// window was closed.
     page: Option<u64>,
@@ -55,7 +74,7 @@ pub(super) struct Held {
 
 /// When it goes by itself, where nobody answers.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Goes {
+pub(super) enum Goes {
     Never,
     /// A while after it was before them.
     OnceSeen,
@@ -98,39 +117,137 @@ impl Homes {
 
     /// Whether anything is lost where the app gives way to another by itself: what
     /// is typed in a form too, whose person is not at leaving.
-    fn is_typing(&self, leaving: Leaving) -> bool {
-        leaving == Leaving::Newer && self.surface.is_typed()
+    fn is_typing(&self, by: Leaves) -> bool {
+        by == Leaves::Ends(Leaving::Newer) && self.surface.is_typed()
     }
 
     /// Whether anything is lost by leaving.
-    pub fn is_unsent(&self) -> bool {
+    pub(super) fn is_unsent(&self) -> bool {
         !self.unsent().is_empty()
     }
 
     /// The person quits, by the program's menu or by closing the last window
     /// that is theirs to close.
     pub fn quits(&mut self, now: Now) -> Vec<Act> {
-        self.asks_to_leave(Leaving::Quit, now)
+        self.asks_to_leave(Leaves::Ends(Leaving::Quit), now)
+    }
+
+    /// The desktop ends their session, which waits for nobody: what is not sent goes.
+    pub fn session_ends(&mut self, now: Now) -> Vec<Act> {
+        let mut acts = Vec::new();
+        self.leaves(Leaves::Ends(Leaving::Quit), now, &mut acts);
+        self.tell(&mut acts);
+        acts
     }
 
     /// The app is started, and a newer one lies in this one's place. Where nobody
-    /// pressed for that, nobody is there to say that what is not sent may go.
+    /// pressed for that, nobody is there to say that what is not sent may go, or that
+    /// the next start may do what one that stands would have it do.
     pub fn gives_way(&mut self, is_pressed: bool, now: Now) -> Vec<Act> {
-        if !is_pressed && (self.is_unsent() || self.is_typing(Leaving::Newer)) {
+        let by = Leaves::Ends(Leaving::Newer);
+        let waits = self.is_unsent() || self.is_typing(by) || self.owes.is_unsettled();
+        if !is_pressed && waits {
             return Vec::new();
         }
-        self.asks_to_leave(Leaving::Newer, now)
+        self.asks_to_leave(by, now)
     }
 
-    /// The program ends. Nothing is signed from then on: what the system was
-    /// asking its person for is decided no more, whatever it says of them yet.
+    /// The program ends, whoever ends it. Nothing is signed from then on: what
+    /// the system was asking its person for is decided no more, whatever it says
+    /// of them yet, and it asks them for no passkey.
     pub fn signs_no_more(&mut self, now: Now) -> Vec<Act> {
-        self.on_surface(now, |surface| surface.undecided(now.steady))
+        let mut acts = self.on_surface(now, |surface| surface.undecided(now.steady));
+        self.unasked = None;
+        self.asks_no_more(now, &mut acts);
+        acts
     }
 
-    /// The person signs out where nothing says what that drops.
+    /// The person signs out. Whoever is out already is asked nothing.
     pub(super) fn asks_to_sign_out(&mut self, now: Now) -> Vec<Act> {
-        self.asks_to_leave(Leaving::SignOut, now)
+        if !self.is_signed_in() {
+            return Vec::new();
+        }
+        self.asks_to_leave(Leaves::SignOut, now)
+    }
+
+    /// What asks them how they sign out, and says when it goes where it is
+    /// `counted`.
+    fn asks_how(&self, is_counted: bool, now: Now) -> Page {
+        Page::SignOut {
+            unsent: self.unsent(),
+            others: self.kept.has_others(),
+            deadline: is_counted.then_some(now.wall + ANSWERS_MS),
+        }
+    }
+
+    /// Something more is written and not sent. What they said before that, and the
+    /// while that runs, was for less: one that was closed is asked again, and one that
+    /// stands says what is so now, takes no answer from before, and begins anew.
+    pub(super) fn writes_on(&mut self, now: Now, acts: &mut Vec<Act>) {
+        self.agrees_no_more();
+        let Some(Held { page, .. }) = self.leaving else {
+            return;
+        };
+        if page.is_none() {
+            return self.stays_here(acts);
+        }
+        if !self.removes_no_more(acts) {
+            self.asks_again(now, acts);
+        }
+    }
+
+    /// The page that asks them says what is so now, and begins anew.
+    pub(super) fn asks_again(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let Some((by, page)) = self.leaving.and_then(|it| Some((it.by, it.page?))) else {
+            return;
+        };
+        let (goes, says) = self.asks_of(by, now);
+        let shown = self.surface.page_anew(page, says, now.steady);
+        self.surfaced(shown, now, acts);
+        if let Some(held) = &mut self.leaving {
+            (held.goes, held.is_seen, held.at) = (goes, false, now.steady);
+        }
+        self.is_told(now, acts);
+    }
+
+    /// What asks them as they leave by that, and whether it goes by itself.
+    fn asks_of(&self, by: Leaves, now: Now) -> (Goes, Page) {
+        match by {
+            Leaves::SignOut => {
+                let is_counted = self.surface.is_in_front();
+                (Goes::OnceSeen, self.asks_how(is_counted, now))
+            }
+            Leaves::Ends(leaving) => {
+                let homes = self.unsent();
+                (Goes::Never, Page::Unsent { leaving, homes })
+            }
+        }
+    }
+
+    /// By what they leave who are asked on `page`.
+    pub(super) fn leaves_on(&self, page: u64) -> Option<Leaves> {
+        let held = self.leaving.filter(|it| it.page == Some(page));
+        held.map(|it| it.by)
+    }
+
+    /// What that page says where nothing goes by itself any more.
+    pub(super) fn asks_uncounted(&self, by: Leaves, now: Now) -> Page {
+        match by {
+            Leaves::SignOut => self.asks_how(false, now),
+            Leaves::Ends(_) => self.asks_of(by, now).1,
+        }
+    }
+
+    pub(super) fn goes(&mut self, goes: Goes) {
+        if let Some(held) = &mut self.leaving {
+            held.goes = goes;
+        }
+    }
+
+    /// They stay, so nothing goes by itself, now or at the next start.
+    fn stays_here(&mut self, acts: &mut Vec<Act>) {
+        self.leaving = None;
+        self.owes_no_sign_out(acts);
     }
 
     /// Whether a press now is a word of theirs: what was said has had the time to
@@ -154,7 +271,7 @@ impl Homes {
     /// What says so is before its person once its document has it and its window the
     /// keyboard. They read it from then, and a sign-out counts its while.
     pub(super) fn is_told(&mut self, now: Now, acts: &mut Vec<Act>) {
-        let is_at_surface = self.is_at_surface;
+        let is_at_surface = self.surface.is_in_front();
         let Some(held) = self.leaving.as_mut().filter(|it| !it.is_seen) else {
             return;
         };
@@ -173,7 +290,7 @@ impl Homes {
     /// says of the time is so from the first then, where its person is there.
     pub(super) fn is_about_to_tell(&mut self, now: Now) {
         let waits = |it: &Held| it.goes == Goes::OnceSeen && !it.is_seen;
-        if self.is_at_surface && self.leaving.as_ref().is_some_and(waits) {
+        if self.surface.is_in_front() && self.leaving.as_ref().is_some_and(waits) {
             let shown = self.says_when(now);
             debug_assert!(shown.is_empty(), "no document has it yet");
         }
@@ -184,111 +301,111 @@ impl Homes {
         let Some(page) = self.leaving.and_then(|it| it.page) else {
             return Vec::new();
         };
-        let says = Page::Unsent {
-            leaving: Leaving::SignOut,
-            homes: self.unsent(),
-            deadline: Some(now.wall + ANSWERS_MS),
-        };
+        let says = self.asks_how(true, now);
         self.surface.replace_page(page, says, now.steady)
     }
 
     /// Whether they close the window of the surface by a press now.
     pub(super) fn may_close(&mut self, now: Now) -> bool {
         let is_on_a_page = self.leaving.is_some_and(|it| it.page.is_some());
-        !is_on_a_page || self.is_their_word(now)
+        !self.is_in_doubt() && (!is_on_a_page || self.is_their_word(now))
     }
 
     /// They closed the window of the page that says so, by `acts`. That is no
     /// word that they stay, and the page may have shown them nothing: they were
     /// told, and the next press goes. Somebody is there, so nothing goes by
     /// itself.
-    pub(super) fn closes_by_window(&mut self, acts: &[system::Act], now: Now) {
+    pub(super) fn closes_by_window(&mut self, done: &[system::Act], now: Now, acts: &mut Vec<Act>) {
         let closes = |page| {
             let is_it = |act: &system::Act| matches!(act, system::Act::Closed { number } if *number == page);
-            acts.iter().any(is_it)
+            done.iter().any(is_it)
         };
         if let Some(held) = &mut self.leaving
             && held.page.is_some_and(closes)
         {
             (held.page, held.goes, held.is_seen) = (None, Goes::Never, true);
             (held.at, held.pressed) = (now.steady, now.steady);
+            self.owes_no_sign_out(acts);
         }
     }
 
-    /// Their document says what comes to `acts`. Whoever goes on with the form
+    /// Their document says what comes to `done`. Whoever goes on with the form
     /// beside which a sign-out was said is there, and stays.
-    pub(super) fn goes_on_beside(&mut self, acts: &[system::Act]) {
+    pub(super) fn goes_on_beside(&mut self, done: &[system::Act], acts: &mut Vec<Act>) {
         let is_beside = |it: &Held| it.page.is_none() && it.goes != Goes::Never;
-        if self.leaving.as_ref().is_some_and(is_beside) && acts.iter().any(is_theirs) {
-            self.leaving = None;
+        if self.leaving.as_ref().is_some_and(is_beside) && done.iter().any(is_theirs) {
+            self.stays_here(acts);
         }
     }
 
     /// The page `number` is closed: they stay.
-    pub(super) fn stays_by(&mut self, number: u64) {
-        self.leaving = self.leaving.filter(|it| it.page != Some(number));
+    pub(super) fn stays_by(&mut self, number: u64, acts: &mut Vec<Act>) {
+        if self.leaving.is_some_and(|it| it.page == Some(number)) {
+            self.stays_here(acts);
+        }
     }
 
-    /// When a sign-out that nobody answers goes by itself.
+    /// When a sign-out that nobody answers goes by itself. One that they answered
+    /// waits for the disk.
     pub(super) fn leaves_at(&self) -> Option<Wall> {
         match self.leaving.as_ref()?.goes {
-            Goes::At(at) => Some(at),
-            Goes::Never | Goes::OnceSeen => None,
+            Goes::At(at) if !self.owes.is_unsettled() => Some(at),
+            Goes::At(_) | Goes::Never | Goes::OnceSeen => None,
         }
     }
 
     /// It goes by itself once it is time.
     pub(super) fn leaves_unanswered(&mut self, now: Now, acts: &mut Vec<Act>) {
         if self.leaves_at().is_some_and(|at| now.wall >= at) {
-            self.leaves(Leaving::SignOut, now, acts);
+            self.leaves(Leaves::SignOut, now, acts);
         }
     }
 
-    fn asks_to_leave(&mut self, leaving: Leaving, now: Now) -> Vec<Act> {
+    fn asks_to_leave(&mut self, by: Leaves, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
-        if !self.holds_back(leaving, now, &mut acts) {
-            self.leaves(leaving, now, &mut acts);
+        if !self.holds_back(by, now, &mut acts) {
+            self.leaves(by, now, &mut acts);
         }
         self.tell(&mut acts);
         acts
     }
 
     /// They leave, whatever is not sent.
-    pub(super) fn leaves(&mut self, leaving: Leaving, now: Now, acts: &mut Vec<Act>) {
+    pub(super) fn leaves(&mut self, by: Leaves, now: Now, acts: &mut Vec<Act>) {
         if let Some(page) = self.leaving.take().and_then(|it| it.page) {
             self.close_page(page, crate::bridge::FormEnd::Done, now, acts);
         }
-        match leaving {
-            Leaving::Quit => acts.push(Act::Quit { failed: false }),
-            Leaving::SignOut => acts.extend(self.sign_out(now)),
-            Leaving::Newer => acts.push(Act::GiveWay),
+        match by {
+            Leaves::Ends(Leaving::Quit) => {
+                acts.extend(self.signs_no_more(now));
+                acts.push(Act::Quit { failed: false });
+            }
+            Leaves::SignOut => acts.extend(self.sign_out(now)),
+            Leaves::Ends(Leaving::Newer) => {
+                acts.extend(self.signs_no_more(now));
+                acts.push(Act::GiveWay);
+            }
         }
     }
 
     /// Whether they stay for now, and are told what for.
-    fn holds_back(&mut self, leaving: Leaving, now: Now, acts: &mut Vec<Act>) -> bool {
-        let homes = self.unsent();
-        let is_typing = self.is_typing(leaving);
-        if (homes.is_empty() && !is_typing) || self.surface.is_unmade() {
+    fn holds_back(&mut self, by: Leaves, now: Now, acts: &mut Vec<Act>) -> bool {
+        let is_typing = self.is_typing(by);
+        let asks = by == Leaves::SignOut || self.is_unsent() || is_typing;
+        if !asks || self.surface.is_unmade() {
             return false;
         }
         let stands = |it: &Held| it.page.is_some() || now.steady < it.at + STANDS_MS;
         let before = self.leaving;
-        if before.is_some_and(|it| it.leaving == leaving && stands(&it)) {
-            return !self.is_their_word(now);
+        if before.is_some_and(|it| it.by == by && stands(&it)) {
+            return self.is_in_doubt() || !self.is_their_word(now);
         }
-        let goes = match leaving {
-            Leaving::Quit | Leaving::Newer => Goes::Never,
-            Leaving::SignOut => Goes::OnceSeen,
-        };
+        if by == Leaves::SignOut {
+            self.owes_sign_out(acts);
+        }
         // It is said where they see it.
         acts.extend(self.reopens(now));
-        let is_counted = self.is_at_surface && goes == Goes::OnceSeen;
-        let says = Page::Unsent {
-            leaving,
-            homes,
-            deadline: is_counted.then_some(now.wall + ANSWERS_MS),
-        };
+        let (goes, says) = self.asks_of(by, now);
         let page = if let Some(page) = before.and_then(|it| it.page) {
             let shown = self.surface.replace_page(page, says, now.steady);
             self.surfaced(shown, now, acts);
@@ -298,12 +415,12 @@ impl Homes {
             self.presented((page, super::Opened::Own), shown, now, acts);
             Some(page)
         } else {
-            let said = self.surface.says(unsent(leaving, is_typing));
+            let said = self.surface.says(beside(by, is_typing, self.is_unsent()));
             self.surfaced(said.into_iter().collect(), now, acts);
             None
         };
         self.leaving = Some(Held {
-            leaving,
+            by,
             page,
             at: now.steady,
             pressed: now.steady,
@@ -315,21 +432,26 @@ impl Homes {
     }
 }
 
-/// The same where a form stands, which gives way to nothing.
-fn unsent(leaving: Leaving, is_typing: bool) -> GateRejection {
-    let message = match leaving {
-        Leaving::Newer if is_typing => {
+/// What they are told where a form or a card that is being signed stands, which give
+/// way to nothing: with what they wrote in a thread and did not send, or without.
+fn beside(by: Leaves, is_typing: bool, is_unsent: bool) -> GateRejection {
+    let message = match by {
+        Leaves::Ends(Leaving::Newer) if is_typing => {
             "A newer version of CYFR is installed, and what you typed here isn’t sent yet. \
              Open CYFR again to switch to it and discard this."
         }
-        Leaving::Quit => {
+        Leaves::Ends(Leaving::Quit) => {
             "You wrote something in a thread that isn’t sent yet. Quit once more, and it is lost."
         }
-        Leaving::SignOut => {
+        Leaves::SignOut if is_unsent => {
             "You wrote something in a thread that isn’t sent yet. \
              Sign out once more, or leave this open for a minute, and it is lost."
         }
-        Leaving::Newer => {
+        Leaves::SignOut => {
+            "Signing out ends what is open here. \
+             Sign out once more, or leave this open for a minute."
+        }
+        Leaves::Ends(Leaving::Newer) => {
             "A newer version of CYFR is installed, and you have an unsent message in a thread. \
              Open CYFR again to switch to it and discard it."
         }

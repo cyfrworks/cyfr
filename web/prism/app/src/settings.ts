@@ -30,7 +30,7 @@ const AREAS: Record<Section, [title: string, subtitle: string, helps?: string | 
   shares: ["Shares", "What you share, and what is shared with you.", "Press Share a credential to let someone use one of yours. They never see it."],
   chats: ["Chats", "Chat apps that reach your Aqua as you.", "Press Connect a chat. You need a bot of your own there."],
   devices: ["Devices", "Where you use this CYFR: in the CYFR app and in browsers.", "Remove a device you no longer have."],
-  aqua: ["Your Aqua", "Your Aqua, its crew, and what it remembers.", "Connect a program or a key, then choose what your Aqua uses. Press Change beside Your Aqua for what it is told and what it may use."],
+  aqua: ["Your Aqua", "Your Aqua, its crew, and what it remembers.", "One of your crew is your Aqua. Press Make Aqua beside someone else to give them the role, or Change beside Your Aqua for its instructions and tools."],
   programs: ["Programs", "Programs your Aqua uses, tool servers, and terminals.", "Press Set up beside a program to install it and connect your account (or use OpenCode’s free models without signing in)."],
   servers: ["Tool servers", "The tools your Aqua and your entries can use.", "Fill in Connect this server with an address, or with the name of a program of yours. Then open Its tools and try one."],
   registries: ["Registries", "Where this CYFR looks for entries.", "If you add none, this CYFR uses the default ones."],
@@ -61,7 +61,7 @@ const GROUPS: readonly [title: string, areas: readonly Section[]][] = [
 ];
 
 /** What each section shows, and what ends with it. Its person is the `viewer`, as the home says by now: what they may do can change while Prism is open. */
-const SHOWS: Record<Section, (ground: Ground, page: Page, viewer: Viewer, keys: boolean) => void | (() => void)> = {
+const SHOWS: Record<Section, (ground: Ground, page: Page, viewer: Viewer, to?: "keys" | "crew") => void | (() => void)> = {
   appearance,
   credentials,
   shares,
@@ -76,8 +76,8 @@ const SHOWS: Record<Section, (ground: Ground, page: Page, viewer: Viewer, keys: 
   home,
 };
 
-/** `keys` brings the way to add a key into view, on the page of the Aqua. */
-export function settings(ground: Ground, section: Section, keys = false): View {
+/** On the page of the Aqua, `to` brings the way to add a key into view, or what is left of setting it up: adding the first of the crew. */
+export function settings(ground: Ground, section: Section, to?: "keys" | "crew"): View {
   const [title, subtitle, helps] = AREAS[section];
   const page = new Page(ground, title, subtitle, typeof helps === "function" ? helps(ground) : helps);
   const viewer = new Viewer(ground.people);
@@ -121,6 +121,6 @@ export function settings(ground: Ground, section: Section, keys = false): View {
     expand(false);
     focuses(toggle);
   });
-  const end = SHOWS[section](ground, page, viewer, keys);
+  const end = SHOWS[section](ground, page, viewer, to);
   return { element: el("div", { class: "settings" }, navigation, page.element), handed: () => page.handed(), added: (program) => page.added?.(program), anew: () => page.anew(), ...(end ? { end } : {}) };
 }

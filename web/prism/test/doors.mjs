@@ -177,4 +177,4 @@ await proof(async (keep) => {
   assert.deepEqual([read.length > 40, read.filter((words) => /\bdoors?\b/i.test(words))], [true, []], "no page says door");
   assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
-}, 180_000);
+});

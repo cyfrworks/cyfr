@@ -832,11 +832,11 @@ mod tests {
     }
 
     fn aqua() -> (Crewed, Model) {
-        let who = Crew::unwritten();
-        let Brain::Model(model) = who.brain.clone() else {
-            panic!("a model")
+        let model = Model {
+            model: "m-0".to_owned(),
+            reagent: "r:local.openai".to_owned(),
         };
-        (who, model)
+        (Crew::unwritten(Brain::Model(model.clone())), model)
     }
 
     #[test]

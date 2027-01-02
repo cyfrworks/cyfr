@@ -157,7 +157,7 @@ fn what_was_picked_beside_the_first_stays_if_it_is_the_same_node() {
 #[test]
 fn a_row_holds_for_as_long_as_it_is_that_row() {
     let mut board = Board::default();
-    let table = json!({ "add": { "node": "t", "is": { "table": { "columns": [{ "key": "c" }], "rows": [{ "key": "r" }, { "key": "q" }] } } } });
+    let table = json!({ "add": { "node": "t", "is": { "table": { "columns": [{ "key": "c" }], "rows": [{ "key": "r", "cells": ["1"] }, { "key": "q", "cells": ["2"] }] } } } });
     board.hand(json!([table])).applied();
     let row = |board: &Board, at: u64| {
         let pointing = json!({ "revision": at, "nodes": ["t"], "row": "r" });
@@ -171,7 +171,7 @@ fn a_row_holds_for_as_long_as_it_is_that_row() {
     assert!(row(&board, 1));
     board.hand(without).applied();
     board
-        .hand(json!([{ "set": { "node": "t", "to": { "table": { "rows": [{ "key": "r" }] } } } }]))
+        .hand(json!([{ "set": { "node": "t", "to": { "table": { "rows": [{ "key": "r", "cells": ["3"] }] } } } }]))
         .applied();
     assert!(!row(&board, 1) && row(&board, 5));
 }

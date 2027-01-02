@@ -59,7 +59,7 @@ const MAC = {
       async installs(file) {
         if (!packages.includes(file)) throw new Error(`${file} is not among the packages`);
         const volume = join(scratch, "volume");
-        await run("hdiutil", ["attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint", volume, file]);
+        await run("hdiutil", ["attach", "-nobrowse", "-readonly", "-mountpoint", volume, file]);
         await rm(APP, { recursive: true, force: true });
         await run("ditto", [join(volume, "CYFR.app"), APP]);
         await run("hdiutil", ["detach", "-quiet", volume]);
@@ -80,6 +80,12 @@ const MAC = {
         await hand("puts away", "prism");
         await wait(1500);
         await hand("quits", "prism");
+      },
+      /** They go to a program that runs, as by its picture in the Dock. */
+      goesToApp: () => run("open", [APP]),
+      async goesToBrowser() {
+        await run("open", ["-a", "Safari"]);
+        await until("their browser in front", async () => (await desk.before()).front.startsWith("Safari:"));
       },
       ticks: (entry) => hand("chooses", "CYFR", entry),
       async closes() {
@@ -106,6 +112,13 @@ const MAC = {
         await wait(1000);
         await desk.picture("is-it-you");
         await hand("types", "a file's text", own);
+        await until("the end of the system's question", async () => !(await desk.isAsked()));
+      },
+      /** Calls the system's own question off. */
+      async callsOff() {
+        await until("the system's question", desk.isAsked);
+        await wait(1000);
+        await desk.keys("Escape");
         await until("the end of the system's question", async () => !(await desk.isAsked()));
       },
       /** Whether the system asks them whether it is them. */

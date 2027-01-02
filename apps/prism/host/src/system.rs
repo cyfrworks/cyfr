@@ -20,6 +20,19 @@
 //! same token, to the form's own row (`form`), and to the guard where it
 //! changes something, and spends nothing.
 //!
+//! **The window is where the system says it is.** While another window is in
+//! front nothing counts, however long that is, and from when this one has the
+//! front again the guard starts over (`has_front`). The document is told that it may
+//! be answered (`Arm`), and that it is held again (`Hold`), and looks at nothing of
+//! its own for that: as a screen reader presses, a page loses the keyboard to a part of
+//! its own window for a moment.
+//!
+//! **An answer counts under the last arming alone.** Each has a number, which the
+//! document brings back with whatever it says. What the host says may reach it late,
+//! and so may its answer reach the host: the page of the application can keep the
+//! thread of the windows busy. One that was given before something came between is none
+//! by its number, whenever it arrives.
+//!
 //! **One surface at a time.** One that is to go is there until the platform
 //! says that it is gone, and the next is asked for only then. One that cannot
 //! be made is tried again a few times, and then not until something changes.
@@ -246,6 +259,8 @@ struct Item {
     /// Whether it goes before the list of the homes and a sign-in
     /// (`Surface::tell_page`).
     is_told: bool,
+    /// What is said beside it once it is presented, where it waited as that came.
+    says: Option<GateRejection>,
 }
 
 impl Item {
@@ -254,16 +269,21 @@ impl Item {
             place,
             subject,
             is_told: false,
+            says: None,
         }
     }
 
-    /// Whether it is the list of the homes or a sign-in, and says nothing that
-    /// its person has to read while the system asks.
+    /// Whether it is the list of the homes, a sign-in, or what asks how they sign out,
+    /// and says nothing that its person has to read while the system asks.
     fn is_own(&self) -> bool {
         let Subject::Page { page, .. } = &self.subject else {
             return false;
         };
-        matches!(page, Page::Homes { .. } | Page::SignIn(_)) && !page.is_asked_over()
+        let is_own = matches!(
+            page,
+            Page::Homes { .. } | Page::SignIn(_) | Page::SignOut { .. }
+        );
+        is_own && !page.is_asked_over()
     }
 
     fn is_of(&self, home: &Home) -> bool {
@@ -419,6 +439,9 @@ struct Shown {
     /// Its number among all presentations.
     seq: u64,
     token: String,
+    /// How often it was armed. An answer counts under the last of them alone: one
+    /// that was given before something came between may arrive however late.
+    arms: u64,
     stage: Stage,
     press: Press,
     calls: Calls,
@@ -438,6 +461,11 @@ impl Shown {
 
     fn is_carried(&self) -> bool {
         matches!(self.stage, Stage::Carried { .. })
+    }
+
+    /// Whether what was said under its `nth` arming counts.
+    fn is_armed(&self, nth: u64) -> bool {
+        matches!(self.stage, Stage::Armed) && self.arms == nth
     }
 
     /// The home has the signature of this card. Where a call of this app
@@ -473,14 +501,14 @@ impl Shown {
     /// What a form asks for while it stands, each answered under its number.
     /// Of a page that is no form it is dropped, and a call is held to the
     /// form's own row.
-    fn asks(&mut self, said: FromSystem) -> Option<Act> {
+    fn asks(&mut self, said: FromSystem, is_armed: bool) -> Option<Act> {
         let (page, form) = self.form()?;
         let showing = self.seq;
         let asked = |id| Asked { page, showing, id };
         let (id, taken, act) = match said {
             FromSystem::Call { id, op, args, .. } => {
                 let taken = match form.operation(&op) {
-                    Some(it) => self.takes(id, !it.reads),
+                    Some(it) => self.takes(id, !it.reads && !is_armed),
                     None => Err(Fault::KernelOnly.rejection()),
                 };
                 let asked = asked(id);
@@ -488,15 +516,15 @@ impl Shown {
             }
             FromSystem::Copy { id, text, .. } => {
                 let asked = asked(id);
-                (id, self.takes(id, true), Act::Copy { asked, text })
+                (id, self.takes(id, !is_armed), Act::Copy { asked, text })
             }
             FromSystem::Visit { id, .. } => {
                 let asked = asked(id);
-                (id, self.takes(id, true), Act::Visit { asked })
+                (id, self.takes(id, !is_armed), Act::Visit { asked })
             }
             FromSystem::SignOut { id, .. } => {
                 let taken = match form {
-                    Form::Security => self.takes(id, true),
+                    Form::Security => self.takes(id, !is_armed),
                     Form::Secret | Form::Pair | Form::Share => Err(Fault::KernelOnly.rejection()),
                 };
                 (id, taken, Act::SignOut { asked: asked(id) })
@@ -523,14 +551,14 @@ impl Shown {
         }
     }
 
-    /// Takes the number `id` of a form's call, and holds what `changes`
-    /// something to the guard.
-    fn takes(&mut self, id: u64, changes: bool) -> Result<(), GateRejection> {
+    /// Takes the number `id` of a form's call, and refuses it where the guard holds
+    /// what it does.
+    fn takes(&mut self, id: u64, is_held: bool) -> Result<(), GateRejection> {
         if id <= self.calls.last {
             return Err(Fault::NumberReused.rejection());
         }
         self.calls.last = id;
-        if changes && !matches!(self.stage, Stage::Armed) {
+        if is_held {
             return Err(guarded());
         }
         if self.calls.open.len() >= MAX_FORM_CALLS {
@@ -596,6 +624,9 @@ enum Document {
 pub struct Surface {
     draw: Arc<dyn Draw>,
     document: Document,
+    /// Whether the window of the surface there is has the front, and with that the
+    /// keyboard. One that was made just now has not.
+    in_front: bool,
     /// Whether the surface there is was made before the window it is to be
     /// owned by. It goes as soon as what it presents can be shown anew.
     unowned: bool,
@@ -650,6 +681,7 @@ impl Surface {
         Self {
             draw,
             document: Document::None,
+            in_front: false,
             unowned: false,
             tries: Tries::default(),
             waiting: VecDeque::new(),
@@ -943,17 +975,25 @@ impl Surface {
     /// what it said stands as it is, unless whoever sent something from it
     /// waits to hear.
     pub fn replace_page(&mut self, number: u64, page: Page, now: Steady) -> Vec<Act> {
+        let stands = self.shown.as_ref().is_some_and(|shown| {
+            let says = |subject: &Subject| matches!(subject, Subject::Page { number: its, page: it } if *its == number && *it == page);
+            says(&shown.item.subject) && !matches!(shown.stage, Stage::Working)
+        });
+        if stands {
+            return Vec::new();
+        }
+        self.page_anew(number, page, now)
+    }
+
+    /// The same, also where it says what it said: no answer that is under way to it
+    /// counts.
+    pub fn page_anew(&mut self, number: u64, page: Page, now: Steady) -> Vec<Act> {
         let is_it = |item: &Item| item.number() == Some(number);
         if let Some(item) = self.waiting.iter_mut().find(|item| is_it(item)) {
             item.subject = Subject::Page { number, page };
             return Vec::new();
         }
-        let is_new = |shown: &mut Shown| {
-            let says = |subject: &Subject| matches!(subject, Subject::Page { page: it, .. } if *it == page);
-            let works = matches!(shown.stage, Stage::Working);
-            is_it(&shown.item) && (works || !says(&shown.item.subject))
-        };
-        let Some(shown) = self.shown.take_if(is_new) else {
+        let Some(shown) = self.shown.take_if(|shown| is_it(&shown.item)) else {
             return Vec::new();
         };
         let item = Item {
@@ -975,12 +1015,20 @@ impl Surface {
 
     /// What was submitted was not done: the page is presented anew, and says
     /// why not. One that has said so stands as it is, with what its person
-    /// typed since, and says this now.
+    /// typed since, and says this now. One that waits says it once it is there.
     pub fn finish(&mut self, number: u64, why: GateRejection, now: Steady) -> Vec<Act> {
         let is_it = |shown: &Shown| shown.item.number() == Some(number);
         let works = |shown: &mut Shown| is_it(shown) && matches!(shown.stage, Stage::Working);
         if let Some(shown) = self.shown.take_if(works) {
             return self.again_saying(&shown.token, shown.item, why, now);
+        }
+        if let Some(item) = self
+            .waiting
+            .iter_mut()
+            .find(|it| it.number() == Some(number))
+        {
+            item.says = Some(why);
+            return Vec::new();
         }
         let stands = self.shown.as_ref().is_some_and(is_it);
         let said = stands.then(|| self.say(None, why)).flatten();
@@ -1338,9 +1386,11 @@ impl Surface {
         match self.document {
             Document::Going { number } if number == instance => {
                 self.document = Document::None;
+                self.in_front = false;
                 self.advance(now)
             }
             Document::Up { number, listens } if number == instance => {
+                self.in_front = false;
                 if !listens {
                     // It never came to be of use, as one that cannot be made.
                     return self.failed(instance, now);
@@ -1549,7 +1599,7 @@ impl Surface {
     }
 
     /// A new presentation of `item`, under a token of its own.
-    fn present(&mut self, item: Item, now: Steady) -> Vec<Act> {
+    fn present(&mut self, mut item: Item, now: Steady) -> Vec<Act> {
         let token = b64::encode_url(&self.draw.bytes::<TOKEN_BYTES>());
         let seq = self.number();
         let showing = Showing {
@@ -1577,10 +1627,12 @@ impl Surface {
             },
         };
         let is_unanswered = self.unanswered.has(&item);
+        let says = item.says.take();
         self.shown = Some(Shown {
             item,
             seq,
             token,
+            arms: 0,
             stage: Stage::Guarded {
                 until: now + GUARD_MS,
             },
@@ -1593,6 +1645,7 @@ impl Surface {
         if is_unanswered {
             acts.extend(self.say(None, unanswered()));
         }
+        acts.extend(says.and_then(|why| self.say(None, why)));
         acts
     }
 
@@ -1676,9 +1729,8 @@ impl Surface {
         refusal: GateRejection,
         now: Steady,
     ) -> Vec<Act> {
-        let mut acts = self.again(token, item, now);
-        acts.extend(self.say(None, refusal));
-        acts
+        let says = Some(refusal);
+        self.again(token, Item { says, ..item }, now)
     }
 
     /// Whether its person typed something there that is not sent.
@@ -1784,8 +1836,10 @@ impl Surface {
         let goes = is_left.then(|| self.types_until.unwrap_or_default());
         let stage = self.shown.as_ref().map(|it| &it.stage);
         let begins = match (&self.document, stage) {
-            (Document::Later { until }, _)
-            | (_, Some(Stage::Guarded { until } | Stage::Carried { until, .. })) => Some(*until),
+            (Document::Later { until }, _) | (_, Some(Stage::Carried { until, .. })) => {
+                Some(*until)
+            }
+            (_, Some(Stage::Guarded { until })) => self.in_front.then_some(*until),
             _ => None,
         };
         goes.into_iter().chain(begins).min()
@@ -1804,10 +1858,11 @@ impl Surface {
             return Vec::new();
         };
         match &shown.stage {
-            Stage::Guarded { until } if now >= *until => {
+            Stage::Guarded { until } if self.in_front && now >= *until => {
                 shown.stage = Stage::Armed;
-                let token = shown.token.clone();
-                vec![Act::Tell(ToSystem::Arm { token })]
+                shown.arms += 1;
+                let (token, nth) = (shown.token.clone(), shown.arms);
+                vec![Act::Tell(ToSystem::Arm { token, nth })]
             }
             // Nothing came to take its place in its time.
             Stage::Carried { until, .. } if now >= *until => self.carried_is_over(now),
@@ -1820,18 +1875,32 @@ impl Surface {
         }
     }
 
-    /// The window gained or lost the focus, moved, was sized, covered or
-    /// uncovered, or the app came back. A press that is under way counts for
-    /// nothing, and the guard starts over.
-    pub fn disturbed(&mut self, now: Steady) {
-        if let Some(shown) = self.shown.as_mut().filter(|shown| shown.is_live()) {
-            shown.stage = Stage::Guarded {
-                until: now + GUARD_MS,
-            };
-            if shown.press != Press::Unseen {
-                shown.press = Press::Spoiled;
-            }
+    /// The window moved, was sized, covered or uncovered, or the app came back. A
+    /// press that is under way counts for nothing, and the guard starts over, of
+    /// which the document is told where it was over.
+    pub fn disturbed(&mut self, now: Steady) -> Option<ToSystem> {
+        let shown = self.shown.as_mut().filter(|shown| shown.is_live())?;
+        let guarded = Stage::Guarded {
+            until: now + GUARD_MS,
+        };
+        let was = std::mem::replace(&mut shown.stage, guarded);
+        if shown.press != Press::Unseen {
+            shown.press = Press::Spoiled;
         }
+        let token = shown.token.clone();
+        matches!(was, Stage::Armed).then_some(ToSystem::Hold { token })
+    }
+
+    /// By the system's word the window has the front now, or another has it. What
+    /// lies within the window is the window. It is told each time that it comes
+    /// there, however soon.
+    pub fn has_front(&mut self, is: bool, now: Steady) -> Option<ToSystem> {
+        self.in_front = is;
+        self.disturbed(now)
+    }
+
+    pub(crate) fn is_in_front(&self) -> bool {
+        self.in_front
     }
 
     /// A press as a container that sees them reports it. From then on a
@@ -1874,7 +1943,7 @@ impl Surface {
             | Document::Later { .. }
             | Document::Unmade => return Vec::new(),
         }
-        let Ok(said) = FromSystem::read(text) else {
+        let Ok((nth, said)) = FromSystem::read(text) else {
             return Vec::new();
         };
         if said.command() != command {
@@ -1895,7 +1964,7 @@ impl Surface {
                 false => Vec::new(),
             };
         }
-        let armed = matches!(shown.stage, Stage::Armed);
+        let armed = shown.is_armed(nth);
         if said.is_a_press() {
             // Their document takes none that is typed for the system.
             self.types_until = None;
@@ -1981,7 +2050,7 @@ impl Surface {
             FromSystem::Call { .. }
             | FromSystem::Copy { .. }
             | FromSystem::Visit { .. }
-            | FromSystem::SignOut { .. } => shown.asks(said).into_iter().collect(),
+            | FromSystem::SignOut { .. } => shown.asks(said, armed).into_iter().collect(),
         }
     }
 

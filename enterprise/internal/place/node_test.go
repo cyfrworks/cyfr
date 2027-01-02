@@ -46,10 +46,11 @@ func must(t testing.TB, err error) {
 	}
 }
 
-// clock is a node's own, which a test has go on.
+// clock is a node's own, which a test has go on. One that stands goes on by that alone.
 type clock struct {
-	mu sync.Mutex
-	on time.Duration
+	mu     sync.Mutex
+	on     time.Duration
+	stands time.Time
 	// wall is what the time of day is off by, which nothing is to count by.
 	wall time.Duration
 }
@@ -57,7 +58,19 @@ type clock struct {
 func (c *clock) now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return time.Now().Add(c.on)
+	now := c.stands
+	if now.IsZero() {
+		now = time.Now()
+	}
+	return now.Add(c.on)
+}
+
+// stops has it stand, for a test that is of a moment right before something: a machine that has much to do
+// would be past that.
+func (c *clock) stops() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stands = time.Now()
 }
 
 func (c *clock) goes(on time.Duration) {

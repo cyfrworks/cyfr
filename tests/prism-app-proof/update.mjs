@@ -10,12 +10,12 @@
 import assert from "node:assert/strict";
 import { createHash, createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { until } from "./waits.mjs";
 import { run } from "../slice-proof/stack.mjs";
-import { pages, SAYS } from "./pages.mjs";
+import { isAt, pages, SAYS } from "./pages.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const NAMES = JSON.parse(await readFile(join(ROOT, "contracts/vectors/app_packages.json"), "utf8"));
@@ -23,7 +23,7 @@ const HERE = { linux: { x64: "linux-amd64", arm64: "linux-arm64" }, darwin: { ar
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** What the update to `version` is for `system`: its file's name, and what a release calls it. A system that installs packages of two kinds has one for each, by the ending `kind`. */
-function named(version, kind, system = HERE) {
+function named(version, kind, system) {
   const its = Object.entries(NAMES.systems.find((it) => it.system === system).updates);
   const [target, name] = its.find(([, name]) => name.endsWith(kind)) ?? its[0];
   return { target, file: name.replace(NAMES.version, version) };
@@ -53,12 +53,14 @@ export async function update(desk, { packaged, older }, hosts, said) {
   const app = pages(desk);
   const newer = await desk.version();
   const kind = extname(packaged);
+  // A Windows for ARM runs the package for x64 as well, whose name says which system it is for. One made here is for this.
+  const { system } = NAMES.systems.find((it) => basename(packaged, kind).endsWith(`-${it.system}`)) ?? { system: HERE };
   const bytes = await readFile(packaged.replace(/\.dmg$/, ".app.tar.gz"));
   const ours = await testKey();
-  const { file, target } = named(newer, kind);
+  const { file, target } = named(newer, kind, system);
   /** Has GitHub's newest release be `version`, whose file for this system is `bytes`, signed so. */
   async function releases(version, bytes, signature) {
-    const { file } = named(version, kind);
+    const { file } = named(version, kind, system);
     await rm(join(folder, version), { recursive: true, force: true });
     await mkdir(join(folder, version), { recursive: true });
     await writeFile(join(folder, version, file), bytes);
@@ -76,7 +78,7 @@ export async function update(desk, { packaged, older }, hosts, said) {
     await does();
     await asksFor(LIST, before);
   }
-  const isHome = () => until("a home of its person's", async () => hosts.some((host) => shown.includes(SAYS.live(host))) || ((shown = await desk.shows()), false));
+  const isHome = () => until("a home of its person's", async () => hosts.some((host) => isAt(shown, host)) || ((shown = await desk.shows()), false));
   let shown = "";
 
   await desk.removes?.();
@@ -87,12 +89,12 @@ export async function update(desk, { packaged, older }, hosts, said) {
   await comesBack(() => desk.opens());
   await isHome();
   await wait(2000);
-  assert.ok(!(await desk.shows()).includes(SAYS.update), "it offers what is no newer");
+  assert.ok(!SAYS.update.test(await desk.shows()), "it offers what is no newer");
   await desk.closes();
 
   const stranger = { key: generateKeyPairSync("ed25519").privateKey, id: ours.id };
-  const other = named(newer, kind, NAMES.systems.map(({ system }) => system).find((it) => it !== HERE)).file;
-  const old = named(own, kind).file;
+  const other = named(newer, kind, NAMES.systems.find((it) => it.system !== system).system).file;
+  const old = named(own, kind, system).file;
   const changed = Buffer.from(bytes);
   changed[changed.length >> 1] ^= 1;
   const REFUSED = {
@@ -105,7 +107,7 @@ export async function update(desk, { packaged, older }, hosts, said) {
   const [first] = Object.values(REFUSED);
   await releases(newer, ...first);
   await comesBack(() => desk.opens());
-  await desk.sees(`${SAYS.update}${newer}?`);
+  await desk.sees(SAYS.updateTo(newer));
   await desk.picture("asks-to-update");
   for (const [what, [its, signature]] of Object.entries(REFUSED)) {
     await releases(newer, its, signature);
@@ -113,7 +115,7 @@ export async function update(desk, { packaged, older }, hosts, said) {
     await app.updates();
     await asksFor("/latest.json", before);
     await desk.sees(SAYS.notTaken);
-    await desk.sees(SAYS.update);
+    await desk.sees(SAYS.updateTo(newer));
     assert.equal(await desk.version(), own, `it became what is ${what}`);
   }
   await desk.picture("refuses-the-update");
@@ -129,7 +131,7 @@ export async function update(desk, { packaged, older }, hosts, said) {
   await isHome();
   await wait(2000);
   const says = await desk.shows();
-  assert.ok(![SAYS.update, SAYS.signIn].some((its) => says.includes(its)), "what runs is still the older one, or has lost its account");
+  assert.ok(!SAYS.update.test(says) && !says.includes(SAYS.signIn), "what runs is still the older one, or has lost its account");
   await app.isUpdated(newer);
   await app.looksAtHomes();
   for (const host of hosts) await desk.sees(host);

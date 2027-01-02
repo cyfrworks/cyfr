@@ -89,9 +89,13 @@ await proof(async (keep) => {
   const has = () => page.call(APP, () => (document.hasFocus() ? (({ tagName, title, textContent }) => (/^(BODY|MAIN|TEXTAREA)$/.test(tagName) ? tagName : title || textContent))(document.activeElement) : "nothing"));
   /** Waits until `what` of the application has the keyboard, without a press: a browser takes a moment to hand it to the frame. */
   const gets = (what, when) => until(`${what} at the keyboard, ${when}`, async () => (await has()) === what);
-  /** Somebody writes "hello" in the message box, and goes back to behind "hel". */
+  /** Somebody writes "hello" in the message box, and goes back to behind "hel". The page is told that the box was emptied: it keeps what is being written, and puts it back as it draws. */
   const writes = async () => {
-    await page.call(APP, (box) => void (document.querySelector(box).value = ""), BOX);
+    await page.call(APP, (selector) => {
+      const box = document.querySelector(selector);
+      box.value = "";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    }, BOX);
     await presses(APP, BOX);
     await page.type("hello");
     for (let nth = 0; nth < 2; nth++) await page.key("ArrowLeft");
@@ -262,6 +266,90 @@ await proof(async (keep) => {
     assert.deepEqual(await wrote(), ["helXYlo", 5]);
   }
   step(`Tab leads from the application to each key of the kernel's line and back, also after a card${ENGINE === "chromium" ? " and after another window" : ""}`);
+
+  // ── the switches beside the message ────────────────────────
+  // A thread to share, begun as its person does. There what is written goes to everyone, unless the tick beside the message has it go to one's own Aqua alone.
+  await presses(APP, "summary", "New thread");
+  await page.call(APP, () => {
+    const [kind, title] = [document.querySelector('.new-thread select[aria-label="What kind of thread"]'), document.querySelector('.new-thread input[aria-label="Title"]')];
+    kind.value = "shared";
+    kind.dispatchEvent(new Event("change", { bubbles: true }));
+    title.value = "Plans";
+    title.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await presses(APP, ".new-thread button", "New thread");
+  await page.waitFor(APP, "the shared thread", () => document.querySelector(".readers")?.textContent === "Everyone in this thread reads this");
+  const reads = () => page.call(APP, () => [document.querySelector(".aside input").checked, document.querySelector(".readers").textContent]);
+  // A click on the tick's words turns it on. The keyboard is in the message, where it was: what is typed next is the message, and its space takes no tick away.
+  await writes();
+  await presses(APP, ".aside");
+  await gets("TEXTAREA", "after a click on the words of the tick");
+  await page.type("X Y");
+  assert.deepEqual([await wrote(), await reads()], [["helX Ylo", 6], [true, "Only you and your Aqua read this"]]);
+  // And one on the tick itself turns it off.
+  await presses(APP, ".aside input");
+  await gets("TEXTAREA", "after a click on the tick");
+  await page.type("Z");
+  assert.deepEqual([await wrote(), await reads()], [["helX YZlo", 7], [false, "Everyone in this thread reads this"]]);
+  // Send takes nothing more once it was pressed: what is typed after a click on it is the next message.
+  await presses(APP, ".compose-send button", "Send");
+  await gets("TEXTAREA", "after a click on Send");
+  await page.type("next");
+  assert.deepEqual(await wrote(), ["next", 4]);
+  step("a click on a switch beside the message leaves the keyboard in the message: the tick that asks one's Aqua alone, on and off, and Send");
+
+  // ── Send by the keyboard ───────────────────────────────────
+  // Somebody who uses no mouse goes to Send by Tab and presses it by Space or by Return. Send takes nothing once nothing is written, so the keyboard is in the message again: what they type next is the next message.
+  const atSend = () => page.call(APP, () => document.hasFocus() && document.activeElement.matches(".compose-send button") && document.activeElement.textContent === "Send");
+  for (const [key, presses] of [["Space", () => page.type(" ")], ["Return", () => page.key("Enter")]]) {
+    for (let nth = 0; nth < 8 && !(await atSend()); nth++) await page.key("Tab");
+    assert.equal(await atSend(), true, "Tab leads from the message to Send");
+    await presses();
+    await gets("TEXTAREA", `after ${key} at Send`);
+    assert.deepEqual(await wrote(), ["", 0]);
+    await page.type("on");
+    assert.deepEqual(await wrote(), ["on", 2]);
+  }
+  step("Send pressed by Space or by Return at it leaves the keyboard in the message, and what is typed next is the next message");
+
+  // ── the tick by the keyboard ───────────────────────────────
+  // What the page says to somebody who does not see the line of who reads, each time it says something.
+  await page.call(APP, () => {
+    const told = document.querySelector('.composer .unseen[role="status"]');
+    globalThis.said = [];
+    new MutationObserver(() => globalThis.said.push(told.textContent)).observe(told, { childList: true, characterData: true, subtree: true });
+  });
+  const said = () => page.call(APP, () => globalThis.said);
+  const atTick = () => page.call(APP, () => document.hasFocus() && document.activeElement === document.querySelector(".aside input"));
+  /** Tab, from the message, until the tick has the keyboard. */
+  const toTick = async () => {
+    for (let nth = 0; nth < 8 && !(await atTick()); nth++) await page.key("Tab");
+    assert.equal(await atTick(), true, "Tab leads from the message to the tick");
+  };
+  // Somebody who uses no mouse goes to the tick by Tab and turns it on by Space. It is the tick's own key, and the keyboard stays there.
+  await writes();
+  await toTick();
+  await page.type(" ");
+  assert.deepEqual([await atTick(), await wrote(), await reads()], [true, ["hello", 3], [true, "Only you and your Aqua read this"]]);
+  // They type on. The words are the message's, at the place it was, and their space takes no tick away.
+  await page.type("X Y");
+  await gets("TEXTAREA", "after a letter at the tick");
+  assert.deepEqual([await wrote(), await reads()], [["helX Ylo", 6], [true, "Only you and your Aqua read this"]]);
+  // A key that writes nothing is the tick's own as before: the arrows, Escape, and a letter that is a command.
+  await toTick();
+  for (const key of ["ArrowDown", "ArrowLeft", "Escape", "Control+b"]) await page.key(key);
+  assert.deepEqual([await atTick(), await wrote(), await reads()], [true, ["helX Ylo", 6], [true, "Only you and your Aqua read this"]]);
+  // That the tick went on was said once, and nothing at any key since.
+  assert.deepEqual(await said(), ["Only you and your Aqua read this"]);
+  // Sent by Enter, it went to their Aqua alone, and the next one is for everyone again: that is said, once.
+  await page.type("Z");
+  await gets("TEXTAREA", "after another letter at the tick");
+  assert.deepEqual(await wrote(), ["helX YZlo", 7]);
+  await page.key("Enter");
+  await page.waitFor(APP, "the tick off again", () => !document.querySelector(".aside input").checked);
+  await until("what was said of the next message", async () => (await said()).length > 1);
+  assert.deepEqual([await said(), await reads()], [["Only you and your Aqua read this", "Everyone in this thread reads this"], [false, "Everyone in this thread reads this"]]);
+  step("at the tick itself Space turns it and a key that writes goes to the message, and who reads the next message is said once as that changes");
 
   console.log(`\n${passed} steps passed`);
 });

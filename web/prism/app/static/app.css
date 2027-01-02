@@ -454,12 +454,19 @@ button.home-way:hover { background: var(--surface-subtle); }
 /* The cards that wait stand over the pages: as one comes or goes, only the threads have less or more room. */
 .host-waits { flex: none; margin: 0 var(--space-2) var(--space-2); }
 .glyph { display: inline-block; flex: none; width: 17px; height: 17px; vertical-align: middle; }
+.aqua-mark { display: inline-block; margin-inline-start: var(--space-1); color: var(--accent); vertical-align: -0.15em; line-height: 1; }
+.aqua-mark > .glyph { width: 1.05em; height: 1.05em; vertical-align: baseline; }
 /* Aqua's eyes are as small as its logo has them, and are lost under 24 pixels: it is nowhere smaller, and stands over a line that is lower than it. */
 .glyph.aqua-face { width: 28px; height: 28px; margin-block: -6px; }
 /* The face of an Aqua or of one of the crew, beside the name of whose it is, as large as the frame is within. That ends its shoulders, and holds a dark one apart from a dark page. */
 .face { flex: none; box-sizing: content-box; width: 30px; height: 30px; overflow: hidden; border: 1px solid var(--border-default); border-radius: 30%; background: var(--face-ground); }
 .face.large { width: 46px; height: 46px; }
 .face.retired { filter: grayscale(1); }
+/* A face that is pressed for another: the key is the face, and nothing beside it. */
+.row button.face-key { flex: none; min-height: 0; padding: 0; border: 0; border-radius: 30%; background: none; line-height: 0; }
+.row button.face-key:hover { background: none; }
+.row button.face-key:hover > .face { border-color: var(--border-strong); }
+.member-stands { display: contents; }
 /* The wardrobe: the face as it is, what to change of it, and each choice as the face would be with it. */
 .row.dressing { display: block; }
 .row.dressing:hover { background: none; }
@@ -530,15 +537,16 @@ button.home-way:hover { background: var(--surface-subtle); }
 .notes { grid-area: notes; min-width: 0; }
 /* A computer that is let in no more shows no thread by its name. */
 [data-out] .threads { visibility: hidden; }
-.notes > :is(.asking, .trouble, .held-up:not(:empty)) { border-radius: 0; }
-.asking, .trouble, .feedback, .list-error:has(button:not([hidden])), :is(.turn, .held-up):not(:empty) {
+.notes > :is(.trouble, .held-up:not(:empty)) { border-radius: 0; }
+/* While CYFR has something open in a window of its own, the page under it is dimmed, as under any dialog, and takes nothing (`inert`, by its script). */
+.asked { position: fixed; z-index: 9; inset: 0; background: var(--surface-scrim); pointer-events: none; }
+.trouble, .feedback, .list-error:has(button:not([hidden])), :is(.turn, .held-up):not(:empty) {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   overflow-wrap: anywhere;
 }
-.asking, .turn[data-standing="waiting"] { background: var(--wait-surface); color: var(--wait-accent); }
-.asking { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: 13px; }
-.asking::before, .turn[data-standing="waiting"]::before {
+.turn[data-standing="waiting"] { background: var(--wait-surface); color: var(--wait-accent); }
+.turn[data-standing="waiting"]::before {
   content: "";
   width: 7px;
   height: 7px;
@@ -547,7 +555,6 @@ button.home-way:hover { background: var(--surface-subtle); }
 }
 /* Empty it takes no room, and is there all the same: what comes into it is read out. */
 .held-up:not(:empty) { background: var(--status-warn-soft); color: var(--status-warn); font-size: 13px; }
-.waiting-count { font-weight: var(--weight-semibold); }
 .trouble, .list-error:has(button:not([hidden])) { background: var(--status-bad-soft); color: var(--status-bad); }
 .feedback { background: var(--status-good-soft); color: var(--status-good); font-size: 13px; }
 .trouble:empty, .feedback:empty, .turn:empty { display: none; }
@@ -752,6 +759,8 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .said > li.mine, .said > li.peer { max-width: 90%; white-space: pre-wrap; }
 .said > li.mine { align-self: end; background: var(--surface-subtle); border-color: transparent; }
 .said > li.home { white-space: pre-wrap; color: var(--ink-secondary); background: var(--surface-raised); }
+.said > li.waits > button { margin-left: var(--space-2); }
+.said > li.waits:not(:last-child) > button { display: none; }
 .said > li.tile { background: var(--surface-raised); }
 /* Aqua's head over the edge of what it asks, in room of its own under what was said before. */
 .said > li.tile:has(> .peek) { margin-block-start: 72px; }
@@ -1055,8 +1064,8 @@ select + .filled { margin-block-start: var(--space-2); }
 @keyframes walkthrough-comes { from { opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) { :is(.walkthrough-ring, .walkthrough-box)[data-placed] { animation: walkthrough-comes 160ms ease-out; } }
 /* What its person does first stands on it, and once. */
-.thread:has(.message-empty:not([hidden]) > .first) > .tools { display: none; }
-.thread:has(.message-empty:not([hidden]) > .first) .composer { margin-block-end: var(--space-3); }
+.thread[data-first] > .tools { display: none; }
+.thread[data-first] .composer { margin-block-end: var(--space-3); }
 .first h2 { margin: 0; color: var(--ink-primary); font: var(--weight-bold) 24px/1.3 var(--font-display); letter-spacing: var(--display-spacing); }
 .first { display: grid; gap: var(--space-5); justify-items: center; max-width: 24rem; }
 .first > section:not([hidden]) { display: grid; gap: var(--space-2); justify-self: stretch; justify-items: center; }
@@ -1172,11 +1181,13 @@ select + .filled { margin-block-start: var(--space-2); }
 .choice[hidden] { display: none; }
 .choice label { display: grid; gap: var(--space-1); color: var(--ink-secondary); font-weight: var(--weight-medium); }
 .choice button { justify-self: start; }
+/* A reagent of one's own has a row to itself, under the choice that asks for it. */
+.choice-reagent { display: grid; grid-column: 1 / -1; gap: var(--space-1); color: var(--ink-secondary); font-weight: var(--weight-medium); }
+.choosing { display: grid; gap: var(--space-2); }
+.choosing[hidden] { display: none; }
 .connects, .connects > .rows + .rows { border-block-start: 1px solid var(--border-subtle); }
-.fold > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); padding-block: var(--space-2); cursor: pointer; list-style: none; }
-.fold > summary > .quiet { font-size: 13px; }
-.fold > summary::after, .advanced > summary::after { content: ""; align-self: center; width: 6px; height: 6px; margin: -3px 0 0 1px; border: solid currentColor; border-width: 0 1px 1px 0; rotate: 45deg; }
-:is(.fold, .advanced)[open] > summary::after { margin-block-start: 3px; rotate: 225deg; }
+.advanced > summary::after { content: ""; align-self: center; width: 6px; height: 6px; margin: -3px 0 0 1px; border: solid currentColor; border-width: 0 1px 1px 0; rotate: 45deg; }
+.advanced[open] > summary::after { margin-block-start: 3px; rotate: 225deg; }
 .advanced > summary { display: flex; align-items: center; gap: var(--space-2); width: fit-content; min-height: 32px; color: var(--ink-secondary); font-weight: var(--weight-medium); cursor: pointer; list-style: none; }
 .advanced[open] { display: grid; gap: var(--space-3); }
 .next-step:empty { display: none; }

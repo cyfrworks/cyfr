@@ -315,6 +315,31 @@ pub(crate) fn writes(
 /// does not go with the rest. Past that it is told all it wrote there.
 const TRIES: usize = 256;
 
+/// Whether `set`, which gives `node` the properties `to`, says anything of it,
+/// though that may be so already. A list of nothing says nothing, and so does an
+/// entry that gives no more than the key of one that is there, or of a model's
+/// part which one it is.
+fn says_something(node: &Node, set: &Set, to: &Map<String, Json>) -> bool {
+    let is_given = |value: &Json| value.as_object().is_some_and(|it| !it.is_empty());
+    let rect = set.rect.as_ref().and_then(|rect| untyped(rect).ok());
+    let mut own = kinds::each(to).map(|(what, value)| {
+        if kinds::list_of(&what) == "parts" {
+            // It is there by its file, and its name only says which it is.
+            return value.get("material").is_some() || value.get("hidden").is_some();
+        }
+        let is_entry = kinds::list_of(&what) != what;
+        let members = value.as_object().map_or(0, Map::len);
+        !is_entry || members > 1 || node.value(&what).is_none()
+    });
+    set.name.is_some()
+        || set.align_to.is_some()
+        || set.locked.is_some()
+        || set.hidden.is_some()
+        || set.without.is_some()
+        || rect.as_ref().is_some_and(is_given)
+        || own.any(|says| says)
+}
+
 impl Draft {
     fn changed(mut self) -> Outcome {
         // Nothing of it was done.
@@ -371,6 +396,9 @@ impl Draft {
             }
             None => Map::new(),
         };
+        if !says_something(node, set, &to) {
+            return Err(no::NOTHING.into());
+        }
         // First, so that what it unlocks it may write.
         if let Some(locked) = set.locked {
             self.writes_one(&id, "locked", locked.then_some(Json::Bool(true)))?;
@@ -430,6 +458,15 @@ impl Draft {
     /// Writes the members `given` gives, and leaves the others as they are.
     fn merges(&mut self, id: &NodeId, what: &str, given: Json) -> Step<()> {
         let there = self.doc.get(id).and_then(|node| node.value(what)).cloned();
+        // What is said of a row that somebody took out is told as that. One that
+        // nobody wrote before is new, and needs cells of its own.
+        if there.is_none() && kinds::list_of(what) == "rows" && given.get("cells").is_none() {
+            let node = self.doc.get(id).filter(|_| !self.is_own(id));
+            return Err(match node.and_then(|node| node.mark(what)) {
+                Some(_) => Stop::News(self.is_none(id, what)),
+                None => no::ROW.into(),
+            });
+        }
         let whole = match (there, given) {
             (Some(Json::Object(mut there)), Json::Object(given)) => {
                 there.extend(given);

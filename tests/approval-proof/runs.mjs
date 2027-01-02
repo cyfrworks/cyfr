@@ -12,7 +12,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 
 import { Refused } from "../lib/home.mjs";
 
-export const REAGENT = "r:local.openai:2.1.0";
+export const REAGENT = "r:local.openai:2.1.1";
 /** The same, whichever version of it: whom an answer for good is to. */
 export const TOOL = "r:local.openai";
 export const HOST = "api.openai.com";

@@ -26,6 +26,11 @@ export interface StubProgram extends StubStands {
 }
 
 const LOGINS = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/program_logins.json", import.meta.url), "utf8")).logins as { program: string; writes: string }[];
+/** The models each program lists, by its driver, and the one it takes where none is chosen. */
+const MODELS: Record<string, { models: { model: string; name: string }[]; default: string }> = {
+  "cyfr-claude-code": { models: [{ model: "opus", name: "Opus" }, { model: "sonnet", name: "Sonnet" }], default: "opus" },
+  "cyfr-codex": { models: [{ model: "gpt-5.2-codex", name: "GPT-5.2 Codex" }, { model: "gpt-5.2", name: "GPT-5.2" }], default: "gpt-5.2-codex" },
+};
 /** What a program that is installed names as its version, and the plan that whoever signs in has. */
 const [VERSION, PLAN] = ["2.1.358", "Max"];
 
@@ -34,8 +39,8 @@ export class StubPrograms {
   readonly #opens: Opens;
   /** Whether a session is over, by its name. */
   readonly #isOver: (session: string) => boolean;
-  /** How long an installer takes, and a program that is asked. */
-  installs = 600;
+  /** How long an installer takes, or what it goes on until, and how long a program that is asked. */
+  installs: number | Promise<void> = 600;
   asks = 120;
   /** Nothing that runs programs is there. */
   away = false;
@@ -52,6 +57,16 @@ export class StubPrograms {
 
   #made({ environment = [], keys = [], ...args }: Json): Json {
     return { ...args, environment: environment.map(({ name }: Json) => name), keys: keys.map(({ provider }: Json) => provider), revision: ++this.#revision, sessions: [], ended: [] };
+  }
+
+  /** Has `program` stand so from now on, whatever it said before: a sign-in ends at its maker's at any time, and nobody here is told. */
+  standsAs(program: string, stands: StubStands): void {
+    const one = this.#all.find((one) => one.program.program === program);
+    if (one) one.stands = stands;
+  }
+  /** How `program` stands, or nothing where it is not there. */
+  standsOf(program: string): StubStands | undefined {
+    return this.#all.find((one) => one.program.program === program)?.stands;
   }
 
   /** What its home refuses of `op` before anybody is asked to sign for it: there is one program of a name. */
@@ -94,14 +109,14 @@ export class StubPrograms {
         if (!one) return none;
         if (one.isInstalling) return installing;
         await waits(this.asks);
-        return { ok: { models: { program: args.program, revision: one.program.revision, models: [{ model: "opus", name: "Opus" }, { model: "sonnet", name: "Sonnet" }], default: "opus" } } };
+        return { ok: { models: { program: args.program, revision: one.program.revision, ...(MODELS[String(one.program.command).split(" ")[0] ?? ""] ?? MODELS["cyfr-claude-code"]) } } };
       case "program.install":
         if (!one) return none;
         if (one.isInstalling) return installing;
         // What is open at its terminal goes on.
         if (one.program.sessions.some(({ session }: Json) => !this.#isOver(session))) return { refusal: { class: "conflict", reason: "program_in_use", message: "Its terminal is open. End it first.", stage: "handler" } };
         one.isInstalling = true;
-        await waits(this.installs);
+        await (typeof this.installs === "number" ? waits(this.installs) : this.installs);
         one.isInstalling = false;
         if (this.away) return nowhere;
         if (this.fails !== undefined) {

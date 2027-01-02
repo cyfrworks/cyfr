@@ -295,7 +295,7 @@ fn asks(id: u64) -> Json {
 }
 
 impl App {
-    fn enters(&mut self, state: DeviceState) {
+    pub(super) fn enters(&mut self, state: DeviceState) {
         self.watch.enter(state);
         let now = self.now();
         let acts = self.homes.device(state, now);
@@ -1317,7 +1317,7 @@ impl App {
     /// the guard is over, and is there for it where `attends` says so. Answers
     /// what the card is called whose signature is on its way.
     fn tries_to_sign(&mut self, attends: bool) -> Option<Json> {
-        self.pass(GUARD_MS);
+        self.arms();
         if self.is_asked() {
             let signs = json!({"t": "verdict", "verdict": "sign"});
             self.says_by(Command::SystemVerdict, signs);
@@ -1354,7 +1354,7 @@ impl App {
         heard.extend(rets.map(|it| it["msg"]["id"].clone()));
         if reads && self.is_there() && self.shown["page"]["notice"].is_string() {
             heard.push(self.shown["page"]["title"].clone());
-            self.pass(GUARD_MS);
+            self.arms();
             self.says_by(Command::SystemClosed, json!({"t": "closed"}));
         }
     }
@@ -2065,8 +2065,7 @@ fn what_ends_behind_a_lock_is_said_after_it() {
     assert_eq!(app.shown["page"]["notice"], "not_finished");
 
     let mut app = App::live();
-    let acts = app.homes.was_kept(false, app.now());
-    app.done(acts);
+    app.loses_a_change();
     let page = json!({"page": "notice", "notice": "not_kept"});
     assert_eq!(app.shown["page"], page);
     let acts = app.homes.sign_out(app.now());

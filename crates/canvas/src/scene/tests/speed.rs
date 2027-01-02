@@ -107,7 +107,7 @@ fn tables(count: usize) -> Board {
     let mut board = Board::default();
     board.hand(json!([scene("z")])).applied();
     let rows: Vec<Json> = (0..200)
-        .map(|nth| json!({ "key": format!("r{nth}") }))
+        .map(|nth| json!({ "key": format!("r{nth}"), "cells": [] }))
         .collect();
     let table = |nth: usize| json!({ "add": { "node": format!("t{nth}"), "is": { "table": { "columns": [{ "key": "c" }], "rows": rows } } } });
     for from in (0..count).step_by(16) {
@@ -302,7 +302,7 @@ fn cleared_backwards() -> (Board, Json) {
     let mut board = Board::default();
     board.hand(json!([note("about")])).applied();
     let rows: Vec<Json> = (0..200)
-        .map(|nth| json!({ "key": key(nth), "about": { "node": "about" } }))
+        .map(|nth| json!({ "key": key(nth), "cells": [], "about": { "node": "about" } }))
         .collect();
     let tables: Vec<String> = (0..36).map(|nth| format!("t{nth:02}")).collect();
     for table in &tables {
@@ -313,7 +313,7 @@ fn cleared_backwards() -> (Board, Json) {
     }
     let rows: Vec<Json> = (0..200)
         .rev()
-        .map(|nth| json!({ "key": key(nth) }))
+        .map(|nth| json!({ "key": key(nth), "cells": [] }))
         .collect();
     let writes = tables.iter().rev();
     let writes = writes
