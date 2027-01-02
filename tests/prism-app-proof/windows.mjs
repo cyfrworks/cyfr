@@ -150,6 +150,11 @@ const WINDOWS = {
       goesToApp: () => goesTo("prism"),
       goesToBrowser: () => goesTo("msedge"),
       /** Puts the trial's own program in the place of the installed one. */
+      kills: async () => {
+        for (const one of ["prism.exe", "msedge.exe"]) await run("taskkill", ["/f", "/t", "/im", one], { check: false });
+        await until("the app gone", async () => !(await isRunning()));
+        await wait(500);
+      },
       swaps: () => run("cmd", ["/c", "copy", "/y", process.env.TRACED, app]),
       async trail(lines) {
         const { readFile } = await import("node:fs/promises"); const { tmpdir } = await import("node:os");

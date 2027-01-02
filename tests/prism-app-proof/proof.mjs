@@ -200,7 +200,7 @@ async function slice() {
       if (await comes(async () => (await desk.shows()).includes(SAYS.browser), 6000)) counted++;
       else console.log(`-- LOST after ${++lost + counted}, pressed at ${at}\n${await desk.trail(40)}`);
       if (counted === 1) console.log(`-- one that counted, pressed at ${at}\n${await desk.trail(40)}`);
-      await desk.closes();
+      await desk.kills();
     }
     console.log(`-- first: ${counted} counted, ${lost} lost`);
     throw new Error("as far as this goes");
@@ -240,6 +240,16 @@ async function slice() {
 
   // ── what its Aqua thinks with ───────────────────────────────
   // A first page has nothing before its person but the way to set their Aqua up. A key alone is added in Settings.
+  if (process.env.KIND === "whole") {
+    await app.looksAtSettings();
+    await stores(desk, "OpenAI", KEY, said);
+    await desk.kills();
+    await desk.starts();
+    await app.looksAtSettings();
+    await stores(desk, "Another", KEY, said);
+    console.log("-- whole: nothing lost");
+    throw new Error("as far as this goes");
+  }
   await app.looksAtSettings();
   for (const end = performance.now() + 6 * 60_000; performance.now() < end;) {
     await app.asksToStore(`A try ${counted + lost}`, KEY);
@@ -253,7 +263,7 @@ async function slice() {
       await desk.callsOff();
       await desk.sees(SAYS.unanswered);
     }
-    for (let n = 0; n < 4 && (await desk.shows()).includes(`heading: ${SAYS.store}`); n++) { await app.cancels(); await sleep(1500); }
+    for (let n = 0; n < 4 && (await desk.shows()).includes(`dialog: ${SAYS.store}`); n++) { await app.cancels(); await sleep(1500); }
   }
   console.log(`-- sign: ${counted} counted, ${lost} lost`);
   throw new Error("as far as this goes");
@@ -408,6 +418,7 @@ try {
   // Before anything else is asked of the computer, which may have windows of its own come.
   const first = await whose();
   console.error(why);
+  console.error(`-- the trail\n${await desk.trail(70).catch(String)}`);
   await desk.picture("failed").catch(() => {});
   console.error(await desk.shows().catch(String));
   console.error(await desk.log());
