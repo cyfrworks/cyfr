@@ -42,7 +42,8 @@ func spaced(t *testing.T) string {
 }
 
 // README's own lines, by a shell, hand every path on whole to what copies it and to what
-// deletes it, whatever is in the path of the root and of the Locus's folder.
+// deletes it, whatever is in the path of the root and of the Locus's folder. Each of them
+// names the root it is of: without one it would be of another installation.
 func TestReadmeHandsOnEachPathWhole(t *testing.T) {
 	t.Parallel()
 	root := spaced(t)
@@ -66,6 +67,9 @@ func TestReadmeHandsOnEachPathWhole(t *testing.T) {
 	}
 	lines := 0
 	for line := range strings.Lines(string(readme)) {
+		if strings.HasPrefix(line, "cyfr-hostd ") && !strings.Contains(line, ` --root "$root"`) {
+			t.Errorf("README does not say of which root this is: %q", line)
+		}
 		if !strings.HasPrefix(line, "cyfr-hostd node parts") {
 			continue
 		}
@@ -75,8 +79,8 @@ func TestReadmeHandsOnEachPathWhole(t *testing.T) {
 			t.Errorf("README has %q", line)
 			continue
 		}
-		shell := exec.Command("bash", "-euo", "pipefail", "-c", `cyfr-hostd() { "$OWN" hostd "$@" --root "$ROOT"; }; `+reads+`| xargs -0 printf '%s\n'`)
-		shell.Env = append(os.Environ(), "OWN="+own, "ROOT="+root)
+		shell := exec.Command("bash", "-euo", "pipefail", "-c", `cyfr-hostd() { "$OWN" hostd "$@"; }; `+reads+`| xargs -0 printf '%s\n'`)
+		shell.Env = append(os.Environ(), "OWN="+own, "root="+root)
 		out, err := shell.Output()
 		paths := want
 		if strings.Contains(line, "--on-disk") { // What a snapshot has no use for is here too.

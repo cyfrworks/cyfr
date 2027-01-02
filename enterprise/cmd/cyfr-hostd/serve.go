@@ -821,6 +821,8 @@ func idle(ctx context.Context, root string, c operator.Command, oneUser bool) (o
 			if o, err = kept(root); err != nil {
 				return err
 			}
+		} else if isBare(root) {
+			return nobodyServed(root)
 		}
 		o.host.OneUser = oneUser
 		if err := o.finds(true); err != nil {
@@ -841,6 +843,16 @@ func idle(ctx context.Context, root string, c operator.Command, oneUser bool) (o
 		return operator.Answer{}, err
 	}
 	return operator.Idle(c, database, store.Beside(database), all), nil
+}
+
+// isBare is whether the root has neither hostd.db nor homes.
+func isBare(root string) bool {
+	for _, path := range []string{databaseOf(root), filepath.Join(root, "homes")} {
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+	}
+	return true
 }
 
 // alone does the command in this process, while no cyfr-hostd serves the

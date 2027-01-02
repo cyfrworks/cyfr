@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -351,6 +352,21 @@ func TestANodeSaysHowItStandsAndWhatCameForNoHome(t *testing.T) {
 	}
 	if out, said, exit := types(t, root, "node", "stop"); exit != operator.Done || out != "nothing to stop: no cyfr-hostd serves these homes\n" || said != "" {
 		t.Errorf("it ended with %d, and printed %q: %s", exit, out, said)
+	}
+}
+
+// Where nothing was ever served there is nobody to stop and nothing to list, and that is no
+// success: a hosting that is elsewhere would run on while its backup is put over it.
+func TestACommandOfAnotherRootThanTheHostingsIsRefused(t *testing.T) {
+	t.Parallel()
+	here := daemons(t)
+	for _, root := range []string{here, filepath.Join(here, "nowhere")} {
+		for _, typed := range [][]string{{"node", "stop"}, {"node", "parts", "--on-disk", "--null"}, {"node", "status"}} {
+			out, said, exit := types(t, root, typed...)
+			if exit != operator.NotDone || out != "" || !strings.Contains(said, "no cyfr-hostd has served homes at "+root+" yet: --root says where yours are") {
+				t.Errorf("%q of %s ended with %d, and printed %q: %s", typed, root, exit, out, said)
+			}
+		}
 	}
 }
 
