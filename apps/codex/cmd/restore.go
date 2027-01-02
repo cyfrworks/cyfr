@@ -72,10 +72,18 @@ const (
 	restoreBarrier = "CYFR_RESTORE_INCOMPLETE"
 )
 
-// restoredSignIns is the declared restore's one exception, said once: a
-// program's own sign-in is no credential CYFR holds, so the restore cannot
-// suspend it, and it comes back live with the folder that holds it.
-const restoredSignIns = "Each program is signed in as it was when the backup was made, also one that was signed out since. If someone else may have a copy of this backup, sign each program out at its provider, choose Reset folder on the program, then sign in again."
+// restoredPrograms is the declared restore's one exception: a program's own
+// sign-in is no credential CYFR holds, so the restore cannot suspend it, and it
+// comes back live with the folder that holds it.
+const restoredPrograms = "Each program is signed in as it was when the backup was made, also one that was signed out since."
+
+// restoredSignIns is that exception with what to do about it, said once as the
+// restore is declared.
+const restoredSignIns = restoredPrograms + " If someone else may have a copy of this backup, sign each program out at its provider. Then " + emptyTheFolder + " Then set the program up again."
+
+// emptyTheFolder is how a person empties the folder a program keeps, by the names
+// its page has for it, and what goes with that.
+const emptyTheFolder = "open Settings → Programs, press Settings on the program's row, then Its folder and Empty its folder. That deletes everything in the folder, the installed program included."
 
 // sayNext says, as a declared restore ends, what its people do next: their
 // pages list what there is to do, where there is any.
@@ -552,8 +560,9 @@ const (
 // replacesAll is what a restore over a CYFR does to it, said before the question.
 const replacesAll = "It replaces everything in this CYFR: what was made since that backup is gone."
 
-// confirmRestore asks a person at a terminal (personAtTerminal, the rule of
-// every call that destroys) for the name of CYFR's folder before snap
+// confirmRestore tells a person at a terminal (personAtTerminal, the rule of
+// every call that destroys) what snap replaces and whom and what it lets in
+// again, and asks them for the name of CYFR's folder before it
 // replaces what that folder holds, as destroyAsk asks for the name of what
 // goes: anything else typed, or the end of the input, changes nothing.
 // Every restore at a terminal asks, one that goes on with a restore cut off
@@ -623,6 +632,10 @@ func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) ([]
 	default:
 		fmt.Fprintln(out, replacesAll)
 		fmt.Fprintln(out, "To keep what is in it now, stop here and run 'cyfr backup' first. That works only if the database can be read, which cyfr cannot tell from here.")
+	}
+	fmt.Fprintln(out, restoreAdmits+".")
+	if snap.parts["homes"] {
+		fmt.Fprintln(out, restoredPrograms)
 	}
 	typed, err := ask(ctx, bufio.NewReader(askInput), out, "  Type "+name+", the name of CYFR's folder, to continue", "")
 	if err != nil {

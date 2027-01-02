@@ -406,7 +406,7 @@ func (u *updater) longNames(ctx context.Context) error {
 	for _, folder := range folders {
 		whose = append(whose, u.keptOwner(ctx, folder))
 	}
-	return fmt.Errorf("the programs' folders hold a path that is too long to be restored, in %s. Remove it, or choose Reset folder on that program, then run 'cyfr %s' again", strings.Join(whose, " and in "), u.command)
+	return fmt.Errorf("the programs' folders hold a path that is too long to be restored, in %s. Remove that path, or %s Then run 'cyfr %s' again", strings.Join(whose, " and in "), emptyTheFolder, u.command)
 }
 
 // keptFolder is the person's folder that rel, a name under keptRoot, is in

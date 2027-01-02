@@ -64,6 +64,7 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 			"This restores the backup of release 0.8.0 from ", "(" + r.dir + ").\n",
 			"It replaces everything in this CYFR: what was made since that backup is gone.\n",
 			"To keep what is in it now, stop here and run 'cyfr backup' first.",
+			"\nSomeone you removed after the backup was made can sign in again.\n",
 			"  Type " + r.folderName() + ", the name of CYFR's folder, to continue: ",
 		} {
 			if !strings.Contains(out, want) {
