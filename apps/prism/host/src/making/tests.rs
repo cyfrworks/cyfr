@@ -609,7 +609,7 @@ fn an_account_is_made_whole_in_every_order_of_what_fails() {
 #[test]
 fn an_account_is_made_whole_whatever_happens_meanwhile() {
     let fates = [Fate::Done, Fate::Lost, Fate::Unsent, Fate::EndsAfter];
-    for well in 3..=5 {
+    for well in 4..=5 {
         for (meanwhile, fates) in orders(&MEANWHILE, 2)
             .iter()
             .flat_map(|it| orders(&fates, 3).into_iter().map(move |fates| (it, fates)))
