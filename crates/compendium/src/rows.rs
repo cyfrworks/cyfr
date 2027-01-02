@@ -17,9 +17,7 @@ use sanctum::cards::{Code, ToolVersion};
 
 use crate::Put;
 use crate::activation::{Active, Follows};
-use crate::events::{
-    ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_PUBLISHED, EntryActivated, EntryDeactivated, owe,
-};
+use crate::events::{ENTRY_ACTIVATED, ENTRY_DEACTIVATED, EntryActivated, EntryDeactivated, owe};
 use crate::keep::Keep;
 use crate::manifest::Manifest;
 use crate::scroll::{self, ScrollFile};
@@ -542,7 +540,6 @@ pub(crate) fn store(
         RowQuota::Within(&keep.allowance),
     )?;
     rows.publish_blob(staged, holder, charge)?;
-    rows.signal(ENTRY_PUBLISHED);
     Ok(())
 }
 

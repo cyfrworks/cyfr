@@ -707,7 +707,7 @@ fn ready(db: &Db, terms: &Terms<'_>, claim: Claim) -> Result<Plans, Fault> {
     schema::check(db, terms.domains)?;
     held(db, terms, claim, |db| {
         schema::index(db, terms.domains)?;
-        Ok(holding::keep(db, terms.marks).map_err(stopped("storage_reserve"))?)
+        Ok(holding::lets_go(db).map_err(stopped("blobs"))?)
     })?;
     schema::views(db, terms.domains).map_err(stopped("views"))?;
     crate::storage::track(db, db.names.row_bytes()).map_err(stopped("stored_bytes"))?;
@@ -971,6 +971,8 @@ mod tests {
             marks: Marks {
                 mark: 3,
                 reserve: 4,
+                kept: 0,
+                write: 0,
             },
             serves: true,
             replica: None,
@@ -1101,6 +1103,8 @@ mod tests {
             marks: Marks {
                 mark: 4_096,
                 reserve: 4_096,
+                kept: 0,
+                write: 0,
             },
             serves: true,
             replica: None,
@@ -1309,6 +1313,8 @@ mod tests {
             marks: Marks {
                 mark: 1,
                 reserve: 1,
+                kept: 0,
+                write: 0,
             },
             serves: true,
             replica: None,

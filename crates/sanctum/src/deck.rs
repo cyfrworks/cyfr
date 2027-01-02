@@ -131,6 +131,8 @@ pub(crate) const MAX_SIGNING_CHARS: usize = 16_384;
 pub(crate) const MAX_FACTS: usize = 32;
 const MAX_LABEL_CHARS: usize = 80;
 pub(crate) const MAX_VALUE_CHARS: usize = 512;
+/// Why a line that no card can show whole is refused.
+pub(crate) const LINE_NOT_SHOWN: Reason = Reason::new("line_not_shown");
 /// How many facts a card has beside those that say where a credential goes.
 const BESIDE_WHERE: usize = 8;
 
@@ -232,12 +234,12 @@ const PLACED_ELSEWHERE: Refusal = Refusal::new(
 const FIELD_UNSAID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_field_unsaid"),
-    "A bundle holds several secrets. Choose which field the program gets.",
+    "A bundle holds several values. Choose which one the program gets.",
 );
 const FIELD_UNKNOWN: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_field_unknown"),
-    "Only a bundle has named fields. This credential is a single secret: leave the field out, and \
+    "Only a bundle has named values. This credential is a single one: leave the name out, and \
      the program gets that.",
 );
 const NOT_FOR_SERVER: Refusal = Refusal::new(
@@ -283,12 +285,12 @@ const NO_ANSWER: Refusal = Refusal::new(
 );
 pub(crate) const UNSHOWN: Refusal = Refusal::new(
     Class::InvalidArgument,
-    Reason::new("line_not_shown"),
+    LINE_NOT_SHOWN,
     "This can't be shown on a card, so it can't be allowed.",
 );
 const MORE_THAN_A_CARD: Refusal = Refusal::new(
     Class::InvalidArgument,
-    Reason::new("line_not_shown"),
+    LINE_NOT_SHOWN,
     "This is more than a card can show, so nobody was asked and nothing was done. Do less at once.",
 );
 
@@ -568,7 +570,7 @@ fn is_told_whole(core: &Core, row: &CardRow, surface: Surface) -> Result<bool, R
     if surface.chat.is_some() && (is_hidden || shown.is_read_here) {
         return Ok(false);
     }
-    let sentence = sentence_of_line(&core.catalog, row);
+    let sentence = sentence_of_line(&core.catalog, row, true);
     Ok(surface.holds((&*shown.title, sentence.as_deref()), &shown.facts))
 }
 
@@ -1070,6 +1072,7 @@ pub(crate) fn signing(row: &CardRow) -> Result<(Request, Box<Record>), Refusal> 
 
 fn fact(label: &str, value: String) -> system::Fact {
     system::Fact {
+        aside: None,
         label: label.to_owned(),
         untrusted: false,
         value,
@@ -1077,22 +1080,36 @@ fn fact(label: &str, value: String) -> system::Fact {
 }
 
 /// What a confirmation shows: every labelled detail of its preview, in the
-/// order the catalog gives them, and what it is on where none of them says so.
+/// order its record has them, and what it is on where none of them says so.
 /// A list that is longer than one fact holds is shown item by item, or as many
 /// to a fact as it holds where a card would be too long otherwise. One whose
 /// items stand between quotes, which is how its owner has them told apart, is
-/// never run together where there is room. What a secret is bound to comes
-/// last: it is there to be signed, and says nothing to whoever reads the rest.
+/// never run together where there is room. What nobody has to judge comes last
+/// (`is_aside`): it is there to be signed, and says nothing to whoever reads the
+/// rest.
 pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
-    let is_bound = |(name, _): &&(String, String)| name == BINDING;
-    let (bound, said): (Vec<_>, Vec<_>) = preview.labels.iter().partition(is_bound);
+    let (asides, said): (Vec<_>, Vec<_>) = preview
+        .labels
+        .iter()
+        .partition(|(name, _)| is_aside(preview, name));
     let shown = |are_filled| {
         let mut facts = details(preview, &said, are_filled);
-        let resource = preview.resource.iter();
+        // What is called as the call itself names it is said by that name: the ID
+        // beside it says nothing more.
+        let named = match preview.details.get("name") {
+            Some(Detail::Text(name)) => Some(format!("{} (", quoted(name))),
+            Some(Detail::List(_)) | None => None,
+        };
+        let is_named = |on: &str| named.as_deref().is_some_and(|it| on.starts_with(it));
+        let resource = preview.resource.iter().filter(|on| !is_named(on));
         let unsaid = resource.filter(|on| facts.iter().all(|fact| fact.value != **on));
         let on: Vec<_> = unsaid.map(|on| fact("On", on.clone())).collect();
         facts.extend(on);
-        facts.extend(details(preview, &bound, are_filled));
+        let asides = details(preview, &asides, are_filled).into_iter();
+        facts.extend(asides.map(|fact| system::Fact {
+            aside: Some(true),
+            ..fact
+        }));
         facts
     };
     let facts = shown(false);
@@ -1100,6 +1117,30 @@ pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
         facts
     } else {
         shown(true)
+    }
+}
+
+/// Whether the detail `name` of `preview` says how something is done and never
+/// what: the digest of what a credential is bound to, in which header of a request
+/// it stands, and that it goes over https at the usual port. What is otherwise than
+/// it was until now stands beside that.
+fn is_aside(preview: &Preview, name: &str) -> bool {
+    let said = |name: &str| match preview.details.get(name) {
+        Some(Detail::Text(text)) => Some(&**text),
+        Some(Detail::List(_)) | None => None,
+    };
+    let changes = |was: &str| preview.details.contains_key(was);
+    match name {
+        BINDING => true,
+        "placement" => {
+            let place = said(name).and_then(|it| Placement::parse(it).ok());
+            place.is_some_and(|it| it.is_header()) && !changes("was_placement")
+        }
+        "destination_scheme" | "destination_port" => {
+            let usual = (Some("https"), Some("443"));
+            (said("destination_scheme"), said("destination_port")) == usual && !changes("was_port")
+        }
+        _ => false,
     }
 }
 
@@ -1235,7 +1276,7 @@ pub(crate) fn item(
                 shown.facts = vec![elsewhere()];
                 shown.writes = None;
             }
-            let sentence = sentence_of_line(catalog, row);
+            let sentence = sentence_of_line(catalog, row, surface.is_told(row));
             if waiting && surface.is_told(row) {
                 let asked = (&*shown.title, sentence.as_deref());
                 if !surface.holds(asked, &shown.facts) {
@@ -1244,6 +1285,7 @@ pub(crate) fn item(
                 }
             }
             let facts = shown.facts.into_iter().map(|fact| system::Fact {
+                aside: (fact.kind == FactKind::Aside).then_some(true),
                 label: fact.label,
                 untrusted: fact.untrusted,
                 value: fact.value,
@@ -1254,10 +1296,9 @@ pub(crate) fn item(
                 let about = always.about.iter();
                 let about = about.flat_map(|it| pieces("Always allow covers", it));
                 facts.extend(about.map(|(label, it)| fact(&label, it)));
-                let whom = always.whom(row.thread.is_some()).into_iter();
-                let whom = whom.flat_map(|it| pieces("Always allow counts for", it));
-                facts.extend(whom.map(|(label, it)| fact(&label, it)));
+                facts.extend(counts_for(always.whom(row.thread.is_some())));
             }
+            facts.sort_by_key(|fact| fact.aside == Some(true));
             payload = shown.payload.filter(|_| waiting);
             writes = shown.writes.filter(|_| waiting).and_then(|it| it.wire());
             let kind = match row.kind {
@@ -1346,15 +1387,31 @@ fn undone_of(rows: &Rows<'_, '_>, record: &Record) -> Kept<String> {
     Ok(stands.unwrap_or_else(|| "Nothing was changed.".to_owned()))
 }
 
+/// Whom and what an answer for good to a card counts for, `whom` where it says one:
+/// it answers each card that waits for the same already too, set aside or not
+/// (`close_covered`).
+fn counts_for(whom: Option<&str>) -> impl Iterator<Item = system::Fact> {
+    let said = whom.map_or_else(
+        || "Cards already waiting for the same too".to_owned(),
+        |it| format!("{it}, and cards already waiting for the same"),
+    );
+    let said: Vec<_> = pieces("Always allow counts for", &said).collect();
+    said.into_iter().map(|(label, it)| fact(&label, it))
+}
+
 /// What is said on a card of a line or an ask beside its title, where it
 /// says more than its facts do.
-fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
+///
+/// A surface that is not told where a credential goes, as `is_told` says, has no
+/// address below it.
+fn sentence_of_line(catalog: &Catalog, row: &CardRow, is_told: bool) -> Option<String> {
     let line = row.line.as_deref().unwrap_or_default();
     let card = asked_as(catalog, row);
     // A turn's card for deleting is of the path, and names no operation. What a
     // reagent deletes is its own to say.
     let deletes = row.asker.starts_with(TURN) && line.starts_with("storage:delete:");
-    let named = match line_of(line) {
+    let of_line = line_of(line);
+    let named = match of_line {
         Some(LineName::Operation) => line.split(':').nth(1),
         _ => deletes.then_some(DELETING),
     };
@@ -1368,7 +1425,18 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
         match card {
             authority::Card::Ask => Some("The reagent asks to do this."),
             authority::Card::LineSecret => {
-                Some("The reagent that asks can read the secret itself.")
+                Some("The reagent that asks can read the credential itself.")
+            }
+            authority::Card::Line | authority::Card::LineOnce
+                if of_line == Some(LineName::Credential) =>
+            {
+                Some(if is_told {
+                    "CYFR adds this credential to a request to the address below, and doesn't show it \
+                     to what asks."
+                } else {
+                    "CYFR adds this credential to a request to the destination you approve, and \
+                     doesn't show it to what asks."
+                })
             }
             authority::Card::Line
             | authority::Card::LineOnce
@@ -1381,7 +1449,7 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
     let always = match card {
         authority::Card::LineOnce => over.map(|_| "This can't be always allowed."),
         _ if is_of_unchosen(row) => Some(once_chosen(row)),
-        _ => over.map(|_| "If you always allow it, that counts from the next time."),
+        _ => over.map(|_| "If you choose Always allow, it applies from now on, also to a card that is waiting for the same thing."),
     };
     let said: Vec<_> = asks.into_iter().chain(over).chain(always).collect();
     (!said.is_empty()).then(|| said.join(" "))
@@ -3279,7 +3347,7 @@ fn shown(
             facts.push(fact("Field", field, true));
             let to = addresses.iter();
             facts.extend(to.flat_map(|it| whole("It may send it to", it)));
-            "Show a secret to a reagent"
+            "Show a credential to a reagent"
         }
         LineKind::Ask {
             action,
@@ -3302,11 +3370,6 @@ fn shown(
             "Use a tool"
         }
     };
-    let of = |it: &Fact| ShownFact {
-        kind: it.kind,
-        ..fact(&inert(&it.label), &inert(&it.value), it.untrusted)
-    };
-    facts.extend(line.facts.iter().map(of));
     let (best, others) = ways.split_first().ok_or(NO_CREDENTIAL)?;
     if let Some(offer) = &best.offer {
         let label = match offer.share {
@@ -3315,6 +3378,11 @@ fn shown(
         };
         facts.push(fact(label, &called::name(&offer.entry.name), false));
     }
+    let of = |it: &Fact| ShownFact {
+        kind: it.kind,
+        ..fact(&inert(&it.label), &inert(&it.value), it.untrusted)
+    };
+    facts.extend(line.facts.iter().map(of));
     let others = others.iter().filter_map(|way| way.offer.as_ref());
     let others: Vec<_> = others.map(|offer| quoted(&offer.entry.name)).collect();
     if !others.is_empty() {
@@ -3361,13 +3429,12 @@ fn shown(
     };
     let for_good = asked_on(catalog, &best.line) != authority::Card::LineOnce;
     let always = for_good.then_some(always);
-    // More for each thing that allowing it always would allow, and for whom that
-    // counts.
+    // More for each thing that allowing it always would allow, and for what that counts
+    // for.
     let adds = always.as_ref().map_or(0, |always| {
         let about = best.about.iter().map(|it| pieces("", it).count());
         let is_aloud = flow::audience(&line.kind).is_some();
-        let whom = always.whom(is_aloud).into_iter();
-        about.sum::<usize>() + whom.map(|it| pieces("", it).count()).sum::<usize>()
+        about.sum::<usize>() + counts_for(always.whom(is_aloud)).count()
     });
     let takes = facts.len() + adds;
     if takes > MAX_FACTS || !facts.iter().all(bounded) {

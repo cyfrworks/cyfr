@@ -17,6 +17,7 @@ use prima::net::is_this_computer;
 
 use crate::links::HOME_SCHEME;
 use crate::system::page::MAX_ADDRESS_CHARS;
+use crate::wire::Text;
 
 /// The page a setup link opens, and the page an invitation does.
 const SETUP: &str = "/setup";
@@ -105,7 +106,7 @@ impl Way {
         let (path, word) = page.split_once('#').unwrap_or((page, ""));
         // Whose page it is says nothing of the link that it has.
         if path == PAGE {
-            return Self::given(&format!("{}{PAGE}#{word}", home.as_str()));
+            return Self::given(&Text(format!("{}{PAGE}#{word}", home.as_str())));
         }
         let admission = match path.trim_end_matches('/') {
             SETUP => Some(Admission::setup(word).ok_or(Astray::Broken)?),

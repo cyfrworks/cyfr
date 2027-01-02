@@ -7,9 +7,6 @@
 use crate::id::HomeId;
 use crate::mac::MAX_VALUE_BYTES;
 
-/// The most bytes a kept folder's id spans, its home's among them.
-pub const MAX_FOLDER_BYTES: usize = 64;
-
 /// A local id no wire carries under this home.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unwritable;
@@ -17,13 +14,6 @@ pub struct Unwritable;
 /// Text naming no home and id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unreadable;
-
-fn is_folder(text: &str) -> bool {
-    !text.is_empty()
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
 
 fn is_id(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_graphic())
@@ -42,31 +32,13 @@ pub fn decode(wire: &str) -> Result<(HomeId, &str), Unreadable> {
     if wire.len() > MAX_VALUE_BYTES {
         return Err(Unreadable);
     }
-    split(wire, '/')
+    split(wire)
         .filter(|(_, local)| is_id(local))
         .ok_or(Unreadable)
 }
 
-/// `<home>-<local>`: a kept folder, whose name a filesystem takes.
-pub fn encode_folder(home: HomeId, local: &str) -> Result<String, Unwritable> {
-    let wire = format!("{home}-{local}");
-    (is_folder(local) && wire.len() <= MAX_FOLDER_BYTES)
-        .then_some(wire)
-        .ok_or(Unwritable)
-}
-
-/// The home and local id `encode_folder` wrote.
-pub fn decode_folder(wire: &str) -> Result<(HomeId, &str), Unreadable> {
-    if wire.len() > MAX_FOLDER_BYTES {
-        return Err(Unreadable);
-    }
-    split(wire, '-')
-        .filter(|(_, local)| is_folder(local))
-        .ok_or(Unreadable)
-}
-
-fn split(wire: &str, separator: char) -> Option<(HomeId, &str)> {
-    let (home, local) = wire.split_once(separator)?;
+fn split(wire: &str) -> Option<(HomeId, &str)> {
+    let (home, local) = wire.split_once('/')?;
     HomeId::parse(home).ok().map(|home| (home, local))
 }
 
@@ -82,14 +54,12 @@ mod tests {
             &[
                 "instances",
                 "encode",
-                "encode_home",
                 "over_bound",
-                "home_over_bound",
                 "decode_refused",
-                "decode_home_refused",
                 "assignments",
             ],
-            &[],
+            // How Locus names a home's kept folders on its own disk.
+            &["encode_home", "home_over_bound", "decode_home_refused"],
         );
         for home in vectors.texts("instances") {
             assert!(HomeId::parse(home).is_ok(), "{home}");
@@ -105,35 +75,10 @@ mod tests {
             );
             assert_eq!(decode(wire), Ok((home(case), local)), "{}", case["name"]);
         }
-        for case in vectors.cases("encode_home") {
-            let (local, wire) = (text(&case["local"]), text(&case["wire"]));
-            assert_eq!(
-                encode_folder(home(case), local).as_deref(),
-                Ok(wire),
-                "{}",
-                case["name"]
-            );
-            assert_eq!(
-                decode_folder(wire),
-                Ok((home(case), local)),
-                "{}",
-                case["name"]
-            );
-        }
         for section in ["over_bound", "decode_refused"] {
             for case in vectors.cases(section) {
                 assert_eq!(
                     decode(text(&case["wire"])),
-                    Err(Unreadable),
-                    "{}",
-                    case["name"]
-                );
-            }
-        }
-        for section in ["home_over_bound", "decode_home_refused"] {
-            for case in vectors.cases(section) {
-                assert_eq!(
-                    decode_folder(text(&case["wire"])),
                     Err(Unreadable),
                     "{}",
                     case["name"]
@@ -171,7 +116,5 @@ mod tests {
         for local in ["", "a b", &"x".repeat(240)] {
             assert_eq!(encode(home, local), Err(Unwritable));
         }
-        assert_eq!(encode_folder(home, "a.b"), Err(Unwritable));
-        assert_eq!(encode_folder(home, &"x".repeat(48)), Err(Unwritable));
     }
 }

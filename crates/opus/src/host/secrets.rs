@@ -21,7 +21,7 @@ use prima::locus::host_api::Callback;
 use prima::teller::Recipient;
 use sanctum::cards::{Allowed, LineKind};
 
-use super::egress::fact;
+use super::egress::asked_for;
 use super::shown::Stopped;
 use super::{
     Guard, Guarded, LOST, Live, Looked, Of, answered, denied, once, provider, unplaced, unread,
@@ -97,7 +97,7 @@ impl Wanted {
                 addresses: runnable.addresses.clone(),
                 to: of.reader(),
             },
-            facts: vec![fact("Credential it asks for", &need.name, false)],
+            facts: asked_for(&runnable.needs, need).into_iter().collect(),
             written: vec![named.clone()],
             stands: None,
             moved: None,

@@ -118,7 +118,7 @@ pub enum Leave {
 const NOT_ASKED_ABOUT: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("operation_asks_nobody"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 /// How a look at an answer ends. What it found is kept only where somebody is

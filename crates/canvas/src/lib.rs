@@ -55,7 +55,7 @@ use ops::{
 };
 use presence::Presence;
 
-pub use ports::{FileAt, Files, OwnThread, OwnThreadKind, OwnThreads};
+pub use ports::{FileAt, Files, OwnThread, OwnThreads};
 pub use scene::act::{Answer, Said};
 pub use told::{ACTED, Acted, Told};
 

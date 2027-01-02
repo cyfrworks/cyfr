@@ -21,8 +21,8 @@ use prima::json::Document;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
 use prima::{AthanorId, Class, Refusal, RunId};
-use sanctum::EntryFacts;
 use sanctum::testing::{Outside, athanor_of, numbered, people, person};
+use sanctum::{EntryFacts, RawCall};
 use serde_json::json;
 use tokio::sync::oneshot::{Receiver, Sender, channel};
 
@@ -359,7 +359,7 @@ async fn this_release_is_followed_by_what_was_left_and_offered_beside_what_was_c
             ("r:local.http", "2.0.4", None),
             ("r:local.openai", "2.1.1", None),
             ("r:local.github-actions", "1.0.0", Some("1.1.0")),
-            ("r:local.files", "1.0.2", Some("1.1.0")),
+            ("r:local.files", "1.0.2", Some("1.1.1")),
         ] {
             let answer = inspect(&home, named).await.unwrap();
             let EntryInspectAnswer::Entry {
@@ -635,6 +635,33 @@ async fn a_default_the_version_does_not_have_is_not_changed() {
         .await
         .unwrap_err();
     assert_eq!(refused.reason.as_str(), "default_unknown");
+}
+
+/// An entry is removed on a disk that is nearly full, as a file is deleted there,
+/// for as long as what is kept for taking authority away is untouched.
+#[tokio::test]
+async fn an_entry_is_removed_on_a_disk_that_is_nearly_full() {
+    let parts = Home::parts();
+    let clock = parts.clock.clone();
+    let home = Home::of(Arc::new(FakeBuilds::default()), parts);
+    let shipped = Shipped::all(&seed_folder()).unwrap();
+    home.fill(athanor_of(me()), &shipped).await.unwrap();
+    let leaves = |free| {
+        clock.leave_free(free);
+        arca::testkit::look_at_disk(home.sanctum.store());
+    };
+    leaves(arca::testkit::MARK / 2);
+    let args = EntryRemoveArgs {
+        entry: entry("r:local.http"),
+    };
+    let asked = RawCall::of(&args).unwrap();
+    let refused = home.sanctum.gate().admit::<EntryRemove>(&home.me, asked);
+    let refused = refused.await.map(drop).unwrap_err();
+    assert_eq!(refused.refusal().reason.as_str(), "storage_depleted");
+    leaves(arca::testkit::MARK - 1);
+    remove(&home, "r:local.http").await.unwrap();
+    let gone = inspect(&home, "r:local.http").await.unwrap_err();
+    assert_eq!(gone.class, Class::NotFound);
 }
 
 #[tokio::test]

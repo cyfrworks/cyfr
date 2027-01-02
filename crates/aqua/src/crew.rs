@@ -177,7 +177,7 @@ const IS_RETIRED: Refusal = Refusal::new(
 const NOT_KEPT: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("turn_member_not_kept"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 const TOLD_ONLY: Refusal = Refusal::new(
     Class::InvalidArgument,

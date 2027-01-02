@@ -295,7 +295,7 @@ fn kinds() -> Vec<Kind> {
         Kind {
             made: secret("OpenAI", "api_key"),
             of_turn: false,
-            card: line(CardLine::Secret, "Show a secret to a reagent"),
+            card: line(CardLine::Secret, "Show a credential to a reagent"),
             shown: vec![
                 ("Asked by", REAGENT, false),
                 ("Field", "api_key", true),
@@ -395,7 +395,7 @@ async fn a_line_of_each_kind_is_asked_answered_left_and_withdrawn() {
         assert_eq!((shown.state, shown.link.as_ref()), (CardState::Open, None));
         let mut whole = kind.shown.clone();
         whole.push(("Always allow covers", kind.about, false));
-        let whom = if kind.of_turn { CREW } else { VERSIONS };
+        let whom = if kind.of_turn { CREW_TOO } else { VERSIONS };
         whole.push(("Always allow counts for", whom, false));
         assert_eq!(facts(&shown), whole, "{on}");
 
@@ -623,7 +623,7 @@ async fn a_card_says_that_an_aqua_makes_versions_of_what_was_made_here_alone() {
         let card = asked_card(home.checks(line).await);
         let shown = home.card(&me, card).await;
         let said = match is_own {
-            true => format!("{VERSIONS}, also ones your Aqua makes"),
+            true => VERSIONS.replace(", and", ", also ones your Aqua makes, and"),
             false => VERSIONS.to_owned(),
         };
         assert!(facts(&shown).contains(&("Always allow counts for", &said, false)));
@@ -817,6 +817,7 @@ async fn an_answer_is_for_the_reagents_that_asked_through_one_another_and_no_oth
 /// version, and says that always allowing it is for just these together.
 #[tokio::test]
 async fn a_card_says_who_asks_through_whom() {
+    const ALREADY: &str = "and cards already waiting for the same";
     let (home, me) = home_that_asks().await;
     let named = "r:local.weather through r:local.texts through r:local.files";
     let counts = format!("Only {named}. Every version of each you use from the same maker");
@@ -837,8 +838,8 @@ async fn a_card_says_who_asks_through_whom() {
         let begins = [("Asked by", WEATHER, false), ("Through", &through, false)];
         assert_eq!(facts[..2], begins);
         let counts = match is_own {
-            true => format!("{counts}, also ones your Aqua makes"),
-            false => counts.clone(),
+            true => format!("{counts}, also ones your Aqua makes, {ALREADY}"),
+            false => format!("{counts}, {ALREADY}"),
         };
         assert!(facts.contains(&("Always allow counts for", &counts, false)));
         answer(home.says(&me, card, "deny").await);
@@ -1422,6 +1423,17 @@ async fn a_chat_is_told_that_a_file_is_written_and_to_look_in_cyfr() {
     let shown = home.card(&chat, card).await;
     let labels: Vec<_> = shown.facts.iter().map(|it| &*it.label).collect();
     assert_eq!((labels, shown.writes), (vec!["Asked from"], None));
+
+    // Where a credential goes is not among what such a card says.
+    let card = asked_card(
+        home.checks(asks(&me, 3, "code", credential("openai")))
+            .await,
+    );
+    let sentence = async |who: &Caller| home.card(who, card).await.sentence.unwrap();
+    let there = "to the destination you approve, and doesn't show it to what asks.";
+    assert!(sentence(&chat).await.ends_with(there));
+    let here = "to the address below, and doesn't show it to what asks.";
+    assert!(sentence(&me).await.ends_with(here));
 }
 
 /// An answer for good to one request is for every kind of request that the
@@ -2309,7 +2321,7 @@ async fn a_card_says_who_of_her_crew_asks_by_the_name_she_gave_and_no_chat_is_to
         assert_eq!(by, [(hers, false)], "{who:?}");
         assert_eq!(said(&shown, "Asked from"), Some("A chat"));
         // What she allows one of them for good she allows them all.
-        assert_eq!(said(&shown, "Always allow counts for"), Some(CREW));
+        assert_eq!(said(&shown, "Always allow counts for"), Some(CREW_TOO));
 
         // So it is as it waits there, and once it was answered.
         let mut there = home.cards(&chat).await;
@@ -3234,7 +3246,7 @@ async fn what_an_outsider_wrote_is_shown_as_theirs_and_does_nothing() {
         }
         let card = home.card(&me, asked_card(checked)).await;
         assert_eq!(card.facts.len(), 32);
-        assert_eq!(said(&card, "Always allow counts for"), Some(CREW));
+        assert_eq!(said(&card, "Always allow counts for"), Some(CREW_TOO));
     }
 }
 

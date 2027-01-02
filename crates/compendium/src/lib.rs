@@ -36,7 +36,6 @@ mod registry;
 mod rows;
 mod scroll;
 mod seed;
-mod shape;
 mod sources;
 mod started;
 mod tables;
@@ -48,7 +47,6 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{BlobRef, Blobs, Charge, Quota, StagedBlob, Store};
-use prima::task::BoxFuture;
 use prima::{AthanorId, Class, EntryRef, PersonId, Reason, Refusal, RunId, ScopeId};
 use sanctum::fair::{Fair, Place};
 use sanctum::{Admitted, OutwardHttp, Sanctum};
@@ -66,12 +64,12 @@ pub use builds::{
 pub use defaults::Moved;
 pub use entries::{Activation, Began, Entries, EntryView, Forked, Runnable};
 pub use events::{
-    BUILD_ENDED, BuildEnded, ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_PUBLISHED, ENTRY_REMOVED,
-    EntryActivated, EntryDeactivated, EntryRemoved,
+    BUILD_ENDED, BuildEnded, ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_REMOVED, EntryActivated,
+    EntryDeactivated, EntryRemoved,
 };
 pub use manifest::{MANIFEST, MAX_MANIFEST_BYTES, Manifest, Need, Storage};
 pub use registry::{Published, Pulled, Registries, Released};
-pub use scroll::{ActiveScroll, ScrollFile};
+pub use scroll::{ActiveScroll, PATH_BYTES, SET_BYTES, SET_FILES, ScrollFile};
 pub use seed::{Filling, SHIPPED, Seed, Shipped};
 pub use sources::{SourceWritten, Sources};
 pub use started::{DELIVERY_ARGUMENT, Start, content, described, is_used, start, takes_delivery};
@@ -387,13 +385,6 @@ impl Compendium {
     /// Loading the entries a release ships into an athanor.
     pub fn seed(&self) -> Seed {
         Seed::new(self.core.clone())
-    }
-
-    /// Settles what the last opening left undone. It runs before the Gate
-    /// opens. A build it was running is gone on with by `start`, since
-    /// whoever ordered it may have to be let in for that.
-    pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
-        Box::pin(async { Ok(()) })
     }
 
     /// Starts what Compendium does by itself: it gives each athanor what the

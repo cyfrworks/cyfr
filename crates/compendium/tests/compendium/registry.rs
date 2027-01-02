@@ -2017,10 +2017,10 @@ async fn once_signed(
 async fn a_card_says_whether_a_signature_came_and_the_release_goes_as_it_says() {
     let named = "r:alice.weather:1.0.0";
     for (held, signs, on_card, came) in [
-        (Vec::new(), false, "no", Ok(false)),
-        (Vec::new(), true, "yes", Err("signature_unasked")),
-        (signed_by(7), false, "no", Err("signature_missing")),
-        (signed_by(7), true, "yes", Ok(true)),
+        (Vec::new(), false, "No", Ok(false)),
+        (Vec::new(), true, "Yes", Err("signature_unasked")),
+        (signed_by(7), false, "No", Err("signature_missing")),
+        (signed_by(7), true, "Yes", Ok(true)),
     ] {
         let custody = FakeCustody::default();
         let (home, signatures) = signing_author(&custody).await;

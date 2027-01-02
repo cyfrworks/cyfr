@@ -36,7 +36,7 @@ const AT_ONCE: usize = 64;
 const NOT_ITS_PLACE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("transfer_misplaced"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 /// What is waited for.

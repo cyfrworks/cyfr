@@ -8,7 +8,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use arca::WriteTx;
-use compendium::{Moved, Runnable};
+use compendium::{Moved, Need, Runnable};
 use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
 use prima::digest::Digest;
 use prima::json::Value;
@@ -112,23 +112,10 @@ fn not_sent_to(why: &str) -> Answer {
     Answer::guest(kind, "CYFR doesn't send anything to that address.")
 }
 
-fn method_of(name: &str) -> Option<Method> {
-    Some(match name.to_ascii_uppercase().as_str() {
-        "GET" => Method::Get,
-        "HEAD" => Method::Head,
-        "POST" => Method::Post,
-        "PUT" => Method::Put,
-        "PATCH" => Method::Patch,
-        "DELETE" => Method::Delete,
-        "OPTIONS" => Method::Options,
-        _ => return None,
-    })
-}
-
 /// By which methods a run may send at all, as its manifest says it.
 fn methods_of(egress: &Egress) -> Vec<Method> {
     let methods = egress.methods.iter();
-    methods.filter_map(|name| method_of(name)).collect()
+    methods.filter_map(|name| Method::parse(name)).collect()
 }
 
 /// The same of schemes.
@@ -136,18 +123,6 @@ fn schemes_of(egress: &Egress) -> Vec<Scheme> {
     let known = [Scheme::Https, Scheme::Http].into_iter();
     let names = |it: &Scheme| egress.schemes.iter().any(|name| name == it.word());
     known.filter(names).collect()
-}
-
-fn method_name(method: Method) -> &'static str {
-    match method {
-        Method::Get => "GET",
-        Method::Head => "HEAD",
-        Method::Post => "POST",
-        Method::Put => "PUT",
-        Method::Patch => "PATCH",
-        Method::Delete => "DELETE",
-        Method::Options => "OPTIONS",
-    }
 }
 
 /// Why a guest's request is refused that says itself what its connection's
@@ -204,6 +179,13 @@ fn address(url: &Url) -> Fact {
         url.origin()
     };
     fact("Address", &said, true)
+}
+
+/// Which of its credentials a reagent asks for, as a card says it: by the name its
+/// manifest has for `need`. One that asks for no other says nothing by it.
+pub(super) fn asked_for(needs: &[Need], need: &Need) -> Option<Fact> {
+    let said = need.name.replace('_', " ");
+    (needs.len() > 1).then(|| fact("Credential it asks for", &said, false))
 }
 
 /// Which page of its host `url` is, as the card of a request says it: the path,
@@ -498,7 +480,7 @@ impl Opus {
         let Some(url) = Url::parse(&request.url) else {
             return named(Answer::refused("malformed"));
         };
-        let method = method_name(request.method);
+        let method = request.method.word();
         let ask_no = request.ask_no;
         let mut bound = format!(
             "attached\n{}\n{method}\n{}\n{}\n",
@@ -558,15 +540,19 @@ impl Opus {
                 astray(&live, &at, &runnable)?;
                 return answered(not_sent_to(why));
             }
-            let mut facts = vec![
-                fact("Credential it asks for", &need.name, false),
-                fact("Sent as", placement.as_str(), false),
-                address(&asked),
-            ];
+            let mut facts: Vec<_> = asked_for(&runnable.needs, need).into_iter().collect();
+            // It is one of those that the credential may be sent to.
+            facts.push(Fact::said("Address", asked.name()));
             // A page that holds a credential goes on no card, and this one is
             // refused for it: what is attached goes in its own place.
             facts.extend(page(&asked, false));
             facts.push(Fact::said("Request method", verb.word()));
+            // In an address it is read by more than who it is sent to.
+            facts.push(if placement.is_header() {
+                Fact::aside("Sent as", placement.as_str())
+            } else {
+                Fact::said("Sent as", placement.as_str())
+            });
             let guarded = Guarded {
                 ask_no,
                 digest,

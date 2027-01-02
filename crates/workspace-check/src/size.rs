@@ -19,7 +19,7 @@ const COMPILE_FAIL: &str = "compile_fail";
 /// as their tests are brought together.
 const TARGETS: [(&str, usize); 4] = [
     ("compendium", 2),
-    ("opus", 3),
+    ("opus", 2),
     ("sanctum", 3),
     ("teller", 2),
 ];

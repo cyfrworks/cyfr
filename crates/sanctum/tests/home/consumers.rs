@@ -15,6 +15,7 @@ use sanctum::{
     RUN_ENDED, Reader, RunEnded, TURN_ENDED, TurnEnded,
 };
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use super::*;
 
@@ -340,4 +341,40 @@ async fn sanctums_own_consumers_pass_each_record_they_are_owed() {
     for name in &own {
         assert!(inline.take(name).is_some(), "{name}");
     }
+}
+
+/// Every field of `said` has to be there, and no other may be.
+fn is_held_to<T: DeserializeOwned + Serialize + PartialEq + std::fmt::Debug>(said: &T) {
+    let whole = serde_json::to_value(said).unwrap();
+    assert_eq!(&serde_json::from_value::<T>(whole.clone()).unwrap(), said);
+    let members = whole.as_object().unwrap();
+    for member in members.keys() {
+        let mut less = members.clone();
+        less.remove(member);
+        assert!(
+            serde_json::from_value::<T>(less.into()).is_err(),
+            "it reads without {member}"
+        );
+    }
+    let mut more = members.clone();
+    more.insert("more".to_owned(), serde_json::Value::Null);
+    assert!(
+        serde_json::from_value::<T>(more.into()).is_err(),
+        "it reads with more"
+    );
+}
+
+#[test]
+fn a_record_is_read_only_as_all_it_says() {
+    is_held_to(&activated(version("2.0.0", true), None));
+    is_held_to(&activated(
+        version("2.0.0", true),
+        Some(version("1.0.0", true)),
+    ));
+    is_held_to(&RunEnded {
+        run: RunId::mint(1, [1; 10]),
+    });
+    is_held_to(&TurnEnded {
+        turn: TurnId::mint(1, [1; 10]),
+    });
 }

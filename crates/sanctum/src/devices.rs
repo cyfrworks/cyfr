@@ -134,7 +134,7 @@ const NO_DEVICE_CALLS: Refusal = Refusal::new(
 const UNWRITABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("device_document_unwritable"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {

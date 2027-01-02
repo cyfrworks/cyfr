@@ -28,7 +28,7 @@ use tokio::sync::oneshot;
 use super::children::guest;
 use super::questions::left;
 use super::*;
-use crate::support::{Folder, Served, raised};
+use crate::support::{Folder, raised};
 
 const KEEPER: &str = "r:local.keeper";
 
@@ -397,7 +397,10 @@ async fn a_file_that_cannot_be_read_is_written_over_by_whoever_is_allowed() {
 #[tokio::test]
 async fn what_reads_bytes_that_do_not_come_has_failed_and_was_not_refused() {
     for (spoils, told) in [
-        (GONE, "What was stored couldn't be read."),
+        (
+            GONE,
+            "What was stored couldn't be read. Tell an administrator of this CYFR.",
+        ),
         (
             UNREADABLE,
             "This CYFR couldn't read that right now. Try again in a moment.",
@@ -457,7 +460,7 @@ async fn a_read_whose_sources_cannot_be_written_down_has_failed() {
     let card = asks(&home, run, &mut runner, &read).await;
     allows(&home, &browser, card, "allow_once").await;
     let failed = runner.call(Callback::Storage, &read).await.refused();
-    let told = r#"{"message":"Something went wrong."}"#.to_owned();
+    let told = json!({ "message": prima::FAULT }).to_string();
     assert_eq!(failed, ("failed".to_owned(), told));
     // They are asked anew before it is read again.
     by_hand(&folder, "DROP TRIGGER outage");
@@ -530,14 +533,15 @@ async fn the_home_s_own_files_are_reached_by_no_run_that_ended() {
 /// there, what it is called and how large it is, as much as what it says.
 #[tokio::test]
 async fn whoever_is_told_of_a_file_of_the_home_s_own_has_read_what_it_drew_on() {
-    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 23], &ALL).await;
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 24], &ALL).await;
     let own = ScopeId::Athanor(home.athanor);
     let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
     let (run, started, mut writer) = attached(&home, &mut worker, KEEPER, "api#go").await;
-    home.servers.then(Served::Returns("{}", vec![studio]));
-    let uses = json!({ "arguments": {}, "server": "notes", "tool": "add" });
-    let uses = json!({ "action": "call", "args": uses, "name": "toolserver" }).to_string();
-    writer.call(Callback::ToolCall, &uses).await.ok();
+    let from = "data/notes/from.md";
+    home.papers
+        .has(home.athanor, from, b"it", ScopeSet::from_iter([studio]));
+    let read = act(9, "read", from);
+    writer.call(Callback::Storage, &read).await.ok();
     let home = home.on_its_own_files();
     let mut writer = Runner::of(&home.opus, &started, "run_one");
     let its = home.run(run).await.unwrap().read_scopes;

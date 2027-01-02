@@ -116,7 +116,7 @@ const TOKEN = { op: "channel.create", args: { label: "My script" }, title: "My s
 const WAYS: Record<string, () => Promise<Json[]>> = {
   async secret() {
     const key = await opened("secret");
-    key.types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
+    key.types({ Name: "OpenAI", "API key": KEY, Hosts: "api.openai.com" });
     await key.press("Continue");
     await until(() => key.calls.length === 2);
     const account = await opened("secret");
@@ -411,7 +411,7 @@ test("an app that came by the private link names no address of its own to a prov
 
 test("a secret is sealed in this window: the host is handed what is sealed and never what was typed, and nothing is left of it", async () => {
   const { types, press, says, calls, answered, form, token } = await opened("secret");
-  types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
+  types({ Name: "OpenAI", "API key": KEY, Hosts: "api.openai.com" });
   const field = form().querySelectorAll("input").find((made) => made.getAttribute("type") === "password") as FakeElement;
   // No browser is there that would offer to keep it.
   assert.equal(field.getAttribute("autocomplete"), "off");
@@ -545,7 +545,7 @@ test("a form says that it reads, is called off meanwhile, and says so where its 
 test("what a form began is asked under its own token, and of nobody once it is gone", async () => {
   const { types, press, calls, silence, says, token, answered, shows, form } = await opened("secret");
   silence();
-  types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
+  types({ Name: "OpenAI", "API key": KEY, Hosts: "api.openai.com" });
   await press("Continue");
   const [{ id }] = calls as [Json];
   // Its session is over before the key to seal to came, and another form stands there by then.
@@ -570,7 +570,7 @@ test("a form that holds what its person typed says so before it is closed, by it
       await settle();
       wait(GUARD_MS);
     };
-    types({ Name: "OpenAI", Secret: KEY });
+    types({ Name: "OpenAI", "API key": KEY });
     await leaves();
     assert.deepEqual([form().open, closed(answered)], [true, 0], by);
     assert.match(form().textContent, says);
@@ -649,7 +649,7 @@ test("whoever goes on with a form that they were about to close is told so no mo
   const came: Json = { refusal: busy };
   const { form, status, types, press, button, answered, calls } = await opened("secret", { answers: { "vault.put": () => came } });
   const isClosed = () => answered.some(({ t }) => t === "closed");
-  types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
+  types({ Name: "OpenAI", "API key": KEY, Hosts: "api.openai.com" });
   await press("Cancel");
   assert.equal(status(), warning);
   types({ Name: "OpenAI 2" });
@@ -678,7 +678,7 @@ test("whoever goes on with a form that they were about to close is told so no mo
 
 test("a card takes the place of the form whose call it is for, and what was signed for is at work until it is said how it ended", async () => {
   const { types, press, says, token, card, form, shows, answered } = await opened("secret", { answers: { "vault.put": () => undefined } });
-  types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
+  types({ Name: "OpenAI", "API key": KEY, Hosts: "api.openai.com" });
   await press("Continue");
   await until(() => answered.some(({ op }) => op === "vault.put"));
   const asked = form();

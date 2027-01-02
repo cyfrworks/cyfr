@@ -1372,34 +1372,6 @@ pub(crate) fn spend(
     Ok(room)
 }
 
-/// `holder` holds one of `kind` fewer of the tree under `root`. What it
-/// spent stays spent.
-pub(crate) fn give_back(
-    rows: &impl ScopedTx,
-    root: RunId,
-    kind: Kind,
-    holder: &str,
-) -> Result<(), StoreError> {
-    let root = root.to_string();
-    let of = [
-        ("root_id", Value::Text(&root)),
-        ("kind", Value::Text(kind.name())),
-        ("held_by", Value::Text(holder)),
-    ];
-    let Some(had) = rows.one::<_, Taken>(HELD, of)? else {
-        return Ok(());
-    };
-    let [root, kind, holder] = of;
-    let now = [
-        ("held", stored(had.held.saturating_sub(1))),
-        ("spent", stored(had.spent)),
-        root,
-        kind,
-        holder,
-    ];
-    rows.run(SET_HOLD, now).map(drop)
-}
-
 /// `holder` holds nothing more of the tree under `root`. What it spent stays
 /// spent.
 pub(crate) fn let_go(rows: &impl ScopedTx, root: RunId, holder: &str) -> Result<(), StoreError> {

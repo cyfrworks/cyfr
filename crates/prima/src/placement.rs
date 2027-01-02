@@ -190,6 +190,11 @@ impl Placement {
         &self.0
     }
 
+    /// Whether it is in a header, and so in no address.
+    pub fn is_header(&self) -> bool {
+        matches!(self.place(), Place::Header { .. })
+    }
+
     pub fn place(&self) -> Place<'_> {
         // `parse` made it, and lets nothing through that has no parts.
         parts(&self.0).unwrap_or(Place::Path { around: ("", "") })
