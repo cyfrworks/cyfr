@@ -97,6 +97,7 @@ operations:
           entry: { $ref: "#/$defs/Entry" }
           # Of the active version, or of the last that was stored where none is.
           origin: { $ref: "#/$defs/Origin" }
+          # None where the one that was chosen is allowed here no more.
           active: { $ref: "#/$defs/Version" }
           follows: { $ref: "#/$defs/Follows" }
           # A later version than the active one, held and not chosen.
@@ -271,7 +272,7 @@ operations:
     comes_to: { pulled: done, asked: asked }
     words:
       title: Get this
-      sentence: It is stored. It isn't used until you choose it.
+      sentence: It is stored. It isn't used until you choose it, unless something asks for this exact version.
       labels: { entry: Entry, registry: Registry }
 
   # What would be public and where is asked of `entry.inspect` (`release`),
@@ -470,6 +471,7 @@ operations:
     kernel_only: false
     replay: safe
     reduces_authority: false
+    gives_room: true
     recorded: true
     resource: { arg: entry, kind: entry }
     args:
@@ -628,6 +630,9 @@ $defs:
       origin: { $ref: "#/$defs/Origin" }
       stored_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
       pulled: { $ref: "#/$defs/Pulled" }
+      # Whose code is in one that was built or forked here, beside what was made
+      # here: the registry each maker's came from, and the key it was signed by.
+      others: { type: array, minItems: 1, maxItems: 64, items: { type: string, minLength: 1, maxLength: 400 } }
   # Of a version that came from a registry: the digest its maker published it
   # under, which is of its image manifest and not the version's own, and whether
   # the key its namespace was held to then had signed that. Nobody else is known

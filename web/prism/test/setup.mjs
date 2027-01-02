@@ -134,7 +134,7 @@ await proof(async (keep) => {
   await press(".window button", "Install");
   await page.waitFor(KERNEL, "the card", says, CARD, "Add this program");
   const card = await page.call(KERNEL, () => document.querySelector("dialog.system").textContent);
-  for (const fact of ["claude-code", "cyfr-claude-code claude", "Every public host", "Kept, up to 5120 megabytes"]) assert.ok(card.includes(fact), fact);
+  for (const fact of ["claude-code", "cyfr-claude-code claude", "Every public host", "Kept, up to 5,120 megabytes"]) assert.ok(card.includes(fact), fact);
   await page.call(KERNEL, () => {
     const made = document.querySelector("dialog.system");
     made.scrollTop = made.scrollHeight;

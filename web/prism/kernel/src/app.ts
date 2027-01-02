@@ -16,8 +16,9 @@ import { showOwn } from "./own.ts";
 import type { Browser } from "./shell.ts";
 import { type Outcome, copied, unreadable } from "./outcome.ts";
 import type { Seq, Sync } from "./sync.ts";
-import { type Fault, type FromHost, LIMITS, type Place, type Saved, type ToApp, type ToHost, count, fault, isEntry, isObject, isWithinAPick, readToHost } from "./wire/port.ts";
-import { type Rejection, refused } from "./wire/rejection.ts";
+import type { Rejection, Saved, ToApp, Whereabouts } from "../../shared/src/port.ts";
+import { type Fault, type FromHost, LIMITS, type ToHost, count, fault, isEntry, isObject, isWithinAPick, readToHost } from "./wire/port.ts";
+import { refused } from "./wire/rejection.ts";
 
 /** What a bridge stands between. */
 export interface Between {
@@ -34,7 +35,7 @@ export interface Between {
   /** Holds what its person has not sent yet. */
   draft(draft: string): void;
   /** Holds which page of the application its person is on. */
-  page(place: Place): void;
+  page(place: Whereabouts): void;
   /** Asks again the cards that were set aside. */
   cards(): void;
   /** Whether something is there that its person has not seen. */
@@ -110,7 +111,7 @@ export class Bridge {
     if (typeof message === "string") {
       const { epoch, msg } = (data ?? {}) as { epoch?: number; msg?: { id?: unknown } };
       const id = msg?.id;
-      if (epoch === this.#epoch && count(id) && id && id > this.#last) this.#tell({ t: "ret", id, refusal: fault(message) });
+      if (epoch === this.#epoch && count(id) && id > this.#last) this.#tell({ t: "ret", id, refusal: fault(message) });
       return message;
     }
     switch (message.t) {

@@ -35,7 +35,7 @@ async fn a_shelf_holds_every_version_of_the_seed_folder_as_its_own_manifest_has_
             if entry.kind == EntryKind::Reagent {
                 let runnable = entries.runnable(&rows, entry)?;
                 assert_eq!(runnable, entries.runnable(&rows, &entry.unversioned())?);
-                assert_eq!(runnable.code.manifest, view.manifest);
+                assert_eq!(runnable.manifest, view.manifest);
                 artifacts.push(runnable.artifact);
             }
         }

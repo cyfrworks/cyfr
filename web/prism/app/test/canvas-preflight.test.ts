@@ -7,14 +7,16 @@
 // one ledger of what is on the graphics card.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { EXTENSIONS, type Inspected, inspectGlb, picture, readGlb } from "../src/canvas/glb.ts";
+import { EXTENSIONS, type Inspected, JSON_BYTES, JSON_DEPTH, MAX_MORPH_WORK, MOST, inspectGlb, picture, readGlb } from "../src/canvas/glb.ts";
 import { ktx2Bytes, readKtx2 } from "../src/canvas/ktx2.ts";
-import { DESK, HAND, Ledger, pixelRatio, preflightAsset, preflightCanvas, preflightScene, voxelGrid } from "../src/canvas/preflight.ts";
+import { STROKE_WIDTH } from "../src/canvas/paint.ts";
+import { DESK, HAND, Ledger, SOLID_TRIANGLES, pixelRatio, preflightAsset, preflightCanvas, preflightScene, voxelGrid } from "../src/canvas/preflight.ts";
 import { checked } from "../src/canvas/checked.ts";
 import { surfaceAt, surfacesOf } from "../src/canvas/sculta.ts";
-import type { Asset, NodeView } from "../src/canvas/types.ts";
+import type { Asset, NodeView, PreflightBudget } from "../src/canvas/types.ts";
 import { BLOB, GlbFile, SQUARE, glb, ktx2, model, png, view } from "./canvas.ts";
 import { EDGE } from "./card.ts";
 
@@ -476,7 +478,15 @@ test("one ledger counts what is on the graphics card, and what would pass it rel
 
 test("the budgets are the home's bounds on a desk and less in a hand, and a screen is drawn at twice its pixels at most", () => {
   const MiB = 1024 * 1024;
-  assert.deepEqual([DESK.asset_drawn, DESK.scene_drawn, DESK.asset_vertices, DESK.texture_edge, DESK.voxel_fills, DESK.asset_geometry_bytes, DESK.scene_geometry_bytes, DESK.asset_texture_bytes, DESK.scene_texture_bytes], [1_000_000, 3_000_000, 1_000_000, 4096, 300, 96 * MiB, 256 * MiB, 192 * MiB, 256 * MiB]);
+  // What a home takes, a desk draws: both hold a canvas to one table.
+  const bounds = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/canvas_bounds.json", import.meta.url), "utf8"));
+  assert.deepEqual(Object.fromEntries(Object.keys(bounds.canvas).map((name) => [name, DESK[name as keyof PreflightBudget]])), bounds.canvas);
+  const ofAFile = { asset_bytes: DESK.asset_bytes, asset_picture_edge: DESK.texture_edge, asset_texture_memory: DESK.asset_texture_bytes, asset_geometry_memory: DESK.asset_geometry_bytes, asset_drawn: DESK.asset_drawn, asset_vertices: DESK.asset_vertices, asset_nodes: DESK.gltf_nodes, asset_joints: DESK.joints, asset_movements: DESK.movements, asset_morphs: DESK.morph_targets };
+  const described = { asset_description_long: JSON_BYTES, asset_description_deep: JSON_DEPTH, asset_morph_work: MAX_MORPH_WORK, ...Object.fromEntries(Object.entries(MOST).map(([name, most]) => [`asset_${name}`, most])) };
+  // The home alone keeps their names.
+  const { asset_names_long: _names, ...shared } = bounds.asset;
+  assert.deepEqual({ ...ofAFile, ...described }, shared);
+  assert.deepEqual([SOLID_TRIANGLES, STROKE_WIDTH], [bounds.solid_triangles, bounds.stroke_width]);
   assert.deepEqual([HAND.asset_drawn, HAND.scene_drawn, HAND.asset_vertices, HAND.texture_edge, HAND.voxel_fills, HAND.asset_geometry_bytes, HAND.scene_geometry_bytes, HAND.asset_texture_bytes, HAND.scene_texture_bytes], [400_000, 800_000, 400_000, 2048, 300, 32 * MiB, 96 * MiB, 64 * MiB, 96 * MiB]);
   assert.deepEqual([1, 1.5, 2, 3, 0.5].map(pixelRatio), [1, 1.5, 2, 2, 0.5]);
   assert.deepEqual(readGlb(glb({ asset: { version: "2.0" } })), { json: { asset: { version: "2.0" } }, bin: undefined });

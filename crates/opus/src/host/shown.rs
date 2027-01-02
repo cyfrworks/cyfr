@@ -146,11 +146,6 @@ pub(super) fn text(kind: &LineKind, facts: &[Fact], written: &[String]) -> Strin
     with(texts, facts, written)
 }
 
-/// What a run says where others read, as its card has it.
-pub(super) fn words(facts: &[Fact]) -> String {
-    with(Vec::new(), facts, &[])
-}
-
 /// Each text by itself, and all of them run together, which has a credential
 /// whole that two of them halve.
 fn with(mut texts: Vec<String>, facts: &[Fact], written: &[String]) -> String {

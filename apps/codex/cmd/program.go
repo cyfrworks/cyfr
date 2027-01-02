@@ -136,7 +136,7 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 		return false, err
 	}
 	if err := replaceExecutable(self, binary); err != nil {
-		return false, fmt.Errorf("Release %s is genuine but could not be installed at %s (%v). The cyfr command there is unchanged, and your CYFR was not touched. %s", target, self, err, elsewhere(target))
+		return false, fmt.Errorf("Release %s is genuine but could not be installed at %s (%v). The cyfr command there is unchanged, and your CYFR was not touched. %s", target, self, err, elsewhere(self, target))
 	}
 	fmt.Fprintf(out, "The cyfr command %s is installed at %s.\n", target, self)
 	unlock()
@@ -166,12 +166,15 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 	return true, nil
 }
 
-// elsewhere is what to do where the program's own folder takes no newer one.
-func elsewhere(target string) string {
+// elsewhere is what to do where the folder of the program at self takes no newer
+// one: the install script puts that release there, root alone by its own sudo,
+// and the update goes on as the person, so nothing of CYFR's folder becomes
+// root's. The script ends on the same command (scripts/install.sh, set_up).
+func elsewhere(self, target string) string {
 	if runtime.GOOS == "windows" {
 		return fmt.Sprintf("Download it from %s/tag/%s, and put cyfr.exe where you want it", releasesPage, target)
 	}
-	return "If you do not have permission to write to that folder, run 'sudo cyfr update'"
+	return fmt.Sprintf("If your account may not write to that folder, install it there with this, which asks for your password:\n  %s | CYFR_INSTALL_DIR=%s CYFR_VERSION=%s sh\nThen run 'cyfr update --version %[3]s', without sudo", installScript, shellQuote([]string{filepath.Dir(self)}), target)
 }
 
 // noTarget is why cyfr update has no release to go to: this program is a

@@ -756,6 +756,84 @@ impl Lagging<'_> {
     }
 }
 
+/// Whether what is called `name`, a detail of a card, a part of an address, is a
+/// secret by that: the name is made of the words such names are made of.
+pub fn names_a_secret(name: &str) -> bool {
+    const WHOLE: [&str; 4] = ["browserurl", "code", "invitationurl", "key"];
+    const AS_WRITTEN: [&str; 2] = ["_session", "_t"];
+    const WORDS: [&str; 19] = [
+        "apikey",
+        "auth",
+        "authorization",
+        "bearer",
+        "cookie",
+        "credential",
+        "credentials",
+        "jwt",
+        "keyring",
+        "keystore",
+        "passphrase",
+        "passwd",
+        "password",
+        "proof",
+        "pwd",
+        "secret",
+        "signature",
+        "ticket",
+        "token",
+    ];
+    // Words run together, of a name with its separators dropped.
+    const WITHIN: [&str; 23] = [
+        "accesstoken",
+        "apikey",
+        "basicauth",
+        "clientsecret",
+        "codeverifier",
+        "confirmationid",
+        "cosignkey",
+        "derivedkey",
+        "devicecode",
+        "encryptionkey",
+        "hmackey",
+        "keymaterial",
+        "masterkey",
+        "privatekey",
+        "recoverycode",
+        "refreshtoken",
+        "registrytoken",
+        "secretkey",
+        "sessionid",
+        "sessiontoken",
+        "signingkey",
+        "terminalargs",
+        "terminalinput",
+    ];
+    let whole = name.to_ascii_lowercase();
+    let joined: String = whole.chars().filter(|c| !matches!(c, '-' | '_')).collect();
+    AS_WRITTEN.contains(&whole.as_str())
+        || WHOLE.contains(&joined.as_str())
+        || WITHIN.iter().any(|words| joined.contains(words))
+        || words_of(name).iter().any(|word| WORDS.contains(&&**word))
+}
+
+/// The words `name` is made of, in lower case: `accessAuth` is two as
+/// `access_auth` is.
+pub(crate) fn words_of(name: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut lower = false;
+    for c in name.chars() {
+        if !c.is_ascii_alphanumeric() || (c.is_ascii_uppercase() && lower) {
+            words.push(String::new());
+        }
+        lower = c.is_ascii_lowercase() || c.is_ascii_digit();
+        if let Some(word) = words.last_mut().filter(|_| c.is_ascii_alphanumeric()) {
+            word.push(c.to_ascii_lowercase());
+        }
+    }
+    words.retain(|word| !word.is_empty());
+    words
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::collection::vec;

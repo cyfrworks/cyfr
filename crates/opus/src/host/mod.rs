@@ -13,11 +13,10 @@
 //! A file here has the calls of one kind: `life` an attempt from its claim
 //! to its close, `egress` where it sends requests, `secrets` what of a
 //! credential it is shown, `questions` what it asks its person, `children`
-//! the runs it starts, `tools` the operations it calls, `storage` the files
-//! it reaches, and `events` what it says. `aloud` is what it says where
-//! others read, and `shown` what the teller looks at before a card shows it.
+//! the runs it starts, `tools` the operations it asks for, `storage` the files
+//! it reaches, and `events` what it says. `shown` is what the teller looks at
+//! before a card shows it.
 
-mod aloud;
 mod children;
 mod egress;
 mod events;
@@ -26,7 +25,7 @@ mod questions;
 mod secrets;
 mod shown;
 pub(crate) mod storage;
-pub(crate) mod tools;
+mod tools;
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -36,7 +35,7 @@ use arca::{
     AthanorGrant, AthanorRead, AthanorTx, HomeTx, Lane, ScopedRead, ScopedTx, StoreError, Tx as _,
     WriteTx,
 };
-use compendium::{Compendium, Moved, Need, Runnable};
+use compendium::{Compendium, Entries, Moved, Need, Runnable};
 use prima::digest::Digest;
 use prima::json::{Value, object};
 use prima::locus::envelope::Retry;
@@ -61,7 +60,6 @@ use compendium::described;
 
 use shown::{Guard, Looked, Unasked};
 
-pub use aloud::{Aloud, Spoken};
 pub(crate) use events::{MAX_EVENTS, Unsaid};
 pub(crate) use life::deliverable;
 
@@ -281,7 +279,6 @@ impl Of {
         &'a self,
         tx: &WriteTx<'x>,
         live: &'a Live<'t, 'x>,
-        runnable: &'a Runnable,
         looked: &'a Looked,
     ) -> Result<Asker<'a, 't, 'x>, Refusal> {
         let (rows, ends) = (tx.read_athanor(&live.grant), live.attempt.deadline);
@@ -292,7 +289,7 @@ impl Of {
             person: live.attempt.person,
             fence: self.fence,
             until: asked_until(&*self.readers, &rows, &live.run, ends)?,
-            runnable,
+            entries: self.compendium.entries(),
             holder: live.holder,
             looked,
         })
@@ -406,7 +403,7 @@ struct Asker<'a, 't, 'x> {
     fence: Generation,
     /// By when an answer comes too late for it (`asked_until`).
     until: Option<u64>,
-    runnable: &'a Runnable,
+    entries: Entries,
     /// Whether its attempt was shown a credential, and what the teller has
     /// looked at for it.
     holder: bool,
@@ -448,8 +445,7 @@ fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Ve
         by: asker,
         fence: by.fence,
         number,
-        code: by.runnable.code,
-        entry: Some(by.runnable.entry.clone()),
+        chain: run.chain(&by.entries, rows)?,
         digest: question,
         kind,
         facts,
@@ -491,7 +487,6 @@ fn decide<'x>(
     tx: &WriteTx<'x>,
     of: &Of,
     live: &Live<'_, 'x>,
-    runnable: &Runnable,
     looked: &Looked,
     guarded: Guarded,
 ) -> Guard<(Option<Allowed>, Option<Pin>)> {
@@ -509,7 +504,7 @@ fn decide<'x>(
         guarded.kind,
         LineKind::Credential { .. } | LineKind::Secret { .. }
     );
-    match asks(tx, &of.asker(tx, live, runnable, looked)?, guarded)? {
+    match asks(tx, &of.asker(tx, live, looked)?, guarded)? {
         Verdict::Allowed(allowed) => Ok((Some(allowed), None)),
         Verdict::Asked(_) => answered(by_number("asked", ask_no)),
         Verdict::Refused(why) if why.reason == UNANSWERED => answered(by_number("asked", ask_no)),
@@ -540,12 +535,11 @@ fn once<'x>(
     tx: &WriteTx<'x>,
     of: &Of,
     live: &Live<'_, 'x>,
-    runnable: &Runnable,
     looked: &Looked,
     guarded: Guarded,
 ) -> Guard<Allowed> {
     let (ask_no, digest) = (guarded.ask_no, guarded.digest);
-    let (allowed, _) = decide(tx, of, live, runnable, looked, guarded)?;
+    let (allowed, _) = decide(tx, of, live, looked, guarded)?;
     let Some(allowed) = allowed else {
         return answered(by_number("spent", ask_no));
     };
@@ -728,7 +722,7 @@ impl Opus {
             Callback::QuestionWait => self.question_wait(&of, &call.args).await,
             Callback::AdmitChild => self.admit_child(of, &call.args).await,
             Callback::ReleaseChild => self.release_child(of, &call.args).await,
-            Callback::ToolCall => self.tool_call(of, &call.args, &call.gone).await,
+            Callback::ToolCall => self.tool_call(of, &call.args).await,
             Callback::Storage => self.stored(of, &call.args).await,
             // A worker service's reports come under its own key.
             Callback::RunnerExited | Callback::ReportEvents => unread(),

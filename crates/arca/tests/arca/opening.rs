@@ -1163,8 +1163,8 @@ async fn a_file_from_before_an_arca_migration_is_brought_to_it() {
     first.lease.release().await.unwrap();
     testkit::by_hand(
         &folder,
-        "DROP TABLE blobs; DROP TABLE storage_reserve;
-         DELETE FROM migrations WHERE domain = 'arca_' AND number = 2",
+        "DROP TABLE blobs;
+         DELETE FROM migrations WHERE domain = 'arca_' AND number IN (2, 6)",
     );
     let next = open(&folder, None, &clock).unwrap();
     assert_eq!(count(&next.store).await, Ok(Some(Num(1))));

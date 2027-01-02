@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+use arca::{ScopedTx, Value};
 use prima::json::write;
 use sanctum::RawSubject;
 use sanctum::testing::{people, person};
@@ -11,6 +12,7 @@ use serde_json::{Value as Json, json};
 
 use super::*;
 use crate::ops::{RunsHandlers, ScheduleRunsHandlers, SchedulesHandlers};
+use crate::tables::{PAST_OCCURRENCES, SCHEDULE_CAME_DUE};
 use crate::triggers::tests::{Home, every_minute, fetching, noting};
 
 const MINUTE: u64 = 60_000;
@@ -279,6 +281,15 @@ async fn a_schedule_that_starts_nothing_says_why_and_one_of_a_note_has_no_run() 
     );
     let why = json!({ "class": "not_found", "cause": "not_found" });
     assert_eq!((&failed["reason"], &fired["reason"]), (&why, &Json::Null));
+    let came = home.among(move |rows| {
+        let of = |id| {
+            let is = crate::schedules::find(rows, id)?.unwrap();
+            Ok::<_, arca::StoreError>(is.ran(rows)?.unwrap().0.came_to)
+        };
+        Ok((of(gone)?, of(note)?))
+    });
+    use crate::ops::schedule::CameTo;
+    assert_eq!(came.await, (CameTo::Unstarted, CameTo::Done));
     assert_eq!(
         (&failed["execution_id"], &fired["execution_id"]),
         (&Json::Null, &Json::Null)
@@ -358,4 +369,28 @@ async fn only_the_last_times_are_kept() {
         picture(&mut streams.schedules).await[0]["run_count"],
         kept + 1
     );
+
+    // The last of a schedule stays, however many others came after it.
+    let left = home.among(|rows| {
+        struct One(String, u64);
+        impl Record for One {
+            fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+                let at = number(row, "fired_at")?.ok_or(CORRUPT)?;
+                Ok(Self(row.text("standing_id")?.to_owned(), at))
+            }
+        }
+        let all = |most| ScopedRead::many::<_, One>(rows, OCCURRENCES, [("most", stored(most))]);
+        let One(id, at) = all(1_000)?.pop().unwrap();
+        let last = [
+            ("last_at", stored(at)),
+            ("last_run", Value::Null),
+            ("failed", stored(0)),
+            ("now", stored(at)),
+            ("standing_id", Value::Text(&id)),
+        ];
+        ScopedTx::run(rows, SCHEDULE_CAME_DUE, last)?;
+        ScopedTx::run(rows, PAST_OCCURRENCES, [("most", stored(3))])?;
+        Ok((all(1_000)?.len(), all(1_000)?.pop().unwrap().1 == at))
+    });
+    assert_eq!(left.await, (4, true));
 }

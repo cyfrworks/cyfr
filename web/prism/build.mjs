@@ -96,9 +96,11 @@ const drawn = {
  * is held here, in the application and in every package it bundles.
  */
 const NETWORK = ["fetch", "WebSocket", "EventSource", "XMLHttpRequest", "WebTransport", "RTCPeerConnection", "navigator.sendBeacon"];
+/** What keeps something in a browser past the page, in the same way: what the application keeps, its home does. */
+const STORAGE = ["localStorage", "sessionStorage", "indexedDB", "caches", "cookieStore", "openDatabase", "document.cookie", "navigator.storage"];
 const OWNERS = ["", "window.", "self.", "globalThis.", "top.", "parent.", "frames."];
 const mark = (name) => `__reaches_${name.replace(".", "_")}__`;
-const marked = Object.fromEntries(NETWORK.flatMap((name) => OWNERS.map((owner) => [`${owner}${name}`, mark(name)])));
+const marked = Object.fromEntries([...NETWORK, ...STORAGE].flatMap((name) => OWNERS.map((owner) => [`${owner}${name}`, mark(name)])));
 /**
  * What compiles a module, and what starts a worker, by each name the
  * application's code could call it by. Which modules and which workers a
@@ -233,7 +235,7 @@ async function kernelScript(root, entry) {
  * The application's scripts, from its `src/main.ts`, in pieces: `app.js`
  * and what it reads as it begins, and the pieces that wait for an import
  * that asks for them. What draws 3D and what keeps the screen of a terminal are among those that wait. Every piece is
- * held to the application's ring and to naming no way to a network, and all
+ * held to the application's ring and to naming no way to a network or a browser's storage, and all
  * of them together to the inventory.
  */
 async function application(root) {
@@ -244,6 +246,7 @@ async function application(root) {
   const files = Object.fromEntries(outputFiles.map(({ path, contents }) => [named(path), contents]));
   const code = outputFiles.map(({ text }) => text).join("\n");
   wrong.push(...NETWORK.filter((name) => code.includes(mark(name))).map((name) => `app/ reaches a network by ${name}`));
+  wrong.push(...STORAGE.filter((name) => code.includes(mark(name))).map((name) => `app/ keeps something in the browser by ${name}`));
 
   // What a page reads as it opens: the entry, and every piece it imports without waiting.
   const first = new Set();

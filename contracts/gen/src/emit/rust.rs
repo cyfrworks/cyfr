@@ -499,6 +499,7 @@ impl Writer<'_> {
                      fresh: {fresh},\n\
                      replay: ::prima::op::Replay::{replay},\n\
                      reduces_authority: ::prima::op::Reduces::{reduces},\n\
+                     gives_room: {gives_room},\n\
                      recorded: {recorded},\n\
                      resource: {resource},\n\
                      labels: &[{labels}],\n\
@@ -524,6 +525,7 @@ impl Writer<'_> {
             kernel_only = op.kernel_only,
             door = pascal(&op.door),
             replay = pascal(&op.replay),
+            gives_room = op.gives_room,
             recorded = op.recorded,
             summary = op.summary,
             title = op.words.title,

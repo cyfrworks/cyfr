@@ -60,7 +60,6 @@ pub use core::egress::EgressPolicy;
 pub use core::fire::{by_clock, utc};
 pub use feeds::Feeds;
 pub use files::{FileAt, Files, OFFER_CHANGED};
-pub use host::{Aloud, Spoken};
 pub use loci::Loci;
 pub use locus::{LocusClient, LocusEndpoint};
 pub use ports::{
@@ -123,8 +122,6 @@ pub struct Opus {
     held: Arc<programs::Held>,
     /// Where the files are that a run reaches.
     tree: Arc<dyn host::storage::Tree>,
-    /// What a manifest says of the operations its reagent calls.
-    declares: Arc<dyn host::tools::Declares>,
     /// What those said that hold a credential, and nobody may read yet.
     unsaid: Arc<host::Unsaid>,
     /// How the tool servers outside are spoken to.
@@ -167,7 +164,6 @@ impl Opus {
             nonces: Arc::default(),
             held: Arc::default(),
             tree,
-            declares: Arc::new(host::tools::Manifests),
             unsaid: Arc::default(),
             links: Arc::default(),
             readers,

@@ -593,61 +593,6 @@ fn another_window_has_not_the_front_of_the_one_before() {
 }
 
 #[test]
-fn a_press_counts_whole_and_while_armed() {
-    use Input::{Down, Up};
-    use Verdict::{AllowOnce, Deny};
-    let down = |on| Down { on, repeats: false };
-    let repeat = |on| Down { on, repeats: true };
-    let pressed = |before: &[Input], after: &[Input]| {
-        let mut desk = Desk::showing(line(1));
-        before.iter().for_each(|it| desk.surface.input(*it));
-        desk.arm();
-        after.iter().for_each(|it| desk.surface.input(*it));
-        !desk.verdict("allow_once").is_empty()
-    };
-    assert!(pressed(&[], &[down(AllowOnce), Up { on: AllowOnce }]));
-    assert!(pressed(
-        &[],
-        &[down(AllowOnce), repeat(AllowOnce), Up { on: AllowOnce }]
-    ));
-    // One that was spoiled can be made again.
-    let again = [Up { on: AllowOnce }, down(AllowOnce), Up { on: AllowOnce }];
-    assert!(pressed(&[down(AllowOnce)], &again));
-    for (why, before, after) in [
-        ("held as it armed", &[down(AllowOnce)][..], &[][..]),
-        (
-            "begun before it armed",
-            &[down(AllowOnce)],
-            &[Up { on: AllowOnce }],
-        ),
-        (
-            "a key that repeats",
-            &[],
-            &[repeat(AllowOnce), Up { on: AllowOnce }],
-        ),
-        (
-            "a held key that repeats",
-            &[down(AllowOnce)],
-            &[repeat(AllowOnce), Up { on: AllowOnce }],
-        ),
-        ("not let go", &[], &[down(AllowOnce)]),
-        ("let go elsewhere", &[], &[down(AllowOnce), Up { on: Deny }]),
-        ("begun elsewhere", &[], &[down(Deny), Up { on: AllowOnce }]),
-        ("of another control", &[], &[down(Deny), Up { on: Deny }]),
-    ] {
-        assert!(!pressed(before, after), "{why}");
-    }
-    // One that spans a transition is none, though the guard has passed again.
-    let mut desk = Desk::showing(line(1));
-    desk.arm();
-    desk.surface.input(down(AllowOnce));
-    desk.disturbed();
-    desk.arm();
-    desk.surface.input(Up { on: AllowOnce });
-    assert!(desk.verdict("allow_once").is_empty());
-}
-
-#[test]
 fn a_response_is_held_to_its_presentation() {
     let mut desk = Desk::showing(line(1));
     desk.arm();

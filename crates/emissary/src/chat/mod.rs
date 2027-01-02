@@ -363,6 +363,11 @@ impl Backoff {
     }
 }
 
+/// For how long a platform sends again what was not taken: Meta for seven days,
+/// and no other for as long. It is well within what the key of a message is kept
+/// for.
+const REPEATS_FOR_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
+
 /// Whether the same call may well be taken a little later.
 fn may_pass(class: Class) -> bool {
     matches!(

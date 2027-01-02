@@ -9,8 +9,9 @@ use aqua_core::{Asks, MAX_RESULT_BYTES, Mark, NewMessage, links};
 use arca::{Lane, ScopedRead, StoreError, Tx as _, WriteTx};
 use prima::json::Document;
 use prima::op::Projected;
+use prima::piece::{NO_PIECE, of_bytes};
 use prima::task::BoxFuture;
-use prima::{Actor, Class, Reason, Refusal, ScopeId, ScopeSet, Seq, ThreadRef};
+use prima::{Actor, Class, Reason, Refusal, ScopeId, Seq, ThreadRef, TileId};
 use sanctum::{Admitted, CallKey, Event, Execution, Grant, Repeat, Source};
 
 use crate::crew::Crew;
@@ -33,7 +34,7 @@ use crate::ops::{
     ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadSeen,
     ThreadSeenAnswer, ThreadStop, ThreadStopAnswer, ThreadUnread, ThreadUnreadAnswer, ThreadUpdate,
     ThreadUpdateAnswer, TileAct, TileActAnswer, TileHandlers, TileList, TileListAnswer,
-    TileListArgs, TileOpenLink, TileOpenLinkAnswer, TileOpenLinkArgs, TilesChanges, TilesHandlers,
+    TileOpenLink, TileOpenLinkAnswer, TileOpenLinkArgs, TilesChanges, TilesHandlers,
 };
 use crate::tables::{MessageRow, StandsRow, ThreadKind, ThreadRow, TileRow, json as written};
 use crate::threads::{self, NewThread, ThreadChange, Threads};
@@ -51,11 +52,6 @@ const NOT_BASE64: Refusal = Refusal::new(
     Reason::new("attachment_malformed"),
     "An attached file couldn't be read.",
 );
-const NO_PIECE: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("piece_invalid"),
-    "You can't read from there. Continue from the point the last piece gave.",
-);
 const NO_NOTE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("note_name_malformed"),
@@ -67,9 +63,6 @@ const NO_THREAD_NAMED: Refusal = Refusal::new(
     Reason::new("thread_unnamed"),
     "Say which thread's tiles you want.",
 );
-
-/// The most bytes of an attached file one answer has.
-const PIECE_BYTES: usize = 32 * 1024;
 
 fn sent(message: &MessageRow) -> MessageSendAnswer {
     MessageSendAnswer::Sent {
@@ -206,14 +199,12 @@ impl MessageHandlers for Aqua {
                 return Err(NO_PIECE);
             }
             let bytes = self.engine.blobs.read(&blob).await?;
-            let from = usize::try_from(from).map_err(|_| NO_PIECE)?;
-            let end = bytes.len().min(from + PIECE_BYTES);
-            let piece = bytes.get(from..end).ok_or(NO_PIECE)?;
+            let (piece, next) = of_bytes(&bytes, Some(from))?;
             Ok(MessageAttachmentAnswer::Piece {
                 base64: prima::b64::encode(piece),
                 media_type: file.media_type,
                 name: file.name,
-                next: (end < bytes.len()).then_some(end as u64),
+                next,
                 size: file.size,
             })
         })
@@ -369,6 +360,18 @@ impl ThreadHandlers for Aqua {
             });
             stopped.await
         })
+    }
+
+    /// What goes on by now began after the stop, or was gone by then: the same
+    /// stop ends nothing of it.
+    fn stop_repeat(
+        &self,
+        call: Repeat<ThreadStop>,
+    ) -> BoxFuture<'_, Result<ThreadStopAnswer, Refusal>> {
+        Box::pin(self.engine.store().read(move |tx| {
+            call.read(tx)?;
+            Ok(ThreadStopAnswer::Idle {})
+        }))
     }
 
     fn unread(
@@ -683,20 +686,30 @@ fn fitted(mut tile: Tile) -> Result<Tile, Refusal> {
     Ok(tile)
 }
 
-/// The tiles of `thread` that `args` ask for, with all they were written
-/// from. A person who asks for one tile alone reads it `whole`: a turn is
-/// told no more of a tile than one answer to it holds.
+/// The tiles of `thread` that `call` asks for. Whoever asks has read the thread,
+/// and all that each tile was written from which decides what they are told: one
+/// they are told of, one they go by, and the next, of which they are told that
+/// it is there. A person who asks for one tile alone reads it whole: a turn is told no
+/// more of a tile than one answer to it holds.
 fn list_tiles(
+    call: &Admitted<TileList>,
     rows: &impl ScopedRead,
     thread: ThreadRef,
-    args: &TileListArgs,
-    whole: bool,
-) -> Result<(TileListAnswer, ScopeSet), Refusal> {
+) -> Result<TileListAnswer, Refusal> {
+    let args = call.args();
+    let whole = args.tile.is_some() && call.execution().is_none();
+    call.drew_on(rows.scope());
     let reach = Reach::of(rows, thread)?;
-    let is_closed = args.closed.unwrap_or(false);
-    if args.inside.is_some_and(|outer| reach.get(outer).is_none()) {
-        return Err(NO_TILE);
+    let found = |tile: TileId| {
+        let tile = reach.whole(rows, tile)?.ok_or(NO_TILE)?;
+        let from = tile.source_scopes.iter();
+        from.for_each(|scope| call.drew_on(*scope));
+        Ok::<_, Refusal>(tile)
+    };
+    for goes_by in args.inside.iter().chain(&args.after) {
+        found(*goes_by)?;
     }
+    let is_closed = args.closed.unwrap_or(false);
     let is_asked = |tile: &&StandsRow| match (args.tile, args.inside) {
         (Some(one), _) => tile.id == one,
         (None, Some(outer)) => reach.is_inside(tile, outer) && reach.stands(tile) != Mark::Dropped,
@@ -711,11 +724,9 @@ fn list_tiles(
     };
     let mut asked = reach.iter().skip(past).map(|(_, tile)| tile);
     let mut asked = asked.by_ref().filter(is_asked).peekable();
-    let (mut tiles, mut read, mut bytes) = (Vec::new(), ScopeSet::new(), 0);
+    let (mut tiles, mut bytes) = (Vec::new(), 0);
     while let Some(stands) = asked.peek() {
-        let tile = reach.whole(rows, stands.id)?.ok_or(NO_TILE)?;
-        let written_from = tile.source_scopes.clone();
-        let tile = listed(&reach, stands, tile);
+        let tile = listed(&reach, stands, found(stands.id)?);
         // The first is told whatever it holds, so that the next is reached.
         let tile = if tiles.is_empty() && !whole {
             fitted(tile)?
@@ -727,7 +738,6 @@ fn list_tiles(
         if !tiles.is_empty() && (bytes > LISTED_BYTES || tiles.len() == LISTED) {
             break;
         }
-        read.absorb(&written_from);
         tiles.push(tile);
         asked.next();
     }
@@ -738,7 +748,7 @@ fn list_tiles(
         .last()
         .filter(|_| asked.peek().is_some())
         .map(|it| it.tile);
-    Ok((TileListAnswer::Tiles { tiles, next }, read))
+    Ok(TileListAnswer::Tiles { tiles, next })
 }
 
 /// Whether the tile of `args` holds its link, as `rows` have it now.
@@ -815,32 +825,23 @@ impl TileHandlers for Aqua {
 
     fn list(&self, call: Admitted<TileList>) -> BoxFuture<'_, Result<TileListAnswer, Refusal>> {
         let sanctum = self.engine.sanctum.clone();
-        Box::pin(self.engine.store().read(move |tx| {
-            let args = call.args();
-            let whole = args.tile.is_some() && call.execution().is_none();
-            let (scope, (tiles, read)) = match args.thread {
-                Some(at @ ThreadRef::Shared(thread)) => {
-                    let seat = call.seat(tx, thread)?;
-                    sanctum.shared_threads().hears(tx, &call, &seat)?;
-                    let rows = tx.shared(&seat);
-                    (rows.scope(), list_tiles(&rows, at, args, whole)?)
-                }
-                own => {
-                    let its = call.place(tx)?.map(|it| ThreadRef::Own(it.thread()));
-                    let thread = own.or(its).ok_or(NO_THREAD_NAMED)?;
-                    call.acts_in(tx, thread)?;
-                    let rows = tx.athanor(&call.enter(tx)?);
-                    (rows.scope(), list_tiles(&rows, thread, args, whole)?)
-                }
-            };
-            // Whoever reads a tile has read its thread, and all the tile was
-            // written from.
-            call.drew_on(scope);
-            for scope in read.iter() {
-                call.drew_on(*scope);
-            }
-            Ok(tiles)
-        }))
+        Box::pin(
+            self.engine
+                .store()
+                .read(move |tx| match call.args().thread {
+                    Some(at @ ThreadRef::Shared(thread)) => {
+                        let seat = call.seat(tx, thread)?;
+                        sanctum.shared_threads().hears(tx, &call, &seat)?;
+                        list_tiles(&call, &tx.shared(&seat), at)
+                    }
+                    own => {
+                        let its = call.place(tx)?.map(|it| ThreadRef::Own(it.thread()));
+                        let thread = own.or(its).ok_or(NO_THREAD_NAMED)?;
+                        call.acts_in(tx, thread)?;
+                        list_tiles(&call, &tx.athanor(&call.enter(tx)?), thread)
+                    }
+                }),
+        )
     }
 
     fn open_link(
@@ -885,6 +886,8 @@ mod tests {
     use prima::Catalog;
     use sanctum::testing::{AllowGate, NoQuota, Parts, athanor_of, people, person};
     use sanctum::{Caller, RawCall, Sanctum};
+
+    use prima::ScopeSet;
 
     use super::*;
     use crate::ops::{MessageSendArgs, ThreadStopArgs};

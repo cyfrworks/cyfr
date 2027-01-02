@@ -96,7 +96,7 @@ impl Aloud {
         clear: Cleared<'x>,
         step: &OpenStep,
         tiles: &[TileEdit],
-    ) -> Result<Put, Refusal> {
+    ) -> Result<(Put, ScopeSet), Refusal> {
         let thread = clear.thread();
         Self::holds(tx, &clear, step, Self::put(thread, tiles)?)?;
         let by = (step.person, step.turn, step.via.map(|(id, _)| id));
