@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -812,8 +813,7 @@ func commands(ctx context.Context, root string, c operator.Command, oneUser bool
 // left of them ends first, by the settings of that one and by what is on the disk.
 func idle(ctx context.Context, root string, c operator.Command, oneUser bool) (operator.Answer, error) {
 	database := databaseOf(root)
-	var all []homes.Part
-	var strays []string
+	var all, stays []homes.Part
 	err := store.Idle(database, func() error {
 		o := options{root: root}
 		if had, err := last(root); err != nil {
@@ -829,32 +829,31 @@ func idle(ctx context.Context, root string, c operator.Command, oneUser bool) (o
 		if err := o.finds(true); err != nil {
 			return err
 		}
-		// Where hostd.db does not say whose the homes are, their folders do.
-		own, left, unsaid := store.Own(database)
-		if err := o.host.Quiets(ctx, root, own); err != nil || !c.OnDisk {
+		// One without its key finds no other node's word, and asks.
+		node, _ := identity.IDAt(root)
+		says, unsaid := store.OwnersIn(database, node)
+		if err := o.host.Quiets(ctx, root, slices.AppendSeq(slices.Clone(says.Ours), maps.Keys(says.Open))); err != nil || !c.OnDisk {
 			return err
 		}
 		locus := &locusdir.Locus{Folder: o.locusDir}
 		if locus.Folder == "" {
 			locus.Folder = filepath.Join(root, "locus")
 		}
-		var err error
-		if all, err = homes.OnDisk(root, own, func(row store.Home) (string, error) { return locus.Kept(ctx, row) }); err != nil {
+		kept, err := locus.AllKept()
+		if err != nil {
 			return err
 		}
-		strays, err = locus.KeptBeside(all)
-		// What hostd.db has no row of is another node's.
-		strays = slices.DeleteFunc(strays, func(path string) bool { return unsaid == nil && !slices.Contains(left, filepath.Base(path)) })
+		var ours []string
+		if ours, stays, err = operator.Settled(c, kept, says, unsaid); err != nil || c.Stays {
+			return err
+		}
+		all, err = homes.OnDisk(root, ours, func(row store.Home) (string, error) { return locus.Kept(ctx, row) })
 		return err
 	})
 	if err != nil {
 		return operator.Answer{}, err
 	}
-	answer := operator.Idle(c, database, store.Beside(database), all)
-	for _, path := range strays {
-		answer.Err += "cyfr-hostd: " + path + " is not in the list: nothing here says whose it is now. If it is of a CYFR of this machine, delete it too before a backup is put back.\n"
-	}
-	return answer, nil
+	return operator.Idle(c, database, store.Beside(database), all, stays), nil
 }
 
 // isBare is whether nothing at the root shows that a cyfr-hostd ever served homes there: a

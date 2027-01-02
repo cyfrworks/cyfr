@@ -5,11 +5,11 @@ package main
 
 import (
 	"bytes"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
 )
@@ -81,7 +82,7 @@ func TestReadmeHandsOnEachPathWhole(t *testing.T) {
 			t.Errorf("README has %q", line)
 			continue
 		}
-		shell := exec.Command("bash", "-euo", "pipefail", "-c", `cyfr-hostd() { "$OWN" hostd "$@"; }; `+reads+`| xargs -0 printf '%s\n'`)
+		shell := exec.Command("bash", "-euo", "pipefail", "-c", `cyfr-hostd() { "$OWN" hostd "$@"; }; whose=(); `+reads+`| xargs -0 printf '%s\n'`)
 		shell.Env = append(os.Environ(), "OWN="+own, "root="+root)
 		out, err := shell.Output()
 		paths := want
@@ -126,82 +127,186 @@ func down(t *testing.T, root string) {
 	}
 }
 
-// The machine went down, whatever became of its hostd.db, and is restored as README has it. No
-// step fails for want of what is restored. What was there goes, but no other node's disks. What
-// the last hostd.db had in its log is not taken for what was put back: each home is held, and
-// opens once its restore is declared.
+// follows runs the steps that README has in parentheses after what it says, of this root and
+// with the backup at that folder, and is what they say. Each line of words is there once, and
+// is answered for it: the operator's own answers.
+func follows(t *testing.T, after, root, backup string, whose ...string) (said string, err error) {
+	t.Helper()
+	readme, err := os.ReadFile("../../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, steps, _ := strings.Cut(string(readme), after)
+	_, steps, _ = strings.Cut(steps, "\n```bash\n")
+	steps, _, _ = strings.Cut(steps, "\n)\n")
+	steps += "\n)\n"
+	for is, own := range map[string]string{
+		"root=/var/lib/cyfr-hostd ": `root=$ROOT `,
+		"/backup\n":                 "\"$BACKUP\"\n",
+		"whose=() ":                 `whose=("$@") `,
+		// The folders above the root are everybody's.
+		" -C /\n": " -C / --no-overwrite-dir\n",
+	} {
+		if !strings.Contains(steps, is) && strings.HasPrefix(after, "To restore") {
+			t.Fatalf("README has no %q:\n%s", is, steps)
+		}
+		steps = strings.ReplaceAll(steps, is, own)
+	}
+	own, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell := exec.Command("bash", append([]string{"-c", `cyfr-hostd() { "$OWN" hostd "$@"; }` + "\n" + steps, "bash"}, whose...)...)
+	shell.Env = append(os.Environ(), "OWN="+own, "ROOT="+root, "BACKUP="+backup)
+	text, err := shell.CombinedOutput()
+	return string(text), err
+}
+
+func backsUp(t *testing.T, root string) (backup string) {
+	t.Helper()
+	backup = filepath.Join(t.TempDir(), "backup")
+	if said, err := follows(t, "**Backing the machine up.**", root, backup); err != nil {
+		t.Fatalf("%v: %s", err, said)
+	}
+	return backup
+}
+
+func restores(t *testing.T, root, backup string, whose ...string) (said string, err error) {
+	t.Helper()
+	return follows(t, "To restore, on the same machine", root, backup, whose...)
+}
+
+// under is every file and folder under the path, with what is in it, but for what says how the
+// Locus and the sockets are.
+func under(t *testing.T, path string) map[string]string {
+	t.Helper()
+	all := map[string]string{}
+	err := filepath.WalkDir(path, func(at string, one fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		text := ""
+		if one.Type().IsRegular() {
+			is, err := os.ReadFile(at)
+			if err != nil {
+				return err
+			}
+			text = string(is)
+		}
+		all[strings.TrimPrefix(at, path)] = text
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return all
+}
+
+// trusts has the node at root trust another, and is that one's id.
+func trusts(t *testing.T, root string) string {
+	t.Helper()
+	key, err := identity.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	does(t, root, "node", "trust", key.ID(), identity.WritePublic(key.Public()))
+	return key.ID()
+}
+
+// The machine went down, whatever became of its hostd.db and its homes, and is restored by the
+// steps that README has. What was there goes, and what another node's programs keep stays. Where
+// nothing here says whose the programs' folders are the steps end before anything is deleted or put
+// back, and name each: they go on by their operator's answer. What the last hostd.db had in its log is
+// not taken for what was put back: each home is held, and opens once its restore is declared.
 func TestAMachineIsRestoredAfterItWentDown(t *testing.T) {
-	for what, damages := range map[string]func(string) error{
-		"its database is well":        func(string) error { return nil },
-		"its database is damaged":     func(at string) error { return os.WriteFile(at, []byte("no database any more"), 0o600) },
-		"its database is gone":        os.Remove,
-		"its homes' folders are gone": func(at string) error { return os.RemoveAll(filepath.Join(filepath.Dir(at), "homes")) },
+	type lost struct {
+		damages func(t *testing.T, root, backup string) error
+		asks    string // what they say of why they ask, or nothing where they do not.
+	}
+	goes := func(names ...string) func(*testing.T, string, string) error {
+		return func(_ *testing.T, root, _ string) (err error) {
+			for _, name := range names {
+				err = errors.Join(err, os.RemoveAll(filepath.Join(root, name)))
+			}
+			return err
+		}
+	}
+	for what, one := range map[string]lost{
+		"nothing is lost":             {goes(), ""},
+		"its homes' folders are gone": {goes("homes"), ""},
+		"its database is gone":        {goes("hostd.db"), "hostd.db is gone"},
+		"both are gone":               {goes("hostd.db", "homes"), "hostd.db is gone"},
+		"its database is damaged": {func(_ *testing.T, root, _ string) error {
+			return os.WriteFile(filepath.Join(root, "hostd.db"), []byte("no database any more"), 0o600)
+		}, "and hostd.db does not say it: "},
+		// As where the steps ended as they put it back.
+		"its database is put back already": {func(_ *testing.T, root, backup string) error {
+			text, err := os.ReadFile(filepath.Join(backup, root, "hostd.db"))
+			return errors.Join(err, os.WriteFile(filepath.Join(root, "hostd.db"), text, 0o600))
+		}, "hostd.db was put back"},
+		// As where cyfr-hostd was started once more before the restore.
+		"its database is another by now": {func(t *testing.T, root, _ string) error {
+			if err := goes("hostd.db", "hostd.db-wal", "hostd.db-shm", "homes")(t, root, ""); err != nil {
+				return err
+			}
+			d := must(t, root)
+			d.ends(d.terminate)
+			return nil
+		}, "hostd.db does not say whose it is"},
 	} {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			root := spaced(t)
 			d := must(t, root)
-			kept, _ := creates(t, root, "home.example")
+			id, _ := creates(t, root, "home.example")
 			if _, status := d.ask("home.example"); status != http.StatusOK {
 				t.Fatalf("it answers %d", status)
 			}
-			own := programsKept(t, root, kept)
-			others := programsKept(t, root, "ponmlkjihgfedcba")
+			const other = "ponmlkjihgfedcba"
+			own, others := programsKept(t, root, id), programsKept(t, root, other)
+			does(t, root, "node", "rebind", other, trusts(t, root))
 			d.ends(d.terminate)
-			snapshot := t.TempDir()
-			parts := paths(t, root, "node", "parts")
-			if !slices.Contains(parts, own) || slices.Contains(parts, others) {
+			if parts := paths(t, root, "node", "parts"); !slices.Contains(parts, own) || slices.Contains(parts, others) {
 				t.Errorf("a snapshot is of %q", parts)
 			}
-			copies := func(from, to string, paths ...string) {
-				t.Helper()
-				if said, err := exec.Command("sh", append([]string{"-c", `cd "$0" && to=$1 && shift && tar -c "$@" | tar -x -p -C "$to"`, from, to}, paths...)...).CombinedOutput(); err != nil {
-					t.Fatalf("%v: %s", err, said)
-				}
-			}
-			// With the folders they are in, whose modes cp --parents keeps as well.
-			under := []string{"--no-recursion", filepath.Join(root, "homes")[1:], filepath.Join(root, "homes", kept)[1:], "--recursion"}
-			for _, path := range parts {
-				under = append(under, strings.TrimPrefix(path, "/"))
-			}
-			copies("/", snapshot, under...)
+			backup := backsUp(t, root)
 
 			d = must(t, root)
 			if _, status := d.ask("home.example"); status != http.StatusOK {
 				t.Fatalf("it answers %d", status)
 			}
 			since, _ := creates(t, root, "since.example")
-			// What a program of the home made since the backup.
-			later := filepath.Join(own, strings.Repeat("0a", 32), "later")
-			if err := os.WriteFile(later, nil, 0o600); err != nil {
+			// What a program of each home made since the backup.
+			later, theirs := filepath.Join(own, strings.Repeat("0a", 32), "later"), filepath.Join(others, "later")
+			if err := errors.Join(os.WriteFile(later, nil, 0o600), os.WriteFile(theirs, nil, 0o600)); err != nil {
 				t.Fatal(err)
 			}
 			d.kill()
 			down(t, root)
-			database := filepath.Join(root, "hostd.db")
-			if err := damages(database); err != nil {
+			if err := one.damages(t, root, backup); err != nil {
 				t.Fatal(err)
 			}
-			if out := does(t, root, "node", "stop"); !strings.HasPrefix(out, "nothing to stop") {
-				t.Errorf("it printed %q", out)
-			}
-			here := paths(t, root, "node", "parts", "--on-disk")
-			for _, path := range []string{database, database + "-wal", own, filepath.Join(root, "homes", kept, "home"), filepath.Join(root, "homes", since, "teller")} {
-				// hostd.db is named wherever it is to be.
-				_, gone := os.Lstat(path)
-				if slices.Contains(here, path) != (gone == nil || path == database) {
-					t.Errorf("%s (%v) is not rightly among what is here: %q", path, gone, here)
+			was := under(t, root)
+			said, err := restores(t, root, backup)
+			if one.asks != "" {
+				if err == nil || !strings.Contains(said, one.asks) || !strings.Contains(said, own) || !strings.Contains(said, others) {
+					t.Errorf("the steps ended with %v, and said %s", err, said)
 				}
-			}
-			for _, path := range here {
-				if err := os.RemoveAll(path); err != nil {
-					t.Fatal(err)
+				if is := under(t, root); !maps.Equal(is, was) {
+					t.Errorf("they changed what is here: %q, and not %q", slices.Sorted(maps.Keys(is)), slices.Sorted(maps.Keys(was)))
 				}
+				// An answer for one alone is none for the other.
+				if said, err = restores(t, root, backup, "--ours", id); err == nil || strings.Contains(said, own) || !strings.Contains(said, others) || !maps.Equal(under(t, root), was) {
+					t.Errorf("with one answer they ended with %v, and said %s", err, said)
+				}
+				said, err = restores(t, root, backup, "--ours", id, "--theirs", other)
 			}
-			copies(snapshot, "/", under...)
-			for _, path := range paths(t, root, "node", "parts", "--on-disk") {
-				if _, err := os.Lstat(path); err != nil || strings.Contains(path, since) {
-					t.Errorf("%s is said to be here: %v", path, err)
+			if err != nil || !strings.Contains(said, others+" stays") {
+				t.Fatalf("the steps ended with %v, and said %s", err, said)
+			}
+			for path, there := range map[string]bool{own: true, later: false, theirs: true, filepath.Join(root, "homes", id, "home"): true, filepath.Join(root, "homes", since, "home"): false} {
+				if _, err := os.Lstat(path); (err == nil) != there {
+					t.Errorf("once it is restored: %s: %v", path, err)
 				}
 			}
 			d = must(t, root)
@@ -211,20 +316,15 @@ func TestAMachineIsRestoredAfterItWentDown(t *testing.T) {
 			if _, status := d.ask("since.example"); status != http.StatusMisdirectedRequest {
 				t.Errorf("one that is not in the snapshot answers %d", status)
 			}
-			if out := does(t, root, "node", "unbar"); !strings.HasSuffix(out, "CYFR_RESTORE_DECLARED=1\n") {
+			if out := does(t, root, "node", "unbar"); !strings.Contains(out, "CYFR_RESTORE_DECLARED=1\n") {
 				t.Errorf("it printed %q", out)
 			}
 			_, status := d.ask("home.example")
 			if status != http.StatusOK {
 				t.Errorf("once it is declared it answers %d", status)
 			}
-			for _, path := range []string{own, others} {
-				if _, err := os.Lstat(path); err != nil {
-					t.Errorf("what programs keep: %v", err)
-				}
-			}
-			if _, err := os.Lstat(later); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("what a program made since the backup is there: %v", err)
+			if _, err := os.Lstat(theirs); err != nil {
+				t.Errorf("what another node's programs keep: %v", err)
 			}
 			if log := d.ends(d.terminate); status != http.StatusOK {
 				t.Logf("it wrote down\n%s", log)
@@ -233,47 +333,101 @@ func TestAMachineIsRestoredAfterItWentDown(t *testing.T) {
 	}
 }
 
-// What programs keep of a home that has no folder is another node's where hostd.db has no row
-// of the home: nothing is said of it. Where hostd.db has the home as removed, or is damaged, it
-// may be another node's: it is not handed to what deletes, and is named to who types that.
-func TestWhatMayBeAnotherNodesIsNamedAndNotHandedOn(t *testing.T) {
-	t.Parallel()
-	root := daemons(t)
-	database := filepath.Join(root, "hostd.db")
-	d := must(t, root)
-	id, _ := creates(t, root, "home.example")
-	d.ends(d.terminate)
-	own, others := programsKept(t, root, id), programsKept(t, root, "ponmlkjihgfedcba")
-	if err := os.RemoveAll(filepath.Join(root, "homes")); err != nil {
+// A home went from this node to another since the backup, and its programs run here again, by the
+// other's word. Whatever is left here of the home, what they keep is the other node's: no restore
+// deletes it, and none puts what the home had here before over it.
+func TestWhatAHomeKeepsHereThatWentToAnotherNodeOutlivesARestore(t *testing.T) {
+	machine(t)
+	bucket, first, second := replicatest.New(t), spaced(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	with := append(args, "--locus", "10.0.0.2", "--kvm-host", "kvm-1.example", "--kvm-listen")
+	a := must(t, first, append(with, "127.0.0.1:0")...)
+	if err := os.WriteFile(filepath.Join(first, "locus/public/locus.json"), []byte(whom), 0o444); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct {
-		what  string
-		is    func() error
-		named []string
-	}{
-		{"the home is here", func() error { return nil }, nil},
-		{"the home is removed", func() error {
-			db, err := sql.Open("sqlite", database)
-			if err != nil {
-				return err
-			}
-			_, err = db.Exec("UPDATE homes SET state = 'removed'")
-			return errors.Join(err, db.Close())
-		}, []string{own}},
-		{"hostd.db is damaged", func() error { return os.WriteFile(database, []byte("no database any more"), 0o600) }, []string{own, others}},
-	} {
-		if err := c.is(); err != nil {
-			t.Fatal(err)
+	at := a.kvm
+	b := must(t, second, append(others, "--place")...)
+	home, _ := creates(t, first, "home.example")
+	does(t, first, "home", "replicate", home)
+	kept := programsKept(t, first, home)
+	a.ends(a.terminate)
+	backup := backsUp(t, first)
+
+	a = must(t, first, append(with, at)...)
+	to := knows(t, first, second)
+	knows(t, second, first)
+	idA, keyA := identityOf(t, first)
+	does(t, second, "node", "trust", idA, keyA, "--at", at)
+	id := transfers(t, first, "home.example", to, "--without-programs")
+	comes(t, first, id, "done")
+	comes(t, second, id, "done")
+	if _, err := os.Lstat(kept); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("what its programs kept here as it went: %v", err)
+	}
+	eventually(t, "it is placed here by the node that has it", func() bool { return b.places("home.example", asksPlace)["is"] == "placed" })
+	note := filepath.Join(kept, strings.Repeat("0b", 32), "since")
+	left := filepath.Join(first, "homes", home, "home")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(note), 0o700), os.WriteFile(note, []byte("the other node's"), 0o600),
+		os.MkdirAll(left, 0o700), os.WriteFile(filepath.Join(left, "home.db"), []byte("left behind"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	a.ends(a.terminate)
+	was := under(t, kept)
+	is := func(when string) {
+		t.Helper()
+		if is := under(t, kept); !maps.Equal(is, was) {
+			t.Errorf("%s the home's programs keep %q, and not %q", when, is, was)
 		}
-		out, said, exit := types(t, root, "node", "parts", "--on-disk", "--null")
-		if listed := strings.Contains(out, own+"\x00"); exit != operator.Done || listed != (c.named == nil) || strings.Contains(out, others) {
-			t.Errorf("%s: it ended with %d and printed %q", c.what, exit, out)
+	}
+	// hostd.db says whose the home is, and once that is the backup's its operator does.
+	for _, whose := range [][]string{nil, {"--theirs", home}} {
+		if said, err := restores(t, first, backup, whose...); err != nil || !strings.Contains(said, kept+" stays") {
+			t.Fatalf("by %q the steps ended with %v, and said %s", whose, err, said)
 		}
-		for _, path := range []string{own, others} {
-			if is := strings.Contains(said, path+" is not in the list: nothing here says whose it is now."); is != slices.Contains(c.named, path) {
-				t.Errorf("%s: that %s is named is %v: %s", c.what, path, is, said)
-			}
+		is("once it is restored")
+		if said, err := restores(t, first, backup); err == nil || !strings.Contains(said, kept) {
+			t.Errorf("once more they ended with %v, and said %s", err, said)
+		}
+	}
+	a = must(t, first, append(with, at)...)
+	if out, said, exit := types(t, first, "node", "unbar"); exit != operator.Done || !strings.Contains(out+said, home) {
+		t.Errorf("the restore is declared with %d: %q, %s", exit, out, said)
+	}
+	is("once it is declared")
+	if _, status := b.ask("home.example"); status != http.StatusOK {
+		t.Errorf("the node that has the home answers %d", status)
+	}
+	a.ends(a.terminate)
+	b.ends(b.terminate)
+}
+
+// What is not for the operator to answer is not answered so: hostd.db has the last word where it
+// has one, and no home is both.
+func TestWhoseAHomeIsIsNotSaidAgainstHostdDB(t *testing.T) {
+	t.Parallel()
+	root := daemons(t)
+	d := must(t, root)
+	id, _ := creates(t, root, "home.example")
+	const other = "ponmlkjihgfedcba"
+	own, others := programsKept(t, root, id), programsKept(t, root, other)
+	does(t, root, "node", "rebind", other, trusts(t, root))
+	d.ends(d.terminate)
+	parts := []string{"node", "parts", "--on-disk"}
+	refuses(t, root, "this node's own by hostd.db", append(parts, "--theirs", id)...)
+	refuses(t, root, "another node's by hostd.db", append(parts, "--ours", other)...)
+	if out := does(t, root, append(parts, "--ours", id, "--theirs", other, "--null")...); !strings.Contains(out, own+"\x00") || strings.Contains(out, others) {
+		t.Errorf("what goes is %q", out)
+	}
+	if out := does(t, root, append(parts, "--stays")...); out != others+"\n" {
+		t.Errorf("what stays is %q", out)
+	}
+	if out := does(t, root, append(parts, "--stays", "--json")...); !strings.Contains(out, `"stays": [`) || !strings.Contains(out, others) {
+		t.Errorf("what stays is %q", out)
+	}
+	for _, typed := range [][]string{{"node", "parts", "--stays"}, {"node", "parts", "--ours", id}, append(parts, "--ours", "home.example"), append(parts, "--ours", id, "--theirs", id)} {
+		if _, said, exit := types(t, root, typed...); exit != operator.Misused {
+			t.Errorf("%q ended with %d: %s", typed, exit, said)
 		}
 	}
 }
