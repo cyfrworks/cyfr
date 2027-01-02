@@ -737,11 +737,10 @@ another_link() { local now; now="$(held_link)" && [ -n "$now" ] && [ "$now" != "
 await "cyfrd to hold another link" 90 another_link
 link="$(held_link)"
 docker unpause "$FAR" >/dev/null || fail "alice's computer did not go on"
-wait "$stops" || true
 wait "$follows" || fail "bob's device was told no new link"
 [ "$(json "$(tail -n 1 "$WORK/follow.out")" link)" = "$link" ] || fail "bob's device was told another link than the one the home has now"
 for says in "1 computer has the new link." "1 computer was off or locked and has no other way to CYFR. Open the new link in the CYFR app there."; do
-  grep -qxF -- "$says" "$WORK/rotate.log" || fail "cyfr access link rotate does not say: $says"
+  grep -qxF -- "$says" "$WORK/rotate.log" || fail "cyfr access link rotate does not say: $says It says: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/rotate.log" | tail -n 30)"
 done
 ok "bob's device, which was connected, has the new link before the old one ended, and the command says so, and that alice's, which stopped a moment before, was off"
 both unlisted
@@ -750,6 +749,8 @@ tunnel_host "$link"
 [ "$HOSTPORT" = "$was" ] || fail "by its new link the CYFR has another name than it had"
 printf '%s\n' "$link" >"$WORK/link.txt"
 both again
+# Her device's channel led to the home that ended, and goes with her app's cyfr-dial.
+wait "$stops" || true
 both reaches within=60
 both_used
 its_own "$FAR" alice

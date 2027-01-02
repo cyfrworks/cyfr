@@ -166,7 +166,8 @@ const acts = {
       const had = await toldLink(channel, () => true);
       console.log(JSON.stringify({ follows: one.device.kid }));
       const link = await toldLink(channel, (now) => now !== had, 5 * 60_000);
-      channel.close();
+      // It said that it has that, which is on its way yet, and would be lost with the way it takes. The home answers in the order it hears.
+      await asks("the device that was told another link", channel);
       return { link };
     },
   }),
