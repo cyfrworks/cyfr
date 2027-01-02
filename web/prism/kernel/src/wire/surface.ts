@@ -83,10 +83,16 @@ export type HostPage =
   | { page: "sign_in"; step: "passkey"; accounts: string }
   /** `instead` where the system had no passkey to give. */
   | { page: "sign_in"; step: "waiting"; accounts: string; instead?: true }
+  /** The system had no passkey to give: its person says where theirs is. */
+  | { page: "sign_in"; step: "no_passkey"; accounts: string }
   /** `held_up` where the account's record cannot be had yet, and is asked for again. */
   | { page: "sign_in"; step: "signing_in"; accounts: string; held_up?: true }
   /** Where the computer's key does not open (`key_unopened`), or what is kept can't be read (`unread`), everything can be removed there, with what is kept of `others`. */
-  | { page: "sign_in"; step: "failed"; why: Failure; passkey?: true; others?: true };
+  | { page: "sign_in"; step: "failed"; why: Failure; passkey?: true; others?: true }
+  /** An account that is made here: `code` is its recovery code as it is spelled, and `copied` says that it is on the clipboard. */
+  | { page: "making"; step: "code"; code: string; copied?: true }
+  /** What is left for whoever stopped halfway: `name` is the one they chose, and with `terms` those are still to be accepted. */
+  | { page: "making"; step: "finish"; name: string; terms?: true };
 
 /** What the host asks before it does what the application asked for. */
 export type Question = "open_link" | "download";
@@ -117,7 +123,9 @@ export type ToSurface =
 export type Submission =
   | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { confirm: { home: string; in_browser?: true } } | { add_computer: object } | { sign_in: object } | { browse: { home: string } } | { unlock: object } | { stop: object } | { guide: object } | { sign_out: object } }
   /** To `remove` everything that is kept here is offered to whoever did not sign out: where the account lists this computer no more, or its key does not open. */
-  | { page: "sign_in"; act: { start: object } | { browse: object } | { remove: object } | { cancel: object } }
+  | { page: "sign_in"; act: { start: object } | { browse: object } | { remove: object } | { cancel: object } | { phone: object } | { name: object } | { recover: object } }
+  /** To have the code on the clipboard, to say that it is saved, to finish what was begun, or to begin anew under another name. */
+  | { page: "making"; act: { copy: object } | { saved: object } | { finish: object } | { rename: object } }
   /** To begin the update or, once it is fetched for the system to install, to have its command on the clipboard. */
   | { page: "update" }
   | { page: "works"; act: { let_go: object } }

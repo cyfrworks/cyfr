@@ -264,8 +264,14 @@ form > details.more[open] > summary { margin-block-end: 12px; }
 [data-face="signin"] .chip { margin-bottom: 8px; }
 [data-face="signin"] :is(.moving, .trouble) { margin-bottom: 8px; }
 .ways { padding-top: 18px; border-top: 1px solid var(--border-default); color: var(--ink-secondary); }
-/* A page of one CYFR that has no line under its title keeps that far from it all the same. */
-[data-face="waits"] h2 + form { margin-top: 16px; }
+/* A page that has no line under its title keeps what follows that far from it all the same. */
+[data-face] h2 + form { margin-top: 16px; }
+/* A recovery code: the word it begins with, and under it its groups two beside each other, all in the same letters, which are told apart. */
+.recovery { display: grid; grid-template-columns: auto auto; justify-content: center; gap: 4px 22px; margin: 0; padding: 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-raised); font-family: var(--font-mono); font-size: 0.98rem; font-weight: var(--weight-semibold); letter-spacing: 0.04em; user-select: all; }
+.recovery span:first-child { grid-column: 1 / -1; }
+/* A key that continues in the browser carries the mark for that at its end. */
+.goes-out { position: relative; }
+.goes-out .glyph { position: absolute; inset-block: 0; inset-inline-end: 16px; width: 18px; height: 18px; margin-block: auto; color: var(--ink-muted); }
 /* Where it is one key and no question before it, it stands in the middle, under no line. */
 .ways.alone { padding-top: 0; border-top: 0; text-align: center; }
 /* Where a link is pasted, its key stands in its line, and what came of it right under it. Each part has its row, so that the keyboard goes from the link to its key whatever stands below. */

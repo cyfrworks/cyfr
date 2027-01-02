@@ -2,9 +2,10 @@
 // Copyright 2026 CYFR Works Inc.
 
 // A person's own CYFRs in the desktop app's window, as pages that each have
-// one thing to do: the one that adds a CYFR, the one that waits to be let in
-// to it, the one that stands over the system's own window for a passkey, the
-// one that has the keyring unlocked, and the list. The host says how all
+// one thing to do: the one that adds a CYFR, the one of a CYFR that asks for
+// a passkey, the one that stands over the system's own window for it, the one
+// for what a browser brought, the one that has the keyring unlocked, and the
+// list. The host says how all
 // stands in one page (`homes`), and which of these it is follows from that.
 // What a press does is the host's to decide, as of every page.
 
@@ -238,6 +239,10 @@ const ALERT = "M10 4.5C6.2 5.3 3.9 8.8 4.3 12.5C4.7 16.6 8 19.7 12.1 19.7C16.4 1
 const DOTS = "M6 12H6.01M12 12H12.01M18 12H18.01";
 const LOCK = "M7.6 10.5V8.2C7.6 5.7 9.4 4 12 4C14.6 4 16.4 5.7 16.4 8.2V10.5M9 10.6H16.8C18.1 10.6 18.9 11.4 18.9 12.7V17.9C18.9 19.2 18.1 20 16.8 20H7.2C5.9 20 5.1 19.2 5.1 17.9V12.7C5.1 11.7 5.6 11 6.4 10.7M12 14.2V16.4";
 const ARROW = "M12 4.8V14.6M7.6 10.2L12 14.6L16.4 10.2M5.5 15.4V17.1C5.5 18.3 6.4 19.2 7.6 19.2H16.4C17.6 19.2 18.5 18.3 18.5 17.1V15.4";
+
+const OUT = "M13.5 5.5H18.5V10.5M18 6L11 13M9.5 7H7.6C6.4 7 5.5 7.9 5.5 9.1V16.4C5.5 17.6 6.4 18.5 7.6 18.5H14.9C16.1 18.5 17 17.6 17 16.4V14.5";
+/** What a key carries that continues in the browser. */
+export const leaves = () => stroke(OUT, "1.8");
 
 /** A round mark over a page's title, of what the page is about. */
 export const medal = (of: "lock" | "update") => el("div", { class: "mark", "aria-hidden": "true" }, el("div", { class: `medal ${of}` }, stroke(of === "lock" ? LOCK : ARROW)));

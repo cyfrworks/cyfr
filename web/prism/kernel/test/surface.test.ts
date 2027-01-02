@@ -1049,6 +1049,78 @@ test("what a browser brought for an account that is not here waits for its perso
   assert.match(form().textContent, /^Is this you\?You signed in with your browser\. It showed the same code\.CCYFRnxcp, by private linkAccount\(…593fabb5\)This computer’s code/);
 });
 
+test("where the system had no passkey to give, the page asks where it is: two ways in the app, two in the browser, and the way back", async () => {
+  const page = { page: "sign_in", step: "no_passkey", accounts: "cyfr.run" };
+  const ways = [["It’s on my phone", { phone: {} }], ["I’m new here", { name: {} }], ["It’s in my browser", { browse: {} }], ["I lost it", { recover: {} }], ["Back", { cancel: {} }], ["Escape", { cancel: {} }]] as const;
+  for (const [label, act] of ways) {
+    const { shows, button, form, answered, labels, wait, document } = surfaced();
+    const token = shows({ t: "page", page }, null);
+    // The title asks, and no line stands under it: a passkey that is in a browser may be on this very computer.
+    assert.equal(form().textContent, "Where’s your passkey?It’s on my phoneI’m new hereIt’s in my browserI lost itBack");
+    assert.deepEqual(labels(), ways.slice(0, 5).map(([label]) => label));
+    // The two that continue in the browser show it by a mark, and say it to whoever does not see that.
+    assert.deepEqual(form().querySelectorAll("button").map((made) => [made.getAttribute("title"), made.querySelectorAll("svg").length]), [[null, 0], [null, 0], ["Opens your browser", 1], ["Opens your browser", 1], [null, 0]]);
+    // Return chooses nothing: the dialog has the keyboard.
+    assert.equal(document.activeElement, form());
+    wait(GUARD_MS);
+    if (label === "Escape") form().dispatch("cancel");
+    else button(label).click();
+    await settle();
+    assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "sign_in", act }, token }, label);
+  }
+});
+
+test("a recovery code stands whole, its first word among its groups, and is saved by its person's word alone, which is asked for once more", async () => {
+  const { shows, button, form, answered, labels, wait } = surfaced();
+  const [{ code }] = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/recovery_code.json", import.meta.url), "utf8")).valid;
+  const page = { page: "making", step: "code", code };
+  const keep = "If you lose your passkeys, this code is the only way back. Anyone who has it can open your account, so keep it safe, and not only on this computer.";
+  let token = shows({ t: "page", page }, null);
+  // What it is for stands first. The code reads as it is spelled, hyphens and all: whoever writes it down has all of it.
+  assert.equal(form().textContent, `Your recovery code${keep}${code}CopyI saved it`);
+  const [box] = form().all.filter((made) => made.getAttribute("class") === "recovery") as [FakeElement];
+  const groups = box.querySelectorAll("span").map((made) => made.textContent);
+  // The word that every code begins with is the first group, as the others are: a code without it is refused.
+  assert.deepEqual([groups.length, groups[0], groups.slice(1).every((group, nth) => (nth === 13 ? /^[0-9A-Z]{8}$/ : /^[0-9A-Z]{8}-$/).test(group)), box.getAttribute("aria-label")], [15, "CYFR-", true, "Recovery code"]);
+  assert.deepEqual(labels(), ["Copy", "I saved it"]);
+  wait(GUARD_MS);
+  button("Copy").click();
+  await settle();
+  assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "making", act: { copy: {} } }, token });
+  // The host says that it is on the clipboard, and the page says so under the key.
+  token = shows({ t: "page", page: { ...page, copied: true } }, null);
+  assert.match(form().textContent, /CopyCopied\.I saved it$/);
+  // Saying that it is saved sends nothing yet: the page asks once more, and says when the code is gone for good.
+  const before = answered.length;
+  wait(GUARD_MS);
+  button("I saved it").click();
+  assert.equal(form().textContent, "Did you save it?Once you press Yes, CYFR can’t show it again.Show itYes");
+  button("Show it").click();
+  await settle();
+  assert.deepEqual([answered.length, form().textContent.startsWith(`Your recovery code${keep}${code}`)], [before, true]);
+  wait(GUARD_MS);
+  button("I saved it").click();
+  wait(GUARD_MS);
+  button("Yes").click();
+  await settle();
+  assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "making", act: { saved: {} } }, token });
+});
+
+test("whoever stopped halfway is told how often their passkey is asked, and may begin anew under another name", async () => {
+  for (const [terms, says] of [[true, "Two touches of your passkey finish it: one for the terms, one for your name."], [false, "One touch of your passkey finishes it."]] as const) {
+    for (const [label, act] of [["Continue", { finish: {} }], ["Get a different @name", { rename: {} }]] as const) {
+      const { shows, button, form, answered, labels, wait } = surfaced();
+      const token = shows({ t: "page", page: { page: "making", step: "finish", name: "alice", ...(terms ? { terms } : {}) } }, null);
+      assert.equal(form().textContent, `Finish getting @alice${says}ContinueNot you? Get a different @name`);
+      assert.deepEqual([labels(), form().getAttribute("data-face")], [["Continue", "Get a different @name"], "signin"]);
+      wait(GUARD_MS);
+      button(label).click();
+      await settle();
+      assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "making", act }, token }, label);
+    }
+  }
+});
+
 test("a CYFR that is gone to has the page to itself: only letting go of it is pressed while nothing is known, and one that has this computer wait is waited for", async () => {
   const { shows, button, form, answered, labels, wait, document } = surfaced();
   const trying = vectors.pages.find(({ why }: Json) => why === "the page while a home is gone to from it, of which there is nothing to say yet");

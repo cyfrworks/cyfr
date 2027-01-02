@@ -15,7 +15,7 @@ import type { FormDialog } from "./form.ts";
 import type { Guard } from "./guard.ts";
 import type { Outcome } from "./outcome.ts";
 import type { Failure, FromSurface, HostPage, Submission } from "./wire/surface.ts";
-import { aqua, moving, trouble } from "./yours.ts";
+import { aqua, leaves, medal, moving, trouble } from "./yours.ts";
 
 /** What the surface draws a page of its own with, for the presentation `Mine` that the page is of. */
 export interface Draws<Mine> {
@@ -86,7 +86,7 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
   type Act = Extract<Submission, { page: "sign_in" }>["act"];
   const act = (act: Act) => sends(mine, { page: "sign_in", act });
   // Whoever leaves a sign-in that is under way calls it off.
-  if (page.step === "passkey" || page.step === "waiting" || page.step === "signing_in") mine.no = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } } };
+  if (page.step === "passkey" || page.step === "no_passkey" || page.step === "waiting" || page.step === "signing_in") mine.no = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } } };
   const again = () => signIn(by, mine, form, page);
   /** A key of the page that is not its main one: across the column under that, or a word in a quiet line. */
   const key = (label: string, act: Act, look: string, pressed?: () => void) => {
@@ -117,6 +117,16 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
     // The system's own window lies over this page, and asks for a signature: it has no face, and stands at the top, where it is seen.
     case "passkey":
       return void form.ask(...TOUCH(page.accounts), [moving(), browser()], undefined, { face: FACE, closes: "Cancel", under: true });
+    // The system had no passkey to give, and theirs may be anywhere, on this very computer too: where it is decides the way on. Two ways stay in the app, and two continue in the browser, which their keys show and say.
+    case "no_passkey": {
+      const out = (label: string, act: Act) => {
+        const made = key(label, act, "quiet wide goes-out");
+        made.append(leaves());
+        made.setAttribute("title", "Opens your browser");
+        return made;
+      };
+      return void form.ask("Where’s your passkey?", "", [key("It’s on my phone", { phone: {} }, "quiet wide"), key("I’m new here", { name: {} }, "quiet wide"), out("It’s in my browser", { browse: {} }), out("I lost it", { recover: {} }), quiet(key("Back", { cancel: {} }, "plain"))], undefined, { face: FACE, callsOff: true, above: [medal("lock")] });
+    }
     case "waiting":
       return void form.ask("Continue in your browser", `${page.instead ? "This computer gave this app no passkey. " : ""}${THERE[isNaming && !page.instead ? "names" : "signs"](page.accounts)}`, [moving(), quiet(NO_PAGE)], undefined, { face: FACE, closes: "Cancel", above });
     case "signing_in":
