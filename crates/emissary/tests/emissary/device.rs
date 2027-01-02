@@ -500,6 +500,58 @@ async fn whoever_is_longer_at_their_passkey_comes_again_with_their_invitation() 
     device.admitted().await;
 }
 
+/// A device proves its key by itself, and nobody is asked for anything by then: it has a
+/// minute for that, as any that nobody knows, and holds a stranger's place for no longer.
+#[tokio::test(start_paused = true)]
+async fn a_device_that_does_not_prove_its_key_is_let_go_after_a_minute() {
+    let house = House::new();
+    house.alice().await;
+    let mut device = Device::opens(&house, alice()).await;
+    let hello = alice().device_hello("Laptop", None);
+    device.says(FromDevice::Hello(Box::new(hello))).await;
+    assert!(matches!(device.hears().await, FromHome::SignInRequest(_)));
+    tokio::time::sleep(std::time::Duration::from_secs(59)).await;
+    device.socket.hears_nothing().await;
+    assert_eq!(device.closes().await, Close::Unproven.code());
+}
+
+/// What a home has to say as it lets a device in it finds before anything comes of the
+/// device's answer: where its teller does not say which home it is, nobody is asked for
+/// their passkey, and no connection is left that nobody has.
+#[tokio::test]
+async fn a_home_that_cannot_say_which_it_is_lets_no_device_come_further() {
+    let house = House::new();
+    house.alice().await;
+    let away = prima::Reason::new("teller_away");
+    let away = prima::Refusal::new(Class::Unavailable, away, "Try again later.");
+    house.custody.vouches_by(move |_| Err(away.clone()));
+    let mut device = Device::opens(&house, alice()).await;
+    device.signs_in(None).await;
+    let FromHome::Refused { class, .. } = device.hears().await else {
+        panic!("it is told to come again")
+    };
+    assert_eq!(class, Class::Unavailable);
+    assert_eq!(device.closes().await, Close::TryAgain.code());
+}
+
+/// Whoever comes to set a home up by the private link says hello and nothing else: what
+/// is asked under a certificate is not looked up there, and counts for nobody's tries.
+#[tokio::test]
+async fn by_an_installation_that_is_not_listed_a_device_says_hello_alone() {
+    let house = House::new();
+    house.sanctum.mint_setup_token().await.unwrap();
+    for _ in 0..40 {
+        let mut device = Device::opens_through(&house, alice(), peer(1)).await;
+        let renew = FromDevice::Renew {
+            client_id: client_of(&alice()),
+            certificate: None,
+            reads: READS,
+        };
+        device.says(renew).await;
+        assert_eq!(device.closes().await, Close::Unproven.code());
+    }
+}
+
 /// A device that waits says two things and nothing else. What was signed on one
 /// channel lets it in on the next, and an answer to what it asked before does not.
 #[tokio::test]

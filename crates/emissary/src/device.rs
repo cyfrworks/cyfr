@@ -59,8 +59,8 @@ const UNREADABLE: Refusal = Refusal::new(
 /// How long a device that is let in by nothing yet may take over its next step:
 /// nobody has shown whose it is. One that leaves for longer comes again.
 const UNPROVEN_WITHIN: Duration = Duration::from_millis(PROOF_MS);
-/// How long a device has to answer what it was asked to sign, or had its person
-/// asked: they may be asked for a PIN first.
+/// How long the person of a device has to sign that it is let in, once it asked for
+/// what they sign: they may be asked for a PIN first.
 const SIGNS_WITHIN: Duration = Duration::from_millis(prima::identity::sign_in::LIFETIME_MS);
 /// How often a device that is let in is said to be there still, and asked
 /// whether it is.
@@ -93,8 +93,8 @@ pub(crate) struct At {
     /// The socket it came through the link over, which ends once the installation
     /// that holds it may hold it no more.
     pub(crate) tracked: Option<Tracked>,
-    /// The installation is joining: it says hello, and connects under no
-    /// certificate.
+    /// The installation is listed for no device that is let in: it says hello, and
+    /// connects under no certificate.
     pub(crate) joining: bool,
     /// The place the channel has: a stranger's until its device is let in,
     /// and one of the device's own from then on. It is given back once the
@@ -371,8 +371,8 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                     };
                     return self.signs_in(asking).await;
                 }
-                // An installation that is only joining has no certificate
-                // the home would take.
+                // By an installation that is not listed for it a device has no
+                // certificate the home would take.
                 FromDevice::Connect { .. } | FromDevice::Renew { .. } if self.at.joining => {
                     return Err(Some(Close::Unproven));
                 }
@@ -415,19 +415,20 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
     async fn signs_in(&mut self, asking: Asking) -> Result<(), Over> {
         let request = FromHome::SignInRequest(Box::new(asking.request().clone()));
         self.says(&request).await.map_err(|_| None)?;
-        let within = Instant::now() + SIGNS_WITHIN;
+        let within = Instant::now() + UNPROVEN_WITHIN;
         let audience = &asking.request().audience;
         let FromDevice::SignInAnswer(answer) = self.hears_signed(within, audience).await? else {
             return Err(Some(Close::Unproven));
         };
+        // It knows the home by this key from here on, or knew it already. What cannot be
+        // said is found before anything comes of its answer.
+        let home_key = match self.home.sanctum.home_proof().home_key().await {
+            Ok(home_key) => home_key,
+            Err(why) => return Err(self.refuses(&why).await),
+        };
         let let_in = match self.devices().answer(asking, &answer).await {
             Ok(Greeted::LetIn(let_in)) => *let_in,
             Ok(Greeted::Waits(waits)) => self.waits(&waits).await?,
-            Err(why) => return Err(self.refuses(&why).await),
-        };
-        // It knows the home by this key from here on, or knew it already.
-        let home_key = match self.home.sanctum.home_proof().home_key().await {
-            Ok(home_key) => home_key,
             Err(why) => return Err(self.refuses(&why).await),
         };
         self.holds(&let_in, true)?;
