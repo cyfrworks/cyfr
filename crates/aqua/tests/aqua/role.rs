@@ -102,8 +102,8 @@ async fn what_is_said_while_the_aqua_is_nobody_waits_for_whoever_is_added_first(
     assert!(home.begun().is_none());
     home.say("k2", "Anybody?").await;
     assert!(home.begun().is_none());
-    const WAITS: &str = "Your Aqua isn't set up yet. Your message is kept, and is answered once \
-        it is.";
+    const WAITS: &str = "Your Aqua isn't set up yet. Set it up under Settings → Your Aqua. Your \
+        message is kept, and is answered then.";
     let read = by_whom(&home, &person(me()), thread).await;
     let waits = |it: &&(String, Value, Value)| it.2 == "nobody";
     assert_eq!(read.iter().filter(waits).count(), 2, "{read:?}");

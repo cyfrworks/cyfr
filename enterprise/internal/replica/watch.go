@@ -7,11 +7,14 @@ import "time"
 
 // SilentFor is how long the very same version of a home's claim has to have stood
 // before a node takes the home in its place that another has by it: the node that has the
-// home open stops 15 seconds after it last wrote its claim (architecture/modules/arca.md
-// §4.10), and what is more is for how unlike two nodes count the time. It is counted by
-// the one that takes it alone, by a clock that nobody sets, and never by what the other
-// one says.
-const SilentFor = 15*time.Second + 5*time.Second
+// home open stops 15 seconds after it last wrote its claim (`stops_ms` of
+// contracts/vectors/replica_wire.json), and what is more is for how unlike two nodes count
+// the time. It is counted by the one that takes it alone, by a clock that nobody sets, and
+// never by what the other one says.
+const SilentFor = 15*time.Second + unlike
+
+// unlike is how far two nodes may be apart in how they count that time.
+const unlike = 5 * time.Second
 
 // Watch is since when a home's claim is of the version that it is of. It is of
 // this process alone: one that starts has seen nothing stand yet. A version is

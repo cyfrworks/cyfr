@@ -25,6 +25,7 @@ use prima::{
     StandingId, ThreadId,
 };
 use sanctum::CardAnswer;
+use sanctum::cards::{Chain, Link};
 
 use crate::core::budget::{self, Kind, Taken};
 use crate::core::question::{self, Window};
@@ -756,6 +757,38 @@ impl Run {
         };
         entries.began(rows, &self.entry, began)
     }
+
+    /// The runs it was started by, each by the one before it, from the root of its
+    /// tree on. That is no deeper than a run may be under its root, and goes as a whole.
+    pub(crate) fn above(&self, rows: &impl ScopedRead) -> Result<Vec<Self>, StoreError> {
+        let (mut above, mut next) = (Vec::new(), self.parent);
+        while let Some(parent) = next {
+            let parent = run(rows, parent)?.ok_or(CORRUPT)?;
+            next = parent.parent;
+            above.push(parent);
+        }
+        above.reverse();
+        Ok(above)
+    }
+
+    /// Who asks where it does: it, and all that it was started by, each as its person
+    /// has that version now.
+    pub(crate) fn chain(
+        &self,
+        entries: &Entries,
+        rows: &impl ScopedRead,
+    ) -> Result<Chain, Refusal> {
+        let link = |run: &Self| {
+            let began = (run.manifest, run.artifact.ok_or(CORRUPT)?);
+            Ok::<_, Refusal>(Link {
+                code: entries.code(rows, &run.entry, began)?,
+                entry: Some(run.entry.clone()),
+            })
+        };
+        let above = self.above(rows)?;
+        let above = above.iter().map(link).collect::<Result<_, _>>()?;
+        Ok(Chain::of(above, link(self)?))
+    }
 }
 
 /// The run `id`, when it is one of the athanor of `rows`.
@@ -1338,34 +1371,6 @@ pub(crate) fn spend(
         takes(rows, root, kind, holder, (0, count))?;
     }
     Ok(room)
-}
-
-/// `holder` holds one of `kind` fewer of the tree under `root`. What it
-/// spent stays spent.
-pub(crate) fn give_back(
-    rows: &impl ScopedTx,
-    root: RunId,
-    kind: Kind,
-    holder: &str,
-) -> Result<(), StoreError> {
-    let root = root.to_string();
-    let of = [
-        ("root_id", Value::Text(&root)),
-        ("kind", Value::Text(kind.name())),
-        ("held_by", Value::Text(holder)),
-    ];
-    let Some(had) = rows.one::<_, Taken>(HELD, of)? else {
-        return Ok(());
-    };
-    let [root, kind, holder] = of;
-    let now = [
-        ("held", stored(had.held.saturating_sub(1))),
-        ("spent", stored(had.spent)),
-        root,
-        kind,
-        holder,
-    ];
-    rows.run(SET_HOLD, now).map(drop)
 }
 
 /// `holder` holds nothing more of the tree under `root`. What it spent stays

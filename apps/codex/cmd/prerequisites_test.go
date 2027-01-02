@@ -54,7 +54,7 @@ func prepare(t *testing.T) (bool, string, error) {
 // not it ends saying CYFR needs Docker (dockerNeeded).
 func TestInitLeavesAMachineAlone(t *testing.T) {
 	for name, set := range map[string]func(s *standIn){
-		"no terminal":    func(*standIn) { askTerminal = func() bool { return false } },
+		"no terminal":    func(*standIn) { atTerminal(false) },
 		"another system": func(s *standIn) { s.supported = false },
 	} {
 		for _, reachable := range []bool{true, false} {
@@ -726,10 +726,10 @@ func TestInitSaysLogInAgainWhereThereIsNoNewgrp(t *testing.T) {
 		"installed before, with no terminal": {func(s *standIn) {
 			inGroup(s)
 			s.installed, s.running = dockerPackages, true
-			askTerminal = func() bool { return false }
+			atTerminal(false)
 		}, true},
 		"in the group, Docker not installed": {inGroup, true},
-		"in the group, with no terminal":     {func(s *standIn) { inGroup(s); askTerminal = func() bool { return false } }, true},
+		"in the group, with no terminal":     {func(s *standIn) { inGroup(s); atTerminal(false) }, true},
 		"installed by init":                  {func(*standIn) {}, false},
 		"added to its groups":                {func(s *standIn) { s.installed, s.running = dockerPackages, true }, false},
 	} {
@@ -767,7 +767,7 @@ func TestInitSaysNoLoginForADockerElsewhere(t *testing.T) {
 	s := standInMachine(t)
 	s.member, s.installed, s.running = []string{dockerGroup}, dockerPackages, true
 	machine.dockerHere = func(context.Context) (bool, error) { return false, nil }
-	askTerminal = func() bool { return false }
+	atTerminal(false)
 	sgProgram = filepath.Join(t.TempDir(), "sg")
 	t.Chdir(t.TempDir())
 	if _, _, err := prepare(t); err != nil && strings.Contains(err.Error(), loginAgain) {
@@ -1398,7 +1398,7 @@ func TestRestoreThroughTheDockerGroupIsAskedByTheSecondRunAlone(t *testing.T) {
 	s.member = []string{dockerGroup}
 	record := sgStandIn(t, "0")
 	dir := cyfrHere(t)
-	askedOf(t, true, noInput{t})
+	askWith(t, true, noInput{t})
 	out, err := runCommand(t, t.Context(), "restore", filepath.Join(dir, "backups", "20261016T120000Z"))
 	if !errors.As(err, new(handedOver)) || asks(out) != 0 {
 		t.Fatalf("the first run answered %v:\n%s", err, out)

@@ -9,7 +9,6 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -19,11 +18,9 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -372,7 +369,7 @@ func TestASessionNamesTheSocketsServerAndAResumeListsTheNewSet(t *testing.T) {
 	given := sessionGiven(s, "stp_params")
 	opened := given["session"].(map[string]any)
 	name := named(opened)
-	server := []any{map[string]any{"name": name, "command": defaultStub, "args": []any{"--socket", s.d.socketName}, "env": []any{}}}
+	server := []any{map[string]any{"name": name, "command": brainwire.StubPath, "args": []any{"--socket", s.d.socketName}, "env": []any{}}}
 	cwd, _ := os.Getwd()
 	if !reflect.DeepEqual(opened["mcpServers"], server) || opened["cwd"] != cwd || opened["_meta"] != nil || opened["systemPrompt"] != nil {
 		t.Fatalf("session/new names CYFR's server alone and the working folder, and no private member: %v", opened)
@@ -460,8 +457,7 @@ func TestALoadGoesOnOrSaysTheSessionIsGone(t *testing.T) {
 // session it is gone, and anything less, the session listed, a listing
 // refused, torn or without end, ends the driver uncertain. A resource not
 // found is this session only where its typed data names it: the words that
-// name it settle nothing, and data that names another contradicts them. A
-// removal reads the same: one gone is forgotten, and any other is refused.
+// name it settle nothing, and data that names another contradicts them.
 func TestOnlyPositiveEvidenceIsGone(t *testing.T) {
 	absent := "8f0e6c0a-0d7e-4b8e-9c1e-6b8b6f0a1d2e"
 	for _, c := range []struct {
@@ -494,15 +490,6 @@ func TestOnlyPositiveEvidenceIsGone(t *testing.T) {
 			}
 			if c.ends != "gone" && s.exit() != 1 {
 				t.Fatalf("%s: the driver ends with 1", c.name)
-			}
-			if c.there {
-				return
-			}
-			r := startDriverWith(t, antigravity, s.home)
-			r.expect("hello")
-			r.send(map[string]any{"t": "forget", "id": "obx_1", "session": absent})
-			if e := r.next(); (e["t"] == "forgot") != (c.ends == "gone") {
-				t.Fatalf("%s: a removal reads it as a start does: %v", c.name, e)
 			}
 		})
 	}
@@ -1076,10 +1063,6 @@ func TestOnlyTheSignedOutCodeReadsSignedOut(t *testing.T) {
 		if e := s.expect("refused"); e["account"] != "signed_out" || e["why"] != nil {
 			t.Fatalf("a listing is refused as signed out: %v", e)
 		}
-		s.send(map[string]any{"t": "forget", "id": "obx_1", "session": brainwire.NewUUID()})
-		if e := s.expect("refused"); e["account"] != "signed_out" || e["why"] != nil {
-			t.Fatalf("a removal is refused as signed out: %v", e)
-		}
 	})
 	t.Run("another failure", func(t *testing.T) {
 		t.Setenv("FAKE_NEW_FAIL", "1")
@@ -1090,109 +1073,6 @@ func TestOnlyTheSignedOutCodeReadsSignedOut(t *testing.T) {
 			t.Fatalf("another failure ends the driver and says nothing of the account: %d %s", status, s.output())
 		}
 	})
-}
-
-// Antigravity's removal is its own command (agyRemoval), given the session's
-// full id, proved by a new server's word that there is no such session:
-// the session goes and another stays, one already absent is forgotten, and
-// the one that runs is not asked for. Nothing that could be a flag or the
-// start of another's id is ever handed to the command.
-func TestAntigravitysForgetIsItsOwnCommandProvedByItsServer(t *testing.T) {
-	s := startDriver(t)
-	first := startFresh(s, map[string]any{})
-	s.end()
-	o := startDriverWith(t, antigravity, s.home)
-	second := startFresh(o, map[string]any{})
-	forget := func(id, session string) map[string]any {
-		o.send(map[string]any{"t": "forget", "id": id, "session": session})
-		return o.next()
-	}
-	if e := forget("obx_1", second); e["t"] != "refused" || e["why"] != nil {
-		t.Fatalf("the session running is not forgotten: %v", e)
-	}
-	for _, bad := range []string{"--yes", "--keep-recent=0", first[:8], "not-a-session"} {
-		if e := forget("obx_2", bad); e["t"] != "refused" || e["why"] != nil || len(fakeSessions(s.home)) != 2 {
-			t.Fatalf("%q reaches no command: %v", bad, e)
-		}
-	}
-	for range 2 {
-		if e := forget("obx_3", first); e["t"] != "forgot" || e["id"] != "obx_3" || e["session"] != first {
-			t.Fatalf("the session is forgotten, and again once absent: %v", e)
-		}
-		if kept := fakeSessions(s.home); len(kept) != 1 || kept[0][0] != second {
-			t.Fatalf("it alone is gone: %v", kept)
-		}
-	}
-	o.end()
-	// One neither listed nor plainly absent is not said to be forgotten.
-	for env, value := range map[string]string{"FAKE_LOAD_DATA": `{"sessionId":"another"}`, "FAKE_LISTING": "error"} {
-		t.Setenv(env, value)
-		c := startDriverWith(t, antigravity, s.home)
-		c.expect("hello")
-		c.send(map[string]any{"t": "forget", "id": "obx_4", "session": first})
-		if e := c.next(); e["t"] != "refused" || e["why"] != nil {
-			t.Fatalf("%s: its absence is not shown: %v", env, e)
-		}
-		c.end()
-		t.Setenv(env, "")
-	}
-}
-
-// A removal that did not happen is a plain refusal once the program shows
-// the session still there, one whose end is not known is uncertain, and an
-// Antigravity before 1.5.19 has none.
-func TestAnUnprovenForgetIsNeverForgot(t *testing.T) {
-	for _, c := range []struct {
-		clean, version string
-		why            any
-	}{{"skip", "1.5.26", nil}, {"fail", "1.5.26", nil}, {"hang", "1.5.26", "uncertain"}, {"", "1.5.18", "unsupported"}} {
-		t.Run(c.clean+c.version, func(t *testing.T) {
-			s := startDriver(t)
-			fakeKeep(s.home, [][2]string{{"8f0e6c0a-0d7e-4b8e-9c1e-6b8b6f0a1d2e", "/work"}})
-			t.Setenv("FAKE_CLEAN", c.clean)
-			t.Setenv("FAKE_VERSION", c.version)
-			s.end()
-			f := startDriverWith(t, antigravity, s.home, func(d *driver) {
-				// Only the removal that never ends waits its bound out.
-				if c.clean == "hang" {
-					d.answerWait = 5 * time.Second
-				}
-			})
-			f.expect("hello")
-			f.send(map[string]any{"t": "forget", "id": "obx_1", "session": "8f0e6c0a-0d7e-4b8e-9c1e-6b8b6f0a1d2e"})
-			if e := f.next(); e["t"] != "refused" || e["why"] != c.why || len(fakeSessions(s.home)) != 1 {
-				t.Fatalf("not forgotten: %v", e)
-			}
-		})
-	}
-}
-
-// A driver that ends while a command runs beside its loop ends that
-// command's program with it, and answers nothing.
-func TestAnEndEndsACommandUnderWay(t *testing.T) {
-	s := startDriver(t)
-	fakeKeep(s.home, [][2]string{{"8f0e6c0a-0d7e-4b8e-9c1e-6b8b6f0a1d2e", "/work"}})
-	t.Setenv("FAKE_CLEAN", "hang")
-	s.expect("hello")
-	s.send(map[string]any{"t": "forget", "id": "obx_1", "session": "8f0e6c0a-0d7e-4b8e-9c1e-6b8b6f0a1d2e"})
-	var pid int
-	for deadline := time.Now().Add(20 * time.Second); pid == 0; {
-		raw, _ := os.ReadFile(filepath.Join(s.home, "cleaning"))
-		if pid, _ = strconv.Atoi(string(raw)); pid != 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the removal never ran")
-		}
-		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll for the stand-in's own mark
-	}
-	began := time.Now()
-	if status := s.end(); status != 0 || time.Since(began) > 15*time.Second || strings.Contains(s.output(), "obx_1") {
-		t.Fatalf("the driver ends at once and answers nothing: %d after %s, %s", status, time.Since(began), s.output())
-	}
-	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("the command's process is gone with the driver: %v", err)
-	}
 }
 
 // A Stop while a prompt runs cancels it in ACP's way before the program is

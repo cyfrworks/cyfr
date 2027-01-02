@@ -154,11 +154,12 @@ func newUninstallScenario(t *testing.T) *uninstallScenario {
 
 	savedSelf, savedLink := selfExecutable, usrLocalLink
 	savedMachine := machine
-	savedOpen, savedTerminal, savedInput := openEngine, askTerminal, askInput
+	savedOpen := openEngine
+	keepTerminal(t)
 	t.Cleanup(func() {
 		selfExecutable, usrLocalLink = savedSelf, savedLink
 		machine = savedMachine
-		openEngine, askTerminal, askInput = savedOpen, savedTerminal, savedInput
+		openEngine = savedOpen
 	})
 	machine.installed = func(pkg string) bool { return !s.byRPM && slices.Contains(s.installed, pkg) }
 	machine.installedByRPM = func(pkg string) bool { return s.byRPM && slices.Contains(s.installed, pkg) }
@@ -196,7 +197,7 @@ func newUninstallScenario(t *testing.T) *uninstallScenario {
 		return nil
 	}
 	machine.forget = func() {}
-	askTerminal = func() bool { return false }
+	atTerminal(false)
 	return s
 }
 
@@ -621,6 +622,30 @@ func TestUninstallChecksTheAccountAndThePasswordFirst(t *testing.T) {
 		want := plan + "This machine will now ask for your password: the one you log in to it with.\n" + removed
 		if out != want || s.authenticated != 1 {
 			t.Errorf("sudo asked %d times; printed:\n%s\nwant:\n%s", s.authenticated, out, want)
+		}
+	})
+	// Where nothing may be asked no password is either, though sudo would find
+	// a terminal to ask at.
+	t.Run("nothing may be asked", func(t *testing.T) {
+		s := newUninstallScenario(t)
+		s.asks = true
+		t.Setenv("CYFR_NO_INTERACTIVE", "1")
+		before := listing(t, s.dir)
+		out, err := s.run(true)
+		if err == nil || err.Error() != "sudo needs your password, and --no-interactive or CYFR_NO_INTERACTIVE lets nothing be asked, so nothing was changed. Run `cyfr uninstall` without it" {
+			t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
+		}
+		if s.authenticated != 0 {
+			t.Errorf("sudo asked %d times", s.authenticated)
+		}
+		s.nothingRemoved(before)
+		// Nor by the command itself, whose login may have ended since that was looked at.
+		if args := asRoot([]string{"true"}).Args; args[1] != "-n" {
+			t.Errorf("sudo is run as %q", args)
+		}
+		t.Setenv("CYFR_NO_INTERACTIVE", "")
+		if args := asRoot([]string{"true"}).Args; slices.Contains(args, "-n") {
+			t.Errorf("with somebody there sudo is run as %q", args)
 		}
 	})
 	// With --yes, no terminal and sudo needing a password, nothing is
@@ -1237,7 +1262,7 @@ func TestUninstallWithNoCYFRAsksToo(t *testing.T) {
 	if _, err := runCommand(t, t.Context(), "uninstall"); err == nil || !strings.HasPrefix(err.Error(), "Nothing was removed: there is no terminal") {
 		t.Errorf("cyfr uninstall with nobody to ask answered %v", err)
 	}
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	askInput = strings.NewReader("no\n")
 	if out, err := runCommand(t, t.Context(), "uninstall"); err != nil || !strings.HasSuffix(out, "Nothing was removed.\n") {
 		t.Errorf("cyfr uninstall declined answered %v\n%s", err, out)

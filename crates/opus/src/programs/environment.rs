@@ -315,8 +315,6 @@ impl Opus {
         };
         let sync = Sync {
             of: owner.clone(),
-            // The machine's own bound is the one there is.
-            athanor_memory_bytes: None,
             lease_ms: LEASE_MS,
             // The home ends what nobody uses, by how it is used.
             idle_ms: MAX_IDLE_MS,

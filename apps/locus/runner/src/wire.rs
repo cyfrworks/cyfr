@@ -4,9 +4,9 @@
 //! A guest's JSON and CYFR's, as the runner carries them between the two, and
 //! a guest's URL. Every codec that is not a guest's document is Prima's.
 //!
-//! A host call's body is `{"v": 5, "op": <callback>, "args": {...}}`, its
-//! members in that order. An answer is `{"v": 5, "ok": value}` and
-//! nothing else, or `{"v": 5, "error": <name>, ...}` with a string name
+//! A host call's body is `{"v": 6, "op": <callback>, "args": {...}}`, its
+//! members in that order. An answer is `{"v": 6, "ok": value}` and
+//! nothing else, or `{"v": 6, "error": <name>, ...}` with a string name
 //! and no `ok`; anything else, at another version included, is no answer
 //! (`read_answer`). `contracts/vectors/host_api.json` holds both.
 //!
@@ -555,9 +555,9 @@ pub fn embedded_len(text: &str) -> usize {
 /// the answer carries, the refusal's name included.
 #[derive(PartialEq)]
 pub enum Answer {
-    /// `{"v": 5, "ok": value}`.
+    /// `{"v": 6, "ok": value}`.
     Ok(Json),
-    /// `{"v": 5, "error": name, ...}`: the refusal and its other members.
+    /// `{"v": 6, "error": name, ...}`: the refusal and its other members.
     Error {
         name: Zeroizing<String>,
         fields: Json,

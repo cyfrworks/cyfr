@@ -26,12 +26,13 @@ const STREAM_FIELDS: [&str; 1] = ["lane"];
 
 /// Those an operation alone has: what it does, what it takes and what is
 /// kept of it. Each is with what a catalog that leaves it out means.
-fn operation_fields() -> [(&'static str, Value); 8] {
+fn operation_fields() -> [(&'static str, Value); 9] {
     [
         ("door", json!("sync")),
         ("turn_card", Value::Null),
         ("fresh", Value::Null),
         ("reduces_authority", json!(false)),
+        ("gives_room", json!(false)),
         ("effect", Value::Null),
         ("replay", Value::Null),
         ("recorded", json!(true)),

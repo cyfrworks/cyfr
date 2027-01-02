@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a program is asked once, with no turn: which models it has, how it
-//! stands, to update itself, and to forget a session of its own. Each is a
-//! process of its own beside whatever else runs of it.
+//! stands, and to update itself. Each is a process of its own beside whatever
+//! else runs of it.
 //!
 //! The first two run the program for some seconds as any session of it does, and ask no
 //! model, so their person may ask them at any time. What holds them back is that one process answers all who ask a program the
@@ -27,7 +27,7 @@ use super::{
 };
 use crate::core::session::Over;
 use crate::locus::backends::client::Undone;
-use crate::locus::brain::command::{Command, Forget, Query};
+use crate::locus::brain::command::{Command, Query};
 use crate::locus::brain::event::{Event, Updated};
 use crate::locus::brain::session::{Exchange, Told};
 use crate::locus::brain::value::Id;
@@ -78,7 +78,7 @@ fn unanswered(program: String, refused: BrainRefused) -> Unanswered {
                 UnansweredWhy::Failed
             }
         },
-        BrainNo::Unsupported | BrainNo::Uncertain | BrainNo::Skipped => UnansweredWhy::Failed,
+        BrainNo::Unsupported | BrainNo::Uncertain => UnansweredWhy::Failed,
     };
     Unanswered {
         program,
@@ -416,7 +416,7 @@ impl Programs<'_> {
                 Some(BrainProgram::Missing | BrainProgram::Blocked | BrainProgram::Unknown)
                 | None => None,
             },
-            BrainNo::Unsupported | BrainNo::Uncertain | BrainNo::Skipped => None,
+            BrainNo::Unsupported | BrainNo::Uncertain => None,
         };
         let why = match refused.how {
             BrainNo::Uncertain => return Err(NOT_KNOWN),
@@ -424,7 +424,7 @@ impl Programs<'_> {
             BrainNo::NotDone {
                 signed_out: true, ..
             } => ProgramInstallNotDoneWhy::SignedOut,
-            BrainNo::NotDone { .. } | BrainNo::Skipped => ProgramInstallNotDoneWhy::Failed,
+            BrainNo::NotDone { .. } => ProgramInstallNotDoneWhy::Failed,
         };
         Ok(ProgramInstallAnswer::NotDone {
             program,
@@ -457,27 +457,6 @@ impl Programs<'_> {
         }))
     }
 
-    /// Has the program remove `session`, one of its own, by its own
-    /// documented way. A brain that rests on it is ended first. One of class
-    /// `uncertain` may have been done.
-    pub async fn forgets(
-        &self,
-        by: &ProgramUser,
-        name: &str,
-        session: &str,
-    ) -> Result<BrainAnswer<()>, Refusal> {
-        let server = self.opus.thinks(name, &by.enter).await?.server;
-        let rests = &self.opus.held.rests;
-        rests.clears(self.opus, &server, session).await;
-        let session = words::id(session).ok_or(UNFIT)?;
-        let forget = |id| Command::Forget(Forget { id, session });
-        let until = Instant::now() + Duration::from_millis(BEYOND_MS);
-        let said = self.does(by, name, Does::Ask, forget, until).await?;
-        answered(answer(said, |event| {
-            matches!(event, Event::Forgot(_)).then_some(())
-        }))
-    }
-
     /// The program `server` is another one now: how the last one ended is not
     /// held against it.
     async fn is_repaired(&self, enter: &Enter, server: &str) -> Result<(), Refusal> {
@@ -507,7 +486,7 @@ impl Programs<'_> {
         until: Instant,
     ) -> Result<Event, Refusal> {
         let mut command = command(first()?);
-        let changes = matches!(command, Command::Update(_) | Command::Forget(_));
+        let changes = matches!(command, Command::Update(_));
         let server = self.opus.thinks(name, &by.enter).await?.server;
         let wants = || Wants {
             program: name.to_owned(),

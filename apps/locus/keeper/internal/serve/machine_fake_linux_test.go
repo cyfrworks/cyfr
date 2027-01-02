@@ -625,7 +625,7 @@ func (f *fakeVM) ended() bool {
 func ceilingOf(k *vmKeeper) uint64 {
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
-	return uint64(k.s.machineCeiling(nil)) << 20
+	return uint64(k.s.machineCeiling()) << 20
 }
 
 // fakeGuest is every VM's guest keeper of one test.
@@ -824,8 +824,6 @@ func (g *fakeGuest) own(req map[string]any) []any {
 		return []any{protocol.NewExited(spawnID, &code, nil, nil), protocol.NewReleased(spawnID)}
 	case protocol.TypeHomeMeasure:
 		return []any{protocol.NewHomeMeasured(id, 12345)}
-	case protocol.TypeHomeReset:
-		return []any{protocol.NewHomeMade(id, 40001)}
 	case protocol.TypeHomeRetire:
 		return []any{protocol.NewHomeRetired(id)}
 	case protocol.TypeMeasure:
@@ -879,8 +877,6 @@ type vmKeeper struct {
 	ln      net.Listener
 	// roleEnds are the role's halves of each session's streams, accepted.
 	roleEnds chan net.Conn
-	// most, where set, is the operator's ceiling on each person's sessions.
-	most uint64
 }
 
 func newVMKeeper(t *testing.T) *vmKeeper {
@@ -1130,9 +1126,6 @@ func (k *vmKeeper) expectEach(t *testing.T, types ...string) map[string]map[stri
 func (k *vmKeeper) place(t *testing.T, id, athanor string) {
 	t.Helper()
 	req := &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: id, Kind: "program", Athanor: athanor, Subject: "mcp_" + id}
-	if k.most > 0 {
-		req.AthanorMax = &k.most
-	}
 	k.s.handle(k.c, req)
 	if m := k.next(t); m["type"] != "placed" || m["id"] != id {
 		t.Fatalf("the place answered %v", m)

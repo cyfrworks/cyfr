@@ -183,12 +183,14 @@ which hold nothing of the container's /probe mount.
   VM to end, and its guest writes the person's disk first: a file a
   session wrote without syncing it, just before the stop, is whole on the
   person's next VM.
-- Folders: with the person's VM ended, a reset of one of their homes boots
-  their VM for it, which the keeper's log says is for a folder's reset,
-  and answers the home empty; a retirement of another home then needs no
-  boot of its own, answers it absent and takes it out of the disk's
-  record, which still holds the first; the next session in the reset home
-  joins the VM the reset booted and finds the home empty under its uid.
+- A private host the operator named is reached from a person's VM, by a
+  program held to its hosts as by one that is not, and another private
+  address is refused there.
+- Folders: with the person's VM ended, a retirement of one of their homes
+  boots their VM for it, which the keeper's log says is for a folder's
+  retirement, and takes it out of the disk's record; that of another then
+  needs no boot of its own; the next session in the third joins the VM the
+  retirement booted and finds what its home had under its uid.
 - Measurements, printed. In a pool of 2,560 MiB: the memory the guest boots
   with and its processors as the keeper configured the VMM, the VMM's resident memory
   and its group's memory after a person's first boot and after an idle
@@ -472,9 +474,10 @@ CHARGE_SLACK = 16 * MIB
 WALL_SAID = "each person's work runs in a separate small computer on this machine"
 SPACES_SAID = "each person's work runs in its own space on this machine: the container was given no /dev/kvm"
 NO_VM_SAID = "is on a disk image, which runs only in its person's VM, and this machine runs none"
-# Every boot of a person's VM, whatever it is for, and one for a folder's reset.
+# Every boot of a person's VM, whatever it is for, and one for a folder's
+# retirement.
 BOOTED_SAID = ", its VMM pid"
-RESET_BOOT_SAID = "booted for a folder's reset, its VMM pid"
+RETIREMENT_BOOT_SAID = "booted for a folder's retirement, its VMM pid"
 GIVE_WAY_SAID = "a person's VM ends: it held no session, and other work needs its room"
 STOP_ENDS_SAID = "a person's VM ends: the keeper ends"
 STOPPED_SAID = "[cyfr-locus] info: stopped"
@@ -895,6 +898,35 @@ def routes_and_names(image):
                "another person's session finds nothing of the person's disk, image or homes", apart)
         print(f"another person's session lists under the kept root: {apart['stdout'].splitlines()[:-3]}", flush=True)
     finally:
+        stack.down()
+
+
+def private_host_from_vm(image):
+    """A private host the operator named is reached from a person's VM, by a program that names hosts as by one that
+    names none, and another private address is refused there as anywhere."""
+    stack = wall_stack("private", image)
+    person = owner_of("vm-private")
+    listener, network = f"{stack.project}-private", f"{stack.project}-private-net"
+    try:
+        # One listener, published at two addresses of this machine's own, each the gateway of a network that no part
+        # of the stack is on.
+        run("docker", "network", "create", network)
+        named, other = (run("docker", "network", "inspect", of, "--format", "{{(index .IPAM.Config 0).Gateway}}").stdout.strip()
+                        for of in ("bridge", network))
+        run("docker", "run", "--detach", "--name", listener, "-p", f"{named}::8099", "-p", f"{other}::8099",
+            "--entrypoint", "node", image, "-e", "require('net').createServer((s) => s.end()).listen(8099, '0.0.0.0')")
+        at = {address: next(line for line in run("docker", "port", listener, "8099/tcp").stdout.split() if line.startswith(f"{address}:"))
+              for address in (named, other)}
+        stack.private_hosts = named
+        up_wall(stack)
+        c = synced(stack, [(person, [vm_probe(), vm_probe("npm", hosts=[NPM])])])
+        for program, row in (("probe", row_of(person)), ("npm", NPM_ROW)):
+            codes = probes(c, person, CONNECT_PROBE, list(at.values()), "k", row, program)
+            expect(codes.get(at[named]) == "connected", f"the {program} session reaches the private host that was named", codes)
+            expect(codes.get(at[other]) in REFUSED, "and is refused the one that was not", codes)
+    finally:
+        run("docker", "rm", "--force", listener, check=False)
+        run("docker", "network", "rm", network, check=False)
         stack.down()
 
 
@@ -2098,8 +2130,8 @@ def vmm_killed(image):
         # the role spells an exit with no status.
         expect(program["error"] == "exited code=null signal=SIGKILL" and program["restarts"] == 2
                and program["sessions"] == 0 and program["status"] == "idle",
-               "the program's status names the sessions' end by SIGKILL, counts both, and runs no session, no key "
-               "failed", program)
+               "the program's status names the sessions' end by SIGKILL, counts both, and runs no session",
+               program)
         again = boot_id(c, owner, "c")
         expect(again != first and container_boot(stack) != again,
                "the person's next session boots a new VM", [first, again])
@@ -2108,17 +2140,17 @@ def vmm_killed(image):
 
 
 def folders_in_vm(image):
-    """A folder's reset with no VM of its person's running boots their VM for it, which the keeper's log names as
-    such, and leaves the home empty under its uid for the next session, which joins that VM; a retirement then needs
-    no boot of its own, and takes the home out of the disk's record, which still holds the other."""
+    """A folder's retirement with no VM of its person's running boots their VM for it, which the keeper's log names as
+    such, and takes the home out of the disk's record, which still holds the others; a second needs no boot of its own,
+    and a session of what is left joins that VM and finds what it had."""
     stack = wall_stack("folders", image)
     owner = owner_of("vm-folders")
-    reset_row, retired_row = row_of(owner), row_of(owner) + "-retired"
+    first_row, retired_row, kept_row = row_of(owner), row_of(owner) + "-retired", row_of(owner) + "-kept"
     try:
         up_wall(stack)
         c = synced(stack, [(owner, [vm_probe()])])
-        for key, row in (("a", reset_row), ("b", retired_row)):
-            wrote = sh(c, owner, f'echo {key} > "$HOME/marker" && cat "$HOME/marker"', key, row)
+        for key, row in (("a", first_row), ("b", retired_row), ("c", kept_row)):
+            wrote = sh(c, owner, f'echo {key} > "$HOME/marker" && sync && cat "$HOME/marker"', key, row)
             expect(wrote["status"] == 0 and wrote["stdout"].strip() == key, f"a session writes into the home {row}",
                    wrote)
         uid = disk_record(stack, owner)["uid"]
@@ -2129,26 +2161,24 @@ def folders_in_vm(image):
         eventually(lambda: stack.logs().count(RELEASED_SAID) > released and not vmms(stack) and group_gone(stack, uid),
                    "the VM to be released, its VMM and its group gone")
 
-        said = stack.logs().count(RESET_BOOT_SAID)
-        status, reset, _ = c.home(owner["athanor"], reset_row, "reset")
-        expect((status, reset) == (200, {"version": VERSION, "home_id": reset_row, "state": "empty"}),
-               "a folder's reset with no VM running answers the home empty", reset)
+        said = stack.logs().count(RETIREMENT_BOOT_SAID)
+        status, retired, _ = c.retire_home(owner["athanor"], first_row)
+        expect((status, retired) == (200, {"version": VERSION, "home_id": first_row}),
+               "a folder's retirement with no VM running answers the home", retired)
         booted = vmms(stack)
-        expect(stack.logs().count(RESET_BOOT_SAID) == said + 1 and len(booted) == 1,
-               "the reset booted the person's VM, and the keeper's log says it was for a folder's reset", booted)
+        expect(stack.logs().count(RETIREMENT_BOOT_SAID) == said + 1 and len(booted) == 1,
+               "it booted the person's VM, and the keeper's log says it was for a folder's retirement", booted)
 
-        status, retired, _ = c.home(owner["athanor"], retired_row, "retire")
-        expect((status, retired) == (200, {"version": VERSION, "home_id": retired_row, "state": "absent"}),
-               "a folder's retirement answers the home absent", retired)
-        expect(vmms(stack) == booted, "the retirement needed no boot of its own", vmms(stack))
+        status, retired, _ = c.retire_home(owner["athanor"], retired_row)
+        expect((status, retired) == (200, {"version": VERSION, "home_id": retired_row}),
+               "a second folder's retirement answers the home", retired)
+        expect(vmms(stack) == booted, "the second needed no boot of its own", vmms(stack))
         homes = disk_record(stack, owner)["homes"]
-        expect(retired_row not in homes and reset_row in homes,
-               "the retired home is out of the disk's record, the reset one in it", homes)
+        expect(homes == [kept_row], "the retired homes are out of the disk's record, and the third is in it", homes)
 
-        after = sh(c, owner, 'id -u && ls -A "$HOME" && cat /proc/sys/kernel/random/boot_id', "c", reset_row)
-        lines = after["stdout"].split()
-        expect(after["status"] == 0 and lines[0] == str(uid) and "marker" not in lines and vmms(stack) == booted,
-               "the next session finds the reset home empty under its uid, in the VM the reset booted", after)
+        after = sh(c, owner, 'id -u && cat "$HOME/marker"', "d", kept_row)
+        expect(after["status"] == 0 and after["stdout"].split() == [str(uid), "c"] and vmms(stack) == booted,
+               "the next session finds what its home had under its uid, in the VM the retirement booted", after)
     finally:
         stack.down()
 
@@ -2680,7 +2710,7 @@ def machine_boots(image):
 
 # Every case, in order: a machine's boot, and then a person's sessions in their VM. suites.yml's job backends-machine
 # has each in one of its legs (tests/ci-guards-test.sh holds it).
-CASES = (machine_boots, disk_and_boot, boot_identity, routes_and_names, shared_in_vm, packs_in_vm, scratch_in_vm, ledger_one_vm,
+CASES = (machine_boots, disk_and_boot, boot_identity, routes_and_names, private_host_from_vm, shared_in_vm, packs_in_vm, scratch_in_vm, ledger_one_vm,
          ledger_pressure, cache_given_back, memory_follows_need, quiet_vm_gives_back, sleeps_and_wakes, sleeps_for_anothers_room,
          ends_with_its_homes_secret, two_homes_in_vm, unencrypted_saves_nothing,
          two_write_at_once, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start,

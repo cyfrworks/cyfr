@@ -319,7 +319,8 @@ async fn what_takes_long_to_say_is_used_again_too() {
         assert!(whole.starts_with(&shown));
         let left = whole.chars().count() - shown.chars().count();
         assert_eq!(left == 0, is_whole);
-        let rest = (left > 0).then(|| format!("{left} more characters, not shown here"));
+        let left = prima::words::counted(left as u64, "more character");
+        let rest = (!is_whole).then(|| format!("{left}, not shown here"));
         assert_eq!(of_label(&says, more), Vec::from_iter(rest.as_deref()));
         signs(&home.sanctum, &browser, card).await;
         uses_again(&home, &browser, id, Some(card)).await.unwrap();

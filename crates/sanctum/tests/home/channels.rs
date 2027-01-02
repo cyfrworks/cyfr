@@ -4,6 +4,7 @@
 //! A chat of each platform: what it is paired with, and what its platform
 //! posts to a home.
 
+use std::collections::HashMap;
 use std::net::IpAddr;
 
 use prima::chat::{Base, Credential, Need};
@@ -680,9 +681,8 @@ async fn a_name_that_reads_like_a_credentials_id_is_shown_as_it_was_written() {
     assert_eq!(facts(card).await, [("Name".to_owned(), BOT.to_owned())]);
     let card = asked(home.put(&me, raw(a_key(BOT, "api_key", KEY, 1))).await);
     let shown = facts(card).await;
-    for (label, says) in [("Name", BOT.to_owned()), ("On", format!("“{BOT}” ({KEY})"))] {
-        assert!(shown.contains(&(label.to_owned(), says)), "{shown:?}");
-    }
+    let named = ("Name".to_owned(), BOT.to_owned());
+    assert!(shown.contains(&named), "{shown:?}");
 }
 
 /// Slack is connected to with one token and spoken to with another. A chat
@@ -930,6 +930,25 @@ async fn an_address_is_a_chats_by_its_own_token_alone() {
     home.clock.advance_ms(10 * MINUTE_MS);
     let is = home.is_address_of(late.channel, whatsapp, &token).await;
     assert_eq!(is, not_so());
+}
+
+/// On a disk that is nearly full a bridge is told all the same which chats it
+/// carries, and a code whose time is up ends.
+#[tokio::test]
+async fn a_depleted_home_still_says_which_chats_there_are() {
+    let home = home();
+    let me = home.with_every_token().await;
+    let kept = home.asks_to_pair(&me, Platform::Telegram).await;
+    let paired = home.redeems_in(&written("1"), &kept.code).await;
+    assert_eq!(paired.unwrap().channel, kept.channel);
+    let late = home.asks_to_pair(&me, Platform::WhatsApp).await;
+    home.depletes();
+    let both: HashMap<_, _> = home.carried().await.into_iter().collect();
+    assert_eq!(both, [(kept.channel, true), (late.channel, false)].into());
+    home.clock.advance_ms(10 * MINUTE_MS);
+    assert_eq!(home.carried().await, [(kept.channel, true)]);
+    let ended = home.sanctum.channels().ended(vec![late.channel]).await;
+    assert_eq!(ended.unwrap(), [late.channel]);
 }
 
 /// Whoever asks with a wrong token too often is refused before the right one

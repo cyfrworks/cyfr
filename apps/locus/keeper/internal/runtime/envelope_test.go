@@ -32,7 +32,7 @@ func TestACallsBodyIsReadAsFarAsItsEnvelope(t *testing.T) {
 		"an event of many":   {"push_deltas", `{"deltas":[{"event":"a"` + strings.Repeat(`,"b":0`, 50) + `}]}`, "malformed_call"},
 		"another op's frame": {"take_rate", `{}`, "malformed_call"},
 	} {
-		plain := []byte(`{"v":5,"op":"` + c.op + `","args":` + c.args + `}`)
+		plain := []byte(`{"v":6,"op":"` + c.op + `","args":` + c.args + `}`)
 		sealed, err := workerauth.SealCall(keys.Seal, workerauth.Body, macenvelope.Message(fields), plain)
 		if err != nil {
 			t.Fatal(err)

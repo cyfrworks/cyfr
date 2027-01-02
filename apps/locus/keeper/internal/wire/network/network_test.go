@@ -8,8 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
@@ -82,50 +82,29 @@ func unhex(t *testing.T, s string) string {
 	return string(b)
 }
 
-// A host and its patterns are compared byte for byte where they are no
-// UTF-8, as Elixir compares them: an invalid byte is kept, never read as
-// U+FFFD (the review's 96 cases among them).
-func TestEveryHostOfBytesMatchesAsPrimaMatchesIt(t *testing.T) {
-	marked := 0
-	defer func() {
-		if marked == 0 {
-			t.Error("no host is marked as Go's refusal")
-		}
-	}()
+// A host and its patterns of bytes match as the vectors say: an invalid byte
+// is never read as U+FFFD, and a host or a pattern that holds one matches
+// nothing.
+func TestEveryHostOfBytesMatchesAsTheVectorsSay(t *testing.T) {
 	for _, raw := range wiretest.Cases(t, host(t).DomainBytes, 100) {
 		var c struct {
 			Host     string   `json:"host_hex"`
 			Patterns []string `json:"patterns_hex"`
 			Allowed  bool     `json:"allowed"`
-			// Go is Go's own answer where it fails closed on bytes that
-			// are no UTF-8 and Elixir matches them.
-			Go *struct {
-				Allowed bool `json:"allowed"`
-			} `json:"go"`
 		}
 		wiretest.Decode(t, raw, &c, []string{"host_hex", "patterns_hex", "allowed"})
 		host, patterns := unhex(t, c.Host), make([]string, len(c.Patterns))
-		valid := utf8.ValidString(host)
 		for i, p := range c.Patterns {
 			patterns[i] = unhex(t, p)
-			valid = valid && utf8.ValidString(patterns[i])
 		}
-		want := c.Allowed
-		if c.Go != nil {
-			marked++
-			if !c.Allowed || c.Go.Allowed || valid {
-				t.Fatalf("%s against %v: a go marker is Go's refusal of bytes that are no UTF-8, which Elixir matches", c.Host, c.Patterns)
-			}
-			want = false
-		}
-		if got := DomainAllowed(host, patterns); got != want {
+		if got := DomainAllowed(host, patterns); got != c.Allowed {
 			t.Errorf("%s against %v: %v", c.Host, c.Patterns, got)
 		}
 	}
 }
 
-// Every URL reads as Prima.Network.parse_url/1 reads it, every part of
-// it, the scheme's default port where it names none, or is refused.
+// Every URL reads as the vectors say, every part of it, the scheme's default
+// port where it names none, or is refused.
 func TestEveryURLReadsWholeAsPrimaReadsIt(t *testing.T) {
 	for _, raw := range wiretest.Cases(t, host(t).Urls, 30) {
 		var c struct {
@@ -211,7 +190,7 @@ func TestEveryHostHeaderIsWrittenAsPrimaWritesIt(t *testing.T) {
 		if c.Port != nil {
 			port = string(*c.Port)
 		}
-		if got := HostHeader(c.Scheme, c.Host, port); got != c.Header {
+		if got := HostPort(c.Scheme, c.Host, port); got != c.Header {
 			t.Errorf("%s %s %v: %q, want %q", c.Scheme, c.Host, port, got, c.Header)
 		}
 	}
@@ -245,8 +224,8 @@ func TestEveryAttachedRequestIsWrittenAsPrimaWritesIt(t *testing.T) {
 	}
 }
 
-// A relay frame's methods are Prima.Destination's, as runner_relay.json
-// holds them, and each call answers a list of its own.
+// A relay frame's methods are a destination's, as runner_relay.json holds
+// them, and each call answers a list of its own.
 func TestTheMethodsAreTheRelaysAndADestinations(t *testing.T) {
 	methods := relayVectors(t).Methods
 	if len(methods) == 0 || !reflect.DeepEqual(methods, Methods()) {
@@ -258,13 +237,41 @@ func TestTheMethodsAreTheRelaysAndADestinations(t *testing.T) {
 	}
 }
 
-// ParseURI reads an empty authority, a scheme's default port and a port
-// past its bound as URI.parse/1 does (Elixir 1.20.5's answers, written
-// here): an empty authority's host is empty, an authority of userinfo
-// alone has none, a known scheme's port is its default where the text
-// names none, and a port of more than six digits once its leading zeros
-// are dropped, or past 65535, is none, with no default in its place.
-func TestParseURIReadsAnEmptyAuthorityAndADefaultPortAsURIParseDoes(t *testing.T) {
+// A request's URL and its Host header name one place, and the URL reads back to
+// the port it was written with: a scheme's own port is in neither, any other in
+// both, and an IPv6 address is in brackets in both.
+func TestARequestsURLAndItsHostHeaderNameOnePlace(t *testing.T) {
+	query := "q=1"
+	for _, c := range []struct{ scheme, host, port, want string }{
+		{"https", "api.example.test", "443", "api.example.test"},
+		{"http", "api.example.test", "80", "api.example.test"},
+		{"https", "api.example.test", "80", "api.example.test:80"},
+		{"http", "api.example.test", "443", "api.example.test:443"},
+		{"https", "api.example.test", "8443", "api.example.test:8443"},
+		{"https", "2001:db8::20", "443", "[2001:db8::20]"},
+		{"http", "2001:db8::20", "80", "[2001:db8::20]"},
+		{"https", "[2001:db8::20]", "8443", "[2001:db8::20]:8443"},
+	} {
+		url, header := URL(c.scheme, c.host, c.port, "/x", &query), HostPort(c.scheme, c.host, c.port)
+		if header != c.want || url != c.scheme+"://"+c.want+"/x?q=1" {
+			t.Errorf("%s %s %s: the URL %s, the Host %s", c.scheme, c.host, c.port, url, header)
+		}
+		read, ok := ParseURL(url)
+		if !ok || *read.Port != c.port || *read.Host != strings.Trim(c.host, "[]") || *read.Query != query {
+			t.Errorf("%s reads as %s", url, show(read))
+		}
+	}
+	if url := URL("http", "x", "80", "/", nil); url != "http://x/" {
+		t.Errorf("a URL without a query: %s", url)
+	}
+}
+
+// ParseURI reads an empty authority, a scheme's default port and a port past
+// its bound: an empty authority's host is empty, an authority of userinfo
+// alone has none, a known scheme's port is its default where the text names
+// none, and a port of more than six digits once its leading zeros are dropped,
+// or past 65535, is none, with no default in its place.
+func TestParseURIReadsAnEmptyAuthorityAndADefaultPort(t *testing.T) {
 	text := func(s string) *string { return &s }
 	for _, c := range []struct {
 		in         string
@@ -277,7 +284,7 @@ func TestParseURIReadsAnEmptyAuthorityAndADefaultPortAsURIParseDoes(t *testing.T
 		{"https://u@", nil, text("443"), ""},
 		{"http:foo", nil, text("80"), "foo"},
 		{"foo://x", text("x"), nil, ""},
-		{"ws://x", text("x"), text("80"), ""},
+		{"ws://x", text("x"), nil, ""},
 		{"https://x:12ab", text("x"), text("12"), ""},
 		{"https://x:65535", text("x"), text("65535"), ""},
 		{"https://x:0000000000065535", text("x"), text("65535"), ""},

@@ -65,7 +65,7 @@ impl Runs {
 }
 pub struct Webhooks;
 impl Webhooks {
-    pub async fn receive(&self, slug: &Slug, raw_body: Bytes, signature: Presented, delivery: DeliveryId)
+    pub async fn receive(&self, slug: &str, body: Vec<u8>, headers: Vec<(String, String)>)
         -> Result<Received, Refusal>;          // Received::New | Received::Already
 }
 pub struct Files;      // the tree, and offers: offer, accept, decline, withdraw (§4.13)
@@ -81,7 +81,7 @@ pub struct Schedules;  pub struct Feeds;  pub struct ToolServers;  pub struct Pr
 
 Any driver that spawns a background task accepts `&dyn prima::task::Tasks`; nothing in Opus names `cyfrd`'s `Scope`.
 
-Opus owns eight operation families, one file each in `contracts/catalog/` ([contracts.md](contracts.md) §2): `run.yaml` (start, stop, get, list, events), `schedule.yaml`, `webhook.yaml`, `feed.yaml`, `program.yaml`, `toolserver.yaml`, `file.yaml` (list, read, look, write, move, delete, offer, offers, accept, decline, withdraw), and `usage.yaml`. All eight set `cli: true`, which gives the command line their operations on the `external` plane. `file.look` is on the `turn` plane alone, so no command offers it. The `build` family belongs to Compendium; Opus only executes its build orders (§4.12).
+Opus owns eight operation families, one file each in `contracts/catalog/` ([contracts.md](contracts.md) §2): `run.yaml` (start, stop, get, list, events), `schedule.yaml`, `webhook.yaml`, `feed.yaml`, `program.yaml`, `toolserver.yaml`, `file.yaml` (list, read, look, write, move, delete, offer, offers, accept, decline, withdraw), and `usage.yaml`. `file.look` is on the `turn` plane alone. The `build` family belongs to Compendium; Opus only executes its build orders (§4.12).
 
 ### 3.2 Ports
 
@@ -104,27 +104,39 @@ Opus registers its tables with `arca::domain!` under the `opus_` prefix, with mi
 | Table | Holds |
 |---|---|
 | `opus_runs` | Entry version, manifest and artifact digests, what its person had changed of the defaults, function, origin, principal, `started_by`, parent, root, state (including any card it waits on), `read_scopes`, the thread of the turn it came of or else the first 4 KiB of its input, outcome |
-| `opus_attempts` | `(run, generation)`, member, state, credential-holder flag, uncertain posts |
+| `opus_attempts` | `(run, generation)`, member, state, credential-holder flag |
+| `opus_uncertain` | A post of a run that asks somebody else, written down before it is sent. One whose answer came is `known`; of any other nobody knows what came of it |
+| `opus_live` (`Home`) | The attempt each run has open, or that ended of late, by the run alone: whose it is, by which standing and opening, its claim, lease, and deadline, and what its close was answered |
 | `opus_trees` (`Home`) | Every run tree by its root's ID: whose it is, how many bytes of events it has stored, how far the sweep is with it, and when it looks at it next |
 | `opus_kept` | One row for each run tree that is over: the bytes kept of it, charged to its athanor, and how many of them give way |
 | `opus_run_events` | `(run, seq)`: the run's masked, bounded event stream |
 | `opus_lines`, `opus_pins`, `opus_rates`, `opus_holds` | What a run tree works with: guarded calls by number, address pins, rate windows, and budget holds. All of it is deleted once the tree's root has ended |
 | `opus_schedules`, `opus_fires` | A schedule, its `standing_id` and its `source_scopes`; unbroken spans of fired `due_at` timestamps so no time fires twice across clock steps |
+| `opus_schedule_occurrences` | The last times that schedules of the athanor came due, with the run each started or why it started none |
+| `opus_due` (`Home`) | When each schedule and feed is next due, by its standing alone, for whoever looks with nobody's rows entered |
 | `opus_webhooks`, `opus_deliveries` | A webhook and its `standing_id`; one unique row per `(webhook, delivery id)`, serving as the sole record of a delivery |
+| `opus_slugs` (`Home`) | Which webhook an address is of, for whoever sends to it |
 | `opus_armed` | The revision of its standing by which a schedule's or feed's next time, or that it has none, was last decided |
 | `opus_notes` | What a schedule or webhook bound to a thread said as it fired, where it goes, by which revision of its standing, and from what it was written (`source_scopes`), until `aqua.wake` takes it or that right is gone |
 | `opus_feeds` | A feed binding (grammar pinned by `feed.json`), its `standing_id` and its `source_scopes` |
+| `opus_feed_results` | The place of the last result that any feed of the athanor kept, so that none is given twice |
 | `opus_definitions` | The last revision given to a program, a tool server, a schedule, or a feed of the athanor |
-| `opus_tool_servers` | An external tool server connection, its tool-list digest, and its state |
+| `opus_tool_servers`, `opus_tools` | An external tool server connection, its tool-list digest, and its state; each tool as its server last declared it |
+| `opus_tool_asks` (`Home`) | When each server is asked again what it offers, for whoever asks with nobody's rows entered |
 | `opus_programs`, `opus_sessions` | Program definitions, with which of its accounts each may be signed in to (`account_no`); sessions with their generation, way, and kept folder ID |
+| `opus_attached` (`Home`) | The sessions that are open, or that the backends role is still to be told to end, by their own ID |
+| `opus_folders` (`Home`) | Every folder a program keeps, by its own ID. What the backends role has and this does not name is removed there |
 | `opus_unheard` | `(program, process key)` → session: the process that goes on with a thread's brain, until it is known to have been heard out (§4.10) |
 | `opus_disks` | Where the athanor's disk is, a node of the hosting group or the home's own Locus, and the disk's identity and last checkpoint as its Locus last signed for them (§4.16) |
 | `opus_disks_left` (`Home`) | The nodes that may have a folder or a disk which is nobody's any more, until each has none, with a revision that rises with each that is left there |
 | `opus_files` | `(athanor_id, path)` → blob, size, digest, revision, and `source_scopes`, which is what whoever wrote it had read, `name_scopes`, which is what its name was chosen from, and `folder_scopes`, which is what the name of each folder on its path was, one after the other: the person's file tree under `data/` |
+| `opus_file_trees` | Of an athanor's files as a whole: the last revision it gave, and the execution by which what its person accepted goes on while they are away |
+| `opus_file_sweeps` (`Home`) | The offers that are open and the acceptances that are not complete, with when each is due, for whoever sees to them with nobody's rows entered |
 | `opus_file_offers` (`Shared`) | `(shared_thread_id, offer)`: sender, recipient, name, size, original digest, snapshot blob, state, expiry, and `source_scopes`, which only its sender's queries find |
 | `opus_file_receipts` | In the recipient's athanor: custody blob, state, chosen and issued path, completer claim, and `source_scopes`, the thread it was offered in |
 | `opus_usage` (`Home`) | Memory usage aggregated by person, kind, program name, and day |
-| `opus_outbox_cursors`, `opus_parked` (`Home`) | Consumer cursors and parked records |
+| `opus_usage_athanors`, `opus_usage_reports` (`Home`) | The athanors the home has and whose each is, without which nothing is counted; how far the report of each role was read |
+| `opus_cursors`, `opus_parked` (`Home`) | Consumer cursors and parked records |
 
 ### 3.4 Events
 
@@ -194,7 +206,7 @@ attempt  assigned ─► attached ─► open ─► closed(complete | fail | ex
 
 ### 4.3 Budgets
 
-Five distinct budget concepts map to five separate Prima types with no implicit conversion between them:
+Five limits are told apart, and none stands for another. The capacity ceiling and the depth cap are types of Prima's ([prima.md](prima.md) §3.4):
 
 | Meaning | Set by |
 |---|---|
@@ -202,7 +214,7 @@ Five distinct budget concepts map to five separate Prima types with no implicit 
 | Platform ceiling: the maximum any manifest may request | The release |
 | Capacity ceiling: concurrent work allowed on this machine | The operator |
 | Depth cap: maximum nesting depth for `invoke` | The release |
-| Invocation budget: children, tool calls, 4,096 emits, four fetches, eight redirects, and one sleep | The root run |
+| Invocation budget: children, 4,096 emits, four fetches, eight redirects, and one sleep | The root run |
 
 Holds are accounted against the root run, so child runs spend from their root run's budget.
 
@@ -216,10 +228,10 @@ Every import in `wit/host.wit` arrives as a host call on an open attempt, over t
 | `http.send` with `connection` | `attached_fetch` | Same as above, then the attempt, the credential, and any share it was allowed by, read again in the transaction that records it as sent, then `Custody::send` | `Line`: credential at its address |
 | `storage.*` | `storage` | Manifest paths and actions (`replace` needs both `read` and `write`); bytes routed through Arca | `Line`: path and act (`replace` is a write) |
 | `secrets.get`, `secrets.token` | `secret_get`, `oauth_token` | Need or provider is declared and disclosable | `Line`: secret, per call |
-| `events.emit` | `push_deltas`, `report_events` | Payload size, emit budget, masking, and sequence numbering | None |
+| `events.emit` | `push_deltas` | Payload size, emit budget, masking, and sequence numbering | None |
 | `ask.ask` | `question_ask`, `question_wait` | Action is listed in the manifest's `asks` | `Ask`, always |
-| `invoke.run` | `admit_child`, `release_child` | Declared dependency, depth cap, and budget; spawns child as its own run. A child that names a credential is refused | The child's own |
-| `invoke.tool` | `tool_call` | Tool declared; admitted on the `run` plane | The tool's own |
+| `invoke.run` | `admit_child`, `release_child` | Declared dependency, depth cap, and budget; spawns child as its own run. A child that names a credential is refused | The child's own, asked by it through all that it was started by |
+| `invoke.tool` | `tool_call` | Refused, and the run's events say `tool_undeclared`: a manifest has no way to name an operation *(Not built yet)* | None |
 | `clock.sleep` | none | Enforced by the runner itself, one active sleep at a time | None |
 | lifecycle | `attach`, `renew`, `fetch_artifact`, `complete`, `fail`, `runner_exited`, `record_denial` | Fence and generation | None |
 
@@ -260,7 +272,7 @@ A scope is either an athanor or a shared thread. Each run tracks `read_scopes` a
 
 - Writing into a shared thread whose seated members cannot all read every scope in `read_scopes` requires explicit consent first via Sanctum's `Line` card naming both. Both the principal's own athanor and another shared thread with different members count as such scopes.
 - The check is re-evaluated at the point of effect: the write commits as the principal under a `SharedTx<'_, 'x>` with the `Cleared<'x>` produced by `sanctum::Flow::clear` in that exact transaction over the live seat set. A lost seat refuses the write. **Someone who joined since the prior answer widens the audience, requiring a fresh prompt; someone who left only narrows it, requiring none** ([sanctum.md](sanctum.md) §4.11).
-- The underlying rule is a single pure function, `prima::flow::wider`, which `Flow::clear` applies to runs and turns alike. A run starts with its person's athanor and with everything that whatever asks for it has read: a child run with its parent's `read_scopes`, and a run that a turn starts with its turn's. It starts with all that its entry was written from as well (`Runnable.sources`).
+- The underlying rule is a single pure function, `prima::flow::wider`, which `Flow::clear` applies to what a turn writes where others read. A run writes nothing there. A run starts with its person's athanor and with everything that whatever asks for it has read: a child run with its parent's `read_scopes`, and a run that a turn starts with its turn's. It starts with all that its entry was written from as well (`Runnable.sources`).
 
 ### 4.8 Schedules, webhooks, and feeds
 
@@ -268,7 +280,7 @@ Each trigger stores its own `standing_id` owned by its person (and no permission
 
 - **What is set says what it was written from.** A turn writes a title, a note, and what a reagent is given from all it has read, so `schedule.set` and `feed.set` keep the turn's `read_scopes` with them, in the same transaction, and nothing for what a person sets. What was there before stays among it whatever is said anew, and a turn that pauses one, or has it go on again, is among what that is from. Whoever is told of one, by a list, a change, a change that is asked for again, or a refusal, has read that, and whoever is told that a list goes on has read that of the next. A run it starts begins with it, and the note it says carries it into its thread. A webhook is a person's alone to set.
 - **Schedules.** `core::next_fire` is pure. Fires are tracked as unbroken `due_at` spans so no time fires twice across clock steps; a reagent target starts a run directly, while a thread target keeps its note in `opus_notes` as it is at that moment and emits `opus.schedule.fired`, so a later edit changes nothing of what was said (`Opus::take_note`). A due time and a note are of the revision of the standing they were made by (`opus_armed`, `opus_notes`): once that was suspended, the time is not claimed and the note not said, though the standing was given back before anybody looked. A due time that an older release left names none. It is not claimed as it is: the home arms it as it opens, at the very time it has, once `opus.standing` has heard all there is of that standing. Nobody has to set it again. A fire that an older release told, and that nobody had taken yet, has no words kept with it and is not said. Missed fires collapse to one; scheduled times fire even while an earlier run of the same schedule is still active. `cyfrd` reports the earliest `due_at` so a hosted home can be woken on time ([enterprise.md](enterprise.md)). A person has at most 128 schedules, webhooks, and feeds together, and every one that is saved counts, paused and finished ones too (`trigger_limit`): one is deleted to make room.
-- **Webhooks.** Opus alone owns delivery deduplication and receipt. Emissary reads the request body within its size bound and calls `Webhooks::receive` without keeping any delivery table. Opus verifies the MAC over the raw bytes through `sanctum::Custody` before opening a transaction, then runs one transaction containing `Standings::hold`, the `opus_deliveries` insert, and either the run start or `opus.webhook.received`. A repeated delivery ID trips the unique constraint, returns `Already`, and performs no side effect. Only headers listed in `wit/host.wit` are forwarded. Nobody signs for a webhook that is not made: how its deliveries say who sent them, what it starts and that there is room for it is judged before the card by the function that makes it, and what they are signed with by Sanctum.
+- **Webhooks.** Opus alone owns delivery deduplication and receipt. Emissary reads the request body within its size bound and calls `Webhooks::receive` without keeping any delivery table. Opus verifies the MAC over the raw bytes through `sanctum::Custody` before opening a transaction, then runs one transaction containing `Standings::hold`, the `opus_deliveries` insert, and either the run start or `opus.webhook.received`. A repeated delivery ID trips the unique constraint, returns `Already`, and performs no side effect. The MAC does not cover the ID, so the same body under another ID is another delivery ([SECURITY.md](../SECURITY.md) §1.3). Only headers listed in `wit/host.wit` are forwarded. Nobody signs for a webhook that is not made: how its deliveries say who sent them, what it starts and that there is room for it is judged before the card by the function that makes it, and what they are signed with by Sanctum.
 - **After a restore.** Every standing starts suspended, so nothing fires and Opus notifies no one. The `News` card belongs to Sanctum and is presented only to its subject.
 - **Feeds.** A feed binds a reagent function's output to a declared stream, governed by `feed.json`. It runs one at a time, and what a run returned is kept in the transaction that ends the run, when it fits the shape the feed declares. It stays with the version of its reagent that was in use, or named, when it was set, whichever is in use later. `feed.list` answers when a feed last kept a result and what its last run came to (`came_to`), so that one that keeps nothing any more is not shown as one that does. A run that asked its person ends as it asks (`lapsed`), and waits for them in its card; one that is no longer kept is `gone`, and `unstarted` is only where none began. Setting a feed otherwise stops the run it has.
 - **Changing a schedule or a feed.** `schedule.set` and `feed.set` replace the whole of one from what `schedule.inspect` or `feed.inspect` answered: everything it is set to, with what it is given and the version a feed runs, the revision that goes back as `seen`, and whether it is paused, which goes back as `seen_paused`. Whoever changes it gives it another revision. Both are held to in the transaction that changes it: a form that is older, or that told its person it is paused when it goes on by now, is refused (`schedule_changed`, `feed_changed`), and so is one that would end a feed made anew under the same name. What is so already changes nothing, whichever revision it names, so the same call is safe to send again. A schedule keeps the time it is due at unless its time is what changes, also one that has come and that nobody has started yet. A change of a feed clears what it last returned. `exact` says whether every number it is given comes back from whoever keeps numbers as doubles: a page changes nothing that does not.
@@ -298,7 +310,7 @@ A program is a user-defined command in an athanor that runs inside Locus using o
 |---|---|---|
 | Terminal | Backends session stream | none |
 | MCP | Opus's MCP client | none |
-| Brain | Brain wire 22 (`brain_wire.json`) | `cyfr-claude-code`, `cyfr-codex`, `cyfr-acp` (Antigravity, OpenCode, Grok Build) |
+| Brain | Brain wire (`brain_wire.json`) | `cyfr-claude-code`, `cyfr-codex`, `cyfr-acp` (Antigravity, OpenCode, Grok Build) |
 
 The driver table lives in `apps/locus/keeper/internal/drivers/drivers.json`.
 
@@ -335,7 +347,7 @@ Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `wa
   - If Grok Build's removal of a model-listing session is cut off as its driver is closed, the empty session stays in Grok's own folder.
 - **Pictures.** A `BrainPost` is a list of blocks. A picture its turn looked at (§4.13) goes as `BrainBlock::File { media_type, bytes }`, after the text that names it and held to the same 128 KiB; the brain wire writes it as its `image` block.
 - **Scrolls.** A brain session mounts the scrolls its person uses read-only, each at `/run/cyfr/scrolls/<mount>/` (`cyfr` for `s:local.cyfr`). Opus asks `compendium::ports::Scrolls` ([compendium.md](compendium.md) §3.2) in its own read transaction, with the `AthanorGrant` of the session's person, and names the set by its files' digests and paths. Locus, which calls each one a pack, keeps every set under that name; one it does not have is handed over a part at a time, each scroll unpacked from its archive and held to the digests its row lists. A scroll removed on the way has the rows read again. A session at rest goes on only while its set is the one its person uses.
-- **Questions and tools.** A program can send Aqua its internal prompts over the brain wire. Aqua answers a permission prompt with a one-time rejection if offered, or declines when the prompt allows it. It records each kind of denial once in the turn's own thread, without quoting the program. A withdrawn prompt takes no reply and the turn can go on. A prompt with neither answer, a refusal while it is still open, or a program that cancels its turn after taking the denial ends the CYFR turn as `program_permission_denied`. An open prompt and its reply acknowledgment keep the session's 30-minute silence timeout. Internal prompts never become cards. Any CYFR tool the program invokes returns through the Gate on the `turn` plane.
+- **Questions and tools.** A program can send Aqua its internal prompts over the brain wire. Aqua answers a permission prompt with a one-time rejection if offered, or declines when the prompt allows it. A form, whatever it asks for and whether its driver could read that or not, comes without its fields, since nobody fills one in: it is declined where the program documents a way to, and the turn goes on. It records each kind of denial once in the turn's own thread, without quoting the program. A withdrawn prompt takes no reply and the turn can go on. A prompt with neither answer, a refusal while it is still open, or a program that cancels its turn after taking the denial ends the CYFR turn as `program_permission_denied`. An open prompt and its reply acknowledgment keep the session's 30-minute silence timeout. Internal prompts never become cards. Any CYFR tool the program invokes returns through the Gate on the `turn` plane.
 
 ### 4.11 Locus wires
 
@@ -343,9 +355,9 @@ Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `wa
 
 | Role | Connection | Vectors |
 |---|---|---|
-| Runtime | The home's stream, `cyfr-locus/6` | `locus_stream.json`, `worker_api.json`, `worker_auth.json`, `wire_json.json`, `instance_wire.json`, `authority_wire.json`, `locus_pool.json`, `locus_roles.json`, `host_api.json`, `guest_error.json` |
+| Runtime | The home's stream, `cyfr-locus/7` | `locus_stream.json`, `worker_api.json`, `worker_auth.json`, `wire_json.json`, `instance_wire.json`, `authority_wire.json`, `locus_pool.json`, `locus_roles.json`, `host_api.json`, `guest_error.json` |
 | Builds | Client, over TLS | `locus_builds.json` |
-| Backends | Client, over TLS | `locus_backends.json`, `program_logins.json` |
+| Backends | Client, over TLS | `locus_backends.json` |
 
 A home running without Locus starts normally and refuses `run`, `build`, and `program` operations.
 
@@ -355,7 +367,7 @@ A home running without Locus starts normally and refuses `run`, `build`, and `pr
 
 **The stream.** Opus speaks TLS to nobody: `ports::LocusDial`, which `cyfrd` implements ([cyfr-host.md](cyfr-host.md) §4.10), makes the connection and hands over its bytes and the 32 bytes TLS exports for it alone. `locus::keep` says hello under the home's runtime key and those bytes, and `locus::stream` carries the stream on:
 
-- **Both ways at once.** The home asks `start`, `kill`, and `pool`; the runtime asks each host call and reports `runner_exited` and `report_events`. Each is an exchange of its own, and an answer reaches only who asked. What one sends goes out in turn with the others.
+- **Both ways at once.** The home asks `start`, `kill`, and `pool`; the runtime asks each host call and reports `runner_exited`. Each is an exchange of its own, and an answer reaches only who asked. What one sends goes out in turn with the others.
 - **Nothing here outgrows its credit.** Either end holds at most 4 MiB that nobody has read. Each of the exchanges that may be open (512 of either end's) has 2 KiB of that to itself, so one that nobody reads holds up no other however many stand still; one that is read on is lent more, up to 256 KiB, out of what is left. Credit is given back as bytes are read. No more is answered at once than may be open, a frame is heard whole within 10 seconds, and an end that takes nothing of what it is sent for 15 seconds, or for which 1 MiB of answers and questions waits, loses the stream.
 - **Silence and return.** The home pings every 5 s, gives up a stream it hears nothing on for 10 s, and dials again after 100 ms to 5 s with jitter. A kill waits for a dial that is under way, and is refused at once where the last one failed. A start waits up to 10 s for the home to be on its Locus, whatever the last dial came to, and its runner has its time to claim it from when it is given out. A stop of the run ends that wait, and nobody waits where nobody dials, as in a home that closes: what a page or a turn asked for is over at once, and a request over HTTP that is under way then is waited for first, 10 s at most.
 - **What is lost with it.** Every open exchange. A start whose answer is lost ends its run as uncertain; one that was never sent, as unavailable. A runner that waits for no answer, or whose stream is over, has its call let go of (`Call::gone`).
@@ -409,7 +421,7 @@ A report names each counter's home and athanor. One that has anything of another
 
 **Each node has its own.** What a node of the hosting group counted is kept under the role and the node (`backends@<node_id>`), as is how far its report was read: two that call their starts by one name have two rows, and what one says raises nothing of another's. A node is heard only on athanors whose disk is on it (§4.16), which is written down before anything of them runs there and stays so once the place is let go of. The most counters a day has of a role, 16,384, is for each node by itself, so none can fill the day of another. The home's own Locus is heard on everybody of the home. Each is read on beside the others, and one that is slow to answer keeps none waiting.
 
-The platform administrator reads aggregate usage by person, kind, program name, and day, never content; a person sees others' usage only as a single combined total.
+The administrator reads aggregate usage by person, kind, and day, never a program's name and never content; a person sees others' usage only as a single combined total.
 
 ### 4.15 Generators
 
@@ -435,7 +447,7 @@ A home has a Locus of its own, or none. A home whose description has a `place` i
 - **A place is asked for again where its node may know the home no more.** A node that lost what it knew the home by, or was given another secret for it, refuses what the home signs. Whichever role says so puts every place there in doubt: the programs' service with `unauthorized`, the builds role with `unknown_home` or `bad_mac`, the stream with the same two, and either role as it refuses to say what it counted (`401`). So does a greeting that comes to nothing, and a build that is cut short: a role that knows a home no more ends its builds so, without a word. A program is opened by the very client it was made ready by. Where the place was had anew meanwhile, or the program was let go of with that, it is made ready again before it is first asked for. The next use of a place in doubt asks for it first, and one where something goes on is asked for within 10 seconds. Behind another secret is another part of the node's Locus, which runs nothing the home began before: the home greets the programs' service there before it asks it for anything, and its sessions on that node end as `restarted` with that, whether or not the service itself did, and its runs there end as those do that a returning Locus no longer has (§4.11).
 - **A home's own node is one of them** where that runs VMs. The home is known there by its own secret, so it is the home's own Locus, on the one stream there is to it, which no end of a place ends.
 - **Each node has its own of everything.** Its own keys, stream, greeting, leases, and usage. One that is lost takes nothing of another's with it, and a Locus speaks only for the runs, the programs, and the usage of athanors that are placed with it. That holds of its service's starts too: two that call theirs by one name are two, and what one says of its own ends nothing at the other.
-- **What is nobody's is removed where it is.** A program that is deleted and an athanor that is erased leave their node in `opus_disks_left`, in the transaction that drops their rows. The home takes a place there and has the node remove it, again until the node has none. What is left there meanwhile raises the row's revision, and the row goes only at the revision it was read at.
+- **What is nobody's is removed where it is.** A program that is deleted and an athanor that is erased leave their node in `opus_disks_left`, in the transaction that drops their rows. The home takes a place there and has the node remove it, again until the node has none. What is left there meanwhile raises the row's revision, and the row goes only at the revision it was read at. Whichever Locus it is, it is asked which disks it has: one whose athanor is there no more is removed whole, also where no folder is left on it, and of any other each folder that no program keeps. A disk whose name is no athanor's stays, and the home's log names it. So the home's own Locus, for which nothing is written down, is rid of them after the home's next opening too.
 
 ### 4.17 A program whose VM slept
 

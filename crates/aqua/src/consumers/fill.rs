@@ -25,11 +25,11 @@ impl Aqua {
     /// is started, which goes on from there. A home that is given no release
     /// has nothing to follow.
     pub async fn brings(&self, owed: &Following) -> Result<Followed, Unfollowed> {
-        let Some(shipped) = &self.shipped else {
+        if self.shipped.is_none() {
             return Ok(Followed::default());
-        };
+        }
         let store = self.engine.store();
-        let fill = Arc::new(Fill::new(&self.engine.sanctum, shipped.clone()));
+        let fill = Arc::new(Fill::new(&self.engine.sanctum, self.shipped.clone()));
         owed.passed_by(Fill::SPEC.name, &fill.came, || store.deliver(&fill))
             .await
     }
@@ -37,13 +37,15 @@ impl Aqua {
 
 pub(crate) struct Fill {
     sanctum: Arc<Sanctum>,
-    shipped: Arc<Shipped>,
+    /// None in a home that is given no release. It passes what it is owed: the
+    /// first opening with one owes it to every athanor.
+    shipped: Option<Arc<Shipped>>,
     /// What came of the release in each athanor that follows it.
     came: Arc<Bringing>,
 }
 
 impl Fill {
-    pub(crate) fn new(sanctum: &Arc<Sanctum>, shipped: Arc<Shipped>) -> Self {
+    pub(crate) fn new(sanctum: &Arc<Sanctum>, shipped: Option<Arc<Shipped>>) -> Self {
         Self {
             sanctum: sanctum.clone(),
             shipped,
@@ -52,11 +54,14 @@ impl Fill {
     }
 
     fn fills<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<(), Refusal> {
+        let Some(shipped) = &self.shipped else {
+            return Ok(());
+        };
         let entered = self.sanctum.reactions().enter(tx, record)?;
         let Entered::Athanor(grant) = entered else {
             return Ok(());
         };
-        Crew::seed(&tx.athanor(&grant), &self.shipped)?;
+        Crew::seed(&tx.athanor(&grant), shipped)?;
         if record.is(ATHANOR_FOLLOW) {
             self.came.brings(tx, grant.athanor());
         }

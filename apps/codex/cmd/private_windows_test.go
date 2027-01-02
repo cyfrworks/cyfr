@@ -109,7 +109,7 @@ func TestSnapshotsArePrivateInAFolderOpenToAll(t *testing.T) {
 	}
 
 	copied := 0
-	askedOf(t, true, &onRead{Reader: strings.NewReader("shared\n"), then: func() {
+	askWith(t, true, &onRead{Reader: strings.NewReader("shared\n"), then: func() {
 		copies, _ := filepath.Glob(filepath.Join(project, stagesFolder, stageNames+"*"))
 		for _, folder := range copies {
 			copied += heldPrivately(t, folder)

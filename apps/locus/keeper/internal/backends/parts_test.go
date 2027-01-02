@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -47,6 +48,41 @@ func twoHomes(t *testing.T) (a, b *ownerRig) {
 	r.homes.knows(homeA, hexKey(keyA))
 	r.homes.knows(homeB, hexKey(keyB))
 	return r.clientOf(t, homeA, keyA), r.clientOf(t, homeB, keyB)
+}
+
+// A home of another release is refused what it says, and the log names it once: it
+// asks again and again. Another beside it is served.
+func TestTheLogNamesAHomeOfAnotherReleaseOnce(t *testing.T) {
+	a, b := twoHomes(t)
+	log := &warnings{testLog: testLog{t}}
+	a.svc.o.Log = log
+	a.c.Speaks = lb.Version - 1
+	for range 3 {
+		if said := a.c.Hello(t); said.Status != 409 || said.Body["error"] != "version" {
+			t.Fatalf("a home of another release is answered %d %s", said.Status, said.Raw)
+		}
+	}
+	if said := b.c.Hello(t); said.Status != 200 {
+		t.Fatalf("the home beside it is answered %d %s", said.Status, said.Raw)
+	}
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	if len(log.said) != 1 || !strings.HasPrefix(log.said[0], homeA+" is of another release") {
+		t.Fatalf("the log was told %q", log.said)
+	}
+}
+
+// warnings keeps what the log is warned of.
+type warnings struct {
+	testLog
+	mu   sync.Mutex
+	said []string
+}
+
+func (l *warnings) Warn(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.said = append(l.said, fmt.Sprintf(format, args...))
 }
 
 // clientOf is home's client of the rig, which signs under key.
@@ -141,7 +177,7 @@ func TestTwoHomesThatNameEverythingAlikeAreNothingToEachOther(t *testing.T) {
 
 	// Each home's list has its own kept home alone, by its own athanor's name.
 	for _, h := range []*ownerRig{a, b} {
-		if got := h.c.Control(t, "homes", map[string]any{}); !strings.Contains(got.Raw, `"homes":[{"athanor":"ath_a","home_id":"vlt_one"}]`) {
+		if got := h.c.Control(t, "disks", map[string]any{}); !strings.Contains(got.Raw, `"disks":[{"athanor":"ath_a","home_ids":["vlt_one"]}]`) {
 			t.Fatalf("%s's kept homes are %s", h.c.Home, got.Raw)
 		}
 	}
@@ -166,7 +202,7 @@ func TestTwoHomesThatNameEverythingAlikeAreNothingToEachOther(t *testing.T) {
 		t.Fatalf("A's message to B's session answered %s", got.Raw)
 	}
 
-	// What A ends is its own: by a reconcile that keeps nothing, by a release,
+	// What A ends is its own: by a reconcile, by a release,
 	// by its disk's removal, and by a later generation of it.
 	ends := func(what string, end func() backendstest.Answer) {
 		t.Helper()
@@ -187,7 +223,7 @@ func TestTwoHomesThatNameEverythingAlikeAreNothingToEachOther(t *testing.T) {
 		idA = a.open(t, a.theOwner(), n, map[string]any{"home_id": "vlt_one"})
 	}
 	owners := []map[string]any{{"athanor": "ath_a", "server": "mcp_a", "e": 1}}
-	ends("reconcile", func() backendstest.Answer { return a.c.Control(t, "reconcile", map[string]any{"keep": []any{}}) })
+	ends("reconcile", func() backendstest.Answer { return a.c.Control(t, "reconcile", map[string]any{}) })
 	again(2)
 	ends("release", func() backendstest.Answer { return a.c.Control(t, "release", map[string]any{"owners": owners}) })
 	again(3)
@@ -204,8 +240,8 @@ func TestTwoHomesThatNameEverythingAlikeAreNothingToEachOther(t *testing.T) {
 	}
 }
 
-// A home whose file goes has every session of its ended with no grace, one whose
-// grace runs among them, whoever waits of it answered, and nothing taken for it;
+// A home whose file goes has every session of its ended with no grace, which is
+// asked of one that is ending already too, whoever waits of it answered, and nothing taken for it;
 // the other goes on, and is renewed.
 func TestAHomeThatIsKnownNoMoreEndsAlone(t *testing.T) {
 	a, b := twoHomes(t)
@@ -265,7 +301,7 @@ func TestAHomeKnownAgainGoesOnAndOneByAnotherKeyBeginsAnew(t *testing.T) {
 	if got := a.c.Post(t, lb.CloseRoute, header, body); got.Status != 200 {
 		t.Fatalf("a close: %s", got.Raw)
 	}
-	said := a.c.Control(t, "homes", map[string]any{})
+	said := a.c.Control(t, "disks", map[string]any{})
 	if said.Status != 200 {
 		t.Fatal(said.Raw)
 	}
@@ -624,7 +660,7 @@ func TestAStatusMasksAfterGivingUpItsHomeTable(t *testing.T) {
 }
 
 // A home's client of the keeper puts the home before every athanor it names,
-// names the home whose kept homes it lists, and takes nobody else's for its own.
+// names the home whose disks it lists, and takes nobody else's for its own.
 func TestAHomesKeeperIsAskedOfThatHomeAlone(t *testing.T) {
 	k := newScriptKeeper(t, nil, nil, nil, 0)
 	of := ofHome{k, homeA}
@@ -650,19 +686,26 @@ func TestAHomesKeeperIsAskedOfThatHomeAlone(t *testing.T) {
 	if _, err := (ofHome{k, homeB}).Ask(ctx, protocol.Request{Type: protocol.TypeHomeMake, Home: "vlt_one", Athanor: "ath_a"}); err != nil {
 		t.Fatal(err)
 	}
-	reply, err := of.Ask(ctx, protocol.Request{Type: protocol.TypeHomeList})
-	want := []protocol.KeptHome{{Home: "vlt_one", Athanor: "ath_a"}, {Home: "vlt_two", Athanor: "ath_a"}}
-	if page, ok := reply.(protocol.Homes); err != nil || !ok || !reflect.DeepEqual(page.Homes, want) {
+	reply, err := of.Ask(ctx, protocol.Request{Type: protocol.TypeDiskList})
+	want := []protocol.Disk{{Athanor: "ath_a", Homes: []string{"vlt_one", "vlt_two"}}}
+	if page, ok := reply.(protocol.Disks); err != nil || !ok || !reflect.DeepEqual(page.Disks, want) {
 		t.Errorf("the list is %+v, %v", reply, err)
 	}
+	after := protocol.AfterDisk(protocol.DiskEntry{Athanor: "ath_a", Home: "vlt_two"})
+	if _, err := of.Ask(ctx, protocol.Request{Type: protocol.TypeDiskList, After: after}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := k.listedAfter.Disk(); got != (protocol.DiskEntry{Athanor: homeA + "/ath_a", Home: "vlt_two"}) {
+		t.Errorf("the next page was asked for after %+v", got)
+	}
 	for why, athanor := range map[string]string{"another home's": locushomes.In(homeB, "ath_a"), "no home's": "ath_a"} {
-		says := saying{Keeper: k, reply: protocol.NewHomes("", []protocol.KeptHome{{Home: "vlt_one", Athanor: locushomes.In(homeA, "ath_a")}, {Home: "vlt_x", Athanor: athanor}}, "")}
-		if reply, err := (ofHome{says, homeA}).Ask(ctx, protocol.Request{Type: protocol.TypeHomeList}); err == nil {
-			t.Errorf("a list with %s kept home reads as %+v", why, reply)
+		says := saying{Keeper: k, reply: protocol.NewDisks("", []protocol.DiskEntry{{Athanor: locushomes.In(homeA, "ath_a"), Home: "vlt_one"}, {Athanor: athanor}}, false)}
+		if reply, err := (ofHome{says, homeA}).Ask(ctx, protocol.Request{Type: protocol.TypeDiskList}); err == nil {
+			t.Errorf("a list with %s disk reads as %+v", why, reply)
 		}
 	}
 	refused := &keeperclient.Refusal{Code: protocol.CodeUnknownHome}
-	if _, err := (ofHome{saying{Keeper: k, err: refused}, homeA}).Ask(ctx, protocol.Request{Type: protocol.TypeHomeList}); !errors.Is(err, refused) {
+	if _, err := (ofHome{saying{Keeper: k, err: refused}, homeA}).Ask(ctx, protocol.Request{Type: protocol.TypeDiskList}); !errors.Is(err, refused) {
 		t.Errorf("a refusal is answered as %v", err)
 	}
 }
@@ -676,25 +719,25 @@ type saying struct {
 
 func (s saying) Ask(context.Context, protocol.Request) (any, error) { return s.reply, s.err }
 
-// A list that has another home's kept home is an answer that does not read: the
-// homes message is refused, and the sweep, which judges by it, ends nothing.
-func TestAListWithAnotherHomesKeptHomeIsNotGoneBy(t *testing.T) {
+// A list that has another home's disk is an answer that does not read: the disks
+// message is refused, and the sweep, which judges by it, ends nothing.
+func TestAListWithAnotherHomesDiskIsNotGoneBy(t *testing.T) {
 	a, _ := twoHomes(t)
 	idA := a.runs(t)
 	a.asked.Keeper = listing{a.keeper}
-	if got := a.c.Control(t, "homes", map[string]any{}); got.Code() != "unavailable" {
-		t.Fatalf("the homes message answered %s", got.Raw)
+	if got := a.c.Control(t, "disks", map[string]any{}); got.Code() != "unavailable" {
+		t.Fatalf("the disks message answered %s", got.Raw)
 	}
 	a.svc.partOf(homeA).t.sweep()
-	a.stillRuns(t, idA, "a list with another's kept home")
+	a.stillRuns(t, idA, "a list with another's disk")
 }
 
-// listing is the keeper, whose list has B's kept home alone, whosever it is.
+// listing is the keeper, whose list has B's disk alone, whosever it is.
 type listing struct{ Keeper }
 
 func (l listing) Ask(ctx context.Context, req protocol.Request) (any, error) {
-	if req.Type == protocol.TypeHomeList {
-		return protocol.NewHomes(req.ID, []protocol.KeptHome{{Home: "vlt_one", Athanor: homeB + "/ath_a"}}, ""), nil
+	if req.Type == protocol.TypeDiskList {
+		return protocol.NewDisks(req.ID, []protocol.DiskEntry{{Athanor: homeB + "/ath_a", Home: "vlt_one"}}, false), nil
 	}
 	return l.Keeper.Ask(ctx, req)
 }

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 	"github.com/cyfr/locus/keeper/internal/drivertest"
+	"github.com/cyfr/locus/keeper/internal/toolsock"
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 	"golang.org/x/sys/unix"
 )
@@ -585,6 +587,58 @@ func TestACallOfAnotherThreadIsRefusedToCodexAndNotAsked(t *testing.T) {
 	}
 	if said := saidOf(got); said != `the stranger's call answered "CYFR runs no call of a thread but its session's.", success false` {
 		t.Fatalf("Codex is told CYFR ran no such call: %q", said)
+	}
+}
+
+// An answer to a call Codex waits on is taken. One to a call whose connection
+// Codex has let go of says that it waits no more, and one to a call that is
+// not held, answered already or never made, says that.
+func TestAnAnswerSaysWhetherItsCallIsHeldAndWaitedOn(t *testing.T) {
+	var out bytes.Buffer
+	d := newDriver(nil, brainwire.NewConn("test", &out, io.Discard), t.TempDir()).(*driver)
+	name := filepath.Join(t.TempDir(), "tools")
+	sock, err := toolsock.Serve(name, d.inbox, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sock.Close(time.Time{})
+	d.h, d.session, d.sock = &brainwire.Process{}, "s", sock
+	calls := func() (net.Conn, string) {
+		t.Helper()
+		conn, err := net.Dial("unix", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Write([]byte(`{"op":"call","name":"files","arguments":{}}` + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		if err := (<-d.inbox)(); err != nil {
+			t.Fatal(err)
+		}
+		return conn, d.early[len(d.early)-1].ask
+	}
+	waits, waited := calls()
+	defer waits.Close()
+	gone, left := calls()
+	_ = gone.Close()
+	const notHeld = "The harness holds no ask of that id."
+	for _, c := range []struct{ ask, says, reason string }{
+		{waited, "accepted", ""}, {waited, "refused", notHeld},
+		{left, "refused", "OpenAI Codex no longer waits on that call."}, {left, "refused", notHeld},
+		{"never", "refused", notHeld},
+	} {
+		out.Reset()
+		_, members, err := brainwire.ReadLine([]byte(`{"t":"answer","id":"a","ask":"`+c.ask+`","content":"three lines","is_error":false}`), brainwire.Commands)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Command("answer", members); err != nil {
+			t.Fatal(err)
+		}
+		var said struct{ T, ID, Reason string }
+		if err := json.Unmarshal(out.Bytes(), &said); err != nil || said.T != c.says || said.ID != "a" || said.Reason != c.reason {
+			t.Errorf("an answer is %s, %q: %s", c.says, c.reason, out.String())
+		}
 	}
 }
 
@@ -1623,7 +1677,7 @@ func TestACloseDuringAStartLeavesNoHarness(t *testing.T) {
 	}
 	for _, command := range []map[string]any{
 		{"t": "start", "gen": 0, "config": map[string]any{}, "tools": []any{filesTool}},
-		{"t": "models", "id": "m1"}, {"t": "forget", "id": "f1", "session": "x"},
+		{"t": "models", "id": "m1"},
 	} {
 		_ = os.Remove(silent + ".pid")
 		s := startDriverWith(t, home, []string{silent})
@@ -1643,98 +1697,6 @@ func TestACloseDuringAStartLeavesNoHarness(t *testing.T) {
 		if out := s.output(); strings.Count(out, "\n") != 0 {
 			t.Fatalf("%v: nothing is answered after the close: %s", command["t"], out)
 		}
-	}
-}
-
-func TestForgetRemovesThatThreadAndNothingElse(t *testing.T) {
-	s := startDriver(t)
-	gone := startFresh(s, map[string]any{})
-	work(s, "stp_work", "trn_1")
-	postText(s, "stp_post", "trn_1", "hello")
-	s.until("idle")
-	kept := ""
-	codex := filepath.Join(s.home, ".codex")
-	s.end()
-
-	s = startDriverIn(t, s.home)
-	kept = startFresh(s, map[string]any{})
-	work(s, "stp_work", "trn_2")
-	postText(s, "stp_post_2", "trn_2", "hello")
-	s.until("idle")
-	exists := func(pattern string) bool {
-		matches, _ := filepath.Glob(filepath.Join(codex, pattern))
-		return len(matches) > 0
-	}
-	if !exists("sessions/*/*/*/rollout-*-"+gone+".jsonl") || !exists("shell_snapshots/"+gone+".*") || !exists("cyfr-instructions/"+gone) || !exists("auth.json") {
-		t.Fatal("the thread's rollout, its snapshot, the record of its instructions and the sign-in are in the folder (a positive control)")
-	}
-	s.send(map[string]any{"t": "forget", "id": "obx_1", "session": gone})
-	if e := s.expect("forgot"); e["id"] != "obx_1" || e["session"] != gone {
-		t.Fatalf("a forget is answered by its id and the thread: %v", e)
-	}
-	if exists("sessions/*/*/*/rollout-*-"+gone+".jsonl") || !exists("shell_snapshots/"+gone+".*") || exists("cyfr-instructions/"+gone) {
-		t.Fatal("the forgotten thread's rollout and the record of its instructions are gone, and what Codex leaves is Codex's")
-	}
-	if !exists("sessions/*/*/*/rollout-*-"+kept+".jsonl") || !exists("shell_snapshots/"+kept+".*") || !exists("cyfr-instructions/"+kept) || !exists("auth.json") {
-		t.Fatal("another thread and the sign-in stay")
-	}
-	s.send(map[string]any{"t": "forget", "id": "obx_2", "session": gone})
-	if e := s.expect("refused"); e["id"] != "obx_2" || e["why"] != "uncertain" {
-		t.Fatalf("a thread Codex lists no more is no removal it confirmed: %v", e)
-	}
-	s.send(map[string]any{"t": "forget", "id": "obx_3", "session": "../../auth"})
-	s.expect("refused")
-	s.send(map[string]any{"t": "forget", "id": "obx_4", "session": kept})
-	if e := s.expect("refused"); e["id"] != "obx_4" || !exists("sessions/*/*/*/rollout-*-"+kept+".jsonl") {
-		t.Fatalf("the thread Codex runs is not forgotten: deleting it would end it: %v", e)
-	}
-}
-
-// A removal Codex refuses, or a thread it cannot read or look for, took
-// nothing and may be asked again; one it failed at, or ended in, may have
-// been done, and is asked no more; and a thread CYFR did not start is
-// never removed.
-func TestForgetSaysWhatCodexConfirmed(t *testing.T) {
-	home, session, rollout := talked(t)
-	forget := func(why any) {
-		t.Helper()
-		s := startDriverIn(t, home)
-		s.expect("hello")
-		s.send(map[string]any{"t": "forget", "id": "obx_1", "session": session})
-		if e := s.expect("refused"); e["id"] != "obx_1" || e["why"] != why {
-			t.Fatalf("refused %v: %v", why, e)
-		}
-		s.end()
-	}
-	for env, why := range map[string]any{"FAKE_DELETE_REFUSE": nil, "FAKE_DELETE_FAIL": "uncertain", "FAKE_DELETE_DIES": "uncertain"} {
-		t.Run(env, func(t *testing.T) {
-			t.Setenv(env, "1")
-			forget(why)
-		})
-	}
-	t.Run("a folder past reading", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("root reads a folder of mode 000, so no folder here is unreadable")
-		}
-		day := filepath.Dir(rollout)
-		if err := os.Chmod(day, 0); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(day, 0o700) })
-		forget(nil)
-	})
-	t.Run("another's thread", func(t *testing.T) {
-		held, _ := os.ReadFile(rollout)
-		if err := os.WriteFile(rollout, bytes.Replace(held, []byte(`"originator":"cyfr"`), []byte(`"originator":"codex-tui"`), 1), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		forget("skipped")
-		if slices.Contains(asked(home)[len(asked(home))-3:], "thread/delete") {
-			t.Fatal("its removal was not asked")
-		}
-	})
-	if _, err := os.Stat(rollout); err != nil {
-		t.Fatalf("the thread is still there: %v", err)
 	}
 }
 
@@ -1844,7 +1806,7 @@ func TestOnATerminalTheHarnessRunsUnchanged(t *testing.T) {
 
 // A harness that does not start says why on the driver's standard error
 // alone: its command's path may name the folder, and the refusal of a
-// listing or a removal, and the start's end, carry none of it to the wire.
+// listing, and the start's end, carry none of it to the wire.
 func TestALaunchThatFailsNamesNoFolderOnTheWire(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -1855,10 +1817,6 @@ func TestALaunchThatFailsNamesNoFolderOnTheWire(t *testing.T) {
 	if e := s.expect("refused"); e["id"] != "m1" || e["reason"] != "OpenAI Codex did not list its models: it did not start" {
 		t.Fatalf("a listing whose app-server did not start is refused in the driver's words: %v", e)
 	}
-	s.send(map[string]any{"t": "forget", "id": "obx_1", "session": "019a0000-0000-7000-8000-000000000001"})
-	if e := s.expect("refused"); e["id"] != "obx_1" || e["reason"] != "OpenAI Codex could not be asked to remove the session's thread: it did not start." {
-		t.Fatalf("a removal whose app-server did not start is refused in the driver's words: %v", e)
-	}
 	s.send(map[string]any{"t": "start", "gen": 1, "config": map[string]any{}})
 	if status := s.exit(); status != 1 {
 		t.Fatalf("a start whose harness did not start ends the driver: %d", status)
@@ -1866,7 +1824,7 @@ func TestALaunchThatFailsNamesNoFolderOnTheWire(t *testing.T) {
 	if strings.Contains(s.output(), "FOLDER-CANARY") {
 		t.Fatalf("nothing of the harness's command reaches the wire: %s", s.output())
 	}
-	if n := strings.Count(s.stderr.String(), "FOLDER-CANARY/no-such-"); n != 6 {
+	if n := strings.Count(s.stderr.String(), "FOLDER-CANARY/no-such-"); n != 4 {
 		t.Fatalf("each launch's detail, the command and the system's words on it, is on the driver's standard error (a positive control for the check above): %d in %q", n, s.stderr.String())
 	}
 }

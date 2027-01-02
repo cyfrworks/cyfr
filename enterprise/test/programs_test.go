@@ -256,9 +256,9 @@ func TestAHomeThatIsRemovedLeavesNothing(t *testing.T) {
 	if err := n.close(home); err != nil {
 		t.Error(err)
 	}
-	listed, err := n.List()
-	if err != nil || len(listed) != 2 || listed[0].Host != home.Host || listed[0].Bytes <= listed[1].Bytes {
-		t.Errorf("%+v, %v", listed, err)
+	listed := n.List()
+	if len(listed) != 2 || listed[0].Host != home.Host || listed[0].Bytes <= listed[1].Bytes {
+		t.Errorf("%+v", listed)
 	}
 	// One that is open is closed for it, and its processes are gone with it.
 	open := n.ask(home.Host, "/")
@@ -602,7 +602,13 @@ func TestANodeThatStartsEndsWhatIsLeftOfAHome(t *testing.T) {
 		// As before a restore, where hostd.db may not read or be gone.
 		"by what is on the disk alone": func() {
 			h := homes.Host{Groups: groups, DrainWithin: within}
-			if err := h.Quiets(t.Context(), n.Root); err != nil {
+			if err := h.Quiets(t.Context(), n.Root, nil); err != nil {
+				t.Error(err)
+			}
+		},
+		"as one of the node's own, whose folder is gone": func() {
+			h := homes.Host{Groups: groups, DrainWithin: within}
+			if err := h.Quiets(t.Context(), t.TempDir(), []string{home.ID}); err != nil {
 				t.Error(err)
 			}
 		},

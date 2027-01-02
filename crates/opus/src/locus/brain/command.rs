@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+#[cfg(feature = "testkit")]
 use prima::digest::{Digest, encode_hex};
 use prima::json::{self, Members};
 
@@ -24,6 +25,7 @@ pub(crate) const MAX_TOOLS_BYTES: usize = 786_432;
 pub(crate) const MAX_TOOL_NAME_BYTES: usize = 128;
 
 /// What a post's uuid is derived from beside its id.
+#[cfg(feature = "testkit")]
 const UUID_PREFIX: &str = "cyfr-brain-post\0";
 
 /// One line of the home's. The driver answers each once, and the next is
@@ -41,7 +43,6 @@ pub(crate) enum Command {
     Reply(Reply),
     /// Asks which models and which access the program has.
     Models(Query),
-    Forget(Forget),
     /// Runs the program's own updater, or its vendor's installer where the
     /// program is missing.
     Update(Id),
@@ -122,12 +123,6 @@ records! {
         content: String,
         is_error: bool,
     }
-
-    /// Asks the program to remove a session by its own documented way.
-    Forget {
-        id: Id,
-        session: Id,
-    }
 }
 
 /// What the person answered a question of the program's. It is written
@@ -193,6 +188,7 @@ pub(crate) fn tools_bytes(tools: &Vec<Tool>) -> usize {
 /// The uuid the post `id` reaches the program under, where the program
 /// takes one its client chooses. A turn or a result that names it names the
 /// post.
+#[cfg(feature = "testkit")]
 pub(crate) fn post_uuid(id: &Id) -> String {
     let digest = Digest::of(format!("{UUID_PREFIX}{}", id.as_str()).as_bytes());
     let mut bytes = [0; 16];
@@ -223,7 +219,6 @@ impl Command {
             Self::Answer(_) => "answer",
             Self::Reply(_) => "reply",
             Self::Models(_) => "models",
-            Self::Forget(_) => "forget",
             Self::Update(_) => "update",
             Self::Status(_) => "status",
             Self::Relay(told) => told.name(),
@@ -239,7 +234,6 @@ impl Command {
             Self::Post(post) => post.give(made),
             Self::Answer(answer) => answer.give(made),
             Self::Reply(reply) => reply.give(made),
-            Self::Forget(forget) => forget.give(made),
             Self::Models(query) | Self::Status(query) => query.give(made),
             Self::Update(id) => made.with("id", id),
             Self::Relay(Told::More(more)) => more.give(made),
@@ -261,7 +255,6 @@ impl Command {
             "post" => members.record().map(Self::Post),
             "answer" => members.record().map(Self::Answer),
             "reply" => members.record().map(Self::Reply),
-            "forget" => members.record().map(Self::Forget),
             "models" => members.record().map(Self::Models),
             "update" => members.one("id").map(Self::Update),
             "status" => members.record().map(Self::Status),
@@ -286,7 +279,6 @@ impl Command {
             | Self::Post(_)
             | Self::Answer(_)
             | Self::Reply(_)
-            | Self::Forget(_)
             | Self::Relay(_) => None,
         }
     }

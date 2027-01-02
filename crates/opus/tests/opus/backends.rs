@@ -10,12 +10,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use opus::testkit::locus::backends::answer::{
-    DiskState, Ended, EndedBy, Greeting, HomeState, KeptHome, OwnerState, PacksHeld, PacksTaken,
-    Refused, Written,
+    Disk, DiskState, Ended, EndedBy, Greeting, OwnerState, PacksHeld, PacksTaken, Refused, Written,
 };
 use opus::testkit::locus::backends::client::{Asked, Backends, Controller, Undone};
 use opus::testkit::locus::backends::message::{
-    Environment, Folder, HomeChange, Mode, Open, Owner, OwnerEpoch, Process, Program, Size, Sync,
+    Environment, Folder, Mode, Open, Owner, OwnerEpoch, Process, Program, Size, Sync,
 };
 use opus::testkit::locus::backends::{
     Code, Does, FakeBackends, Heard, Lifetime, MAX_CHUNK_BYTES, Operation, client_of,
@@ -105,7 +104,6 @@ impl Beside {
 fn sync(of: &SessionOwner, programs: Vec<Program>, environment: Environment) -> Sync {
     Sync {
         of: epoch_of(of),
-        athanor_memory_bytes: None,
         lease_ms: 30_000,
         idle_ms: 600_000,
         programs,
@@ -203,7 +201,6 @@ async fn a_process_is_started_spoken_to_and_closed() {
     let home = Beside::new().await;
     home.backends.plays("echo-server", || echo);
     let client = home.client();
-    assert_eq!(client.health().await, Ok(()));
     let greeting = client.hello(GENERATION, "opening_3").await.unwrap();
     assert_eq!(greeting.boot, home.backends.boot());
 
@@ -369,7 +366,7 @@ async fn what_an_older_version_says_is_refused_by_name() {
         .await
         .unwrap();
     assert_eq!(status[0].state, OwnerState::Draining);
-    let let_go = client.reconcile(&by, Vec::new()).await;
+    let let_go = client.reconcile(&by).await;
     assert_eq!(let_go.unwrap()[0].epoch, 2);
 }
 
@@ -425,7 +422,7 @@ async fn a_service_that_started_again_knows_nothing_of_before() {
 
     let sent = client.send(&before, &session, lines("x"), false).await;
     assert_eq!(refused(sent), Code::StaleBoot);
-    assert_eq!(refused(client.homes(&by).await), Code::StaleBoot);
+    assert_eq!(refused(client.disks(&by).await), Code::StaleBoot);
     let greeting = client.hello(GENERATION, "opening_3").await.unwrap();
     assert_ne!(greeting.boot, by.boot);
     assert_ne!(greeting.recipient.key, greeted.recipient.key);
@@ -489,7 +486,7 @@ async fn control_messages_that_overtake_each_other_are_all_applied() {
         generation: GENERATION - 1,
         ..by
     };
-    assert_eq!(refused(client.homes(&over).await), Code::StaleControl);
+    assert_eq!(refused(client.disks(&over).await), Code::StaleControl);
 }
 
 /// The service refuses by the header alone, and hangs up on a body that is
@@ -630,20 +627,21 @@ async fn a_person_s_packs_are_handed_over_once() {
 }
 
 #[tokio::test]
-async fn a_kept_home_is_emptied_taken_away_and_goes_with_its_disk() {
+async fn a_kept_home_is_taken_away_and_its_disk_stays_until_it_is_removed() {
     let home = Beside::new().await;
     let (client, by, of) = (home.client(), home.controller(), home.owner(1));
     home.syncs(&of, vec![program(KEPT)]).await;
     let mut inside = process(&of, 1);
     inside.home_id = Some("hom_one".to_owned());
     client.open(&of, in_lines(inside.clone())).await.unwrap();
-    let kept = KeptHome {
+    let athanor_id = of.athanor.to_string();
+    let disk = |home_ids: &[&str]| Disk {
         athanor: of.athanor.to_string(),
-        home_id: "hom_one".to_owned(),
+        home_ids: home_ids.iter().map(|&it| it.to_owned()).collect(),
     };
-    assert_eq!(client.homes(&by).await, Ok(vec![kept.clone()]));
+    assert_eq!(client.disks(&by).await, Ok(vec![disk(&["hom_one"])]));
 
-    // One that holds more than it may starts nothing until it is emptied.
+    // One that holds more than it may starts nothing.
     home.backends.measures("hom_one", 2_048);
     inside.key = "another".to_owned();
     let full = client.open(&of, in_lines(inside.clone())).await;
@@ -655,25 +653,19 @@ async fn a_kept_home_is_emptied_taken_away_and_goes_with_its_disk() {
         .unwrap();
     let report = &status[0].programs[0];
     assert_eq!((report.home_bytes, report.over_cap), (Some(2_048), true));
-    let emptied = client
-        .home(&by, HomeChange::Reset, kept.clone(), None)
-        .await;
-    assert_eq!(emptied, Ok(HomeState::Empty));
+
+    // Another's is nobody else's to take away.
+    let another = athanor(2).to_string();
+    let retired = client.retire_home(&by, &another, "hom_one").await;
+    assert_eq!(refused(retired), Code::Conflict);
+    let retired = client.retire_home(&by, &athanor_id, "hom_one").await;
+    assert_eq!(retired, Ok(()));
     assert!(home.backends.running().is_empty());
-    client.open(&of, in_lines(inside)).await.unwrap();
+    assert_eq!(client.disks(&by).await, Ok(vec![disk(&[])]));
 
-    // Another's is nobody else's to change.
-    let of_another = KeptHome {
-        athanor: athanor(2).to_string(),
-        ..kept.clone()
-    };
-    let changed = client.home(&by, HomeChange::Retire, of_another, None);
-    assert_eq!(refused(changed.await), Code::Conflict);
-    let gone = client.home(&by, HomeChange::Retire, kept, None).await;
-    assert_eq!(gone, Ok(HomeState::Absent));
-
-    let removed = client.remove_disk(&by, &of.athanor.to_string()).await;
+    let removed = client.remove_disk(&by, &athanor_id).await;
     assert_eq!(removed, Ok(DiskState::Removed));
+    assert_eq!(client.disks(&by).await, Ok(Vec::new()));
     let sent = client.recv(&of, "ss_00000000000000000000000000000001", 0, 0);
     assert_eq!(refused(sent.await), Code::UnknownOwner);
 }
@@ -687,29 +679,29 @@ async fn what_one_home_says_reaches_nothing_of_anothers() {
     let service = FakeBackends::serving(known).await;
     let [one, other] = ids.map(|id| Beside::of(service.of(id)));
     let of = one.owner(1);
-    let kept = KeptHome {
+    let disk = Disk {
         athanor: of.athanor.to_string(),
-        home_id: "hom_one".to_owned(),
+        home_ids: vec!["hom_one".to_owned()],
     };
     for home in [&one, &other] {
         home.syncs(&of, vec![program(KEPT)]).await;
         let mut inside = process(&of, 1);
-        inside.home_id = Some(kept.home_id.clone());
+        inside.home_id = Some("hom_one".to_owned());
         home.client().open(&of, in_lines(inside)).await.unwrap();
     }
     let (client, by) = (one.client(), one.controller());
-    assert_eq!(client.homes(&by).await, Ok(vec![kept.clone()]));
-    let released = client.reconcile(&by, Vec::new()).await.unwrap();
+    assert_eq!(client.disks(&by).await, Ok(vec![disk.clone()]));
+    let released = client.reconcile(&by).await.unwrap();
     assert_eq!(released.len(), 1);
     one.backends.until_running(0).await;
-    let gone = client.home(&by, HomeChange::Retire, kept.clone(), None);
-    assert_eq!(gone.await, Ok(HomeState::Absent));
-    let removed = client.remove_disk(&by, &kept.athanor).await;
+    let retired = client.retire_home(&by, &disk.athanor, "hom_one").await;
+    assert_eq!(retired, Ok(()));
+    let removed = client.remove_disk(&by, &disk.athanor).await;
     assert_eq!(removed, Ok(DiskState::Removed));
-    assert_eq!(client.homes(&by).await, Ok(Vec::new()));
+    assert_eq!(client.disks(&by).await, Ok(Vec::new()));
 
     let (client, by) = (other.client(), other.controller());
-    assert_eq!(client.homes(&by).await, Ok(vec![kept]));
+    assert_eq!(client.disks(&by).await, Ok(vec![disk]));
     let session = other.backends.running().remove(0).0;
     let written = client.send(&of, &session, lines("still"), false).await;
     assert_eq!(written, Ok(Written::Running));

@@ -4,7 +4,6 @@
 //! The contracts this host shares with whoever is at the other end of them,
 //! each read whole: every section, and every case that is taken and refused.
 
-mod catalog_digest;
 mod host_bridge;
 mod native_sign_in;
 mod oauth_return;

@@ -238,7 +238,7 @@ func TestResolveAccountsRefusesSharedOrPrivilegedIdentities(t *testing.T) {
 func TestRoleEnvironHoldsTheRolesOwnAndNothingOfAnothers(t *testing.T) {
 	environ := []string{
 		"PATH=/usr/bin", "HOME=/root", "USER=root", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "LANGUAGE=en",
-		"HOSTNAME=locus", "CYFR_LOG_FORMAT=json",
+		"HOSTNAME=locus", "LOCUS_LOG_FORMAT=json",
 		"RUSTUP_HOME=/usr/local/rustup", "CARGO_HOME=/usr/local/cargo",
 		"LOCUS_RUNTIME_SERVICE_ID=wrk_a", "LOCUS_RUNTIME_PORT=4200", "LOCUS_RUNTIME_CPU_LIMIT=4",
 		"LOCUS_BUILDS_PORT=4100", "LOCUS_BUILDS_CPU_LIMIT=2", "LOCUS_RUNTIMES_PORT=1", "LOCUS_LOG_LEVEL=info",
@@ -249,7 +249,7 @@ func TestRoleEnvironHoldsTheRolesOwnAndNothingOfAnothers(t *testing.T) {
 	want := map[string]string{
 		"PATH": "/usr/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "LANGUAGE": "en",
 		"RUSTUP_HOME": "/usr/local/rustup", "CARGO_HOME": "/usr/local/cargo",
-		"LOCUS_RUNTIME_SERVICE_ID": "wrk_a", "LOCUS_RUNTIME_PORT": "4200", "LOCUS_LOG_LEVEL": "info",
+		"LOCUS_RUNTIME_SERVICE_ID": "wrk_a", "LOCUS_RUNTIME_PORT": "4200", "LOCUS_LOG_LEVEL": "info", "LOCUS_LOG_FORMAT": "json",
 		"HOME": "/run/locus/runtime", "KEEPER_CHANNEL": "socket:[4242]", "KEEPER_RUN_DIR": "/run/locus/runtime",
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -494,7 +494,7 @@ func TestResolveAccountsRefusesAKeptRangeSharingAnIdentity(t *testing.T) {
 }
 
 func TestCheckEnvironRefusesEveryUndeclaredKeeperVariableByName(t *testing.T) {
-	accepted := []string{"PATH=/usr/bin", "CYFR_LOG_FORMAT=json", "LOCUS_BUILDS_PORT=4100", "KEEPERS=1", "KEEPER_CHANNEL=socket:[1]", "KEEPER_RUN_DIR=/run/locus/x"}
+	accepted := []string{"PATH=/usr/bin", "LOCUS_LOG_FORMAT=json", "LOCUS_BUILDS_PORT=4100", "KEEPERS=1", "KEEPER_CHANNEL=socket:[1]", "KEEPER_RUN_DIR=/run/locus/x"}
 	if err := CheckEnviron(accepted); err != nil {
 		t.Fatalf("refused %q: %v", accepted, err)
 	}

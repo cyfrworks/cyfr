@@ -5,12 +5,14 @@
 
 use std::sync::Arc;
 
-use aqua_core::{Asks, MAX_RESULT_BYTES, Mark, NewMessage, links};
+use aqua_core::{Asks, Mark, NewMessage, links};
 use arca::{Lane, ScopedRead, StoreError, Tx as _, WriteTx};
-use prima::json::Document;
+use prima::answer::{self, TO_A_TURN, begins};
+use prima::json::{self, Document};
 use prima::op::Projected;
+use prima::piece::{NO_PIECE, of_bytes};
 use prima::task::BoxFuture;
-use prima::{Actor, Class, Reason, Refusal, ScopeId, ScopeSet, Seq, ThreadRef};
+use prima::{Actor, Class, Reason, Refusal, ScopeId, Seq, ThreadRef, TileId};
 use sanctum::{Admitted, CallKey, Event, Execution, Grant, Repeat, Source};
 
 use crate::crew::Crew;
@@ -33,13 +35,16 @@ use crate::ops::{
     ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadSeen,
     ThreadSeenAnswer, ThreadStop, ThreadStopAnswer, ThreadUnread, ThreadUnreadAnswer, ThreadUpdate,
     ThreadUpdateAnswer, TileAct, TileActAnswer, TileHandlers, TileList, TileListAnswer,
-    TileListArgs, TileOpenLink, TileOpenLinkAnswer, TileOpenLinkArgs, TilesChanges, TilesHandlers,
+    TileOpenLink, TileOpenLinkAnswer, TileOpenLinkArgs, TilesChanges, TilesHandlers,
 };
 use crate::tables::{MessageRow, StandsRow, ThreadKind, ThreadRow, TileRow, json as written};
 use crate::threads::{self, NewThread, ThreadChange, Threads};
 use crate::tiles::{Acted, NO_TILE, Reach, Tiles};
 use crate::turns::{self, Begun};
 use crate::{Aqua, canvas, events, lists};
+
+/// The most bytes of an attachment one answer has, which no turn is told.
+const ATTACHED_BYTES: usize = 32 * 1024;
 
 const NOT_ASIDE: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -50,11 +55,6 @@ const NOT_BASE64: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("attachment_malformed"),
     "An attached file couldn't be read.",
-);
-const NO_PIECE: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("piece_invalid"),
-    "You can't read from there. Continue from the point the last piece gave.",
 );
 const NO_NOTE: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -67,9 +67,6 @@ const NO_THREAD_NAMED: Refusal = Refusal::new(
     Reason::new("thread_unnamed"),
     "Say which thread's tiles you want.",
 );
-
-/// The most bytes of an attached file one answer has.
-const PIECE_BYTES: usize = 32 * 1024;
 
 fn sent(message: &MessageRow) -> MessageSendAnswer {
     MessageSendAnswer::Sent {
@@ -206,14 +203,12 @@ impl MessageHandlers for Aqua {
                 return Err(NO_PIECE);
             }
             let bytes = self.engine.blobs.read(&blob).await?;
-            let from = usize::try_from(from).map_err(|_| NO_PIECE)?;
-            let end = bytes.len().min(from + PIECE_BYTES);
-            let piece = bytes.get(from..end).ok_or(NO_PIECE)?;
+            let (piece, next) = of_bytes(&bytes, Some(from), ATTACHED_BYTES)?;
             Ok(MessageAttachmentAnswer::Piece {
                 base64: prima::b64::encode(piece),
                 media_type: file.media_type,
                 name: file.name,
-                next: (end < bytes.len()).then_some(end as u64),
+                next,
                 size: file.size,
             })
         })
@@ -317,15 +312,13 @@ impl ThreadHandlers for Aqua {
         Box::pin(self.engine.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
             let args = call.args();
-            let mut found = Threads::list(&rows, args.before, args.archived.unwrap_or(false))?;
-            let more = found.len() as u64 > threads::PAGE;
-            found.truncate(threads::PAGE as usize);
-            let next = found.last().filter(|_| more).map(|thread| thread.id);
+            let found = Threads::list(&rows, args.before, args.archived.unwrap_or(false))?;
             let threads = found.into_iter().map(|row| thread(&rows, row));
-            Ok(ThreadListAnswer::Threads {
-                next,
-                threads: threads.collect::<Result<_, _>>()?,
-            })
+            let threads = threads.collect::<Result<Vec<Thread>, _>>()?;
+            let room = answer::room(call.execution().is_some());
+            let (threads, more) = answer::page(threads, threads::PAGE as usize, room);
+            let next = threads.last().filter(|_| more).map(|thread| thread.id);
+            Ok(ThreadListAnswer::Threads { next, threads })
         }))
     }
 
@@ -369,6 +362,18 @@ impl ThreadHandlers for Aqua {
             });
             stopped.await
         })
+    }
+
+    /// What goes on by now began after the stop, or was gone by then: the same
+    /// stop ends nothing of it.
+    fn stop_repeat(
+        &self,
+        call: Repeat<ThreadStop>,
+    ) -> BoxFuture<'_, Result<ThreadStopAnswer, Refusal>> {
+        Box::pin(self.engine.store().read(move |tx| {
+            call.read(tx)?;
+            Ok(ThreadStopAnswer::Idle {})
+        }))
     }
 
     fn unread(
@@ -446,7 +451,8 @@ impl CrewHandlers for Aqua {
     fn list(&self, call: Admitted<CrewList>) -> BoxFuture<'_, Result<CrewListAnswer, Refusal>> {
         Box::pin(self.engine.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
-            let (aqua, members, next) = Crew::list(&rows, call.args().after.as_deref())?;
+            let room = answer::room(call.execution().is_some());
+            let (aqua, members, next) = Crew::list(&rows, call.args().after.as_deref(), room)?;
             let you = match call.execution() {
                 Some(Execution::Turn { turn, .. }) => turns::by(&rows, turn)?,
                 Some(Execution::Run { .. }) | None => None,
@@ -544,34 +550,33 @@ impl NoteHandlers for Aqua {
         Box::pin(self.engine.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
             let before = call.args().before.as_deref().map(numbered).transpose()?;
-            let mut found = Notes::list(&rows, before, notes::PAGE + 1)?;
-            let more = found.len() as u64 > notes::PAGE;
-            found.truncate(notes::PAGE as usize);
-            let next = found
-                .last()
-                .filter(|_| more)
-                .map(|note| note.number.to_string());
-            let mut listed = Vec::new();
-            for note in found {
-                // Whoever reads a note has read what it was written from.
-                for scope in note.source_scopes.iter() {
-                    call.drew_on(*scope);
-                }
-                listed.push(Note {
-                    at: note.at.0,
-                    body: note.body,
-                    by: if note.by_aqua {
-                        Wrote::Aqua
-                    } else {
-                        Wrote::Person
-                    },
-                    note: note.number.to_string(),
-                });
+            let found = Notes::list(&rows, before, notes::PAGE as u64 + 1)?;
+            let (read, notes): (Vec<_>, Vec<_>) = found
+                .into_iter()
+                .map(|note| {
+                    let told = Note {
+                        at: note.at.0,
+                        body: note.body,
+                        by: if note.by_aqua {
+                            Wrote::Aqua
+                        } else {
+                            Wrote::Person
+                        },
+                        note: note.number.to_string(),
+                    };
+                    (note.source_scopes, told)
+                })
+                .unzip();
+            let room = answer::room(call.execution().is_some());
+            let (notes, more) = answer::page(notes, notes::PAGE, room);
+            // Whoever reads a note has read what it was written from. Of the one
+            // past the end they are told that it is there.
+            let read = read.iter().take(notes.len() + 1);
+            for scope in read.flat_map(|scopes| scopes.iter()) {
+                call.drew_on(*scope);
             }
-            Ok(NoteListAnswer::Notes {
-                next,
-                notes: listed,
-            })
+            let next = notes.last().filter(|_| more).map(|note| note.note.clone());
+            Ok(NoteListAnswer::Notes { next, notes })
         }))
     }
 
@@ -591,10 +596,6 @@ impl NoteHandlers for Aqua {
     }
 }
 
-/// The most one answer that lists several tiles is, in bytes as it is
-/// written: a turn is told all of it, and which tile comes next. What is not
-/// of a tile is well within the rest of what a turn is told.
-const LISTED_BYTES: usize = MAX_RESULT_BYTES - 1024;
 /// The most tiles one answer lists.
 const LISTED: usize = 15;
 
@@ -643,27 +644,12 @@ fn listed(reach: &Reach, stands: &StandsRow, tile: TileRow) -> Tile {
     }
 }
 
-/// As much of the beginning of `text` as is written in `most` bytes, and how
-/// many bytes that is.
-fn begins(text: &str, most: usize) -> Result<(&str, usize), Refusal> {
-    let mut bytes = 0;
-    for (at, c) in text.char_indices() {
-        // Without the quotes around it.
-        let next = bytes + written(&c)?.len() - 2;
-        if next > most {
-            return Ok((&text[..at], bytes));
-        }
-        bytes = next;
-    }
-    Ok((text, bytes))
-}
-
 /// `tile` as an answer of its own holds it: whole, or with its text and its
 /// answer's words cut to what is left beside all else it says. Neither takes
 /// more than half of that while the other needs it. All else a tile says is
 /// never too much by itself.
 fn fitted(mut tile: Tile) -> Result<Tile, Refusal> {
-    if written(&tile)?.len() <= LISTED_BYTES {
+    if written(&tile)?.len() <= TO_A_TURN {
         return Ok(tile);
     }
     let text = std::mem::take(&mut tile.text);
@@ -671,32 +657,41 @@ fn fitted(mut tile: Tile) -> Result<Tile, Refusal> {
     let words = answer.map(|it| std::mem::take(&mut it.words));
     let words = words.unwrap_or_default();
     tile.cut = Some(true);
-    let room = LISTED_BYTES.saturating_sub(written(&tile)?.len());
-    let (_, of_words) = begins(&words, room / 2)?;
-    let (text, of_text) = begins(&text, room - of_words)?;
+    let room = TO_A_TURN.saturating_sub(written(&tile)?.len());
+    let long = |text: &str| json::text_len(text) - 2;
+    let of_words = long(begins(&words, room / 2));
+    let text = begins(&text, room - of_words);
     text.clone_into(&mut tile.text);
     if let Some(answer) = &mut tile.answer {
-        begins(&words, room - of_text)?
-            .0
-            .clone_into(&mut answer.words);
+        begins(&words, room - long(text)).clone_into(&mut answer.words);
     }
     Ok(tile)
 }
 
-/// The tiles of `thread` that `args` ask for, with all they were written
-/// from. A person who asks for one tile alone reads it `whole`: a turn is
-/// told no more of a tile than one answer to it holds.
+/// The tiles of `thread` that `call` asks for. Whoever asks has read the thread,
+/// and all that each tile was written from which decides what they are told: one
+/// they are told of, one they go by, and the next, of which they are told that
+/// it is there. A person who asks for one tile alone reads it whole: a turn is told no
+/// more of a tile than one answer to it holds.
 fn list_tiles(
+    call: &Admitted<TileList>,
     rows: &impl ScopedRead,
     thread: ThreadRef,
-    args: &TileListArgs,
-    whole: bool,
-) -> Result<(TileListAnswer, ScopeSet), Refusal> {
+) -> Result<TileListAnswer, Refusal> {
+    let args = call.args();
+    let whole = args.tile.is_some() && call.execution().is_none();
+    call.drew_on(rows.scope());
     let reach = Reach::of(rows, thread)?;
-    let is_closed = args.closed.unwrap_or(false);
-    if args.inside.is_some_and(|outer| reach.get(outer).is_none()) {
-        return Err(NO_TILE);
+    let found = |tile: TileId| {
+        let tile = reach.whole(rows, tile)?.ok_or(NO_TILE)?;
+        let from = tile.source_scopes.iter();
+        from.for_each(|scope| call.drew_on(*scope));
+        Ok::<_, Refusal>(tile)
+    };
+    for goes_by in args.inside.iter().chain(&args.after) {
+        found(*goes_by)?;
     }
+    let is_closed = args.closed.unwrap_or(false);
     let is_asked = |tile: &&StandsRow| match (args.tile, args.inside) {
         (Some(one), _) => tile.id == one,
         (None, Some(outer)) => reach.is_inside(tile, outer) && reach.stands(tile) != Mark::Dropped,
@@ -711,11 +706,9 @@ fn list_tiles(
     };
     let mut asked = reach.iter().skip(past).map(|(_, tile)| tile);
     let mut asked = asked.by_ref().filter(is_asked).peekable();
-    let (mut tiles, mut read, mut bytes) = (Vec::new(), ScopeSet::new(), 0);
+    let (mut tiles, mut bytes) = (Vec::new(), 0);
     while let Some(stands) = asked.peek() {
-        let tile = reach.whole(rows, stands.id)?.ok_or(NO_TILE)?;
-        let written_from = tile.source_scopes.clone();
-        let tile = listed(&reach, stands, tile);
+        let tile = listed(&reach, stands, found(stands.id)?);
         // The first is told whatever it holds, so that the next is reached.
         let tile = if tiles.is_empty() && !whole {
             fitted(tile)?
@@ -724,10 +717,9 @@ fn list_tiles(
         };
         // With the comma after it.
         bytes += written(&tile)?.len() + 1;
-        if !tiles.is_empty() && (bytes > LISTED_BYTES || tiles.len() == LISTED) {
+        if !tiles.is_empty() && (bytes > TO_A_TURN || tiles.len() == LISTED) {
             break;
         }
-        read.absorb(&written_from);
         tiles.push(tile);
         asked.next();
     }
@@ -738,7 +730,7 @@ fn list_tiles(
         .last()
         .filter(|_| asked.peek().is_some())
         .map(|it| it.tile);
-    Ok((TileListAnswer::Tiles { tiles, next }, read))
+    Ok(TileListAnswer::Tiles { tiles, next })
 }
 
 /// Whether the tile of `args` holds its link, as `rows` have it now.
@@ -815,32 +807,23 @@ impl TileHandlers for Aqua {
 
     fn list(&self, call: Admitted<TileList>) -> BoxFuture<'_, Result<TileListAnswer, Refusal>> {
         let sanctum = self.engine.sanctum.clone();
-        Box::pin(self.engine.store().read(move |tx| {
-            let args = call.args();
-            let whole = args.tile.is_some() && call.execution().is_none();
-            let (scope, (tiles, read)) = match args.thread {
-                Some(at @ ThreadRef::Shared(thread)) => {
-                    let seat = call.seat(tx, thread)?;
-                    sanctum.shared_threads().hears(tx, &call, &seat)?;
-                    let rows = tx.shared(&seat);
-                    (rows.scope(), list_tiles(&rows, at, args, whole)?)
-                }
-                own => {
-                    let its = call.place(tx)?.map(|it| ThreadRef::Own(it.thread()));
-                    let thread = own.or(its).ok_or(NO_THREAD_NAMED)?;
-                    call.acts_in(tx, thread)?;
-                    let rows = tx.athanor(&call.enter(tx)?);
-                    (rows.scope(), list_tiles(&rows, thread, args, whole)?)
-                }
-            };
-            // Whoever reads a tile has read its thread, and all the tile was
-            // written from.
-            call.drew_on(scope);
-            for scope in read.iter() {
-                call.drew_on(*scope);
-            }
-            Ok(tiles)
-        }))
+        Box::pin(
+            self.engine
+                .store()
+                .read(move |tx| match call.args().thread {
+                    Some(at @ ThreadRef::Shared(thread)) => {
+                        let seat = call.seat(tx, thread)?;
+                        sanctum.shared_threads().hears(tx, &call, &seat)?;
+                        list_tiles(&call, &tx.shared(&seat), at)
+                    }
+                    own => {
+                        let its = call.place(tx)?.map(|it| ThreadRef::Own(it.thread()));
+                        let thread = own.or(its).ok_or(NO_THREAD_NAMED)?;
+                        call.acts_in(tx, thread)?;
+                        list_tiles(&call, &tx.athanor(&call.enter(tx)?), thread)
+                    }
+                }),
+        )
     }
 
     fn open_link(
@@ -885,6 +868,8 @@ mod tests {
     use prima::Catalog;
     use sanctum::testing::{AllowGate, NoQuota, Parts, athanor_of, people, person};
     use sanctum::{Caller, RawCall, Sanctum};
+
+    use prima::ScopeSet;
 
     use super::*;
     use crate::ops::{MessageSendArgs, ThreadStopArgs};

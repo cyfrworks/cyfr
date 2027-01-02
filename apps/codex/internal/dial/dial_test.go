@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/tailscale/tailcat"
+	"go4.org/mem"
 	"tailscale.com/derp/derpserver"
 	"tailscale.com/net/netmon"
 	"tailscale.com/net/stun/stuntest"
@@ -63,7 +64,15 @@ type server struct {
 
 func newServer(t *testing.T) *server {
 	t.Helper()
-	s := &server{key: key.NewNode(), psk: tailcat.NewPresharedKey(), admits: map[key.NodePublic]bool{}}
+	minted, err := link.Mint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, psk, err := link.ParseKey(minted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{key: key.NodePrivateFromRaw32(mem.B(private[:])), psk: psk, admits: map[key.NodePublic]bool{}}
 	d := derpserver.New(key.NewNode(), logger.Discard)
 	s.relay = httptest.NewUnstartedServer(derpserver.Handler(d))
 	s.relay.Config.ErrorLog = log.New(io.Discard, "", 0)
@@ -153,11 +162,19 @@ func onLoopback(l link.Link, k key.NodePrivate) (*Dialer, error) {
 		return nil, err
 	}
 	node := ci.Region[0].Nodes[0]
-	return open(l, k, []relay{relayAt(node.HostName, netip.MustParseAddrPort(net.JoinHostPort(node.IPv4, fmt.Sprint(node.DERPPort))))}, logger.Discard)
+	return open(l, k, []relay{{name: node.HostName, at: []netip.Addr{netip.MustParseAddr(node.IPv4)}}}, logger.Discard)
 }
 
-func relayAt(name string, is netip.AddrPort) relay {
-	return relay{name: name, port: is.Port(), at: []netip.Addr{is.Addr()}}
+// relayAt is l with its relay at port of this computer.
+func relayAt(t *testing.T, l link.Link, port int) link.Link {
+	t.Helper()
+	ci, err := tailcat.ParseAddr(l.Tailcat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ci.Region[0].Nodes[0].DERPPort = port
+	l.Tailcat = ci.Addr()
+	return l
 }
 
 func dialer(t *testing.T, s *server) *Dialer {
@@ -320,6 +337,151 @@ func TestNoClientWatchesTheNetwork(t *testing.T) {
 	}
 }
 
+// A link may name more relays than one. One whose name nobody here knows is left
+// out, and it is gone by the others; only with none left is that what is said.
+func TestARelayThatIsNotFoundStopsNoOther(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	_, k := s.lets()
+	ci, err := tailcat.ParseAddr(s.link.Tailcat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	here := ci.Region[0].Nodes[0]
+	named := *here
+	named.Name, named.HostName, named.IPv4 = "", "gone.example", ""
+	lost, known := relay{name: "gone.example"}, relay{name: here.HostName, at: []netip.Addr{netip.MustParseAddr(here.IPv4)}}
+	for _, row := range []struct {
+		nodes  []*tailcfg.DERPNode
+		relays []relay
+		goes   bool
+	}{
+		{[]*tailcfg.DERPNode{&named, here}, []relay{lost, known}, true},
+		{[]*tailcfg.DERPNode{here, &named}, []relay{known, lost}, true},
+		{[]*tailcfg.DERPNode{&named, &named}, []relay{lost, lost}, false},
+	} {
+		ci.Region[0].Nodes = row.nodes
+		l := s.link
+		l.Tailcat = ci.Addr()
+		d, err := open(l, k, row.relays, logger.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.lookup = func(context.Context, string, string) ([]netip.Addr, error) { return nil, errors.New("no such host") }
+		conn, err := d.Dial(t.Context())
+		switch {
+		case row.goes && err != nil:
+			t.Errorf("by %d relays, one of them not found, it is told %v", len(row.relays), err)
+		case row.goes:
+			conn.Close()
+		case !errors.Is(err, ErrUnreached) || !strings.Contains(err.Error(), "no such host"):
+			t.Errorf("with none found it is told %v", err)
+		}
+		d.Close()
+	}
+}
+
+// A relay's port that takes a connection and says nothing shows nobody whether it
+// is the relay that is away or what is behind it: neither is blamed.
+func TestAnOpenPortIsNoRelayThatAnswers(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	mute, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mute.Close()
+	_, k := s.lets()
+	d, err := onLoopback(relayAt(t, s.link, mute.Addr().(*net.TCPAddr).Port), k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Dial(t.Context()); !errors.Is(err, ErrUnanswered) {
+		t.Errorf("it is told %v", err)
+	}
+}
+
+// A relay that comes up while it is waited for is gone through: no failure
+// before it ends the wait.
+func TestARelayThatComesUpMeanwhileIsGoneThrough(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := held.Addr().String()
+	held.Close()
+	_, k := s.lets()
+	d, err := onLoopback(relayAt(t, s.link, held.Addr().(*net.TCPAddr).Port), k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	c := d.current()
+	heard := make(chan error, 1)
+	go func() {
+		conn, err := d.Dial(t.Context())
+		if err == nil {
+			conn.Close()
+		}
+		heard <- err
+	}()
+	for !c.isCutOff() {
+		select {
+		case err := <-heard:
+			t.Fatalf("it gave up with %v before it was cut off", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	up, err := net.Listen("tcp", at)
+	if err != nil {
+		t.Skipf("the port is somebody else's by now: %v", err)
+	}
+	defer up.Close()
+	go func() {
+		for {
+			from, err := up.Accept()
+			if err != nil {
+				return
+			}
+			to, err := net.Dial("tcp", s.relay.Listener.Addr().String())
+			if err != nil {
+				from.Close()
+				continue
+			}
+			go func() { io.Copy(to, from); to.Close() }()
+			go func() { io.Copy(from, to); from.Close() }()
+		}
+	}()
+	if err := <-heard; err != nil {
+		t.Error(err)
+	}
+}
+
+// A server whose key gives it an address that the library keeps for another use
+// refuses everybody, which is why none is minted (link.Mint). Where this goes red
+// because it answers, that rule has nothing left to do.
+func TestAServerAtAnAddressTheLibraryKeepsRefuses(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	s.stop()
+	if err := s.key.UnmarshalText([]byte("privkey:e83b208c1facde41ee059849857febbf3440473641017dc8cb52480a25d29d59")); err != nil {
+		t.Fatal(err)
+	}
+	s.start(t)
+	_, k := s.lets()
+	d, err := onLoopback(s.link, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if conn, err := d.Dial(t.Context()); !errors.Is(err, ErrUnanswered) || !strings.Contains(err.Error(), "connection was refused") {
+		t.Errorf("it answered %v, %v", conn, err)
+	}
+}
+
 // Who waits for an answer as the network changes waits for the new client's,
 // and not for one that cannot come any more.
 func TestWhoWaitsGoesOnWithTheNewClient(t *testing.T) {
@@ -377,8 +539,8 @@ func watches(m *netmon.Monitor) bool {
 	}
 }
 
-// Who is not let in hears that nobody answers, and who has no relay hears
-// that, and at once where the relay's port is closed.
+// Who is not let in hears that nothing answers by the link, and who gets through
+// to no relay hears that.
 func TestNobodyAndNoRelayAreTwoThings(t *testing.T) {
 	t.Parallel()
 	s := newServer(t)
@@ -400,9 +562,9 @@ func TestNobodyAndNoRelayAreTwoThings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nobody := netip.MustParseAddrPort(closed.Addr().String())
+	nobody := closed.Addr().(*net.TCPAddr).Port
 	closed.Close()
-	alone, err := open(s.link, key.NewNode(), []relay{relayAt("127.0.0.1", nobody)}, logger.Discard)
+	alone, err := onLoopback(relayAt(t, s.link, nobody), key.NewNode())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +573,7 @@ func TestNobodyAndNoRelayAreTwoThings(t *testing.T) {
 	if _, err := alone.Dial(ctx); !errors.Is(err, ErrUnreached) {
 		t.Errorf("one without a relay heard %v", err)
 	}
-	if took := time.Since(began); took > announcedWithin/2 {
+	if took := time.Since(began); took > heardWithin*3/2 {
 		t.Errorf("one without a relay heard of it after %v", took)
 	}
 }
@@ -741,12 +903,12 @@ func TestNothingGoesOnUnasked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := open(l, key.NewNode(), []relay{relayAt("relay.example", called)}, logger.Discard)
+	d, err := open(l, key.NewNode(), []relay{{name: "relay.example", at: []netip.Addr{called.Addr()}}}, logger.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if _, err := d.Dial(context.Background()); !errors.Is(err, ErrUnanswered) {
+	if _, err := d.Dial(context.Background()); !errors.Is(err, ErrUnreached) {
 		t.Fatalf("it heard %v", err)
 	}
 	time.Sleep(200 * time.Millisecond)
@@ -924,6 +1086,7 @@ func TestWhichRelaysTheAppGoesTo(t *testing.T) {
 		"checked by another name":        {func(n *node) { n.CertName = "other.example" }, false},
 		"checked by a certificate alone": {func(n *node) { n.CertName = "sha256-raw:" + strings.Repeat("ab", 32) }, false},
 		"called this computer":           {func(n *node) { n.HostName = "localhost" }, false},
+		"called more than the DNS has":   {func(n *node) { n.HostName = strings.Repeat("a.", 126) + "run" }, false},
 		"called one of this computer's":  {func(n *node) { n.HostName = "relay.localhost" }, false},
 		"called by no name":              {func(n *node) { n.HostName = "re lay.example" }, false},
 		"at this computer":               {func(n *node) { n.IPv4 = "127.0.0.1" }, false},

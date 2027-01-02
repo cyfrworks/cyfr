@@ -20,16 +20,8 @@ pub trait OwnThreads: Send + Sync {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OwnThread {
-    pub kind: OwnThreadKind,
     /// The canvas of one that was put away is read, and takes no write.
     pub archived: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OwnThreadKind {
-    Daily,
-    Workspace,
-    Crew,
 }
 
 /// A person's files, which are kept beside this crate. Nothing is held by

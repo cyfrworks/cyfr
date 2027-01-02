@@ -19,6 +19,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -249,8 +250,7 @@ type machine struct {
 	// sessions are the spawns in it, by spawn id, from their start to their
 	// release.
 	sessions map[string]*spawn
-	// ceiling is the most memory it may ever have, in MiB, as the setting
-	// was when it was made (machineCeiling); a change is its next VM's.
+	// ceiling is the most memory it may ever have, in MiB (machineCeiling).
 	ceiling int
 	// settled counts what the ledger settled of its asks for memory, and
 	// tend wakes what answers them (tendMemory).
@@ -309,12 +309,11 @@ type machine struct {
 }
 
 // machineFor is the VM a session place of athanor's names, made for it
-// under the ceiling most (machineCeiling) where the person has none
-// standing, or only one that ends or was told to: that one's release is waited
+// where the person has none standing, or only one that ends or was told to: that one's release is waited
 // for before the new one boots (bootMachine). known is what athanor's home is known by now
 // (admits): a VM that was made for it as it is known no more ends, and is given
 // to nobody (endUnknownMachine). s.mu is held.
-func (s *server) machineFor(r *role, athanor string, most *uint64, known macenvelope.Key) *machine {
+func (s *server) machineFor(r *role, athanor string, known macenvelope.Key) *machine {
 	if s.vms == nil {
 		s.vms = map[string]*machine{}
 	}
@@ -331,10 +330,24 @@ func (s *server) machineFor(r *role, athanor string, most *uint64, known macenve
 	}
 	m := &machine{athanor: athanor, id: randomHex(16), sessions: map[string]*spawn{}, reach: guard.ReachNone,
 		done: make(chan struct{}), gone: make(chan struct{}), refused: make(chan struct{}),
-		prev: prev, known: known, ceiling: s.machineCeiling(most), tend: make(chan struct{}, 1)}
+		prev: prev, known: known, ceiling: s.machineCeiling(), tend: make(chan struct{}, 1)}
 	m.entry = admission.NewMachine(r.spec.Name, athanor, machineRef{m: m})
 	s.vms[athanor] = m
 	return m
+}
+
+// privateHosts are hosts as a guest is told of them (vm.PrivateArg), as many as
+// its command line takes: a VM reaches none of those left out, and the log names
+// the first of them.
+func (s *server) privateHosts(hosts []string) string {
+	said := strings.Join(hosts, ",")
+	if len(said) <= vm.MaxPrivateBytes {
+		return said
+	}
+	said = said[:strings.LastIndexByte(said[:vm.MaxPrivateBytes+1], ',')]
+	told := strings.Count(said, ",") + 1
+	s.log.Warn("a person's VM reaches the first %d of the %d addresses that CYFR_PRIVATE_EGRESS_TARGETS names: not %s, nor any after it", told, len(hosts), hosts[told])
+	return said
 }
 
 // unplaced is a session place of m's that went, with s.mu held: a VM no
@@ -391,7 +404,7 @@ func (s *server) bootFor(c *client, m *machine, at keptAt, what string) string {
 }
 
 // bootMachine boots m unless it runs, within machineBootWait, for what
-// needs it (a session, or a folder's reset or retirement, which its log
+// needs it (a session, or a folder's retirement, which its log
 // line names), and answers the code that is refused with: the device not
 // made, the VMM not started, its route not made or its relay unheard
 // (CodeUnavailable, or CodeGuardUnavailable for the route). Only a VM a
@@ -555,7 +568,7 @@ func (s *server) startMachine(m *machine, b vmBoot, may bool) (guestVM, string, 
 		defer s.mu.Unlock()
 		route := mr.Route
 		m.route, m.routeID, m.reach, m.hosts = &route, m.id, guard.ReachNone, nil
-		m.network = vm.Network{Inner: mr.Inner, Gateway: mr.Gateway}
+		m.network = vm.Network{Inner: mr.Inner, Gateway: mr.Gateway, PrivateHosts: s.privateHosts(mr.PrivateHosts)}
 		if s.lostRoutes[mr.Conn] || !s.guard.Live(mr.Route) {
 			code = protocol.CodeGuardUnavailable
 			return vm.Network{}, errors.New("the guard's connection ended as the VM's route was admitted")
@@ -1322,25 +1335,20 @@ func (s *server) measureInMachine(c *client, req *protocol.Request, at keptAt) {
 	}
 }
 
-// homeInMachine resets or retires a home on an image through its person's
-// VM: the one standing, or one booted for it, held for the
+// homeInMachine retires a home on an image through its person's VM: the one standing, or one booted for it, held for the
 // operation (holdMachine) and an ordinary idle VM after it. The home's
 // sessions end first, as on the host (endHomeSessions); then the guest's
 // keeper is asked, over the link of the boot it greeted, so an answer of a
 // replaced guest settles nothing (machineLink). A retired home leaves its
 // disk's record (homeRetired).
 func (s *server) homeInMachine(c *client, req *protocol.Request, at keptAt) {
-	what := "a folder's reset"
-	if req.Type == protocol.TypeHomeRetire {
-		what = "a folder's retirement"
-	}
 	m, code := s.holdMachine(c.role, at, req)
 	if code != "" {
 		s.send(c, protocol.NewError(req.ID, "", code))
 		return
 	}
 	defer s.releaseMachine(m)
-	if code := s.bootFor(c, m, at, what); code != "" {
+	if code := s.bootFor(c, m, at, "a folder's retirement"); code != "" {
 		s.send(c, protocol.NewError(req.ID, "", code))
 		return
 	}
@@ -1364,16 +1372,6 @@ func (s *server) homeInMachine(c *client, req *protocol.Request, at keptAt) {
 	case err != nil:
 		s.loseMachine(m, fmt.Sprintf("its guest did not answer %s %s: %v", req.Type, req.ID, err))
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
-	case answer.Type == "home_made" && req.Type == protocol.TypeHomeReset:
-		s.log.Info("kept home %s of uid %d reset in its person's VM", req.Home, at.uid)
-		s.send(c, protocol.NewHomeMade(req.ID, at.uid))
-	case answer.Type == "home_retired" && req.Type == protocol.TypeHomeReset:
-		// The guest holds nothing of a home the disk's record holds: the
-		// home is empty, which is what a reset makes it, so it is answered
-		// made and stays recorded, as the host's own reset of a recorded
-		// home answers. Only a retirement takes a home out of the record.
-		s.log.Info("kept home %s of uid %d reset in its person's VM, which held nothing of it", req.Home, at.uid)
-		s.send(c, protocol.NewHomeMade(req.ID, at.uid))
 	case answer.Type == "home_retired":
 		s.homeRetired(c, req, at)
 	default:
@@ -1388,8 +1386,7 @@ func (s *server) homeInMachine(c *client, req *protocol.Request, at keptAt) {
 // other idle work in its place. The hold names the VM as a place does, so
 // one not yet booted is not let go meanwhile. Where it is not admitted, it
 // is placed alone, on its own allowance, and waited for as a start waits.
-// The operation names its person's ceiling as a session's place does, which
-// a VM made for it is held to. A VM not yet admitted that waits for room
+// A VM not yet admitted that waits for room
 // for one of the person's sessions, or for another folder's operation,
 // refuses this one as no room. It answers the code the operation is refused
 // with.
@@ -1400,7 +1397,7 @@ func (s *server) holdMachine(r *role, at keptAt, req *protocol.Request) (*machin
 		return nil, protocol.CodeUnknownHome
 	}
 	s.mu.Lock()
-	m := s.machineFor(r, at.athanor, req.AthanorMax, known)
+	m := s.machineFor(r, at.athanor, known)
 	m.places++
 	s.ledger.Hold(m.entry, now())
 	if m.entry.Admitted() {

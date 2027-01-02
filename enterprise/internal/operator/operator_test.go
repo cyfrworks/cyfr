@@ -126,12 +126,12 @@ func (n *node) Remove(_ context.Context, id string, last bool) (string, error) {
 }
 func (n *node) Stop(context.Context) error { return n.do("stop", "") }
 
-func (n *node) List() ([]homes.Listed, error) {
+func (n *node) List() []homes.Listed {
 	due := int64(1798761600000)
 	return []homes.Listed{
 		{ID: one, Host: "home.example", State: store.Open, NextWake: &due, Bytes: 5 << 30},
 		{ID: two, Host: "refuses.example", State: store.Closed, Reported: true, Bytes: 4096},
-	}, nil
+	}
 }
 
 // Bar holds every home it is asked for but the second, each by itself.
@@ -1052,5 +1052,26 @@ func TestAMistakeIsToldInTwoLines(t *testing.T) {
 	}
 	if strings.Contains(Usage, "\n  -") || strings.Contains(Usage, " -root") {
 		t.Errorf("a flag has one dash in\n%s", Usage)
+	}
+}
+
+// A home whose size cannot be had is printed with the others: for a person by the reason in its
+// place, and for a program as none, which is not a home of nothing.
+func TestAHomeThatCannotBeMeasuredIsListed(t *testing.T) {
+	all := []homes.Listed{
+		{ID: one, Host: "damaged.example", State: store.Closed, Unmeasured: errors.New("read home.db:\ninput/output error")},
+		{ID: two, Host: "home.example", State: store.Closed},
+	}
+	if out := list(all, false).Out; !strings.Contains(out, "closed  not to be measured: read home.db: input/output error  -\n") || !strings.Contains(out, "home.example     closed  0 B ") {
+		t.Errorf("it printed\n%s", out)
+	}
+	var read []struct {
+		ID    string
+		Bytes *int64 `json:"disk_bytes"`
+		Why   string `json:"disk_why"`
+	}
+	if err := json.Unmarshal([]byte(list(all, true).Out), &read); err != nil || len(read) != 2 || read[0].Bytes != nil || read[0].Why != "read home.db: input/output error" ||
+		read[1].Bytes == nil || *read[1].Bytes != 0 || read[1].Why != "" {
+		t.Errorf("%+v, %v", read, err)
 	}
 }

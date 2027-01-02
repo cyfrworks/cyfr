@@ -74,7 +74,7 @@ impl SharedThreadHandlers for Sanctum {
         Box::pin(self.core.store.read(move |tx| {
             // Whoever is told is of the home still, as this transaction has it.
             drop(call.enter(tx)?);
-            let mut listed = core.rows(tx).named_after(call.args().after)?;
+            let mut listed = core.rows(tx).named_after(call.args().after, PAGE + 1)?;
             let more = listed.len() > PAGE;
             listed.truncate(PAGE);
             let named = |row: NamedRow| Named {

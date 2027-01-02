@@ -26,7 +26,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
-// Every exit path of a build at its service (plan 17.2).
+// Every exit path of a build at its service.
 
 // typeOf is a line's type.
 func typeOf(t *testing.T, line string) string {
@@ -234,7 +234,7 @@ func TestABuildPastItsDeadlineIsReleasedAndAnsweredTimeoutAtReleased(t *testing.
 
 // The terminal line of a build past its deadline, its release reported
 // more than 5 s after it, is read by a client that reads: its write is
-// bounded from the write, never by an instant already past (plan 17.2).
+// bounded from the write, never by an instant already past.
 func TestATimeoutReportedReleasedLongPastTheDeadlineIsRead(t *testing.T) {
 	r := startService(t, nil, nil)
 	c, sp := r.running("ath_a", time.Second)
@@ -323,7 +323,7 @@ func TestABuildsDeadlineIsFixedAsItsRequestArrives(t *testing.T) {
 
 // A build whose deadline passed before its room is answered timeout as
 // its terminal line without asking the count, nothing spawned, its slot
-// back (plan 17.2).
+// back.
 func TestABuildWhoseDeadlinePassedBeforeRoomIsAnsweredTimeoutNothingSpawned(t *testing.T) {
 	r := startService(t, nil, nil)
 	r.k.place = func(ctx context.Context, _ protocol.Request) (Placed, error) {
@@ -381,8 +381,7 @@ func TestABuildWhoseProbeEndsPastItsDeadlineIsAnswered504TimeoutItsPlaceDropped(
 }
 
 // A client gone during its build's rustc probe ends the probe: its place
-// is dropped at once, nothing answered, no slot taken and nothing spawned
-// (plan 17.2).
+// is dropped at once, nothing answered, no slot taken and nothing spawned.
 func TestAClientGoneDuringTheProbeDropsItsPlaceAtOnce(t *testing.T) {
 	r := startService(t, nil, nil)
 	started := filepath.Join(t.TempDir(), "started")
@@ -691,8 +690,7 @@ func (takenPanics) Taken() { panic("a spawn that fails its run") }
 // A build made to fail in its owner ends alone: one failed before its
 // spawn closes its connection unanswered, holding nothing; one failed in
 // its run is released, holds its slot until released, and its stream ends
-// with no terminal line; a second athanor's build completes meanwhile
-// (plan 17.5).
+// with no terminal line; a second athanor's build completes meanwhile.
 func TestABuildMadeToFailInItsOwnerEndsAloneWhileAnotherCompletes(t *testing.T) {
 	r := startService(t, func(o *ServiceOptions) { o.Cap = 3 }, nil)
 	r.s.o.Keeper = panickyKeeper{r.k}

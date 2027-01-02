@@ -65,7 +65,7 @@ await proof(async (keep) => {
     const [offered, looked] = await said(OFFERS, LOOKS);
     for (const [nth, text] of typed.entries()) await types(KERNEL, "dialog.form", nth, text);
     const { nodes } = await page.devtools("Accessibility.getFullAXTree", {});
-    const [heard] = nodes.filter(({ role, name }) => role?.value === "textbox" && name?.value === "Secret");
+    const [heard] = nodes.filter(({ role, name }) => role?.value === "textbox" && ["API key", "Value"].includes(name?.value));
     assert.equal(heard.value.value, "•".repeat(SECRET.length), "a screen reader hears how long it is, and nothing of it");
     const [, looks, left] = await said(OFFERS, LOOKS, LEFT);
     assert.ok(looks > looked, "the browser looked at what was typed");

@@ -104,7 +104,7 @@ func TestAccessQuestionsEndOnAnInterrupt(t *testing.T) {
 			s := newAccessProject(t)
 			before := read(t, ".env")
 			in, asked := blockAfter(t, c.answers...)
-			askTerminal = func() bool { return true }
+			atTerminal(true)
 			askInput = in
 			err := interruptAt(t, asked, func(ctx context.Context) error {
 				return runAccess(ctx, c.mode, c.o, false, &bytes.Buffer{})
@@ -128,7 +128,7 @@ func TestAnInterruptedStepPrintsItsSentence(t *testing.T) {
 	}
 	useFakeEngine(t)
 	standInMachine(t)
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	askInput = noInput{t}
 	out, err := runCommand(t, interruptAtSudo(t, &machine.authenticate), "up", "--no-pull")
 	if ExitStatus(err) != exitInterrupted {

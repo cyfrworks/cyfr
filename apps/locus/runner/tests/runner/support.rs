@@ -11,8 +11,9 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::{Path, PathBuf};
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -376,9 +377,9 @@ pub struct Call {
 
 /// How the script answers a call.
 pub enum Reply {
-    /// `{"v": 5, "ok": value}`.
+    /// `{"v": 6, "ok": value}`.
     Ok(Value),
-    /// `{"v": 5, "error": name, ...fields}`.
+    /// `{"v": 6, "error": name, ...fields}`.
     Error(&'static str, Value),
     /// This plain answer, sealed as given.
     Plain(Vec<u8>),
@@ -393,13 +394,13 @@ pub enum Reply {
     /// This frame's JSON, as given, and then the service goes away: it
     /// reads nothing more, and its end of the stream closes.
     FrameThenGone(Vec<u8>),
-    /// `{"v": 5, "ok": value}`, then the service's end of the stream closed.
+    /// `{"v": 6, "ok": value}`, then the service's end of the stream closed.
     OkThenEnd(Value),
-    /// `{"v": 5, "ok": value}` after this long, written from a thread of its
+    /// `{"v": 6, "ok": value}` after this long, written from a thread of its
     /// own while the service reads on; its writing is logged, just before
     /// it is written, as a call of op `answered:<op>`.
     Later(Duration, Value),
-    /// `{"v": 5, "ok": value}` once the condition holds, written from a
+    /// `{"v": 6, "ok": value}` once the condition holds, written from a
     /// thread of its own, and logged as `Later`'s is once it is written.
     When(Box<dyn Fn() -> bool + Send>, Value),
 }
@@ -486,8 +487,8 @@ pub fn warmed(service: &mut Service, script: Script) -> Job {
     );
     service.assign(&first, script);
     assert_eq!(
-        service.frame(Duration::from_secs(60)),
-        json!({"v": 1, "type": "complete", "execution_id": first.execution_id, "clean": true})
+        service.line(Duration::from_secs(60)),
+        json!({"v": 2, "type": "complete", "execution_id": first.execution_id, "clean": true})
     );
     first
 }
@@ -521,12 +522,12 @@ pub fn died_of(signal: i32) -> String {
 /// dropped, wherever it failed (`died_of`).
 pub struct Service {
     child: Mutex<Child>,
-    stdin: Stdin,
+    control: Control,
     lines: mpsc::Receiver<String>,
     stderr: Arc<Mutex<Vec<u8>>>,
     stderr_reader: Option<std::thread::JoinHandle<()>>,
-    dir: PathBuf,
-    listener: Option<UnixListener>,
+    /// The service's end of the relay, until it is served.
+    relay: Option<UnixStream>,
     pub calls: Arc<Mutex<Vec<Call>>>,
     /// Every frame the runner sent on its relay, in order.
     pub frames: Arc<Mutex<Vec<Value>>>,
@@ -534,31 +535,27 @@ pub struct Service {
     pub relay_ended: Arc<std::sync::atomic::AtomicBool>,
     /// Whether it vouches for the keys the runner asks it to.
     is_vouching: Arc<std::sync::atomic::AtomicBool>,
-    socket: Option<UnixStream>,
 }
 
-/// What the service writes the runner's control channel on, none once it has
-/// ended it.
-type Stdin = Arc<Mutex<Option<Box<dyn std::io::Write + Send>>>>;
-
-/// Where the runner's control channel is.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Control {
-    /// Standard input and output (`RUNTIME_CONTROL_FD=0`).
-    Stdio,
-    /// Descriptor 3, a socket, as the keeper hands it: a shell moves the
-    /// socket from its standard input there and runs the runner on it.
-    Descriptor3,
-}
+/// The service's end of the runner's control channel, none once it has ended
+/// it.
+type Control = Arc<Mutex<Option<UnixStream>>>;
 
 impl Service {
-    /// Start the binary with `variables` beside its identity and channels.
+    /// Start the binary.
     pub fn start() -> Service {
         Service::start_with(&[])
     }
 
+    /// Start the binary with `variables` beside its identity, held to as many
+    /// processors as `CYFR_TEST_RUNNER_CPUS` names when it names any (the
+    /// crate's check runs the posts suite so, at a runner's default of
+    /// one).
     pub fn start_with(variables: &[(&str, &str)]) -> Service {
-        Service::start_on(Control::Stdio, variables)
+        let held = std::env::var("CYFR_TEST_RUNNER_CPUS")
+            .ok()
+            .map(|cpus| cpus.parse().expect("CYFR_TEST_RUNNER_CPUS is a count"));
+        Service::start_as(variables, held, false)
     }
 
     /// Whether it vouches from here on for the keys the runner asks it to.
@@ -569,80 +566,46 @@ impl Service {
     /// Start the binary held to the first `cpus` processors this test may
     /// use, as a runner's quota holds it.
     pub fn start_held(cpus: usize) -> Service {
-        Service::start_held_on(Control::Stdio, &[], Some(cpus), false)
+        Service::start_as(&[], Some(cpus), false)
     }
 
     /// Start the binary with its standard error a pipe whose reading end
     /// is already closed, as a runner's is once its service has died:
     /// every write to it fails.
     pub fn start_with_stderr_closed() -> Service {
-        Service::start_held_on(Control::Stdio, &[], None, true)
+        Service::start_as(&[], None, true)
     }
 
-    /// Start the binary on `control` with `variables`, held to as many
-    /// processors as `CYFR_TEST_RUNNER_CPUS` names when it names any (the
-    /// crate's check runs the posts suite so, at a runner's default of
-    /// one).
-    pub fn start_on(control: Control, variables: &[(&str, &str)]) -> Service {
-        let held = std::env::var("CYFR_TEST_RUNNER_CPUS")
-            .ok()
-            .map(|cpus| cpus.parse().expect("CYFR_TEST_RUNNER_CPUS is a count"));
-        Service::start_held_on(control, variables, held, false)
-    }
-
-    fn start_held_on(
-        control: Control,
-        variables: &[(&str, &str)],
-        held: Option<usize>,
-        stderr_closed: bool,
-    ) -> Service {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let dir = std::env::temp_dir().join(format!(
-            "cyfr-runner-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).expect("a test folder");
-        let socket = dir.join("relay.sock");
-        let listener = UnixListener::bind(&socket).expect("the relay socket");
+    /// Start the binary on the two sockets its keeper hands it, the control
+    /// channel on descriptor 3 and the relay on 4: a shell moves each there
+    /// from its standard input and output and runs the runner in its place.
+    fn start_as(variables: &[(&str, &str)], held: Option<usize>, stderr_closed: bool) -> Service {
         // The binary `CYFR_TEST_RUNNER_BINARY` names when it names one, as
         // `tests/libc_imports.rs` reads it: suites.yml's runner job runs the
         // memory tests on the release binary too, the build that ships.
         let runner = std::env::var_os("CYFR_TEST_RUNNER_BINARY")
             .unwrap_or_else(|| env!("CARGO_BIN_EXE_cyfr-runner").into());
+        let (control, its_control) = UnixStream::pair().expect("a socket pair");
+        let (relay, its_relay) = UnixStream::pair().expect("a socket pair");
         // Held, the runner runs under `taskset` on the processors named.
-        let program = |program: &std::ffi::OsStr| match held {
+        let mut command = match held {
             Some(cpus) => {
                 let mut command = Command::new("taskset");
-                command.arg("-c").arg(allowed_cpus(cpus)).arg(program);
+                command.arg("-c").arg(allowed_cpus(cpus)).arg("/bin/sh");
                 command
             }
-            None => Command::new(program),
-        };
-        let (mut command, ours) = match control {
-            Control::Stdio => {
-                let mut command = program(&runner);
-                command.stdin(Stdio::piped()).stdout(Stdio::piped());
-                (command, None)
-            }
-            Control::Descriptor3 => {
-                let (ours, theirs) = UnixStream::pair().expect("a socket pair");
-                let mut command = program("/bin/sh".as_ref());
-                command
-                    .arg("-c")
-                    .arg(r#"exec "$0" 3<&0 0</dev/null"#)
-                    .arg(&runner)
-                    .stdin(Stdio::from(std::os::fd::OwnedFd::from(theirs)))
-                    .stdout(Stdio::null());
-                (command, Some(ours))
-            }
+            None => Command::new("/bin/sh"),
         };
         command
+            .arg("-c")
+            .arg(r#"exec "$0" 3<&0 4<&1 0</dev/null 1>/dev/null"#)
+            .arg(&runner)
+            .stdin(Stdio::from(OwnedFd::from(its_control)))
+            .stdout(Stdio::from(OwnedFd::from(its_relay)))
             .env_clear()
             .env("RUNTIME_RUNNER_ID", RUNNER)
             .env("RUNTIME_SERVICE_ID", SERVICE)
-            .env("RUNTIME_BOOT_ID", BOOT)
-            .env("RUNTIME_RELAY_SOCKET", &socket);
+            .env("RUNTIME_BOOT_ID", BOOT);
         if stderr_closed {
             let (reader, writer) = std::io::pipe().expect("a pipe");
             drop(reader);
@@ -650,32 +613,14 @@ impl Service {
         } else {
             command.stderr(Stdio::piped());
         }
-        if control == Control::Stdio {
-            command.env("RUNTIME_CONTROL_FD", "0");
-        }
         for (name, value) in variables {
             command.env(name, value);
         }
         let mut child = command.spawn().expect("the runner starts");
-        let socket = ours
-            .as_ref()
-            .map(|ours| ours.try_clone().expect("the socket"));
-        let (stdin, output): (
-            Box<dyn std::io::Write + Send>,
-            Box<dyn std::io::Read + Send>,
-        ) = match ours {
-            None => (
-                Box::new(child.stdin.take().expect("its input")),
-                Box::new(child.stdout.take().expect("its output")),
-            ),
-            Some(ours) => (
-                Box::new(ours.try_clone().expect("the socket")),
-                Box::new(ours),
-            ),
-        };
+        let output = control.try_clone().expect("the socket");
         let (send, lines) = mpsc::channel();
-        let stdin: Stdin = Arc::new(Mutex::new(Some(stdin)));
-        let answers = stdin.clone();
+        let control: Control = Arc::new(Mutex::new(Some(control)));
+        let answers = control.clone();
         let is_vouching = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let vouching = is_vouching.clone();
         std::thread::spawn(move || {
@@ -699,9 +644,8 @@ impl Service {
                         attempt,
                         signature,
                     });
-                    if let Some(stdin) = answers.lock().expect("the control channel").as_mut() {
-                        let _ = stdin.write_all(&vouched.expect("a vouched frame"));
-                        let _ = stdin.flush();
+                    if let Some(control) = answers.lock().expect("the control channel").as_mut() {
+                        let _ = control.write_all(&vouched.expect("a vouched frame"));
                     }
                     continue;
                 }
@@ -714,24 +658,29 @@ impl Service {
         let collected = stderr.clone();
         let stderr_reader = child.stderr.take().map(|mut errors| {
             std::thread::spawn(move || {
-                let mut bytes = Vec::new();
-                errors.read_to_end(&mut bytes).expect("read runner stderr");
-                *collected.lock().expect("stderr") = bytes;
+                let mut piece = [0u8; 4096];
+                loop {
+                    match errors.read(&mut piece).expect("read runner stderr") {
+                        0 => return,
+                        read => collected
+                            .lock()
+                            .expect("stderr")
+                            .extend_from_slice(&piece[..read]),
+                    }
+                }
             })
         });
         Service {
             is_vouching,
-            stdin,
+            control,
             child: Mutex::new(child),
             lines,
             stderr,
             stderr_reader,
-            dir,
-            listener: Some(listener),
+            relay: Some(relay),
             calls: Arc::new(Mutex::new(Vec::new())),
             frames: Arc::new(Mutex::new(Vec::new())),
             relay_ended: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            socket,
         }
     }
 
@@ -743,10 +692,9 @@ impl Service {
     /// Send one control line, as given, answering whether it was written
     /// whole.
     pub fn try_send_line(&mut self, line: &[u8]) -> std::io::Result<()> {
-        let mut stdin = self.stdin.lock().expect("the control channel");
-        let stdin = stdin.as_mut().expect("the control channel is open");
-        stdin.write_all(line)?;
-        stdin.flush()
+        let mut control = self.control.lock().expect("the control channel");
+        let control = control.as_mut().expect("the control channel is open");
+        control.write_all(line)
     }
 
     /// Send one control line, as given.
@@ -780,26 +728,21 @@ impl Service {
             .collect()
     }
 
-    /// Accept the relay and answer its calls by `script`, on a thread.
+    /// Answer the relay's calls by `script`, on a thread.
     pub fn serve(&mut self, job: Job, script: Script) {
         self.serve_fetching(job, script, silent_fetches());
     }
 
-    /// Accept the relay and answer its calls by `script` and its fetches
-    /// by `fetches`, on a thread.
+    /// Answer the relay's calls by `script` and its fetches by `fetches`, on a
+    /// thread.
     pub fn serve_fetching(&mut self, job: Job, script: Script, fetches: Fetches) {
-        let listener = self.listener.take().expect("the relay is not yet served");
+        let relay = self.relay.take().expect("the relay is not yet served");
         let calls = self.calls.clone();
         let frames = self.frames.clone();
         let ended = self.relay_ended.clone();
         let relay_end = std::thread::Builder::new().stack_size(STACK_BYTES);
         let _ = relay_end.spawn(move || {
-            listener
-                .set_nonblocking(false)
-                .expect("a blocking listener");
-            if let Ok((stream, _)) = listener.accept() {
-                relay_fetching(stream, job, script, fetches, calls, frames);
-            }
+            relay_fetching(relay, job, script, fetches, calls, frames);
             ended.store(true, Ordering::SeqCst);
         });
     }
@@ -813,9 +756,9 @@ impl Service {
 
     /// End the control channel.
     pub fn close_control(&mut self) {
-        *self.stdin.lock().expect("the control channel") = None;
-        if let Some(socket) = &self.socket {
-            let _ = socket.shutdown(std::net::Shutdown::Write);
+        let control = self.control.lock().expect("the control channel").take();
+        if let Some(control) = control {
+            let _ = control.shutdown(std::net::Shutdown::Write);
         }
     }
 
@@ -839,17 +782,6 @@ impl Service {
             )
         });
         serde_json::from_str(&line).expect("a JSON line")
-    }
-
-    /// The next control line that is not an event.
-    pub fn frame(&self, within: Duration) -> Value {
-        let until = Instant::now() + within;
-        loop {
-            let line = self.line(until.saturating_duration_since(Instant::now()));
-            if line["type"] != "event" {
-                return line;
-            }
-        }
     }
 
     /// Every line until the runner's output ends.
@@ -897,6 +829,7 @@ impl Service {
             .map_or(Ok(()), std::thread::JoinHandle::join)
     }
 
+    /// What it wrote on its standard error so far.
     pub fn errors(&self) -> String {
         String::from_utf8_lossy(&self.stderr.lock().expect("stderr")).into_owned()
     }
@@ -936,7 +869,6 @@ impl Drop for Service {
         let _ = child.kill();
         let _ = child.wait();
         let _ = self.finish_stderr();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -988,7 +920,7 @@ fn ok(call: &Call, fields: &CallFields, value: Value) -> Vec<u8> {
         Some(public_key) => disclosed(public_key, fields, value.as_str().expect("a text")),
         None => value,
     };
-    json!({"v": 5, "ok": value}).to_string().into_bytes()
+    json!({"v": 6, "ok": value}).to_string().into_bytes()
 }
 
 /// The stack of the service end's relay thread, which reads a request
@@ -1176,7 +1108,7 @@ pub fn relay_fetching(
             }
             Reply::Ok(value) => (Some(200), as_cyfr(&keyed, &call, &fields, value)),
             Reply::Error(name, extra) => {
-                let mut answer = json!({"v": 5, "error": name});
+                let mut answer = json!({"v": 6, "error": name});
                 if let Value::Object(extra) = extra {
                     answer.as_object_mut().expect("an object").extend(extra);
                 }
@@ -1408,7 +1340,7 @@ pub fn refusal_as(
     message: &str,
     signed: &Signed,
 ) -> Upstream {
-    let answer = json!({"v": 5, "error": "guest_error", "type": kind, "message": message,
+    let answer = json!({"v": 6, "error": "guest_error", "type": kind, "message": message,
                         "call_id": call_id});
     answered_refusal(job, &answer, signed)
 }
@@ -1466,7 +1398,7 @@ fn as_cyfr(keyed: &Keyed, call: &Call, fields: &CallFields, mut value: Value) ->
     if admits.is_empty() {
         return seal(keyed, fields, ok(call, fields, value));
     }
-    let plain = json!({"v": 5, "ok": admits}).to_string().into_bytes();
+    let plain = json!({"v": 6, "ok": admits}).to_string().into_bytes();
     let sealed = fields
         .seal(&keyed.keys.seal, Half::Admits, &plain, &random_iv())
         .expect("what admits a child seals");
@@ -1519,11 +1451,6 @@ pub fn call_fields(header: &str) -> CallFields {
     }
 }
 
-/// A path within the test's folder.
-pub fn within(dir: &Path, name: &str) -> PathBuf {
-    dir.join(name)
-}
-
 /// A poster that answers in process, as a script says: the service end
 /// without a relay, for what the attempt's host calls make of answers.
 pub struct Scripted {
@@ -1562,7 +1489,7 @@ impl Post for Scripted {
         let reached = match (self.script)(&call, &self.job) {
             Reply::Ok(value) => Some(as_cyfr(&keyed, &call, &fields, value)),
             Reply::Error(name, extra) => {
-                let mut answer = json!({"v": 5, "error": name});
+                let mut answer = json!({"v": 6, "error": name});
                 if let Value::Object(extra) = extra {
                     answer.as_object_mut().expect("an object").extend(extra);
                 }
@@ -1600,17 +1527,6 @@ pub fn deep_stack(test: fn()) {
         .expect("a test thread")
         .join()
         .expect("the test passes");
-}
-
-/// The runner's resident memory, in KiB.
-pub fn resident_kib(pid: u32) -> u64 {
-    std::fs::read_to_string(format!("/proc/{pid}/status"))
-        .unwrap_or_default()
-        .lines()
-        .find_map(|line| line.strip_prefix("VmRSS:"))
-        .and_then(|rest| rest.split_whitespace().next())
-        .and_then(|kib| kib.parse().ok())
-        .unwrap_or(0)
 }
 
 /// How many times each needle is in the writable memory of process `pid`

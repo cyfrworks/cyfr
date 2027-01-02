@@ -37,7 +37,6 @@ const (
 const (
 	OpMake    = "make"
 	OpMeasure = "measure"
-	OpReset   = "reset"
 	OpRemove  = "remove"
 )
 
@@ -72,8 +71,8 @@ type HelperSpec struct {
 // Validate checks a known op, a clean absolute path of a home on a disk, or
 // of a folder of temporary files to remove, and a non-root uid.
 func (s HelperSpec) Validate() error {
-	if s.Op != OpMake && s.Op != OpMeasure && s.Op != OpReset && s.Op != OpRemove {
-		return fmt.Errorf("op %q is not %s, %s, %s or %s", s.Op, OpMake, OpMeasure, OpReset, OpRemove)
+	if s.Op != OpMake && s.Op != OpMeasure && s.Op != OpRemove {
+		return fmt.Errorf("op %q is not %s, %s or %s", s.Op, OpMake, OpMeasure, OpRemove)
 	}
 	if s.ForStart && s.Op != OpMeasure {
 		return errors.New("for_start requires a measure")
@@ -99,9 +98,8 @@ func (s HelperSpec) Validate() error {
 // directory, and restores the mode of an existing home; `measure` writes
 // the bytes the home holds to the result pipe, counting each entry's
 // allocated blocks and never following a symbolic link, zero for a home
-// not made; `reset` removes the home and makes it again empty; `remove`
-// removes the home, or the folder of temporary files. Neither of the last two
-// touches the disk's other homes or its work folder. Of what it reads it logs
+// not made; `remove` removes the home, or the folder of temporary files, and
+// touches neither the disk's other homes nor its work folder. Of what it reads it logs
 // the name alone of the first entry a removal could not take.
 func HelperMain() int {
 	log := logx.New("cyfr-locus")
@@ -141,14 +139,8 @@ func run(spec HelperSpec, result io.Writer) error {
 	switch spec.Op {
 	case OpMake:
 		return Make(spec.Path, spec.UID)
-	case OpReset, OpRemove:
-		if err := residue.RemovePath(spec.Path, spec.UID); err != nil {
-			return err
-		}
-		if spec.Op == OpReset {
-			return Make(spec.Path, spec.UID)
-		}
-		return nil
+	case OpRemove:
+		return residue.RemovePath(spec.Path, spec.UID)
 	default:
 		if spec.ForStart {
 			if err := RestoreKeptHomeMode(spec.Path, spec.UID); err != nil && !errors.Is(err, fs.ErrNotExist) {

@@ -118,7 +118,7 @@ func TestAccessShowsTheChangeAndSwitchesOnceConfirmed(t *testing.T) {
 	s := newAccessProject(t)
 	bootedHere(t)
 	s.addressChanges = []string{"Every browser signs in again.", "Update your OAuth apps."}
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	askInput = strings.NewReader("yes\n")
 	var out bytes.Buffer
 	if err := runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com", acmeEmail: "ops@example.com"}, false, &out); err != nil {
@@ -161,7 +161,7 @@ func TestAccessShowsTheChangeAndSwitchesOnceConfirmed(t *testing.T) {
 func TestAccessListsNoConsequenceWhenNoOneIsSetUp(t *testing.T) {
 	s := newAccessProject(t)
 	s.addressChanges = []string{"Every browser signs in again.", "Update your OAuth apps."}
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	askInput = strings.NewReader("yes\n")
 	var out bytes.Buffer
 	if err := runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, false, &out); err != nil {
@@ -185,14 +185,14 @@ func TestAccessListsNoConsequenceWhenNoOneIsSetUp(t *testing.T) {
 func TestAccessChangesNothingUnconfirmed(t *testing.T) {
 	s := newAccessProject(t)
 	before := read(t, ".env")
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	askInput = strings.NewReader("no\n")
 	var declined bytes.Buffer
 	err := runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, false, &declined)
 	if err != nil || !strings.HasSuffix(declined.String(), "Make this change? (yes/no) [no]: Nothing changed.\n") {
 		t.Errorf("a declined change answered %v:\n%s", err, declined.String())
 	}
-	askTerminal = func() bool { return false }
+	atTerminal(false)
 	locks := s.locks
 	err = runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, false, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes") || s.locks != locks {
@@ -226,7 +226,7 @@ func (r noInput) Read([]byte) (int, error) {
 func TestAccessWithoutAConfirmationShowsTheChangeAndMakesNone(t *testing.T) {
 	s := newAccessProject(t)
 	before := read(t, ".env")
-	askTerminal = func() bool { return false }
+	atTerminal(false)
 	askInput = noInput{t}
 	var out bytes.Buffer
 	err := runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, false, &out)
@@ -501,7 +501,7 @@ func answers(lines ...string) io.Reader { return strings.NewReader(strings.Join(
 func TestAccessConfirmsTheJoinBeforeItStarts(t *testing.T) {
 	t.Run("declined", func(t *testing.T) {
 		s := newAccessProject(t)
-		askTerminal = func() bool { return true }
+		atTerminal(true)
 		askInput = answers("no")
 		var out bytes.Buffer
 		err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{hostname: "home"}, false, &out)
@@ -521,7 +521,7 @@ func TestAccessConfirmsTheJoinBeforeItStarts(t *testing.T) {
 	})
 	t.Run("joined, then the change declined", func(t *testing.T) {
 		s := newAccessProject(t)
-		askTerminal = func() bool { return true }
+		atTerminal(true)
 		askInput = answers("yes", "no")
 		var out bytes.Buffer
 		err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{}, false, &out)
@@ -533,7 +533,7 @@ func TestAccessConfirmsTheJoinBeforeItStarts(t *testing.T) {
 	t.Run("a new node", func(t *testing.T) {
 		s := newAccessProject(t)
 		s.joined[""] = access.Join{Name: "old.tail1234.ts.net", NodeID: "nOLDNODECNTRL"}
-		askTerminal = func() bool { return true }
+		atTerminal(true)
 		askInput = answers("no")
 		var out bytes.Buffer
 		err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{newNode: true}, false, &out)
@@ -550,7 +550,7 @@ func TestAccessConfirmsTheJoinBeforeItStarts(t *testing.T) {
 	t.Run("a new node joined, then the change declined", func(t *testing.T) {
 		s := newAccessProject(t)
 		s.joined[""] = access.Join{Name: "old.tail1234.ts.net", NodeID: "nOLDNODECNTRL"}
-		askTerminal = func() bool { return true }
+		atTerminal(true)
 		askInput = answers("yes", "no")
 		var out bytes.Buffer
 		err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{newNode: true}, false, &out)
@@ -620,7 +620,7 @@ func TestAccessSaysAnIdentityWasRemovedOnlyForTheMachineTheJoinReplaced(t *testi
 		t.Run(name, func(t *testing.T) {
 			s := newAccessProject(t)
 			c.prepare(t, s)
-			askTerminal = func() bool { return true }
+			atTerminal(true)
 			askInput = answers("yes", "no")
 			var out bytes.Buffer
 			err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{newNode: true}, false, &out)
@@ -791,7 +791,7 @@ func TestAccessTailnetServesAClosedHomeAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.switches, s.serveClosed = nil, true
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	askInput = answers("yes")
 	var out bytes.Buffer
 	if err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{}, false, &out); err != nil {
@@ -913,7 +913,7 @@ func TestAccessOpensTheJoinLinkOnADisplay(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := newAccessProject(t)
 			l := stubLauncher(t, c.display, nil)
-			askTerminal = func() bool { return true }
+			atTerminal(true)
 			askInput = answers("yes", "yes")
 			var out bytes.Buffer
 			if err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{noOpen: c.noOpen}, c.yes, &out); err != nil {
@@ -1017,7 +1017,7 @@ func TestAccessPreviewWithoutATerminalKeepsTheListUnlessNeverBooted(t *testing.T
 				s.fresh()
 			}
 			s.engine.addressChanges = []string{"Every browser signs in again."}
-			askTerminal = func() bool { return false }
+			atTerminal(false)
 			var out bytes.Buffer
 			err := runAccess(context.Background(), access.BrowserNone, accessOptions{}, false, &out)
 			if err == nil || !strings.Contains(err.Error(), "Nothing changed: there is no terminal to ask at.") {

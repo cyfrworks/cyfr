@@ -12,6 +12,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -298,5 +301,41 @@ func TestVerifyFileHoldsAFileToTheTagAndItsCommit(t *testing.T) {
 				t.Errorf("VerifyFile = %v", err)
 			}
 		})
+	}
+}
+
+// A download ends once nothing of it came for a while, and when whoever asked for it
+// gives up. One that is slow and goes on is read to its end.
+func TestADownloadEndsWhereNothingComes(t *testing.T) {
+	saved := fetchSilence
+	t.Cleanup(func() { fetchSilence = saved })
+	fetchSilence = 300 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pieces := 1
+		if r.URL.Path == "/slow" {
+			pieces = 10
+		}
+		for nth := range pieces {
+			if nth > 0 {
+				time.Sleep(60 * time.Millisecond)
+			}
+			_, _ = io.WriteString(w, "piece ")
+			w.(http.Flusher).Flush()
+		}
+		if r.URL.Path == "/stands" {
+			<-r.Context().Done()
+		}
+	}))
+	t.Cleanup(srv.Close)
+	if got, err := fetchBounded(t.Context(), srv.URL+"/slow", 1024); err != nil || string(got) != strings.Repeat("piece ", 10) {
+		t.Errorf("a slow one is %q, %v", got, err)
+	}
+	if _, err := fetchBounded(t.Context(), srv.URL+"/stands", 1024); err == nil || errors.Is(err, ErrUnverified) || !strings.Contains(err.Error(), "nothing came for 300ms") {
+		t.Errorf("one that stands still is %v", err)
+	}
+	ctx, gives := context.WithCancel(t.Context())
+	time.AfterFunc(50*time.Millisecond, gives)
+	if _, err := fetchBounded(ctx, srv.URL+"/stands", 1024); !errors.Is(err, context.Canceled) {
+		t.Errorf("one that was given up is %v", err)
 	}
 }

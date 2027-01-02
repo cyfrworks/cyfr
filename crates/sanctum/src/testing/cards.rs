@@ -633,7 +633,9 @@ pub async fn gives_to(sanctum: &Sanctum, entry: EntryId, many: usize, about: &st
             rows.put_answer(&crate::rows::AnswerRow {
                 id: format!("ans_{nth:044x}"),
                 athanor: row.athanor,
-                caller: Some(Digest::of(format!("s{nth}").as_bytes())),
+                caller: Some(crate::rows::Grantee::one(Digest::of(
+                    format!("s{nth}").as_bytes(),
+                ))),
                 line: format!("{kind}:{entry}:{nth}"),
                 kind: kind.to_owned(),
                 entry: Some(entry),
@@ -657,7 +659,7 @@ pub async fn gives_to(sanctum: &Sanctum, entry: EntryId, many: usize, about: &st
 pub async fn answers_kept(sanctum: &Sanctum, person: PersonId) -> usize {
     let held = kept(sanctum, move |rows, _| {
         let athanor = rows.athanor_of(person)?.expect("they have an athanor");
-        Ok(rows.answers_after(athanor.id, "", 0)?.len())
+        Ok(rows.answers_after(athanor.id, "", 0, usize::MAX)?.len())
     });
     held.await
 }
@@ -668,7 +670,7 @@ pub async fn answers_kept(sanctum: &Sanctum, person: PersonId) -> usize {
 pub async fn stood(sanctum: &Sanctum, person: PersonId, from: &'static str, to: &'static str) {
     let changed = kept(sanctum, move |rows, _| {
         let athanor = rows.athanor_of(person)?.expect("they have an athanor");
-        for answer in rows.answers_after(athanor.id, "", 0)? {
+        for answer in rows.answers_after(athanor.id, "", 0, usize::MAX)? {
             let Some(rest) = answer.line.strip_prefix(from) else {
                 continue;
             };

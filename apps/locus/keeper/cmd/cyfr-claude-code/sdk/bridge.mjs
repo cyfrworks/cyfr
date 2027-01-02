@@ -8,7 +8,6 @@
 // first line on standard input, and ends. One JSON object a line, each way:
 //
 //   {op: "models", claude}                  → models
-//   {op: "forget", claude, session}         → forgot, or left (not confirmed)
 //   {op: "start", claude, session, resume, model?, effort?, mode, system?,
 //    packs, pending}                        → opened, gone or unopened, then:
 //     {op: "bind", name, command, args, allow}   → bound
@@ -219,17 +218,6 @@ async function absent(session) {
   }
 }
 
-async function forget({ claude, session }) {
-  await locate(claude);
-  try {
-    await sdk.deleteSession(session, { dir });
-  } catch (error) {
-    // Not found, or not whole: what is there now says which.
-    process.stderr.write(`bridge: ${words(error)}\n`);
-  }
-  say({ t: (await absent(session)) ? 'forgot' : 'left' });
-}
-
 // The posts of `pending` the session's history holds: none when it cannot be
 // read, which says nothing of a post it leaves out.
 async function heldOf({ claude, session, pending }) {
@@ -371,7 +359,7 @@ const commands = commandsOf(createInterface({ input: process.stdin, crlfDelay: I
 const { value: job } = await commands.next();
 let status = 0;
 try {
-  await { models, forget, start }[job.op](job, commands);
+  await { models, start }[job.op](job, commands);
 } catch (error) {
   say({ t: 'failed', words: words(error) });
   status = 1;

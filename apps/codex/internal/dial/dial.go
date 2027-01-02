@@ -7,9 +7,7 @@
 //
 // Its network use is the pinned tailcat library's as a client of an address
 // that names its relay whole, so that nothing fetches a list of relays:
-//   - to the link's relay alone, a TLS connection on its port and STUN; a
-//     look whether the relay answers, one connection closed at once, where no
-//     proxy carries what goes there (relayAnswers);
+//   - to the link's relay alone, a TLS connection on its port and STUN;
 //   - to the addresses the server's end gives inside the tunnel for a direct
 //     path, of which cyfr-link gives its public ones alone, over one UDP port
 //     for IPv4 and one for IPv6;
@@ -24,7 +22,6 @@
 package dial
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,7 +30,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -43,6 +39,7 @@ import (
 	"github.com/tailscale/tailcat"
 	"tailscale.com/net/netmon"
 	"tailscale.com/net/tshttpproxy"
+	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
 	"tailscale.com/util/eventbus"
@@ -60,15 +57,22 @@ const (
 	// key answers that one for some seconds more.
 	heardWithin     = 5 * time.Second
 	announcedWithin = 12 * time.Second
-	// relayWithin bounds the look whether the relay answers.
-	relayWithin = 5 * time.Second
+)
+
+// What the library says as it begins a connection to a relay, which it does again
+// only where the one before came to nothing, and once a relay has answered it as
+// one.
+const (
+	relayTried = "%s: connecting to derp-%d (%v)"
+	relayMet   = "magicsock: derp-%d connected; connGen=%v"
 )
 
 var (
-	// ErrUnanswered is a server that said nothing: it is away, or does not let
-	// this installation in, which it does not say.
-	ErrUnanswered = errors.New("the CYFR does not answer")
-	// ErrUnreached is a relay this computer cannot open a connection to.
+	// ErrUnanswered is a link by which nothing came: the server is away, or does
+	// not let this installation in, which it does not say, or what goes there is
+	// lost on the way, which nobody can tell from that.
+	ErrUnanswered = errors.New("nothing answers by the link")
+	// ErrUnreached is a relay that no connection of this computer's gets through to.
 	ErrUnreached = errors.New("this computer cannot reach the link's relay")
 )
 
@@ -114,12 +118,33 @@ type client struct {
 	mu    sync.Mutex
 	heard time.Time // zero while nothing came through
 	wait  int       // how many wait for a connection through it
+	tries int       // how many connections to a relay it has begun
+	met   bool      // whether a relay ever answered it
+}
+
+// says takes in what the library says of c's relay.
+func (c *client) says(format string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case strings.HasSuffix(format, relayTried):
+		c.tries++
+	case strings.HasSuffix(format, relayMet):
+		c.met = true
+	}
+}
+
+// isCutOff is whether c came to no relay: a connection to one came to nothing, and
+// none ever got through.
+func (c *client) isCutOff() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.met && c.tries > 1
 }
 
 // relay is one of the hosts the link's address names.
 type relay struct {
 	name string
-	port uint16
 	// at is where the link says it is, and empty for one it gives the name of
 	// alone, which is asked for as a client begins (find).
 	at []netip.Addr
@@ -180,7 +205,11 @@ func outward(state *netmon.State) string {
 }
 
 func (d *Dialer) anew() *client {
-	c := &client{Client: tailcat.Client{Key: d.key, Logf: d.logf}}
+	c := &client{Client: tailcat.Client{Key: d.key}}
+	c.Logf = func(format string, args ...any) {
+		c.says(format)
+		d.logf(format, args...)
+	}
 	c.over, c.ends = context.WithCancel(context.Background())
 	return c
 }
@@ -262,8 +291,8 @@ func (d *Dialer) dial(ctx context.Context, port uint16) (net.Conn, error) {
 }
 
 // through opens a connection through c. A client that nothing came through yet
-// says first who it is, and the relay is looked for beside it: where that says
-// at once that nobody is there, nothing else is waited for.
+// says first who it is. Where nothing comes back it is the relay that is not
+// reached only if c's own connection never got there.
 func (d *Dialer) through(ctx context.Context, c *client, port uint16, isKnown bool) (net.Conn, error) {
 	within := announcedWithin
 	if isKnown {
@@ -272,20 +301,10 @@ func (d *Dialer) through(ctx context.Context, c *client, port uint16, isKnown bo
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
 	defer context.AfterFunc(c.over, cancel)()
-	looked := make(chan error, 1)
-	if isKnown {
-		looked <- nil
-	} else {
+	if !isKnown {
 		if err := d.ready(ctx, c); err != nil {
 			return nil, fmt.Errorf("%w (%w)", ErrUnreached, err)
 		}
-		go func() {
-			err := d.relayAnswers(ctx)
-			looked <- err
-			if err != nil && !errors.Is(err, context.DeadlineExceeded) {
-				cancel()
-			}
-		}()
 	}
 	conn, err := c.opens(ctx, port, isKnown)
 	if err == nil {
@@ -300,9 +319,8 @@ func (d *Dialer) through(ctx context.Context, c *client, port uint16, isKnown bo
 		// It was not waited for in vain: somebody said no.
 		c.hears()
 	}
-	cancel()
-	if relay := <-looked; relay != nil && !errors.Is(relay, context.Canceled) {
-		return nil, fmt.Errorf("%w (%w)", ErrUnreached, relay)
+	if c.isCutOff() {
+		return nil, fmt.Errorf("%w (%w)", ErrUnreached, err)
 	}
 	return nil, fmt.Errorf("%w (%w)", ErrUnanswered, err)
 }
@@ -402,35 +420,6 @@ func (r relay) goesByProxy() bool {
 	return err == nil && by != nil
 }
 
-// relayAnswers is nil once one of the link's relays takes a connection, which
-// is closed at once. Where a proxy carries what goes there none is made and nil
-// is answered: one made past it would leave the way the person set, and says
-// nothing of the proxy's.
-func (d *Dialer) relayAnswers(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, relayWithin)
-	defer cancel()
-	var why error
-	for _, it := range d.relays {
-		if it.goesByProxy() {
-			return nil
-		}
-		at, err := d.find(ctx, it)
-		if err != nil {
-			why = err
-			continue
-		}
-		for _, at := range at {
-			var dialer net.Dialer
-			conn, err := dialer.DialContext(ctx, "tcp", netip.AddrPortFrom(at, it.port).String())
-			if err == nil {
-				return conn.Close()
-			}
-			why = err
-		}
-	}
-	return why
-}
-
 // ErrRelay is a link whose relay is none that the app goes to.
 var ErrRelay = errors.New("the link names a relay the app does not go to")
 
@@ -453,14 +442,14 @@ func relaysOf(l link.Link) ([]relay, error) {
 	var relays []relay
 	for _, node := range ci.Region[0].Nodes {
 		isNamed := node.CertName == "" || node.CertName == node.HostName
-		if node.InsecureForTests || !isNamed || !hostName.MatchString(node.HostName) || strings.HasSuffix(node.HostName, ".localhost") {
+		if node.InsecureForTests || !isNamed || !link.IsRelayHost(node.HostName) {
 			return nil, ErrRelay
 		}
 		// None says 443, and of STUN 3478, or by -1 that there is none.
 		if node.DERPPort < 0 || node.DERPPort > math.MaxUint16 || node.STUNPort < -1 || node.STUNPort > math.MaxUint16 {
 			return nil, ErrRelay
 		}
-		it := relay{name: node.HostName, port: uint16(cmp.Or(node.DERPPort, 443))}
+		it := relay{name: node.HostName}
 		for _, said := range []struct {
 			ip  string
 			is4 bool
@@ -487,9 +476,6 @@ func relaysOf(l link.Link) ([]relay, error) {
 	return relays, nil
 }
 
-// hostName is a name of the DNS as a certificate has it, in lowercase.
-var hostName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
-
 // find is where r is. Of a name it is the public addresses the name has, or what
 // this computer's network has stand for them (link.MayName): a name that leads to this
 // computer or into the person's own network leads nowhere.
@@ -515,7 +501,8 @@ func (d *Dialer) find(ctx context.Context, r relay) ([]netip.Addr, error) {
 
 // ready gives c the link's address with its relays where they are now, so that
 // the library looks no name up itself, and goes to no other address than one
-// that was looked at. A proxy looks a relay's name up for itself: where nobody
+// that was looked at. One that is not found is left out, and it is an error only
+// where none is left. A proxy looks a relay's name up for itself: where nobody
 // here knows it, the library has no address of it, and goes by the proxy alone.
 func (d *Dialer) ready(ctx context.Context, c *client) error {
 	c.readies.Lock()
@@ -527,11 +514,14 @@ func (d *Dialer) ready(ctx context.Context, c *client) error {
 	if err != nil {
 		return err
 	}
+	var gone []*tailcfg.DERPNode
+	var lost error
 	for i, it := range d.relays {
 		node := ci.Region[0].Nodes[i]
 		all, err := d.find(ctx, it)
 		if err != nil && !it.goesByProxy() {
-			return err
+			gone, lost = append(gone, node), errors.Join(lost, err)
+			continue
 		}
 		// "none" has the library ask for no address of that kind, where the
 		// link says nothing of it too.
@@ -543,6 +533,13 @@ func (d *Dialer) ready(ctx context.Context, c *client) error {
 				node.IPv6 = at.String()
 			}
 		}
+	}
+	if lost != nil {
+		if len(gone) == len(d.relays) {
+			return lost
+		}
+		at := ci.Region[0]
+		at.Nodes = slices.DeleteFunc(at.Nodes, func(node *tailcfg.DERPNode) bool { return slices.Contains(gone, node) })
 	}
 	c.Server = ci.Addr()
 	return nil

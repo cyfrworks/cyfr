@@ -42,7 +42,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,7 +57,8 @@ import (
 const (
 	// service is what the Locus's runtime calls itself to every home.
 	service = "wrk_locus"
-	// The Locus's three roles, each at its own port, as its image has them.
+	// The Locus's three roles, each at its own port, as its image has them
+	// (contracts/vectors/locus_roles.json).
 	runtimePort, buildsPort, backendsPort = 4200, 4100, 4101
 	// GoneWithin is how long the Locus takes at the most to end all it has of a
 	// home that it knows no more.
@@ -97,13 +98,11 @@ func (l *Locus) dials(port int) string { return net.JoinHostPort(l.At, strconv.I
 
 func credential(id string) string { return id + ".json" }
 
-var isName = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
-
 // IsHost is whether the text is a host that a home could dial: an address by its
 // number, or a name, with no port.
 func IsHost(text string) bool {
 	at, err := netip.ParseAddr(text)
-	return err == nil && !at.IsUnspecified() && at.Zone() == "" || err != nil && len(text) <= 253 && isName.MatchString(text)
+	return err == nil && !at.IsUnspecified() && at.Zone() == "" || err != nil && homes.IsName(text)
 }
 
 // part is a folder here: its name in the one it is in, and the mode it has.
@@ -439,6 +438,30 @@ func (l *Locus) Kept(ctx context.Context, home store.Home) (string, error) {
 		return "", fmt.Errorf("what the home's programs keep: %w", err)
 	}
 	return filepath.Join(l.Folder, privatePart.name, keptPart.name, home.ID), kept.Close()
+}
+
+// KeptBeside are the folders of what programs keep of every home that is none of these:
+// of another node's home whose programs run here, or of one that nothing is left of but that.
+func (l *Locus) KeptBeside(these []homes.Part) (paths []string, err error) {
+	kept, err := l.enter(privatePart.name, keptPart.name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("what the homes' programs keep: %w", err)
+	}
+	defer kept.Close()
+	all, err := names(kept)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(all)
+	for _, id := range all {
+		if homes.IsID(id) && !slices.ContainsFunc(these, func(one homes.Part) bool { return one.ID == id }) {
+			paths = append(paths, filepath.Join(l.Folder, privatePart.name, keptPart.name, id))
+		}
+	}
+	return paths, nil
 }
 
 // Keeps is whether the home's programs keep anything: a disk, or the record of

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/homekeys"
-	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/stream"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
@@ -47,7 +46,6 @@ type Opening struct {
 	// it that the home seals each attempt's keys to.
 	worker macenvelope.Key
 	seal   macenvelope.Key
-	events *Forwarder
 	// signs is the Locus's own signature of a statement of package recipient
 	// (Homes.welcomed), nil for an opening that no Locus welcomed.
 	signs func(statement string) string
@@ -267,6 +265,3 @@ func (o *Opening) Open(ctx context.Context, callback, header string, q *stream.Q
 
 // callWindow is a host call's own window, the callback's timeout.
 const callWindow = time.Duration(hostapi.TimeoutMs) * time.Millisecond
-
-// forward hands the home's forwarder one event a runner of its sent.
-func (o *Opening) forward(e runnerwire.Event) { o.events.Forward(e) }

@@ -23,6 +23,7 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
 	"github.com/cyfrworks/cyfr/enterprise/internal/control/controltest"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 )
 
 // description is what the fake needs of one, which it holds to all of the
@@ -42,9 +43,6 @@ type description struct {
 	Locus, Builds, Backends string
 	// Replica is how it is claimed in object storage, if it is kept in one.
 	Replica *control.Replica
-	// Opens is whether a home opens that is told so, where all it names is
-	// there: this release opens none whose blobs are in a bucket.
-	Opens bool
 }
 
 // refused is why a document is no description of a home, by the member that
@@ -298,7 +296,7 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 	need(top, "version", whole(contract.Version, contract.Version))
 	d.HomeID = need(top, "home_id", func(value any) (string, bool) {
 		id, _ := text(value)
-		return id, regexp.MustCompile(`^[a-z2-7]{16}$`).MatchString(id)
+		return id, replica.IsHome(id)
 	})
 	d.Folder = need(top, "folder", path)
 	d.Teller = need(top, "teller", socket)
@@ -412,11 +410,6 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 		d.Place = at
 		places = append(places, place{"place", at})
 	}
-	d.Opens = true
-	if value, there := may(top, "blobs", anything); there {
-		at := blobs(object("blobs.", value), top)
-		d.Opens = at == filepath.Join(d.Folder, "blobs")
-	}
 	d.Connections, d.PeerConnections = contract.Bounds.Connections, contract.Bounds.PeerConnections
 	if value, there := may(top, "limits", anything); there {
 		m := object("limits.", value)
@@ -458,37 +451,4 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 		}
 	}
 	return d
-}
-
-// blobs is the folder the home's blobs are in, or nothing for a bucket.
-func blobs(m, top members) string {
-	at, folder := may(m, "path", path)
-	value, bucket := may(m, "s3", anything)
-	if bucket {
-		s3 := object("blobs.s3.", value)
-		need(s3, "bucket", func(value any) (string, bool) {
-			said, _ := text(value)
-			return said, 3 <= len(said) && len(said) <= 63 && isHost(said)
-		})
-		need(s3, "region", func(value any) (string, bool) {
-			said, _ := text(value)
-			return said, isHost(said) && !strings.Contains(said, ".")
-		})
-		may(s3, "endpoint", address(false))
-		may(s3, "prefix", func(value any) (string, bool) {
-			said, _ := text(value)
-			return said, !slices.ContainsFunc(strings.Split(said, "/"), func(part string) bool {
-				return part == "" || part == "." || part == ".."
-			})
-		})
-		may(s3, "path_style", flag)
-		need(s3, "access_key_id", key)
-		need(s3, "secret_access_key", key)
-		s3.end()
-	}
-	m.end()
-	if folder == bucket {
-		top.wrong("blobs", "has no place, or two")
-	}
-	return at
 }

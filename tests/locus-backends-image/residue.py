@@ -122,7 +122,7 @@ def main():
     try:
         stack.up(pool=f"{UID}-{UID}")
         c = stack.controller()
-        expect(c.hello()[0] == 200 and c.reconcile([])[0] == 200, "the service is greeted and reconciled")
+        expect(c.hello()[0] == 200 and c.reconcile()[0] == 200, "the service is greeted and reconciled")
 
         first = sync_probe(c, owner_of("first"))
         expect(first["uid"] == UID, "the first owner runs under the pool's one uid", first)

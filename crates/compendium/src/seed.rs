@@ -22,7 +22,7 @@ use prima::{AthanorId, Class, EntryRef, Reason, Refusal, ScopeSet};
 use sanctum::{ATHANOR_FOLLOW, ATHANOR_MADE, Bringing, Entered, Followed, Following, Unfollowed};
 
 use crate::activation::{Active, Release};
-use crate::bundle::Files;
+use crate::bundle::{self, Files};
 use crate::component::{MAX_REAGENT_BYTES, WIT_BOUNDS};
 use crate::entries::{Entries, fits};
 use crate::keep::Keep;
@@ -39,12 +39,12 @@ use crate::{Core, Put, lock};
 /// The seed entries this release loads into an athanor: every reagent and
 /// every scroll the seed folder holds.
 pub const SHIPPED: [&str; 6] = [
-    "r:local.files:1.1.0",
+    "r:local.files:1.1.1",
     "r:local.github-actions:1.1.0",
     "r:local.http:2.0.4",
     "r:local.openai:2.1.1",
     "r:local.openrouter:2.1.1",
-    "s:local.cyfr:1.2.8",
+    "s:local.cyfr:1.2.9",
 ];
 
 const MAX_DEPTH: usize = 8;
@@ -82,6 +82,18 @@ impl Shipped {
     /// Of a reagent's component, or of any other's files as one.
     pub fn artifact(&self) -> Digest {
         self.0.digest
+    }
+
+    /// The files of a scroll below `folder`, each by its path there. No other
+    /// entry has any.
+    pub fn below(&self, folder: &str) -> Result<Files, Refusal> {
+        if self.entry().kind != EntryKind::Scroll {
+            return Ok(Files::new());
+        }
+        let files = bundle::read(&self.0.artifact, SCROLL_BOUNDS)?.into_iter();
+        let below =
+            |(path, bytes): (String, _)| Some((path.strip_prefix(folder)?.to_owned(), bytes));
+        Ok(files.filter_map(below).collect())
     }
 
     /// The version `entry` names, from the release's seed folder `root`,

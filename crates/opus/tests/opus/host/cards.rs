@@ -6,15 +6,10 @@
 //! person allowed before.
 
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use arca::testkit::by_hand;
-use opus::{Aloud, Spoken};
+use prima::SharedThreadId;
 use prima::digest::Digest;
-use prima::{Generation, SharedThreadId};
-use sanctum::cards::{Fact, FactKind};
-use sanctum::testing::sits;
 
 use super::children::guest;
 use super::secrets::Shown;
@@ -223,9 +218,8 @@ async fn the_card_of_a_credential_says_the_page_and_the_kind_of_request() {
     let RunState::Parked(card) = shown.home.run(shown.run).await.unwrap().state else {
         panic!("it waits at a card")
     };
-    let facts = raised(&shown.home.sanctum, &shown.browser, card)
-        .await
-        .facts;
+    let raised = raised(&shown.home.sanctum, &shown.browser, card).await;
+    let facts = &raised.facts;
     let says = |label: &str| {
         let said = facts.iter().find(|it| it.label == label);
         said.map(|it| it.value.clone())
@@ -233,6 +227,13 @@ async fn the_card_of_a_credential_says_the_page_and_the_kind_of_request() {
     let page = says("Path (the part after ? is not shown)");
     assert_eq!(page.as_deref(), Some("/v1/me"));
     assert_eq!(says("Request method").as_deref(), Some("GET"));
+    // First what happens, and last, where nobody has to judge it, how.
+    let so = "CYFR adds this credential to a request to the address below, and doesn't show it to what asks.";
+    assert_eq!(raised.sentence.as_deref(), Some(so));
+    assert_eq!(says("Address").as_deref(), Some("api.service.test"));
+    let (last, others) = facts.split_last().unwrap();
+    assert_eq!((&*last.label, last.aside), ("Sent as", Some(true)));
+    assert!(others.iter().all(|it| it.aside.is_none()));
 }
 
 /// What its person allowed for good is matched before anyone is asked: it
@@ -369,39 +370,4 @@ async fn a_credential_is_written_to_no_file() {
     // What was written is there to be found, and what was added to it.
     assert!(!has(&folder, plain).is_empty());
     assert!(!has(&folder, &format!("It begins {one} and goes on.")).is_empty());
-}
-
-/// Where nobody but its person sits, a run says what it has read and nobody
-/// is asked: a credential it was shown is not among that.
-#[tokio::test]
-async fn a_credential_is_not_said_where_others_read() {
-    let shown = Shown::within(&Folder::new()).await;
-    let thread = SharedThreadId::mint(1, [7; 10]);
-    sits(&shown.home.sanctum, thread, &[shown.home.me]).await;
-    let written = Arc::new(AtomicU64::new(0));
-    let says = async |words: String| {
-        let fact = |label: &str, value: String| Fact {
-            label: label.to_owned(),
-            value,
-            untrusted: true,
-            kind: FactKind::Plain,
-        };
-        let aloud = Aloud {
-            run: shown.run,
-            attempt: Generation::FIRST,
-            thread,
-            digest: Digest::of(words.as_bytes()),
-            words: vec![fact("It says", words)],
-        };
-        let written = written.clone();
-        let write = move |_: &arca::SharedTx<'_, '_>, _: sanctum::Cleared<'_>| {
-            Ok(written.fetch_add(1, Ordering::Relaxed) + 1)
-        };
-        shown.home.opus.runs().say(aloud, write).await
-    };
-    let refused = says(format!("The key is {SECRET}.")).await.unwrap_err();
-    assert_eq!(refused.reason.as_str(), "aloud_tells");
-    assert_eq!(written.load(Ordering::Relaxed), 0);
-    let said = says("The key works.".to_owned()).await;
-    assert_eq!(said, Ok(Spoken::Said(1)));
 }

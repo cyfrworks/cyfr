@@ -6,6 +6,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/repotest"
 )
 
 const (
@@ -385,6 +387,52 @@ func TestARestoreOverAnEmptyDatabaseKeepsTheHome(t *testing.T) {
 	}
 }
 
+// What cyfrd ends on of a home that is not whole is told for what it is, in the
+// words and by the status it ends with (contracts/vectors/restore_barrier.json), and
+// for nothing else: by that a restore goes over what is there, or leaves it.
+func TestAHomeThatIsNotWholeIsToldByCyfrdsWords(t *testing.T) {
+	var vector struct {
+		Homes []struct {
+			Why, Is, Says string
+			Code          int
+		}
+	}
+	if err := json.Unmarshal(repotest.Vector(t, "restore_barrier.json"), &vector); err != nil {
+		t.Fatal(err)
+	}
+	empty := &restorer{damage: noHome}
+	tells := map[string]struct {
+		code int
+		of   func(said string) bool
+	}{
+		"unread":       {access.ExitFaulted, access.SaysUnread},
+		"absent":       {access.ExitRefused, func(said string) bool { return said == noHome }},
+		"no_holders":   {access.ExitFaulted, func(said string) bool { return empty.saysNoHolder(said) && !access.SaysUnread(said) }},
+		"half":         {access.ExitRefused, func(said string) bool { return slices.Contains(leftHalf, said) }},
+		"other_schema": {access.ExitRefused, otherSchema},
+	}
+	halves := 0
+	for _, home := range vector.Homes {
+		if _, known := tells[home.Is]; !known {
+			t.Errorf("%s: nothing here is %q", home.Why, home.Is)
+		}
+		if home.Is == "half" {
+			halves++
+		}
+		for is, tell := range tells {
+			if tell.of(home.Says) != (is == home.Is) {
+				t.Errorf("%s: %q is told for %s: %v", home.Why, home.Says, is, is != home.Is)
+			}
+			if is == home.Is && tell.code != home.Code {
+				t.Errorf("%s: it ends with %d, and %d is gone by", home.Why, home.Code, tell.code)
+			}
+		}
+	}
+	if halves != len(leftHalf) {
+		t.Errorf("cyfrd has %d ways of a home that is half there, and %d are read", halves, len(leftHalf))
+	}
+}
+
 // A migration's number is read as cyfrd writes one: of four digits, or as many more
 // as it has, and within what it counts to.
 func TestAnotherSchemaIsToldByAMigrationsNumber(t *testing.T) {
@@ -403,12 +451,7 @@ func TestAnotherSchemaIsToldByAMigrationsNumber(t *testing.T) {
 // A home that this very restore left half written, cut short, may be refused for
 // what is missing of it. It is put back whole, and what was there is kept.
 func TestARestoreCutShortGoesOnOverAHalfWrittenHome(t *testing.T) {
-	for _, said := range []string{
-		"the description at /srv/cyfr/home/home.json cannot be read",
-		"the description: folder is another user's, or is not shut to every other",
-		"the machine does not let this user write the home's files",
-		noHome,
-	} {
+	for _, said := range append(slices.Clone(leftHalf), noHome) {
 		t.Run(said, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 			r.edit("data/home/blobs/ab/x", "half")
@@ -419,7 +462,7 @@ func TestARestoreCutShortGoesOnOverAHalfWrittenHome(t *testing.T) {
 			r.answer("eval.err", "cyfrd: "+said+"\n")
 			r.answer("eval.exit", "78")
 			if said == noHome {
-				r.answer("eval.err", "cyfrd: the transaction failed\n")
+				r.answer("eval.err", "cyfrd: "+noHolders+"\n")
 				r.answer("eval.exit", "70")
 			}
 			askWith(t, false, strings.NewReader(""))

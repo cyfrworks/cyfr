@@ -16,6 +16,7 @@ pub(crate) const CUT: &str = "…";
 /// says least: a unit is a line and each line after it that begins with a
 /// space or a tab or is blank, so that a folded header goes with its value.
 /// The one last unit, past the bound alone, loses its end.
+#[cfg(feature = "testkit")]
 pub(crate) fn reason(kind: &str, words: &str, bound: usize) -> String {
     let words = plain(words);
     match words.trim() {

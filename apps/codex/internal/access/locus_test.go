@@ -6,10 +6,14 @@ package access
 import (
 	"context"
 	"errors"
+	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cyfr/codex/internal/repotest"
 )
 
 const (
@@ -21,6 +25,93 @@ const (
 	locusRefuses = `{"Status":"restarting","ExitCode":78,"StartedAt":"now","FinishedAt":"then","Health":{"Status":"starting"}}`
 	locusFaults  = `{"Status":"restarting","ExitCode":2,"StartedAt":"now","FinishedAt":"then","Health":{"Status":"starting"}}`
 )
+
+// A failed start's reason is the one of a service that ended in it, by that
+// service's own log of that start: never what one that runs on says, nor what
+// ended before.
+func TestAFailedStartsReasonIsOfAPartThatEnded(t *testing.T) {
+	const teller = "home-teller-1"
+	const guard = "home-locus-guard-1"
+	failed := map[string]string{teller: "78\n", cyfrName: "78\n", guard: "1\n", locusName: "1\n"}
+	const warns = "cyfrd: a proxy brought a request, and none is trusted\n"
+	for name, c := range map[string]struct {
+		// ended are the containers that ended, each how long after the start
+		// began, and logged what each container has logged of that start.
+		ended        map[string]time.Duration
+		logged       map[string]string
+		service, why string
+		// stands is the exit code of one that Docker has not started again, as it
+		// does at once, and died what Docker has of each end since the start began.
+		stands map[string]int
+		died   map[string]string
+	}{
+		"nothing ended":                              {nil, map[string]string{cyfrName: warns}, "", "", nil, failed},
+		"one runs on beside it":                      {map[string]time.Duration{guard: time.Second}, map[string]string{cyfrName: warns, guard: "[cyfr-guard] error: no tun device\n"}, "locus-guard", "no tun device", nil, failed},
+		"it says nothing":                            {map[string]time.Duration{teller: time.Second}, map[string]string{cyfrName: warns, teller: "killed\n"}, "", "", nil, failed},
+		"it ended before the start":                  {map[string]time.Duration{cyfrName: -time.Second}, map[string]string{cyfrName: "cyfrd: the home is held by another\n"}, "", "", nil, failed},
+		"its last":                                   {map[string]time.Duration{cyfrName: time.Second}, map[string]string{cyfrName: warns + "cyfrd: the home is held by another\na line of no program's\n"}, CyfrService, "the home is held by another", nil, failed},
+		"what ended the other":                       {map[string]time.Duration{cyfrName: time.Second, teller: time.Second}, map[string]string{cyfrName: "cyfrd: no teller answers\n", teller: "cyfr-teller: the keyring is older than its floor\n"}, "teller", "the keyring is older than its floor", nil, failed},
+		"Locus's keeper":                             {map[string]time.Duration{locusName: time.Second}, map[string]string{locusName: aRefusal + "\n"}, "locus", refusalSaid + ".", nil, failed},
+		"a role of Locus's":                          {map[string]time.Duration{locusName: time.Second}, map[string]string{locusName: "[Locus] FATAL: no port\n"}, "locus", "no port", nil, failed},
+		"one ended well, and another did not":        {map[string]time.Duration{cyfrName: time.Second, guard: time.Second}, map[string]string{cyfrName: warns, guard: "[cyfr-guard] error: no tun device\n"}, "locus-guard", "no tun device", map[string]int{cyfrName: 0, guard: 2}, map[string]string{cyfrName: "0\n", guard: "2\n"}},
+		"one ended well, and the other says nothing": {map[string]time.Duration{cyfrName: time.Second, guard: time.Second}, map[string]string{cyfrName: warns}, "", "", map[string]int{guard: 2}, map[string]string{cyfrName: "0\n", guard: "2\n"}},
+		"it was stopped as it began again":           {map[string]time.Duration{cyfrName: time.Second}, map[string]string{cyfrName: "cyfrd: the home is held by another\n"}, CyfrService, "the home is held by another", map[string]int{cyfrName: 0}, map[string]string{cyfrName: "78\n0\n"}},
+		"it is not known how it ended":               {map[string]time.Duration{cyfrName: time.Second}, map[string]string{cyfrName: warns}, "", "", nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			began := h.clock.Now()
+			h.start()
+			h.fake.hook = func(_ context.Context, call *fakeCall) *fakeAnswer {
+				of := call.Args[len(call.Args)-1]
+				after, ended := c.ended[of]
+				at := began.Add(after).UTC().Format(time.RFC3339Nano)
+				switch call.Args[0] {
+				case "inspect":
+					if status, stopped := c.stands[of]; stopped {
+						return &fakeAnswer{Stdout: fmt.Sprintf(`{"Status":"exited","ExitCode":%d,"StartedAt":"before","FinishedAt":"%s"}`, status, at)}
+					}
+					// Docker has started it again, as it does at once.
+					st := `{"Status":"running","StartedAt":"later","FinishedAt":"0001-01-01T00:00:00Z"}`
+					if ended {
+						st = `{"Status":"running","StartedAt":"later","FinishedAt":"` + at + `"}`
+					}
+					return &fakeAnswer{Stdout: st}
+				case "events":
+					i := slices.IndexFunc(call.Args, func(arg string) bool { return strings.HasPrefix(arg, "container=") })
+					if slices.Index(call.Args, began.UTC().Format(time.RFC3339Nano)) != 2 || !slices.Contains(call.Args, "--until") {
+						t.Errorf("what happened is asked by %q, and not of this start", call.Args)
+					}
+					return &fakeAnswer{Stdout: c.died[strings.TrimPrefix(call.Args[i], "container=")]}
+				case "logs":
+					want := []string{"logs", "--since", began.UTC().Format(time.RFC3339Nano), "--until", at, "--tail", "20", of}
+					if !ended || !slices.Equal(call.Args, want) {
+						t.Errorf("the log is read by %q, want %q of one that ended", call.Args, want)
+					}
+					return &fakeAnswer{Stderr: c.logged[of]}
+				}
+				return nil
+			}
+			if service, why := h.e.EndedSaying(bg); service != c.service || why != c.why {
+				t.Errorf("it is %q, %q, want %q, %q", service, why, c.service, c.why)
+			}
+		})
+	}
+}
+
+// What a home that is open says of its Locus is never what cyfrd ended with,
+// whichever way it says so.
+func TestWhatCyfrdSaysOfItsLocusIsNoFault(t *testing.T) {
+	lines := regexp.MustCompile(`eprintln!\(\s*"(cyfrd: [^"]*)"`).FindAllSubmatch(repotest.File(t, "crates/cyfrd/src/locus.rs"), -1)
+	if len(lines) == 0 {
+		t.Fatal("crates/cyfrd/src/locus.rs says nothing of a home's Locus")
+	}
+	for _, line := range lines {
+		if why, fault := cyfrdFault(string(line[1])); fault {
+			t.Errorf("%q is read as the fault %q", line[1], why)
+		}
+	}
+}
 
 // A wait for Locus ends as soon as it is up or refuses, and goes on through
 // anything else for its limit; what it answers says how Locus stood and the

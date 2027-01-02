@@ -400,32 +400,6 @@ pub enum Next {
     Card(CardId),
 }
 
-/// A press as the container that takes it reports it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Input {
-    /// A button or a key went down on the control of a verdict. A held key
-    /// repeats.
-    Down {
-        on: Verdict,
-        repeats: bool,
-    },
-    Up {
-        on: Verdict,
-    },
-}
-
-/// The last press of a presentation, where its container reports presses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Press {
-    /// None was reported: the document holds its presses to the rule itself.
-    Unseen,
-    /// One began on this control while armed.
-    Held(Verdict),
-    /// It ended there too, with no transition between.
-    Whole(Verdict),
-    Spoiled,
-}
-
 /// What a form asked for in this presentation: the last number it used, and
 /// those that are not answered yet.
 #[derive(Default)]
@@ -443,7 +417,6 @@ struct Shown {
     /// that was given before something came between may arrive however late.
     arms: u64,
     stage: Stage,
-    press: Press,
     calls: Calls,
     /// Its document says that its person typed something which goes with it,
     /// and that they were not told so.
@@ -1636,7 +1609,6 @@ impl Surface {
             stage: Stage::Guarded {
                 until: now + GUARD_MS,
             },
-            press: Press::Unseen,
             calls: Calls::default(),
             typed: false,
             unread: 0,
@@ -1875,18 +1847,15 @@ impl Surface {
         }
     }
 
-    /// The window moved, was sized, covered or uncovered, or the app came back. A
-    /// press that is under way counts for nothing, and the guard starts over, of
-    /// which the document is told where it was over.
+    /// The window moved, was sized, covered or uncovered, or the app came back. The
+    /// guard starts over, of which the document is told where it was over: a press
+    /// that is under way there counts for nothing.
     pub fn disturbed(&mut self, now: Steady) -> Option<ToSystem> {
         let shown = self.shown.as_mut().filter(|shown| shown.is_live())?;
         let guarded = Stage::Guarded {
             until: now + GUARD_MS,
         };
         let was = std::mem::replace(&mut shown.stage, guarded);
-        if shown.press != Press::Unseen {
-            shown.press = Press::Spoiled;
-        }
         let token = shown.token.clone();
         matches!(was, Stage::Armed).then_some(ToSystem::Hold { token })
     }
@@ -1901,25 +1870,6 @@ impl Surface {
 
     pub(crate) fn is_in_front(&self) -> bool {
         self.in_front
-    }
-
-    /// A press as a container that sees them reports it. From then on a
-    /// verdict counts only by a press that began and ended on its control
-    /// while the presentation was armed.
-    pub fn input(&mut self, input: Input) {
-        let Some(shown) = &mut self.shown else {
-            return;
-        };
-        let armed = matches!(shown.stage, Stage::Armed);
-        shown.press = match (input, shown.press) {
-            (Input::Down { on, repeats: false }, _) if armed => Press::Held(on),
-            // It repeats what began before it.
-            (Input::Down { on, repeats: true }, Press::Held(held)) if held == on => {
-                Press::Held(held)
-            }
-            (Input::Up { on }, Press::Held(held)) if armed && held == on => Press::Whole(on),
-            (Input::Down { .. } | Input::Up { .. }, _) => Press::Spoiled,
-        };
     }
 
     /// A response of the document of `instance`, by the command it came by.
@@ -2055,7 +2005,7 @@ impl Surface {
     }
 
     /// A verdict under the live token of an armed presentation. Where the
-    /// card offers it and the press was whole, the token is spent here.
+    /// card offers it, the token is spent here.
     fn verdict(&mut self, verdict: Verdict) -> Vec<Act> {
         let decision = self.last + 1;
         let Some(shown) = &mut self.shown else {
@@ -2064,8 +2014,7 @@ impl Surface {
         let (Subject::Card(card), Some(place)) = (&shown.item.subject, &shown.item.place) else {
             return Vec::new();
         };
-        let pressed = matches!(shown.press, Press::Unseen) || shown.press == Press::Whole(verdict);
-        if !card.verdicts.contains(&verdict) || !pressed {
+        if !card.verdicts.contains(&verdict) {
             return Vec::new();
         }
         self.unanswered.take(&place.home, card.id);

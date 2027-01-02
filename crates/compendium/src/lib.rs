@@ -36,7 +36,6 @@ mod registry;
 mod rows;
 mod scroll;
 mod seed;
-mod shape;
 mod sources;
 mod started;
 mod tables;
@@ -48,8 +47,8 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{BlobRef, Blobs, Charge, Quota, StagedBlob, Store};
-use prima::task::BoxFuture;
-use prima::{AthanorId, Class, EntryRef, Reason, Refusal, RunId, ScopeId};
+use prima::{AthanorId, Class, EntryRef, PersonId, Reason, Refusal, RunId, ScopeId};
+use sanctum::fair::{Fair, Place};
 use sanctum::{Admitted, OutwardHttp, Sanctum};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
@@ -65,16 +64,16 @@ pub use builds::{
 pub use defaults::Moved;
 pub use entries::{Activation, Began, Entries, EntryView, Forked, Runnable};
 pub use events::{
-    BUILD_ENDED, BuildEnded, ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_PUBLISHED, ENTRY_REMOVED,
-    EntryActivated, EntryDeactivated, EntryRemoved,
+    BUILD_ENDED, BuildEnded, ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_REMOVED, EntryActivated,
+    EntryDeactivated, EntryRemoved,
 };
 pub use manifest::{MANIFEST, MAX_MANIFEST_BYTES, Manifest, Need, Storage};
 pub use registry::{Published, Pulled, Registries, Released};
-pub use scroll::{ActiveScroll, ScrollFile};
+pub use scroll::{ActiveScroll, PATH_BYTES, SET_BYTES, SET_FILES, ScrollFile};
 pub use seed::{Filling, SHIPPED, Seed, Shipped};
 pub use sources::{SourceWritten, Sources};
 pub use started::{DELIVERY_ARGUMENT, Start, content, described, is_used, start, takes_delivery};
-pub use version::{Embedded, Origin, Provenance, VersionId};
+pub use version::{Embedded, Maker, Origin, Provenance, VersionId};
 
 /// Compendium's tables, the records its commits owe and its own consumers,
 /// for `Store::open`.
@@ -100,8 +99,10 @@ pub(crate) fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 const COMPUTED_AT_ONCE: usize = 2;
 /// How many pulls have what a registry sends of a version at once, up to
 /// 32 MiB each: as it comes, as it waits to be gone through, and until it was.
-/// A registry that is slow holds up other pulls alone.
+/// A registry that is slow holds up other pulls alone, and those of no more than one
+/// person before anybody else's.
 const TAKEN_AT_ONCE: usize = 4;
+const TAKEN_FOR_ONE: usize = 2;
 
 /// The home closes, and takes up nothing more of the kind.
 const NOT_COMPUTED: Refusal = Refusal::new(
@@ -127,7 +128,7 @@ pub(crate) struct Core {
     /// The places of those who go through what an entry is.
     computing: Arc<Semaphore>,
     /// The places of those who take a version from a registry.
-    taking: Arc<Semaphore>,
+    taking: Fair,
     /// Told of a build that the home's own trouble left unended.
     left: tokio::sync::Notify,
     /// The entries a test lists, in place of the athanor's own rows.
@@ -154,7 +155,7 @@ impl Core {
             pulls: registry::Pulls::default(),
             building: Mutex::default(),
             computing: Arc::new(Semaphore::new(COMPUTED_AT_ONCE)),
-            taking: Arc::new(Semaphore::new(TAKEN_AT_ONCE)),
+            taking: Fair::new(TAKEN_AT_ONCE, TAKEN_FOR_ONE),
             left: tokio::sync::Notify::new(),
             #[cfg(feature = "testkit")]
             listed: None,
@@ -190,6 +191,23 @@ impl Core {
             Err(_) => asking::has_read(call, &entries::drew_on(rows, entry)?),
         }
         held
+    }
+
+    /// The source of `entry` for `call`, whose caller has read what that was written
+    /// from, as of a version (`held_for`): one that there is none of is told so of
+    /// what there is of the entry.
+    fn source_for<O: prima::Operation>(
+        &self,
+        call: &Admitted<O>,
+        rows: &impl arca::ScopedRead,
+        entry: &EntryRef,
+    ) -> Result<sources::Tree, Refusal> {
+        let tree = sources::needed(rows, entry);
+        match &tree {
+            Ok(tree) => asking::has_read(call, &tree.drew_on),
+            Err(_) => asking::has_read(call, &entries::drew_on(rows, entry)?),
+        }
+        tree
     }
 
     /// What the person of `rows` changed of the defaults of `entry`, which is
@@ -254,10 +272,11 @@ impl Core {
         self.computes_in(place, move || looks(archive, other)).await
     }
 
-    /// A place to take what a registry sends of a version, which is kept until
-    /// that was gone through.
-    async fn takes(&self) -> Result<OwnedSemaphorePermit, Refusal> {
-        place(&self.taking).await
+    /// A place for `person` to take what a registry sends of a version, which is kept
+    /// until that was gone through.
+    async fn takes(&self, person: PersonId) -> Result<Place, Refusal> {
+        let place = self.taking.enter(person).await;
+        place.map_err(|_| NOT_COMPUTED)
     }
 
     async fn computes_in<T: Send + 'static>(
@@ -383,13 +402,6 @@ impl Compendium {
     /// Loading the entries a release ships into an athanor.
     pub fn seed(&self) -> Seed {
         Seed::new(self.core.clone())
-    }
-
-    /// Settles what the last opening left undone. It runs before the Gate
-    /// opens. A build it was running is gone on with by `start`, since
-    /// whoever ordered it may have to be let in for that.
-    pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
-        Box::pin(async { Ok(()) })
     }
 
     /// Starts what Compendium does by itself: it gives each athanor what the

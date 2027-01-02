@@ -86,7 +86,7 @@ func offerAppArmor(ctx context.Context, out io.Writer, again string) (bool, erro
 	if !appArmorNeeded() {
 		return false, nil
 	}
-	if !personAtTerminal() {
+	if !personAt(out) {
 		return false, fmt.Errorf("%s, so nothing was started. Run `%s`, then run `%s` again", appArmorLacking, loadAppArmor, again)
 	}
 	fmt.Fprintln(out, appArmorLacking+".")
@@ -106,18 +106,17 @@ func offerAppArmor(ctx context.Context, out io.Writer, again string) (bool, erro
 	return true, nil
 }
 
-// retireAppArmor takes off this machine the profile named old, which an
-// update has replaced and no longer runs under, through sudo's login when
-// the update holds it, and says the command that does so when it cannot.
-func retireAppArmor(out io.Writer, old string) {
-	if old == "" || old == apparmor.ProfileName {
+// sayLeftAppArmor names the profile old, which an update has replaced and no
+// longer runs under, and the command that removes it, as cyfr uninstall does: the
+// profile is the machine's, and another CYFR on it may run under it. A name that is
+// none of CYFR's (apparmor.IsName) is a profile of the person's own, and nothing is
+// said of it.
+func sayLeftAppArmor(out io.Writer, old string) {
+	if !apparmor.IsName(old) || old == apparmor.ProfileName {
 		return
 	}
-	if loaded, _ := machine.appArmorLoaded(old); !loaded {
-		return
-	}
-	if unlockSudo(out, "") != nil || machine.apply(out, []string{"apparmor_parser -R " + apparmor.Target(old), "rm " + apparmor.Target(old)}) != nil {
-		fmt.Fprintf(out, "This machine still has the AppArmor profile %s, which CYFR no longer uses. This command removes it:\n  %s\n", old, appArmorRemoval(old))
+	if loaded, _ := machine.appArmorLoaded(old); loaded {
+		fmt.Fprintf(out, "This CYFR no longer uses the AppArmor profile %s. Another CYFR on this machine may. If none does, this command removes it:\n  %s\n", old, appArmorRemoval(old))
 	}
 }
 

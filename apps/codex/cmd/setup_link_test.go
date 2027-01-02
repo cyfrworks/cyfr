@@ -190,11 +190,11 @@ var madeLinks = madeLink + "\nUntil that address works, use this instead:\nOpen 
 // serves it, has it make one, starts it again, and prints the link last. It
 // says first what the link does, and asks; --yes does not.
 func TestSetupLinkMakesOneOfAStoppedCYFR(t *testing.T) {
-	const asked = "This stops CYFR for a few seconds. Whoever opens the new link becomes an administrator, and the old link stops working.\n"
+	const asked = "This stops CYFR for a few seconds. Anyone who opens the new link becomes an administrator, and the old link stops working.\n"
 	for name, yes := range map[string]bool{"asked": false, "--yes": true} {
 		t.Run(name, func(t *testing.T) {
 			s := setupLinkScenario(t, "running")
-			askTerminal = func() bool { return true }
+			atTerminal(true)
 			askInput = strings.NewReader("yes\n")
 			var out bytes.Buffer
 			if err := runSetupLink(t.Context(), yes, &out); err != nil {
@@ -272,7 +272,7 @@ func TestSetupLinkDoesNothingUnconfirmed(t *testing.T) {
 		says string
 	}{
 		"declined": {func(*updateScenario) {
-			askTerminal = func() bool { return true }
+			atTerminal(true)
 			askInput = strings.NewReader("no\n")
 		}, ""},
 		"no terminal":   {func(*updateScenario) {}, "Nothing was done. Run it again at a terminal, or with --yes"},
@@ -283,7 +283,7 @@ func TestSetupLinkDoesNothingUnconfirmed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := setupLinkScenario(t, "running")
-			askTerminal = func() bool { return false }
+			atTerminal(false)
 			c.set(s)
 			var out bytes.Buffer
 			err := runSetupLink(t.Context(), false, &out)
@@ -327,7 +327,7 @@ func TestSetupLinkStartsCYFRAgainWhateverHappens(t *testing.T) {
 	t.Run("CYFR does not start", func(t *testing.T) {
 		s := setupLinkScenario(t, "running")
 		s.answer("up.exit", "1")
-		s.answer("logs.out", "cyfrd: the home's folder is another user's\n")
+		s.engine.ended.service, s.engine.ended.why = access.CyfrService, "the home's folder is another user's"
 		var out bytes.Buffer
 		err := runSetupLink(t.Context(), true, &out)
 		if err == nil || !strings.Contains(err.Error(), "cyfrd: the home's folder is another user's") {
@@ -343,7 +343,7 @@ func TestSetupLinkStartsCYFRAgainWhateverHappens(t *testing.T) {
 // nothing.
 func TestTheSetupLinkCommand(t *testing.T) {
 	setupLinkScenario(t, "running")
-	askTerminal = func() bool { return false }
+	atTerminal(false)
 	out, err := runCommand(t, t.Context(), "setup-link", "--yes")
 	if err != nil || !strings.HasSuffix(out, madeLinks) {
 		t.Fatalf("cyfr setup-link --yes answered %v\n%s", err, out)

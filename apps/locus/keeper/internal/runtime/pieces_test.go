@@ -58,13 +58,13 @@ func heldUpstream(t *testing.T, stream bool) (*upstream, func(), chan struct{}) 
 // largestSealed long.
 func largestAnswer() string {
 	n := (hostapi.MaxAnswerBytes*3)/4 - 64
-	for workerauth.SealedBytes(len(`{"v":5,"ok":""}`)+n) > hostapi.MaxAnswerBytes {
+	for workerauth.SealedBytes(len(`{"v":6,"ok":""}`)+n) > hostapi.MaxAnswerBytes {
 		n--
 	}
 	return strings.Repeat("a", n)
 }
 
-var largestSealed = workerauth.SealedBytes(len(`{"v":5,"ok":""}`) + len(largestAnswer()))
+var largestSealed = workerauth.SealedBytes(len(`{"v":6,"ok":""}`) + len(largestAnswer()))
 
 // toolCall makes the runner's tool_call through r's relay, and answers its seq.
 func (r *relayRig) toolCall() uint64 {
@@ -122,7 +122,7 @@ func TestAnAnswerIsHandedOnAsItComes(t *testing.T) {
 	r.host.Answer("tool_call", runtimetest.Paced(6, 2*time.Second, runtimetest.Ok(text)))
 	began := time.Now()
 	got = r.answered(r.toolCall())
-	if took := time.Since(began); got.status != 200 || got.bytes != workerauth.SealedBytes(len(`{"v":5,"ok":""}`)+len(text)) || took < 9*time.Second {
+	if took := time.Since(began); got.status != 200 || got.bytes != workerauth.SealedBytes(len(`{"v":6,"ok":""}`)+len(text)) || took < 9*time.Second {
 		t.Fatalf("an answer that came steadily for %v came as %+v", took, got)
 	}
 }

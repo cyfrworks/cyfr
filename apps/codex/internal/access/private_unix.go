@@ -31,7 +31,7 @@ func ListFor(os.FileMode) string { return "" }
 
 func Settle(string, os.FileMode) error { return nil }
 
-func SettleLike(string, string, os.FileMode) error { return nil }
+func settleLike(string, string, os.FileMode) error { return nil }
 
 func GiveList(string, string) error { return nil }
 

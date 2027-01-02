@@ -118,11 +118,10 @@ func sanitizedEnv(env []string) []string {
 	return out
 }
 
-// trustKeys are the settings of whose forwarded headers the proxy listener
-// trusts: .env alone states them, so a variable this process was started
-// with never reaches compose's interpolation of them, nor outranks what
-// .env says.
-var trustKeys = []string{"CYFR_TRUSTED_PROXY_CIDRS", "CYFR_TRUSTED_PROXY_HOPS"}
+// trustKey is the setting of whose forwarded headers the proxy listener
+// trusts: .env alone states it, so a variable this process was started with
+// never reaches compose's interpolation of it, nor outranks what .env says.
+const trustKey = "CYFR_TRUSTED_PROXY_HOPS"
 
 // environFiltered reports whether a variable of this process's environment
 // is kept from every compose call: every COMPOSE_* variable, which would

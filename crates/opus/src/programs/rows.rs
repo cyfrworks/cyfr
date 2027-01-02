@@ -19,7 +19,7 @@ use crate::core::program::Definition;
 use crate::core::session::{Faults, Opened, Over, Stands, State};
 use crate::locus::backends::message::Mode;
 use crate::ops::program::Way;
-use crate::rows::HomeRows;
+use crate::rows::{HomeLooks, HomeRows};
 use crate::tables::{
     ACCOUNT, ADD_ATTACHED, ADD_FOLDER, ADD_PROGRAM, ADD_SESSION, ADD_UNHEARD, ANOTHER_ACCOUNT,
     ASK_ATTACHED, ATTACHED, ATTACHED_BEFORE, ATTACHED_NOW, ATTACHED_UNDER, CLOSED, CLOSES_OWED,
@@ -788,17 +788,14 @@ impl Record for Folder {
 }
 
 /// Every folder a program of the home keeps.
-pub(crate) fn folders(home: &HomeRead<'_, '_, OpusTables>) -> Result<BTreeSet<String>, StoreError> {
-    let found: Vec<Folder> = home.many(FOLDERS, ())?;
+pub(crate) fn folders(home: &impl HomeLooks) -> Result<BTreeSet<String>, StoreError> {
+    let found: Vec<Folder> = home.looks(FOLDERS, ())?;
     Ok(found.into_iter().map(|folder| folder.0).collect())
 }
 
-/// Whether the home has an athanor `athanor`, by the id the service has it
-/// under.
-pub(crate) fn has_athanor(
-    home: &HomeRead<'_, '_, OpusTables>,
-    athanor: &str,
-) -> Result<bool, StoreError> {
-    let found: Option<Count> = home.one(HAS_ATHANOR, [("athanor_id", Value::Text(athanor))])?;
+/// Whether anything is counted for an athanor `athanor`, by the id the service has
+/// it under: from soon after it was made until it is erased.
+pub(crate) fn has_athanor(home: &impl HomeLooks, athanor: &str) -> Result<bool, StoreError> {
+    let found: Option<Count> = home.look(HAS_ATHANOR, [("athanor_id", Value::Text(athanor))])?;
     Ok(found.is_some_and(|found| found.0 > 0))
 }

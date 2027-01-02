@@ -321,6 +321,23 @@ impl Reach {
         let id = tile.to_string();
         Ok(rows.one(TILE, [("tile", Value::Text(&id))])?)
     }
+
+    /// Adds to `read` what those of `named` that are there were written from, and
+    /// each that one is inside of: what is told of either is told of all of them.
+    fn found_in(
+        &self,
+        rows: &impl ScopedRead,
+        named: impl IntoIterator<Item = TileId>,
+        read: &mut ScopeSet,
+    ) -> Result<(), Refusal> {
+        for tile in named.into_iter().filter_map(|it| self.get(it)) {
+            for of in std::iter::once(tile).chain(self.around(tile)) {
+                let of = self.whole(rows, of.id)?.ok_or(NO_TILE)?;
+                read.absorb(&of.source_scopes);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A tile as it is after it was written.
@@ -373,13 +390,27 @@ pub(crate) struct Tiles;
 impl Tiles {
     /// Puts tiles in `thread`, for the turn `turn` of `person` that `standing`
     /// began, or they themselves, or changes ones that are there: all of
-    /// them, or none.
+    /// them, or none. Whoever is told what that came to has read the thread,
+    /// and what each tile that was named, or that one is inside of, was
+    /// written from: that is answered with it.
     pub(crate) fn put(
         rows: &impl ScopedTx,
         thread: ThreadRef,
-        (person, turn, standing): (PersonId, TurnId, Option<StandingId>),
+        by: (PersonId, TurnId, Option<StandingId>),
         edits: &[TileEdit],
         read: &ScopeSet,
+    ) -> Result<(Put, ScopeSet), Refusal> {
+        let mut found_in = ScopeSet::from_iter([rows.scope()]);
+        let put = Self::puts(rows, thread, by, (edits, read), &mut found_in)?;
+        Ok((put, found_in))
+    }
+
+    fn puts(
+        rows: &impl ScopedTx,
+        thread: ThreadRef,
+        (person, turn, standing): (PersonId, TurnId, Option<StandingId>),
+        (edits, read): (&[TileEdit], &ScopeSet),
+        found_in: &mut ScopeSet,
     ) -> Result<Put, Refusal> {
         let reach = Reach::of(rows, thread)?;
         let now = rows.now();
@@ -395,6 +426,8 @@ impl Tiles {
                     let Some(known) = reach.get(*tile) else {
                         return Ok(Put::Refused { at, why: NO_TILE });
                     };
+                    let whole = reach.whole(rows, *tile)?.ok_or(NO_TILE)?;
+                    found_in.absorb(&whole.source_scopes);
                     if known.revision != *base {
                         return Ok(Put::Stale {
                             at,
@@ -403,9 +436,10 @@ impl Tiles {
                         });
                     }
                     if reach.is_dismissed(known) {
+                        reach.found_in(rows, [*tile], found_in)?;
                         return Ok(Put::Refused { at, why: DISMISSED });
                     }
-                    (reach.whole(rows, *tile)?.ok_or(NO_TILE)?, false)
+                    (whole, false)
                 }
                 TileOf::New { name } => {
                     let tile = TileId::mint(now.0, threads::random()?);
@@ -451,6 +485,10 @@ impl Tiles {
             if let Err(why) = edited(tile, edit, &names, now) {
                 return Ok(Put::Refused { at, why });
             }
+        }
+        for (tile, _) in &tiles {
+            let named = tile.follows.iter().chain(&tile.inside);
+            reach.found_in(rows, named.copied(), found_in)?;
         }
         if let Some((at, why)) = unlinked(&reach, &tiles) {
             return Ok(Put::Refused { at, why });

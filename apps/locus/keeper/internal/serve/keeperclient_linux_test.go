@@ -780,7 +780,7 @@ func TestNoCredentialOnAGoRolesExitPaths(t *testing.T) {
 	}
 }
 
-// lastLinesToAPromptOwner (Opus3's): a runner speaks, waits when old, then
+// lastLinesToAPromptOwner: a runner speaks, waits when old, then
 // speaks twice more and exits; its owner takes each read at once but the
 // second, which it holds 1.5 s. Every line reaches the owner, however long
 // ago its first read was taken: the drain's clock counts from what is owed
@@ -825,7 +825,7 @@ func TestARunnersLastLinesReachAPromptOwnerLongAfterItsFirstRead(t *testing.T) {
 
 // A spawn whose environment is markup, which encoding/json would have
 // written past the keeper's line bound, is written as it is, and the keeper
-// answers it (Opus3's): no request waits on a reply that will not come.
+// answers it: no request waits on a reply that will not come.
 func TestASpawnOfMuchMarkupIsAnsweredByTheKeeper(t *testing.T) {
 	ck := newClientKeeper(t, false)
 	ck.place(t, "p1")
@@ -906,9 +906,9 @@ func TestAResizeReachesATerminalsProcess(t *testing.T) {
 }
 
 // The home requests of the client's Ask reach the kept role's disks: a home
-// made on its person's disk under the disk's uid, measured, listed, reset
-// and retired.
-func TestAHomeIsMadeMeasuredListedResetAndRetiredByAsk(t *testing.T) {
+// made on its person's disk under the disk's uid, measured, listed
+// and retired, after which its disk is listed with none.
+func TestAHomeIsMadeMeasuredListedAndRetiredByAsk(t *testing.T) {
 	ck := keptClientKeeper(t)
 	id := "vlt_asked"
 	made := ck.ask(t, protocol.Request{Type: protocol.TypeHomeMake, Home: id, Athanor: ck.athanorOf(id)})
@@ -921,21 +921,18 @@ func TestAHomeIsMadeMeasuredListedResetAndRetiredByAsk(t *testing.T) {
 	if m, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeMeasure, Home: id, Athanor: ck.athanorOf(id)}).(protocol.HomeMeasured); !ok || m.Bytes < 1<<16 {
 		t.Fatalf("home_measure answered %+v", m)
 	}
-	if l, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeList}).(protocol.Homes); !ok || !slices.Equal(l.Homes, []protocol.KeptHome{{Home: id, Athanor: ck.athanorOf(id)}}) || l.Next != "" {
-		t.Fatalf("home_list answered %+v", l)
+	lists := func(when string, homes ...string) {
+		t.Helper()
+		l, ok := ck.ask(t, protocol.Request{Type: protocol.TypeDiskList}).(protocol.Disks)
+		if !ok || l.More || len(l.Disks) != 1 || l.Disks[0].Athanor != ck.athanorOf(id) || !slices.Equal(l.Disks[0].Homes, homes) {
+			t.Fatalf("%s disk_list answered %+v", when, l)
+		}
 	}
-	if r, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeReset, Home: id, Athanor: ck.athanorOf(id)}).(protocol.HomeMade); !ok || r.UID != testKeptFirst {
-		t.Fatalf("home_reset answered %+v", r)
-	}
-	if m, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeMeasure, Home: id, Athanor: ck.athanorOf(id)}).(protocol.HomeMeasured); !ok || m.Bytes >= 1<<16 {
-		t.Fatalf("after its reset the home measured %+v", m)
-	}
+	lists("with its home", id)
 	if _, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeRetire, Home: id, Athanor: ck.athanorOf(id)}).(protocol.HomeRetired); !ok {
 		t.Fatal("home_retire was not answered home_retired")
 	}
-	if l, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeList}).(protocol.Homes); !ok || len(l.Homes) != 0 {
-		t.Fatalf("after its retirement home_list answered %+v", l)
-	}
+	lists("after its home's retirement")
 }
 
 // A person's packs are held and put through the client's Ask: a hold of a
@@ -971,7 +968,7 @@ func TestPacksAreHeldAndPutByAsk(t *testing.T) {
 }
 
 // A person's disk is removed through the client's Ask, answered removed,
-// and answers the same when asked again; its home is listed no more.
+// and answers the same when asked again; it is listed no more.
 func TestADiskIsRemovedByAskAndAnswersTheSameAgain(t *testing.T) {
 	ck := keptClientKeeper(t)
 	id := "vlt_removed"
@@ -987,7 +984,7 @@ func TestADiskIsRemovedByAskAndAnswersTheSameAgain(t *testing.T) {
 	if !gone(ck.s.cfg.Kept.DiskPath(athanor)) {
 		t.Fatal("the removed disk's folder is still there")
 	}
-	if l, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeList}).(protocol.Homes); !ok || len(l.Homes) != 0 {
-		t.Fatalf("after the removal home_list answered %+v", l)
+	if l, ok := ck.ask(t, protocol.Request{Type: protocol.TypeDiskList}).(protocol.Disks); !ok || len(l.Disks) != 0 {
+		t.Fatalf("after the removal disk_list answered %+v", l)
 	}
 }

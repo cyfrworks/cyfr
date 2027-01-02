@@ -13,6 +13,7 @@ import (
 )
 
 func (e *Engine) doStart(ctx context.Context, cause string, health time.Duration) (Receipt, error) {
+	e.began = e.now()
 	if err := e.take(ctx, true); err != nil {
 		return Receipt{}, err
 	}

@@ -784,7 +784,7 @@ impl Judge for Allow {
         &'a self,
         _core: &'a Arc<Core>,
         record: RecordId,
-        _reduces: bool,
+        _lane: Lane,
         ended: Ended,
     ) -> BoxFuture<'a, ()> {
         self.decisions.finish(record, ended);
@@ -1005,7 +1005,7 @@ impl Judge for Refuse {
         &'a self,
         _core: &'a Arc<Core>,
         record: RecordId,
-        _reduces: bool,
+        _lane: Lane,
         ended: Ended,
     ) -> BoxFuture<'a, ()> {
         self.decisions.finish(record, ended);
@@ -1420,6 +1420,17 @@ pub async fn read_at(sanctum: &Sanctum, person: PersonId) -> WallTime {
 pub async fn follow_all(sanctum: &Sanctum) {
     let followed = crate::people::follow_all(&sanctum.core).await;
     followed.expect("the accounts are looked for");
+}
+
+/// The accounts of those the home follows by now, in the order of their ids.
+pub async fn followed(sanctum: &Sanctum) -> Vec<String> {
+    let core = sanctum.core.clone();
+    let here = sanctum.core.store.read(move |tx| {
+        let here = core.rows(tx).people_here(tx.now().0);
+        here.map_err(Refusal::from)
+    });
+    let here = here.await.expect("the people are looked for").into_iter();
+    here.map(|person| person.account).collect()
 }
 
 /// Has `person` be someone the home follows from here on: theirs is a

@@ -61,6 +61,7 @@ const (
 
 const (
 	locusService  = "locus"
+	guardService  = "locus-guard"
 	tellerService = "teller"
 	defaultLocus  = "wrk_locus"
 
@@ -96,7 +97,7 @@ const (
 // and those docker-compose.yml alone reads. Any other is refused by name
 // (checkSettings), so none is taken for one that holds.
 var settings = slices.Concat(headKeys(), []string{
-	"CYFR_TRUSTED_PROXY_HOPS", "CYFR_TRUSTED_PROXY_CIDRS",
+	trustKey,
 	InstanceVar, directoryVar, RootsVar, privateVar, runtimeVar,
 	link.KeyVar, link.SecretVar, link.RelayVar,
 	"CYFR_LOCUS_APPARMOR", "CYFR_LOCUS_KVM", "CYFR_LOCUS_TUN",
@@ -729,13 +730,15 @@ func (e *Engine) MakeSetupLink(ctx context.Context) (Result, error) {
 // `admin`, of the home of the container it runs in.
 func Ask(what string) []string { return []string{"admin", what, "--description", HomeDescription} }
 
-// The statuses a program ends with that a wait for it reads: exitRefused,
-// cyfrd's and Locus's, when it is not to be started again until somebody acts (a
-// description, a database or a bar cyfrd refuses, a profile Locus does),
-// exitFaulted when cyfrd failed, which the next start may not.
+// The statuses a program ends with that somebody goes by
+// (contracts/vectors/host_control.json): ExitRefused, cyfrd's and Locus's, when it
+// is not to be started again until somebody acts (a description, a database or a
+// bar cyfrd refuses, a profile Locus does), ExitFaulted when cyfrd failed, which
+// the next start may not, and ExitHeld when another process has the home.
 const (
-	exitRefused = 78
-	exitFaulted = 70
+	ExitFaulted = 70
+	ExitHeld    = 75
+	ExitRefused = 78
 )
 
 // sameEnds is how many starts one after another end with the same fault before
@@ -747,7 +750,7 @@ const sameEnds = 3
 // table it read (crates/arca/src/open.rs, aside.rs and schema.rs).
 var unreadSteps = []string{
 	"open", "begin", "commit", "integrity_check", "foreign_key_check", "quick_check", "sqlite_schema", "views",
-	"blobs", "leases", "migrations", "outbox", "outbox_again", "outbox_log", "server_meta", "storage_reserve", "stored_bytes",
+	"blobs", "leases", "migrations", "outbox", "outbox_again", "outbox_log", "server_meta", "stored_bytes",
 }
 
 // unreadWords are how cyfrd says so, and unreadWhole such a sentence alone.
@@ -775,18 +778,63 @@ func TellsUnread(text string) bool {
 // whether or not it has one (crates/cyfrd/src/locus.rs).
 var ofItsLocus = regexp.MustCompile(`^` + CyfrService + `: (the home is on its Locus$|no Locus is reached: |its Locus )`)
 
-// SaysOfItsLocus is whether a line of cyfrd's log tells of its Locus, and so is
-// never why it ended.
-func SaysOfItsLocus(line string) bool { return ofItsLocus.MatchString(line) }
+// cyfrdFault reads what a line of cyfrd's log says it ends with. What it says of
+// its Locus is never that.
+func cyfrdFault(line string) (string, bool) {
+	why, ok := strings.CutPrefix(line, CyfrService+": ")
+	return why, ok && !ofItsLocus.MatchString(line)
+}
 
-// lastFault is what the container name of cyfrd ended with in its run from began
-// to ended, as its log has it, without the program's name; "" where the log says
-// nothing of that run. A run that Docker has begun since is another.
-func (e *Engine) lastFault(ctx context.Context, name, began, ended string) string {
-	return e.lastSaid(ctx, name, []string{"--since", began, "--until", ended}, func(line string) (string, bool) {
-		why, ok := strings.CutPrefix(line, CyfrService+": ")
-		return why, ok && !SaysOfItsLocus(line)
-	})
+// tellerFault reads what a line of the teller's log says it ends with.
+func tellerFault(line string) (string, bool) { return strings.CutPrefix(line, "cyfr-teller: ") }
+
+// saysWhy are the services whose programs say why they end, each with how a line
+// of its log does, one that another cannot start without before that one.
+var saysWhy = []struct {
+	service string
+	fault   func(line string) (string, bool)
+}{{tellerService, tellerFault}, {CyfrService, cyfrdFault}, {guardService, locusFault}, {locusService, locusFault}}
+
+// EndedSaying is the service that failed since this engine's last start began, and
+// why by its own log: the reason of a start that failed, which sees no more of it
+// than a container that does not run. Docker may have started it again since. Both
+// are "" where none failed, or none said why. No line of a service that runs on, or
+// that ended well, is a reason, however it reads.
+func (e *Engine) EndedSaying(ctx context.Context) (service, why string) {
+	cs, err := e.observe(ctx)
+	if err != nil {
+		return "", ""
+	}
+	for _, of := range saysWhy {
+		name, ok := containerOf(cs, of.service)
+		if !ok {
+			continue
+		}
+		st, err := e.containerState(ctx, name)
+		if err != nil {
+			continue
+		}
+		if ended, err := time.Parse(time.RFC3339Nano, st.FinishedAt); err != nil || ended.Before(e.began) {
+			continue
+		}
+		if (st.Status == "running" || st.ExitCode == 0) && !e.failedSince(ctx, name) {
+			continue
+		}
+		when := []string{"--since", e.began.UTC().Format(time.RFC3339Nano), "--until", st.FinishedAt}
+		if why := e.lastSaid(ctx, name, when, of.fault); why != "" {
+			return of.service, e.redactor().text(strings.TrimPrefix(why, refusing))
+		}
+	}
+	return "", ""
+}
+
+// failedSince is whether the container name ended with another status than 0 since
+// the last start began, by Docker's own record of what happened. A container that
+// Docker has started again no longer says how it ended.
+func (e *Engine) failedSince(ctx context.Context, name string) bool {
+	res, err := e.docker.Run(ctx, Call{Args: []string{"events", "--since", e.began.UTC().Format(time.RFC3339Nano), "--until", e.now().UTC().Format(time.RFC3339Nano),
+		"--filter", "container=" + name, "--filter", "event=die", "--format", "{{.Actor.Attributes.exitCode}}"}, Deadline: probeDeadline})
+	return err == nil && slices.ContainsFunc(strings.Fields(string(res.Stdout)), func(status string) bool { return status != "0" })
 }
 
 // lastSaid is the last of the lines the container name logged within when that
@@ -829,7 +877,7 @@ func (e *Engine) containerState(ctx context.Context, name string) (containerStat
 // waitHealthy waits until cyfrd says it is open (`cyfrd admin roster`),
 // within limit, answering why it did not, or "". One that ends is started
 // again by Docker, and may open the next time; one that refuses its home
-// (exitRefused) never does, so it is stopped and the wait ends. So does the
+// (ExitRefused) never does, so it is stopped and the wait ends. So does the
 // wait for one that ends with the same fault each time it is started
 // (sameEnds), and with nothing else between: it is stopped where its database
 // does not read, and left to Docker otherwise.
@@ -859,7 +907,7 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 			switch {
 			case err != nil:
 				last = err.Error()
-			case st.Status != "running" && st.ExitCode == exitRefused:
+			case st.Status != "running" && st.ExitCode == ExitRefused:
 				return CyfrService + " refused to open this CYFR" + stopped(name, ", and was stopped")
 			case st.Status == "exited" || st.Status == "dead":
 				return fmt.Sprintf("%s exited with status %d before it was open", CyfrService, st.ExitCode)
@@ -869,8 +917,9 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 					break
 				}
 				said := ""
-				if st.ExitCode == exitFaulted {
-					said = e.lastFault(ctx, name, st.StartedAt, st.FinishedAt)
+				if st.ExitCode == ExitFaulted {
+					// Of that run alone: Docker may have begun another since.
+					said = e.lastSaid(ctx, name, []string{"--since", st.StartedAt, "--until", st.FinishedAt}, cyfrdFault)
 				}
 				if said == "" || said != fault.said {
 					fault.times = 0

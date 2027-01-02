@@ -248,6 +248,22 @@ func TestAHomesUsersAreNumbersThatAreUsers(t *testing.T) {
 	}
 }
 
+// How long a home holds its file by itself, the node counts on.
+func TestAHomesLeaseIsItsOwn(t *testing.T) {
+	text, err := os.ReadFile("../../../contracts/vectors/replica_wire.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		Holds struct {
+			Lease int64 `json:"lease_ms"`
+		}
+	}
+	if err := json.Unmarshal(text, &wire); err != nil || wire.Holds.Lease != leaseFor.Milliseconds() {
+		t.Errorf("a home's lease stands for %d ms, and %s here: %v", wire.Holds.Lease, leaseFor, err)
+	}
+}
+
 // Whatever a Locus runs is a user of this machine's too, by the same number.
 func TestNoHomesUserIsOneThatALocusGives(t *testing.T) {
 	text, err := os.ReadFile("../../../contracts/vectors/locus_roles.json")

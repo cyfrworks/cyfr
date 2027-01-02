@@ -53,10 +53,9 @@ func pinCases(t *testing.T, raw json.RawMessage, least int) []pinCase {
 	return out
 }
 
-// Every pin reads, or is refused, as Prima.PinnedTarget.read/1 reads it:
-// its address and bracketed host as Prima reads an address, zones and
-// all and no sign in it, its family an integer, and an ip that is no
-// address refused whatever family it declares.
+// Every pin reads, or is refused, as the vectors say: its address and
+// bracketed host, zones and all and no sign in it, its family an integer, and
+// an ip that is no address refused whatever family it declares.
 func TestEveryPinReadsOrIsRefusedAsPrimaReadsIt(t *testing.T) {
 	top := hostVectors(t)
 	var section struct {
@@ -98,9 +97,8 @@ func TestAPinWithNoAddressIsRefused(t *testing.T) {
 	}
 }
 
-// An address that is not UTF-8 as a whole has no family, as
-// Prima.PinnedTarget.parse_ip/1 refuses it, though its zone is any text:
-// JSON carries no such text, so host_api.json holds no case of it.
+// An address that is not UTF-8 as a whole has no family, though a zone is any
+// text: JSON carries no such text, so host_api.json holds no case of it.
 func TestAnAddressThatIsNotUTF8HasNoFamily(t *testing.T) {
 	if family, ok := Family("fe80::1%eth0"); !ok || family != 6 {
 		t.Fatalf("fe80::1%%eth0 has the family %d, %v", family, ok)
