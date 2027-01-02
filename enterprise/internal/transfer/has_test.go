@@ -457,11 +457,10 @@ func offered(t *testing.T) (bucket *replicatest.Bucket, a, b *side, home, id str
 	back = a.backup()
 	home = a.makes(host)
 	was = a.is(host)
-	drains := holds(bucket, points["draining"].refuses)
+	holds(bucket, points["draining"].refuses)
 	id = begins(t, a, b, home, false)
 	a.comes(id, store.TransferDraining)
 	eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
-	drains()
 	free = holds(bucket, func(method, key string, _ []byte) bool {
 		return method == http.MethodGet && strings.HasSuffix(key, "/"+handedOff)
 	})
@@ -660,7 +659,9 @@ func earlier(t *testing.T, came bool) {
 // has the home not come: they are told what is given up, and it is done once they mean it.
 func TestAHomeOnItsWayIsGivenBackDuringARestoreByWhoMeansIt(t *testing.T) {
 	t.Parallel()
-	_, _, b, home, id, _, _, _ := offered(t)
+	_, a, b, home, id, _, _, _ := offered(t)
+	// While it runs it takes away what was said once the home is refused, and this node goes by that too.
+	a.stops()
 	b.stops()
 	kept := t.TempDir()
 	isAs(t, b.root, kept)

@@ -6,7 +6,7 @@
 
 use arca::AthanorRead;
 use prima::{Refusal, ScopeSet, Seq};
-use sanctum::{BegunBy, Execution, ExecutionFences, Place};
+use sanctum::{BegunBy, Execution, ExecutionFences, OfTheCrew, Place};
 
 /// The attempts Opus holds open, the builds Compendium does and the steps
 /// Aqua does. It keeps no answer: each is read from their rows, in the
@@ -70,6 +70,17 @@ impl ExecutionFences for OwnersFences {
         match execution {
             Execution::Run { run, attempt } => opus::ports::Fences.begun_by(rows, run, attempt),
             Execution::Turn { turn, fence } => aqua::ports::Fences.begun_by(rows, turn, fence),
+        }
+    }
+
+    fn of_the_crew(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<OfTheCrew>, Refusal> {
+        match execution {
+            Execution::Run { .. } => Ok(None),
+            Execution::Turn { turn, fence } => aqua::ports::Fences.of_the_crew(rows, turn, fence),
         }
     }
 }

@@ -75,7 +75,10 @@ unsafe extern "system" fn hears(
         WM_PARENTNOTIFY => [WM_LBUTTONDOWN, WM_POINTERDOWN].contains(&what),
         // It says too whether the key was this program's. One that was typed in
         // another is passed over, and it is not looked at which it is.
-        WM_INPUT => what == RIM_INPUT && is_pressing(HRAWINPUT(of.0 as _)),
+        WM_INPUT => {
+            eprintln!("TRACE {:?} input {what}", ms());
+            what == RIM_INPUT && is_pressing(HRAWINPUT(of.0 as _))
+        }
         WM_NCDESTROY => {
             // SAFETY: it is this thread's window, and is there until it returns.
             let _ = unsafe { RemoveWindowSubclass(window, Some(hears), this) };
@@ -100,6 +103,7 @@ fn asks_for_keys(window: Option<HWND>) {
     // SAFETY: it only looks.
     let is_down = |key: &u16| unsafe { GetAsyncKeyState((*key).into()) } < 0;
     DOWN.set(PRESSING.into_iter().find(is_down));
+    eprintln!("TRACE {:?} asks for keys {}: down {:?}", ms(), window.is_some(), DOWN.get());
     let keyboard = RAWINPUTDEVICE {
         usUsagePage: 1,
         usUsage: 6,
@@ -131,6 +135,7 @@ fn is_pressing(said: HRAWINPUT) -> bool {
     }
     // SAFETY: it is a keyboard's, by its head.
     let key = unsafe { one.data.keyboard };
+    eprintln!("TRACE {:?} raw {:#x} flags {} was down {:?}", ms(), key.VKey, key.Flags, DOWN.get());
     // The lowest bit says that it came up.
     if key.Flags & 1 == 1 {
         if DOWN.get() == Some(key.VKey) {
@@ -141,3 +146,5 @@ fn is_pressing(said: HRAWINPUT) -> bool {
     let is_held = DOWN.replace(Some(key.VKey)) == Some(key.VKey);
     !is_held && PRESSING.contains(&key.VKey)
 }
+
+pub(super) fn ms() -> u128 { use std::sync::OnceLock; static A: OnceLock<std::time::Instant> = OnceLock::new(); A.get_or_init(std::time::Instant::now).elapsed().as_millis() }

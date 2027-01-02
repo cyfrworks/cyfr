@@ -24,7 +24,7 @@ use sanctum::{Foundation, Unfollowed};
 use serde_json::json;
 
 use super::assistant::{admitted, hears, owes};
-use super::turns::{Home, home, home_seeded, me, raw};
+use super::turns::{Home, has_first, home, home_seeded, me, raw};
 
 fn seed_folder() -> PathBuf {
     compendium::testkit::seed_folder()
@@ -103,7 +103,11 @@ fn as_shipped(revision: u64, text: &str) -> Stands {
 fn the_release_s_soul_and_rules_are_read() {
     let shipped = Shipped::read(&seed_folder()).unwrap();
     // What the soul says, and none of the settings that stand before it.
-    assert!(shipped.soul().starts_with("# Aqua\n\nYou are Aqua, "));
+    assert!(
+        shipped
+            .soul()
+            .starts_with("# Aqua\n\nYou are this person's Aqua: ")
+    );
     let file = std::fs::read_to_string(seed_folder().join("aqua/aqua.md")).unwrap();
     assert!(file.trim_end().ends_with(shipped.soul()));
     let rules = std::fs::read_to_string(seed_folder().join("aqua/rules.md")).unwrap();
@@ -182,6 +186,7 @@ async fn a_face_is_chosen_of_what_the_release_ships_and_judged_as_it_is_written(
     assert!(!faces.has_glow("#55d5ef") && !faces.has_swatch("sky"));
     let open = |parts| AllowGate::default().sanctum(parts);
     let home = home_seeded(Scripted::default(), Parts::default(), open, Some(shipped));
+    has_first(&home);
     testing::resident(&home.sanctum, me()).await;
     let sets = |key: &'static str, args: serde_json::Value| {
         let (aqua, home) = (home.aqua.clone(), &home);
@@ -191,7 +196,10 @@ async fn a_face_is_chosen_of_what_the_release_ships_and_judged_as_it_is_written(
         }
     };
     let ada = |seen: u64, avatar: Option<serde_json::Value>| {
-        let mut args = json!({ "name": "ada", "seen": seen, "text": "You are Ada." });
+        let mut args = json!({
+            "name": "ada", "title": "Ada", "seen": seen, "text": "You are Ada.",
+            "brain": { "model": { "reagent": "r:local.openrouter", "model": "m-1" } },
+        });
         if let Some(avatar) = avatar {
             args["avatar"] = avatar;
         }
@@ -215,8 +223,8 @@ async fn a_face_is_chosen_of_what_the_release_ships_and_judged_as_it_is_written(
         members.into_iter().map(|it| json!(it)).collect::<Vec<_>>()
     };
     let members = listed().await;
-    assert_eq!(members[1]["avatar"], hers);
-    assert_eq!(members[0].get("avatar"), None, "their Aqua has its own");
+    assert_eq!(members[0]["avatar"], hers);
+    assert_eq!(members[1].get("avatar"), None, "nobody chose one for her");
     let call = admitted::<CrewInspect>(&home, me(), "i", &json!({ "name": "ada" })).await;
     let whole = json!(CrewHandlers::inspect(&*home.aqua, call).await.unwrap());
     assert_eq!(whole["crew"]["crew"]["avatar"], hers);
@@ -225,7 +233,7 @@ async fn a_face_is_chosen_of_what_the_release_ships_and_judged_as_it_is_written(
     assert_eq!(same, aqua::ops::CrewSetAnswer::Set { revision: 1 });
     let bare = sets("f3", ada(1, Some(json!({})))).await.unwrap();
     assert_eq!(bare, aqua::ops::CrewSetAnswer::Set { revision: 2 });
-    assert_eq!(listed().await[1]["avatar"], json!({}));
+    assert_eq!(listed().await[0]["avatar"], json!({}));
     // What is none of the set's is refused, and nothing is written.
     for (nth, bad) in [
         json!({ "palette": "tartan" }),
@@ -249,7 +257,7 @@ async fn a_face_is_chosen_of_what_the_release_ships_and_judged_as_it_is_written(
     // Left out, the face is by the name again.
     let over = sets("f4", ada(2, None)).await.unwrap();
     assert_eq!(over, aqua::ops::CrewSetAnswer::Set { revision: 3 });
-    assert_eq!(listed().await[1].get("avatar"), None);
+    assert_eq!(listed().await[0].get("avatar"), None);
 
     // What a face names that a release has no more stops nothing: it stands
     // as it stood through any other change, a slot at a time. What is
@@ -293,7 +301,7 @@ async fn a_face_is_chosen_of_what_the_release_ships_and_judged_as_it_is_written(
     args["avatar"] = next.clone();
     let off = sets("g4", args).await.unwrap();
     assert_eq!(off, aqua::ops::CrewSetAnswer::Set { revision: 7 });
-    assert_eq!(listed().await[1]["avatar"], next);
+    assert_eq!(listed().await[0]["avatar"], next);
 
     // A home that ships nothing has no part and no colour to choose.
     let none = super::turns::home(Scripted::default());
@@ -318,8 +326,14 @@ async fn a_new_athanor_is_given_what_the_release_ships_of_aqua() {
     }
     // Their Aqua is told it, the rules with it, and offers what a person's
     // Aqua may use here.
-    let who = writes(&home, |rows| Crew::who(rows, None)).await;
-    assert!(who.text.starts_with(shipped.soul()) && who.text.ends_with(shipped.rules()));
+    has_first(&home);
+    let who = writes(&home, |rows| Crew::who(rows, None)).await.unwrap();
+    let told = format!(
+        "You are “First”, this person's Aqua. They call you by either name.\n\n{}\n\n{}",
+        shipped.soul(),
+        shipped.rules()
+    );
+    assert_eq!(who.text, told);
     assert!(who.tools.contains(&"run.start".to_owned()));
     // Nobody else's is.
     let theirs = home.sanctum.store().read(|tx| {
@@ -550,6 +564,12 @@ async fn changes(home: &Home, name: &str, mut args: serde_json::Value) -> Whole 
     let stands = looks_at(home, name).await;
     args["seen"] = stands.as_ref().map_or(0, |it| it.revision).into();
     args["release"] = stands.map_or(0, |it| it.release.revision).into();
+    if name != SOUL && name != RULES {
+        args["title"] = name.into();
+        if args.get("brain").is_none() {
+            args["brain"] = json!({ "model": { "reagent": "r:local.openai", "model": "m-0" } });
+        }
+    }
     let gate = home.sanctum.gate();
     let caller = person(me());
     let call = gate.admit::<CrewSet>(&caller, raw(&args, "s")).await;
@@ -568,32 +588,31 @@ async fn looks_at(home: &Home, name: &str) -> Option<Whole> {
     looked.ok().map(|CrewInspectAnswer::Crew { crew }| crew)
 }
 
-/// Whoever changes a sentence of their Aqua has chosen no model by it, and
-/// whoever chooses a model has chosen no words: what nobody chose is left out
+/// Whoever changes a sentence of their Aqua has chosen no tools by it, and
+/// whoever chooses tools has chosen no words: what nobody chose is left out
 /// of what they look at, and follows the next release. To say what is so
 /// already changes nothing.
 #[tokio::test]
 async fn what_a_person_did_not_choose_stays_with_the_release_whatever_else_they_change() {
-    let model = json!({ "model": { "reagent": "r:local.openrouter", "model": "m-1" } });
     let home = home(Scripted::default());
     let aqua = changes(&home, SOUL, json!({})).await;
-    assert_eq!((aqua.revision, &aqua.text, &aqua.brain), (0, &None, &None));
+    assert_eq!((aqua.revision, &aqua.text, &aqua.tools), (0, &None, &None));
 
     brings(&home, &Release::of("v1")).await;
     assert_eq!(changes(&home, SOUL, json!({})).await.revision, 1);
     let aqua = changes(&home, SOUL, json!({ "text": "Mine." })).await;
     assert_eq!((aqua.revision, aqua.text.as_deref()), (2, Some("Mine.")));
-    assert_eq!((aqua.tools, aqua.brain), (None, None));
+    assert_eq!((aqua.tools, aqua.brain, aqua.title), (None, None, None));
 
-    let aqua = changes(&home, SOUL, json!({ "brain": model })).await;
+    let aqua = changes(&home, SOUL, json!({ "tools": ["note.add"] })).await;
     assert_eq!((aqua.revision, &aqua.text), (3, &None));
     brings(&home, &Release::of("v2")).await;
     let after = looks_at(&home, SOUL).await.unwrap();
-    assert_eq!((&after.text, &after.brain), (&None, &aqua.brain));
+    assert_eq!((&after.text, &after.tools), (&None, &aqua.tools));
     assert_eq!(after.release.text.as_deref(), Some("The soul, v2."));
-    let who = writes(&home, |rows| Crew::who(rows, None)).await;
-    assert!(who.text.starts_with("The soul, v2."), "{}", who.text);
-    assert_eq!(Some(who.brain), aqua.brain);
+    let who = writes(&home, |rows| Crew::who(rows, None)).await.unwrap();
+    assert!(who.text.contains("\n\nThe soul, v2."), "{}", who.text);
+    assert_eq!(who.tools, ["note.add"]);
 }
 
 /// Whoever changed their Aqua's words, or the rules, is shown what a release
@@ -702,23 +721,26 @@ async fn sessions_from_before_are_told_apart_by_their_thread_and_their_program()
     let (place, release) = (Place::new(), Release::of("v1"));
     let (home, lease) = place.opens_with(older(), &release);
     testing::resident(&home.sanctum, me()).await;
-    writes(&home, |rows| {
-        for (name, seen, program) in [
-            ("ada", 0, "second"),
-            (SOUL, 0, "thinker"),
-            (SOUL, 1, "third"),
-        ] {
-            let brain = json!({ "program": { "name": program } });
-            let args = json!({ "name": name, "seen": seen, "text": "You count.", "brain": brain });
-            let args: CrewSetArgs = serde_json::from_value(args).unwrap();
-            Crew::set(rows, &args, None, |_| Ok(None))?;
-        }
-        Ok(())
-    })
-    .await;
     drop(home);
     lease.release().await.unwrap();
     let athanor = athanor_of(me());
+    for (name, kind, revision, program) in [
+        ("ada", "member", 1, "second"),
+        (SOUL, "soul", 1, "thinker"),
+        (SOUL, "soul", 2, "third"),
+    ] {
+        by_hand(
+            &place.0,
+            &format!(
+                r#"INSERT INTO aqua_crew (athanor_id, name, kind, revision, retired, at)
+                    VALUES ('{athanor}', '{name}', '{kind}', {revision}, 0, 1)
+                    ON CONFLICT DO UPDATE SET revision = {revision};
+                INSERT INTO aqua_crew_revisions (athanor_id, name, revision, text, brain, content, at)
+                    VALUES ('{athanor}', '{name}', {revision}, 'You count.',
+                    '{{"program":{{"name":"{program}"}}}}', 'its digest', 1)"#
+            ),
+        );
+    }
     for (n, thread, crew, member, session) in [
         (1, 1, "[1,0,0]", "NULL", "'session-1'"),
         (2, 2, "[1,0,0]", "NULL", "'session-1'"),
@@ -756,6 +778,15 @@ async fn sessions_from_before_are_told_apart_by_their_thread_and_their_program()
             "|thr_1//session-1",
         ]
     );
+    // Whoever of the crew answered as itself is known, as it was called then. Who
+    // their Aqua was is not, and it is nobody until they say so.
+    let by = "SELECT turn_id, coalesce(member, ''), coalesce(called, '') FROM aqua_turns
+        ORDER BY turn_id";
+    let by = place.says(by);
+    assert_eq!((&*by[0], &*by[2]), ("turn_1||", "turn_3|ada|ada"));
+    assert_eq!(place.says("SELECT sum(is_aqua) FROM aqua_crew"), ["0"]);
+    let brains = "SELECT DISTINCT name FROM aqua_crew_revisions WHERE brain IS NOT NULL";
+    assert_eq!(place.says(brains), ["ada"]);
     // Nothing that stood in a person's own threads by then is news to them.
     let seen = "SELECT thread_id, seq FROM aqua_seen ORDER BY thread_id";
     assert_eq!(
@@ -771,22 +802,35 @@ async fn sessions_from_before_are_told_apart_by_their_thread_and_their_program()
 async fn a_home_whose_crew_had_files_keeps_all_that_is_told_and_no_file() {
     const CREW: &str = "SELECT athanor_id, name, kind, revision, retired, shipped, offered, at
         FROM aqua_crew WHERE kind <> 'file' ORDER BY 1, 2";
-    const TOLD: &str = "SELECT athanor_id, name, revision, text, tools, brain, content, at
+    const TOLD: &str = "SELECT athanor_id, name, revision, text, tools, content, at
         FROM aqua_crew_revisions WHERE text IS NOT NULL ORDER BY 1, 2, 3";
-    let (place, release) = (Place::new(), Release::of("v2"));
-    let (home, lease) = place.opens_with(older(), &release);
+    let (now, release) = (Place::new(), Release::of("v2"));
+    let (home, lease) = now.opens(&release);
     let (mine, theirs) = (me(), people().seated[1]);
     for person in [mine, theirs] {
         testing::resident(&home.sanctum, person).await;
     }
-    writes(&home, |rows| {
+    let brain = json!({ "model": { "reagent": "r:local.openai", "model": "m-0" } });
+    writes(&home, move |rows| {
         Crew::seed(rows, &Release::of("v1").read().unwrap())?;
-        for args in [
-            json!({ "name": RULES, "seen": 1, "text": "Be kind." }),
-            json!({ "name": "ada", "seen": 0, "text": "You count.", "tools": ["note.add"] }),
-            json!({ "name": "ada", "seen": 1, "text": "You count twice.", "tools": ["note.add"] }),
-            json!({ "name": "bob", "seen": 0, "text": "You write.", "retired": true }),
+        for (name, seen, mut args) in [
+            (RULES, 1, json!({ "text": "Be kind." })),
+            (
+                "ada",
+                0,
+                json!({ "text": "You count.", "tools": ["note.add"] }),
+            ),
+            (
+                "ada",
+                1,
+                json!({ "text": "You count twice.", "tools": ["note.add"] }),
+            ),
+            ("bob", 0, json!({ "text": "You write.", "retired": true })),
         ] {
+            (args["name"], args["seen"]) = (name.into(), seen.into());
+            if name != RULES {
+                (args["title"], args["brain"]) = (name.into(), brain.clone());
+            }
             let args: CrewSetArgs = serde_json::from_value(args).unwrap();
             Crew::set(rows, &args, None, |_| Ok(None))?;
         }
@@ -795,6 +839,32 @@ async fn a_home_whose_crew_had_files_keeps_all_that_is_told_and_no_file() {
     .await;
     // The rules of this release are offered beside theirs.
     assert_eq!(opens_anew(&home).await, Ok(2));
+    let theirs_too: Vec<_> = [SOUL, RULES, "ada", "bob"].to_vec();
+    let mut stood = Vec::new();
+    for name in &theirs_too {
+        stood.push(stands_at(&home, name).await);
+    }
+    drop(home);
+    lease.release().await.unwrap();
+    // In a home of before nobody of the crew was called anything or had to have a model.
+    let place = Place::new();
+    let (home, lease) = place.opens_with(older(), &release);
+    for person in [mine, theirs] {
+        testing::resident(&home.sanctum, person).await;
+    }
+    by_hand(
+        &place.0,
+        &format!(
+            "ATTACH '{}' AS now;
+            INSERT INTO aqua_crew (athanor_id, name, kind, revision, retired, shipped, offered, at)
+                SELECT athanor_id, name, kind, revision, retired, shipped, offered, at
+                FROM now.aqua_crew;
+            INSERT INTO aqua_crew_revisions (athanor_id, name, revision, text, tools, content, at)
+                SELECT athanor_id, name, revision, text, tools, content, at
+                FROM now.aqua_crew_revisions",
+            now.0.join("home.db").display()
+        ),
+    );
     let store = home.sanctum.store();
     let blobs = store.blobs(Arc::new(NoQuota));
     let mut kept = Vec::new();
@@ -816,11 +886,6 @@ async fn a_home_whose_crew_had_files_keeps_all_that_is_told_and_no_file() {
     }
     // They are held as long as their rows are there.
     assert_eq!(store.collect().await, Ok(0));
-    let theirs_too: Vec<_> = [SOUL, RULES, "ada", "bob"].to_vec();
-    let mut stood = Vec::new();
-    for name in &theirs_too {
-        stood.push(stands_at(&home, name).await);
-    }
     drop(home);
     lease.release().await.unwrap();
     let (crew, told) = (place.says(CREW), place.says(TOLD));
@@ -844,6 +909,14 @@ async fn a_home_whose_crew_had_files_keeps_all_that_is_told_and_no_file() {
     drop(home);
     lease.release().await.unwrap();
     assert_eq!((place.says(CREW), place.says(TOLD)), (crew, told));
+    let is = "SELECT name, title, brain FROM aqua_crew_revisions ORDER BY name, revision";
+    let first = r#"{"model":{"model":"gpt-5.2","reagent":"r:local.openai"}}"#;
+    let [ada, bob] = ["ada", "bob"].map(|name| format!("{name}|{name}|{first}"));
+    let is = place.says(is);
+    assert_eq!(is.iter().filter(|it| **it == ada).count(), 2, "{is:?}");
+    assert_eq!(is.iter().filter(|it| **it == bob).count(), 1, "{is:?}");
+    let rest = is.iter().filter(|it| it.ends_with("|NULL|NULL"));
+    assert_eq!(rest.count(), is.len() - 3, "{is:?}");
     assert_eq!(place.says("SELECT count(*) FROM blobs"), ["0"]);
     let files = "SELECT count(*) FROM aqua_crew WHERE kind = 'file'";
     assert_eq!(place.says(files), ["0"]);
@@ -854,7 +927,7 @@ async fn a_home_whose_crew_had_files_keeps_all_that_is_told_and_no_file() {
 
 /// What stands as someone's brain is what their person is told and what a save
 /// is compared with, whatever the digest beside it was made of. A choice stays
-/// through a release, also of what an older one began with.
+/// through a release.
 #[tokio::test]
 async fn a_brain_that_was_chosen_stays_and_a_save_is_compared_with_what_stands() {
     let (place, release) = (Place::new(), Release::of("v1"));
@@ -866,41 +939,37 @@ async fn a_brain_that_was_chosen_stays_and_a_save_is_compared_with_what_stands()
         serde_json::from_value::<Brain>(brain).unwrap()
     };
     let old = brain("r:local.openai:2.0.3");
-    let sets = async |home: &Home, name: &str| {
-        let seen = looks_at(home, name).await.map_or(0, |it| it.revision);
-        let args = json!({ "name": name, "seen": seen, "text": "Mine.", "brain": old });
+    let sets = async |home: &Home| {
+        let seen = looks_at(home, "ada").await.map_or(0, |it| it.revision);
+        let args = json!({ "name": "ada", "title": "Ada", "seen": seen, "brain": old });
         let args: CrewSetArgs = serde_json::from_value(args).unwrap();
         match writes(home, move |rows| Crew::set(rows, &args, None, |_| Ok(None))).await {
             CrewSetAnswer::Set { revision } => revision,
             answer => panic!("{answer:?}"),
         }
     };
-    let both = [(SOUL, 2), ("ada", 1)];
-    for (name, revision) in both {
-        assert_eq!(sets(&home, name).await, revision, "{name}");
-    }
+    assert_eq!(sets(&home).await, 1);
     drop(home);
     lease.release().await.unwrap();
 
     let (home, lease) = place.opens(&Release::of("v2"));
     assert_eq!(opens_anew(&home).await, Ok(1));
-    for (name, revision) in both {
-        let stands = looks_at(&home, name).await.unwrap();
-        assert_eq!(stands.brain.as_ref(), Some(&old), "{name}");
-        assert_eq!(sets(&home, name).await, revision, "{name}");
-    }
+    let stands = looks_at(&home, "ada").await.unwrap();
+    assert_eq!((stands.brain.as_ref(), stands.text), (Some(&old), None));
+    assert_eq!(sets(&home).await, 1);
     drop(home);
     lease.release().await.unwrap();
 
     by_hand(
         &place.0,
-        "UPDATE aqua_crew_revisions SET brain = NULL WHERE name = 'ada'",
+        r#"UPDATE aqua_crew_revisions SET brain =
+            '{"model":{"reagent":"r:local.openai","model":"gpt-5.2"}}' WHERE name = 'ada'"#,
     );
     let (home, _lease) = place.opens(&Release::of("v2"));
     let stands = looks_at(&home, "ada").await.unwrap();
-    assert_eq!((stands.revision, stands.brain), (1, None));
-    assert_eq!(stands.release.brain, Some(brain("r:local.openai")));
-    assert_eq!(sets(&home, "ada").await, 2);
+    let other = Some(brain("r:local.openai"));
+    assert_eq!((stands.revision, stands.brain), (1, other));
+    assert_eq!(sets(&home).await, 2);
     assert_eq!(looks_at(&home, "ada").await.unwrap().brain, Some(old));
 }
 
@@ -938,20 +1007,29 @@ async fn what_nobody_said_of_a_member_s_tools_stays_unsaid() {
         let model = json!({ "reagent": "r:local.openrouter", "model": model });
         json!({ "model": model })
     };
-    let of_aqua = writes(&home, |rows| Crew::who(rows, None)).await.tools;
+    has_first(&home);
+    let who = writes(&home, |rows| Crew::who(rows, None)).await.unwrap();
+    let of_aqua = who.tools;
     assert!(of_aqua.len() > CORE.len());
     for (name, unsaid) in [(SOUL, of_aqua), ("ada", CORE.map(str::to_owned).into())] {
         let sets = async |args: serde_json::Value| {
             let it = changes(&home, name, args).await;
             it.tools.or(it.release.tools).unwrap()
         };
+        // Their Aqua has no brain to be changed.
+        let with = |mut args: serde_json::Value, brain: &str| {
+            if name != SOUL {
+                args["brain"] = model(brain);
+            }
+            args
+        };
         for args in [
             json!({ "text": "First." }),
             json!({ "text": "Another." }),
-            json!({ "text": "Another.", "brain": model("m-1") }),
+            with(json!({ "text": "Another." }), "m-1"),
             // Neither is retired, so this changes nothing and is no revision.
-            json!({ "text": "Another.", "brain": model("m-1"), "retired": false }),
-            json!({ "text": "Another.", "brain": model("m-2") }),
+            with(json!({ "text": "Another.", "retired": false }), "m-1"),
+            with(json!({ "text": "Another." }), "m-2"),
         ] {
             assert_eq!(sets(args).await, unsaid, "{name}");
         }
@@ -959,7 +1037,7 @@ async fn what_nobody_said_of_a_member_s_tools_stays_unsaid() {
         for args in [
             json!({ "text": "Another.", "tools": [] }),
             json!({ "text": "A third.", "tools": [] }),
-            json!({ "text": "A third.", "tools": [], "brain": model("m-1") }),
+            with(json!({ "text": "A third.", "tools": [] }), "m-1"),
         ] {
             assert_eq!(sets(args).await, [""; 0], "{name}");
         }
@@ -967,17 +1045,14 @@ async fn what_nobody_said_of_a_member_s_tools_stays_unsaid() {
             let args = json!({ "text": text, "tools": ["note.add"] });
             assert_eq!(sets(args).await, ["note.add"]);
         }
-        let nothing = || Some("[]".to_owned());
-        let one = || Some(r#"["note.add"]"#.to_owned());
-        assert_eq!(
-            said_of_tools(&place, name),
-            [
-                [None, None, None, None].as_slice(),
-                &[nothing(), nothing(), nothing(), one(), one()]
-            ]
-            .concat(),
-            "{name}"
-        );
+        let nothing = Some("[]".to_owned());
+        let one = Some(r#"["note.add"]"#.to_owned());
+        // A change of the brain alone is a revision too.
+        let of_brains = if name == SOUL { 0 } else { 2 };
+        let mut all = vec![None; 2 + of_brains];
+        all.extend(vec![nothing; 2 + of_brains / 2]);
+        all.extend(vec![one; 2]);
+        assert_eq!(said_of_tools(&place, name), all, "{name}");
     }
     drop(home);
     lease.release().await.unwrap();

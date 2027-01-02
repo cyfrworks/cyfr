@@ -603,6 +603,7 @@ fn each_press_counts(app: &AppHandle) {
     let before = on_screen(id());
     let comes_for_the_next = |after: &str| {
         says(app, MAIN, "named.focus()");
+        eprintln!("TRACE ---- the next enter");
         hand(&["key", "enter"]);
         if !comes(|| !since(&before).is_empty()) {
             let main = app.get_webview_window(MAIN).expect("it is open");
@@ -616,7 +617,6 @@ fn each_press_counts(app: &AppHandle) {
     };
     press(app, MAIN);
     sleep(NEVER / 2);
-    eprintln!("NOTE begins at {}", hand(&["front"]).trim_end());
     says(app, MAIN, "named.blur()");
     hand(&["down", "enter"]);
     // WebKit takes the next key for one that its page is done with, where CYFR's

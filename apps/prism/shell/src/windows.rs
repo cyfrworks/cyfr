@@ -157,7 +157,7 @@ fn stays_open(turn: &Turn<'_>, shell: &Shell, label: &str) -> bool {
         return true;
     }
     match shell.closes(label == SYSTEM, crate::tray::seen(app)) {
-        Closes::Ends => shell.quits(By::Desktop(None)),
+        Closes::Ends => false,
         // What is said first comes before them by that press, and is no news to them.
         Closes::Held => true,
         // The application's is only out of sight, with its page as it is.
@@ -335,6 +335,7 @@ fn last_of(label: &str) -> &'static AtomicUsize {
 /// no more.
 fn focused(turn: &Turn<'_>, (label, nth): (&'static str, usize), has: bool) {
     let app = turn.app();
+    eprintln!("TRACE     focused {label} {nth} {has}, now {:?}", whose::now());
     let is_gone = app.get_webview_window(label).is_none();
     if is_gone || last_of(label).load(Ordering::Acquire) != nth {
         return;
@@ -369,7 +370,7 @@ fn focused(turn: &Turn<'_>, (label, nth): (&'static str, usize), has: bool) {
         // What its person pressed before they left is for nothing that comes
         // once they are back.
         if label == MAIN {
-            presses::takes();
+            eprintln!("TRACE     they left main: a press went {}", presses::takes().is_some());
         }
         turns::decides(app);
     }

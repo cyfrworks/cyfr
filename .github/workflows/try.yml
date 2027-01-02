@@ -47,6 +47,6 @@ jobs:
           cd apps/prism/shell
           HANDONLY=1 "$B" >/dev/null 2>&1; T="each press has CYFR's menu come, wherever the one before was let go"; ok=0; bad=0
           for n in $(seq 1 60); do
-            if PRISM_WALL_TRY="$T" "$B" >/dev/null 2>err; then ok=$((ok+1)); else bad=$((bad+1)); echo "== RED $n"; [ $((bad-ok)) -gt 6 ] && { cat err | tr -d "\000\r" | head -20; break; }; tr -d '\000\r' <err | grep -a -E "NOTE|did not" | sed 's/^/== t: /'; fi
+            if PRISM_WALL_TRY="$T" "$B" >/dev/null 2>err; then ok=$((ok+1)); else bad=$((bad+1)); echo "== RED $n"; [ $((bad-ok)) -gt 12 ] && { cat err | tr -d "\000\r" | head -20; break; }; tr -d '\000\r' <err | grep -a -E "NOTE|TRACE|did not" | tail -n 45 | sed 's/^/== t: /'; fi
           done
           echo "== $ok green, $bad red"; tr -d "\000\r" <err | grep -a NOTE | sed "s/^/== last: /"
