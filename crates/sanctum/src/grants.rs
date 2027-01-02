@@ -250,9 +250,11 @@ pub(crate) fn is_a_page(url: &str) -> Result<(), Refusal> {
     // A name that is spelled another way is read as itself by a provider.
     let own = |pair: &str| {
         let name = pair.split('=').next().unwrap_or_default();
-        name.contains('%') || OWN_PARAMETERS.contains(&name)
+        let is_own = |own: &&str| own.eq_ignore_ascii_case(name);
+        name.contains('%') || OWN_PARAMETERS.iter().any(is_own)
     };
-    let reads = secure && url.bytes().all(plain) && !query.split('&').any(own);
+    // Some providers part them by either.
+    let reads = secure && url.bytes().all(plain) && !query.split(['&', ';']).any(own);
     reads.then_some(()).ok_or(CLIENT_ADDRESSES)
 }
 
@@ -1180,6 +1182,7 @@ impl Vault {
             let row = rows.entry(binding.entry)?.filter(EntryRow::live);
             let mut row = row.ok_or(NO_ENTRY)?;
             vault::next(Some(&row), binding.athanor, binding.revision)?;
+            let was = deck::bound(&row)?;
             row.revision = binding.revision;
             row.expires_at = expires_at;
             row.scopes = scopes.unwrap_or(row.scopes);
@@ -1191,7 +1194,12 @@ impl Vault {
             rows.set_entry(&row)?;
             vault::keep(&rows, &account)?;
             rows.signal(VAULT);
-            Ok::<_, Refusal>((account, deck::bound(&row)?))
+            let bound = deck::bound(&row)?;
+            // Its provider may let it do something else from now on.
+            if bound != was {
+                deck::ends_before(&rows, &row)?;
+            }
+            Ok::<_, Refusal>((account, bound))
         });
         kept.await
     }
@@ -1254,6 +1262,8 @@ mod tests {
             "https://me@id.example/o",
             "https://ID.example/o",
             "https://id.example/o#part",
+            "https://id.example/o?prompt=consent;redirect_uri=https://elsewhere.example",
+            "https://id.example/o?Redirect_URI=https://elsewhere.example",
             "https://id.example/o o",
             "https://id.example/o?state=mine",
             "https://id.example/o?a=b&redirect_uri=https://else.example",

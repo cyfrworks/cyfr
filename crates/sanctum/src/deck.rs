@@ -2019,6 +2019,28 @@ fn standing_answers(catalog: &Catalog, row: &CardRow, now: u64) -> Result<Vec<An
     answers.collect()
 }
 
+/// Whether the credential that `answers` are for, if they are for one, is as it
+/// was when they were asked about.
+fn stands_as_shown(rows: &Rows<'_, '_>, answers: &[AnswerRow]) -> Result<bool, Refusal> {
+    for answer in answers {
+        let entry = match answer.share {
+            Some(share) => rows.share(share)?.map(|share| share.entry),
+            None => answer.entry,
+        };
+        if let (Some(entry), Some(bound)) = (entry, answer.bound) {
+            match grants::as_bound(rows, entry, bound) {
+                Ok(_) => {}
+                Err(why) if [Class::NotFound, Class::Stale].contains(&why.class) => {
+                    return Ok(false);
+                }
+                // Trouble of the home's own says nothing of it.
+                Err(why) => return Err(why),
+            }
+        }
+    }
+    Ok(true)
+}
+
 /// The id of a standing answer that is given at `now`: in the order they
 /// were given, and none like another.
 fn answer_id(now: u64) -> Result<String, Refusal> {
@@ -3850,14 +3872,16 @@ pub(crate) fn settle(
             if answers.is_empty() {
                 return Ok(Err(NOT_HERE));
             }
-            // What is shared with its person no more leaves none. Whoever
-            // asked is told that there is no such credential as it asks again.
+            // What is shared with its person no more leaves none, and nor does a
+            // credential that stands otherwise than the card showed: no answer
+            // would let it out. Whoever asked is told of what there is as it
+            // asks again.
             let share = answers.iter().find_map(|answer| answer.share);
             let stands = match share {
                 Some(share) => shares::stands(core, tx, found.person, share)?.is_some(),
                 None => true,
             };
-            if stands {
+            if stands && stands_as_shown(&rows, &answers)? {
                 for answer in &answers {
                     rows.put_answer(answer)?;
                 }

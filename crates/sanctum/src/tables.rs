@@ -255,7 +255,9 @@ arca::statements! { SanctumTables;
     DROP_ANSWERS_OF = delete sanctum_answers where "athanor_id = :athanor_id AND definition = :definition";
     DROP_ANSWERS_SIGNED = delete sanctum_answers where "athanor_id = :athanor_id AND definition IS NOT NULL";
     DROP_ANSWERS_BY_ENTRY = delete sanctum_answers where "entry = :entry";
-    DROP_ANSWERS_BEFORE = delete sanctum_answers where "entry = :entry AND bound IS NOT :bound";
+    DROP_ANSWERS_BEFORE = delete sanctum_answers
+        where "(entry = :entry OR share IN (SELECT s.share_id FROM sanctum_shares s WHERE s.entry_id = :entry))
+            AND bound IS NOT :bound";
     DROP_ANSWERS_BY_SHARE = delete sanctum_answers where "share = :share";
     ADD_ANSWER = insert sanctum_answers (answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition);
 
@@ -2882,8 +2884,8 @@ impl RowsMut<'_, '_> {
         self.takes(DROP_ANSWERS_BY_ENTRY, Binds(vec![("entry", text(entry))]))
     }
 
-    /// Drops every answer that names the credential as it stood otherwise than
-    /// `bound`, whoever gave it.
+    /// Drops every answer that names the credential, or a share of it, as it stood
+    /// otherwise than `bound`, whoever gave it.
     pub(crate) fn drop_answers_before(&self, entry: EntryId, bound: &Digest) -> Kept<()> {
         let binds = vec![("entry", text(entry)), ("bound", text(bound))];
         self.takes(DROP_ANSWERS_BEFORE, Binds(binds))

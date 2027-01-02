@@ -2744,6 +2744,53 @@ async fn leave_for_one_use_of_what_is_shared_is_for_the_credential_it_was() {
     assert!(is_allowed(&home.checks(line(4)).await));
 }
 
+/// What is always allowed with a credential that is shared ends as its owner
+/// narrows or replaces it, for whoever they share it with too: nobody reads that
+/// something is always allowed which isn't. An *Always allow* on a card that asked
+/// about it as it was leaves nothing either, and the next is asked about anew.
+#[tokio::test]
+async fn what_is_always_allowed_ends_for_whoever_it_is_shared_with_too() {
+    let home = home();
+    let me = home.alice().await;
+    lets_in(&home.sanctum, &bob()).await;
+    let him = home.signs_in(&bob()).await.unwrap().0;
+    let key = |revision| {
+        let mut key = a_key("Key", "api_key", KEY, revision);
+        key["destination"]["paths"] = json!(["/v1"]);
+        key
+    };
+    home.stores(&me, key(1)).await;
+    home.lends_key(person_of(&me), KEY, json!({ "everyone": {} }))
+        .await;
+    let line = |of: &Caller, number| asks(of, number, "code", credential("openai"));
+    for of in [&me, &him] {
+        home.asked_and(of, line(of, 1), "allow_always").await;
+        assert!(is_allowed(&home.checks(line(of, 2)).await));
+        assert_eq!(home.stands(of).await.len(), 1);
+    }
+    home.stores(&me, key(2)).await;
+    for of in [&me, &him] {
+        assert!(home.stands(of).await.is_empty());
+    }
+
+    let mut waiting = Vec::new();
+    for of in [&me, &him] {
+        waiting.push((of, asked_card(home.checks(line(of, 3)).await)));
+    }
+    let mut narrower = key(3)["destination"].take();
+    narrower["paths"] = json!(["/v1/chat"]);
+    home.seals();
+    let narrower = json!({ "entry": KEY, "destination": narrower });
+    answer(home.update(&me, narrower).await);
+    for (of, card) in waiting {
+        answer(home.says(of, card, "allow_always").await);
+        assert!(home.stands(of).await.is_empty());
+        home.asked_and(of, line(of, 4), "allow_always").await;
+        assert!(is_allowed(&home.checks(line(of, 5)).await));
+        assert_eq!(home.stands(of).await.len(), 1);
+    }
+}
+
 /// A card that waits for leave to use a credential ends with it, whether it is
 /// open or was left for its person, and one of somebody it is shared with too:
 /// whoever asked is told.

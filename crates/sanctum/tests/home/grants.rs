@@ -1416,8 +1416,12 @@ async fn leave_ends_as_an_account_is_renewed_to_do_something_else() {
         Some(ends),
         Some(&["mail.send", "mail.read"]),
     ));
+    // What is always allowed stands for as long as leave does.
+    let card = asked_card(home.checks(to_send(person_of(&me), 5)).await);
+    answer(home.says(&me, card, "allow_always").await);
     let same = vault.renewed(one, &pins).await.unwrap();
     assert_eq!(home.sends(same).await.envelope.0, "tokens 2");
+    assert_eq!(home.stands(&me).await.len(), 1);
 
     home.tells(tokens("tokens 3", None, Some(&["mail.read", "files.read"])));
     for allowed in [two, three] {
@@ -1425,6 +1429,7 @@ async fn leave_ends_as_an_account_is_renewed_to_do_something_else() {
         let said = (refused.class, refused.reason.as_str());
         assert_eq!(said, (Class::Stale, "revision_not_next"));
     }
+    assert!(home.stands(&me).await.is_empty());
     // One of the two renewed it, and what came of that is what there is.
     let account = home.whole(&me, ACCOUNT).await;
     assert_eq!(account["scopes"], json!(["files.read", "mail.read"]));
