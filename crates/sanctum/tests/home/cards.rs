@@ -945,6 +945,69 @@ async fn what_is_done_by_a_standing_yes_leaves_no_yes_behind() {
     assert!(used.await.unwrap());
 }
 
+/// What was allowed once ends with the place that it was allowed at, where its person
+/// ends that from elsewhere or takes off the passkey that let them in there: they are
+/// asked again. Whoever signs out there themselves has what they allowed done still, and
+/// so has any other place of theirs.
+#[tokio::test]
+async fn what_was_allowed_once_ends_with_the_place_it_was_allowed_at() {
+    for (how, ends) in [
+        ("left alone", false),
+        ("signed out there", false),
+        ("signed out from elsewhere", true),
+        ("signed out everywhere else", true),
+        ("computer removed", true),
+        ("passkey taken off", true),
+        ("passkey taken off after they signed out there", true),
+    ] {
+        let home = home();
+        let other = alice().with_another_passkey();
+        let serves = |log| home.directory.serve(&other.identifier, log);
+        serves(other.log.clone());
+        let me = home.alice().await;
+        home.served.declares("Mail", "send", "sends a message");
+        let line = |number| step(asks(&me, number, "code", tool("Mail", "send")));
+        let there = if how == "computer removed" {
+            let device = super::sessions::device_of(&home.lets_device_in(&alice()).await);
+            home.unlocks(&device, &alice()).await.caller
+        } else {
+            home.signs_in(&other).await.unwrap().0
+        };
+        home.asked_and(&there, line(1), "allow_once").await;
+        home.asked_and(&me, line(2), "allow_once").await;
+        if how.ends_with("signed out there") {
+            let session = there.session().unwrap().id();
+            answer(home.ends_session(&there, session).await);
+        }
+        match how {
+            "signed out from elsewhere" => home.signs_out_of(&me, &alice(), &there).await,
+            "signed out everywhere else" => {
+                let card = asked(home.asks_sign_out_elsewhere(&me, raw(json!({}))).await);
+                answer(home.signs(&me, &alice(), card).await);
+                let all = with(card, json!({}));
+                answer(home.asks_sign_out_elsewhere(&me, all).await);
+            }
+            "computer removed" => home.removes_device(&me, &alice()).await,
+            how if how.starts_with("passkey taken off") => {
+                serves(other.without_its_passkey());
+                testing::follow_all(&home.sanctum).await;
+            }
+            _ => {}
+        }
+        assert_eq!(home.acts(&there).await, how == "left alone", "{how}");
+        let (cards, asked) = (home.sanctum.cards(), line(1));
+        let is_used_up = home
+            .sanctum
+            .store()
+            .read(move |tx| cards.is_used_up(tx, asked.by, asked.fence, asked.number));
+        assert_eq!(is_used_up.await.unwrap(), ends, "{how}: it is asked again");
+        let is_done = is_allowed(&home.checks(line(1)).await);
+        assert_eq!(is_done, !ends, "{how}");
+        let by_me = home.checks(line(2)).await;
+        assert!(is_allowed(&by_me), "{how}: it was allowed at another place");
+    }
+}
+
 /// What nobody answered is neither allowed nor denied, and the same is not asked
 /// a second time by the turn or the run that asked it: no card comes of it. It
 /// is asked by another anew.

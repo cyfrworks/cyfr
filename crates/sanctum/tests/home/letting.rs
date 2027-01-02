@@ -435,6 +435,73 @@ async fn what_a_passkey_signed_is_not_done_once_it_was_taken_off_though_it_is_ba
     }
 }
 
+/// Nor does what it signed before that count where it is said only once the account lists
+/// it again: the card it was for waits no more, and its person is asked anew.
+#[tokio::test]
+async fn what_a_passkey_signed_before_it_was_taken_off_is_said_in_vain_once_it_is_back() {
+    let other = alice().with_another_passkey();
+    let home = home();
+    home.directory.serve(&other.identifier, other.log.clone());
+    let me = home.alice().await;
+    let args = a_key("OpenAI", "api_key", KEY, 1);
+    let card = asked(home.put(&me, raw(args.clone())).await);
+    let shown = home.card(&me, card).await;
+    let signed = other.passkey_signs(shown.signing.as_deref().unwrap());
+    home.directory
+        .serve(&other.identifier, other.with_its_passkey_again());
+    testing::follow_all(&home.sanctum).await;
+    let says = json!({
+        "card": card, "revision": shown.revision, "verdict": "sign", "signed": signed,
+    });
+    assert_eq!(why(home.settle(&me, raw(says)).await).1, "card_settled");
+    home.seals();
+    let anew = asked(home.put(&me, with(card, args.clone())).await);
+    assert_ne!(anew, card);
+    answer(home.signs(&me, &other, anew).await);
+    drop(answer(home.put(&me, with(anew, args)).await));
+}
+
+/// What another key signed is done still once a passkey was taken off: one that stays, or
+/// a device's that the one that stays let in.
+#[tokio::test]
+async fn what_another_key_signed_is_done_once_a_passkey_was_taken_off() {
+    let other = alice().with_another_passkey();
+    for by_device in [false, true] {
+        let home = home();
+        home.directory.serve(&other.identifier, other.log.clone());
+        let me = home.alice().await;
+        let args = a_key("OpenAI", "api_key", KEY, 1);
+        let card = asked(home.put(&me, raw(args.clone())).await);
+        if by_device {
+            drop(home.lets_device_in(&alice()).await);
+            answer(home.signs_by_device(&me, &alice(), card).await);
+        } else {
+            answer(home.signs(&me, &alice(), card).await);
+        }
+        home.directory
+            .serve(&other.identifier, other.without_its_passkey());
+        testing::follow_all(&home.sanctum).await;
+        home.seals();
+        drop(answer(home.put(&me, with(card, args)).await));
+    }
+}
+
+/// What its person signed for is of no session: it is done where the one it was signed in
+/// was signed out from elsewhere since.
+#[tokio::test]
+async fn what_was_signed_for_outlives_the_session_it_was_signed_in() {
+    let home = home();
+    let me = home.alice().await;
+    let (there, _) = home.signs_in(&alice()).await.unwrap();
+    let args = a_key("OpenAI", "api_key", KEY, 1);
+    let card = asked(home.put(&there, raw(args.clone())).await);
+    answer(home.signs(&there, &alice(), card).await);
+    home.signs_out_of(&me, &alice(), &there).await;
+    assert!(!home.acts(&there).await);
+    home.seals();
+    drop(answer(home.put(&me, with(card, args)).await));
+}
+
 /// Said twice at once, an answer lets in once.
 #[tokio::test]
 async fn an_answer_that_is_said_twice_at_once_lets_in_once() {

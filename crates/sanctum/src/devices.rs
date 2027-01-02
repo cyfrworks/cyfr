@@ -40,6 +40,7 @@ use tokio::time::timeout;
 
 use crate::called::quoted;
 use crate::cards::{Also, Arguments};
+use crate::deck;
 use crate::gate::{Ends, Found, Going, PersonCaller};
 use crate::handlers::{At, elsewhere};
 use crate::letting::tells_no_more;
@@ -51,7 +52,7 @@ use crate::people::{
     end_sessions_where, goes_on, held_of, keep, reading, sign_in_at, ticket_known_by,
 };
 use crate::rates::{Client, Counted, Kind, Tried};
-use crate::rows::{DeviceRow, DeviceState, Kept, PersonRow, SessionRow};
+use crate::rows::{DeviceRow, DeviceState, Kept, PersonRow, SessionRow, Through};
 use crate::shared_threads::rises_for;
 use crate::tables::{Rows, RowsMut};
 use crate::{Admitted, Core, entropy};
@@ -440,9 +441,9 @@ pub(crate) fn stands(rows: &Rows<'_, '_>, kid: Digest, person: PersonId) -> Kept
 }
 
 /// Lets `device` in no more, in `tx`: its certificate is gone, and so are its
-/// sessions with what was opened in them, its connections and whatever it had begun
-/// to unlock. The installation it came through is kept for it, and it may say hello
-/// by that.
+/// sessions with what was opened in them, its connections, whatever it had begun to
+/// unlock, and what was allowed once there that nobody did yet. The installation it
+/// came through is kept for it, and it may say hello by that.
 fn end(core: &Arc<Core>, tx: &WriteTx<'_>, mut device: DeviceRow) -> Result<(), Refusal> {
     let (rows, kid) = (core.rows_mut(tx), device.kid);
     device.certificate = None;
@@ -452,6 +453,12 @@ fn end(core: &Arc<Core>, tx: &WriteTx<'_>, mut device: DeviceRow) -> Result<(), 
     core.connections.end(tx, kid);
     core.unlocking.end(tx, kid, |_, _| true);
     if let Some(athanor) = rows.athanor_of(device.person)? {
+        let there = Some(Through::Device(kid));
+        deck::lapse_where(
+            &rows,
+            athanor.id,
+            |card| Ok(card.allowed_once_at() == there),
+        )?;
         tells_no_more(&rows, &athanor, kid, tx.now().0)?;
     }
     core.link.changed(tx);

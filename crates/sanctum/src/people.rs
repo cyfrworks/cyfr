@@ -740,9 +740,9 @@ pub(crate) async fn reading(
 /// opened in it. A key that was taken away since the home last read ends the
 /// same though it is listed again, and an account that was recovered since ends
 /// all of it. What was asked before this counts by none of them, and what one of them
-/// signed for and nobody did yet is done by none. Whoever was
-/// paused goes on once the reading is one that is believed. An account that
-/// was closed is opened by no reading that began before.
+/// signed for, or was allowed once where it had let its person in, and nobody did yet, is
+/// done by none. Whoever was paused goes on once the reading is one that is believed. An
+/// account that was closed is opened by no reading that began before.
 pub(crate) fn keep(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
@@ -787,7 +787,7 @@ pub(crate) fn keep(
     if since().next().is_some() || held.keys.iter().any(|key| is_gone(&key.kid())) {
         rows.reduces()?;
         if let Some(athanor) = rows.athanor_of(person)? {
-            deck::lapse_signed_by(&rows, athanor.id, is_gone)?;
+            deck::end_signed_by(&rows, athanor.id, is_gone)?;
         }
     }
     for (_, taken) in since() {
@@ -819,7 +819,7 @@ pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> R
     shares::revoke_with(core, tx, person)?;
     if let Some(athanor) = rows.athanor_of(person)? {
         shares::revoke_all(core, tx, athanor.id)?;
-        deck::lapse_all(&rows, athanor.id)?;
+        deck::lapse_where(&rows, athanor.id, |_| Ok(true))?;
         rows.drop_grants_begun(athanor.id)?;
     }
     // Whatever they opened or started is told once this has committed, and so
@@ -868,15 +868,10 @@ fn seen_at(now: u64, at_latest: u64) -> u64 {
 
 impl Session {
     /// Whether it has no longer left at `now` than its page had it go on for. On a
-    /// computer that isn't its person's, where the clock was put back since, it is over
-    /// for good: it would go on for longer than was said.
+    /// computer that isn't its person's it has where the clock was put back since, and
+    /// would go on for longer than was said.
     fn keeps_time(&self, now: WallTime) -> bool {
-        let keeps =
-            self.at_latest.is_none() || holds(now.0, self.expires_at().0, AWAY_MS + SEEN_MS);
-        if !keeps {
-            self.going.over.cancel();
-        }
-        keeps
+        self.at_latest.is_none() || holds(now.0, self.expires_at().0, AWAY_MS + SEEN_MS)
     }
 }
 
@@ -1726,6 +1721,7 @@ impl People {
             at_latest: row.at_latest.map(WallTime),
         };
         if !session.keeps_time(self.core.store.now()) {
+            self.ends(session.id).await?;
             return Err(NOBODY);
         }
         Ok(PersonCaller {
@@ -1737,14 +1733,18 @@ impl People {
     }
 
     /// Hears that a page of `session` is open. One on a computer that isn't its
-    /// person's goes on by that, and any other has its time already.
+    /// person's goes on by that, or ends where it doesn't keep its time, and any other
+    /// has its time already.
     pub async fn is_open(&self, session: &Session) -> Result<(), Refusal> {
         let Some(at_latest) = session.at_latest else {
             return Ok(());
         };
         let until = move |now| seen_at(now, at_latest.0);
         let now = self.core.store.now();
-        if !session.keeps_time(now) || until(now.0) < session.expires_at().0 + SEEN_MS {
+        if !session.keeps_time(now) {
+            return self.ends(session.id).await;
+        }
+        if until(now.0) < session.expires_at().0 + SEEN_MS {
             return Ok(());
         }
         let (core, id) = (self.core.clone(), session.id);
@@ -1755,6 +1755,18 @@ impl People {
             }
         });
         goes_on.await
+    }
+
+    /// Ends `session` for good, whatever becomes of the clock.
+    async fn ends(&self, session: SessionId) -> Result<(), Refusal> {
+        let core = self.core.clone();
+        let ended = self.core.store.write(Lane::Control, move |tx| {
+            match core.rows(tx).session(session)? {
+                Some(row) => end_session(&core, tx, row),
+                None => Ok(()),
+            }
+        });
+        ended.await
     }
 
     /// Ends the session `token` is of. What was admitted in it enters no

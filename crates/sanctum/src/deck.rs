@@ -840,29 +840,46 @@ pub(crate) fn lapse(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
     keep(rows, row)
 }
 
-/// The same of every call that `athanor`'s person signed for or allowed once
-/// and that nobody made yet. A card they allowed for good says so by the
+/// The same of every call that `athanor`'s person signed for or allowed once, that
+/// nobody made yet, and that `ends` says. A card they allowed for good says so by the
 /// answer it left, which is not ended by this.
-pub(crate) fn lapse_all(rows: &RowsMut<'_, '_>, athanor: AthanorId) -> Kept<()> {
+pub(crate) fn lapse_where(
+    rows: &RowsMut<'_, '_>,
+    athanor: AthanorId,
+    ends: impl Fn(&CardRow) -> Kept<bool>,
+) -> Kept<()> {
     for mut row in rows.cards_allowed(athanor)? {
-        lapse(rows, &mut row)?;
+        if ends(&row)? {
+            lapse(rows, &mut row)?;
+        }
     }
     Ok(())
 }
 
-/// The same of what a passkey signed for that `is_gone` from its person's account. What a
-/// device signed goes as the device does.
-pub(crate) fn lapse_signed_by(
+/// Ends what stands on a passkey of `athanor`'s person that `is_gone` from their account:
+/// each call it signed for, or that was allowed once in a session it opened, and that
+/// nobody made yet. What was signed for by a device, or allowed on it, goes as that does.
+/// What waits for a signature is asked about anew: one that was made before would count
+/// where the account lists its passkey again.
+pub(crate) fn end_signed_by(
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
     is_gone: impl Fn(&Digest) -> bool,
 ) -> Kept<()> {
-    for mut row in rows.cards_allowed(athanor)? {
-        if let Some(signer) = row.signed_by
-            && rows.device(&signer)?.is_none()
-            && is_gone(&signer)
-        {
-            lapse(rows, &mut row)?;
+    lapse_where(rows, athanor, |row| {
+        let signed = match row.signed_by {
+            Some(signer) => rows.device(&signer)?.is_none() && is_gone(&signer),
+            None => false,
+        };
+        let opened = match row.allowed_once_at() {
+            Some(Through::Session(id)) => rows.session(id)?.is_some_and(|it| is_gone(&it.signer)),
+            Some(Through::Device(_)) | None => false,
+        };
+        Ok(signed || opened)
+    })?;
+    for row in rows.cards_waiting(athanor)? {
+        if row.kind == CardKind::Fresh {
+            withdrawn(rows, row, rows.now())?;
         }
     }
     Ok(())
@@ -951,6 +968,7 @@ pub(crate) fn news(
         kept_from: None,
         put_away: Vec::new(),
         answered_on: None,
+        answered_through: None,
         signed_by: None,
     })
 }
@@ -1777,6 +1795,7 @@ fn is_confirmed(
         kept_from: None,
         put_away: Vec::new(),
         answered_on: None,
+        answered_through: None,
         signed_by: None,
     };
     raise(&rows, &mut row).map_err(read)?;
@@ -3605,6 +3624,7 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
         kept_from: None,
         put_away: Vec::new(),
         answered_on: None,
+        answered_through: None,
         signed_by: None,
     };
     if asker_is_over(&row) {
@@ -3874,6 +3894,7 @@ pub(crate) fn settle(
     row.state = CardState::Settled;
     row.verdict = Some(settlement.verdict);
     row.answered_on = answered_on(&rows, found)?;
+    row.answered_through = found.through;
     row.signed_by = settlement.signed_by;
     if !is_signed_still(&rows, &row, found.person)? {
         return Ok(Err(people::REFUSED));

@@ -348,7 +348,7 @@ impl Home {
     }
 
     /// Signs `other`, a session of `me`'s, out, which `account`'s passkey signs for.
-    async fn signs_out_of(&self, me: &Caller, account: &Account, other: &Caller) {
+    pub(super) async fn signs_out_of(&self, me: &Caller, account: &Account, other: &Caller) {
         let args = json!({ "session": other.session().unwrap().id() });
         let card = asked(self.asks_sign_out(me, raw(args.clone())).await);
         answer(self.signs(me, account, card).await);
@@ -1143,28 +1143,35 @@ async fn a_session_that_is_over_is_so_after_the_home_was_opened_again() {
     }
 }
 
-/// Where the home's clock is put back, such a session is over for good, whether its page
-/// is open or not, since by that clock it would go on for longer than was said. A step of
+/// Where the home's clock is put back, such a session is over for good once it is looked
+/// at, whether its page is open or not, since by that clock it would go on for longer than
+/// was said: also where the home is opened again before that time comes round. A step of
 /// less than a minute is let be.
 #[tokio::test]
 async fn a_borrowed_session_does_not_last_longer_by_a_clock_that_is_put_back() {
-    let home = home();
-    home.alice().await;
-    home.clock.advance_ms(3 * HOUR_MS);
-    let is_open = async |session: &Session| home.sanctum.people().is_open(session).await.unwrap();
     for speaks in [false, true] {
+        let home = home_in_a_file();
+        home.alice().await;
+        home.clock.advance_ms(3 * HOUR_MS);
+        let people = home.sanctum.people();
         let (session, token) = home.borrows().await;
         home.clock.set_back_ms(MINUTE_MS - 1);
-        is_open(&session).await;
+        people.is_open(&session).await.unwrap();
         assert!(home.finds(&token).await.is_ok());
         home.clock.set_back_ms(HOUR_MS);
         if speaks {
-            is_open(&session).await;
-            assert!(session.revoked().is_cancelled());
+            people.is_open(&session).await.unwrap();
+        } else {
+            assert!(home.finds(&token).await.is_err());
         }
-        assert!(home.finds(&token).await.is_err());
+        assert!(session.revoked().is_cancelled());
         home.clock.advance_ms(HOUR_MS);
         assert!(home.finds(&token).await.is_err(), "it is over for good");
+        let at = home.clock.now().0;
+        drop(people);
+        let home = home_of(Some(restore::closed(home).await));
+        home.clock.advance_ms(at - home.clock.now().0);
+        assert!(home.finds(&token).await.is_err(), "its row says so");
     }
 }
 

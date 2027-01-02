@@ -18,6 +18,7 @@ use prima::{Class, OpDecl, Operation, PersonId, Reason, Refusal, ScopeId, Seq, S
 
 use crate::called::quoted;
 use crate::cards::{Also, Arguments, Called, Says};
+use crate::deck;
 use crate::devices::{begins, locks, proves};
 use crate::gate::malformed;
 use crate::ops::session::{Device, DeviceState as State, Others, Session, SessionChangesSubject};
@@ -242,7 +243,12 @@ impl SessionHandlers for Sanctum {
             let at = (call.session().map(|it| it.id()), &*core.sessions);
             let session = call.args().session;
             let row = there(&core.rows(tx), call.person(), at, session)?;
+            let there = Some(row.through());
             end_session(&core, tx, row)?;
+            // What was allowed once there and nobody did yet is asked about again. Whoever
+            // signs out there themselves leaves it as it is.
+            let (rows, athanor) = (core.rows_mut(tx), call.found().athanor);
+            deck::lapse_where(&rows, athanor, |card| Ok(card.allowed_once_at() == there))?;
             Ok(SessionRevokeAnswer::Revoked { session })
         }))
     }
@@ -274,6 +280,12 @@ impl SessionHandlers for Sanctum {
             // Also one whose time has come, so that no clock opens it again.
             let here = call.session().map(|it| it.id());
             end_sessions_where(&core, tx, call.person(), |row| Some(row.id) != here)?;
+            let (rows, found) = (core.rows_mut(tx), call.found());
+            deck::lapse_where(&rows, found.athanor, |card| {
+                Ok(card
+                    .allowed_once_at()
+                    .is_some_and(|it| Some(it) != found.through))
+            })?;
             Ok(SessionRevokeOthersAnswer::RevokedOthers {})
         }))
     }

@@ -259,6 +259,14 @@ impl fmt::Display for Through {
     }
 }
 
+impl SessionRow {
+    /// What its person calls by in it.
+    pub(crate) fn through(&self) -> Through {
+        self.device
+            .map_or(Through::Session(self.id), Through::Device)
+    }
+}
+
 /// Where a device stands with its person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DeviceState {
@@ -654,11 +662,20 @@ pub(crate) struct CardRow {
     pub(crate) put_away: Vec<Through>,
     /// Where its person answered it.
     pub(crate) answered_on: Option<AnsweredOn>,
+    /// The device or the session that answered it. None where a chat did.
+    pub(crate) answered_through: Option<Through>,
     /// The key that signed it: a passkey of theirs, or a device's.
     pub(crate) signed_by: Option<Digest>,
 }
 
 impl CardRow {
+    /// Where its person allowed once what it asks, if they did. What they signed for is of
+    /// no place: it goes by the key that signed it.
+    pub(crate) fn allowed_once_at(&self) -> Option<Through> {
+        let is_once = self.verdict == Some(Verdict::AllowOnce);
+        self.answered_through.filter(|_| is_once)
+    }
+
     /// Whether what it asks may still come to be done by it at `now`: it waits
     /// for its person, or has their signature, which nothing has used.
     pub(crate) fn goes_on(&self, now: u64) -> bool {

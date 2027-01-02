@@ -462,6 +462,7 @@ mod tests {
             kept_from: None,
             put_away: Vec::new(),
             answered_on: None,
+            answered_through: None,
             signed_by: None,
         };
         for verdict in [Verdict::AllowOnce, Verdict::Sign] {
