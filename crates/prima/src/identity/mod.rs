@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! `cyfr-identity/v2`: a person's account as the log of keys that may speak
-//! for it, and what it is asked to sign (`sign_in`).
+//! `cyfr-identity/v2`: a person's account as the log of the passkeys and
+//! recovery keys that may speak for it, and what it is asked to sign
+//! (`sign_in`). It says nothing of their computers: each home keeps which of
+//! those it let in.
 //!
 //! An account is its genesis: its identifier is that entry's hash. Every
 //! later entry names the hash before it and is signed by a key the log
@@ -38,6 +40,10 @@ pub const MAX_RECOVERY: usize = 8;
 pub const MAX_KEYS: usize = 64;
 
 const MAX_CREDENTIAL_ID_BYTES: usize = 1_023;
+
+/// What a listed key says of itself.
+const ALG: &str = "es256";
+const KIND: &str = "passkey";
 
 /// Checks one signature. It says yes for exactly the signatures the two
 /// standards accept, and no for a key or a signature that is none.
@@ -90,88 +96,57 @@ impl fmt::Debug for Identifier {
     }
 }
 
-/// A key that may speak for an account.
+/// A passkey that may speak for an account: a P-256 key an authenticator holds.
 #[derive(Clone, PartialEq, Eq)]
-pub enum Key {
-    /// A machine's own Ed25519 key.
-    Device { public: [u8; 32] },
-    /// A P-256 key an authenticator holds, by its uncompressed point.
-    Passkey {
-        point: [u8; 65],
-        credential_id: Vec<u8>,
-    },
+pub struct Key {
+    /// Its public half, uncompressed.
+    pub point: [u8; 65],
+    /// What its authenticator knows it by.
+    pub credential_id: Vec<u8>,
 }
 
 /// Which key it is and never its bytes.
 impl fmt::Debug for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let kind = match self {
-            Self::Device { .. } => "device",
-            Self::Passkey { .. } => "passkey",
-        };
-        write!(f, "{kind} {}", self.kid())
+        write!(f, "passkey {}", self.kid())
     }
 }
 
 impl Key {
     /// The key's name: the hash of its public bytes.
     pub fn kid(&self) -> Digest {
-        match self {
-            Self::Device { public } => Digest::of(public),
-            Self::Passkey { point, .. } => Digest::of(point),
-        }
+        Digest::of(&self.point)
     }
 
     pub fn read(value: &Value) -> Option<Self> {
         let fields = Fields::of(value, "key").ok()?;
         let named = |name: &str| fields.get(name)?.as_text();
-        let key = match (named("alg")?, named("kind")?) {
-            ("ed25519", "device") => {
-                fields.only(&["kid", "alg", "kind", "pub"], &[]).ok()?;
-                Self::Device {
-                    public: bytes(fields.get("pub")?)?,
-                }
-            }
-            ("es256", "passkey") => {
-                let all = ["kid", "alg", "kind", "pub", "credential_id"];
-                fields.only(&all, &[]).ok()?;
-                Self::Passkey {
-                    // SEC 1 §2.3.3: 4 begins an uncompressed point.
-                    point: bytes(fields.get("pub")?).filter(|point: &[u8; 65]| point[0] == 4)?,
-                    credential_id: some_bytes(
-                        fields.get("credential_id")?,
-                        MAX_CREDENTIAL_ID_BYTES,
-                    )?,
-                }
-            }
-            _ => return None,
+        let all = ["kid", "alg", "kind", "pub", "credential_id"];
+        fields.only(&all, &[]).ok()?;
+        let key = Self {
+            // SEC 1 §2.3.3: 4 begins an uncompressed point.
+            point: bytes(fields.get("pub")?).filter(|point: &[u8; 65]| point[0] == 4)?,
+            credential_id: some_bytes(fields.get("credential_id")?, MAX_CREDENTIAL_ID_BYTES)?,
         };
-        (digest(fields.get("kid")?)? == key.kid()).then_some(key)
+        let is_one = named("alg")? == ALG && named("kind")? == KIND;
+        (is_one && digest(fields.get("kid")?)? == key.kid()).then_some(key)
     }
 
     pub fn to_json(&self) -> Value {
-        let kid = self.kid().to_string();
-        let (alg, kind, public) = match self {
-            Self::Device { public } => ("ed25519", "device", encoded(public)),
-            Self::Passkey { point, .. } => ("es256", "passkey", encoded(point)),
-        };
-        let mut members = Members::from([
-            ("alg".to_owned(), alg.into()),
-            ("kid".to_owned(), kid.as_str().into()),
-            ("kind".to_owned(), kind.into()),
-            ("pub".to_owned(), public),
-        ]);
-        if let Self::Passkey { credential_id, .. } = self {
-            members.insert("credential_id".to_owned(), encoded(credential_id));
-        }
-        Value::Object(members)
+        object([
+            ("alg", ALG.into()),
+            ("credential_id", encoded(&self.credential_id)),
+            ("kid", self.kid().to_string().as_str().into()),
+            ("kind", KIND.into()),
+            ("pub", encoded(&self.point)),
+        ])
     }
 }
 
 /// Which key an entry says it is signed by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Signer {
-    /// A key the log lists.
+    /// A passkey the log lists.
     Key(Digest),
     /// A recovery key, by its own name.
     Recovery(Digest),
@@ -243,7 +218,7 @@ pub enum Change {
     },
     AddKey {
         key: Key,
-        /// Which maker's authenticator a passkey is in, as it says.
+        /// Which maker's authenticator it is in, as that says.
         aaguid: Option<String>,
     },
     RemoveKey {
@@ -365,12 +340,10 @@ impl Entry {
                 directory: fields.need("directory", Address::read)?,
                 recovery: fields.need("recovery", recovery_keys)?,
             },
-            "add_key" => {
-                let key = fields.need("key", Key::read)?;
-                let passkey = matches!(key, Key::Passkey { .. });
-                let aaguid = fields.may("aaguid", |value| aaguid(value).filter(|_| passkey))?;
-                Change::AddKey { key, aaguid }
-            }
+            "add_key" => Change::AddKey {
+                key: fields.need("key", Key::read)?,
+                aaguid: fields.may("aaguid", aaguid)?,
+            },
             "remove_key" => Change::RemoveKey {
                 kid: fields.need("kid", digest)?,
             },
@@ -466,9 +439,6 @@ pub enum Unfollowed {
     BrokenLink,
     /// Whoever it names may not sign it, or did not.
     WrongSigner,
-    /// A listed device's key signed it, and changes nothing about an account.
-    /// The log is good again from a later `recover` on.
-    DeviceSigned,
     DuplicateKey,
 }
 
@@ -480,7 +450,7 @@ impl Unfollowed {
             Self::NotGenesis => "not_genesis",
             Self::UnexpectedGenesis => "unexpected_genesis",
             Self::BrokenLink => "broken_link",
-            Self::WrongSigner | Self::DeviceSigned => "wrong_signer",
+            Self::WrongSigner => "wrong_signer",
             Self::DuplicateKey => "duplicate_key",
         }
     }
@@ -497,15 +467,6 @@ impl From<Invalid> for Unfollowed {
 pub struct Broken {
     pub index: usize,
     pub why: Unfollowed,
-}
-
-/// What an entry that follows is to its log.
-enum By {
-    /// A listed device's key signed it, which spoils the log.
-    Device,
-    /// The recovery key replaced every key, which mends one.
-    Recover,
-    Other,
 }
 
 /// An account as its log leaves it.
@@ -533,31 +494,14 @@ impl State {
     }
 
     /// The account after the entries `more`, the first of which is `Broken`'s
-    /// 0. An entry that a device's key signed spoils it until a later
-    /// `recover`, which replaces every key: what comes between is read, so that
-    /// the `recover` is reached, and an account that is spoiled at the end is
-    /// nobody's to use, for the last entry that spoiled it.
+    /// 0.
     pub fn follow(&self, more: &[Value], verifier: &dyn Verifier) -> Result<Self, Broken> {
         let mut state = self.clone();
-        let mut spoiled = None;
         for (index, entry) in more.iter().enumerate() {
-            let by;
-            (state, by) = state
-                .extend(entry, verifier)
-                .map_err(|why| Broken { index, why })?;
-            spoiled = match by {
-                By::Recover => None,
-                By::Device => Some(index),
-                By::Other => spoiled,
-            };
+            let extended = state.extend(entry, verifier);
+            state = extended.map_err(|why| Broken { index, why })?;
         }
-        match spoiled {
-            None => Ok(state),
-            Some(index) => Err(Broken {
-                index,
-                why: Unfollowed::DeviceSigned,
-            }),
-        }
+        Ok(state)
     }
 
     /// The account a genesis begins.
@@ -585,8 +529,8 @@ impl State {
         Ok(state)
     }
 
-    /// The account after one more entry, and what that is to the log.
-    fn extend(&self, entry: &Value, verifier: &dyn Verifier) -> Result<(Self, By), Unfollowed> {
+    /// The account after one more entry.
+    fn extend(&self, entry: &Value, verifier: &dyn Verifier) -> Result<Self, Unfollowed> {
         let entry = Entry::read(entry)?;
         if matches!(entry.change, Change::Genesis { .. }) {
             return Err(Unfollowed::UnexpectedGenesis);
@@ -594,26 +538,19 @@ impl State {
         if entry.prev != Some(self.head) || Some(entry.seq) != self.seq.checked_add(1) {
             return Err(Unfollowed::BrokenLink);
         }
-        let by = match (entry.signer, &entry.change) {
-            (Signer::Recovery(_), Change::Recover { .. }) => By::Recover,
-            (Signer::Recovery(_), _) => By::Other,
-            // No key ends itself, and the recovery key alone recovers or adds
-            // another.
-            (Signer::Key(signer), Change::RemoveKey { kid }) if signer == *kid => {
-                return Err(Unfollowed::WrongSigner);
-            }
-            (Signer::Key(signer), Change::AddKey { .. } | Change::RemoveKey { .. }) => {
-                match self.key(&signer) {
-                    Some(Key::Passkey { .. }) => By::Other,
-                    Some(Key::Device { .. }) => By::Device,
-                    None => return Err(Unfollowed::WrongSigner),
-                }
-            }
+        // No passkey ends itself, and a recovery key alone recovers or adds
+        // another.
+        let may = match (entry.signer, &entry.change) {
+            (Signer::Recovery(_), _) | (Signer::Key(_), Change::AddKey { .. }) => true,
+            (Signer::Key(signer), Change::RemoveKey { kid }) => signer != *kid,
             (
                 Signer::Key(_),
                 Change::Genesis { .. } | Change::Recover { .. } | Change::AddRecovery { .. },
-            ) => return Err(Unfollowed::WrongSigner),
+            ) => false,
         };
+        if !may {
+            return Err(Unfollowed::WrongSigner);
+        }
         self.signed(&entry, verifier)?;
         let mut state = Self {
             head: entry.hash(),
@@ -651,37 +588,25 @@ impl State {
                 state.recovery = recovery;
             }
         }
-        Ok((state, by))
+        Ok(state)
     }
 
-    /// Whether the key `entry` names is listed and signed it, in its own
-    /// kind's form.
+    /// Whether the key `entry` names is listed and signed it, as a key of its
+    /// kind does.
     fn signed(&self, entry: &Entry, verifier: &dyn Verifier) -> Result<(), Unfollowed> {
         let message = entry.signing_bytes();
-        let ed25519 = |key: &[u8; 32], signature: &[u8; 64]| {
-            verifier.ed25519(key, message.as_bytes(), signature)
-        };
         let signed = match (entry.signer, &entry.signature) {
             (Signer::Recovery(kid), Some(Signature::Ed25519(signature))) => self
                 .recovery_key(&kid)
-                .is_some_and(|key| ed25519(key, signature)),
-            (Signer::Key(kid), Some(signature)) => match (self.key(&kid), signature) {
-                (Some(Key::Device { public }), Signature::Ed25519(signature)) => {
-                    ed25519(public, signature)
-                }
-                (Some(Key::Passkey { point, .. }), Signature::Passkey(assertion)) => {
-                    let challenge = Digest::of(message.as_bytes());
-                    assertion
-                        .verify(point, &challenge, &self.directory.home(), verifier)
-                        .is_ok()
-                }
-                (Some(Key::Device { .. }), Signature::Passkey(_))
-                | (Some(Key::Passkey { .. }), Signature::Ed25519(_))
-                | (None, _) => false,
-            },
-            (Signer::Recovery(_), Some(Signature::Passkey(_)) | None) | (Signer::Key(_), None) => {
-                false
+                .is_some_and(|key| verifier.ed25519(key, message.as_bytes(), signature)),
+            (Signer::Key(kid), Some(Signature::Passkey(assertion))) => {
+                let (challenge, at) = (Digest::of(message.as_bytes()), self.directory.home());
+                let made_by = |key: &Key| assertion.verify(&key.point, &challenge, &at, verifier);
+                self.key(&kid).is_some_and(|key| made_by(key).is_ok())
             }
+            (Signer::Recovery(_), Some(Signature::Passkey(_)))
+            | (Signer::Key(_), Some(Signature::Ed25519(_)))
+            | (_, None) => false,
         };
         if signed {
             Ok(())
@@ -690,7 +615,7 @@ impl State {
         }
     }
 
-    /// The listed key of this name.
+    /// The listed passkey of this name.
     pub fn key(&self, kid: &Digest) -> Option<&Key> {
         self.keys.iter().find(|key| key.kid() == *kid)
     }
@@ -700,15 +625,9 @@ impl State {
         self.recovery.iter().find(|key| Digest::of(*key) == *kid)
     }
 
-    /// The listed passkey an authenticator knows by `id`, and its point.
-    pub fn passkey(&self, id: &[u8]) -> Option<(&Key, &[u8; 65])> {
-        self.keys.iter().find_map(|key| match key {
-            Key::Passkey {
-                point,
-                credential_id,
-            } => (credential_id == id).then_some((key, point)),
-            Key::Device { .. } => None,
-        })
+    /// The listed passkey an authenticator knows by `id`.
+    pub fn passkey(&self, id: &[u8]) -> Option<&Key> {
+        self.keys.iter().find(|key| key.credential_id == id)
     }
 
     /// The account as a home keeps it.

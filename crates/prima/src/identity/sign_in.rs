@@ -339,16 +339,11 @@ impl PasskeyAnswer {
         if self.identifier != account.identifier {
             return Err(Unanswered::WrongIdentifier);
         }
-        let (key, point) = account
-            .passkey(&self.credential_id)
-            .ok_or(Unanswered::UnknownKey)?;
+        let key = account.passkey(&self.credential_id);
+        let key = key.ok_or(Unanswered::UnknownKey)?;
+        let (challenge, at) = (request.digest(), account.directory.home());
         self.assertion
-            .verify(
-                point,
-                &request.digest(),
-                &account.directory.home(),
-                verifier,
-            )
+            .verify(&key.point, &challenge, &at, verifier)
             .map_err(Unanswered::Unasserted)?;
         Ok(key)
     }

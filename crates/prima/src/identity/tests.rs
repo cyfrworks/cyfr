@@ -151,7 +151,6 @@ fn identity_chains() {
             | Unfollowed::UnexpectedGenesis
             | Unfollowed::BrokenLink
             | Unfollowed::WrongSigner
-            | Unfollowed::DeviceSigned
             | Unfollowed::DuplicateKey => (None, None),
         };
         let said = |member: &str| error.get(member).and_then(Json::as_str);
@@ -420,7 +419,7 @@ fn sign_in_verify() {
                     .verify(request, &account, &home, now, &Curves)
                     .map(|key| {
                         let listed = account.passkey(&answer.credential_id).unwrap();
-                        assert_eq!(key, listed.0);
+                        assert_eq!(key, listed);
                     }),
             };
         let expected = match case.get("error") {
