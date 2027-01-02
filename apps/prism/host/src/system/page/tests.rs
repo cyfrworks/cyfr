@@ -97,6 +97,7 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         accounts: "account.example".into(),
         passkey,
         taken,
+        others: false,
         offered: false,
         left: None,
     };
@@ -104,9 +105,10 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         how: How::Removed,
         at: 9,
     });
-    let failed = |passkey| SignInPage::Failed {
-        why: "expired".into(),
+    let failed = |why: &str, passkey| SignInPage::Failed {
+        why: why.into(),
         passkey,
+        others: false,
     };
     let asks = SignInPage::Passkey {
         accounts: "account.example".into(),
@@ -131,8 +133,9 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         (start(true, None), &["start", "browse"]),
         (start(false, Some(taken.clone())), &["start", "remove"]),
         (start(true, Some(taken)), &["start", "browse", "remove"]),
-        (failed(false), &["start"]),
-        (failed(true), &["start", "browse"]),
+        (failed("expired", false), &["start"]),
+        (failed("expired", true), &["start", "browse"]),
+        (failed(KEY_UNOPENED, false), &["start", "remove"]),
         (asks, &["browse", "cancel"]),
         (waiting, &["cancel"]),
         (back(None), &["cancel"]),

@@ -124,6 +124,13 @@ struct App {
     /// What was last to be kept, and whether the disk has no room for more.
     kept: Option<Kept>,
     is_full: bool,
+    /// After how many more writes it has none.
+    is_full_after: Option<usize>,
+    /// What was there before and after each write, with what the device's key was.
+    cuts: Vec<(Kept, Holds)>,
+    /// Whether the host does not hear of a write for now, and of how many it did not.
+    holds_writes: bool,
+    unheard_writes: usize,
     /// What else there was to do, each in a word.
     did: Vec<String>,
     /// The words of what the surface was last told is refused.
@@ -204,6 +211,10 @@ impl App {
             heard: Vec::new(),
             kept: None,
             is_full: false,
+            is_full_after: None,
+            cuts: Vec::new(),
+            holds_writes: false,
+            unheard_writes: 0,
             did: Vec::new(),
             said: String::new(),
             copies: None,
@@ -290,6 +301,8 @@ impl App {
 
     fn done(&mut self, acts: Vec<Act>) {
         let now = self.now();
+        // What the host says of a write is done after all that it said before.
+        let mut next = Vec::new();
         for act in at_the_doors(&mut self.homes, &mut self.doors, acts, now) {
             let word = match act {
                 Act::Net { home, net } => {
@@ -363,12 +376,23 @@ impl App {
                 Act::Unmade { webview } => format!("unmade {webview}"),
                 Act::Keep(kept) => {
                     let before = self.kept.clone().unwrap_or_default();
+                    match &mut self.is_full_after {
+                        Some(0) => (self.is_full, self.is_full_after) = (true, None),
+                        Some(left) => *left -= 1,
+                        None => {}
+                    }
+                    self.cuts.push((before.clone(), self.holder.holds()));
                     if !self.is_full {
                         self.kept = Some((*kept).clone());
                     }
-                    let now = self.now();
-                    let acts = self.homes.was_kept(!self.is_full, now);
-                    self.done(acts);
+                    let is = self.kept.clone().unwrap_or_default();
+                    self.cuts.push((is, self.holder.holds()));
+                    if self.holds_writes {
+                        self.unheard_writes += 1;
+                    } else {
+                        let now = self.now();
+                        next.extend(self.homes.was_kept(!self.is_full, now));
+                    }
                     match of_the_account(&before, &kept) {
                         Some(word) => word,
                         None => continue,
@@ -462,6 +486,9 @@ impl App {
             !(asks && self.homes.is_unseen()),
             "it asks where nobody sees it"
         );
+        if !next.is_empty() {
+            self.done(next);
+        }
     }
 
     /// The network is told by which way a home is reached.

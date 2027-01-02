@@ -215,6 +215,7 @@ fn page_of(json: &Json) -> Page {
                 accounts: string(&json["accounts"]),
                 passkey: json.get("passkey").is_some(),
                 taken: json.get("taken").map(taken),
+                others: json.get("others").is_some(),
                 offered: json.get("offered").is_some(),
                 left: json.get("left").map(|it| {
                     [Left::SignedOut, Left::Removed]
@@ -241,6 +242,7 @@ fn page_of(json: &Json) -> Page {
             "failed" => SignInPage::Failed {
                 why: string(&json["why"]),
                 passkey: json.get("passkey").is_some(),
+                others: json.get("others").is_some(),
             },
             other => panic!("{other}"),
         }),

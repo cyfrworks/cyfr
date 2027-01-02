@@ -6,7 +6,7 @@
 
 use super::adding::{CAROL, account, row, second_of_two, written};
 use super::*;
-use crate::kept::Client;
+use crate::kept::{Client, Owed};
 use crate::realm::leaving::{ANSWERS_MS, READS_MS};
 use crate::system::page::Seen;
 
@@ -46,6 +46,15 @@ impl App {
         let mut page = self.shown["page"].clone();
         page.as_object_mut().unwrap().remove("deadline");
         page
+    }
+
+    /// The host hears of every write that it did not hear of yet.
+    fn hears_of_writes(&mut self) {
+        for _ in 0..std::mem::take(&mut self.unheard_writes) {
+            let now = self.now();
+            let acts = self.homes.was_kept(true, now);
+            self.done(acts);
+        }
     }
 
     /// Its person closes the window that the surface is, whatever that shows.
@@ -153,6 +162,7 @@ fn kept() -> App {
         key: app.holder.key().kid(),
     };
     app.homes.kept.put(row(account(), "alice", "alice", client));
+    app.kept = Some(app.homes.kept.clone());
     app
 }
 
@@ -576,6 +586,276 @@ fn nothing_is_removed_while_the_key_stays() {
         assert_eq!(app.shown["page"], first_page("removed"));
         assert_eq!(app.holder.asked(), asked);
     }
+}
+
+/// The program may end after any write of a removal, and after what was done to the key
+/// between two of them. Whatever the next start finds, it ends the removal before
+/// anything of anybody's is there again, and so does the one after it.
+#[test]
+fn a_removal_that_is_cut_off_is_ended_by_the_next_start() {
+    let begun = || {
+        let mut app = second_of_two();
+        app.signs_out();
+        app
+    };
+    // What is on the disk, and whether the key is there, at each moment of it.
+    let mut app = begun();
+    app.cuts = vec![(app.kept.clone().unwrap(), app.holder.holds())];
+    app.submits(&answer("remove"));
+    assert_eq!(app.shown["page"], first_page("removed"));
+    let cuts = std::mem::take(&mut app.cuts);
+    let is_begun = |(kept, _): &(Kept, Holds)| kept.owed == Some(Owed::Removal);
+    let is_done = |(kept, holds): &(Kept, Holds)| {
+        let mut kept = kept.clone();
+        kept.release = None;
+        kept == Kept::default() && *holds == Holds::Nothing
+    };
+    assert!(cuts.iter().any(is_begun) && is_done(cuts.last().unwrap()));
+    for (nth, cut) in cuts.iter().enumerate() {
+        let is_untouched = cut.1 == Holds::Own;
+        assert!(
+            is_untouched || is_begun(cut) || is_done(cut),
+            "{nth}: the key goes first"
+        );
+        if !is_begun(cut) && !is_done(cut) {
+            continue;
+        }
+        // While it is begun the key may be there still, or locked away as it starts.
+        let all = [(false, false), (true, false), (true, true)];
+        let all = &all[..if is_begun(cut) { 3 } else { 1 }];
+        for (is_there, is_locked) in all.iter().copied() {
+            let mut app = begun();
+            app.kept = Some(cut.0.clone());
+            if !is_there {
+                app.holder.destroy_device().unwrap();
+            }
+            app.holder.lock(is_locked);
+            for _ in 0..2 {
+                app.gone.clear();
+                app.starts_again();
+                let did = app.did();
+                assert!(
+                    !app.homes.is_signed_in() && app.homes.shown().is_none(),
+                    "{nth}"
+                );
+                assert!(app.homes.homes.is_empty() && app.gone.is_empty(), "{nth}");
+                assert!(
+                    !did.iter().any(|it| it.contains("create") || it == "read"),
+                    "{did:?}"
+                );
+                assert_eq!(app.shown["page"]["step"], "start");
+                assert!(
+                    is_done(&(app.kept.clone().unwrap(), app.holder.holds())),
+                    "{nth}"
+                );
+            }
+            app.holder.lock(false);
+            app.starts_again();
+            assert_eq!(app.holder.left(), 0, "{nth}: none is left behind");
+        }
+    }
+}
+
+/// That it is begun is on the disk before the key is touched, and that it is done is
+/// said once nothing is there any more.
+#[test]
+fn a_removal_is_what_is_on_the_disk() {
+    // It cannot be written that it is begun: nothing is done.
+    let mut app = kept();
+    app.signs_out();
+    let before = app.kept.clone();
+    app.is_full = true;
+    app.submits(&answer("remove"));
+    assert_eq!(app.did(), ["say \"removal_not_written\""]);
+    assert_eq!(app.shown["page"], how(&[]));
+    app.pass(10 * ANSWERS_MS);
+    assert!(app.homes.is_signed_in());
+    assert_eq!((app.holder.holds(), &app.kept), (Holds::Own, &before));
+    app.is_full = false;
+    app.submits(&answer("remove"));
+    assert_eq!(app.shown["page"], first_page("removed"));
+
+    // It can, and not that nothing is left: that is tried again, and said then.
+    let mut app = kept();
+    app.signs_out();
+    app.is_full_after = Some(1);
+    app.submits(&answer("remove"));
+    assert_eq!(app.holder.holds(), Holds::Nothing);
+    assert_eq!(app.kept.as_ref().unwrap().owed, Some(Owed::Removal));
+    assert_eq!(app.shown["page"]["notice"], "not_kept");
+    app.closes();
+    assert_eq!(app.shown["page"].get("left"), None);
+    assert!(app.homes.left.is_none(), "nor is it on any page to come");
+    app.is_full = false;
+    app.pass(30_000);
+    assert_eq!(app.kept.as_ref().unwrap().account, None);
+    assert_eq!(app.shown["page"], first_page("removed"));
+}
+
+/// Whoever signs out means it, also where the program ends before they said how: the
+/// next start has them signed out, and nothing is removed. Whoever said that they stay
+/// does.
+#[test]
+fn whoever_pressed_to_sign_out_is_out_at_the_next_start() {
+    type Ends = fn(&mut App);
+    let ends: [(Ends, bool); 7] = [
+        (|_| (), true),
+        (|app| drop(app.quits()), true),
+        (
+            |app| {
+                let now = app.now();
+                let acts = app.homes.session_ends(now);
+                app.done(acts);
+            },
+            true,
+        ),
+        // They are asked as they quit too, and do.
+        (
+            |app| {
+                app.writes("half a");
+                app.quits();
+                app.submits(&json!({"page": "unsent"}));
+            },
+            true,
+        ),
+        (App::closes, false),
+        (|app| assert!(app.closes_the_window()), false),
+        // They thought better of both.
+        (
+            |app| {
+                app.writes("half a");
+                app.quits();
+                app.closes();
+            },
+            false,
+        ),
+    ];
+    for (nth, (ends, is_out)) in ends.into_iter().enumerate() {
+        let mut app = kept();
+        app.signs_out();
+        app.pass(READS_MS);
+        ends(&mut app);
+        app.starts_again();
+        assert_eq!(app.homes.is_signed_in(), !is_out, "{nth}");
+        assert_eq!(app.holder.holds(), Holds::Own);
+        assert_eq!(app.keeps(), [("alice".to_owned(), true)]);
+        if is_out {
+            assert_eq!(app.shown["page"], first_page("signed_out"), "{nth}");
+            assert!(!app.did().iter().any(|it| it.contains("create")), "{nth}");
+        }
+        // It is said and done once.
+        app.starts_again();
+        assert_eq!(app.homes.is_signed_in(), !is_out, "{nth}");
+        assert_eq!(app.shown["page"].get("left"), None, "{nth}");
+    }
+}
+
+/// What they said holds for what they were shown. Once they wrote more, a question that
+/// was closed is asked again, by whichever way they leave.
+#[test]
+fn whoever_wrote_more_since_is_asked_again() {
+    type Leaves = fn(&mut App) -> Vec<String>;
+    type Asks = fn(&[&str]) -> Json;
+    let leaves: [(Leaves, Asks); 2] = [
+        (App::signs_out, how),
+        (App::quits, |homes| says("quit", homes)),
+    ];
+    for (nth, (leaves, asks)) in leaves.into_iter().enumerate() {
+        let mut app = kept();
+        if nth == 1 {
+            // Nobody is asked as they quit where nothing is unsent.
+            app.writes("half a");
+        }
+        assert!(leaves(&mut app).is_empty());
+        app.pass(2_000);
+        assert!(app.closes_the_window());
+        app.pass(1_100);
+        app.writes("just a moment please");
+        app.pass(1_100);
+        assert!(leaves(&mut app).is_empty());
+        assert!(app.homes.is_signed_in() && app.homes.is_unsent());
+        assert_eq!(app.leaves_by(), asks(&["alice"]));
+        // Nothing that was deleted is more, nor what was there already.
+        app.pass(READS_MS);
+        app.writes("just a moment please");
+        assert!(!leaves(&mut app).is_empty());
+    }
+}
+
+/// One that stands names it, takes no answer from before, and its minute begins again.
+#[test]
+fn a_question_that_stands_says_what_is_written_since() {
+    let mut app = kept();
+    app.signs_out();
+    assert_eq!(app.leaves_by(), how(&[]));
+    app.pass(ANSWERS_MS - 1_000);
+    let token = app.shown["showing"]["token"].clone();
+    app.writes("the last few words");
+    assert_eq!(app.leaves_by(), how(&["alice"]));
+    assert_ne!(app.shown["showing"]["token"], token);
+    let deadline = app.now().wall + ANSWERS_MS;
+    assert_eq!(app.shown["page"]["deadline"], deadline);
+    // The answer that was on its way is none, and neither is the next press at once.
+    for act in ["sign_out", "remove"] {
+        let now = app.shown["showing"]["token"].clone();
+        app.shown["showing"]["token"] = token.clone();
+        app.submits(&answer(act));
+        app.shown["showing"]["token"] = now;
+    }
+    app.did();
+    let mut app = kept();
+    app.signs_out();
+    app.pass(ANSWERS_MS - 1_000);
+    app.writes("the last few words");
+    assert!(app.signs_out().is_empty() && app.homes.is_signed_in());
+    app.pass(ANSWERS_MS - 1);
+    assert!(app.homes.is_signed_in() && app.homes.is_unsent());
+    app.pass(1);
+    assert!(!app.homes.is_signed_in());
+
+    // The same where they said that everything goes, as that is written down.
+    let mut app = kept();
+    app.signs_out();
+    app.holds_writes = true;
+    app.submits(&answer("remove"));
+    app.writes("the last few words");
+    app.holds_writes = false;
+    app.hears_of_writes();
+    assert!(app.homes.is_signed_in() && app.homes.is_unsent());
+    assert_eq!(app.holder.holds(), Holds::Own);
+    assert_eq!(app.leaves_by(), how(&["alice"]));
+    assert_eq!(app.kept.as_ref().unwrap().owed, Some(Owed::SignOut));
+
+    // Whoever quits has the same, for the home that was named already too.
+    let mut app = kept();
+    app.writes("half a");
+    app.quits();
+    app.pass(READS_MS);
+    let token = app.shown["showing"]["token"].clone();
+    app.writes("half a loaf");
+    assert_eq!(app.leaves_by(), says("quit", &["alice"]));
+    assert_ne!(app.shown["showing"]["token"], token);
+    assert!(app.quits().is_empty());
+    app.pass(READS_MS);
+    assert_eq!(app.quits(), ["quit"]);
+}
+
+/// Where the key does not open nobody was asked as they signed out: the page offers the
+/// removal too, and says that it takes what is kept of others.
+#[test]
+fn everything_can_be_removed_where_the_key_does_not_open() {
+    let mut app = second_of_two();
+    app.holder.shuts(true);
+    app.starts_again();
+    for _ in 0..6 {
+        app.pass(1_000);
+    }
+    let page = json!({"page": "sign_in", "step": "failed", "why": "key_unopened", "others": true});
+    assert_eq!(app.shown["page"], page);
+    app.submits(&json!({"page": "sign_in", "act": {"remove": {}}}));
+    assert_eq!(app.shown["page"], first_page("removed"));
+    let kept = written(&app);
+    assert!(!kept.contains("bob") && !kept.contains("carol"), "{kept}");
 }
 
 /// What stands there is there again after it. A form's document has what is

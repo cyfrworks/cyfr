@@ -19,9 +19,17 @@
 //! **Whoever signs out and walks away means it.** So that goes by itself after
 //! a while that the page counts from when it was before them, and nobody who finds
 //! it there later can call it off. Until then it waits: nothing is lost that nobody
-//! was told of. Nothing is removed by itself.
+//! was told of. Nothing is removed by itself. Where the program ends before they
+//! said how, or that they stay, the next start has them signed out (`Owed`).
+//!
+//! **What they said holds for what they were shown.** Once something more is written
+//! and not sent, no word and no while from before that counts.
+//!
+//! **A removal is on the disk before the key is touched,** so the next start ends one
+//! that was cut off, and it is said to be done once nothing is there any more.
 
 use super::{Act, Homes};
+use crate::kept::{Kept, Owed};
 use crate::keys::HolderError;
 use crate::outside::{Millis, Now, Steady, Wall};
 use crate::refusals::refused;
@@ -74,6 +82,15 @@ enum Goes {
     /// A while after it was before them.
     OnceSeen,
     At(Wall),
+}
+
+/// What the removal of everything waits for.
+#[derive(Clone, Copy)]
+pub(super) enum Removing {
+    /// That it was begun is on the disk `by` this write. They said so on `page`.
+    Begun { page: u64, by: u64 },
+    /// That nothing is kept is there by this one.
+    Emptied { by: u64 },
 }
 
 impl Held {
@@ -173,24 +190,117 @@ impl Homes {
         }
     }
 
-    /// Everything that is kept here goes, as they said on the page `number`: the
-    /// device's key first, and where that stays nothing goes, and they are told. They
-    /// are there then, and are signed out by nothing but their word, or their account's
-    /// that it lists this device no more.
-    pub(super) fn removes(&mut self, number: u64, now: Now, acts: &mut Vec<Act>) {
-        let Err(why) = self.sign_in.drops_key() else {
-            self.left = Some(Left::Removed);
-            let done = self.sign_in.removed();
-            return acts.extend(self.signed_out(done, now));
-        };
-        if let Some(held) = self.leaving.as_mut().filter(|it| it.page == Some(number)) {
+    /// Everything that is kept here goes, as they said on the page `number`. That is
+    /// written down before anything is done.
+    pub(super) fn removes(&mut self, number: u64, acts: &mut Vec<Act>) {
+        self.keeps(|kept| kept.owed = Some(Owed::Removal), acts);
+        self.removing = Some(Removing::Begun {
+            page: number,
+            by: self.is_written_by(),
+        });
+    }
+
+    /// Whether the last write was of a removal and could not be done, which is said
+    /// where they pressed for it. One that was done has the removal go on.
+    pub(super) fn goes_on_removing(&mut self, now: Now, acts: &mut Vec<Act>) -> bool {
+        match self.removing {
+            Some(Removing::Begun { page, by }) if self.is_written(by) => {
+                self.removes_all(page, now, acts);
+                self.tell(acts);
+            }
+            Some(Removing::Begun { page, by }) if by <= self.writes.1 => {
+                self.keeps_all(page, not_begun(), now, acts);
+                self.tell(acts);
+                return true;
+            }
+            Some(Removing::Emptied { by }) if self.is_written(by) => {
+                (self.removing, self.left) = (None, Some(Left::Removed));
+                self.follow_step(now, acts);
+            }
+            _ => {}
+        }
+        false
+    }
+
+    /// The device's key goes first. Where it stays nothing else goes, and they are
+    /// told. They are there then, and are signed out by nothing but their word, or
+    /// their account's that it lists this device no more.
+    fn removes_all(&mut self, page: u64, now: Now, acts: &mut Vec<Act>) {
+        if let Err(why) = self.sign_in.drops_key() {
+            self.keeps_all(page, not_removed(why), now, acts);
+            return self.check_account(now, acts);
+        }
+        let done = self.sign_in.removed();
+        acts.extend(self.signed_out(done, now));
+    }
+
+    /// Nothing is removed, and the page that they said it on says `why`.
+    fn keeps_all(&mut self, page: u64, why: GateRejection, now: Now, acts: &mut Vec<Act>) {
+        self.removing = None;
+        self.keeps(|kept| kept.owed = None, acts);
+        if let Some(held) = self.leaving.as_mut().filter(|it| it.page == Some(page)) {
             held.goes = Goes::Never;
             let says = self.asks_how(false, now);
-            self.surface.becomes(number, says);
+            self.surface.becomes(page, says);
         }
-        let shown = self.surface.finish(number, not_removed(why), now.steady);
+        let shown = self.surface.finish(page, why, now.steady);
         self.surfaced(shown, now, acts);
-        self.check_account(now, acts);
+    }
+
+    /// Nothing is kept here of anybody, which is said once that is on the disk.
+    pub(super) fn empties(&mut self, acts: &mut Vec<Act>) {
+        self.keeps(Kept::leave_all, acts);
+        self.removing = Some(Removing::Emptied {
+            by: self.is_written_by(),
+        });
+    }
+
+    /// Something more is written and not sent. What they said before that, and the
+    /// while that runs, was for less: one that was closed is asked again, and one that
+    /// stands says what is so now, takes no answer from before, and begins anew.
+    pub(super) fn writes_on(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let Some(Held { by, page, .. }) = self.leaving else {
+            return;
+        };
+        let Some(page) = page else {
+            return self.stays_here(acts);
+        };
+        if self.removing.take().is_some() {
+            self.keeps(|kept| kept.owed = Some(Owed::SignOut), acts);
+        }
+        let (goes, says) = self.asks_of(by, now);
+        let shown = self.surface.page_anew(page, says, now.steady);
+        self.surfaced(shown, now, acts);
+        if let Some(held) = &mut self.leaving {
+            (held.goes, held.is_seen, held.at) = (goes, false, now.steady);
+        }
+        self.is_told(now, acts);
+    }
+
+    /// What asks them as they leave by that, and whether it goes by itself.
+    fn asks_of(&self, by: Leaves, now: Now) -> (Goes, Page) {
+        match by {
+            Leaves::SignOut => {
+                let is_counted = self.surface.is_in_front();
+                (Goes::OnceSeen, self.asks_how(is_counted, now))
+            }
+            Leaves::Ends(leaving) => {
+                let homes = self.unsent();
+                (Goes::Never, Page::Unsent { leaving, homes })
+            }
+        }
+    }
+
+    /// They stay, so nothing goes by itself, now or at the next start.
+    fn stays_here(&mut self, acts: &mut Vec<Act>) {
+        self.leaving = None;
+        self.stays_signed_in(acts);
+    }
+
+    fn stays_signed_in(&mut self, acts: &mut Vec<Act>) {
+        if self.kept.owed == Some(Owed::SignOut) {
+            self.keeps(|kept| kept.owed = None, acts);
+        }
     }
 
     /// Whether a press now is a word of theirs: what was said has had the time to
@@ -258,31 +368,34 @@ impl Homes {
     /// word that they stay, and the page may have shown them nothing: they were
     /// told, and the next press goes. Somebody is there, so nothing goes by
     /// itself.
-    pub(super) fn closes_by_window(&mut self, acts: &[system::Act], now: Now) {
+    pub(super) fn closes_by_window(&mut self, done: &[system::Act], now: Now, acts: &mut Vec<Act>) {
         let closes = |page| {
             let is_it = |act: &system::Act| matches!(act, system::Act::Closed { number } if *number == page);
-            acts.iter().any(is_it)
+            done.iter().any(is_it)
         };
         if let Some(held) = &mut self.leaving
             && held.page.is_some_and(closes)
         {
             (held.page, held.goes, held.is_seen) = (None, Goes::Never, true);
             (held.at, held.pressed) = (now.steady, now.steady);
+            self.stays_signed_in(acts);
         }
     }
 
-    /// Their document says what comes to `acts`. Whoever goes on with the form
+    /// Their document says what comes to `done`. Whoever goes on with the form
     /// beside which a sign-out was said is there, and stays.
-    pub(super) fn goes_on_beside(&mut self, acts: &[system::Act]) {
+    pub(super) fn goes_on_beside(&mut self, done: &[system::Act], acts: &mut Vec<Act>) {
         let is_beside = |it: &Held| it.page.is_none() && it.goes != Goes::Never;
-        if self.leaving.as_ref().is_some_and(is_beside) && acts.iter().any(is_theirs) {
-            self.leaving = None;
+        if self.leaving.as_ref().is_some_and(is_beside) && done.iter().any(is_theirs) {
+            self.stays_here(acts);
         }
     }
 
     /// The page `number` is closed: they stay.
-    pub(super) fn stays_by(&mut self, number: u64) {
-        self.leaving = self.leaving.filter(|it| it.page != Some(number));
+    pub(super) fn stays_by(&mut self, number: u64, acts: &mut Vec<Act>) {
+        if self.leaving.is_some_and(|it| it.page == Some(number)) {
+            self.stays_here(acts);
+        }
     }
 
     /// When a sign-out that nobody answers goes by itself.
@@ -341,14 +454,7 @@ impl Homes {
         }
         // It is said where they see it.
         acts.extend(self.reopens(now));
-        let homes = self.unsent();
-        let (goes, says) = match by {
-            Leaves::SignOut => {
-                let is_counted = self.surface.is_in_front();
-                (Goes::OnceSeen, self.asks_how(is_counted, now))
-            }
-            Leaves::Ends(leaving) => (Goes::Never, Page::Unsent { leaving, homes }),
-        };
+        let (goes, says) = self.asks_of(by, now);
         let page = if let Some(page) = before.and_then(|it| it.page) {
             let shown = self.surface.replace_page(page, says, now.steady);
             self.surfaced(shown, now, acts);
@@ -370,6 +476,9 @@ impl Homes {
             is_seen: false,
             goes,
         });
+        if by == Leaves::SignOut {
+            self.keeps(|kept| kept.owed = Some(Owed::SignOut), acts);
+        }
         self.is_told(now, acts);
         true
     }
@@ -386,8 +495,15 @@ fn not_removed(why: HolderError) -> GateRejection {
     refused(Class::Unavailable, "key_not_deleted", message)
 }
 
-/// The same where a form stands, which gives way to nothing: with what they wrote in
-/// a thread and did not send, or without.
+/// The same where that it is begun could not be written down.
+fn not_begun() -> GateRejection {
+    let message =
+        "This computer’s disk may be full, so nothing was removed. Make room and try again.";
+    refused(Class::Unavailable, "removal_not_written", message)
+}
+
+/// The same where a form or a card that is being signed stands, which give way to
+/// nothing: with what they wrote in a thread and did not send, or without.
 fn beside(by: Leaves, is_typing: bool, is_unsent: bool) -> GateRejection {
     let message = match by {
         Leaves::Ends(Leaving::Newer) if is_typing => {
@@ -402,8 +518,8 @@ fn beside(by: Leaves, is_typing: bool, is_unsent: bool) -> GateRejection {
              Sign out once more, or leave this open for a minute, and it is lost."
         }
         Leaves::SignOut => {
-            "What you typed here isn’t saved yet. \
-             Sign out once more, or leave this open for a minute, and it is lost."
+            "Signing out ends what is open here. \
+             Sign out once more, or leave this open for a minute."
         }
         Leaves::Ends(Leaving::Newer) => {
             "A newer version of CYFR is installed, and you have an unsent message in a thread. \

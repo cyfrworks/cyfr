@@ -722,6 +722,8 @@ pub struct Homes {
     step: Step,
     /// How its person just left, for the page that is there then.
     left: Option<Left>,
+    /// What the removal of everything waits for, where one is under way.
+    removing: Option<leaving::Removing>,
     trial: Trial,
     /// Whether the last page of the host's own that there was closed, and
     /// nothing was sent from it.
@@ -835,6 +837,7 @@ impl Homes {
             offering: None,
             step: Step::Start,
             left: None,
+            removing: None,
             trial: Trial::default(),
             dismissed: false,
             leaving: None,
@@ -2121,7 +2124,7 @@ impl Homes {
     /// Takes a page or a question off the list of what is open, with whatever
     /// it followed.
     fn unopen(&mut self, number: u64, now: Now, acts: &mut Vec<Act>) -> Option<Opened> {
-        self.stays_by(number);
+        self.stays_by(number, acts);
         self.outlasts_page(number);
         let opened = self.opened.remove(&number)?;
         if let Opened::Form(open) = &opened
@@ -2377,7 +2380,7 @@ impl Homes {
             Submit::LetGo => self.lets_go(number, now, acts),
             Submit::Leave { leaving } => self.leaves(Leaves::Ends(leaving), now, acts),
             Submit::SignOut { removes: false } => self.leaves(Leaves::SignOut, now, acts),
-            Submit::SignOut { removes: true } => self.removes(number, now, acts),
+            Submit::SignOut { removes: true } => self.removes(number, acts),
             // Whoever quits there has not taken it that the app goes on.
             Submit::Quit => {
                 self.close_page(number, FormEnd::Done, now, acts);
@@ -2458,8 +2461,10 @@ impl Homes {
         now: Now,
     ) -> Vec<Act> {
         let done = self.surface.respond(instance, command, text, now.steady);
-        self.goes_on_beside(&done);
-        self.on_surface(now, |_| done)
+        let mut acts = Vec::new();
+        self.goes_on_beside(&done, &mut acts);
+        acts.extend(self.on_surface(now, |_| done));
+        acts
     }
 
     /// The surface of `instance` could not be made.
@@ -2473,8 +2478,10 @@ impl Homes {
     /// `system_gone` is told next.
     pub fn system_dismissed(&mut self, instance: u64, now: Now) -> Vec<Act> {
         let done = self.surface.dismissed(instance, now.steady);
-        self.closes_by_window(&done, now);
-        self.on_surface(now, |_| done)
+        let mut acts = Vec::new();
+        self.closes_by_window(&done, now, &mut acts);
+        acts.extend(self.on_surface(now, |_| done));
+        acts
     }
 
     /// The person is about to close it, and it stays: what they typed in it
@@ -2933,7 +2940,12 @@ impl Homes {
                 Vec::new()
             }
             FromApp::Draft(draft) => {
+                let is_more =
+                    !draft.0.is_empty() && self.homes[at].draft.as_ref() != Some(&draft.0);
                 self.homes[at].draft = Some(draft.0);
+                if is_more {
+                    self.writes_on(now, acts);
+                }
                 Vec::new()
             }
             FromApp::Page(place) => {

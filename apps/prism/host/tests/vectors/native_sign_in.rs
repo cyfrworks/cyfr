@@ -156,7 +156,6 @@ fn step_json(step: &Step) -> Json {
             Failure::UnknownPasskey => "unknown_passkey",
             Failure::NotTrusted => "not_trusted",
             Failure::AccountNewer => "account_newer",
-            Failure::Unreachable => "unreachable",
             Failure::NoKey => "no_key",
             Failure::KeyUnopened => "key_unopened",
             Failure::Unread => "unread",
@@ -445,7 +444,7 @@ fn an_app_is_signed_in_by_what_a_passkey_signed_and_by_nothing_else() {
                     let of = device.asked.expect(&why);
                     sign_in.read(&of, &directory(&vectors, held, step.get("name")), at)
                 }
-                "cancels" => sign_in.cancel(at),
+                "cancels" => sign_in.cancel(),
                 "signs_out" => sign_in.sign_out(),
                 "ticks" => sign_in.tick(at),
                 _ => device.restarted(held.as_str(), at),
