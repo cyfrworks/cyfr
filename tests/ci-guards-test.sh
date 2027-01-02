@@ -1283,8 +1283,8 @@ sed -i 's/RUN="${PROOF_RUN_PREFIX:-}cyfr-proxy-hsts-/RUN="cyfr-proxy-hsts-/' tes
 printf 'd=$(mktemp -d "${TMPDIR:-/tmp}/%s")\n' cyfr-planted.XXXXXX > tests/planted.sh
 printf 'tmp=${TMPDIR:-/tmp}\nd=$(mktemp -d "${tmp%%/}/%s")\n' cyfr-planted.XXXXXX > tests/planted-so.sh
 printf 'name=%s-$$\n' cyfr-planted > tests/planted-name.sh
+mkdir -p apps enterprise
 printf 'image="%s:$RUN"\n' cyfr-k11-planted > enterprise/planted-image.sh
-mkdir -p apps
 printf 'const name = `%s-${process.pid}`;\n' cyfr-planted > apps/planted-name.mjs
 printf 'd = tempfile.mkdtemp(prefix="%s")\n' cyfr-planted- > tests/planted.py
 printf 'const d = await mkdtemp(join(tmpdir(), "%s"));\n' cyfr-planted- > tests/planted.mjs
