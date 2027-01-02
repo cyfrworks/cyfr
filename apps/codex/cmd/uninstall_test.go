@@ -639,6 +639,14 @@ func TestUninstallChecksTheAccountAndThePasswordFirst(t *testing.T) {
 			t.Errorf("sudo asked %d times", s.authenticated)
 		}
 		s.nothingRemoved(before)
+		// Nor by the command itself, whose login may have ended since that was looked at.
+		if args := asRoot([]string{"true"}).Args; args[1] != "-n" {
+			t.Errorf("sudo is run as %q", args)
+		}
+		t.Setenv("CYFR_NO_INTERACTIVE", "")
+		if args := asRoot([]string{"true"}).Args; slices.Contains(args, "-n") {
+			t.Errorf("with somebody there sudo is run as %q", args)
+		}
 	})
 	// With --yes, no terminal and sudo needing a password, nothing is
 	// announced and nothing removed: the uninstall is to run at a terminal.

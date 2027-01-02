@@ -215,9 +215,14 @@ const rootPath = "/usr/sbin:/usr/bin:/sbin:/bin"
 
 // asRoot is the one sudo that runs commands, joined by &&, as root: sudo
 // is the person's own, found as every sudo cyfr runs is, by their PATH; it
-// runs /bin/sh by its path, whose first act fixes PATH to rootPath.
+// runs /bin/sh by its path, whose first act fixes PATH to rootPath. Where nothing
+// may be asked sudo fails rather than ask: the login it had may have ended by now.
 func asRoot(commands []string) *exec.Cmd {
-	return exec.Command("sudo", "/bin/sh", "-c", "PATH="+rootPath+"; export PATH; "+strings.Join(commands, " && "))
+	args := []string{"/bin/sh", "-c", "PATH=" + rootPath + "; export PATH; " + strings.Join(commands, " && ")}
+	if prompt.IsForbidden(flagNoInteractive) {
+		args = append([]string{"-n"}, args...)
+	}
+	return exec.Command("sudo", args...)
 }
 
 // dockerGroup is the group that reaches Docker.
