@@ -13,7 +13,7 @@ use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{msg_send, sel};
 
 use tao::dpi::LogicalSize;
-use tao::event::Event;
+use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::{Window, WindowBuilder};
 use wry::http::Response;
@@ -28,12 +28,15 @@ enum Word {
 /// The view was let go by its window, and nobody has been told of a colour since.
 static WAITS: AtomicBool = AtomicBool::new(false);
 static WITHIN: AtomicUsize = AtomicUsize::new(0);
+/// How often any view was told of a colour at all.
+static TOLD: AtomicUsize = AtomicUsize::new(0);
 static GO: Mutex<Option<Sender<()>>> = Mutex::new(None);
 static GONE: Mutex<Option<Receiver<()>>> = Mutex::new(None);
 
 unsafe extern "C-unwind" fn told(this: &AnyObject, _: Sel, key: *mut AnyObject) {
     let above = AnyClass::get(c"WKWebView").unwrap();
     let _: () = unsafe { msg_send![super(this, above), didChangeValueForKey: key] };
+    TOLD.fetch_add(1, Ordering::AcqRel);
     if WAITS.swap(false, Ordering::AcqRel) {
         WITHIN.fetch_add(1, Ordering::AcqRel);
         println!("   told of a colour after its window went: the other thread lets go now");
@@ -98,10 +101,25 @@ fn main() {
     let events = EventLoopBuilder::<Word>::with_user_event().build();
     let says = events.create_proxy();
     let mut is_open: Option<(WebView, Window)> = None;
+    let mut leaves: Option<WebView> = None;
     let mut nth = 0;
     let _ = says.send_event(Word::Next);
     events.run(move |event, target, flow| {
         *flow = ControlFlow::Wait;
+        // The framework lets the view go once the system says that its window has. What
+        // the page drew meanwhile lies there by then.
+        if let Event::WindowEvent {
+            event: WindowEvent::Destroyed,
+            ..
+        } = &event
+        {
+            if let Some(view) = leaves.take() {
+                std::thread::sleep(Duration::from_millis(40));
+                WAITS.store(true, Ordering::Release);
+                drop(view);
+            }
+            return;
+        }
         let Event::UserEvent(word) = event else {
             return;
         };
@@ -110,8 +128,9 @@ fn main() {
                 nth += 1;
                 if nth > most {
                     println!(
-                        "== done {most}, {} of them told of a colour after it",
-                        WITHIN.load(Ordering::Acquire)
+                        "== done {most}, {} of them told of a colour after it, and {} times in all",
+                        WITHIN.load(Ordering::Acquire),
+                        TOLD.load(Ordering::Acquire)
                     );
                     std::process::exit(0);
                 }
@@ -162,8 +181,11 @@ fn main() {
                 if this != nth {
                     return;
                 }
-                drop(is_open.take());
-                WAITS.store(true, Ordering::Release);
+                let Some((view, window)) = is_open.take() else {
+                    return;
+                };
+                leaves = Some(view);
+                drop(window);
                 println!("{this}");
                 let tells = says.clone();
                 std::thread::spawn(move || {
