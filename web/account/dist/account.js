@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: ffa1271e4a28d62a
+// Built from web/account/src by web/account/build.mjs: 1f09eeb04f70f989
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "ffa1271e4a28d62a";
+  var BUILD = "1f09eeb04f70f989";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -155,6 +155,7 @@
   var FIXED_BYTES = 37;
   var USER_PRESENT = 1;
   var USER_VERIFIED = 4;
+  var MAX_DEPTH = 128;
   async function verifyAssertion(assertion, pub, challenge2, origin, rpId) {
     const client = clientData(assertion.client_data);
     if (!client) return "malformed";
@@ -171,11 +172,28 @@
   }
   function clientData(bytes2) {
     try {
-      const client = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
-      return isObject(client) ? client : null;
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes2);
+      const client = JSON.parse(text);
+      return isObject(client) && readsOneWay(text) ? client : null;
     } catch (_error) {
       return null;
     }
+  }
+  function readsOneWay(text) {
+    const open = [];
+    for (const [token, string, isName] of text.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[[{}\]]/g)) {
+      if (string) {
+        const said = JSON.parse(string);
+        if (/\p{Surrogate}/u.test(said)) return false;
+        if (!isName) continue;
+        const names2 = open.at(-1);
+        if (names2.has(said)) return false;
+        names2.add(said);
+      } else if (token === "{" || token === "[") {
+        if (open.push(/* @__PURE__ */ new Set()) > MAX_DEPTH) return false;
+      } else open.pop();
+    }
+    return true;
   }
   function same(a, b) {
     return a.length === b.length && a.every((byte, i) => byte === b[i]);
@@ -896,6 +914,7 @@
 
   // network.js
   var MAX_PAGES = 64;
+  var MAX_ENTRIES = 2e3;
   var ANSWER_MS = 15 * 1e3;
   var Unreachable = class extends Error {
     /** `isAnswered` where a server said that it cannot, `said` being what it said, if that reads, and `wait` for how long. */
@@ -971,7 +990,7 @@
       if (status === 200 && isObject(json) && ["created", "exists", "accepted"].includes(json.result)) return json;
       if (status < 400 || !isObject(json) || typeof json.error !== "string") throw new Unreachable();
       const { error, ...detail } = json;
-      return refused(error, wait, detail);
+      return refused(error === "log_full" && entry.signer.startsWith("recovery:") ? "log_ended" : error, wait, detail);
     }
     return {
       url,
@@ -991,6 +1010,7 @@
           if (status === 429) refused("rate_limited", wait);
           if (status !== 200 || !isObject(json) || json.identifier !== identifier2 || json.from !== after + 1 || !Array.isArray(json.entries)) refuse("invalid_page");
           entries.push(...json.entries);
+          if (entries.length > MAX_ENTRIES) refuse("invalid_page");
           if (json.next === null) {
             const { error, state } = await walk(entries);
             if (error) refuse("unverified", error);
@@ -1087,6 +1107,8 @@
     other_code: "That recovery code is for another account.",
     codes_full: "Your account has 8 recovery codes, the most it can have. To start again with one, press Replace everything.",
     stale_head: "Your account changed meanwhile. Start again.",
+    log_full: "Your passkeys can't change this account any more. Use your recovery code.",
+    log_ended: "This account has been changed as often as it can be.",
     duplicate_key: "That is already on your account.",
     cancelled: "The passkey was not used. Try again.",
     none_yet: "No passkey was used. If you are new to CYFR, get your @name first. If you already have an @name, try again, or use your recovery code.",
@@ -1788,11 +1810,11 @@
   var LINKED = /\[([^[\]\n]*)\]\(([^()\s]*)\)/y;
   var STRONG = /(\*\*|__)(?=\S)([\s\S]*?\S)\1/y;
   var EMPHASIS = /([*_])(?=\S)([\s\S]*?\S)\1/y;
-  var MAX_DEPTH = 8;
+  var MAX_DEPTH2 = 8;
   function markdown(doc, text) {
     return blocks(doc, String(text).split(/\r\n|\r|\n/), 0);
   }
-  var starts = (line, depth) => HEADING.test(line) || depth < MAX_DEPTH && QUOTE.test(line) || ITEM.test(line);
+  var starts = (line, depth) => HEADING.test(line) || depth < MAX_DEPTH2 && QUOTE.test(line) || ITEM.test(line);
   function blocks(doc, lines, depth) {
     const out = [];
     let i = 0;
@@ -1805,7 +1827,7 @@
       } else if (heading) {
         out.push(element(doc, `h${Math.min(heading[1].length + 1, 6)}`, inline(doc, heading[2], 0, true)));
         i++;
-      } else if (depth < MAX_DEPTH && QUOTE.test(line)) {
+      } else if (depth < MAX_DEPTH2 && QUOTE.test(line)) {
         const quoted = [];
         while (i < lines.length && QUOTE.test(lines[i])) quoted.push(lines[i++].replace(QUOTE, ""));
         out.push(element(doc, "blockquote", blocks(doc, quoted, depth + 1)));
@@ -1839,7 +1861,7 @@
     while (at < text.length) {
       const char = text[at];
       const intraword = char === "_" && at > 0 && /[\p{L}\p{N}]/u.test(text[at - 1]);
-      const match = char === "\\" ? sticky(ESCAPED, text, at) : char === "[" && links ? sticky(LINKED, text, at) : (char === "*" || char === "_") && !intraword && depth < MAX_DEPTH ? sticky(STRONG, text, at) ?? sticky(EMPHASIS, text, at) : null;
+      const match = char === "\\" ? sticky(ESCAPED, text, at) : char === "[" && links ? sticky(LINKED, text, at) : (char === "*" || char === "_") && !intraword && depth < MAX_DEPTH2 ? sticky(STRONG, text, at) ?? sticky(EMPHASIS, text, at) : null;
       if (!match) {
         plain += char;
         at++;

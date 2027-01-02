@@ -15,6 +15,7 @@ import {b64, concat, isObject, sha256} from "./encoding.js"
 const FIXED_BYTES = 37
 const USER_PRESENT = 0x01
 const USER_VERIFIED = 0x04
+const MAX_DEPTH = 128
 
 /**
  * Check `assertion` (`{authenticator_data, client_data, signature}` as
@@ -39,13 +40,34 @@ export async function verifyAssertion(assertion, pub, challenge, origin, rpId) {
   return (await signed(assertion, pub)) ? "ok" : "bad_signature"
 }
 
+// The client data as every reader takes it, or null: an entry that one of them
+// refuses breaks an account's log for that one.
 function clientData(bytes) {
   try {
-    const client = JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(bytes))
-    return isObject(client) ? client : null
+    const text = new TextDecoder("utf-8", {fatal: true}).decode(bytes)
+    const client = JSON.parse(text)
+    return isObject(client) && readsOneWay(text) ? client : null
   } catch (_error) {
     return null
   }
+}
+
+/** Whether the JSON `text`, which reads, gives no name twice in one object, holds no half of a surrogate pair, and nests no deeper than MAX_DEPTH. */
+function readsOneWay(text) {
+  const open = []
+  for (const [token, string, isName] of text.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[[{}\]]/g)) {
+    if (string) {
+      const said = JSON.parse(string)
+      if (/\p{Surrogate}/u.test(said)) return false
+      if (!isName) continue
+      const names = open.at(-1)
+      if (names.has(said)) return false
+      names.add(said)
+    } else if (token === "{" || token === "[") {
+      if (open.push(new Set()) > MAX_DEPTH) return false
+    } else open.pop()
+  }
+  return true
 }
 
 function same(a, b) {

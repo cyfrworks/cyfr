@@ -20,7 +20,7 @@ use prima::b64;
 use prima::device::Signer;
 use prima::device::unlock::Ticket;
 use prima::digest::{Digest, decode_hex, encode_hex};
-use prima::identity::directory::{MAX_ENTRIES, MAX_PAGES, Page};
+use prima::identity::directory::{Came, Pages};
 use prima::identity::grammar::{Address, Home, Invalid};
 use prima::identity::sign_in::{
     DeviceAnswer, LIFETIME_MS, PasskeyAnswer, Purpose, Request, fragment, parse_fragment,
@@ -473,25 +473,19 @@ impl From<Refusal> for Unread {
 async fn entries(
     directory: &dyn DirectoryTransport,
     account: &str,
-    mut from: u64,
+    from: u64,
 ) -> Result<Vec<Value>, Unread> {
-    let mut all = Vec::new();
-    for _ in 0..MAX_PAGES {
-        let bytes = match directory.log(account, from).await? {
+    let mut pages = Pages::new(account, from);
+    loop {
+        let bytes = match directory.log(account, pages.from()).await? {
             Logged::Page(bytes) => bytes,
             Logged::Closed => return Err(Unread::Closed),
         };
-        let page = Page::read(&bytes, account, from).ok_or(REFUSED)?;
-        all.extend(page.entries);
-        if all.len() > MAX_ENTRIES {
-            return Err(REFUSED.into());
-        }
-        match page.next {
-            None => return Ok(all),
-            Some(next) => from = next,
+        match pages.take(&bytes).ok_or(REFUSED)? {
+            Came::Whole(all) => return Ok(all),
+            Came::Part(part) => pages = part,
         }
     }
-    Err(REFUSED.into())
 }
 
 /// What an entry of an account's log takes from whoever is here by it.

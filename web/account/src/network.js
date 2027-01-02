@@ -18,7 +18,9 @@
 // One such answer is a refusal all the same, of a write that did not land: the
 // directory's `capacity`. An account has so many changes in a day that a passkey
 // signs (`writes`), which is a wait as any other, if mostly of hours, or the
-// directory is full.
+// directory is full. A log that is full is a refusal as any other (`log_full`),
+// of a passkey's change before it is of a recovery code's: what is left then
+// still takes a passkey off.
 //
 // A server that has been asked too often says for how long to stop
 // (`Retry-After`), and its refusal `rate_limited` carries that as `wait`, in
@@ -30,7 +32,9 @@ import {LIFETIME_MS} from "./attempts.js"
 import {walk} from "./identity.js"
 import {ROUTES, handleAnswer, nameAnswer, refusal, tokensAnswer} from "./registry.js"
 
-const MAX_PAGES = 64
+/** What one account's log comes to at most (`limits`, directory_wire.json). */
+export const MAX_PAGES = 64
+export const MAX_ENTRIES = 2000
 /** How long an answer may take, whole: a page says nothing before its first one. */
 export const ANSWER_MS = 15 * 1000
 
@@ -140,7 +144,7 @@ export function directory(url, fetchFn) {
     // write landed.
     if (status < 400 || !isObject(json) || typeof json.error !== "string") throw new Unreachable()
     const {error, ...detail} = json
-    return refused(error, wait, detail)
+    return refused(error === "log_full" && entry.signer.startsWith("recovery:") ? "log_ended" : error, wait, detail)
   }
 
   return {
@@ -163,6 +167,7 @@ export function directory(url, fetchFn) {
         if (status === 429) refused("rate_limited", wait)
         if (status !== 200 || !isObject(json) || json.identifier !== identifier || json.from !== after + 1 || !Array.isArray(json.entries)) refuse("invalid_page")
         entries.push(...json.entries)
+        if (entries.length > MAX_ENTRIES) refuse("invalid_page")
         if (json.next === null) {
           const {error, state} = await walk(entries)
           if (error) refuse("unverified", error)

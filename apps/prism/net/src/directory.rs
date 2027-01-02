@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use hyper::{Method, StatusCode};
 use prism_host::prima::identity::directory::{
-    MAX_ENTRIES, MAX_NAME_BYTES, MAX_PAGE_BYTES, MAX_PAGES, Name, Page, REGISTER_PATH, Unwritten,
-    append_path, is_closed, is_nameless, is_written, name_path, page_path,
+    Came, MAX_NAME_BYTES, MAX_PAGE_BYTES, Name, Pages, REGISTER_PATH, Unwritten, append_path,
+    is_closed, is_nameless, is_written, name_path, page_path,
 };
 use prism_host::prima::identity::grammar::Address;
 use prism_host::prima::identity::registry::Undone;
@@ -51,27 +51,21 @@ impl Service {
     /// read: it is asked for accounts alone that there are.
     async fn log(&self, account: &str) -> Result<Vec<Value>, Unread> {
         let below = self.below();
-        let (mut all, mut from) = (Vec::new(), 0);
-        for _ in 0..MAX_PAGES {
-            let path = format!("{below}{}", page_path(account, from));
+        let mut pages = Pages::new(account, 0);
+        loop {
+            let path = format!("{below}{}", page_path(account, pages.from()));
             let answer = self.asks(&path, MAX_PAGE_BYTES).await;
             let answer = answer.ok_or(Unread::Unreachable)?;
-            let page = match answer.status {
-                StatusCode::OK => Page::read(&answer.body, account, from),
+            let came = match answer.status {
+                StatusCode::OK => pages.take(&answer.body),
                 StatusCode::GONE if is_closed(&answer.body) => return Err(Unread::Closed),
                 _ => None,
             };
-            let page = page.ok_or(Unread::Unreachable)?;
-            all.extend(page.entries);
-            if all.len() > MAX_ENTRIES {
-                return Err(Unread::Unreachable);
-            }
-            match page.next {
-                None => return Ok(all),
-                Some(next) => from = next,
+            match came.ok_or(Unread::Unreachable)? {
+                Came::Whole(all) => return Ok(all),
+                Came::Part(part) => pages = part,
             }
         }
-        Err(Unread::Unreachable)
     }
 
     /// Has the directory take `first`, which `account` begins with. One that it

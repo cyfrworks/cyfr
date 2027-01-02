@@ -8,7 +8,7 @@ import {describe, test} from "node:test"
 import {passkeys} from "../src/ceremony.js"
 import {Refusal, b64, concat, digestOf, jcs, sha256, unb64, utf8} from "../src/encoding.js"
 import {hash, next, passkeyAdded, userId, walk} from "../src/identity.js"
-import {ANSWER_MS, Unreachable} from "../src/network.js"
+import {ANSWER_MS, MAX_ENTRIES, MAX_PAGES, Unreachable} from "../src/network.js"
 import {attempts} from "../src/attempts.js"
 import {BUILD} from "../src/build_mark.js"
 import {asked} from "../src/native_sign_in.js"
@@ -32,6 +32,7 @@ const read = (name) => JSON.parse(readFileSync(new URL(`../../../contracts/vecto
 const signIn = read("sign_in.json")
 const nativeSignIn = read("native_sign_in.json")
 const identity = read("identity.json")
+const {limits} = read("directory_wire.json")
 
 // The fragment the CYFR app opens /account/app with.
 const ATTEMPT = b64(new Uint8Array(32).fill(7))
@@ -117,8 +118,8 @@ function der(raw) {
 }
 
 // The directory and registry at ORIGIN, in memory: every write is checked
-// as cyfr.run checks it (a genesis walked, and an entry with the log it is
-// appended to), and `lose(path)` drops the answer to the next write on a path
+// as cyfr.run checks it (a genesis walked, an entry with the log it is
+// appended to, and the log's size), a log is read in its pages, and `lose(path)` drops the answer to the next write on a path
 // after applying it, as a network that fails on the way back does. The
 // `refuseOnce(path, wait)` refuses the next request whose path begins so, as asked too often, and
 // `answerOnce(path, status, body, headers)` answers the next write on a path so, doing nothing. The
@@ -135,6 +136,7 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
   const json = (status, body, headers = {}) => ({status, headers: new Headers(headers), text: async () => (typeof body === "string" ? body : JSON.stringify(body))})
   const envelope = (status, code) => json(status, {errors: [{code, message: code}]})
 
+  const bytesOf = (entries) => entries.reduce((bytes, entry) => bytes + utf8(jcs(entry)).length, 0)
   async function directoryWrite(path, body) {
     const entry = JSON.parse(body)
     if (path === "/directory/v1/register") {
@@ -151,6 +153,8 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     if (entry.prev !== state.head) return json(409, {error: "stale_head", head: state.head})
     const {error} = await walk([...entries, entry])
     if (error) return json(422, {error: "unverified", reason: error.reason})
+    const most = entry.signer.startsWith("recovery:") ? limits : limits.by_passkey
+    if (entries.length + 1 > most.entries || bytesOf([...entries, entry]) > most.bytes) return json(409, {error: "log_full"})
     entries.push(entry)
     return json(200, {identifier, seq: entry.seq, entry_hash: await hash(entry), result: "accepted"})
   }
@@ -250,13 +254,17 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     const entries = logs.get(identifier)
     if (!entries) return json(404, {error: "not_found"})
     const after = Number(new URLSearchParams(search).get("after"))
-    return json(200, {identifier, from: after + 1, next: null, head: await hash(entries.at(-1)), length: entries.length, entries: entries.slice(after + 1)})
+    net.pages++
+    const page = entries.slice(after + 1, after + 1 + 100)
+    while (page.length > 1 && bytesOf(page) + page.length > 64 * 1024 - 1024) page.pop()
+    const last = after + page.length
+    return json(200, {identifier, from: after + 1, next: last < entries.length - 1 ? last : null, head: await hash(entries.at(-1)), length: entries.length, entries: page})
   }
 
   // `refused` holds the names that the registry gives to nobody, each with its
   // code: it says so at the claim alone, and to a read that the name is free.
-  // `answers`, while it is set, is what every write is answered with once it is done.
-  const net = {fetch, logs, handles, sent, tokens, publishers, refused: new Map(), answers: null, lose: (path) => losing.add(path), refuseOnce: (path, wait) => busy.set(path, wait), answerOnce: (path, ...answer) => instead.set(path, answer)}
+  // `pages` counts the pages of logs it was asked for. `answers`, while it is set, is what every write is answered with once it is done.
+  const net = {fetch, logs, pages: 0, handles, sent, tokens, publishers, refused: new Map(), answers: null, lose: (path) => losing.add(path), refuseOnce: (path, wait) => busy.set(path, wait), answerOnce: (path, ...answer) => instead.set(path, answer)}
   return net
 }
 
@@ -4729,4 +4737,77 @@ test("a link whose request is none does not work, and nobody is told to try it a
       assert.deepEqual([doc.getElementById("refused").hidden, doc.getElementById("refused-text").textContent, doc.getElementById("start-again").hidden], [false, "This link does not work here.", true], `${page}: ${what}`)
     }
   }
+})
+
+describe("an account's log that somebody fills", () => {
+  test("a passkey writes the largest entries there are until it may write no more, and the recovery code still opens the account, takes every passkey off it, and is read after as much of its own", async () => {
+    const net = world()
+    const {env, code, identifier} = await accountWithPasskey(net)
+    const place = await here(env)
+    const log = net.logs.get(identifier)
+    const bytesOf = (entry) => utf8(jcs(entry)).length
+    /** Puts what `made` answers after the state so far into the log until the next may be refused, and answers the refusal of that one. */
+    const fills = async (state, most, made) => {
+      let bytes = log.reduce((sum, entry) => sum + bytesOf(entry), 0)
+      for (;;) {
+        const entry = await made(state)
+        assert.ok(bytesOf(entry) <= 16384 && bytesOf(entry) > 16384 - 64, `${bytesOf(entry)} bytes`)
+        bytes += bytesOf(entry)
+        if (bytes > most.bytes) return place.directory.append(identifier, entry).then(() => assert.fail("taken"), (error) => error)
+        log.push(entry)
+        const keys = {add_key: () => [...state.keys, entry.key], remove_key: () => state.keys.filter(({kid}) => kid !== entry.kid), recover: () => entry.keys}[entry.kind]()
+        state = {...state, keys, seq: entry.seq, head: await hash(entry)}
+      }
+    }
+
+    // Software of somebody's own, with the passkey of this account: another passkey on and off.
+    const key = identity.keys.passkey_1
+    const other = identity.keys.passkey_2
+    const added = {kid: other.kid, alg: "es256", kind: "passkey", pub: other.public, credential_id: other.credential_id}
+    const point = unb64(key.public, 65)
+    const jwk = {kty: "EC", crv: "P-256", d: key.private, x: b64(point.subarray(1, 33)), y: b64(point.subarray(33))}
+    const signs = await crypto.subtle.importKey("jwk", jwk, {name: "ECDSA", namedCurve: "P-256"}, false, ["sign"])
+    const data = concat(await sha256(RP_ID), new Uint8Array([0x05, 0, 0, 0, 1]))
+    const before = await place.directory.read(identifier)
+    const refused = await fills(before.state, limits.by_passkey, async (state) => {
+      const entry = next(state, ...(state.keys.length === 1 ? ["add_key", {key: added}] : ["remove_key", {kid: added.kid}]), {at: env.now(), signer: key.kid})
+      const asked = b64(await sha256(utf8(jcs(entry))))
+      const signed = async (padding) => {
+        const client = utf8(JSON.stringify({type: "webauthn.get", challenge: asked, origin: ORIGIN, crossOrigin: false, other: "x".repeat(padding)}))
+        const raw = new Uint8Array(await crypto.subtle.sign({name: "ECDSA", hash: "SHA-256"}, signs, concat(data, await sha256(client))))
+        return {...entry, sig: {authenticator_data: b64(data), client_data: b64(client), signature: b64(der(raw))}}
+      }
+      return signed(Math.floor(((16384 - bytesOf(await signed(0))) * 3) / 4) - 8)
+    })
+    assert.deepEqual([refused.reason, words(refused)], ["log_full", "Your passkeys can't change this account any more. Use your recovery code."])
+    const full = log.length
+
+    const recovery = await Recovery.open(env, place, code)
+    const {code: saved, key: fresh} = await recovery.drawCode()
+    await recovery.replace(fresh)
+    assert.deepEqual([recovery.state.keys, recovery.landed.kind, log.length], [[], "recover", full + 1])
+
+    // And the code writes as much as it may, which every reader reads: everything replaced by 63 passkeys.
+    const again = await Recovery.open(env, place, saved)
+    const keys = await Promise.all(
+      Array.from({length: 63}, async (_, n) => {
+        const pub = new Uint8Array(65).fill(n + 1)
+        pub[0] = 4
+        return {kid: `sha256:${Buffer.from(await sha256(pub)).toString("hex")}`, alg: "es256", kind: "passkey", pub: b64(pub), credential_id: "AA"}
+      })
+    )
+    const ended = await fills(again.state, limits, async (state) => {
+      const signed = (padding) => again.sign.call({...again, state}, "recover", {keys: keys.map((key, n) => (n < 3 ? {...key, credential_id: b64(new Uint8Array(1 + Math.floor(padding / 3)))} : key)), recovery: [again.key.pubText]})
+      return signed(Math.floor(((16384 - bytesOf(await signed(0))) * 3) / 4) - 8)
+    })
+    assert.deepEqual([ended.reason, words(ended)], ["log_ended", "This account has been changed as often as it can be."])
+    net.pages = 0
+    const {entries} = await place.directory.read(identifier)
+    assert.deepEqual([entries.length, net.pages <= limits.pages], [log.length, true], `${entries.length} entries in ${net.pages} pages`)
+    assert.ok(net.pages > limits.pages / 2, `${net.pages} pages`)
+  })
+
+  test("the page reads a log as far as the contract says that one goes", () => {
+    assert.deepEqual([MAX_PAGES, MAX_ENTRIES], [limits.pages, limits.entries])
+  })
 })

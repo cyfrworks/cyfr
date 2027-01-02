@@ -1499,7 +1499,7 @@
       "name": "add key by a recovery key the recovery replaced"
     }
   ],
-  "comment": "The vectors pinning Prima.Identity (cyfr-identity/v2), read by CYFR, by cyfr.run and by the account pages. Every side derives each Ed25519 public key from its seed and each P-256 point from its private scalar, and each kid as sha256:<hex> over the public key's bytes; re-signs every entry whose signer is an Ed25519 key and reproduces its sig byte for byte over the JCS bytes of the entry without sig (a passkey's signature is randomised, so an es256 signer's entries are verified, never re-signed); reproduces every hash and identifier as SHA-256 over the entry's JCS bytes; maps each identifier to its 32 user_id bytes (a passkey's WebAuthn user.id) and back; walks every chain to its state, or to the index and reason of the first entry refused; and checks every webauthn case's assertion over its challenge at its origin and relying party, reaching ok or a refusal named by the check that fails first, in the order type, challenge, origin, crossOrigin, authenticator data, rpIdHash, user presence, user verification, signature. An account lists passkeys and recovery keys and nothing else: a listed passkey adds and removes keys, never itself, and a recovery key does that, adds recovery keys, and recovers. Any other key, a computer's among them, is invalid_field at key or keys. In a chain every WebAuthn refusal is wrong_signer, and a refusal that names a field or a kind carries it as field or kind, as each side's typed result does. A signer of null was altered after signing or is not signed by any key the vectors hold.",
+  "comment": "The vectors pinning Prima.Identity (cyfr-identity/v2), read by CYFR, by cyfr.run and by the account pages. Every side derives each Ed25519 public key from its seed and each P-256 point from its private scalar, and each kid as sha256:<hex> over the public key's bytes; re-signs every entry whose signer is an Ed25519 key and reproduces its sig byte for byte over the JCS bytes of the entry without sig (a passkey's signature is randomised, so an es256 signer's entries are verified, never re-signed); reproduces every hash and identifier as SHA-256 over the entry's JCS bytes; maps each identifier to its 32 user_id bytes (a passkey's WebAuthn user.id) and back; walks every chain to its state, or to the index and reason of the first entry refused; and checks every webauthn case's assertion over its challenge at its origin and relying party, reaching ok or a refusal named by the check that fails first, in the order type, challenge, origin, crossOrigin, authenticator data, rpIdHash, user presence, user verification, signature. An account lists passkeys and recovery keys and nothing else: a listed passkey adds and removes keys, never itself, and a recovery key does that, adds recovery keys, and recovers. Any other key, a computer's among them, is invalid_field at key or keys. In a chain every WebAuthn refusal is wrong_signer, and a refusal that names a field or a kind carries it as field or kind, as each side's typed result does. Client data is JSON that every reader takes alike: UTF-8, no name twice in one object, no half of a surrogate pair, and at most 128 lists and objects in one another. An account's log is good for its readers only as far as each of them reads it, so whoever takes an entry into one refuses what any reader does; cyfr.run refuses more, a number with a fraction and 65 in one another, which no browser writes. A signer of null was altered after signing or is not signed by any key the vectors hold.",
   "directory": "https://directory.example",
   "entries": {
     "a_passkey_signature_for_another_relying_party": {
@@ -3899,6 +3899,97 @@
       "name": "an assertion whose client data carries another member",
       "origin": "https://directory.example",
       "result": "ok",
+      "rp_id": "directory.example"
+    },
+    {
+      "assertion": {
+        "authenticator_data": "RoGqFkEODMYMrmFSRO0D3FE2MjlemGhulIRX3sgiGvwFAAAABw",
+        "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicjVTekwzU1NfVnVBbVQ4NDFKMzFWNGpEWDBLdUp2bDFMZ1VaekRPanZWQSIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyZWN0b3J5LmV4YW1wbGUiLCJjcm9zc09yaWdpbiI6ZmFsc2UsIm90aGVyIjp7InR5cGUiOlt7InR5cGUiOiJcdWQ4M2RcdWRlMDAgXCIgeyJ9XSwibGlzdCI6W3sidHlwZSI6MX0seyJ0eXBlIjpudWxsfV19fQ",
+        "signature": "MEUCIBRbuCWuW4LcJ2EFw-lmcy6iiwNyhmcdpKUd5Gpmt6TXAiEA8b2AeSFdCZfMtExlCc90H0JQAZ0qNG8LUqmhrOZ_4IM"
+      },
+      "challenge": "r5SzL3SS_VuAmT841J31V4jDX0KuJvl1LgUZzDOjvVA",
+      "key": "passkey_1",
+      "name": "an assertion whose client data nests another member, and writes a character as a pair",
+      "origin": "https://directory.example",
+      "result": "ok",
+      "rp_id": "directory.example"
+    },
+    {
+      "assertion": {
+        "authenticator_data": "RoGqFkEODMYMrmFSRO0D3FE2MjlemGhulIRX3sgiGvwFAAAABw",
+        "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicjVTekwzU1NfVnVBbVQ4NDFKMzFWNGpEWDBLdUp2bDFMZ1VaekRPanZWQSIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyZWN0b3J5LmV4YW1wbGUiLCJjcm9zc09yaWdpbiI6ZmFsc2UsIm90aGVyIjoi_yJ9",
+        "signature": "MEMCIE_WvnYfr4nwqFeAdVhTAszX7j6j0V3fMhAjyFYOa6m8Ah8X9kHLcYn1gz6TMzZTWDdbXJbZ4LAPxSeFOIIg2fan"
+      },
+      "challenge": "r5SzL3SS_VuAmT841J31V4jDX0KuJvl1LgUZzDOjvVA",
+      "error": "malformed",
+      "key": "passkey_1",
+      "name": "client data that is no UTF-8",
+      "origin": "https://directory.example",
+      "rp_id": "directory.example"
+    },
+    {
+      "assertion": {
+        "authenticator_data": "RoGqFkEODMYMrmFSRO0D3FE2MjlemGhulIRX3sgiGvwFAAAABw",
+        "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicjVTekwzU1NfVnVBbVQ4NDFKMzFWNGpEWDBLdUp2bDFMZ1VaekRPanZWQSIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyZWN0b3J5LmV4YW1wbGUiLCJjcm9zc09yaWdpbiI6ZmFsc2UsIm90aGVyIjoiYSIsIm90aGVyIjoiYSJ9",
+        "signature": "MEQCIDVd7e4HURhvPxyPDl408yDsFOphlz6JO-9pwPOxZNHJAiBJ3m25YnikvhCzGREOOyGV7siAJHvo5-7QUaQSJ-6QnQ"
+      },
+      "challenge": "r5SzL3SS_VuAmT841J31V4jDX0KuJvl1LgUZzDOjvVA",
+      "error": "malformed",
+      "key": "passkey_1",
+      "name": "client data with a name given twice",
+      "origin": "https://directory.example",
+      "rp_id": "directory.example"
+    },
+    {
+      "assertion": {
+        "authenticator_data": "RoGqFkEODMYMrmFSRO0D3FE2MjlemGhulIRX3sgiGvwFAAAABw",
+        "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicjVTekwzU1NfVnVBbVQ4NDFKMzFWNGpEWDBLdUp2bDFMZ1VaekRPanZWQSIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyZWN0b3J5LmV4YW1wbGUiLCJjcm9zc09yaWdpbiI6ZmFsc2UsIm90aGVyIjp7ImEiOjEsIlx1MDA2MSI6MX19",
+        "signature": "MEUCIGLCluqIJZ9ihG8qxg-LHYbDTCXa_xg109OWTDNZMIbJAiEAytfbWF0hYFEjqTi41cb2dY54buwKjNbuEvQ0_WKZGmU"
+      },
+      "challenge": "r5SzL3SS_VuAmT841J31V4jDX0KuJvl1LgUZzDOjvVA",
+      "error": "malformed",
+      "key": "passkey_1",
+      "name": "client data with a name given twice, once by an escape",
+      "origin": "https://directory.example",
+      "rp_id": "directory.example"
+    },
+    {
+      "assertion": {
+        "authenticator_data": "RoGqFkEODMYMrmFSRO0D3FE2MjlemGhulIRX3sgiGvwFAAAABw",
+        "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicjVTekwzU1NfVnVBbVQ4NDFKMzFWNGpEWDBLdUp2bDFMZ1VaekRPanZWQSIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyZWN0b3J5LmV4YW1wbGUiLCJjcm9zc09yaWdpbiI6ZmFsc2UsIm90aGVyIjoiXHVkODAwIn0",
+        "signature": "MEYCIQD3AKqotcXSw9pA_BWlWxmPynmgh5EHei0wNiM-_p4GggIhAMjkXvKThVTIrzblSaefGfZ_X1X3fUWxMcUTUeazIqTF"
+      },
+      "challenge": "r5SzL3SS_VuAmT841J31V4jDX0KuJvl1LgUZzDOjvVA",
+      "error": "malformed",
+      "key": "passkey_1",
+      "name": "client data with half a surrogate pair",
+      "origin": "https://directory.example",
+      "rp_id": "directory.example"
+    },
+    {
+      "assertion": {
+        "authenticator_data": "RoGqFkEODMYMrmFSRO0D3FE2MjlemGhulIRX3sgiGvwFAAAABw",
+        "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicjVTekwzU1NfVnVBbVQ4NDFKMzFWNGpEWDBLdUp2bDFMZ1VaekRPanZWQSIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyZWN0b3J5LmV4YW1wbGUiLCJjcm9zc09yaWdpbiI6ZmFsc2UsIm90aGVyIjp7Ilx1ZGMwMCI6MX19",
+        "signature": "MEYCIQCwaWKXsg-lfNPkuPCtAbzEgk5liONYWbHzJSftvyRrMwIhAJgIfBIaH20CSTZ8A-NsRiPCgirZjLYKtB36Ar8pX05v"
+      },
+      "challenge": "r5SzL3SS_VuAmT841J31V4jDX0KuJvl1LgUZzDOjvVA",
+      "error": "malformed",
+      "key": "passkey_1",
+      "name": "client data with half a surrogate pair in a name",
+      "origin": "https://directory.example",
+      "rp_id": "directory.example"
+    },
+    {
+      "assertion": {
+        "authenticator_data": "RoGqFkEODMYMrmFSRO0D3FE2MjlemGhulIRX3sgiGvwFAAAABw",
+        "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicjVTekwzU1NfVnVBbVQ4NDFKMzFWNGpEWDBLdUp2bDFMZ1VaekRPanZWQSIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyZWN0b3J5LmV4YW1wbGUiLCJjcm9zc09yaWdpbiI6ZmFsc2UsIm90aGVyIjpbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW11dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dfQ",
+        "signature": "MEQCIG9eDdyJt7G26rBXKEDbFVGufhX_SU-t-Oz5Qb8nMBc7AiBOo-KXPWy7TryeQ8h19peHOqb8myqEg8vBm6xQwim2ew"
+      },
+      "challenge": "r5SzL3SS_VuAmT841J31V4jDX0KuJvl1LgUZzDOjvVA",
+      "error": "malformed",
+      "key": "passkey_1",
+      "name": "client data nested deeper than 128 lists and objects",
+      "origin": "https://directory.example",
       "rp_id": "directory.example"
     },
     {
