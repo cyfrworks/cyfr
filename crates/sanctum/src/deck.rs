@@ -240,12 +240,12 @@ const PLACED_ELSEWHERE: Refusal = Refusal::new(
 const FIELD_UNSAID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_field_unsaid"),
-    "A bundle holds several secrets. Choose which field the program gets.",
+    "A bundle holds several values. Choose which one the program gets.",
 );
 const FIELD_UNKNOWN: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_field_unknown"),
-    "Only a bundle has named fields. This credential is a single value: leave the field out, and \
+    "Only a bundle has named values. This credential is a single one: leave the name out, and \
      the program gets that.",
 );
 const NOT_FOR_SERVER: Refusal = Refusal::new(
@@ -1407,8 +1407,7 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
                 if of_line == Some(LineName::Credential) =>
             {
                 Some(
-                    "CYFR adds this credential to a request to the address below. The reagent that \
-                     asks isn't shown it.",
+                    "CYFR adds this credential to a request to the address below. What asks for it never sees it.",
                 )
             }
             authority::Card::Line
@@ -1422,7 +1421,7 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
     let always = match card {
         authority::Card::LineOnce => over.map(|_| "This can't be always allowed."),
         _ if is_of_unchosen(row) => Some(ONCE_CHOSEN),
-        _ => over.map(|_| "If you always allow it, that counts from now on, also for the same request if it is waiting already."),
+        _ => over.map(|_| "If you choose Always allow, it applies from now on, also to a card that is waiting for the same thing."),
     };
     let said: Vec<_> = asks.into_iter().chain(over).chain(always).collect();
     (!said.is_empty()).then(|| said.join(" "))

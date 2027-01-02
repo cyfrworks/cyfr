@@ -23,7 +23,7 @@ const isPicked = ({ kind, provider }: { kind: string; provider?: string | undefi
 const replaces = (kind: string) => (kind === "oauth" ? "Connect again" : "Replace");
 
 /** What each kind of credential is called. */
-const KINDS = { api_key: "API key", oauth: "Account you sign in to", oauth_client: "Client at a provider", bundle: "Bundle of secrets", registry: "Registry login", chat: "Chat bot token", signing: "Signing secret" } as const satisfies Record<EntryKind, string>;
+const KINDS = { api_key: "API key", oauth: "Account you sign in to", oauth_client: "Client at a provider", bundle: "Bundle of values", registry: "Registry login", chat: "Chat bot token", signing: "Signing secret" } as const satisfies Record<EntryKind, string>;
 /** How a credential that is not in use stands, in words. */
 const STATES = { suspended: "Suspended", revoked: "Deleted" } as const satisfies Record<Exclude<EntryState, "live">, string>;
 

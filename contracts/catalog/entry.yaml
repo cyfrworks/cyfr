@@ -271,7 +271,7 @@ operations:
     comes_to: { pulled: done, asked: asked }
     words:
       title: Get this
-      sentence: It is stored. It isn't used until you choose it, except where something names this exact version.
+      sentence: It is stored. It isn't used until you choose it, unless something asks for this exact version.
       labels: { entry: Entry, registry: Registry }
 
   # What would be public and where is asked of `entry.inspect` (`release`),

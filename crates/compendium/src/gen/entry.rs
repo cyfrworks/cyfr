@@ -765,7 +765,7 @@ pub mod entry {
             ),
             title: "Get this",
             sentence: Some(
-                "It is stored. It isn't used until you choose it, except where something names this exact version.",
+                "It is stored. It isn't used until you choose it, unless something asks for this exact version.",
             ),
         };
         type Args = EntryPullArgs;

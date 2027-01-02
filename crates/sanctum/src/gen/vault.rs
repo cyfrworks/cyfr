@@ -463,7 +463,7 @@ pub mod vault {
                     "kind",
                     &[
                         ("api_key", "API key"),
-                        ("bundle", "Bundle of secrets"),
+                        ("bundle", "Bundle of values"),
                         ("chat", "Chat bot token"),
                         ("oauth_client", "Client at a provider, for everyone here"),
                         ("registry", "Registry login"),
@@ -719,7 +719,7 @@ pub mod vault {
         pub const fn said(self) -> &'static str {
             match self {
                 Self::ApiKey => "API key",
-                Self::Bundle => "Bundle of secrets",
+                Self::Bundle => "Bundle of values",
                 Self::Chat => "Chat bot token",
                 Self::OauthClient => "Client at a provider, for everyone here",
                 Self::Registry => "Registry login",

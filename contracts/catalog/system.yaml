@@ -161,7 +161,7 @@ operations:
     comes_to: { broadened: done }
     words:
       title: Allow this for any reagent
-      sentence: From now on, any reagent that asks for this is allowed, without asking you. What waits for the same is allowed too.
+      sentence: From now on, any reagent that asks for this is allowed without asking you, also where a card for the same thing is waiting.
       labels: { answer: ID }
 
   # What a restore suspended acts again only by its person's signature, one

@@ -87,7 +87,7 @@ async fn a_card_is_denied_on_a_disk_that_is_nearly_full() {
     chats.paired().await;
     let card = chats.house.asks_leave(&chats.cookie, "wttr.in").await;
     let press = chats.is_sent().await.buttons[0].press;
-    chats.house.clock.leave_free(0);
+    chats.house.clock.leave_free(arca::testkit::MARK - 1);
     arca::testkit::look_at_disk(chats.house.sanctum.store());
     chats.closes().await;
     chats.opens_again();

@@ -80,7 +80,7 @@ const variables = (stored: Stored): Column[] => [
   },
   {
     name: "field",
-    label: "Which secret of the bundle",
+    label: "Which value of the bundle",
     like: "a bundle's field",
     of: "entry",
     // What was there already stays what it is.
@@ -127,7 +127,7 @@ const environmentOf = (filled: Row[], stored: Stored, is: Environment = []) =>
     if (kind === "text") return { name, is: { text } };
     if (!entry) throw new Missing(`Choose the credential for ${name || "the variable"}.`);
     const isThere = is.some((one) => "credential" in one.is && one.is.credential.entry === entry && one.is.credential.field === (field || undefined));
-    if (!field && !isThere && stored.kindOf(entry) === "bundle") throw new Missing(`${name || "A variable"} is one secret of a bundle. Choose which.`);
+    if (!field && !isThere && stored.kindOf(entry) === "bundle") throw new Missing(`${name || "A variable"} is one value of a bundle. Choose which.`);
     return { name, is: { credential: { entry, ...(field && { field }) } } };
   });
 const environmentIs = (environment: Environment) => environment.map(({ name, is }) => ("text" in is ? { name, kind: "text", text: is.text } : { name, kind: "entry", entry: is.credential.entry, field: is.credential.field ?? "" }));

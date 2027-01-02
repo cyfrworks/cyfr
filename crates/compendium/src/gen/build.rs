@@ -85,7 +85,7 @@ pub mod build {
             ),
             title: "Build this",
             sentence: Some(
-                "The new version is stored. It isn't used until you choose it, except where something names this exact version.",
+                "The new version is stored. It isn't used until you choose it, unless something asks for this exact version.",
             ),
         };
         type Args = BuildCompileArgs;

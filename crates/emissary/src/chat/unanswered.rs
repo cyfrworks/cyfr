@@ -49,7 +49,7 @@ fn says(why: &str) -> Option<&'static str> {
             "No key fits the address you set for this model. If someone shared a key with you, they may have stopped. Add a key for that address, or undo the change on the reagent’s page under Entries."
         }
         "key_refused" => {
-            "The model’s provider didn’t accept the key. Check it under Settings → Credentials, or ask whoever shared it with you to check it. Then ask again."
+            "The model’s provider didn’t accept the key. Check it in CYFR, under Settings → Credentials, or ask the person who shared it with you to check it. Then ask again."
         }
         "model_unknown" => {
             "The model doesn’t exist at the provider. Choose another under Settings → Your Aqua."
@@ -77,16 +77,16 @@ fn says(why: &str) -> Option<&'static str> {
             "The reagent that asks the model is switched off. Choose a version of it under Entries, then ask again."
         }
         "program_missing" => {
-            "There is no program with the chosen name. Add it under Settings → Programs, or choose another."
+            "There is no program with the chosen name. Add it under Settings → Programs, or choose another under Settings → Your Aqua."
         }
         "program_not_ready" => {
-            "The program isn’t installed, doesn’t start, or is too old. Install or update it under Settings → Programs, or choose a model or another program until then."
+            "The program isn’t installed, doesn’t start, or is too old. Install or update it under Settings → Programs, or choose a model or another program under Settings → Your Aqua until then."
         }
         "program_installing" => {
             "Your message is kept. {program} is being installed or updated. Write again once that’s done."
         }
         "program_signed_out" => {
-            "The program isn’t signed in. Sign in to it under Settings → Programs, or choose a model or another program."
+            "The program isn’t signed in. Sign in to it under Settings → Programs, or choose a model or another program under Settings → Your Aqua."
         }
         "program_denied" => {
             "The program asked for something that can’t be allowed while it answers, and stopped. Ask another way, or choose a model or another program under Settings → Your Aqua."
@@ -108,7 +108,7 @@ fn says(why: &str) -> Option<&'static str> {
         }
         "run_stopped" => "The run that asked the model was stopped. Ask again if you like.",
         "no_room" => {
-            "This CYFR’s disk is nearly full. Delete files you don’t need, then ask again. If that isn’t enough, an administrator has to free space on the computer it runs on."
+            "This CYFR’s disk is nearly full. Delete files you don’t need under Files in CYFR, then ask again. If that isn’t enough, an administrator has to free space on the computer it runs on."
         }
         "nothing_runs" => {
             "This CYFR can’t run anything right now. Ask again in a few minutes. If that doesn’t help, tell an administrator."
@@ -118,7 +118,7 @@ fn says(why: &str) -> Option<&'static str> {
             "This answer took longer than one answer allows. Ask to continue, or ask for less at once."
         }
         "fault" => {
-            "Something went wrong in this CYFR. Ask again. If that doesn’t help, tell an administrator."
+            "Something went wrong in this CYFR. Check what changed before you ask again. If it happens again, tell an administrator."
         }
         _ => return None,
     })
@@ -195,13 +195,16 @@ mod tests {
             let entry = prism.lines().find(|line| line.starts_with(&begins));
             let entry = entry.unwrap_or_else(|| panic!("{why} has no entry"));
             let said = &entry[begins.len()..];
+            // A page is in CYFR, and has a button that leads to the files.
+            let there = says.replace(" in CYFR, under ", " under ");
+            let there = there.replace(" under Files in CYFR", "");
             // One sentence for whoever reads it is the chat's too. What Prism
             // says by who reads it, or of who would have answered, is not.
             if let Some(said) = said
                 .strip_prefix('"')
                 .filter(|_| !said.contains(", guest: "))
             {
-                assert!(said.starts_with(&format!("{says}\"")), "{why}: {says}");
+                assert!(said.starts_with(&format!("{there}\"")), "{why}: {says}");
                 continue;
             }
             assert!(!entry.contains(says), "{why}: {says}");

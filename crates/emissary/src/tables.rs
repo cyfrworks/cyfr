@@ -335,9 +335,11 @@ pub(crate) async fn taken(store: &Store, bot: EntryId) -> Result<Option<String>,
     taken.await
 }
 
-/// Keeps that the queue of `bot` was taken up to `offset`.
+/// Keeps that the queue of `bot` was taken up to `offset`. It writes over the one
+/// before, and so it is done though the disk is nearly full: what was taken there,
+/// a no to a card, would come again and again otherwise.
 pub(crate) async fn takes(store: &Store, bot: EntryId, offset: String) -> Result<(), StoreError> {
-    let takes = store.write(Lane::Normal, move |tx| {
+    let takes = store.write(Lane::Room, move |tx| {
         let (rows, bot) = (tx.home::<EmissaryTables>(), bot.to_string());
         let params = [("bot", Value::Text(&bot)), ("offset", Value::Text(&offset))];
         if rows.run(TAKES, params)?.0 == 0 {

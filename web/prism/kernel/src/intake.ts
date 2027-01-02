@@ -110,8 +110,8 @@ const HIDDEN = /(?:^| )\[REDACTED\]$/;
 /** Why `document` is no credential of `kind`, or nothing. Its teller holds it to the same (`Document::read` of `crates/teller`), but only once its person signed for it. */
 export function unfit(kind: Credential["kind"], document: Record<string, string>): string | undefined {
   const [names, values] = [Object.keys(document), Object.values(document)];
-  if (names.includes("")) return "Give each secret of the bundle a name.";
-  if (names.some((name) => /[\0-\x1f\x7f]/.test(name))) return "A secret’s name has a character that can’t be seen. Type it again.";
+  if (names.includes("")) return "Give each value of the bundle a name.";
+  if (names.some((name) => /[\0-\x1f\x7f]/.test(name))) return "A value’s name has a character that can’t be seen. Type it again.";
   if (values.includes("")) return "Type the credential.";
   if (values.some((value) => utf8(value).length > MAX_VALUE_BYTES) || utf8(canonical(document)).length > MAX_DOCUMENT_BYTES) return "That is too long for a credential.";
   if (values.some((value) => HIDDEN.test(value))) return "This was hidden where you copied it: it reads [REDACTED]. Copy it from where it is shown in full.";

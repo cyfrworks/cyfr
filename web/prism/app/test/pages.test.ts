@@ -3049,14 +3049,14 @@ test("a variable is a text or a credential that code may see, and a bundle's say
   // A credential that nobody chose is asked for, and no text is sent in its place.
   assert.match(await sendsOf(made, OWN), /^Choose the credential for TOKEN\./);
   await says(row, "Credential", "“passwords”");
-  assert.match(await sendsOf(made, OWN), /^TOKEN is one secret of a bundle\. Choose which\./);
+  assert.match(await sendsOf(made, OWN), /^TOKEN is one value of a bundle\. Choose which\./);
   // What was typed of one bundle is of that one alone.
-  await says(row, "Which secret of the bundle", "db");
+  await says(row, "Which value of the bundle", "db");
   await says(row, "Credential", "“logins”");
-  assert.equal(partIn(row, "Which secret of the bundle").value, "");
-  await says(row, "Which secret of the bundle", "mail");
+  assert.equal(partIn(row, "Which value of the bundle").value, "");
+  await says(row, "Which value of the bundle", "mail");
   await says(row, "Credential", "“weather”, may be sent to api.weather.example");
-  assert.throws(() => partIn(row, "Which secret of the bundle"));
+  assert.throws(() => partIn(row, "Which value of the bundle"));
   assert.deepEqual(kernel.asked("program.create"), []);
   await sendsOf(made, OWN);
   assert.deepEqual(kernel.asked("program.create").at(-1)?.environment, [{ name: "TOKEN", is: { credential: { entry: fixtureId("ent", 7) } } }]);

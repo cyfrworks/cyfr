@@ -687,7 +687,7 @@ async fn a_release_that_cannot_be_brought_to_somebody_opens_nothing_until_it_can
         // Who, whose, and what it failed by.
         let said = format!(
             "{consumer} couldn't bring this release to {theirs}: store_conflict: Something else \
-             changed this first."
+             changed this first. Look at it again."
         );
         assert_eq!(opened, Err(Stop::Faulted(said)));
         assert!(!begun.iter().any(|name| name.starts_with("listeners.")));

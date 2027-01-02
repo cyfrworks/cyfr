@@ -135,7 +135,7 @@ pub mod system {
             args_schema: None,
             title: "Allow this for any reagent",
             sentence: Some(
-                "From now on, any reagent that asks for this is allowed, without asking you. What waits for the same is allowed too.",
+                "From now on, any reagent that asks for this is allowed without asking you, also where a card for the same thing is waiting.",
             ),
         };
         type Args = SystemBroadenArgs;

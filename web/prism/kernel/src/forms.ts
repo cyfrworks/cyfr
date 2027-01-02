@@ -34,7 +34,7 @@ export const CHATS: Record<string, [name: string, stored: string, beside?: [arg:
 /** What a credential may be, and the methods it is sent with unless its person says others: none for what CYFR sends nowhere. An account is none that is typed: its person signs in at its provider. */
 const KINDS: Record<Credential["kind"] | "oauth", [label: string, methods?: string]> = {
   api_key: ["API key", "POST"],
-  bundle: ["Bundle of secrets"],
+  bundle: ["Bundle of values"],
   chat: ["Chat bot token", "POST"],
   signing: ["Signing secret"],
   registry: ["Registry login", "GET, HEAD"],
@@ -347,7 +347,7 @@ export class Forms extends FormDialog {
     let bundled: { key: HTMLInputElement; value: HTMLInputElement }[] = [];
     const goes = (...under: HTMLElement[]) => [told("Hosts it may be sent to", hosts, TELLS.hosts), ...under, told("Paths, one on each line", paths, TELLS.paths), told("Request methods", methods, TELLS.methods), told("Sent as, with {} for the credential", placement, TELLS.placement), place];
     const whose = () => told("Provider (optional)", provider, chosen() === "bundle" ? TELLS.bundled : TELLS.provider);
-    /** One more secret of a bundle, with the name code asks for it by. Any but the first can be taken away again. */
+    /** One more value of a bundle, with the name code asks for it by. Any but the first can be taken away again. */
     const another = () => {
       const [key, value] = [line({ required: "", maxlength: "64" }), hidden(this.#host.inApp)];
       const one = { key, value };
@@ -358,7 +358,7 @@ export class Forms extends FormDialog {
         row.remove();
         more.disabled = false;
       }, {}, "nothing");
-      const row = el("div", {}, field("Name of this secret", key), field("Secret", value), ...(bundled.length > 1 ? [away] : []));
+      const row = el("div", {}, field("Name of this value", key), field("Value", value), ...(bundled.length > 1 ? [away] : []));
       more.before(row);
       more.disabled = bundled.length === BUNDLED;
     };
@@ -496,7 +496,7 @@ export class Forms extends FormDialog {
     const filled = this.ask(
       isAlone ? `Add your ${known?.title} key` : !held ? ADD : held.kind === "oauth" ? `Connect ${quoted(held.name)} again` : `Replace ${quoted(held.name)}`,
       held
-        ? `${held.kind === "oauth" ? "It stays as it is until you have signed in." : `Once this is done, CYFR no longer uses the old one.${held.disclosable ? " Reagents and programs that read it may still have it. Revoke it where you got it, too." : ""}`} Tool servers and programs that use it, and people you share it with, continue with the new one if it still fits. The card names each. What you always allowed for it asks again.`
+        ? `${held.kind === "oauth" ? "It stays as it is until you have signed in." : `Once this is done, CYFR no longer uses the old one.${held.disclosable ? " Reagents and programs that read it may still have it. Revoke it where you got it, too." : ""}`} Tool servers and programs that use it continue with the new one if it still fits; the card names each. People you share it with can use the new one too if it still fits. What you always allowed for it asks again.`
         : isAlone ? "" : SEALED,
       isAlone ? [alone, fold] : [field("Name", name), ...(held ? [] : [field("Kind", kind)]), rest],
       async (live) => {
@@ -524,7 +524,7 @@ export class Forms extends FormDialog {
       const unread = client && (["sign_in_url", "exchange_url"] as const).find((one) => !isAddress(client[one]));
       if (unread || (client && !trades)) return { refusal: refused("invalid_argument", "client_addresses_refused", unread === "sign_in_url" ? `${quoted(PAGE)}: write the whole address, such as https://id.example.com/authorize.` : `${quoted(EXCHANGE)}: write the whole address, such as https://id.example.com/token.`) };
       const names = bundled.map(({ key }) => key.value.trim());
-      if (new Set(names).size < names.length) return { refusal: refused("invalid_argument", "fields_alike", "Give each secret of the bundle a name of its own.") };
+      if (new Set(names).size < names.length) return { refusal: refused("invalid_argument", "fields_alike", "Give each value of the bundle a name of its own.") };
       const document = of === "bundle" ? Object.fromEntries(bundled.map(({ value }, nth) => [names[nth], value.value])) : documentOf(of, secret.value);
       const to = trades ? { destination: trades } : (sent ?? {});
       const why = unfit(of, document);

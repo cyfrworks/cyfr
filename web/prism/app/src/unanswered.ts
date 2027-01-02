@@ -37,7 +37,7 @@ const UNANSWERED: Record<Unanswered, Told> = {
   not_begun: { says: (who) => `${who} can’t start right now. Your message is kept and will be answered as soon as possible.` },
   key_missing: { says: (who) => `${KEPT(who)} Connect a program or a key, then ask again.`, guest: (who) => `${KEPT(who)} Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.`, way: SET_UP },
   key_elsewhere: { says: "No key fits the address you set for this model. If someone shared a key with you, they may have stopped. Add a key for that address, or undo the change on the reagent’s page under Entries.", way: ["Add a credential", "credential"] },
-  key_refused: { says: "The model’s provider didn’t accept the key. Check it under Settings → Credentials, or ask whoever shared it with you to check it. Then ask again.", way: ["Open Credentials", { page: "settings", section: "credentials" }] },
+  key_refused: { says: "The model’s provider didn’t accept the key. Check it under Settings → Credentials, or ask the person who shared it with you to check it. Then ask again.", way: ["Open Credentials", { page: "settings", section: "credentials" }] },
   model_unknown: { says: "The model doesn’t exist at the provider. Choose another under Settings → Your Aqua.", way: THE_CREW },
   not_taken: { says: "The model didn’t accept the request. Ask in fewer words or without a file, or choose another model under Settings → Your Aqua.", way: THE_CREW },
   too_much: { says: "Your request, with everything that was read for it, is more than the model takes at once. Ask for less at once." },
@@ -47,10 +47,10 @@ const UNANSWERED: Record<Unanswered, Told> = {
   nothing_said: { says: "The model gave no answer that could be read. Ask again, or choose another model under Settings → Your Aqua.", way: THE_CREW },
   reagent_missing: { says: "The reagent that asks the model isn’t on this CYFR. Get it under Entries, or choose another.", way: ["Open Entries", { page: "entries" }] },
   reagent_off: { says: "The reagent that asks the model is switched off. Choose a version of it under Entries, then ask again.", way: ["Open Entries", { page: "entries" }] },
-  program_missing: { says: "There is no program with the chosen name. Add it under Settings → Programs, or choose another.", way: PROGRAMS },
-  program_not_ready: { says: "The program isn’t installed, doesn’t start, or is too old. Install or update it under Settings → Programs, or choose a model or another program until then.", way: PROGRAMS, ofProgram: true },
+  program_missing: { says: "There is no program with the chosen name. Add it under Settings → Programs, or choose another under Settings → Your Aqua.", way: PROGRAMS },
+  program_not_ready: { says: "The program isn’t installed, doesn’t start, or is too old. Install or update it under Settings → Programs, or choose a model or another program under Settings → Your Aqua until then.", way: PROGRAMS, ofProgram: true },
   program_installing: { says: (_who, program) => `Your message is in the thread. ${named(program)} is being installed or updated. Write again once that’s done.`, way: PROGRAMS, ofProgram: true },
-  program_signed_out: { says: "The program isn’t signed in. Sign in to it under Settings → Programs, or choose a model or another program.", way: PROGRAMS, ofProgram: true },
+  program_signed_out: { says: "The program isn’t signed in. Sign in to it under Settings → Programs, or choose a model or another program under Settings → Your Aqua.", way: PROGRAMS, ofProgram: true },
   program_denied: { says: "The program asked for something that can’t be allowed while it answers, and stopped. Ask another way, or choose a model or another program under Settings → Your Aqua.", way: THE_CREW },
   folder_full: { says: "The program’s folder is full. Give it more room under Settings → Programs, then ask again.", way: PROGRAMS },
   program_failed: { says: "The program couldn’t continue. Ask again. If that doesn’t help, check it under Settings → Programs.", way: PROGRAMS, ofProgram: true },
@@ -62,7 +62,7 @@ const UNANSWERED: Record<Unanswered, Told> = {
   nothing_runs: { says: "This CYFR can’t run anything right now. Ask again in a few minutes. If that doesn’t help, tell an administrator." },
   spent: { says: "This answer used all the steps one answer allows. Ask to continue." },
   too_long: { says: "This answer took longer than one answer allows. Ask to continue, or ask for less at once." },
-  fault: { says: "Something went wrong in this CYFR. Ask again. If that doesn’t help, tell an administrator." },
+  fault: { says: "Something went wrong in this CYFR. Check what changed before you ask again. If it happens again, tell an administrator." },
 };
 
 /**

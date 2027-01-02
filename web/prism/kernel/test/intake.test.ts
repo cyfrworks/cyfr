@@ -862,10 +862,10 @@ test("each kind of credential is asked for what it is made of, and stored as tha
     ["registry", ["Password or token", ...goes, "It is a publishing key"], (form) => (secret(form), ((form.field("It is a publishing key") as Json).checked = true), void form.field("It is a publishing key").dispatch("change")), { value: SECRET }, { destination: { ...typed.destination, methods: ["GET", "HEAD", "POST", "PUT"], paths: [] } }],
     [
       "bundle",
-      ["Name of this secret", "Secret", "Provider (optional)"],
+      ["Name of this value", "Value", "Provider (optional)"],
       (form) => {
         form.button("Add another").click();
-        for (const [nth, [name, value]] of [["user", "me"], ["password", SECRET]].entries()) [form.field("Name of this secret", nth).value, form.field("Secret", nth).value] = [name!, value!];
+        for (const [nth, [name, value]] of [["user", "me"], ["password", SECRET]].entries()) [form.field("Name of this value", nth).value, form.field("Value", nth).value] = [name!, value!];
       },
       { user: "me", password: SECRET },
       { ...nowhere, disclosable: true },
@@ -1116,23 +1116,23 @@ test("what is refused before it is signed leaves what was typed, and what cannot
   choose("bundle");
   assert.equal(typedIn.value, "", "a secret that is asked for no more is in no field");
   button("Add another").click();
-  for (const nth of [0, 1]) field("Name of this secret", nth).value = "one";
-  for (const nth of [0, 1]) field("Secret", nth).value = SECRET;
+  for (const nth of [0, 1]) field("Name of this value", nth).value = "one";
+  for (const nth of [0, 1]) field("Value", nth).value = SECRET;
   submit();
   await settle();
-  assert.equal(said(), "Give each secret of the bundle a name of its own.");
+  assert.equal(said(), "Give each value of the bundle a name of its own.");
   // A name its teller would not take is said here, and what was typed stays.
-  field("Secret").value = "kept";
-  for (const [name, why] of [["  ", "Give each secret of the bundle a name."], ["a\tb", "A secret’s name has a character that can’t be seen. Type it again."]] as const) {
-    field("Name of this secret").value = name;
+  field("Value").value = "kept";
+  for (const [name, why] of [["  ", "Give each value of the bundle a name."], ["a\tb", "A value’s name has a character that can’t be seen. Type it again."]] as const) {
+    field("Name of this value").value = name;
     submit();
     await settle();
-    assert.deepEqual([said(), field("Secret").value, field("Secret", 1).value], [why, "kept", SECRET]);
+    assert.deepEqual([said(), field("Value").value, field("Value", 1).value], [why, "kept", SECRET]);
   }
   // One added too many is taken away again, with what was typed in it, and the rest stays.
-  const extra = field("Secret", 1);
+  const extra = field("Value", 1);
   button("Remove").click();
-  assert.deepEqual([extra.value, labels(), field("Secret").value, button("Remove")], ["", ["Name", "Kind", "Name of this secret", "Secret", "Provider (optional)"], "kept", undefined]);
+  assert.deepEqual([extra.value, labels(), field("Value").value, button("Remove")], ["", ["Name", "Kind", "Name of this value", "Value", "Provider (optional)"], "kept", undefined]);
   choose("oauth_client");
   for (const [label, value] of [["Provider", "id.example"], ["Client ID", "one"], ["Client secret", SECRET], ["Sign-in address", "https://id.example/in"]] as const) field(label).value = value;
   field("Token address").value = "http://id.example/token";
@@ -1294,14 +1294,14 @@ test("a card that this tab could not keep is the end of what was typed for it, a
   void forms.secret();
   choose("bundle");
   button("Add another").click();
-  for (const nth of [0, 1]) [field("Name of this secret", nth).value, field("Secret", nth).value] = [`s${nth}`, SECRET];
+  for (const nth of [0, 1]) [field("Name of this value", nth).value, field("Value", nth).value] = [`s${nth}`, SECRET];
   field("Name").value = "Pair";
   submit();
   await answer({ ok: { intake } });
   await until(() => ops().at(-1) === "vault.put");
   await answer({ refusal: confirm });
   assert.ok(said()?.includes("couldn’t keep what this CYFR asks you to sign"));
-  assert.deepEqual([dialog.open, field("Name").value, field("Secret").value, field("Secret", 1).value], [true, "Pair", "", ""]);
+  assert.deepEqual([dialog.open, field("Name").value, field("Value").value, field("Value", 1).value], [true, "Pair", "", ""]);
 });
 
 test("an account is connected at a provider this CYFR has a client at: signed for, then signed in to there", async () => {
