@@ -54,7 +54,8 @@ async function hello({ desk, hand, password }) {
     callsOff: () => hand("presses", ASKS, "button", "Cancel"),
     /** Says to the system's own question that it is them. Windows takes a PIN with its last figure. */
     async isThere() {
-      await until("the system's question", isAsked);
+      // It is there a moment before it is in front, and until then what they type goes to another's window.
+      await until("the system's question in front", async () => (await desk.before()).front.startsWith(`${ASKS}:`));
       await wait(1000);
       await desk.picture("is-it-you");
       await hand("writes", pin);
