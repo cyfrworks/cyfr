@@ -33,6 +33,8 @@ received() {
 }
 
 # Ends the process group of CMD once it hangs: $1 is its number, $2 what it is called.
+# Nothing comes where it is less than 100 kB in 20 seconds: a machine of GitHub's that
+# does nothing at all receives up to half of that.
 watches() {
   local before
   sleep 300
