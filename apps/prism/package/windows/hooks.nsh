@@ -3,11 +3,13 @@
 ;
 ; What Tauri's installer leaves undone.
 ;
-; It writes a shortcut, opens it again to give it the app's id, and saves it
-; without looking whether it was opened. Where anything else reads it at that
-; moment, what is saved leads nowhere, and no removal takes it for the app's.
-; So each is written here once more, in one piece, until it is saved: with what
-; its person gave it, a key or a size, where it leads to this app already. A
+; It writes a shortcut in place, opens it again to give it the app's id, and saves it
+; without looking whether it was opened, and does part of that in every update too. Cut
+; off there, or where anything else reads it at that moment, what is saved leads nowhere,
+; and no removal takes it for the app's. So its own step has nothing to do with them
+; (`TakesTheShortcuts`), and each is written here alone: beside, in one piece, and then
+; in its place in one step, with what its person gave it, a key or a size, where it
+; leads to this app already. An update writes none but one that leads nowhere. A
 ; removal takes one away once and does not look either: here it is taken until
 ; it is gone, where it leads to this app. Each is tried for ten seconds.
 ;
@@ -17,6 +19,15 @@
 ; open as it was removed has WebView2 end a moment after it, and hold the
 ; folder until then.
 Var Tries
+Var NoShortcuts
+
+; Tauri's step takes a shortcut for one of an older app by the name of that one's program,
+; which the registry has, and writes none where its person wanted none.
+!macro TakesTheShortcuts
+  DeleteRegValue SHCTX "${UNINSTKEY}" "MainBinaryName"
+  StrCpy $NoShortcuts $NoShortcutMode
+  StrCpy $NoShortcutMode 1
+!macroend
 
 !macro ShortcutStands path
   !insertmacro IsShortcutTarget "${path}" "$INSTDIR\${MAINBINARYNAME}.exe"
@@ -43,19 +54,35 @@ Var Tries
   System::Free $4
   ${IUnknown::Release} $1 ""
   ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
-  ${For} $Tries 1 40
-    Push "${path}"
-    ${IPersistFile::Save} $1 '(s,1).r2'
-    ${If} $2 = 0
-      ${Break}
-    ${EndIf}
-    Sleep 250
-  ${Next}
+  Push "${path}.next"
+  ${IPersistFile::Save} $1 '(s,1).r2'
   ${IUnknown::Release} $1 ""
   ${IUnknown::Release} $0 ""
+  ${If} $2 = 0
+    !insertmacro OnTheDisk "${path}.next"
+    !insertmacro Moves "${path}.next" "${path}"
+  ${EndIf}
+  Delete "${path}.next"
+!macroend
+
+; In an update: one that is there, can be opened, and leads nowhere.
+!macro ShortcutIsMended path
+  Delete "${path}.next"
+  ${If} ${FileExists} "${path}"
+    !insertmacro Opens "${path}" 0x80000000
+    ${If} $0 P<> -1
+      System::Call 'kernel32::CloseHandle(p r0)'
+      !insertmacro IsShortcutTarget "${path}" ""
+      Pop $ShortcutTargetMatches
+      ${If} $ShortcutTargetMatches = 1
+        !insertmacro ShortcutStands "${path}"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
 !macroend
 
 !macro ShortcutGoes path
+  Delete "${path}.next"
   ${For} $Tries 1 40
     ${IfNot} ${FileExists} "${path}"
       ${Break}
@@ -93,8 +120,10 @@ Var Tries
 !macro NSIS_HOOK_POSTINSTALL
   SetOverwrite on
   !insertmacro IsInItsPlace
-  ${If} $UpdateMode <> 1
-  ${AndIf} $NoShortcutMode <> 1
+  ${If} $UpdateMode = 1
+    !insertmacro ShortcutIsMended "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+    !insertmacro ShortcutIsMended "$DESKTOP\${PRODUCTNAME}.lnk"
+  ${ElseIf} $NoShortcuts <> 1
     !insertmacro ShortcutStands "$SMPROGRAMS\${PRODUCTNAME}.lnk"
     ${If} $PassiveMode = 1
     ${OrIf} ${Silent}
