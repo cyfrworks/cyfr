@@ -30,7 +30,7 @@ const named = (program = "The program") => program;
 const THE_CREW: Way = ["Open Your Aqua", { page: "settings", section: "aqua" }];
 const PROGRAMS: Way = ["Open Programs", { page: "settings", section: "programs" }];
 
-const SET_UP: Way = ["Set up your Aqua", { page: "settings", section: "aqua" }];
+const SET_UP: Way = ["Set up your Aqua", { page: "settings", section: "aqua", sets: true }];
 
 const UNANSWERED: Record<Unanswered, Told> = {
   nobody: { says: () => "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.", way: SET_UP },

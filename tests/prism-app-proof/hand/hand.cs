@@ -11,6 +11,8 @@
 //                  it is and what it is called
 //   ["locked"]     whether Windows says that the session is locked
 //   ["locks"]      locks it, as the key for it does
+//   ["writes", TEXT]
+//                  types TEXT, wherever it goes
 //   ["picture", FILE]
 //                  has a picture of the screen in FILE
 //   ["unheld"]     of each page's process of the app's, what does not hold it
@@ -74,6 +76,16 @@ static class Hand
     static HashSet<int> Programs(string name) =>
         name == "*" ? [.. Process.GetProcesses().Where(it => it.ProcessName != "prism").Select(it => it.Id)] : [.. Process.GetProcessesByName(name).Select(it => it.Id)];
 
+    /// Every window there is. Where one goes as they are looked through, they are looked through again.
+    static AutomationElementCollection Windows()
+    {
+        while (true)
+        {
+            try { return AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition); }
+            catch (Exception why) when (why is ElementNotAvailableException or COMException) { Thread.Sleep(20); }
+        }
+    }
+
     /// Everything of `name` that is showing, each before what it holds.
     static List<Thing> Things(string name)
     {
@@ -81,23 +93,25 @@ static class Hand
         var asks = new CacheRequest { TreeScope = TreeScope.Subtree, TreeFilter = Automation.ControlViewCondition, AutomationElementMode = AutomationElementMode.None };
         foreach (var property in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.LocalizedControlTypeProperty, AutomationElement.BoundingRectangleProperty, AutomationElement.IsOffscreenProperty, AutomationElement.IsPasswordProperty, ValuePattern.ValueProperty })
             asks.Add(property);
-        void Looks(AutomationElement at)
+        void Looks(AutomationElement at, string within)
         {
+            var role = RoleOf(at);
+            // What stands in a window's bar of menus is a menu, closed or open.
+            if (within is "menu bar" && role is "menu item") role = "menu";
             var box = at.Cached.BoundingRectangle;
             if (!box.IsEmpty && box.Width > 0 && box.Height > 0 && !at.Cached.IsOffscreen)
             {
-                var role = RoleOf(at);
                 found.Add(new(role, Said(at, role), (int)(box.X + box.Width / 2), (int)(box.Y + box.Height / 2), (int)box.Width, (int)box.Height));
             }
-            foreach (AutomationElement child in at.CachedChildren) Looks(child);
+            foreach (AutomationElement child in at.CachedChildren) Looks(child, role);
         }
         var programs = Programs(name);
-        foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
+        foreach (AutomationElement window in Windows())
         {
             for (var again = true; again;)
             {
                 again = false;
-                try { if (programs.Contains(window.Current.ProcessId)) Looks(window.GetUpdatedCache(asks)); }
+                try { if (programs.Contains(window.Current.ProcessId)) Looks(window.GetUpdatedCache(asks), ""); }
                 catch (Exception why) when (why is ElementNotAvailableException or COMException) { }
                 // What Windows' own reader comes to where the window changed as it was read.
                 catch (IndexOutOfRangeException) { again = true; Thread.Sleep(20); }
@@ -169,7 +183,7 @@ static class Hand
         {
             var parts = name.Split('+');
             byte key = parts[^1] switch { "Return" => 0x0D, "Escape" => 0x1B, "Tab" => 0x09, "F4" => 0x73, var one => (byte)VkKeyScanW(one[0]) };
-            Key(key, parts.Contains("alt") ? [0x12] : []);
+            Key(key, parts.Contains("alt") ? [0x12] : parts.Contains("win") ? [0x5B] : []);
         }
     }
 
@@ -190,7 +204,7 @@ static class Hand
         Until(what, () => Things(name).Find(it => it.Role == role && it.Text == called));
         var its = new AndCondition(new PropertyCondition(AutomationElement.NameProperty, called), new PropertyCondition(AutomationElement.ControlTypeProperty, Roles.First(it => it.Value == role).Key));
         var programs = Programs(name);
-        foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
+        foreach (AutomationElement window in Windows())
         {
             if (!programs.Contains(window.Current.ProcessId) || window.FindFirst(TreeScope.Descendants, its) is not { } found) continue;
             ((InvokePattern)found.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
@@ -403,9 +417,10 @@ static class Hand
                 for (var n = 0; n < 20; n++) { mouse_event(0x800, 0, 0, -120, 0); Thread.Sleep(20); }
                 break;
             case "keys": Keys(rest); break;
+            case "writes": Writes(rest[0]); break;
             // As the taskbar does, whose own menu no hand finds by its name.
             case "closes":
-                foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
+                foreach (AutomationElement window in Windows())
                     if (Programs(rest[0]).Contains(window.Current.ProcessId) && window.Current.Name != "" && window.TryGetCurrentPattern(WindowPattern.Pattern, out var its))
                         ((WindowPattern)its).Close();
                 break;
@@ -435,7 +450,7 @@ static class Hand
             object answer;
             try { answer = new { did = Does(asked[0], asked[1..]) }; }
             // What Windows refuses is said as well, and it goes on.
-            catch (Exception why) when (why is Never or ExternalException or InvalidOperationException) { answer = new { never = why.Message }; }
+            catch (Exception why) when (why is Never or ExternalException or InvalidOperationException or ElementNotAvailableException) { answer = new { never = why.Message }; }
             Console.WriteLine(JsonSerializer.Serialize(answer));
         }
     }

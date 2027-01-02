@@ -11,6 +11,7 @@ import { type TestContext, test } from "node:test";
 import { fixtureId, idAt } from "../../test/fixture-names.ts";
 
 import { type Home, isBrowsed, portTransport } from "../src/bridge.ts";
+import { first } from "../src/first.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { forgetsCanvases, threadView } from "../src/thread-view.ts";
@@ -786,6 +787,82 @@ test("whoever was given a key that goes to a service has their Aqua use it in on
   // A key that goes to no service is none that one press uses: they are told where one for a model is set up, and whoever shares one is asked for none.
   const elsewhere = await first(["models.studio.test"]);
   assert.deepEqual([elsewhere.says(), elsewhere.acts()], ["@bob shares a key with you. If it’s for a model, set it up under Your Aqua.", ["Set up your Aqua"]]);
+});
+
+test("with a program ready and nobody as their Aqua, Today says what is left to do, and leads to the second step with the keyboard in its form", async () => {
+  const program = { program: "claude-code", command: "cyfr-claude-code claude", way: "brain", revision: 1, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: [], ended: [] };
+  for (const runs of [true, false]) {
+    const at = await opened(1200, {
+      "thread.list": { threads: { threads: [] } },
+      "athanor.get": { athanor: { ...reads("athanor.get", {})?.athanor, administrator: runs } },
+      "vault.list": { entries: { entries: [], more: false } },
+      "share.list": { shares: { yours: [], offered: [], more: false } },
+      ...crewOf(),
+      "program.list": { programs: { programs: [program] } },
+      "program.status": { status: { program: "claude-code", revision: 1, installs: false, updates: true, is: "available", account: { is: "signed_in" } } },
+      "program.models": { models: { program: "claude-code", revision: 1, models: [{ model: "opus", name: "Opus" }], default: "opus" } },
+    });
+    await at.turns();
+    const first = at.body.classed("first")[0] as Page;
+    const says = first.tagged("p").map(({ textContent }) => textContent).filter(Boolean);
+    // Nothing is to be connected any more, and nobody is to be asked for a key: adding the first of the crew is what is left.
+    assert.equal(says.at(-1), "Add your first crew member, and your Aqua can reply.", `${runs}`);
+    assert.deepEqual(first.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent).filter((key) => key !== "Message"), ["Set up your Aqua"], `${runs}`);
+    await at.press("Set up your Aqua");
+    await at.turns();
+    await at.turns();
+    const adds = at.body.tagged("details").find((fold) => fold.tagged("summary")[0]?.textContent === "Add a crew member") as Page;
+    assert.deepEqual([at.heading(), adds.getAttribute("open") !== null || (adds as Page & { open?: boolean }).open === true, document.activeElement === (adds.tagged("input")[0] as unknown)], ["Your Aqua", true, true], `${runs}`);
+  }
+});
+
+test("how an Aqua is set up is read again by itself where a read of it failed, sooner and a few times, and the page says what is so once it reads", async () => {
+  page();
+  // The home refuses the first reads, as one that is slow to begin may, and answers from then on.
+  let refused = 3;
+  const kernel = new FakeKernel({
+    "athanor.get": reads("athanor.get", {}),
+    "crew.list": () => (refused-- > 0 ? refusal("unavailable", "Not now.", "unavailable") : { crew: { aqua: { text: "You are Aqua.", tools: [], revision: 1, shipped: true }, members: [] } }),
+    "vault.list": { entries: { entries: [], more: false } },
+    "share.list": { shares: { yours: [], offered: [], more: false } },
+    "program.list": { programs: { programs: [] } },
+  });
+  // What is to run in a while, by how long, and how much of it was called off.
+  const waits: [ms: number, run: () => void][] = [];
+  let calledOff = 0;
+  const people = new People(kernel.as, (ms, run) => (waits.push([ms, run]), () => void calledOff++));
+  await people.know();
+  const made = first({ kernel: kernel.as, people, go() {}, called: "Home", writes: async () => undefined } as unknown as Ground);
+  const says = () => (made.element as unknown as Page).tagged("p").map(({ textContent }) => textContent).filter(Boolean).at(-1);
+  const turns = async () => {
+    for (let turn = 0; turn < 12; turn++) await settle();
+  };
+  made.shown(true);
+  await turns();
+  const UNREAD = "How your Aqua is set up couldn’t be read.";
+  assert.deepEqual([says(), waits.map(([ms]) => ms)], [UNREAD, [2_000]]);
+  // Each pause is longer than the one before, and nothing else reads meanwhile.
+  for (const ms of [10_000, 60_000]) {
+    waits.at(-1)?.[1]();
+    await turns();
+    assert.deepEqual([says(), waits.at(-1)?.[0], kernel.asked("crew.list").length], [UNREAD, ms, waits.length]);
+  }
+  // It reads: the page says what is so, and nothing is to be read again.
+  waits.at(-1)?.[1]();
+  await turns();
+  assert.deepEqual([says(), waits.length], ["Connect a program you have a plan for, or an API key, so your Aqua can reply.", 3]);
+  // A read that fails later is read again as soon as the first was.
+  refused = 1;
+  made.again();
+  await turns();
+  assert.deepEqual([says(), waits.at(-1)?.[0]], [UNREAD, 2_000]);
+  // Nothing is read for a page that is shown no more: what was to come is called off.
+  const before = [calledOff, kernel.asked("crew.list").length];
+  made.shown(false);
+  assert.equal(calledOff, (before[0] as number) + 1);
+  waits.at(-1)?.[1]();
+  await turns();
+  assert.equal(kernel.asked("crew.list").length, before[1]);
 });
 
 test("a key that the home does not take for their Aqua says why, to whoever runs the CYFR as to a guest, and is there to press again", async () => {

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::Duration;
 
 use prism_host::assets::DESK_CACHE_BYTES;
@@ -433,27 +433,19 @@ impl Shell {
     /// and did not send holds it back once, and says so before them. A desktop that
     /// ends their session waits for nobody.
     pub(crate) fn quits(&self, by: By) -> bool {
-        let goes_on = !prism_platform::session_ends();
-        let mut is_kept = false;
-        let is_asked = self.pressed(by, |homes, now| {
-            is_kept = goes_on && homes.is_unsent();
-            let acts = if is_kept {
-                homes.quits(now)
-            } else {
-                Vec::new()
+        self.pressed(by, |homes, now| {
+            let acts = match prism_platform::session_ends() {
+                true => homes.session_ends(now),
+                false => homes.quits(now),
             };
             let ends = acts.iter().any(|it| matches!(it, Act::Quit { .. }));
-            (is_kept && !ends, acts)
-        });
-        if !is_kept {
-            self.quit(0);
-        }
-        is_asked
+            (!ends, acts)
+        })
     }
 
     /// The program ends: its person quit, or was told why there is no window.
     pub fn quit(&self, code: i32) {
-        // Whatever the system says from now on meets no decision.
+        // The host is not asked about every end, and nothing is signed after any.
         self.with(Homes::signs_no_more);
         notice::ends();
         #[cfg(target_os = "linux")]
@@ -494,8 +486,10 @@ impl Shell {
     /// does this too.
     fn carry_all(&self) {
         while !held(&self.acts).is_empty() {
-            let Ok(_carrying) = self.carrying.try_lock() else {
-                return;
+            let _carrying = match self.carrying.try_lock() {
+                Ok(carrying) => carrying,
+                Err(TryLockError::Poisoned(carrying)) => carrying.into_inner(),
+                Err(TryLockError::WouldBlock) => return,
             };
             while let Some(next) = { held(&self.acts).pop_front() } {
                 match next {

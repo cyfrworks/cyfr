@@ -53,6 +53,7 @@ export const SAYS = {
   use: "Use a credential",
   request: "Send a request",
   store: "Store this credential",
+  unanswered: "Your computer got no answer from you, so nothing was signed.",
   stored: "Stored",
   notDone: "That wasn’t done",
   // What a home says that did not do in time what was asked of it.
