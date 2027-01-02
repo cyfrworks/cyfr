@@ -117,4 +117,4 @@ await proof(async (keep) => {
 
   assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation|WebSocket|ERR_/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
-}, 90_000);
+});
