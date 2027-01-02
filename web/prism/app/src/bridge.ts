@@ -8,7 +8,7 @@
 // one channel (`host/tauri.ts`). The messages are the same on both.
 
 import { isByLink } from "../../shared/src/address.ts";
-import { DRAFT_BYTES, type Handed, type Home, PAGES, type Page, type Rejection, type ToApp, type ToHost } from "../../shared/src/port.ts";
+import { DRAFT_BYTES, type FromHost, type Home, PAGES, type Page, type Rejection, type ToApp, type ToHost } from "../../shared/src/port.ts";
 
 /** Whether a browser has a way to the home at `origin`: not to one under the name that only its private link leads to. */
 export const isBrowsed = (origin: string): boolean => origin !== "" && !isByLink(origin);
@@ -35,7 +35,7 @@ export function portTransport(port: Pick<MessagePort, "postMessage" | "start"> &
 /** What the bridge tells of the home, and whom it hands the rest to. */
 export interface Bridged {
   /** The home as it changes. The first message says whether its host has a bar of its own, and may carry a draft, and the page its person was on, with the thread they had open, or the entry they signed to publish from there. A later one says the page `thread` with a thread where the host leads them there, as by a press on a notice. Any may carry a call that is handed back, once, or say that what its person signed for, or did on a page of the kernel's, is done (`signed`): what was read before may be of before that. Where that added a program for this application, it says which (`program`). A new session or activation sets `restarted`. */
-  home(home: Home, more: { bar?: boolean; draft?: string; page?: Page; thread?: string; led?: true; entry?: string; signed?: true; program?: string; refused?: Handed; restarted: boolean }): void;
+  home(home: Home, more: Omit<Extract<FromHost, { t: "home" }>, "t" | "home" | "bar"> & { bar?: boolean; restarted: boolean }): void;
   /** One message of this epoch's, or of the host's own: a kernel hears it. */
   heard(message: ToApp | { t: "sys_state"; open: boolean; waiting: number }): void;
   closed(refusal: Rejection): void;
