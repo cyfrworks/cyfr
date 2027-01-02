@@ -134,18 +134,11 @@ if (config.action === "setup") {
     keys: [{ provider: "openai", url: config.provider, entry: attached.entry }],
   });
   assert.equal(created.created?.program, program);
-  // What nobody chose of their Aqua is left out, and stays so.
-  const look = async () => (await session.call("crew.inspect", { name: "aqua" })).crew.crew;
-  const { revision, release, text, tools } = await look();
-  const { set } = await session.call("crew.set", {
-    name: "aqua",
-    seen: revision,
-    ...(text === undefined ? { release: release.revision } : { text }),
-    ...(tools === undefined ? {} : { tools }),
-    brain: { program: { name: program } },
-  });
-  const now = await look();
-  assert.deepEqual([now.revision, now.brain], [set?.revision, { program: { name: program } }]);
+  // The first of their crew is their Aqua, and thinks with the program.
+  const brain = { program: { name: program } };
+  await session.adds({ name: "keyed", title: "Keyed", brain });
+  const { crew } = await session.call("crew.list", {});
+  assert.deepEqual([crew.aqua.is, crew.members.map((it) => it.brain)], ["keyed", [brain]]);
   const { sent } = await session.call("message.send", { body: "Check the provider attachment." });
   const body = await session.first("thread.events", { thread: sent.thread }, ({ message }) =>
     message?.author.aqua ? message.body : undefined);

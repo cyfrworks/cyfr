@@ -248,6 +248,8 @@ async fn what_is_asked_on_a_page_reaches_no_chat_and_what_is_asked_in_one_does()
     let card = chat.is_shown().await;
     let about = format!("{PRIVATE}/list.md");
     assert!(card.body.contains(&about), "{card:?}");
+    // It says that her Aqua asks, and not what she calls that one.
+    assert!(card.body.contains("Asked by: Your Aqua\n"), "{card:?}");
     chat.denies(&card);
     let mut told = [chat.is_shown().await.body, chat.is_shown().await.body];
     told.sort();

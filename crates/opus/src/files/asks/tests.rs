@@ -64,14 +64,15 @@ impl Home {
         self.does(turn, named, args).await.unwrap()
     }
 
-    /// How many cards there are, and what the last of them shows beside who
-    /// asks.
+    /// How many cards there are, and what the last of them shows beside who asks and
+    /// whom a yes for good counts for.
     async fn last_card(&self) -> (usize, String, Vec<(String, String)>) {
         let mut cards = self.cards().await;
         let count = cards.len();
         let last = cards.pop().expect("somebody was asked");
         let facts = last.facts.into_iter().skip(1);
         let facts = facts.map(|fact| (fact.label, fact.value));
+        let facts = facts.filter(|(label, _)| label != "Always allow counts for");
         (count, last.title, facts.collect())
     }
 }

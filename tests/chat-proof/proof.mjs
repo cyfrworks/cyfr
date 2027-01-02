@@ -170,6 +170,7 @@ await proof(async (ctx) => {
   }
   hosts.set("api.openai.com", model);
   await alice.stores({ name: "OpenAI", fields: { value: token() }, destination: destination(["api.openai.com"]) });
+  await alice.adds();
   const bots = [];
   const scripts = await script(ctx);
   for (const platform of ["telegram", "slack", "discord", "whatsapp"]) bots.push(await exercise(ctx, platform));

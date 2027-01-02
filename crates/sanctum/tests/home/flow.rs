@@ -474,6 +474,34 @@ async fn a_chat_is_told_who_reads_what_was_begun_from_it() {
     }
 }
 
+/// A card of what is said aloud holds as much of it as there is room for: what always
+/// allowing that counts for it says itself, and no room is kept for more.
+#[tokio::test]
+async fn what_is_said_aloud_has_all_the_room_there_is_on_its_card() {
+    let (home, caller, own, [bea, _, _]) = studio().await;
+    let (sanctum, me) = (&home.sanctum, person_of(&caller));
+    sits(sanctum, thread(1), &[me, bea]).await;
+    let said = says(me, &[own], WORDS);
+    let wider = clears(sanctum, (thread(1), me), &said).await;
+    let wider = wider.unwrap().unwrap();
+    // Beside who asks, where, who reads it, what it is based on and what always
+    // allowing it covers.
+    for (number, pieces) in [(1, 27), (2, 28)] {
+        let line = Line {
+            facts: Fact::whole("Message", &"x".repeat(512 * pieces)),
+            ..asks(&said, number, wider.clone())
+        };
+        let checked = home.checks(line).await;
+        if pieces == 28 {
+            assert_eq!(refused(checked), "line_not_shown");
+            continue;
+        }
+        let card = home.card(&caller, asked_card(checked)).await;
+        assert_eq!(card.facts.len(), 32);
+        assert_eq!(card.facts[31].label, "Always allow covers");
+    }
+}
+
 /// What always allowing it covers is said whole, on its card and in the list of
 /// what was allowed, however many threads it draws on and whatever they are
 /// called: when it ends stands first, and those there is no room for are counted.
@@ -505,6 +533,8 @@ async fn an_answer_for_good_is_said_whole_whatever_it_draws_on() {
     answer(home.says(&caller, card, "allow_always").await);
     let stands = home.stands(&caller).await;
     assert_eq!(stands[0]["about"].as_str(), Some(&*always));
+    // There the Aqua alone speaks.
+    assert_eq!(stands[0]["caller"], "Your Aqua");
     assert!(always.starts_with("Anything your Aqua says in this thread until someone joins it: "));
     let (_, from) = always.split_once(". Based on: ").unwrap();
     let from: Vec<_> = from.strip_suffix('.').unwrap().split("; ").collect();

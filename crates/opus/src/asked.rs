@@ -298,12 +298,14 @@ async fn set(home: &Home) -> serde_json::Value {
     set.await.unwrap()
 }
 
-/// What the last card shows beside who asks and what a yes for good is for.
+/// What the last card shows beside who asks, what a yes for good is for and whom that
+/// counts for.
 async fn shown(home: &Home) -> Vec<(String, String)> {
     let facts = home.cards().await.pop().unwrap().facts.into_iter();
     let facts = facts.map(|it| (it.label, it.value));
+    let beside = ["Asked by", "Always allow covers", "Always allow counts for"];
     facts
-        .filter(|(label, _)| !["Asked by", "Always allow covers"].contains(&label.as_str()))
+        .filter(|(label, _)| !beside.contains(&label.as_str()))
         .collect()
 }
 
