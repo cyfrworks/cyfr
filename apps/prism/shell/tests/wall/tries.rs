@@ -597,7 +597,11 @@ fn each_press_counts(app: &AppHandle) {
         app,
         MAIN,
         "const named = globalThis.named = document.createElement('button');
-         named.onclick = () => __TAURI_INTERNALS__.invoke('bridge_post').catch(() => {});
+         globalThis.made = [];
+         const tells = (what) => globalThis.made.push(what + ' ' + Math.round(performance.now()));
+         for (const it of ['keydown', 'keypress', 'keyup', 'focus', 'blur'])
+             addEventListener(it, (e) => tells(it + (e.target === named ? '*' : '')), true);
+         named.onclick = () => { tells('click'); __TAURI_INTERNALS__.invoke('bridge_post').then(() => tells('asked'), (why) => tells('refused ' + why)); };
          document.body.append(named);",
     );
     let before = on_screen(id());
@@ -608,8 +612,10 @@ fn each_press_counts(app: &AppHandle) {
         if !comes(|| !since(&before).is_empty()) {
             let main = app.get_webview_window(MAIN).expect("it is open");
             eprintln!("NOTE {after}: heard {:?}, has the focus {:?}, at the button {:?}, window {:?}, front {}", heard(app, MAIN), asks(app, MAIN, "document.hasFocus()"), asks(app, MAIN, "document.activeElement === named"), main.is_focused(), hand(&["front"]).trim_end());
+            eprintln!("NOTE the page made {:?}", asks(app, MAIN, "globalThis.made"));
             hand(&["key", "enter"]);
             let did = comes(|| !since(&before).is_empty());
+            eprintln!("NOTE then it made {:?}", asks(app, MAIN, "globalThis.made"));
             eprintln!("NOTE after one key more: {did}, heard {:?}", heard(app, MAIN));
             panic!("it did not come: {after}");
         }
