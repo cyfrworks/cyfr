@@ -267,6 +267,10 @@ pub fn main() {
         run(*tries);
     }
     make_hand();
+    if std::env::var_os("HANDONLY").is_some() {
+        println!("{HAND}");
+        exit(0);
+    }
     let this = std::env::current_exe().expect("this program");
     let first = Command::new(&this).env(TRY, FIRST).spawn();
     let ended = ends(first.expect("it starts"), FIRST_COMES + COMES);
@@ -1672,6 +1676,9 @@ fn here_without_the_page(app: &AppHandle) {
 /// again, and CYFR hears so while the thread of its windows is at something else.
 #[cfg(windows)]
 fn goes_for_another_alone(app: &AppHandle) {
+    if let Ok(rounds) = std::env::var("FIRST") {
+        return first_presses(app, rounds.parse().expect("how often"));
+    }
     open(app, MAIN);
     open(app, SYSTEM);
     asks_in_front(app);
@@ -2259,4 +2266,36 @@ fn hand(does: &[&str]) -> String {
     let said = String::from_utf8_lossy(&done.stderr);
     assert!(done.status.success(), "{does:?}: {said}");
     String::from_utf8_lossy(&done.stdout).into_owned()
+}
+
+/// The first press of a screen reader's in a window that was just made, again and again.
+#[cfg(windows)]
+fn first_presses(app: &AppHandle, rounds: usize) {
+    open(app, MAIN);
+    press(app, MAIN);
+    sleep(NEVER / 4);
+    let (mut ok, mut lost) = (0, 0);
+    for nth in 1..=rounds {
+        open(app, SYSTEM);
+        let asking = app.get_webview_window(SYSTEM).expect("it is open");
+        comes(|| asking.is_focused().unwrap_or(false));
+        sleep(NEVER / 2);
+        press(app, SYSTEM);
+        comes(|| heard(app, SYSTEM) == r#"["pointerdown"]"#);
+        says(app, SYSTEM, "for (const it of ['mousedown', 'mouseup', 'click', 'focus', 'blur']) addEventListener(it, () => heard.push(it + Math.round(performance.now())), true);
+             const key = document.createElement('button'); key.textContent = 'Allow once'; document.body.replaceChildren(key); heard.push('there' + Math.round(performance.now()))");
+        let acts = || Command::new(HAND).args(["acts", &id().to_string(), "Allow once"]).output().expect("it was made");
+        let did = acts();
+        if comes_within(NEVER * 2, || heard(app, SYSTEM).contains("click")) {
+            ok += 1;
+        } else {
+            lost += 1;
+            let first = heard(app, SYSTEM);
+            let again = acts().status.success();
+            sleep(NEVER);
+            println!("== LOST {nth}: {} {}; its page heard {first}; pressed once more ({again}): {}", did.status.success(), String::from_utf8_lossy(&did.stderr).trim_end(), heard(app, SYSTEM));
+        }
+        close(app, SYSTEM);
+    }
+    println!("== {ok} came, {lost} lost");
 }

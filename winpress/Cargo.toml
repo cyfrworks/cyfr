@@ -1,0 +1,10 @@
+[package]
+name = "winpress"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+wry = { version = "=0.58.3", default-features = false, features = ["os-webview"] }
+tao = { version = "=0.38.0", default-features = false, features = ["rwh_06"] }
+
+[workspace]
