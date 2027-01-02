@@ -251,6 +251,11 @@ async function slice() {
   await desk.sees(SAYS.use);
   await desk.picture("a-card");
   said("a message begins a turn, whose card stands on the system surface");
+  if (desk.icons) {
+    const icons = await desk.icons();
+    assert.ok(icons.length === 2 && !icons.includes("none"), `each of the app's two windows hands on its picture: ${icons.join(", ")}`);
+    said(`each of its windows hands the desktop the app's picture: ${icons.join(", ")}`);
+  }
   const isShown = await allowsByNoHand(SAYS.use);
   await desk.sees("You said: Hello there");
   await desk.picture("the-run-goes-on");

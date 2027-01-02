@@ -35,7 +35,7 @@ const OPEN: &str = "Open CYFR";
 #[cfg(not(target_os = "macos"))]
 const QUIT: &str = "Quit CYFR";
 
-/// The picture, without the dot and with it. It is drawn by `icons/tray/draw.mjs`,
+/// The picture, without the dot and with it. It is drawn by `icons/draw.mjs`,
 /// for a Linux panel as large as one on a fine screen has it.
 #[cfg(windows)]
 const PICTURES: [Image<'static>; 2] = [
