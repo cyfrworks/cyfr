@@ -788,6 +788,33 @@ test("whoever was given a key that goes to a service has their Aqua use it in on
   assert.deepEqual([elsewhere.says(), elsewhere.acts()], ["@bob shares a key with you. If it’s for a model, set it up under Your Aqua.", ["Set up your Aqua"]]);
 });
 
+test("with a program ready and nobody as their Aqua, Today says what is left to do, and leads to the second step with the keyboard in its form", async () => {
+  const program = { program: "claude-code", command: "cyfr-claude-code claude", way: "brain", revision: 1, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: [], ended: [] };
+  for (const runs of [true, false]) {
+    const at = await opened(1200, {
+      "thread.list": { threads: { threads: [] } },
+      "athanor.get": { athanor: { ...reads("athanor.get", {})?.athanor, administrator: runs } },
+      "vault.list": { entries: { entries: [], more: false } },
+      "share.list": { shares: { yours: [], offered: [], more: false } },
+      ...crewOf(),
+      "program.list": { programs: { programs: [program] } },
+      "program.status": { status: { program: "claude-code", revision: 1, installs: false, updates: true, is: "available", account: { is: "signed_in" } } },
+      "program.models": { models: { program: "claude-code", revision: 1, models: [{ model: "opus", name: "Opus" }], default: "opus" } },
+    });
+    await at.turns();
+    const first = at.body.classed("first")[0] as Page;
+    const says = first.tagged("p").map(({ textContent }) => textContent).filter(Boolean);
+    // Nothing is to be connected any more, and nobody is to be asked for a key: adding the first of the crew is what is left.
+    assert.equal(says.at(-1), "Add your first crew member, and your Aqua can reply.", `${runs}`);
+    assert.deepEqual(first.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent).filter((key) => key !== "Message"), ["Set up your Aqua"], `${runs}`);
+    await at.press("Set up your Aqua");
+    await at.turns();
+    await at.turns();
+    const adds = at.body.tagged("details").find((fold) => fold.tagged("summary")[0]?.textContent === "Add a crew member") as Page;
+    assert.deepEqual([at.heading(), adds.getAttribute("open") !== null || (adds as Page & { open?: boolean }).open === true, document.activeElement === (adds.tagged("input")[0] as unknown)], ["Your Aqua", true, true], `${runs}`);
+  }
+});
+
 test("a key that the home does not take for their Aqua says why, to whoever runs the CYFR as to a guest, and is there to press again", async () => {
   const key = { entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key", state: "live", hosts: ["api.openai.com"], default: true, disclosable: false };
   for (const runs of [true, false]) {

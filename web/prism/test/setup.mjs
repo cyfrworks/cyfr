@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { click, proof, says, until } from "./browser.mjs";
 import { ENGINE, engine } from "./engines.mjs";
-import { APP, CARD, FORM, person } from "./person.mjs";
+import { APP, CARD, FORM, person, say } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 const pictures = process.argv[2];
@@ -185,7 +185,8 @@ await proof(async (keep) => {
 
   // ── used ───────────────────────────────────────────────────
   await page.key("Enter");
-  await sees("that it is used", (now) => now?.asks === "Your Aqua uses Claude Code.");
+  // Who has the role by that press is said by name.
+  await sees("that it is used", (now) => now?.asks === "Claude Code is your Aqua from your next message.");
   await page.waitFor(APP, "the keyboard at what took its place", () => document.activeElement.textContent === "Ask Aqua");
   await page.key("Escape");
   await sees("the page", (now) => now === undefined);
@@ -316,6 +317,93 @@ await proof(async (keep) => {
     await press("button", "Open Your Aqua");
     const crewed = await crewIs("the crew", (now) => now.rows.length === 1 && now.ready === "Ready");
     assert.deepEqual(crewed.rows.map(({ title, pills, uses }) => [title, pills, uses]), [["OpenAI", ["Aqua", "Shared with you"], "OpenAI · gpt-5.2"]]);
+    // The line one writes into names who answers from that press on, with nothing loaded anew.
+    await press(".thread-link", "Today");
+    await page.waitFor(APP, "the line that names who answers", () => document.querySelector(".composer textarea")?.placeholder === "Say something to OpenAI");
     step("in a place that was made this moment, a key that is shared is used in one press: the entry that is not there yet is waited for, and nothing is said to have failed");
   }
-}, 120_000);
+
+  // ── a program ready, and nobody as the Aqua ────────────────
+  {
+    // Whoever pressed "Not now" at the end of a program's set-up stands so: what is left is adding the first of the crew.
+    const READY = { is: "available", version: "2.1.358", account: { is: "signed_in", plan: "Max" } };
+    const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), bare: true, unused: true, programs: [{ program: "claude-code", command: "cyfr-claude-code claude", ...READY }] }));
+    await page.resize(1280, 900);
+    await page.goto(`${home.origin}/login`);
+    await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
+    await page.call(KERNEL, click, "button", "Sign in");
+    await person(page, KERNEL).sign();
+    await page.waitFor(APP, "what Today says is left", () => [...document.querySelectorAll(".first p")].some((one) => one.textContent === "Add your first crew member, and your Aqua can reply."));
+    assert.equal(await page.call(APP, () => [...document.querySelectorAll(".first p")].some((one) => /Connect a program/.test(one.textContent))), false, "nothing is said of connecting");
+    await page.call(APP, () => [...document.querySelectorAll(".walkthrough-box button")].find((one) => one.textContent === "Skip")?.click());
+    for (const [width, height] of [[1280, 900], [390, 844]]) {
+      await page.resize(width, height);
+      await page.call(APP, () => document.querySelector(".thread-link").click());
+      await page.waitFor(APP, "today's thread", () => [...document.querySelectorAll(".first button")].some((one) => one.textContent === "Set up your Aqua" && one.checkVisibility()));
+      await press(".first button", "Set up your Aqua");
+      // The second step is in view, title and form and the key that adds, with the keyboard in the name, which is the program's.
+      await page.waitFor(APP, "the keyboard in the second step's form", () => document.activeElement?.closest("#aqua-crew") && document.activeElement.closest("label")?.querySelector("span")?.textContent === "Name");
+      assert.deepEqual(await page.call(APP, () => {
+        const inView = (one) => {
+          const { left, right, top, bottom } = one.getBoundingClientRect();
+          const at = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+          return top >= 0 && bottom <= innerHeight && (at === one || one.contains(at));
+        };
+        const step = document.getElementById("aqua-crew");
+        return [document.activeElement.value, step.dataset.stands, inView(step.querySelector("h2")), inView(document.activeElement), inView(step.querySelector("button.send"))];
+      }), ["Claude Code", "now", true, true, true], `${width} by ${height}`);
+    }
+    step("with a program ready and nobody as the Aqua, Today says what is left to do, and leads to the second step with its form in view and the keyboard in it");
+  }
+
+  // ── the role goes elsewhere: in a program's window, and as another window of theirs sees it ──
+  {
+    const READY = { is: "available", version: "2.1.358", account: { is: "signed_in", plan: "Max" } };
+    // Tom Hagen is the Aqua. Luca uses OpenAI Codex, with a model of their own.
+    const members = [{ name: "tom", title: "Tom Hagen", brain: { program: { name: "claude-code" } } }, { name: "luca", title: "Luca", brain: { program: { name: "openai-codex", model: "gpt-5.2" } } }];
+    const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), bare: true, programs: [{ program: "claude-code", command: "cyfr-claude-code claude", ...READY }, { program: "openai-codex", command: "cyfr-codex codex", ...READY }], members }));
+    const asks = (at) => at.call(APP, () => document.querySelector(".composer textarea")?.placeholder);
+    const comes = async (at) => {
+      await at.resize(1280, 900);
+      await at.goto(`${home.origin}/login`);
+      await at.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
+      await at.call(KERNEL, click, "button", "Sign in");
+      await person(at, KERNEL).sign();
+      await at.waitFor(APP, "the line that names who answers", () => document.querySelector(".composer textarea")?.placeholder === "Say something to Tom Hagen");
+      await at.call(APP, () => [...document.querySelectorAll(".walkthrough-box button")].find((one) => one.textContent === "Skip")?.click());
+    };
+    // Another window of theirs, as a phone beside a desk, stands at Today.
+    const other = keep(await engine());
+    await comes(other);
+    await comes(page);
+    // At the desk: Programs, OpenAI Codex, its sign-in once more, and then what the window asks.
+    await press(".rail button", "Settings");
+    await page.waitFor(APP, "the settings", () => [...document.querySelectorAll(".sections button")].some((made) => made.textContent === "Programs"));
+    await press(".sections button", "Programs");
+    await page.waitFor(APP, "the programs", () => [...document.querySelectorAll("#programs-list .row strong")].some((one) => one.textContent === "OpenAI Codex"));
+    await page.call(APP, () => [...[...document.querySelectorAll("#programs-list .row")].find((row) => row.querySelector("strong")?.textContent === "OpenAI Codex").querySelectorAll("button")].find((one) => one.textContent === "Settings").click());
+    await page.waitFor(APP, "the way to sign in again", () => [...document.querySelectorAll("#programs-list button")].some((one) => one.textContent === "Sign in again" && one.checkVisibility()));
+    await page.call(APP, () => [...document.querySelectorAll("#programs-list button")].find((one) => one.textContent === "Sign in again" && one.checkVisibility()).click());
+    await sees("its sign-in, with the keyboard", (now) => now?.title === "Sign in to OpenAI Codex" && now.isTyping);
+    await page.type("the-code");
+    await page.key("Enter");
+    await sees("what the window asks", (now) => now?.asks === "Use OpenAI Codex for your Aqua?");
+    const sets = () => home.heard.map((text) => JSON.parse(text)).filter(({ t, op }) => t === "call" && op === "crew.set").length;
+    const before = sets();
+    await press("dialog.window button", "Use it");
+    // Luca uses that program, with a model of their own: Luca is made the Aqua as they are, it is said who it is, and nobody is added beside them.
+    await sees("who is the Aqua by that press", (now) => now?.asks === "Luca is your Aqua from your next message.");
+    assert.equal(sets(), before, "nobody was added");
+    await page.key("Escape");
+    await sees("the page", (now) => now === undefined);
+    // No page of the Aqua was opened, and the thread names who answers all the same.
+    await press(".thread-link", "Today");
+    await page.waitFor(APP, "the line that names Luca", () => document.querySelector(".composer textarea")?.placeholder === "Say something to Luca");
+    // The other window heard nothing of that press, and takes Tom Hagen for the Aqua still. An answer by Luca as the Aqua has it read the crew.
+    assert.equal(await asks(other), "Say something to Tom Hagen");
+    await other.call(APP, say, "Who is there?");
+    await other.waitFor(APP, "the line that names Luca in the other window", () => document.querySelector(".composer textarea")?.placeholder === "Say something to Luca");
+    assert.deepEqual(await other.call(APP, () => [...document.querySelectorAll(".said > li.theirs")].map((line) => line.getAttribute("data-by"))), ["Luca"]);
+    step("a program's window makes whoever uses it the Aqua as they are and says who it is, and another window of theirs names them once they answer");
+  }
+}, 180_000);
