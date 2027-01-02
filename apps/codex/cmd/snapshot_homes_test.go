@@ -120,12 +120,12 @@ func TestARestoreBringsBackTheFoldersProgramsKeep(t *testing.T) {
 	keptFile(t, volume, "since/written", "after the backup")
 
 	// A person is told so before they answer.
-	askedOf(t, true, strings.NewReader("no\n"))
+	askWith(t, true, strings.NewReader("no\n"))
 	out, err := r.restore(false)
 	if before, _, asked := strings.Cut(out, "  Type "); err == nil || !asked || !strings.Contains(before, "\nEach program is signed in as it was when the backup was made, also one that was signed out since.\n") {
 		t.Errorf("the question does not say that programs' sign-ins come back (%v):\n%s", err, out)
 	}
-	askedOf(t, false, strings.NewReader(""))
+	askWith(t, false, strings.NewReader(""))
 
 	out, err = r.restore(false)
 	if err != nil {

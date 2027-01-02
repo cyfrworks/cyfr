@@ -28,6 +28,7 @@
 # there is none, 1 when there is, 64 on usage.
 
 import json
+import os
 import pathlib
 import posixpath
 import re
@@ -246,7 +247,7 @@ def main(argv):
     if not (programs_only or from_image or len(argv) == 1 and not argv[0].startswith("-")):
         print("usage: test_seams.py REL | --image IMAGE | --image-programs KIND IMAGE", file=sys.stderr)
         return 64
-    with tempfile.TemporaryDirectory(prefix="cyfr-test-seams.") as scratch:
+    with tempfile.TemporaryDirectory(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-test-seams.") as scratch:
         words = doubles_words()
         if programs_only:
             found = image_programs(argv[1], argv[2], words)

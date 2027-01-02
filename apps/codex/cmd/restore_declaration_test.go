@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/repotest"
 )
 
@@ -42,8 +43,8 @@ func TestADeclarationIsReadAsTheVectorsHaveIt(t *testing.T) {
 	if len(f.Outputs.Accepted) == 0 || len(f.Outputs.Refused) == 0 {
 		t.Fatal("restore_barrier.json has no accepted or no refused outputs")
 	}
-	if f.BarredExit != exitRefused {
-		t.Errorf("a barred home ends with %d, and the vectors have %d", exitRefused, f.BarredExit)
+	if f.BarredExit != access.ExitRefused {
+		t.Errorf("a barred home ends with %d, and the vectors have %d", access.ExitRefused, f.BarredExit)
 	}
 	for _, c := range []struct{ what, got, want string }{
 		{"the bar", restoreBarrier, f.Name},

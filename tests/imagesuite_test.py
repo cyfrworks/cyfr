@@ -1085,8 +1085,8 @@ class Redaction(unittest.TestCase):
         self.assertIn("normal log line 2", out)
         self.assertIn("down stdout normal diagnostic", err)
         self.assertIn("down stderr normal detail", err)
-        self.assertIn("<REDACTED>", out)
-        self.assertIn("<REDACTED>", err)
+        self.assertIn(imagesuite.MARKER, out)
+        self.assertIn(imagesuite.MARKER, err)
 
         helper_diag = imagesuite.redact_diagnostics(
             f"helper failed cleanly\nhttp://localhost:4000/setup#{setup_token}\n"
@@ -1101,6 +1101,13 @@ class Redaction(unittest.TestCase):
         self.assertIn("helper failed cleanly", helper_diag)
         self.assertIn('"status": "ok", "count": 42', helper_diag)
         self.assertIn("kept context line", helper_diag)
+
+    def test_it_prints_what_the_proofs_print(self):
+        """The cases that the proofs' own redaction is held to (tests/browser/lib-test.mjs)."""
+        with open(os.path.join(imagesuite.ROOT, "tests/lib/redaction.json"), encoding="utf-8") as file:
+            for case in json.load(file)["cases"]:
+                with self.subTest(case["why"]):
+                    self.assertEqual(imagesuite.redact_diagnostics(case["text"], case["secrets"]), case["printed"])
 
 
 if __name__ == "__main__":

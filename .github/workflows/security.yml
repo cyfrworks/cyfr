@@ -5,7 +5,7 @@ name: Security
 
 on:
   pull_request:
-    paths:
+    paths: &paths
       - 'apps/**'
       - 'contracts/**'
       - 'crates/**'
@@ -18,29 +18,14 @@ on:
       - 'trivy-secret.yaml'
       - 'Dockerfile*'
       - 'docker-compose.yml'
+      - 'Caddyfile'
       - '.github/actions/**'
-      - '.github/workflows/security.yml'
+      - '.github/workflows/**'
       - '.trivyignore.yaml'
       - 'seed/entries/**'
   push:
     branches: [main]
-    paths:
-      - 'apps/**'
-      - 'contracts/**'
-      - 'crates/**'
-      - 'enterprise/**'
-      - 'scripts/**'
-      - 'tests/**'
-      - 'web/**'
-      - '.env.example'
-      - '.env.*.example'
-      - 'trivy-secret.yaml'
-      - 'Dockerfile*'
-      - 'docker-compose.yml'
-      - '.github/actions/**'
-      - '.github/workflows/security.yml'
-      - '.trivyignore.yaml'
-      - 'seed/entries/**'
+    paths: *paths
   schedule:
     # Weekly on Monday at 08:00 UTC
     - cron: '0 8 * * 1'
@@ -177,24 +162,27 @@ jobs:
           trivyignores: .trivyignore.yaml
 
   npm-audit:
-    name: npm Audit (shipped tincture lockfiles)
+    name: npm Audit (what ships and what builds it)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Audit every shipped lockfile
-        # A build of the seed's tinctures installs from their lockfiles. A HIGH
-        # or CRITICAL advisory in a runtime dependency fails. A shipped
-        # version is never edited: a finding is fixed in a new tincture
-        # version. Finding no lockfile fails too, so a moved tree is not
-        # read as a clean one.
+      - name: Audit every lockfile but a tincture's
+        # A HIGH or CRITICAL advisory in a runtime dependency fails. Two
+        # lockfiles ship what they pin, in the pages and in Locus's driver of
+        # Claude Code, and one that is not there fails too, so a moved tree is
+        # not read as a clean one. The bundle of the pages has no lockfile in
+        # the image, so no scan of the image sees what is in it. A tincture of
+        # the seed is in no image, and its version is never edited.
         run: |
-          mapfile -t locks < <(find seed/entries -name package-lock.json -not -path '*/node_modules/*' | sort)
-          if [ "${#locks[@]}" -eq 0 ]; then
-            echo "no package-lock.json under seed/entries" >&2
-            exit 1
-          fi
+          mapfile -t locks < <(git ls-files '*package-lock.json' ':!seed/entries')
+          for shipped in web/prism apps/locus/keeper/cmd/cyfr-claude-code/sdk; do
+            if [[ " ${locks[*]} " != *" $shipped/package-lock.json "* ]]; then
+              echo "no $shipped/package-lock.json" >&2
+              exit 1
+            fi
+          done
           status=0
           for lock in "${locks[@]}"; do
             dir=$(dirname "$lock")

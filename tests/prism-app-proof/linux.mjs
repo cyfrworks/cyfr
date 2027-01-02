@@ -21,7 +21,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 import { OPEN_MS, theirs } from "../../web/prism/test/browser.mjs";
-import { GITHUB, IMAGE, keeping, run, stack } from "../slice-proof/stack.mjs";
+import { GITHUB, image as partImage, keeping, run, stack } from "../slice-proof/stack.mjs";
 import { hears, shown } from "./notices.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import * as screens from "./screens.mjs";
@@ -104,12 +104,12 @@ export async function begin({ accounts, packages, pictures, keeps, screen, alone
       "--origin", `https://${accounts}`, "--directory", `https://${accounts}`, "--pages", "/pages", "--tls", "/tls/tls.crt", "/tls/tls.key"]);
     await work?.joins(pages, accounts);
     // GitHub, as far as the app asks it for a newer release.
-    releases.folder = await mkdtemp(join(tmpdir(), "cyfr-releases-"));
+    releases.folder = await mkdtemp(join(tmpdir(), `${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-releases-`));
     await chmod(releases.folder, 0o755);
     const github = `${home.name}-github`;
     releases.asked = () => text(run("docker", ["logs", github]));
     await run("docker", ["run", "--detach", "--name", github, ...home.beside, ...GITHUB.flatMap((name) => ["--network-alias", name]), ...laid(join(HERE, "releases.mjs"), "/releases.mjs"), ...laid(releases.folder, "/releases"),
-      IMAGE, "node", "/releases.mjs", "/tls", "/releases"]);
+      partImage(), "node", "/releases.mjs", "/tls", "/releases"]);
     desk = await desktop({ home, work, system, image, packages, pictures, screen, releases });
     /** The account service, which is out of reach for a while. */
     const service = {
@@ -139,7 +139,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
   // machine's switch for sleep and its terminals are laid over, so that nothing
   // asked in there is asked of this machine: it finds a switch that says that
   // it can sleep, and is a file.
-  const over = await mkdtemp(join(tmpdir(), "cyfr-desk-"));
+  const over = await mkdtemp(join(tmpdir(), `${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-desk-`));
   await writeFile(join(over, "sleeps"), "freeze mem\n");
   await run("docker", ["run", "--detach", "--name", name, "--user", "root", ...home.beside, "--memory", "4g", "--pids-limit", 2000, "--shm-size", "1g",
     "--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN", "--security-opt", "apparmor=unconfined", "--security-opt", "seccomp=unconfined",

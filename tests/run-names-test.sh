@@ -167,6 +167,34 @@ for name in "cyfr-proof-4242-boot-x" "cyfr-${seed:0:9}-4242-x" "cyfr-${seed}x-42
   if [[ $name =~ $RUN_NAMES_PATTERN ]]; then fail "the pattern matches $name"; fi
 done
 
+begin 'what somebody named after a commit or an hour is no run'"'"'s, and the seed and the pid of a run are told'
+commit=$(git -C "$S/repo" rev-parse HEAD)
+run_names_made cyfr-aaaaaaaaaa-4242-compose-proof "$S/repo" || fail 'a name made from a prefix is not known'
+[ "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}" = 'aaaaaaaaaa 4242' ] || fail "it was told as ${BASH_REMATCH[*]}"
+for name in "cyfr-${commit:0:10}-2226-review" "cyfr-${commit:0:10}-53598-notes.md" cyfr-2026122512-1-backup cyfr-1234567890-4242-x cyfr-notes-4242-x; do
+  if run_names_made "$name" "$S/repo"; then fail "$name is taken for what a run made"; fi
+done
+if run_names_made cyfr-aaaaaaaaaa-4242-x "$S/outside" 2>/dev/null; then fail 'a name is taken for a run'"'"'s where no repository can say that it is no commit'; fi
+
+begin 'what a program that knows no prefix left is known by its whole name, and what a person named is theirs'
+for name in arca-3123475-2 arca-b-1443575 arca-replica-3123475-0 cyfrd-2767466-3 cyfrd-kills-2767466-11 opus-home-3123475-4 opus-home-3123475-4.told \
+  cyfr-runner-3123475-1 cyfr-seed-3123475-second-fixed cyfr-seed-3123475-1.0.0-kept cyfr-opus-3123475-only-first go-build1002845377 hostd.1003409326 \
+  hostd-test4240312540 cyfr-cmd-test-home-987654321 cyfr-locus-build-1443575399 TestPacks3274239642 TestZZ17Orders__link_off3274239642 \
+  cyfr-stage.handoff.Ab12Cd cyfr-stage.save.xYzabc cyfr-stage.nightly.0WBNg5 cyfr-evidence.install-screen.Kl56Mn cyfr-github-check.Ab12Cd \
+  contain.19ZKNC contain-registry.GAPaz1 .com.google.Chrome.0WBNg5 com.google.Chrome.chrome_chrome_url_fetcher_.1CDRbo; do
+  run_names_left "$name" || fail "$name is not known for what a run left"
+done
+# The folders the crew and its person keep there, and names somebody may give.
+for name in aqua-real audit design for-the-user names native release review-2220 reviews signin train walk24 \
+  cyfr-notes-2026-12-25 cyfr-notes-20261225 cyfr-backup-2026 cyfr-pr-2220-diff cyfr-dump.sqlite3 cyfr-notes.markdown cyfr-notes.README \
+  TestPlan-2026 TestPlan2026 TestPlan20261225 TestPlan2026122512 TestPlan202612251230 arca-2220-2 arca-51112-2 arca-261225-1 arca-20261225-1 \
+  arca-3123475-2-kept my-arca-3123475-2 cyfrd-notes-3123475 cyfr-seed-2026-12-25 opus-home-2026 opus-home-3123475-4.md \
+  go-build2026 go-build-notes hostd.2026 hostd.conf cyfr-cmd-test-home-2026 cyfr-stage.save.README cyfr-stage.save.Backup cyfr-stage.save.sqlite \
+  cyfr-stage.save.backup1 cyfr-stage.notes.Ab12Cd contain.sqlite contain.README contain.Ab12Cd.kept com.google.Chrome.backup cyfr-written.Ab12Cd \
+  tmp.Ab12Cd heavy-check.log cyfr; do
+  if run_names_left "$name" || [[ $name =~ $RUN_NAMES_PATTERN ]]; then fail "$name may be a person's, and is taken for what a run left"; fi
+done
+
 begin 'a free port lies in 20000-29999 and binds'
 [ "$RUN_NAMES_PORT_FIRST" = 20000 ] && [ "$RUN_NAMES_PORT_LAST" = 29999 ] ||
   fail "the range is $RUN_NAMES_PORT_FIRST-$RUN_NAMES_PORT_LAST"
@@ -175,6 +203,15 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
   [[ $port =~ ^[0-9]+$ ]] && [ "$port" -ge 20000 ] && [ "$port" -le 29999 ] || fail "port $port is outside 20000-29999"
   bindable "$port" || fail "port $port does not bind"
 done
+
+begin 'a port is looked for on the address that is named'
+python3 -I -c 'import socket, sys, time
+s = socket.socket(); s.bind(("127.0.0.2", int(sys.argv[1]))); s.listen(); print("held", flush=True); time.sleep(60)' "$port" >"$S/elsewhere" & elsewhere=$!
+echo "$elsewhere" >"$S/elsewhere.pid"
+for _ in $(seq 50); do [ -s "$S/elsewhere" ] && break; sleep 0.1; done
+[ "$(RUN_NAMES_PORT_FIRST=$port RUN_NAMES_PORT_LAST=$port; run_names_free_port)" = "$port" ] || fail "a port held on 127.0.0.2 is not free on 127.0.0.1"
+if (RUN_NAMES_PORT_FIRST=$port RUN_NAMES_PORT_LAST=$port; run_names_free_port 127.0.0.2) 2>/dev/null; then fail 'a port held on 127.0.0.2 is free there'; fi
+kill "$elsewhere"
 
 # Two neighbouring ports this test can hold, both free now.
 first=

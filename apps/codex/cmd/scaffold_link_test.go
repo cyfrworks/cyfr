@@ -92,7 +92,7 @@ func TestUpdateRefusesAFolderLinkedOutsideBeforeTheStop(t *testing.T) {
 	s.lose("wit")
 	outside := outsideWit(t)
 	real := witRelease(t)
-	fetchScaffold = func(v string) (scaffoldRelease, error) {
+	fetchScaffold = func(_ context.Context, v string) (scaffoldRelease, error) {
 		s.scaffold++
 		return checkedScaffold{fakeScaffold{s, v}, real}, nil
 	}

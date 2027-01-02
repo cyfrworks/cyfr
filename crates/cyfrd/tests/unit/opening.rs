@@ -480,6 +480,41 @@ fn an_old_file_is_told_of_in_the_words_that_are_pinned() {
     assert!(stop.to_string().contains(&says("behind")), "{stop}");
 }
 
+/// A home that is not whole is told of in the words by which `cyfr restore`
+/// goes over it or leaves it.
+#[test]
+fn a_restore_is_told_what_a_home_is_in_the_words_that_are_pinned() {
+    let vectors = prima::testkit::vectors("restore_barrier");
+    let migration = || ("sanctum".to_owned(), "0042".to_owned());
+    for case in vectors.cases("homes") {
+        let stop: Stop = match text(&case["error"]) {
+            "corrupt" => OpenError::Failed(arca::StoreError::Corrupt {
+                statement: "integrity_check",
+            })
+            .into(),
+            "internal" => OpenError::Failed(arca::StoreError::Internal).into(),
+            "absent" => OpenError::Absent.into(),
+            "exposed" => OpenError::Exposed.into(),
+            "denied" => OpenError::Denied.into(),
+            "unknown_migration" => {
+                let (domain, name) = migration();
+                OpenError::UnknownMigration { domain, name }.into()
+            }
+            "changed_migration" => {
+                let (domain, name) = migration();
+                OpenError::ChangedMigration { domain, name }.into()
+            }
+            "description" => match Description::read("/srv/cyfr/home/home.json") {
+                Err(stop) => stop,
+                Ok(_) => panic!("there is a description on this machine"),
+            },
+            other => panic!("nothing here is {other}"),
+        };
+        assert_eq!(json!(stop.code()), case["code"], "{}", case["why"]);
+        assert_eq!(stop.to_string(), text(&case["says"]), "{}", case["why"]);
+    }
+}
+
 #[test]
 fn whoever_starts_it_is_told_whether_to_again() {
     let vectors = own_vectors("host_control");

@@ -10,56 +10,24 @@ import (
 	"fmt"
 	"os/exec"
 	"runtime"
-	"syscall"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/cyfr/codex/internal/access"
 )
 
-// createNewProcessGroup keeps a console's ^C, which reaches this cyfr,
-// from reaching the child.
-const createNewProcessGroup = 0x00000200
-
-var ntResumeProcess = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumeProcess")
-
-// runWithin runs cmd to its end, or for at most within: a Job Object holds
-// it and all it starts, created suspended and resumed only inside the job
-// so nothing it starts escapes, and closed with this cyfr however it ends.
-// At the bound the whole job is ended. A run the bound ended answers
-// errOverran, never its own status.
+// runWithin runs cmd to its end, or for at most within, in a job of its own
+// (access.StartInJob). At the bound the whole job is ended. A run the bound
+// ended answers errOverran, never its own status.
 func runWithin(within time.Duration, cmd *exec.Cmd) error {
-	job, err := windows.CreateJobObject(nil, nil)
+	cmd.WaitDelay = boundGrace
+	job, err := access.StartInJob(cmd)
 	if err != nil {
 		return err
 	}
 	defer windows.CloseHandle(job)
-	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{
-		BasicLimitInformation: windows.JOBOBJECT_BASIC_LIMIT_INFORMATION{LimitFlags: windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE},
-	}
-	// The call takes info's address as a number, which would go stale if the
-	// stack that held info moved.
-	var pin runtime.Pinner
-	defer pin.Unpin()
-	pin.Pin(&info)
-	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
-		return err
-	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewProcessGroup | windows.CREATE_SUSPENDED}
-	cmd.WaitDelay = boundGrace
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	if err := joinAndResume(job, cmd.Process.Pid); err != nil {
-		// A join that failed leaves the process suspended and outside the
-		// job, which ending the job does not reach: it is ended itself,
-		// by the handle its start gave, before it is waited for. Suspended
-		// until now, it started nothing.
-		_ = cmd.Process.Kill()
-		_ = windows.TerminateJobObject(job, 1)
-		_ = cmd.Wait()
-		return err
-	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	bound := time.NewTimer(within)
@@ -111,20 +79,4 @@ func activeProcesses(job windows.Handle) (uint32, error) {
 	pin.Pin(&info)
 	err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil)
 	return info.ActiveProcesses, err
-}
-
-// joinAndResume assigns the suspended process pid to job, then resumes it.
-func joinAndResume(job windows.Handle, pid int) error {
-	h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|windows.PROCESS_SUSPEND_RESUME|windows.SYNCHRONIZE, false, uint32(pid))
-	if err != nil {
-		return err
-	}
-	defer windows.CloseHandle(h)
-	if err := windows.AssignProcessToJobObject(job, h); err != nil {
-		return err
-	}
-	if status, _, _ := ntResumeProcess.Call(uintptr(h)); status != 0 {
-		return fmt.Errorf("resume the process: NTSTATUS 0x%x", status)
-	}
-	return nil
 }

@@ -269,7 +269,7 @@ func (k keptEntries) add(h *tar.Header) error {
 	if !inside {
 		return homesFault{"holds an entry outside of them", h.Name}
 	}
-	if len(strings.TrimSuffix(h.Name, "/")) > keptNameMax {
+	if len(strings.TrimSuffix(h.Name, "/")) > keptNameMax || len(h.Linkname) > keptNameMax {
 		return homesFault{"holds a path too long to be written back", h.Name}
 	}
 	for at := path.Dir(name); at != "."; at = path.Dir(at) {
@@ -280,8 +280,8 @@ func (k keptEntries) add(h *tar.Header) error {
 	switch h.Typeflag {
 	case tar.TypeReg, tar.TypeDir, tar.TypeSymlink, tar.TypeFifo:
 	case tar.TypeLink:
-		target, _ := keptName(h.Linkname)
-		if kind, there := k.kinds[k.hash(target)]; !there || kind == tar.TypeDir {
+		target, inside := keptName(h.Linkname)
+		if kind, there := k.kinds[k.hash(target)]; !inside || !there || kind == tar.TypeDir {
 			return homesFault{"holds a second name of a file that is not in it", h.Name}
 		}
 	default:

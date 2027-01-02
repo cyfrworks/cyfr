@@ -21,11 +21,20 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+)
+
+const (
+	// Each is how often a node looks for what other nodes ask of it.
+	Each = 5 * time.Second
+	// AnsweredWithin is how long whoever asked another node something waits for its
+	// answer: three times as long as that takes to look.
+	AnsweredWithin = 3 * Each
 )
 
 // Body is what a letter says, which has what one of the kind has, and nothing

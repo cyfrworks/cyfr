@@ -59,7 +59,7 @@ if [ -z "$settle" ]; then
 fi
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-name=cyfr-hosting-bench-$$
+name=${PROOF_RUN_PREFIX:-}cyfr-hosting-bench-$$
 # What is given, as copies that the homes' users may read: what a build
 # writes is often its own user's alone.
 given=$(mktemp -d "${TMPDIR:-/tmp}/$name.XXXXXX")

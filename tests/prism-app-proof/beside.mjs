@@ -104,7 +104,7 @@ function hands([command, ...args]) {
  */
 export async function begin(system, { accounts, packages, pictures, keeps }) {
   if (!process.env.CI) throw new Error("this proof changes the computer it runs on: it begins on a machine that is thrown away");
-  const scratch = await mkdtemp(join(tmpdir(), "cyfr-desk-"));
+  const scratch = await mkdtemp(join(tmpdir(), `${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-desk-`));
   const relay = {
     handed: [],
     /** The page that the app has its person sign on next, with what it asks there, and the link that answers it. */

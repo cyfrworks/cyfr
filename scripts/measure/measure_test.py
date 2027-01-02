@@ -262,6 +262,8 @@ class GitHub(unittest.TestCase):
         try:
             import yaml
         except ImportError:
+            if os.environ.get("CI"):
+                raise
             self.skipTest("PyYAML is not installed")
         named = 0
         for name in ("fast-product", "kernel-fortress", "suites", "full", "tryout"):

@@ -27,6 +27,7 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
+	"github.com/cyfr/codex/internal/prompt"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -169,15 +170,8 @@ var machine = machineSeams{
 	// one rule, its manual's "sudo -v" sentence. A password any command
 	// would ask is asked here first, after the sentence.
 	passwordless: func() bool { return exec.Command("sudo", "-n", "-v").Run() == nil },
-	terminal: func() bool {
-		f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-		if err != nil {
-			return false
-		}
-		f.Close()
-		return true
-	},
-	remote: func() bool { return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" },
+	terminal:     ownTerminal,
+	remote:       func() bool { return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" },
 	appArmor: func() bool {
 		raw, err := os.ReadFile("/sys/module/apparmor/parameters/enabled")
 		return err == nil && strings.TrimSpace(string(raw)) == "Y"
@@ -221,9 +215,14 @@ const rootPath = "/usr/sbin:/usr/bin:/sbin:/bin"
 
 // asRoot is the one sudo that runs commands, joined by &&, as root: sudo
 // is the person's own, found as every sudo cyfr runs is, by their PATH; it
-// runs /bin/sh by its path, whose first act fixes PATH to rootPath.
+// runs /bin/sh by its path, whose first act fixes PATH to rootPath. Where nothing
+// may be asked sudo fails rather than ask: the login it had may have ended by now.
 func asRoot(commands []string) *exec.Cmd {
-	return exec.Command("sudo", "/bin/sh", "-c", "PATH="+rootPath+"; export PATH; "+strings.Join(commands, " && "))
+	args := []string{"/bin/sh", "-c", "PATH=" + rootPath + "; export PATH; " + strings.Join(commands, " && ")}
+	if prompt.IsForbidden(flagNoInteractive) {
+		args = append([]string{"-n"}, args...)
+	}
+	return exec.Command("sudo", args...)
 }
 
 // dockerGroup is the group that reaches Docker.
@@ -294,7 +293,8 @@ func (p passwordRefused) Error() string {
 // sentence before its prompt says whose, naming Ubuntu only where it is
 // Ubuntu 26.04, and sudo asks on this terminal before any command runs
 // (passwordRefused). With no terminal for sudo to ask at, nothing is
-// announced and the step refuses at once. The caller forgets sudo's
+// announced and the step refuses at once, and so it does where nothing may be
+// asked (prompt.IsForbidden). The caller forgets sudo's
 // login (machine.forget).
 func unlockSudo(out io.Writer, again string) error {
 	return sudoLogin(out, again, false)
@@ -312,11 +312,13 @@ const rootStepStop = "Ctrl-C at its prompt stops here, and nothing is changed."
 // interruptedStep(interrupted, again), exit 130; the caller runs the
 // commands and forgets sudo's login.
 func rootStep(ctx context.Context, out io.Writer, about string, commands []string, again, interrupted string) error {
-	fmt.Fprintln(out, about)
+	at, done := askedAt(out, true)
+	defer done()
+	fmt.Fprintln(at, about)
 	for _, c := range commands {
-		fmt.Fprintf(out, "  %s\n", c)
+		fmt.Fprintf(at, "  %s\n", c)
 	}
-	if err := sudoLogin(out, again, true); err != nil {
+	if err := sudoLogin(at, again, true); err != nil {
 		if ctx.Err() != nil {
 			return interruptedStep(interrupted, again)
 		}
@@ -338,6 +340,9 @@ func sudoLogin(out io.Writer, again string, stoppable bool) error {
 	if machine.passwordless() {
 		return nil
 	}
+	if prompt.IsForbidden(flagNoInteractive) {
+		return fmt.Errorf("sudo needs your password, and --no-interactive or CYFR_NO_INTERACTIVE lets nothing be asked, so nothing was changed. Run `%s` without it", again)
+	}
 	if !machine.terminal() {
 		return sudoNeedsATerminal(again)
 	}
@@ -349,6 +354,7 @@ func sudoLogin(out io.Writer, again string, stoppable bool) error {
 	if stoppable {
 		fmt.Fprintln(out, rootStepStop)
 	}
+	flush(out)
 	if machine.authenticate() != nil {
 		return passwordRefused{again}
 	}
@@ -521,7 +527,7 @@ func prepareMachine(ctx context.Context, again continuation, out, errOut io.Writ
 	if loginIsMissing(ctx) {
 		return true, fmt.Errorf("%s. Then run `%s` again", loginAgain, commandSaid(again.said))
 	}
-	if !askTerminal() {
+	if !personAt(out) {
 		return false, dockerNeeded(ctx, again.typed())
 	}
 	if system := machine.system(); system == "darwin" || system == "windows" {
@@ -651,8 +657,7 @@ var dockerPoll = 2 * time.Second
 func awaitDockerDesktop(ctx context.Context, system string, out io.Writer) (bool, error) {
 	app, bin := dockerDesktop(system)
 	if _, err := os.Stat(app); err != nil {
-		fmt.Fprintln(out, "CYFR needs Docker Desktop on this machine.")
-		answer, err := ask(ctx, bufio.NewReader(askInput), out, "Open Docker's installer page? (yes/no)", "yes")
+		answer, err := ask(ctx, bufio.NewReader(askInput), out, "CYFR needs Docker Desktop on this machine.\nOpen Docker's installer page? (yes/no)", "yes")
 		if err != nil {
 			return false, interruption{errQuestionInterrupted}
 		}
@@ -905,7 +910,7 @@ func continueWithGroup(ctx context.Context, c continuation, account string, out,
 		return true, fmt.Errorf("%s. %s", why, again)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, errOut
-	if askTerminal() {
+	if personAtTerminal() {
 		its := func() bool { return true }
 		takesCtrlC.Store(&its)
 		defer takesCtrlC.CompareAndSwap(&its, nil)

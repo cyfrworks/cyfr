@@ -249,7 +249,7 @@ func TestReceiptsAndJournalsArePersistedRedacted(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			fmt.Fprintf(f, "CYFR_TRUSTED_PROXY_CIDRS=%s\n", secret)
+			fmt.Fprintf(f, "CYFR_TRUSTED_PROXY_HOPS=%s\n", secret)
 			f.Close()
 		case strings.HasPrefix(point, "journal:"):
 			data, _ := os.ReadFile(filepath.Join(h.dir, stateDir, journalFile))

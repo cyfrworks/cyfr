@@ -102,8 +102,8 @@ const (
 
 // fetchVerifiedScaffold is the release's scaffold verified against its
 // signed checksums.txt (scaffold.Fetch).
-func fetchVerifiedScaffold(version string) (scaffoldRelease, error) {
-	r, err := scaffold.Fetch(version)
+func fetchVerifiedScaffold(ctx context.Context, version string) (scaffoldRelease, error) {
+	r, err := scaffold.Fetch(ctx, version)
 	if err != nil {
 		return nil, err
 	}
@@ -114,8 +114,6 @@ func fetchVerifiedScaffold(version string) (scaffoldRelease, error) {
 // runs, for each of which its manifest carries a digest, normalized as Docker
 // normalizes a reference.
 var managedRepositories = []string{release.RepoCyfr, release.RepoCyfrLocus, release.RepoCaddy, release.RepoTailscale}
-
-var manifestDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // stackLacks names what of the bundled stack a compose file's services
 // lack: each of requiredServices, and a service, under any name, whose image
@@ -155,9 +153,8 @@ func (u *updater) interrupted() error {
 // (updateProgram), which hands the rest over to the program it installs,
 // then, in a directory that holds a compose file, the home step
 // (runHomeUpdate). The compose file is the mark of a home, the one
-// `cyfr down` reads (access.HasComposeFile): the stack is started from it,
-// whether the first run (`cyfr up`) wrote it or a source checkout holds it. The program
-// a handover starts is told the release it must be (o.continueAs) and
+// `cyfr down` reads (access.HasComposeFile): the stack is started from it. The
+// program a handover starts is told the release it must be (o.continueAs) and
 // skips the program step.
 func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) error {
 	if ctx == nil {
@@ -342,11 +339,6 @@ func (u *updater) plan() error {
 	if err := u.fetchManifest(); err != nil {
 		return err
 	}
-	for _, repo := range managedRepositories {
-		if digest, _ := u.manifest.Digest(repo); !manifestDigest.MatchString(digest) {
-			return fmt.Errorf("The signed manifest of release %s could not be verified (no sha256 digest for %s); %s", u.version, repo, u.unchanged(nothingWasChanged))
-		}
-	}
 	var err error
 	u.compose, err = planCompose(u.manifest, u.version, u.unchanged(nothingWasChanged))
 	if err != nil {
@@ -377,8 +369,8 @@ func (u *updater) changes() bool {
 // (refuseUnasked), read through and shown nowhere: nil where it asks nothing,
 // or a person is there. Without --yes a plan that cannot be made refuses too;
 // with it, the update says that itself.
-func unasked(ctx context.Context, o updateOptions, v string) error {
-	if personAtTerminal() || !release.IsVersion(v) {
+func unasked(ctx context.Context, out io.Writer, o updateOptions, v string) error {
+	if personAt(out) || !release.IsVersion(v) {
 		return nil
 	}
 	if holds, err := enterCYFR(); err != nil || !holds {
@@ -425,7 +417,7 @@ func goesOn(ctx context.Context, out io.Writer, target string, emptied bool) err
 // person's own file.
 func (u *updater) refuseUnasked(yes bool, edits string) error {
 	switch {
-	case personAtTerminal() || yes && edits == "":
+	case personAt(u.out) || yes && edits == "":
 		return nil
 	case edits != "":
 		is, it := "is not the one", "it"
@@ -460,7 +452,7 @@ func (u *updater) neverStarted() error {
 // stand.
 func (u *updater) startOnRelease(yes bool) error {
 	on, off := u.devicesTurn()
-	if on || !yes && !personAtTerminal() {
+	if on || !yes && !personAt(u.out) {
 		if done, err := u.offer(yes); done || err != nil {
 			return err
 		}
@@ -866,10 +858,12 @@ func (u *updater) offer(yes bool) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	fmt.Fprint(u.out, text)
+	at, done := askedAt(u.out, personAt(u.out) && !(yes && edits == ""))
+	defer done()
+	fmt.Fprint(at, text)
 	question := "Update your CYFR? (yes/no)"
 	if edits != "" {
-		fmt.Fprint(u.out, edits)
+		fmt.Fprint(at, edits)
 		question = fmt.Sprintf("Replace %s with release %s's and update your CYFR? (yes/no)", strings.Join(u.edited, " and "), u.version)
 	}
 	if err := u.refuseUnasked(yes, edits); err != nil {
@@ -880,7 +874,7 @@ func (u *updater) offer(yes bool) (bool, error) {
 	}
 	// The question ends with an interrupt as the steps before the stop do,
 	// and exits as an interrupted question does.
-	a, err := ask(u.ctx, bufio.NewReader(askInput), u.out, question, "no")
+	a, err := ask(u.ctx, bufio.NewReader(askInput), at, question, "no")
 	if err != nil {
 		return true, interruption{u.interrupted()}
 	}
@@ -922,7 +916,7 @@ func (u *updater) fileEdits() (string, error) {
 		}
 		return said, nil
 	}
-	left, err := fetchScaffold(u.leaving)
+	left, err := fetchScaffold(u.ctx, u.leaving)
 	if err != nil {
 		return "", fmt.Errorf("cyfr update could not download the files of release %s, which show what you changed in docker-compose.yml (%v); %s", u.leaving, err, u.unchanged(nothingWasStopped))
 	}
@@ -1895,7 +1889,7 @@ func (u *updater) fetchScaffold() error {
 	r := u.scaffold
 	if r == nil {
 		var err error
-		r, err = fetchScaffold(u.version)
+		r, err = fetchScaffold(u.ctx, u.version)
 		if err != nil {
 			return fmt.Errorf("The release's files could not be downloaded (%v); CYFR was not stopped, and %s", err, u.composeAsRead())
 		}
@@ -2134,7 +2128,7 @@ func (u *updater) planEnvEdits(from string, text []byte) error {
 	shipped := u.left
 	if from != u.leaving || shipped == nil {
 		var err error
-		if shipped, err = fetchScaffold(from); err != nil {
+		if shipped, err = fetchScaffold(u.ctx, from); err != nil {
 			return fmt.Errorf("cyfr update could not download the files of release %s, which say what its .env.example set (%v)", from, err)
 		}
 	}
@@ -2954,16 +2948,6 @@ func writeNewFile(path string, data []byte) error {
 	return errors.Join(writeAll(f, data), f.Sync(), f.Close())
 }
 
-// copyFile copies the regular file src to the new file dst, 0600.
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	return copyTo(in, dst)
-}
-
 // copyTo copies in into dst, a new file of mode 0600, synced.
 func copyTo(in io.Reader, dst string) error {
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -3342,14 +3326,15 @@ func (u *updater) composeAsRead() string {
 // on: the new release may have migrated the database, so old code never
 // starts over it. The snapshot restores the old release.
 func (u *updater) stopAfterSwitch(reason error) error {
+	ended := partEnded(u.ctx, u.engine, reason)
 	ctx, cancel := u.detached(stopTimeout)
 	defer cancel()
 	message := fmt.Sprintf("Release %s did not start (%v); CYFR is left stopped.", u.version, reason)
 	if err := u.stopFailedStart(ctx); err != nil {
 		message = fmt.Sprintf("Release %s did not start (%v), and %v; stop it with 'cyfr down'.", u.version, reason, err)
-	} else if fatal := bootFatal(ctx, u.engine, u.head); fatal != "" {
-		// A stop keeps the container, so its log is still there to read.
-		message += "\n" + fatal
+	}
+	if ended != "" {
+		message += "\n" + ended
 	}
 	return fmt.Errorf("%s\nThe backup of release %s is %s. Restore it with:\n  %s", message, u.oldRelease, u.snapshot, u.restoreInstructions())
 }
@@ -3408,7 +3393,7 @@ func (u *updater) restoreInstructions() string {
 func (u *updater) report() {
 	fmt.Fprintf(u.out, "\nUpdated to release %s.\n", u.version)
 	fmt.Fprintf(u.out, "To go back to release %s, restore the backup this update made:\n  %s\nThat undoes everything done since: everyone signs in again, and %s.\n", u.oldRelease, u.restoreInstructions(), restoreSuspends)
-	if held := copiesHeld(filepath.Dir(u.snapshot)); held != "" {
+	if held := copiesHeld(filepath.Dir(filepath.Dir(u.snapshot))); held != "" {
 		fmt.Fprintln(u.out, held)
 	}
 	fmt.Fprintf(u.out, runningOn, u.version)

@@ -14,7 +14,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,30 +67,29 @@ func readSignedChecksums(t *testing.T) signedChecksums {
 	return signedChecksums{c.Version, []byte(c.Checksums), c.Bundle, c.Tarball, trusted}
 }
 
-// serveScaffold serves a release's scaffold assets under /<version>/ from
-// a fresh working directory, with the vector file's test instance as the
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// serveScaffold answers for a release's scaffold assets where the release has
+// them, in a fresh working directory, with the vector file's test instance as the
 // trust root, and counts the tarball's downloads.
 func serveScaffold(t *testing.T, sc signedChecksums, version string, assets map[string][]byte) *atomic.Int64 {
 	t.Helper()
 	var tarballGets atomic.Int64
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		name := strings.TrimPrefix(r.URL.Path, "/"+version+"/")
+	savedTransport, savedTrust := http.DefaultTransport, release.TrustMaterial
+	t.Cleanup(func() { http.DefaultTransport, release.TrustMaterial = savedTransport, savedTrust })
+	http.DefaultTransport = roundTripper(func(r *http.Request) (*http.Response, error) {
+		name, is := strings.CutPrefix(r.URL.String(), "https://github.com/cyfrworks/cyfr/releases/download/"+version+"/")
 		if name == "cyfr-scaffold.tar.gz" {
 			tarballGets.Add(1)
 		}
-		body, ok := assets[name]
-		if !ok || name == r.URL.Path {
-			http.NotFound(w, r)
-			return
+		status, body := http.StatusOK, assets[name]
+		if !is || body == nil {
+			status = http.StatusNotFound
 		}
-		_, _ = w.Write(body)
-	}))
-	t.Cleanup(srv.Close)
-
-	savedURL, savedChecksums, savedTrust := urlTemplate, checksumTemplate, release.TrustMaterial
-	t.Cleanup(func() { urlTemplate, checksumTemplate, release.TrustMaterial = savedURL, savedChecksums, savedTrust })
-	urlTemplate = srv.URL + "/%s/cyfr-scaffold.tar.gz"
-	checksumTemplate = srv.URL + "/%s/checksums.txt"
+		return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewReader(body)), Header: http.Header{}, Request: r}, nil
+	})
 	release.TrustMaterial = func(context.Context) (root.TrustedMaterial, error) { return sc.trusted, nil }
 
 	t.Chdir(t.TempDir())
@@ -124,7 +122,7 @@ func extracted(t *testing.T) []string {
 func TestSignedChecksumsExtract(t *testing.T) {
 	sc := readSignedChecksums(t)
 	serveScaffold(t, sc, sc.version, signedAssets(sc))
-	r, err := Fetch(sc.version)
+	r, err := Fetch(t.Context(), sc.version)
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
@@ -173,7 +171,7 @@ func TestUnverifiedChecksumsRefuse(t *testing.T) {
 			assets := signedAssets(sc)
 			c.edit(assets)
 			tarballGets := serveScaffold(t, sc, c.version, assets)
-			_, err := Fetch(c.version)
+			_, err := Fetch(t.Context(), c.version)
 			if !errors.Is(err, release.ErrUnverified) {
 				t.Errorf("Fetch = %v, want release.ErrUnverified", err)
 			}
@@ -192,7 +190,7 @@ func TestUnverifiedChecksumsRefuse(t *testing.T) {
 		assets := signedAssets(sc)
 		delete(assets, "checksums.txt"+release.BundleSuffix)
 		tarballGets := serveScaffold(t, sc, sc.version, assets)
-		_, err := Fetch(sc.version)
+		_, err := Fetch(t.Context(), sc.version)
 		if err == nil || errors.Is(err, release.ErrUnverified) || !strings.Contains(err.Error(), "404") {
 			t.Errorf("Fetch = %v, want a 404 transport error", err)
 		}
@@ -236,7 +234,7 @@ func TestScaffoldMismatchIsUnverified(t *testing.T) {
 	assets["cyfr-scaffold.tar.gz"] = evilTarball(t)
 	serveScaffold(t, sc, sc.version, assets)
 
-	_, err := Fetch(sc.version)
+	_, err := Fetch(t.Context(), sc.version)
 	if !errors.Is(err, release.ErrUnverified) {
 		t.Fatalf("a signed checksums.txt beside an altered tarball answered %v, not ErrUnverified", err)
 	}

@@ -202,7 +202,7 @@ func ListFor(mode os.FileMode) string {
 	return Effective(list)
 }
 
-// Settle, SettleLike, GiveList and KeepList say who may open the file at name,
+// Settle, settleLike, GiveList and KeepList say who may open the file at name,
 // which CreatePrivate made and which has no byte in it yet. Settle says it by the
 // permissions mode: this account alone, or whoever its folder lets.
 func Settle(name string, mode os.FileMode) error {
@@ -212,10 +212,10 @@ func Settle(name string, mode os.FileMode) error {
 	return GiveList(name, inherited)
 }
 
-// SettleLike says it by the file it takes the place of, like: whoever may open
+// settleLike says it by the file it takes the place of, like: whoever may open
 // that one, and nobody else where that cannot be read. By mode where there is
 // none.
-func SettleLike(name, like string, mode os.FileMode) error {
+func settleLike(name, like string, mode os.FileMode) error {
 	if _, err := os.Lstat(like); errors.Is(err, fs.ErrNotExist) {
 		return Settle(name, mode)
 	}

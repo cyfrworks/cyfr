@@ -149,7 +149,7 @@ jobs:
           scripts/release-guards.sh
           scripts/release-guards.sh apps/prism/Cargo.toml
 
-  # Every crate's tests, on two machines (scripts/ci/crate-shard.sh).
+  # Every crate's tests, on three machines (scripts/ci/crate-shard.sh).
   workspace-tests:
     name: The whole workspace's tests (${{ matrix.shard }})
     if: contains(format(' {0} ', inputs.suites), ' workspace ')
@@ -158,7 +158,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [first, second]
+        shard: [first, second, third]
     env:
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
     steps:
@@ -214,6 +214,9 @@ jobs:
       - name: Compile what the stage chooses its rows by
         run: cargo build --locked -p contracts-gen -p workspace-check
 
+      - name: Set up PyYAML
+        run: scripts/ci/pyyaml.sh
+
       - name: Test the scripts
         run: scripts/scripts-test.sh
 
@@ -268,8 +271,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The native client's own workspace, both crates of it: a command that names
-  # none is of the host alone (apps/prism/Cargo.toml). The shell is compiled
+  # The native client's own workspace, each crate of it: a command that names
+  # none leaves out the shell (apps/prism/Cargo.toml). That is compiled
   # nowhere else, since scripts/stages.tsv runs where no WebView library is
   # installed.
   prism-native:
@@ -357,6 +360,29 @@ jobs:
       - name: Test them
         run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace
 
+      - *cargo-deny-cache
+      - *cargo-deny
+
+      - name: Check its dependency bans, licences and sources
+        run: cargo deny --manifest-path apps/prism/Cargo.toml --locked check bans licenses sources
+
+  # Beside its tests and not behind them: each takes as long as the other.
+  prism-native-desktop:
+    name: Prism's native client at a Linux desktop
+    needs: prism-native-documents
+    if: contains(format(' {0} ', inputs.suites), ' prism-native ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *rust
+      - *webview-version
+      - *webview-cached
+      - *webview-mirrored
+      - *webview-kept
+      - *webview
+      - *native-documents
+
       - name: Test what Linux brings at a desktop's own services
         run: apps/prism/platform/proof/linux/run.sh platform
 
@@ -366,12 +392,6 @@ jobs:
         run: |
           sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
           apps/prism/platform/proof/linux/run.sh sandbox
-
-      - *cargo-deny-cache
-      - *cargo-deny
-
-      - name: Check its dependency bans, licences and sources
-        run: cargo deny --manifest-path apps/prism/Cargo.toml --locked check bans licenses sources
 
   # What each of the two systems brings is compiled there alone, and the lints
   # that have each piece of unsafe code say why it is sound are clippy's.
@@ -820,13 +840,8 @@ jobs:
           go-version-file: apps/codex/go.mod
           cache-dependency-path: apps/codex/go.sum
 
-      # The system's, which is where Python looks under -I.
       - name: Set up PyYAML
-        run: |
-          python3 -I -c 'import yaml' 2>/dev/null || {
-            scripts/ci/retry.sh sudo apt-get update
-            scripts/ci/retry.sh sudo apt-get install -y python3-yaml
-          }
+        run: scripts/ci/pyyaml.sh
 
       - name: Test what a tag publishes, and after what
         run: python3 -I tests/ci-release-graph.py
@@ -858,12 +873,15 @@ jobs:
       - name: Test the host's queue
         run: bash tests/heavy-check-test.sh
 
-      - name: Test the run names, the shared images, the archive's key, the image store and the janitor
+      - name: Test the run names, the images' pins, the shared images, the archive's key, the image store and the janitor
         run: |
           bash tests/run-names-test.sh
+          bash tests/image-pin-test.sh
           bash tests/image-test.sh
           bash tests/apt-key-test.sh
           bash tests/containerd-image-store-test.sh
+          # It mounts a folder, to see that none is emptied.
+          sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
           bash tests/janitor-test.sh
 
   codex:

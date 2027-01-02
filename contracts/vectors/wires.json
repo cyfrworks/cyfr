@@ -39,7 +39,6 @@
       "addresses": ["crates/prima"],
       "confirm_words": [],
       "confirmation": ["crates/prima"],
-      "confirmation_pending": [],
       "device": ["crates/emissary", "crates/prima", "web/prism/kernel"],
       "device_cert": ["crates/prima"],
       "device_unlock": ["crates/emissary", "crates/prima", "crates/sanctum"],

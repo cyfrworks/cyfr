@@ -37,7 +37,7 @@ case "${1:-}" in
     exit 64
     ;;
 esac
-name="cyfr-prism-$1-$$"
+name="${PROOF_RUN_PREFIX:-}cyfr-prism-$1-$$"
 work="$(mktemp -d)"
 trap 'docker rm --force "$name" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 

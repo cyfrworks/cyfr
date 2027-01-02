@@ -310,7 +310,11 @@ func fits(file *os.File, left bool) (isNew bool, err error) {
 }
 
 // reads fails unless a copy of the file, with these beside it, is of this layout.
-func reads(file *os.File, beside []string) error {
+func reads(file *os.File, beside []string) error { return looks(file, beside, isOfThis) }
+
+// looks has the question asked of a copy of the file, with these beside it: nothing of the
+// file, nor of what is beside it, is changed by that.
+func looks(file *os.File, beside []string, asks func(*sql.DB) error) error {
 	path := file.Name()
 	return aside(path, func(copied string) error {
 		if err := copies(io.NewSectionReader(file, 0, 1<<62), copied); err != nil {
@@ -332,8 +336,50 @@ func reads(file *os.File, beside []string) error {
 		if err != nil {
 			return err
 		}
-		return errors.Join(isOfThis(db), db.Close())
+		return errors.Join(asks(db), db.Close())
 	})
+}
+
+// Own are the ids of the homes that are surely this node's by the file at the path, which
+// whoever asks has idle (Idle), and left those of the ones that are on their way or removed:
+// such a one may be another node's by now, whose programs run here. Its error is a file that
+// does not say, as one that is damaged or gone.
+func Own(path string) (own, left []string, err error) {
+	path, err = destination(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	file, err := openRegular(path, os.O_RDONLY, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	err = looks(file, beside, func(db *sql.DB) error {
+		if err := isOfThis(db); err != nil {
+			return err
+		}
+		rows, err := db.Query("SELECT id, state IN ('closed', 'waking', 'open', 'draining', 'barred') FROM homes WHERE NOT " + theirs + " ORDER BY rowid")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var isHere bool
+			if err := rows.Scan(&id, &isHere); err != nil {
+				return err
+			}
+			if isHere {
+				own = append(own, id)
+			} else {
+				left = append(left, id)
+			}
+		}
+		return rows.Err()
+	})
+	if err = errors.Join(err, file.Close()); err != nil {
+		return nil, nil, err
+	}
+	return own, left, nil
 }
 
 // isOfThis is an error unless the database is of this layout: it says so, and

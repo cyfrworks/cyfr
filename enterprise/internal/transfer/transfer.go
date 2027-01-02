@@ -41,19 +41,14 @@ import (
 )
 
 const (
-	// listensEach is how often a node looks for a home that is to come to it, and
-	// looksEach how often at a transfer that is under way.
-	listensEach = 5 * time.Second
-	looksEach   = time.Second
+	// looksEach is how often a node looks at a transfer that is under way.
+	looksEach = time.Second
 	// longest is how long after a step failed it is tried again at the most: twice
 	// as long each time.
 	longest = time.Minute
 	// keepsWithin is how long an operator waits for the storage to say whose the
 	// home is that is not to go after all.
 	keepsWithin = 15 * time.Second
-	// answersWithin is how long they wait for another node to say that it has a home: three times
-	// as long as a node takes to look.
-	answersWithin = 3 * listensEach
 )
 
 // Homes are the homes of this node, each step of which internal/homes has.
@@ -235,7 +230,7 @@ func still(config Config) *Transfers {
 	e := &Transfers{Config: config, self: config.Key.ID(), under: map[string]*under{}, lately: map[string]string{}, wondered: map[string]*question{}, looked: map[string]bool{}}
 	e.box = &letters.Box{Key: e.Key, Trusted: e.Rows.Trusted, Kept: e.Group.Letters(replica.Transfers), Of: "transfer", Log: e.Log}
 	if e.Listens == 0 {
-		e.Listens = listensEach
+		e.Listens = letters.Each
 	}
 	if e.Looks == 0 {
 		e.Looks = looksEach
@@ -244,7 +239,7 @@ func still(config Config) *Transfers {
 		e.Silent = replica.SilentFor
 	}
 	if e.Answers == 0 {
-		e.Answers = answersWithin
+		e.Answers = letters.AnsweredWithin
 	}
 	if e.Now == nil {
 		e.Now = time.Now

@@ -61,6 +61,8 @@ type fakeStack struct {
 	holdErr, releaseErr  error
 	startReceipt         access.Receipt
 	startErr             error
+	// ended is the service that ended in the last start, and what it said.
+	ended struct{ service, why string }
 	// stalls is a Docker that lists no container until it is waited for no more.
 	stalls bool
 	// started, when set, is called once a start has brought the stack up.
@@ -109,10 +111,9 @@ func readStackFiles(dir string) stackFiles {
 // terminal commands ask on for none.
 func useFakeEngine(t *testing.T) *fakeStack {
 	t.Helper()
-	savedOpen, savedTerminal, savedInput := openEngine, askTerminal, askInput
-	t.Cleanup(func() {
-		openEngine, askTerminal, askInput = savedOpen, savedTerminal, savedInput
-	})
+	savedOpen := openEngine
+	t.Cleanup(func() { openEngine = savedOpen })
+	keepTerminal(t)
 	forgetSetup(t)
 	return installFakeEngine(t)
 }
@@ -132,7 +133,7 @@ func installFakeEngine(t *testing.T) *fakeStack {
 		}
 		return &fakeEngine{s: s, dir: abs}, nil
 	}
-	askTerminal = func() bool { return false }
+	atTerminal(false)
 	askInput = strings.NewReader("")
 	return s
 }
@@ -805,6 +806,12 @@ func (e *fakeEngine) StartWithin(ctx context.Context, cause string, health time.
 	return receiptAnswered(rc)
 }
 
+// EndedSaying is kept in the log, since a stop ends every service.
+func (e *fakeEngine) EndedSaying(ctx context.Context) (service, why string) {
+	e.s.logLine("ended-saying")
+	return e.s.ended.service, e.s.ended.why
+}
+
 // opened leaves a new home the database its first opening makes.
 func (e *fakeEngine) opened() error {
 	at := filepath.Join(e.dir, databaseAt)
@@ -920,9 +927,10 @@ func (d *stoppedDocker) Run(ctx context.Context, c access.Call) (access.Result, 
 // runner when nil), until t ends.
 func useRealEngine(t *testing.T, d access.Docker) {
 	t.Helper()
-	saved, savedTerminal := openEngine, askTerminal
-	t.Cleanup(func() { openEngine, askTerminal = saved, savedTerminal })
-	askTerminal = func() bool { return false }
+	saved := openEngine
+	t.Cleanup(func() { openEngine = saved })
+	keepTerminal(t)
+	atTerminal(false)
 	if d == nil {
 		// This computer's own Docker keeps no mark of a test's stack.
 		t.Cleanup(func() { exec.Command("docker", "volume", "rm", projectName(".")+markSuffix).Run() })

@@ -144,11 +144,11 @@ func TestPreStopExitsReportTheComposeFileAsItIs(t *testing.T) {
 			defer cancel()
 			originalFetch := fetchScaffold
 			t.Cleanup(func() { fetchScaffold = originalFetch })
-			fetchScaffold = func(v string) (scaffoldRelease, error) {
+			fetchScaffold = func(ctx context.Context, v string) (scaffoldRelease, error) {
 				// The offer's read of the release being left is the
 				// person's to pass; the edit lands at the new release's.
 				if v != testVersion {
-					return originalFetch(v)
+					return originalFetch(ctx, v)
 				}
 				edited := append(slices.Clone(s.compose), "\nname: person-edited-before-stop\n"...)
 				if err := os.WriteFile(filepath.Join(s.project, "docker-compose.yml"), edited, 0640); err != nil {
@@ -157,7 +157,7 @@ func TestPreStopExitsReportTheComposeFileAsItIs(t *testing.T) {
 				if phase == "scaffold fetch failure" {
 					return nil, fmt.Errorf("scaffold unavailable")
 				}
-				got, err := originalFetch(v)
+				got, err := originalFetch(ctx, v)
 				if phase == "interrupt" {
 					cancel()
 				}
@@ -211,7 +211,7 @@ func TestUpForcePullsTheImagesBeforeItLaysTheFiles(t *testing.T) {
 func TestUpForceThatFailsLeavesEveryFileAsItWas(t *testing.T) {
 	refused := func(err error) func(*testing.T, *updateScenario) {
 		return func(*testing.T, *updateScenario) {
-			fetchScaffold = func(string) (scaffoldRelease, error) { return nil, err }
+			fetchScaffold = func(context.Context, string) (scaffoldRelease, error) { return nil, err }
 		}
 	}
 	for name, c := range map[string]struct {

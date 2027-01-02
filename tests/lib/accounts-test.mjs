@@ -23,7 +23,7 @@ const DIRECTORY = "https://dir.test";
 const STAND_IN = fileURLToPath(new URL("../registry-stand-in/standin.py", import.meta.url));
 
 function place(t) {
-  const folder = mkdtempSync(join(tmpdir(), "cyfr-accounts-test-"));
+  const folder = mkdtempSync(join(tmpdir(), `${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-accounts-test-`));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   return folder;
 }

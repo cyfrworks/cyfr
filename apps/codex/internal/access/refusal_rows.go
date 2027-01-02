@@ -179,7 +179,6 @@ var refusalRows = map[string]refusalRow{
 	"access_trust_interpolated": {
 		Class: "invalid_argument",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{"key": "CYFR_TRUSTED_PROXY_CIDRS"}, Slots: []string{}, Template: "`CYFR_TRUSTED_PROXY_CIDRS` in .env takes its value from another variable, which is not allowed for this setting. Nothing was started or changed. Write the value itself in .env, without `$`."},
 			{Fixed: map[string]string{"key": "CYFR_TRUSTED_PROXY_HOPS"}, Slots: []string{}, Template: "`CYFR_TRUSTED_PROXY_HOPS` in .env takes its value from another variable, which is not allowed for this setting. Nothing was started or changed. Write the value itself in .env, without `$`."},
 		},
 	},

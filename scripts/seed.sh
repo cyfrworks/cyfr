@@ -51,7 +51,7 @@ builds() {
     version=${version%/} read=1
     scripts/build-seed-guest.sh "$version" --check || bad=1
     [ -f "$version/src/Cargo.toml" ] || continue
-    crate=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' "$version/src/Cargo.toml" | head -n 1)
+    crate=$(python3 -I scripts/lib/crate.py version "$version/src/Cargo.toml") || { bad=1; continue; }
     [ "$crate" = "${version##*/}" ] || { echo "$version: its Cargo.toml says $crate"; bad=1; }
   done
   [ "$read" = 1 ] || { echo 'there is no reagent under seed/entries'; return 1; }

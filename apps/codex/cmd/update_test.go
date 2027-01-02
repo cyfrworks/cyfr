@@ -307,19 +307,18 @@ func TestUpdateLeavesTheStackStoppedAfterAFailedSnapshot(t *testing.T) {
 func TestUpdateLeavesTheStackStoppedWhenTheNewReleaseFails(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.answer("up.exit", "1")
-	// The boot's refusal, whichever program of the stack logged it, is said.
-	const fatal = "cyfrd: the home's database could not be read"
-	s.answer("logs.out", "starting\n"+fatal+"\n")
+	s.engine.ended.service, s.engine.ended.why = access.CyfrService, "the home's database could not be read"
 	out, err := s.run(context.Background())
 	if err == nil {
 		t.Fatalf("update succeeded\n%s", out)
 	}
-	want := "Release 0.9.0 did not start (cyfr did not become healthy (docker compose up: exit status 1)); CYFR is left stopped.\nA part of CYFR refused to start, and its log says why:\n  " + fatal + "\nThe backup of release 0.8.0 is " + s.snapshotDir() + ". Restore it with:\n  CYFR_FOLDER=" + s.project + " cyfr restore " + s.snapshotDir()
+	want := "Release 0.9.0 did not start (cyfr did not become healthy (docker compose up: exit status 1)); CYFR is left stopped.\nA part of CYFR refused to start, and its log says why:\n  cyfrd: the home's database could not be read\nThe backup of release 0.8.0 is " + s.snapshotDir() + ". Restore it with:\n  CYFR_FOLDER=" + s.project + " cyfr restore " + s.snapshotDir()
 	if err.Error() != want {
 		t.Errorf("the refusal is\n%v\nwant\n%s", err, want)
 	}
 	log := s.log()
-	if n := len(log); n < 4 || !slices.Equal(log[n-4:], []string{profiles + "up -d", "ENGINE close-serve", profiles + "stop", profiles + "logs --no-color --no-log-prefix --tail 200"}) {
+	// What ended is asked for before the stop, which ends them all.
+	if n := len(log); n < 4 || !slices.Equal(log[n-4:], []string{profiles + "up -d", "ENGINE ended-saying", "ENGINE close-serve", profiles + "stop"}) {
 		t.Errorf("the update did not stop the stack after the failed start:\n%s", strings.Join(log, "\n"))
 	}
 	if n := strings.Count(strings.Join(log, "\n"), "ENGINE start update"); n != 1 {
@@ -2294,8 +2293,8 @@ func TestUpdatePutsTheScaffoldBackWhenTheSwitchFails(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.scaffoldFail = "wit/cyfr/added.wit"
 	saved := fetchScaffold
-	fetchScaffold = func(v string) (scaffoldRelease, error) {
-		r, err := saved(v)
+	fetchScaffold = func(ctx context.Context, v string) (scaffoldRelease, error) {
+		r, err := saved(ctx, v)
 		return unreadableSnapshot{r, s}, err
 	}
 	out, err := s.run(context.Background())

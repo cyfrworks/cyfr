@@ -813,6 +813,7 @@ func commands(ctx context.Context, root string, c operator.Command, oneUser bool
 func idle(ctx context.Context, root string, c operator.Command, oneUser bool) (operator.Answer, error) {
 	database := databaseOf(root)
 	var all []homes.Part
+	var strays []string
 	err := store.Idle(database, func() error {
 		o := options{root: root}
 		if had, err := last(root); err != nil {
@@ -821,12 +822,16 @@ func idle(ctx context.Context, root string, c operator.Command, oneUser bool) (o
 			if o, err = kept(root); err != nil {
 				return err
 			}
+		} else if isBare(root) {
+			return nobodyServed(root)
 		}
 		o.host.OneUser = oneUser
 		if err := o.finds(true); err != nil {
 			return err
 		}
-		if err := o.host.Quiets(ctx, root); err != nil || !c.OnDisk {
+		// Where hostd.db does not say whose the homes are, their folders do.
+		own, left, unsaid := store.Own(database)
+		if err := o.host.Quiets(ctx, root, own); err != nil || !c.OnDisk {
 			return err
 		}
 		locus := &locusdir.Locus{Folder: o.locusDir}
@@ -834,13 +839,34 @@ func idle(ctx context.Context, root string, c operator.Command, oneUser bool) (o
 			locus.Folder = filepath.Join(root, "locus")
 		}
 		var err error
-		all, err = homes.OnDisk(root, func(row store.Home) (string, error) { return locus.Kept(ctx, row) })
+		if all, err = homes.OnDisk(root, own, func(row store.Home) (string, error) { return locus.Kept(ctx, row) }); err != nil {
+			return err
+		}
+		strays, err = locus.KeptBeside(all)
+		// What hostd.db has no row of is another node's.
+		strays = slices.DeleteFunc(strays, func(path string) bool { return unsaid == nil && !slices.Contains(left, filepath.Base(path)) })
 		return err
 	})
 	if err != nil {
 		return operator.Answer{}, err
 	}
-	return operator.Idle(c, database, store.Beside(database), all), nil
+	answer := operator.Idle(c, database, store.Beside(database), all)
+	for _, path := range strays {
+		answer.Err += "cyfr-hostd: " + path + " is not in the list: nothing here says whose it is now. If it is of a CYFR of this machine, delete it too before a backup is put back.\n"
+	}
+	return answer, nil
+}
+
+// isBare is whether nothing at the root shows that a cyfr-hostd ever served homes there: a
+// hostd.db with anything in it, or a home's folder (homes.Folders). One of the two is there
+// where the other was lost. What does not read is not known to be nothing.
+func isBare(root string) bool {
+	database, err := os.Lstat(databaseOf(root))
+	if err == nil && database.Size() > 0 || err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	all, err := homes.Folders(root)
+	return len(all) == 0 && err == nil
 }
 
 // alone does the command in this process, while no cyfr-hostd serves the

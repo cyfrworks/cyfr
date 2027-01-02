@@ -11,6 +11,7 @@ import { clean, files } from "./closed.mjs";
 import { proof, work, server, teller, pass, token, destination, settle, until } from "./home.mjs";
 import { install, start, sizes, fetchSize, reads } from "./registry.mjs";
 
+const pinned = execFileSync("scripts/lib/image-pin.sh", ["Dockerfile", "node"], { encoding: "utf8" }).trim();
 const docker = (...args) => execFileSync("docker", args, { encoding: "utf8" });
 const inspect = (name) => JSON.parse(docker("inspect", name))[0];
 const uid = (name) => docker("exec", name, "cat", "/proc/1/status").match(/^Uid:\s+(.*)$/m)[1].split(/\s+/).map(Number);
@@ -44,7 +45,7 @@ function checkMemory(when, open = {}) {
   try {
     const result = JSON.parse(execFileSync("docker", ["run", "--rm", "-i", "--network", "none",
       "--pid", "container:" + target.Id, "--cap-drop", "ALL", "--cap-add", "SYS_PTRACE",
-      "--read-only", "-v", scan + ":/scan.mjs:ro", "node:22-slim", "node", "/scan.mjs", "1"],
+      "--read-only", "-v", scan + ":/scan.mjs:ro", pinned, "node", "/scan.mjs", "1"],
       { input: written({ ...wanted, ...controls }) }));
     assert.ok(result.whole && result.read > 0 && result.read + result.guarded === result.mapped);
     assert.deepEqual(result.found, Object.keys(controls).sort());

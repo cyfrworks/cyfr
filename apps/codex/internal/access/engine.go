@@ -105,6 +105,8 @@ type Engine struct {
 	minted string
 	// moved is what a person has said was moved to this folder (SayMoved).
 	moved *Moved
+	// began is when its last start did (EndedSaying).
+	began time.Time
 	// mu guards lock, holder, files and updateRetirements.
 	mu     sync.Mutex
 	holder holderRecord

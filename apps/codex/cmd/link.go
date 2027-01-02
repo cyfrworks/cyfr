@@ -101,11 +101,17 @@ func runLink(ctx context.Context, verb string, yes bool, again string, out io.Wr
 // --yes, shown and not made, in showUnconfirmed's words.
 var errNoTerminal = errors.New("Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes to make the change without asking")
 
-// askConfirmed asks on the terminal whether to make the change just
-// shown: yes makes it; anything else says nothing changed and answers
-// errDeclined.
-func askConfirmed(ctx context.Context, in *bufio.Reader, out io.Writer) error {
-	a, err := ask(ctx, in, out, "Make this change? (yes/no)", "no")
+// askConfirmed shows a change by show and, without yes, asks on the terminal
+// whether to make it: yes makes it; anything else says nothing changed and
+// answers errDeclined.
+func askConfirmed(ctx context.Context, in *bufio.Reader, out io.Writer, yes bool, show func(io.Writer)) error {
+	at, done := askedAt(out, !yes)
+	defer done()
+	show(at)
+	if yes {
+		return nil
+	}
+	a, err := ask(ctx, in, at, "Make this change? (yes/no)", "no")
 	if err != nil {
 		return interruption{errQuestionInterrupted}
 	}
@@ -125,7 +131,7 @@ func runLinkSwitch(ctx context.Context, value string, yes bool, again string, ou
 	if err != nil {
 		return err
 	}
-	if !yes && !askTerminal() {
+	if !yes && !personAt(out) {
 		e, err := openEngine(".")
 		if err != nil {
 			return engineFailure(err)
@@ -152,11 +158,7 @@ func runLinkSwitch(ctx context.Context, value string, yes bool, again string, ou
 		if err != nil {
 			return accessChange{}, err
 		}
-		printPreview(out, c.p, false)
-		if yes {
-			return c, nil
-		}
-		return c, askConfirmed(ctx, in, out)
+		return c, askConfirmed(ctx, in, out, yes, func(at io.Writer) { printPreview(at, c.p, false) })
 	}, linkSwitched(ctx, out))
 	if errors.Is(err, errDeclined) || errors.Is(err, errNothingMore) {
 		return nil
@@ -638,7 +640,7 @@ func tellEdit(ctx context.Context, e stackEngine, head access.Head, edit linkEdi
 // the new link once the link is on and CYFR runs.
 func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io.Writer) error {
 	var env folderFile
-	back := ""
+	back, shown := "", ""
 	change := func(e stackEngine) (access.Head, error) {
 		head, err := e.Head()
 		if err != nil {
@@ -657,10 +659,10 @@ func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io
 		if err != nil {
 			return head, engineFailure(err)
 		}
-		fmt.Fprintln(out, edit.shown(words.Private))
+		shown = edit.shown(words.Private)
 		return head, nil
 	}
-	if !yes && !askTerminal() {
+	if !yes && !personAt(out) {
 		e, err := openEngine(".")
 		if err != nil {
 			return engineFailure(err)
@@ -668,6 +670,7 @@ func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io
 		if _, err := change(e); err != nil {
 			return err
 		}
+		fmt.Fprintln(out, shown)
 		return errNoTerminal
 	}
 	if err := ensureAppArmor(ctx, out, again); err != nil {
@@ -685,13 +688,11 @@ func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io
 	if err != nil {
 		return err
 	}
-	if !yes {
-		if err := askConfirmed(ctx, bufio.NewReader(askInput), out); err != nil {
-			if errors.Is(err, errDeclined) {
-				return nil
-			}
-			return err
+	if err := askConfirmed(ctx, bufio.NewReader(askInput), out, yes, func(at io.Writer) { fmt.Fprintln(at, shown) }); err != nil {
+		if errors.Is(err, errDeclined) {
+			return nil
 		}
+		return err
 	}
 	if saved := savedSince(env); len(saved) > 0 {
 		return errors.New(".env was saved while the question was open. Nothing was changed. Run the command again")
@@ -840,7 +841,7 @@ func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.D
 	for {
 		l, err := endpointLink(ctx, e, head)
 		if err == nil {
-			if said != "" && askTerminal() {
+			if said != "" && drawsAtTerminal() {
 				fmt.Fprint(out, erased(out, said))
 			}
 			return l, nil
@@ -862,7 +863,7 @@ func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.D
 		if said == "" {
 			// Ctrl-C is a terminal's key: with no terminal it is not named.
 			stop := ""
-			if askTerminal() {
+			if personAtTerminal() {
 				stop = " Ctrl-C stops waiting, and"
 			}
 			said = "Waiting up to a minute for CYFR's private link;" + stop + " `cyfr access link show` prints the link later."
@@ -968,7 +969,7 @@ func composeRead(ctx context.Context, e stackEngine, head access.Head, args ...s
 
 // sayLink prints the link l, as readyLink answered it with err: a line that
 // says no browser opens it and what gives an address one does, at a terminal
-// its QR code (askTerminal), which no one scans from anywhere else, then the
+// its QR code (drawsAtTerminal), which no one scans from anywhere else, then the
 // link on a line of its own. With err it says the link is not ready yet, why,
 // that it connects by itself, where it is printed later and what turns it off.
 func sayLink(out io.Writer, l link.Link, err error) {
@@ -983,7 +984,7 @@ func sayLink(out io.Writer, l link.Link, err error) {
 // sayText prints text on a line of its own, at a terminal its QR code before it.
 func sayText(out io.Writer, text string) {
 	code := ""
-	if askTerminal() {
+	if drawsAtTerminal() {
 		// A text no code holds is printed alone.
 		code, _ = qr.Text(text)
 	}

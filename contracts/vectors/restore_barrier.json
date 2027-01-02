@@ -1,8 +1,66 @@
 {
   "barred_exit": 78,
-  "comment": "The restore's bar and its declaration, one definition for every side that spells them. `cyfr restore` (apps/codex/cmd/restore.go) sets `name` in a file of its own, .cyfr/restore.env of the project, which docker-compose.yml gives the cyfrd service, from before the first part of a snapshot lands until the restore is declared, and sets it empty in the one-off container it declares it in; `cyfrd serve` opens no home while it is not empty and exits `barred_exit`. `cyfrd admin restore-declare` declares the restore in the home there, and `cyfr-hostd node unbar` in each home it is given: what either prints is, in the order they are declared, one line `declared_prefix<CYFR id>:<restore id>` right after each, each id matching `id_pattern` and the CYFR ids distinct, then one line `count_prefix<n>`, n the number of those lines (0 where there is none). Other lines may lie among them. `outputs` are outputs as they are read: each `accepted` one declares `declared` ([CYFR id, restore id] pairs, in order); each `refused` one is an undeclared restore, which keeps the bar. crates/cyfrd, apps/codex, enterprise and tests/compose-proof/run.sh --case restore (on the built image) each hold their side to this file.",
+  "comment": "The restore's bar and its declaration, one definition for every side that spells them. `cyfr restore` (apps/codex/cmd/restore.go) sets `name` in a file of its own, .cyfr/restore.env of the project, which docker-compose.yml gives the cyfrd service, from before the first part of a snapshot lands until the restore is declared, and sets it empty in the one-off container it declares it in; `cyfrd serve` opens no home while it is not empty and exits `barred_exit`. `cyfrd admin restore-declare` declares the restore in the home there, and `cyfr-hostd node unbar` in each home it is given: what either prints is, in the order they are declared, one line `declared_prefix<CYFR id>:<restore id>` right after each, each id matching `id_pattern` and the CYFR ids distinct, then one line `count_prefix<n>`, n the number of those lines (0 where there is none). Other lines may lie among them. `outputs` are outputs as they are read: each `accepted` one declares `declared` ([CYFR id, restore id] pairs, in order); each `refused` one is an undeclared restore, which keeps the bar. `homes` are the homes that are no whole one of this release's, each with the code `cyfrd admin` ends with where it is asked of one and the sentence it ends on, after its name: by that `cyfr restore` tells (`is`) a database that does not read (`unread`) or holds nothing (`absent`, and `no_holders` where it is asked who has it), a home whose files are not all there or not all given to its user (`half`), and one that a release of another schema had last (`other_schema`). crates/cyfrd, apps/codex, enterprise and tests/compose-proof/run.sh --case restore (on the built image) each hold their side to this file.",
   "count_prefix": "CYFR_RESTORE_DECLARED=",
   "declared_prefix": "CYFR_RESTORE_ID=",
+  "homes": [
+    {
+      "code": 70,
+      "error": "corrupt",
+      "is": "unread",
+      "says": "integrity_check read what no release wrote",
+      "why": "bytes of the database that no release wrote"
+    },
+    {
+      "code": 78,
+      "error": "absent",
+      "is": "absent",
+      "says": "there is no home in the folder",
+      "why": "a database that holds nothing"
+    },
+    {
+      "code": 70,
+      "error": "internal",
+      "is": "no_holders",
+      "says": "the transaction failed",
+      "why": "the same, asked who has it"
+    },
+    {
+      "code": 78,
+      "error": "description",
+      "is": "half",
+      "says": "the description at /srv/cyfr/home/home.json cannot be read",
+      "why": "a description that is not there yet"
+    },
+    {
+      "code": 78,
+      "error": "exposed",
+      "is": "half",
+      "says": "the description: folder is another user's, or is not shut to every other",
+      "why": "files that are not its user's yet"
+    },
+    {
+      "code": 78,
+      "error": "denied",
+      "is": "half",
+      "says": "the machine does not let this user write the home's files",
+      "why": "files its user may not write yet"
+    },
+    {
+      "code": 78,
+      "error": "unknown_migration",
+      "is": "other_schema",
+      "says": "this release does not know sanctum's migration 0042",
+      "why": "a migration this release has not"
+    },
+    {
+      "code": 78,
+      "error": "changed_migration",
+      "is": "other_schema",
+      "says": "the home had another sanctum migration 0042 than this release has",
+      "why": "another migration by the number of one"
+    }
+  ],
   "id_pattern": "^[A-Za-z0-9_-]+$",
   "name": "CYFR_RESTORE_INCOMPLETE",
   "outputs": {

@@ -69,7 +69,7 @@ RATE = "sixth genesis from one source"
 
 failures = []
 checks = 0
-scratch = tempfile.mkdtemp(prefix="cyfr-standin-test.")
+scratch = tempfile.mkdtemp(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-standin-test.")
 running = []
 
 

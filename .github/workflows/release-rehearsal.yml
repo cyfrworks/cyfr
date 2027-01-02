@@ -29,6 +29,7 @@ on:
     # and tells it is here.
     paths: &paths
       - '.github/workflows/release-rehearsal.yml'
+      - 'scripts/lib/image-pin.sh'
       - 'scripts/release/**'
       - 'docker-compose.yml'
       - 'Caddyfile'

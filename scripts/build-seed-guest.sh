@@ -118,7 +118,8 @@ lay_wit() {
 stamped() { sed -n "s/^$1 //p" "$stamp" | head -1; }
 
 # The names a crate's [features] table declares, one per line.
-features_of() { sed -n '/^\[features\]/,/^\[/{s/^\([A-Za-z0-9_-]*\)[[:space:]]*=.*/\1/p;}' "$1/Cargo.toml"; }
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+features_of() { python3 -I "$here/lib/crate.py" features "$1/Cargo.toml"; }
 
 fail() { echo "$1" >&2; exit 1; }
 
@@ -173,7 +174,7 @@ check() {
 }
 
 build() {
-  local from=$1 feature=$2 crate built
+  local from=$1 feature=$2 crate built=()
   if [ -n "$from" ]; then
     crate="$(source_crate "$from")"
   else
@@ -191,16 +192,20 @@ build() {
   cargo_home="$(cd "${CARGO_HOME:-$HOME/.cargo}" && pwd -P)"
   rust_src="$(cd "$crate" && rustc --print sysroot)/lib/rustlib/src/rust"
   rust_commit="$(cd "$crate" && rustc -vV | sed -n 's/^commit-hash: //p')"
+  # A target of this build's own: what it leaves is what is shipped, and no
+  # other build's, whatever CARGO_TARGET_DIR the caller has.
+  target="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-seed-build.XXXXXX")"
+  trap 'rm -rf "$target"' EXIT
   # Each is one argument, whatever is in the path.
   (cd "$crate" && env -u RUSTFLAGS CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$(pwd -P)=/reagent$unit--remap-path-prefix=$cargo_home=/cargo$unit--remap-path-prefix=$rust_src=/rustc/$rust_commit" \
-    cargo build --release --target wasm32-wasip2 --quiet ${feature:+--features "$feature"})
-  built="$(ls "$crate"/target/wasm32-wasip2/release/*.wasm | head -1)"
+    cargo build --release --target wasm32-wasip2 --target-dir "$target" --quiet ${feature:+--features "$feature"})
+  built=("$target"/wasm32-wasip2/release/*.wasm)
+  [ "${#built[@]}" = 1 ] && [ -f "${built[0]}" ] || fail "$label's build left ${#built[@]} programs, not one"
   # Everybody gets these bytes, and none of them says who built them.
-  if LC_ALL=C grep -qaF -- "$HOME/" "$built"; then
-    (cd "$crate" && cargo clean --quiet)
+  if LC_ALL=C grep -qaF -- "$HOME/" "${built[0]}"; then
     fail "$label's build holds a path below $HOME: map it out of what rustc embeds"
   fi
-  cp "$built" "$shipped"
+  cp "${built[0]}" "$shipped"
   lay_wit "$crate"
   mkdir -p "$dir/src"
   {
@@ -213,7 +218,6 @@ build() {
   echo "wrote $shipped ($(wc -c < "$shipped" | tr -d ' ') bytes)"
   echo "laid $dir/wit ($(wit_listing "$dir" shipped | wc -l | tr -d ' ') files)"
   echo "stamped $stamp"
-  (cd "$crate" && cargo clean --quiet)
 }
 
 if [ "${1:-}" = --check ]; then

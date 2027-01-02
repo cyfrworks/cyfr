@@ -114,7 +114,7 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 	if none != 0 || err != nil {
 		return false, err
 	}
-	if err := unasked(ctx, o, target); err != nil {
+	if err := unasked(ctx, out, o, target); err != nil {
 		return false, err
 	}
 	if err := goesOn(ctx, out, target, o.emptied); err != nil {

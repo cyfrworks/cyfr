@@ -725,6 +725,31 @@ async fn a_message_that_comes_again_takes_a_chat_back_to_no_earlier_day() {
 /// The thread of the day after the one of `THREAD`.
 const TOMORROW: &str = "thr_01a0a514-a25b-770b-b745-a62792bb8798";
 
+/// A stop that met no thread is known on a disk that is nearly full too: once there
+/// is room again it comes a second time, and ends nothing that began since.
+#[tokio::test]
+async fn a_stop_on_a_disk_that_is_nearly_full_is_known_again() {
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    for free in [0, 1 << 40] {
+        chats.house.clock.leave_free(free);
+        arca::testkit::look_at_disk(chats.house.sanctum.store());
+        let takes = chats.house.sanctum.store().takes(arca::Lane::Normal);
+        assert_eq!(takes, free > 0);
+        if !takes {
+            assert_eq!(chats.writes("77", "/stop").await, Ok(()));
+            let said = chats.hears().await.1;
+            assert_eq!(said, "Your Aqua isn't doing anything in this chat.");
+        }
+    }
+    let stop = chats.place;
+    assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+    chats.house.thread.turn("working");
+    assert_eq!(chats.delivered("77", stop, "/stop").await, Ok(()));
+    chats.hears_nothing().await;
+    assert!(chats.house.thread.stopped.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_stop_is_a_stop_and_no_message() {
     let mut chats = Chats::new().await;

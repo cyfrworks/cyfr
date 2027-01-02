@@ -74,11 +74,13 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		return fmt.Errorf("%w, so nothing was done. Once `docker ps` answers, run `cyfr setup-link` again", err)
 	}
 	if running && !yes {
-		if !askTerminal() {
+		if !personAt(out) {
 			return errors.New("To make the link, CYFR is stopped for a few seconds, and there is no terminal to ask at. Nothing was done. Run it again at a terminal, or with --yes")
 		}
-		fmt.Fprintln(out, "This stops CYFR for a few seconds. Anyone who opens the new link becomes an administrator, and the old link stops working.")
-		if err := askConfirmed(ctx, bufio.NewReader(askInput), out); err != nil {
+		warn := func(at io.Writer) {
+			fmt.Fprintln(at, "This stops CYFR for a few seconds. Anyone who opens the new link becomes an administrator, and the old link stops working.")
+		}
+		if err := askConfirmed(ctx, bufio.NewReader(askInput), out, false, warn); err != nil {
 			if errors.Is(err, errDeclined) {
 				return nil
 			}
@@ -109,7 +111,7 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		if local := (startedLocally{}); errors.As(started, &local) {
 			onlyHere = true
 		} else if started != nil {
-			started = withBootFatal(ctx, e, head, started)
+			started = withItsReason(ctx, e, started)
 			if minted == nil {
 				fmt.Fprintf(out, "The link is made, and it opens once CYFR runs: %s\n", words.Shared()+"/setup#"+token)
 			}

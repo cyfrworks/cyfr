@@ -5,9 +5,11 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -42,7 +44,8 @@ func spaced(t *testing.T) string {
 }
 
 // README's own lines, by a shell, hand every path on whole to what copies it and to what
-// deletes it, whatever is in the path of the root and of the Locus's folder.
+// deletes it, whatever is in the path of the root and of the Locus's folder. Each of them
+// names the root it is of: without one it would be of another installation.
 func TestReadmeHandsOnEachPathWhole(t *testing.T) {
 	t.Parallel()
 	root := spaced(t)
@@ -66,6 +69,9 @@ func TestReadmeHandsOnEachPathWhole(t *testing.T) {
 	}
 	lines := 0
 	for line := range strings.Lines(string(readme)) {
+		if strings.HasPrefix(line, "cyfr-hostd ") && !strings.Contains(line, ` --root "$root"`) {
+			t.Errorf("README does not say of which root this is: %q", line)
+		}
 		if !strings.HasPrefix(line, "cyfr-hostd node parts") {
 			continue
 		}
@@ -75,8 +81,8 @@ func TestReadmeHandsOnEachPathWhole(t *testing.T) {
 			t.Errorf("README has %q", line)
 			continue
 		}
-		shell := exec.Command("bash", "-euo", "pipefail", "-c", `cyfr-hostd() { "$OWN" hostd "$@" --root "$ROOT"; }; `+reads+`| xargs -0 printf '%s\n'`)
-		shell.Env = append(os.Environ(), "OWN="+own, "ROOT="+root)
+		shell := exec.Command("bash", "-euo", "pipefail", "-c", `cyfr-hostd() { "$OWN" hostd "$@"; }; `+reads+`| xargs -0 printf '%s\n'`)
+		shell.Env = append(os.Environ(), "OWN="+own, "root="+root)
 		out, err := shell.Output()
 		paths := want
 		if strings.Contains(line, "--on-disk") { // What a snapshot has no use for is here too.
@@ -126,9 +132,10 @@ func down(t *testing.T, root string) {
 // opens once its restore is declared.
 func TestAMachineIsRestoredAfterItWentDown(t *testing.T) {
 	for what, damages := range map[string]func(string) error{
-		"its database is well":    func(string) error { return nil },
-		"its database is damaged": func(at string) error { return os.WriteFile(at, []byte("no database any more"), 0o600) },
-		"its database is gone":    os.Remove,
+		"its database is well":        func(string) error { return nil },
+		"its database is damaged":     func(at string) error { return os.WriteFile(at, []byte("no database any more"), 0o600) },
+		"its database is gone":        os.Remove,
+		"its homes' folders are gone": func(at string) error { return os.RemoveAll(filepath.Join(filepath.Dir(at), "homes")) },
 	} {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
@@ -152,7 +159,8 @@ func TestAMachineIsRestoredAfterItWentDown(t *testing.T) {
 					t.Fatalf("%v: %s", err, said)
 				}
 			}
-			var under []string
+			// With the folders they are in, whose modes cp --parents keeps as well.
+			under := []string{"--no-recursion", filepath.Join(root, "homes")[1:], filepath.Join(root, "homes", kept)[1:], "--recursion"}
 			for _, path := range parts {
 				under = append(under, strings.TrimPrefix(path, "/"))
 			}
@@ -163,6 +171,11 @@ func TestAMachineIsRestoredAfterItWentDown(t *testing.T) {
 				t.Fatalf("it answers %d", status)
 			}
 			since, _ := creates(t, root, "since.example")
+			// What a program of the home made since the backup.
+			later := filepath.Join(own, strings.Repeat("0a", 32), "later")
+			if err := os.WriteFile(later, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
 			d.kill()
 			down(t, root)
 			database := filepath.Join(root, "hostd.db")
@@ -174,8 +187,10 @@ func TestAMachineIsRestoredAfterItWentDown(t *testing.T) {
 			}
 			here := paths(t, root, "node", "parts", "--on-disk")
 			for _, path := range []string{database, database + "-wal", own, filepath.Join(root, "homes", kept, "home"), filepath.Join(root, "homes", since, "teller")} {
-				if !slices.Contains(here, path) {
-					t.Errorf("%s is not among what is here: %q", path, here)
+				// hostd.db is named wherever it is to be.
+				_, gone := os.Lstat(path)
+				if slices.Contains(here, path) != (gone == nil || path == database) {
+					t.Errorf("%s (%v) is not rightly among what is here: %q", path, gone, here)
 				}
 			}
 			for _, path := range here {
@@ -208,10 +223,58 @@ func TestAMachineIsRestoredAfterItWentDown(t *testing.T) {
 					t.Errorf("what programs keep: %v", err)
 				}
 			}
+			if _, err := os.Lstat(later); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("what a program made since the backup is there: %v", err)
+			}
 			if log := d.ends(d.terminate); status != http.StatusOK {
 				t.Logf("it wrote down\n%s", log)
 			}
 		})
+	}
+}
+
+// What programs keep of a home that has no folder is another node's where hostd.db has no row
+// of the home: nothing is said of it. Where hostd.db has the home as removed, or is damaged, it
+// may be another node's: it is not handed to what deletes, and is named to who types that.
+func TestWhatMayBeAnotherNodesIsNamedAndNotHandedOn(t *testing.T) {
+	t.Parallel()
+	root := daemons(t)
+	database := filepath.Join(root, "hostd.db")
+	d := must(t, root)
+	id, _ := creates(t, root, "home.example")
+	d.ends(d.terminate)
+	own, others := programsKept(t, root, id), programsKept(t, root, "ponmlkjihgfedcba")
+	if err := os.RemoveAll(filepath.Join(root, "homes")); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what  string
+		is    func() error
+		named []string
+	}{
+		{"the home is here", func() error { return nil }, nil},
+		{"the home is removed", func() error {
+			db, err := sql.Open("sqlite", database)
+			if err != nil {
+				return err
+			}
+			_, err = db.Exec("UPDATE homes SET state = 'removed'")
+			return errors.Join(err, db.Close())
+		}, []string{own}},
+		{"hostd.db is damaged", func() error { return os.WriteFile(database, []byte("no database any more"), 0o600) }, []string{own, others}},
+	} {
+		if err := c.is(); err != nil {
+			t.Fatal(err)
+		}
+		out, said, exit := types(t, root, "node", "parts", "--on-disk", "--null")
+		if listed := strings.Contains(out, own+"\x00"); exit != operator.Done || listed != (c.named == nil) || strings.Contains(out, others) {
+			t.Errorf("%s: it ended with %d and printed %q", c.what, exit, out)
+		}
+		for _, path := range []string{own, others} {
+			if is := strings.Contains(said, path+" is not in the list: nothing here says whose it is now."); is != slices.Contains(c.named, path) {
+				t.Errorf("%s: that %s is named is %v: %s", c.what, path, is, said)
+			}
+		}
 	}
 }
 

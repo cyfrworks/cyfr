@@ -655,7 +655,10 @@ jobs:
     name: The installer, as a person's Windows takes it (${{ matrix.architecture }})
     needs: [web, windows-sign]
     runs-on: *windows-machine
-    timeout-minutes: 20
+    # It installs more than a hundred times, and the installer is a program of x86. On one
+    # of the two processors that GitHub has for Arm, Windows takes 5 s to unpack it and not
+    # 2, and all of this 22 minutes and not 12.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix: *windows

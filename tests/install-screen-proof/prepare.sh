@@ -28,7 +28,7 @@
 # whose process is gone, left by a killed run of this script, is removed
 # when it starts. A complete BASE_DIR is kept and not fetched again. Sets
 # no worktree pins any more are scripts/janitor.sh's to remove (its rule
-# 7), since the cache is every worktree's. A run never writes the cache:
+# 6), since the cache is every worktree's. A run never writes the cache:
 # it mounts BASE_DIR read-only.
 #
 # The proof image, the VM host whose containers run QEMU (this directory's

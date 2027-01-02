@@ -162,7 +162,7 @@ func platformScenario(t *testing.T, project string) (write func(rel, content str
 		}
 		return &pureGoEngine{fakeEngine: &fakeEngine{s: stack, dir: abs}, docker: docker}, nil
 	}
-	askedOf(t, false, strings.NewReader(""))
+	askWith(t, false, strings.NewReader(""))
 	return write
 }
 

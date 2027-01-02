@@ -59,7 +59,7 @@ LOG_SECRETS+=("$password" "$admin")
 (umask 077 && printf 'POSTGRES_USER=cyfrrun\nPOSTGRES_DB=cyfrrun\nPOSTGRES_PASSWORD=%s\n' "$password" >"$WORK/pg.env" &&
   printf '%s\n' "PORT=$REGISTRY_PORT" "DATABASE_URL=postgres://cyfrrun:$password@127.0.0.1:$PG_PORT/cyfrrun?sslmode=disable" \
     ZOT_INTERNAL_URL=http://127.0.0.1:9 "DOMAIN=$REGISTRY_HOST" "ADMIN_TOKEN=$admin" LOG_LEVEL=info >"$WORK/registry.env")
-docker run --detach --name "$PG" --publish "127.0.0.1:$PG_PORT:5432" --env-file "$WORK/pg.env" postgres:16-alpine >/dev/null ||
+docker run --detach --name "$PG" --publish "127.0.0.1:$PG_PORT:5432" --env-file "$WORK/pg.env" "$REGISTRY_DATABASE_IMAGE" >/dev/null ||
   fail "cyfr.run's database did not start"
 # Over TCP: what answers on its socket at first is a server about to stop.
 closes=$((SECONDS + 60))

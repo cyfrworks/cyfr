@@ -575,7 +575,7 @@ mod tests {
         }
         for other in [
             "http://localhost",
-            "http://localhost:4001",
+            "http://localhost:4002",
             "http://127.0.0.1:4000",
             "http://localhost:4000/",
             "http://localhost:4000.evil.example",
@@ -687,7 +687,7 @@ mod tests {
         }
         // By another port it is the proxy that came, which writes where it goes to
         // as the host, whatever else it says. Without one it is port 80.
-        for host in ["127.0.0.1:4001", "localhost:4001", "127.0.0.1", "localhost"] {
+        for host in ["127.0.0.1:4001", "localhost:4002", "127.0.0.1", "localhost"] {
             assert_eq!(at(host, &[]), Err(HOST_UNSAID), "{host}");
             for said in &passed_on {
                 assert_eq!(at(host, said), Err(HOST_UNSAID), "{host} {said:?}");

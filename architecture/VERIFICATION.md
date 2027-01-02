@@ -29,7 +29,7 @@ Every loop has a hard upper bound measured as defined below:
 | Fast pre-merge CI gate | **< 5 min** | `fast-product.yml` from push to result |
 | Try-out CYFR deployment | Minutes after merge | Merge commit to running try-out home |
 
-- **Ongoing enforcement:** Both CI lanes record job durations. The post-merge workflow compares the rolling 20-merge median against each budget and files an issue automatically if any median exceeds its target.
+- **Ongoing enforcement:** The post-merge workflow compares the median of the last 20 merges with the fast lane's budget, and files an issue when it is over it. The other budgets are measured by hand (`scripts/measure/measure.py`).
 
 ### 2.1 What keeps Rust inside the budget
 
@@ -80,7 +80,7 @@ Each crate owning witness types includes `trybuild` compile-fail tests verifying
 | `sanctum` | Invoking a handler with raw arguments; reusing `Allowed`; minting `AthanorGrant` from a domain; settling a card without `Gate` |
 | `teller` | Constructing a response from plaintext secret material |
 | `canvas` | Calling `apply` or `act` without `Admitted<Op>`; opening a shared canvas with an `AthanorTx`; calling `commit_shared` with a `Cleared` from another transaction, or with none; building a `Checked`, a `Passage`, an `Opened`, or a `ByHand` outside its module; handing raw operations to either `commit` function ([canvas.md](modules/canvas.md) §5.1) |
-| `opus`, `aqua`, `aqua-memory`, `compendium`, `emissary` | Performing an effect without `Admitted<Op>`; touching a shared thread without `SeatCheck`; constructing any witness directly |
+| `opus`, `aqua`, `aqua-memory`, `compendium` | Performing an effect without `Admitted<Op>`; touching a shared thread without `SeatCheck`; constructing any witness directly |
 
 Compile-fail tests are consolidated into one test target per crate and execute whenever that crate or any dependency below it changes.
 
@@ -188,9 +188,9 @@ Pre-merge CI routes every PR to either the fast lane or the fortress lane based 
 
 A PR touching both sets runs both lanes. Any unrecognized path defaults to the fortress lane. `crates/canvas` and the `canvas` family are in the fast lane under the same escalations as Aqua (§6.3).
 
-**Classifying generated fragments by owning family.** Editing an Aqua or `canvas` catalog family regenerates fragments inside fortress directories (`crates/cyfrd/src/gen/roster/`, `web/prism/kernel/src/gen/allow/`, and `apps/prism/host/src/gen/`). A dedicated lane classifier program handles this safely rather than relying on fragile path globs:
+**Classifying generated fragments by owning family.** Editing an Aqua or `canvas` catalog family regenerates fragments inside fortress directories (`crates/cyfrd/src/gen/roster/` and `web/prism/kernel/src/gen/allow/`). A dedicated lane classifier program handles this safely rather than relying on fragile path globs:
 
-1. **Identify generated files.** A file counts as generated only if it matches one of the six per-family generator output patterns or is an output shared by every family ([contracts.md](modules/contracts.md) §4.2):
+1. **Identify generated files.** A file counts as generated only if it matches one of the five per-family generator output patterns or is an output shared by every family ([contracts.md](modules/contracts.md) §4.2):
 
    | Output | Path pattern |
    |---|---|
@@ -198,18 +198,17 @@ A PR touching both sets runs both lanes. Any unrecognized path defaults to the f
    | Dispatch roster | `crates/cyfrd/src/gen/roster/<family>.rs` |
    | Prism client | `web/prism/app/src/gen/<family>.ts` |
    | Browser host lists | `web/prism/kernel/src/gen/allow/<family>.ts` |
-   | Native host lists | `apps/prism/host/src/gen/<family>.rs` |
    | Conformance examples | `contracts/generated/conformance/<family>.json` |
 
-   Generated fragments inherit their family owner's lane. Both hosts' fragments hold what that family adds to the `kernel_only` and `door: http` lists. The catalog digest and Prism test argument schemas (`web/prism/test/generated/call-arguments.json`) are shared outputs. The changes to the catalog that regenerate them determine the lane. Each Rust crate's `build.rs` sorts `src/gen/*.rs` into `OUT_DIR`, included by a static `src/gen.rs`. There are no checked-in module index files to classify.
+   Generated fragments inherit their family owner's lane. The browser host's fragment holds what that family adds to the `kernel_only` and `door: http` lists. The native host's two lists (`apps/prism/host/src/gen/catalog.rs`), the catalog digest and Prism test argument schemas (`web/prism/test/generated/call-arguments.json`) are shared outputs. The changes to the catalog that regenerate them determine the lane. Each Rust crate's `build.rs` sorts `src/gen/*.rs` into `OUT_DIR`, included by a static `src/gen.rs`. There are no checked-in module index files to classify.
 2. **Verify generator fidelity.** Run `contracts-gen check` first; any hand-edited fragment inside a fortress directory fails immediately rather than sneaking through as generated output.
 3. **Check authority impact.** Run `contracts-gen diff main`; if any authority field changed, any operation crossed the `kernel_only` boundary, or any operation gained or lost `door: http`, escalate to the fortress lane regardless of family.
 
-This keeps Aqua and Canvas edits fast without opening any bypass into either host's lists. The classifier itself is tested on five cases: an Aqua family spanning all six outputs, a hand-edited fragment, a modified authority field, a new family, and an unknown path.
+This keeps Aqua and Canvas edits fast without opening any bypass into either host's lists. The classifier itself is tested on five cases: an Aqua family spanning all five outputs, a hand-edited fragment, a modified authority field, a new family, and an unknown path.
 
 ### 6.2 What each runs
 
-**Fast lane:** Formatting and lints on modified crates, `workspace-check`, Layers 0–2 for modified crates, conformance for modified catalog families, `seed-guard`, and a single live smoke test booting `cyfrd` to run one Aqua turn against a scripted model. A change to `web/prism/app` also runs `scripts/prism.sh` (type check, unit tests, build checks for bundle budgets, inventory, and network scan, and ring integration tests) and triggers `scripts/rings.sh` across Chromium, Firefox, and WebKit via `suites.yml` ([prism.md](modules/prism.md) §6.1).
+**Fast lane:** Formatting and lints on modified crates, `workspace-check`, Layers 0–2 for modified crates, conformance for modified catalog families, and `seed-guard`. A change to `web/prism/app` also runs `scripts/prism.sh` (type check, unit tests, build checks for bundle budgets, inventory, and network scan, and ring integration tests) and triggers `scripts/rings.sh` across Chromium, Firefox, and WebKit via `suites.yml` ([prism.md](modules/prism.md) §6.1).
 
 **Why Fast is safe:** Nothing in fast-lane paths can mint authority. A bug in Aqua can generate poor assistant replies, and a bug in Canvas or the application can draw the wrong thing, but none can bypass Gate admission, reach another athanor, access an unseated thread, read secrets, or reach a host that was not allowed through the home—all enforced by fortress-protected crates and, on the device, by Prism's trusted hosts. **One exception is documented and no lane closes it:** where an engine leaves peer connections outside content policy, a compromised application package can send out what its session reads ([SECURITY.md](SECURITY.md) §1.3 item 13). The build's network scan is defense in depth there, not a boundary.
 
@@ -220,9 +219,9 @@ This keeps Aqua and Canvas edits fast without opening any bypass into either hos
 | `prima`, `contracts/`, `wit/` | All vector readers (Rust, Go, TypeScript); Locus runner and keeper suites, and its runtime image's for `prima` and `wit/`; the `apps/prism/` workspace's tests |
 | `arca` | Statement checks across all domains; crash suites |
 | `sanctum` | Full authority plane; `card-proof`; `approval-proof`; identity, share, and pairing proofs |
-| `teller` | Secret canary; two-user `teller-proof`; short fuzz run |
-| `compendium` | Builder image suite; reagent pull/activation proofs |
-| `opus` | All three Locus image suites |
+| `teller` | Secret canary; two-user `teller-proof` |
+| `compendium` | `teller-proof` for its registry (`src/registry/`), `update-proof` for its migrations |
+| `opus` | The backends image suite, which has a home beside its Locus, for `src/locus/` and `src/programs/`; `teller-proof` for `src/host/`; `update-proof` for its migrations |
 | `emissary` | Cross-caller conformance; route, chat, and link proofs |
 | `cyfrd` | `release-boot`, `compose-proof`, `slice` |
 | `apps/prism/` | `prism-native` (`cargo fmt`, `cargo clippy --locked --workspace --all-targets`, `cargo test --locked --workspace`—including `host_bridge.json`, `system_port.json`, `shell/build.rs` checking command registration against `Command::ALL`, and `shell/tests/wall`, on macOS and Windows there and on Linux at the desktop of `prism-app-proof`, where a real press opens no window from a page, no word of a page's opens the menu at a CYFR's name without one, no press on that menu goes through to the page on Windows, no list or menu of a page's stays over what the host asks, no document that a page can make has more than the page, a page reaches no listener, nothing pressed or typed comes to it while the host asks, what the host asks stays as the application's window goes and comes back by a start from where it was put away with it, and a home that opens late leaves the keyboard where it is—and `cargo deny`), plus workspace and enterprise checks in the fortress lane |
@@ -230,7 +229,7 @@ This keeps Aqua and Canvas edits fast without opening any bypass into either hos
 | `crates/canvas` or the `canvas` family, once escalated (§6.3) | `crates/canvas` and its direct dependents; `card-proof` and `prism-native` on catalog changes (plus wire-reader suites on authority escalation); `update-proof` on migrations; `slice-proof` in post-merge `full.yml`; multi-user canvas proof *(Not built yet)* |
 | `apps/locus` | Keeper and runner suites, image and VM suites, arm64 build |
 | `apps/codex` | CLI, `cyfr-link`, and `cyfr-dial` suites (`compose-proof`, `link-proof`, `update-proof`) |
-| `docker-compose.yml`, `Dockerfile` | `compose-proof`, `teller-proof` |
+| `docker-compose.yml`, `Dockerfile` | Each suite that starts the stack: `compose-proof`, `link-proof`, `update-proof`, the stack's own smoke and, for the compose file, the three Locus image suites |
 | `enterprise/` | Race-enabled Go suite; `release-boot` enterprise script |
 
 ### 6.3 When a fast change is not fast

@@ -242,17 +242,11 @@ func newEnv(path, project string, devices map[string]string) ([]byte, error) {
 	return text, nil
 }
 
-// writeFileAtomic replaces the file at path (through a symlink, the file it
-// names) with data by renaming a complete temporary file over it, open to whom
-// the file it replaces was and a new one to whom mode says, so a
-// failed write never leaves a .env holding part of its keys.
-func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	return writeFileFor(path, data, mode, func(tmp, target string) error { return access.SettleLike(tmp, target, mode) }, access.ReplaceFile)
-}
-
-// writeFileFor is writeFileAtomic of a file of which settle says on Windows who
-// may open it: asked of the temporary file, before its first byte, and of the one
-// it takes the place of. place gives the temporary file its name
+// writeFileFor replaces the file at path (through a symlink, the file it names)
+// with data by giving its name to a complete temporary file, so a failed write
+// never leaves a .env holding part of its keys. settle says on Windows who may
+// open it: asked of the temporary file, before its first byte, and of the one it
+// takes the place of. place gives the temporary file its name
 // (access.ReplaceFile, access.PlaceFile).
 func writeFileFor(path string, data []byte, mode os.FileMode, settle func(tmp, target string) error, place func(from, to string) error) error {
 	target := path
@@ -304,14 +298,14 @@ var deployFiles = append([]string{composeName, caddyfile}, scaffold.SeccompProfi
 // is changed; and where one cannot be put in place the ones before it are put back. So
 // whatever fails, the files a running CYFR was started from are there, and its images
 // with them. A development build has none to lay down.
-func forceDeployFiles(pull func(compose []byte) error) (err error) {
+func forceDeployFiles(ctx context.Context, pull func(compose []byte) error) (err error) {
 	if version.Version == "dev" || version.Version == "" {
 		return nil
 	}
 	failed := func(err error) error {
 		return fmt.Errorf("cyfr up --force could not put the release's files in place (%w), so nothing was started. Fix the cause and run 'cyfr up --force' again", err)
 	}
-	rel, err := fetchScaffold(version.Version)
+	rel, err := fetchScaffold(ctx, version.Version)
 	if err != nil {
 		return scaffoldDownloadFailure(version.Version, err, "cyfr up --force")
 	}
@@ -446,7 +440,7 @@ func firstRun(ctx context.Context, dir string, o initOptions, out, errOut io.Wri
 		return err
 	}
 	if !access.HasComposeFile(".") {
-		fmt.Fprintln(out, "Next: get docker-compose.yml and Caddyfile (from a release of the cyfr command or a repo checkout), then run 'cyfr up'.")
+		// A development build has no stack of its own (devBuildNotice).
 		return nil
 	}
 	return runUp(ctx, out, !o.noPull)
@@ -513,7 +507,7 @@ func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) erro
 	if err != nil {
 		return err
 	}
-	rel, err := fetchScaffold(version.Version)
+	rel, err := fetchScaffold(ctx, version.Version)
 	if err != nil {
 		return scaffoldDownloadFailure(version.Version, err, "cyfr up")
 	}
@@ -951,9 +945,10 @@ func startsWith(svc *yaml.Node, profiles []string) bool {
 // cancelled: the read runs in a goroutine of its own, which the process's
 // exit ends, and the question ends with ctx.
 func ask(ctx context.Context, r *bufio.Reader, out io.Writer, question, def string) (string, error) {
-	at, done := askedAt(out)
+	at, done := askedAt(out, true)
 	defer done()
 	askQuestion(at, question, def)
+	flush(at)
 	type reading struct {
 		line string
 		err  error
@@ -967,35 +962,49 @@ func ask(ctx context.Context, r *bufio.Reader, out io.Writer, question, def stri
 	case it := <-read:
 		if it.err != nil {
 			fmt.Fprintln(at)
+			flush(at)
 			return "", nil
 		}
 		return cmp.Or(strings.TrimSpace(it.line), def), nil
 	case <-ctx.Done():
 		fmt.Fprintln(at)
+		flush(at)
 		return "", ctx.Err()
 	}
 }
 
-// askedAt is where a question to the person at the terminal is written: out,
-// and where out is no terminal the terminal itself too, since whether what
-// reads a pipe shows it (tee) or hides it (a redirect after it) cannot be
-// told. One that shows it does so after the text it is about, which may come
-// after the terminal's own. done lets go of the terminal.
-func askedAt(out io.Writer) (at io.Writer, done func()) {
+// terminalName is the process's own terminal, by this system's name for it.
+var terminalName = map[bool]string{true: "CONOUT$", false: "/dev/tty"}[runtime.GOOS == "windows"]
+
+// askedAt is where what a person at the terminal is asked is written, the question
+// and what it is about: out, and where out is no terminal the terminal itself too,
+// since whether what reads a pipe shows it (tee) or hides it (a redirect after it)
+// cannot be told. Both are then written in one piece, as the question is asked
+// (flush), so that neither stands between the other's lines. Where asks is false
+// nothing is asked, and it is out alone. done writes what is left and lets go of
+// the terminal; ask takes what askedAt answers as it is.
+func askedAt(out io.Writer, asks bool) (at io.Writer, done func()) {
 	stay := func() {}
 	f, ok := out.(*os.File)
-	if !ok || term.IsTerminal(int(f.Fd())) {
+	if !asks || !ok || term.IsTerminal(int(f.Fd())) {
 		return out, stay
 	}
-	name := "/dev/tty"
-	if runtime.GOOS == "windows" {
-		name = "CONOUT$"
-	}
-	terminal, err := os.OpenFile(name, os.O_RDWR, 0)
+	terminal, err := os.OpenFile(terminalName, os.O_RDWR, 0)
 	if err != nil {
 		return out, stay
 	}
-	return io.MultiWriter(terminal, out), func() { terminal.Close() }
+	both := bufio.NewWriterSize(io.MultiWriter(terminal, out), 64<<10)
+	return both, func() {
+		both.Flush()
+		terminal.Close()
+	}
+}
+
+// flush writes what at (askedAt) has not written yet.
+func flush(at io.Writer) {
+	if both, ok := at.(*bufio.Writer); ok {
+		both.Flush()
+	}
 }
 
 func askQuestion(out io.Writer, question, def string) {
@@ -1051,7 +1060,7 @@ func upSetUp(ctx context.Context, o initOptions, out io.Writer) error {
 	if err := ownFolder(ctx, out); err != nil {
 		return err
 	}
-	if askTerminal() && neverBooted() {
+	if personAt(out) && neverBooted() {
 		// Before the lock, whose recovery may start the stack.
 		if err := ensureAppArmor(ctx, out, "cyfr up"); err != nil {
 			return err
@@ -1099,7 +1108,7 @@ func makeReady(ctx context.Context, e stackEngine, o initOptions, out io.Writer)
 				return err
 			}
 		}
-		err := forceDeployFiles(func(compose []byte) error {
+		err := forceDeployFiles(ctx, func(compose []byte) error {
 			if o.noPull {
 				return nil
 			}
@@ -1132,13 +1141,15 @@ func ownFolder(ctx context.Context, out io.Writer) error {
 	}
 	err = e.CheckOwner(ctx)
 	var moved *access.Moved
-	if !errors.As(err, &moved) || !askTerminal() {
+	if !errors.As(err, &moved) || !personAt(out) {
 		return engineFailure(err)
 	}
-	fmt.Fprintf(out, "Docker already has a CYFR named %s. It belongs to the folder %s, which %s.\n"+
+	at, done := askedAt(out, true)
+	defer done()
+	fmt.Fprintf(at, "Docker already has a CYFR named %s. It belongs to the folder %s, which %s.\n"+
 		"If you moved that folder to %s, answer yes: this folder then continues as that CYFR.\n"+
 		"If this folder is a copy, or the other one is only missing for now, as on a disk that is not plugged in, answer no. After a yes, this folder has that CYFR's programs and their sign-ins, and the CYFR in the other folder can no longer start.\n", moved.Project, moved.From, moved.Why, moved.Dir)
-	said, askErr := ask(ctx, bufio.NewReader(askInput), out, "Did you move that folder here? (yes/no)", "no")
+	said, askErr := ask(ctx, bufio.NewReader(askInput), at, "Did you move that folder here? (yes/no)", "no")
 	if askErr != nil {
 		return interruption{errQuestionInterrupted}
 	}
@@ -1226,7 +1237,7 @@ func startUp(ctx context.Context, o initOptions, out io.Writer) error {
 	}
 	startErr := answerFailure(e.Start(context.WithoutCancel(ctx), "up"))
 	if local := (startedLocally{}); startErr != nil && !errors.As(startErr, &local) {
-		startErr = withBootFatal(ctx, e, head, startErr)
+		startErr = withItsReason(ctx, e, startErr)
 	}
 	firstStart := startErr == nil && setupMinted != ""
 	// CYFR is open before its Locus is, and stays open where that refuses to
@@ -1320,38 +1331,24 @@ func startedLink(ctx context.Context, e stackEngine, head access.Head, out io.Wr
 	return appWay{}
 }
 
-// withBootFatal is a failed start with the refusal a boot of the stack
-// last logged (bootFatal), which a start that failed on a database that does
-// not read says already.
-func withBootFatal(ctx context.Context, e stackEngine, head access.Head, startErr error) error {
-	if unreadIn(startErr) {
-		return startErr
-	}
-	if fatal := bootFatal(ctx, e, head); fatal != "" {
-		return fmt.Errorf("%w\n%s", startErr, fatal)
+// withItsReason is a failed start with what a part of CYFR said as it ended
+// (partEnded).
+func withItsReason(ctx context.Context, e stackEngine, startErr error) error {
+	if said := partEnded(ctx, e, startErr); said != "" {
+		return fmt.Errorf("%w\n%s", startErr, said)
 	}
 	return startErr
 }
 
-// bootFatal is the refusal a boot of the stack last logged, said for a
-// failed start, read from its services' logs: a description or a database
-// CYFR does not open is refused there, and the start alone sees no more than
-// an unhealthy container. It is "" when the log holds none or cannot be read.
-func bootFatal(ctx context.Context, e stackEngine, head access.Head) string {
-	res, err := stackLog(ctx, e, head)
-	if err != nil {
+// partEnded is what a part of CYFR said as it ended in the start that failed with
+// startErr, "" where none did or startErr says it already. A stop ends every part,
+// so it is asked before one.
+func partEnded(ctx context.Context, e stackEngine, startErr error) string {
+	service, why := e.EndedSaying(context.WithoutCancel(ctx))
+	if why == "" || strings.Contains(startErr.Error(), why) {
 		return ""
 	}
-	fatal := ""
-	for _, line := range strings.Split(string(res.Stdout)+"\n"+string(res.Stderr), "\n") {
-		if loc := bootFatalMarker.FindStringIndex(line); loc != nil && !access.SaysOfItsLocus(strings.TrimSpace(line)) {
-			fatal = strings.TrimSpace(line[loc[0]:])
-		}
-	}
-	if fatal == "" {
-		return ""
-	}
-	return "A part of CYFR refused to start, and its log says why:\n  " + e.Redactor().Text(fatal)
+	return "A part of CYFR refused to start, and its log says why:\n  " + service + ": " + why
 }
 
 // composeCyfrImage is the image the compose file at path names for its cyfr
@@ -1366,19 +1363,6 @@ func composeCyfrImage(path string) string {
 		return node.Value
 	}
 	return ""
-}
-
-// stackLog is every service's last 200 log lines, read through the
-// engine's compose selection and Docker runner: each program that refuses to
-// start says so in its own container's log (bootFatalMarker).
-func stackLog(ctx context.Context, e stackEngine, head access.Head) (access.Result, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), composeRunTimeout)
-	defer cancel()
-	args, err := e.ComposeArgs(ctx, head, "logs", "--no-color", "--no-log-prefix", "--tail", "200")
-	if err != nil {
-		return access.Result{}, err
-	}
-	return e.Docker().Run(ctx, access.Call{Args: args, Deadline: composeRunTimeout})
 }
 
 var downCmd = &cobra.Command{
@@ -1404,10 +1388,9 @@ var downCmd = &cobra.Command{
 // that is the directory's own, and finds nothing of a home started in another,
 // so a directory that holds no compose file (access.HasComposeFile) is
 // refused before the lock with nothing stopped, rather than a stop of
-// nothing reported as "stopped". A home the first run wrote and a source
-// checkout `cyfr up` started without it both hold one; a directory that
-// holds two, which a start refuses to choose between, is stopped, since
-// the stop reaches the project's containers by their label.
+// nothing reported as "stopped". A directory that holds two, which a start
+// refuses to choose between, is stopped, since the stop reaches the
+// project's containers by their label.
 //
 // It says that it stopped CYFR, or that nothing of CYFR runs, read under
 // the lock before the stop (stopStack); where CYFR's setup is not finished

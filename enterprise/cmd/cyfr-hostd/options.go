@@ -351,6 +351,12 @@ func last(root string) (had settings, err error) {
 	return had, nil
 }
 
+// nobodyServed is why nothing is to be done at the root: whoever has a hosting elsewhere names
+// it with each command.
+func nobodyServed(root string) error {
+	return fmt.Errorf("no cyfr-hostd has served homes at %s yet: --root says where yours are", root)
+}
+
 // kept is what serve was started with last at the root.
 func kept(root string) (options, error) {
 	had, err := last(root)
@@ -358,7 +364,7 @@ func kept(root string) (options, error) {
 		return options{}, err
 	}
 	if had.Serve == nil {
-		return options{}, fmt.Errorf("no cyfr-hostd has served homes at %s yet", root)
+		return options{}, nobodyServed(root)
 	}
 	o, err := read(had.Serve, io.Discard)
 	if err != nil {

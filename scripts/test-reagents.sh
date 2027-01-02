@@ -4,7 +4,7 @@
 #
 # Test the shipped reagents: scripts/test-reagents.sh
 #
-# Every shipped reagent crate (each seed/entries/local/r/*/*/src with a
+# Every shipped reagent crate (each seed/entries/*/r/*/*/src with a
 # Cargo.toml) runs `cargo test --lib --locked` on the host target, once
 # for each feature its [features] table declares, or once plain when it
 # declares none, with the toolchain cargo picks there (rust-toolchain.toml);
@@ -28,7 +28,7 @@ cd "$(dirname "$0")/.." || exit 1
 command -v cargo >/dev/null || { echo "test-reagents: no cargo on PATH (CONTRIBUTING.md names the Rust toolchain)" >&2; exit 69; }
 
 shopt -s nullglob
-manifests=(seed/entries/local/r/*/*/src/Cargo.toml)
+manifests=(seed/entries/*/r/*/*/src/Cargo.toml)
 if [ "${#manifests[@]}" -eq 0 ]; then
   echo "test-reagents: no reagent crate matched, so nothing would be tested" >&2
   exit 1
@@ -45,7 +45,9 @@ cp rust-toolchain.toml "$tree/" && cp contracts/vectors/model_chat.json "$tree/t
 for manifest in "${manifests[@]}"; do
   src=$(dirname "$manifest")
   # Each name in the [features] table, or one plain build when it has none.
-  read -ra builds <<< "$(sed -n '/^\[features\]/,/^\[/{s/^\([a-z0-9_-]*\) *=.*/\1/p;}' "$manifest" | tr '\n' ' ')"
+  builds=()
+  features=$(python3 -I scripts/lib/crate.py features "$manifest") || exit 1
+  [ -z "$features" ] || mapfile -t builds <<<"$features"
   [ "${#builds[@]}" -gt 0 ] || builds=("")
   for feature in "${builds[@]}"; do
     echo "test-reagents: $src${feature:+ with $feature}"
