@@ -8,7 +8,7 @@
 // they are signed out, and as the home begins again.
 
 import type { Program, ProgramInstallAnswer } from "./gen/program.ts";
-import { type Kernel, Refused } from "./kernel.ts";
+import { type Kernel, Refused, isRefusedFor } from "./kernel.ts";
 import { isAquas, titleOf } from "./known.ts";
 import { type Course, type Models, type Standing, type Step, after, cameOf, isAtRest, isReady, isStale, listedAt, standingOf, standsBy, unansweredBy } from "./standing.ts";
 import { why } from "./thread.ts";
@@ -23,7 +23,6 @@ export const CHANGED = "program_changed";
 const INSTALLS_MS = 3_000;
 
 type Name = string;
-export const isRefusedFor = (error: unknown, reason: string): error is Refused => error instanceof Refused && error.refusal.reason === reason;
 /** Whether what was to be done with `one` is the same with `other`. */
 const isAlike = (one: Program, other: Program) => one.command === other.command && one.way === other.way && "kept" in one.folder === "kept" in other.folder;
 

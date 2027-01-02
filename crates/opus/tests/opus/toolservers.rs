@@ -472,11 +472,24 @@ impl Home {
         self.delete_by(&person(who), server).await
     }
 
+    /// Disconnects `server` as it is now.
     async fn delete_by(&self, who: &Caller, server: &str) -> Result<Value, GateRejection> {
+        let is = self.inspect(who, server).await?;
+        let seen = is["server"]["revision"].as_u64().unwrap();
+        self.delete_at(who, server, seen).await
+    }
+
+    /// Disconnects `server`, which its person saw at the revision `seen`.
+    async fn delete_at(
+        &self,
+        who: &Caller,
+        server: &str,
+        seen: u64,
+    ) -> Result<Value, GateRejection> {
         let first = self.opus.clone();
         let answered = self.sanctum.gate().answer::<ToolserverDelete>(
             who,
-            raw(None, &json!({ "server": server })),
+            raw(None, &json!({ "server": server, "seen": seen })),
             |call| Box::pin(async move { ToolserverHandlers::delete(&*first, call).await }),
             unrepeatable,
         );
@@ -810,7 +823,8 @@ async fn a_name_is_one_server_s_and_a_person_has_so_many() {
     }
     let gone = home.delete(home.me, "s1").await.unwrap();
     assert_eq!(gone, json!({ "deleted": { "server": "s1" } }));
-    assert_eq!(reason(home.delete(home.me, "s1").await), "server_not_found");
+    let again = home.delete_at(&who, "s1", 2).await;
+    assert_eq!(reason(again), "server_not_found");
     home.connects(named("s64".to_owned())).await.unwrap();
 }
 
@@ -1135,6 +1149,28 @@ async fn nothing_that_was_opened_for_a_server_changes_the_next_of_its_name() {
         (&now["server"]["revision"], &now["server"]["tools"]),
         (&revision, &json!(["get"]))
     );
+}
+
+/// Whoever disconnects a server disconnects the one they saw: one that was
+/// connected since under its name stays as it is, with what it offers.
+#[tokio::test]
+async fn a_server_is_disconnected_only_as_it_was_seen() {
+    let home = Home::with(json!([tool("get")])).await;
+    let who = person(home.me);
+    let first = home.stands(home.me, "github").await["revision"].clone();
+    let first = first.as_u64().unwrap();
+    home.delete_at(&who, "github", first).await.unwrap();
+    home.has("github", URL, json!([tool("get")])).await;
+    let before = home.stands(home.me, "github").await;
+
+    let no = why(home.delete_at(&who, "github", first).await);
+    assert_eq!(no, (Class::Conflict, "server_changed".to_owned()));
+    assert_eq!(home.stands(home.me, "github").await, before);
+    assert!(home.declared(home.me, "github", "get").await.is_some());
+
+    let second = before["revision"].as_u64().unwrap();
+    home.delete_at(&who, "github", second).await.unwrap();
+    assert_eq!(home.stands(home.me, "github").await, Value::Null);
 }
 
 /// A credential its person took back is not given again unsaid by a change of

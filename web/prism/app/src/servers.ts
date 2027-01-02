@@ -4,10 +4,10 @@
 // The servers whose tools a person's Aqua and reagents may use: which
 // there are, what each offers, and one of its tools tried by hand.
 
-import { button, el, focuses } from "./dom.ts";
+import { button, el, focuses, leadsBack } from "./dom.ts";
 import type { At, FailingFor, Patterns, Server, ServerState } from "./gen/toolserver.ts";
 import { Refused } from "./kernel.ts";
-import { Choices, type Field, type Ground, type Listing, Missing, Page, facts, fillsIn, part, pill, row, turns, unleft } from "./parts.ts";
+import { Choices, type Field, type Ground, type Listing, Missing, Page, facts, fillsIn, inRow, part, pill, row, turns, unleft } from "./parts.ts";
 import { nothingYet } from "./nothing.ts";
 import { programChoices } from "./programs.ts";
 import { type NamedWords, named } from "./rows.ts";
@@ -76,6 +76,9 @@ const isComing = ({ state, reason }: Pick<Stands, "state" | "reason">) => state 
 const ASKED_EVERY = 3000;
 /** Why it may offer something else later, or nothing where what it said stands. */
 const unsettled = (stands: Stands, runs: boolean): string | undefined => (stands.state === "unasked" ? "It hasn’t answered yet. Its tools are listed once it has." : stands.state === "failing" ? `Its tools aren’t known right now. ${whyOf(stands, runs)}` : undefined);
+
+/** Why nothing is done with a server that became another since its list was read. */
+const CHANGED = "server_changed";
 
 const toolsOf = ({ tools }: Record<string, any>): { tools?: Patterns } => (tools === "all" ? {} : { tools });
 
@@ -150,7 +153,7 @@ export function servers(ground: Ground, page: Page): () => void {
   };
   const list = page.list(
     async () => ({ items: await all() }),
-    ({ server, reached, state, reason, tools }, again) => {
+    ({ server, revision, reached, state, reason, tools }, again) => {
       const reachedAt = "url" in reached ? reached.url : `Program: ${reached.program}`;
       const change = async () => {
         const { shows, says } = chooses(server);
@@ -175,10 +178,11 @@ export function servers(ground: Ground, page: Page): () => void {
         meta,
         button("Its tools", () => chooses(server).shows(offered(server))),
         button("Change", change),
-        page.act("toolserver.delete", { server }, () => {
+        page.removes("toolserver.delete", { server, seen: revision }, CHANGED, async (isGone) => {
           // What stood open of it is of nothing any more.
-          if (about === server) chooses().shows();
-          again();
+          if (isGone && about === server) chooses().shows();
+          await again();
+          if (!isGone) leadsBack(inRow(list.element, server));
         }),
       );
     },

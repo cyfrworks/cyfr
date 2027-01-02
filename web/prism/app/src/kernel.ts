@@ -39,6 +39,8 @@ export class Refused extends Error {
     this.refusal = refusal;
   }
 }
+/** Whether `error` is the home refusing for that very `reason`. */
+export const isRefusedFor = (error: unknown, reason: string): error is Refused => error instanceof Refused && error.refusal.reason === reason;
 
 /** A file of a message's: the thread it is in, the message, and its place among that message's files. */
 export type FileOf = { thread: string; message: string; index: number };

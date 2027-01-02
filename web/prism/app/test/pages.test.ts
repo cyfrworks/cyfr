@@ -8717,7 +8717,11 @@ test("what stood open of a tool server goes with it, and what stood open of anot
   const there = ["search", "weather"];
   const { ground: on } = await ground({
     "toolserver.list": ({ server }: Json) => (server ? { tools: { state: "connected", count: 0, of: "", tools: [] } } : { servers: { servers: there.map((server) => ({ server, reached: { url: MCP }, state: "connected", tools: 0, revision: 1 })) } }),
-    "toolserver.delete": ({ server }: Json) => (there.splice(there.indexOf(server), 1), { deleted: { server } }),
+    "toolserver.delete": ({ server, seen }: Json) => {
+      if (seen !== 1) return refusal("server_changed", "The server was changed in the meantime. Look at it again.");
+      there.splice(there.indexOf(server), 1);
+      return { deleted: { server } };
+    },
   });
   const made = await shown(settings(on, "servers"));
   const offers = () => made.tagged("h2").map(({ textContent }) => textContent).filter((title) => title.startsWith("Tools of "));
@@ -8727,6 +8731,32 @@ test("what stood open of a tool server goes with it, and what stood open of anot
   assert.deepEqual(offers(), ["Tools of search"]);
   await twice(rowOf(made, "search"), "Disconnect this server");
   assert.deepEqual(offers(), []);
+});
+
+test("a tool server is disconnected as its row shows it, and one that took its name meanwhile is shown in its place", async () => {
+  const one = { server: "search", reached: { url: MCP }, state: "connected", tools: 0, revision: 3 };
+  let there: Json[] = [one];
+  const { ground: on, kernel } = await ground({
+    "toolserver.list": () => ({ servers: { servers: there } }),
+    "toolserver.delete": ({ server, seen }: Json) => {
+      if (there[0]?.revision !== seen) return refusal("server_changed", "The server was changed in the meantime. Look at it again.");
+      there = [];
+      return { deleted: { server } };
+    },
+  });
+  const view = settings(on, "servers");
+  const made = await shown(view);
+  // Another screen disconnects it and connects another by its name.
+  there = [{ ...one, revision: 5, reached: { url: "https://another.example/mcp" } }];
+  await twice(made, "Disconnect this server");
+  assert.deepEqual(kernel.asked("toolserver.delete"), [{ server: "search", seen: 3 }]);
+  assert.equal(made.classed("trouble")[0]?.textContent, "The server was changed in the meantime. Look at it again.");
+  assert.match(rowOf(made, "search").textContent, /another\.example/);
+  // Whoever has looked at that one disconnects it.
+  await twice(made, "Disconnect this server");
+  assert.deepEqual(kernel.asked("toolserver.delete").at(-1), { server: "search", seen: 5 });
+  assert.match(made.says, /No tool servers yet/);
+  view.end?.();
 });
 
 test("whatever is asked for twice says at the first press what it comes to", async () => {

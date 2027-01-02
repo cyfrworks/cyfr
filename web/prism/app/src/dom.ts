@@ -76,6 +76,12 @@ export function focuses(element: HTMLElement | null | undefined, options?: Focus
   else waits(element);
 }
 
+/** Has whoever pressed a button that is gone by now be at `element`, unless they turned to something else since. */
+export function leadsBack(element: HTMLElement | null | undefined): void {
+  const at = document.activeElement;
+  if (!at?.isConnected || at === document.body) focuses(element);
+}
+
 /** What lost the focus last, as long as nothing was done on the page since, and whether its person is letting go of what has it: by a press, or by Tab. */
 let left: HTMLElement | undefined;
 let goes = false;

@@ -5,7 +5,7 @@
 // CYFR knows to add.
 
 import { words } from "./catalog.ts";
-import { button, comesBack, el, focuses, sure } from "./dom.ts";
+import { button, comesBack, el, focuses, leadsBack, sure } from "./dom.ts";
 import type { Environment, Keys, Made, Program, ProgramCreateArgs, ProgramInspectAnswer, RefusalReason } from "./gen/program.ts";
 import type { Entry, Listed } from "./gen/vault.ts";
 import { Refused } from "./kernel.ts";
@@ -19,7 +19,7 @@ import { setups } from "./setup.ts";
 import { Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
 import type { Act } from "./standing.ts";
 import { away, stand } from "./standing-view.ts";
-import { CHANGED, isRefusedFor, standingsOf } from "./standings.ts";
+import { CHANGED, standingsOf } from "./standings.ts";
 import { sizeIn } from "./terminal.ts";
 import { type Choice, apart } from "../../shared/src/names.ts";
 import { KNOWN, addedBy, driverOf, knownOf } from "../../shared/src/setups.ts";
@@ -193,11 +193,8 @@ export function programs(ground: Ground, page: Page): () => void {
   };
   /** Has whoever pressed a key that is gone by now be in the row of `program`, at the first there is of those that are called so, or else at what unfolds the rest of it. */
   const backTo = (program: string, names: readonly (string | null | undefined)[]) => {
-    // They may have turned to something else since.
-    const at = document.activeElement;
-    if (at?.isConnected && at !== document.body) return;
     const now = keysOf(program).filter((key) => !key.disabled && !key.closest<HTMLElement>(".row-below")?.hidden);
-    focuses([...names, "Settings"].map((name) => now.find(({ textContent }) => textContent === name)).find(Boolean));
+    leadsBack([...names, "Settings"].map((name) => now.find(({ textContent }) => textContent === name)).find(Boolean));
   };
   /** Closes what was shown of `program` by the key `name` of its row. */
   const shuts = (program: string, name: string) => button("Close", () => {
@@ -351,22 +348,6 @@ export function programs(ground: Ground, page: Page): () => void {
         return ground.go({ page: "thread" });
     }
   };
-  /** Removes `program` as it is at `revision`, which its row shows. One that is another by now stays: its row is read again, and whoever pressed is in it. */
-  const removing = (program: string, revision: number, again: () => unknown) => {
-    const { title, sentence } = words("program.delete");
-    const made = sure(title, async () => {
-      made.disabled = true;
-      let isAnother = false;
-      const gone = await page.does(() => kernel.call("program.delete", { program, seen: revision }).catch((error: unknown) => {
-        isAnother = isRefusedFor(error, CHANGED);
-        throw error;
-      }));
-      made.disabled = false;
-      if (gone || isAnother) await again();
-      if (isAnother) backTo(program, []);
-    }, { comes: sentence });
-    return made;
-  };
   /** Everything else there is to do with a program, in its row. */
   const settles = (program: Program, again: () => unknown, updates: HTMLElement | false, signs: HTMLElement | false): HTMLElement => {
     const { program: name, command, way, sessions, ended, folder, revision, hosts } = program;
@@ -386,7 +367,10 @@ export function programs(ground: Ground, page: Page): () => void {
         way && kept && button(FOLDER, () => keeps(name)),
         way && hosts && button(UNREACHED, () => missed(name)),
         way && button("Change", () => change(name)),
-        removing(name, revision, again),
+        page.removes("program.delete", { program: name, seen: revision }, CHANGED, async (isGone) => {
+          await again();
+          if (!isGone) backTo(name, []);
+        }),
       ),
     );
   };

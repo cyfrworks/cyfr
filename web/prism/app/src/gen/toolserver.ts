@@ -28,6 +28,7 @@ export type ToolserverCreateAnswer = { created: Kept };
 
 /** Disconnect a tool server. */
 export interface ToolserverDeleteArgs {
+  seen: Revision;
   server: Name;
 }
 export type ToolserverDeleteAnswer = { deleted: { server: Name } };

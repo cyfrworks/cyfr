@@ -12,7 +12,7 @@ import type { FeedState } from "./gen/feed.ts";
 import type { State } from "./gen/run.ts";
 import type { ScheduleState } from "./gen/schedule.ts";
 import { help } from "./help.ts";
-import { type Kernel, Refused } from "./kernel.ts";
+import { type Kernel, Refused, isRefusedFor } from "./kernel.ts";
 import type { Posture } from "./layout.ts";
 import { endedAs, fielded } from "./lines.ts";
 import type { Asks } from "./markdown.ts";
@@ -485,6 +485,25 @@ export class Page implements View {
       else then(answer as Done<Name>);
     };
     const made = comes !== undefined || ENDS.test(op) ? sure(label, run, { comes }) : button(label, run);
+    return made;
+  }
+
+  /**
+   * A button that does `op`, which removes something as its row shows it, asked for once more first. What is another by now stays, which the home says
+   * by refusing it as `another`. `then` is told whether it is gone or is another, for the row to be read again.
+   */
+  removes<Name extends Operation>(op: Name, args: Args<Name>, another: string, then: (isGone: boolean) => unknown): HTMLButtonElement {
+    const { title, sentence } = words(op);
+    const made = sure(title, async () => {
+      made.disabled = true;
+      let isAnother = false;
+      const gone = await this.does(() => this.ground.kernel.call(op, args).catch((error: unknown) => {
+        isAnother = isRefusedFor(error, another);
+        throw error;
+      }));
+      made.disabled = false;
+      if (gone || isAnother) await then(!isAnother);
+    }, { comes: sentence });
     return made;
   }
 

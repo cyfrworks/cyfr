@@ -284,6 +284,7 @@ pub mod toolserver {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct ToolserverDeleteArgs {
+        pub seen: u64,
         pub server: String,
     }
     ::prima::object_only!(ToolserverDeleteArgs);
@@ -294,6 +295,12 @@ pub mod toolserver {
     }
     impl ::prima::op::Bounded for ToolserverDeleteArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer(
+                "seen",
+                i128::from(self.seen),
+                1,
+                9007199254740991,
+            )?;
             ::prima::op::check_text("server", &self.server, 1, 40)?;
             Ok(())
         }
