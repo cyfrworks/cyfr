@@ -38,7 +38,7 @@ func TestUpSaysThatNothingRunsWhereLocusIsDown(t *testing.T) {
 		s.engine.locusDown = refusing
 		out, err := firstUp(t, false)
 		endsWithoutLocus(t, err, out)
-		if want := openAlone + "\n  Open on this computer: " + projectPrivate(t) + "/\n" + setHere(projectPrivate(t), setupTokenOf(t)); !strings.HasSuffix(out, want+"Error: "+refusingSaid+"\n") {
+		if want := openAlone + setHere(projectPrivate(t), setupTokenOf(t)) + thenHere(projectPrivate(t)); !strings.HasSuffix(out, want+"Error: "+refusingSaid+"\n") {
 			t.Errorf("the first run printed:\n%s\nwant it to end, before why:\n%s", out, want)
 		}
 	})

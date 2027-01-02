@@ -245,7 +245,7 @@ async fn a_turn_that_ends_at_a_card_holds_it_and_one_stopped_before_it_does_not(
     fires(&home, standing, 1).await;
     let id = turn(&home, thread).await;
     home.carry().await;
-    assert_eq!(home.read(me(), thread).await.pop().unwrap().1, "Waiting");
+    assert_eq!(home.read(me(), thread).await.pop().unwrap().1, "Paused");
     assert_eq!(home.fence(me(), id).await, None);
     assert!(holds(&home.drew(id).await));
 

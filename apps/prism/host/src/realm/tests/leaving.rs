@@ -17,13 +17,23 @@ impl App {
         let now = self.now();
         let acts = self.homes.quits(now);
         self.done(acts);
-        self.did()
+        self.comes()
     }
 
     fn signs_out(&mut self) -> Vec<String> {
         let now = self.now();
         let acts = self.homes.pressed(Entry::SignOut, now);
         self.done(acts);
+        self.comes()
+    }
+
+    /// The window of the surface is before them by that press, where there is one.
+    fn comes(&mut self) -> Vec<String> {
+        if self.homes.surface.is_there() {
+            let now = self.now();
+            let acts = self.homes.is_come(true, now);
+            self.done(acts);
+        }
         self.did()
     }
 
@@ -62,39 +72,47 @@ fn made(acts: &[Act]) -> Option<u64> {
 /// word that they quit, and before the shell has carried out what comes of it.
 #[test]
 fn nothing_is_signed_once_the_program_ends() {
-    for (is_their_word, is_signed_before) in
-        [(true, false), (true, true), (false, false), (false, true)]
-    {
-        let mut app = App::live();
-        app.writes("half a");
-        app.card("alice", &confirmation("alice", 1));
-        app.takes_up();
-        app.verdict("sign");
-        app.did();
-        if is_their_word {
-            assert_eq!(app.quits(), ["say \"unsent\""]);
-            app.pass(READS_MS);
+    type Ends = fn(&mut Homes, Now) -> Vec<Act>;
+    let ends: [(Ends, Option<&str>); 3] = [
+        (Homes::quits, Some("quit")),
+        (|homes, now| homes.gives_way(true, now), Some("give way")),
+        (Homes::signs_no_more, None),
+    ];
+    for (ends, by_their_word) in ends {
+        for is_signed_before in [false, true] {
+            let mut app = App::live();
+            app.writes("half a");
+            app.card("alice", &confirmation("alice", 1));
+            app.takes_up();
+            app.verdict("sign");
+            app.did();
+            if by_their_word.is_some() {
+                let now = app.now();
+                let acts = ends(&mut app.homes, now);
+                app.done(acts);
+                assert_eq!(app.did(), ["say \"unsent\""]);
+                app.pass(READS_MS);
+            }
+            if is_signed_before {
+                app.attends();
+            }
+            let now = app.now();
+            let acts = ends(&mut app.homes, now);
+            if !is_signed_before {
+                app.attends();
+            }
+            app.done(acts);
+            let did = app.did();
+            if let Some(word) = by_their_word {
+                assert_eq!(did.last().map(String::as_str), Some(word));
+            }
+            assert_eq!(did.iter().any(|it| it == "end prompt"), !is_signed_before);
+            let settles = app.sent["alice"]
+                .iter()
+                .filter(|it| it["op"] == "system.settle");
+            let signed = settles.filter(|it| it["args"]["signed"].is_string());
+            assert_eq!(signed.count(), usize::from(is_signed_before));
         }
-        if is_signed_before {
-            app.attends();
-        }
-        let now = app.now();
-        let acts = match is_their_word {
-            true => app.homes.quits(now),
-            false => app.homes.signs_no_more(now),
-        };
-        if !is_signed_before {
-            app.attends();
-        }
-        app.done(acts);
-        let did = app.did();
-        assert_eq!(did.iter().any(|it| it == "quit"), is_their_word);
-        assert_eq!(did.iter().any(|it| it == "end prompt"), !is_signed_before);
-        let settles = app.sent["alice"]
-            .iter()
-            .filter(|it| it["op"] == "system.settle");
-        let signed = settles.filter(|it| it["args"]["signed"].is_string());
-        assert_eq!(signed.count(), usize::from(is_signed_before));
     }
 }
 
@@ -135,6 +153,126 @@ fn whoever_quits_with_something_not_sent_is_told_first_and_leaves_at_the_next_pr
     assert_eq!(app.did(), ["quit"]);
 }
 
+/// The system let no window of the app's come before them, so they know of nothing
+/// yet, however long it stands there and however often they press.
+#[test]
+fn nothing_goes_before_it_was_before_them() {
+    let presses: [fn(&mut Homes, Now) -> Vec<Act>; 2] = [Homes::quits, |homes, now| {
+        homes.pressed(Entry::SignOut, now)
+    }];
+    for (press, leaves) in presses.into_iter().zip([App::quits, App::signs_out]) {
+        let begun = || {
+            let mut app = App::live();
+            app.writes("half a");
+            app
+        };
+        let unseen = |app: &mut App| {
+            let now = app.now();
+            let acts = press(&mut app.homes, now);
+            app.done(acts);
+            assert!(app.did().is_empty() && app.homes.is_unsent());
+        };
+        let comes_not = |app: &mut App| {
+            let now = app.now();
+            let acts = app.homes.came_not(now);
+            app.done(acts);
+            assert!(app.did().is_empty() && app.homes.is_unsent());
+        };
+        let mut app = begun();
+        for ms in [READS_MS, 2 * READS_MS, 5_000, 2 * ANSWERS_MS] {
+            unseen(&mut app);
+            app.pass(ms);
+            assert!(app.did().is_empty() && app.homes.is_unsent());
+            comes_not(&mut app);
+        }
+        assert_eq!(app.homes.leaves_at(), None);
+        assert!(app.shown["page"].get("deadline").is_none());
+        // This press has it before them, and the next is a word of theirs.
+        assert!(leaves(&mut app).is_empty());
+        app.pass(READS_MS - 1);
+        assert!(leaves(&mut app).is_empty());
+        app.pass(READS_MS);
+        assert!(!leaves(&mut app).is_empty());
+
+        // Whoever saw it and went knows of it.
+        let mut app = begun();
+        assert!(leaves(&mut app).is_empty());
+        app.homes.attended(false);
+        app.pass(READS_MS);
+        assert!(!leaves(&mut app).is_empty());
+
+        // Or they come to it by themselves, and read it from then.
+        let mut app = begun();
+        unseen(&mut app);
+        app.pass(5_000);
+        comes_not(&mut app);
+        assert!(app.comes().is_empty());
+        app.pass(READS_MS - 1);
+        unseen(&mut app);
+        app.pass(READS_MS);
+        assert!(!leaves(&mut app).is_empty());
+
+        // Its window had the keyboard, and they went before its page was there.
+        let mut app = begun();
+        let now = app.now();
+        let instance = made(&press(&mut app.homes, now)).expect("it is asked for");
+        assert!(app.homes.is_come(true, now).is_empty());
+        app.homes.attended(false);
+        let acts = app.homes.system_listen(instance, now);
+        app.done(acts);
+        app.pass(2 * ANSWERS_MS);
+        unseen(&mut app);
+    }
+    // One that cannot say it keeps nobody.
+    let mut app = App::live();
+    app.writes("half a");
+    let now = app.now();
+    assert!(made(&app.homes.quits(now)).is_some());
+    app.clock.pass(3_000);
+    let now = app.now();
+    app.homes.came_not(now);
+    let acts = app.homes.quits(now);
+    assert!(matches!(acts[..], [.., Act::Quit { failed: false }]));
+}
+
+/// The while of a sign-out begins once its page is before them, and the page says so
+/// from the first where they are there.
+#[test]
+fn a_sign_out_counts_from_when_it_was_before_them() {
+    for is_there in [true, false] {
+        let mut app = App::live();
+        app.writes("half a");
+        let now = app.now();
+        let acts = app.homes.pressed(Entry::SignOut, now);
+        let instance = made(&acts).expect("it is asked for");
+        if is_there {
+            assert!(app.homes.is_come(true, now).is_empty());
+        }
+        app.clock.pass(2_000);
+        let now = app.now();
+        let acts = app.homes.system_listen(instance, now);
+        let told = acts.iter();
+        let told = told.filter(|it| matches!(it, Act::ToSystem { .. })).count();
+        app.done(acts);
+        if !is_there {
+            assert!(app.shown["page"].get("deadline").is_none());
+            app.pass(10 * ANSWERS_MS);
+            assert!(app.did().is_empty() && app.homes.is_signed_in());
+            assert!(app.comes().is_empty());
+        }
+        let begun = app.now().wall;
+        assert_eq!(app.shown["page"]["deadline"], begun + ANSWERS_MS);
+        assert_eq!(app.homes.leaves_at(), Some(begun + ANSWERS_MS));
+        if is_there {
+            assert_eq!(told, 1, "it is told once");
+        }
+        app.pass(ANSWERS_MS - 1);
+        assert!(app.did().is_empty() && app.homes.is_signed_in());
+        app.pass(1);
+        assert!(!app.homes.is_signed_in());
+    }
+}
+
 /// A newer app lies in this one's place, and its person starts it: it begins at
 /// once, or they are asked where something is not sent.
 #[test]
@@ -143,7 +281,7 @@ fn a_newer_app_is_held_back_by_what_is_not_sent_and_says_so() {
         let now = app.now();
         let acts = app.homes.gives_way(true, now);
         app.done(acts);
-        app.did()
+        app.comes()
     };
     let mut app = App::live();
     assert_eq!(starts(&mut app), ["give way"]);
@@ -406,7 +544,8 @@ fn a_sign_out_that_nobody_answers_goes_by_itself() {
     // It is over by then: whoever signs in next is not signed out by it.
     assert_eq!(app.homes.leaves_at(), None);
 
-    // Also where the computer is locked meanwhile, or its page never came.
+    // Also where the computer is locked meanwhile, and not where its page never came:
+    // nobody was told of anything.
     let mut app = App::live();
     app.writes("half a");
     app.signs_out();
@@ -423,7 +562,7 @@ fn a_sign_out_that_nobody_answers_goes_by_itself() {
     app.clock.pass(ANSWERS_MS);
     let now = app.now();
     app.homes.tick(now);
-    assert!(!app.homes.is_signed_in());
+    assert!(app.homes.is_signed_in() && app.homes.is_unsent());
 
     // Whoever says that they stay does, and whoever quits is waited for.
     let mut app = App::live();

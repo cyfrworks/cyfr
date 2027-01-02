@@ -309,7 +309,7 @@ const commands = {
       const writes = mark === undefined ? "" : `printf %s '${mark}' >mark; `;
       // What is typed is shown too, and has no digit where the answer has one.
       const asks = `${writes}printf '{"uid":%s,"home":"%s","home_owner":%s,"mark":"%s","mark_owner":%s}\\n' "$(id -u)" "$PWD" "$(stat -c %u .)" "$(cat mark)" "$(stat -c %u mark)"\n`;
-      await sync.call("program.session", { program: NAME, act: { write: { session: opened.session, base64: Buffer.from(asks).toString("base64") } } });
+      await sync.call("program.input", { program: NAME, session: opened.session, input: { base64: Buffer.from(asks).toString("base64") } });
       let text = "";
       const told = await shown.until(
         (written) => {

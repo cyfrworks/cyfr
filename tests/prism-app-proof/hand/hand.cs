@@ -181,7 +181,7 @@ static class Hand
         {
             var parts = name.Split('+');
             byte key = parts[^1] switch { "Return" => 0x0D, "Escape" => 0x1B, "F4" => 0x73, var one => (byte)VkKeyScanW(one[0]) };
-            Key(key, parts.Contains("alt") ? [0x12] : []);
+            Key(key, parts.Contains("alt") ? [0x12] : parts.Contains("win") ? [0x5B] : []);
         }
     }
 
@@ -407,13 +407,13 @@ static class Hand
                 for (var n = 0; n < 20; n++) { mouse_event(0x800, 0, 0, -120, 0); Thread.Sleep(20); }
                 break;
             case "keys": Keys(rest); break;
+            case "writes": Writes(rest[0]); break;
             // As the taskbar does, whose own menu no hand finds by its name.
             case "closes":
-                foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
+                foreach (AutomationElement window in Windows())
                     if (Programs(rest[0]).Contains(window.Current.ProcessId) && window.Current.Name != "" && window.TryGetCurrentPattern(WindowPattern.Pattern, out var its))
                         ((WindowPattern)its).Close();
                 break;
-            case "writes": Writes(rest[0]); break;
             case "windows": lock (Came) return Came.ToArray();
             case "unheld": return Unheld();
             case "before": return Before();

@@ -34,11 +34,13 @@ use crate::tx::{ReadTx, WriteTx};
 use crate::wait::{Alarms, within};
 use crate::witness::SecurityCap;
 
-/// How long a transaction may run. A renewal of the lease waits for one at
-/// most, and has many times as long.
-const BUDGET: Duration = Duration::from_millis(250);
-/// How long one may that says it needs longer.
-const LONGEST: Duration = Duration::from_secs(2);
+/// How long a statement of a transaction has from when it begins: one that
+/// still runs then is stopped.
+pub(crate) const BUDGET: Duration = Duration::from_millis(250);
+/// How long one has that says it needs longer (`Store::write_within`), and by
+/// when every one is at its end or comes to nothing. A renewal of the lease
+/// waits for one at most, and has many times as long.
+pub const LONGEST: Duration = Duration::from_secs(2);
 /// How often at least whoever renews the lease looks at the clock while it
 /// waits, and how long at most it waits before it tries again.
 const TICK: Duration = Duration::from_millis(250);
@@ -451,9 +453,15 @@ impl Store {
     /// Runs `f` as one transaction of the writer. It commits when `f`
     /// answers `Ok`, even if nobody waits for it any more.
     ///
-    /// `f` has a quarter of a second. One that takes longer is undone and
-    /// answers `Timeout`, whatever it says itself. It is stopped at a
-    /// statement: between two, nothing can stop it, and the writer does
+    /// Each statement of `f` has a quarter of a second from when it begins.
+    /// One that still runs then is stopped, and `f` is undone and answers
+    /// `Timeout`, whatever it says itself. `f` has two seconds for all it
+    /// does: at its end within those it is what it says, however long its
+    /// statements took together, since undoing what is done gains nothing.
+    /// After them it begins no statement, and is undone. The home's log
+    /// says each that took longer than a quarter of a second.
+    ///
+    /// Between two statements nothing can stop it, and the writer does
     /// nothing else until it returns. So `f` works on its rows and waits
     /// for nothing: no file, no lock, no other task.
     pub async fn write<T, E, F>(&self, lane: Lane, f: F) -> Result<T, E>
@@ -471,8 +479,8 @@ impl Store {
             .await
     }
 
-    /// `write` for one that says it needs longer, and how long. It has no
-    /// longer than two seconds: a renewal of the lease may wait behind it.
+    /// `write` for one whose statements need longer, and how long. It has
+    /// no longer than two seconds: a renewal of the lease may wait behind it.
     pub async fn write_within<T, E, F>(&self, lane: Lane, budget: Duration, f: F) -> Result<T, E>
     where
         F: for<'x> FnOnce(&WriteTx<'x>) -> Result<T, E> + Send + 'static,

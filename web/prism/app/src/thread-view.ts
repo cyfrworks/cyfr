@@ -16,6 +16,7 @@ import { words } from "./catalog.ts";
 import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, onceScrolled, sayings, shut, sure, uncovered } from "./dom.ts";
 import { aquaFace, peek } from "../../shared/src/aqua.ts";
 import { bubbles, symbol } from "./icons.ts";
+import { isTab } from "../../shared/src/keys.ts";
 import { apart, givenAt, quoted } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Going, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
@@ -34,7 +35,8 @@ import { help } from "./help.ts";
 import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
 import { SOUL } from "./settings/aqua.ts";
 import { UNSEATED } from "./stopped.ts";
-import { type Way, lent, unanswered } from "./unanswered.ts";
+import { calledAt } from "./known.ts";
+import { type Way, lent, unanswered, inHomesWords } from "./unanswered.ts";
 
 /** What a window hears as its person comes back to it. */
 const SEEN = ["focus", "visibilitychange"];
@@ -47,7 +49,7 @@ const UNCOVERED_MS = 500;
 const ON_ITS_WAY_MS = 1_000;
 
 /** What is told of the messages while they are out of sight. */
-const NEWS = { waiting: (who: string) => `${who} is waiting for an answer`, working: (who: string) => `${who} is working`, new: () => "New messages" };
+const NEWS = { waiting: (who: string) => `${who} is waiting for your answer`, working: (who: string) => `${who} is working`, new: () => "New messages" };
 
 /** The threads whose canvas had something on it when this page last knew: such a thread opens with its canvas, before the home has said anew. */
 const lain = new Set<string>();
@@ -163,19 +165,33 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** Whose face stands beside that: nobody's, where it is not known whose it is. */
   const faced = (item: Item, author: Author | undefined) => (signs(item, author) === "" ? undefined : people.faced(author, item.member));
   /** Who answers what was said here last. */
-  const answered = () => thread.state.turn?.member ?? "Your Aqua";
+  const answered = (turn = thread.state.turn) => turn?.member ?? "Your Aqua";
   /** The turn that failed for want of a key, and what was found then: where its model is asked and the keys that are shared with its person, where none of theirs goes there. Not found before it was looked for. */
   let keyless: { turn: string; found?: { asked: string; lent: Offered[] } | "none" } | undefined;
+  /** The turn that found its program being installed, and what that is called, once it was read. */
+  let installing: { turn: string; called?: string } | undefined;
   /** Whether what is said of a turn is said anew as a name changes: it names whoever shares a key. */
   let namesWhoShares = false;
   /**
    * Why a turn failed, in words for who reads them. Of a key that is missing it is said once it is known whether one is
-   * shared with them that goes elsewhere: they are not told to have one shared who have one.
+   * shared with them that goes elsewhere: they are not told to have one shared who have one. Of a program that is being
+   * installed it is said by the name its maker has for it.
    */
   function whyNot(last: State["turn"], who: string): { says: string; way?: Way; whole?: true } | undefined {
     if (last?.why === undefined) return undefined;
     const runs = people.me?.administrator === true;
-    if (last.why !== "key_missing") return unanswered(last.why, runs, who, last.program);
+    if (last.why === "program_installing" && last.program !== undefined) {
+      if (installing?.turn !== last.id) {
+        const mine: NonNullable<typeof installing> = (installing = { turn: last.id });
+        void calledAt(ground, last.program).then((called) => {
+          mine.called = called;
+          if (installing === mine) draw(thread.state);
+        });
+      }
+      return installing.called === undefined ? undefined : unanswered(last.why, runs, who, installing.called);
+    }
+    if (last.says !== undefined) return inHomesWords(last.says);
+    if (last.why !== "key_missing") return unanswered(last.why, runs, who);
     if (keyless?.turn !== last.id) {
       const mine: NonNullable<typeof keyless> = (keyless = { turn: last.id });
       void keyed(ground, last.member).catch(() => undefined).then((is) => {
@@ -378,8 +394,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** When Tab went down last. */
   let tabbed = -Infinity;
   /** A key that moves what is read, where it is no field's or button's own. */
-  function steers({ key, shiftKey, target }: KeyboardEvent): void {
-    if (key === "Tab") tabbed = performance.now();
+  function steers(event: KeyboardEvent): void {
+    const { key, shiftKey, target } = event;
+    if (isTab(event)) tabbed = performance.now();
     const [at, way] = [target as HTMLElement, WAYS[key]];
     if (way === undefined || !(said.contains(at) || at.contains(said)) || at.closest("input, textarea, select") || (key === " " && at.closest("button, summary"))) return;
     byHand(key === " " && shiftKey ? -1 : way);
@@ -419,7 +436,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       const isThere = at === place && height + stood > 0;
       said.scrollTop += from - said.getBoundingClientRect().top - (isThere ? stood : Math.max(stood, 0));
     }
-    const isThrough = ([...shown.keys()].at(-1) ?? 0) >= last && isAtEnd();
+    const isThrough = ([...shown.keys()].at(-1) ?? 0) >= last && left() < 2;
     if (isThrough) reads = undefined;
     notes(isThrough);
   }
@@ -480,13 +497,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const last = items.at(-1)?.place ?? 0;
     const away = isAway();
     if (!away) read = Math.max(read, last);
-    const news = !away ? undefined : turn?.state === "waiting" ? "waiting" : thread.working ? "working" : last > read ? "new" : undefined;
+    const news = !away ? undefined : thread.waits ? "waiting" : thread.working ? "working" : last > read ? "new" : undefined;
     for (const way of [toggle, messagesTab]) {
       if (news) way.setAttribute("data-news", news);
       else way.removeAttribute("data-news");
-      unseen.of(way, news && NEWS[news](answered()));
+      unseen.of(way, news && NEWS[news](answered(thread.waits)));
     }
-    toggle.setAttribute("title", news ? NEWS[news](answered()) : (toggle.textContent ?? ""));
+    toggle.setAttribute("title", news ? NEWS[news](answered(thread.waits)) : (toggle.textContent ?? ""));
   }
 
   /** The messages may have come into sight or gone out of it: by a press, or because the window is a hand's now, or a desk's. */
@@ -654,6 +671,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const hasItems = state.items.length > 0;
     if (hasItems || state.turn !== undefined) empty = false;
     blank.hidden = !live || !empty;
+    begins?.shown(!blank.hidden);
     if (!isShared(named) && !begins) sends.textContent = ["Send a message to start working", answering()].filter(Boolean).join(" with ") + ".";
     history.hidden = hasItems || !blank.hidden || state.trouble !== undefined;
     history.textContent = history.hidden ? "" : live
@@ -843,6 +861,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (isOver) kept.changed({ over: true });
   }
 
+  /** Whether its person wrote here since it was opened: what comes from then on is new to them. */
+  let wrote = false;
+  /** The last place that was drawn: where the thread is read from its start, what comes up to there is nothing new. */
+  let latest = 0;
   /** What came was not drawn yet. */
   let isDue = false;
   /** Draws all that comes until the screen is drawn next at once: a thread that opens is told of each thing in it by itself. Where no screen is drawn, as in a window behind another, it waits no longer than `UNSEEN_MS`. */
@@ -875,7 +897,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // What its person sent from here is shown to them as it comes, wherever they had scrolled to: what others say meanwhile leaves the view where it is.
     const own = [...now].filter(([place, { item }]) => !shown.has(place) && "said" in item && item.said.mine).length;
     const isSent = sending > 0 && own > 0;
-    if (isSent) sending = Math.max(0, sending - own);
+    if (isSent) [sending, wrote] = [Math.max(0, sending - own), true];
+    const newest = [...now.keys()].at(-1) ?? 0;
+    const came = wrote && follows && own === 0 ? [...now].filter(([place, { item }]) => place > latest && "said" in item) : [];
+    latest = Math.max(latest, newest);
     for (const [place, held] of shown) {
       if (now.get(place) === held) continue;
       held.element.remove();
@@ -911,11 +936,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // Who answers this one. Who answers next is as the one it is with stands now.
     const who = answered();
     const failed = whyNot(state.turn, who);
-    // Where nothing is at fault, nothing says that they could not answer: neither while it is found out whether a key is shared with them.
-    const unsaid = state.turn?.why === "key_missing" && failed === undefined;
+    // Where nothing is at fault, nothing says that they could not answer: neither while it is found out why that is.
+    const unsaid = state.turn?.why !== undefined && failed === undefined;
     const did = failed?.whole ? failed.says : unsaid ? "" : [`${who} couldn’t answer.`, failed?.says].filter(Boolean).join(" ");
-    const does = thread.working ? `${who} is working…` : state.turn?.state === "failed" ? did : "";
-    const waiting = state.turn?.state === "waiting";
+    // One that was answered since, or failed, takes nothing from what an older one waits for.
+    const { waits } = thread;
+    const does = [state.turn?.state === "failed" ? did : "", waits ? `${NEWS.waiting(answered(waits))}.` : thread.working ? `${who} is working…` : ""].filter(Boolean).join(" ");
+    const isOnIt = thread.working || waits !== undefined;
     const { asked } = desk;
     if (elsewhere?.of !== asked) attends(asked);
     // The list was read before the one it is with was retired, or brought back.
@@ -929,22 +956,29 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const noticeChanged = turnWords.textContent !== notice;
     if (noticeChanged) {
       turnWords.textContent = notice;
-      if (!asked) turnWay.replaceChildren(...(failed?.way ? [leads(failed.way)] : []));
+      if (!asked) turnWay.replaceChildren(...(failed?.way ? [leads(failed.way)] : []), ...(waits ? [answers()] : []));
       // It stays as it is while other words come to stand before it, and keeps the keyboard.
       else if (turnWay.children[0] !== opens) turnWay.replaceChildren(opens);
     }
     turn.hidden = notice === "";
-    turn.setAttribute("data-standing", waiting ? "waiting" : "");
-    at.hidden = !thread.working;
-    rises.toggleAttribute("hidden", waiting);
-    const of = state.turn?.member ?? SOUL;
-    if (thread.working && of !== turnOf) at.replaceChildren(face((turnOf = of)), rises);
+    turn.setAttribute("data-standing", waits ? "waiting" : "");
+    at.hidden = !isOnIt;
+    rises.toggleAttribute("hidden", waits !== undefined);
+    const of = (waits ?? state.turn)?.member ?? SOUL;
+    if (isOnIt && of !== turnOf) at.replaceChildren(face((turnOf = of)), rises);
     composes();
     stop.hidden = !thread.working;
     tellNews();
     // Read while it is at its end, a thread stays there, also as the turn notice takes up room. One that was scrolled back stays where it is.
     if (isSent || (follows && (isNew || noticeChanged))) toEnd();
     else takesPlace();
+    // An answer that is longer than there is room for, as it stands last, is read from its beginning. Many that are not, and come at once, are not.
+    const room = (said.lastElementChild?.getBoundingClientRect().bottom ?? 0) - said.getBoundingClientRect().top;
+    const long = came.find(([, { element }]) => element.getBoundingClientRect().height > room);
+    if (long) {
+      reads = { place: long[0], below: 0, last: newest };
+      takesPlace();
+    }
     tellBelow();
     sees();
   }
@@ -961,11 +995,18 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const where = on === day() ? "Today" : `your thread of ${dateOf(on)}`;
     switch (elsewhere?.thread.answering(givenAt(message))?.state) {
       case "answered": return `Your Aqua has answered you in ${where}.`;
-      case "waiting": return `Your Aqua is waiting for you in ${where}.`;
+      case "waiting":
+      case "paused": return `Your Aqua is waiting for you in ${where}.`;
       case "failed": return `Your Aqua couldn’t answer you. See why in ${where}.`;
       case "stopped": return `Your Aqua was stopped before it answered you in ${where}.`;
       default: return `Asked your Aqua alone. It answers in ${where}, where only you see it.`;
     }
+  }
+
+  /** The way to what their Aqua waits for an answer to, also once that was put off. */
+  function answers(): HTMLElement {
+    const way: HTMLElement = button("Answer", () => ground.answers(way));
+    return way;
   }
 
   /** A button to where something is put right. */
@@ -1376,6 +1417,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       over = true;
       clearTimeout(looksAgain);
       desk.closes();
+      begins?.shown(false);
       removeEventListener("resize", resized);
       removeEventListener("focus", sees);
       removeEventListener("pointerup", released);

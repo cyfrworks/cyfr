@@ -26,7 +26,7 @@ func TestEachDriverIsDeclaredWholeAndOnce(t *testing.T) {
 		if _, err := os.Stat(filepath.Join("..", "..", "cmd", d.Binary, "main.go")); err != nil {
 			t.Errorf("%s is built as %s, which is no command here: %v", d.Driver, d.Binary, err)
 		}
-		if d.Tools.MaxBytes < 0 || d.Tools.MaxDescription < 0 {
+		if d.Tools.MaxDescription < 0 {
 			t.Errorf("%s: limits that do not read: %+v", d.Driver, d.Tools)
 		}
 		if !reflect.DeepEqual(Named(d.Driver), d) {

@@ -63,7 +63,9 @@ type Program struct {
 	Account func(*Probe) (Account, error)
 	// SignIn are the words of the vendor's own login, as its documentation
 	// has it, which follow the row's command on the terminal the person signs
-	// in on, in SignInWord's place (signin.go).
+	// in on, in SignInWord's place (signin.go). None for a program whose own
+	// start leads its person through the sign-in and all else that it asks
+	// first.
 	SignIn []string
 	// KeyEnv is what has the program ask each provider it was given a key for
 	// where and as `keys` say, by its documented ways: the variables that are
@@ -83,6 +85,9 @@ const (
 	// update_wait_ms), the ten minutes a vendor's download of a few
 	// hundred megabytes is given.
 	UpdateWait = 10 * time.Minute
+	// ModelsWait bounds a program's listing of its models, from its start
+	// (the vector's models_wait_ms): a person waits on it at a page.
+	ModelsWait = 15 * time.Second
 	// outputKept bounds what the driver reads of a command's output: past
 	// it the output reads as none.
 	outputKept = 64 << 10
@@ -199,7 +204,7 @@ type checked struct {
 // start of it says.
 func (c *Conn) check(cancel <-chan struct{}) {
 	p := c.program
-	stop, done := within(c.versionWait(), cancel)
+	stop, done := Within(c.versionWait(), cancel)
 	defer done()
 	version, program := c.readVersion(stop)
 	switch program {
@@ -298,9 +303,9 @@ const (
 	killed = -2
 )
 
-// within is a channel closed once `bound` has passed or `cancel` closes,
+// Within is a channel closed once `bound` has passed or `cancel` closes,
 // and what frees it.
-func within(bound time.Duration, cancel <-chan struct{}) (<-chan struct{}, func()) {
+func Within(bound time.Duration, cancel <-chan struct{}) (<-chan struct{}, func()) {
 	stop, freed := make(chan struct{}), make(chan struct{})
 	timer := time.NewTimer(bound)
 	go func() {
@@ -467,7 +472,7 @@ func (c *Conn) update(id string, cancel <-chan struct{}) *Event {
 	if stands == Blocked {
 		return refuse(Blocked, "", " is in its folder and cannot be run. Reset its folder, then install it again.")
 	}
-	stop, done := within(c.versionWait(), cancel)
+	stop, done := Within(c.versionWait(), cancel)
 	defer done()
 	before, stands := c.readVersion(stop)
 	switch {
@@ -485,7 +490,7 @@ func (c *Conn) update(id string, cancel <-chan struct{}) *Event {
 // failed may have replaced the program, so its refusal names the version
 // there now.
 func (c *Conn) upkeep(id, what, before string, cmd *exec.Cmd, cancel <-chan struct{}) *Event {
-	stop, done := within(c.updateWait(), cancel)
+	stop, done := Within(c.updateWait(), cancel)
 	defer done()
 	if refusal := c.fetchBeside(id, stop, cancel); refusal != nil {
 		return refusal
@@ -494,7 +499,7 @@ func (c *Conn) upkeep(id, what, before string, cmd *exec.Cmd, cancel <-chan stru
 	cmd.Dir = c.home
 	cmd.Stdout = c.ErrOut
 	ran, err := c.runBounded(cmd, cmd.Args, stop)
-	reading, read := within(c.versionWait(), cancel)
+	reading, read := Within(c.versionWait(), cancel)
 	defer read()
 	after, program := c.readVersion(reading)
 	refuse := func(how string) *Event {

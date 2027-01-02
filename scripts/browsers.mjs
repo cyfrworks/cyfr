@@ -4,7 +4,7 @@
 // A home as Chromium, Firefox and WebKit first meet it, for stack-smoke.sh,
 // which runs this in Playwright's own image:
 //
-//   node browsers.mjs <the home's name> <the address of what is in front> <the account directory's>
+//   node scripts/browsers.mjs <the home's name> <the address of what is in front> <the account directory's>
 //
 // In each engine the kernel document offers sign-in, names its account
 // directory, has no frame before anyone signed in, says nothing went wrong
@@ -16,6 +16,8 @@ import assert from "node:assert/strict";
 import { connect, createServer } from "node:net";
 
 import { chromium, firefox, webkit } from "playwright-core";
+
+import { launch } from "../tests/browser/launch.mjs";
 
 const [host, front, directory] = process.argv.slice(2);
 const WITHIN = 20_000;
@@ -43,7 +45,7 @@ const injected = (page) =>
   });
 
 async function meets(engine) {
-  const browser = await engine.launch();
+  const browser = await launch(engine);
   try {
     const page = await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
     page.setDefaultTimeout(WITHIN);

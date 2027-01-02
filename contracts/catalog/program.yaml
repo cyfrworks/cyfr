@@ -484,13 +484,46 @@ operations:
       title: Its last errors
       labels: { program: Program }
 
-  # One act of a person at a program's terminal. Closing ends any session of
-  # the program, whatever it is used as. program.output streams what
-  # the program writes there. An act whose answer was lost is not done
-  # again: what was opened is answered as it was, and of anything else that
-  # it is not known.
+  # What a person types into a program's terminal, and how large it is. What is
+  # typed may be a secret, as at a sign-in, so it is written down nowhere: this
+  # is the one operation that does something and has no record. That the
+  # terminal was opened is on program.session's, and a refusal is recorded. It
+  # is not among its person's calls of a minute either. Each terminal takes so
+  # much of it in a minute, in
+  # calls and in bytes, and refuses what is past that as rate_limited. What it
+  # comes to is on program.output.
+  program.input:
+    summary: Type into a program's terminal, or say how large it is.
+    effect: execute
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: never
+    reduces_authority: false
+    recorded: false
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program, session, input]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+        session: { $ref: "#/$defs/SessionName" }
+        input: { $ref: "#/$defs/Input" }
+    answers:
+      taken: { type: object, additionalProperties: false, properties: {} }
+    words:
+      title: Program
+      labels: { program: Program }
+
+  # Opens a program at its terminal, or ends any session of it, whatever that is
+  # used as. program.output streams what the program writes there, and
+  # program.input takes what is typed. An opening whose answer was lost is
+  # answered as it was when it is asked for again, and of a close it is said
+  # that it is not known.
   program.session:
-    summary: Open a program's terminal, type there, or end a session of the program.
+    summary: Open a program's terminal, or end a session of the program.
     effect: execute
     planes: [external]
     caller: person
@@ -518,14 +551,13 @@ operations:
           # opening that is asked for again says none where the program is
           # another by then.
           revision: { $ref: "#/$defs/Revision" }
-      # It was typed, sized or closed.
-      done:
+      closed:
         type: object
         additionalProperties: false
         required: [session]
         properties:
           session: { $ref: "#/$defs/SessionName" }
-    comes_to: { opened: done, done: done }
+    comes_to: { opened: done, closed: done }
     words:
       title: Program
       labels: { program: Program, act: Action }
@@ -776,14 +808,6 @@ $defs:
         properties: { open: { $ref: "#/$defs/Open" } }
       - type: object
         additionalProperties: false
-        required: [write]
-        properties: { write: { $ref: "#/$defs/Write" } }
-      - type: object
-        additionalProperties: false
-        required: [resize]
-        properties: { resize: { $ref: "#/$defs/Resize" } }
-      - type: object
-        additionalProperties: false
         required: [close]
         properties: { close: { $ref: "#/$defs/Close" } }
   Columns: { type: integer, minimum: 1, maximum: 1000 }
@@ -795,36 +819,34 @@ $defs:
     properties:
       columns: { $ref: "#/$defs/Columns" }
       rows: { $ref: "#/$defs/Rows" }
-      # The words after its command.
-      arguments:
-        type: array
-        maxItems: 64
-        items: { type: string, maxLength: 4096 }
       # Its maker's own sign-in in its place, for one that your Aqua thinks
-      # with and that keeps a folder, as it was at this revision. No words go
-      # with it.
+      # with and that keeps a folder, as it was at this revision. Another one of
+      # this program that is still open ends by it.
       sign_in: { $ref: "#/$defs/Revision" }
-  Write:
-    type: object
-    additionalProperties: false
-    required: [session, base64]
-    properties:
-      session: { $ref: "#/$defs/SessionName" }
-      base64: { type: string, minLength: 4, maxLength: 87384 }
-  Resize:
-    type: object
-    additionalProperties: false
-    required: [session, columns, rows]
-    properties:
-      session: { $ref: "#/$defs/SessionName" }
-      columns: { $ref: "#/$defs/Columns" }
-      rows: { $ref: "#/$defs/Rows" }
   Close:
     type: object
     additionalProperties: false
     required: [session]
     properties:
       session: { $ref: "#/$defs/SessionName" }
+  Input:
+    oneOf:
+      # 65,536 bytes of it at most at a time.
+      - type: object
+        additionalProperties: false
+        required: [base64]
+        properties: { base64: { type: string, minLength: 4, maxLength: 87384 } }
+      - type: object
+        additionalProperties: false
+        required: [size]
+        properties: { size: { $ref: "#/$defs/Size" } }
+  Size:
+    type: object
+    additionalProperties: false
+    required: [columns, rows]
+    properties:
+      columns: { $ref: "#/$defs/Columns" }
+      rows: { $ref: "#/$defs/Rows" }
   Written:
     oneOf:
       # At most 32,000 bytes of it at a time.

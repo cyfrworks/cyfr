@@ -271,7 +271,7 @@ $defs:
       # answered in time: what is so still.
       undone: { type: string, minLength: 1, maxLength: 200 }
       # With `sign` among the verdicts: the record the account's key signs.
-      signing: { type: string, minLength: 1, maxLength: 16384 }
+      signing: { type: string, minLength: 1, maxLength: 16384, contentEncoding: base64url }
       # Where its person answers it, for a surface that may not.
       link: { type: string, minLength: 1, maxLength: 512 }
       # Which of the lines a line is: one of `secret` asks to disclose one.
@@ -280,6 +280,14 @@ $defs:
       # long as it waits. An outsider's text, of 4,096 characters at most, with
       # what nobody would see in it spelled out.
       payload: { type: string, minLength: 1, maxLength: 6144 }
+      # What a file would come to hold, of a line that writes one, while whoever
+      # asked can still write it: {parts: {is, text}[], beside?}. Each part is
+      # lines that stand together, an outsider's text, and `is` says whether they
+      # are `new`, `gone` or the `same`, or in the home's own words that so many
+      # of these are `left_out`. There are 600 at most. `beside` says, in up to
+      # 600 characters, what is not shown of it and what cannot be seen. No chat
+      # is told any of it, and no change of a card that is over brings it.
+      writes: { x-document: { maxBytes: 65536 } }
       # The device that news is of, where its person is who may answer it: they
       # may have it removed from there, by `pairing.remove`.
       device: { $ref: "#/$defs/NewsDevice" }

@@ -106,6 +106,19 @@ pub(super) fn sees(happens: Happens) -> Sees {
     let Happens {
         app, asks, came, ..
     } = happens;
+    // It brings nothing by itself. They are here by a press that brings the
+    // application, and it comes with that.
+    if came == Came::Asked && happens.is_here && matches!(app, App::PutAway | App::Closed) {
+        return Sees {
+            app: Stands::AsItIs,
+            asks: match asks {
+                Asks::New => Stands::Unseen,
+                Asks::Nothing | Asks::Seen => Stands::AsItIs,
+            },
+            front: None,
+            calls: None,
+        };
+    }
     if happens.is_here || came == Came::Pressed {
         let is_app = app != App::Gone || came == Came::Back;
         let is_asked = asks != Asks::Nothing;
@@ -174,7 +187,11 @@ mod tests {
 
     #[test]
     fn what_their_own_press_leads_to_is_before_them_at_once() {
-        let theirs = |it: &Happens| it.came == Came::Pressed || it.is_here;
+        let theirs = |it: &Happens| match it.came {
+            Came::Pressed => true,
+            Came::Asked => it.is_here && !is_on_its_way(it),
+            Came::Back => it.is_here,
+        };
         let mut seen = 0;
         for (happens, sees) in rows().filter(|(it, _)| theirs(it)) {
             if happens.asks != Asks::Nothing {
@@ -188,7 +205,26 @@ mod tests {
             assert_eq!(sees.calls, None, "{happens:?}");
             seen += 1;
         }
-        assert_eq!(seen, 96);
+        assert_eq!(seen, 84);
+    }
+
+    /// The application is, by a press of theirs that brings it.
+    fn is_on_its_way(it: &Happens) -> bool {
+        it.is_here && matches!(it.app, App::PutAway | App::Closed)
+    }
+
+    #[test]
+    fn what_is_asked_meanwhile_comes_with_the_application() {
+        let waits = |it: &Happens| it.came == Came::Asked && is_on_its_way(it);
+        let mut seen = 0;
+        for (happens, sees) in rows().filter(|(it, _)| waits(it)) {
+            assert_eq!((sees.app, sees.front), (Stands::AsItIs, None));
+            assert_eq!(sees.calls, None, "they come: {happens:?}");
+            let is_new = happens.asks == Asks::New;
+            assert_eq!(sees.asks == Stands::Unseen, is_new, "{happens:?}");
+            seen += 1;
+        }
+        assert_eq!(seen, 12);
     }
 
     #[test]
@@ -266,7 +302,17 @@ mod tests {
                 (Shown, Shown, asks, None),
             ),
             (
+                "they quit an app that is put away, and what asks them first is made",
+                (PutAway, New, Asked, true, false),
+                (AsItIs, Unseen, None, None),
+            ),
+            (
                 "a card comes as they are at another program",
+                (Open, New, Asked, false, false),
+                (AsItIs, Unseen, None, window),
+            ),
+            (
+                "they sign out, and went before the question what goes with that is there",
                 (Open, New, Asked, false, false),
                 (AsItIs, Unseen, None, window),
             ),

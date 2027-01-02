@@ -5,4 +5,4 @@
 
 // What a home and whoever connects to it compare: the digest of the wire catalog
 // each was built of.
-export const CATALOG_DIGEST = "sha256:5c8638cb4dd39ad1d5332efdb2e2cbe17c9ff9fb451c9768fcd8078af0365f70";
+export const CATALOG_DIGEST = "sha256:1fc7a7ea03119cc83463b98173209cf83483051d83d6b82dee9c841acbdf9bb7";

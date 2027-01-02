@@ -1172,7 +1172,7 @@ jobs:
         run: tests/compose-proof/run.sh --case enterprise
 
   compose-core-b:
-    name: The Compose proof (modes, interrupt, shutdown, restore-person)
+    name: The Compose proof (modes, interrupt, sign-ins, shutdown, restore-person)
     needs: home-image
     if: contains(format(' {0} ', inputs.suites), ' compose ')
     runs-on: ${{ inputs.runner }}
@@ -1209,6 +1209,12 @@ jobs:
           COMPOSE_PROOF_SKIP_BUILD: '1'
           COMPOSE_PROOF_IMAGE: cyfr:ci
         run: tests/compose-proof/run.sh --case interrupt
+
+      - name: Test Compose sign-ins
+        env:
+          COMPOSE_PROOF_SKIP_BUILD: '1'
+          COMPOSE_PROOF_IMAGE: cyfr:ci
+        run: tests/compose-proof/run.sh --case sign-ins
 
       - name: Test Compose clean shutdown
         env:
@@ -1710,11 +1716,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The account's own pages, and each browser at two homes, among them.
           - of: accounts, devices and files
-            proofs: identity join pairing file-offer
+            proofs: >-
+              tests/browser/run.sh
+              tests/identity-proof/run.sh
+              tests/join-proof/run.sh
+              tests/pairing-proof/run.sh
+              tests/file-offer-proof/run.sh
           # Whose runs use a credential, in a Locus beside the home.
           - of: credentials
-            proofs: approval share
+            proofs: >-
+              tests/approval-proof/run.sh
+              tests/share-proof/run.sh
             locus: true
     steps:
       - *checkout
@@ -1743,7 +1757,7 @@ jobs:
           set -euo pipefail
           for proof in $PROOFS; do
             echo "::group::$proof"
-            "tests/$proof-proof/run.sh"
+            "$proof"
             echo "::endgroup::"
           done
         env:

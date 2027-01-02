@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use prima::task::{Canceller, Token};
 use prima::teller::SessionOwner;
 use prima::{AthanorId, Generation, RunId};
+use sanctum::Allowance;
 use tokio::sync::{MappedMutexGuard, MutexGuard, Notify, OnceCell};
 
 use super::brain::{Asking, Rests};
@@ -23,11 +24,13 @@ use super::output::{Tail, Written};
 use super::packs::Given;
 use super::resume::Resumes;
 use super::server::{Slot, Talks};
+use super::terminal::TYPED;
 use crate::Opus;
 use crate::core::session::Over;
 use crate::locus::LocusClient;
 use crate::locus::backends::answer::RefusedHost;
 use crate::locus::backends::message::{Process, Size};
+use crate::locus::brain::SIGN_IN_WORD;
 use crate::ops::program::{Key, Way};
 
 pub(super) fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -123,6 +126,8 @@ pub(crate) struct Live {
     reader: tokio::sync::Mutex<Option<Written>>,
     /// The end of it, for everyone who reads a terminal.
     pub(super) tail: Tail,
+    /// How much its person may type there.
+    pub(super) typed: Allowance,
     /// What of it is for whoever has the session, where its requests to those
     /// providers are read from among it.
     pub(super) kept: Option<Kept>,
@@ -188,6 +193,7 @@ impl Live {
             right: new.right,
             reader: tokio::sync::Mutex::new(None),
             tail: Tail::default(),
+            typed: Allowance::new(TYPED),
         }
     }
 
@@ -745,6 +751,17 @@ impl Held {
             }
             told.await;
         }
+    }
+
+    /// Each terminal that goes on at which somebody signs in to the program
+    /// `server`.
+    pub(super) fn signs_in(&self, server: &str) -> Vec<Arc<Live>> {
+        let is_it = |live: &Arc<Live>| {
+            live.server == server && live.argv == [SIGN_IN_WORD] && live.over().is_none()
+        };
+        let mut all = self.all();
+        all.retain(is_it);
+        all
     }
 
     /// The session that goes on of the program `server` under `key`.

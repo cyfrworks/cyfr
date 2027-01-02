@@ -279,10 +279,9 @@ fn decides(folder: &Path, from: u64, many: usize, at: u64) {
     by_hand(
         folder,
         &format!(
-            "INSERT INTO sanctum_decisions (decision_id, person_id, named, stream, digest, bytes,
-                 keyed, admitted, at, answer_bytes)
+            "INSERT INTO sanctum_decisions (decision_id, person_id, named, stream, admitted, at)
              WITH RECURSIVE n (i) AS (SELECT {from} UNION ALL SELECT i + 1 FROM n WHERE i < {last})
-             SELECT i, '', '', 0, '', 0, 0, 1, {at}, 0 FROM n;
+             SELECT i, '', '', 0, 1, {at} FROM n;
              UPDATE sanctum_decision_places SET last = {last} WHERE person_id = '';"
         ),
     );
@@ -492,26 +491,50 @@ fn what_a_share_ends_by_is_found_by_key() {
         ("LIVE_SHARES_WITH", "sanctum_shares_by_state"),
         ("DROP_ANSWERS_BY_SHARE", "sanctum_answers_by_share"),
     ] {
-        let mut statements = SanctumTables::ALL.iter();
-        let statement = statements.find(|it| it.name == name).unwrap();
-        let mut asked = match &statement.shape {
-            Shape::Query { sql } => (*sql).to_owned(),
-            Shape::Delete { table, condition } => format!("DELETE FROM {table} WHERE {condition}"),
-            _ => panic!("{name} reads or deletes"),
-        };
-        for param in [":athanor_id", ":shared_thread_id", ":share"] {
-            asked = asked.replace(param, "'1'");
-        }
-        let plan = read_by_hand(folder, &format!("EXPLAIN QUERY PLAN {asked}"));
-        let steps: Vec<_> = plan.into_iter().flatten().collect();
-        let steps = steps.iter().filter(|(column, _)| column == "detail");
-        for (_, step) in steps {
+        for step in steps_of(folder, name) {
             assert!(
                 step.starts_with("SEARCH") && step.contains(key),
                 "{name}: {step}"
             );
         }
     }
+}
+
+/// A session keeps its row once it has ended. What a home asks of them as it opens it
+/// asks of those alone that have not, so that no history keeps it from opening.
+#[test]
+fn what_ends_with_an_address_is_looked_for_among_what_goes_on() {
+    let folder = Folder::new();
+    let folder = folder.0.as_path();
+    drop(sanctum(folder));
+    for name in ["SIGNED_IN_AT", "END_SESSIONS_AT"] {
+        let steps = steps_of(folder, name);
+        assert_eq!(steps.len(), 1, "{name}: {steps:?}");
+        assert!(steps[0].contains("sanctum_sessions_going_on"), "{steps:?}");
+    }
+}
+
+/// How the home of `folder` goes about the statement `name`, step by step.
+fn steps_of(folder: &Path, name: &str) -> Vec<String> {
+    let mut statements = SanctumTables::ALL.iter();
+    let statement = statements.find(|it| it.name == name).unwrap();
+    let mut asked = match &statement.shape {
+        Shape::Query { sql } => (*sql).to_owned(),
+        Shape::Delete { table, condition } => format!("DELETE FROM {table} WHERE {condition}"),
+        Shape::Update {
+            table,
+            set,
+            condition,
+        } => format!("UPDATE {table} SET {set} WHERE {condition}"),
+        Shape::Insert { .. } | Shape::Search { .. } => panic!("{name} is none of these"),
+    };
+    for param in [":athanor_id", ":shared_thread_id", ":share", ":address"] {
+        asked = asked.replace(param, "'1'");
+    }
+    let plan = read_by_hand(folder, &format!("EXPLAIN QUERY PLAN {asked}"));
+    let steps = plan.into_iter().flatten();
+    let steps = steps.filter(|(column, _)| column == "detail");
+    steps.map(|(_, step)| step).collect()
 }
 
 /// However much the home has of others, a batch looks at the rows it deletes

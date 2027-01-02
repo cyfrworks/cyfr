@@ -21,6 +21,7 @@ import { canonical } from "../src/jcs.ts";
 import { CallArgumentsError, callProblem } from "../../test/call-arguments.ts";
 import { messageSendHasWords } from "../../app/src/gen/message.ts";
 import { ME, OTHER_PERSON, reads } from "./stub-roster.ts";
+import { type StubProgram, StubPrograms } from "./stub-programs.ts";
 import { curve, open } from "./teller.ts";
 
 type Json = Record<string, any>;
@@ -40,10 +41,27 @@ export interface Options {
   crew?: string[];
   /** A key is shared with its person that is for another address than their Aqua's model is asked at. */
   lent?: boolean;
+  /** It is known where their Aqua's model is asked, and so that no key of theirs goes there. */
+  keyless?: boolean;
+  /** Its person's programs, in place of the roster's one, each of which is installed, signed in to and asked as a home's are. */
+  programs?: StubProgram[];
+  /** Begins what its person's program `claude` does at each terminal that is opened, which `writes` there and may end. */
+  runs?: (at: AtTerminal) => void;
   port?: number;
   accountPort?: number;
   /** Where the account's pages are, when they are on a site of their own: whoever opens the home there answers for them, with `signPage`. */
   accounts?: string;
+}
+
+/** A terminal of a program, as the program has it. */
+export interface AtTerminal {
+  /** How large it was opened. */
+  size: { columns: number; rows: number };
+  writes(text: string | Uint8Array): void;
+  ends(reason: string): void;
+  /** Who is told of what is typed there, and of another size. */
+  typed?: (text: string) => void;
+  resized?: (size: { columns: number; rows: number }) => void;
 }
 
 /** A secret the stub's teller opened, and the binding it opened under. */
@@ -68,6 +86,8 @@ export interface StubHome {
   storeAsset(bytes: Uint8Array): string;
   /** How long this home takes to answer a call from now on, as one far away does. */
   late: number;
+  /** How long this home takes to serve a file of the application's from now on: its frame stands that long with no document of its own. */
+  slow: number;
   /** Every request under `/probe/` that reached the home or the account's pages: its address, whether a session's cookie came with it, and the status it was answered. */
   probes: { url: string; cookie: boolean; status?: number }[];
   /** Has something happen in a thread, today's where none is named: said by whomever, a tile placed, a turn. A message carries `files`, each with its bytes in base64, which the home hands out as any it was sent. */
@@ -86,6 +106,8 @@ export interface StubHome {
   invite(): string;
   /** A device's one-time ticket, as its shell gets one over the device channel. */
   ticket(): string;
+  /** Its person's programs, where it was given any. */
+  programs: StubPrograms | undefined;
   /** Ends every session: each kernel is told, and no cookie is one any more. */
   signOut(): void;
   /** The home is out of reach, or back: every socket falls, and none is taken until it is. */
@@ -264,6 +286,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const sharedThreads: Json[] = [];
   let canvas: Json | undefined;
   let late = 0;
+  let slow = 0;
   /** The nodes there were before each revision that a hand made here. */
   const drawnBefore = new Map<number, Json[]>();
   const assets = new Map<string, Buffer>();
@@ -272,11 +295,40 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const attached = new Map<string, Json[]>();
   /** What each of the crew wears whose person chose it, and the revision that left them at. */
   const faces = new Map<string, { revision: number; avatar?: Json }>();
+  /** What the person's Aqua was set to use. */
+  let thinks: { revision: number; brain?: Json } | undefined;
   /** The person's own threads, today's first. */
   const today = (): Json => ({ id: thread, kind: "daily", title: "", day, archived: false, at: Date.now() });
   const threads: Json[] = options.unused ? [] : [today()];
   /** What was written among the person's files since the home began, by its path. */
   const written = new Map<string, { bytes: Buffer; revision: number }>();
+  /** The terminals that are open, or were, each with all that was written there. */
+  const terminals = new Map<string, { at: AtTerminal; wrote: Json[]; since: number; isOver: boolean }>();
+  const PROGRAM = { program: "claude", command: "cyfr-claude-code claude", way: "brain", environment: [], keys: [], folder: { kept: { megabytes: 2048 } }, revision: 1, ended: [] };
+  const NO_SESSION = { refusal: refusal("not_found", "session_not_found", "The program has no such session.", "handler") };
+  function opens(size: AtTerminal["size"], runs = options.runs): string {
+    const session = id("run");
+    const writes = (item: Json) => {
+      const held = terminals.get(session);
+      if (!held || held.isOver) return;
+      held.isOver = "ended" in item;
+      held.wrote.push(item);
+      publish("program.output", held.wrote.length, item, session);
+    };
+    const at: AtTerminal = {
+      size,
+      // At most 32,000 bytes of it at a time.
+      writes(text) {
+        const bytes = typeof text === "string" ? Buffer.from(text) : Buffer.from(text);
+        for (let from = 0; from < bytes.length; from += 32_000) writes({ base64: bytes.subarray(from, from + 32_000).toString("base64") });
+      },
+      ends: (reason) => writes({ ended: { reason } }),
+    };
+    terminals.set(session, { at, wrote: [], since: Date.now(), isOver: false });
+    runs?.(at);
+    return session;
+  }
+  const programs = options.programs && new StubPrograms(options.programs, opens, (session) => terminals.get(session)?.isOver !== false);
   let cardSeq = 0;
   let listsSeq = 0;
   let turn: { id: string; card?: string } | undefined;
@@ -429,6 +481,19 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const { op, args } = frame;
     const bad = invalid(op, args);
     if (bad) return { refusal: bad };
+    const taken = programs?.refuses(op, args);
+    if (taken) return taken;
+    if (programs && op === "program.create") {
+      const waits = fresh(frame, "Add this program", "It runs whatever it was written to do, with what you give it here.", [
+        fact("Called", args.program),
+        fact("Command", args.command),
+        fact("Can connect to", args.hosts?.join(", ") ?? "Every public host"),
+        fact("Folder", "kept" in args.folder ? `Kept, up to ${args.folder.kept.megabytes} megabytes` : "None kept"),
+      ]);
+      if (waits) return waits;
+    }
+    const ofPrograms = await programs?.answers(op, args);
+    if (ofPrograms) return ofPrograms;
     switch (op) {
       case "vault.intake":
         return { ok: { intake: { home: HOME, athanor: ATHANOR, kid: KID, public_key: intakeKey } } };
@@ -564,15 +629,24 @@ export async function stubHome(options: Options): Promise<StubHome> {
         const listed = reads(op, args) as Json;
         const [one] = listed.crew.members;
         const wears = (name: string) => (faces.has(name) ? { avatar: faces.get(name)?.avatar, revision: faces.get(name)?.revision } : {});
+        if (programs) return { ok: { crew: { members: [{ ...one, name: "aqua", ...(thinks && { brain: thinks.brain }) }] } } };
         return { ok: options.crew ? { crew: { members: ["aqua", ...options.crew].map((name, nth) => ({ ...one, name, retired: nth === options.crew?.length, ...wears(name) })) } } : listed };
       }
       // A face that was chosen is kept, as a home keeps it: each choice is a revision.
       case "crew.inspect": {
+        if (programs && args.name === "aqua" && thinks) {
+          const { crew } = (reads(op, args) as Json).crew;
+          return { ok: { crew: { crew: { ...crew, revision: thinks.revision, brain: thinks.brain } } } };
+        }
         const { crew } = (reads(op, { name: "aqua" }) as Json).crew;
         const held = faces.get(args.name);
         return options.crew?.includes(args.name) ? { ok: { crew: { crew: { ...crew, name: args.name, text: `You are ${args.name}.`, revision: held?.revision ?? 1, ...(held?.avatar ? { avatar: held.avatar } : {}) } } } } : { ok: reads(op, args) };
       }
       case "crew.set": {
+        if (programs && args.name === "aqua") {
+          thinks = { revision: (thinks?.revision ?? 1) + 1, brain: args.brain };
+          return { ok: { set: { revision: thinks.revision } } };
+        }
         if (!options.crew?.includes(args.name)) return { ok: reads(op, args) };
         const revision = (faces.get(args.name)?.revision ?? 1) + 1;
         if (args.seen !== revision - 1) return { ok: { changed: { revision: revision - 1 } } };
@@ -639,7 +713,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
       case "file.write": {
         const held = written.get(args.path);
-        const at = { revision: held?.revision ?? 0, size: held?.bytes.length ?? 0 };
+        // One that the home began with stands at the revision it is read at, until it is written over.
+        const first = options.bare ? undefined : (reads("file.read", { path: args.path }) as Json | undefined)?.piece;
+        const at = { revision: held?.revision ?? first?.revision ?? 0, size: held?.bytes.length ?? first?.size ?? 0 };
         if (args.seen !== undefined && args.seen !== at.revision) return { ok: { changed: at } };
         const bytes = "text" in args.content ? Buffer.from(args.content.text) : Buffer.from(args.content.base64, "base64");
         written.set(args.path, { bytes, revision: at.revision + 1 });
@@ -686,15 +762,38 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if (args.server === "taken") return { refusal: refusal("conflict", "server_exists", "You have a server called that already.", "handler") };
         return { ok: { created: { server: args.server, revision: 1 } } };
       }
+      case "program.list": {
+        if (!options.runs) break;
+        const sessions = [...terminals].filter(([, { isOver }]) => !isOver).map(([session, { since }]) => ({ session, opened_at: since, state: "open", way: "terminal" }));
+        return { ok: { programs: { programs: [{ ...PROGRAM, sessions }] } } };
+      }
+      case "program.session": {
+        const { open, close } = args.act as Record<string, Json | undefined>;
+        if (!options.runs && !programs) break;
+        if (open) return { ok: { opened: { session: opens({ columns: open.columns, rows: open.rows }), revision: 1 } } };
+        const { session } = close as { session: string };
+        const held = terminals.get(session);
+        if (!held) return NO_SESSION;
+        held.at.ends("It was closed.");
+        return { ok: { closed: { session } } };
+      }
+      case "program.input": {
+        const { base64, size } = args.input as { base64?: string; size?: { columns: number; rows: number } };
+        if (!options.runs && !programs) break;
+        const held = terminals.get(args.session);
+        if (!held || held.isOver) return NO_SESSION;
+        if (base64 !== undefined) held.at.typed?.(Buffer.from(base64, "base64").toString());
+        if (size) held.at.resized?.(size);
+        return { ok: { taken: {} } };
+      }
       case "athanor.get": {
         const { athanor } = reads(op, args) as Json;
         return { ok: { athanor: { ...athanor, administrator: !options.guest, ...(options.guest && { invited_by: OTHER_PERSON }) } } };
       }
-      default: {
-        const ok = (options.bare ? nothing[op] : undefined) ?? lent(op, args) ?? reads(op, args);
-        return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "This CYFR can't do that.", "known") };
-      }
     }
+    // What is shared with its person is theirs in a home that holds nothing else of theirs too.
+    const ok = lent(op, args) ?? (options.bare ? nothing[op] : undefined) ?? reads(op, args);
+    return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "This CYFR can't do that.", "known") };
   }
 
   /** What is read where nothing of the person's is there yet. */
@@ -710,10 +809,10 @@ export async function stubHome(options: Options): Promise<StubHome> {
     "webhook.list": { webhooks: { webhooks: [] } },
   };
 
-  /** What is read where a key for another address is shared with the person: that key, and where their Aqua's model is asked. */
+  /** What is read where it matters which key fits: where the person's Aqua's model is asked, and the key that is shared with them, where one is. */
   function lent(op: string, args: Json): Json | undefined {
-    if (!options.lent) return undefined;
-    if (op === "share.list" && !args.share) return { shares: { more: false, yours: [], offered: [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8771", name: "Studio’s model", kind: "api_key", hosts: ["models.studio.test"], owner: OTHER_PERSON }] } };
+    if (!options.lent && !options.unused && !options.keyless && !programs) return undefined;
+    if (options.lent && op === "share.list" && !args.share) return { shares: { more: false, yours: [], offered: [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8771", name: "Studio’s model", kind: "api_key", hosts: ["models.studio.test"], owner: OTHER_PERSON }] } };
     if (op !== "entry.inspect" || args.entry !== "r:local.openai" || args.file || args.webhook || args.functions) return undefined;
     return { entry: { ...(reads(op, args) as Json).entry, described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } } } };
   }
@@ -785,6 +884,11 @@ export async function stubHome(options: Options): Promise<StubHome> {
             } else if (frame.stream === "canvas.presence") {
               deliver(reading, 1, { you: ++screen, done: true, here: [], left: [] });
             }
+          } else if (frame.stream === "program.output" && terminals.has(frame.args.session)) {
+            reading.of = frame.args.session as string;
+            reading.credit = frame.credit ?? 0;
+            readings.add(reading);
+            for (const [nth, item] of (terminals.get(reading.of)?.wrote ?? []).entries()) if (frame.cursor === undefined || nth + 1 > Number(frame.cursor)) deliver(reading, nth + 1, item);
           } else if (frame.stream === "thread.changes") {
             reading.credit = frame.credit ?? 0;
             readings.add(reading);
@@ -872,6 +976,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const app = `/_app/${manifest.app.hash}/`;
 
     if (request.method === "GET" && pathname.startsWith(app) && !pathname.includes("..")) {
+      if (slow) await new Promise((served) => setTimeout(served, slow));
       const policy = `sandbox allow-scripts; default-src 'none'; script-src ${origin}${app} 'wasm-unsafe-eval'; style-src ${origin}${app}; font-src ${origin}${app}; img-src blob: data:; worker-src blob:; ${lower}`;
       return file(response, `${options.dist}${pathname}`, { "content-security-policy": policy, "access-control-allow-origin": "*", "cache-control": "public, max-age=31536000, immutable" });
     }
@@ -972,6 +1077,7 @@ document.getElementById("sign").onclick = () => {
   accounts = options.accounts ?? `http://127.0.0.1:${await listen(account, options.accountPort ?? 0)}`;
 
   return {
+    programs,
     origin,
     accounts,
     signPage,
@@ -989,6 +1095,12 @@ document.getElementById("sign").onclick = () => {
     },
     set late(ms: number) {
       late = ms;
+    },
+    get slow() {
+      return slow;
+    },
+    set slow(ms: number) {
+      slow = ms;
     },
     storeAsset(bytes) {
       const blob = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;

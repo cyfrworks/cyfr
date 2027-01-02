@@ -259,8 +259,8 @@ impl Homes {
         !self.kept.hushed
     }
 
-    /// Whether the keyboard is with a window of this app's. It decides what its
-    /// person need not be told of: what they have before them.
+    /// Whether its person is here, or pressed their way here. It decides what they
+    /// need not be told of: what they have before them.
     pub fn attended(&mut self, is: bool) {
         self.is_attended = is;
         // Whoever comes has before them what asks. They are called anew for what
@@ -269,10 +269,20 @@ impl Homes {
             self.calls_later = false;
             self.callers.clear();
         } else {
+            self.is_at_surface = false;
             self.came = None;
             self.called
                 .take_if(|it| matches!(it, Calls::SignedIn | Calls::LetIn));
         }
+    }
+
+    /// The keyboard is with a window of this app's: with the surface's own, or not.
+    pub fn is_come(&mut self, is_at_surface: bool, now: Now) -> Vec<Act> {
+        self.attended(true);
+        self.is_at_surface = is_at_surface;
+        let mut acts = Vec::new();
+        self.is_told(now, &mut acts);
+        acts
     }
 
     /// Whether `it` is another home than the one that is shown and has something
@@ -714,6 +724,7 @@ impl Homes {
     pub fn came_not(&mut self, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         self.is_attended = false;
+        self.is_at_surface = false;
         self.calls_later = self.called.is_some();
         self.calls(now, &mut acts);
         acts

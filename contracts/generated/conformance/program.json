@@ -2588,6 +2588,561 @@
         }
       ]
     },
+    "program.input": {
+      "answers": {
+        "taken": {
+          "least": {
+            "taken": {}
+          },
+          "most": {
+            "taken": {}
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "input": {
+              "base64": "aaaa"
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "input": {
+              "size": {
+                "columns": 1000,
+                "rows": 1000
+              }
+            },
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": "aaaa"
+            },
+            "program": "a",
+            "session": "a",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            {
+              "size": {
+                "columns": 1000,
+                "rows": 1000
+              }
+            },
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input left out"
+        },
+        {
+          "args": {
+            "input": null,
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input null"
+        },
+        {
+          "args": {
+            "input": {},
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input empty"
+        },
+        {
+          "args": {
+            "input": {
+              "x_other": {}
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input none of its cases"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": "aaaa",
+              "size": {
+                "columns": 1,
+                "rows": 1
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input two of its cases"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": {
+                "$repeat": [
+                  "a",
+                  87384
+                ]
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "accepted",
+          "why": "input base64 with all it may have"
+        },
+        {
+          "args": {
+            "input": {
+              "size": {
+                "columns": 1000,
+                "rows": 1000
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "accepted",
+          "why": "input size with all it may have"
+        },
+        {
+          "args": {
+            "input": "base64",
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input a case by its name alone"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": ""
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input base64 empty"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": {
+                "$repeat": [
+                  "a",
+                  87385
+                ]
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input base64 one character past its most"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": {
+                "$repeat": [
+                  "a",
+                  87384
+                ]
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "accepted",
+          "why": "input base64 at its most"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": 1
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input base64 a number"
+        },
+        {
+          "args": {
+            "input": "size",
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input a case by its name alone"
+        },
+        {
+          "args": {
+            "input": {
+              "size": {
+                "columns": 1,
+                "rows": 1,
+                "x_unknown": 1
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input size with a member it does not have"
+        },
+        {
+          "args": {
+            "input": {
+              "size": [
+                1000,
+                1000
+              ]
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input size as a list of its members"
+        },
+        {
+          "args": {
+            "input": {
+              "size": {
+                "rows": 1
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input size columns left out"
+        },
+        {
+          "args": {
+            "input": {
+              "size": {
+                "columns": null,
+                "rows": 1
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input size columns null"
+        },
+        {
+          "args": {
+            "input": {
+              "size": {
+                "columns": 0,
+                "rows": 1
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input size columns one below its least"
+        },
+        {
+          "args": {
+            "input": {
+              "size": {
+                "columns": 1001,
+                "rows": 1
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input size columns one past its most"
+        },
+        {
+          "args": {
+            "input": {
+              "size": {
+                "columns": 1.5,
+                "rows": 1
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input size columns a fraction"
+        },
+        {
+          "args": {
+            "input": {
+              "size": {
+                "columns": "1",
+                "rows": 1
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input size columns a text"
+        },
+        {
+          "args": {
+            "input": {
+              "size": {
+                "columns": 1
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input size rows left out"
+        },
+        {
+          "args": {
+            "input": {
+              "size": {
+                "columns": 1,
+                "rows": null
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input size rows null"
+        },
+        {
+          "args": {
+            "input": {
+              "size": {
+                "columns": 1,
+                "rows": 0
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input size rows one below its least"
+        },
+        {
+          "args": {
+            "input": {
+              "size": {
+                "columns": 1,
+                "rows": 1001
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input size rows one past its most"
+        },
+        {
+          "args": {
+            "input": {
+              "size": {
+                "columns": 1,
+                "rows": 1.5
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input size rows a fraction"
+        },
+        {
+          "args": {
+            "input": {
+              "size": {
+                "columns": 1,
+                "rows": "1"
+              }
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input size rows a text"
+        },
+        {
+          "args": {
+            "input": {
+              "size": "x"
+            },
+            "program": "a",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "input size a text"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": "aaaa"
+            },
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "program left out"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": "aaaa"
+            },
+            "program": null,
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "program null"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": "aaaa"
+            },
+            "program": "",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "program empty"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": "aaaa"
+            },
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "program one character past its most"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": "aaaa"
+            },
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "session": "a"
+          },
+          "expect": "accepted",
+          "why": "program at its most"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": "aaaa"
+            },
+            "program": 1,
+            "session": "a"
+          },
+          "expect": "refused",
+          "why": "program a number"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": "aaaa"
+            },
+            "program": "a"
+          },
+          "expect": "refused",
+          "why": "session left out"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": "aaaa"
+            },
+            "program": "a",
+            "session": null
+          },
+          "expect": "refused",
+          "why": "session null"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": "aaaa"
+            },
+            "program": "a",
+            "session": ""
+          },
+          "expect": "refused",
+          "why": "session empty"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": "aaaa"
+            },
+            "program": "a",
+            "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "session one character past its most"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": "aaaa"
+            },
+            "program": "a",
+            "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "session at its most"
+        },
+        {
+          "args": {
+            "input": {
+              "base64": "aaaa"
+            },
+            "program": "a",
+            "session": 1
+          },
+          "expect": "refused",
+          "why": "session a number"
+        }
+      ]
+    },
     "program.inspect": {
       "answers": {
         "program": {
@@ -3238,14 +3793,14 @@
     },
     "program.session": {
       "answers": {
-        "done": {
+        "closed": {
           "least": {
-            "done": {
+            "closed": {
               "session": "a"
             }
           },
           "most": {
-            "done": {
+            "closed": {
               "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             }
           }
@@ -3352,13 +3907,12 @@
         {
           "args": {
             "act": {
+              "close": {
+                "session": "a"
+              },
               "open": {
                 "columns": 1,
                 "rows": 1
-              },
-              "write": {
-                "base64": "aaaa",
-                "session": "a"
               }
             },
             "program": "a"
@@ -3370,19 +3924,6 @@
           "args": {
             "act": {
               "open": {
-                "arguments": {
-                  "$repeat": [
-                    [
-                      {
-                        "$repeat": [
-                          "a",
-                          4096
-                        ]
-                      }
-                    ],
-                    64
-                  ]
-                },
                 "columns": 1000,
                 "rows": 1000,
                 "sign_in": 9007199254740991
@@ -3392,38 +3933,6 @@
           },
           "expect": "accepted",
           "why": "act open with all it may have"
-        },
-        {
-          "args": {
-            "act": {
-              "write": {
-                "base64": {
-                  "$repeat": [
-                    "a",
-                    87384
-                  ]
-                },
-                "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "accepted",
-          "why": "act write with all it may have"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 1000,
-                "rows": 1000,
-                "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "accepted",
-          "why": "act resize with all it may have"
         },
         {
           "args": {
@@ -3463,19 +3972,6 @@
           "args": {
             "act": {
               "open": [
-                {
-                  "$repeat": [
-                    [
-                      {
-                        "$repeat": [
-                          "a",
-                          4096
-                        ]
-                      }
-                    ],
-                    64
-                  ]
-                },
                 1000,
                 1000,
                 9007199254740991
@@ -3485,156 +3981,6 @@
           },
           "expect": "refused",
           "why": "act open as a list of its members"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "accepted",
-          "why": "act open arguments left out"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "arguments": null,
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act open arguments null"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "arguments": [],
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "accepted",
-          "why": "act open arguments empty"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "arguments": {
-                  "$repeat": [
-                    [
-                      ""
-                    ],
-                    65
-                  ]
-                },
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act open arguments one item past its most"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "arguments": {},
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act open arguments an object"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "arguments": [
-                  ""
-                ],
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "accepted",
-          "why": "act open arguments with an item empty"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "arguments": [
-                  {
-                    "$repeat": [
-                      "a",
-                      4097
-                    ]
-                  }
-                ],
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act open arguments with an item one character past its most"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "arguments": [
-                  {
-                    "$repeat": [
-                      "a",
-                      4096
-                    ]
-                  }
-                ],
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "accepted",
-          "why": "act open arguments with an item at its most"
-        },
-        {
-          "args": {
-            "act": {
-              "open": {
-                "arguments": [
-                  1
-                ],
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act open arguments with an item a number"
         },
         {
           "args": {
@@ -3882,516 +4228,6 @@
           },
           "expect": "refused",
           "why": "act open a text"
-        },
-        {
-          "args": {
-            "act": "write",
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act a case by its name alone"
-        },
-        {
-          "args": {
-            "act": {
-              "write": {
-                "base64": "aaaa",
-                "session": "a",
-                "x_unknown": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act write with a member it does not have"
-        },
-        {
-          "args": {
-            "act": {
-              "write": [
-                {
-                  "$repeat": [
-                    "a",
-                    87384
-                  ]
-                },
-                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-              ]
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act write as a list of its members"
-        },
-        {
-          "args": {
-            "act": {
-              "write": {
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act write base64 left out"
-        },
-        {
-          "args": {
-            "act": {
-              "write": {
-                "base64": null,
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act write base64 null"
-        },
-        {
-          "args": {
-            "act": {
-              "write": {
-                "base64": "",
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act write base64 empty"
-        },
-        {
-          "args": {
-            "act": {
-              "write": {
-                "base64": {
-                  "$repeat": [
-                    "a",
-                    87385
-                  ]
-                },
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act write base64 one character past its most"
-        },
-        {
-          "args": {
-            "act": {
-              "write": {
-                "base64": {
-                  "$repeat": [
-                    "a",
-                    87384
-                  ]
-                },
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "accepted",
-          "why": "act write base64 at its most"
-        },
-        {
-          "args": {
-            "act": {
-              "write": {
-                "base64": 1,
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act write base64 a number"
-        },
-        {
-          "args": {
-            "act": {
-              "write": {
-                "base64": "aaaa"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act write session left out"
-        },
-        {
-          "args": {
-            "act": {
-              "write": {
-                "base64": "aaaa",
-                "session": null
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act write session null"
-        },
-        {
-          "args": {
-            "act": {
-              "write": {
-                "base64": "aaaa",
-                "session": ""
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act write session empty"
-        },
-        {
-          "args": {
-            "act": {
-              "write": {
-                "base64": "aaaa",
-                "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act write session one character past its most"
-        },
-        {
-          "args": {
-            "act": {
-              "write": {
-                "base64": "aaaa",
-                "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "accepted",
-          "why": "act write session at its most"
-        },
-        {
-          "args": {
-            "act": {
-              "write": {
-                "base64": "aaaa",
-                "session": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act write session a number"
-        },
-        {
-          "args": {
-            "act": {
-              "write": "x"
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act write a text"
-        },
-        {
-          "args": {
-            "act": "resize",
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act a case by its name alone"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 1,
-                "rows": 1,
-                "session": "a",
-                "x_unknown": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize with a member it does not have"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": [
-                1000,
-                1000,
-                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-              ]
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize as a list of its members"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "rows": 1,
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize columns left out"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": null,
-                "rows": 1,
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize columns null"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 0,
-                "rows": 1,
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize columns one below its least"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 1001,
-                "rows": 1,
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize columns one past its most"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 1.5,
-                "rows": 1,
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize columns a fraction"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": "1",
-                "rows": 1,
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize columns a text"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 1,
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize rows left out"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 1,
-                "rows": null,
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize rows null"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 1,
-                "rows": 0,
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize rows one below its least"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 1,
-                "rows": 1001,
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize rows one past its most"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 1,
-                "rows": 1.5,
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize rows a fraction"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 1,
-                "rows": "1",
-                "session": "a"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize rows a text"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 1,
-                "rows": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize session left out"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 1,
-                "rows": 1,
-                "session": null
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize session null"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 1,
-                "rows": 1,
-                "session": ""
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize session empty"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 1,
-                "rows": 1,
-                "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize session one character past its most"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 1,
-                "rows": 1,
-                "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-              }
-            },
-            "program": "a"
-          },
-          "expect": "accepted",
-          "why": "act resize session at its most"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": {
-                "columns": 1,
-                "rows": 1,
-                "session": 1
-              }
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize session a number"
-        },
-        {
-          "args": {
-            "act": {
-              "resize": "x"
-            },
-            "program": "a"
-          },
-          "expect": "refused",
-          "why": "act resize a text"
         },
         {
           "args": {

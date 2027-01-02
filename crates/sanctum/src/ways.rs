@@ -7,14 +7,19 @@
 //! Its devices are told all of that (`prima::device::wire::Ways`), and whoever
 //! invites somebody or expects a computer gets a link for each way that is on.
 //! No way is told that leads to the home's own computer.
+//!
+//! What a browser was signed in by at an address ends with that address: at
+//! every opening, for each that the home does not have by then.
 
 use std::sync::Arc;
 
-use arca::{Lane, WriteTx};
+use arca::{LONGEST, Lane, WriteTx};
 use prima::Refusal;
+use prima::device::whose::HomeKey;
 use prima::device::wire::Ways as Told;
 use prima::identity::grammar::Home;
-use prima::link::{PlainLink, is_private_host};
+use prima::link::{PlainLink, is_private_host, private_host};
+use prima::net::is_this_computer;
 use tokio::sync::watch;
 
 use crate::Core;
@@ -24,6 +29,9 @@ use crate::tables::Rows;
 /// The ways to the home that whoever starts it has opened.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Opened {
+    /// Every name that a listener of the home answers to. The one it has by its
+    /// link it knows itself, and nobody tells it.
+    pub names: Vec<String>,
     /// The address that any browser opens.
     pub browser: Option<Home>,
     /// The one that a browser opens in its operator's own network alone.
@@ -74,6 +82,7 @@ impl Core {
             browser,
             network,
             app,
+            ..
         } = self.ways.opened();
         let link = || {
             self.link
@@ -97,6 +106,59 @@ impl Core {
             browser, network, ..
         } = self.ways.opened();
         browser.as_ref().or(network.as_ref()).cloned()
+    }
+
+    /// Whether the home has the address `at` in this opening. Where it is told an
+    /// address of its own for the name there, that is the whole of it, with its
+    /// scheme and its port: behind somebody's proxy another port is another address.
+    /// For any other name a listener answers to it says enough, and by its link the
+    /// home has one name. Whoever is at the home's own computer comes by that
+    /// computer's names, whatever else the home is reached at.
+    fn has(&self, at: &str, home_key: &HomeKey) -> bool {
+        let Some(at) = Home::parse(at) else {
+            return false;
+        };
+        let (host, opened) = (at.host(), self.ways.opened());
+        if is_this_computer(host) {
+            return true;
+        }
+        if is_private_host(host) {
+            return opened.app.is_some() && host == private_host(home_key);
+        }
+        let told = [&opened.browser, &opened.network].into_iter().flatten();
+        let mut told = told.filter(|it| it.host() == host).peekable();
+        if told.peek().is_some() {
+            told.any(|it| *it == at)
+        } else {
+            opened.names.iter().any(|name| name == host)
+        }
+    }
+
+    /// Ends every sign-in that was made at an address which this opening does not
+    /// have, for good: one that comes back later lets in nobody by it. An address
+    /// changes only as the home is opened anew, so this is asked once in an opening
+    /// and before anybody is let in, whoever changed it and whatever came between.
+    /// Nobody waits to hear of it yet.
+    ///
+    /// Those whose time is over end too: by a clock that is put back they would go
+    /// on. A device stays let in, and opens its next session where it comes to.
+    pub(crate) async fn leaves_addresses(
+        self: &Arc<Self>,
+        home_key: HomeKey,
+    ) -> Result<(), Refusal> {
+        let core = self.clone();
+        // It is all or nothing, and a home that fails at it does not open: it has as
+        // long as there is, whoever was signed in at an address that went.
+        let left = self.store.write_within(Lane::Control, LONGEST, move |tx| {
+            let rows = core.rows_mut(tx);
+            for at in rows.signed_in_at()? {
+                if !core.has(&at, &home_key) {
+                    rows.end_sessions_at(&at)?;
+                }
+            }
+            Ok::<_, Refusal>(())
+        });
+        left.await
     }
 
     /// What the home's devices are told, which is kept with when it last
@@ -134,6 +196,7 @@ impl Core {
             browser,
             network,
             app,
+            ..
         } = self.ways.opened();
         let (_, link) = self.ways_now(rows.ways()?.as_ref());
         let at = |home: &Home| match invitation {

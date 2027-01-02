@@ -402,6 +402,12 @@ pub mod crew {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub answered_at: Option<u64>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub avatar: Option<Avatar>,
         pub brain: Brain,
         pub name: String,
@@ -425,6 +431,14 @@ pub mod crew {
     }
     impl ::prima::op::Bounded for Member {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.answered_at {
+                ::prima::op::check_integer(
+                    "answered_at",
+                    i128::from(*value),
+                    0,
+                    9007199254740991,
+                )?;
+            }
             if let Some(value) = &self.avatar {
                 ::prima::op::check_within("avatar", value)?;
             }

@@ -5,7 +5,7 @@
 //! a manifest is said to name.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{AthanorTx, Lane, Quota, ScopedRead as _, Store};
@@ -17,6 +17,7 @@ use prima::{AthanorId, EntryRef, OpName, PersonId, Refusal, RunId, ScopeId, Scop
 use tokio::sync::Semaphore;
 
 use crate::core::storage::Act;
+use crate::files::asks::Was;
 use crate::files::run::Kept;
 use crate::host::storage::{By, Found, NotBrought, Puts, Room, Tree};
 use crate::host::tools::Declares;
@@ -44,7 +45,9 @@ impl Paper {
     }
 }
 
-type Shelf = BTreeMap<(AthanorId, String), Paper>;
+/// Whose file it is, and its path.
+type At = (AthanorId, String);
+type Shelf = BTreeMap<At, Paper>;
 
 /// The athanor whose rows these are.
 fn own(rows: &AthanorTx<'_, '_>) -> AthanorId {
@@ -68,6 +71,12 @@ pub struct Papers {
     held: Option<Arc<Semaphore>>,
     /// How many acts were asked for.
     asked: Arc<Mutex<Vec<String>>>,
+    /// What is saved right after somebody was shown what is there, and whether that
+    /// is another each time.
+    saved: Arc<Mutex<Option<(At, Paper)>>>,
+    changes: Arc<AtomicBool>,
+    /// How often what is there was read for a card.
+    shown: Arc<AtomicU64>,
 }
 
 pub(super) fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -82,6 +91,9 @@ impl Papers {
             refuses: Arc::default(),
             held: None,
             asked: Arc::default(),
+            saved: Arc::default(),
+            changes: Arc::default(),
+            shown: Arc::default(),
         }
     }
 
@@ -106,6 +118,23 @@ impl Papers {
     pub fn has(&self, athanor: AthanorId, path: &str, bytes: &[u8], drew_on: ScopeSet) {
         let bytes = bytes.to_vec();
         lock(&self.shelf).insert((athanor, path.to_owned()), Paper::new(bytes, drew_on));
+    }
+
+    /// `path` of `athanor` has these bytes as soon as what is there now was read to
+    /// be shown.
+    pub fn has_once_shown(&self, athanor: AthanorId, path: &str, bytes: &[u8]) {
+        let paper = Paper::new(bytes.to_vec(), ScopeSet::new());
+        *lock(&self.saved) = Some(((athanor, path.to_owned()), paper));
+    }
+
+    /// Whatever is read to be shown is another right after that.
+    pub fn keeps_changing(&self) {
+        self.changes.store(true, Ordering::Relaxed);
+    }
+
+    /// How often what is there was read for a card.
+    pub fn shown(&self) -> u64 {
+        self.shown.load(Ordering::Relaxed)
     }
 
     /// What `path` of `athanor` has now, and what that was written from.
@@ -178,6 +207,26 @@ impl Tree for Papers {
                 drew_on: paper.drew_on.clone(),
             },
         })
+    }
+
+    /// It is no act of the run's, and is neither noted nor refused.
+    fn was<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<Was, Refusal>> {
+        let (by, at, papers) = (by.clone(), path.to_owned(), self.clone());
+        let looked = self.store.write(Lane::Normal, move |tx| {
+            let at = (by.enter(tx)?.athanor(), at);
+            let mut shelf = lock(&papers.shelf);
+            papers.shown.fetch_add(1, Ordering::Relaxed);
+            let was = shelf.get(&at).cloned();
+            shelf.extend(lock(&papers.saved).take());
+            if papers.changes.load(Ordering::Relaxed)
+                && let Some(Paper { bytes, drew_on, .. }) = was.clone()
+            {
+                shelf.insert(at, Paper::new(bytes, drew_on));
+            }
+            let was = was.map(|paper| Was::held(paper.revision, paper.bytes));
+            Ok(was.unwrap_or(Was::NOTHING))
+        });
+        Box::pin(looked)
     }
 
     /// Nobody pays for a test's files.

@@ -418,8 +418,6 @@ struct Shown {
     item: Item,
     /// Its number among all presentations.
     seq: u64,
-    /// Since when it is presented.
-    since: Steady,
     token: String,
     stage: Stage,
     press: Press,
@@ -697,10 +695,9 @@ impl Surface {
         }
     }
 
-    /// Whether the page `number` has been before its person for `ms`.
-    pub fn stood(&self, number: u64, ms: Millis, now: Steady) -> bool {
-        let shown = self.shown.as_ref();
-        shown.is_some_and(|it| it.item.number() == Some(number) && now >= it.since + ms)
+    /// Whether its document has the page `number` now.
+    pub(crate) fn has_up(&self, number: u64) -> bool {
+        self.shown.as_ref().and_then(|it| it.item.number()) == Some(number)
     }
 
     /// Whether it was given up.
@@ -1583,7 +1580,6 @@ impl Surface {
         self.shown = Some(Shown {
             item,
             seq,
-            since: now,
             token,
             stage: Stage::Guarded {
                 until: now + GUARD_MS,

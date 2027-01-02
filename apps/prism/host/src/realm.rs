@@ -736,8 +736,10 @@ pub struct Homes {
     callers: Vec<(Option<Home>, Steady)>,
     /// Whether something asks that they are to be called for once that is over.
     calls_later: bool,
-    /// Whether the keyboard is with a window of this app's.
+    /// Whether its person is here, or pressed their way here.
     is_attended: bool,
+    /// Whether the keyboard is with the surface's own window.
+    is_at_surface: bool,
     /// Whether the app goes on without a window (`sight.rs`).
     sight: sight::Sight,
     /// What the app's icon says.
@@ -840,6 +842,7 @@ impl Homes {
             callers: Vec::new(),
             calls_later: false,
             is_attended: false,
+            is_at_surface: false,
             sight: sight::Sight::default(),
             counted: 0,
             device: device_name(device),
@@ -2432,12 +2435,14 @@ impl Homes {
         let done = then(&mut self.surface);
         let mut acts = Vec::new();
         self.surfaced(done, now, &mut acts);
+        self.is_told(now, &mut acts);
         self.tell(&mut acts);
         acts
     }
 
     /// The system document of `instance` hands over its channel.
     pub fn system_listen(&mut self, instance: u64, now: Now) -> Vec<Act> {
+        self.is_about_to_tell(now);
         self.on_surface(now, |surface| surface.listen(instance, now.steady))
     }
 
@@ -2483,6 +2488,7 @@ impl Homes {
     /// The surface of `instance` is gone: it was to be, or its person closed
     /// it, or it ended by itself, which closes nothing.
     pub fn system_gone(&mut self, instance: u64, now: Now) -> Vec<Act> {
+        self.is_at_surface = false;
         let mut acts = self.on_surface(now, |surface| surface.gone(instance, now.steady));
         self.stay_seen(now, &mut acts);
         acts
@@ -3009,11 +3015,9 @@ impl Homes {
     /// what is presented, and a page of a home is of the one that is shown. What
     /// it leads to is seen: a Mac has the menu where there is no window too.
     pub fn pressed(&mut self, entry: Entry, now: Now) -> Vec<Act> {
-        let mut acts = match entry {
-            Entry::Tells | Entry::Stays | Entry::Licences => Vec::new(),
-            Entry::Security | Entry::Homes | Entry::Cards | Entry::Update | Entry::SignOut => {
-                self.reopens(now)
-            }
+        let mut acts = match entry.opens() {
+            true => self.reopens(now),
+            false => Vec::new(),
         };
         acts.extend(self.leads_to(entry, now));
         acts

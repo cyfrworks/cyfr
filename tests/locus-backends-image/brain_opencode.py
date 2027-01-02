@@ -224,9 +224,8 @@ def main():
                "each model with the efforts its selection offers and the driver's one access, naming no default (it "
                "starts on the model it last ran)", listed)
         eventually(lambda: not harnesses(stack), "the listing's programs to end")
-        listing_store = store(c)
-        expect(listing_store["sessions"] == {} and listing_store["signin"]["provider"] == "probe",
-               "the program deleted the listing's session from its store, and its sign-in stays", listing_store)
+        eventually(lambda: store(c)["sessions"] == {}, "the program to delete the listing's session from its store")
+        expect(store(c)["signin"]["provider"] == "probe", "its sign-in stays", store(c))
 
         # ————— a start, a work and a post —————
         d.send({"t": "start", "gen": 4, "config": {"model": "probe/think", "effort": "medium", "access": "full-access"},

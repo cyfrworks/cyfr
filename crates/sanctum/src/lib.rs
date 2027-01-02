@@ -73,6 +73,7 @@ mod vault;
 mod ways;
 mod whose;
 mod witness;
+pub mod writes;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -95,7 +96,9 @@ pub use custody::{
     ANSWER_TOO_LARGE, ANSWER_UNMASKABLE, Attach, Attached, Custody, Disclosed, Floor, GrantCode,
     GrantStep, MacScheme, Masked, PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
 };
-pub use deck::{CARD_SETTLED, CardAnswer, CardSettled, TURN_USE_MS, UNANSWERED, WAITS_MS};
+pub use deck::{
+    CARD_SETTLED, CardAnswer, CardSettled, DENIED_BY_PERSON, TURN_USE_MS, UNANSWERED, WAITS_MS,
+};
 pub use devices::{
     ANSWERS_WITHIN, Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Settled, Stands,
     Waits,
@@ -126,7 +129,7 @@ pub use ports::{
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
 pub use projection::{Picture, Telling, projects};
-pub use rates::{Client, retry_after_s};
+pub use rates::{Allowance, Amount, Client, retry_after_s};
 pub use reactions::{Entered, Left, Reactions};
 pub use shared_threads::{SHARED_THREADS, Seated, SharedThreads, Unseated};
 pub use shares::SHARE_USED_UP;
@@ -529,9 +532,12 @@ impl Sanctum {
     ///
     /// A home whose teller does not say by which key it is known opens to
     /// nobody: no device of anyone's would say a word to it.
+    ///
+    /// Whoever signed in at an address that the home has no more is signed out.
     pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
         Box::pin(async {
-            self.core.vouched().await?;
+            let home_key = self.core.vouched().await?.home_key;
+            self.core.leaves_addresses(home_key).await?;
             self.ways().told().await?;
             Ok(())
         })

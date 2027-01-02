@@ -250,6 +250,9 @@ arca::statements! { OpusTables;
     LAST_ANSWER = query "SELECT l.digest, l.state, l.card_id, l.pin_id FROM own_opus_lines l
         WHERE l.run_id = :run_id AND l.digest = :digest AND l.state IN ('spent', 'no', 'denied')
         ORDER BY l.ask_no DESC LIMIT 1";
+    // How often a run was told that a call of its own was not allowed.
+    REFUSALS = query "SELECT count(*) AS n FROM own_opus_lines l
+        WHERE l.run_id = :run_id AND l.digest = :digest AND l.state IN ('denied', 'unanswered')";
     ADD_LINE = insert opus_lines (run_id, ask_no, digest, state, card_id, pin_id);
     SET_LINE = update opus_lines set "state = :state, card_id = :card_id, pin_id = :pin_id"
         where "run_id = :run_id AND ask_no = :ask_no";
@@ -749,9 +752,16 @@ arca::statements! { OpusTables;
         faulted_at, fault_no, call_key);
     // From the revision its person changed it from, and from no other. What
     // it did as it was before is held against it no more.
-    SET_PROGRAM = update opus_programs set "definition = :definition, revision = :revision, epoch = epoch + 1, folder_id = :folder_id, faults = 0, faulted_at = 0, call_key = :call_key"
+    SET_PROGRAM = update opus_programs set "definition = :definition, revision = :revision, account_no = account_no + 1, epoch = epoch + 1, folder_id = :folder_id, faults = 0, faulted_at = 0, call_key = :call_key"
         where "name = :name AND revision = :seen";
     SET_FOLDER = update opus_programs set "folder_id = :folder_id" where "name = :name";
+    // Which that is nobody can say while somebody is at its terminal.
+    ACCOUNT = query "SELECT p.server_id || '/' || p.account_no AS account FROM own_opus_programs p
+        WHERE p.name = :name AND NOT EXISTS (
+            SELECT 1 FROM own_opus_sessions s
+            WHERE s.server_id = p.server_id AND s.way = 'terminal' AND s.state <> 'ended'
+        )";
+    ANOTHER_ACCOUNT = update opus_programs set "account_no = account_no + 1" where "server_id = :server_id";
     DROP_PROGRAM = delete opus_programs where "name = :name";
     // Its next session is of another version than the last ones were.
     NEXT_VERSION = update opus_programs set "epoch = epoch + 1"

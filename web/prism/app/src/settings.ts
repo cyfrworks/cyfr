@@ -9,6 +9,7 @@ import { type View, button, el, focuses } from "./dom.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 import { type Ground, Page, security } from "./parts.ts";
 import type { Section } from "./places.ts";
+import { programs } from "./programs.ts";
 import { servers } from "./servers.ts";
 import { appearance } from "./settings/appearance.ts";
 import { aqua } from "./settings/aqua.ts";
@@ -28,8 +29,9 @@ const AREAS: Record<Section, [title: string, subtitle: string, helps?: string | 
   credentials: ["Credentials", "The keys and sign-ins this CYFR keeps for you.", "Press Add a credential to give this CYFR a key and say where it may be sent."],
   shares: ["Shares", "What you share, and what is shared with you.", "Press Share a credential to let someone use one of yours. They never see it."],
   chats: ["Chats", "Chat apps that reach your Aqua as you.", "Press Connect a chat. You need a bot of your own there."],
-  devices: ["Devices", "The computers and phones that use this CYFR as you.", "Remove a device you no longer have."],
-  aqua: ["Your Aqua", "Your Aqua, its crew, and what it remembers.", "Press Change beside aqua to choose its model or program and what it may use."],
+  devices: ["Devices", "Where you use this CYFR: in the CYFR app and in browsers.", "Remove a device you no longer have."],
+  aqua: ["Your Aqua", "Your Aqua, its crew, and what it remembers.", "Connect a program or a key, then choose what your Aqua uses. Press Change beside Your Aqua for what it is told and what it may use."],
+  programs: ["Programs", "Programs your Aqua uses, tool servers, and terminals.", "Press Set up beside a program to install it and connect your account (or use OpenCode’s free models without signing in)."],
   servers: ["Tool servers", "The tools your Aqua and your entries can use.", "Fill in Connect this server with an address, or with the name of a program of yours. Then open Its tools and try one."],
   registries: ["Registries", "Where this CYFR looks for entries.", "If you add none, this CYFR uses the default ones."],
   usage: ["Usage", "Memory used in the last 30 days, in GB hours.", "One GB hour is one gigabyte of memory held for one hour."],
@@ -43,6 +45,7 @@ const PICTURES: Record<Exclude<Section, "aqua">, SymbolName> = {
   shares: "link",
   chats: "threads",
   devices: "device",
+  programs: "terminal",
   servers: "plug",
   registries: "list",
   usage: "today",
@@ -52,19 +55,20 @@ const PICTURES: Record<Exclude<Section, "aqua">, SymbolName> = {
 const GROUPS: readonly [title: string, areas: readonly Section[]][] = [
   ["Personal", ["appearance"]],
   ["Access", ["credentials", "shares", "chats", "devices"]],
-  ["Tools", ["aqua", "servers", "registries"]],
+  ["Tools", ["aqua", "programs", "servers", "registries"]],
   // Whoever sees People sees it last: nothing stands beneath that moves as the home says that they may.
   ["CYFR", ["usage", "home", "people"]],
 ];
 
 /** What each section shows, and what ends with it. Its person is the `viewer`, as the home says by now: what they may do can change while Prism is open. */
-const SHOWS: Record<Section, (ground: Ground, page: Page, viewer: Viewer) => void | (() => void)> = {
+const SHOWS: Record<Section, (ground: Ground, page: Page, viewer: Viewer, keys: boolean) => void | (() => void)> = {
   appearance,
   credentials,
   shares,
   chats,
   devices,
   aqua,
+  programs,
   servers,
   registries,
   usage,
@@ -72,7 +76,8 @@ const SHOWS: Record<Section, (ground: Ground, page: Page, viewer: Viewer) => voi
   home,
 };
 
-export function settings(ground: Ground, section: Section): View {
+/** `keys` brings the way to add a key into view, on the page of the Aqua. */
+export function settings(ground: Ground, section: Section, keys = false): View {
   const [title, subtitle, helps] = AREAS[section];
   const page = new Page(ground, title, subtitle, typeof helps === "function" ? helps(ground) : helps);
   const viewer = new Viewer(ground.people);
@@ -116,6 +121,6 @@ export function settings(ground: Ground, section: Section): View {
     expand(false);
     focuses(toggle);
   });
-  const end = SHOWS[section](ground, page, viewer);
-  return { element: el("div", { class: "settings" }, navigation, page.element), handed: () => page.handed(), anew: () => page.anew(), ...(end ? { end } : {}) };
+  const end = SHOWS[section](ground, page, viewer, keys);
+  return { element: el("div", { class: "settings" }, navigation, page.element), handed: () => page.handed(), added: (program) => page.added?.(program), anew: () => page.anew(), ...(end ? { end } : {}) };
 }

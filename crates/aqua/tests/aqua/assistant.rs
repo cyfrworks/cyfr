@@ -514,7 +514,7 @@ const LARGEST: usize = 458_752 / 4 * 3;
 const PIECE: usize = 32 * 1024;
 
 /// A file of `size` bytes that are no text, as it is attached.
-fn attached(name: &str, size: usize) -> (Vec<u8>, Value) {
+pub(crate) fn attached(name: &str, size: usize) -> (Vec<u8>, Value) {
     let bytes: Vec<u8> = (0..size).map(|at| (at % 251) as u8 | 0x80).collect();
     let base64 = prima::b64::encode(&bytes);
     let file = json!({ "name": name, "media_type": "image/png", "base64": base64 });
@@ -539,11 +539,11 @@ async fn attaches(
     (thread, message)
 }
 
-type Piece = (Vec<u8>, Option<u64>, (String, String, u64));
+pub(crate) type Piece = (Vec<u8>, Option<u64>, (String, String, u64));
 
 /// The piece from `from` of the file at `index` of a message, as `who` is
 /// answered it: its bytes, where the next begins, and what the file is.
-async fn piece(
+pub(crate) async fn piece(
     home: &Home,
     who: &Caller,
     (thread, message, index): (ThreadRef, MessageId, u64),
@@ -1178,7 +1178,7 @@ async fn a_turn_nobody_watches_ends_at_a_card_and_goes_on_once_its_person_said_y
     let id = turn(&home, thread).await;
     home.carry().await;
     // Nobody is there to ask: it ends, and the card waits for its person.
-    assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Waiting");
+    assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Paused");
     assert_eq!(home.fence(me(), id).await, None);
     assert!(home.begun().is_none());
 
@@ -1797,7 +1797,7 @@ async fn what_follows_a_build_nobody_watched_is_not_watched_either() {
     let turns = super::turns::turns_of(&home, thread).await;
     let follows = *turns.last().unwrap();
     assert_ne!(follows, id);
-    assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Waiting");
+    assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Paused");
     // It has ended there: one that is watched goes on, and waits.
     assert_eq!(home.fence(me(), follows).await, None);
 }

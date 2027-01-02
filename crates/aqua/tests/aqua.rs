@@ -10,6 +10,8 @@
 
 #[path = "aqua/aloud.rs"]
 mod aloud;
+#[path = "aqua/answered.rs"]
+mod answered;
 #[path = "aqua/assistant.rs"]
 mod assistant;
 #[path = "aqua/canvas.rs"]
@@ -34,6 +36,8 @@ mod program;
 mod seed;
 #[path = "aqua/tiles.rs"]
 mod tiles;
+#[path = "aqua/timed.rs"]
+mod timed;
 #[path = "aqua/told.rs"]
 mod told;
 #[path = "aqua/turns.rs"]

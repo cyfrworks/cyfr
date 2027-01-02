@@ -141,7 +141,7 @@ One family, `contracts/catalog/canvas.yaml`, owned by `canvas`. Every entry has 
 
 - **`scoped` on `canvas.apply` asks about flow alone.** Drawing in a person's own thread asks nothing. Drawing in a shared thread raises an `aloud` line only when `sanctum::Flow` finds a wider audience (§4.6), exactly as `file.offer` does.
 - **No operation is on the `run` plane.** A reagent returns a result or a file; the turn that started it decides what to draw. The canvas has one path for a model's writes.
-- **`canvas.tell` is a `read`** because it stores nothing and changes nothing. That is the one effect the catalog lets go unrecorded. It still shows others something, which §5.1 states as an exception of its own.
+- **`canvas.tell` is a `read`** because it stores nothing and changes nothing. A read may go unrecorded ([contracts.md](contracts.md) §3.2). This one still shows others something, which §5.1 states as an exception of its own.
 - **`canvas.asset` declares `door: http`.** The generator writes that into both hosts' routing, and Emissary refuses the name on `/sync` (§4.11).
 - **Channels have no canvas.** A chat reaches Aqua, and Aqua draws.
 
@@ -940,7 +940,7 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 
 | Step | Budget |
 |---|---|
-| The transaction of a full batch on a full canvas | under 100 ms, inside Arca's 250 ms deadline |
+| The transaction of a full batch on a full canvas | under 100 ms, of the 2 s Arca gives a transaction, each of whose statements has 250 ms ([arca.md](arca.md) §4.2) |
 | One page of `canvas.read`; one asset piece | under 20 ms; under 5 ms |
 | Inspecting a 20 MB asset, off the writer thread | under 300 ms |
 | From commit to another reader's change item, on one machine | under 50 ms |

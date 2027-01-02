@@ -32,7 +32,7 @@ use crate::ops::thread::{
 };
 use crate::tables::{
     ATTACHED_AFTER, AttachmentRow, CHANGES_AFTER, CHANGES_OF, ChangeRow, EVENTS, MESSAGES_AFTER,
-    MESSAGES_OF, MessageRow, TILES_BY, TURN, TileRow, TurnRow, integer,
+    MESSAGES_OF, MessageRow, PAUSED, TILES_BY, TURN, TileRow, TurnRow, integer,
 };
 use crate::threads::{self, Threads};
 use crate::tiles::Tiles;
@@ -250,6 +250,7 @@ fn change(rows: &EitherRead<'_, '_>, row: &ChangeRow) -> Result<Event<ThreadEven
     let state = match row.shown.as_str() {
         "working" => TurnChangeState::Working,
         "waiting" => TurnChangeState::Waiting,
+        PAUSED => TurnChangeState::Paused,
         "answered" => TurnChangeState::Answered,
         "stopped" => TurnChangeState::Stopped,
         "failed" => TurnChangeState::Failed,
@@ -265,6 +266,9 @@ fn change(rows: &EitherRead<'_, '_>, row: &ChangeRow) -> Result<Event<ThreadEven
     let why = turn
         .as_ref()
         .and_then(|turn| unanswered::why(&turn.state.phase));
+    let says = turn
+        .as_ref()
+        .and_then(|turn| unanswered::says(&turn.state.phase));
     let is_installed = why == Some(Unanswered::ProgramInstalling);
     let program = turn
         .filter(|_| is_installed)
@@ -275,6 +279,7 @@ fn change(rows: &EitherRead<'_, '_>, row: &ChangeRow) -> Result<Event<ThreadEven
             id: row.turn,
             member: row.member.clone(),
             program,
+            says,
             state,
             why,
         }),
