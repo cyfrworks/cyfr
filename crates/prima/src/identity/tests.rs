@@ -16,7 +16,7 @@ use crate::testkit::{Vectors, integer, text, vectors};
 
 type Json = serde_json::Value;
 
-struct Curves;
+pub(super) struct Curves;
 
 impl Verifier for Curves {
     fn ed25519(&self, key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {

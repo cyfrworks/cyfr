@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What an account's directory answers whoever reads its log
+//! What an account's directory answers whoever reads its log or writes to it
 //! (`directory_wire.json`), and what the registry at the same address says of
-//! the name the account holds (`registry_wire.json`, `answers`).
+//! the name an account holds, and of whose a name is (`registry_wire.json`,
+//! `answers`).
 //!
 //! The directory is believed about the order of a log, every entry of which
 //! is its reader's to verify (`State::walk`), and about an account being
@@ -11,7 +12,9 @@
 
 use std::fmt;
 
+use super::Identifier;
 use super::grammar::Address;
+use super::registry::Refused;
 use crate::json::{self, Value};
 
 /// The most bytes one page of a log spans, and an answer of one name.
@@ -36,6 +39,10 @@ pub fn page_path(account: &str, from: u64) -> String {
     };
     format!("/directory/v1/{account}?after={after}")
 }
+
+/// Where a directory takes the first entry of an account that is new, below its
+/// address.
+pub const REGISTER_PATH: &str = "/directory/v1/register";
 
 /// Where a directory takes one more entry of `account`'s log, below its
 /// address.
@@ -100,14 +107,8 @@ impl Name {
     /// The name `answer` says `account` holds, where it is the answer of
     /// `registry`, the one that was asked, for that account and no other.
     pub fn read(answer: &[u8], account: &str, registry: &str) -> Option<Self> {
-        let value = json::read(answer).ok()?;
-        let fields = value.as_object()?;
-        let said = |field| fields.get(field).and_then(Value::as_text);
-        let directory = said("directory").and_then(Address::parse);
-        let its_own = said("protocol") == Some(PROTOCOL) && said("registry") == Some(registry);
-        let of_it = said("identifier") == Some(account) && directory.is_some();
-        let whole = fields.len() == 5 && its_own && of_it;
-        said("handle").filter(|_| whole).and_then(Self::parse)
+        let (name, holder) = held(answer, registry)?;
+        (holder.to_string() == account).then_some(name)
     }
 
     pub fn into_text(self) -> String {
@@ -121,22 +122,106 @@ impl fmt::Display for Name {
     }
 }
 
+/// What `answer` of `registry`'s says is whose.
+fn held(answer: &[u8], registry: &str) -> Option<(Name, Identifier)> {
+    let value = json::read(answer).ok()?;
+    let fields = value.as_object()?;
+    let said = |field| fields.get(field).and_then(Value::as_text);
+    let directory = said("directory").and_then(Address::parse);
+    let its_own = said("protocol") == Some(PROTOCOL) && said("registry") == Some(registry);
+    let whole = fields.len() == 5 && its_own && directory.is_some();
+    let name = said("handle").filter(|_| whole).and_then(Name::parse)?;
+    Some((name, Identifier::parse(said("identifier")?)?))
+}
+
+/// Where a registry says whose `name` is, at its host.
+pub fn holder_path(name: &Name) -> String {
+    format!("/v1/handles/{name}")
+}
+
+/// Whose `name` is by `answer`, where it is the answer of `registry`, the one
+/// that was asked, for that name and no other.
+pub fn holder(answer: &[u8], name: &Name, registry: &str) -> Option<Identifier> {
+    let (named, holder) = held(answer, registry)?;
+    (named == *name).then_some(holder)
+}
+
 /// Whether `said`, an answer that a name is not found, is the registry's own
-/// that the account holds none: an object whose `errors` begin with one of
-/// that code and a message (`directory_wire.json`, `handles`). A page that is
-/// not found by anything else on the way is no word of the registry's.
+/// that the account holds none, or nobody the name. A page that is not found by
+/// anything else on the way is no word of the registry's.
 pub fn is_nameless(said: &[u8]) -> bool {
-    let said = json::read(said).ok();
-    let errors = said.as_ref().and_then(|said| said.get("errors"));
-    let first = errors.and_then(Value::as_list).and_then(<[_]>::first);
-    let text = |field| first?.get(field)?.as_text();
-    text("code") == Some("HANDLE_NOT_FOUND") && text("message").is_some()
+    Refused::read(said) == Some(Refused::NotFound)
+}
+
+/// Whether `answer`, one that an entry was taken, is the directory's own: the
+/// entry is in the log, now or since it was sent before.
+pub fn is_written(answer: &[u8]) -> bool {
+    let answer = json::read(answer).ok();
+    let result = answer.as_ref().and_then(|it| it.get("result")?.as_text());
+    result.is_some_and(|it| ["created", "accepted", "exists"].contains(&it))
+}
+
+/// Why a directory does not take an entry, as it says itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unwritten {
+    /// It has no such account.
+    NotFound,
+    /// The account is closed.
+    Gone,
+    /// The log goes on with another entry than the one this was made after.
+    StaleHead,
+    DuplicateKey,
+    /// It is no entry.
+    Invalid,
+    /// It is none that may come next.
+    Unverified,
+    WrongDirectory,
+    /// Nothing more goes into the log, or into the directory.
+    Full,
+    TooOften,
+}
+
+impl Unwritten {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::NotFound => "not_found",
+            Self::Gone => "gone",
+            Self::StaleHead => "stale_head",
+            Self::DuplicateKey => "duplicate_key",
+            Self::Invalid => "invalid",
+            Self::Unverified => "unverified",
+            Self::WrongDirectory => "wrong_directory",
+            Self::Full => "full",
+            Self::TooOften => "rate_limited",
+        }
+    }
+
+    /// The refusal `answer` is. That the directory cannot answer for now, by its
+    /// own word or another's, is none: the entry may be in the log.
+    pub fn read(answer: &[u8]) -> Option<Self> {
+        let answer = json::read(answer).ok()?;
+        let said = |name| answer.get(name).and_then(Value::as_text);
+        Some(match said("error")? {
+            "not_found" => Self::NotFound,
+            "gone" => Self::Gone,
+            "stale_head" => Self::StaleHead,
+            "duplicate_key" => Self::DuplicateKey,
+            "invalid" => Self::Invalid,
+            "unverified" => Self::Unverified,
+            "wrong_directory" => Self::WrongDirectory,
+            "rate_limited" => Self::TooOften,
+            // An account has so many changes in a day.
+            "capacity" if said("exhausted") == Some("writes") => Self::TooOften,
+            "capacity" => Self::Full,
+            _ => return None,
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testkit::own_vectors;
+    use crate::testkit::{own_vectors, text, vectors};
     use serde_json::json;
 
     const ALICE: &str = "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690";
@@ -232,5 +317,64 @@ mod tests {
             assert_eq!(Name::read(bytes, ALICE, "registry.test"), None, "{said}");
         }
         assert_eq!(names, 3);
+    }
+    #[test]
+    fn a_name_is_somebodys_by_the_asked_registrys_own_word() {
+        let vectors = own_vectors("registry_wire");
+        let mut theirs = 0;
+        for vector in vectors.cases("answers") {
+            let (bytes, registry) = (text(&vector["bytes"]), text(&vector["registry"]));
+            let Some(name) = Name::parse(text(&vector["handle"])) else {
+                assert!(vector.get("error").is_some());
+                continue;
+            };
+            let holder = holder(bytes.as_bytes(), &name, registry);
+            let expected = vector.get("result").map(|it| text(&it["identifier"]));
+            let said = holder.map(|it| it.to_string());
+            assert_eq!(said.as_deref(), expected, "{}", vector["name"]);
+            theirs += usize::from(holder.is_some());
+        }
+        assert_eq!(theirs, 2);
+        let ada = Name::parse("ada").unwrap();
+        assert_eq!(holder_path(&ada), "/v1/handles/ada");
+    }
+
+    /// What a directory answers to every entry the vectors have it sent.
+    #[test]
+    fn an_entry_is_taken_or_refused_by_the_directorys_own_word() {
+        let vectors = vectors("directory_wire");
+        let mut came = std::collections::BTreeSet::new();
+        for scenario in vectors.cases("scenarios") {
+            let steps = scenario["steps"].as_array().unwrap();
+            for step in steps.iter().filter(|it| it["request"]["method"] == "POST") {
+                let (status, body) = (&step["expect"]["status"], &step["expect"]["body"]);
+                let answer = body.to_string();
+                assert_eq!(is_written(answer.as_bytes()), status == 200, "{answer}");
+                let named = Unwritten::read(answer.as_bytes()).map(Unwritten::name);
+                let expected = match body["error"].as_str() {
+                    Some("capacity") => Some("full"),
+                    other => other,
+                };
+                assert_eq!(named, expected, "{answer}");
+                came.extend(named);
+            }
+        }
+        // No entry there is sent to an account that is not.
+        let none = Unwritten::read(br#"{"error":"not_found"}"#);
+        assert_eq!(none, Some(Unwritten::NotFound));
+        assert_eq!(came.len(), 8, "{came:?}");
+        let writes = br#"{"error":"capacity","exhausted":"writes"}"#;
+        assert_eq!(Unwritten::read(writes), Some(Unwritten::TooOften));
+        // It may have been taken all the same.
+        for other in [
+            &b"<html>"[..],
+            b"{}",
+            br#"{"error":"unavailable"}"#,
+            br#"{"error":"corrupt"}"#,
+            br#"{"result":"gone"}"#,
+        ] {
+            assert_eq!(Unwritten::read(other), None);
+            assert!(!is_written(other));
+        }
     }
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! An account's log at the account service: reading it, sending the entry that
+//! An account's log at the account service: reading it, sending the entries that
 //! the host has for it, and what the account is called. The log is verified by
 //! the host, entry by entry; here it is only put together from its pages.
 
@@ -9,16 +9,18 @@ use std::time::Duration;
 
 use hyper::{Method, StatusCode};
 use prism_host::prima::identity::directory::{
-    MAX_ENTRIES, MAX_NAME_BYTES, MAX_PAGE_BYTES, MAX_PAGES, Name, Page, append_path, is_closed,
-    is_nameless, name_path, page_path,
+    MAX_ENTRIES, MAX_NAME_BYTES, MAX_PAGE_BYTES, MAX_PAGES, Name, Page, REGISTER_PATH, Unwritten,
+    append_path, is_closed, is_nameless, is_written, name_path, page_path,
 };
 use prism_host::prima::identity::grammar::Address;
+use prism_host::prima::identity::registry::Undone;
 use prism_host::prima::identity::{Entry, Identifier};
 use prism_host::prima::jcs;
 use prism_host::prima::json::Value;
 use prism_host::signin::{Called, Directory};
 
 use crate::http::{Answer, As, Bounds, Way};
+use crate::registry::wait;
 use crate::{JSON, WORD};
 
 /// How long one page, or a name, may take.
@@ -38,12 +40,11 @@ enum Unread {
 }
 
 impl Service {
-    async fn asks(&self, path: &str, bytes: usize) -> Result<Answer, Unread> {
-        let request = self.way.request(Method::GET, path, As::Nobody);
-        let request = request.ok_or(Unread::Unreachable)?;
+    /// What is at `path` of its host, where that spans at most so many `bytes`.
+    pub(crate) async fn asks(&self, path: &str, bytes: usize) -> Option<Answer> {
+        let request = self.way.request(Method::GET, path, As::Nobody)?;
         let within = WITHIN;
-        let answer = self.way.asks(request, Bounds { bytes, within }).await;
-        answer.map_err(|_| Unread::Unreachable)
+        self.way.asks(request, Bounds { bytes, within }).await.ok()
     }
 
     /// Every entry of `account`'s log. One the directory has none of cannot be
@@ -53,7 +54,8 @@ impl Service {
         let (mut all, mut from) = (Vec::new(), 0);
         for _ in 0..MAX_PAGES {
             let path = format!("{below}{}", page_path(account, from));
-            let answer = self.asks(&path, MAX_PAGE_BYTES).await?;
+            let answer = self.asks(&path, MAX_PAGE_BYTES).await;
+            let answer = answer.ok_or(Unread::Unreachable)?;
             let page = match answer.status {
                 StatusCode::OK => Page::read(&answer.body, account, from),
                 StatusCode::GONE if is_closed(&answer.body) => return Err(Unread::Closed),
@@ -72,15 +74,39 @@ impl Service {
         Err(Unread::Unreachable)
     }
 
-    /// Sends `entry` to the directory. Whether it took it is the log's to say:
-    /// it answers one that it has already alike, and its answer may be lost.
-    pub(crate) async fn appends(&self, account: &Identifier, entry: &Entry) {
-        let below = self.below();
-        let path = format!("{below}{}", append_path(&account.to_string()));
-        if let Ok(entry) = jcs::canonical(&entry.to_json()) {
-            let to = (path.as_str(), As::Nobody);
-            let _ = self.way.posts(to, (JSON, entry), Vec::new(), WORD).await;
+    /// Has the directory take `first`, which an account begins with. One that it
+    /// has already it takes alike, so after an answer that was lost the same is
+    /// sent again.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the host makes no account yet"))]
+    pub(crate) async fn registers(&self, first: &Entry) -> Result<(), Undone<Unwritten>> {
+        self.writes(REGISTER_PATH, first).await
+    }
+
+    /// Has the directory take `entry` as the next of `account`'s log, as it does
+    /// the first.
+    pub(crate) async fn appends(
+        &self,
+        account: &Identifier,
+        entry: &Entry,
+    ) -> Result<(), Undone<Unwritten>> {
+        self.writes(&append_path(&account.to_string()), entry).await
+    }
+
+    async fn writes(&self, path: &str, entry: &Entry) -> Result<(), Undone<Unwritten>> {
+        let entry = jcs::canonical(&entry.to_json()).map_err(|_| Undone::Nothing)?;
+        let to = format!("{}{path}", self.below());
+        let to = (to.as_str(), As::Nobody);
+        let answer = self.way.posts(to, (JSON, entry), Vec::new(), WORD).await;
+        let answer = answer.ok_or(Undone::Nothing)?;
+        if answer.status == StatusCode::OK && is_written(&answer.body) {
+            return Ok(());
         }
+        let refuses = answer.status.is_client_error() || answer.status.is_server_error();
+        Err(match Unwritten::read(&answer.body).filter(|_| refuses) {
+            Some(Unwritten::TooOften) => Undone::TooOften(wait(&answer.headers)),
+            Some(why) => Undone::Refused(why),
+            None => Undone::Nothing,
+        })
     }
 
     /// What of the directory's address is below its host.
@@ -90,7 +116,7 @@ impl Service {
 
     /// What `account` is called.
     async fn handle(&self, account: &str) -> Called {
-        let Ok(answer) = self.asks(&name_path(account), MAX_NAME_BYTES).await else {
+        let Some(answer) = self.asks(&name_path(account), MAX_NAME_BYTES).await else {
             return Called::Unread;
         };
         match answer.status {
