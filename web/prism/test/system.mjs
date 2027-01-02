@@ -298,7 +298,7 @@ async function run(keep, pictures) {
   // ── whose computer it is ────────────────────────────────────
   // Whoever comes in by an invitation is told that right under its link, whatever else the page says, and in the app's smallest window and with large letters too.
   const INVITATION = `https://cyfr.run/open#1/4030/tc${"A".repeat(60)}/${"k".repeat(43)}/invite/${"c".repeat(43)}`;
-  const RUNS = "Whoever runs the computer this CYFR is on could read what you keep here.";
+  const RUNS = "Anyone who runs the computer this CYFR is on could read what you keep here.";
   const gone = { home: "http://h-abc.localhost:4030", name: "CYFR", origin: "http://h-abc.localhost:4030", by_link: true, invited: true };
   const { adding: unreached } = lists["homes-invited"];
   const states = {

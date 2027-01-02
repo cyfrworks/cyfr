@@ -190,7 +190,7 @@ var madeLinks = madeLink + "\nUntil that address works, use this instead:\nOpen 
 // serves it, has it make one, starts it again, and prints the link last. It
 // says first what the link does, and asks; --yes does not.
 func TestSetupLinkMakesOneOfAStoppedCYFR(t *testing.T) {
-	const asked = "This stops CYFR for a few seconds. Whoever opens the new link becomes an administrator, and the old link stops working.\n"
+	const asked = "This stops CYFR for a few seconds. Anyone who opens the new link becomes an administrator, and the old link stops working.\n"
 	for name, yes := range map[string]bool{"asked": false, "--yes": true} {
 		t.Run(name, func(t *testing.T) {
 			s := setupLinkScenario(t, "running")

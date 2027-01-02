@@ -884,7 +884,7 @@ pub mod system {
                 Self::Cancel => "cancelled",
                 Self::Deny => "denied",
                 Self::Dismiss => "dismissed",
-                Self::Sign => "confirmed",
+                Self::Sign => "signed",
             }
         }
     }

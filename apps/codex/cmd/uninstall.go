@@ -189,7 +189,7 @@ func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 		p.readOwn(own)
 	}
 	name := apparmor.ProfileName
-	if values, err := access.ReadEnvValues(filepath.Join(p.dir, ".env")); err == nil && values[appArmorEnv] != "" {
+	if values, err := access.ReadEnvValues(filepath.Join(p.dir, ".env")); err == nil && apparmor.IsName(values[appArmorEnv]) {
 		name = values[appArmorEnv]
 	}
 	if loaded, _ := machine.appArmorLoaded(name); loaded && machine.system() == "linux" {

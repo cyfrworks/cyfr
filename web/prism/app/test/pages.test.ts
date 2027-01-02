@@ -22,7 +22,8 @@ import { files, preview } from "../src/files.ts";
 import { Pictures } from "../src/blobs.ts";
 import { Choices, type Ground, Page as Lists, picker, when } from "../src/parts.ts";
 import { People } from "../src/people.ts";
-import { type Place, SECTIONS } from "../src/places.ts";
+import type { Place } from "../src/places.ts";
+import { SECTIONS } from "../../shared/src/port.ts";
 import type { PickedFile } from "../src/kernel.ts";
 import { need } from "../src/known.ts";
 import { FREE_WAY, UNSET } from "../src/welcome.ts";
@@ -1574,7 +1575,7 @@ test("This CYFR says to everybody in it whose computer it is on, and names nobod
   for (const administrator of [true, false]) {
     const { ground: on } = await ground({ "athanor.get": { athanor: { administrator, bytes: 1, state: "live", person: ME, name_read: true, athanor: fixtureId("ath", 1) } } });
     const made = await shown(settings(on, "home"));
-    assert.match(made.textContent, /Whoever runs the computer this CYFR is on could read what you keep here\./);
+    assert.match(made.textContent, /Anyone who runs the computer this CYFR is on could read what you keep here\./);
   }
 });
 
@@ -9576,7 +9577,7 @@ async function buildsIn(made: Page): Promise<void> {
   assert.deepEqual([offeredIn(row, "Reagent"), offeredIn(row, "Version")], [["Choose one", "r:local.http", "r:local.mine"], ["Choose one", "2.1.0", "2.0.4, in use"]]);
   await says(row, "Version", "2.0.4, in use");
 }
-const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.2.8/skills/builder/${path}`, import.meta.url), "utf8");
+const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.2.9/skills/builder/${path}`, import.meta.url), "utf8");
 const turns = async (count = 8) => { for (let turn = 0; turn < count; turn++) await settle(); };
 const rowOf = (on: Page, name: string) => on.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name) as Page;
 const areaOf = (on: Page) => on.classed("source")[0] as Page;

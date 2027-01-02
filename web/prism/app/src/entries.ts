@@ -30,7 +30,7 @@ const isLocal = (entry: string) => {
 const isMine = (origin: Origin) => origin === "built" || origin === "forked";
 const LOCAL_STAYS = "An entry named local stays on this CYFR. To publish it, make a copy under your namespace below: yourname.thing instead of local.thing.";
 /** What each kind of entry is, said once where the page begins. */
-const KINDS = "A reagent is a small program CYFR runs. A scroll is instructions your Aqua reads.";
+const KINDS = "A reagent is a small program CYFR runs. A scroll is instructions and files for your Aqua, whose program may run scripts in them.";
 const PAGES = "A tincture is a page. CYFR can’t open these yet.";
 /** Where a version of an entry came from. */
 /** Which version an entry is at from now on, in words. */

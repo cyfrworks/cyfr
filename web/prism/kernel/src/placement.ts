@@ -10,9 +10,6 @@
 /** A kind of credential, as `vault.put` names it. */
 type Kind = string;
 
-/** The kinds that go in requests, and so say where. */
-const PLACED: readonly Kind[] = ["api_key", "chat", "registry", "oauth"];
-
 /** Where each service reads its secret, by the host it is sent to. */
 const READERS: readonly [kind: Kind, host: string, placement: string, service: string][] = [
   ["chat", "api.telegram.org", "/bot{}", "Telegram"],
@@ -37,9 +34,6 @@ const HEADER = /^(?:socket (?:\/[\w-]+)+ \+ )?([a-z\d!#$%&'*+.^_`|~-]{1,256}): (
 const MEMBER = /^\?[\w.~-]+=[^&;#]*$/;
 /** With the secret in it, a path is one that a destination may have: the home's own characters, and no step that climbs. */
 const PATH = /^(?:\/(?!\.{1,2}(?:\/|$))[\w.~!$&'()*+,=:@-]+)+$/;
-
-/** Whether a secret of `kind` goes in requests. */
-export const isPlaced = (kind: Kind): boolean => PLACED.includes(kind);
 
 /**
  * What was typed, in the home's one form of it, with `{}` for the secret: a

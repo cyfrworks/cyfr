@@ -1548,11 +1548,15 @@ test("an update is asked with the CYFRs it would not open, and shown while it is
   assert.deepEqual([keys, begun], [["Not now", "Update"], update]);
   const [one] = await step({ ...asks, older: ["Alice"], unknown: ["Bob", "Carol"] }, "Not now");
   assert.match(one, / readyAlice won’t open in it until it is updated too\.DetailsYou have 2\.1\.0\. Bob and Carol haven’t said their version yet\./);
-  // Where every CYFR is of it, none is named, and what came of it before is said, in the shape of whatever went wrong.
-  const [again, retries, later] = await step({ ...asks, older: [], unknown: [], why: "Couldn’t download it. Nothing was changed." }, "Not now");
-  assert.equal(again, `CYFR 2.2.0 is readyCouldn’t download it. Nothing was changed.DetailsYou have 2.1.0. See what’s new at ${notes}.Not nowUpdate`);
-  assert.deepEqual([retries, later], [["Not now", "Update"], { t: "closed" }]);
+  // Where it came to nothing that is what the page is called, with why and what to do, in the shape of whatever went wrong. Where every CYFR is of it, none is named.
+  const why = "Couldn’t download it. Check that this computer is online, then try again.";
+  const [again, retries, later] = await step({ ...asks, older: [], unknown: [], why }, "Not now");
+  assert.equal(again, `CYFR wasn’t updated${why}DetailsYou have 2.1.0, and 2.2.0 is ready. See what’s new at ${notes}.Not nowTry again`);
+  assert.deepEqual([retries, later, form().getAttribute("aria-label")], [["Not now", "Try again"], { t: "closed" }, null]);
   assert.equal(form().all.find((made) => made.getAttribute("class") === "trouble")?.getAttribute("role"), "status");
+  const [tries, , onceMore] = await step({ ...asks, why, unsent: ["Alice"] }, "Try again");
+  assert.match(tries, /then try again\.Alice and Carol won’t open in it until they are updated too\.You wrote something in “Alice”/);
+  assert.deepEqual(onceMore, update);
   // What is not sent and goes with the restart is said in sight, beside what would not open. Return goes on only where nothing goes.
   const [goes] = await step({ ...asks, unsent: ["Alice", "Bob"] }, "Not now");
   assert.match(goes, /updated too\.You wrote something in “Alice” and “Bob” that isn’t sent yet\. It’ll be lost when CYFR starts again\.DetailsYou have/);
@@ -1881,7 +1885,7 @@ test("of a link that no CYFR here is known by it is said to look at it again bef
 test("whoever comes in by an invitation is told whose computer a CYFR is on before they add it, and nobody else is", async () => {
   const { shows, form } = surfaced();
   const none = vectors.pages.find(({ why }: Json) => why === "the list of whoever has no CYFR yet");
-  const RUNS = "Whoever runs the computer this CYFR is on could read what you keep here.";
+  const RUNS = "Anyone who runs the computer this CYFR is on could read what you keep here.";
   const code = "ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A0";
   shows({ t: "page", page: none.page }, null);
   const [link] = form().querySelectorAll("input") as [FakeElement];

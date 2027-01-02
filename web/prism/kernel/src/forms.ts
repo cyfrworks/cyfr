@@ -14,33 +14,34 @@ import { el } from "./dom.ts";
 import { type Filled, FormDialog, field, hidden, line, told } from "./form.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
 import { AT_WORK, type Asked, DONE_BEFORE, DONE_ELSEWHERE, NOT_COPIED, OVER, PUBLISHED, SHOWN_NO_MORE, type Outcome, cardOf, undone, unreadable } from "./outcome.ts";
-import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
+import { misplaced, placeAt, placementOf } from "./placement.ts";
 import { isByLink } from "../../shared/src/address.ts";
 import { misdirected } from "../../shared/src/destinations.ts";
+import { ACCOUNT, isPlaced } from "../../shared/src/called.ts";
+import { channelPlatform, vaultCredentialKind } from "../../shared/src/gen/words.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
 import { serviceOf } from "../../shared/src/services.ts";
 import { type Choice, type Names, type Sits, account as accountSaid, apart, called as calledHere, lendable, quoted, sharedThreads } from "../../shared/src/names.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
 
-/** The chat apps a bot may be in, what has to be stored to pair with one, and what else than a bot's token `channel.pair` takes of it: its name there, its person's word for it, and its kind. */
-export const CHATS: Record<string, [name: string, stored: string, beside?: [arg: string, label: string, kind: Credential["kind"]]]> = {
-  telegram: ["Telegram", "a Chat bot token for api.telegram.org"],
-  slack: ["Slack", "two Chat bot tokens for slack.com: your bot’s own, and its app-level token", ["opened_with", "Connects with", "chat"]],
-  discord: ["Discord", "a Chat bot token for discord.com and *.discord.gg, with the methods GET and POST"],
-  whatsapp: ["WhatsApp", "a Chat bot token for graph.facebook.com, and your app’s secret as a Signing secret", ["signed_with", "Signed with", "signing"]],
+/** A chat app that CYFR has a bridge to. */
+type ChatApp = keyof typeof channelPlatform;
+const isBridged = (platform: string): platform is ChatApp => Object.hasOwn(channelPlatform, platform);
+/** What the chat app `platform` is called, where CYFR has a bridge to it. */
+export const chatApp = (platform: string): string | undefined => (isBridged(platform) ? channelPlatform[platform] : undefined);
+/** What has to be stored to pair with a bot in each chat app, and what else than a bot's token `channel.pair` takes of it: its name there, its person's word for it, and its kind. */
+const CHATS: Record<ChatApp, [stored: string, beside?: [arg: string, label: string, kind: Credential["kind"]]]> = {
+  telegram: ["a Chat bot token for api.telegram.org"],
+  slack: ["two Chat bot tokens for slack.com: your bot’s own, and its app-level token", ["opened_with", "Connects with", "chat"]],
+  discord: ["a Chat bot token for discord.com and *.discord.gg, with the methods GET and POST"],
+  whatsapp: ["a Chat bot token for graph.facebook.com, and your app’s secret as a Signing secret", ["signed_with", "Signed with", "signing"]],
 };
 
-/** What a credential may be, and the methods it is sent with unless its person says others: none for what CYFR sends nowhere. An account is none that is typed: its person signs in at its provider. */
-const KINDS: Record<Credential["kind"] | "oauth", [label: string, methods?: string]> = {
-  api_key: ["API key", "POST"],
-  bundle: ["Bundle of values"],
-  chat: ["Chat bot token", "POST"],
-  signing: ["Signing secret"],
-  registry: ["Registry login", "GET, HEAD"],
-  oauth: ["Account you sign in to", "GET, POST"],
-  oauth_client: ["Client at a provider, for everyone here"],
-};
+/** What each kind of credential is called. */
+const KINDS = { ...vaultCredentialKind, oauth: ACCOUNT } as const;
+/** The methods that a credential of each kind is sent with unless its person says others, in the order in which they choose one: none for what CYFR sends nowhere. */
+const METHODS = { api_key: "POST", bundle: "", chat: "POST", signing: "", registry: "GET, HEAD", oauth: "GET, POST", oauth_client: "" } as const satisfies Record<Credential["kind"] | "oauth", string>;
 
 /** What is said of a provider where it has no address to send a browser back to. */
 const NO_WAY_BACK = "This CYFR has no browser address for the provider to send you back to. Run “cyfr access browser” to give it one.";
@@ -48,7 +49,7 @@ const NO_WAY_BACK = "This CYFR has no browser address for the provider to send y
 const NO_ADDRESS = "This CYFR has no address a script or chat app can reach. Run “cyfr access browser” to give it one.";
 
 /** What becomes of a credential of each kind at a home, as the card that is signed for it says it too. `seen` is whether code may see a key, and `at` where a browser opens the home: undefined where none does, and null until the home has said it. */
-function becomes(of: keyof typeof KINDS, seen: boolean, at: string | undefined | null): string {
+function becomes(of: keyof typeof METHODS, seen: boolean, at: string | undefined | null): string {
   switch (of) {
     case "bundle":
       return "Reagents and programs you allow on a card can read it, and send it anywhere they can connect to. CYFR sends it nowhere itself.";
@@ -93,7 +94,7 @@ const NOTHING = "You have nothing to share yet. Only an API key that reagents an
 const NARROW = "Someone who uses one could reach everything at its host. Limit it to a path such as /v1 under Credentials first.";
 const CHOOSE = "Choose one";
 /** What has to be stored to pair with a bot in the chat app `platform`, and where that is done. */
-const stored = (platform: string): string => `${CHATS[platform]?.[0]} needs ${CHATS[platform]?.[1]}. Add what is missing under Settings → Credentials first.`;
+const stored = (platform: ChatApp): string => `${channelPlatform[platform]} needs ${CHATS[platform][0]}. Add what is missing under Settings → Credentials first.`;
 /** What a token of one's own is let to: what any paired chat is. */
 const LETS = "It writes as you, to your Aqua and in any thread you are in, and reads the replies. It can stop your Aqua, and deny any card that waits for you. It can allow a card once only if you allow that in Security.";
 
@@ -323,7 +324,7 @@ export class Forms extends FormDialog {
     }
     this.#host.alone();
     const name = line({ required: "", maxlength: "80" });
-    const kind = choice(Object.entries(KINDS).map(([of, [label]]) => [of, label]));
+    const kind = choice(Object.keys(METHODS).map((of) => [of, KINDS[of as keyof typeof METHODS]]));
     const secret = hidden(this.#host.inApp);
     const hosts = line({ required: "", placeholder: "api.openai.com" });
     const paths = el("textarea", { rows: "2", placeholder: "/v1", spellcheck: "false" });
@@ -338,7 +339,7 @@ export class Forms extends FormDialog {
     const knows = el("p", { role: "status", hidden: "" });
     /** The host of the registry that goes with this home's accounts, once the home has said its registries: nothing where it has none, and null before. */
     let theirs: string | undefined | null = null;
-    const reads = KINDS.registry[1] ?? "";
+    const reads = METHODS.registry;
     const puts = `${reads}, POST, PUT`;
     const [id, page, exchange] = [line({ required: "", maxlength: "255" }), line({ required: "", type: "url", maxlength: "512" }), line({ required: "", type: "url", maxlength: "512" })];
     const scopes = line();
@@ -389,7 +390,7 @@ export class Forms extends FormDialog {
       fold.before(field("Name", name), field("Kind", kind), rest);
       fold.remove();
     };
-    const chosen = () => held?.kind ?? (kind.value as keyof typeof KINDS);
+    const chosen = () => held?.kind ?? (kind.value as keyof typeof METHODS);
     let back: string | undefined | null = null;
     const says = () => void (note.textContent = becomes(chosen(), seen.checked, back));
     this.#address((at) => {
@@ -420,7 +421,7 @@ export class Forms extends FormDialog {
       const of = chosen();
       // What is asked for no more is kept nowhere.
       for (const left of rest.querySelectorAll("input")) if (left !== hosts) left.value = "";
-      [bundled, seen.checked, methods.value, isTheirs] = [[], false, KINDS[of][1] ?? "", false];
+      [bundled, seen.checked, methods.value, isTheirs] = [[], false, METHODS[of], false];
       ticks();
       offer();
       provider.required = of === "oauth_client";
@@ -661,18 +662,21 @@ export class Forms extends FormDialog {
     // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
     if (!entries || called?.aborted || this.asked() || this.open !== before) return { state: "closed" };
     const live = (of: Credential["kind"]) => choice(entries.filter(({ kind, state }) => kind === of && state === "live").map(({ entry, name }) => [String(entry), String(name)]));
-    const platform = choice([...Object.entries(CHATS).map(([app, [name]]): [string, string] => [app, name]), [OWN, "A script or app of your own"]]);
+    const platform = choice([...Object.entries(channelPlatform), [OWN, "A script or app of your own"]]);
     const [bot, name, needs] = [live("chat"), el("input", { required: "", maxlength: "80", autocomplete: "off" }), el("div")];
     /** The other credential the chosen app needs, as `channel.pair` takes it. */
     let beside = (): Record<string, string> => ({});
+    /** The chat app that is chosen, or none for a script or an app of their own. */
+    const app = () => (isBridged(platform.value) ? platform.value : undefined);
     const chosen = () => {
       // What was said of the one chosen before is not of this one.
       this.status.textContent = "";
-      const [, , [arg, label, kind] = []] = CHATS[platform.value] ?? [];
+      const its = app();
+      const [arg, label, kind] = (its && CHATS[its][1]) ?? [];
       const held = kind && live(kind);
       beside = () => (arg && held?.value ? { [arg]: held.value } : {});
-      if (platform.value === OWN) needs.replaceChildren(field("Name", name), el("p", {}, LETS));
-      else needs.replaceChildren(...(bot.value ? [field("Bot", bot), ...(label && held ? [field(label, held)] : [])] : []), el("p", {}, stored(platform.value)));
+      if (!its) needs.replaceChildren(field("Name", name), el("p", {}, LETS));
+      else needs.replaceChildren(...(bot.value ? [field("Bot", bot), ...(label && held ? [field(label, held)] : [])] : []), el("p", {}, stored(its)));
     };
     platform.addEventListener("change", chosen);
     chosen();
@@ -681,9 +685,10 @@ export class Forms extends FormDialog {
       "Anyone who sends the code to your bot, or has your script’s token, can talk to your Aqua as you.",
       [field("Chat app", platform), needs],
       async (live) => {
-        if (platform.value === OWN) return this.does("channel.create", { label: name.value.trim() }, live);
-        if (!bot.value) return { refusal: refused("setup_required", "bot_required", stored(platform.value)) };
-        return this.does("channel.pair", { platform: platform.value, bot: bot.value, ...beside() }, live);
+        const its = app();
+        if (!its) return this.does("channel.create", { label: name.value.trim() }, live);
+        if (!bot.value) return { refusal: refused("setup_required", "bot_required", stored(its)) };
+        return this.does("channel.pair", { platform: its, bot: bot.value, ...beside() }, live);
       },
       { called },
     );
