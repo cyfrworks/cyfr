@@ -12,9 +12,8 @@ import { pages, SAYS } from "./pages.mjs";
 import { until } from "./waits.mjs";
 
 const TOLD = "/tmp/notices";
-/** What CYFR says of itself: that it has something to say, as where it asks them to sign in, that they are signed in, and that something is asked. */
+/** What CYFR says of itself: that it has something to say, as where it asks them to sign in, and that something is asked. */
 const WORD = ["CYFR", SAYS.word];
-const SIGNED_IN = ["CYFR", SAYS.signedInAgain];
 const ASKS = ["CYFR", "A card is waiting for you."];
 /** The window in which it asks that, as a hand tells of it. The app's own has the CYFR's name in its title. */
 export const ASKING = "prism: CYFR";
@@ -68,10 +67,10 @@ export async function ready({ notices, isHandedOn }, said) {
   said(`the desktop says that CYFR has something for them as nobody's press started it${isHandedOn ? "" : ", and as the browser hands on none"}, and no more once its person has come`);
 }
 
-/** They signed in again, and heard that they are signed in where they were at the browser yet, and else of nothing. */
-export async function openAgain({ notices, isHandedOn }) {
+/** They did in the browser what the app asked for, and heard `what` came of it where they were at the browser yet, and else of nothing. */
+export async function heard({ notices, isHandedOn }, what) {
   await until("no notice any more", async () => (await notices.standing()).length === 0);
-  assert.deepEqual(await notices.news(), isHandedOn ? [] : [SIGNED_IN]);
+  assert.deepEqual(await notices.news(), isHandedOn ? [] : [["CYFR", what]]);
 }
 
 /** Their Aqua answered at `host`, which is not shown: they go there by the notice of that, and may write at once. */

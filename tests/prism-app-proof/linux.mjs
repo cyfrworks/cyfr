@@ -76,8 +76,8 @@ const SYSTEMS = {
 /** The image of the desktop at which a package of this ending is installed. */
 export const built = (ending) => SYSTEMS[ending].built();
 
-/** Begins it all: two homes of one person's, neither of which knows of the other, the account pages at the name `accounts`, and the desktop. */
-export async function begin({ accounts, packages, pictures, keeps, screen }) {
+/** Begins it all: two homes of one person's, neither of which knows of the other, or one where that is enough (`alone`), the account pages at the name `accounts`, and the desktop. */
+export async function begin({ accounts, packages, pictures, keeps, screen, alone = false }) {
   const system = SYSTEMS[extname(packages[0])];
   const image = await system.built();
   const homes = [];
@@ -96,13 +96,13 @@ export async function begin({ accounts, packages, pictures, keeps, screen }) {
   try {
     homes.push(await stack({ kept: keeps, directory: accounts }));
     const [home] = homes;
-    homes.push(await stack({ kept: keeps, host: "work.test", id: "ponmlkjihgfedcba", directory: accounts, authority: home.authority }));
+    if (!alone) homes.push(await stack({ kept: keeps, host: "work.test", id: "ponmlkjihgfedcba", directory: accounts, authority: home.authority }));
     const [, work] = homes;
     const pages = `${home.name}-accounts`;
     await run("docker", ["run", "--detach", "--name", pages, ...home.beside, "--network-alias", accounts, ...laid(join(ROOT, "web/account/dist"), "/pages"), ...laid(join(ROOT, "tests/registry-stand-in/standin.py"), "/standin.py"),
       "--entrypoint", "python3", image, "-I", "/standin.py", "--address", "0.0.0.0", "--port", 443, "--state", "/tmp/state", "--ready-file", "/tmp/ready",
       "--origin", `https://${accounts}`, "--directory", `https://${accounts}`, "--pages", "/pages", "--tls", "/tls/tls.crt", "/tls/tls.key"]);
-    await work.joins(pages, accounts);
+    await work?.joins(pages, accounts);
     // GitHub, as far as the app asks it for a newer release.
     releases.folder = await mkdtemp(join(tmpdir(), "cyfr-releases-"));
     await chmod(releases.folder, 0o755);
@@ -111,7 +111,15 @@ export async function begin({ accounts, packages, pictures, keeps, screen }) {
     await run("docker", ["run", "--detach", "--name", github, ...home.beside, ...GITHUB.flatMap((name) => ["--network-alias", name]), ...laid(join(HERE, "releases.mjs"), "/releases.mjs"), ...laid(releases.folder, "/releases"),
       IMAGE, "node", "/releases.mjs", "/tls", "/releases"]);
     desk = await desktop({ home, work, system, image, packages, pictures, screen, releases });
-    return { home, work, desk, ends };
+    /** The account service, which is out of reach for a while. */
+    const service = {
+      stops: () => run("docker", ["kill", pages]),
+      async goes() {
+        await run("docker", ["start", pages]);
+        await until("the account service", () => desk.asks(`https://${accounts}/`).then(() => true, () => false));
+      },
+    };
+    return { home, work, desk, service, ends };
   } catch (why) {
     await ends(true);
     throw why;
@@ -138,7 +146,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     "--security-opt", "systempaths=unconfined", "--cgroupns", "private",
     "--tmpfs", "/run", "--tmpfs", "/tmp", "--tmpfs", "/sys/devices/virtual/tty", "--volume", `${join(over, "sleeps")}:/sys/power/state`, "--env", "container=docker",
     ...laid("/opt/google/chrome", "/opt/google/chrome"), ...packages.flatMap((file) => laid(file, inside(file))), image]);
-  await work.joins(name);
+  await work?.joins(name);
   const root = (script) => run("docker", ["exec", name, "timeout", 60, "sh", "-ec", script]);
   /** Has the desktop's person run `command`, in their own session. */
   const ada = (...command) => run("docker", ["exec", name, "systemd-run", "--quiet", "--user", "--machine=ada@.host", "--collect", ...command]);
@@ -313,6 +321,10 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       await desk.picture("licences");
       await screen.activates();
     },
+    /** What the system says is at `address`. */
+    reads: (address) => text(ada("--pipe", "--wait", "curl", "--silent", "--show-error", "--fail", address)),
+    /** The files of its person's that have `words` in them. */
+    holding: (words) => text(root(`grep -rlaF -- '${words}' /home/ada || true`)),
     /** The files its person has, by name. */
     files: () => text(root("find /home/ada -type f -name 'taken*'")),
 

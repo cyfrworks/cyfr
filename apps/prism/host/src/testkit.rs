@@ -764,14 +764,22 @@ pub fn directory() -> Address {
 pub struct FakePasskey {
     key: p256::ecdsa::SigningKey,
     id: [u8; 16],
+    /// Where the account's pages are that it is for.
+    at: Home,
 }
 
 impl FakePasskey {
     /// The one of this number.
     pub fn new(nth: u8) -> Self {
+        Self::at(nth, directory().home())
+    }
+
+    /// The same for the account's pages `at` another home.
+    pub fn at(nth: u8, at: Home) -> Self {
         let key = p256::ecdsa::SigningKey::from_slice(&[nth; 32]).expect("a scalar");
         // The name an authenticator has for it.
-        Self { key, id: [7; 16] }
+        let id = [7; 16];
+        Self { key, id, at }
     }
 
     pub fn id(&self) -> &[u8] {
@@ -784,18 +792,17 @@ impl FakePasskey {
     }
 
     /// What a browser or a system says of what it was asked for at the account's pages.
-    fn said(what: &str, challenge: &Digest) -> String {
+    fn said(&self, what: &str, challenge: &Digest) -> String {
         let asked = prima::b64::encode_url(challenge.as_bytes());
-        let origin = directory().home();
         format!(
             r#"{{"type":"{what}","challenge":"{asked}","origin":"{}","crossOrigin":false}}"#,
-            origin.as_str()
+            self.at.as_str()
         )
     }
 
     /// That its person is there and is who they are, with what else there `is`.
-    fn data(is: u8) -> Vec<u8> {
-        let site = Digest::of(directory().home().host().as_bytes());
+    fn data(&self, is: u8) -> Vec<u8> {
+        let site = Digest::of(self.at.host().as_bytes());
         let mut data = site.as_bytes().to_vec();
         data.extend([0x05 | is, 0, 0, 0, 1]);
         data
@@ -804,8 +811,8 @@ impl FakePasskey {
     /// What it answers `challenge` with, at the account's pages.
     fn asserts(&self, challenge: &Digest) -> Assertion {
         use p256::ecdsa::signature::Signer as _;
-        let client_data = Self::said("webauthn.get", challenge);
-        let data = Self::data(0);
+        let client_data = self.said("webauthn.get", challenge);
+        let data = self.data(0);
         let of = Digest::of(client_data.as_bytes());
         let message = [data.as_slice(), of.as_bytes()].concat();
         let signature: p256::ecdsa::Signature = self.key.sign(&message);
@@ -830,7 +837,7 @@ impl FakePasskey {
         let challenge = Digest::from_bytes(make.challenge);
         let point = self.point();
         // It has a key with it, of a maker that says nothing of itself.
-        let mut data = Self::data(0x40);
+        let mut data = self.data(0x40);
         data.extend([0; 16]);
         data.extend([0, 16]);
         data.extend(self.id);
@@ -844,7 +851,7 @@ impl FakePasskey {
         Made {
             credential_id: self.id.to_vec(),
             attestation,
-            client_data: Self::said("webauthn.create", &challenge).into_bytes(),
+            client_data: self.said("webauthn.create", &challenge).into_bytes(),
         }
     }
 }

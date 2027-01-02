@@ -32,7 +32,7 @@ import { GUARD_MS } from "../../web/prism/test/person.mjs";
 import { APP } from "./app.mjs";
 import { closed } from "./closed.mjs";
 import { lock } from "./lock.mjs";
-import { ASKING, answered, asksElsewhere, openAgain, ready } from "./notices.mjs";
+import { ASKING, answered, asksElsewhere, heard, ready } from "./notices.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import { readsPicture, sendsPicture } from "./picture.mjs";
 import { stores } from "./stores.mjs";
@@ -129,7 +129,7 @@ async function signsOut(host, held) {
   await desk.opens();
   await app.signsIn();
   const again = await signsIn(held, SAYS.live(host), SAYS.signedInAgain);
-  if (desk.notices) await openAgain(desk);
+  if (desk.notices) await heard(desk, SAYS.signedInAgain);
   await desk.picture("signed-in-again");
   said("signed out with a home open, which is asked about first, the app asks its person to sign in and says of nobody that they were there, which a start of it leads to, and is at that home again after one touch, which has nothing to let in");
   return again;
@@ -277,6 +277,7 @@ async function slice() {
   said("the name leads on by the pointer and by a key, and to the list of them all where a screen reader presses it; the list is left by Escape, and by the row of the home that is open");
   const again = await letsIn("work.test", await app.gives(work.setup), first, SAYS.live("work.test"), SAYS.letIn);
   await app.isLetIn("work.test");
+  if (desk.notices) await heard(desk, SAYS.letIn);
   await app.leavesAround();
   await app.isIn("Today");
   assert.doesNotMatch(await desk.shows(), new RegExp(`Hello there|weather|${THREAD}`), "nothing of the one home is at the other");

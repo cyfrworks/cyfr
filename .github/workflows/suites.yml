@@ -145,7 +145,9 @@ jobs:
         run: cargo check --locked --release -p cyfrd -p teller
 
       - name: Check that no crate builds for a release with its test doubles
-        run: scripts/release-guards.sh
+        run: |
+          scripts/release-guards.sh
+          scripts/release-guards.sh apps/prism/Cargo.toml
 
   # Every crate's tests, on two machines (scripts/ci/crate-shard.sh).
   workspace-tests:
@@ -1585,8 +1587,8 @@ jobs:
           npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
           scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends appstream desktop-file-utils dpkg-dev libgdk-pixbuf2.0-bin rpm
 
-      - name: Compile the app's package, and the two that the proof has beside it
-        run: tests/prism-app-proof/packages.sh --debug packages ours taken older
+      - name: Compile the app's package, and the three that the proofs have beside it
+        run: tests/prism-app-proof/packages.sh --debug packages ours taken older newcomer
 
       - *home-image-here
       - *home-candidate
@@ -1599,6 +1601,12 @@ jobs:
           sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
           tests/prism-app-proof/tries.sh
           node tests/prism-app-proof/proof.mjs packages/ours.deb packages "$RUNNER_TEMP/pictures" --x11
+        env:
+          RELEASE_BOOT_IMAGE: cyfr:ci
+
+      # By a passkey of the proof's own, which no release takes.
+      - name: Test that somebody new has an account by the app alone
+        run: node tests/prism-app-proof/newcomer.mjs packages/newcomer.deb "$RUNNER_TEMP/pictures/newcomer" --x11
         env:
           RELEASE_BOOT_IMAGE: cyfr:ci
 

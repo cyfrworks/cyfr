@@ -720,6 +720,15 @@ impl Homes {
         }
     }
 
+    /// What they did in the browser came to something that the page says which stands there
+    /// already, and they may be at the browser yet.
+    pub(super) fn calls_back(&mut self, now: Now, acts: &mut Vec<Act>) {
+        if self.surface.cards() == 0 && self.surface.pages() > 0 {
+            let was = self.called.replace(Calls::Word);
+            self.calls_for(was, now, acts);
+        }
+    }
+
     /// When they are called for what asks, where that waits.
     pub(super) fn calls_due(&self) -> Option<Steady> {
         let until = self.callers.iter().map(|(_, until)| *until);

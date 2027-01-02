@@ -43,6 +43,14 @@ This app opens the CYFRs you belong to.'
 # for that one than Fedora.
 beside=(bubblewrap desktop-file-utils xdg-dbus-proxy)
 
+# A passkey that the proof has in the place of a system's own (tests/prism-app-proof/newcomer).
+mark=$(sed -n 's/^const MARK: &str = "\(.*\)";$/\1/p' "$prism/../../tests/prism-app-proof/newcomer/passkeys.rs")
+[ -n "$mark" ] || { echo "$0: nothing says by what a proof's program is known" >&2; exit 1; }
+if [ "${FOR_RELEASE:-false}" = true ] && grep -aqF -- "$mark" "$program"; then
+  echo "$0: $program has the proof's own passkey in it, and is packed for no release" >&2
+  exit 1
+fi
+
 umask 022
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
