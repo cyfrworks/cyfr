@@ -749,7 +749,6 @@ func TestLine8AHomeThatAnotherNodeStandsByForSinceDoesNotOpen(t *testing.T) {
 				arrives(t, bucket, a, b, home, id, was)
 			} else {
 				back = b.backup()
-				free()
 				holds(bucket, puts(claimed))
 				b.comes(id, store.TransferClaimed)
 				a.stops()
@@ -1831,11 +1830,10 @@ func TestTheLastIsTheKeyAndWhatWasSentToIt(t *testing.T) {
 			t.Parallel()
 			bucket, a, b, home := two(t)
 			was := a.is(host)
-			free := holds(bucket, puts(importKey))
+			holds(bucket, puts(importKey))
 			id := begins(t, a, b, home, false)
 			eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
 			back := b.backup()
-			free()
 			holds(bucket, func(method, key string, _ []byte) bool {
 				return method == http.MethodDelete && strings.HasSuffix(key, "/"+bundle)
 			})
@@ -2195,7 +2193,6 @@ func TestARestoreThatWasDeclaredIsNotInTheWay(t *testing.T) {
 	id := begins(t, a, b, home, false)
 	a.comes(id, store.TransferShipped)
 	back := a.backup()
-	free()
 	free = holds(bucket, puts(handedOff))
 	a.comes(id, store.TransferHandedOff)
 	eventually(t, "it is signed over", func() bool { return a.signed(home).To != "" }, a)
@@ -2204,7 +2201,6 @@ func TestARestoreThatWasDeclaredIsNotInTheWay(t *testing.T) {
 	if _, err := os.Stat(declared); err != nil {
 		t.Fatalf("no restore of it is declared: %v", err)
 	}
-	free()
 	// It has yet to say so, to what it is asked.
 	free = holds(bucket, func(method, key string, text []byte) bool {
 		return puts(claimed)(method, key, text) || puts(routed)(method, key, text)
