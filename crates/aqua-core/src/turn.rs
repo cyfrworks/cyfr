@@ -15,16 +15,6 @@ use crate::parse::{Parsed, THREAD, parse};
 use crate::tiles::TileEdit;
 use crate::words::{Picture, Pointed, Sight};
 
-/// A thread turns run in. A shared thread is none of these: no turn runs in
-/// one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OwnThreadKind {
-    Daily,
-    Workspace,
-    Crew,
-}
-
 /// Where a turn is. `Ended` takes no further event and decides nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -365,7 +355,6 @@ pub struct TurnState {
     pub phase: Phase,
     /// The thread it is of, its person's own.
     pub thread: ThreadId,
-    pub thread_kind: OwnThreadKind,
     /// The shared thread its question was asked beside. It writes into that
     /// one and no other.
     pub beside: Option<SharedThreadId>,
@@ -454,7 +443,6 @@ impl Settlement {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleNote {
-    pub schedule: String,
     pub body: String,
     /// When it fired, in the home's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -464,27 +452,6 @@ pub struct ScheduleNote {
 prima::lengths_only! {
     NewMessage { body }
     ScheduleNote { body }
-}
-
-/// Who stopped a turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StopReason {
-    Person,
-    /// The right it was admitted under is gone.
-    StandingEnded,
-    /// Its person sits no more in the thread it was asked beside.
-    SeatLost,
-    /// Nobody carries it on: the home was closed on it.
-    Abandoned,
-}
-
-/// What ran out of time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TimerId {
-    Turn,
-    Brain,
 }
 
 /// A step that was committed before the home was closed on its turn.
@@ -552,10 +519,13 @@ pub enum TurnEvent {
     /// Something else goes on in its thread while it waits at its cards: it
     /// ends there, and each of them waits for its person still.
     SetAside,
-    Stop(StopReason),
+    /// Its person stopped it, the right it was admitted under is gone, they sit no
+    /// more in the thread it was asked beside, or nobody carries it on.
+    Stop,
     /// It cannot be carried on, for this, and nobody stopped it.
     Failed(Refusal),
-    Timeout(TimerId),
+    /// Its time ran out.
+    Timeout,
     /// The home opened again: every step that was committed, in order.
     Recovered(Vec<StepRecord>),
 }
@@ -771,11 +741,10 @@ impl TurnState {
         }
         let (idle, asked) = (self.phase == Phase::Idle, self.phase == Phase::AwaitBrain);
         match event {
-            TurnEvent::Stop(_) => self.end(EndReason::Stopped),
+            TurnEvent::Stop => self.end(EndReason::Stopped),
             TurnEvent::SetAside if self.phase == Phase::AwaitCard => self.end(EndReason::Waiting),
             TurnEvent::Failed(why) => self.end(EndReason::Failed(why)),
-            TurnEvent::Timeout(TimerId::Turn) => self.end(EndReason::Timeout),
-            TurnEvent::Timeout(TimerId::Brain) if asked => self.end(EndReason::Timeout),
+            TurnEvent::Timeout => self.end(EndReason::Timeout),
             TurnEvent::UserMessage(message) if idle => {
                 self.transcript.0.push(message);
                 self.ask()
@@ -807,7 +776,6 @@ impl TurnState {
             TurnEvent::SetAside
             | TurnEvent::TakenUp
             | TurnEvent::LeftUndone
-            | TurnEvent::Timeout(TimerId::Brain)
             | TurnEvent::UserMessage(_)
             | TurnEvent::ScheduleFired(_)
             | TurnEvent::BrainDrew(_)

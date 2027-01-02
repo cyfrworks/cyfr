@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use prima::Operation;
 use prima::canvas::NodeId;
 use prima::words::counted;
-use sanctum::cards::{Fact, FactKind};
+use sanctum::cards::{Fact, FactKind, MAX_VALUE_CHARS};
 use serde_json::{Map, Value as Json};
 
 use crate::ops::canvas::{Bring, CanvasApply, Media, Op};
@@ -22,8 +22,6 @@ use crate::scene::check::Checked;
 use crate::scene::doc::{Asset, Node};
 use crate::scene::kinds;
 
-/// The most characters one fact of a card shows.
-const PIECE: usize = 512;
 const LABEL: &str = "On the canvas";
 
 /// One line for each operation of `batch` and each thing that follows from
@@ -407,7 +405,7 @@ pub(crate) fn facts(lines: &[String]) -> Vec<Fact> {
         let line = Fact::written(LABEL, line).value;
         let length = line.chars().count();
         if let Some(last) = values.last_mut()
-            && last.chars().count() + 3 + length <= PIECE
+            && last.chars().count() + 3 + length <= MAX_VALUE_CHARS
         {
             last.push_str(" · ");
             last.push_str(&line);
@@ -415,7 +413,7 @@ pub(crate) fn facts(lines: &[String]) -> Vec<Fact> {
         }
         let mut left = line.chars();
         loop {
-            let piece: String = left.by_ref().take(PIECE).collect();
+            let piece: String = left.by_ref().take(MAX_VALUE_CHARS).collect();
             if piece.is_empty() {
                 break;
             }

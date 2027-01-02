@@ -22,8 +22,13 @@ use crate::store::LONGEST;
 
 /// How long a transaction waits for one of another process.
 const PATIENCE: Duration = Duration::from_millis(250);
-/// How many steps SQLite takes between two looks at the time.
-const STEPS: i32 = 1_000;
+/// How many steps SQLite takes between two looks at the time, and at the disk.
+const STEPS: i32 = 100;
+/// How many pages of a copy are made between two looks at whether it goes on.
+const COPIED: i32 = 1_000;
+/// How much of the file a connection holds in memory, in KiB. What a transaction
+/// changed beyond that is in the journal before it commits.
+const CACHE_KIB: &str = "-2000";
 /// How many prepared statements a connection keeps.
 const PREPARED: usize = 128;
 
@@ -35,6 +40,7 @@ const PRAGMAS: &[(&str, &str, &str)] = &[
     ("trusted_schema", "OFF", "0"),
     ("secure_delete", "ON", "1"),
     ("temp_store", "MEMORY", "2"),
+    ("cache_size", CACHE_KIB, CACHE_KIB),
     // SQLite folds nothing by itself: `Engine::fold` does, in its turn.
     ("wal_autocheckpoint", "0", "0"),
 ];
@@ -69,9 +75,14 @@ struct Wires {
     last: AtomicU64,
     /// How many frames the journal had after the last commit.
     frames: AtomicU64,
+    /// What stops a statement beside its time.
+    full: Mutex<Option<IsFull>>,
 }
 
 const NO_DEADLINE: u64 = u64::MAX;
+
+/// Whether the disk has no room for more of what is being written.
+pub(crate) type IsFull = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Nothing that holds one of these locks calls out of this file.
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -125,7 +136,7 @@ impl Db {
         self.under(Mode::Own, None, |from| {
             let copy = Backup::new(from, &mut to)?;
             while holds() {
-                match copy.step(STEPS)? {
+                match copy.step(COPIED)? {
                     StepResult::Done => return Ok(()),
                     StepResult::More => {}
                     _ => break,
@@ -189,6 +200,7 @@ impl Db {
             own: AtomicU64::new(NO_DEADLINE),
             last: AtomicU64::new(NO_DEADLINE),
             frames: AtomicU64::new(0),
+            full: Mutex::default(),
         });
         let on = wires.clone();
         let pure = FunctionFlags::SQLITE_UTF8
@@ -196,8 +208,12 @@ impl Db {
             | FunctionFlags::SQLITE_INNOCUOUS;
         conn.create_scalar_function(SCOPE, 0, pure, move |_| Ok(lock(&on.scope).clone()))?;
         let on = wires.clone();
-        let late = move || on.micros() >= on.deadline.load(Ordering::Relaxed);
-        conn.progress_handler(STEPS, Some(late))?;
+        let stops = move || {
+            // Let go of before it is asked.
+            let is_full = lock(&on.full).clone();
+            on.micros() >= on.deadline.load(Ordering::Relaxed) || is_full.is_some_and(|it| it())
+        };
+        conn.progress_handler(STEPS, Some(stops))?;
         let on = wires.clone();
         conn.wal_hook(Some(move |_: &mut Wal, frames| {
             let frames = u64::try_from(frames).unwrap_or_default();
@@ -213,6 +229,12 @@ impl Db {
             }
         }))?;
         Ok(Self { conn, wires, names })
+    }
+
+    /// Has each statement be stopped as soon as the disk `is_full` as well, which is
+    /// looked at as often as the time, or by the time alone.
+    pub(crate) fn looks(&self, is_full: Option<IsFull>) {
+        *lock(&self.wires.full) = is_full;
     }
 
     /// Runs `work` with the connection open to what `mode` allows, and to

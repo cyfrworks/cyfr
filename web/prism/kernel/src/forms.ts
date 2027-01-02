@@ -161,9 +161,9 @@ const TELLS = {
   bundled: "The service it is for. A reagent asks for it by that service, or by its name if this is empty.",
   scopes: "What to ask the provider for, in the provider’s own words. Empty lets the provider decide.",
   client: "Where everyone here connects their accounts, such as github.com.",
-  id: "The provider gives you this with the secret.",
+  id: "The provider gives you this with the client secret.",
   page: "Where people sign in. The provider names the address.",
-  exchange: "The provider names this address too. The secret is sent only there.",
+  exchange: "The provider names this address too. The client secret is sent only there.",
 };
 /** What the two addresses of a client are called, and whether what was typed for one is an address over TLS, with its path. */
 const [PAGE, EXCHANGE] = ["Sign-in address", "Token address"];
@@ -354,9 +354,9 @@ export class Forms extends FormDialog {
     const at = choice([]);
     const note = el("p");
     let bundled: { key: HTMLInputElement; value: HTMLInputElement }[] = [];
-    const goes = (...under: HTMLElement[]) => [told("Hosts it may be sent to", hosts, TELLS.hosts), ...under, told("Paths, one on each line", paths, TELLS.paths), told("Request methods", methods, TELLS.methods), told("Sent as, with {} for the secret", placement, TELLS.placement), place];
+    const goes = (...under: HTMLElement[]) => [told("Hosts it may be sent to", hosts, TELLS.hosts), ...under, told("Paths, one on each line", paths, TELLS.paths), told("Request methods", methods, TELLS.methods), told("Sent as, with {} for the credential", placement, TELLS.placement), place];
     const whose = () => told("Provider (optional)", provider, chosen() === "bundle" ? TELLS.bundled : TELLS.provider);
-    /** One more secret of a bundle, with the name code asks for it by. Any but the first can be taken away again. */
+    /** One more value of a bundle, with the name code asks for it by. Any but the first can be taken away again. */
     const another = () => {
       const [key, value] = [line({ required: "", maxlength: "64" }), hidden(this.#host.inApp)];
       const one = { key, value };
@@ -367,7 +367,7 @@ export class Forms extends FormDialog {
         row.remove();
         more.disabled = false;
       }, {}, "nothing");
-      const row = el("div", {}, field("Name of this secret", key), field("Secret", value), ...(bundled.length > 1 ? [away] : []));
+      const row = el("div", {}, field("Name of this value", key), field("Value", value), ...(bundled.length > 1 ? [away] : []));
       more.before(row);
       more.disabled = bundled.length === BUNDLED;
     };
@@ -437,13 +437,13 @@ export class Forms extends FormDialog {
       this.status.textContent = "";
       says();
       const fields: Record<typeof of, () => HTMLElement[]> = {
-        api_key: () => [...(isAlone ? [] : [field("Secret", secret)]), ...goes(el("p", {}, REST_STAYS)), whose(), el("label", { class: "check" }, seen, el("span", {}, "Reagents and programs can read it, once you allow that on a card"))],
+        api_key: () => [...(isAlone ? [] : [field("API key", secret)]), ...goes(el("p", {}, REST_STAYS)), whose(), el("label", { class: "check" }, seen, el("span", {}, "Reagents and programs can read it, once you allow that on a card"))],
         bundle: () => [more, whose()],
-        chat: () => [field("Secret", secret), ...goes()],
-        signing: () => [field("Secret", secret)],
-        registry: () => [field("Secret", secret), ...goes(knows), el("label", { class: "check" }, publishes, el("span", {}, "It is a publishing key"))],
+        chat: () => [field("Token", secret), ...goes()],
+        signing: () => [field("Signing secret", secret)],
+        registry: () => [field("Password or token", secret), ...goes(knows), el("label", { class: "check" }, publishes, el("span", {}, "It is a publishing key"))],
         oauth: () => [field("Provider", at), ...goes(), told("Access it asks for, with a space between", scopes, TELLS.scopes)],
-        oauth_client: () => [told("Provider", provider, TELLS.client), told("Client ID", id, TELLS.id), field("Secret", secret), told(PAGE, page, TELLS.page), told(EXCHANGE, exchange, TELLS.exchange)],
+        oauth_client: () => [told("Provider", provider, TELLS.client), told("Client ID", id, TELLS.id), field("Client secret", secret), told(PAGE, page, TELLS.page), told(EXCHANGE, exchange, TELLS.exchange)],
       };
       rest.replaceChildren(note, ...fields[of]());
       if (of === "bundle") another();
@@ -505,7 +505,7 @@ export class Forms extends FormDialog {
     const filled = this.ask(
       isAlone ? `Add your ${known?.title} key` : !held ? ADD : held.kind === "oauth" ? `Connect ${quoted(held.name)} again` : `Replace ${quoted(held.name)}`,
       held
-        ? `${held.kind === "oauth" ? "It stays as it is until you have signed in." : `Once this is done, CYFR no longer uses the old one.${held.disclosable ? " Reagents and programs that read it may still have it. Revoke it where you got it, too." : ""}`} Tool servers and programs that use it continue with the new one if it still fits them. The card names each. What you always allowed for it asks again.`
+        ? `${held.kind === "oauth" ? "It stays as it is until you have signed in." : `Once this is done, CYFR no longer uses the old one.${held.disclosable ? " Reagents and programs that read it may still have it. Revoke it where you got it, too." : ""}`} Tool servers and programs that use it continue with the new one if it still fits; the card names each. People you share it with can use the new one too if it still fits. What you always allowed for it asks again.`
         : isAlone ? "" : SEALED,
       isAlone ? [alone, fold] : [field("Name", name), ...(held ? [] : [field("Kind", kind)]), rest],
       async (live) => {
@@ -533,7 +533,7 @@ export class Forms extends FormDialog {
       const unread = client && (["sign_in_url", "exchange_url"] as const).find((one) => !isAddress(client[one]));
       if (unread || (client && !trades)) return { refusal: refused("invalid_argument", "client_addresses_refused", unread === "sign_in_url" ? `${quoted(PAGE)}: write the whole address, such as https://id.example.com/authorize.` : `${quoted(EXCHANGE)}: write the whole address, such as https://id.example.com/token.`) };
       const names = bundled.map(({ key }) => key.value.trim());
-      if (new Set(names).size < names.length) return { refusal: refused("invalid_argument", "fields_alike", "Give each secret of the bundle a name of its own.") };
+      if (new Set(names).size < names.length) return { refusal: refused("invalid_argument", "fields_alike", "Give each value of the bundle a name of its own.") };
       const document = of === "bundle" ? Object.fromEntries(bundled.map(({ value }, nth) => [names[nth], value.value])) : documentOf(of, secret.value);
       const to = trades ? { destination: trades } : (sent ?? {});
       const why = unfit(of, document);
@@ -628,8 +628,8 @@ export class Forms extends FormDialog {
       const of = audience.value;
       this.status.textContent = "";
       if (of === "person") who.replaceChildren(held?.person.length ? field("Who", person) : el("p", {}, "Nobody else is here yet."));
-      else if (of === "thread") who.replaceChildren(...(held?.thread.length ? [field("Which thread", thread), el("p", {}, "Everyone in that thread can use it, named here or not, and so can anyone who joins later.")] : [el("p", {}, "You aren’t in a shared thread.")]));
-      else who.replaceChildren();
+      else if (of === "thread") who.replaceChildren(...(held?.thread.length ? [field("Which thread", thread), el("p", {}, "Everyone in that thread can use it, also those whose names aren’t shown. In a group, so can anyone who joins later.")] : [el("p", {}, "You aren’t in a shared thread.")]));
+      else who.replaceChildren(el("p", {}, "Anyone who joins this CYFR later can use it too."));
     };
     const shows = (now: Shareable) => {
       for (const [select, options] of [[what, now.what], [person, now.person], [thread, now.thread]] as const) offers(select, options);
@@ -641,7 +641,7 @@ export class Forms extends FormDialog {
     const missing = (message: string): Outcome => ({ refusal: refused("invalid_argument", "missing", message) });
     return this.ask(
       SHARE,
-      "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the secret. You can stop sharing at any time.",
+      "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the key itself. You can stop sharing at any time.",
       [field("What", what), field("With", audience), who, wide],
       async (live) => {
         const of = audience.value;

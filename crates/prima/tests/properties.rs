@@ -14,7 +14,6 @@ use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme, Target};
 use prima::digest::Digest;
 use prima::entry::compare_versions;
 use prima::flow::{Reader, wider};
-use prima::form::{Function, Type};
 use prima::json::{self, Document, Float, MAX_SAFE_INTEGER, Value};
 use prima::locus::host_api::CallFields;
 use prima::locus::recipient::{Disclosed, Vouched};
@@ -151,15 +150,6 @@ proptest! {
                 Some(kind) => Ok((kind, length as usize)),
             };
             prop_assert_eq!(FrameKind::read([a, b, c, d, kind]), expected, "{}", kind);
-        }
-    }
-
-    #[test]
-    fn no_document_panics_a_reader_of_types(value in document()) {
-        let _ = Type::read(&value);
-        let _ = Function::read(&value);
-        if let Ok(ty) = Type::read(&value) {
-            let _ = ty.convert(&value);
         }
     }
 }

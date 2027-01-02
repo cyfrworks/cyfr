@@ -380,7 +380,7 @@ test("a question is answered yes by its key, and closed by whatever else ends it
   const { shows, button, form, answered, labels } = surfaced();
   const facts = [{ label: "Address", value: "example.com", untrusted: true }];
   const first = shows({ t: "ask", ask: "open_link", facts });
-  assert.deepEqual([labels(), form().querySelectorAll("dt, dd").map((made) => made.textContent)], [["Cancel", "Open"], ["Address", "example.com"]]);
+  assert.deepEqual([labels(), form().querySelectorAll("dt, dd").map((made) => made.textContent)], [["Cancel", "Open"], ["Address (not checked by CYFR)", "example.com"]]);
   button("Open").click();
   const second = shows({ t: "ask", ask: "download", facts });
   button("Cancel").click();

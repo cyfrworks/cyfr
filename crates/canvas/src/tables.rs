@@ -4,14 +4,12 @@
 //! The tables of this crate, which no other crate's statements reach.
 
 use std::collections::BTreeSet;
-use std::str::FromStr;
 
 use arca::{Record, Row, StoreError, Value};
 use prima::canvas::NodeId;
 use prima::digest::Digest;
 use prima::{PersonId, ScopeSet};
 use serde::Serialize;
-use serde::de::DeserializeOwned;
 
 use crate::ops::canvas::{Did, Media, ModelFacts, Placed};
 use crate::scene::doc::{Asset, Bag, By, Called, Doc, Gone, Node, Places, Used, Weight};
@@ -175,36 +173,12 @@ pub(crate) fn json<T: Serialize + ?Sized>(value: &T) -> Result<String, StoreErro
     serde_json::to_string(value).map_err(|_| StoreError::Internal)
 }
 
-fn number(row: &Row<'_>, column: &'static str) -> Result<u64, StoreError> {
-    u64::try_from(row.integer(column)?).map_err(|_| corrupt(column))
-}
-
-fn parsed<T: FromStr>(row: &Row<'_>, column: &'static str) -> Result<T, StoreError> {
-    row.text(column)?.parse().map_err(|_| corrupt(column))
-}
-
-fn read_json<T: DeserializeOwned>(row: &Row<'_>, column: &'static str) -> Result<T, StoreError> {
-    serde_json::from_str(row.text(column)?).map_err(|_| corrupt(column))
-}
-
-/// A column that may hold nothing.
-fn unless_null<T>(
-    row: &Row<'_>,
-    column: &'static str,
-    read: impl FnOnce() -> Result<T, StoreError>,
-) -> Result<Option<T>, StoreError> {
-    match row.get(column)? {
-        Value::Null => Ok(None),
-        Value::Integer(_) | Value::Text(_) | Value::Blob(_) => read().map(Some),
-    }
-}
-
 fn node_id(row: &Row<'_>, column: &'static str) -> Result<NodeId, StoreError> {
     NodeId::parse(row.text(column)?).map_err(|_| corrupt(column))
 }
 
 fn by(row: &Row<'_>) -> Result<By, StoreError> {
-    let person: PersonId = parsed(row, "person_id")?;
+    let person: PersonId = row.parsed("person_id")?;
     Ok(if row.integer("by_hand")? == 1 {
         By::hand(person)
     } else {
@@ -216,7 +190,7 @@ pub(crate) struct SceneRow(pub(crate) u64);
 
 impl Record for SceneRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        number(row, "revision").map(Self)
+        row.number("revision").map(Self)
     }
 }
 
@@ -231,42 +205,42 @@ impl Record for There {
 
 impl Record for Node {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let placed = unless_null(row, "x", || {
+        let placed = row.unless_null("x", || {
             Ok(Placed {
                 x: row.integer("x")?,
                 y: row.integer("y")?,
-                w: number(row, "w")?,
-                h: number(row, "h")?,
+                w: row.number("w")?,
+                h: row.number("h")?,
             })
         });
-        let used = unless_null(row, "used_at", || {
+        let used = row.unless_null("used_at", || {
             Ok(Used {
-                people: number(row, "people")?,
-                last: number(row, "used_at")?,
-                by: parsed(row, "used_by")?,
+                people: row.number("people")?,
+                last: row.number("used_at")?,
+                by: row.parsed("used_by")?,
             })
         });
         let props = row.text("props")?.to_owned();
         Ok(Self {
             id: node_id(row, "node")?,
             kind: kinds::of_word(row.text("kind")?).ok_or(corrupt("kind"))?,
-            inside: unless_null(row, "inside", || node_id(row, "inside"))?,
+            inside: row.unless_null("inside", || node_id(row, "inside"))?,
             order: row.integer("place")?,
-            bag: Bag::stored(props, row.text("marks")?.to_owned(), number(row, "folded")?),
-            holds: read_json::<BTreeSet<NodeId>>(row, "holds")?,
-            assets: read_json(row, "assets")?,
+            bag: Bag::stored(props, row.text("marks")?.to_owned(), row.number("folded")?),
+            holds: row.json::<BTreeSet<NodeId>>("holds")?,
+            assets: row.json("assets")?,
             placed: placed?,
-            made: number(row, "made")?,
-            changed: number(row, "changed")?,
+            made: row.number("made")?,
+            changed: row.number("changed")?,
             by: by(row)?,
             used: used?,
             weight: Weight {
-                bytes: number(row, "bytes")?,
-                copies: number(row, "copies")?,
-                triangles: number(row, "triangles")?,
-                memory: number(row, "memory")?,
+                bytes: row.number("bytes")?,
+                copies: row.number("copies")?,
+                triangles: row.number("triangles")?,
+                memory: row.number("memory")?,
             },
-            sources: read_json(row, "source_scopes")?,
+            sources: row.json("source_scopes")?,
         })
     }
 }
@@ -278,11 +252,11 @@ pub(crate) struct GoneRow(pub(crate) (NodeId, u64), pub(crate) Gone, pub(crate) 
 impl Record for GoneRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         let gone = Gone {
-            at: number(row, "revision")?,
+            at: row.number("revision")?,
             by: by(row)?,
         };
-        let went = unless_null(row, "went", || number(row, "went"))?;
-        let node = (node_id(row, "node")?, number(row, "made")?);
+        let went = row.unless_null("went", || row.number("went"))?;
+        let node = (node_id(row, "node")?, row.number("made")?);
         Ok(Self(node, gone, went.unwrap_or(gone.at)))
     }
 }
@@ -303,7 +277,7 @@ pub(crate) struct RevisionRow(pub(crate) u64);
 
 impl Record for RevisionRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        number(row, "revision").map(Self)
+        row.number("revision").map(Self)
     }
 }
 
@@ -318,10 +292,10 @@ pub(crate) struct LogRow {
 impl Record for LogRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
-            revision: number(row, "revision")?,
+            revision: row.number("revision")?,
             by: by(row)?,
-            nodes: unless_null(row, "nodes", || read_json(row, "nodes"))?,
-            at: number(row, "at")?,
+            nodes: row.unless_null("nodes", || row.json("nodes"))?,
+            at: row.number("at")?,
         })
     }
 }
@@ -350,9 +324,9 @@ pub(crate) struct KeptRow {
 impl Record for KeptRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
-            revision: number(row, "revision")?,
-            size: number(row, "size")?,
-            assets: read_json(row, "assets")?,
+            revision: row.number("revision")?,
+            size: row.number("size")?,
+            assets: row.json("assets")?,
         })
     }
 }
@@ -375,22 +349,22 @@ pub(crate) struct AssetRow {
 impl Record for AssetRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         let media = serde_json::Value::from(row.text("media")?);
-        let edges = unless_null(row, "width", || {
-            Ok((number(row, "width")?, number(row, "height")?))
+        let edges = row.unless_null("width", || {
+            Ok((row.number("width")?, row.number("height")?))
         });
-        let model: Option<ModelColumn> = unless_null(row, "model", || read_json(row, "model"))?;
+        let model: Option<ModelColumn> = row.unless_null("model", || row.json("model"))?;
         let (facts, parts) = model.map_or_else(Default::default, |it| (Some(it.facts), it.parts));
         let asset = Asset {
             id: row.text("asset")?.to_owned(),
             blob: Digest::parse(row.text("digest")?).map_err(|_| corrupt("digest"))?,
             media: serde_json::from_value::<Media>(media).map_err(|_| corrupt("media"))?,
-            size: number(row, "size")?,
-            texture_bytes: number(row, "texture_bytes")?,
+            size: row.number("size")?,
+            texture_bytes: row.number("texture_bytes")?,
             edges: edges?,
             model: facts,
             parts,
             called: Called::default(),
-            sources: read_json(row, "source_scopes")?,
+            sources: row.json("source_scopes")?,
         };
         Ok(Self {
             asset,
@@ -411,11 +385,11 @@ pub(crate) struct ActRow {
 impl Record for ActRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
-            person: parsed(row, "person_id")?,
-            revision: number(row, "revision")?,
-            did: read_json(row, "did")?,
-            at: number(row, "at")?,
-            sources: read_json(row, "source_scopes")?,
+            person: row.parsed("person_id")?,
+            revision: row.number("revision")?,
+            did: row.json("did")?,
+            at: row.number("at")?,
+            sources: row.json("source_scopes")?,
         })
     }
 }

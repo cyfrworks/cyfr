@@ -114,6 +114,47 @@ fn every_record_is_heard_by_whoever_is_to_hear_it_and_by_nobody_else() {
     assert_eq!(arca::unheard(DOMAINS), Vec::<String>::new());
 }
 
+/// Each domain's paper says what each of its tables holds, and no paper has a
+/// table that is not there.
+#[test]
+fn a_paper_names_every_table_of_its_domain_and_no_other() {
+    macro_rules! paper {
+        ($name:literal) => {
+            include_str!(concat!("../../../../architecture/modules/", $name, ".md"))
+        };
+    }
+    let papers = [
+        ("sanctum_", paper!("sanctum")),
+        ("compendium_", paper!("compendium")),
+        ("opus_", paper!("opus")),
+        ("canvas_", paper!("canvas")),
+        ("aqua_", paper!("aqua")),
+        ("aqua_memory_", paper!("aqua")),
+        ("emissary_", paper!("emissary")),
+    ];
+    assert_eq!(papers.len(), DOMAINS.len());
+    for domain in DOMAINS {
+        let of = domain.prefix;
+        let (_, paper) = papers.iter().find(|(prefix, _)| *prefix == of).unwrap();
+        // The first cell of a row names them, each as code. A file's or a type's
+        // name has more in it than a table's.
+        let rows = paper.lines().filter_map(|line| line.strip_prefix("| "));
+        let cells = rows.filter_map(|row| row.split(" |").next());
+        let names = cells.flat_map(|cell| cell.split('`').skip(1).step_by(2));
+        let ours = |name: &&str| {
+            let whose = papers.iter().map(|(prefix, _)| *prefix);
+            let whose = whose.filter(|prefix| name.starts_with(prefix));
+            whose.max_by_key(|prefix| prefix.len()) == Some(of)
+        };
+        let is_plain = |name: &&str| name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+        let names = names.filter(is_plain);
+        let named: BTreeSet<&str> = names.filter(ours).collect();
+        let tables = domain.tables.iter().map(|table| table.name);
+        let indexes = domain.search.iter().map(|index| index.name);
+        assert_eq!(named, tables.chain(indexes).collect(), "{of}");
+    }
+}
+
 /// A folder of a test's own, gone when this is.
 pub(crate) struct Folder(pub(crate) PathBuf);
 
@@ -722,7 +763,7 @@ async fn a_release_that_cannot_be_brought_to_somebody_opens_nothing_until_it_can
         // Who, whose, and what it failed by.
         let said = format!(
             "{consumer} couldn't bring this release to {theirs}: store_conflict: Something else \
-             changed this first."
+             changed this first. Look at it again."
         );
         assert_eq!(opened, Err(Stop::Faulted(said)));
         assert!(!begun.iter().any(|name| name.starts_with("listeners.")));

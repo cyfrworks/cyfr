@@ -417,7 +417,7 @@ pub enum Delivery {
 }
 
 /// How long a consumer waits after it failed `times` in a row.
-fn backoff(times: u32) -> Duration {
+pub fn backoff(times: u32) -> Duration {
     const FIRST: Duration = Duration::from_millis(100);
     const LONGEST: Duration = Duration::from_secs(30);
     FIRST.saturating_mul(1 << times.min(16)).min(LONGEST)

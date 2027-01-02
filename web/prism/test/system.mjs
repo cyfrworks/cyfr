@@ -803,7 +803,7 @@ async function run(keep, pictures) {
   const secret = await opens("secret", "Add a credential");
   const fills = (label, text) => call((label) => [...document.querySelectorAll("dialog[open] label")].find((made) => made.innerText.startsWith(label)).querySelector("input").focus(), label).then(() => page.type(text));
   await fills("Name", "Mine");
-  await fills("Secret", "sk-typed-here");
+  await fills("API key", "sk-typed-here");
   await fills("Hosts it may", "api.example.com\n");
   await until("the sealed secret", async () => (await answer(), (await asked()).some(([, { op }]) => op === "vault.put")));
   const sent = await asked();

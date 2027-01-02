@@ -194,7 +194,6 @@ fuzz_target!(|bytes: &[u8]| {
     }
     for status in [200, 401, 409, 503] {
         let _ = worker::read_dispatched(status, bytes);
-        let _ = worker::read_reported(status, bytes);
     }
     let _ = Identities::read(bytes);
     streams(bytes);
@@ -209,13 +208,9 @@ fuzz_target!(|bytes: &[u8]| {
         if let Ok((home, local)) = instance::decode(text) {
             assert_eq!(instance::encode(home, local).as_deref(), Ok(text));
         }
-        if let Ok((home, local)) = instance::decode_folder(text) {
-            assert_eq!(instance::encode_folder(home, local).as_deref(), Ok(text));
-        }
     }
     if let Ok(document) = json::read_carried(bytes, json::MAX_VALUES) {
         let _ = authority::Authority::read(&document);
         let _ = pool::Held::read(&document);
-        let _ = worker::Status::read(&document);
     }
 });

@@ -75,7 +75,6 @@ var heads = map[string]map[string]string{
 func TestDescriptionsAreOnesCyfrdOpensBy(t *testing.T) {
 	var vector struct {
 		Descriptions []struct {
-			Opens       bool           `json:"opens"`
 			Description map[string]any `json:"description"`
 		} `json:"descriptions"`
 	}
@@ -99,9 +98,6 @@ func TestDescriptionsAreOnesCyfrdOpensBy(t *testing.T) {
 	}
 	required := map[string]bool{}
 	for i, d := range vector.Descriptions {
-		if !d.Opens {
-			continue
-		}
 		has := map[string]bool{}
 		members("", d.Description, func(at, kind string) { known[at], has[at] = kind, true })
 		if i == 0 {

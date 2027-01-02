@@ -4,19 +4,15 @@
 //! What a picture says of itself in its header: which of three kinds it is,
 //! and how large. No pixel is decoded, and a file's name decides nothing.
 
-/// The most bytes and the longest edge of a picture a turn looks at.
-pub(crate) const MAX_BYTES: u64 = 131_072;
-pub(crate) const MAX_EDGE: u32 = 2_048;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Png,
     Jpeg,
     Webp,
 }
 
 impl Kind {
-    pub(crate) const fn media_type(self) -> &'static str {
+    pub const fn media_type(self) -> &'static str {
         match self {
             Self::Png => "image/png",
             Self::Jpeg => "image/jpeg",
@@ -27,27 +23,36 @@ impl Kind {
 
 /// In pixels, and neither edge is none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Picture {
-    pub(crate) kind: Kind,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
+pub struct Picture {
+    pub kind: Kind,
+    pub width: u32,
+    pub height: u32,
 }
 
-/// What `bytes` say they are, or none where they are no picture of the three
-/// or their header is cut short.
-pub(crate) fn read(bytes: &[u8]) -> Option<Picture> {
-    let (kind, (width, height)) = if let Some(rest) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") {
-        (Kind::Png, png(rest)?)
+/// A picture of one of the three whose header is cut short or says nothing that
+/// can be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unreadable;
+
+/// What `bytes` say they are, or none where they begin as no picture of the
+/// three does.
+pub fn read(bytes: &[u8]) -> Option<Result<Picture, Unreadable>> {
+    let (kind, edges) = if let Some(rest) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") {
+        (Kind::Png, png(rest))
     } else if let Some(rest) = bytes.strip_prefix(b"\xff\xd8") {
-        (Kind::Jpeg, jpeg(rest)?)
+        (Kind::Jpeg, jpeg(rest))
     } else {
-        (Kind::Webp, webp(bytes)?)
+        let (_, rest) = take::<4>(bytes.strip_prefix(b"RIFF")?)?;
+        rest.strip_prefix(b"WEBP")?;
+        (Kind::Webp, webp(bytes))
     };
-    (width > 0 && height > 0).then_some(Picture {
+    let edges = edges.filter(|(width, height)| *width > 0 && *height > 0);
+    let picture = edges.map(|(width, height)| Picture {
         kind,
         width,
         height,
-    })
+    });
+    Some(picture.ok_or(Unreadable))
 }
 
 /// The first `N` bytes, and what comes after them.
@@ -187,15 +192,12 @@ mod tests {
     #[test]
     fn a_picture_says_what_it_is_and_how_large() {
         for (bytes, kind, width, height) in each() {
-            let read = read(&bytes);
-            assert_eq!(
-                read,
-                Some(Picture {
-                    kind,
-                    width,
-                    height
-                })
-            );
+            let picture = Picture {
+                kind,
+                width,
+                height,
+            };
+            assert_eq!(read(&bytes), Some(Ok(picture)));
         }
         let names = [Kind::Png, Kind::Jpeg, Kind::Webp].map(Kind::media_type);
         assert_eq!(names, ["image/png", "image/jpeg", "image/webp"]);
@@ -206,14 +208,26 @@ mod tests {
         for (bytes, kind, ..) in each() {
             // A frame's own list of components is not read.
             let whole = bytes.len() - if kind == Kind::Jpeg { 4 } else { 0 };
+            // How many bytes say which kind it is.
+            let named = match kind {
+                Kind::Png => 8,
+                Kind::Jpeg => 2,
+                Kind::Webp => 12,
+            };
             for length in 0..whole {
-                assert_eq!(read(&bytes[..length]), None, "{kind:?} {length}");
+                let told = (length >= named).then_some(Err(Unreadable));
+                assert_eq!(read(&bytes[..length]), told, "{kind:?} {length}");
             }
         }
         let none = [
             b"GIF89a\x01\0\x01\0\0\0\0".to_vec(),
             b"<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>".to_vec(),
             b"\xabKTX 20\xbb\r\n\x1a\n".to_vec(),
+        ];
+        for bytes in none {
+            assert_eq!(read(&bytes), None, "{bytes:?}");
+        }
+        let unreadable = [
             a_png(0, 480),
             a_png(640, 0),
             // Its height is said after its pixels.
@@ -226,8 +240,8 @@ mod tests {
             a_webp(b"VP8 ", b"\x11\0\0\x9d\x01\x2a\x80\x02\xe0\x01"),
             a_webp(b"ALPH", &[0; 16]),
         ];
-        for bytes in none {
-            assert_eq!(read(&bytes), None, "{bytes:?}");
+        for bytes in unreadable {
+            assert_eq!(read(&bytes), Some(Err(Unreadable)), "{bytes:?}");
         }
     }
 
@@ -245,7 +259,7 @@ mod tests {
                     *held = byte;
                 }
             }
-            if let Some(read) = read(&bytes) {
+            if let Some(Ok(read)) = read(&bytes) {
                 prop_assert!(read.width > 0 && read.height > 0);
             }
         }
