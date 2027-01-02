@@ -125,9 +125,12 @@ const REAGENT: &str = "r:local.http:2.0.4";
 /// The same, whichever version of it.
 const TOOL: &str = "r:local.http";
 /// What a card says beside what is always allowed to it.
-const VERSIONS: &str = "Every version of r:local.http you use from the same maker";
+/// It answers what waits already too, which its card says.
+const VERSIONS: &str = "Every version of r:local.http you use from the same maker, and cards already waiting for the same";
 /// What is allowed for good to one of a crew is allowed to all of them.
 const CREW: &str = "Your Aqua and everyone in your crew";
+const CREW_TOO: &str =
+    "Your Aqua and everyone in your crew, and cards already waiting for the same";
 /// What a test's teller seals a secret into.
 const SEALED: &str = "sealed-by-the-teller";
 

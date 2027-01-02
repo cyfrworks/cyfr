@@ -572,7 +572,12 @@ impl Opus {
             // refused for it: what is attached goes in its own place.
             facts.extend(page(&asked, false));
             facts.push(Fact::said("Request method", verb.word()));
-            facts.push(Fact::aside("Sent as", placement.as_str()));
+            // In an address it is read by more than who it is sent to.
+            facts.push(if placement.is_header() {
+                Fact::aside("Sent as", placement.as_str())
+            } else {
+                Fact::said("Sent as", placement.as_str())
+            });
             let guarded = Guarded {
                 ask_no,
                 digest,

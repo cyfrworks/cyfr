@@ -663,6 +663,16 @@ async fn the_card_of_a_new_key_says_each_thing_once() {
         seen.contains(&("Port".to_owned(), "8443".to_owned())),
         "{seen:?}"
     );
+    // A port that is not the usual one brings its protocol with it. In an address a
+    // credential is read by more than who it is sent to.
+    let protocol = ("Protocol".to_owned(), "https".to_owned());
+    assert!(seen.contains(&protocol), "{seen:?}");
+    let mut in_address = a_key("OpenAI", "api_key", KEY, 1);
+    in_address["placement"] = json!("?key={}");
+    let (seen, _) = says(in_address).await;
+    let sent = "Sent as, with {} for the credential";
+    let sent = (sent.to_owned(), "?key={}".to_owned());
+    assert!(seen.contains(&sent), "{seen:?}");
     // What is sent in another way than until now says both.
     home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
     let mut again = a_key("OpenAI", "api_key", KEY, 2);

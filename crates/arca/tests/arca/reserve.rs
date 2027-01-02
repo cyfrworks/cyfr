@@ -63,6 +63,71 @@ async fn a_home_keeps_room_until_the_disk_needs_it_and_makes_it_again() {
     assert_eq!((store.reserve(), length()), (ReserveState::Ok, Some(MARK)));
 }
 
+const MIB: u64 = 1 << 20;
+
+/// What is kept for taking authority away is there through the whole of a write that
+/// gives room back, and not before it and after it alone: what it deletes is written
+/// to the journal first. One that would take of that is stopped and undone, and one
+/// part after another goes for as long as there is room.
+#[tokio::test]
+async fn what_gives_room_back_never_takes_what_is_kept_for_taking_authority_away() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = testkit::opening_with_its_reserve(&folder.0, DOMAINS, &clock).unwrap();
+    let opening = admitted(opening).await;
+    let store = &opening.store;
+    let body = "x".repeat(40 * 1024);
+    for from in (0..600).step_by(100) {
+        let body = body.clone();
+        let wrote = store.write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&testkit::athanor(tx, ids().0));
+            (from..from + 100).try_for_each(|seq| add(&rows, seq, &body))
+        });
+        wrote.await.unwrap();
+    }
+    // But for the reserve's own file, which it lets go of.
+    let used = || -> u64 {
+        let files = std::fs::read_dir(&folder.0).unwrap().map(Result::unwrap);
+        let files = files.filter(|file| file.file_name() != "reserve");
+        files.map(|file| file.metadata().unwrap().len()).sum()
+    };
+    let fills = |free: u64| {
+        let holds = used() + free;
+        clock.holds(&folder.0, holds);
+        look_at_disk(store);
+        assert_eq!(store.reserve(), ReserveState::Depleted);
+        holds
+    };
+    let deletes = |from: i64, to: i64| {
+        store.write(Lane::Room, move |tx| {
+            let rows = tx.athanor(&testkit::athanor(tx, ids().0));
+            (from..to).try_for_each(|seq| {
+                let row = [("seq", Value::Integer(seq))];
+                rows.run(DROP, row).map(drop)
+            })
+        })
+    };
+    let left = || store.read(|tx| notes(&tx.athanor(&testkit::athanor(tx, ids().0))));
+
+    // All of it at once is more than there is room for beside what is kept.
+    let holds = fills(49 * MIB);
+    assert_eq!(deletes(0, 600).await, Err(StoreError::Depleted));
+    assert!(holds - used() > 32 * MIB, "{} are free", holds - used());
+    assert_eq!(left().await.unwrap().len(), 599);
+
+    // In parts it goes as far as the room does, and never into what is kept.
+    let holds = fills(56 * MIB);
+    let mut gone = 0;
+    for from in (0..600).step_by(50) {
+        match deletes(from, from + 50).await {
+            Ok(()) => gone += 50,
+            Err(why) => assert_eq!(why, StoreError::Depleted),
+        }
+        assert!(holds - used() > 32 * MIB, "{} are free", holds - used());
+    }
+    assert!(gone > 0);
+    write(store, Lane::Control, 1_000).await.unwrap();
+}
+
 /// The same in a home of a folder and in one of none.
 #[tokio::test]
 async fn a_depleted_home_takes_authority_away_and_takes_on_nothing() {

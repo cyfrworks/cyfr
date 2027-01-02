@@ -656,7 +656,7 @@ impl Judge for Live {
         &'a self,
         core: &'a Arc<Core>,
         record: RecordId,
-        reduces: bool,
+        lane: Lane,
         ended: Ended,
     ) -> BoxFuture<'a, ()> {
         let ends = move |lane| {
@@ -677,11 +677,12 @@ impl Judge for Live {
             })
         };
         Box::pin(async move {
-            let lane = if reduces { Lane::Control } else { Lane::Audit };
             // An ending that is not written is what `uncertain` is said of. The
             // row is there, so one of a call that was let in while there was
-            // room takes none of what is left.
-            if ends(lane).await == Err(StoreError::Depleted.into()) {
+            // room takes none of what is left. What gives room back is let in
+            // later than that, and its ending is held to what is kept as all of it.
+            let ended = ends(lane).await;
+            if lane == Lane::Audit && ended == Err(StoreError::Depleted.into()) {
                 let _: Result<(), Refusal> = ends(Lane::Control).await;
             }
         })

@@ -35,6 +35,11 @@ pub(crate) struct Marks {
     /// How much of what the file gave back is for taking authority away alone.
     /// What gives room back is done above that.
     pub(crate) kept: u64,
+    /// The most that one write takes of the disk after the last look at it: what
+    /// SQLite holds of it until it commits, which is its page cache
+    /// (`db::CACHE_KIB`), and what a statement writes between two looks
+    /// (`db::STEPS`): a few rows, each no longer than a build's log.
+    pub(crate) write: u64,
 }
 
 impl Marks {
@@ -42,6 +47,7 @@ impl Marks {
         mark: 64 * 1024 * 1024,
         reserve: 64 * 1024 * 1024,
         kept: 32 * 1024 * 1024,
+        write: 16 * 1024 * 1024,
     };
 
     /// What has to be free for a home to take on more again. What the file
@@ -173,12 +179,15 @@ impl Reserve {
 
     /// Whether anything is written in `lane` now: while the latch is turned only what
     /// takes authority away, and what gives room back as long as more is free
-    /// than what is kept for the first. A disk that does not say has no more.
+    /// than what is kept for the first and what one write may take yet. A disk that
+    /// does not say has no more.
     pub(crate) fn takes(&self, lane: Lane) -> bool {
         match lane {
             Lane::Control => true,
             _ if self.state() == ReserveState::Ok => true,
-            Lane::Room => self.free().is_ok_and(|free| free > self.marks.kept),
+            Lane::Room => self
+                .free()
+                .is_ok_and(|free| free > self.marks.kept + self.marks.write),
             Lane::Normal | Lane::Audit => false,
         }
     }
@@ -295,6 +304,7 @@ mod tests {
         mark: 100,
         reserve: 50,
         kept: 25,
+        write: 5,
     };
 
     #[test]
@@ -357,7 +367,7 @@ mod tests {
         let lanes = [Lane::Control, Lane::Room, Lane::Normal, Lane::Audit];
         reserve.look(&|change| change().is_ok());
         assert_eq!(lanes.map(|lane| reserve.takes(lane)), [true; 4]);
-        for (free, room) in [(MARKS.mark - 1, true), (26, true), (25, false), (0, false)] {
+        for (free, room) in [(MARKS.mark - 1, true), (31, true), (30, false), (0, false)] {
             clock.leave_free(free);
             reserve.look(&|change| change().is_ok());
             let takes = lanes.map(|lane| reserve.takes(lane));

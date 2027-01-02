@@ -1037,15 +1037,15 @@ pub(crate) trait Judge:
     /// says what became of it before that goes.
     fn unsaid(&self, core: &Arc<Core>, met: &Met) -> Option<Unsaid>;
 
-    /// Writes how the call of `record` ended, which only takes authority
-    /// away if it `reduces`. One that is never written is what `uncertain`
+    /// Writes how the call of `record` ended, in the `lane` such calls are
+    /// recorded in. One that is never written is what `uncertain`
     /// is said of, and one that ended because its right had holds its key no
     /// more (`Ended::frees_key`).
     fn finish<'a>(
         &'a self,
         core: &'a Arc<Core>,
         record: RecordId,
-        reduces: bool,
+        lane: Lane,
         ended: Ended,
     ) -> BoxFuture<'a, ()>;
 
@@ -1646,8 +1646,12 @@ impl Gate {
                     came_to: came_to.filter(|_| outcome.is_ok()),
                     read: read.clone(),
                 };
-                let reduces = taking.is_some();
-                judge.finish(&self.core, record, reduces, ended).await;
+                let lane = match taking {
+                    Some(_) => Lane::Control,
+                    None if O::DECL.gives_room => Lane::Room,
+                    None => Lane::Audit,
+                };
+                judge.finish(&self.core, record, lane, ended).await;
             }
             // It took nothing, or it is what has no row: how it ended is what
             // there is to say.

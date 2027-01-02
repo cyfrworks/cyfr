@@ -2905,7 +2905,7 @@ async fn a_card_shows_what_would_be_done() {
         if facts.iter().any(|(label, _)| *label == whole) {
             facts.push((
                 "Always allow counts for",
-                "Your Aqua and everyone in your crew",
+                "Your Aqua and everyone in your crew, and cards already waiting for the same",
             ));
         }
         let home = Turned::new().await;

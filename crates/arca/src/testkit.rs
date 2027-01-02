@@ -9,7 +9,7 @@ mod sources;
 mod storage;
 
 use std::marker::PhantomData;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -42,6 +42,8 @@ pub const EPOCH: WallTime = WallTime(1_789_305_249_602);
 /// What a test's home keeps free on the disk of its machine: with less than
 /// this it is depleted, and with twice as much it takes on more again.
 pub const MARK: u64 = 64 * 1024;
+/// How much of what its reserve gives back is for taking authority away alone.
+pub const KEPT: u64 = MARK / 2;
 
 /// A machine whose clocks a test moves by hand, and whose disk it fills.
 #[derive(Clone)]
@@ -52,6 +54,8 @@ struct Hands {
     /// Since the machine started. A home's lease goes by it.
     boot: AtomicU64,
     free: AtomicU64,
+    /// A folder that is all there is on the disk, and how much that holds.
+    disk: Mutex<Option<(PathBuf, u64)>>,
     /// How often the machine was started again.
     starts: AtomicUsize,
 }
@@ -91,6 +95,13 @@ impl Clock {
     pub fn leave_free(&self, bytes: u64) {
         self.0.free.store(bytes, Ordering::Relaxed);
     }
+
+    /// Has the disk hold so many `bytes` and nothing beside what is in `folder`:
+    /// what is free is what those files leave of it from here on.
+    pub fn holds(&self, folder: &Path, bytes: u64) {
+        let disk = (folder.to_owned(), bytes);
+        *self.0.disk.lock().unwrap_or_else(PoisonError::into_inner) = Some(disk);
+    }
 }
 
 impl Machine for Clock {
@@ -107,7 +118,15 @@ impl Machine for Clock {
     }
 
     fn free(&self, _folder: &Path) -> std::io::Result<u64> {
-        Ok(self.0.free.load(Ordering::Relaxed))
+        let disk = self.0.disk.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some((folder, bytes)) = &*disk else {
+            return Ok(self.0.free.load(Ordering::Relaxed));
+        };
+        let mut taken = 0;
+        for file in std::fs::read_dir(folder)? {
+            taken += file?.metadata()?.len();
+        }
+        Ok(bytes.saturating_sub(taken))
     }
 }
 
@@ -116,6 +135,7 @@ pub fn clock() -> Clock {
         wall: AtomicU64::new(EPOCH.0),
         boot: AtomicU64::new(0),
         free: AtomicU64::new(1 << 40),
+        disk: Mutex::default(),
         starts: AtomicUsize::new(0),
     }))
 }
@@ -147,7 +167,8 @@ fn terms<'d>(clock: &Clock, floor: Option<Mark>, domains: &'d [DomainSpec]) -> T
         marks: Marks {
             mark: MARK,
             reserve: MARK,
-            kept: MARK / 2,
+            kept: KEPT,
+            write: MARK / 8,
         },
         serves: true,
         replica: None,
@@ -216,6 +237,20 @@ pub fn opening_past(
     clock: &Clock,
 ) -> Result<Opening, OpenError> {
     Ok(open::folder(folder, &terms(clock, floor, domains))?)
+}
+
+/// The same of a home that keeps as much of its disk free as `Store::open` has one
+/// do.
+pub fn opening_with_its_reserve(
+    folder: &Path,
+    domains: &[DomainSpec],
+    clock: &Clock,
+) -> Result<Opening, OpenError> {
+    let terms = Terms {
+        marks: Marks::HOME,
+        ..terms(clock, None, domains)
+    };
+    Ok(open::folder(folder, &terms)?)
 }
 
 /// The home in `folder` as `Store::open_aside` opens it, on `clock`.
