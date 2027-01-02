@@ -55,14 +55,21 @@ fn hears(view: &WebView) {
     let its = view.webview();
     let its: &AnyObject = &its;
     let class: &AnyClass = its.class();
-    let imp: Imp = unsafe { std::mem::transmute(told as unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject)) };
+    let imp: Imp = unsafe {
+        std::mem::transmute(told as unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject))
+    };
     let did = unsafe {
-        objc2::ffi::class_addMethod(std::ptr::from_ref(class).cast_mut(), sel!(didChangeValueForKey:), imp, c"v@:@".as_ptr())
+        objc2::ffi::class_addMethod(
+            std::ptr::from_ref(class).cast_mut(),
+            sel!(didChangeValueForKey:),
+            imp,
+            c"v@:@".as_ptr(),
+        )
     };
     assert!(did.as_bool(), "it has one already");
 }
 
-const PAGE: &str = r#"<!doctype html><meta name="theme-color" content="#fff"><body style="margin:0;background:#fff"><script>
+const PAGE: &str = r#"<!doctype html><meta name="theme-color" content="white"><body style="margin:0;background:#fff"><script>
 const all = [];
 for (let n = 0; n < 900; n++) {
   const it = document.createElement('div');
@@ -84,7 +91,10 @@ setTimeout(() => fetch('/answer', { method: 'POST', body: 'x' }).catch(() => {})
 
 fn main() {
     let way = std::env::args().nth(1).unwrap_or_default();
-    let most: usize = std::env::args().nth(2).and_then(|it| it.parse().ok()).unwrap_or(100);
+    let most: usize = std::env::args()
+        .nth(2)
+        .and_then(|it| it.parse().ok())
+        .unwrap_or(100);
     let events = EventLoopBuilder::<Word>::with_user_event().build();
     let says = events.create_proxy();
     let mut is_open: Option<(WebView, Window)> = None;
@@ -92,12 +102,17 @@ fn main() {
     let _ = says.send_event(Word::Next);
     events.run(move |event, target, flow| {
         *flow = ControlFlow::Wait;
-        let Event::UserEvent(word) = event else { return };
+        let Event::UserEvent(word) = event else {
+            return;
+        };
         match word {
             Word::Next => {
                 nth += 1;
                 if nth > most {
-                    println!("== done {most}, {} of them told of a colour after it", WITHIN.load(Ordering::Acquire));
+                    println!(
+                        "== done {most}, {} of them told of a colour after it",
+                        WITHIN.load(Ordering::Acquire)
+                    );
                     std::process::exit(0);
                 }
                 let window = WindowBuilder::new()
@@ -109,7 +124,8 @@ fn main() {
                     .with_asynchronous_custom_protocol("app".into(), move |_, asked, answers| {
                         if asked.uri().path() != "/answer" {
                             let page = Response::builder().header("content-type", "text/html");
-                            return answers.respond(page.body(Cow::Borrowed(PAGE.as_bytes())).unwrap());
+                            return answers
+                                .respond(page.body(Cow::Borrowed(PAGE.as_bytes())).unwrap());
                         }
                         let _ = tells.send_event(Word::Asked(this));
                         let ((go, goes), (gone, is_gone)) = (channel(), channel());
@@ -128,7 +144,9 @@ fn main() {
                 is_open = Some((view, window));
             }
             Word::Asked(this) => {
-                let Some((view, window)) = &is_open else { return };
+                let Some((view, window)) = &is_open else {
+                    return;
+                };
                 if way != "hide" {
                     let _ = says.send_event(Word::Go(this));
                     return;
