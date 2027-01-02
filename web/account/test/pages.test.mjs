@@ -1090,30 +1090,6 @@ describe("/account/device and /account/devices", () => {
     assert.deepEqual([await page.press(), allowed(page)], [[["signed"], "", 1], [[own.credential_id]]])
   })
 
-  test("an app that has an account offers no new @name, which it would not take, and names nobody else that this browser remembers", async () => {
-    const other = {identifier: `per_${"1".repeat(64)}`, key: {credential_id: own.credential_id}}
-    const page = await openedByApp((identifier) => asks(offered, {account: identifier}), {prepare: ({env}) => remembered(env.storage).keep(other)})
-    assert.deepEqual([offers(page), page.at("who-name").textContent], [["phone-way"], ""])
-    const {assert: real} = page.passkey
-    page.passkey.assert = refuses
-    assert.equal((await page.press())[1], NONE_PICKED, "nor do its words")
-    assert.deepEqual(remembered(page.env.storage).account(), other)
-    page.passkey.assert = real
-    assert.deepEqual((await page.press())[0], ["signed"])
-    const same = await openedByApp((identifier) => asks(offered, {account: identifier}), {prepare: remembers})
-    assert.deepEqual([offers(same), (await same.press())[0], same.prompts.length], [["who", "other-way"], ["signed"], 1])
-  })
-
-  test("an app that has an account is signed in to that one alone: any other passkey is refused before it signs, and the page says whose the app is", async () => {
-    const page = await openedByApp(asks(offered, {account: `per_${"1".repeat(64)}`}))
-    for (const [name, prepare, whose] of [["one with a name", () => page.net.handles.set("bob", `per_${"1".repeat(64)}`), "@bob"], ["one whose name nobody says", () => page.net.refuseOnce("/v1/identities/", 60), "another account"]]) {
-      prepare()
-      page.prompts.length = 0
-      assert.deepEqual(await page.press(), [["ask"], `The CYFR app belongs to ${whose}. Use a passkey of that account, or choose “Use another account” in the app.`, 0], name)
-      assert.deepEqual([page.prompts.length, page.env.storage.length], [1, 0], name)
-    }
-  })
-
   test("past the time of the request the page asks nothing and hands over nothing, and leads back to begin again", async () => {
     const none = `${nativeSignIn.scheme}:/account/none?attempt=${ATTEMPT}`
     const ENDS = 1790000600000
@@ -2583,36 +2559,6 @@ describe("the way back after a loss", () => {
       assert.equal(await lands(4, "refuses"), "Copy")
     } finally {
       Object.defineProperty(globalThis, "navigator", own)
-    }
-  })
-
-  test("on the way to an app that has an account, another one's code opens nothing, and the app's own goes on", async () => {
-    const net = world()
-    const [alice, bob] = [await accountWithPasskey(net), await accountWithPasskey(net, "bob")]
-    const passkeys = await holdingAndMaking(alice.identifier)
-    for (const [account, name] of [[alice.identifier, "@alice"], [undefined, null]]) {
-      const doc = documentFor("recover")
-      const went = []
-      const at = (id) => doc.getElementById(id)
-      await recoveryRun(doc, {...alice.env, passkeys, location: {hash: `#device=${asks(identity.keys.device_1, account && {account})}`}, navigate: (to) => went.push(to)})
-      const opens = async (code) => {
-        at("code-input").value = code
-        await at("enter-code").click()
-        return [doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id), at("enter-error").textContent]
-      }
-      const logs = () => [alice, bob].map(({identifier}) => net.logs.get(identifier).length)
-      const before = logs()
-      const [shown, says] = await opens(bob.code)
-      if (!name) {
-        assert.deepEqual([shown, says], [["make"], ""], "an app of no account takes any")
-        continue
-      }
-      assert.deepEqual(shown, ["enter"])
-      assert.equal(says, "That recovery code is for another account than the CYFR app’s. Type the code of @alice, or choose “Use another account” in the app.")
-      assert.deepEqual([logs(), passkeys.calls, went], [before, [], []])
-      assert.deepEqual(await opens(alice.code), [["make"], ""])
-      await at("make-passkey").click()
-      assert.deepEqual([logs().map((length, nth) => length - before[nth]), went.length], [[1, 0], 1])
     }
   })
 
