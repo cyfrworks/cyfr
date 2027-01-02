@@ -499,7 +499,7 @@ mod tests {
         rows.put_answer(&AnswerRow {
             id: format!("ans_{number}"),
             athanor: athanor_of(person),
-            caller: Some(Digest::of(&[number])),
+            caller: Some(crate::rows::Grantee::one(Digest::of(&[number]))),
             line: format!("credential:{}", share(of)),
             kind: "credential".to_owned(),
             entry: Some(entry(of)),

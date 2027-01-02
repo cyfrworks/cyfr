@@ -525,7 +525,7 @@ pub mod system {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("about", &self.about, 1, 3700)?;
             ::prima::op::check_text("answer", &self.answer, 1, 64)?;
-            ::prima::op::check_text("caller", &self.caller, 1, 600)?;
+            ::prima::op::check_text("caller", &self.caller, 1, 5400)?;
             if let Some(value) = &self.until {
                 ::prima::op::check_integer(
                     "until",

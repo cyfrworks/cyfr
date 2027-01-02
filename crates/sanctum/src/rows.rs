@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::authority::StandingKind;
 use crate::called::quoted;
+use crate::cards::Chain;
 use crate::ops::system::{AnsweredOn, Verdict};
 
 pub(crate) type Kept<T> = Result<T, StoreError>;
@@ -630,6 +631,74 @@ pub(crate) enum CardState {
     Withdrawn,
 }
 
+/// A version whose code asks a line, or started what does, as the line's card keeps
+/// it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Asking {
+    pub(crate) manifest: Digest,
+    /// The tool it is, as it stands now (`cards::Code`).
+    pub(crate) tool: Option<Digest>,
+}
+
+impl Asking {
+    pub(crate) fn of(chain: &Chain) -> Vec<Self> {
+        let links = chain.links().iter();
+        links
+            .map(|link| Self {
+                manifest: link.code.manifest,
+                tool: link.code.tool,
+            })
+            .collect()
+    }
+}
+
+/// Whom something is always allowed: a tool, or one tool after another where each
+/// started the next. This is the one rule for whom an answer for good covers, and
+/// whoever looks one up, gives one, or takes one back goes by it.
+///
+/// It covers the very tools it was given to, in their order: what a tool may by
+/// itself it may not for another that started it, nor the other way round. A tool
+/// that starts itself is one tool. And nothing is always allowed where any of them is
+/// a version that nobody chose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Grantee(Vec<Digest>);
+
+impl Grantee {
+    /// Of these tools, each started by the one before it.
+    pub(crate) fn of(tools: impl IntoIterator<Item = Option<Digest>>) -> Option<Self> {
+        let mut tools: Vec<_> = tools.into_iter().collect::<Option<_>>()?;
+        tools.dedup();
+        (!tools.is_empty()).then_some(Self(tools))
+    }
+
+    /// One that nothing else started, or what a signature gave something
+    /// (`cards::Defined::caller`).
+    pub(crate) fn one(tool: Digest) -> Self {
+        Self(vec![tool])
+    }
+
+    /// Whether `tool` is one of these.
+    pub(crate) fn has(&self, tool: &Digest) -> bool {
+        self.0.contains(tool)
+    }
+
+    /// As its row names it, in which each tool stands whole.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let tools = text.split(' ').map(|it| Digest::parse(it).ok());
+        Self::of(tools)
+    }
+}
+
+impl fmt::Display for Grantee {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (at, tool) in self.0.iter().enumerate() {
+            let before = if at == 0 { "" } else { " " };
+            write!(f, "{before}{tool}")?;
+        }
+        Ok(())
+    }
+}
+
 /// One card.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CardRow {
@@ -643,10 +712,9 @@ pub(crate) struct CardRow {
     pub(crate) number: Option<u64>,
     /// Of exactly what is asked.
     pub(crate) digest: Digest,
-    /// The code that asks a line, and the tool it is, which a standing answer
-    /// to it names (`cards::Code`).
-    pub(crate) manifest: Option<Digest>,
-    pub(crate) tool: Option<Digest>,
+    /// The code that asks a line, after all that it was started by
+    /// (`cards::Chain`). Nothing for any other card.
+    pub(crate) code: Vec<Asking>,
     pub(crate) line: Option<String>,
     /// The credential a line would attach.
     pub(crate) entry: Option<EntryId>,
@@ -679,6 +747,18 @@ pub(crate) struct CardRow {
 }
 
 impl CardRow {
+    /// Whom what it asks is always allowed once its person says so, and by whose
+    /// answers it is allowed already. None for what nobody can always be allowed.
+    pub(crate) fn grantee(&self) -> Option<Grantee> {
+        Grantee::of(self.code.iter().map(|it| it.tool))
+    }
+
+    /// Whether the very code of `chain` asked it, whichever tool each was then.
+    pub(crate) fn is_by(&self, chain: &Chain) -> bool {
+        let asked = self.code.iter().map(|it| it.manifest);
+        asked.eq(chain.links().iter().map(|it| it.code.manifest))
+    }
+
     /// Whether what it asks may still come to be done by it at `now`: it waits
     /// for its person, or has their signature, which nothing has used.
     pub(crate) fn goes_on(&self, now: u64) -> bool {
@@ -722,9 +802,8 @@ pub(crate) struct AnswerRow {
     /// What its person names it by to take it back.
     pub(crate) id: String,
     pub(crate) athanor: AthanorId,
-    /// The tool that asks (`cards::Code`), or what a tool server or a program
-    /// is told by (`Defined::caller`). None for an answer to any caller.
-    pub(crate) caller: Option<Digest>,
+    /// None for an answer to any caller.
+    pub(crate) caller: Option<Grantee>,
     /// Exactly what it answers: the line as its card kept it.
     pub(crate) line: String,
     /// Which of the lines it is.

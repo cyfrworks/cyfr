@@ -118,7 +118,7 @@ async fn the_model_reagent_loads_with_its_key_attached_at_its_own_host() {
         assert_eq!(runnable, entries.runnable(rows, &entry(OPENAI))?);
         assert_eq!(runnable.entry, entry(OPENAI));
         let view = entries.inspect(rows, &entry(OPENAI))?;
-        assert_eq!(view.manifest, runnable.code.manifest);
+        assert_eq!(view.manifest, runnable.manifest);
         assert!(view.description.starts_with("OpenAI's models"));
         assert_eq!(runnable.artifact.scope, rows.scope());
         Ok(runnable)
@@ -140,7 +140,7 @@ async fn the_model_reagent_loads_with_its_key_attached_at_its_own_host() {
     // Its manifest's digest is of the canonical text of the shipped file.
     let manifest = shipped_file("r/openai/2.1.1/cyfr-manifest.json");
     let canonical = prima::jcs::canonical(&prima::json::read(&manifest).unwrap()).unwrap();
-    assert_eq!(runnable.code.manifest, Digest::of(canonical.as_bytes()));
+    assert_eq!(runnable.manifest, Digest::of(canonical.as_bytes()));
 
     // The key is never the reagent's to read: it is placed in the request.
     let [need] = runnable.needs.as_slice() else {

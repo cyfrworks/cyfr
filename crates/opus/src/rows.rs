@@ -25,6 +25,7 @@ use prima::{
     StandingId, ThreadId,
 };
 use sanctum::CardAnswer;
+use sanctum::cards::{Chain, Link};
 
 use crate::core::budget::{self, Kind, Taken};
 use crate::core::question::{self, Window};
@@ -755,6 +756,37 @@ impl Run {
             sources: self.read_scopes.clone(),
         };
         entries.began(rows, &self.entry, began)
+    }
+
+    /// The runs it was started by, each by the one before it, from the root of its
+    /// tree on. That is no deeper than a run may be under its root, and goes as a whole.
+    pub(crate) fn above(&self, rows: &impl ScopedRead) -> Result<Vec<Self>, StoreError> {
+        let (mut above, mut next) = (Vec::new(), self.parent);
+        while let Some(parent) = next {
+            let parent = run(rows, parent)?.ok_or(CORRUPT)?;
+            next = parent.parent;
+            above.push(parent);
+        }
+        above.reverse();
+        Ok(above)
+    }
+
+    /// Who asks where it does: it, and all that it was started by, each as its person
+    /// has that version now.
+    pub(crate) fn chain(
+        &self,
+        entries: &Entries,
+        rows: &impl ScopedRead,
+    ) -> Result<Chain, Refusal> {
+        let link = |run: &Self| {
+            Ok::<_, Refusal>(Link {
+                code: entries.code(rows, &run.entry, run.manifest)?,
+                entry: Some(run.entry.clone()),
+            })
+        };
+        let above = self.above(rows)?;
+        let above = above.iter().map(link).collect::<Result<_, _>>()?;
+        Ok(Chain::of(above, link(self)?))
     }
 }
 

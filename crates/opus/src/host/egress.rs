@@ -382,7 +382,7 @@ impl Opus {
                     stands: None,
                     moved: None,
                 };
-                decide(tx, &at, &live, &runnable, looked, guarded)
+                decide(tx, &at, &live, looked, guarded)
             })
         };
         // A run may send what it was shown to a host its person lets it reach,
@@ -588,7 +588,7 @@ impl Opus {
             // The permission is used by the request it was given for, and the
             // request is one of the run's rate, which the keeper leaves to
             // the home to count.
-            let allowed = once(tx, &at, &live, &runnable, looked, guarded)?;
+            let allowed = once(tx, &at, &live, looked, guarded)?;
             let bucket = format!("http:{}", runnable.entry);
             if !rows::take(&live.rows, at.run, &bucket, &runnable.limits, now_ms())? {
                 let message = format!("Too many requests for {bucket}. Wait before the next one.");

@@ -158,7 +158,7 @@ impl Opus {
         // What needs no card is held to the same: it is said to others.
         let holder = rows::attempt(&rows, id, fence)?.holds_credential;
         looked.holds(holder, || words(&aloud.words))?;
-        let runnable = run.runnable(&self.compendium.entries(), &rows)?;
+        let entries = self.compendium.entries();
         let seat = sanctum.seat_execution(tx, person, claim, standing, aloud.thread)?;
         let shared = tx.shared(&seat);
         let said = Said {
@@ -167,7 +167,7 @@ impl Opus {
                 principal: person,
             },
             fence,
-            code: runnable.code,
+            chain: run.chain(&entries, &rows)?,
             read_scopes: run.read_scopes.clone(),
             digest: aloud.digest,
             asked,
@@ -216,7 +216,7 @@ impl Opus {
             person,
             fence,
             until: asked_until(&*self.readers, &tx.read_athanor(&own), &run, live.deadline)?,
-            runnable: &runnable,
+            entries,
             holder,
             looked,
         };

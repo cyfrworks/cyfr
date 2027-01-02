@@ -96,8 +96,8 @@ pub struct EntryView {
 pub struct Runnable {
     /// At its version.
     pub entry: EntryRef,
-    /// To whoever is asked for leave by it.
-    pub code: Code,
+    /// Of its manifest: this very version.
+    pub manifest: Digest,
     pub artifact: BlobRef,
     /// How many reagents are built into it, counted from its bytes.
     pub libraries: u64,
@@ -206,6 +206,22 @@ impl Entries {
         Self::given(rows, held, began.changes, began.sources)
     }
 
+    /// The version of `entry` whose manifest is `manifest`, to whoever is asked for
+    /// leave by it or by what it started. One that is not there any more asks for
+    /// nothing, as it runs nothing (`began`).
+    pub fn code(
+        &self,
+        rows: &impl ScopedRead,
+        entry: &EntryRef,
+        manifest: Digest,
+    ) -> Result<Code, Refusal> {
+        let held = self.reagent(rows, entry)?;
+        if held.manifest.digest != manifest {
+            return Err(MADE_ANEW);
+        }
+        Ok(held.code())
+    }
+
     fn reagent(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<Held, Refusal> {
         if entry.kind != EntryKind::Reagent {
             return Err(NOT_FOUND);
@@ -219,12 +235,12 @@ impl Entries {
         changes: Option<String>,
         sources: ScopeSet,
     ) -> Result<Runnable, Refusal> {
-        let (code, artifact) = (held.code(), held.blob(rows));
+        let artifact = held.blob(rows);
         let manifest = held.manifest;
         let given = manifest.given(changes.as_deref())?;
         Ok(Runnable {
             entry: manifest.entry,
-            code,
+            manifest: manifest.digest,
             artifact,
             libraries: held.libraries,
             limits: manifest.limits,

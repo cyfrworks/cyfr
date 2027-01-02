@@ -114,7 +114,7 @@ fn version(number: &str, is_chosen: bool) -> Code {
 fn of_code(me: &Caller, number: u64, host: &str, code: Code) -> Line {
     let line = http(RunId::mint(1, [1; 10]), person_of(me), number, "");
     Line {
-        code,
+        chain: reagents([(REAGENT, code)]),
         kind: gets(host),
         ..line
     }

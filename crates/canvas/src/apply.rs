@@ -599,7 +599,7 @@ fn said(
     Ok(Said {
         by: call.actor(),
         fence,
-        code: asking::aqua(ScopeId::Athanor(own)),
+        chain: asking::aqua(ScopeId::Athanor(own)),
         read_scopes,
         digest: drawn.digest().ok_or(INTERNAL)?,
         asked: None,
@@ -630,8 +630,7 @@ fn asks(
         by: said.by,
         fence: said.fence,
         number: asking::number(question, is_used_up)?,
-        code: said.code,
-        entry: None,
+        chain: said.chain,
         digest: said.digest,
         kind,
         facts,
