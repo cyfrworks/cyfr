@@ -61,7 +61,7 @@
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$ROOT/scripts/lib/run-names.sh"
 # The proofs' one redaction (`redact_log`), named from this checkout.
-REDACTION="$ROOT/tests/browser/lib.mjs"
+REDACTION="$ROOT/tests/browser/redact.mjs"
 READY_TIMEOUT="${RELEASE_BOOT_READY_TIMEOUT:-180}"
 BUILD_PATH="$ROOT/_build/release_boot"
 REL="$BUILD_PATH/rel"
@@ -650,15 +650,7 @@ LOG_SECRETS=()
 redact_log() {
   local link=""
   [ ! -f "$1/setup" ] || link="$(cat "$1/setup")"
-  REDACT_LIB="$REDACTION" REDACT_SECRETS="$(printf '%s\n' "${link##*#}" ${LOG_SECRETS[@]+"${LOG_SECRETS[@]}"})" \
-    node --input-type=module -e '
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
-const { redact } = await import(pathToFileURL(process.env.REDACT_LIB).href);
-// Longest first, so a value that holds another goes whole.
-const known = [...new Set(process.env.REDACT_SECRETS.split("\n"))].filter((s) => s.length >= 4).sort((a, b) => b.length - a.length);
-process.stdout.write(redact(readFileSync(0, "utf8"), known));
-'
+  REDACT_SECRETS="$(printf '%s\n' "${link##*#}" ${LOG_SECRETS[@]+"${LOG_SECRETS[@]}"})" node "$REDACTION"
 }
 
 # ---------------------------------------------------------------------------

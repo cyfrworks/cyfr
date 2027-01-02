@@ -150,19 +150,7 @@ DIR_PID="" DIR_PORT="" GATEWAY="" HOUSES="" STREET="" RELAY="" SETUP_TOKEN=""
 PORTS=anew
 
 redact_text() {
-  python3 -I -c '
-import re, sys
-text = sys.stdin.buffer.read().decode("utf-8", "replace")
-text = re.sub(r"/setup#[0-9a-f]{64}", "/setup#<redacted>", text)
-text = re.sub(r"cyfr://\S+", "cyfr://<redacted>", text)
-text = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", r"\1 <redacted>", text)
-text = re.sub(r"((?:__Host-)?cyfr_session=)[^;\s\"\x27&,}]+", r"\1<redacted>", text)
-for secret in sys.argv[1:]:
-    if secret:
-        text = text.replace(secret, "<redacted>")
-lines = [line for line in text.splitlines(True) if not any(ch in line for ch in "█▀▄")]
-sys.stdout.write("".join(lines))
-' "${TOKEN:-}" "${BOB:-}" "${SETUP_TOKEN:-}"
+  REDACT_SECRETS="$(printf '%s\n' "${TOKEN:-}" "${BOB:-}" "${SETUP_TOKEN:-}")" node "$ROOT/tests/browser/redact.mjs"
 }
 
 step() { echo; echo "==> $*"; }

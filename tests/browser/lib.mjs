@@ -648,17 +648,29 @@ export async function ask(request, { outDir, timeoutMs = 120_000, secret = false
 // The marker a known secret, and a secret-named value, is replaced by.
 export const MARKER = "[secret]";
 
-const SECRET_KEYS = ["session", "token", "proof"];
+const SECRET_KEYS = ["session", "token", "proof", "cookie", "setup_token"];
 const KEYED = new RegExp(`((?:\\\\)?"(?:${SECRET_KEYS.join("|")})(?:\\\\)?"\\s*:\\s*(?:\\\\)?")(?:[^"\\\\]|\\\\(?!"))*`, "g");
+// What hides itself wherever it stands, each with how much of it is printed: what
+// is behind the # of a link that opens something, a private link, a cookie's
+// line, and the cookie of a session.
+const SHAPES = [
+  [/(\/(?:setup|invite|open|device)#)[^\s"'\\]+/g, `$1${MARKER}`],
+  [/(cyfr:\/\/)[^\s"'\\]+/g, `$1${MARKER}`],
+  [/^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$/gim, `$1 ${MARKER}`],
+  [/((?:__Host-)?cyfr_session=)[^;\s"'\\&,}]+/g, `$1${MARKER}`],
+];
+// A terminal's code to scan is a link that no pattern of letters finds: its
+// lines go whole.
+const QR = /^.*[█▀▄].*(?:\n|$)/gm;
 // The shortest part of a known value, at the text's end, that is replaced.
 const TAIL = 4;
 
 // `text` as a proof may write it, in a record, a log line or a failed run's
 // output. Every value of `secrets` is replaced by MARKER, and so is its first
 // four or more characters where the text ends with them (a line cut short may
-// end inside one). So is the value of a `session`, `token` or `proof` key,
+// end inside one). So is the value of a key that names one (SECRET_KEYS),
 // quoted plainly or escaped inside JSON, to its closing quote or the text's
-// end, and a bearer's credential. A value before an escaped quote leaves the
+// end, a bearer's credential, and what SHAPES and QR find. A value before an escaped quote leaves the
 // escape, so JSON text stays JSON. Applied again, it changes nothing.
 export function redact(text, secrets = []) {
   let out = String(text);
@@ -672,7 +684,9 @@ export function redact(text, secrets = []) {
       }
     }
   }
+  for (const [shape, printed] of SHAPES) out = out.replace(shape, printed);
   return out
+    .replace(QR, "")
     .replace(KEYED, `$1${MARKER}`)
     .replace(/(Bearer\s+)(?!\[secret\])[^\s"'\\]+/gi, `$1${MARKER}`);
 }

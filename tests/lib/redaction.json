@@ -1,0 +1,13 @@
+{
+  "comment": "What the proofs take out of a text before they print it: each text, the values known to be secret, and what is printed. tests/browser/lib.mjs's redact and tests/imagesuite.py's redact_diagnostics are held to it.",
+  "cases": [
+    {"why": "a value that is known", "text": "at a-known-value, and again a-known-value", "secrets": ["a-known-value"], "printed": "at [secret], and again [secret]"},
+    {"why": "a bearer's credential", "text": "Authorization: Bearer abc.def", "secrets": [], "printed": "Authorization: Bearer [secret]"},
+    {"why": "a member that holds one", "text": "{\"token\":\"abc\",\"session\": \"abc\",\"proof\":\"abc\",\"cookie\":\"abc\",\"setup_token\":\"abc\",\"kept\":\"abc\"}", "secrets": [], "printed": "{\"token\":\"[secret]\",\"session\": \"[secret]\",\"proof\":\"[secret]\",\"cookie\":\"[secret]\",\"setup_token\":\"[secret]\",\"kept\":\"abc\"}"},
+    {"why": "what stands behind a link's #", "text": "open http://localhost:4000/setup#0123abcd, https://a.example/invite#xyz or \"https://cyfr.run/open#cyfr://link/1\"", "secrets": [], "printed": "open http://localhost:4000/setup#[secret] https://a.example/invite#[secret] or \"https://cyfr.run/open#[secret]\""},
+    {"why": "a private link", "text": "{\"link\":\"cyfr://link/1/4000/tcabc\"} and cyfr://link/2", "secrets": [], "printed": "{\"link\":\"cyfr://[secret]\"} and cyfr://[secret]"},
+    {"why": "a cookie's line", "text": "HTTP/1.1 200 OK\nSet-Cookie: a=b; Path=/\n  cookie: a=b; c=d\nbody", "secrets": [], "printed": "HTTP/1.1 200 OK\nSet-Cookie: [secret]\n  cookie: [secret]\nbody"},
+    {"why": "a session's cookie anywhere", "text": "curl -b '__Host-cyfr_session=abc; x=1' -b cyfr_session=def", "secrets": [], "printed": "curl -b '__Host-cyfr_session=[secret]; x=1' -b cyfr_session=[secret]"},
+    {"why": "a code to scan, which is a link", "text": "scan this:\n█▀▀▄ ▄█\n▀▀ █ ▄▄\nor type it", "secrets": [], "printed": "scan this:\nor type it"}
+  ]
+}

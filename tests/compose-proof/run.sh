@@ -308,23 +308,9 @@ cli_pid() {
   cat "$WORK/$1.pid"
 }
 
-# Redacts setup links, cyfr:// links, cookies, session tokens and QR blocks
-# before printing diagnostic logs or failure messages. Uses `-c` so stdin
-# stays attached to the caller's pipe.
+# The proofs' one redaction, over what is printed of a log or a failure.
 redact_text() {
-  python3 -I -c '
-import re, sys
-text = sys.stdin.buffer.read().decode("utf-8", "replace")
-text = re.sub(r"/setup#[0-9a-f]{64}", "/setup#<redacted>", text)
-text = re.sub(r"cyfr://\S+", "cyfr://<redacted>", text)
-text = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", r"\1 <redacted>", text)
-text = re.sub(r"((?:__Host-)?cyfr_session=)[^;\s\"\x27&,}]+", r"\1<redacted>", text)
-for secret in sys.argv[1:]:
-    if secret:
-        text = text.replace(secret, "<redacted>")
-lines = [line for line in text.splitlines(True) if not any(ch in line for ch in "█▀▄")]
-sys.stdout.write("".join(lines))
-' "${PERSON_COOKIE:-}" "${BROWSER_COOKIE:-}" "${SETUP_TOKEN:-}"
+  REDACT_SECRETS="$(printf '%s\n' "${PERSON_COOKIE:-}" "${BROWSER_COOKIE:-}" "${SETUP_TOKEN:-}")" node "$ROOT/tests/browser/redact.mjs"
 }
 
 redact_log() {

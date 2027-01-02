@@ -210,7 +210,11 @@ test("an idle askHome reset leaves its completed answer intact", { timeout: 10_0
 test("a known secret, a named one and a bearer's are masked, and JSON stays JSON", () => {
   const secret = "a-session-of-somebodys";
   assert.equal(redact(`at ${secret}, cut short at ${secret.slice(0, 9)}`, [secret]), `at ${MARKER}, cut short at ${MARKER}`);
-  assert.equal(redact("Authorization: Bearer abc.def"), `Authorization: Bearer ${MARKER}`);
+  const { cases } = JSON.parse(readFileSync(new URL("../lib/redaction.json", import.meta.url), "utf8"));
+  for (const { why, text, secrets, printed } of cases) {
+    assert.equal(redact(text, secrets), printed, why);
+    assert.equal(redact(printed, secrets), printed, `${why}, again`);
+  }
   const said = redact(JSON.stringify({ token: "abc", kept: "abc", inner: JSON.stringify({ session: "abc", kept: "abc" }) }));
   const { token, kept, inner } = JSON.parse(said);
   assert.deepEqual([token, kept, JSON.parse(inner)], [MARKER, "abc", { session: MARKER, kept: "abc" }]);

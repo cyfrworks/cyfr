@@ -565,18 +565,23 @@ def no_kills(events):
     return events["oom"] == 0 and events["oom_kill"] == 0
 
 
+MARKER = "[secret]"
+
+
 def redact_diagnostics(text, masked=()):
-    """Redacts registered values and setup-token/cookie patterns from diagnostic output."""
+    """What tests/browser/lib.mjs's `redact` prints of a text, where no suite has Node: both are held to
+    tests/lib/redaction.json."""
     out = str(text)
-    out = re.sub(r"/setup#[0-9a-f]{64}", "/setup#<REDACTED>", out)
-    out = re.sub(r"cyfr://\S+", "cyfr://<REDACTED>", out)
-    out = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", r"\1 <REDACTED>", out)
-    out = re.sub(r"((?:__Host-)?cyfr_session=)[^;\s\"'&,}]+", r"\1<REDACTED>", out)
-    out = re.sub(r'("(?:cookie|setup_token|token)"\s*:\s*")[^"]+(")', r"\1<REDACTED>\2", out)
     for item in masked:
         if item:
-            out = out.replace(item, "<REDACTED>")
-    return out
+            out = out.replace(item, MARKER)
+    out = re.sub(r"(/(?:setup|invite|open|device)#)[^\s\"'\\]+", rf"\1{MARKER}", out)
+    out = re.sub(r"(cyfr://)[^\s\"'\\]+", rf"\1{MARKER}", out)
+    out = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", rf"\1 {MARKER}", out)
+    out = re.sub(r"((?:__Host-)?cyfr_session=)[^;\s\"'\\&,}]+", rf"\1{MARKER}", out)
+    out = re.sub(r"(?m)^.*[█▀▄].*(?:\n|$)", "", out)
+    out = re.sub(r'((?:\\)?"(?:session|token|proof|cookie|setup_token)(?:\\)?"\s*:\s*(?:\\)?")(?:[^"\\]|\\(?!"))*', rf"\1{MARKER}", out)
+    return re.sub(r"(?i)(Bearer\s+)(?!\[secret\])[^\s\"'\\]+", rf"\1{MARKER}", out)
 
 
 class Stack:
