@@ -18,6 +18,7 @@ import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
 import { isByLink } from "../../shared/src/address.ts";
 import { misdirected } from "../../shared/src/destinations.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
+import { serviceOf } from "../../shared/src/services.ts";
 import { type Choice, type Names, type Sits, account as accountSaid, apart, called as calledHere, lendable, quoted, sharedThreads } from "../../shared/src/names.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
@@ -297,8 +298,15 @@ export class Forms extends FormDialog {
     this.end();
   }
 
-  /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. With `entry`, for what that credential of theirs holds instead: it stays the one it is for whatever names it. Whoever opens it, the application is down before it is drawn. */
-  async secret(called?: AbortSignal, entry?: string): Promise<Filled> {
+  /**
+   * Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. With `entry`,
+   * for what that credential of theirs holds instead: it stays the one it is for whatever names it. With `service`, for a
+   * key of the service that is known by that name (`services.ts`): what it is called and where it goes stand filled in by
+   * what is known of it here, its person changes either as any other, and only the key is left to paste. Whoever opens it,
+   * the application is down before it is drawn.
+   */
+  async secret(called?: AbortSignal, { entry, service }: { entry?: string; service?: string } = {}): Promise<Filled> {
+    const known = serviceOf(service);
     let held: Held | undefined;
     if (entry !== undefined) {
       const before = this.open;
@@ -494,6 +502,12 @@ export class Forms extends FormDialog {
     );
     asks();
     if (held) opens(held);
+    if (known) {
+      [name.value, hosts.value] = [known.title, known.host];
+      offer();
+      // What is typed for the system's own window fills in nothing here.
+      if (!this.guard.lent) secret.focus({ preventScroll: true });
+    }
     return filled;
   }
 
@@ -648,7 +662,7 @@ export class Forms extends FormDialog {
       // One whose answer was lost may be done. It is not asked for twice: its person starts another. A pairing takes the place of the one that waits, and a token is one more, beside one that nobody holds.
       const isLost = outcome.refusal.class === "uncertain" || outcome.refusal.reason === DONE_BEFORE;
       const first = isLost && asked?.op === "channel.create" ? [el("p", {}, `${asked.args.label} may already be under Settings → Chats, with a token nobody saw. If it is, disconnect it there before you start again.`)] : [];
-      const anew = { "channel.create": () => void this.pair(), "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? undefined : String(asked?.args.entry)) }[asked?.op ?? ""];
+      const anew = { "channel.create": () => void this.pair(), "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? {} : { entry: String(asked?.args.entry) }) }[asked?.op ?? ""];
       const [title, what, again] = (outcome.refusal.reason === SHOWN_NO_MORE && TAKEN_AWAY[asked?.op ?? ""]) || [];
       if (title) return void this.ask(title(quoted(String(asked?.args.label))), `${outcome.refusal.message} ${what}`, [], undefined, { next: again && anew ? [again, anew] : undefined });
       // What became of it elsewhere is said as it is, and nothing beside it says that it was not done.

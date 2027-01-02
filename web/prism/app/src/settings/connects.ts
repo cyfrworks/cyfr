@@ -12,13 +12,14 @@ import type { Brain } from "../gen/crew.ts";
 import type { Program } from "../gen/program.ts";
 import type { Offered } from "../gen/share.ts";
 import { type Keyed, astray, goesThere, keyedAs, keysOf, usedBy } from "../keyed.ts";
-import { type Service, SERVICES, addable, isAquas, need, titleOf } from "../known.ts";
+import { addable, isAquas, need, titleOf } from "../known.ts";
 import { type Ground, type Page, fills, inRow, isAt, metadata, onceFree, pill, row, turns } from "../parts.ts";
 import { setups } from "../setup.ts";
 import { type Act, type AquaStands, aquaStands, isSet as isSetBy, mayAnswer } from "../standing.ts";
 import { away, stand } from "../standing-view.ts";
 import { standingsOf } from "../standings.ts";
 import { quoted } from "../../../shared/src/names.ts";
+import { type Service, SERVICES } from "../../../shared/src/services.ts";
 import { KNOWN, knownOf } from "../../../shared/src/setups.ts";
 import { madeAqua, uses } from "./aqua.ts";
 import type { Offer, Offering } from "./chooser.ts";
@@ -65,13 +66,19 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
 
   /** Where a key is added: in its row while the page leads, and on the page of the credentials once somebody is in the crew. */
   const toKeys = () => {
+    if (isLeading && rowsOf.hidden) opens.click();
     const to = isLeading ? services.querySelector("button") : toCredentials;
     to?.scrollIntoView?.({ block: "nearest" });
     focuses(to);
   };
-  /** In its row while the page leads, or at what there is to do by now: asking the Aqua once it may answer, or adding to the crew. */
-  const at = (title: string): HTMLElement | undefined => (isLeading ? inRow(rowsOf, title) : undefined) ?? (asks.hidden || asks.disabled ? (adds.querySelector<HTMLElement>("summary") ?? undefined) : asks);
-  const window = setups(ground, page, { changed: () => (changed(), reads()), keys: toKeys, at });
+  /** In its row while the page leads, or in the second step once the first is folded, or at what there is to do by now: asking the Aqua once it may answer, or adding to the crew. */
+  const at = (title: string): HTMLElement | undefined => (isLeading ? (rowsOf.hidden ? nameOf() : inRow(rowsOf, title)) : undefined) ?? (asks.hidden || asks.disabled ? (adds.querySelector<HTMLElement>("summary") ?? undefined) : asks);
+  /** Something was connected here, or may have been: the first step is folded again once it is, whatever its person had open of it. */
+  const connects = () => {
+    isOpened = false;
+    return reads();
+  };
+  const window = setups(ground, page, { changed: () => (changed(), connects()), keys: toKeys, at });
   // What one press added, and its person signed for.
   page.added = async (name) => {
     await reads();
@@ -91,6 +98,8 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
         return ground.go({ page: "thread" });
     }
   };
+  /** Asks for a key of `service` in the kernel's form, which knows by its name what to fill in. */
+  const addsKey = ({ name, title }: Service) => button("Add key", () => fills(page, () => kernel.keyOf(name), () => connects()), { "aria-label": `Add a key for ${title}` });
   let draws: (() => void)[] = [];
   /** What the rows are of. */
   let drawn = "";
@@ -129,7 +138,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
     );
     services.replaceChildren(...SERVICES.map((service) => {
       const { title, host } = service;
-      const adds = button("Add key", () => fills(page, () => kernel.form("secret_form"), () => reads()), { "aria-label": `Add a key for ${title}` });
+      const adds = addsKey(service);
       const isThere = has.own.has(service) || has.lent.has(service);
       const made = row(`${title} key`, metadata(isThere && pill(has.own.has(service) ? "Key added" : "Shared with you", "good"), `An API key for the host ${host}`), !isThere && adds);
       const says = isThere ? undefined : instead.get(service);
@@ -177,7 +186,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
       if (!service) return;
       const isThere = has.own.has(service) || has.lent.has(service);
       state.replaceChildren(pill(!isThere ? "No key" : has.own.has(service) ? "Key added" : "Shared with you", isThere ? "good" : "warn"));
-      next.replaceChildren(...(isThere ? [] : [button("Add key", () => fills(page, () => kernel.form("secret_form"), () => reads()), { "aria-label": `Add a key for ${service.title}` })]));
+      next.replaceChildren(...(isThere ? [] : [addsKey(service)]));
     };
     members.push(draws);
     draws();
@@ -188,9 +197,9 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
 
   // ── the two of them ────────────────────────────────────────
 
-  const step = (nth: number, title: string, about: string, ...parts: HTMLElement[]) => {
+  const step = (nth: number, title: string, about: string, part?: HTMLElement, opens?: HTMLElement) => {
     const mark = el("span", { class: "step-mark", "aria-hidden": "true" }, String(nth));
-    const body = el("div", { class: "step-body" }, el("div", { class: "step-head" }, el("h2", {}, title), el("span", { class: "quiet" }, about)), ...parts);
+    const body = el("div", { class: "step-body" }, el("div", { class: "step-head" }, el("h2", {}, title), el("span", { class: "quiet" }, about), opens ?? false), part ?? false);
     const element = el("li", { class: "step" }, mark, body);
     return { element, body, draws(is: "done" | "now" | "later") {
       element.setAttribute("data-stands", is);
@@ -200,7 +209,25 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
   /** What somebody who was given a key does with it in one press, while nobody is in their crew. */
   const shared = el("div", { class: "rows" });
   const rowsOf = el("div", { class: "connects" }, shared, there, services);
-  const first = step(1, "Connect a program or a key", "One is enough.", rowsOf);
+  /** Whether the first step stands open once it is done: its person opened it, or came for a key. */
+  let isOpened = to === "keys";
+  /** Whether something is connected, once that is known. */
+  let isDone: boolean | undefined;
+  const opens = button("Show", () => {
+    isOpened = !isOpened;
+    folds();
+  }, { class: "link", hidden: "" });
+  /** The first step is its one ticked line once something is connected, so that what is left stands in view, and all of it again by a press. */
+  const folds = () => {
+    rowsOf.hidden = isDone === true && !isOpened;
+    opens.hidden = isDone !== true;
+    opens.textContent = rowsOf.hidden ? "Show" : "Hide";
+    opens.setAttribute("aria-expanded", String(!rowsOf.hidden));
+    opens.setAttribute("aria-label", rowsOf.hidden ? "Show what you can connect" : "Hide what you can connect");
+  };
+  /** The first field of what adds to the crew. */
+  const nameOf = () => adds.querySelector<HTMLElement>("input") ?? undefined;
+  const first = step(1, "Connect a program or a key", "One is enough.", rowsOf, opens);
   const second = step(2, "Add your first crew member", "The first one is your Aqua. You can add others later.");
   const steps = el("ol", { class: "steps", hidden: "" }, first.element, second.element);
   const nowhere = away(ground, standings, () => standings.again(ordered()));
@@ -236,6 +263,13 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
     if (isSet === undefined) return;
     offers.tells();
     const isAny = connected().length > 0;
+    const isFolding = isDone !== isAny && isAny;
+    // Nobody who is at something of the first step has it go from under them: it stays open for them.
+    if (isFolding && isAt(rowsOf)) isOpened = true;
+    isDone = isAny;
+    folds();
+    /** Whether the step was folded just now with the keyboard nowhere: its person is at what is left then. */
+    const isLeft = isFolding && rowsOf.hidden && [null, document.body].includes(document.activeElement as HTMLElement | null);
     first.draws(isAny ? "done" : "now");
     second.draws(isAny ? "now" : "later");
     if (isLeading === undefined) places(isSet);
@@ -250,13 +284,13 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
       const isSet = isSetBy(stands().is);
       if (isSet !== undefined && isLeading === isSet) places(isSet);
     });
-    // Whoever came to set their Aqua up, and has something connected, is at what is left to do: the second step, with the keyboard in its form. Nobody who is at something of the page by then is taken from it.
-    if (toCrew && isSet === false && isAny) {
-      toCrew = false;
-      if (!isAt(leads) && !isAt(adds)) {
-        second.element.scrollIntoView?.({ block: "center" });
-        focuses(adds.querySelector<HTMLElement>("input"), { preventScroll: true });
-      }
+    // Whoever came to set their Aqua up, and has something connected, is at what is left to do: the second step, with the keyboard in its form. So is whoever has just connected something, or finds it connected with the keyboard nowhere. Nobody who is at something else by then is taken from it.
+    const isCome = toCrew && isAny && !isAt(leads) && !isAt(adds);
+    if (isAny) toCrew = false;
+    if (isSet === false && (isCome || isLeft)) {
+      // Folded, the first step's line stays in sight above it.
+      second.element.scrollIntoView?.({ block: isCome ? "center" : "nearest" });
+      focuses(nameOf(), { preventScroll: true });
     }
     if (isSet) toCrew = false;
   }

@@ -223,6 +223,8 @@ If it says **Waiting to be let in**, that CYFR knows you, but not this computer 
 
 The name of your CYFR is at the top left. Press it to go to another of your CYFRs, or to add one.
 
+**On a Mac** the computer asks for your passkey itself, to sign in and to confirm, and your browser opens only if the Mac does not have it or you press **Use your browser instead**.
+
 **On Linux** the app needs your desktop's keyring to sign you in, and polkit, which lets the system ask for your password, to approve a change. If one is missing the app says so, and you can use your browser instead.
 
 ### Update it

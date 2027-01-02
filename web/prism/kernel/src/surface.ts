@@ -382,7 +382,7 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
     return forms;
   }
 
-  function shownForm(mine: Presented, forms: Forms, { form, entry, done }: Extract<HostPage, { page: "form" }>): void {
+  function shownForm(mine: Presented, forms: Forms, { form, entry, service, done }: Extract<HostPage, { page: "form" }>): void {
     if (done) {
       const { op, args, title, ...came } = done;
       forms.done({ op, args, idem: "" }, came, title);
@@ -392,7 +392,7 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
     }
     void forms.ask(READING[form], "", [goesOn("Reading…")], undefined, { closes: "Cancel" });
     const reading = forms.open;
-    const opened = { secret: () => forms.secret(undefined, entry), pair: () => forms.pair(), share: () => forms.share(), security: () => showOwn(forms, () => forms.open === reading) }[form]();
+    const opened = { secret: () => forms.secret(undefined, { ...(entry !== undefined && { entry }), ...(service !== undefined && { service }) }), pair: () => forms.pair(), share: () => forms.share(), security: () => showOwn(forms, () => forms.open === reading) }[form]();
     void opened.then(() => {
       // It opened nothing, since not all of what it asks from was there to be read.
       if (mine === now && reading !== undefined && forms.open === reading) void forms.ask(READING[form], "Couldn’t read this CYFR. Close this and try again.", []);

@@ -39,8 +39,8 @@ export class StubPrograms {
   readonly #opens: Opens;
   /** Whether a session is over, by its name. */
   readonly #isOver: (session: string) => boolean;
-  /** How long an installer takes, and a program that is asked. */
-  installs = 600;
+  /** How long an installer takes, or what it goes on until, and how long a program that is asked. */
+  installs: number | Promise<void> = 600;
   asks = 120;
   /** Nothing that runs programs is there. */
   away = false;
@@ -116,7 +116,7 @@ export class StubPrograms {
         // What is open at its terminal goes on.
         if (one.program.sessions.some(({ session }: Json) => !this.#isOver(session))) return { refusal: { class: "conflict", reason: "program_in_use", message: "Its terminal is open. End it first.", stage: "handler" } };
         one.isInstalling = true;
-        await waits(this.installs);
+        await (typeof this.installs === "number" ? waits(this.installs) : this.installs);
         one.isInstalling = false;
         if (this.away) return nowhere;
         if (this.fails !== undefined) {

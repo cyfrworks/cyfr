@@ -308,7 +308,10 @@ fn page_of(json: &Json) -> Page {
         "form" => Page::Form(Box::new(form::Shown {
             form: form_of(&json["form"]),
             accounts: string(&json["accounts"]),
-            entry: json.get("entry").map(spelled),
+            of: json
+                .get("entry")
+                .map(|it| form::Of::Entry(spelled(it)))
+                .or_else(|| json.get("service").map(|it| form::Of::Service(form::Service::named(it.as_str().unwrap()).unwrap()))),
             done: json.get("done").map(|it| Done {
                 op: string(&it["op"]),
                 args: raw(&it["args"]),
