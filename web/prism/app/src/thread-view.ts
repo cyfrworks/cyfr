@@ -19,7 +19,7 @@ import { aquaFace, peek } from "../../shared/src/aqua.ts";
 import { bubbles, symbol } from "./icons.ts";
 import { isTab } from "../../shared/src/keys.ts";
 import { apart, givenAt, quoted } from "../../shared/src/names.ts";
-import { type Asked, type Desk, type Draft, Drafts, type Going, type Unsent } from "./drafts.ts";
+import { type Asked, type Desk, type Draft, Drafts, type Going, UNSENT_GOES, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Offered } from "./gen/share.ts";
 import type { Attached, Author, PlacedTile, Unanswered } from "./gen/thread.ts";
@@ -1389,7 +1389,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   people.says(heading, head);
   crewSays(heading, head);
   const presence = el("div", { class: "seated", hidden: "" });
-  const tools = ofDay() !== undefined || named === undefined ? undefined : manage(ground, kept, named, presence, live);
+  const tools = ofDay() !== undefined || named === undefined ? undefined : manage(ground, kept, named, presence, live, () => desk.held().length > 0);
   const element = el(
     "section",
     { class: "thread" },
@@ -1517,8 +1517,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 const isOfTwo = (is: Stands): boolean => is.with !== undefined || is.kind === "pair";
 const AWAY = new Refused({ class: "unavailable", reason: "out_of_reach", message: "This CYFR is out of reach.", stage: "surface" });
 
-/** How a thread is kept: its name, whether it is put away, and who sits in it. */
-function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElement, live: boolean) {
+/** How a thread is kept: its name, whether it is put away, and who sits in it. `isHeld` says whether something lies there that its person wrote and did not send. */
+function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElement, live: boolean, isHeld: () => boolean) {
   const { kernel, people } = ground;
   const shared = isShared(thread);
   const trouble = el("p", { class: "trouble", role: "alert" });
@@ -1563,7 +1563,9 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
         const leaves = () => does(() => kernel.call("shared_thread.remove", { thread, person }), () => (isMe ? kept.changed({ gone: true }) : (read(), kept.changed({}))));
         const who = el("span", {});
         people.says(who, () => void (who.textContent = people.name(person)));
-        return row(who, "", !isPair() && sure(isMe ? "Leave" : "Remove", leaves));
+        // Whoever leaves has what they wrote here and did not send go with their seat, and is told so before the second press.
+        const lost = async () => ({ label: "Leave", seen: undefined, ...(isHeld() && { comes: UNSENT_GOES }) });
+        return row(who, "", !isPair() && (isMe ? sure("Leave", leaves, { look: lost }) : sure("Remove", leaves)));
       }),
     );
   }

@@ -5244,7 +5244,14 @@ test("a thread is said in, its tiles read and answered where they were put, its 
   (manage.tagged("input")[0] as Page).value = "New plans";
   manage.button("Rename").click();
   await settle();
-  await twice(manage, "Leave");
+  // What was written here and not sent goes with the seat, and the first press says so. Removing somebody else loses nothing of one's own.
+  manage.button("Remove").click();
+  await settle();
+  assert.equal(manage.classed("asks")[0]?.textContent, "Remove: press again");
+  manage.button("Leave").click();
+  await settle();
+  assert.equal(manage.classed("asks")[0]?.textContent, "Leave: press againLeaving discards what you haven’t sent in this thread. Copy it first.");
+  manage.button("Leave: press again").click();
   await settle();
   assert.deepEqual([kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, person: ME }], [{ title: "New plans" }, { gone: true }]]);
   view.end?.();
@@ -5866,6 +5873,7 @@ test("what can be done with who sits in a thread is as it is known to be by now:
   chosen.value = EVE;
   chosen.dispatch("change");
   group.manage.button("Leave").click();
+  await settle();
   for (let times = 0; times < 2; times++) group.view.stands({ kind: "group", title: "Plans", others: [OTHER_PERSON], seated: 2 } as Json);
   assert.deepEqual([group.has(), chosen.value], [["Leave: press again", "Remove", "Add someone"], EVE]);
   group.manage.button("Leave: press again").click();
