@@ -572,6 +572,8 @@ await proof(async (keep) => {
   await page.call(APP, sends);
   await until("the limit that was typed", () => caps().length === 1);
   assert.deepEqual(caps(), [{ athanor_bytes: 1_500_000_001, seats_per_thread: 20 }]);
+  // This home answers nothing to it, so the form stands filled in: its person lets go of it before they go elsewhere.
+  await page.call(APP, () => [...document.querySelectorAll(".form[open] .form-actions button")].find((made) => made.textContent === "Cancel").click());
   step("a limit that a browser cannot read as a number is not taken away, and one that is typed is sent to the byte");
 
   // ── how one person's Prism looks ───────────────────────
@@ -806,6 +808,10 @@ await proof(async (keep) => {
     await press("Open it again", ".sheet > .handed button");
     await page.waitFor(APP, "the form as it was sent", connecting, "true taken https://mcp.example/mcp");
     await page.waitFor(APP, "that the page says it no more", () => !document.querySelector(".sheet > .handed:not([hidden])"));
+    // What was sent stands in the form as what its person filled in: leaving the page says so at the first press, and they let go of it.
+    await page.call(APP, () => document.querySelector(".thread-link").click());
+    await page.waitFor(APP, "what is said of the form that is filled in", () => [...document.querySelectorAll(".notes .trouble")].some((made) => made.textContent === "Connect this server is filled in and not sent. Press again to discard it."));
+    await page.call(APP, () => [...document.querySelectorAll("details")].find((made) => made.querySelector("summary")?.textContent === "Connect this server").querySelectorAll(".form-actions button")[0].click());
   }
   await page.resize(1280, 860);
   await today_();

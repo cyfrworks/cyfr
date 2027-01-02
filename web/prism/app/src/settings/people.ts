@@ -148,7 +148,8 @@ function everyone(ground: Ground, page: Page, me: Me, again: () => Promise<void>
       here = names;
       const { person, account, revision, admitted, administrator, state, bytes: kept, erasable, erasable_at } = member;
       const ends = admitted ? [page.act(administrator ? "door.demote" : "door.promote", { account }, again), page.act("door.deny", { account }, () => tells(account, wasRemoved), undefined, person === me.person ? REMOVES_YOU : state === "erased" ? REMOVES_NOTHING : undefined)] : [];
-      const keeps = el("span", { class: "quiet", hidden: "" }, "A CYFR keeps at least one administrator.");
+      // In a `div`: a screen reader on Linux is told nothing of a `span` in a row (`test/untold.mjs`).
+      const keeps = el("div", { class: "quiet", hidden: "" }, "A CYFR keeps at least one administrator.");
       const made = row(
         names.shows(account),
         el("div", { class: "setting-meta" }, administrator && pill("Administrator"), ...stands(member), state !== "erased" && `${bytes(kept)} used${erasable_at === undefined ? "" : ` · Can be erased from ${when(erasable_at)}`}`),
