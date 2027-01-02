@@ -427,11 +427,18 @@ fn a_first_admission_is_of_one_device_and_one_person() {
         let (name, message) = (&case["name"], value(&case["message"]));
         let why: Json = match text(&case["by"]) {
             "glass" => {
-                let Ok(FromHome::LetInRequest(other)) = FromHome::read(&message) else {
-                    panic!("{name}");
-                };
-                assert_eq!(case["step"], 5);
-                is_its(&other, &hello, &lets, &at)
+                match FromHome::read(&message) {
+                    Ok(FromHome::LetInRequest(other)) => {
+                        assert_eq!(case["step"], 5);
+                        is_its(&other, &hello, &lets, &at)
+                    }
+                    // Before its person's answer, and before anybody has said who they are.
+                    Ok(FromHome::Admitted { .. }) => {
+                        assert!(integer(&case["step"]) < 6, "{name}");
+                        "unknown_person".into()
+                    }
+                    other => panic!("{name}: {other:?}"),
+                }
             }
             _ => match FromDevice::read(&message) {
                 Ok(FromDevice::LetInAnswer(other)) => {
