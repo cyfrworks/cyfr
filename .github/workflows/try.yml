@@ -5,22 +5,8 @@ concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
 env: { RUN: "53298083887" }
 jobs:
-  probe:
-    strategy: { fail-fast: false, matrix: { on: [windows-11-arm, windows-2025] } }
-    runs-on: ${{ matrix.on }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: |
-          (cd unread && cargo build --release 2>&1 | grep -E '^error|Finished' -A12 | sed 's/^/== b: /')
-          dotnet build raw --configuration Release --output rawout --nologo | grep -E 'error|Elapsed' | sed 's/^/== b: /'
-          dotnet build tests/prism-app-proof/hand --configuration Release --output handout --nologo | grep -E 'error|Elapsed' | sed 's/^/== b: /'
-          (unread/target/release/prism &) ; sleep 8
-          timeout 60 rawout/raw.exe prism 2>&1 | tr -d '\r'
-          echo "== by the hand:"; echo '["shows","prism"]' | timeout 60 handout/hand.exe | tr -d '\r' | sed 's/^/== /'
-          taskkill //f //im prism.exe || true
   proof:
-    strategy: { fail-fast: false, matrix: { architecture: [arm64, x64] } }
+    strategy: { fail-fast: false, matrix: { architecture: [arm64, x64], nth: [1, 2] } }
     runs-on: windows-11-arm
     timeout-minutes: 30
     steps:
@@ -36,7 +22,6 @@ jobs:
       - run: |
           npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
           tests/prism-app-proof/machine/emulator.sh
-          dotnet build raw --configuration Release --output rawout --nologo | grep -E 'error|Elapsed' | sed 's/^/== b: /'
       - env: { PROOF_MACHINE: homes/machine }
         run: |
           set +e; set +o pipefail
@@ -44,4 +29,4 @@ jobs:
           tr -d '\r' <out | sed 's/^/== /'; echo "== ended with $c"; exit $c
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: "pictures-${{ matrix.architecture }}", path: pictures, retention-days: 1 }
+        with: { name: "pictures-${{ matrix.architecture }}-${{ matrix.nth }}", path: pictures, retention-days: 1 }
