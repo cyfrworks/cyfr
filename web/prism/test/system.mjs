@@ -765,16 +765,16 @@ async function run(keep, pictures) {
     await picture(`sign-in-${signIn.step}${signIn.passkey ? "-here" : ""}${signIn.instead ? "-instead" : ""}${signIn.offered ? "-offered" : ""}${signIn.left ? `-${signIn.left}` : ""}${signIn.held_up ? "-held-up" : ""}${signIn.why ? `-${signIn.why}` : ""}`);
     if (signIn.step === "passkey") await saidAbove(token);
     // Whoever has a key here that does not open has everything removed there, and may think better of it.
-    if (signIn.why === "key_unopened") {
+    if (signIn.why === "key_unopened" || signIn.why === "unread") {
       await press("Remove everything from this computer");
       await ready();
       await press("Keep");
       await ready();
     }
-    // Return begins a sign-in, and does not call one off that is under way.
+    // Return begins a sign-in, and does not call one off that is under way. Where what is kept can't be read it begins none: the key that leads on there removes it, and is pressed by nobody who only meant to go on.
     const before = (await asked()).length;
     await page.type("\n");
-    assert.deepEqual((await asked()).slice(before).map(([, { submit }]) => submit.act), ["start", "failed"].includes(signIn.step) ? [{ start: {} }] : [], signIn.step);
+    assert.deepEqual((await asked()).slice(before).map(([, { submit }]) => submit.act), signIn.step === "start" || (signIn.step === "failed" && signIn.why !== "unread") ? [{ start: {} }] : [], signIn.step);
     if (signIn.step === "failed") await says({ t: "say", token, refusal: { class: "unavailable", reason: "busy", message: "Not now.", stage: "surface" } });
     // So it is in the app's smallest window, and with large letters, where the window has half its width and height for them: the page begins at its top then, and scrolls.
     for (const [look, size, scale] of [["small", { width: 400, height: WINDOW.height }, 2], ["large", { width: WINDOW.width / 2, height: WINDOW.height / 2 }, 4]]) {

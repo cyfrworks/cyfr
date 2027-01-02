@@ -608,14 +608,17 @@ test("where this computer's key does not open, or what is kept can't be read, ev
     const { page, taken } = vectors.pages.find(({ page }: Json) => page.why === why);
     const token = shows({ t: "page", page }, null);
     const all = "Remove everything from this computer";
-    assert.deepEqual(labels(), ["Try again", all]);
+    // A key that does not open may open at the next try, and that is the page's key. What can't be read is what an older release kept, after an update: trying again does not help there, so the key that leads on is the one that removes it, and the page says what comes after.
+    const keys = why === "unread" ? [all, "Try again"] : ["Try again", all];
+    assert.deepEqual(labels(), keys);
     const reads = form().textContent;
+    if (why === "unread") assert.equal(reads, `What this app kept here can’t be readRemove everything, then sign in again. Nothing in your CYFRs changes, and each asks for your passkey once.${all}Try again`);
     button(all).click();
     assert.match(form().textContent, /^Remove everything from this computer\?This app removes its key and its CYFRs, those of other accounts too\. Nothing in the CYFRs changes\./);
     // What was kept is there still, and goes once its person says so again: the page stands where they keep it.
     button("Keep").click();
     await settle();
-    assert.deepEqual([labels(), answered.length, form().textContent], [["Try again", all], 0, reads]);
+    assert.deepEqual([labels(), answered.length, form().textContent], [keys, 0, reads]);
     wait(GUARD_MS);
     button(all).click();
     wait(GUARD_MS);
@@ -623,6 +626,13 @@ test("where this computer's key does not open, or what is kept can't be read, ev
     await settle();
     const { submit } = taken.find(({ submit }: Json) => "remove" in submit.act);
     assert.deepEqual(answered, [{ t: "submit", submit, token }]);
+    // Trying again is there all the same, for what was of a moment.
+    const again = surfaced();
+    const anew = again.shows({ t: "page", page }, null);
+    again.wait(GUARD_MS);
+    again.button("Try again").click();
+    await settle();
+    assert.deepEqual(again.answered, [{ t: "submit", submit: { page: "sign_in", act: { start: {} } }, token: anew }]);
   }
 });
 

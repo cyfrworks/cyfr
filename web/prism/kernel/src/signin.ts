@@ -31,7 +31,7 @@ export interface Draws<Mine> {
 /** How long a sign-in may take, as the host counts it (`native_sign_in.json`, `attempt_ms`). */
 const SIGN_IN_LASTS = "ten minutes";
 /** Why a sign-in came to nothing, and what to do about it. */
-const FAILED: Record<Failure, string> = {
+const FAILED: Record<Exclude<Failure, "unread">, string> = {
   not_answered: "You didn’t sign in in your browser. Try again when you’re ready.",
   expired: `That took longer than ${SIGN_IN_LASTS}. Try again.`,
   unknown_passkey: "Your account doesn’t list that passkey. You may have removed it. Try another, or use your browser.",
@@ -42,9 +42,10 @@ const FAILED: Record<Failure, string> = {
   key_locked: "Your computer’s keyring is locked. Unlock it, then try again.",
   lock_unwatched: "This app can’t tell when this computer is locked, so it signs nothing here. Use CYFR in your browser.",
   key_unopened: "This app’s key doesn’t open on this computer. You may have moved to a new one. Sign in again, and it gets a new key.",
-  unread: "What this app keeps on this computer can’t be read. Nothing was changed, and it keeps trying. If it stays so, remove everything, then sign in again.",
   no_browser: "No browser opened. Set a default browser, then try again.",
 };
+/** What is kept here can't be read, as that of an older release is after an update: the way on is to remove it and sign in, which the page says and has as its key. Nothing of a CYFR goes by that, and each asks for the passkey once more. */
+const UNREAD: [title: string, says: string] = ["What this app kept here can’t be read", "Remove everything, then sign in again. Nothing in your CYFRs changes, and each asks for your passkey once."];
 /** What the waiting page says beside where to go on: how long there is, and what to do where the browser's page never came or was closed, of which nothing tells the app. */
 const NO_PAGE = `Finish there within ${SIGN_IN_LASTS}. No page there? Press Cancel and try again.`;
 /** What its person does in the browser, and that they are back here after it: they sign in there, or make their account, where that is what they pressed for. The app stays theirs to use. */
@@ -99,7 +100,7 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
   /** The other way, where the system asks for the passkey itself and its person's passkey is not this computer's to give: offered where that shows, in words that say that they come back. */
   const browser = () => quiet("Is your passkey in your browser? ", key("Sign in there", { browse: {} }, "plain", () => void (isNaming = false)), ", then you come back here.");
   /** What has everything that is kept here removed, where nobody can sign in with it: with the CYFRs of other accounts, where there are `others`. It is asked once more before it is done. */
-  const removes = (others: true | undefined) => quiet(guard.button("Remove everything from this computer", () => aside(mine, form, again, "Remove everything from this computer?", `This app removes its key and its CYFRs${others ? ", those of other accounts too" : ""}. Nothing in the CYFRs changes.`, [], () => ({ page: "sign_in", act: { remove: {} } }), "Remove", "Keep"), { class: "plain" }));
+  const removes = (others: true | undefined, look: string) => guard.button("Remove everything from this computer", () => aside(mine, form, again, "Remove everything from this computer?", `This app removes its key and its CYFRs${others ? ", those of other accounts too" : ""}. Nothing in the CYFRs changes.`, [], () => ({ page: "sign_in", act: { remove: {} } }), "Remove", "Keep"), { class: look });
   const above = [aqua()];
   if (page.step === "start" || page.step === "failed") isNaming = false;
   switch (page.step) {
@@ -113,7 +114,9 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
       return void form.ask("Welcome to CYFR", TAGLINE, [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Sign in", closes: "Close", onward: true, above: [...told, ...above], below: [...newcomer, ...link] });
     }
     case "failed":
-      return void form.ask("You aren’t signed in", FAILED[page.why], [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Try again", closes: "Close", onward: true, above, below: [...(page.passkey ? [browser()] : []), ...(page.why === "key_unopened" || page.why === "unread" ? [removes(page.others)] : [])] });
+      // Where what is kept can't be read, trying again helps only while that is of a moment: the key that leads on removes it, and is asked once more.
+      if (page.why === "unread") return void form.ask(...UNREAD, [removes(page.others, "approve wide"), key("Try again", { start: {} }, "quiet wide")], undefined, { face: FACE, callsOff: true, above });
+      return void form.ask("You aren’t signed in", FAILED[page.why], [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Try again", closes: "Close", onward: true, above, below: [...(page.passkey ? [browser()] : []), ...(page.why === "key_unopened" ? [quiet(removes(page.others, "plain"))] : [])] });
     // The system's own window lies over this page, and asks for a signature: it has no face, and stands at the top, where it is seen.
     case "passkey":
       return void form.ask(...TOUCH(page.accounts), [moving(), browser()], undefined, { face: FACE, closes: "Cancel", under: true });
