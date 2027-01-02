@@ -18,8 +18,8 @@ use ed25519_dalek::SigningKey;
 use super::Signer;
 use super::proof::{Challenge, Proof, Unproven};
 use crate::b64;
+use crate::identity::Verifier;
 use crate::identity::grammar::{Home, Invalid};
-use crate::identity::tests::Curves;
 use crate::json::{self, Value};
 use crate::testkit::text;
 
@@ -40,6 +40,21 @@ fn bytes<const N: usize>(json: &Json) -> [u8; N] {
 impl Signer for SigningKey {
     fn sign(&self, message: &[u8]) -> [u8; 64] {
         ed25519_dalek::Signer::sign(self, message).to_bytes()
+    }
+}
+
+/// The curve every signature of these is on.
+struct Curve;
+
+impl Verifier for Curve {
+    fn ed25519(&self, key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
+        let signature = ed25519_dalek::Signature::from_bytes(signature);
+        ed25519_dalek::VerifyingKey::from_bytes(key)
+            .is_ok_and(|key| key.verify_strict(message, &signature).is_ok())
+    }
+
+    fn es256(&self, _: &[u8; 65], _: &[u8], _: &[u8]) -> bool {
+        unreachable!("a device's key is on one curve")
     }
 }
 
@@ -84,7 +99,7 @@ fn result(case: &Json) -> Result<(), Said> {
 /// What `proof` comes to where `held` is kept.
 fn proven(proof: &Json, held: Option<&Challenge>, now: u64) -> Result<(), Said> {
     let proof = Proof::read(&value(proof)).map_err(|why| said(&why))?;
-    proof.verify(held, now, &Curves).map_err(|why| {
+    proof.verify(held, now, &Curve).map_err(|why| {
         let field = match why {
             Unproven::ChallengeMismatch(field) => Some(field.to_owned()),
             Unproven::NoChallenge | Unproven::BadSignature | Unproven::Expired => None,

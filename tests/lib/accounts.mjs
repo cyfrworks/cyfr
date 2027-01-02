@@ -4,7 +4,9 @@
 // The accounts of a proof's people: who each is at the account directory, and
 // the keys they sign with, which their platform keeps for real people and a file
 // of the proof's keeps here. An account begins with a recovery key, which adds a
-// passkey, what its person signs in at a browser with, and a device's key.
+// passkey, what its person signs in with everywhere. The account knows no more:
+// beside it the file keeps the key of a computer of theirs, which a CYFR lets in
+// by the passkey and remembers by itself.
 //
 // The file is one object, for this user alone: { directory, accounts }, each
 // account by what the proof calls it, as { identifier, recovery, passkey,
@@ -60,15 +62,13 @@ function grown(log, signer, changes) {
 }
 
 const listsPasskey = (it) => ({ kid: it.kid, alg: "es256", kind: "passkey", pub: it.public, credential_id: it.credential_id });
-const listsDevice = ({ held }) => ({ kid: held.kid, alg: "ed25519", kind: "device", pub: held.public });
 
-/** A new account at `directory`, with its log as the directory is to serve it. */
+/** A new account at `directory`, with its log as the directory is to serve it, and its person's computer. */
 export function draw(directory) {
   const [recovery, device, browser] = [seeded(), seeded(), passkey()];
   const log = grown([], recovery, [
     { kind: "genesis", directory, recovery: [recovery.held.public] },
     { kind: "add_key", key: listsPasskey(browser) },
-    { kind: "add_key", key: listsDevice(device) },
   ]);
   return { identifier: `per_${sha256(log[0])}`, recovery: recovery.held, passkey: browser, device: device.held, log };
 }
@@ -100,18 +100,15 @@ function keep(file, held) {
   renameSync(part, file);
 }
 
-/** The account `name` of `file` once its person replaced everything of it, by its recovery key: with another of that, another passkey and another device's key, and with none of those before. */
+/** The account `name` of `file` once its person replaced everything of it, by its recovery key: with another of that and another passkey, and with none of those before. Their computer is the one it was. */
 export function replaced(file, name) {
   const held = JSON.parse(readFileSync(file, "utf8"));
   const before = held.accounts[name];
   const signer = { held: before.recovery, key: createPrivateKey({ key: { kty: "OKP", crv: "Ed25519", d: before.recovery.seed, x: before.recovery.public }, format: "jwk" }) };
-  const [recovery, device, browser] = [seeded(), seeded(), passkey()];
+  const [recovery, browser] = [seeded(), passkey()];
   const anew = grown(before.log, signer, [{ kind: "recover", keys: [], recovery: [recovery.held.public] }]);
-  const log = grown(anew, recovery, [
-    { kind: "add_key", key: listsPasskey(browser) },
-    { kind: "add_key", key: listsDevice(device) },
-  ]);
-  held.accounts[name] = { ...before, recovery: recovery.held, passkey: browser, device: device.held, log };
+  const log = grown(anew, recovery, [{ kind: "add_key", key: listsPasskey(browser) }]);
+  held.accounts[name] = { ...before, recovery: recovery.held, passkey: browser, log };
   keep(file, held);
   return accountsIn(file)[name];
 }

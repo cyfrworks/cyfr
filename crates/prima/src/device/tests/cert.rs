@@ -7,7 +7,7 @@ use crate::digest::Digest;
 use crate::json::Value;
 use crate::testkit::{integer, text, vectors};
 
-use super::{Curves, bytes, home, key, refusal, result, said, value};
+use super::{Curve, bytes, home, key, refusal, result, said, value};
 use crate::device::Signer as _;
 use crate::device::cert::{Certificate, Held, PROTOCOL, Terms};
 
@@ -84,7 +84,7 @@ fn a_certificate_is_held_to_its_home_head_and_time() {
             tolerance_ms: integer(&opts["skew"]),
         };
         let checked = certificate
-            .verify(&key, &held, &Curves)
+            .verify(&key, &held, &Curve)
             .map(|terms| assert_eq!(terms, certificate.terms()))
             .map_err(|why| (why.name().to_owned(), None));
         assert_eq!(checked, result(case), "{}", case["name"]);

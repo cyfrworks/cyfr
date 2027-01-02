@@ -16,7 +16,7 @@ pub mod directory;
 pub mod grammar;
 pub mod sign_in;
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
 pub mod web_authn;
 
 use std::fmt;

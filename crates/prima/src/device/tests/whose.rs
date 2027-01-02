@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-use super::{Curves, Json, bytes, home, key, refusal, result, said, value};
+use super::{Curve, Json, bytes, home, key, refusal, result, said, value};
 use crate::device::came::READS;
 use crate::device::whose::{
     Answer, FURTHEST_MS, HomeKey, MOST_MS, NONCE_BYTES, PATH, PROTOCOL, Question, STATEMENT,
@@ -138,7 +138,7 @@ fn an_answer_is_good_for_the_connection_it_was_asked_on_alone() {
         let asked = question(&questions[text(&case["question"])]);
         let came = answer(&answers[text(&case["answer"])]);
         let key = HomeKey::parse(text(&keys[text(&case["key"])]["public"])).unwrap();
-        let is_its = came.is_of(&key, &asked, integer(&case["now_ms"]), &Curves);
+        let is_its = came.is_of(&key, &asked, integer(&case["now_ms"]), &Curve);
         let is_its = is_its.map_err(|why| (why.name().to_owned(), None));
         assert_eq!(is_its, result(case), "{case}");
     }
@@ -156,7 +156,7 @@ fn the_key_that_answers_for_now_makes_no_statement() {
     let stated = Statement::make(own.verifying_key().to_bytes(), now + 1, &opening);
     let came = asked.answer(stated, READS, &own);
     let known = HomeKey::of(lasting.verifying_key().to_bytes());
-    let why = came.is_of(&known, &asked, now, &Curves).unwrap_err();
+    let why = came.is_of(&known, &asked, now, &Curve).unwrap_err();
     assert_eq!(why.name(), "another_key");
 }
 

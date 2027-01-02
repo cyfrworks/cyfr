@@ -155,7 +155,8 @@ by time.
 | `passkeys()` | one person's passkeys, which each page a ceremony runs in is given. Given those of another, it is a browser they were synced to |
 | `createAccount`, or `beginAccount` and `finishAccount` | makes an account at `/account/new` and reads the recovery code it shows. In two halves, nothing is sent before the second |
 | `usePasskey`, `refusedPasskey`, `continueToCyfr` | signs what the sign page asks; is refused there and looks at the ways on; signs a home's request with a new account |
-| `recoveryPage`, `devicesPage`, `addDevice` | changes an account's keys, each step done once the account's log has it. `addDevice` is the app too: it writes what the page has signed |
+| `recoveryPage`, `passkeysPage` | changes an account's passkeys and codes, each step done once the account's log has it |
+| `saysWho` | tells the app who somebody is, on the page it opens |
 | `readLog` | an account's log, as any reader reads it |
 | `signIn`, `setUp`, `join` | comes in at a home by one of its doors, `/auth/*` |
 | `confirmHere` | a change its person signs for in the tab they asked in |

@@ -15,8 +15,7 @@
 //! (`LetIn`, `LetInRequest`, `LetInAnswer`): then it is `Admitted`, or `Refused`.
 //! One that has a certificate opens with `Connect` and proves its key. Whatever
 //! it opens with says how far it reads, and it signs that too: a home that
-//! speaks nothing any more that it reads closes the channel (`Close::TooOld`),
-//! whatever else that first message says (`FromDevice::opens`).
+//! speaks nothing any more that it reads closes the channel (`Close::TooOld`).
 //!
 //! Once it stands it is told the `Ways` to the home first of all, and again
 //! whenever they change, and says that it `HasWays` once it took them. It says by
@@ -31,7 +30,7 @@ use crate::net::{Leads, leads};
 use crate::secret::{Secret, from_wire};
 use crate::{Class, OpName, StreamName, b64};
 
-use super::came::{TooOld, reads, spoken};
+use super::came::{TooOld, reads};
 use super::cert::Certificate;
 use super::fields::{Fields, Id, home, id, invalid, is_line, line, number, text, time};
 use super::proof::{Challenge, Proof};
@@ -606,21 +605,6 @@ fn class(value: &Value) -> Option<Class> {
 }
 
 impl FromDevice {
-    /// The first message of a channel, or what the home closes it with. How far its
-    /// sender reads is looked at before all else that it says: an older release says
-    /// other things by the same names. Told that it says them wrong it comes again and
-    /// again; told that it is too old it tells its person.
-    pub fn opens(value: &Value) -> Result<Self, Close> {
-        let (kind, fields) =
-            opened(value, &DEVICE_TYPES, &HOME_TYPES).map_err(|_| Close::Malformed)?;
-        let says = matches!(kind, "hello" | "connect" | "renew");
-        let theirs = fields.get("reads").and_then(reads).filter(|_| says);
-        if theirs.is_some_and(|theirs| spoken(theirs).is_err()) {
-            return Err(Close::TooOld);
-        }
-        Self::read(value).map_err(|_| Close::Malformed)
-    }
-
     /// The message a device sent.
     pub fn read(value: &Value) -> Result<Self, Unread> {
         let (kind, fields) = opened(value, &DEVICE_TYPES, &HOME_TYPES)?;

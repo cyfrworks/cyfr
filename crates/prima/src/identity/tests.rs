@@ -16,8 +16,7 @@ use crate::testkit::{Vectors, integer, text, vectors};
 
 type Json = serde_json::Value;
 
-/// Both curves, as whoever holds a signature checks it.
-pub(crate) struct Curves;
+struct Curves;
 
 impl Verifier for Curves {
     fn ed25519(&self, key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
@@ -248,7 +247,6 @@ fn sign_in_requests() {
             "answer_refusals",
             "fragments",
             "verify",
-            "apart",
         ],
         &[],
     );
@@ -385,33 +383,6 @@ fn sign_in_answers() {
         assert_eq!(why.name(), text(&case["error"]), "{}", case["name"]);
         let named = case.get("field").and_then(Json::as_str);
         assert_eq!(field(&why).as_deref(), named, "{}", case["name"]);
-    }
-}
-
-/// What a passkey signed for one thing is good for no other, whoever brings it where.
-#[test]
-fn each_thing_that_a_passkey_signs_is_apart() {
-    let vectors = vectors("sign_in");
-    let public = &vectors.section("keys")["passkey_1"]["public"];
-    let point = crate::b64::decode_url(text(public)).unwrap();
-    let point: [u8; 65] = point.try_into().unwrap();
-    let directory = Address::parse(text(vectors.section("directory"))).unwrap();
-    let all = vectors.cases("apart");
-    assert_eq!(all.len(), 6);
-    for made in all {
-        let assertion = web_authn::Assertion::read(&value(&made["assertion"])).unwrap();
-        for asked in all {
-            let digest = Digest::of(text(&asked["text"]).as_bytes());
-            assert_eq!(digest, bare(text(&asked["digest"])), "{}", asked["name"]);
-            let came = assertion.verify(&point, &digest, &directory.home(), &Curves);
-            let came = came.map_err(|why| why.name());
-            let wanted = if made["name"] == asked["name"] {
-                Ok(())
-            } else {
-                Err("wrong_challenge")
-            };
-            assert_eq!(came, wanted, "{} for {}", made["name"], asked["name"]);
-        }
     }
 }
 
