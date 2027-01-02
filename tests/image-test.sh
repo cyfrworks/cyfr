@@ -87,6 +87,10 @@ done
 
 base_locus=$(tag_of "$repo" locus)
 base_app=$(tag_of "$repo" app)
+begin "a day is an input of Locus's image alone, which alone is upgraded from an archive"
+[ "$(tag_of "$repo" --undated app)" = "$base_app" ] || fail "the app's tag is of a day"
+[ "$(tag_of "$repo" --undated locus)" != "$base_locus" ] || fail "Locus's tag is of no day"
+
 begin 'an edit under a COPY source gives a new tag'
 printf '# edited\n' >>"$repo/wit/world.wit"
 [ "$(tag_of "$repo" locus)" != "$base_locus" ] || fail 'an edited wit/world.wit kept the tag'
@@ -228,7 +232,7 @@ out=$(cd "$S/wt2" && scripts/image.sh locus 2>"$S/err")
 begin 'two worktrees asking for one tag at once: one builds, the other waits and reuses'
 git -C "$repo" checkout -q -- rust-toolchain.toml
 undated_app=$(tag_of "$repo" --undated app)
-[ ! -e "$(image_file "$undated_app")" ] || fail 'the undated app image exists already'
+rm -f "$(image_file "$undated_app")"
 : >"$DOCKER_STUB/calls"
 echo 2 >"$DOCKER_STUB/build-sleep"
 (cd "$repo" && scripts/image.sh --undated app >"$S/a.out" 2>"$S/a.err") & a=$!

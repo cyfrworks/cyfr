@@ -100,7 +100,9 @@ COPY --from=link /out/ /usr/local/bin/
 # teller have theirs in them.
 COPY --from=link /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=prism /src/dist/ /usr/share/cyfr/prism/
-COPY seed/entries/ /usr/share/cyfr/seed/entries/
+# No home is given a tincture (seed/entries/local/t/).
+COPY seed/entries/local/r/ /usr/share/cyfr/seed/entries/local/r/
+COPY seed/entries/local/s/ /usr/share/cyfr/seed/entries/local/s/
 COPY seed/aqua/ /usr/share/cyfr/seed/aqua/
 ENV PATH=/usr/local/bin
 USER 10001:10001
