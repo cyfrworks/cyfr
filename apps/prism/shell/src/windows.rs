@@ -850,6 +850,9 @@ pub fn make<R: Resource>(
     #[cfg(target_os = "linux")]
     {
         window = window.proxy_url(NOWHERE.parse().expect("it is an address"));
+        // An X server's desktop has a window's picture from the window itself. GTK
+        // leaves out one of 512 by 512, as the app's own is, and says nothing.
+        window = window.icon(tauri::include_image!("icons/window.png"))?;
     }
     // A Mac has the program's menu whatever window there is. Elsewhere a
     // menu is a window's, and the application's has it.

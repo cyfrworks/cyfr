@@ -74,6 +74,15 @@ export async function x11({ name, root, ada, text, hand, unit, locker: kind }) {
           done`));
         return said.split("\n").filter(Boolean);
       },
+      /** How large the picture is that each window of the app's hands the desktop for its title and for its lists of windows, or that it hands on none. */
+      async icons() {
+        const said = await text(ada("--pipe", "--wait", "sh", "-c", `
+          for it in $(xprop -root _NET_CLIENT_LIST | grep -o '0x[0-9a-f]*'); do
+            xprop -id "$it" WM_CLASS | grep -qF '"${APP}"' || continue
+            xprop -id "$it" -f _NET_WM_ICON 32c ' $0 x $1\\n' _NET_WM_ICON | grep -o '[0-9]* x [0-9]*$' || echo none
+          done`));
+        return said.split("\n").filter(Boolean);
+      },
 
       /** The locker is one more window, and what stands behind it can be read as ever. */
       isReadLocked: true,
