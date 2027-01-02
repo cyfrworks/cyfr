@@ -181,6 +181,8 @@ pub enum Directory {
     },
     /// The account is closed. Nobody signs that, and it may be open again.
     Closed,
+    /// It has no such account.
+    Unknown,
     Unreachable,
 }
 
@@ -195,6 +197,8 @@ pub enum Unverified {
     NotTrusted,
     /// The log has a kind of entry that this release knows none of.
     Newer,
+    /// The directory has no such account.
+    Unknown,
     Unreachable,
 }
 
@@ -216,6 +220,7 @@ pub fn verified<'a>(
     let (log, called) = match directory {
         Directory::Answered { log, handle } => (log, handle),
         Directory::Closed => return Err(Unverified::Closed),
+        Directory::Unknown => return Err(Unverified::Unknown),
         Directory::Unreachable => return Err(Unverified::Unreachable),
     };
     let state = State::walk(log, &Curves).map_err(|Broken { why, .. }| match why {
@@ -257,6 +262,7 @@ pub(crate) fn vouched<'a>(
         Unverified::Closed | Unverified::Unreachable => None,
         Unverified::NotTrusted => Some(Failure::NotTrusted),
         Unverified::Newer => Some(Failure::AccountNewer),
+        Unverified::Unknown => Some(Failure::NoSuchAccount),
     })?;
     if is_signed_by(&account.state, answer, asked) {
         Ok(account)
@@ -281,6 +287,9 @@ pub enum Failure {
     NotTrusted,
     /// The account's record is of a later release than this app.
     AccountNewer,
+    /// The passkey is of no account that there is, as of one that its person made and
+    /// did not finish.
+    NoSuchAccount,
     /// The device could not make a key, or keep one.
     NoKey,
     /// The key this app signed in with does not open here.
@@ -307,6 +316,7 @@ impl Failure {
             Self::UnknownPasskey => "unknown_passkey",
             Self::NotTrusted => "not_trusted",
             Self::AccountNewer => "account_newer",
+            Self::NoSuchAccount => "no_such_account",
             Self::NoKey => "no_key",
             Self::KeyUnopened => KEY_UNOPENED,
             Self::Unread => UNREAD,
@@ -624,16 +634,23 @@ impl SignIn {
 
     /// They have their account, which is `state`, and its `name`: the device has a key of
     /// theirs, and they are signed in. This process made it for them, or they have shown
-    /// by its passkey who they are.
+    /// by its passkey who they are. Mostly that key is there, as it was made before their
+    /// account was.
     pub(crate) fn has_made(
         &mut self,
         state: &State,
         name: String,
     ) -> Result<Vec<Act>, HolderError> {
-        let made = self.makes_a_key()?;
-        self.holder.adopt()?;
+        match self.holder.adopt() {
+            Err(HolderError::Absent) => {
+                self.makes_a_key()?;
+                self.holder.adopt()?;
+            }
+            adopted => adopted?,
+        }
+        let key = self.holder.key().ok_or(HolderError::Absent)?;
         self.is_shut = false;
-        let is_in = self.is_in(state, &Called::Held(name), made.kid());
+        let is_in = self.is_in(state, &Called::Held(name), key.kid());
         Ok(vec![is_in, Act::SignedIn(state.identifier)])
     }
 

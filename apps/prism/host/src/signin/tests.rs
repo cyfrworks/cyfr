@@ -396,6 +396,20 @@ fn a_directory_that_does_not_answer_decides_nothing() {
     }
 }
 
+/// A passkey of an account that there is none of, as of one that its person made and did
+/// not finish, signs nobody in, and they hear that at once.
+#[test]
+fn a_passkey_of_no_account_says_so_at_once() {
+    let mut device = Device::new();
+    let attempt = device.start(0);
+    let account = device.log.account();
+    device.sign_in.returned(&device.done(&attempt), 1);
+    let acts = device.sign_in.read(&account, &Directory::Unknown, 2);
+    let failed = Act::Show(Step::Failed(Failure::NoSuchAccount));
+    assert_eq!(acts, [Act::Forget, failed]);
+    assert_eq!(device.holder.holds(), Holds::Nothing);
+}
+
 /// After that time it signs nobody in, whoever looks first.
 #[test]
 fn a_log_that_comes_after_the_attempt_signs_nobody_in() {

@@ -288,7 +288,8 @@ pub enum SignInPage {
     /// home (`Page::Homes`). `offered` says that a link to a home was
     /// pressed, which is kept until its person is signed in. `left` is what they have
     /// just done here, which the page says for a while.
-    /// Nobody is named: whoever signs in says by their passkey who they are.
+    /// Nobody is named, but of an account that was made here the name is said that is
+    /// `yours`, until its person is in: whoever signs in says by their passkey who they are.
     Start {
         accounts: String,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -299,6 +300,8 @@ pub enum SignInPage {
         offered: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         left: Option<Left>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        yours: Option<String>,
     },
     /// The system asks for the passkey of `accounts`.
     Passkey { accounts: String },
@@ -323,6 +326,8 @@ pub enum SignInPage {
         passkey: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         others: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        yours: Option<String>,
     },
 }
 
@@ -1213,7 +1218,6 @@ fn making_act((act, held): (&str, &Value), step: &MakingStep) -> Result<MakingAc
                 ..
             },
         ) => MakingAct::Browse,
-        ("cancel", MakingStep::Finish { .. }) => return Err(Unfit("act")),
         ("cancel", _) => MakingAct::Cancel,
         _ => return Err(Unfit("act")),
     };

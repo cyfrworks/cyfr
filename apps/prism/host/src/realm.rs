@@ -719,6 +719,11 @@ pub struct Homes {
     left: Option<Left>,
     /// The account that is made here for somebody new, on that page (`making`).
     making: Option<making::Makes>,
+    /// The number of the last question that was asked for one.
+    last_asked: u64,
+    /// The name of an account that was made here, whose person is to sign in: the page
+    /// says that it is theirs.
+    yours: Option<String>,
     /// Whether whoever is signed in got their name just now, until the list that says so
     /// is closed.
     is_named: bool,
@@ -830,6 +835,8 @@ impl Homes {
             keys,
             sign_in,
             making: None,
+            last_asked: 0,
+            yours: None,
             is_named: false,
             sign_in_page: None,
             kept: Kept::default(),
@@ -2608,7 +2615,7 @@ impl Homes {
             self.tries_key_anew(now, &mut acts);
             acts.extend(self.wake(now));
         } else {
-            if self.covers_code() {
+            if self.locks_making() {
                 self.follow_step(now, &mut acts);
             }
             // A prompt goes for that, and not for a home that is left for it.

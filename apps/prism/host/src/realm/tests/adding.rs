@@ -226,7 +226,9 @@ impl App {
         self.sets_the_folder();
         let (store, kept) = Store::open(self.folder.clone());
         self.store = store;
-        let sign_in = SignIn::new(self.holder.clone(), directory());
+        // The system is the same.
+        let has_passkeys = self.homes.sign_in.has_passkeys();
+        let sign_in = SignIn::new(self.holder.clone(), directory()).with_passkeys(has_passkeys);
         let keys = Keys::new(self.holder.clone(), self.watch.clone(), Box::new(|_| ()));
         // No start draws what one before it drew.
         self.homes = homes_drawn_by(self.homes.draw.clone(), "Laptop", keys, sign_in);

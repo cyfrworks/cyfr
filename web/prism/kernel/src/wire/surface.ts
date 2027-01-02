@@ -36,7 +36,7 @@ export type Touch = "first" | "only" | "second";
 export type Taken = { how: "replaced" | "removed"; at: number };
 
 /** Why a sign-in ended without one. */
-export type Failure = "not_answered" | "expired" | "not_listed" | "unknown_passkey" | "held_up" | "not_trusted" | "account_newer" | "no_key" | "key_locked" | "lock_unwatched" | "key_unopened" | "unread" | "no_browser";
+export type Failure = "not_answered" | "expired" | "not_listed" | "unknown_passkey" | "held_up" | "not_trusted" | "account_newer" | "no_such_account" | "no_key" | "key_locked" | "lock_unwatched" | "key_unopened" | "unread" | "no_browser";
 
 /** The kernel's own forms, by the names the host has for them. */
 export type FormName = "secret" | "pair" | "share" | "security";

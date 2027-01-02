@@ -159,11 +159,13 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         first: false,
         offered: false,
         left: None,
+        yours: None,
     };
     let failed = |why: &str, passkey| SignInPage::Failed {
         why: why.into(),
         passkey,
         others: false,
+        yours: None,
     };
     let asks = SignInPage::Passkey {
         accounts: "account.example".into(),

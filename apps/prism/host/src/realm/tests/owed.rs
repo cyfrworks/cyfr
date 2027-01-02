@@ -871,7 +871,7 @@ fn everything_is_removed_where_the_key_does_not_open_and_nothing_answers_for_it(
 
 /// That they sign out needs no room, and where not even that can be kept they are told.
 #[test]
-fn whoever_signs_out_on_a_full_disk_is_out_at_the_next_start() {
+fn whoever_signs_out_is_out_at_the_next_start_or_told_that_they_are_not() {
     for is_stuck in [false, true] {
         let mut app = kept();
         app.folder.fails(Some(fails_by(is_stuck)));

@@ -5,7 +5,7 @@
 //! account, a sign-in that waits for its return, and the homes with what each
 //! calls this device. The device's key is none of it: that is `Holder`'s. The account
 //! names it by its ID, and no other is theirs. Nor is the recovery key of an account
-//! that is being made here (`making`): what is kept of that is public.
+//! that was begun here (`unfinished`): what is kept of that is public.
 //!
 //! Each home is kept with the account it was added under. Whoever signs out
 //! sees none of theirs and finds them again, and another account begins with
@@ -45,6 +45,8 @@ use crate::system::page::{MAX_NAME_CHARS, Seen};
 use crate::wire::{Fields, Unfit, text};
 
 const VERSION: u64 = 1;
+/// The most accounts that are kept to be finished here.
+const MAX_UNFINISHED: usize = 8;
 
 /// There is a record, and it can't be read: nothing is known of what was kept, but
 /// that it is there.
@@ -332,8 +334,9 @@ pub struct Kept {
     /// The attempts to sign in that the app began of late: one that comes back once
     /// it is over is known for its own.
     pub begun: Vec<Attempt>,
-    /// The account that is being made here for somebody new, once they saved its code.
-    pub making: Option<Box<Begun>>,
+    /// The accounts that were begun here for somebody new, each once its person had saved
+    /// the code and until they are in by it, in the order that they were begun in.
+    pub unfinished: Vec<Begun>,
     /// The home its person was at last.
     pub shown: Option<Home>,
     /// The release the program ran as last: one that starts as a newer one
@@ -369,7 +372,7 @@ impl Kept {
                 "owed",
                 "pending",
                 "begun",
-                "making",
+                "unfinished",
                 "shown",
                 "release",
                 "hushed",
@@ -389,7 +392,12 @@ impl Kept {
                     all.map(|it| Attempt::read(it).ok()).collect()
                 })?
                 .unwrap_or_default(),
-            making: fields.may("making", |it| Some(Box::new(Begun::read(it).ok()?)))?,
+            unfinished: fields
+                .may("unfinished", |it| {
+                    let all = it.as_list()?.iter();
+                    all.map(|it| Begun::read(it).ok()).collect()
+                })?
+                .unwrap_or_default(),
             shown: fields.may("shown", |it| Home::parse(it.as_text()?))?,
             release: fields.may("release", |it| Version::parse(it.as_text()?).ok())?,
             hushed: fields.may("hushed", Value::as_bool)?.unwrap_or_default(),
@@ -433,8 +441,9 @@ impl Kept {
             let begun = self.begun.iter().map(Attempt::to_json).collect();
             members.insert("begun".to_owned(), Value::List(begun));
         }
-        if let Some(making) = &self.making {
-            members.insert("making".to_owned(), making.to_json());
+        if !self.unfinished.is_empty() {
+            let unfinished = self.unfinished.iter().map(Begun::to_json).collect();
+            members.insert("unfinished".to_owned(), Value::List(unfinished));
         }
         if let Some(shown) = &self.shown {
             members.insert("shown".to_owned(), shown.as_str().into());
@@ -472,7 +481,8 @@ impl Kept {
     pub fn is_called_off_by(&self, next: &Self) -> bool {
         let ((account, open), (next_account, next_open)) = (self.lets_in(), next.lets_in());
         let removes = |it: &Self| it.owed == Some(Owed::Removal);
-        let has_any = next.account.is_some() || next.making.is_some() || !next.homes.is_empty();
+        let has_any =
+            next.account.is_some() || !next.unfinished.is_empty() || !next.homes.is_empty();
         account.is_some() && account != next_account
             || open.is_some() && open != next_open
             || removes(self) && !removes(next) && has_any
@@ -561,17 +571,36 @@ impl Kept {
             let has_homes = self.homes_of(&account.identifier).next().is_some();
             self.unopened = has_homes;
         }
-        // Somebody is in: what was begun for another here is over.
-        self.making.take_if(|_| account.signed_in);
+        // It is finished once they are in by it, with its name.
+        if account.signed_in && account.handle.is_some() {
+            self.unfinished
+                .retain(|it| it.account() != account.identifier);
+        }
         self.account = Some(account);
+    }
+
+    /// Keeps `begun`, in the place of what was of the same account.
+    pub fn begins(&mut self, begun: Begun) {
+        let account = begun.account();
+        let its = self
+            .unfinished
+            .iter_mut()
+            .find(|it| it.account() == account);
+        match its {
+            Some(its) => *its = begun,
+            None => self.unfinished.push(begun),
+        }
+        let over = self.unfinished.len().saturating_sub(MAX_UNFINISHED);
+        self.unfinished.drain(..over);
     }
 
     /// Nothing is kept of anybody: no account, no home and nothing that was begun.
     /// How the program goes on by itself is this computer's, and stays.
     pub fn leave_all(&mut self) {
         (self.account, self.owed) = (None, None);
-        (self.pending, self.making, self.unopened) = (None, None, false);
+        (self.pending, self.unopened) = (None, false);
         self.begun.clear();
+        self.unfinished.clear();
         self.retain(|_| false);
     }
 

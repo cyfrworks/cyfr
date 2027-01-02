@@ -27,12 +27,13 @@ use crate::wire::Raw;
 /// What a step of a sign-in at `accounts` is on the page, where the system asks for a
 /// `passkey` or not, in an app that keeps something of `others` than its account or not,
 /// that was `offered` a link that waits or not, and whose person just `left` it or did
-/// not. A failure is said by its name: the page has the words.
+/// not. A failure is said by its name: the page has the words. `yours` is the name of an
+/// account that was made here, which its person is to sign in to.
 fn page_of(
     step: Step,
     (accounts, passkey, first): (String, bool, bool),
     (others, offered): (bool, bool),
-    left: Option<Left>,
+    (left, yours): (Option<Left>, Option<String>),
 ) -> SignInPage {
     match step {
         Step::Start => SignInPage::Start {
@@ -41,6 +42,7 @@ fn page_of(
             first,
             offered,
             left,
+            yours,
         },
         Step::Passkey => SignInPage::Passkey { accounts },
         Step::Elsewhere => SignInPage::Elsewhere { accounts },
@@ -55,6 +57,7 @@ fn page_of(
             passkey: passkey && why != Failure::Unread,
             // Whose CYFRs are kept is not known then.
             others: others && why == Failure::KeyUnopened || why == Failure::Unread,
+            yours,
         },
     }
 }
@@ -236,7 +239,8 @@ impl Homes {
         let has = (self.kept.has_others(), self.offered.is_some());
         let passkey = self.sign_in.has_passkeys();
         let of = (self.sign_in.accounts(), passkey, self.asks_first());
-        Page::SignIn(page_of(step, of, has, self.left))
+        let says = (self.left, self.yours.clone());
+        Page::SignIn(page_of(step, of, has, says))
     }
 
     /// Whether the sign-in's first page leads to the one that asks for a home.

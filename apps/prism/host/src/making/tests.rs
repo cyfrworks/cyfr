@@ -72,7 +72,7 @@ fn an_account_is_made_as_the_pages_make_it() {
         at(integer(&of("times")["passkey"])),
     );
 
-    let (mut making, acts) = Making::begins(accounts);
+    let (mut making, acts) = Making::begins(accounts, 0);
     let (number, question) = asked(acts);
     assert!(matches!(question, Question::Terms));
     let version = text(&of("policy_version")).to_owned();
@@ -109,7 +109,7 @@ fn an_account_is_made_as_the_pages_make_it() {
 
     making.saved();
     let acts = making.goes();
-    let Act::Keep(Some(begun)) = &acts[0] else {
+    let Act::Keep(begun) = &acts[0] else {
         panic!("{acts:?}");
     };
     assert_eq!(begun.account(), account);
@@ -143,9 +143,10 @@ fn an_account_is_made_as_the_pages_make_it() {
         assert_eq!(request.path(), text(&case["path"]));
         let did = making.answered(number, Answered::Did(Ok(())), &draw, makes);
         if request.operation().name() == "handle.claim" {
-            let [Act::Keep(None), Act::IsMade { state, name }] = &did[..] else {
+            let [Act::Keep(begun), Act::IsMade { state, name }] = &did[..] else {
                 panic!("{did:?}");
             };
+            assert!(begun.is_named);
             assert_eq!((state.identifier, name.as_str()), (account, "ada"));
             return;
         }
@@ -218,10 +219,11 @@ struct World {
     agreed: Vec<String>,
     /// Whether a name was claimed, and nobody knows what came of it.
     is_claimed: bool,
-    /// How often they were asked for their passkey since the process started last, and
-    /// how often at the most by what its page said then.
+    /// How often they were asked for their passkey since they went on, how often at the
+    /// most by what the page said then, and whether it was ever more.
     touches: u32,
     most: u32,
+    was_more: bool,
     is_in: Option<String>,
     is_over: bool,
 }
@@ -247,6 +249,7 @@ impl World {
             is_claimed: false,
             touches: 0,
             most: 0,
+            was_more: false,
             is_in: None,
             is_over: false,
         }
@@ -259,15 +262,12 @@ impl World {
     /// The process ends, and another starts.
     fn restarts(&mut self) {
         self.making = None;
-        (self.touches, self.is_claimed) = (0, false);
+        self.is_claimed = false;
         if let Some(begun) = self.kept.clone() {
             // As the disk has it.
             let begun = Begun::read(&begun.to_json()).unwrap();
-            let (making, acts) = Making::goes_on_with(directory(), begun);
-            let MakingStep::Finish { touches, .. } = making.says() else {
-                panic!("{:?}", making.says());
-            };
-            self.most = touches.into();
+            let (making, acts) = Making::goes_on_with(directory(), begun, 0);
+            assert!(matches!(making.says(), MakingStep::Finish { .. }));
             self.making = Some(making);
             self.does(acts);
         }
@@ -303,13 +303,19 @@ impl World {
         for act in acts {
             match act {
                 Act::Show | Act::Say(_) | Act::Copy(_) => {}
-                Act::Keep(begun) => self.kept = begun,
+                Act::Keep(begun) => self.kept = Some(begun),
                 Act::IsMade { state, name } => {
                     assert_eq!(self.service.names.get(&name), Some(&state.identifier));
                     assert_eq!(self.service.log.len(), 2);
+                    assert!(self.kept.take().unwrap().is_named);
                     (self.making, self.is_in) = (None, Some(name));
                 }
-                Act::IsOver => (self.making, self.is_over) = (None, true),
+                Act::IsTheirs(name) => {
+                    let begun = self.kept.take().unwrap();
+                    assert_eq!(self.service.names.get(&name), Some(&begun.account()));
+                    assert!(begun.is_named);
+                    (self.making, self.is_over) = (None, true);
+                }
                 Act::Asks { number, question } => {
                     self.happens();
                     self.asks(number, question);
@@ -328,6 +334,7 @@ impl World {
                 }
                 Act::Ask(ask) => {
                     self.touches += 1;
+                    self.was_more |= self.touches > self.most;
                     let passkey = self.passkey.as_ref().unwrap();
                     assert_eq!(ask.by.as_deref(), Some(passkey.id()));
                     let user_id = *self.kept.as_ref().unwrap().account().bytes();
@@ -419,7 +426,7 @@ impl World {
         let now = self.now;
         let Some(making) = self.making.as_mut() else {
             // It ended before they had anything to lose.
-            let (making, acts) = Making::begins(directory());
+            let (making, acts) = Making::begins(directory(), 0);
             self.making = Some(making);
             return self.does(acts);
         };
@@ -449,7 +456,10 @@ impl World {
                 self.agreed.push(terms.version.clone());
                 making.agrees(&terms.version, &self.draw, now)
             }
-            MakingStep::Finish { .. } => making.continues(&self.draw, now),
+            MakingStep::Finish { touches, .. } => {
+                (self.touches, self.most) = (0, touches.into());
+                making.continues(&self.draw, now)
+            }
             MakingStep::Name { .. } | MakingStep::Working { .. } => {
                 let due = making.due().expect("it goes on by itself");
                 self.now = at(now.wall + due.saturating_sub(now.steady).max(1));
@@ -505,8 +515,8 @@ fn runs(world: &mut World, what: &dyn std::fmt::Debug) {
 }
 
 /// Whatever fails, they have one account with one name, and are in, or it is finished
-/// already and they sign in as anybody does. Whoever only stopped is asked for no more
-/// touches than they were told, which are two at the most.
+/// already and they sign in as anybody does. Whoever goes on is asked for no more touches
+/// than they were told, which are two at the most.
 #[test]
 fn an_account_is_made_whole_in_every_order_of_what_fails() {
     // From the first thing on that is asked, and from the last before the name.
@@ -517,11 +527,7 @@ fn an_account_is_made_whole_in_every_order_of_what_fails() {
             let accounts = world.service.names.len();
             assert_eq!((accounts, world.service.log.len()), (1, 2), "{fates:?}");
             assert!(world.kept.is_none(), "{fates:?}");
-            let stops = [Fate::Done, Fate::EndsAfter, Fate::EndsBefore];
-            if fates.iter().all(|it| stops.contains(it)) {
-                let (touches, most) = (world.touches, world.most);
-                assert!(touches <= most && most <= 2, "{fates:?}");
-            }
+            assert!(!world.was_more && world.most <= 2, "{fates:?}");
         }
     }
 }

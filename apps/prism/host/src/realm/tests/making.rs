@@ -115,14 +115,55 @@ impl Newcomer {
         self.page()["code"].as_str().unwrap().to_owned()
     }
 
+    /// The same, and they said that they have it: their account is on its way.
+    fn goes(&mut self) {
+        self.has_code();
+        self.app.submits(&act("saved", &json!({})));
+        self.app.submits(&act("yes", &json!({})));
+    }
+
+    /// The account service does the next thing that it was asked, and the host hears of it
+    /// or not.
+    fn answers_one(&mut self, is_heard: bool) {
+        let (number, question) = self.app.questions.pop_front().unwrap();
+        let now = self.app.now();
+        let came = self.accounts.answers(question, now.wall);
+        if is_heard {
+            let acts = self.app.homes.answered_by_accounts(number, came, now);
+            self.app.done(acts);
+            self.reads();
+        }
+    }
+
+    /// They say on the first page that they are new.
+    fn is_new(&mut self) {
+        assert_eq!(self.page()["page"], "sign_in");
+        self.app
+            .submits(&json!({"page": "sign_in", "act": {"new": {}}}));
+    }
+
+    /// They go on with it, by as many touches as the page says.
+    fn finishes(&mut self) {
+        assert_eq!(self.step(), "finish", "{}", self.page());
+        let touches = self.page()["touches"].as_u64().unwrap();
+        self.app.submits(&act("go_on", &json!({})));
+        for _ in 0..touches {
+            self.touches();
+            self.answers();
+        }
+        assert!(self.app.homes.is_signed_in());
+    }
+
+    /// What is kept to be finished, by the names.
+    fn unfinished(&self) -> Vec<String> {
+        let kept = self.app.kept.as_ref().unwrap();
+        let names = kept.unfinished.iter().map(|it| it.name.to_string());
+        names.collect()
+    }
+
     fn restarts(&mut self) {
         self.app.questions.clear();
         self.app.starts_again();
-        self.app.homes.sign_in = std::mem::replace(
-            &mut self.app.homes.sign_in,
-            SignIn::new(self.app.holder.clone(), directory()),
-        )
-        .with_passkeys(true);
     }
 }
 
@@ -186,11 +227,7 @@ fn somebody_new_is_in_at_the_home_they_gave_by_two_touches() {
 
     let code = new.has_code();
     assert!(code.starts_with("CYFR-") && code.len() == 130);
-    assert_eq!(
-        new.app.kept.as_ref().unwrap().making,
-        None,
-        "nothing is written down"
-    );
+    assert!(new.unfinished().is_empty(), "nothing is written down");
     assert!(
         new.accounts.log.is_empty() && new.app.questions.is_empty(),
         "nor sent"
@@ -207,13 +244,13 @@ fn somebody_new_is_in_at_the_home_they_gave_by_two_touches() {
     new.app.submits(&act("yes", &json!({})));
     assert_eq!(new.step(), "working");
     let written = new.app.kept.as_ref().unwrap().write();
-    assert!(written.contains("\"making\"") && !written.contains(&code));
+    assert!(written.contains("\"unfinished\"") && !written.contains(&code));
     assert!(!new.app.homes.is_signed_in());
     new.answers();
     assert!(new.app.homes.is_signed_in());
     let account = new.accounts.names["ada"];
     assert_eq!(new.app.homes.account_id(), Some(account));
-    assert_eq!(new.app.kept.as_ref().unwrap().making, None);
+    assert!(new.unfinished().is_empty());
 
     // They are at the home that they gave, which asks for their passkey.
     assert_eq!(new.page()["account"]["name"], "ada");
@@ -231,9 +268,7 @@ fn somebody_new_is_in_at_the_home_they_gave_by_two_touches() {
 fn whoever_stopped_halfway_finishes_by_their_passkey() {
     for is_accepted in [false, true] {
         let mut new = Newcomer::begins();
-        new.has_code();
-        new.app.submits(&act("saved", &json!({})));
-        new.app.submits(&act("yes", &json!({})));
+        new.goes();
         if is_accepted {
             // The two entries, the log, and the terms.
             for _ in 0..3 {
@@ -274,9 +309,7 @@ fn whoever_stopped_halfway_finishes_by_their_passkey() {
 #[test]
 fn nothing_is_finished_by_another_passkey() {
     let mut new = Newcomer::begins();
-    new.has_code();
-    new.app.submits(&act("saved", &json!({})));
-    new.app.submits(&act("yes", &json!({})));
+    new.goes();
     new.restarts();
     new.answers();
     let own = std::mem::replace(&mut new.passkey, FakePasskey::new(2));
@@ -301,9 +334,7 @@ fn nothing_is_finished_by_another_passkey() {
 #[test]
 fn whoever_finishes_it_too_often_waits_before_they_touch_again() {
     let mut new = Newcomer::begins();
-    new.has_code();
-    new.app.submits(&act("saved", &json!({})));
-    new.app.submits(&act("yes", &json!({})));
+    new.goes();
     new.restarts();
     new.answers();
     new.app.submits(&act("go_on", &json!({})));
@@ -402,23 +433,18 @@ fn whoever_closes_its_window_ends_the_app() {
     }
 }
 
-/// *Cancel* leaves nothing of it here, however far it is, and what comes later is for
-/// nobody. They are at the first page again.
+/// Before they said that they saved the code *Cancel* leaves nothing of it here, and what
+/// comes later is for nobody. They are at the first page again.
 #[test]
-fn whoever_lets_go_of_it_leaves_nothing() {
+fn whoever_lets_go_of_it_before_it_was_sent_leaves_nothing() {
     type Goes = fn(&mut Newcomer);
-    let steps: [(&str, Goes); 4] = [
+    let steps: [(&str, Goes); 3] = [
         ("name", |_| {}),
         ("passkey", |new| {
             new.app.submits(&named("ada"));
             new.answers();
         }),
         ("code", |new| drop(new.has_code())),
-        ("working", |new| {
-            new.has_code();
-            new.app.submits(&act("saved", &json!({})));
-            new.app.submits(&act("yes", &json!({})));
-        }),
     ];
     for (step, goes) in steps {
         let mut new = Newcomer::begins();
@@ -430,7 +456,7 @@ fn whoever_lets_go_of_it_leaves_nothing() {
             (new.page()["page"].clone(), new.step()),
             (json!("sign_in"), "start")
         );
-        assert_eq!(new.app.kept.as_ref().unwrap().making, None, "{step}");
+        assert!(new.unfinished().is_empty(), "{step}");
         assert_eq!(new.app.holder.holds(), Holds::Nothing, "{step}");
         if let Some((number, question)) = late {
             let now = new.app.now();
@@ -449,6 +475,261 @@ fn whoever_lets_go_of_it_leaves_nothing() {
         assert_eq!(new.page()["page"], "sign_in", "{step}");
         assert!(!new.app.homes.is_signed_in());
     }
+}
+
+/// From there on there is an account that nobody else gives its name. Whoever leaves its
+/// page finds it again as they say that they are new, and finishes it, however far it was.
+#[test]
+fn what_was_sent_is_finished_by_whoever_left_its_page() {
+    for answered in 0..4 {
+        for is_heard in [false, true] {
+            let mut new = Newcomer::begins();
+            new.goes();
+            for nth in 0..answered {
+                new.answers_one(is_heard || nth + 1 < answered);
+            }
+            new.app.submits(&act("cancel", &json!({})));
+            assert_eq!((new.step(), new.page().get("yours")), ("start", None));
+            assert_eq!(new.unfinished(), ["ada"]);
+            new.app.questions.clear();
+            // A start leads there too, and they may leave it there.
+            new.restarts();
+            assert_eq!(new.step(), "finish");
+            new.app.submits(&act("cancel", &json!({})));
+            assert_eq!(new.step(), "start");
+            new.app.questions.clear();
+            new.is_new();
+            new.answers();
+            new.finishes();
+            assert_eq!(new.accounts.log.len(), 2, "{answered}");
+            assert!(new.unfinished().is_empty());
+        }
+    }
+}
+
+/// So it is where they were asked for another name, or for newer terms.
+#[test]
+fn whoever_leaves_as_they_are_asked_for_more_finishes_it_later() {
+    for is_taken in [true, false] {
+        let mut new = Newcomer::begins();
+        new.goes();
+        if is_taken {
+            let bob = crate::testkit::FakeLog::new(2).account();
+            new.accounts.names.insert("ada".to_owned(), bob);
+        } else {
+            "v2".clone_into(&mut new.accounts.terms);
+        }
+        new.answers();
+        assert_eq!(new.step(), ["terms", "another"][usize::from(is_taken)]);
+        new.app.submits(&act("cancel", &json!({})));
+        new.is_new();
+        new.answers();
+        assert_eq!(new.step(), "finish");
+        new.app.submits(&act("go_on", &json!({})));
+        new.touches();
+        new.answers();
+        if is_taken {
+            new.app.submits(&act("rename", &json!({"name": "ada-2"})));
+        } else {
+            new.app.submits(&act("accept", &json!({"terms": "v2"})));
+            new.touches();
+        }
+        new.answers();
+        new.touches();
+        new.answers();
+        assert!(new.app.homes.is_signed_in());
+        assert!(new.unfinished().is_empty());
+    }
+}
+
+/// Somebody else at the computer is not held by it: they sign in, or have an account of
+/// their own made, and what was begun before is there for its person.
+#[test]
+fn what_one_began_is_in_nobodys_way_and_stays_theirs() {
+    let mut new = Newcomer::begins();
+    new.goes();
+    new.restarts();
+    new.answers();
+    new.app.submits(&act("another", &json!({})));
+    new.answers();
+    assert_eq!((new.step(), new.page().get("name")), ("name", None));
+    let (adas, adas_passkey) = (
+        std::mem::take(&mut new.accounts.log),
+        std::mem::replace(&mut new.passkey, FakePasskey::new(2)),
+    );
+    new.app.submits(&named("bob"));
+    new.answers();
+    new.makes_passkey();
+    new.app.submits(&act("saved", &json!({})));
+    new.app.submits(&act("yes", &json!({})));
+    assert_eq!(new.unfinished(), ["ada", "bob"]);
+    new.answers();
+    assert_eq!(new.page()["account"]["name"], "bob");
+    assert_eq!(new.unfinished(), ["ada"]);
+
+    // By the name that they chose, as by saying that they are new.
+    let now = new.app.now();
+    let acts = new.app.homes.sign_out(now);
+    new.app.done(acts);
+    (new.accounts.log, new.passkey) = (adas, adas_passkey);
+    new.is_new();
+    new.answers();
+    new.app.submits(&act("another", &json!({})));
+    new.answers();
+    new.app.submits(&named("@Ada"));
+    new.answers();
+    new.finishes();
+    assert_eq!(new.page()["account"]["name"], "ada");
+    assert!(new.unfinished().is_empty());
+}
+
+/// The name is theirs, and the app ended before it heard so. They hear it at the next
+/// start, and never that somebody has the name: that is them.
+#[test]
+fn whoever_has_their_name_hears_so_at_the_next_start() {
+    let mut new = Newcomer::begins();
+    new.goes();
+    while new.app.questions.len() == 1 && new.accounts.names.is_empty() {
+        new.answers_one(new.accounts.accepted.is_empty());
+    }
+    new.restarts();
+    new.answers();
+    assert_eq!((new.step(), &new.page()["yours"]), ("start", &json!("ada")));
+    // So it is at each start until they are in, and the service is not asked again.
+    new.restarts();
+    assert!(new.app.questions.is_empty());
+    assert_eq!(new.page()["yours"], "ada");
+    // Whoever begins anew with it is told so, as they type and as they send it.
+    new.is_new();
+    new.answers();
+    assert_eq!(new.step(), "name");
+    let call = json!({"t": "call", "id": 1, "op": "name", "args": {"name": "ada"}});
+    new.app.says_by(Command::SystemCall, call);
+    new.answers();
+    let heard = new.app.heard.pop().unwrap();
+    assert_eq!(heard["ok"], json!({"name": "ada", "is": "yours"}));
+    new.app.did();
+    new.app.submits(&named("ada"));
+    new.answers();
+    assert_eq!(new.app.did(), [""; 0]);
+    assert_eq!((new.step(), &new.page()["yours"]), ("start", &json!("ada")));
+    // They sign in by their passkey, and it is said no more.
+    let now = new.app.now();
+    let begins = new.app.homes.sign_in.start(&*new.app.homes.draw, now.wall);
+    let mut acts = Vec::new();
+    new.app.homes.signed(begins, now, &mut acts);
+    new.app.done(acts);
+    let ask = new.app.asked.clone().unwrap();
+    new.app.asked = Some(ask);
+    new.touches();
+    let account = new.accounts.names["ada"];
+    let directory = new.accounts.reads(&account);
+    let now = new.app.now();
+    let acts = new.app.homes.account_read(&account, &directory, now);
+    new.app.done(acts);
+    assert!(new.app.homes.is_signed_in());
+    assert!(new.unfinished().is_empty());
+}
+
+/// Where the last step here fails, the account is theirs all the same, and the page says
+/// so beside what failed.
+#[test]
+fn whoever_cannot_be_in_here_hears_that_the_name_is_theirs() {
+    let mut new = Newcomer::begins();
+    new.goes();
+    new.app.holder.goes_away();
+    new.answers();
+    assert!(new.accounts.names.contains_key("ada"));
+    let page = new.page();
+    assert_eq!(
+        (&page["step"], &page["why"]),
+        (&json!("failed"), &json!("no_key"))
+    );
+    assert_eq!(page["yours"], "ada");
+    assert_eq!(new.unfinished(), ["ada"]);
+    // A key was made for them before their account was: with no room for another that one
+    // is taken.
+    let mut new = Newcomer::begins();
+    new.goes();
+    new.app.holder.takes_no_more();
+    new.answers();
+    assert!(new.app.homes.is_signed_in());
+}
+
+/// The recovery key of an account that is there signs nothing behind a lock, nor after it:
+/// whoever opens the computer then may be somebody else, and its passkey says who is.
+#[test]
+fn after_a_lock_their_passkey_signs_what_is_left() {
+    let mut new = Newcomer::begins();
+    new.goes();
+    let bob = crate::testkit::FakeLog::new(2).account();
+    new.accounts.names.insert("ada".to_owned(), bob);
+    new.answers();
+    assert_eq!(new.step(), "another");
+    new.app.enters(DeviceState::Locked);
+    new.app.enters(DeviceState::Unlocked);
+    assert_eq!(new.step(), "another");
+    new.app.submits(&act("rename", &json!({"name": "ada-2"})));
+    new.answers();
+    assert!(!new.app.homes.is_signed_in());
+    assert_eq!(new.app.asked_over["what"], "name");
+    new.touches();
+    new.answers();
+    assert!(new.app.homes.is_signed_in());
+    assert_eq!(new.page()["account"]["name"], "ada-2");
+}
+
+/// What comes of a question that was asked for an account before is nothing to this one.
+#[test]
+fn a_late_answer_counts_for_no_other_account() {
+    let mut new = Newcomer::begins();
+    let call = json!({"t": "call", "id": 1, "op": "name", "args": {"name": "ada"}});
+    new.app.says_by(Command::SystemCall, call);
+    let (late, _) = new.app.questions.pop_front().unwrap();
+    new.app.submits(&act("cancel", &json!({})));
+    new.is_new();
+    new.answers();
+    new.app.submits(&named("bob"));
+    let now = new.app.now();
+    let free = Answered::Holder(Ok(None));
+    let acts = new.app.homes.answered_by_accounts(late, free, now);
+    new.app.done(acts);
+    assert!(new.app.to_make.is_none());
+}
+
+/// A passkey that was made for an account that never was is known for that at once, where
+/// they sign in and where they let this computer in.
+#[test]
+fn a_passkey_of_an_account_that_was_given_up_says_so() {
+    let mut new = Newcomer::begins();
+    new.app.submits(&named("ada"));
+    new.answers();
+    let make = new.app.to_make.take().unwrap();
+    let (made, now) = (new.passkey.made(&make), new.app.now());
+    let acts = new.app.homes.made(&make.challenge, Ok(made), now);
+    new.app.done(acts);
+    new.app.submits(&act("cancel", &json!({})));
+    new.app
+        .submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+    new.app.adds(CAROL);
+    let ask = new.app.asked.take().unwrap();
+    let given = Ok(new.passkey.gives(&make.user_id, &ask.challenge));
+    let now = new.app.now();
+    let acts = new.app.homes.given(&ask.challenge, given, now);
+    new.app.done(acts);
+    let user_id = prima::b64::encode_url(&make.user_id);
+    let account = Identifier::from_user_id(&user_id).unwrap();
+    let acts = new
+        .app
+        .homes
+        .account_read(&account, &Directory::Unknown, new.app.clock.now());
+    new.app.done(acts);
+    let waits = &new.page()["adding"]["note"]["waits"];
+    assert_eq!(
+        waits["passkey"],
+        json!({"failed": {"why": "no_such_account"}})
+    );
+    assert!(!new.app.homes.is_signed_in());
 }
 
 /// A computer that can keep no key signs nobody in, so no account is made there that its

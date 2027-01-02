@@ -101,10 +101,15 @@ fn passkey(json: &Json) -> Passkey {
         "over" => Passkey::Over {},
         "other_account" => Passkey::OtherAccount {},
         "failed" => Passkey::Failed {
-            why: ["unknown_passkey", "not_trusted", "account_newer"]
-                .into_iter()
-                .find(|it| of["why"] == *it)
-                .expect("what is signed does not hold for one of these"),
+            why: [
+                "unknown_passkey",
+                "not_trusted",
+                "account_newer",
+                "no_such_account",
+            ]
+            .into_iter()
+            .find(|it| of["why"] == *it)
+            .expect("what is signed does not hold for one of these"),
         },
         "refused" => Passkey::Refused {
             says: string(&of["says"]),
@@ -331,6 +336,7 @@ fn page_of(json: &Json) -> Page {
                         .find(|left| serde_json::to_value(left).unwrap() == *it)
                         .expect("a person leaves so")
                 }),
+                yours: json.get("yours").map(string),
             },
             "passkey" => SignInPage::Passkey {
                 accounts: string(&json["accounts"]),
@@ -349,6 +355,7 @@ fn page_of(json: &Json) -> Page {
                 why: string(&json["why"]),
                 passkey: json.get("passkey").is_some(),
                 others: json.get("others").is_some(),
+                yours: json.get("yours").map(string),
             },
             other => panic!("{other}"),
         }),

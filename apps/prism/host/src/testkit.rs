@@ -410,6 +410,8 @@ pub struct FakeHolder {
     asked: AtomicUsize,
     /// How many keys were made here: each is another.
     made: AtomicU64,
+    /// Whether there is room for no other.
+    is_full: AtomicBool,
 }
 
 fn opened(seed: &[u8; 32]) -> Seed {
@@ -440,6 +442,7 @@ impl FakeHolder {
             is_locked: AtomicBool::new(false),
             asked: AtomicUsize::new(0),
             made: AtomicU64::new(0),
+            is_full: AtomicBool::new(false),
         }
     }
 
@@ -475,6 +478,11 @@ impl FakeHolder {
     /// How often its person was asked to open what keeps the keys.
     pub fn asked(&self) -> usize {
         self.asked.load(Ordering::Acquire)
+    }
+
+    /// There is room for no other key from now on.
+    pub fn takes_no_more(&self) {
+        self.is_full.store(true, Ordering::Release);
     }
 
     /// Locks what keeps the keys, or opens it.
@@ -563,6 +571,9 @@ impl Holder for FakeHolder {
 
     fn create_pending(&self) -> Result<PublicKey, HolderError> {
         let mut seeds = self.open()?;
+        if self.is_full.load(Ordering::Acquire) {
+            return Err(HolderError::Unavailable);
+        }
         let made = self.made.fetch_add(1, Ordering::Relaxed);
         let seed = *Digest::of(format!("key {made}").as_bytes()).as_bytes();
         seeds.pending = Some(seed);

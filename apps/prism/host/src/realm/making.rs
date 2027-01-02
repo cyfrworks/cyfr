@@ -8,10 +8,11 @@
 //! gone to by itself once they have their account: one touch more lets this device in
 //! there.
 //!
-//! **Nothing of it outlasts that somebody is signed in,** whoever that is, or that its
-//! person lets go of it. An answer that comes later says nothing to anybody. Whoever
-//! closes its window ends the app, and has nothing to lose: what was not written down was
-//! not sent, and what was they come back to.
+//! **What was sent is theirs to finish** (`Kept::unfinished`). Whoever leaves the page, or
+//! signs in to another account, leaves that where it is: a start leads to it, and so does
+//! whoever says that they are new, or types its name. Before anything was sent nothing of
+//! it stays, and nothing was written down. An answer that comes after they left says
+//! nothing to anybody. Whoever closes its window ends the app.
 
 use prima::digest::Digest;
 use prima::identity::registry::{Refused, Undone};
@@ -22,7 +23,7 @@ use prima::{Class, GateRejection};
 use super::asking::{Came, Window};
 use super::{Act, Homes};
 use crate::bridge::FormEnd;
-use crate::making::{self, Answered, Begun, Making};
+use crate::making::{self, Answered, Begun, Making, named as read_as};
 use crate::outside::{Now, Steady};
 use crate::passkeys::Ungiven;
 use crate::refusals::refused;
@@ -51,6 +52,12 @@ impl Makes {
             looks: Vec::new(),
         }
     }
+
+    /// The name that its page asked about by the question of that `number`.
+    fn looked(&self, number: u64) -> Option<&str> {
+        let look = self.looks.iter().find(|it| it.0 == number)?;
+        Some(&look.1)
+    }
 }
 
 /// What a page that sent something hears where nothing came of it, by the name of why.
@@ -75,25 +82,60 @@ fn not_done(why: &'static str) -> GateRejection {
 }
 
 impl Homes {
-    /// Somebody is new, and has an account made here. They `gave` the address or the
-    /// link of a home before.
+    /// Somebody is new, and has an account made here, or finishes the one that was begun
+    /// last. They `gave` the address or the link of a home before.
     pub(super) fn makes_account(&mut self, gave: Option<Text>, now: Now, acts: &mut Vec<Act>) {
+        self.yours = None;
+        let mut begun = self.kept.unfinished.iter().rev();
+        if let Some(begun) = begun.find(|it| !it.is_named).cloned() {
+            return self.finishes(begun, gave, now, acts);
+        }
         let directory = self.sign_in.directory().clone();
-        let (making, done) = Making::begins(directory);
+        let (making, done) = Making::begins(directory, self.last_asked);
         self.making = Some(Makes::of(making, gave));
         self.makes(done, now, acts);
     }
 
-    /// The process started, and finds an account that was not finished. Whoever is
-    /// signed in has none.
+    /// The process started with nobody signed in, and finds the account that was begun
+    /// last.
     pub(super) fn goes_on_making(&mut self, now: Now, acts: &mut Vec<Act>) {
-        let Some(begun) = self.kept.making.clone() else {
-            return;
-        };
+        if let Some(begun) = self.kept.unfinished.last().cloned() {
+            self.finishes(begun, None, now, acts);
+        }
+    }
+
+    /// `begun` is gone on with. Of one that has its name already its person hears that it
+    /// is theirs, and signs in.
+    fn finishes(&mut self, begun: Begun, gave: Option<Text>, now: Now, acts: &mut Vec<Act>) {
+        self.drops_making();
+        if begun.is_named {
+            return self.says_it_is_theirs(begun.name.to_string(), now, acts);
+        }
         let directory = self.sign_in.directory().clone();
-        let (making, done) = Making::goes_on_with(directory, *begun);
-        self.making = Some(Makes::of(making, None));
+        let (making, done) = Making::goes_on_with(directory, begun, self.last_asked);
+        self.making = Some(Makes::of(making, gave));
         self.makes(done, now, acts);
+    }
+
+    fn says_it_is_theirs(&mut self, name: String, now: Now, acts: &mut Vec<Act>) {
+        self.drops_making();
+        self.yours = Some(name);
+        self.step = Step::Start;
+        self.follow_step(now, acts);
+    }
+
+    /// It is gone on with no more in this process.
+    fn drops_making(&mut self) -> Option<Makes> {
+        let makes = self.making.take()?;
+        self.last_asked = makes.making.last();
+        Some(makes)
+    }
+
+    /// What was begun here by the name that somebody `typed`.
+    fn begun_as(&self, typed: &str) -> Option<&Begun> {
+        let name = read_as(typed)?;
+        let mut begun = self.kept.unfinished.iter().rev();
+        begun.find(|it| it.name == name)
     }
 
     /// What the page of it says, where one is being made.
@@ -132,21 +174,16 @@ impl Homes {
                     }
                 }
                 making::Act::IsMade { state, name } => self.is_made(&state, name, now, acts),
-                making::Act::IsOver => {
-                    self.making = None;
-                    self.step = Step::Start;
-                    self.present_step(now, acts);
-                }
+                making::Act::IsTheirs(name) => self.says_it_is_theirs(name, now, acts),
             }
         }
     }
 
-    fn keeps_making(&mut self, begun: Option<Box<Begun>>, now: Now, acts: &mut Vec<Act>) {
-        let is_begun = begun.is_some();
-        self.keeps(|kept| kept.making = begun, acts);
+    fn keeps_making(&mut self, begun: Box<Begun>, now: Now, acts: &mut Vec<Act>) {
+        self.keeps(|kept| kept.begins(*begun), acts);
         let write = self.is_written_by();
         if let Some(makes) = &mut self.making {
-            makes.write = is_begun.then_some(write);
+            makes.write = Some(write);
         }
         self.makes_what_is_written(now, acts);
     }
@@ -175,11 +212,12 @@ impl Homes {
     /// The account is theirs, with its name: they are signed in, and go to the home that
     /// they gave.
     fn is_made(&mut self, state: &State, name: String, now: Now, acts: &mut Vec<Act>) {
-        let gave = self.making.take().and_then(|it| it.gave);
-        let done = match self.sign_in.has_made(state, name) {
+        let gave = self.drops_making().and_then(|it| it.gave);
+        let done = match self.sign_in.has_made(state, name.clone()) {
             Ok(done) => done,
             Err(why) => {
-                // Their account is there, and the next sign-in is as anybody's.
+                // Their account is there, and they sign in to it as anybody does.
+                self.yours = Some(name);
                 self.step = Step::Failed(why.into());
                 return self.present_step(now, acts);
             }
@@ -206,6 +244,17 @@ impl Homes {
                 return self.signed(done, now, acts);
             }
             return self.present_step(now, acts);
+        }
+        // Whoever begins anew with the name of what they began before goes on with that.
+        if let MakingAct::Make { name, .. } = &act
+            && self
+                .making
+                .as_ref()
+                .is_some_and(|it| it.making.is_at_the_name())
+            && let Some(begun) = self.begun_as(name).cloned()
+        {
+            let gave = self.making.as_mut().and_then(|it| it.gave.take());
+            return self.finishes(begun, gave, now, acts);
         }
         // A key of the device's own comes with the account. Where it could have none they
         // would have one, and not be signed in.
@@ -240,24 +289,24 @@ impl Homes {
         }
     }
 
-    /// Nothing of it is here any more, where anything was: its person let go of it, or
-    /// somebody is signed in.
+    /// Its person left its page, or somebody is signed in. What was sent of it is there to be
+    /// finished.
     pub(super) fn makes_no_more(&mut self, acts: &mut Vec<Act>) {
-        if self.making.take().is_none() {
+        self.yours = None;
+        if self.drops_making().is_none() {
             return;
         }
         self.sign_in.needs_no_key();
         if self.unasked.is_some() || self.asks.is_some() {
             self.has_unasked(acts);
         }
-        self.keeps(|kept| kept.making = None, acts);
     }
 
-    /// Somebody else may be there, as behind a lock: the code is out of sight until they
-    /// have it shown.
-    pub(super) fn covers_code(&mut self) -> bool {
-        let covers = |it: &mut Makes| !it.making.covers().is_empty();
-        self.making.as_mut().is_some_and(covers)
+    /// Somebody else may be there, as behind a lock. Answers whether its page says
+    /// something else for that.
+    pub(super) fn locks_making(&mut self) -> bool {
+        let locks = |it: &mut Makes| !it.making.locks().is_empty();
+        self.making.as_mut().is_some_and(locks)
     }
 
     /// The code is on the clipboard, or it is not, and the page says which.
@@ -299,6 +348,9 @@ impl Homes {
     pub fn answered_by_accounts(&mut self, number: u64, came: Answered, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         let draw = self.draw.clone();
+        let is_yours = |it: &str| self.begun_as(it).is_some_and(|it| it.is_named);
+        let looked = self.making.as_ref().and_then(|it| it.looked(number));
+        let is_yours = looked.is_some_and(is_yours);
         let Some(makes) = &mut self.making else {
             return acts;
         };
@@ -309,6 +361,7 @@ impl Homes {
                 return acts;
             };
             let said = match came {
+                Ok(Some(_)) if is_yours => Ok(named(&name, "yours")),
                 Ok(None) => Ok(named(&name, "free")),
                 Ok(Some(_)) => Ok(named(&name, "taken")),
                 Err(Undone::Refused(Refused::NoName)) => Ok(named(&name, "none")),
