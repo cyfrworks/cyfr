@@ -1,7 +1,16 @@
 // A page that draws all the time asks once, by a request of the app's own scheme. Its
 // window is let go for that, while another thread answers the request: as CYFR's card.
+//
+// WebKit tells the view within a commit that the page's colour changed, and holds it for
+// that long. Here the other thread lets its hold go just then, each time.
 use std::borrow::Cow;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
+
+use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2::{msg_send, sel};
 
 use tao::dpi::LogicalSize;
 use tao::event::Event;
@@ -16,7 +25,42 @@ enum Word {
     Go(usize),
 }
 
-const PAGE: &str = r#"<!doctype html><body style="margin:0;background:#fff"><script>
+/// The view was let go by its window, and nobody has been told of a colour since.
+static WAITS: AtomicBool = AtomicBool::new(false);
+static WITHIN: AtomicUsize = AtomicUsize::new(0);
+static GO: Mutex<Option<Sender<()>>> = Mutex::new(None);
+static GONE: Mutex<Option<Receiver<()>>> = Mutex::new(None);
+
+unsafe extern "C-unwind" fn told(this: &AnyObject, _: Sel, key: *mut AnyObject) {
+    let above = AnyClass::get(c"WKWebView").unwrap();
+    let _: () = unsafe { msg_send![super(this, above), didChangeValueForKey: key] };
+    if WAITS.swap(false, Ordering::AcqRel) {
+        WITHIN.fetch_add(1, Ordering::AcqRel);
+        println!("   told of a colour after its window went: the other thread lets go now");
+        if let Some(go) = GO.lock().unwrap().take() {
+            let _ = go.send(());
+        }
+        if let Some(gone) = GONE.lock().unwrap().take() {
+            let _ = gone.recv_timeout(Duration::from_secs(1));
+        }
+    }
+}
+
+/// Once, with the first view there.
+fn hears() {
+    static IS: AtomicBool = AtomicBool::new(false);
+    if IS.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let class = AnyClass::get(c"WryWebView").expect("wry's view");
+    let imp: Imp = unsafe { std::mem::transmute(told as unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject)) };
+    let did = unsafe {
+        objc2::ffi::class_addMethod(std::ptr::from_ref(class).cast_mut(), sel!(didChangeValueForKey:), imp, c"v@:@".as_ptr())
+    };
+    assert!(did.as_bool(), "it has one already");
+}
+
+const PAGE: &str = r#"<!doctype html><meta name="theme-color" content="#fff"><body style="margin:0;background:#fff"><script>
 const all = [];
 for (let n = 0; n < 900; n++) {
   const it = document.createElement('div');
@@ -29,6 +73,7 @@ const draws = () => {
   at++;
   for (const [n, it] of all.entries()) { it.style.transform = `translate(${(at + n) % 9}px,${(at * 2 + n) % 7}px)`; if (n % 9 === at % 9) it.textContent = at; }
   document.body.style.background = `hsl(${at * 7 % 360},50%,90%)`;
+  document.querySelector('meta').content = `rgb(${at % 250},${at * 3 % 250},90)`;
   requestAnimationFrame(draws);
 };
 draws();
@@ -50,7 +95,7 @@ fn main() {
             Word::Next => {
                 nth += 1;
                 if nth > most {
-                    println!("== done {most}");
+                    println!("== done {most}, {} of them told of a colour after it", WITHIN.load(Ordering::Acquire));
                     std::process::exit(0);
                 }
                 let window = WindowBuilder::new()
@@ -65,16 +110,19 @@ fn main() {
                             return answers.respond(page.body(Cow::Borrowed(PAGE.as_bytes())).unwrap());
                         }
                         let _ = tells.send_event(Word::Asked(this));
-                        // 0 to 48 ms after it, each tenth of a millisecond once in 480.
-                        let after = Duration::from_micros((this as u64 * 7919 % 480) * 100);
+                        let ((go, goes), (gone, is_gone)) = (channel(), channel());
+                        *GO.lock().unwrap() = Some(go);
+                        *GONE.lock().unwrap() = Some(is_gone);
                         std::thread::spawn(move || {
-                            std::thread::sleep(after);
+                            let _ = goes.recv_timeout(Duration::from_millis(500));
                             answers.respond(Response::new(Cow::Borrowed(&b"ok"[..])));
+                            let _ = gone.send(());
                         });
                     })
                     .with_url("app://localhost/")
                     .build(&window)
                     .unwrap();
+                hears();
                 is_open = Some((view, window));
             }
             Word::Asked(this) => {
@@ -95,10 +143,12 @@ fn main() {
                     return;
                 }
                 drop(is_open.take());
+                WAITS.store(true, Ordering::Release);
                 println!("{this}");
                 let tells = says.clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(90));
+                    std::thread::sleep(Duration::from_millis(700));
+                    WAITS.store(false, Ordering::Release);
                     let _ = tells.send_event(Word::Next);
                 });
             }
