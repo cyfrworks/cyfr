@@ -53,7 +53,7 @@ export async function closed(desk, home, held, said) {
   }
 
   // ── told once, while something else comes to ask ────────────
-  if (desk.isThere) {
+  if (desk.isThere && !process.env.RAW) {
     await app.writes(held);
     await app.sends();
     await holds();
@@ -62,6 +62,15 @@ export async function closed(desk, home, held, said) {
   await desk.closesWindow();
   await desk.sees(SAYS.keepsRunning);
   await desk.picture("it-keeps-running");
+  if (process.env.RAW) {
+    const { execFileSync } = await import("node:child_process");
+    for (const ms of [0, 3000, 8000]) {
+      await new Promise((done) => setTimeout(done, ms));
+      console.log(`-- shows after ${ms}\n${await desk.shows()}`);
+      console.log(`-- raw after ${ms}\n${execFileSync(process.env.RAW, ["prism"])}`);
+    }
+    throw new Error("as far as this goes");
+  }
   if (desk.isThere) {
     await home.release();
     await desk.sees(SAYS.asks);
