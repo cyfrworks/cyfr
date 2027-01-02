@@ -1015,7 +1015,7 @@ Shapes nest at most 8 deep. A function that returns a `result` answers `{"ok": â
 
 ## The model reagents: `model:chat`
 
-A crew member that thinks with a model asks it through a reagent. `r:local.openai` and `r:local.openrouter` both export one interface for it, `model:chat/chat@1.0.0`. It is theirs and not CYFR's: its WIT is [`chat.wit`](https://github.com/cyfrworks/cyfr/blob/main/seed/entries/local/r/openai/2.1.0/src/wit/chat.wit). A reagent of yours that exports the same interface can be a crew member's model too.
+A crew member that thinks with a model asks it through a reagent. `r:local.openai` and `r:local.openrouter` both export one interface for it, `model:chat/chat@1.0.0`. It is theirs and not CYFR's: its WIT is [`chat.wit`](https://github.com/cyfrworks/cyfr/blob/main/seed/entries/local/r/openai/2.1.1/src/wit/chat.wit). A reagent of yours that exports the same interface can be a crew member's model too.
 
 ```wit
 chat: async func(request: request) -> result<response, declined>;

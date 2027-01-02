@@ -67,13 +67,13 @@ test("the first and the last step say how their Aqua stands: to whoever runs thi
   assert.deepEqual(own.places.slice(-2), ["settings", "settings"]);
   // A guest is told at once, is led to no page of Settings, and ends at what today's thread has them ask, or at its line of an Aqua that couldn't answer where that is gone.
   const guest = ends({ runs: false, stands: "unset", bar: true, canvas: true, invited: "Mira" });
-  assert.equal(guest.first[1], "Your assistant. Ask Mira to share a key, or connect one of your own, and it answers here.");
-  assert.deepEqual([guest.last, guest.at], [["Your Aqua isn’t set up yet", "Ask Mira to share a key with you, or connect one of your own in Settings."], [".its-aqua .acts button", ".turn"]]);
+  assert.equal(guest.first[1], "Your assistant. Ask Mira to share a key, or set up your own (OpenCode is free, no account needed), and it’ll reply here.");
+  assert.deepEqual([guest.last, guest.at], [["Your Aqua isn’t set up yet", "Ask Mira to share a key, or set up your own under Settings → Your Aqua. OpenCode is free and needs no account."], [".its-aqua .acts button", ".turn"]]);
   assert.ok(guest.places.every((page) => page === "thread"));
   // Whoever invited them is gone, or nobody did.
   const alone = ends({ runs: false, stands: "unset", bar: true, canvas: true });
-  assert.equal(alone.first[1], "Your assistant. Ask an administrator to share a key, or connect one of your own, and it answers here.");
-  assert.match(alone.last[1], /^Ask an administrator of this CYFR to share a key with you/);
+  assert.equal(alone.first[1], "Your assistant. Ask an administrator to share a key, or set up your own (OpenCode is free, no account needed), and it’ll reply here.");
+  assert.match(alone.last[1], /^Ask an administrator of this CYFR to share a key, or set up your own under Settings → Your Aqua\. OpenCode is free and needs no account\.$/);
   // With a program ready, adding the first of the crew is what is left, for either: nobody is sent to ask for a key, and the step points at where that is done.
   for (const runs of [true, false]) {
     const left = ends({ runs, stands: "unset", ready: true, bar: true, canvas: true, invited: "Mira" });
@@ -338,14 +338,14 @@ test("Skip, and Escape in the step, leave it for good", async () => {
 test("somebody who was invited and has no key is told at the first step whom to ask, and ends on today's thread at what has them ask", async () => {
   const on = shown({ unset: true, me: { administrator: false, invited_by: "usr_mira" } });
   await on.reads();
-  assert.deepEqual([on.words(), on.count()], ["Your assistant. Ask Mira to share a key, or connect one of your own, and it answers here.", "1 of 5"]);
+  assert.deepEqual([on.words(), on.count()], ["Your assistant. Ask Mira to share a key, or set up your own (OpenCode is free, no account needed), and it’ll reply here.", "1 of 5"]);
   const titles = [on.title()];
   for (let step = 1; step < 5; step++) {
     await on.press("Next");
     titles.push(on.title());
   }
   assert.deepEqual(titles, ["This is your Aqua", "Today and your threads", "Every thread has a canvas", "Entries, Automation, Files", "Your Aqua isn’t set up yet"]);
-  assert.deepEqual([on.words(), on.keys(), on.went], ["Ask Mira to share a key with you, or connect one of your own in Settings.", ["Back", "Done"], []], "no page of Settings is opened for them");
+  assert.deepEqual([on.words(), on.keys(), on.went], ["Ask Mira to share a key, or set up your own under Settings → Your Aqua. OpenCode is free and needs no account.", ["Back", "Done"], []], "no page of Settings is opened for them");
   // The ring is round the key that asks whoever invited them.
   assert.deepEqual([on.ring.style.left, on.ring.style.width], ["555px", "160px"]);
   // Whoever invited them is gone: the ring is round what the page shows in that key's place.
@@ -454,7 +454,7 @@ test("a step that says how their Aqua stands is shown once that is read: the key
   gate.resolve();
   await turns();
   assert.deepEqual([starts.hasAttribute("aria-busy"), on.isDrawn(), on.count(), on.kept()], [false, true, "1 of 5", 0]);
-  assert.equal(on.words(), "Your assistant. Ask Mira to share a key, or connect one of your own, and it answers here.");
+  assert.equal(on.words(), "Your assistant. Ask Mira to share a key, or set up your own (OpenCode is free, no account needed), and it’ll reply here.");
   // The way on is theirs from the first press: no page of Settings.
   for (let step = 1; step < 4; step++) await on.press("Next");
   assert.equal(on.title(), "Entries, Automation, Files");

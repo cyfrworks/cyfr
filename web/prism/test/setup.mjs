@@ -53,7 +53,9 @@ const inRow = (title) => {
 await proof(async (keep) => {
   // Its person has said nothing here yet: today's thread begins with what their Aqua needs.
   const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), bare: true, unused: true, programs: [] }));
-  home.programs.installs = 6_000;
+  // The install goes on until it was seen twice: before the page is loaded anew, and after.
+  const installed = Promise.withResolvers();
+  home.programs.installs = installed.promise;
   const page = keep(await engine());
   const { sign, pressOnceFree } = person(page, KERNEL);
   const see = () => page.call(APP, standing);
@@ -149,9 +151,12 @@ await proof(async (keep) => {
   step("the page comes back from the signature with the window open, and installs by itself");
 
   // ── left and come back to ──────────────────────────────────
+  // The page says that it installs as it asks the home for it: what goes on without the page is what the home has heard.
+  await until("the home at it", () => home.heard.some((text) => JSON.parse(text).op === "program.install"));
   await page.goto(`${home.origin}/`);
   await page.waitFor(APP, "what goes on, by the home's word", (row) => JSON.stringify((0, eval)(`(${row})`)("Claude Code"))?.includes("Installing…"), String(inRow));
   assert.equal(await see(), undefined);
+  installed.resolve();
   await page.waitFor(APP, "its end", (row) => JSON.stringify((0, eval)(`(${row})`)("Claude Code")) === '["Needs sign-in","Sign in"]', String(inRow));
   step("loaded anew, the page says that it is installed still, and then what is next");
 
@@ -186,7 +191,7 @@ await proof(async (keep) => {
   // ── used ───────────────────────────────────────────────────
   await page.key("Enter");
   // Who has the role by that press is said by name.
-  await sees("that it is used", (now) => now?.asks === "Claude Code is your Aqua from your next message.");
+  await sees("that it is used", (now) => now?.asks === "Claude Code is your Aqua from your next message. You can change that name under Settings → Your Aqua.");
   await page.waitFor(APP, "the keyboard at what took its place", () => document.activeElement.textContent === "Ask Aqua");
   await page.key("Escape");
   await sees("the page", (now) => now === undefined);
@@ -406,4 +411,4 @@ await proof(async (keep) => {
     assert.deepEqual(await other.call(APP, () => [...document.querySelectorAll(".said > li.theirs")].map((line) => line.getAttribute("data-by"))), ["Luca"]);
     step("a program's window makes whoever uses it the Aqua as they are and says who it is, and another window of theirs names them once they answer");
   }
-}, 180_000);
+});

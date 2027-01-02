@@ -45,8 +45,11 @@ func writesNumber(path string, is int64) error {
 	return os.WriteFile(path, []byte(strconv.FormatInt(is, 10)), 0o600)
 }
 
-// errRefused is of a witness that says it is another home's.
-var errRefused = errors.New("its witness is another home's")
+// errRefused is of a witness that says it is another home's, and errUnknown of one that does not know for now.
+var (
+	errRefused = errors.New("its witness is another home's")
+	errUnknown = errors.New("its witness does not know")
+)
 
 // witnessed is how far the home's witness has it that the home has come, once it
 // has that it came as far as told, where that is not nil.
@@ -90,10 +93,23 @@ func (h *home) witnessed(told *store.Mark) (is store.Mark, err error) {
 	case answer.V != "cyfr-witness/v1":
 	case answer.Is == "refused":
 		return is, errRefused
+	case answer.Is == "unknown":
+		return is, errUnknown
 	case answer.Is == "nothing" && told == nil, answer.Is == "kept" && (told == nil || is.Covers(*told)):
 		return is, nil
 	}
 	return is, fmt.Errorf("its witness answers %s", said)
+}
+
+// witnessedBy is witnessed, asked again until then for as long as its witness is not there, or does not know.
+func (h *home) witnessedBy(until time.Time, told *store.Mark) (is store.Mark, err error) {
+	for {
+		is, err = h.witnessed(told)
+		if !errors.Is(err, errUnknown) && !errors.As(err, new(*net.OpError)) || time.Now().After(until) {
+			return is, err
+		}
+		time.Sleep(askedAgainAfter)
+	}
 }
 
 // unwitnessed is why the home ends that asked its witness, and was not answered.

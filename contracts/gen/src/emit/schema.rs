@@ -13,6 +13,9 @@ use crate::tree::Fragments;
 /// Where Prism's test homes read the schemas of every call.
 pub const TEST_CALLS: &str = "web/prism/test/generated/call-arguments.json";
 
+/// What a brain is told of an object that is given one of its members.
+const ONE_OF: &str = "exactly one of these";
+
 pub fn test_calls(families: &[Family]) -> Fragments {
     let calls: Map<String, Value> = families
         .iter()
@@ -41,6 +44,10 @@ pub fn arguments(family: &Family, op: &Operation) -> Value {
     let whether = op.words.whether.values().map(|(of, label)| (of, label));
     for (argument, label) in op.words.labels.iter().chain(whether) {
         if let Some(Value::Object(said)) = schema["properties"].get_mut(argument) {
+            let label = match said.contains_key("maxProperties") {
+                true => format!("{label}: {ONE_OF}"),
+                false => label.clone(),
+            };
             said.insert("description".to_owned(), json!(label));
         }
     }
@@ -107,16 +114,23 @@ fn schema(family: &Family, kind: &Type, for_test: bool) -> Value {
             json!({ "type": "object", "maxDocumentBytes": max_bytes })
         }
         Type::Document { .. } => json!({ "type": "object" }),
+        // One object that is given exactly one of its members, and not a union
+        // of objects of one member each, which takes the same: a program may
+        // show its brain no more than so many levels of a schema, and each
+        // union is two. OpenCode shows eight, and `unknown` below.
         Type::OneOf(cases) => {
-            let cases = cases.iter().map(|(name, kind)| {
-                json!({
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": { name: schema(family, kind, for_test) },
-                    "required": [name],
-                })
-            });
-            json!({ "oneOf": cases.collect::<Vec<_>>() })
+            let cases = cases.iter();
+            let cases: Map<String, Value> = cases
+                .map(|(name, kind)| (name.clone(), schema(family, kind, for_test)))
+                .collect();
+            json!({
+                "type": "object",
+                "description": ONE_OF,
+                "additionalProperties": false,
+                "properties": cases,
+                "minProperties": 1,
+                "maxProperties": 1,
+            })
         }
         Type::Ref(_) => unreachable!("a resolved type is no reference"),
     }

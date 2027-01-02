@@ -1707,9 +1707,9 @@ fn goes_for_another_alone(app: &AppHandle) {
         while Instant::now() < most {
             looks();
         }
-        until("the key's press", || {
-            heard(app, SYSTEM).matches("click").count() == nth
-        });
+        let came = || heard(app, SYSTEM).matches("click").count();
+        comes(|| came() >= nth);
+        assert_eq!(came(), nth, "its page heard {}", heard(app, SYSTEM));
     }
     let (looked, went) = (looked.get(), went.get());
     assert_eq!(went, 0, "another was in front, of {looked} looks");

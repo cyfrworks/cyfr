@@ -12,7 +12,7 @@ import { type Keyed, keyed } from "./keyed.ts";
 import { addsKnown, isAquas, thereOf, titleOf } from "./known.ts";
 import { type Ground, type Page, turns } from "./parts.ts";
 import { type Watched, closes as closesSession, watched } from "./session.ts";
-import { madeAqua, uses } from "./settings/aqua.ts";
+import { type Given, madeAqua, uses } from "./settings/aqua.ts";
 import { isReady, isThere as installed, nextOf, says } from "./standing.ts";
 import { AWAY } from "./standing-view.ts";
 import { standingsOf } from "./standings.ts";
@@ -108,8 +108,8 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
   let isAquaRead = false;
   /** What is done by itself now, and what stood in the way of the last press. */
   let [doing, trouble]: [doing: "adding" | "opening" | "using" | undefined, trouble: string] = [undefined, ""];
-  /** Who was given the role by the press here, by what they are called. */
-  let made: string | undefined;
+  /** Who was given the role by the press here. */
+  let made: Given | undefined;
   let isOpen = true;
   const say = (sentence: string) => {
     trouble = sentence;
@@ -229,7 +229,7 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
     doing = undefined;
     if (given === false) say("Your Aqua was changed elsewhere just now. Press Use it again.");
     // Whoever has the role by this press is said by name: it may be one of the crew who used the program already.
-    if (given) [made] = [given.isNew ? given.title : undefined];
+    if (given) [made] = [given.isNew ? given : undefined];
     if (given) void changed();
     await readsAqua();
     stays();
@@ -283,7 +283,7 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
     const isUsed = aqua !== undefined && "program" in aqua && aqua.program === program?.program;
     const isWell = aqua !== undefined && !isUsed && ("program" in aqua || "nobody" in aqua ? false : aqua.fits);
     offer.hidden = !(isThere && (isDone || state === "unknown") && isAquaRead);
-    question.textContent = isUsed ? (made === undefined ? `Your Aqua uses ${title}.` : madeAqua(made)) : `Use ${title} for your Aqua?`;
+    question.textContent = isUsed ? (made === undefined ? `Your Aqua uses ${title}.` : madeAqua(made.title, made)) : `Use ${title} for your Aqua?`;
     takes.hidden = notNow.hidden = isUsed;
     takes.disabled = doing === "using";
     asks.hidden = !isUsed;
