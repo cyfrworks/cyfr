@@ -9,9 +9,10 @@
 ; and no removal takes it for the app's. So its own step has nothing to do with them
 ; (`TakesTheShortcuts`), and each is written here alone: beside, in one piece, and then
 ; in its place in one step, with what its person gave it, a key or a size, where it
-; leads to this app already. An update writes none but one that leads nowhere. A
-; removal takes one away once and does not look either: here it is taken until
-; it is gone, where it leads to this app. Each is tried for ten seconds.
+; leads to this app already. An update writes none but one that leads nowhere, and one
+; that cannot be read for ten seconds stays as it is. A removal takes one away once and
+; does not look either: here it is taken until it is gone, where it leads to this app,
+; for ten seconds too.
 ;
 ; The registry's keys say where CYFR was installed and in which language. The
 ; folder is what WebView2 had on disk for windows that are gone, which the app
@@ -20,69 +21,112 @@
 ; folder until then.
 Var Tries
 Var NoShortcuts
+Var Shortcut
 
-; Tauri's step takes a shortcut for one of an older app by the name of that one's program,
+; What an installer that was stopped had written beside them goes before anything else,
+; whatever this one writes. Tauri's step takes a shortcut for one of an older app by the name of that one's program,
 ; which the registry has, and writes none where its person wanted none.
 !macro TakesTheShortcuts
+  !insertmacro Goes "$SMPROGRAMS\${PRODUCTNAME}.lnk.next"
+  !insertmacro Goes "$DESKTOP\${PRODUCTNAME}.lnk.next"
   DeleteRegValue SHCTX "${UNINSTKEY}" "MainBinaryName"
   StrCpy $NoShortcuts $NoShortcutMode
   StrCpy $NoShortcutMode 1
 !macroend
 
-!macro ShortcutStands path
-  !insertmacro IsShortcutTarget "${path}" "$INSTDIR\${MAINBINARYNAME}.exe"
-  Pop $ShortcutTargetMatches
-  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
-  ${If} $ShortcutTargetMatches = 1
-    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
-    Push "${path}"
-    ${IPersistFile::Load} $1 '(s, ${STGM_READWRITE})'
-    ${IUnknown::Release} $1 ""
-  ${EndIf}
-  Push "$INSTDIR\${MAINBINARYNAME}.exe"
-  ${IShellLink::SetPath} $0 '(s)'
-  Push "$INSTDIR"
-  ${IShellLink::SetWorkingDirectory} $0 '(s)'
-  ${IUnknown::QueryInterface} $0 '("${IID_IPropertyStore}",.r1)'
-  System::Call 'Oleaut32::SysAllocString(w "${BUNDLEID}") p.r2'
-  System::Call '*${SYSSTRUCT_PROPERTYKEY}(${PKEY_AppUserModel_ID})p.r3'
-  System::Call '*${SYSSTRUCT_PROPVARIANT}(${VT_BSTR},,&i${NSIS_PTR_SIZE} $2)p.r4'
-  ${IPropertyStore::SetValue} $1 '($3,$4)'
-  ${IPropertyStore::Commit} $1 ""
-  System::Call 'Oleaut32::SysFreeString(p r2)'
-  System::Free $3
-  System::Free $4
-  ${IUnknown::Release} $1 ""
-  ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
-  Push "${path}.next"
-  ${IPersistFile::Save} $1 '(s,1).r2'
-  ${IUnknown::Release} $1 ""
-  ${IUnknown::Release} $0 ""
-  ${If} $2 = 0
-    !insertmacro OnTheDisk "${path}.next"
-    !insertmacro Moves "${path}.next" "${path}"
-  ${EndIf}
-  Delete "${path}.next"
+!macro Goes path
+  ${For} $Tries 1 40
+    Delete "${path}"
+    ${IfNot} ${FileExists} "${path}"
+      ${Break}
+    ${EndIf}
+    Sleep 250
+  ${Next}
 !macroend
 
-; In an update: one that is there, can be opened, and leads nowhere.
-!macro ShortcutIsMended path
-  Delete "${path}.next"
-  ${If} ${FileExists} "${path}"
-    !insertmacro Opens "${path}" 0x80000000
-    ${If} $0 P<> -1
-      System::Call 'kernel32::CloseHandle(p r0)'
-      !insertmacro IsShortcutTarget "${path}" ""
-      Pop $ShortcutTargetMatches
-      ${If} $ShortcutTargetMatches = 1
-        !insertmacro ShortcutStands "${path}"
-      ${EndIf}
+!macro NewLink
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+  ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+!macroend
+
+!macro LinkIsDone
+  ${IUnknown::Release} $1 ""
+  ${IUnknown::Release} $0 ""
+!macroend
+
+; Loads the shortcut at `path` into a new link, $0, whose file is $1, and says what it is:
+; "the app's", "another's", one that leads "nowhere", "none", or "unread". Only of one that
+; somebody has for himself does Windows say 32 as an HRESULT, and 5 of one he may not
+; read or that is just going. It loads an empty file as well as any, so what leads nowhere
+; is what has no path and no item either: This PC has one of these alone.
+!macro ReadsShortcut path
+  !insertmacro NewLink
+  ${For} $Tries 1 40
+    Push "${path}"
+    ${IPersistFile::Load} $1 '(s, ${STGM_READ}).r2'
+    ${If} $2 = 0x80070020
+    ${OrIf} $2 = 0x80070005
+      StrCpy $Shortcut "unread"
+    ${Else}
+      StrCpy $Shortcut "nowhere"
+      ${Break}
+    ${EndIf}
+    Sleep 250
+  ${Next}
+  ${If} $2 = 0x80070002
+    StrCpy $Shortcut "none"
+  ${ElseIf} $2 = 0
+    ${IShellLink::GetPath} $0 '(.r3, ${MAX_PATH}, 0, ${SLGP_RAWPATH})'
+    ${IShellLink::GetIDList} $0 '(.r4)'
+    System::Call 'ole32::CoTaskMemFree(p r4)'
+    ${If} $3 == "$INSTDIR\${MAINBINARYNAME}.exe"
+      StrCpy $Shortcut "the app's"
+    ${ElseIf} $3 != ""
+    ${OrIf} $4 P<> 0
+      StrCpy $Shortcut "another's"
     ${EndIf}
   ${EndIf}
 !macroend
 
+!macro ShortcutStands path
+  !insertmacro ReadsShortcut "${path}"
+  ${If} $Shortcut == "unread"
+    !insertmacro LinkIsDone
+  ${ElseIf} $UpdateMode = 1
+  ${AndIf} $Shortcut != "nowhere"
+    !insertmacro LinkIsDone
+  ${Else}
+    ${If} $Shortcut != "the app's"
+      !insertmacro LinkIsDone
+      !insertmacro NewLink
+    ${EndIf}
+    Push "$INSTDIR\${MAINBINARYNAME}.exe"
+    ${IShellLink::SetPath} $0 '(s)'
+    Push "$INSTDIR"
+    ${IShellLink::SetWorkingDirectory} $0 '(s)'
+    ${IUnknown::QueryInterface} $0 '("${IID_IPropertyStore}",.r2)'
+    System::Call 'Oleaut32::SysAllocString(w "${BUNDLEID}") p.r3'
+    System::Call '*${SYSSTRUCT_PROPERTYKEY}(${PKEY_AppUserModel_ID})p.r4'
+    System::Call '*${SYSSTRUCT_PROPVARIANT}(${VT_BSTR},,&i${NSIS_PTR_SIZE} $3)p.r5'
+    ${IPropertyStore::SetValue} $2 '($4,$5)'
+    ${IPropertyStore::Commit} $2 ""
+    System::Call 'Oleaut32::SysFreeString(p r3)'
+    System::Free $4
+    System::Free $5
+    ${IUnknown::Release} $2 ""
+    Push "${path}.next"
+    ${IPersistFile::Save} $1 '(s,1).r2'
+    !insertmacro LinkIsDone
+    ${If} $2 = 0
+      !insertmacro OnTheDisk "${path}.next"
+      !insertmacro Moves "${path}.next" "${path}"
+    ${EndIf}
+    !insertmacro Goes "${path}.next"
+  ${EndIf}
+!macroend
+
 !macro ShortcutGoes path
-  Delete "${path}.next"
+  !insertmacro Goes "${path}.next"
   ${For} $Tries 1 40
     ${IfNot} ${FileExists} "${path}"
       ${Break}
@@ -121,11 +165,10 @@ Var NoShortcuts
   SetOverwrite on
   !insertmacro IsInItsPlace
   ${If} $UpdateMode = 1
-    !insertmacro ShortcutIsMended "$SMPROGRAMS\${PRODUCTNAME}.lnk"
-    !insertmacro ShortcutIsMended "$DESKTOP\${PRODUCTNAME}.lnk"
-  ${ElseIf} $NoShortcuts <> 1
+  ${OrIf} $NoShortcuts <> 1
     !insertmacro ShortcutStands "$SMPROGRAMS\${PRODUCTNAME}.lnk"
-    ${If} $PassiveMode = 1
+    ${If} $UpdateMode = 1
+    ${OrIf} $PassiveMode = 1
     ${OrIf} ${Silent}
       Call DesktopShortcutStands
     ${EndIf}
