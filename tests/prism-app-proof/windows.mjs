@@ -141,8 +141,13 @@ const WINDOWS = {
         await hand("writes", app);
         await desk.keys("Return");
       },
-      /** By nobody's press, which Windows gives no front. Whatever starts it hands it what it writes to, and would wait for the app's end. */
-      starts: () => run("cmd", ["/c", "start", "", app], { stdio: "ignore" }),
+      /** By nobody's press, which Windows gives no front: they go to its window themselves, unless the screen is locked. Whatever starts it hands it what it writes to, and would wait for the app's end. */
+      async starts() {
+        await run("cmd", ["/c", "start", "", app], { stdio: "ignore" });
+        if (await hand("locked")) return;
+        await desk.presses("title bar", "CYFR");
+        await until("the app in front", async () => (await desk.before()).front.startsWith("prism:"));
+      },
       closesWindow: () => desk.presses("button", "Close"),
       goesToApp: () => goesTo("prism"),
       goesToBrowser: () => goesTo("msedge"),
