@@ -573,20 +573,19 @@ if (-not [Installs]::Keeps($Installer, "/P", $app)) { throw "it was removed firs
 Installed $Version
 
 "waits for whoever reads what it lays, and gives the older one nothing of it where they go on"
-foreach ($file in $laid) {
-  IsOlder
-  $says = [Installs]::Read($Installer, (Join-Path $beside $file), 3)
-  if ($says -ne "read, and it ended with 0" -or (Sums) -ne $new -or (Lies)) { throw "$file was $says, and there is $(Lies)" }
-}
-foreach ($file in "prism.exe", "cyfr-dial.exe", "release") {
-  IsOlder
-  $says = [Installs]::Read($Installer, (Join-Path $beside $file), 60)
-  # Whoever opens it once the installer has looked comes too late to hold it up: then the
-  # newer one is there, and its next start makes it whole.
-  $is = switch ($says) { "read, and it ended with 2" { $old } "read, and it ended with 0" { $new } default { throw "$file was $says" } }
-  if ((Sum $app) -ne $is.Split(" ")[0] -or ($is -eq $old -and (Sums) -ne $old)) { throw "$file was $says, and it is not what it was to be" }
-  Opens $app -stays 1 | Out-Null
-  if ((Sums) -ne $is -or (Lies)) { throw "opened after $file was $says, it is not whole, or there is $(Lies)" }
+foreach ($seconds in 3, 60) {
+  foreach ($file in $laid) {
+    IsOlder
+    $says = [Installs]::Read($Installer, (Join-Path $beside $file), $seconds)
+    # It gives up only for who goes on. Whoever opens a file once the installer has looked at
+    # it comes too late to hold it up: then the newer one is there, and its next start makes
+    # it whole and clears the rest.
+    $is = switch ($says) { "read, and it ended with 0" { $new } "read, and it ended with 2" { $old } default { throw "$file was $says" } }
+    if ($seconds -eq 3 -and $is -eq $old) { throw "$file was read for a moment, and it gave up" }
+    if ((Sum $app) -ne $is.Split(" ")[0] -or ($is -eq $old -and (Sums) -ne $old)) { throw "$file was $says, and it is not what it was to be" }
+    Opens $app -stays 1 | Out-Null
+    if ((Sums) -ne $is -or (Lies)) { throw "opened after $file was $says, it is not whole, or there is $(Lies)" }
+  }
 }
 
 "gives nothing that lies there whole to an app of another release"
