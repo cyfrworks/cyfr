@@ -12,7 +12,13 @@
 //! key, which is all a home lets it in by. The certificate is the home's own
 //! word to itself: it is never kept here, and says only when the next is due.
 //! A device the home has not let in, or whose key it takes no more, says
-//! hello.
+//! hello, which proves its key and says nothing of whose it is.
+//!
+//! **A passkey lets it in, and the home is asked for that by its person's press
+//! alone.** What they sign names the home, this device's key and a number drawn
+//! here for it. Until they press nothing is waited for: a home that closes the
+//! channel of a device that it has wait is gone to again as they do, or as what
+//! they signed is here.
 //!
 //! **The home has shown which one it is before anything is said to it**
 //! (`whose`). One whose key the host does not know yet names it as it lets the
@@ -43,8 +49,8 @@ use prima::device::wire::{
     Admission, Close, FromDevice, FromHome, Hello, Intent, Ways, is_name, retry_after_s,
 };
 use prima::identity::grammar::{Address, Home};
+use prima::identity::sign_in;
 use prima::identity::sign_in::{PasskeyAnswer, Purpose, Request};
-use prima::identity::{Identifier, sign_in};
 use prima::json::{self, Members, Value};
 use prima::link::PeerKey;
 use prima::op::OpName;
@@ -87,12 +93,11 @@ pub fn device_name(written: &str) -> String {
     name
 }
 
-/// The device whose channel it is, and its person's account.
+/// The device whose channel it is.
 pub struct Device<'a> {
     pub keys: &'a Keys,
     pub home: &'a Home,
-    pub account: Identifier,
-    /// Where the account is.
+    /// Where its person's account is, or will be.
     pub directory: &'a Address,
     /// What the device calls itself.
     pub name: &'a str,
@@ -130,7 +135,7 @@ pub enum Door {
     /// says why.
     Waits(String),
     /// The home did not let it in by what its person signed for that, and says
-    /// why. It is asked again whether it has the device wait.
+    /// why. They may sign anew.
     NotConfirmed(String),
     /// The home lets the device in no more, or did not let it in.
     Refused { class: Class, message: String },
@@ -205,6 +210,9 @@ enum Link {
     },
     /// The home waits for the device's person.
     Held,
+    /// It does, and there is no channel. It is gone to again once they have done
+    /// something for it.
+    Told,
     /// The device is let in.
     In {
         since: Steady,
@@ -236,18 +244,6 @@ enum Session {
         since: Steady,
         lock: Proof,
     },
-}
-
-/// How far what lets a new person in got with the home. It is good once, and
-/// a hello that brings it after it was used is refused, whoever used it.
-enum Brought {
-    /// Nobody was let in by it: the next hello brings it.
-    No,
-    /// The device signed a hello that brought it, and heard nothing of that.
-    Unheard,
-    /// The hello goes without it, to hear first whether the home has let the
-    /// device in since.
-    LeftOut,
 }
 
 /// Why the key did not sign what the home asked.
@@ -283,8 +279,9 @@ pub struct Channel {
     came: Option<Came>,
     /// What was shown on it, until it is held to the home's key.
     shown: Option<Shown>,
-    /// What lets in a person who is new to the home.
-    admission: Option<(Admission, Brought)>,
+    /// What lets in a person who is new to the home, which hears it with each
+    /// hello. It is used up by nothing but their passkey's word.
+    admission: Option<Admission>,
     link: Link,
     /// Whether the network has anything of the home: from the first it was
     /// asked for there, until it is told that all of it is over.
@@ -297,9 +294,9 @@ pub struct Channel {
     certifies: Option<Steady>,
     /// When the next certificate is asked for.
     renews: Option<Steady>,
-    /// Whether its person pressed to let the device in, and the home has not said
-    /// yet what they sign for that.
-    asks: bool,
+    /// The number drawn for its person's press to let the device in, until the
+    /// home has said what they sign for that.
+    asks: Option<[u8; 32]>,
     /// What they signed, until the home has said what comes of it, and whether
     /// it was brought over this channel.
     confirmed: Option<Box<PasskeyAnswer>>,
@@ -383,7 +380,7 @@ impl Channel {
             is_to_sign: false,
             certifies: None,
             renews: None,
-            asks: false,
+            asks: None,
             confirmed: None,
             is_brought: false,
             refused: None,
@@ -404,7 +401,7 @@ impl Channel {
         if !matches!(self.link, Link::Off) {
             return Vec::new();
         }
-        self.admission = admission.map(|it| (it, Brought::No));
+        self.admission = admission;
         self.begin(device, now)
     }
 
@@ -451,7 +448,7 @@ impl Channel {
     /// The system says that the network, or the device, is back.
     pub fn wake(&mut self, device: &Device<'_>, now: Steady) -> Vec<Out> {
         match self.link {
-            Link::Waiting { .. } | Link::Rests => self.begin(device, now),
+            Link::Waiting { .. } | Link::Rests | Link::Told => self.begin(device, now),
             Link::Off
             | Link::Looking { .. }
             | Link::Proving { .. }
@@ -503,7 +500,7 @@ impl Channel {
         self.is_to_sign = false;
         (self.certifies, self.renews, self.refused) = (None, None, None);
         (self.came, self.shown) = (None, None);
-        (self.asks, self.is_brought) = (false, false);
+        (self.asks, self.is_brought) = (None, false);
         // A ticket that is on its way is redeemed or not, which is told.
         if let Session::Asked { .. } | Session::Proved { .. } = self.session {
             self.session = Session::None { again: 0 };
@@ -523,6 +520,13 @@ impl Channel {
         self.link = Link::Waiting { until: now + wait };
     }
 
+    /// The channel of a device that waits is gone, and nothing is dialed before
+    /// its person has done something for it.
+    fn told(&mut self) {
+        self.end();
+        self.link = Link::Told;
+    }
+
     /// The same, and of a home that has not let the device in, whoever waits
     /// for that is told. What a home said of it is told of every home.
     fn lose(&mut self, least: Millis, now: Steady) -> Vec<Out> {
@@ -530,11 +534,23 @@ impl Channel {
         let door = match self.link {
             Link::Looking { .. } => Some(Door::Unreached),
             Link::Proving { .. } => Some(Door::Failed(refused)),
-            // The home has a device that waits come again now and then.
-            Link::Held => refused.map(|why| Door::Failed(Some(why))),
-            Link::Off | Link::Rests | Link::Waiting { .. } | Link::In { .. } => None,
+            Link::Held => {
+                // What its person pressed for, or signed, is still to be said.
+                let is_pressed = self.asks.is_some() || self.confirmed.is_some();
+                if !is_pressed {
+                    self.told();
+                    return refused
+                        .map(|why| Out::Door(Door::Failed(Some(why))))
+                        .into_iter()
+                        .collect();
+                }
+                refused.map(|why| Door::Failed(Some(why)))
+            }
+            Link::Off | Link::Rests | Link::Told | Link::Waiting { .. } | Link::In { .. } => None,
         };
+        let asks = self.asks;
         self.dial_later(least, now);
+        self.asks = asks;
         let is_let_in = self.client.is_some();
         let has_answered = |door: &Door| matches!(door, Door::Failed(Some(_)));
         let told = door.filter(|door| !is_let_in || has_answered(door));
@@ -639,28 +655,17 @@ impl Channel {
         let Some(key) = device.keys.key() else {
             return self.unsigned(&HolderError::SignedOut.into(), now);
         };
-        let admission = match self.admission.take() {
-            Some((admission, Brought::No)) => Some(admission),
-            Some((admission, Brought::Unheard | Brought::LeftOut)) => {
-                self.admission = Some((admission, Brought::LeftOut));
-                None
-            }
-            None => None,
-        };
         let hello = FromDevice::Hello(Box::new(Hello {
-            kid: key.kid(),
-            identifier: device.account,
+            key: key.0,
             holder: device.keys.kind(),
             display_name: device.name.to_owned(),
-            admission,
+            admission: self.admission.take(),
             reads: READS,
         }));
         let said = says(&hello);
-        // It is brought again where this hello comes to nothing.
-        if let FromDevice::Hello(hello) = hello
-            && let Some(admission) = hello.admission
-        {
-            self.admission = Some((admission, Brought::No));
+        // The next hello brings it too, until the device is let in.
+        if let FromDevice::Hello(hello) = hello {
+            self.admission = hello.admission;
         }
         vec![said]
     }
@@ -691,12 +696,7 @@ impl Channel {
             FromHome::SignInRequest(request) if self.is_to_sign && self.client.is_none() => {
                 self.is_to_sign = false;
                 match signs_in(*request, device, self.came) {
-                    Ok(answer) => {
-                        if let Some((_, brought @ Brought::No)) = &mut self.admission {
-                            *brought = Brought::Unheard;
-                        }
-                        vec![says(&FromDevice::SignInAnswer(Box::new(answer)))]
-                    }
+                    Ok(answer) => vec![says(&FromDevice::SignInAnswer(Box::new(answer)))],
                     Err(why) => self.unsigned(&why, now),
                 }
             }
@@ -742,8 +742,7 @@ impl Channel {
                 self.enter(now)
             }
             FromHome::Waits(message) if is_proving => {
-                // The home knows its person, whom nothing more has to let in.
-                (self.link, self.admission) = (Link::Held, None);
+                self.link = Link::Held;
                 let waits = Out::Door(Door::Waits(message));
                 [waits].into_iter().chain(self.confirms()).collect()
             }
@@ -751,11 +750,12 @@ impl Channel {
             FromHome::Waits(message) if matches!(self.link, Link::Held) => {
                 vec![Out::Door(Door::Waits(message))]
             }
-            FromHome::LetInRequest(request) if self.asks && matches!(self.link, Link::Held) => {
-                self.asks = false;
-                let key = device.keys.key().map(|key| key.kid());
-                let is_its =
-                    matches!(request.purpose, Purpose::LetIn { kid, .. } if Some(kid) == key);
+            FromHome::LetInRequest(request)
+                if self.asks.is_some() && matches!(self.link, Link::Held) =>
+            {
+                let asked = device.keys.key().map(|key| key.kid()).zip(self.asks.take());
+                let is_its = matches!(request.purpose, Purpose::LetIn { kid, attempt, .. }
+                    if Some((kid, attempt)) == asked);
                 if request.audience != *device.home {
                     let elsewhere = Unsigned::Elsewhere(request.audience);
                     return self.unsigned(&elsewhere, now);
@@ -766,9 +766,6 @@ impl Channel {
                 vec![Out::Confirm(request)]
             }
             FromHome::Refused { class, message } if self.is_dialed() => {
-                if let Some((_, brought @ Brought::Unheard)) = &mut self.admission {
-                    *brought = Brought::No;
-                }
                 self.refused = Some((class, message));
                 Vec::new()
             }
@@ -855,10 +852,10 @@ impl Channel {
     /// for that, now or as soon as it has the device wait again.
     pub fn asks_to_confirm(&mut self, device: &Device<'_>, now: Steady) -> Vec<Out> {
         // What was asked on this channel would be void by that.
-        if !self.is_to_wait() || self.asks {
+        if !self.is_to_wait() || self.asks.is_some() {
             return Vec::new();
         }
-        (self.asks, self.confirmed) = (true, None);
+        (self.asks, self.confirmed) = (Some(self.draw.bytes()), None);
         let mut out: Vec<Out> = self.confirms().into_iter().collect();
         out.extend(self.wake(device, now));
         out
@@ -867,7 +864,7 @@ impl Channel {
     /// Nothing is waited for from the home any more, nor brought to it: the next
     /// press asks anew.
     pub fn waits_for_nothing(&mut self) {
-        (self.asks, self.confirmed) = (false, None);
+        (self.asks, self.confirmed) = (None, None);
     }
 
     /// They signed it. The home hears it now or as soon as it has the device wait
@@ -883,7 +880,7 @@ impl Channel {
         if !rests && !self.is_to_wait() {
             return Vec::new();
         }
-        (self.asks, self.confirmed) = (false, Some(Box::new(answer)));
+        (self.asks, self.confirmed) = (None, Some(Box::new(answer)));
         let mut out: Vec<Out> = self.confirms().into_iter().collect();
         out.extend(self.wake(device, now));
         out
@@ -895,13 +892,13 @@ impl Channel {
         if !matches!(self.link, Link::Held) || self.is_brought {
             return None;
         }
-        let said = match &self.confirmed {
-            Some(answer) => {
+        let said = match (&self.confirmed, self.asks) {
+            (Some(answer), _) => {
                 self.is_brought = true;
                 FromDevice::LetInAnswer(answer.clone())
             }
-            None if self.asks => FromDevice::LetIn,
-            None => return None,
+            (None, Some(attempt)) => FromDevice::LetIn { attempt },
+            (None, None) => return None,
         };
         Some(says(&said))
     }
@@ -1026,12 +1023,14 @@ impl Channel {
             return Vec::new();
         }
         let close = why.and_then(|it| Close::of(it.code));
-        // What its person signed is good once, so the next press is theirs.
-        if (self.is_brought || self.asks)
+        // What its person signed is good once, so the next press is theirs. What is said
+        // to a hello is of neither.
+        if matches!(self.link, Link::Held)
+            && (self.is_brought || self.asks.is_some())
             && let Some((_, message)) = self.refused.take()
         {
             self.confirmed = None;
-            self.dial_later(comes_after(why), now);
+            self.told();
             return vec![Out::Door(Door::NotConfirmed(message))];
         }
         let least = match close {
@@ -1041,12 +1040,6 @@ impl Channel {
             }
             Some(Close::Unproven) => {
                 if let Some((class, message)) = self.refused.take() {
-                    // It has not let the device in, so it is brought what does.
-                    if let Some((_, brought @ Brought::LeftOut)) = &mut self.admission {
-                        *brought = Brought::No;
-                        self.dial_later(0, now);
-                        return Vec::new();
-                    }
                     self.client = None;
                     return self.shut(Out::Door(Door::Refused { class, message }));
                 }
@@ -1069,7 +1062,7 @@ impl Channel {
     /// When `tick` has something to do, if nothing happens before.
     pub fn due(&self) -> Option<Steady> {
         match self.link {
-            Link::Off | Link::Rests | Link::Held => None,
+            Link::Off | Link::Rests | Link::Held | Link::Told => None,
             Link::Waiting { until } | Link::Looking { until } | Link::Proving { until } => {
                 Some(until)
             }
@@ -1090,7 +1083,7 @@ impl Channel {
             return Vec::new();
         }
         match self.link {
-            Link::Off | Link::Rests | Link::Held => Vec::new(),
+            Link::Off | Link::Rests | Link::Held | Link::Told => Vec::new(),
             Link::Waiting { .. } => self.begin(device, now),
             Link::Looking { .. } => self.looked(None, device, now),
             Link::Proving { .. } => self.give_up(0, now),

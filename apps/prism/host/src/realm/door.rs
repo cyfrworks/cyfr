@@ -11,7 +11,7 @@ use prima::device::wire::Admission;
 use prima::identity::grammar::{Address, Home};
 use prima::websocket::Closed;
 
-use super::{Act, Enrolled, HeldBack, Homes, SignedOut};
+use super::{Act, Enrolled, Homes, SignedOut};
 use crate::channel::{self, Channel, Device, Door};
 use crate::outside::Now;
 use crate::sync::{Older, State};
@@ -44,14 +44,15 @@ impl Enrolled {
 impl Homes {
     /// Goes to a home, with what lets its person in where they are new there,
     /// and stays with it. No home is gone to for a person who has not signed
-    /// in, whatever their account's log lists and whatever the caller holds.
+    /// in, whatever the caller holds, but the one that somebody gives who says by
+    /// it who they are.
     pub fn connect(
         &mut self,
         home: &Home,
         admission: Option<Admission>,
         now: Now,
     ) -> Result<Vec<Act>, SignedOut> {
-        if self.is_signed_in() {
+        if self.goes_to_homes() {
             let start = |channel: &mut Channel, device: &Device<'_>| {
                 channel.start(admission, device, now.steady)
             };
@@ -59,6 +60,11 @@ impl Homes {
         } else {
             Err(SignedOut)
         }
+    }
+
+    /// Whether the device says anything to a home now, and for whom.
+    fn goes_to_homes(&self) -> bool {
+        self.is_signed_in() || self.sign_in.is_arriving()
     }
 
     /// Does something with a home's channel, and everything that follows.
@@ -69,8 +75,7 @@ impl Homes {
         now: Now,
         then: impl FnOnce(&mut Channel, &Device<'_>) -> Vec<channel::Out>,
     ) -> Vec<Act> {
-        let account = self.sign_in.account().filter(|it| it.signed_in);
-        let (Some(at), Some(account)) = (self.at(home), account) else {
+        let Some(at) = self.at(home).filter(|_| self.goes_to_homes()) else {
             return Vec::new();
         };
         let enrolled = &mut self.homes[at];
@@ -78,7 +83,6 @@ impl Homes {
         let device = Device {
             keys: &self.keys,
             home: &at_home,
-            account: account.identifier,
             directory: self.sign_in.directory(),
             name: &self.device,
         };
@@ -164,30 +168,12 @@ impl Homes {
                     if let Door::Waits(_) = door {
                         self.is_met(home, acts);
                     }
-                    // Their account may list this device no longer.
-                    let asks_account = matches!(door, Door::Refused { .. } | Door::NotConfirmed(_));
-                    if is_in {
-                        self.homes[at].held_back.clear();
-                    } else if asks_account && self.looks_first(home, now, acts)
-                        || !self.homes[at].held_back.is_empty()
-                    {
-                        self.homes[at].held_back.push(HeldBack::Came(door));
-                        continue;
-                    }
                     self.came(home, door, now, acts);
-                    if asks_account {
-                        self.check_account(now, acts);
-                    }
                     continue;
                 }
                 channel::Out::Revoked => {
                     self.ends(home, State::SignedOut, now, acts);
-                    if self.looks_first(home, now, acts) {
-                        self.homes[at].held_back.push(HeldBack::Ended);
-                    } else {
-                        self.ended_by(home, now, acts);
-                        self.check_account(now, acts);
-                    }
+                    self.ended_by(home, now, acts);
                     // It says hello once more: only then does the home say by
                     // what that was, and how the device comes back.
                     acts.extend(self.at_the_door(home, now, |channel, device| {

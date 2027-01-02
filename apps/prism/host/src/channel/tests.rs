@@ -3,6 +3,7 @@
 
 use prima::Secret;
 use prima::device::wire::rate_limited;
+use prima::digest::Digest;
 
 use super::*;
 use crate::lock::DeviceState;
@@ -57,7 +58,6 @@ impl Rig {
         let device = Device {
             keys: &self.keys,
             home: &home,
-            account: FakeLog::new(1).account(),
             directory: &directory,
             name: "Laptop",
         };
@@ -159,24 +159,132 @@ fn a_device_that_was_let_in_proves_its_key_and_brings_nothing_else() {
     assert_eq!(rig.home.open.len(), 1);
 }
 
+/// A home lets nobody sit at its door for long. Nothing is dialed for somebody who has
+/// not pressed, and as they do it is gone to at once.
 #[test]
-fn a_device_waits_for_its_person_for_as_long_as_they_take() {
-    let mut rig = Rig::new(false);
-    rig.home.lets = Lets::Wait;
+fn a_device_waits_for_its_person_without_a_channel() {
     let waits = format!(
         "{:?}",
         Door::Waits("Confirm with your passkey, on this device, to let it in.".to_owned())
     );
-    assert_eq!(rig.starts(None), ["look", "dial", &waits]);
-    assert_eq!(rig.channel.due(), None);
-    // The home has it come again now and then.
+    let waiting = || {
+        let mut rig = Rig::new(false);
+        rig.home.lets = Lets::Wait;
+        assert_eq!(rig.starts(None), ["look", "dial", &waits]);
+        assert_eq!(rig.channel.due(), None);
+        assert!(rig.closes(Close::TryAgain.code(), "").is_empty());
+        assert_eq!(rig.channel.due(), None, "nobody has done anything");
+        rig
+    };
+    let mut rig = waiting();
+    rig.told(Channel::asks_to_confirm);
+    assert_eq!(rig.did(), ["look", "dial", &waits, "confirm"]);
+    let attempt = |rig: &Rig| match rig.home.confirms.as_ref().unwrap().purpose {
+        Purpose::LetIn { attempt, .. } => attempt,
+        ref other => panic!("{other:?}"),
+    };
+    // They take their time over it, and the home closes the channel meanwhile. What
+    // they signed is brought over the next one, which is there for that.
     assert!(rig.closes(Close::TryAgain.code(), "").is_empty());
-    let (waited, did) = rig.waits();
-    assert!(waited <= 250);
-    assert_eq!(did, ["look", "dial", &waits]);
-    let (said, admitted) = (rig.home.admits(), rig.admitted());
-    rig.told(|channel, device, now| channel.text(&said, device, now));
-    assert_eq!(rig.did(), [&admitted, "unlocked"]);
+    assert_eq!(rig.channel.due(), None);
+    let request = rig.home.confirms.clone().unwrap();
+    let answer = FakeLog::new(1).lets_in(&request);
+    rig.told(|channel, device, now| channel.confirmed(answer, device, now));
+    let admitted = rig.admitted();
+    assert_eq!(rig.did(), ["look", "dial", &waits, &admitted, "unlocked"]);
+
+    // Each press has a number of its own.
+    let mut rig = waiting();
+    rig.told(Channel::asks_to_confirm);
+    let first = attempt(&rig);
+    rig.told(|channel, _, _| {
+        channel.waits_for_nothing();
+        Vec::new()
+    });
+    rig.told(Channel::asks_to_confirm);
+    assert_ne!(attempt(&rig), first);
+
+    // The system's word that the network is back is looked into once.
+    let mut rig = waiting();
+    rig.told(Channel::wake);
+    assert_eq!(rig.did(), ["look", "dial", &waits]);
+}
+
+/// What they pressed for, or signed, and the home has not answered is not lost with
+/// its channel.
+#[test]
+fn what_its_person_did_for_it_has_a_home_gone_to_again() {
+    for is_signed in [false, true] {
+        let mut rig = Rig::new(false);
+        rig.home.lets = Lets::Wait;
+        rig.starts(None);
+        rig.home.is_mute = true;
+        if is_signed {
+            rig.home.is_mute = false;
+            rig.told(Channel::asks_to_confirm);
+            rig.home.is_mute = true;
+            let request = rig.home.confirms.clone().unwrap();
+            let answer = FakeLog::new(1).lets_in(&request);
+            rig.told(|channel, device, now| channel.confirmed(answer, device, now));
+        } else {
+            rig.told(Channel::asks_to_confirm);
+        }
+        rig.did();
+        assert!(rig.closes(Close::TryAgain.code(), "").is_empty());
+        rig.home.is_mute = false;
+        rig.home.heard.clear();
+        let (waited, did) = rig.waits();
+        assert!(waited <= 250 && did[..2] == ["look", "dial"], "{did:?}");
+        let said = if is_signed { "let_in_answer" } else { "let_in" };
+        assert_eq!(rig.home.heard[..3], ["hello", "sign_in_answer", said]);
+    }
+}
+
+/// A home asks for the passkey's word as its person pressed for that, over this
+/// device's key and the number that was drawn for it, and for nothing else.
+#[test]
+fn what_a_home_has_signed_to_let_the_device_in_is_what_was_asked_for() {
+    for (why, is_its) in [("its own", true), ("a key", false), ("a number", false)] {
+        let mut rig = Rig::new(false);
+        (rig.home.lets, rig.home.is_mute) = (Lets::Wait, true);
+        rig.starts(None);
+        let kid = rig.keys.key().unwrap().kid();
+        let says = |attempt| {
+            let request = Request {
+                audience: home(),
+                challenge: [1; 32],
+                expires_at: 1,
+                return_to: None,
+                purpose: Purpose::LetIn {
+                    kid: if why == "a key" {
+                        Digest::of(b"x")
+                    } else {
+                        kid
+                    },
+                    attempt: if why == "a number" { [1; 32] } else { attempt },
+                    removed: false,
+                },
+            };
+            json::write(&FromHome::LetInRequest(Box::new(request)).to_json())
+        };
+        // Nobody pressed.
+        let early = says([0; 32]);
+        rig.told(|channel, device, now| channel.text(&early, device, now));
+        assert!(rig.did().is_empty());
+        rig.told(Channel::asks_to_confirm);
+        let attempt = rig.channel.asks.unwrap();
+        rig.told(|channel, device, now| channel.text(&says(attempt), device, now));
+        let did = rig.did();
+        assert_eq!(
+            did.contains(&"confirm".to_owned()),
+            is_its,
+            "{why}: {did:?}"
+        );
+        // It is asked once for each press.
+        let again = says(attempt);
+        rig.told(|channel, device, now| channel.text(&again, device, now));
+        assert!(!rig.did().contains(&"confirm".to_owned()), "{why}");
+    }
 }
 
 #[test]
@@ -346,60 +454,32 @@ fn who_is_not_vouched_for_is_told_of_every_home() {
     assert!(rig.did().is_empty());
 }
 
-/// What lets a new person in is good once. Where it was not heard what came of
-/// it, the home is asked first whether it knows the device by now.
+/// What lets a new person in is used up by their passkey's word alone, so every hello
+/// brings it until the device is let in, and none after that.
 #[test]
-fn what_lets_a_person_in_is_not_brought_again_before_the_home_was_asked() {
+fn what_lets_a_new_person_in_goes_with_every_hello_until_they_are_in() {
     let setup = || Some(Admission::Setup(Secret::new("5".repeat(64))));
     let brought = "the setup token".to_owned();
-    let failed = format!("{:?}", Door::Failed(None));
-    let unheard = || {
-        let mut rig = Rig::new(false);
-        rig.home.lets = Lets::Unheard;
-        assert_eq!(rig.starts(setup()), ["look", "dial"]);
-        assert_eq!(rig.home.heard, ["hello", &brought, "sign_in_answer"]);
-        rig.home.heard.clear();
-        assert_eq!(rig.closes(1006, ""), [failed.as_str()]);
-        rig
-    };
-    // It let the device in, and lets it in again.
-    let mut rig = unheard();
-    rig.home.lets = Lets::In;
-    let admitted = rig.admitted();
-    assert_eq!(rig.waits().1, ["look", "dial", &admitted, "unlocked"]);
-    assert!(!rig.home.heard.contains(&brought));
-
-    // It had not: it says so, which is told to nobody, and is brought it.
-    let mut rig = unheard();
-    rig.home.lets = Lets::Nobody;
-    assert_eq!(rig.waits().1, ["look", "dial"]);
-    assert_eq!(rig.home.heard, ["hello", "sign_in_answer"]);
-    assert!(rig.closes(Close::Unproven.code(), "").is_empty());
-    rig.home.heard.clear();
-    assert_eq!(rig.waits().1, ["look", "dial"]);
+    let mut rig = Rig::new(false);
+    (rig.home.lets, rig.home.is_by_link_alone) = (Lets::Wait, true);
+    rig.starts(setup());
     assert_eq!(rig.home.heard, ["hello", &brought, "sign_in_answer"]);
-    // What it says of that is its last word.
-    let did = rig.closes(Close::Unproven.code(), "");
-    assert!(did.len() == 2 && did[1].starts_with("Refused"), "{did:?}");
-
-    // A home that could not say now has let nobody in by it.
-    let mut rig = Rig::new(false);
-    rig.home.lets = Lets::Later;
-    rig.starts(setup());
     rig.closes(Close::TryAgain.code(), "");
     rig.home.heard.clear();
-    rig.home.lets = Lets::In;
-    assert_eq!(rig.waits().1, ["look", "dial", &admitted, "unlocked"]);
+    rig.told(Channel::asks_to_confirm);
     assert_eq!(rig.home.heard[..2], ["hello", &brought]);
-
-    // One that has the device wait knows its person.
-    let mut rig = Rig::new(false);
-    rig.home.lets = Lets::Wait;
-    rig.starts(setup());
-    rig.closes(Close::TryAgain.code(), "");
+    let request = rig.home.confirms.clone().unwrap();
+    rig.closes(1006, "");
+    rig.home.heard.clear();
+    let answer = FakeLog::new(1).lets_in(&request);
+    rig.told(|channel, device, now| channel.confirmed(answer, device, now));
+    assert_eq!(rig.home.heard[..2], ["hello", &brought]);
+    assert!(rig.did().contains(&rig.admitted()));
+    // Its key is taken no more, and it says hello without it.
+    rig.closes(Close::Unproven.code(), "");
     rig.home.heard.clear();
     rig.waits();
-    assert_eq!(rig.home.heard, ["hello", "sign_in_answer"]);
+    assert_eq!(rig.home.heard[..2], ["hello", "sign_in_answer"]);
 }
 
 /// A word of a channel that is no more is nothing of the next one's.
@@ -570,16 +650,6 @@ fn a_line_that_died_is_dialed_again() {
     assert!(waited <= 250);
     assert_eq!(did, ["dial"]);
     assert_eq!(rig.home.open.len(), 1);
-
-    let mut rig = Rig::new(false);
-    rig.home.lets = Lets::Wait;
-    rig.starts(None);
-    rig.told(|channel, _, now| channel.closed(None, now));
-    assert!(rig.did().is_empty());
-    rig.home.lets = Lets::In;
-    let (waited, did) = rig.waits();
-    assert!(waited <= 250);
-    assert_eq!(did, ["look", "dial", &rig.admitted(), "unlocked"]);
 }
 
 #[test]

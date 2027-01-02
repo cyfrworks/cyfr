@@ -15,7 +15,6 @@ use serde::Serialize;
 use super::card::{AnsweredOn, Verdict};
 use super::form;
 use crate::outside::Wall;
-use crate::signin::Taken;
 use crate::sync::State;
 use crate::system::port::{AccountFace, Why};
 use crate::wire::{Fields, Unfit, case, is_nothing, text};
@@ -54,8 +53,13 @@ pub enum Passkey {
     },
     /// They pressed for it, and the home has not said yet what they sign.
     Pressed {},
-    /// They signed it, by either way, and the home has not answered yet.
-    Signed {},
+    /// They signed it, by either way, and the home has not answered yet. Before it
+    /// hears of it their account's log is read, and where that cannot be had it is
+    /// `held_up` and tried again.
+    Signed {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        held_up: bool,
+    },
     /// The system opened no browser.
     NoBrowser {},
     /// What they are to sign was out of time as the home said it: this device's
@@ -66,6 +70,9 @@ pub enum Passkey {
     /// They used a passkey of another account than this app's, which the home was
     /// told nothing of.
     OtherAccount {},
+    /// What they signed does not hold by their account's log, and the home was told
+    /// nothing of it: `why` as a sign-in that failed says it.
+    Failed { why: &'static str },
     /// The home did not take what they signed, and says why.
     Refused { says: String },
 }
@@ -79,12 +86,9 @@ pub enum Note {
     /// (`HomesAct::Confirm`), and says why it waits. There it is listed with
     /// `code`, which is the one of this device's key, as it is where it is let in
     /// no more.
-    /// `new_key` is that the home knew this device by another key before.
     Waits {
         says: String,
         code: String,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        new_key: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         passkey: Option<Passkey>,
     },
@@ -169,20 +173,6 @@ impl Note {
     }
 }
 
-/// How the account came to list this device no more, and when.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct TakenFace {
-    pub how: &'static str,
-    pub at: u64,
-}
-
-impl From<Taken> for TakenFace {
-    fn from(Taken { how, at }: Taken) -> Self {
-        let how = how.name();
-        Self { how, at }
-    }
-}
-
 /// One home in the switcher, by the address the host has for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HomeRow {
@@ -245,6 +235,23 @@ pub struct Going {
     pub note: Option<Note>,
 }
 
+/// What came through a browser to let this device in at a home, by the passkey of
+/// somebody whom this computer does not know. They say here whether it is theirs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Computer {
+    /// Whose passkey signed it, as their account's log has it.
+    pub account: AccountFace,
+    pub home: String,
+    pub name: String,
+    /// The address that was signed.
+    pub origin: String,
+    /// As in a home's row.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub by_link: bool,
+    /// The one of this device's key, by which the home will list it.
+    pub code: String,
+}
+
 /// What the system asks a passkey for: to let this device in at a home. Its person
 /// reads it over the system's window, which says nothing of that.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -268,31 +275,22 @@ pub struct LetsIn {
 pub enum SignInPage {
     /// `accounts` is the host of the account pages. It begins in the browser, or
     /// by a `passkey` that the system asks for, and then the browser is the other
-    /// way. `offered` says that a link to a home was pressed, which is kept until
-    /// its person is signed in. `left` is what they have just done here, which the
-    /// page says for a while. `taken` is how their account came to list this
-    /// device no more, until somebody has signed in again: it stands, since they
-    /// did not do that here, and everything can be removed there, which takes what
-    /// is kept of `others` too.
+    /// way. On a computer that knows nobody it begins with the page that asks for a
+    /// home (`Page::Homes`, `first`). `offered` says that a link to a home was
+    /// pressed, which is kept until its person is signed in. `left` is what they have
+    /// just done here, which the page says for a while.
     /// Nobody is named: whoever signs in says by their passkey who they are.
     Start {
         accounts: String,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         passkey: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        taken: Option<TakenFace>,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        others: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         offered: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         left: Option<Left>,
     },
-    /// The system asks for the passkey of `accounts`, for this `touch`.
-    Passkey {
-        accounts: String,
-        touch: &'static str,
-    },
+    /// The system asks for the passkey of `accounts`.
+    Passkey { accounts: String },
     /// The page is open at `accounts`, `instead` of what the system asks: it had
     /// no passkey to give.
     Waiting {
@@ -300,12 +298,12 @@ pub enum SignInPage {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         instead: bool,
     },
-    /// Its person is back from there, and what they signed is on its way.
-    /// `waits` says what of `accounts` is waited for, where it does not come.
+    /// Its person has signed, and their account's log is read at `accounts`. Where
+    /// that cannot be had it is `held_up`, and tried again.
     SigningIn {
         accounts: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        waits: Option<String>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        held_up: bool,
     },
     /// Where the device's key does not open (`KEY_UNOPENED`) everything can be
     /// removed there, which takes what is kept of `others` too.
@@ -325,11 +323,7 @@ impl SignInPage {
     /// Whether everything that is kept here can be removed there: its person did not
     /// sign out, and was not asked then.
     fn removes(&self) -> bool {
-        match self {
-            Self::Start { taken, .. } => taken.is_some(),
-            Self::Failed { why, .. } => why == KEY_UNOPENED,
-            Self::Passkey { .. } | Self::Waiting { .. } | Self::SigningIn { .. } => false,
-        }
+        matches!(self, Self::Failed { why, .. } if why == KEY_UNOPENED)
     }
 }
 
@@ -484,6 +478,10 @@ pub enum Page {
         homes: Vec<HomeRow>,
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
+        /// Nobody is signed in, and it asks for the home of whoever is here: they say
+        /// by it who they are. Who has none yet signs in without one.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        first: bool,
         /// Its person asked to add one: it is no list, until they let go of
         /// that.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -500,6 +498,10 @@ pub enum Page {
         /// What it asks for now. The page is of that alone.
         #[serde(skip_serializing_if = "Option::is_none")]
         confirms: Option<Box<LetsIn>>,
+        /// What came through a browser for somebody whom this computer does not know,
+        /// until they have said whether it is theirs. The page is of that alone.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        computer: Option<Box<Computer>>,
     },
     SignIn(SignInPage),
     Form(Box<form::Shown>),
@@ -598,6 +600,10 @@ pub enum HomesAct {
     /// Signs its person out of their account, as the menu does. A list that
     /// says who is signed in offers it.
     SignOut,
+    /// Who is asked for a home first has none yet, and says who they are without one.
+    SignIn,
+    /// What came through their browser is theirs: this computer is added.
+    AddComputer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -676,20 +682,27 @@ impl Submit {
             Page::Homes {
                 homes,
                 account,
+                first,
                 adds,
                 adding,
                 offered,
                 passkey,
                 confirms,
+                computer,
             } => {
                 of("homes")?;
                 fields.only("submit", &["page", "act"], &[])?;
                 let act = fields.need("act", case)?;
                 let offers = Offers {
                     is_signed_in: account.is_some(),
+                    first: *first,
                     adds: *adds || adding.is_some() || offered.is_some(),
                     passkey: *passkey,
-                    waits: confirms.is_some() || homes.iter().any(HomeRow::is_pressed),
+                    waits: confirms.is_some()
+                        || computer.is_some()
+                        || homes.iter().any(HomeRow::is_pressed),
+                    computer: computer.is_some(),
+                    going: adding.as_deref(),
                 };
                 Ok(Self::Homes(homes_act(act, homes, &offers)?))
             }
@@ -743,19 +756,26 @@ impl Submit {
 }
 
 /// What the page of the homes has keys for, beside what each row has.
-struct Offers {
+struct Offers<'a> {
     is_signed_in: bool,
+    /// It asks for the home of somebody who is not signed in.
+    first: bool,
     adds: bool,
     /// The system asks for a passkey itself, and the browser is the other way.
     passkey: bool,
-    /// It asks now, or a home is to say what for: either can be let go of.
+    /// It asks now, or a home is to say what for: either can be let go of, as what
+    /// came through a browser can.
     waits: bool,
+    /// Something did, and its person says whether it is theirs.
+    computer: bool,
+    /// The home that it goes to, which no row has before it is kept.
+    going: Option<&'a Going>,
 }
 
 fn homes_act(
     (act, held): (&str, &Value),
     homes: &[HomeRow],
-    offers: &Offers,
+    offers: &Offers<'_>,
 ) -> Result<HomesAct, Unfit> {
     let fields = Fields::of(held, "act")?;
     let listed = |it: &Value| {
@@ -812,13 +832,17 @@ fn homes_act(
             if way.is_some() && !offers.passkey {
                 return Err(Unfit("act"));
             }
+            let rows = homes.iter().map(|it| (Some(&it.home), &it.note));
+            let going = offers.going.iter().map(|it| (it.home.as_ref(), &it.note));
             let waits = |named: &Home| {
-                let mut homes = homes.iter();
-                let has = |it: &HomeRow| matches!(it.note, Some(Note::Waits { .. }));
-                homes.any(|it| it.home == named.as_str() && has(it))
+                let mut all = rows.chain(going);
+                all.any(|(home, note)| {
+                    home.is_some_and(|it| it == named.as_str())
+                        && matches!(note, Some(Note::Waits { .. }))
+                })
             };
             HomesAct::Confirm {
-                home: fields.need("home", |it| listed(it).filter(waits))?,
+                home: fields.need("home", |it| home(it).filter(waits))?,
                 in_browser: way.is_some(),
             }
         }
@@ -837,6 +861,14 @@ fn homes_act(
         "sign_out" if offers.is_signed_in => {
             own(&[])?;
             HomesAct::SignOut
+        }
+        "sign_in" if offers.first => {
+            own(&[])?;
+            HomesAct::SignIn
+        }
+        "add_computer" if offers.computer => {
+            own(&[])?;
+            HomesAct::AddComputer
         }
         _ => return Err(Unfit("act")),
     })

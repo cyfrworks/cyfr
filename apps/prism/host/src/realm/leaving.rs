@@ -223,12 +223,10 @@ impl Homes {
     }
 
     /// The device's key goes first. Where it stays nothing else goes, and they are
-    /// told. They are there then, and are signed out by nothing but their word, or
-    /// their account's that it lists this device no more.
+    /// told. They are there then, and are signed out by nothing but their word.
     fn removes_all(&mut self, page: u64, now: Now, acts: &mut Vec<Act>) {
         if let Err(why) = self.sign_in.drops_key() {
-            self.keeps_all(page, not_removed(why), now, acts);
-            return self.check_account(now, acts);
+            return self.keeps_all(page, not_removed(why), now, acts);
         }
         let done = self.sign_in.removed();
         acts.extend(self.signed_out(done, now));

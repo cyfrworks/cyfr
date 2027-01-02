@@ -24,7 +24,6 @@ use prima::confirm::Record;
 use prima::device::came::Came;
 use prima::device::hello;
 use prima::digest::Digest;
-use prima::identity::Key;
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::{DeviceAnswer, Purpose, Request, fragment, parse_fragment};
 use prima::task::BoxFuture;
@@ -46,9 +45,9 @@ pub const ATTENDED_MS: Millis = 30_000;
 pub struct PublicKey(pub [u8; 32]);
 
 impl PublicKey {
-    /// The key's name (`identity.json`).
+    /// The key's name, by which a home lists the device (`device.json`).
     pub fn kid(&self) -> Digest {
-        Key::Device { public: self.0 }.kid()
+        Digest::of(&self.0)
     }
 }
 
@@ -347,8 +346,8 @@ pub trait Holder: Send + Sync {
     /// Makes a fresh key for `attempt`, beside the device's own if it has
     /// one.
     fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError>;
-    /// Puts the pending key, which the account's log lists, in the place of
-    /// the device's own.
+    /// Puts the pending key in the place of the device's own, for whoever it is
+    /// theirs from now on.
     fn adopt(&self) -> Result<(), HolderError>;
     /// Destroys the pending key, and never the device's own. It is pending no
     /// more, whether or not that can be done by now.
@@ -358,7 +357,7 @@ pub trait Holder: Send + Sync {
     /// be destroyed again.
     fn destroy_device(&self) -> Result<(), HolderError>;
     /// Has the device be without its own key, whether or not that can be
-    /// destroyed by now. Only its account's log listing it no more is a reason to.
+    /// destroyed by now. Only that it is nobody's any more is a reason to.
     fn disown_device(&self) {
         let _ = self.destroy_device();
     }

@@ -17,57 +17,40 @@ use crate::kept::{Kept, Owed, Unread};
 use crate::links::{GrantState, Page as Address, Return};
 use crate::oauth::{Authorizing, Handed, Returned};
 use crate::outside::{Now, Steady, Tries};
-use crate::signin::{self, Directory, Failure, Holdup, SignIn, Step, Touch};
+use crate::signin::{self, Directory, Failure, Step};
 use crate::system::page::{KEY_UNOPENED, Left, Notice, Page, Passkey, SignInAct, SignInPage};
 use crate::update::is_newer;
 use crate::way::leads_to_a_home;
 use crate::wire::Raw;
 
-/// What a step of `sign_in` is on the page, in an app that keeps something of
-/// `others` than its account or not, that was `offered` a link that waits or not, and
-/// whose person just `left` it or did not. A failure is said by its name: the page has
-/// the words.
+/// What a step of a sign-in at `accounts` is on the page, where the system asks for a
+/// `passkey` or not, in an app that keeps something of `others` than its account or not,
+/// that was `offered` a link that waits or not, and whose person just `left` it or did
+/// not. A failure is said by its name: the page has the words.
 fn page_of(
     step: Step,
-    sign_in: &SignIn,
+    (accounts, passkey): (String, bool),
     (others, offered): (bool, bool),
     left: Option<Left>,
 ) -> SignInPage {
-    let (accounts, passkey) = (sign_in.accounts(), sign_in.has_passkeys());
     match step {
-        Step::Start => {
-            let taken = sign_in.account().and_then(|it| it.taken);
-            SignInPage::Start {
-                accounts,
-                passkey,
-                others: others && taken.is_some(),
-                taken: taken.map(Into::into),
-                offered,
-                left,
-            }
-        }
-        Step::Passkey(touch) => SignInPage::Passkey {
+        Step::Start => SignInPage::Start {
             accounts,
-            touch: match touch {
-                Touch::First => "first",
-                Touch::Only => "only",
-                Touch::Second => "second",
-            },
+            passkey,
+            offered,
+            left,
         },
+        Step::Passkey => SignInPage::Passkey { accounts },
         Step::Waiting { instead } => SignInPage::Waiting { accounts, instead },
-        Step::SigningIn(holdup) => SignInPage::SigningIn {
+        Step::SigningIn { is_held_up } => SignInPage::SigningIn {
             accounts,
-            waits: holdup.map(|it| match it {
-                Holdup::Unread => "unread".to_owned(),
-                Holdup::Untaken => "untaken".to_owned(),
-            }),
+            held_up: is_held_up,
         },
         Step::Failed(why) => SignInPage::Failed {
             why: match why {
                 Failure::NotAnswered => "not_answered",
                 Failure::Expired => "expired",
                 Failure::HeldUp => "held_up",
-                Failure::NotListed => "not_listed",
                 Failure::UnknownPasskey => "unknown_passkey",
                 Failure::NotTrusted => "not_trusted",
                 Failure::AccountNewer => "account_newer",
@@ -130,7 +113,6 @@ impl Homes {
         let done = self.sign_in.started(pending, begun, link, now.wall);
         self.signed(done, now, &mut acts);
         self.tries_key(now, &mut acts);
-        self.check_account(now, &mut acts);
         if self.is_signed_in() {
             self.comes_in(now, &mut acts);
         }
@@ -220,9 +202,12 @@ impl Homes {
     /// Presents the page of the sign-in, where there is none and nobody is
     /// signed in, or whoever is would wait for what never comes.
     pub(super) fn ask_to_sign_in(&mut self, now: Now, acts: &mut Vec<Act>) {
-        let is_well = self.is_signed_in() && self.keys.fault().is_none();
-        if is_well || self.sign_in_page.is_some() {
+        let is_well = self.keys.fault().is_none();
+        if is_well && self.is_signed_in() || self.sign_in_page.is_some() {
             return;
+        }
+        if is_well && self.is_first {
+            return self.asks_for_a_home_again(now, acts);
         }
         self.sign_in_page = Some(self.present(self.sign_in_step(), now, acts));
     }
@@ -236,7 +221,14 @@ impl Homes {
             None => self.step.clone(),
         };
         let has = (self.kept.has_others(), self.offered.is_some());
-        Page::SignIn(page_of(step, &self.sign_in, has, self.left))
+        let passkey = self.sign_in.has_passkeys() && !self.asks_first();
+        let of = (self.sign_in.accounts(), passkey);
+        Page::SignIn(page_of(step, of, has, self.left))
+    }
+
+    /// Whether the sign-in's first page leads to the one that asks for a home.
+    fn asks_first(&self) -> bool {
+        self.step == Step::Start && self.may_come_first()
     }
 
     /// What the sign-in says is to be done. The keys follow it whatever it
@@ -279,7 +271,6 @@ impl Homes {
                 signin::Act::Ask(ask) => self.has_asked(ask, acts),
                 signin::Act::Unask => self.has_unasked(acts),
                 signin::Act::Read(account) => acts.push(Act::Read(account)),
-                signin::Act::Append(account, entry) => acts.push(Act::Append(account, entry)),
             }
         }
     }
@@ -307,6 +298,12 @@ impl Homes {
     pub(super) fn signs_in(&mut self, act: SignInAct, now: Now, acts: &mut Vec<Act>) {
         // Whoever goes on here has read how they left.
         (self.left, self.removing) = (None, None);
+        // On a computer that knows nobody their home is asked for first: what their
+        // passkey signs for that says who they are too.
+        // Whoever has none has said so before a try that failed.
+        if matches!(act, SignInAct::Start) && self.asks_first() {
+            return self.asks_for_a_home(now, acts);
+        }
         let begins = match act {
             SignInAct::Start => true,
             SignInAct::Browse => !self.sign_in.is_under_way(),
@@ -467,31 +464,19 @@ impl Homes {
         acts
     }
 
-    /// An account's log came, or it did not. One that lists this device no
-    /// more signs its person out, and its homes stay for them. What was held back of
-    /// a home until it was read is said then.
+    /// An account's log came, or it did not: what was signed by a passkey of it is
+    /// held to that, to sign in or to be let in at a home.
     pub fn account_read(
         &mut self,
         account: &Identifier,
         directory: &Directory,
         now: Now,
     ) -> Vec<Act> {
-        let (was_in, had_one) = (self.is_signed_in(), self.sign_in.account().is_some());
         let done = self.sign_in.read(account, directory, now.wall);
-        let is_forgotten = had_one && self.sign_in.account().is_none();
-        if is_forgotten || (was_in && !self.is_signed_in()) {
-            return self.signed_out(done, now);
-        }
         let mut acts = Vec::new();
         self.signed(done, now, &mut acts);
-        self.says_held_back(now, &mut acts);
+        self.holds_to_the_log(account, directory, now, &mut acts);
         acts
-    }
-
-    /// Has the account's log read, for whether it still lists this device.
-    pub(super) fn check_account(&mut self, now: Now, acts: &mut Vec<Act>) {
-        let done = self.sign_in.check();
-        self.signed(done, now, acts);
     }
 
     /// `home` answered `vault.authorize`: its grant's return is waited for in

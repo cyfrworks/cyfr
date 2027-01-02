@@ -38,7 +38,7 @@ use semver::Version;
 use crate::by_link::{ByLink, TunnelKey, home_of};
 use crate::channel::Known;
 use crate::routes::{Asked, Places};
-use crate::signin::{Account, Pending};
+use crate::signin::{Account, Attempt};
 use crate::system::page::{MAX_NAME_CHARS, Seen};
 use crate::wire::{Fields, Unfit, text};
 
@@ -286,10 +286,11 @@ impl Owed {
 pub struct Kept {
     pub account: Option<Account>,
     pub owed: Option<Owed>,
-    pub pending: Option<Pending>,
-    /// What the app began of late, each attempt to sign in and the key made for
-    /// it: one that comes back once it is over is known for its own.
-    pub begun: Vec<Pending>,
+    /// The attempt to sign in that was open.
+    pub pending: Option<Attempt>,
+    /// The attempts to sign in that the app began of late: one that comes back once
+    /// it is over is known for its own.
+    pub begun: Vec<Attempt>,
     /// The home its person was at last.
     pub shown: Option<Home>,
     /// The release the program ran as last: one that starts as a newer one
@@ -337,11 +338,11 @@ impl Kept {
         let mut kept = Self {
             account: fields.may("account", |it| Account::read(it).ok())?,
             owed: fields.may("owed", |it| Owed::named(it.as_text()?))?,
-            pending: fields.may("pending", |it| Pending::read(it).ok())?,
+            pending: fields.may("pending", |it| Attempt::read(it).ok())?,
             begun: fields
                 .may("begun", |it| {
                     let all = it.as_list()?.iter();
-                    all.map(|it| Pending::read(it).ok()).collect()
+                    all.map(|it| Attempt::read(it).ok()).collect()
                 })?
                 .unwrap_or_default(),
             shown: fields.may("shown", |it| Home::parse(it.as_text()?))?,
@@ -384,7 +385,7 @@ impl Kept {
             members.insert("pending".to_owned(), pending.to_json());
         }
         if !self.begun.is_empty() {
-            let begun = self.begun.iter().map(Pending::to_json).collect();
+            let begun = self.begun.iter().map(Attempt::to_json).collect();
             members.insert("begun".to_owned(), Value::List(begun));
         }
         if let Some(shown) = &self.shown {
@@ -529,11 +530,11 @@ mod tests {
             "v": 1,
             "account": {"identifier": ALICE, "handle": "alice", "seq": 3, "head": digest, "signed_in": true},
             "pending": {
-                "attempt": "A".repeat(43), "kid": digest, "expires_at": 9,
+                "attempt": "A".repeat(43), "expires_at": 9,
             },
             "begun": [
-                {"attempt": format!("{}Q", "A".repeat(42)), "kid": digest, "expires_at": 3},
-                {"attempt": "A".repeat(43), "kid": digest, "expires_at": 9},
+                {"attempt": format!("{}Q", "A".repeat(42)), "expires_at": 3},
+                {"attempt": "A".repeat(43), "expires_at": 9},
             ],
             "shown": "https://alice.example",
             "release": "2.1.0",
@@ -616,10 +617,6 @@ mod tests {
             (
                 "one begun of no attempt",
                 changed(&|it| it["begun"][1]["attempt"] = "".into()),
-            ),
-            (
-                "one begun for no key",
-                changed(&|it| drop(it["begun"][0].as_object_mut().unwrap().remove("kid"))),
             ),
             (
                 "a home of no address",
