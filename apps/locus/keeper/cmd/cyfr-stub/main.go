@@ -34,10 +34,6 @@ import (
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
-// maxLineBytes bounds one message from the harness: a call's whole input,
-// and room beyond.
-const maxLineBytes = 16 << 20
-
 // unreachable answers a request in socket mode when the driver's socket
 // cannot be reached: the words the model reads.
 const unreachable = "CYFR's tools are not reachable from this session right now, so CYFR has no answer to this request."
@@ -100,7 +96,7 @@ type callResult struct {
 // socket until in closes and every call in flight is answered.
 func serve(in io.Reader, out io.Writer, src socket) error {
 	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 64<<10), maxLineBytes)
+	scanner.Buffer(make([]byte, 64<<10), brainwire.MaxToolLineBytes)
 	writer := &replies{w: bufio.NewWriter(out)}
 	var calls sync.WaitGroup
 	for scanner.Scan() {
@@ -134,7 +130,7 @@ func serve(in io.Reader, out io.Writer, src socket) error {
 	}
 	if err := scanner.Err(); err != nil {
 		if errors.Is(err, bufio.ErrTooLong) {
-			return fmt.Errorf("a message past %d bytes", maxLineBytes)
+			return fmt.Errorf("a message past %d bytes", brainwire.MaxToolLineBytes)
 		}
 		return err
 	}

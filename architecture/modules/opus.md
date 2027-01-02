@@ -298,7 +298,7 @@ A program is a user-defined command in an athanor that runs inside Locus using o
 |---|---|---|
 | Terminal | Backends session stream | none |
 | MCP | Opus's MCP client | none |
-| Brain | Brain wire 22 (`brain_wire.json`) | `cyfr-claude-code`, `cyfr-codex`, `cyfr-acp` (Antigravity, OpenCode, Grok Build) |
+| Brain | Brain wire 24 (`brain_wire.json`) | `cyfr-claude-code`, `cyfr-codex`, `cyfr-acp` (Antigravity, OpenCode, Grok Build) |
 
 The driver table lives in `apps/locus/keeper/internal/drivers/drivers.json`.
 
@@ -335,7 +335,7 @@ Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `wa
   - If Grok Build's removal of a model-listing session is cut off as its driver is closed, the empty session stays in Grok's own folder.
 - **Pictures.** A `BrainPost` is a list of blocks. A picture its turn looked at (§4.13) goes as `BrainBlock::File { media_type, bytes }`, after the text that names it and held to the same 128 KiB; the brain wire writes it as its `image` block.
 - **Scrolls.** A brain session mounts the scrolls its person uses read-only, each at `/run/cyfr/scrolls/<mount>/` (`cyfr` for `s:local.cyfr`). Opus asks `compendium::ports::Scrolls` ([compendium.md](compendium.md) §3.2) in its own read transaction, with the `AthanorGrant` of the session's person, and names the set by its files' digests and paths. Locus, which calls each one a pack, keeps every set under that name; one it does not have is handed over a part at a time, each scroll unpacked from its archive and held to the digests its row lists. A scroll removed on the way has the rows read again. A session at rest goes on only while its set is the one its person uses.
-- **Questions and tools.** A program can send Aqua its internal prompts over the brain wire. Aqua answers a permission prompt with a one-time rejection if offered, or declines when the prompt allows it. It records each kind of denial once in the turn's own thread, without quoting the program. A withdrawn prompt takes no reply and the turn can go on. A prompt with neither answer, a refusal while it is still open, or a program that cancels its turn after taking the denial ends the CYFR turn as `program_permission_denied`. An open prompt and its reply acknowledgment keep the session's 30-minute silence timeout. Internal prompts never become cards. Any CYFR tool the program invokes returns through the Gate on the `turn` plane.
+- **Questions and tools.** A program can send Aqua its internal prompts over the brain wire. Aqua answers a permission prompt with a one-time rejection if offered, or declines when the prompt allows it. A form, whatever it asks for and whether its driver could read that or not, comes without its fields, since nobody fills one in: it is declined where the program documents a way to, and the turn goes on. It records each kind of denial once in the turn's own thread, without quoting the program. A withdrawn prompt takes no reply and the turn can go on. A prompt with neither answer, a refusal while it is still open, or a program that cancels its turn after taking the denial ends the CYFR turn as `program_permission_denied`. An open prompt and its reply acknowledgment keep the session's 30-minute silence timeout. Internal prompts never become cards. Any CYFR tool the program invokes returns through the Gate on the `turn` plane.
 
 ### 4.11 Locus wires
 

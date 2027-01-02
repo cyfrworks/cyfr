@@ -41,7 +41,6 @@ pub(crate) enum Command {
     Reply(Reply),
     /// Asks which models and which access the program has.
     Models(Query),
-    Forget(Forget),
     /// Runs the program's own updater, or its vendor's installer where the
     /// program is missing.
     Update(Id),
@@ -121,12 +120,6 @@ records! {
         ask: Id,
         content: String,
         is_error: bool,
-    }
-
-    /// Asks the program to remove a session by its own documented way.
-    Forget {
-        id: Id,
-        session: Id,
     }
 }
 
@@ -223,7 +216,6 @@ impl Command {
             Self::Answer(_) => "answer",
             Self::Reply(_) => "reply",
             Self::Models(_) => "models",
-            Self::Forget(_) => "forget",
             Self::Update(_) => "update",
             Self::Status(_) => "status",
             Self::Relay(told) => told.name(),
@@ -239,7 +231,6 @@ impl Command {
             Self::Post(post) => post.give(made),
             Self::Answer(answer) => answer.give(made),
             Self::Reply(reply) => reply.give(made),
-            Self::Forget(forget) => forget.give(made),
             Self::Models(query) | Self::Status(query) => query.give(made),
             Self::Update(id) => made.with("id", id),
             Self::Relay(Told::More(more)) => more.give(made),
@@ -261,7 +252,6 @@ impl Command {
             "post" => members.record().map(Self::Post),
             "answer" => members.record().map(Self::Answer),
             "reply" => members.record().map(Self::Reply),
-            "forget" => members.record().map(Self::Forget),
             "models" => members.record().map(Self::Models),
             "update" => members.one("id").map(Self::Update),
             "status" => members.record().map(Self::Status),
@@ -286,7 +276,6 @@ impl Command {
             | Self::Post(_)
             | Self::Answer(_)
             | Self::Reply(_)
-            | Self::Forget(_)
             | Self::Relay(_) => None,
         }
     }

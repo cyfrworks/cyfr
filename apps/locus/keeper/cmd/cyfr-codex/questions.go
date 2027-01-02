@@ -6,7 +6,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,12 +16,14 @@ import (
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
-// What Codex asks its person in a turn reaches them as the wire's
-// `question`, and their `reply` goes back as the answer to Codex's request,
-// once. Codex asks by four requests of its app-server (0.167.0 to 0.179.0):
-// a command's approval and a file change's, a grant of more permissions,
-// and an MCP elicitation, a server's form or Codex's own approval of an
-// MCP server's tool. The options are the ones Codex offers, in its order,
+// What Codex asks its person in a turn reaches the holder as the wire's
+// `question`, and the holder's `reply` goes back as the answer to Codex's
+// request, once. Codex asks by four requests of its app-server (0.167.0 to
+// 0.179.0): a command's approval and a file change's, a grant of more
+// permissions, and an MCP elicitation, which is Codex's own approval of an MCP
+// server's tool or what a server asks for. A server's is carried as a form, of
+// which nothing but its message is read, since nobody fills one in. The
+// options of the others are the ones Codex offers, in its order,
 // each worded as Codex's own terminal words it (its approval overlay, the
 // same at both versions) and each `is` read from what the decision is
 // documented to do. Under the row's access, never asking, Codex puts none
@@ -31,18 +32,15 @@ import (
 // administrator's requirements (`/etc/codex/requirements.toml`) can make
 // it whatever the row asks for.
 
-// question is a question of Codex's waiting for its person: Codex's request
-// it answers, the thread and turn it came in, and, by option id, the answer
-// each option writes; a form's fields, and the answer a decline writes.
+// question is a question of Codex's waiting for its reply: Codex's request
+// it answers, the thread and turn it came in, by option id the answer each
+// option writes, and the answer a decline writes, nil where Codex documents
+// none.
 type question struct {
 	request      json.RawMessage
 	thread, turn string
 	answers      []any
-	form         bool
-	// fields are a form's fields by name.
-	fields         []string
-	decline        any
-	declineAllowed bool
+	decline      any
 }
 
 // asked carries Codex's request `m`, which asks the person something, as a
@@ -290,15 +288,14 @@ func elicit(action string, content, meta any) any {
 	return map[string]any{"action": action, "content": content, "_meta": meta}
 }
 
-// elicitation is an MCP elicitation of the form mode, the one a stable
-// client is sent: Codex's own approval of an MCP server's tool, a
-// permission, or a server's form. Accept, decline and cancel are its
-// documented answers, so either may be declined.
+// elicitation is an MCP elicitation: Codex's own approval of an MCP server's
+// tool, a permission, or what a server asks for in any mode of its, a form.
+// Accept, decline and cancel are the documented answers of each
+// (`McpServerElicitationRequestResponse`), so each may be declined.
 func elicitation(params json.RawMessage) (brainwire.Question, *question, error) {
 	var p struct {
-		Mode    string          `json:"mode"`
-		Message string          `json:"message"`
-		Schema  json.RawMessage `json:"requestedSchema"`
+		Mode    string `json:"mode"`
+		Message string `json:"message"`
 		Meta    struct {
 			Kind    string          `json:"codex_approval_kind"`
 			Persist json.RawMessage `json:"persist"`
@@ -306,26 +303,15 @@ func elicitation(params json.RawMessage) (brainwire.Question, *question, error) 
 		} `json:"_meta"`
 		Server string `json:"serverName"`
 	}
-	if json.Unmarshal(params, &p) != nil || p.Mode != "form" {
-		return brainwire.Question{}, nil, brainwire.ErrNotCarried
-	}
-	if p.Meta.Kind == "mcp_tool_call" {
+	_ = json.Unmarshal(params, &p)
+	if p.Mode == "form" && p.Meta.Kind == "mcp_tool_call" {
 		persist, ok := persisted(p.Meta.Persist)
 		if !ok {
 			return brainwire.Question{}, nil, brainwire.ErrNotCarried
 		}
 		return toolApproval(p.Message, p.Server, persist, p.Meta.Params)
 	}
-	form, err := formOf(p.Schema)
-	if err != nil {
-		return brainwire.Question{}, nil, err
-	}
-	q := brainwire.Question{Kind: brainwire.QuestionForm, Text: p.Message, Decline: true, Form: form}
-	held := &question{form: true, decline: elicit("decline", nil, nil), declineAllowed: true}
-	for _, f := range form.Fields {
-		held.fields = append(held.fields, f.Name)
-	}
-	return q, held, nil
+	return brainwire.FormQuestion(p.Message), &question{decline: elicit("decline", nil, nil)}, nil
 }
 
 // persisted are the lasting choices an MCP tool's approval offers, as Codex
@@ -358,167 +344,13 @@ func toolApproval(message, server string, persist []string, params json.RawMessa
 	options = append(options, option{labelToolCancel, brainwire.RejectOnce, elicit("cancel", nil, nil)})
 	about := &brainwire.About{Name: "mcpToolCall", Kind: brainwire.KindOther, Detail: brainwire.InputDetail(params, "", "")}
 	q, held, err := permission(message, about, options)
-	q.Decline, held.decline, held.declineAllowed = true, elicit("decline", nil, nil), true
+	q.Decline, held.decline = true, elicit("decline", nil, nil)
 	return q, held, err
 }
 
-// formOf is an MCP form's requested schema as the wire's form, a field for
-// each property in the schema's order: a string, a number, an integer, a
-// boolean, a pick of one (`enum` with or without `enumNames`, or `oneOf`)
-// or of several (an array of either). Any other is not carried.
-func formOf(schema json.RawMessage) (*brainwire.Form, error) {
-	var s struct {
-		Properties json.RawMessage `json:"properties"`
-		Required   []string        `json:"required"`
-	}
-	if json.Unmarshal(schema, &s) != nil {
-		return nil, brainwire.ErrNotCarried
-	}
-	names, err := keysInOrder(s.Properties)
-	if err != nil {
-		return nil, brainwire.ErrNotCarried
-	}
-	var properties map[string]json.RawMessage
-	_ = json.Unmarshal(s.Properties, &properties)
-	form := &brainwire.Form{}
-	for _, name := range names {
-		field, ok := fieldOf(name, properties[name])
-		if !ok {
-			return nil, brainwire.ErrNotCarried
-		}
-		field.Required = slices.Contains(s.Required, name)
-		form.Fields = append(form.Fields, field)
-	}
-	return form, nil
-}
-
-type property struct {
-	// The limits a program may set on a field (MCP's, as Codex's schema
-	// types them): a text's length and format, a number's least and most,
-	// a multi-pick's count.
-	MinLength   *int64    `json:"minLength"`
-	MaxLength   *int64    `json:"maxLength"`
-	Format      string    `json:"format"`
-	Minimum     *float64  `json:"minimum"`
-	Maximum     *float64  `json:"maximum"`
-	MinItems    *int64    `json:"minItems"`
-	MaxItems    *int64    `json:"maxItems"`
-	Type        string    `json:"type"`
-	Title       string    `json:"title"`
-	Description string    `json:"description"`
-	Enum        []string  `json:"enum"`
-	EnumNames   []string  `json:"enumNames"`
-	OneOf       []titled  `json:"oneOf"`
-	AnyOf       []titled  `json:"anyOf"`
-	Items       *property `json:"items"`
-}
-
-type titled struct {
-	Const string `json:"const"`
-	Title string `json:"title"`
-}
-
-// options are a pick's options, by value and label.
-func (p property) options() []brainwire.FieldOption {
-	var out []brainwire.FieldOption
-	for n, value := range p.Enum {
-		label := value
-		if n < len(p.EnumNames) {
-			label = p.EnumNames[n]
-		}
-		out = append(out, brainwire.FieldOption{Value: value, Label: label})
-	}
-	for _, o := range append(p.OneOf, p.AnyOf...) {
-		out = append(out, brainwire.FieldOption{Value: o.Const, Label: o.Title})
-	}
-	return out
-}
-
-func fieldOf(name string, raw json.RawMessage) (brainwire.Field, bool) {
-	// Each limit goes on as the wire's own member for it; one the wire does
-	// not take beside the field's type, a format it does not name, or a
-	// least above a most is not carried (Ask), and a member Codex does not
-	// document, which may hold a limit, neither (documented).
-	var p property
-	if !documented(raw) || json.Unmarshal(raw, &p) != nil {
-		return brainwire.Field{}, false
-	}
-	f := brainwire.Field{Name: name, Title: p.Title, Description: p.Description, Format: p.Format,
-		MinLength: p.MinLength, MaxLength: p.MaxLength, Minimum: p.Minimum, Maximum: p.Maximum,
-		MinItems: p.MinItems, MaxItems: p.MaxItems}
-	if f.Title == "" {
-		f.Title = name
-	}
-	switch {
-	case p.Type == "string" && (p.Enum != nil || p.OneOf != nil):
-		f.Type, f.Options = "enum", p.options()
-	case p.Type == "array" && p.Items != nil && (p.Items.Enum != nil || p.Items.AnyOf != nil || p.Items.OneOf != nil):
-		f.Type, f.Options = "enums", p.Items.options()
-	case p.Type == "string" || p.Type == "number" || p.Type == "integer" || p.Type == "boolean":
-		f.Type = p.Type
-	default:
-		return brainwire.Field{}, false
-	}
-	return f, true
-}
-
-// schemaKeys are the members Codex's form schema documents for a field
-// (`McpElicitation*Schema`, the same at 0.167.0 and 0.179.0).
-var schemaKeys = []string{"type", "title", "description", "default", "enum", "enumNames", "oneOf", "anyOf", "items",
-	"minLength", "maxLength", "format", "minimum", "maximum", "minItems", "maxItems"}
-
-// documented says whether a field's schema holds only the members Codex
-// documents, its items' among them.
-func documented(raw json.RawMessage) bool {
-	var p map[string]json.RawMessage
-	if json.Unmarshal(raw, &p) != nil {
-		return false
-	}
-	for key := range p {
-		if !slices.Contains(schemaKeys, key) {
-			return false
-		}
-	}
-	items, ok := p["items"]
-	return !ok || documented(items)
-}
-
-// keysInOrder are a JSON object's keys as written.
-func keysInOrder(object json.RawMessage) ([]string, error) {
-	decoder := json.NewDecoder(bytes.NewReader(object))
-	if t, err := decoder.Token(); err != nil || t != json.Delim('{') {
-		return nil, errors.New("no object")
-	}
-	var keys []string
-	for decoder.More() {
-		t, err := decoder.Token()
-		if err != nil {
-			return nil, err
-		}
-		var skip json.RawMessage
-		if err := decoder.Decode(&skip); err != nil {
-			return nil, err
-		}
-		keys = append(keys, t.(string))
-	}
-	return keys, nil
-}
-
-// fits says whether a form's values are of its own fields, none of them
-// null: the holder holds each to its field, and what it was not given to
-// hold reaches no program.
-func (q *question) fits(values map[string]json.RawMessage) bool {
-	for name, value := range values {
-		if !slices.Contains(q.fields, name) || string(bytes.TrimSpace(value)) == "null" {
-			return false
-		}
-	}
-	return true
-}
-
 // reply answers a question with the holder's reply, by the answer its
-// option, its form or its decline writes: once, then the question is no
-// longer the driver's. The form's values go to Codex and nowhere else.
+// option or its decline writes: once, then the question is no longer the
+// driver's.
 func (d *driver) reply(r brainwire.Reply) error {
 	q, ok := d.questions[r.Question]
 	if !ok || !d.running() {
@@ -528,9 +360,7 @@ func (d *driver) reply(r brainwire.Reply) error {
 	switch n, err := strconv.Atoi(r.Choice); {
 	case r.Outcome == brainwire.Chosen && err == nil && n >= 0 && n < len(q.answers) && r.Choice == strconv.Itoa(n):
 		answer = q.answers[n]
-	case r.Outcome == brainwire.Submitted && q.form && r.Form != nil && q.fits(r.Form):
-		answer = elicit("accept", r.Form, nil)
-	case r.Outcome == brainwire.Declined && q.declineAllowed:
+	case r.Outcome == brainwire.Declined && q.decline != nil:
 		answer = q.decline
 	default:
 		return d.c.Refuse(r.ID, "That is no answer the question takes.")

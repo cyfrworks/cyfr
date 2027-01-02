@@ -4,7 +4,7 @@
 //! About how many bytes what a brain says is held in, which is more than it
 //! was written in.
 
-use super::words::{BrainAsks, BrainChoice, BrainField, BrainSaid, BrainTakes};
+use super::words::{BrainAsks, BrainChoice, BrainSaid};
 
 /// About what a text is held in beside its own place, room it does not use
 /// among it.
@@ -62,24 +62,7 @@ impl BrainAsks {
                 text(of) + choices(options) + about.unwrap_or_default()
             }
             Self::Choice { text: of, options } => text(of) + choices(options),
-            Self::Form { text: of, fields } => {
-                let field = |it: &BrainField| {
-                    let words = text(&it.name) + text(&it.title) + text_or_none(&it.description);
-                    words + it.takes.held_bytes()
-                };
-                text_or_none(of) + list(fields, field)
-            }
-        }
-    }
-}
-
-impl BrainTakes {
-    fn held_bytes(&self) -> usize {
-        match self {
-            Self::One { options, .. } | Self::Several { options, .. } => {
-                list(options, |(value, label)| text(value) + text(label))
-            }
-            Self::Text { .. } | Self::Number { .. } | Self::Boolean => 0,
+            Self::Form { text: of } => text_or_none(of),
         }
     }
 }

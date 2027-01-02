@@ -30,8 +30,6 @@ type wireVectors struct {
 	MaxOptions    int                 `json:"max_options"`
 	QuestionKinds []string            `json:"question_kinds"`
 	OptionKinds   []string            `json:"option_kinds"`
-	FieldTypes    []string            `json:"field_types"`
-	Formats       []string            `json:"formats"`
 	Outcomes      []string            `json:"outcomes"`
 	VersionWait   int64               `json:"version_wait_ms"`
 	UpdateWait    int64               `json:"update_wait_ms"`
@@ -149,7 +147,7 @@ var typeNames = map[fieldType]string{
 	tStrings: "strings", tContent: "content", tTools: "tools", tConfig: "config", tCounts: "counts",
 	tModels: "models", tChoices: "choices", tModelCounts: "model_counts", tPhase: "phase", tErrorType: "error_type",
 	tAccounting: "accounting", tStop: "stop", tAccount: "account", tSignedOut: "signed_out", tRefusal: "refusal", tProgram: "program", tChange: "change", tOffers: "offers", tWhy: "why", tKind: "kind",
-	tPlan: "plan", tText: "text", tQuestionKind: "question_kind", tOptions: "options", tAbout: "about", tForm: "form", tOutcome: "outcome",
+	tPlan: "plan", tText: "text", tQuestionKind: "question_kind", tOptions: "options", tAbout: "about", tOutcome: "outcome",
 	tKeys: "keys", tProvider: "provider", tMethod: "method", tPath: "path", tHeaders: "headers", tData: "data", tStatus: "status", tUnsent: "unsent",
 }
 
@@ -281,8 +279,8 @@ func TestTheWiresBoundsAndVocabulariesAreTheVectors(t *testing.T) {
 		t.Fatal("the configuration, counts, accountings, stops, phases, accounts, error types, media types, native events, endings and kinds are the vectors'")
 	}
 	if v.MaxQuestion != MaxQuestionBytes || v.MaxOptions != MaxOptions || !reflect.DeepEqual(questionKinds, v.QuestionKinds) ||
-		!reflect.DeepEqual(optionKinds, v.OptionKinds) || !reflect.DeepEqual(fieldTypes, v.FieldTypes) || !reflect.DeepEqual(formats, v.Formats) || !reflect.DeepEqual(outcomes, v.Outcomes) {
-		t.Fatal("a question's bounds, kinds, option kinds, field types and a reply's outcomes are the vectors'")
+		!reflect.DeepEqual(optionKinds, v.OptionKinds) || !reflect.DeepEqual(outcomes, v.Outcomes) {
+		t.Fatal("a question's bounds, kinds, option kinds and a reply's outcomes are the vectors'")
 	}
 	if !reflect.DeepEqual(Providers, v.Providers) || !reflect.DeepEqual(Methods, v.Methods) || !reflect.DeepEqual(unsents, v.Unsents) ||
 		v.MaxPath != MaxPathBytes || v.MaxHeaders != MaxHeaders || v.MaxHeadersAll != MaxHeadersBytes || v.MaxData != MaxDataBytes ||

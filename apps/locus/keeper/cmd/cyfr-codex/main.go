@@ -14,7 +14,8 @@
 // terminal it runs the harness's command in its place, so the person signs
 // in to Codex on the same row (brainwire's SignInWord), and installs
 // nothing there.
-// Otherwise its one host, Opus.Brain, speaks the brain wire to it over the
+// Otherwise its one host, the home's programs (crates/opus/src/programs/brain),
+// speaks the brain wire to it over the
 // `run` session's standard input and output (contracts/vectors/brain_wire.json,
 // its "comment"; internal/brainwire serves it, as it does for every brain
 // driver), and it speaks Codex's own app-server protocol to the harness it
@@ -35,10 +36,9 @@
 // post's id; it is `accepted` once Codex answers that it took it, which is
 // no durable delivery, and refused `uncertain`, never written again, when
 // Codex answered with a failure that does not say. A call of CYFR's tool is
-// held and shown as an `ask` until its `answer`. A `forget` is its own
-// `thread/delete` (forget.go), and a `models` its own listing, each in an
-// app-server of its own. What Codex asks its person in a turn is
-// their `question`, with Codex's own words and choices, and their `reply`
+// held and shown as an `ask` until its `answer`. A `models` is Codex's own
+// listing, in an app-server of its own. What Codex asks its person in a turn is
+// a `question`, with Codex's own words and choices, and the holder's `reply`
 // is Codex's answer, once (questions.go); one the wire cannot carry, or
 // that Codex marks experimental, ends the driver `asked`. The driver
 // settles one thing itself: Codex allows CYFR's own tool server by its
