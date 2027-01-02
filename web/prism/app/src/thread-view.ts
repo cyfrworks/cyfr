@@ -256,6 +256,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const body = el("textarea", { rows: "2", "aria-label": "Message" });
   /** Who reads what is written. It stands there whatever is in the box. */
   const readers = el("p", { class: "readers quiet", id: "message-readers" });
+  /** The same as it becomes another, for whoever does not see it: said once for each change, and not as the thread opens. */
+  const readersNow = el("p", { class: "unseen", role: "status" });
   const files = icon("Attach files", "attach", chooseFiles);
   const chosen = el("div", { class: "chosen", hidden: "" });
   const aside = el("input", { type: "checkbox" });
@@ -586,8 +588,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     aside.checked = alone;
     body.setAttribute("placeholder", !isShared(named) ? ["Say something", answering()].filter(Boolean).join(" to ") : alone ? "Ask something" : "Say something");
     if (isShared(named) && readers.getAttribute("data-alone") !== String(alone)) {
+      const says = alone ? "Only you and your Aqua read this" : "Everyone in this thread reads this";
+      // Who reads the next message changed, by the tick or since one for the Aqua alone was sent: whoever hears the page is told.
+      if (readers.hasAttribute("data-alone")) readersNow.textContent = says;
       readers.setAttribute("data-alone", String(alone));
-      readers.replaceChildren(alone ? aquaFace() : symbol("shared"), alone ? "Only you and your Aqua read this" : "Everyone in this thread reads this");
+      readers.replaceChildren(alone ? aquaFace() : symbol("shared"), says);
     }
     chosen.hidden = carried.length === 0 && !picking;
     redraws(chosen, [picking !== undefined, ...carried], () => {
@@ -1297,6 +1302,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       if ((event as MouseEvent).detail > 0 && !(pressed === stop && isStopTouched)) setTimeout(() => focuses(body, { preventScroll: true }));
     });
   }
+  /**
+   * At the tick itself Space turns it, and a key that writes goes to the message and is written there: whoever ticked it
+   * by the keyboard and types on writes their message, and its first space takes no tick away. The box takes the keyboard
+   * as the key goes down, and the browser writes the letter where the keyboard then is. Tab, the arrows and Escape stay
+   * the tick's own, and so does a letter with Ctrl, Alt or Meta, which is a command; one that AltGr writes is written.
+   */
+  aside.addEventListener("keydown", (event) => {
+    const writes = event.key.length === 1 && event.key !== " " && !event.isComposing && !event.metaKey && (!(event.ctrlKey || event.altKey) || event.getModifierState("AltGraph"));
+    if (writes && !isCovered(asides)) focuses(body, { preventScroll: true });
+  });
   body.addEventListener("input", () => write({ text: body.value }));
   body.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -1405,7 +1420,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     larger,
     comes,
     el("div", { class: "composer" },
-      unsent, shared && readers, points, chosen, body, waits,
+      unsent, shared && readers, shared && readersNow, points, chosen, body, waits,
       el("div", { class: "compose-actions" },
         files,
         shared && asides,

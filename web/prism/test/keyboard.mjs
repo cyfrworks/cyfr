@@ -298,5 +298,44 @@ await proof(async (keep) => {
   assert.deepEqual(await wrote(), ["next", 4]);
   step("a click on a switch beside the message leaves the keyboard in the message: the tick that asks one's Aqua alone, on and off, and Send");
 
+  // ── the tick by the keyboard ───────────────────────────────
+  // What the page says to somebody who does not see the line of who reads, each time it says something.
+  await page.call(APP, () => {
+    const told = document.querySelector('.composer .unseen[role="status"]');
+    globalThis.said = [];
+    new MutationObserver(() => globalThis.said.push(told.textContent)).observe(told, { childList: true, characterData: true, subtree: true });
+  });
+  const said = () => page.call(APP, () => globalThis.said);
+  const atTick = () => page.call(APP, () => document.hasFocus() && document.activeElement === document.querySelector(".aside input"));
+  /** Tab, from the message, until the tick has the keyboard. */
+  const toTick = async () => {
+    for (let nth = 0; nth < 8 && !(await atTick()); nth++) await page.key("Tab");
+    assert.equal(await atTick(), true, "Tab leads from the message to the tick");
+  };
+  // Somebody who uses no mouse goes to the tick by Tab and turns it on by Space. It is the tick's own key, and the keyboard stays there.
+  await writes();
+  await toTick();
+  await page.type(" ");
+  assert.deepEqual([await atTick(), await wrote(), await reads()], [true, ["hello", 3], [true, "Only you and your Aqua read this"]]);
+  // They type on. The words are the message's, at the place it was, and their space takes no tick away.
+  await page.type("X Y");
+  await gets("TEXTAREA", "after a letter at the tick");
+  assert.deepEqual([await wrote(), await reads()], [["helX Ylo", 6], [true, "Only you and your Aqua read this"]]);
+  // A key that writes nothing is the tick's own as before: the arrows, Escape, and a letter that is a command.
+  await toTick();
+  for (const key of ["ArrowDown", "ArrowLeft", "Escape", "Control+b"]) await page.key(key);
+  assert.deepEqual([await atTick(), await wrote(), await reads()], [true, ["helX Ylo", 6], [true, "Only you and your Aqua read this"]]);
+  // That the tick went on was said once, and nothing at any key since.
+  assert.deepEqual(await said(), ["Only you and your Aqua read this"]);
+  // Sent by Enter, it went to their Aqua alone, and the next one is for everyone again: that is said, once.
+  await page.type("Z");
+  await gets("TEXTAREA", "after another letter at the tick");
+  assert.deepEqual(await wrote(), ["helX YZlo", 7]);
+  await page.key("Enter");
+  await page.waitFor(APP, "the tick off again", () => !document.querySelector(".aside input").checked);
+  await until("what was said of the next message", async () => (await said()).length > 1);
+  assert.deepEqual([await said(), await reads()], [["Only you and your Aqua read this", "Everyone in this thread reads this"], [false, "Everyone in this thread reads this"]]);
+  step("at the tick itself Space turns it and a key that writes goes to the message, and who reads the next message is said once as that changes");
+
   console.log(`\n${passed} steps passed`);
 });
