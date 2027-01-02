@@ -809,9 +809,9 @@ To use cyfr in this terminal, paste this:
     printf 'FAIL: after Ctrl-C during cyfr up the install printed\n%s\nand left in its temporary folder: %s\n' "$output" "$(ls -A "$fixture/tmp")"
     failures=$((failures + 1))
 fi
-holds=yes install_case "where a CYFR is set up it names cyfr up and runs nothing" ok "" \
-    "CYFR is set up on this computer. To start it, paste this:
-  $here && cyfr up"
+holds=yes install_case "where a CYFR is set up it names cyfr update, to the release installed, and runs nothing" ok "" \
+    "CYFR is set up on this computer. To update it to this release and start it, paste this:
+  $here && cyfr update --version 1.2.3"
 if [ "$(runs cyfr)" != "internal folder-holds-cyfr" ]; then
     printf 'FAIL: over a CYFR, cyfr ran as\n%s\n' "$(runs cyfr)"
     failures=$((failures + 1))

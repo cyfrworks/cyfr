@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"regexp"
 )
 
 // template is the profile's text, Placeholder standing in its name's place.
@@ -31,6 +32,11 @@ func Name(text []byte) string {
 	sum := sha256.Sum256(text)
 	return "cyfr-locus-" + hex.EncodeToString(sum[:])[:12]
 }
+
+// IsName is whether name is one that Name gives, this release's or another's.
+func IsName(name string) bool { return names.MatchString(name) }
+
+var names = regexp.MustCompile(`^cyfr-locus-[0-9a-f]{12}$`)
 
 // ProfileName is this release's profile's name.
 var ProfileName = Name(template)

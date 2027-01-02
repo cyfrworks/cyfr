@@ -5,7 +5,9 @@
 //!
 //! Whoever sends to one is nobody here. What they sent is their webhook's
 //! once its own secret is found to have signed it, and is taken once however
-//! often it is sent, for as long as the webhook is there.
+//! often it is sent under one ID, for as long as the webhook is there. The ID is
+//! its sender's word: the signature is of the body alone, so the same body under
+//! another ID is another delivery (SECURITY.md §1.3).
 
 use arca::{
     AthanorRead, Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Tx, Value,

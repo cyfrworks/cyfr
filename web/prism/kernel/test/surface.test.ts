@@ -1881,7 +1881,7 @@ test("of a link that no CYFR here is known by it is said to look at it again bef
 test("whoever comes in by an invitation is told whose computer a CYFR is on before they add it, and nobody else is", async () => {
   const { shows, form } = surfaced();
   const none = vectors.pages.find(({ why }: Json) => why === "the list of whoever has no CYFR yet");
-  const RUNS = "Whoever runs the computer this CYFR is on could read what you keep here.";
+  const RUNS = "Anyone who runs the computer this CYFR is on could read what you keep here.";
   const code = "ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A0";
   shows({ t: "page", page: none.page }, null);
   const [link] = form().querySelectorAll("input") as [FakeElement];
