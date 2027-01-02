@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 	"github.com/cyfr/locus/keeper/internal/drivertest"
+	"github.com/cyfr/locus/keeper/internal/toolsock"
 	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 	"golang.org/x/sys/unix"
 )
@@ -585,6 +587,58 @@ func TestACallOfAnotherThreadIsRefusedToCodexAndNotAsked(t *testing.T) {
 	}
 	if said := saidOf(got); said != `the stranger's call answered "CYFR runs no call of a thread but its session's.", success false` {
 		t.Fatalf("Codex is told CYFR ran no such call: %q", said)
+	}
+}
+
+// An answer to a call Codex waits on is taken. One to a call whose connection
+// Codex has let go of says that it waits no more, and one to a call that is
+// not held, answered already or never made, says that.
+func TestAnAnswerSaysWhetherItsCallIsHeldAndWaitedOn(t *testing.T) {
+	var out bytes.Buffer
+	d := newDriver(nil, brainwire.NewConn("test", &out, io.Discard), t.TempDir()).(*driver)
+	name := filepath.Join(t.TempDir(), "tools")
+	sock, err := toolsock.Serve(name, d.inbox, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sock.Close(time.Time{})
+	d.h, d.session, d.sock = &brainwire.Process{}, "s", sock
+	calls := func() (net.Conn, string) {
+		t.Helper()
+		conn, err := net.Dial("unix", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Write([]byte(`{"op":"call","name":"files","arguments":{}}` + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		if err := (<-d.inbox)(); err != nil {
+			t.Fatal(err)
+		}
+		return conn, d.early[len(d.early)-1].ask
+	}
+	waits, waited := calls()
+	defer waits.Close()
+	gone, left := calls()
+	_ = gone.Close()
+	const notHeld = "The harness holds no ask of that id."
+	for _, c := range []struct{ ask, says, reason string }{
+		{waited, "accepted", ""}, {waited, "refused", notHeld},
+		{left, "refused", "OpenAI Codex no longer waits on that call."}, {left, "refused", notHeld},
+		{"never", "refused", notHeld},
+	} {
+		out.Reset()
+		_, members, err := brainwire.ReadLine([]byte(`{"t":"answer","id":"a","ask":"`+c.ask+`","content":"three lines","is_error":false}`), brainwire.Commands)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Command("answer", members); err != nil {
+			t.Fatal(err)
+		}
+		var said struct{ T, ID, Reason string }
+		if err := json.Unmarshal(out.Bytes(), &said); err != nil || said.T != c.says || said.ID != "a" || said.Reason != c.reason {
+			t.Errorf("an answer is %s, %q: %s", c.says, c.reason, out.String())
+		}
 	}
 }
 

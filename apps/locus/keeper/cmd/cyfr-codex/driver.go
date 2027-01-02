@@ -215,12 +215,17 @@ func (d *driver) deliver(w *waiting) error {
 
 // answer returns CYFR's answer to the call Codex holds as `ask`.
 func (d *driver) answer(a brainwire.Answer) error {
+	held, written := false, false
 	if d.running() && d.sock != nil {
-		if held, written := d.sock.Answer(a.Ask, a.Content, a.IsError); held && written {
-			return d.c.Accept(a.ID)
-		}
+		held, written = d.sock.Answer(a.Ask, a.Content, a.IsError)
 	}
-	return d.c.Refuse(a.ID, "The harness holds no ask of that id.")
+	switch {
+	case !held:
+		return d.c.Refuse(a.ID, "The harness holds no ask of that id.")
+	case !written:
+		return d.c.Refuse(a.ID, "OpenAI Codex no longer waits on that call.")
+	}
+	return d.c.Accept(a.ID)
 }
 
 // models answers Codex's model listing, every page of it, from an
