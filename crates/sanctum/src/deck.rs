@@ -1313,10 +1313,11 @@ pub(crate) fn item(
         name: it.name,
     });
     Ok(system::Card {
+        // Where its person is, a chat is told of what was asked from it alone.
         answered_on: row
             .answered_on
             .clone()
-            .filter(|_| state == system::CardState::Settled),
+            .filter(|_| state == system::CardState::Settled && surface.is_told(row)),
         asked_at: (row.state == CardState::Left || row.kind == CardKind::News)
             .then(|| row.id.minted_at()),
         card: row.id,

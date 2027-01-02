@@ -2084,7 +2084,18 @@ async fn what_a_card_is_about_is_told_to_the_chat_it_was_asked_from_alone() {
                 let not_here = at(Class::Forbidden, "verdict_not_allowed_here", Stage::Handler);
                 assert_eq!(why(home.says(&chat, card, "allow_once").await), not_here);
             }
-            answer(home.says(&chat, card, "deny").await);
+            // Where it was answered is told to the chat it was asked from, and to no other.
+            answer(home.says(&me, card, "deny").await);
+            for (who, is_told) in [(&chat, is_its), (&me, true)] {
+                let mut changes = home.cards_after(who, Some(0)).await;
+                let over = loop {
+                    let shown = ready(changes.next()).flatten().expect("it is over").data;
+                    if shown.card == card && shown.state == CardState::Settled {
+                        break shown;
+                    }
+                };
+                assert_eq!(over.answered_on.is_some(), is_told, "{on}");
+            }
         }
     }
 
