@@ -2,9 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 import type { PickedFile } from "./kernel.ts";
-
-export const SECTIONS = ["appearance", "credentials", "shares", "chats", "devices", "aqua", "programs", "servers", "registries", "usage", "people", "home"] as const;
-export type Section = (typeof SECTIONS)[number];
+import type { Section } from "../../shared/src/port.ts";
 
 /** Files that were picked for a message and are too large for one, and the shared thread they are to be offered in, where they were for one. */
 export interface Puts {

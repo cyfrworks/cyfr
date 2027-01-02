@@ -35,7 +35,7 @@ export type Credential = {
   kind: "api_key" | "bundle" | "chat" | "signing" | "registry" | "oauth_client";
   /** None for a bundle and for a secret that signs: CYFR sends neither anywhere. */
   destination?: Destination;
-  /** Where in a request it goes, for what the home sends with its requests (`isPlaced`). */
+  /** Where in a request it goes, for what the home sends with its requests (`isPlaced` of `shared/src/called.ts`). */
   placement?: string;
   /** Whether code may be shown it, once its person says so on a card. */
   disclosable: boolean;

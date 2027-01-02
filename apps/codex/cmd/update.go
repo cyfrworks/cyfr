@@ -581,7 +581,7 @@ type updater struct {
 	envSeen  folderFile
 	env      *fileChange
 	// oldAppArmor is the AppArmor profile .env named before the switch,
-	// which the machine loses once the release runs (retireAppArmor).
+	// which is named once the release runs (sayLeftAppArmor).
 	oldAppArmor string
 	// devices are the device settings the update writes, as this machine
 	// gave them when the update began (machineDevices): the ones its offer
@@ -632,13 +632,8 @@ func (u *updater) run() error {
 
 	// The release's profile is offered before anything is changed, so a
 	// person who stops it at sudo's prompt keeps the running stack and its
-	// release; sudo's login, once asked, is kept for the removal of the
-	// profile it replaces.
-	held, err := offerAppArmor(u.ctx, u.out, u.again)
-	if held {
-		defer machine.forget()
-	}
-	if err != nil {
+	// release.
+	if err := ensureAppArmor(u.ctx, u.out, u.again); err != nil {
 		return err
 	}
 	// The stop begins here, with the cancel of a waiting join, and is
@@ -747,7 +742,7 @@ func (u *updater) run() error {
 	if err := u.up(); err != nil {
 		return u.stopAfterSwitch(err)
 	}
-	retireAppArmor(u.out, u.oldAppArmor)
+	sayLeftAppArmor(u.out, u.oldAppArmor)
 	if u.signalled() {
 		fmt.Fprintln(u.out, "You interrupted the update while it switched releases. It finished first, so that CYFR is not left half updated.")
 	}

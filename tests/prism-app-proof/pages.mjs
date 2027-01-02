@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { basename } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { until } from "./waits.mjs";
+import { HAND_MS, until } from "./waits.mjs";
 
 /** How long a press by a hand counts (`COUNTS` in `shell/src/presses.rs`), and a while more: one by none counts after that. */
 const SEEN_MS = 11_000;
@@ -86,7 +86,8 @@ export const SAYS = {
   /** The page that asks whether the app becomes a newer one, by its title: of whichever version, and of one. */
   update: /^heading: CYFR \S+ is ready$/m,
   updateTo: (version) => `CYFR ${version} is ready`,
-  notTaken: "The download wasn’t CYFR’s: it wasn’t signed as this version. Nothing was changed.",
+  notUpdated: "CYFR wasn’t updated",
+  notTaken: "Couldn’t verify the download, so it wasn’t installed. Try again later.",
   install: "Install CYFR ",
   updated: (version) => `CYFR is now ${version}`,
 };
@@ -252,13 +253,16 @@ export function pages(desk) {
     /** Leaves a page of the app's own, which has no key that only closes it: by Escape, which does what the window's own button does. */
     leaves: () => desk.keys("Escape"),
 
+    /** Its page says that a card is open over it, to whoever hears that: it is looked for alone, and nothing is pressed again meanwhile. */
+    saysThatACardIsOpen: () => until("the page saying that a card is open", async () => (await desk.shows()).includes(SAYS.asks), 2 * HAND_MS),
     /** Has read that the app keeps running once its window is closed. */
     takesIt: () => presses("OK"),
     /** Goes on to what they were asked about, whatever is not sent. */
     quits: () => presses("Quit"),
     startsNewer: () => presses("Start"),
 
-    updates: () => presses("Update"),
+    /** The app becomes the newer one: the first time, or `again` once it did not. */
+    updates: (again = false) => presses(again ? "Try again" : "Update"),
     /** Reads that the app is of `version` now, which it says once, and puts that away. */
     async isUpdated(version) {
       await desk.sees(SAYS.updated(version));

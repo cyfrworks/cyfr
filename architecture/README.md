@@ -77,7 +77,7 @@ Shared vocabulary used across CYFR's documentation:
 | **Athanor** | One person's private, permanent workspace and data scope inside a home (`AthanorId` / `AthanorTx`). |
 | **Shared thread** | A collaborative thread (pair or group) of equal seated members, with messages, copied files, tiles, and a canvas (`SharedThreadId` / `SeatCheck` / `SharedTx`). |
 | **Canvas** | The one persistent document every own and shared thread has: addressable nodes (structured controls, a 2D board, 3D scenes) that people and their Aquas read, point at, and change through the same operations. It is data: nothing in it runs, loads an address, or carries authority ([canvas.md](modules/canvas.md)). |
-| **Standing** | A person's delegated authority that acts when they are away—an API key, schedule, webhook, feed, or paired chat channel—governed by one table and state machine. |
+| **Standing** | A person's delegated authority that acts when they are away—a schedule, webhook, feed, or chat channel—governed by one table and state machine. |
 | **Card** | CYFR's own question to its person, and nothing else that is drawn: an authoritative decision prompt owned solely by `sanctum::cards` (`Line`, `Ask`, `FreshConfirmation`, or `News`), shown only on a trusted host's system surface. |
 | **Tile** | What a person's Aqua puts into a thread beside what is said (`TileId`, the `tile` family): a task, a question, a note, or a group. It carries no authority, and on screen each is called by what it is. |
 | **Item** | Whatever stands on a canvas, as a person and their Aqua call it. The canvas's contract and its code name the same thing a node (`NodeId`). |

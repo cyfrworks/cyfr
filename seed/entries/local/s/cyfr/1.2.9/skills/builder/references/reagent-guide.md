@@ -387,7 +387,7 @@ A JSON text is read strictly. A member that is there twice is refused, and so ar
 
 **Bytes.** A `list<u8>` costs about 98 bytes of memory for each byte on its way in. So a JSON caller can hand a function about 250 KiB of `list<u8>` and receive about 130 KiB. A function that moves larger files for JSON callers takes and returns them as padded base64 in a `string`.
 
-**A canonical name** is the interface's name, `#`, and the function: `api#forecast`, or `model:chat/chat@1.0.0#chat` for an interface of a package. It has at most 512 bytes.
+**A canonical name** is the interface's name, `#`, and the function: `api#forecast`, or `model:chat/chat@1.0.0#chat` for an interface of a package. It has at most 200 characters.
 
 ## The manifest
 
@@ -472,7 +472,7 @@ Each need is a credential, by a name of your own: a lowercase letter, then up to
 | `fields` | | The names your code reads it by, for a need without `attach` |
 | `required` | | `true` unless said |
 
-**Attach it.** With `attach`, a request names the need as its `connection`, and CYFR adds the credential on the way out. The reagent never holds it, and it is masked in the answer. Prism stores every credential so that it can only be attached.
+**Attach it.** With `attach`, a request names the need as its `connection`, and CYFR adds the credential on the way out. The reagent never holds it, and it is masked in the answer. A credential can only be attached, unless its person lets code see it.
 
 Without `attach`, the reagent reads the value itself with [`secrets.get`](#cyfrhostsecrets--get-and-token). That works only with a credential its person lets code see. A run that has read one starts no other run and calls no tool.
 
