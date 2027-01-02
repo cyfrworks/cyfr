@@ -435,8 +435,8 @@ func TestTheFirstRunOnADevBuildSaysWhereTheScaffoldComesFrom(t *testing.T) {
 	if err := firstRunHere(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
 		t.Fatalf("the first run: %v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), devBuildNotice) {
-		t.Errorf("a dev build's first run does not say where its scaffold comes from:\n%s", out.String())
+	if !strings.HasSuffix(out.String(), devBuildNotice) {
+		t.Errorf("a dev build's first run does not end on where its scaffold comes from:\n%s", out.String())
 	}
 }
 

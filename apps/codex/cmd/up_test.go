@@ -190,23 +190,23 @@ func TestDownStopsAStackWhoseComposeFilesAreAmbiguous(t *testing.T) {
 	}
 }
 
-// A folder the first run never wrote, holding only a docker-compose.yml and
-// a .env, as a source checkout does: with the engine's start answered,
-// `cyfr down` stops what `cyfr up` started there, as in any home.
-func TestDownStopsTheSourceCheckoutUpStarted(t *testing.T) {
+// A folder whose docker-compose.yml and .env somebody laid there, and not the
+// first run: with the engine's start answered, `cyfr down` stops what `cyfr up`
+// started there, as in any home.
+func TestDownStopsWhatUpStartedInAPreparedFolder(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.engine.startReceipt = okReceipt("start")
 	var out bytes.Buffer
 	if err := runUp(context.Background(), &out, false); err != nil {
-		t.Fatalf("cyfr up in a source checkout answered %v:\n%s", err, out.String())
+		t.Fatalf("cyfr up in the prepared folder answered %v:\n%s", err, out.String())
 	}
 	out.Reset()
 	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	if err := runDown(context.Background(), &out); err != nil || !strings.Contains(out.String(), "CYFR is stopped.") {
-		t.Fatalf("cyfr down in the source checkout cyfr up started answered %v:\n%s", err, out.String())
+		t.Fatalf("cyfr down of what cyfr up started answered %v:\n%s", err, out.String())
 	}
 	if log := s.log(); !slices.Contains(log, "ENGINE stop down all=true") {
-		t.Errorf("cyfr down in the source checkout ran no stop:\n%s", strings.Join(log, "\n"))
+		t.Errorf("cyfr down in the prepared folder ran no stop:\n%s", strings.Join(log, "\n"))
 	}
 }
 

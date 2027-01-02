@@ -62,7 +62,7 @@ func refuseEnterprise(asked bool) error {
 const devBuildNotice = `
 ⚠  Development build: docker-compose.yml, Caddyfile, .env.example and the seccomp
    profiles are downloaded only for released versions. Put a release's files here
-   (scripts/release/scaffold.sh makes them from a checkout).
+   (scripts/release/scaffold.sh makes them from a checkout), then run 'cyfr up' again.
 `
 
 // setupMinted is the token of the setup link this run made, for a CYFR that

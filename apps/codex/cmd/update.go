@@ -155,9 +155,8 @@ func (u *updater) interrupted() error {
 // (updateProgram), which hands the rest over to the program it installs,
 // then, in a directory that holds a compose file, the home step
 // (runHomeUpdate). The compose file is the mark of a home, the one
-// `cyfr down` reads (access.HasComposeFile): the stack is started from it,
-// whether the first run (`cyfr up`) wrote it or a source checkout holds it. The program
-// a handover starts is told the release it must be (o.continueAs) and
+// `cyfr down` reads (access.HasComposeFile): the stack is started from it. The
+// program a handover starts is told the release it must be (o.continueAs) and
 // skips the program step.
 func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) error {
 	if ctx == nil {

@@ -446,7 +446,7 @@ func firstRun(ctx context.Context, dir string, o initOptions, out, errOut io.Wri
 		return err
 	}
 	if !access.HasComposeFile(".") {
-		fmt.Fprintln(out, "Next: get docker-compose.yml and Caddyfile (from a release of the cyfr command or a repo checkout), then run 'cyfr up'.")
+		// A development build has no stack of its own (devBuildNotice).
 		return nil
 	}
 	return runUp(ctx, out, !o.noPull)
@@ -1377,10 +1377,9 @@ var downCmd = &cobra.Command{
 // that is the directory's own, and finds nothing of a home started in another,
 // so a directory that holds no compose file (access.HasComposeFile) is
 // refused before the lock with nothing stopped, rather than a stop of
-// nothing reported as "stopped". A home the first run wrote and a source
-// checkout `cyfr up` started without it both hold one; a directory that
-// holds two, which a start refuses to choose between, is stopped, since
-// the stop reaches the project's containers by their label.
+// nothing reported as "stopped". A directory that holds two, which a start
+// refuses to choose between, is stopped, since the stop reaches the
+// project's containers by their label.
 //
 // It says that it stopped CYFR, or that nothing of CYFR runs, read under
 // the lock before the stop (stopStack); where CYFR's setup is not finished
