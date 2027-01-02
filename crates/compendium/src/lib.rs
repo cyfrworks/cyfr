@@ -70,7 +70,7 @@ pub use events::{
 };
 pub use manifest::{MANIFEST, MAX_MANIFEST_BYTES, Manifest, Need, Storage};
 pub use registry::{Published, Pulled, Registries, Released};
-pub use scroll::{ActiveScroll, ScrollFile};
+pub use scroll::{ActiveScroll, PATH_BYTES, SET_BYTES, SET_FILES, ScrollFile};
 pub use seed::{Filling, SHIPPED, Seed, Shipped};
 pub use sources::{SourceWritten, Sources};
 pub use started::{DELIVERY_ARGUMENT, Start, content, described, is_used, start, takes_delivery};
