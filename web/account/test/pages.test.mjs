@@ -2167,7 +2167,8 @@ describe("the way back after a loss", () => {
     await presses(page.at, "add-passkey")
     await until(() => page.at("added-note").textContent.startsWith("Your passkey is added."))
     assert.equal(page.at("added-note").textContent, "Your passkey is added. Now use it to sign in again at each CYFR, in each browser and on each computer of yours.")
-    const [, asks] = readFileSync(new URL("../src/recover.html", import.meta.url), "utf8").match(/<div id="replacing-text">([\s\S]*?)<\/div>/)
+    const [, above, asks] = readFileSync(new URL("../src/recover.html", import.meta.url), "utf8").match(/([\s\S]*)<div id="replacing-text">([\s\S]*?)<\/div>/)
+    assert.match(above, /If you still have a computer, don't remove it first: an administrator may have to let it in again\.<\/p>\n<div class="actions"><button[^>]* id="replace">/, "said before the first press")
     for (const ends of ["every passkey, recovery code and publishing key", "signs out every browser and computer of yours at every CYFR", "usually within five minutes", "Then add a passkey and sign in again with it."]) assert.ok(asks.includes(ends), ends)
   })
 
