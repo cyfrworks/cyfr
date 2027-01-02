@@ -17,8 +17,8 @@ use crate::words::Words;
 
 /// The most that one recall answers.
 pub const MAX_HITS: usize = 50;
-/// How many are listed at once.
-pub(crate) const PAGE: u64 = 50;
+/// How many are listed at once, at most.
+pub(crate) const PAGE: usize = 50;
 
 #[derive(Clone, PartialEq)]
 pub struct RecallQuery {
@@ -48,13 +48,6 @@ pub struct MemoryHit {
 prima::lengths_only! {
     RecallQuery { words }
     MemoryHit { text }
-}
-
-/// One page of what is remembered in a scope.
-pub(crate) struct Page {
-    pub(crate) hits: Vec<MemoryHit>,
-    /// The place before which there is more.
-    pub(crate) next: Option<u64>,
 }
 
 pub struct Memory;
@@ -97,35 +90,26 @@ impl Memory {
     }
 
     /// What is remembered in `rows` before the place `before` and `open` lets
-    /// be seen, the newest first.
+    /// be seen, the newest first and each with its own place: a page, and one
+    /// more where there is more.
     pub(crate) fn list(
         rows: &impl ScopedRead,
         open: &Open,
         before: Option<u64>,
-    ) -> Result<Page, Refusal> {
+    ) -> Result<Vec<(u64, MemoryHit)>, Refusal> {
         let Some(sources) = open.sources(rows)? else {
-            return Ok(Page {
-                hits: Vec::new(),
-                next: None,
-            });
+            return Ok(Vec::new());
         };
         let of = [
             ("place", integer(before.unwrap_or(u64::MAX))),
             ("ids", Value::Text(&sources.ids)),
             ("want", sources.want()),
-            ("limit", integer(PAGE)),
+            ("limit", integer(PAGE as u64 + 1)),
         ];
         let listed: Vec<ItemRow> = rows.many(LISTED, of)?;
-        let is_full = listed.len() as u64 == PAGE;
-        let next = listed.last().filter(|_| is_full).map(|last| last.place);
         let (learned_in, all) = (rows.scope(), Words::of(""));
-        Ok(Page {
-            hits: listed
-                .into_iter()
-                .map(|row| sources.hit(row, learned_in, &all))
-                .collect::<Result<_, _>>()?,
-            next,
-        })
+        let hit = |row: ItemRow| Ok((row.place, sources.hit(row, learned_in, &all)?));
+        listed.into_iter().map(hit).collect()
     }
 }
 
@@ -369,7 +353,8 @@ mod tests {
             };
             let worded = find("said", None)?;
             let meant = find("", Meaning::new(REMEMBERED_BY, &[1.0]))?;
-            let listed = Memory::list(&own, &open, None)?.hits;
+            let listed = Memory::list(&own, &open, None)?;
+            let listed = listed.into_iter().map(|(_, hit)| hit).collect();
             let numbers = |hits: Vec<MemoryHit>| {
                 let of = |hit: MemoryHit| {
                     (1..=3_000).find(|it| {

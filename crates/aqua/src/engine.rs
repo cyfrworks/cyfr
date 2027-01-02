@@ -1740,7 +1740,7 @@ fn looked(call: &ToolCall, answer: &Value) -> Option<Picture> {
 /// What `call` came to that was answered `answer`.
 fn answered(call: &ToolCall, answer: Value) -> ToolOutcome {
     let picture = looked(call, &answer);
-    match (ToolOutcome::of(answer), picture) {
+    match (ToolOutcome::answered(answer), picture) {
         (ToolOutcome::Done(answer), Some(picture)) => ToolOutcome::Looked { answer, picture },
         (outcome, _) => outcome,
     }

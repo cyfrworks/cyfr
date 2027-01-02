@@ -5,7 +5,7 @@
 
 use opus::Origin;
 use opus::testkit::starts;
-use prima::json::Value;
+use prima::json::{self, Value};
 use prima::locus::authority::Authority;
 use prima::locus::worker::Assignment;
 use prima::{Generation, RunId, ScopeId, ScopeSet, SharedThreadId, TurnId};
@@ -248,6 +248,25 @@ async fn what_admits_a_child_that_reaches_all_it_can_name_is_within_64_kib() {
     let parts = ["assignment", "attempt_keys"].map(|name| answer.get(name).unwrap());
     let bytes: usize = parts.iter().map(|it| it.as_text().unwrap().len()).sum();
     assert!((40_000..64 * 1024).contains(&bytes), "{bytes}");
+}
+
+/// The longest name a run may be listed with, and one letter more.
+#[tokio::test]
+async fn a_child_is_asked_for_by_a_name_its_run_can_be_told_by() {
+    let (home, mut worker) = family(vec![]).await;
+    let (_, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    for (key, letters, is_refused) in [("ck_1", 200, false), ("ck_2", 201, true)] {
+        let named = format!("api#{}", "a".repeat(letters - 4));
+        let args = asks_for(key, CHILD).replace("api#go", &named);
+        assert!(args.contains(&named), "{args}");
+        let answer = runner.call(Callback::AdmitChild, &args).await;
+        let told = match answer {
+            Reply::Refused(_, why) => json::write(&Value::Object(why)),
+            _ => String::new(),
+        };
+        let told = told.contains("Name the function with its interface");
+        assert_eq!(told, is_refused, "{letters}");
+    }
 }
 
 #[tokio::test]

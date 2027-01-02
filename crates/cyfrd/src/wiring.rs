@@ -75,7 +75,11 @@ impl Prepared {
         };
         listen::apart(d)?;
         let shell = d.prism.as_deref().map(ShellBundle::read).transpose();
-        let ships = |at| Ok((Shipped::all(at)?, OfAqua::read(at)?));
+        let ships = |at| {
+            let entries = Shipped::all(at)?;
+            let of_aqua = OfAqua::read(at, &entries)?;
+            Ok((entries, of_aqua))
+        };
         let seed = d.seed.as_deref().map(ships).transpose();
         // Where a platform is, as the description says or as itself has it.
         let at = |name: &str, said: &Option<String>, own: &str| {

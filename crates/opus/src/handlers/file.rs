@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
+use prima::answer::{TO_A_TURN, page, room};
 use prima::piece::{Piece, piece};
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal, b64};
@@ -33,20 +34,12 @@ const NOT_BASE64: Refusal = Refusal::new(
 /// The piece of `bytes` that begins at `from`, as an answer has it, and where
 /// the next one does.
 fn content(bytes: &[u8], from: Option<u64>) -> Result<(file::Piece, Option<u64>), Refusal> {
-    let (held, next) = piece(bytes, from)?;
+    let (held, next) = piece(bytes, from, TO_A_TURN)?;
     let held = match held {
         Piece::Text(text) => file::Piece::Text(text.to_owned()),
         Piece::Bytes(bytes) => file::Piece::Base64(b64::encode(bytes)),
     };
     Ok((held, next))
-}
-
-/// What one answer has of `found`, which is one more than it lists where
-/// there are any more.
-fn page<T>(mut found: Vec<T>, most: usize) -> (Vec<T>, bool) {
-    let more = found.len() > most;
-    found.truncate(most);
-    (found, more)
 }
 
 impl From<Entry> for file::Listed {
@@ -178,12 +171,18 @@ impl FileHandlers for Opus {
 
     fn list(&self, call: Admitted<FileList>) -> BoxFuture<'_, Result<FileListAnswer, Refusal>> {
         Box::pin(async move {
+            let room = room(call.execution().is_some());
             let (found, whole) = self.files().list(call, FILES + 1).await?;
-            let (found, more) = page(found, FILES);
-            let last = found.last().filter(|_| more);
+            let names: Vec<_> = found.iter().map(|it| it.name().to_owned()).collect();
+            let files: Vec<file::Listed> = found.into_iter().map(Into::into).collect();
+            let (files, more) = page(files, FILES, room);
             Ok(FileListAnswer::Files {
-                next: last.map(|last| last.name().to_owned()),
-                files: found.into_iter().map(Into::into).collect(),
+                next: names
+                    .into_iter()
+                    .take(files.len())
+                    .next_back()
+                    .filter(|_| more),
+                files,
                 whole: whole.map(|whole| file::Whole {
                     files: whole.files,
                     size: whole.size,
@@ -219,12 +218,13 @@ impl FileHandlers for Opus {
         call: Admitted<FileOffers>,
     ) -> BoxFuture<'_, Result<FileOffersAnswer, Refusal>> {
         Box::pin(async move {
+            let room = room(call.execution().is_some());
             let found = self.files().offers(call, OFFERS + 1).await?;
-            let (found, more) = page(found, OFFERS);
-            let last = found.last().filter(|_| more);
+            let offers: Vec<file::Offer> = found.into_iter().map(Into::into).collect();
+            let (offers, more) = page(offers, OFFERS, room);
             Ok(FileOffersAnswer::Offers {
-                next: last.map(|last| last.id),
-                offers: found.into_iter().map(Into::into).collect(),
+                next: offers.last().filter(|_| more).map(|last| last.offer),
+                offers,
             })
         })
     }

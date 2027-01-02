@@ -6,9 +6,10 @@
 use std::sync::Arc;
 
 use arca::ScopedRead;
+use prima::answer::{self, TO_A_TURN, bytes, room};
 use prima::digest::Digest;
 use prima::entry::EntryKind;
-use prima::json::Document;
+use prima::json::{self, Document};
 use prima::piece::{NO_PIECE, Piece, of_text, piece};
 use prima::task::BoxFuture;
 use prima::{Class, EntryRef, Reason, Refusal, b64};
@@ -76,13 +77,19 @@ const NO_BUILD: Refusal = Refusal::new(
 /// The most files of a tree and versions of an entry one answer lists.
 const FILES: usize = 64;
 const VERSIONS: usize = 100;
+/// The most entries one answer finds.
+pub(crate) const FOUND: usize = 50;
 /// The most functions a webhook may start that one answer names.
 const OTHERS: usize = 64;
 
-/// The piece of the file `bytes` that begins at `from`, as an answer has it, and
-/// where the next one begins.
-fn content(bytes: &[u8], from: Option<u64>) -> Result<(entry::Content, Option<u64>), Refusal> {
-    let (piece, next) = piece(bytes, from)?;
+/// The piece of the file `bytes` at `path` that begins at `from`, as an answer
+/// that names the path has it, and where the next one begins.
+fn content(
+    path: &str,
+    bytes: &[u8],
+    from: Option<u64>,
+) -> Result<(entry::Content, Option<u64>), Refusal> {
+    let (piece, next) = piece(bytes, from, TO_A_TURN - json::text_len(path))?;
     let content = match piece {
         Piece::Text(text) => entry::Content::Text(text.to_owned()),
         Piece::Bytes(bytes) => entry::Content::Base64(b64::encode(bytes)),
@@ -305,6 +312,46 @@ fn described(
     Ok((answer, source))
 }
 
+/// The lists of files `answer` has, each with whether there are more, and first
+/// the one that a page is asked of: the source's where no version was named.
+fn lists(
+    answer: &mut EntryInspectAnswer,
+    of_source: bool,
+) -> [Option<(&mut Vec<entry::File>, &mut bool)>; 2] {
+    let EntryInspectAnswer::Entry {
+        described, source, ..
+    } = answer
+    else {
+        return [None, None];
+    };
+    let source = source.as_mut().map(|it| (&mut it.files, &mut it.more));
+    let held = described.as_mut().and_then(|it| it.files.as_mut());
+    let held = held.map(|it| (&mut it.files, &mut it.more));
+    if of_source {
+        [source, held]
+    } else {
+        [held, source]
+    }
+}
+
+/// Ends each list of files in `answer` at the last that has room in it beside
+/// all else it says. The one that is asked of has one file at the least, and the
+/// other may have none: it is read from its start where that is asked.
+fn fit(answer: &mut EntryInspectAnswer, of_source: bool, room: usize) {
+    let whole = lists(answer, of_source).map(|it| it.map(|(files, _)| std::mem::take(files)));
+    let mut left = answer::beside(bytes(answer), room);
+    for (nth, (list, whole)) in lists(answer, of_source).into_iter().zip(whole).enumerate() {
+        if let (Some((files, more)), Some(whole)) = (list, whole) {
+            let (mut fitting, mut cut) = answer::page(whole, FILES, left);
+            if nth > 0 && bytes(&fitting) > left {
+                (fitting, cut) = (Vec::new(), true);
+            }
+            left = left.saturating_sub(bytes(&fitting));
+            (*files, *more) = (fitting, *more || cut);
+        }
+    }
+}
+
 /// Whether a webhook may start `function` of `entry`, and what may be started
 /// so, `from` that one of them on.
 fn webhook(
@@ -353,6 +400,7 @@ async fn inspect(
     }
     let of = core.clone();
     let from = call.args().from;
+    let room = room(call.execution().is_some());
     // With a version, the page is of its own files.
     let unversioned = call.args().entry.version().is_none();
     let after = call.args().after.clone().filter(|_| unversioned);
@@ -407,7 +455,7 @@ async fn inspect(
                 None => Vec::new(),
             };
             let text = String::from_utf8_lossy(&text);
-            let (text, next) = of_text(&text, from)?;
+            let (text, next) = of_text(&text, from, TO_A_TURN)?;
             let text = text.to_owned();
             Ok(EntryInspectAnswer::Log { build, next, text })
         }
@@ -420,7 +468,7 @@ async fn inspect(
             let wanted = path.clone();
             let read = core.opens(&tree.files, move |archive| {
                 let bytes = bundle::file(&archive, TREE_BOUNDS, &wanted)?;
-                content(&bytes.ok_or(sources::NO_FILE)?, from)
+                content(&wanted, &bytes.ok_or(sources::NO_FILE)?, from)
             });
             let (content, next) = read.await?;
             Ok(EntryInspectAnswer::File {
@@ -435,7 +483,7 @@ async fn inspect(
             let wanted = path.clone();
             let read = core.opens(&archive, move |archive| {
                 let bytes = bundle::file(&archive, SCROLL_BOUNDS, &wanted)?;
-                content(&bytes.ok_or(CORRUPT)?, from)
+                content(&wanted, &bytes.ok_or(CORRUPT)?, from)
             });
             let (content, next) = read.await?;
             Ok(EntryInspectAnswer::Held {
@@ -462,6 +510,7 @@ async fn inspect(
                     revision: tree.revision.0,
                 });
             }
+            fit(&mut answer, unversioned, room);
             Ok(*answer)
         }
     }
@@ -518,9 +567,12 @@ impl EntryHandlers for Compendium {
                     origin: it.origin.map(Into::into),
                 }
             });
+            let entries: Vec<entry::Found> = found.collect();
+            let room = room(call.execution().is_some());
+            let (entries, cut) = answer::page(entries, FOUND, room);
             Ok(EntrySearchAnswer::Entries {
-                entries: found.collect(),
-                more: next.is_some(),
+                entries,
+                more: cut || next.is_some(),
             })
         }))
     }
@@ -830,5 +882,82 @@ impl RegistryHandlers for Compendium {
                 registry: found.registry,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// Names that are written twice as long as they are.
+    fn answer(named: &str) -> EntryInspectAnswer {
+        let files: Vec<_> = (0..FILES)
+            .map(|nth| json!({ "bytes": 1, "path": format!("{nth:02}{}", named) }))
+            .collect();
+        let digest = Digest::of(b"").to_string();
+        let held = json!({ "digest": digest, "files": files, "more": false });
+        let described = json!({
+            "digest": digest, "files": held, "manifest": { "a": "b" }, "version": "1.0.0",
+        });
+        let source = json!({ "files": files, "more": false, "revision": 1 });
+        let whole = json!({ "entry": {
+            "entry": "s:local.a", "versions": [], "described": described, "source": source,
+        } });
+        serde_json::from_value(whole).unwrap()
+    }
+
+    #[test]
+    fn the_files_of_an_entry_end_where_its_answer_is_full_and_say_so() {
+        let long = "\"".repeat(1_000);
+        for room in [answer::TO_A_TURN, answer::TO_A_PERSON] {
+            for of_source in [true, false] {
+                let mut answer = answer(&long);
+                fit(&mut answer, of_source, room);
+                assert!(bytes(&answer) <= room + 64, "{}", bytes(&answer));
+                let [asked, other] = lists(&mut answer, of_source).map(Option::unwrap);
+                // As many as there is room for, from the first.
+                let (held, more) = asked;
+                assert!(held[0].path.starts_with("00") && !held.is_empty());
+                assert!(held.len() == FILES || *more && other.0.is_empty() && *other.1);
+                assert!(other.0.len() < FILES && *other.1);
+            }
+        }
+        // A head that fills the room by itself is told in short, and the files
+        // go on. Each of these had them gone.
+        let (item, text) = ("x".repeat(100), "x".repeat(40_000));
+        let versions = |it: &mut serde_json::Value| {
+            let one = json!({
+                "digest": Digest::of(b"").to_string(), "origin": "seed", "stored_at": u64::MAX >> 11,
+                "version": format!("1.0.0-{}", "a".repeat(100)),
+            });
+            it["versions"] = json!(vec![one; VERSIONS]);
+        };
+        let list = |it: &mut serde_json::Value| it["changes"] = json!({ "a": vec![&item; 400] });
+        let long_text = |it: &mut serde_json::Value| it["changes"] = json!({ "a": text });
+        let heads: [&dyn Fn(&mut serde_json::Value); 3] = [&versions, &list, &long_text];
+        for (head, room) in heads.into_iter().zip([answer::TO_A_TURN; 3]) {
+            let mut whole = serde_json::to_value(answer(&long)).unwrap();
+            head(&mut whole["entry"]);
+            let mut whole: EntryInspectAnswer = serde_json::from_value(whole).unwrap();
+            fit(&mut whole, true, room);
+            let told = json::read(json::text(&whole).unwrap().as_bytes()).unwrap();
+            let told = json::write(&answer::told(told));
+            assert!(told.len() <= answer::MAX_RESULT_BYTES, "{}", told.len());
+            let told: serde_json::Value = serde_json::from_str(&told).unwrap();
+            let source = &told["entry"]["source"];
+            assert_eq!(source["more"], true);
+            assert!(
+                source["files"][0]["path"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("00")
+            );
+        }
+        let mut short = answer("a");
+        let whole = bytes(&short);
+        fit(&mut short, true, answer::TO_A_TURN);
+        assert_eq!(bytes(&short), whole);
     }
 }

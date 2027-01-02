@@ -10,8 +10,8 @@ use crate::tables::{
     ADD_NOTE, DROP_NOTE, LAST_NOTE, NOTE_MADE, NOTES, NoteRow, integer, json, maybe,
 };
 
-/// How many notes are listed at once.
-pub(crate) const PAGE: u64 = 25;
+/// How many notes are listed at once, at most.
+pub(crate) const PAGE: usize = 25;
 
 /// Who writes a note, and from what.
 pub enum NoteBy<'a> {

@@ -24,6 +24,7 @@ use crate::asking::{Acted, about, has_read};
 use crate::bundle::{self, Files};
 use crate::defaults::{Elsewhere, Moved, Others, STILL, Sends};
 use crate::events::{ENTRY_REMOVED, EntryRemoved, owe};
+use crate::handlers::FOUND;
 use crate::manifest::{MANIFEST, Manifest, Need, Storage};
 use crate::ops::{EntryActivate, EntryDeactivate, EntryFork, EntryPublish, EntryPull, EntryRemove};
 use crate::registry::{Published, Pulled};
@@ -1037,7 +1038,6 @@ pub(crate) fn search(
     kind: Option<EntryKind>,
     after: Option<&EntryRef>,
 ) -> Result<(Vec<rows::Found>, Option<rows::Found>), Refusal> {
-    const PAGE: usize = 50;
     let words = text.unwrap_or_default().to_lowercase();
     let words: Vec<&str> = words.split_whitespace().collect();
     let matches = |found: &rows::Found| {
@@ -1048,12 +1048,12 @@ pub(crate) fn search(
     let mut at = after.map(EntryRef::to_string).unwrap_or_default();
     let mut found = Vec::new();
     loop {
-        let page = rows::entries(rows, &at, number(PAGE as u64)?)?;
-        let last = page.len() < PAGE;
+        let page = rows::entries(rows, &at, number(FOUND as u64)?)?;
+        let last = page.len() < FOUND;
         for entry in page {
             at = entry.entry.to_string();
             if matches(&entry) {
-                if found.len() == PAGE {
+                if found.len() == FOUND {
                     return Ok((found, Some(entry)));
                 }
                 found.push(entry);

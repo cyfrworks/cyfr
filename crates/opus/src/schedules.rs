@@ -826,7 +826,6 @@ impl Schedules<'_> {
             // That there is more says that the next one is there too.
             let found: Vec<Schedule> = found;
             found.iter().for_each(|it| has_read(&op, &it.drew_on));
-            let (found, more) = triggers::page(found);
             let shown = |it: Schedule| {
                 let stands = triggers::stands(&opus, tx, &rows, it.id)?;
                 let last = it.ran(&rows)?.map(|(last, read)| {
@@ -846,6 +845,7 @@ impl Schedules<'_> {
             };
             let schedules = found.into_iter().map(shown);
             let schedules: Vec<_> = schedules.collect::<Result<_, Refusal>>()?;
+            let (schedules, more) = triggers::page(schedules, &op);
             let next = schedules.last().filter(|_| more).map(|it| it.schedule);
             Ok(ScheduleListAnswer::Schedules { schedules, next })
         });

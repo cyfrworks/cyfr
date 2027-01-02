@@ -969,7 +969,7 @@ async fn a_feed_that_is_not_one_is_refused_where_it_is_wrong() {
     for (args, said) in [
         (
             with("name", json!("Many")),
-            "“Name” can have lowercase letters, digits and hyphens, such as page-title: at most 48, and not starting with a hyphen",
+            "“Name” can have lowercase letters, digits and hyphens, such as page-title: at most 64, and not starting with a hyphen",
         ),
         (
             with("every_minutes", json!(7)),

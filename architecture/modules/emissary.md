@@ -314,7 +314,7 @@ No caller can raise any of these bounds. The connections of a listener are the a
 | Bound | Value |
 |---|---|
 | HTTP call, webhook, and chat push body | 1 MiB unless the operation declares a lower limit |
-| `/sync` text frame | 256 KiB |
+| `/sync` text frame | 256 KiB. An answer that is longer is refused, `answer_too_large` |
 | Subscriptions per socket | 64, each with at most 1,024 credit |
 | Sockets of one session or token; channels of one device | 8, and always one place fewer than the half below, from a half of two up |
 | Calls one session or token waits for at once | 64 on a socket; 64 over HTTP |
