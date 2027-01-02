@@ -29,6 +29,7 @@ test("a host counts and refuses as the vector says, and knows of no reason but t
     faults().map((reason) => ({ reason, class: fault(reason).class })),
     vector.refusals.map(({ reason, class: cls }: Json) => ({ reason, class: cls })),
   );
+  for (const { reason, message } of vector.refusals) if (message !== undefined) assert.equal(fault(reason).message, message, reason);
   for (const [name, { kernel_only, door }] of Object.entries<Json>(vector.catalog.operations)) assert.deepEqual([may("operations", name), may("http", name)], [!kernel_only, door === "http"], name);
   for (const [name, { kernel_only }] of Object.entries<Json>(vector.catalog.streams)) assert.equal(may("streams", name), !kernel_only, name);
   for (const { why, sizes, handed_over } of vector.picks) assert.equal(isWithinAPick(sizes), handed_over, why);

@@ -18,7 +18,7 @@ use crate::outside::Wall;
 use crate::signin::Taken;
 use crate::sync::State;
 use crate::system::port::{AccountFace, Why};
-use crate::wire::{Fields, Unfit, case, is_nothing, text};
+use crate::wire::{Fields, Text, Unfit, case, is_nothing, text};
 
 /// The most homes the switcher lists.
 pub const MAX_LISTED: usize = 200;
@@ -565,7 +565,7 @@ pub enum HomesAct {
     },
     /// An address, or an invitation's link.
     Add {
-        address: String,
+        address: Text,
     },
     Rename {
         home: Home,
@@ -775,7 +775,7 @@ fn homes_act(
             own(&["address"])?;
             let address = fields.need("address", |it| text(it, MAX_ADDRESS_CHARS))?;
             HomesAct::Add {
-                address: address.to_owned(),
+                address: Text(address.to_owned()),
             }
         }
         "rename" => {

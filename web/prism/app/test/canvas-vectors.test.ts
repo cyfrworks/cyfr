@@ -23,6 +23,7 @@ import type { Asset, By, CanvasApplyAnswer, Change, Newer, NodeId, NodeView, Op,
 import { KINDS, kindOf } from "../src/canvas/types.ts";
 import { Tiles } from "../src/tiles.ts";
 import { Refused } from "../src/kernel.ts";
+import type { Plain } from "../../shared/src/port.ts";
 import { FakeHome, THREAD, clock, later, page as paged, settle } from "./canvas.ts";
 import { EDGE } from "./card.ts";
 import { Page, page } from "./page.ts";
@@ -96,7 +97,7 @@ async function following(revision: Revision, nodes: NodeView[]): Promise<{ home:
 /** What a person is told of each thing their change did not go with. */
 const kept = (newer: readonly Newer[]): Notice[] => newer.map(({ node, by, what }) => ({ node, by, says: `Your change wasn’t kept: ${whyNot(what)}.` }));
 /** How a home declines: with a class, a reason and a sentence. */
-const declined = (reason: string, kind = "invalid_argument") => new Refused({ class: kind, reason, message: `It was declined as ${reason}.`, stage: "home" });
+const declined = (reason: string, kind: Plain = "invalid_argument") => new Refused({ class: kind, reason, message: `It was declined as ${reason}.`, stage: "handler" });
 
 /** The space a drawn canvas has, in pixels: all of every case is in view of it, at a zoom of 1. */
 const WIDE = 6000;
@@ -323,7 +324,7 @@ for (const { name, steps } of ops.cases) {
       const ahead = new Fold();
       for (const { then: item } of steps.slice(0, nth)) if (item) ahead.hears(item);
       home.answers["canvas.read"] = ({ of }: { of: { nodes: NodeId[] } }) => paged(ahead.revision, of.nodes.flatMap((node) => ahead.document[node] ?? []));
-      home.answers["canvas.apply"] = "refused" in came ? declined(came.refused.reason, came.refused.class) : came;
+      home.answers["canvas.apply"] = "refused" in came ? declined(came.refused.reason, came.refused.class as Plain) : came;
       store.write(structuredClone(step.ops));
       await settle();
       const [asked] = home.asked("canvas.apply");

@@ -13,7 +13,8 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
-import { type Home, portTransport } from "../app/src/bridge.ts";
+import { portTransport } from "../app/src/bridge.ts";
+import type { Home } from "../shared/src/port.ts";
 import { Kernel, Refused } from "../app/src/kernel.ts";
 import { type State, Thread } from "../app/src/thread.ts";
 import { Bar } from "../kernel/src/bar.ts";
