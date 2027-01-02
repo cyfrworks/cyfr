@@ -1425,11 +1425,11 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow, is_told: bool) -> Option<S
                 if of_line == Some(LineName::Credential) =>
             {
                 Some(if is_told {
-                    "CYFR adds this credential to a request to the address below. What asks for it \
-                     never sees it."
+                    "CYFR adds this credential to a request to the address below, and doesn't show it \
+                     to what asks."
                 } else {
-                    "CYFR adds this credential to a request to the destination you approve. What \
-                     asks for it never sees it."
+                    "CYFR adds this credential to a request to the destination you approve, and \
+                     doesn't show it to what asks."
                 })
             }
             authority::Card::Line

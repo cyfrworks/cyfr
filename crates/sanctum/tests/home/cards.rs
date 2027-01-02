@@ -1209,9 +1209,9 @@ async fn a_chat_is_told_that_a_file_is_written_and_to_look_in_cyfr() {
             .await,
     );
     let sentence = async |who: &Caller| home.card(who, card).await.sentence.unwrap();
-    let there = "to the destination you approve. What asks for it never sees it.";
+    let there = "to the destination you approve, and doesn't show it to what asks.";
     assert!(sentence(&chat).await.ends_with(there));
-    let here = "to the address below. What asks for it never sees it.";
+    let here = "to the address below, and doesn't show it to what asks.";
     assert!(sentence(&me).await.ends_with(here));
 }
 
