@@ -1180,23 +1180,23 @@ pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
 /// what: the digest of what a credential is bound to, in which header of a request
 /// it stands, and that it goes over https at the usual port. What is otherwise than
 /// it was until now stands beside that. So is the whole key of a device whose code
-/// the card shows.
+/// and name the card shows.
 fn is_aside(preview: &Preview, name: &str) -> bool {
     let said = |name: &str| match preview.details.get(name) {
         Some(Detail::Text(text)) => Some(&**text),
         Some(Detail::List(_)) | None => None,
     };
-    let changes = |was: &str| preview.details.contains_key(was);
+    let has = |name: &str| preview.details.contains_key(name);
     match name {
         BINDING => true,
-        "device" => preview.details.contains_key(devices::CODE),
+        "device" => has(devices::CODE) && has("name"),
         "placement" => {
             let place = said(name).and_then(|it| Placement::parse(it).ok());
-            place.is_some_and(|it| it.is_header()) && !changes("was_placement")
+            place.is_some_and(|it| it.is_header()) && !has("was_placement")
         }
         "destination_scheme" | "destination_port" => {
             let usual = (Some("https"), Some("443"));
-            (said("destination_scheme"), said("destination_port")) == usual && !changes("was_port")
+            (said("destination_scheme"), said("destination_port")) == usual && !has("was_port")
         }
         _ => false,
     }
