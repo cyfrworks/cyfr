@@ -228,7 +228,7 @@ fn what_the_kernel_alone_sends_is_declared_so_in_the_catalog_and_nothing_else_is
     );
     assert_eq!(
         words(&kernels["admitting"]["verbs"]),
-        ["create", "expect", "pair"]
+        ["allow", "create", "expect", "pair"]
     );
     for (_, op, _) in suite.operations() {
         // What is typed into a program is never sent twice either, and its

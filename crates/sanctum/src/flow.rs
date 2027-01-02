@@ -19,11 +19,11 @@ use prima::{
 
 use crate::Core;
 use crate::called;
-use crate::cards::{Code, Fact, Line, LineKind};
+use crate::cards::{Chain, Fact, Line, LineKind};
 use crate::deck::{self, MAX_VALUE_CHARS, NOT_A_LINE};
 use crate::gate::NOWHERE;
 use crate::live::Live;
-use crate::rows::{CardRow, CardState, SharedThreadRow, ThreadState};
+use crate::rows::{CardRow, CardState, Grantee, SharedThreadRow, ThreadState};
 use crate::tables::{Rows, RowsMut};
 
 /// What a run or a turn is about to write into a shared thread.
@@ -33,8 +33,8 @@ pub struct Said {
     /// The fence of the attempt or the step that says it: what a run was
     /// allowed once is one attempt's.
     pub fence: Generation,
-    /// The code that says it, as the line that asks for it names it.
-    pub code: Code,
+    /// Who says it, as the line that asks for it names them.
+    pub chain: Chain,
     /// Everything it drew on.
     pub read_scopes: ScopeSet,
     /// Of exactly what is written.
@@ -186,7 +186,8 @@ impl Speaking for Live {
         }
 
         let there = (thread, audience_rev);
-        let always = always(rows, athanor, said.code.tool.as_ref(), there, now)?;
+        let caller = said.chain.grantee();
+        let always = always(rows, athanor, caller.as_ref(), there, now)?;
         if holds(&always.0, &sources) {
             card.map(|card| deck::done_by_always(rows, card))
                 .transpose()?;
@@ -229,8 +230,7 @@ fn card_of(
         (None, _) => rows.cards_about(athanor, &asker, said.digest)?,
     };
     let is_it = |card: &CardRow| {
-        (card.manifest, card.digest) == (Some(said.code.manifest), said.digest)
-            && card.thread == Some(thread)
+        card.is_by(&said.chain) && card.digest == said.digest && card.thread == Some(thread)
     };
     Ok(asked.into_iter().find(is_it))
 }
@@ -246,21 +246,21 @@ impl Always {
     }
 }
 
-/// What `athanor`'s person always allows `tool` to draw on for those who read in
+/// What `athanor`'s person always allows `caller` to draw on for those who read in
 /// `thread` at the revision `audience_rev` of them: by all the answers together that
 /// stand at `now`.
 pub(crate) fn always(
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
-    tool: Option<&Digest>,
+    caller: Option<&Grantee>,
     (thread, audience_rev): (SharedThreadId, u64),
     now: u64,
 ) -> Result<Always, Refusal> {
     let mut all = ScopeSet::new();
-    let Some(tool) = tool else {
+    let Some(caller) = caller else {
         return Ok(Always(all));
     };
-    for answer in rows.answers_aloud(athanor, tool, thread)? {
+    for answer in rows.answers_aloud(athanor, caller, thread)? {
         let stands = answer.until.is_none_or(|until| now < until);
         if stands && answer.audience_rev == Some(audience_rev) {
             all.absorb(&drawn_on(&answer.line)?);

@@ -213,6 +213,7 @@ async fn an_entry_came_from_where_its_version_in_use_did() {
         toolchain: "a toolchain".to_owned(),
         toolchain_digest: None,
         libraries: Vec::new(),
+        others: Default::default(),
     };
     let next = entry("r:local.mine:2.1.0");
     let next = Shipped::read(&release("next", "mine", "2.1.0", ""), &next).unwrap();

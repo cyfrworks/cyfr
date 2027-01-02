@@ -82,18 +82,9 @@ fn keyed(of: &Of, key: &str) -> String {
 
 /// The entries from the root of `run`'s tree down to its own.
 fn chain(rows: &AthanorTx<'_, '_>, run: &rows::Run) -> Result<Vec<String>, StoreError> {
-    let mut chain = vec![run.entry.unversioned().to_string()];
-    let mut above = run.parent;
-    while let Some(parent) = above {
-        // A tree is no deeper than a run may be under its root.
-        let Some(run) = rows::run(rows, parent)? else {
-            break;
-        };
-        chain.push(run.entry.unversioned().to_string());
-        above = run.parent;
-    }
-    chain.reverse();
-    Ok(chain)
+    let above = run.above(rows)?;
+    let chain = above.iter().chain([run]);
+    Ok(chain.map(|it| it.entry.unversioned().to_string()).collect())
 }
 
 impl Opus {
@@ -214,7 +205,7 @@ impl Opus {
             &rows::Admits {
                 id,
                 entry: &runnable.entry,
-                manifest: runnable.code.manifest,
+                manifest: runnable.manifest,
                 artifact: runnable.artifact.digest,
                 most_output: runnable.limits.max_response_size,
                 changes: runnable.changes.as_deref(),

@@ -16,7 +16,8 @@ import { pages, SAYS } from "./pages.mjs";
 export async function stores(desk, name, secret, said) {
   const app = pages(desk);
   const failed = new RegExp(`^heading: ${SAYS.notDone}$`, "m");
-  const stands = new RegExp(`^heading: (${SAYS.store}|${SAYS.atWork})$`, "m");
+  // A card whose end was read has its heading out of sight.
+  const stands = new RegExp(`^(dialog|heading): (${SAYS.store}|${SAYS.atWork})$`, "m");
   /** How it ended, once it has: not done, which a page says, or done, as nothing of it stands there, looked at twice. */
   const ended = async () => {
     const shows = await desk.shows();
