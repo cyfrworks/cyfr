@@ -148,7 +148,7 @@ func standInMachine(t *testing.T) *standIn {
 func standInPerson(t *testing.T) *standIn {
 	t.Helper()
 	s := standInMachine(t)
-	personAtTerminal = func() bool { return true }
+	atTerminal(true)
 	return s
 }
 

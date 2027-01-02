@@ -327,7 +327,6 @@ func TestARestoreGoesOnOnlyOverTheCYFRItShowed(t *testing.T) {
 			r.edit(name, saved)
 			return copy(p, filepath.Base(r.project)+"\n"), io.EOF
 		}))
-		personAtTerminal = func() bool { return true }
 		calls := len(r.log())
 		_, err := r.restore(true)
 		if want := name + " changed after cyfr restore showed what it replaces; nothing was changed. Run `" + restoreCommand(r.dir) + "` again"; err == nil || err.Error() != want {

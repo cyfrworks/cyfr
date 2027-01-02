@@ -159,12 +159,12 @@ func TestARestoreSaysWhatIsSoOnceItHasStoppedTheStack(t *testing.T) {
 			[]string{"The restore is done (" + testDeclared + "), but CYFR is still blocked from starting (", "remove the " + restoreBarrier + " line from "}, string(filepath.Separator) + ".env, and start CYFR with 'cyfr up'", false, false},
 		"interrupted once declared": {at("restore-declare", func(_ *restoreScenario, stop func()) { stop() }),
 			[]string{"cyfr restore was interrupted after everything was restored. CYFR is left stopped"}, "Start it with 'cyfr up'", false, false},
-		"no AppArmor profile": {func(r *restoreScenario, _ func()) { appArmorOn(r.t); personAtTerminal = func() bool { return false } },
+		"no AppArmor profile": {func(r *restoreScenario, _ func()) { appArmorOn(r.t); atTerminal(false) },
 			[]string{"which is not loaded on this machine, so nothing was started. Run `"}, "\nEverything is restored (" + testDeclared + "), and CYFR is left stopped", false, false},
 		"no AppArmor profile, and nobody to load it": {last(func(r *restoreScenario, _ func()) error {
 			appArmorOn(r.t)
 			machine.groups = func(context.Context, string) []string { return nil }
-			personAtTerminal = func() bool { return true }
+			atTerminal(true)
 			return nil
 		}), []string{"Run `cyfr up` again afterwards\nEverything is restored (" + testDeclared}, "), and CYFR is left stopped", false, false},
 		"it does not start": {as("up", "x"), []string{"The restored CYFR did not start (", "). It is left stopped.\nThe restore itself is done (" + testDeclared + ")"}, "fix the cause and run 'cyfr up'", false, false},
