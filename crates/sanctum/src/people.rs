@@ -274,6 +274,10 @@ impl Verifier for Curves {
             (Ok(key), Ok(signature)) if key.verify(message, &signature).is_ok()
         )
     }
+
+    fn is_point(&self, point: &[u8; 65]) -> bool {
+        p256::PublicKey::from_sec1_bytes(point).is_ok()
+    }
 }
 
 /// What a session's token or a chat's is known by here: the digest that is

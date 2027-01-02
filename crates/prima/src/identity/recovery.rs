@@ -6,9 +6,9 @@
 //!
 //! `CYFR-` and 112 symbols in 14 groups of 8 spell 70 bytes in Crockford's
 //! base32: the hash the account's identifier is, the recovery secret, and a
-//! check of both. The secret is the seed of the account's recovery key, and
-//! nothing of it is left behind once a code is read or written
-//! (`secret::leaving_nothing`).
+//! check of both. The secret is the seed of the account's recovery key. What
+//! the stack held of it as a code was read or written is zeroed
+//! (`secret::leaving_nothing`), and what is handed back is the caller's.
 
 use crate::b64;
 use crate::digest::{Digest, encode_hex};

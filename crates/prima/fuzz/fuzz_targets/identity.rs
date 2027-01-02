@@ -23,6 +23,10 @@ impl Verifier for Says {
     fn es256(&self, _key: &[u8; 65], _message: &[u8], _signature: &[u8]) -> bool {
         self.0
     }
+
+    fn is_point(&self, _point: &[u8; 65]) -> bool {
+        self.0
+    }
 }
 
 fuzz_target!(|bytes: &[u8]| {

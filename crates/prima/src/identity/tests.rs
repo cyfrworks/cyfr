@@ -31,6 +31,10 @@ impl Verifier for Curves {
         let key = p256::ecdsa::VerifyingKey::from_sec1_bytes(key);
         matches!((key, signature), (Ok(key), Ok(signature)) if key.verify(message, &signature).is_ok())
     }
+
+    fn is_point(&self, point: &[u8; 65]) -> bool {
+        p256::PublicKey::from_sec1_bytes(point).is_ok()
+    }
 }
 
 fn value(json: &Json) -> Value {

@@ -482,9 +482,7 @@ mod tests {
             attestation,
             client_data: part(&asked["client_data"]),
         };
-        let made = made.verify(&bytes(&asked["challenge"]), &home, |point| {
-            p256::PublicKey::from_sec1_bytes(point).is_ok()
-        });
+        let made = made.verify(&bytes(&asked["challenge"]), &home, &Curves);
         let made = made.unwrap();
         let point = made.key.point;
         let mut second = Entry {

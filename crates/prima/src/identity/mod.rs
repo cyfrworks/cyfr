@@ -47,8 +47,9 @@ const MAX_CREDENTIAL_ID_BYTES: usize = 1_023;
 const ALG: &str = "es256";
 const KIND: &str = "passkey";
 
-/// Checks one signature. It says yes for exactly the signatures the two
-/// standards accept, and no for a key or a signature that is none.
+/// The two curves, as whoever has them checks by them: one signature, yes for
+/// exactly those the two standards accept and no for a key or a signature that is
+/// none, or one point.
 pub trait Verifier {
     /// Ed25519 (RFC 8032) by `key` over `message`.
     fn ed25519(&self, key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool;
@@ -56,6 +57,10 @@ pub trait Verifier {
     /// ECDSA over P-256 and SHA-256 by the uncompressed point `key` over
     /// `message`, the signature in DER.
     fn es256(&self, key: &[u8; 65], message: &[u8], signature: &[u8]) -> bool;
+
+    /// Whether the uncompressed `point` is one of P-256. By one that is not
+    /// nobody could ever sign.
+    fn is_point(&self, point: &[u8; 65]) -> bool;
 }
 
 /// Who an account is: `per_` and the hash of its genesis.
