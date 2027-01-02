@@ -464,7 +464,7 @@ fn a_form_calls_what_the_vector_says_and_no_other() {
 }
 
 fn read(message: String) -> Result<FromSystem, prism_host::Unfit> {
-    FromSystem::read(Zeroizing::new(message))
+    FromSystem::read(Zeroizing::new(message)).map(|(_, said)| said)
 }
 
 /// The command a response comes by, by its name.
@@ -495,6 +495,7 @@ fn what_was_typed_and_a_token_are_never_printed() {
         let page = page_of(&case["page"]);
         let mut message = case["says"].clone();
         message["token"] = TOKEN.into();
+        message["arm"] = 1.into();
         let said = read(message.to_string()).unwrap();
         let came = match &said {
             FromSystem::Submit { submit, .. } => Some(Submit::read(&page, submit)),
@@ -692,6 +693,7 @@ impl Desk {
             let acts = match window {
                 Act::Create(instance) => {
                     self.instance = instance;
+                    assert!(self.surface.has_front(true, now).is_none());
                     self.surface.listen(instance, now)
                 }
                 Act::Destroy(instance) => self.surface.gone(instance, now),
@@ -751,12 +753,13 @@ impl Desk {
     }
 
     fn happens(&mut self, step: &'static Json) -> Vec<Act> {
-        const HAPPENS: [&str; 18] = [
+        const HAPPENS: [&str; 19] = [
             "card",
             "page",
             "ask",
             "passes_ms",
             "disturbed",
+            "front",
             "says",
             "settled",
             "finished",
@@ -799,8 +802,12 @@ impl Desk {
                 self.surface.tick(self.now())
             }
             ("disturbed", _) => {
-                self.surface.disturbed(now);
-                Vec::new()
+                let told = self.surface.disturbed(now);
+                told.into_iter().map(Act::Tell).collect()
+            }
+            ("front", is) => {
+                let told = self.surface.has_front(is.as_bool().unwrap(), now);
+                told.into_iter().map(Act::Tell).collect()
             }
             ("says", _) => self.says(step),
             ("settled", with) => {

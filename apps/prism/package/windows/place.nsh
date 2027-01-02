@@ -176,13 +176,20 @@ Var Nth
   RMDir "${laid}"
 !macroend
 
-; Puts a file that was laid in its place, in one step that is on the disk as it returns,
-; and notes it where it is there still. A virus scanner reads what has just been written
-; or has just run, and until it is done Windows refuses with 5 or 32: this, and `Opens`,
-; try again for ten seconds.
+; Puts a file that was laid in its place, and notes it where it is there still.
 !macro Takes name
+  !insertmacro Moves "$Beside\${name}" "$INSTDIR\${name}"
+  ${If} ${FileExists} "$Beside\${name}"
+    StrCpy $Held "$INSTDIR\${name}"
+  ${EndIf}
+!macroend
+
+; Puts one file in the place of another, in one step that is on the disk as it returns. A
+; virus scanner reads what has just been written or has just run, and until it is done
+; Windows refuses with 5 or 32: this, and `Opens`, try again for ten seconds.
+!macro Moves from to
   ${For} $Tries 1 40
-    System::Call 'kernel32::MoveFileEx(t "$Beside\${name}", t "$INSTDIR\${name}", i 9) i .r0 ?e'
+    System::Call 'kernel32::MoveFileEx(t "${from}", t "${to}", i 9) i .r0 ?e'
     Pop $1
     ${If} $0 <> 0
       ${Break}
@@ -193,9 +200,6 @@ Var Nth
     ${EndIf}
     Sleep 250
   ${Next}
-  ${If} ${FileExists} "$Beside\${name}"
-    StrCpy $Held "$INSTDIR\${name}"
-  ${EndIf}
 !macroend
 
 ; Notes a file that is there and that its person may not have replaced.

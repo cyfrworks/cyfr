@@ -15,7 +15,7 @@ jobs:
         with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
   wall:
     needs: documents
-    strategy: { fail-fast: false, matrix: { on: [windows-11-arm], part: [1, 2, 3, 4, 5] } }
+    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], part: [1, 2, 3] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -45,8 +45,7 @@ jobs:
           cargo test --manifest-path $M --locked -p prism --test wall --no-run --message-format json 2>err >json; grep -A9 "^error" err | head -60
           B=$(jq -r 'select(.target.name? == "wall") | .executable // empty' json | tr '\\' / | tail -1); echo "$B"
           cd apps/prism/shell
-          HANDONLY=1 "$B" >/dev/null 2>&1; A="each press has CYFR's menu come, wherever the one before was let go"; N="a press that brings no menu is told from one that the engine does not make"
-          says() { tr -d '\000\r' <err | grep -a -E "WebView2 pressed|panicked|left:|right:|after a key|each time" | sed 's/^/== t: /'; }
-          many() { ok=0; bad=0; for n in $(seq 1 $2); do if PRISM_WALL_TRY="$1" "$B" >/dev/null 2>err; then ok=$((ok+1)); else bad=$((bad+1)); echo "== RED $n"; fi; says; done; echo "== $ok green, $bad red: $1"; }
-          many "$A" 24; many "$N" 8
-          echo "== a key that is never pressed"; ALWAYS=1 PRISM_WALL_TRY="$A" "$B" >/dev/null 2>err; echo "== ended with $?"; says
+          HANDONLY=1 "$B" >/dev/null 2>&1; A="what CYFR asks goes from the front for another program alone, and for no screen reader"
+          ok=0; bad=0; end=$((SECONDS+780))
+          while [ $SECONDS -lt $end ]; do n=$((ok+bad+1)); if PRISM_WALL_TRY="$A" "$B" >/dev/null 2>err; then ok=$((ok+1)); else bad=$((bad+1)); echo "== RED $n"; tr -d '\000\r' <err | grep -a -E "NOTE|panicked|did not|another was|was not let|no key" -A1 | tail -24 | sed 's/^/== t: /'; fi; done
+          echo "== $ok green, $bad red"; tr -d '\000\r' <err | grep -a NOTE | tail -4 | sed 's/^/== last: /'

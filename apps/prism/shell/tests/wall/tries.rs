@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
+#[cfg(windows)]
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::io::{BufRead as _, BufReader, ErrorKind};
 use std::net::{TcpListener, UdpSocket};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::{Child, Command, Stdio, exit, id};
+#[cfg(windows)]
+use std::sync::atomic::AtomicBool;
 #[cfg(not(target_os = "linux"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
+#[cfg(windows)]
+use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -48,6 +54,11 @@ const TRIES: &[Try] = &[
     (
         "no menu comes for a press from before its person left",
         no_menu_for_who_left,
+    ),
+    #[cfg(windows)]
+    (
+        "no menu comes for a press from before another program was in front for a moment",
+        no_menu_for_who_was_away,
     ),
     (
         "each press has CYFR's menu come, wherever the one before was let go",
@@ -178,6 +189,11 @@ const TRIES: &[Try] = &[
     (
         "whoever is at the application stays there as its page lets go of the keyboard",
         here_without_the_page,
+    ),
+    #[cfg(windows)]
+    (
+        "what CYFR asks goes from the front for another program alone, and for no screen reader",
+        goes_for_another_alone,
     ),
     #[cfg(windows)]
     (
@@ -315,6 +331,8 @@ fn run(tries: fn(&AppHandle)) -> ! {
         .invoke_handler(tauri::generate_handler![bridge_post])
         .build(tauri::generate_context!(test = true))
         .expect("the program can be started");
+    #[cfg(windows)]
+    windows::hears_the_front(app.handle());
     let its = app.handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let tried = catch_unwind(AssertUnwindSafe(|| tries(&its)));
@@ -595,6 +613,21 @@ fn no_menu_for_who_left(app: &AppHandle) {
     until("the menu", || !since(&before).is_empty());
 }
 
+/// The same, where another program is in front for a moment alone.
+#[cfg(windows)]
+fn no_menu_for_who_was_away(app: &AppHandle) {
+    open(app, MAIN);
+    press(app, MAIN);
+    hears(app, r#"["pointerdown"]"#);
+    let before = on_screen(id());
+    away_for_a_moment(app);
+    asks_for_the_menu(app);
+    sleep(NEVER);
+    assert_eq!(since(&before), [""; 0]);
+    press(app, MAIN);
+    until("the menu", || !since(&before).is_empty());
+}
+
 /// A name in the page takes the keyboard's presses, as the home's does.
 fn each_press_counts(app: &AppHandle) {
     let asks = "__TAURI_INTERNALS__.invoke('bridge_post').catch(() => {})";
@@ -630,11 +663,6 @@ fn has_a_name(app: &AppHandle, does: &str) -> BTreeSet<String> {
          document.body.append(named);"
     );
     says(app, MAIN, &named);
-    if std::env::var_os("ALWAYS").is_some() {
-        says(app, MAIN, "named.addEventListener('keydown', (e) => e.preventDefault())");
-    }
-    press(app, MAIN);
-    sleep(NEVER / 2);
     on_screen(id())
 }
 
@@ -1640,6 +1668,95 @@ fn here_without_the_page(app: &AppHandle) {
     let ended = ends(drops.expect("it was made"), COMES);
     assert_eq!(ended, Some(0), "the page let go of it all the while");
     asks_in_front(app);
+}
+
+/// As a screen reader presses, Windows names a window of the engine's within it for a
+/// moment, and it goes nowhere. For another program's it goes, however soon that is away
+/// again, and CYFR hears so while the thread of its windows is at something else.
+#[cfg(windows)]
+fn goes_for_another_alone(app: &AppHandle) {
+    open(app, MAIN);
+    open(app, SYSTEM);
+    asks_in_front(app);
+    let key = "const key = document.createElement('button');
+         key.textContent = 'Allow once';
+         key.addEventListener('click', () => heard.push('click'));
+         globalThis.made = []; globalThis.nodes = [];
+         const tells = (what) => globalThis.made.push(what + ' ' + Math.round(performance.now()));
+         for (const it of ['click', 'pointerdown', 'mousedown', 'mouseup', 'keydown', 'focus', 'blur', 'focusin', 'focusout'])
+             addEventListener(it, (e) => tells(it + (e.target === key ? '*' : '') + (e.isTrusted ? '' : '-')), true);
+         tells('there');
+         document.body.replaceChildren(key)";
+    says(app, SYSTEM, key);
+    let asking = app.get_webview_window(SYSTEM).expect("it is open");
+    let window = asking.hwnd().expect("it has one");
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let notes = Arc::clone(&said);
+    let goes = move || notes.lock().expect("nobody failed").push("it goes");
+    prism_platform::goes_from_front(goes).expect("it can be heard");
+    let said = || std::mem::take(&mut *said.lock().expect("nobody failed"));
+
+    let (looked, went) = (Cell::new(0_u32), Cell::new(0_u32));
+    let looks = || {
+        looked.set(looked.get() + 1);
+        let is_there = prism_platform::is_in_front(window);
+        went.set(went.get() + u32::from(!is_there));
+    };
+    for nth in 1..=5 {
+        let mut presses = Command::new(HAND)
+            .args(["acts", &id().to_string(), "Allow once"])
+            .spawn()
+            .expect("it was made");
+        while presses.try_wait().expect("it is this one's").is_none() {
+            looks();
+        }
+        assert!(presses.wait().expect("it is this one's").success());
+        let most = Instant::now() + NEVER / 4;
+        while Instant::now() < most {
+            looks();
+        }
+        if !comes(|| heard(app, SYSTEM).matches("click").count() == nth) {
+            let made = || asks(app, SYSTEM, "globalThis.made");
+            eprintln!("NOTE round {nth}: heard {}, made {:?}, has the focus {:?}, window {:?}, looked {} went {}, front {}", heard(app, SYSTEM), made(), asks(app, SYSTEM, "document.hasFocus()"), asking.is_focused(), looked.get(), went.get(), hand(&["front"]).trim_end());
+            for again in 1..=3 {
+                let did = Command::new(HAND).args(["acts", &id().to_string(), "Allow once"]).output().expect("it was made");
+                sleep(NEVER);
+                eprintln!("NOTE pressed once more, {again}: {} {}, made {:?}", did.status.success(), String::from_utf8_lossy(&did.stderr).trim_end(), made());
+            }
+            panic!("it did not come: the key's press");
+        }
+    }
+    let (looked, went) = (looked.get(), went.get());
+    assert_eq!(went, 0, "another was in front, of {looked} looks");
+    assert_eq!(said(), [""; 0], "for a screen reader's press");
+
+    for takes in ["0", "50"] {
+        let is_through = Arc::new(AtomicBool::new(false));
+        let its = Arc::clone(&is_through);
+        windows::then(app, move |_| {
+            sleep(NEVER * 2);
+            its.store(true, Ordering::Relaxed);
+        });
+        hand(&["takes", takes]);
+        until("that it went", || !said().is_empty());
+        assert!(
+            !is_through.load(Ordering::Relaxed),
+            "heard once it had time"
+        );
+        there(app, |_| ());
+        assert!(prism_platform::is_in_front(window), "it is back");
+        said();
+    }
+}
+
+/// A window of another program's is in front for a moment, while the thread of the
+/// windows is at something else. It is through with that as this returns, and hears next
+/// of the other.
+#[cfg(windows)]
+fn away_for_a_moment(app: &AppHandle) {
+    windows::then(app, |_| sleep(NEVER));
+    hand(&["takes", "50"]);
+    there(app, |_| ());
 }
 
 /// How long a person looks at a menu before they press the next key.

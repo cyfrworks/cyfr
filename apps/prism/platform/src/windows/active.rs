@@ -4,20 +4,25 @@
 //! Which of the program's windows its person is at, by Windows' own word, and
 //! that the page in it hears them.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::io;
 use std::rc::Rc;
+use std::sync::mpsc;
+use std::thread;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, ICoreWebView2Controller,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GA_ROOT, GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, WM_ACTIVATE,
-    WM_NCACTIVATE, WM_NCDESTROY,
+    EVENT_SYSTEM_FOREGROUND, GA_ROOT, GetAncestor, GetForegroundWindow, GetWindowThreadProcessId,
+    IsIconic, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_NCACTIVATE, WM_NCDESTROY,
 };
+
+use super::lock::messages;
 
 /// What tells this from whatever else hears the window's messages.
 const THIS: usize = 0x6163_7476;
@@ -25,14 +30,22 @@ const THIS: usize = 0x6163_7476;
 thread_local! {
     /// By the window that each is for.
     static TELLS: RefCell<BTreeMap<isize, Rc<dyn Fn()>>> = const { RefCell::new(BTreeMap::new()) };
+    /// Who hears that another program's is in front. It is the one thread's alone.
+    static GOES: OnceCell<Box<dyn Fn()>> = const { OnceCell::new() };
 }
 
-/// The window in front, where it is this program's own. As Narrator presses, Windows
-/// names for a moment the engine's window within it, which is of another process.
+/// The window in front, where it is this program's own.
 #[expect(unsafe_code, reason = "the window in front has no safe way in")]
 pub(super) fn in_front() -> Option<HWND> {
     // SAFETY: it takes nothing.
-    let named = unsafe { GetForegroundWindow() };
+    own(unsafe { GetForegroundWindow() })
+}
+
+/// The program's own window that Windows means by the one it `named` as in front. As
+/// Narrator presses, that is for a moment the engine's window within it, which is of
+/// another process.
+#[expect(unsafe_code, reason = "whose a window is has no safe way in")]
+fn own(named: HWND) -> Option<HWND> {
     // SAFETY: it only looks, and of a window that is none it answers none.
     let window = unsafe { GetAncestor(named, GA_ROOT) };
     let mut process = 0;
@@ -83,6 +96,52 @@ pub fn changes_front(window: HWND, tells: impl Fn() + 'static) -> io::Result<()>
     let why = io::Error::last_os_error();
     TELLS.with_borrow_mut(|all| all.remove(&key));
     Err(why)
+}
+
+/// Has `goes` called as soon as another program's window comes to the front, however
+/// soon that is away again. The thread that has the windows hears of it once it is done
+/// with all that waits there, which may be a press that came after it. So this has a
+/// thread of its own, for as long as the program does.
+#[expect(unsafe_code, reason = "Win32 is C")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the messages' own thread, which lasts for as long as the program does"
+)]
+pub fn goes_from_front(goes: impl Fn() + Send + 'static) -> io::Result<()> {
+    let (tell, told) = mpsc::channel();
+    thread::spawn(move || {
+        GOES.with(|it| {
+            it.get_or_init(|| Box::new(goes));
+        });
+        let (only, how) = (EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT);
+        // SAFETY: `fronts` is there for as long as the program is, and is called on this
+        // thread, which hands on what it is sent.
+        let hook = unsafe { SetWinEventHook(only, only, None, Some(fronts), 0, 0, how) };
+        let is_begun = !hook.is_invalid();
+        let why = io::Error::last_os_error();
+        let _ = tell.send(if is_begun { Ok(()) } else { Err(why) });
+        if is_begun {
+            messages();
+        }
+    });
+    told.recv().map_err(io::Error::other)?
+}
+
+/// Windows says that `named` is in front now. One that is gone by then was another's.
+#[expect(unsafe_code, reason = "Win32 is C, and calls it by its own rules")]
+unsafe extern "system" fn fronts(
+    _: HWINEVENTHOOK,
+    _: u32,
+    named: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    if own(named).is_none() {
+        // Of a thread that ends there is nobody left to tell.
+        let _ = GOES.try_with(|it| it.get().map(|goes| goes()));
+    }
 }
 
 #[expect(unsafe_code, reason = "Win32 is C, and calls it by its own rules")]

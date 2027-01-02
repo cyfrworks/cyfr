@@ -166,7 +166,7 @@ impl Homes {
     /// What says so is before its person once its document has it and its window the
     /// keyboard. They read it from then, and a sign-out counts its while.
     pub(super) fn is_told(&mut self, now: Now, acts: &mut Vec<Act>) {
-        let is_at_surface = self.is_at_surface;
+        let is_at_surface = self.surface.is_in_front();
         let Some(held) = self.leaving.as_mut().filter(|it| !it.is_seen) else {
             return;
         };
@@ -185,7 +185,7 @@ impl Homes {
     /// says of the time is so from the first then, where its person is there.
     pub(super) fn is_about_to_tell(&mut self, now: Now) {
         let waits = |it: &Held| it.goes == Goes::OnceSeen && !it.is_seen;
-        if self.is_at_surface && self.leaving.as_ref().is_some_and(waits) {
+        if self.surface.is_in_front() && self.leaving.as_ref().is_some_and(waits) {
             let shown = self.says_when(now);
             debug_assert!(shown.is_empty(), "no document has it yet");
         }
@@ -301,7 +301,7 @@ impl Homes {
         };
         // It is said where they see it.
         acts.extend(self.reopens(now));
-        let is_counted = self.is_at_surface && goes == Goes::OnceSeen;
+        let is_counted = self.surface.is_in_front() && goes == Goes::OnceSeen;
         let says = Page::Unsent {
             leaving,
             homes,

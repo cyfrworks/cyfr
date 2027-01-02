@@ -81,6 +81,12 @@ const MAC = {
         await wait(1500);
         await hand("quits", "prism");
       },
+      /** They go to a program that runs, as by its picture in the Dock. */
+      goesToApp: () => run("open", [APP]),
+      async goesToBrowser() {
+        await run("open", ["-a", "Safari"]);
+        await until("their browser in front", async () => (await desk.before()).front.startsWith("Safari:"));
+      },
       ticks: (entry) => hand("chooses", "CYFR", entry),
       async closes() {
         await hand("goes", "prism");
