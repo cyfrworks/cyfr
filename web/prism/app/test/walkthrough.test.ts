@@ -77,7 +77,7 @@ test("the first and the last step say how their Aqua stands: to whoever runs thi
   // With a program ready, adding the first of the crew is what is left, for either: nobody is sent to ask for a key, and the step points at where that is done.
   for (const runs of [true, false]) {
     const left = ends({ runs, stands: "unset", ready: true, bar: true, canvas: true, invited: "Mira" });
-    assert.deepEqual([left.first[1], left.last, left.at, left.places.at(-1)], ["Your assistant. You write to it here once it is set up. The last step shows you where.", ["Set up your Aqua", "Add your first crew member here. It becomes your Aqua."], ["#aqua-crew"], "settings"]);
+    assert.deepEqual([left.first[1], left.last, left.at, left.places.at(-1)], ["Your assistant. You write to it here once it is set up. The last step shows you where.", ["Set up your Aqua", "Add your first crew member here. The first one is your Aqua."], ["#aqua-crew"], "settings"]);
   }
   // One that is set up is said to be, to either, and the step points at what says whether it can answer.
   for (const runs of [true, false]) {
@@ -508,7 +508,7 @@ test("with a program ready and nobody as their Aqua the last step rings the seco
     for (let turn = 0; turn < 6; turn++) await turns();
     assert.deepEqual([on.title(), on.words(), on.count()], ["This is your Aqua", "Your assistant. You write to it here once it is set up. The last step shows you where.", "1 of 6"]);
     for (let step = 1; step < 6; step++) await on.press("Next");
-    assert.deepEqual([on.title(), on.words(), on.went.at(-1)], ["Set up your Aqua", "Add your first crew member here. It becomes your Aqua.", { page: "settings", section: "aqua" }]);
+    assert.deepEqual([on.title(), on.words(), on.went.at(-1)], ["Set up your Aqua", "Add your first crew member here. The first one is your Aqua.", { page: "settings", section: "aqua" }]);
     // The ring is round the second step, and not round the first, which is done.
     assert.deepEqual([on.ring.style.left, on.ring.style.top, on.ring.style.height], ["475px", "375px", "250px"]);
   }

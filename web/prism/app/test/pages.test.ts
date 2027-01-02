@@ -3732,7 +3732,7 @@ test("the page of an Aqua that nobody is leads in two steps, and the second, whi
   const [connect, adds] = [part("aqua-connect"), part("aqua-crew")];
   assert.match(connect.textContent, /^1Connect a program or a keyOne is enough\./);
   assert.deepEqual(connect.classed("row").map((row) => [row.tagged("strong")[0]?.textContent, row.tagged("button")[0]?.textContent]), [["Claude Code", "Set up"], ["OpenAI Codex", "Set up"], ["Antigravity", "Set up"], ["OpenCode", "Set up"], ["Grok Build", "Set up"], ["OpenAI key", "Add key"], ["OpenRouter key", "Add key"]]);
-  assert.match(adds.textContent, /^2Add your first crew memberIt becomes your Aqua\. You can add others later\./);
+  assert.match(adds.textContent, /^2Add your first crew memberThe first one is your Aqua\. You can add others later\./);
   // What adds one is in the second step, closed until there is something for them to use, and nothing is chosen for an Aqua anywhere.
   const add = form(made, "Add a crew member");
   assert.deepEqual([adds.getAttribute("data-stands"), adds.contains(add), add.open, offeredTo(add), made.classed("fold").length], ["later", true, false, ["Your own reagent"], 0]);

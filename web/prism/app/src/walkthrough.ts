@@ -151,7 +151,7 @@ const STEPS: readonly Step[] = [
         ? ["Your Aqua is set up", "It’s one of your crew. Make someone else your Aqua here, or look here if it ever doesn’t answer."]
         : stands === "unread"
           ? ["Your Aqua’s own page", "This says whether your Aqua can answer, and what it needs if it can’t."]
-          : ["Set up your Aqua", ready ? "Add your first crew member here. It becomes your Aqua." : (shared ?? "Connect a program or a key here. One is enough.")],
+          : ["Set up your Aqua", ready ? "Add your first crew member here. The first one is your Aqua." : (shared ?? "Connect a program or a key here. One is enough.")],
   },
   {
     to: thread,

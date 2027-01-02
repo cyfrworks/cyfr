@@ -77,7 +77,7 @@ const WAYS = [
     home: { bare: true, unused: true, programs: [{ program: "claude-code", command: "cyfr-claude-code claude", is: "available", version: "2.1.358", account: { is: "signed_in", plan: "Max" } }] },
     first: "Your assistant. You write to it here once it is set up. The last step shows you where.",
     steps: [FIRST, THREADS, PAGES, SECURITY, ["Set up your Aqua", ["#aqua-crew"]]],
-    last: "Add your first crew member here. It becomes your Aqua.",
+    last: "Add your first crew member here. The first one is your Aqua.",
     ends: "settings",
     kept: [1, 3, 5, 6],
   },

@@ -201,7 +201,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
   const shared = el("div", { class: "rows" });
   const rowsOf = el("div", { class: "connects" }, shared, there, services);
   const first = step(1, "Connect a program or a key", "One is enough.", rowsOf);
-  const second = step(2, "Add your first crew member", "It becomes your Aqua. You can add others later.");
+  const second = step(2, "Add your first crew member", "The first one is your Aqua. You can add others later.");
   const steps = el("ol", { class: "steps", hidden: "" }, first.element, second.element);
   const nowhere = away(ground, standings, () => standings.again(ordered()));
   /** What could not be read, for as long as that is so. What is known of it stands as it was. */
