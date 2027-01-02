@@ -81,8 +81,8 @@ async fn a_card_is_denied_by_its_button() {
 
 /// Whoever says no does so on a disk that is nearly full too, and once: how far the
 /// chat was read is kept with it, whether or not what gives room back is still let
-/// in, and what is pressed after it does not wait behind it. A card that the chat was
-/// not shown yet is shown there as the home opens.
+/// in, and what is pressed after it does not wait behind it. Cards that the chat was
+/// not shown yet are all shown there as the home opens, each of them once.
 #[tokio::test]
 async fn a_card_is_denied_on_a_disk_that_is_nearly_full() {
     use arca::testkit::{KEPT, WRITE};
@@ -90,22 +90,33 @@ async fn a_card_is_denied_on_a_disk_that_is_nearly_full() {
     for free in [KEPT + WRITE + 1, KEPT + WRITE, 0] {
         let mut chats = Chats::new().await;
         chats.paired().await;
-        let first = chats.house.asks_leave(&chats.cookie, "one.example").await;
-        let press = chats.is_sent().await.buttons[0].press;
+        let mut waiting = vec![chats.house.asks_leave(&chats.cookie, "one.example").await];
+        let mut presses = vec![chats.is_sent().await.buttons[0].press];
         chats.closes().await;
-        let second = chats.house.asks_leave(&chats.cookie, "two.example").await;
+        for host in ["two.example", "three.example"] {
+            waiting.push(chats.house.asks_leave(&chats.cookie, host).await);
+        }
         let store = chats.house.sanctum.store();
         chats.house.clock.leave_free(free);
         arca::testkit::look_at_disk(store);
         assert_eq!(store.takes(arca::Lane::Room), free > KEPT + WRITE);
         chats.opens_again();
-        let later = chats.is_sent().await.buttons[0].press;
-        assert_eq!((press.card, later.card), (first, second));
-        for (card, press) in [(first, press), (second, later)] {
+        for _ in 0..2 {
+            presses.push(chats.is_sent().await.buttons[0].press);
+        }
+        let mut shown: Vec<_> = presses.iter().map(|press| press.card).collect();
+        shown.sort_unstable();
+        waiting.sort_unstable();
+        assert_eq!(shown, waiting, "{free}");
+        for press in presses {
             assert_eq!(chats.presses("77", press).await, Ok(()), "{free}");
             assert_eq!(chats.hears().await, said("Denied."));
-            assert!(!chats.waits(card).await);
+            assert!(!chats.waits(press.card).await);
         }
+        chats.hears_nothing().await;
+        // What was shown is kept, and is shown by no later opening.
+        chats.closes().await;
+        chats.opens_again();
         chats.hears_nothing().await;
     }
 }

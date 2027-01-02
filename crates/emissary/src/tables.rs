@@ -462,7 +462,9 @@ fn owes(
 /// Keeps that the chat of `channel` was told of `said`, but for what it is
 /// still `owed` of it, and what it was `sent`. How far it was told of a thread
 /// only ever goes on, and only in the one it goes on in. What was said by then
-/// of the parts before the rest stands, and what is owed for that with it.
+/// of the parts before the rest stands, and what is owed for that with it. It is
+/// kept however full the disk: nothing else is said there before it is, and a card
+/// that waits behind it could not be said no to.
 pub(crate) async fn tells(
     store: &Store,
     channel: StandingId,
@@ -470,7 +472,7 @@ pub(crate) async fn tells(
     owed: Option<Owed>,
     sent: Option<Sent>,
 ) -> Result<(), StoreError> {
-    let tells = store.write(Lane::Normal, move |tx| {
+    let tells = store.write(Lane::Control, move |tx| {
         let (rows, channel) = (tx.home::<EmissaryTables>(), channel.to_string());
         let (name, seq) = said.named()?;
         if let What::Item(_) = said {
