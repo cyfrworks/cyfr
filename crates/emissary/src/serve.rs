@@ -25,7 +25,7 @@ use prima::{
     Peer, Reason, Refusal, Stage,
 };
 use sanctum::ops::SessionEnd;
-use sanctum::{Caller, Client, RawCall, Tracked};
+use sanctum::{Caller, Client, RawCall, Reach, Tracked};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use tokio::time::timeout;
@@ -447,7 +447,7 @@ async fn route<C: AsyncConn>(
                 nth: arrived.nth,
                 peer: arrived.peer(),
                 tracked: arrived.tracked(home)?,
-                joining: through.is_some_and(|through| through.reach.only_knocks()),
+                joining: through.is_some_and(|it| !matches!(it.reach, Reach::Standing(_))),
                 place: stranger.map(|stranger| Box::new(stranger) as Held),
             };
             return upgraded::<C, _, _>(home, request, None, move |home, socket, early| {

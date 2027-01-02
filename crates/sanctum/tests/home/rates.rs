@@ -286,9 +286,9 @@ async fn every_operation(
 
 /// Every operation the catalog declares for Sanctum, asked of a home with
 /// room and of one without. A depleted home takes a read and what is
-/// declared to take authority away, tells a card's answers apart where the
-/// card is settled, and refuses every other in one way: also one whose
-/// arguments decide, where it names nothing of its caller's to take from.
+/// declared to take authority away, has a device open its session, tells a card's
+/// answers apart where the card is settled, and refuses every other in one way: also
+/// one whose arguments decide, where it names nothing of its caller's to take from.
 #[tokio::test]
 async fn a_depleted_home_takes_of_the_catalog_what_takes_nothing_on() {
     let home = home();
@@ -316,7 +316,7 @@ async fn a_depleted_home_takes_of_the_catalog_what_takes_nothing_on() {
             let taken = taken.unwrap_or_else(|| panic!("{name} is not asked for"));
             assert!(!matches!(taken, Made::Refused(_)), "{name}: {taken:?}");
             let gives = matches!(decl.reduces_authority, Reduces::No | Reduces::ByArguments);
-            let takes_on = decl.effect != Effect::Read && gives;
+            let takes_on = decl.effect != Effect::Read && gives && name != "session.unlock";
             let is = match taken {
                 Made::Taken if takes_on => Made::Refused(no_room.clone()),
                 taken => taken,

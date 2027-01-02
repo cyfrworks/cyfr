@@ -716,8 +716,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   // Each door is asked for what to sign, and later handed what was signed.
   /** Asks the door there is for what the account's pages sign, and leaves for them with it. */
   const enter = async () => {
-    // The home keeps that with what it asks to have signed, so nothing of it goes to the account's pages. Whoever sets a CYFR up is asked nothing of the kind.
-    const answer = await post(DOORS[door.kind], door.kind !== "setup" && borrowed.checked ? { borrowed: true } : {});
+    // The home keeps that with what it asks to have signed, so nothing of it goes to the account's pages.
+    const answer = await post(DOORS[door.kind], borrowed.checked ? { borrowed: true } : {});
     const challenge = answer?.ok ? answer.said : undefined;
     if (isObject(challenge) && typeof challenge.request === "string") confirmations.leave(door, challenge.request);
     else if (answer?.after !== undefined) status.textContent = later(answer.after);

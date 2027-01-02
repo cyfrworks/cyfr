@@ -279,6 +279,20 @@ impl Home {
         found.map(Caller::from)
     }
 
+    /// A session of Alice's on a computer that she says isn't hers.
+    async fn borrows(&self) -> (Session, SessionToken) {
+        let people = self.sanctum.people().borrowing(true);
+        let asked = people.challenge(ORIGIN).await.unwrap();
+        let signed = SignInAnswer {
+            signed: alice().passkey_signs(&asked.request),
+            origin: ORIGIN.to_owned(),
+            ingress: Ingress::Loopback,
+        };
+        let token = people.sign_in(signed).await.unwrap().token;
+        let caller = self.finds(&token).await.unwrap();
+        (caller.session().unwrap().clone(), token)
+    }
+
     /// Whether `caller` may do anything.
     pub(super) async fn acts(&self, caller: &Caller) -> bool {
         self.probe(caller, raw(json!({}))).await.is_ok()
@@ -1052,22 +1066,11 @@ async fn a_session_on_a_borrowed_computer_ends_with_its_last_page() {
     let home = home();
     let me = home.alice().await;
     let people = || home.sanctum.people();
-    let borrows = async || {
-        let asked = people().borrowing(true).challenge(ORIGIN).await.unwrap();
-        let signed = SignInAnswer {
-            signed: alice().passkey_signs(&asked.request),
-            origin: ORIGIN.to_owned(),
-            ingress: Ingress::Loopback,
-        };
-        let token = people().sign_in(signed).await.unwrap().token;
-        let caller = home.finds(&token).await.unwrap();
-        (caller.session().unwrap().clone(), token)
-    };
     let is_open = async |session: &Session| people().is_open(session).await.unwrap();
     let (away, whole) = (10 * MINUTE_MS, 4 * HOUR_MS);
 
     // Nobody hears of a page of it.
-    let (session, token) = borrows().await;
+    let (session, token) = home.borrows().await;
     let start = home.clock.now().0;
     assert_eq!(session.expires_at().0, start + away);
     let listed = home.listed(&me).await["sessions"].clone();
@@ -1084,7 +1087,7 @@ async fn a_session_on_a_borrowed_computer_ends_with_its_last_page() {
     assert!(home.finds(&token).await.is_err(), "it is over for good");
 
     // While one is open it goes on, which is written once a minute at the most.
-    let (session, token) = borrows().await;
+    let (session, token) = home.borrows().await;
     let start = home.clock.now().0;
     home.clock.advance_ms(MINUTE_MS - 1);
     is_open(&session).await;
@@ -1105,6 +1108,64 @@ async fn a_session_on_a_borrowed_computer_ends_with_its_last_page() {
     let until = own.expires_at();
     is_open(own).await;
     assert_eq!(own.expires_at(), until);
+}
+
+/// A session that goes on with a page or a device is over once it was signed out or its
+/// time has come, though that still speaks: also once the home was opened again, when its
+/// row alone says so.
+#[tokio::test]
+async fn a_session_that_is_over_is_so_after_the_home_was_opened_again() {
+    for how in ["signed out", "borrowed", "unlocked"] {
+        let home = home_in_a_file();
+        home.alice().await;
+        let (people, devices) = (home.sanctum.people(), home.sanctum.devices());
+        let token = if how == "unlocked" {
+            let let_in = home.lets_device_in(&alice()).await;
+            let unlocked = home.unlocks(&device_of(&let_in), &alice()).await;
+            home.clock.advance_ms(SESSION_LIFETIME_MS);
+            devices.refresh(&let_in.caller).await.unwrap();
+            unlocked.token
+        } else {
+            let (session, token) = home.borrows().await;
+            let passed = if how == "borrowed" { 10 } else { 2 };
+            home.clock.advance_ms(passed * MINUTE_MS);
+            if how == "signed out" {
+                people.sign_out(&token, ORIGIN).await.unwrap();
+            }
+            people.is_open(&session).await.unwrap();
+            token
+        };
+        let at = home.clock.now().0;
+        drop((people, devices));
+        let home = home_of(Some(restore::closed(home).await));
+        home.clock.advance_ms(at - home.clock.now().0);
+        assert!(home.finds(&token).await.is_err(), "{how}");
+    }
+}
+
+/// Where the home's clock is put back, such a session is over for good, whether its page
+/// is open or not, since by that clock it would go on for longer than was said. A step of
+/// less than a minute is let be.
+#[tokio::test]
+async fn a_borrowed_session_does_not_last_longer_by_a_clock_that_is_put_back() {
+    let home = home();
+    home.alice().await;
+    home.clock.advance_ms(3 * HOUR_MS);
+    let is_open = async |session: &Session| home.sanctum.people().is_open(session).await.unwrap();
+    for speaks in [false, true] {
+        let (session, token) = home.borrows().await;
+        home.clock.set_back_ms(MINUTE_MS - 1);
+        is_open(&session).await;
+        assert!(home.finds(&token).await.is_ok());
+        home.clock.set_back_ms(HOUR_MS);
+        if speaks {
+            is_open(&session).await;
+            assert!(session.revoked().is_cancelled());
+        }
+        assert!(home.finds(&token).await.is_err());
+        home.clock.advance_ms(HOUR_MS);
+        assert!(home.finds(&token).await.is_err(), "it is over for good");
+    }
 }
 
 #[tokio::test]
@@ -1735,12 +1796,14 @@ async fn a_depleted_home_still_ends_a_session_and_a_device() {
     let begun = home.begins(&device).await;
     home.depletes();
 
-    // It takes on no more than it has, and lets in a device of somebody it knows: by
-    // that they may come to take away what fills it.
-    let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
+    // It lets in a device of somebody it knows, and has one open its session: by that
+    // they may come to take away what fills it.
     drop(home.lets_device_in(&bob).await);
     let proof = proof_args(&alice.device_proves(&begun));
-    assert_eq!(why(home.unlock(&device, proof).await), no_room);
+    drop(answer(home.unlock(&device, proof).await));
+    let anew = home.unlocks(&device, &alice).await;
+    let sessions = home.listed(&anew.caller).await["sessions"].clone();
+    assert_eq!(sessions.as_array().map(Vec::len), Some(3));
     // A device that is let in is there still, and so is what it unlocked.
     let devices = home.sanctum.devices();
     assert!(devices.refresh(&let_in.caller).await.is_ok());
@@ -1749,11 +1812,13 @@ async fn a_depleted_home_still_ends_a_session_and_a_device() {
 
     home.removes_device(&bob_here, &bob).await;
     answer(home.lock(&device, &unlocked.lock).await);
-    assert!(!home.acts(&unlocked.caller).await);
+    assert!(home.finds(&unlocked.token).await.is_err() && home.finds(&anew.token).await.is_ok());
     home.removes_device(&me, &alice).await;
-    assert!(!home.acts(&device).await);
-    answer(home.ends_session(&me, me.session().unwrap().id()).await);
-    assert!(!home.acts(&me).await);
+    assert!(home.finds(&anew.token).await.is_err());
+    assert!(let_in.caller.device().unwrap().revoked().is_cancelled());
+    let own = me.session().unwrap();
+    answer(home.ends_session(&me, own.id()).await);
+    assert!(own.revoked().is_cancelled());
 }
 
 /// A call that a home with no room left refuses holds no key of its
