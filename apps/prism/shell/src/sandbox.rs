@@ -372,7 +372,8 @@ mod tests {
             assert!(Instant::now() < until, "a page that runs is not found");
         }
         drop(goes.stdin.take());
-        while open_pages().unwrap() != [stays.id()] {
+        // Little can be read of one while it ends, and it is looked at again (`admit`).
+        while open_pages().ok().as_deref() != Some(&[stays.id()]) {
             assert!(Instant::now() < until, "one that ended is taken for a page");
         }
         drop(stays.stdin.take());
