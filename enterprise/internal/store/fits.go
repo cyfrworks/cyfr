@@ -340,46 +340,85 @@ func looks(file *os.File, beside []string, asks func(*sql.DB) error) error {
 	})
 }
 
-// Own are the ids of the homes that are surely this node's by the file at the path, which
-// whoever asks has idle (Idle), and left those of the ones that are on their way or removed:
-// such a one may be another node's by now, whose programs run here. Its error is a file that
-// does not say, as one that is damaged or gone.
-func Own(path string) (own, left []string, err error) {
+// Owners is whose the homes are of which something may be kept here, by what hostd.db has
+// written down. Of a home that is in none of these it has nothing.
+type Owners struct {
+	// Ours are this node's own, which nothing but a step of this node makes another's.
+	Ours []string
+	// Theirs are another node's: here by its word, or with this node standing by.
+	Theirs []string
+	// Open are those with a row here that may be another node's by now, each with why.
+	Open map[string]string
+}
+
+// ErrBefore is of a hostd.db that is not the one that was left here (runs): what it has
+// written down was so before.
+var ErrBefore = errors.New("hostd.db was put back, or hostd.run beside it is lost")
+
+// OwnersIn is what the hostd.db at the path has written down, which whoever asks has idle
+// (Idle), of this node by its id. Its error is one that says nothing of now: it is damaged or
+// gone, or ErrBefore.
+func OwnersIn(path, node string) (is Owners, err error) {
+	said, err := numbersAt(numbersOf(path))
+	if err != nil {
+		return Owners{}, err
+	}
 	path, err = destination(path)
 	if err != nil {
-		return nil, nil, err
+		return Owners{}, err
 	}
 	file, err := openRegular(path, os.O_RDONLY, nil)
 	if err != nil {
-		return nil, nil, err
+		return Owners{}, err
 	}
-	err = looks(file, beside, func(db *sql.DB) error {
+	defer file.Close()
+	number, _, err := numbered(file, said)
+	if err != nil {
+		return Owners{}, err
+	}
+	with := beside
+	if number == "" {
+		with = nil // What is beside it is of another.
+	}
+	is.Open = map[string]string{}
+	err = looks(file, with, func(db *sql.DB) error {
 		if err := isOfThis(db); err != nil {
 			return err
 		}
-		rows, err := db.Query("SELECT id, state IN ('closed', 'waking', 'open', 'draining', 'barred') FROM homes WHERE NOT " + theirs + " ORDER BY rowid")
+		if number == "" {
+			return ErrBefore
+		}
+		rows, err := db.Query("SELECT id, state, "+theirs+`, EXISTS (SELECT 1 FROM standbys WHERE home_id = homes.id AND standbys.state NOT IN ('taken', 'cleared')) FROM homes
+			UNION ALL SELECT home_id, '', 1, 0 FROM credentials WHERE node_id = ? AND home_id NOT IN (SELECT id FROM homes)`, node)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var id string
-			var isHere bool
-			if err := rows.Scan(&id, &isHere); err != nil {
+			var state State
+			var isTheirs, standsBy bool
+			if err := rows.Scan(&id, &state, &isTheirs, &standsBy); err != nil {
 				return err
 			}
-			if isHere {
-				own = append(own, id)
-			} else {
-				left = append(left, id)
+			switch why := (map[State]string{Moving: "it is on its way from one node to another", Removed: "it is removed, and something of it is still here",
+				Barred: "it is barred, as one is that turned out to be another node's", Standby: "this node is taking it over"})[state]; {
+			case isTheirs:
+				is.Theirs = append(is.Theirs, id)
+			case why != "":
+				is.Open[id] = why
+			case standsBy:
+				is.Open[id] = "another node stands by for it, and may have taken it over"
+			default:
+				is.Ours = append(is.Ours, id)
 			}
 		}
 		return rows.Err()
 	})
-	if err = errors.Join(err, file.Close()); err != nil {
-		return nil, nil, err
+	if err != nil {
+		return Owners{}, err
 	}
-	return own, left, nil
+	return is, nil
 }
 
 // isOfThis is an error unless the database is of this layout: it says so, and

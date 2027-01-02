@@ -810,7 +810,7 @@ func TestANodeSaysHowItStands(t *testing.T) {
 		t.Errorf("it printed\n%s", out)
 	}
 	// Whoever has the node stop is told whether one was there to.
-	if out := Idle(Command{Do: "node stop"}, "/srv/hostd.db", nil, nil).Out; out != "nothing to stop: no cyfr-hostd serves these homes\n" {
+	if out := Idle(Command{Do: "node stop"}, "/srv/hostd.db", nil, nil, nil).Out; out != "nothing to stop: no cyfr-hostd serves these homes\n" {
 		t.Errorf("it printed %q", out)
 	}
 	if out := itself(t, &node{is: &down}, Command{Do: "node stop"}).Out; !strings.HasPrefix(out, "stopped: ") {
@@ -1073,5 +1073,26 @@ func TestAHomeThatCannotBeMeasuredIsListed(t *testing.T) {
 	if err := json.Unmarshal([]byte(list(all, true).Out), &read); err != nil || len(read) != 2 || read[0].Bytes != nil || read[0].Why != "read home.db: input/output error" ||
 		read[1].Bytes == nil || *read[1].Bytes != 0 || read[1].Why != "" {
 		t.Errorf("%+v, %v", read, err)
+	}
+}
+
+// Whose a folder is an operator is asked with all that they need to find it out and to answer.
+func TestAnOperatorIsAskedWhoseAFolderIs(t *testing.T) {
+	const one, two, three = "abcdefghijklmnop", "bcdefghijklmnopq", "cdefghijklmnopqr"
+	kept := []homes.Part{{ID: one, Kept: "/l/" + one}, {ID: two, Kept: "/l/" + two}, {ID: three, Kept: "/l/" + three}}
+	_, _, err := Settled(Command{Ours: []string{three}}, kept, store.Owners{Open: map[string]string{one: "it is removed, and something of it is still here"}}, nil)
+	const asks = `cyfr-hostd: nothing is listed, and nothing is to be deleted or put back yet. Programs keep files here of homes that may be another node's by now:
+  abcdefghijklmnop  /l/abcdefghijklmnop: it is removed, and something of it is still here
+  bcdefghijklmnopq  /l/bcdefghijklmnopq: hostd.db does not say whose it is
+Look for each id in ` + "`cyfr-hostd home list`" + ` on each of your other nodes, and type this command again with the answer:
+  --theirs ID  where another node lists the home, and not as standby, moving or removed: the folder stays as it is
+  --ours ID    for every other home: the folder is deleted, and the backup has what comes back
+A comma stands between two ids. If you have no other node, all of them are yours: --ours abcdefghijklmnop,bcdefghijklmnopq
+`
+	if err == nil {
+		t.Fatal("nobody is asked")
+	}
+	if is := Refusal(err); is.Err != asks || is.Out != "" || is.Exit != NotDone {
+		t.Errorf("it is asked by\n%s", is.Err)
 	}
 }

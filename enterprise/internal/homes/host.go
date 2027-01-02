@@ -416,11 +416,11 @@ func Folders(root string) (ids []string, err error) {
 	return ids, err
 }
 
-// onDisk are the homes that have a folder under the hosting root (Folders), and these of the
-// node's own beside them: there may be something of one whose folder was lost.
-func onDisk(root string, own []string) (rows []store.Home, err error) {
+// onDisk are the homes that have a folder under the hosting root (Folders), and these beside
+// them: there may be something of one whose folder was lost.
+func onDisk(root string, these []string) (rows []store.Home, err error) {
 	ids, err := Folders(root)
-	for _, id := range own {
+	for _, id := range these {
 		if !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
@@ -432,10 +432,10 @@ func onDisk(root string, own []string) (rows []store.Home, err error) {
 }
 
 // Quiets ends what an earlier node left running of each home that has a folder under the
-// hosting root, and of each of its own, as Clear does, with nothing of hostd.db. The caller
+// hosting root, and of each of these, as Clear does, with nothing of hostd.db. The caller
 // knows that no node serves them, nor comes to.
-func (h *Host) Quiets(ctx context.Context, root string, own []string) error {
-	all, err := onDisk(root, own)
+func (h *Host) Quiets(ctx context.Context, root string, these []string) error {
+	all, err := onDisk(root, these)
 	for _, row := range all {
 		err = errors.Join(err, h.clearGroups(ctx, row.ID, false))
 	}
@@ -446,9 +446,8 @@ func (h *Host) Quiets(ctx context.Context, root string, own []string) error {
 // alone. Whatever else is beside a home's two folders is there too, as the one for their sockets:
 // that is held against the users that the home has once another hostd.db is in the place of this one
 // (check). kept is where a home keeps something in the node's Locus, or empty where it does
-// not. That is the home's own where the home was ever open here, or is one of the node's own,
-// whatever became of its folder. Of one that this node only stands by for, or only runs the
-// programs of, it is for the other node to say.
+// not. It is asked of the node's own alone, whatever became of their folders: what there is
+// of any other home under the root says nothing of whose its programs are.
 func OnDisk(root string, own []string, kept func(store.Home) (string, error)) (parts []Part, err error) {
 	all, err := onDisk(root, own)
 	if err != nil {
@@ -472,7 +471,7 @@ func OnDisk(root string, own []string, kept func(store.Home) (string, error)) (p
 				part.Rest = append(part.Rest, path)
 			}
 		}
-		if slices.Contains(own, row.ID) || !(*Host)(nil).Lacks(row) {
+		if slices.Contains(own, row.ID) {
 			if part.Kept, err = kept(row); err != nil {
 				return nil, err
 			}

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -757,12 +758,13 @@ func TestOfManyThatOpenANewFileEachHasItOrIsToldThatAnotherDoes(t *testing.T) {
 	}
 }
 
-// Whose a home is that has no folder any more is for its row to say, and only where the home
-// is surely here: what is on its way, or removed, may be another node's by now.
-func TestAHomeIsTheNodesOwnByItsRow(t *testing.T) {
+// Whose a home is the file alone says, and of a home that may have become another node's without
+// a step of this one it says that. One that is not the file that was left here says nothing.
+func TestWhoseAHomeIsByTheFile(t *testing.T) {
+	const here, there = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"
 	path := filepath.Join(t.TempDir(), "hostd.db")
 	s := open(t, path)
-	states := []State{Closed, Waking, Open, Draining, Barred, Moving, Removed, Standby, Moving}
+	states := []State{Closed, Waking, Open, Draining, Barred, Moving, Removed, Standby, Moving, Closed, Standby}
 	for n := range states {
 		must(t, s.Add(home(n+1)))
 	}
@@ -772,31 +774,47 @@ func TestAHomeIsTheNodesOwnByItsRow(t *testing.T) {
 	for n, state := range states {
 		does(t, db, fmt.Sprintf("UPDATE homes SET state = '%s' WHERE id = '%s'", state, home(n+1).ID))
 	}
-	// The one that this node stands by for is the other node's, and so is the last one, which
-	// is still to come here.
-	does(t, db, "INSERT INTO standbys (id, home_id, host, primary_node, standby_node, state, started_at) VALUES ('by', '"+home(8).ID+"', 'eight.example', 'other', 'this', 'standing', 1)",
-		"INSERT INTO transfers (id, home_id, host, from_node, to_node, state, started_at) VALUES ('to', '"+home(9).ID+"', 'nine.example', 'other', 'this', 'preparing', 1)")
+	stands := "INSERT INTO standbys (id, home_id, host, primary_node, standby_node, state, pinned_version, started_at) VALUES ('%d', '%s', 'a.example', '%s', '%s', '%s', '%s', 1)"
+	placed := "INSERT INTO credentials VALUES ('%s', '%s', '%s', 0, 1, 1, 0, 0)"
+	does(t, db,
+		fmt.Sprintf(stands, 8, home(8).ID, there, here, "standing", ""),
+		fmt.Sprintf("INSERT INTO transfers (id, home_id, host, from_node, to_node, state, started_at) VALUES ('to', '%s', 'a.example', '%s', '%s', 'preparing', 1)", home(9).ID, there, here),
+		fmt.Sprintf(stands, 10, home(10).ID, here, there, "named", ""),
+		fmt.Sprintf(stands, 11, home(11).ID, there, here, "taking", "1"),
+		// By the word of another node here, by this one's there, and of one that is this node's own by now.
+		fmt.Sprintf(placed, home(20).ID, here, there), fmt.Sprintf(placed, home(21).ID, there, here), fmt.Sprintf(placed, home(1).ID, here, there))
 	must(t, db.Close())
 
 	before := folder(t, path)
-	own, left, err := Own(path)
+	is, err := OwnersIn(path, here)
 	must(t, err)
-	if want := []string{home(1).ID, home(2).ID, home(3).ID, home(4).ID, home(5).ID}; !slices.Equal(own, want) {
-		t.Errorf("its own are %q, and not %q", own, want)
+	if want := []string{home(1).ID, home(2).ID, home(3).ID, home(4).ID}; !slices.Equal(is.Ours, want) {
+		t.Errorf("this node's own are %q, and not %q", is.Ours, want)
 	}
-	if want := []string{home(6).ID, home(7).ID}; !slices.Equal(left, want) {
-		t.Errorf("on their way or removed are %q, and not %q", left, want)
+	if want := []string{home(8).ID, home(9).ID, home(20).ID}; !slices.Equal(is.Theirs, want) {
+		t.Errorf("another node's are %q, and not %q", is.Theirs, want)
+	}
+	if want := []string{home(5).ID, home(6).ID, home(7).ID, home(10).ID, home(11).ID}; !slices.Equal(slices.Sorted(maps.Keys(is.Open)), want) {
+		t.Errorf("not known are %q, and not %q", is.Open, want)
 	}
 	if after := folder(t, path); !reflect.DeepEqual(after, before) {
 		t.Errorf("the file was touched: %v, and not %v", after, before)
 	}
 
-	// A file that does not say is no file that says there is none.
-	damaged := filepath.Join(t.TempDir(), "hostd.db")
-	writes(t, damaged, strings.Repeat("no database ", 400))
-	for what, at := range map[string]string{"gone": filepath.Join(t.TempDir(), "hostd.db"), "damaged": damaged} {
-		if own, left, err := Own(at); err == nil {
-			t.Errorf("a file that is %s says %q and %q", what, own, left)
+	says := func(what string, want error) {
+		t.Helper()
+		if is, err := OwnersIn(path, here); err == nil || want != nil && !errors.Is(err, want) || !reflect.DeepEqual(is, Owners{}) {
+			t.Errorf("one that %s says %+v, %v", what, is, err)
 		}
 	}
+	// As a backup does that is put back, and the next one that opens it has not yet seen.
+	backup, err := os.ReadFile(path)
+	must(t, err)
+	must(t, open(t, path).Close())
+	must(t, os.WriteFile(path, backup, 0o600))
+	says("was put back", ErrBefore)
+	writes(t, path, strings.Repeat("no database ", 400))
+	says("is damaged", nil)
+	must(t, os.Remove(path))
+	says("is gone", fs.ErrNotExist)
 }

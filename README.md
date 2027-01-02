@@ -705,13 +705,28 @@ To restore, on the same machine or on a new one that has the same `--root`. This
 
 ```bash
 root=/var/lib/cyfr-hostd    # or your own --root
+whose=()    # your answer, if the steps stop and ask whose a folder is
+stays=
 (
 set -euo pipefail
 cd /backup
 cyfr-hostd node stop --root "$root"
-cyfr-hostd node parts --root "$root" --on-disk --null | xargs -0 rm -rf --    # what is here now
-tar -cS --numeric-owner -- * | tar -x -p --numeric-owner -C /
+stays=$(cyfr-hostd node parts --root "$root" --on-disk --stays "${whose[@]}")    # of CYFRs on other machines
+cyfr-hostd node parts --root "$root" --on-disk --null "${whose[@]}" | xargs -0 rm -rf --    # what is here now
+tar -cS --numeric-owner --anchored --no-wildcards -X <(sed 's|^/||' <<<"$stays") -- * | tar -x -p --numeric-owner -C /
 )
+```
+
+**If the steps stop and ask whose a folder is,** nothing has been deleted or put back yet. Programs of a CYFR on another machine can keep files on this one. If `hostd.db` is damaged or gone, or is from a backup itself, nothing here says whose such files are, and `cyfr-hostd` names each folder with the id of its CYFR. Look for that id in `cyfr-hostd home list` on your other machines:
+
+- **Another machine lists it,** and not as `standby`, `moving` or `removed`: it belongs to that machine. Its folder stays as it is, and the backup is not put over it.
+- **No other machine lists it,** or you have no other: it belongs to this one. Its folder is deleted, and what the backup has of it comes back.
+
+If one of your machines does not answer, wait until it does: the CYFR may be on it. Then write the answer into `whose`, for example `whose=(--ours abcdefghijklmnop,bcdefghijklmnopq --theirs cdefghijklmnopqr)`, and run the steps again.
+
+Go on only when the steps have ended without an error:
+
+```bash
 cyfr-hostd serve --root "$root" ...    # the rest as before
 cyfr-hostd node list --root "$root"    # the other machines, if there are any
 cyfr-hostd node unbar --root "$root"

@@ -91,6 +91,15 @@ func Load(root string) (*Key, error) {
 	return key, nil
 }
 
+// IDAt is the id of the node whose hosting root is root, by its key. It makes none.
+func IDAt(root string) (string, error) {
+	key, err := read(filepath.Join(root, file))
+	if err != nil {
+		return "", err
+	}
+	return key.ID(), nil
+}
+
 func read(path string) (_ *Key, err error) {
 	// It is no link to another file, and nobody is waited for who would write
 	// to a pipe in its place.

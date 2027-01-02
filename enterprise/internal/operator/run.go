@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -134,7 +135,11 @@ type Answer struct {
 
 // Refusal is the answer to a command that is not done, and why.
 func Refusal(why error) Answer {
-	return Answer{Err: "cyfr-hostd: " + strings.ReplaceAll(why.Error(), "\n", "; ") + "\n", Exit: NotDone}
+	said := why.Error()
+	if !errors.As(why, new(unsettled)) {
+		said = strings.ReplaceAll(said, "\n", "; ") // Several errors, each on a line.
+	}
+	return Answer{Err: "cyfr-hostd: " + said + "\n", Exit: NotDone}
 }
 
 // Misuse is the answer to what is no command: why, and how the command it
@@ -665,15 +670,105 @@ type part struct {
 func (c Command) Unopened() bool { return c.Do == "node stop" || c.OnDisk }
 
 // Idle is the answer to a command that is Unopened, once no cyfr-hostd serves: all is what is
-// on the disk of homes, and beside what is there beside hostd.db.
-func Idle(c Command, database string, beside []string, all []homes.Part) Answer {
+// on the disk of homes, beside what is there beside hostd.db, and stays what is another node's.
+func Idle(c Command, database string, beside []string, all, stays []homes.Part) Answer {
 	if err := c.check(); err != nil {
 		return Refusal(err)
 	}
 	if c.Do == "node stop" {
 		return Answer{Out: "nothing to stop: no cyfr-hostd serves these homes\n"}
 	}
-	return parts(all, database, beside, c)
+	if c.Stays {
+		return staying(stays, c)
+	}
+	answer := parts(all, database, beside, c)
+	for _, one := range stays {
+		answer.Err += "cyfr-hostd: " + one.Kept + " stays, and is not in the list: another node has that home. Put no backup over it: --stays prints each folder that stays.\n"
+	}
+	return answer
+}
+
+// unsettled is what asks an operator whose homes are, in lines of its own.
+type unsettled string
+
+func (u unsettled) Error() string { return string(u) }
+
+// Settled is which of the folders that programs keep something in are of this node's own
+// homes, and go before a backup is put back, and which stay. Whose a home is hostd.db says,
+// says being what it has written down and unsaid why it says nothing, or where it does not
+// the operator does by the command. Where neither does it is an error that asks: whoever
+// goes on without an answer deletes what is another's, or keeps what was made since the backup.
+func Settled(c Command, kept []homes.Part, says store.Owners, unsaid error) (ours []string, stays []homes.Part, err error) {
+	ours = slices.Clone(says.Ours)
+	var open []string
+	var asks strings.Builder
+	for _, one := range kept {
+		isOurs, isTheirs := slices.Contains(says.Ours, one.ID), slices.Contains(says.Theirs, one.ID)
+		saidOurs, saidTheirs := slices.Contains(c.Ours, one.ID), slices.Contains(c.Theirs, one.ID)
+		switch {
+		case isOurs && saidTheirs:
+			return nil, nil, fmt.Errorf("the home %s is this node's own by hostd.db: type the command again without it after --theirs", one.ID)
+		case isTheirs && saidOurs:
+			return nil, nil, fmt.Errorf("the home %s is another node's by hostd.db: type the command again without it after --ours", one.ID)
+		case isOurs:
+		case isTheirs || saidTheirs:
+			stays = append(stays, one)
+		case saidOurs:
+			ours = append(ours, one.ID)
+		default:
+			why := says.Open[one.ID]
+			if unsaid == nil && why == "" {
+				why = "hostd.db does not say whose it is"
+			}
+			open = append(open, one.ID)
+			fmt.Fprintf(&asks, "\n  %s  %s", one.ID, one.Kept)
+			if why != "" {
+				asks.WriteString(": " + why)
+			}
+		}
+	}
+	if len(open) == 0 {
+		return ours, stays, nil
+	}
+	because := ""
+	switch {
+	case errors.Is(unsaid, fs.ErrNotExist):
+		because = ", and hostd.db is gone"
+	case errors.Is(unsaid, store.ErrBefore):
+		because = ". " + unsaid.Error() + ", so it says only what was so before"
+	case unsaid != nil:
+		because = ", and hostd.db does not say it: " + unsaid.Error()
+	}
+	return nil, nil, unsettled(fmt.Sprintf(`nothing is listed, and nothing is to be deleted or put back yet. Programs keep files here of homes that may be another node's by now%s:%s
+Look for each id in `+"`cyfr-hostd home list`"+` on each of your other nodes, and type this command again with the answer:
+  --theirs ID  where another node lists the home, and not as standby, moving or removed: the folder stays as it is
+  --ours ID    for every other home: the folder is deleted, and the backup has what comes back
+A comma stands between two ids. If you have no other node, all of them are yours: --ours %s`, because, asks.String(), strings.Join(open, ",")))
+}
+
+// staying is the folders that stay, each on a line where nothing else was asked for.
+func staying(stays []homes.Part, c Command) Answer {
+	paths := make([]string, 0, len(stays))
+	for _, one := range stays {
+		paths = append(paths, one.Kept)
+	}
+	if c.JSON {
+		return printed(struct {
+			Stays []string `json:"stays"`
+		}{paths}, nil, true)
+	}
+	ends := "\n"
+	if c.Null {
+		ends = "\x00"
+	}
+	var out strings.Builder
+	for _, path := range paths {
+		if strings.Contains(path, ends) {
+			return Refusal(fmt.Errorf("%q is no line: type --null too", path))
+		}
+		out.WriteString(path + ends)
+	}
+	return Answer{Out: out.String()}
 }
 
 func parts(all []homes.Part, database string, beside []string, c Command) Answer {
