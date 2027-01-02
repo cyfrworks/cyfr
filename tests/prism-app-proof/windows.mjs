@@ -97,7 +97,7 @@ const WINDOWS = {
     // screen on arm64, and past their browser's.
     await run("taskkill", ["/f", "/im", "WWAHost.exe"], { check: false });
     console.log(`-- ${new Date().toISOString().slice(11, 23)} there: ${(await text(run("tasklist", ["/nh"]))).split(/\r?\n/).filter((it) => /onedrive/i.test(it)).join("; ")}`);
-    if (process.env.OFF) {
+    if (process.env.WITHOUT) {
       await rules("HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive", "DisableFileSyncNGSC");
       for (const its of ["OneDriveSetup.exe", "OneDrive.exe"]) await run("taskkill", ["/f", "/im", its], { check: false });
     }
