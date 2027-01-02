@@ -241,7 +241,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     const isElsewhere = (sessions ?? []).some(({ here, device }) => here !== true && !comesBack(device));
     const all = "Everywhere else";
     return [
-      ...part("Where you are signed in", rows, "Nowhere.", [!sessions && "Your sign-ins"]),
+      ...part("Where you’re signed in", rows, "Nowhere.", [!sessions && "Your sign-ins"]),
       ...(!isElsewhere ? [] : [row("others", all, " you are signed in", [["Sign out everywhere else", "session.revoke_others", {}, "takes"]]).made(all)]),
       ...(rows.length < MOST_SIGN_INS ? [] : [el("p", {}, "There may be older sign-ins than these. Sign out the ones you don’t need, then open this page again.")]),
     ];

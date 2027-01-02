@@ -56,7 +56,7 @@ Var Nth
     nsis_tauri_utils::SemverCompare "${VERSION}" $1
     Pop $0
     ${If} $0 = -1
-      !insertmacro Leaves "${PRODUCTNAME} $1 is installed, and is newer than ${VERSION}. Nothing was changed."
+      !insertmacro Leaves "A newer version of ${PRODUCTNAME} ($1) is already installed. Nothing was changed."
     ${EndIf}
   !endif
 !macroend

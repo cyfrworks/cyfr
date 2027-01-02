@@ -12,7 +12,13 @@
 // is a directory write's answer that is neither its success nor its refusal (an unreadable 200,
 // a page a proxy drew). The page that sent a write then sends the same
 // bytes again, and the directory's `exists` is success; a registry claim
-// is reconciled by reading its handle.
+// is reconciled by reading its handle. Where a server did answer, with a 5xx,
+// the connection is fine, and the page says so (`isAnswered`).
+//
+// One such answer is a refusal all the same, of a write that did not land: the
+// directory's `capacity`. An account has so many changes in a day that a passkey
+// signs (`writes`), which is a wait as any other, if mostly of hours, or the
+// directory is full.
 //
 // A server that has been asked too often says for how long to stop
 // (`Retry-After`), and its refusal `rate_limited` carries that as `wait`, in
@@ -29,8 +35,10 @@ const MAX_PAGES = 64
 export const ANSWER_MS = 15 * 1000
 
 export class Unreachable extends Error {
-  constructor() {
+  /** `isAnswered` where a server said that it cannot, `said` being what it said, if that reads, and `wait` for how long. */
+  constructor({isAnswered = false, said = null, wait} = {}) {
     super("unreachable")
+    Object.assign(this, {isAnswered, said, wait})
   }
 }
 
@@ -64,7 +72,6 @@ async function call(fetchFn, url, {method = "GET", body} = {}) {
   } finally {
     clearTimeout(timer)
   }
-  if (response.status >= 500) throw new Unreachable()
   let json
   try {
     json = JSON.parse(text)
@@ -73,6 +80,7 @@ async function call(fetchFn, url, {method = "GET", body} = {}) {
   }
   const said = response.headers.get("retry-after") ?? ""
   const wait = /^[1-9][0-9]*$/.test(said) && Number(said) * 1000 <= LIFETIME_MS ? Number(said) : undefined
+  if (response.status >= 500) throw new Unreachable({isAnswered: true, said: json, wait})
   return {status: response.status, text, json, wait}
 }
 
@@ -122,7 +130,10 @@ export function directory(url, fetchFn) {
   const base = `${url}/directory/v1`
 
   async function write(path, entry) {
-    const {status, json, wait} = await call(fetchFn, `${base}${path}`, {method: "POST", body: jcs(entry)})
+    const {status, json, wait} = await call(fetchFn, `${base}${path}`, {method: "POST", body: jcs(entry)}).catch((error) => {
+      if (error.said?.error !== "capacity") throw error
+      return error.said.exhausted === "writes" ? refused("rate_limited", error.wait ?? Infinity) : refuse("full")
+    })
     if (status === 200 && isObject(json) && ["created", "exists", "accepted"].includes(json.result)) return json
     // The directory refuses with a 4xx whose body names the refusal
     // (directory_wire.json); any other answer says nothing of whether the

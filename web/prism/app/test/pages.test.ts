@@ -542,7 +542,7 @@ test("where its person is signed in says until when of a browser alone, and the 
   const { ground: on } = await ground({ "session.list": { listed: { more: false, sessions, devices: [] } } });
   const parts = (await shown(settings(on, "devices"))).classed("part");
   const called = (title: string) => parts.find((part) => part.tagged("h2")[0]?.textContent === title) as Page;
-  assert.deepEqual(called("Where you are signed in").classed("row").map(({ textContent }) => textContent), [`By the private linkHereSigned in ${when(1)}`, `https://home.exampleSigned in ${when(1)} · Expires ${when(60_000)}`]);
+  assert.deepEqual(called("Where you’re signed in").classed("row").map(({ textContent }) => textContent), [`By the private linkHereSigned in ${when(1)}`, `https://home.exampleSigned in ${when(1)} · Expires ${when(60_000)}`]);
   assert.equal(called("Your devices").classed("empty")[0]?.textContent, "No computer with the CYFR app yet. To add one, open Security in the CYFR bar.");
 });
 
@@ -601,7 +601,7 @@ test("the sessions say how a browser is signed out, how its passkey is taken fro
   assert.match(readFileSync(new URL("../../../../crates/sanctum/src/people.rs", import.meta.url), "utf8"), /SESSION_MS: u64 = 14 \* 24 \* 60 \* 60 \* 1_000;/);
   assert.match(readFileSync(new URL("../../../account/src/devices.html", import.meta.url), "utf8"), /<h1>Your devices<\/h1>/);
   const { ground: on } = await ground();
-  const sessions = (await shown(settings(on, "devices"))).classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Where you are signed in") as Page;
+  const sessions = (await shown(settings(on, "devices"))).classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Where you’re signed in") as Page;
   assert.equal(sessions.classed("quiet")[0]?.textContent, "To sign a browser out, open Security in the CYFR bar. Its passkey can still sign in again. Removing the passkey at cyfr.run, under Your devices, stops that, usually within five minutes, and signs out every browser and device it let in. Left alone, a browser stays signed in for 14 days.");
 });
 
@@ -1281,9 +1281,9 @@ test("an administrator reads on the page of this CYFR which ways lead to it, and
     return [...part.classed("row").map((row) => row.textContent), ...part.tagged("p").map((said) => said.textContent)];
   };
   const changed = "To change this, run cyfr access on the computer CYFR runs on.";
-  assert.deepEqual(await reached({ app: true, browser: "https://cyfr.example" }), ["The CYFR app, by a private linkOnOnly members and people who were invited get through.", "A browser, at cyfr.exampleOnAnyone can open the page. Only members can sign in.", changed]);
-  assert.deepEqual(await reached({ app: true, network: "https://cyfr.tail.ts.net" }), ["The CYFR app, by a private linkOnOnly members and people who were invited get through.", "A browser, at cyfr.tail.ts.netOnOnly people in this CYFR’s Tailscale network can open the page.", changed]);
-  assert.deepEqual(await reached({ app: false }), ["The CYFR app, by a private linkOff", "A browser on another deviceOff", changed]);
+  assert.deepEqual(await reached({ app: true, browser: "https://cyfr.example" }), ["The CYFR app, by a private linkTurned onOpen to members and people who were invited.", "A browser, at cyfr.exampleTurned onOpen to anyone. Only members can sign in.", changed]);
+  assert.deepEqual(await reached({ app: true, network: "https://cyfr.tail.ts.net" }), ["The CYFR app, by a private linkTurned onOpen to members and people who were invited.", "A browser, at cyfr.tail.ts.netTurned onOpen to people in this CYFR’s Tailscale network.", changed]);
+  assert.deepEqual(await reached({ app: false }), ["The CYFR app, by a private linkTurned off", "A browser on another deviceTurned off", changed]);
   assert.deepEqual(await reached(undefined), ["Try again in a moment.", changed]);
   // Nothing on it changes a way: it has no key.
   const { ground: on } = await ground();
@@ -3254,10 +3254,11 @@ test("one whose sign-in nobody can confirm is ready on every page once their Aqu
   aqua.view.end?.();
   const { made, view } = await standing([antigravity], stood({ is: "available", account: { is: "unknown" } }), { "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, release: { revision: 1 }, brain: { program: { name: "antigravity" } } } } }, ...more });
   await turnsOf();
-  assert.deepEqual(standsIn(made, "Antigravity"), ["Ready", undefined, ""]);
+  const signs = () => rowOf(made, "Antigravity").classed("row-below")[0]?.tagged("button").map(({ textContent }) => textContent).find((says) => says.startsWith("Sign in"));
+  assert.deepEqual([standsIn(made, "Antigravity"), signs()], [["Ready", undefined, ""], "Sign in again"]);
   made.button("Open terminal").click();
   await turnsOf();
-  assert.deepEqual(standsIn(made, "Antigravity"), ["Sign-in unconfirmed", "Ask Aqua", ""]);
+  assert.deepEqual([standsIn(made, "Antigravity"), signs()], [["Sign-in unconfirmed", "Ask Aqua", ""], "Sign in"]);
   // Their Aqua answers again once it is closed, and they come back to the page.
   made.button("Close this terminal").click();
   await turnsOf();
@@ -3320,7 +3321,7 @@ test("two programs that their maker calls alike are told apart by the names they
 
 test("where nothing runs programs the page says so once, at its top, and not in each row", async () => {
   const nowhere = refusal("locus_unavailable", "Nothing can run just now.", "unavailable");
-  for (const [administrator, tells] of [[true, "run cyfr status on its server"], [false, "tell an administrator"]] as const) {
+  for (const [administrator, tells] of [[true, "run cyfr status on the computer CYFR runs on"], [false, "tell an administrator"]] as const) {
     const { made, kernel, view } = await standing([knownOne(), knownOne({ program: "openai-codex", command: "cyfr-codex codex" })], nowhere, {}, administrator);
     const said = () => made.classed("handed").map(({ textContent }) => textContent).filter(Boolean);
     assert.deepEqual(said(), [`This CYFR can’t run programs right now. Try again in a few minutes. If that doesn’t help, ${tells}.`]);
@@ -3601,6 +3602,20 @@ test("an update that finds nothing newer says so in the program's row, and its w
   row.tagged("button").find(({ textContent }) => textContent === "Sign in")?.click();
   await turnsOf();
   assert.deepEqual(stepsIn(made).map((step) => step?.[2]), ["", ""]);
+  view.end?.();
+});
+
+test("a program’s row offers to sign in again only where somebody is signed in to it, and counts its sessions", async () => {
+  const open = (count: number) => Array.from({ length: count }, (_, at) => ({ session: `s${at}`, way: "terminal", state: "open", opened_at: at + 1 }));
+  for (const [account, signs] of [["signed_in", "Sign in again"], ["signed_out", "Sign in"], ["key", "Sign in"], ["unknown", "Sign in"], ["not_needed", "Sign in"]]) {
+    const { made, view } = await standing([knownOne({ sessions: open(1) })], stood({ is: "available", account: { is: account } }));
+    assert.deepEqual(rowOf(made, "Claude Code").classed("row-below")[0]?.tagged("button").map(({ textContent }) => textContent).filter((says) => says.startsWith("Sign in")), [signs], account);
+    assert.match(rowOf(made, "Claude Code").textContent, /1 session open/);
+    view.end?.();
+  }
+  const { made, view } = await standing([knownOne({ sessions: open(2) })], stood({ is: "missing" }));
+  assert.match(rowOf(made, "Claude Code").textContent, /2 sessions open/);
+  assert.equal(rowOf(made, "Claude Code").tagged("button").some(({ textContent }) => textContent === "Sign in again"), false);
   view.end?.();
 });
 

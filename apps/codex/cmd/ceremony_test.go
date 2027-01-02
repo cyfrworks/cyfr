@@ -83,7 +83,7 @@ func TestAnUpdateStopsNothingItCouldNotFinish(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.answer("schema.out", "CYFR_SCHEMA="+schemaOther+"\nCYFR_RELEASE=0.8.0\n")
 		out, err := s.run(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "Release 0.9.0 cannot use the database of your CYFR, so nothing was stopped or changed") {
+		if err == nil || !strings.Contains(err.Error(), "Release 0.9.0 cannot use your CYFR's database, so nothing was stopped or changed") {
 			t.Fatalf("cyfr update answered %v\n%s", err, out)
 		}
 		s.nothingStopped()

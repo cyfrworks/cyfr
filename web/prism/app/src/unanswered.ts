@@ -44,7 +44,7 @@ const UNANSWERED: Record<Unanswered, Told> = {
   program_missing: { says: "There is no program with the chosen name that it can use. Add that program, or choose another.", way: PROGRAMS },
   program_not_ready: { says: "The program it uses isn’t installed, doesn’t start, or is too old. Install or update it, or choose a model or another program until then.", way: PROGRAMS },
   program_installing: { says: (_who, program) => `Your message is in the thread. ${named(program)} is being installed or updated. Write again once that’s done.`, way: PROGRAMS },
-  program_signed_out: { says: "The program it uses isn’t signed in. Sign in to it under Programs, or choose a model or another program.", way: PROGRAMS },
+  program_signed_out: { says: "The program it uses isn’t signed in. Sign in to it under Settings → Programs, or choose a model or another program.", way: PROGRAMS },
   program_denied: { says: "The program it uses asked for something that can’t be allowed while it answers, and stopped. Ask another way, or choose a model or another program.", way: THE_CREW },
   folder_full: { says: "The folder of the program it uses is full. Give it more room under Programs, then ask again.", way: PROGRAMS },
   program_failed: { says: "The program it uses couldn’t continue. Ask again. If that doesn’t help, check it under Programs.", way: PROGRAMS },

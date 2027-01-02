@@ -1135,7 +1135,7 @@ func TestUninstallNamesTheFolderALinkLeadsTo(t *testing.T) {
 				if err := os.Symlink(folder, given); err != nil {
 					t.Fatal(err)
 				}
-				words += ", and " + given + ", the link to that folder"
+				words = "every file in " + folder + " (including CYFR's data) and the link " + given
 				paths = "'" + given + "' " + paths
 			}
 			namedFolder(t, given)

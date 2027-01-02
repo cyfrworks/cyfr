@@ -269,7 +269,7 @@ const nginxSiteFile = "nginx-site.conf"
 // line, by which cyfr knows what it wrote itself, and a note to whoever opens it.
 const (
 	siteDigest = "# CYFR's site for nginx, as cyfr wrote it: sha256:"
-	siteNote   = "# Copy it into nginx's own folder. In the copy, put the paths of your own\n# certificate and its key on the two ssl_certificate lines: nginx loads none of\n# its sites while one names a file that is not there. Check with 'nginx -t', then\n# reload nginx.\n#\n# cyfr updates this file when CYFR's address changes, unless you changed it here:\n# then it stays as you left it.\n\n"
+	siteNote   = "# Copy it into nginx's configuration folder and replace the two ssl_certificate\n# paths in the copy with your certificate and key: nginx will not start or\n# reload if any site points to a missing file. Check with 'nginx -t', then\n# reload nginx.\n#\n# cyfr updates this file when CYFR's address changes, unless you changed it here:\n# then it stays as you left it.\n\n"
 )
 
 // siteFile is the file nginxSiteFile with site.
@@ -315,7 +315,7 @@ server {
 
 // siteNext is what a person does with nginx's site in CYFR's folder, from which
 // they copy it.
-const siteNext = "copy it into nginx's own folder, put the paths of your own certificate and its key on the two ssl_certificate lines of the copy, check with `nginx -t`, then reload nginx."
+const siteNext = "copy it into nginx's configuration folder and replace the two ssl_certificate paths in the copy with your certificate and key, check with `nginx -t`, then reload nginx."
 
 // proxyNext is what is left to do before the browser address of the CYFR at the
 // proxy head h opens, for the end of its first start: the site was said before the
@@ -382,7 +382,7 @@ func settleSite(out io.Writer, h access.Head, asked bool) {
 	}
 	fmt.Fprintf(out, "\nYour proxy must serve %s and forward to %s.\n", h.PublicURL, h.Publish)
 	fmt.Fprintln(out, "It must pass on Host, X-Forwarded-For, X-Forwarded-Proto and the WebSocket upgrade. Without the Host that the browser asked for, or without X-Forwarded-Proto, CYFR refuses everyone who comes through it. README.md has the lines for HAProxy, under \"Your own proxy\".")
-	fmt.Fprintf(out, "\nIf your proxy is nginx, this site serves CYFR, with the paths of your own certificate on the two ssl_certificate lines:\n\n%s\n", site)
+	fmt.Fprintf(out, "\nIf your proxy is nginx, use this site for CYFR and put the paths to your certificate and key on the two ssl_certificate lines:\n\n%s\n", site)
 	path := sitePath()
 	next := held
 	next.data = []byte(siteFile(site))
@@ -398,7 +398,7 @@ func settleSite(out io.Writer, h access.Head, asked bool) {
 		_, err = next.replace(held)
 	}
 	if !isThere(err) {
-		fmt.Fprintf(out, "It could not be written to %s (%v), so take it from above. cyfr does not change nginx: %s\n", path, err, siteNext)
+		fmt.Fprintf(out, "Could not write %s (%v). Save the config above in nginx's configuration folder, replace the two ssl_certificate paths with your certificate and key, check with `nginx -t`, then reload nginx.\n", path, err)
 		return
 	}
 	fmt.Fprintf(out, "It is in %s too. cyfr does not change nginx: %s\n", path, siteNext)

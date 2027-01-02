@@ -218,14 +218,14 @@ func TestAWayThatFailsIsAskedAgain(t *testing.T) {
 // does with no browser, its link on unless somebody turned it off. Only the first is
 // one. Anything else that ends the command there ends it, and starts nothing.
 func TestCtrlCAtTheApprovalLeavesTailscaleOut(t *testing.T) {
-	const waits = "Waiting for the approval. Ctrl-C leaves Tailscale out: CYFR then starts without it, and `cyfr access` adds it any time later.\n"
+	const waits = "Waiting for approval. Press Ctrl-C to start CYFR without Tailscale; you can add it later with `cyfr access`.\n"
 	for name, c := range map[string]struct {
 		off, joined, ends bool
 		link, said        string
 	}{
 		"left out":                    {link: access.LinkOn},
 		"left out, the link off":      {off: true, link: access.LinkOff, said: linkIsOff},
-		"left out as it was approved": {joined: true, link: access.LinkOn, said: "This machine had joined your tailnet as cyfr.tail1234.ts.net just before.\n"},
+		"left out as it was approved": {joined: true, link: access.LinkOn, said: "This machine already joined your tailnet as cyfr.tail1234.ts.net before you cancelled.\n"},
 		"the command ended":           {ends: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -271,7 +271,7 @@ func TestCtrlCAtTheApprovalLeavesTailscaleOut(t *testing.T) {
 			if link, _ := projectEnv(t).value("CYFR_LINK"); err != nil || s.engine.starts != 1 || accessOf(t) != access.BrowserNone || link != c.link || (s.engine.cancels == 0) != c.joined {
 				t.Errorf("cyfr up answered %v, started %d times at %s with the link %q, and cancelled %d joins:\n%s", err, s.engine.starts, accessOf(t), link, s.engine.cancels, out)
 			}
-			if !strings.Contains(out, c.said) || !strings.Contains(out, "\nTailscale is left out, and CYFR starts without it. `cyfr access` adds it any time later.\n") || strings.Count(out, waysAsked) != 1 {
+			if !strings.Contains(out, c.said) || !strings.Contains(out, "\nStarting CYFR without Tailscale. Run `cyfr access` later to add it.\n") || strings.Count(out, waysAsked) != 1 {
 				t.Errorf("it said\n%s", out)
 			}
 		})
@@ -738,7 +738,7 @@ func TestTheSiteSaysWhereTheCertificateGoes(t *testing.T) {
 				return
 			}
 			top, rest, _ := strings.Cut(read(t, nginxSiteFile), "map ")
-			if !strings.Contains(top, "put the paths of your own") || !strings.Contains(top, "'nginx -t'") || !strings.Contains(rest, lines) {
+			if !strings.Contains(top, "replace the two ssl_certificate") || !strings.Contains(top, "'nginx -t'") || !strings.Contains(rest, lines) {
 				t.Errorf("the file is\n%s", read(t, nginxSiteFile))
 			}
 			want := "\n  Open in a browser:     https://cyfr.example.com:8443/\n\nYour proxy still has to serve https://cyfr.example.com:8443 and forward to " + access.DefaultPublish + ". For nginx, the site is in " + filepath.Join(s.project, nginxSiteFile) + ": " + siteNext + "\n"

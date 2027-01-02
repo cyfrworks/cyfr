@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 0f925afbe5b4dc14
+// Built from web/account/src by web/account/build.mjs: b51feb155a4318fd
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "0f925afbe5b4dc14";
+  var BUILD = "b51feb155a4318fd";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -722,6 +722,12 @@
       } catch (_error) {
       }
     };
+    const drop = () => {
+      try {
+        storage2.removeItem(KEY);
+      } catch (_error) {
+      }
+    };
     return {
       /** The account `identifier` was signed in to with its passkey `key`. */
       keep(account) {
@@ -735,8 +741,11 @@
         const held = read2();
         return held.identifier === identifier2 && held.asked === at;
       },
-      /** The next page to ask is to ask for `key` of the account `identifier`, in place of whoever was here. */
-      expects: (account) => writes(account, { expected: true }),
+      /** The next page to ask is to ask for `key` of the account `identifier`, in place of whoever was here: but for one of that account that was used here. */
+      expects(account) {
+        const { identifier: identifier2, expected } = read2();
+        if (identifier2 !== account.identifier || expected) writes(account, { expected: true });
+      },
       /** `{identifier, key: {credential_id}}`, or null. One that is only expected is answered once. */
       account() {
         try {
@@ -747,11 +756,21 @@
           return null;
         }
       },
-      drop() {
-        try {
-          storage2.removeItem(KEY);
-        } catch (_error) {
-        }
+      /** The account `identifier` lists `keys` by now, and `added` is the one of them that was added here, or null: where nobody is remembered any more that is the one to ask for. */
+      follows(identifier2, keys2, added) {
+        const { identifier: whose, key } = read2();
+        const isListed = key?.credential_id !== void 0 && keys2.some(({ credential_id }) => credential_id === key.credential_id);
+        if (whose === identifier2 && !isListed) drop();
+        if (added && read2().identifier === void 0) writes({ identifier: identifier2, key: added });
+      },
+      /** The passkey `key` of the account `identifier` is asked for no more. Whatever else is here by now stays. */
+      forget({ identifier: identifier2, key }) {
+        const held = read2();
+        if (held.identifier === identifier2 && held.key?.credential_id === key.credential_id) drop();
+      },
+      /** Whoever is here now is of the account `identifier`: what is remembered of another goes. */
+      leaves(identifier2) {
+        if (read2().identifier !== identifier2) drop();
       }
     };
   }
@@ -975,8 +994,10 @@
   var MAX_PAGES = 64;
   var ANSWER_MS = 15 * 1e3;
   var Unreachable = class extends Error {
-    constructor() {
+    /** `isAnswered` where a server said that it cannot, `said` being what it said, if that reads, and `wait` for how long. */
+    constructor({ isAnswered = false, said = null, wait } = {}) {
       super("unreachable");
+      Object.assign(this, { isAnswered, said, wait });
     }
   };
   async function call(fetchFn, url, { method = "GET", body } = {}) {
@@ -1009,7 +1030,6 @@
     } finally {
       clearTimeout(timer);
     }
-    if (response.status >= 500) throw new Unreachable();
     let json;
     try {
       json = JSON.parse(text);
@@ -1018,6 +1038,7 @@
     }
     const said = response.headers.get("retry-after") ?? "";
     const wait = /^[1-9][0-9]*$/.test(said) && Number(said) * 1e3 <= LIFETIME_MS2 ? Number(said) : void 0;
+    if (response.status >= 500) throw new Unreachable({ isAnswered: true, said: json, wait });
     return { status: response.status, text, json, wait };
   }
   var refused = (reason, wait, detail = {}) => refuse(reason, reason === "rate_limited" ? { ...detail, wait } : detail);
@@ -1039,7 +1060,10 @@
   function directory(url, fetchFn) {
     const base = `${url}/directory/v1`;
     async function write2(path, entry) {
-      const { status, json, wait } = await call(fetchFn, `${base}${path}`, { method: "POST", body: jcs(entry) });
+      const { status, json, wait } = await call(fetchFn, `${base}${path}`, { method: "POST", body: jcs(entry) }).catch((error2) => {
+        if (error2.said?.error !== "capacity") throw error2;
+        return error2.said.exhausted === "writes" ? refused("rate_limited", error2.wait ?? Infinity) : refuse("full");
+      });
       if (status === 200 && isObject(json) && ["created", "exists", "accepted"].includes(json.result)) return json;
       if (status < 400 || !isObject(json) || typeof json.error !== "string") throw new Unreachable();
       const { error, ...detail } = json;
@@ -1132,18 +1156,20 @@
   // view.js
   var WORDS = {
     unreachable: "CYFR could not be reached. Check your connection and try again.",
+    unanswered: "CYFR couldn't answer just now. Try again in a moment.",
+    full: "CYFR has no room for this now. Try again later.",
     expired: "This request has expired.",
     too_large: "This link does not work here.",
     invalid_fragment: "This link does not work here.",
     bad_link: "This link does not work here.",
-    sign_in_over: "This sign-in ran out of time. Start it again in the CYFR app.",
+    sign_in_over: "This sign-in timed out. Start it again in the CYFR app.",
     ends_too_late: "The CYFR app did not just make this link. Start again in the app. If you did not start there, close this page.",
     no_request: "The CYFR app opens this page when you sign in there.",
     bad_config: "This page is not set up correctly. Try again later.",
     gone: "This account no longer exists.",
     not_found: "This account is not known here.",
-    no_such_account: "This passkey opens no account. If you have another one for your @name, use that. If not, get your @name again, or use your recovery code.",
-    code_of_none: "No account was found for this recovery code. If you were still getting your @name, go back to \u201CGet your @name\u201D in the browser you began in and type the code there.",
+    no_such_account: "This passkey isn't linked to an account. Use another passkey or your recovery code, or start over with \u201CGet your @name\u201D if you didn't finish creating it.",
+    code_of_none: "No account was found for this recovery code. If you already pressed \u201CI saved it\u201D while getting your @name, go back to \u201CGet your @name\u201D in that browser to finish; otherwise start again.",
     no_account: "That passkey does not belong to an account here.",
     unverified: "This account cannot be used here: its list of keys does not check out.",
     spoiled: "This account was changed by a device alone, so it cannot be used as it is. Use your recovery code and replace everything.",
@@ -1182,11 +1208,12 @@
   var MALFORMED = ["missing_field", "unknown_field", "invalid_field", "wrong_protocol"];
   var UNSHOWN = "This page cannot show the whole change it is asked to sign, so nothing can be signed here.";
   function words(error, request) {
-    if (error instanceof Unreachable) return WORDS.unreachable;
+    if (error instanceof Unreachable) return error.isAnswered ? WORDS.unanswered : WORDS.unreachable;
     if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return request ? `${UNSHOWN} Ask for the change again at ${request.audience}.` : UNSHOWN;
     if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait);
     if (error instanceof Refusal && MALFORMED.includes(error.reason)) return WORDS.bad_link;
     if (error instanceof Refusal && error.reason === "other_account") return `The CYFR app belongs to ${error.detail.name ?? "another account"}. Use a passkey of that account, or choose \u201CUse another account\u201D in the app.`;
+    if (error instanceof Refusal && error.reason === "passkey_gone") return `The passkey this browser knew for ${error.detail.name} is no longer on that account. Press \u201CUse your passkey\u201D again, and choose the one you use now.`;
     if (error instanceof Refusal && error.reason === "code_of_another") return `That recovery code is for another account than the CYFR app\u2019s. Type the code of ${error.detail.name ?? "the app\u2019s account"}, or choose \u201CUse another account\u201D in the app.`;
     if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again.";
     if (refusedPasskey(error)) return WORDS.cancelled;
@@ -1570,7 +1597,7 @@
   // pages/device.js
   var NAME_MS = 1e3;
   var FIRST = "First: who you are.";
-  var SECOND = "Once more: this lets the app on this computer into your account.";
+  var second = (whose) => `Once more: this lets the CYFR app into the account ${whose}.`;
   async function readDevice(text, now) {
     if (text === "") refuse("no_request");
     try {
@@ -1593,8 +1620,7 @@
     return passkey ? { identifier: identifier2, state, passkey } : refuse("unknown_passkey");
   }
   async function signedFor(env2, place, request, own, { asks: asks2 = () => {
-  }, named: named2 = () => {
-  } } = {}) {
+  }, named: named2 = ({ identifier: identifier2 }) => identifier2 } = {}) {
     const inTime = () => {
       if (isOver(request, env2.now())) refuse("sign_in_over");
     };
@@ -1607,9 +1633,10 @@
       const { identifier: identifier2 } = session;
       if (request.account && identifier2 !== request.account) refuse("other_account", { name: await shownName(place, request.account).catch(() => null) });
       inTime();
-      named2({ identifier: identifier2, key: session.passkey });
+      const whose = await named2({ identifier: identifier2, key: session.passkey });
+      inTime();
       if (lists(session)) return { proof: answer({ challenge: request.attempt }, session.answer) };
-      asks2(SECOND);
+      asks2(second(whose));
     }
     const entry = await deviceAdded(env2, session, request.device);
     inTime();
@@ -1646,7 +1673,7 @@
       $(doc, "phone-way").hidden = own !== null;
     };
     const forgets = () => {
-      memory.drop();
+      if (own) memory.forget(own);
       own = null;
       return shows();
     };
@@ -1665,17 +1692,23 @@
         try {
           const signed3 = await signedFor(env2, place, request, own, {
             asks: (what) => say(doc, "touch", what),
-            named(account) {
+            async named(account) {
               own = account;
               memory.keep(account);
+              await shows();
+              return $(doc, "who-name").textContent;
             }
           });
           memory.keep(own);
           app.hands(doneLink(request, signed3));
         } catch (error) {
           if (app.isOver()) return;
-          if (own && ["unknown_passkey", "not_found", "gone"].includes(error.reason)) await forgets();
-          else await shows();
+          if (own && error.reason === "unknown_passkey") {
+            const name = $(doc, "who-name").textContent;
+            await forgets();
+            refuse("passkey_gone", { name });
+          }
+          await shows();
           throw saidOnWays(doc, error);
         } finally {
           say(doc, "touch", "");
@@ -2628,7 +2661,7 @@
     Recovery: () => Recovery,
     run: () => run6
   });
-  var AGAIN = "Now sign in again on each computer, and confirm with it once for each CYFR. If you lost a computer and have not removed it in your CYFR, do that as soon as you are in.";
+  var AGAIN = "Now sign in again on each computer, and confirm with it once for each CYFR. If a computer is gone for good and you have not removed it in your CYFR, do that as soon as you are in.";
   var Recovery = class _Recovery {
     /** The account a typed code recovers; throws `not_a_code`, `typo`, `code_replaced` or, where there is none, as before its person finished getting their @name, `code_of_none`. */
     static async open(env2, place, text) {
@@ -2764,10 +2797,10 @@
       for (const id of ["make-for", "have-way"]) $(doc, id).hidden = true;
       if (app) showWayToApp(doc, app);
       else showWayBack(doc, request);
-      if (change) $(doc, "late-says").textContent = "The request ran out of time meanwhile. Go back and ask for it again:";
+      if (change) $(doc, "late-says").textContent = "This request timed out. Go back and try again:";
       if (isAdded) return addedLate();
-      const what = app ? "The sign-in in the CYFR app" : change ? "The request" : "The sign-in";
-      say(doc, "over-note", `${what} ran out of time. You can still add a passkey here, and then ${change ? "go back and ask for it again" : "start it again there"}.`);
+      const [what, then] = app ? ["The sign-in in the CYFR app", "start again in the app"] : change ? ["This request", "go back and try again"] : ["The sign-in", "go back and sign in again"];
+      say(doc, "over-note", `${what} timed out. You can still add a passkey here, then ${then}.`);
       $(doc, "start-again").className = "button";
       if (isLeft) focusOn($(doc, "over-note"));
     });
@@ -2779,15 +2812,21 @@
       $(doc, "replace").hidden = is;
       $(doc, "replacing").hidden = !is;
     };
+    const added = () => {
+      const { landed, state } = recovery2;
+      return landed?.kind === "add_key" && state.keys.some(({ kid: kid2 }) => kid2 === landed.key.kid) ? landed.key : null;
+    };
+    const remembers = () => remembered(env2.storage).follows(recovery2.identifier, recovery2.state.keys, added());
     const draw = () => {
+      remembers();
       const rows = listing(recovery2).map((key) => keyRow(doc, key, (button) => act(button, () => recovery2.removeKey(key.kid))));
       $(doc, "no-keys").hidden = rows.length > 0;
       showRows(doc, rows);
       const { kind } = recovery2.landed ?? {};
       say(doc, "removed-note", kind === "remove_key" ? "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account: press Replace everything." : "");
       const since = recovery2.passkeysSinceReplaced();
-      const added = since === 1 ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works.";
-      say(doc, "added-note", since === 0 ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : kind === "add_key" ? added : "");
+      const says = since === 1 ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works.";
+      say(doc, "added-note", since === 0 ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : kind === "add_key" ? says : "");
       asksToReplace(false);
       for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery2.spoiled;
       say(doc, "spoiled", recovery2.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "");
@@ -2825,10 +2864,7 @@
       () => retry.hidden ? [button] : [retry, button]
     );
     const act = (button, action) => retryFirst() ? void 0 : submits(button, action);
-    const forgetsOthers = () => {
-      const memory = remembered(env2.storage);
-      if (memory.account()?.identifier !== recovery2.identifier) memory.drop();
-    };
+    const forgetsOthers = () => app && remembered(env2.storage).leaves(recovery2.identifier);
     const enter = $(doc, "enter-code");
     enter.addEventListener(
       "click",
@@ -2842,6 +2878,7 @@
       })
     );
     const welcome = async () => {
+      remembers();
       $(doc, "make-name").textContent = await recovery2.name();
       if (device !== null) $(doc, "make-what").textContent = "Sign in to the CYFR app";
       else for (const id of ["make-what", "added-what"]) showAsked(doc, id, request, change);
@@ -2850,9 +2887,8 @@
     };
     $(doc, "have-link").addEventListener("click", () => {
       forgetsOthers();
-      const memory = remembered(env2.storage);
       const passkeys2 = recovery2.state.keys.filter(({ kind }) => kind === "passkey");
-      if (app && passkeys2.length === 1 && memory.account() === null) memory.expects({ identifier: recovery2.identifier, key: passkeys2[0] });
+      if (app && passkeys2.length === 1) remembered(env2.storage).expects({ identifier: recovery2.identifier, key: passkeys2[0] });
     });
     const go = $(doc, "continue");
     const goOn = () => attempt(doc, go, "return-error", async () => {
@@ -2867,7 +2903,8 @@
     make.addEventListener("click", async () => {
       await attempt(doc, make, "make-error", () => recovery2.pending ? recovery2.submit() : recovery2.addPasskey());
       if (recovery2.landed?.kind !== "add_key") return;
-      remembered(env2.storage).keep({ identifier: recovery2.identifier, key: recovery2.landed.key });
+      if (app && added()) remembered(env2.storage).keep({ identifier: recovery2.identifier, key: added() });
+      else remembers();
       if (isLate()) return addedLate();
       if (app) return goToDevice(env2, device);
       isAdded = true;

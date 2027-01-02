@@ -13,8 +13,8 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::Duration;
 
 use cyfr_runner::attempt::Host;
@@ -40,7 +40,11 @@ const KEY: &str = "sk-live-0123456789abcdef";
 const KEY_IN_BASE64: &str = "c2stbGl2ZS0wMTIzNDU2Nzg5YWJjZGVm";
 
 /// The system's allocator, which counts what each thread has of it, and how
-/// often the key was in what the thread gave back.
+/// often the key was in what the thread gave back. Every block is blank as it is
+/// handed out. The texts that a test makes with the key in them are given back as
+/// they grow, and such a block goes to whoever asks next, a list with room to
+/// spare among them, which is not written whole. So a key that is in what is given
+/// back was put there by who had it last.
 struct Counting;
 
 thread_local! {
@@ -71,7 +75,12 @@ unsafe impl GlobalAlloc for Counting {
             held.set((now, held.get().1.max(now)));
         });
         // SAFETY: the caller's own promise.
-        unsafe { System.alloc(layout) }
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the caller's own promise.
+        unsafe { self.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
@@ -127,6 +136,19 @@ fn left() -> usize {
     LEFT.replace(Some(0)).unwrap_or(0)
 }
 
+/// What is counted was left by who gave it back, and not by who had it before.
+#[test]
+fn a_block_that_was_given_back_with_the_key_is_handed_out_without_it() {
+    left();
+    let mut text = String::with_capacity(128);
+    text.push_str("https://api.example.test/bot");
+    text.push_str(KEY);
+    drop(text);
+    assert_eq!(left(), 1, "as it was");
+    drop(String::with_capacity(128));
+    assert_eq!(left(), 0, "with nothing written there");
+}
+
 /// A key may stand in the path that a relative `Location` is joined to. A text
 /// that grows leaves what it held where it was, which is seen here as well as
 /// what is dropped as it is.
@@ -175,8 +197,8 @@ fn nothing_of_an_answer_is_left_whether_or_not_it_has_room() {
 
 /// Whatever a reagent hands over, and the arguments its run was called with,
 /// are cleared wherever the runner gives them back, also where the run is
-/// stopped. What Wasmtime has of the arguments it frees before the guest
-/// begins.
+/// stopped, at whichever step it stands. What Wasmtime has of the arguments it
+/// frees before the guest begins.
 #[tokio::test]
 async fn nothing_a_run_was_given_is_given_back_as_it_was() {
     let text = json!({ "key": KEY }).to_string();
@@ -209,12 +231,14 @@ async fn nothing_a_run_was_given_is_given_back_as_it_was() {
         &call("test:probe/api@0.1.0#in-turn", json!({ "ops": ops })),
     );
     let (goes_on, waits) = std::sync::mpsc::channel();
-    let is_sent = Arc::new(AtomicBool::default());
-    let (calls, sent) = (Arc::new(Mutex::new(Vec::new())), is_sent.clone());
+    let (begins, mut begun) = tokio::sync::mpsc::unbounded_channel();
+    let (sends, mut sent) = tokio::sync::mpsc::unbounded_channel();
+    let calls = Arc::new(Mutex::new(Vec::new()));
     let (runner, _relay, _control) = here_fetching(
         &job,
         Box::new(move |call, _| match call.op.as_str() {
             "tool_call" if call.args["name"] == "begins" => {
+                let _ = begins.send(());
                 waits.recv().expect("it is looked at");
                 Reply::Ok(json!(""))
             }
@@ -223,53 +247,71 @@ async fn nothing_a_run_was_given_is_given_back_as_it_was() {
             _ => Reply::Error("guest_error", json!({ "type": "t", "message": "No." })),
         }),
         Box::new(move |_, _| {
-            sent.store(true, Ordering::Release);
+            let _ = sends.send(());
             Vec::new()
         }),
         calls.clone(),
     )
     .await;
-    let asked = || -> Vec<String> {
-        let calls = calls.lock().expect("the calls");
-        calls.iter().map(|call| call.op.clone()).collect()
-    };
-    let run = Arc::new(run_on(runner, &job));
-    let engine = run.runner.engine.clone();
+    let engine = runner.engine.clone();
     let component = engine.kept(Digest::of(&job.reagent)).expect("its compile");
-    let mut runs = Box::pin(engine.run(&component, run.clone(), job.input.clone().into()));
-    let begins = async {
-        while asked().is_empty() {
-            tokio::time::sleep(Duration::from_millis(1)).await;
+    // First as far as it goes, and then no further than each step of that.
+    let mut steps = usize::MAX;
+    while steps > 0 {
+        let runner = cyfr_runner::attempt::Runner {
+            engine: engine.clone(),
+            relay: runner.relay.clone(),
+            control: runner.control.clone(),
+            runner_id: runner.runner_id.clone(),
+            boot: runner.boot.clone(),
+            tree: runner.tree.clone(),
+        };
+        let run = Arc::new(run_on(runner, &job));
+        let mut runs = Box::pin(engine.run(&component, run.clone(), job.input.clone().into()));
+        tokio::select! {
+            ended = &mut runs => panic!("{ended:?}"),
+            _ = begun.recv() => {}
         }
-    };
-    tokio::select! {
-        ended = &mut runs => panic!("{ended:?}"),
-        () = begins => {}
-    }
-    left();
-    goes_on.send(()).expect("it waits");
-    let sends = async {
-        while !is_sent.load(Ordering::Acquire) {
-            tokio::time::sleep(Duration::from_millis(1)).await;
+        // What the run before had sent came before this one began.
+        while sent.try_recv().is_ok() {}
+        left();
+        goes_on.send(()).expect("it waits");
+        let mut taken = 0;
+        let takes = std::future::poll_fn(|cx| {
+            let ended = runs.as_mut().poll(cx);
+            assert!(ended.is_pending(), "{ended:?}");
+            taken += 1;
+            if taken == steps {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        });
+        tokio::select! {
+            () = takes => {}
+            _ = sent.recv() => {}
         }
-    };
-    tokio::select! {
-        ended = &mut runs => panic!("{ended:?}"),
-        () = sends => {}
+        assert_eq!(left(), 0, "as it made its calls, {taken} steps on");
+        drop(runs);
+        drop(run);
+        assert_eq!(left(), 0, "as it was stopped, {taken} steps on");
+        if steps == usize::MAX {
+            let calls = calls.lock().expect("the calls");
+            let asked: Vec<&str> = calls.iter().map(|call| call.op.as_str()).collect();
+            let of_each = [
+                "tool_call",
+                "storage",
+                "push_deltas",
+                "tool_call",
+                "admit_child",
+                "question_ask",
+                "egress_pin",
+            ];
+            assert_eq!(asked, of_each);
+            steps = taken;
+        }
+        steps -= 1;
     }
-    assert_eq!(left(), 0, "as it made its calls");
-    let of_each = [
-        "tool_call",
-        "storage",
-        "push_deltas",
-        "tool_call",
-        "admit_child",
-        "question_ask",
-        "egress_pin",
-    ];
-    assert_eq!(asked(), of_each);
-    drop(runs);
-    assert_eq!(left(), 0, "as it was stopped");
 }
 
 /// A run of `parent`'s on a runner whose service answers its calls by

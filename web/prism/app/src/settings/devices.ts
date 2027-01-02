@@ -37,6 +37,6 @@ export function devices(ground: Ground, page: Page): void {
   page.add(
     part("Your devices", list.element),
     part("Waiting to be let in", el("p", { class: "quiet" }, `To let one in, confirm with your passkey in the CYFR app on it, which shows the same code. To refuse one, open ${security(ground)}.`), waiting.element),
-    part("Where you are signed in", el("p", { class: "quiet" }, `To sign a browser out, open ${security(ground)}. Its passkey can still sign in again. Removing the passkey at cyfr.run, under Your devices, stops that, usually within five minutes, and signs out every browser and device it let in. Left alone, a browser stays signed in for 14 days.`), sessions),
+    part("Where you’re signed in", el("p", { class: "quiet" }, `To sign a browser out, open ${security(ground)}. Its passkey can still sign in again. Removing the passkey at cyfr.run, under Your devices, stops that, usually within five minutes, and signs out every browser and device it let in. Left alone, a browser stays signed in for 14 days.`), sessions),
   );
 }
