@@ -336,16 +336,11 @@ test("of two devices of one name the page says which is this computer, and when 
   assert.deepEqual(await says(), [`Code k7, called “mira-laptop” (2 of 2) ${paired(now, now + 60_000)}`, first]);
 });
 
-test("in a browser the account's devices open beside the page that says a device was removed", async () => {
-  const { forms, page, pass, button } = await shown();
-  const opens = mock.fn();
-  Object.assign(globalThis, { open: opens });
+test("in a browser the page that says a device was removed says where its passkey is removed, and opens nothing", async () => {
+  const { forms, page } = await shown();
   forms.done({ op: "pairing.remove", args: { device: "k3" }, idem: "k" }, { ok: { removed: { device: "k3" } } });
-  pass();
-  button("Open “Your devices”").click();
-  await settle();
-  assert.deepEqual(opens.mock.calls.map(({ arguments: [url, ...how] }) => [String(url), ...how]), [["https://accounts.example/account/devices", "_blank", "noopener"]]);
-  assert.match(page.textContent, /That device can’t open this CYFR anymore/);
+  assert.match(page.textContent, /That device can’t open this CYFR anymore.*In each of your other CYFRs, remove it under Security\. It has the code k3 there too\.If it had a passkey of its own, remove that passkey at accounts\.example\./);
+  assert.deepEqual(page.querySelectorAll("button").map((key) => key.textContent), ["Close"]);
 });
 
 test("a sign-in that a device opened is not offered to be signed out, and says what shuts that device out", async () => {

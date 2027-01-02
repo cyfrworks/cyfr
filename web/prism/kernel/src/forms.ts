@@ -695,14 +695,15 @@ export class Forms extends FormDialog {
     if (title && what) void this.ask(title, String(what), posts, undefined, { next: token ? this.#copies(String(token)) : undefined });
   }
 
-  /** Says that the device whose key has the id `kid` is shut out here, and where else one that is lost has to be, in the order in which that helps, with the way to the first. A CYFR knows of none of its own people's other CYFRs, and of no passkey that lies there. */
+  /** Says that the device whose key has the id `kid` is shut out here, and where else one that is lost has to be, in the order in which that helps. A CYFR knows of none of its own people's other CYFRs, and of no passkey that lies there: each CYFR removes a computer by itself, and a passkey is removed at the account. */
   #removed(kid: string): void {
     const { accounts } = this.home;
     const steps = [
-      ...(accounts ? [`At ${accounts}, under “Your devices”, remove ${codeOf(kid)} too. Then it can’t open any of your CYFRs, usually within five minutes.`] : []),
       "Sign it out of your Google or Apple account or password manager. Your passkey may be in there, and would let it in again.",
+      `In each of your other CYFRs, remove it under Security. It has the code ${codeOf(kid)} there too.`,
+      ...(accounts ? [`If it had a passkey of its own, remove that passkey at ${accounts}. That signs out every browser and device it let in, usually within five minutes.`] : []),
     ];
-    void this.ask("That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:", [el("ol", {}, ...steps.map((step) => el("li", {}, step)))], undefined, { next: accounts ? ["Open “Your devices”", () => this.home.devices()] : undefined });
+    void this.ask("That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:", [el("ol", {}, ...steps.map((step) => el("li", {}, step)))]);
   }
 
   /** Has `over` happen once `ends` has come, where the page that stands there now does still, and gives what looks whether it has. It is looked at again and again, and as the window comes back: no clock of a page's goes on while the computer sleeps. */

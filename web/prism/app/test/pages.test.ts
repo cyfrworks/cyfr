@@ -605,10 +605,10 @@ test("everybody sees who else is here, an administrator or not, by the names the
 
 test("the sessions say how a browser is signed out, how its passkey is taken from it, and how long it stays signed in", async () => {
   assert.match(readFileSync(new URL("../../../../crates/sanctum/src/people.rs", import.meta.url), "utf8"), /SESSION_MS: u64 = 14 \* 24 \* 60 \* 60 \* 1_000;/);
-  assert.match(readFileSync(new URL("../../../account/src/devices.html", import.meta.url), "utf8"), /<h1>Your devices<\/h1>/);
+  assert.match(readFileSync(new URL("../../../account/src/passkeys.html", import.meta.url), "utf8"), /<h1>Your passkeys<\/h1>/);
   const { ground: on } = await ground();
   const sessions = (await shown(settings(on, "devices"))).classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Where you’re signed in") as Page;
-  assert.equal(sessions.classed("quiet")[0]?.textContent, "To sign a browser out, open Security in the CYFR bar. Its passkey can still sign in again. Removing the passkey at cyfr.run, under Your devices, stops that, usually within five minutes, and signs out every browser and device it let in. Left alone, a browser stays signed in for 14 days.");
+  assert.equal(sessions.classed("quiet")[0]?.textContent, "To sign a browser out, open Security in the CYFR bar. Its passkey can still sign in again. Removing the passkey at cyfr.run, under Your passkeys, stops that, usually within five minutes, and signs out every browser and device it let in. Left alone, a browser stays signed in for 14 days.");
 });
 
 test("whoever is sent to Security is told where it is: in the bar of a host that has one, and in Settings where it has none", async () => {
