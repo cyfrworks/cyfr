@@ -20,6 +20,8 @@ const WORDS = {
   bad_config: "This page is not set up correctly. Try again later.",
   gone: "This account no longer exists.",
   not_found: "This account is not known here.",
+  no_such_account: "This passkey opens no account. If you have another one for your @name, use that. If not, get your @name again, or use your recovery code.",
+  code_of_none: "No account was found for this recovery code. If you were still getting your @name, go back to “Get your @name” in the browser you began in and type the code there.",
   no_account: "That passkey does not belong to an account here.",
   unverified: "This account cannot be used here: its list of keys does not check out.",
   spoiled: "This account was changed by a device alone, so it cannot be used as it is. Use your recovery code and replace everything.",
@@ -42,7 +44,7 @@ const WORDS = {
   none_yet: "No passkey was used. If you are new to CYFR, get your @name first. If you already have an @name, try again, or use your recovery code.",
   none_picked: "No passkey was used. Try again. If yours was removed, use another one, or your recovery code.",
   made_not_added:
-    "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
+    "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again.",
   already_held: "You have a passkey there already. Choose another password manager, device or security key. If you have none, use your recovery code.",
   held_here: "This account has a passkey there already. Try to use that one, or choose another device or a security key.",
   timed_out: "That took too long. Try again.",
@@ -57,6 +59,10 @@ const WORDS = {
   rate_limited: "Too many tries. Wait a minute and try again."
 }
 
+// A link whose request is none: a field that is not there, is no such one, or is
+// not what it has to be, as a way back that is another CYFR's.
+const MALFORMED = ["missing_field", "unknown_field", "invalid_field", "wrong_protocol"]
+
 // A confirmation whose change cannot be shown whole: no title, no record, or one
 // that is not the one signed or does not read (sign_in.js).
 const UNSHOWN = "This page cannot show the whole change it is asked to sign, so nothing can be signed here."
@@ -66,7 +72,7 @@ export function words(error, request) {
   if (error instanceof Unreachable) return WORDS.unreachable
   if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return request ? `${UNSHOWN} Ask for the change again at ${request.audience}.` : UNSHOWN
   if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait)
-  if (error instanceof Refusal && error.detail.field === "purpose") return WORDS.bad_link
+  if (error instanceof Refusal && MALFORMED.includes(error.reason)) return WORDS.bad_link
   if (error instanceof Refusal && error.reason === "other_account") return `The CYFR app belongs to ${error.detail.name ?? "another account"}. Use a passkey of that account, or choose “Use another account” in the app.`
   if (error instanceof Refusal && error.reason === "code_of_another") return `That recovery code is for another account than the CYFR app’s. Type the code of ${error.detail.name ?? "the app’s account"}, or choose “Use another account” in the app.`
   if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again."

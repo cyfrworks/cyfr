@@ -28,6 +28,7 @@ import { extname, join, resolve } from "node:path";
 
 import { OPEN_MS } from "../../web/prism/test/browser.mjs";
 import { APP } from "./app.mjs";
+import { closed } from "./closed.mjs";
 import { lock } from "./lock.mjs";
 import { answered, asksElsewhere, openAgain, ready } from "./notices.mjs";
 import { pages, SAYS } from "./pages.mjs";
@@ -105,7 +106,7 @@ async function signsOut(host, held) {
   await app.signsOut();
   await until("the home's window gone", async () => !(await desk.shows()).includes(host));
   await desk.picture("signed-out");
-  await desk.opens("again");
+  await desk.opens();
   await signsIn(held, SAYS.live(host), SAYS.signedInAgain);
   if (desk.notices) await openAgain(desk);
   await desk.picture("signed-in-again");
@@ -162,9 +163,12 @@ async function slice() {
   await app.addsFirst("home.test", home.setup);
   await desk.picture("the-application");
   said("the link of the home's operator is pasted, the home lets the device in, and its application is there");
+  await app.isShownAround();
+  said("whoever is new at a home is shown around, one thing after another with a ring round it, as far as the name that leads to their other homes, and leaves it");
 
   if (!desk.isThere) {
     await sendsPicture(desk, said);
+    await closed(desk, home, HELD, said);
     await opensAgain("home.test");
     await readsPicture(desk, said);
     await signsOut("home.test", again);
@@ -173,7 +177,10 @@ async function slice() {
   }
 
   // ── what its Aqua thinks with ───────────────────────────────
+  // A first page has nothing before its person but the way to set their Aqua up. A key alone is added in Settings.
+  await app.looksAtSettings();
   await stores(desk, "OpenAI", KEY, said);
+  await app.goesToToday();
   said("a model's key is sealed in the app's own form, signed for once the desktop knows its person by their password, and stored; one press closes what says so");
 
   // ── a turn, and its card ────────────────────────────────────
@@ -203,6 +210,7 @@ async function slice() {
   await app.comesToAll("home.test");
   said("the name leads on by the pointer and by a key, and to the list of them all where a screen reader presses it");
   await app.adds("work.test", work.setup);
+  await app.leavesAround();
   assert.doesNotMatch(await desk.shows(), /Hello there|weather/, "nothing of the one home is at the other");
   await desk.picture("another-home");
   await app.goes("home.test");
@@ -273,6 +281,9 @@ async function slice() {
 
   // ── a picture ───────────────────────────────────────────────
   await sendsPicture(desk, said);
+
+  // ── closed, and there all the same ──────────────────────────
+  await closed(desk, home, HELD, said);
 
   // ── closed, and opened again ────────────────────────────────
   // At the home that is not the first of its list, where it opens by itself.

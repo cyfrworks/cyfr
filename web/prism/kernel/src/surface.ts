@@ -54,7 +54,17 @@ function notSent(homes: string[], once: string): string {
 }
 
 /** What is asked of whoever leaves with something not sent, when that is gone, and the yes. */
-const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], sign_out: ["Sign out?", "you sign out", "Sign out"] } as const;
+const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], sign_out: ["Sign out?", "you sign out", "Sign out"], newer: ["Start the newer CYFR?", "the newer CYFR starts", "Start"] } as const;
+
+/** Of the app that goes on without its window: where it is seen then, what that is for, and how it is ended there. */
+const STAYS = {
+  dock: "Closing the window keeps CYFR in the Dock, so notifications still reach you. Choose Quit in the Dock, or Quit CYFR in the menu bar, to stop it.",
+  clock: "Closing the window keeps CYFR beside the clock (look under the ^ arrow if hidden), so notifications still reach you. Right-click its icon and choose Quit CYFR to stop it.",
+  panel: "Closing the window keeps CYFR’s icon in the panel, so notifications still reach you. Open its menu and choose Quit CYFR to stop it.",
+  nowhere: "Closing the window keeps CYFR running in the background, so notifications still reach you. Nothing on this desktop shows that it runs. To stop it, open CYFR from your apps and choose Quit CYFR in its menu.",
+} as const;
+/** And what has the window's close quit it always, by the name that the menu has for that. */
+const TURNS_OFF = "To have closing the window quit CYFR, turn off “Keep running when the window is closed” in the CYFR menu.";
 
 /** What each question is called, what comes of its yes where that is not seen yet, and its yes. */
 const QUESTIONS = { open_link: ["Open this in your browser?", "", "Open"], download: ["Save this file?", "You choose where it goes next.", "Save"] } as const;
@@ -296,6 +306,11 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     void form.ask(title, notSent(homes, once), deadline === undefined ? [] : [left], () => sends(mine, { page: "unsent" }), { sends: yes, closes: "Cancel" });
   }
 
+  /** The app goes on once its window is closed, which goes as they have read this. */
+  function stays(mine: Presented, form: FormDialog, { seen }: Extract<HostPage, { page: "stays" }>): void {
+    void form.ask("CYFR keeps running", STAYS[seen], [el("p", {}, TURNS_OFF)], undefined, { closes: "OK", callsOff: false, beside: [goes(mine, form, "Quit CYFR", { page: "stays" })] });
+  }
+
   /** A newer release of the app: its person says whether the app becomes it, and sees it fetched and put in place. Which CYFRs would not open in it is said before they agree. */
   function update(mine: Presented, form: FormDialog, page: Extract<HostPage, { page: "update" }>): void {
     const begins = () => sends(mine, { page: "update" });
@@ -424,6 +439,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     else if (page.page === "notice") says(form, page);
     else if (page.page === "update") update(mine, form, page);
     else if (page.page === "unsent") unsent(mine, form, page);
+    else if (page.page === "stays") stays(mine, form, page);
     // One there is nothing to show of stands in nobody's way: the host goes on with what waits.
     else say(mine, { t: "closed" });
   }

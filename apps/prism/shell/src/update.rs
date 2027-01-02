@@ -12,6 +12,7 @@
 use std::fs;
 use std::io::{Error as IoError, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "linux"))]
 use std::process::{Command, ExitStatus};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -197,6 +198,9 @@ async fn become_it(app: &AppHandle, version: &Version) -> Result<bool, NotUpdate
     if goes_on {
         #[cfg(target_os = "macos")]
         exchanged(app, &update, bytes, &newer)?;
+        // The installer opens the newer app, which is before them by their press here.
+        #[cfg(windows)]
+        prism_platform::hands_on_front();
         #[cfg(not(target_os = "macos"))]
         verified.install(bytes).map_err(not_installed)?;
     }
@@ -223,6 +227,7 @@ fn known(
 
 /// This app, as a Mac has it: a folder, with this program in its
 /// `Contents/MacOS`.
+#[cfg(not(target_os = "linux"))]
 fn bundle() -> Option<PathBuf> {
     let own = std::env::current_exe().ok()?;
     own.ancestors().nth(3).map(Path::to_owned)
@@ -307,10 +312,12 @@ fn clears_installers(app: &AppHandle) {
 }
 
 /// Begins the program that is in this one's place now, as this one ends. Only a
-/// Mac comes here: on Windows the installer does it, and on Linux its person.
+/// Mac comes here: on Windows the installer does it, and on Linux the next start
+/// (`crate::replaced`).
 ///
 /// It comes before them, who have just asked for it. The framework's own way to
 /// start again has it begin behind whatever else is open.
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn begins() {
     let Some(bundle) = bundle() else {
         return;

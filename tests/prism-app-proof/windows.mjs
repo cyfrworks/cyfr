@@ -87,11 +87,22 @@ const WINDOWS = {
         await run(join(process.env.LOCALAPPDATA, "CYFR", "uninstall.exe"), ["/S"]);
         // It goes on by a copy of itself, and Windows' own list says when it is through.
         const listed = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CYFR";
-        const goesOn = async () => /\bUn_\w+\.exe/i.test(await text(run("tasklist", ["/nh"])));
+        const goesOn = async () => /^Un\.exe/im.test(await text(run("tasklist", ["/nh"])));
         await until("the app's removal", async () => (await run("reg", ["query", listed], { check: false })).code !== 0 && !(await goesOn()));
       },
       /** Whatever starts it hands it what it writes to, and would wait for the app's end. */
       opens: () => run("cmd", ["/c", "start", "", app], { stdio: "ignore" }),
+      closesWindow: () => desk.presses("button", "Close"),
+      /** They put its window away, and close it in the taskbar. */
+      async quitsFromAway() {
+        await desk.presses("button", "Minimize");
+        await wait(1000);
+        await hand("closes", "prism");
+      },
+      async ticks(entry) {
+        await desk.presses("menu item", "CYFR");
+        await desk.presses("menu item", entry);
+      },
       /** By its window's own button. An app that was opened under the lock takes their first press as what brings it to them, and they press again. */
       async closes() {
         for (let presses = 1; ; presses++) {

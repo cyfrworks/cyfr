@@ -33,8 +33,6 @@ const steps = exchanges.flatMap(({ steps }) => steps);
 /** One that is signed, and what the host says of it once nobody answered the system. */
 const signed = { ...steps.find(({ card }) => card?.kind === "fresh_confirmation").card, deadline: Date.now() + 5 * 60_000, sentence: "It is kept sealed, and used only where you say.", facts: [{ label: "Name", value: "OpenAI", untrusted: false }, { label: "Sent to", value: "api.openai.com", untrusted: false }] };
 const UNANSWERED = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer from you, so nothing was signed. Press Sign to be asked again.", stage: "surface" };
-/** For how long the keys rest after the system's prompt before one counts (`kernel/src/guard.ts`). */
-const REST_MS = 1_000;
 const PAGE = /^http:\/\/127\.0\.0\.1:\d+\/system\.html$/;
 /** The size of the app's window for it (`apps/prism/shell/src/windows.rs`). */
 const WINDOW = { width: 520, height: 640 };
@@ -104,7 +102,10 @@ async function run(keep, pictures) {
     const { x, y } = await spot(label);
     await page.press(x, y);
   };
-  const arms = (token) => sleep(450).then(() => says({ t: "arm", token }));
+  /** Waits until a key of what stands there may be pressed, which the page marks: its guard's time is over, and begins anew with whatever moves, as a letter does that is drawn once its font has come. */
+  const ready = () => page.waitFor(PAGE, "that its keys may be pressed", () => document.body.getAttribute("data-held") === "");
+  /** The host's own guard is over, and the page's with it. */
+  const arms = (token) => says({ t: "arm", token }).then(ready);
 
   await page.devtools("Page.addScriptToEvaluateOnNewDocument", { source: FRAMEWORK });
   await page.devtools("Emulation.setDeviceMetricsOverride", { ...WINDOW, deviceScaleFactor: 2, mobile: false });
@@ -115,10 +116,11 @@ async function run(keep, pictures) {
 
   await says({ t: "card", showing: { token: "one", seq: 1, home: alice }, card });
   await picture("card-held");
+  // The page's own guard is over by now.
   await sleep(450);
   await press("Allow once");
   assert.deepEqual(await asked(), [], "the host's guard is not over");
-  await says({ t: "arm", token: "one" });
+  await arms("one");
   await picture("card");
   await press("Allow once");
   await press("Allow once");
@@ -219,7 +221,7 @@ async function run(keep, pictures) {
       await types(" ");
       assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] details")].map((made) => made.open)), [true]);
       // What it opened moved the keys under it, which wait anew for as long as the guard has them: after that nothing is held back, and its person mends the link or leaves.
-      await sleep(450);
+      await ready();
       assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button:disabled")].map((made) => made.textContent)), []);
       assert.equal(await call(() => document.querySelector("dialog[open]").getAttribute("data-held")), null);
       await picture(`${name}-details`);
@@ -325,7 +327,7 @@ async function run(keep, pictures) {
     return { x: x + width / 2, y: y + height / 2 };
   }, of);
   await dots(0);
-  await sleep(450);
+  await ready();
   await picture("homes-more");
   // A press beside the open menu puts it away, as one puts a menu away, and opens nothing: not the CYFR whose row it fell on.
   const asksBefore = (await asked()).length;
@@ -334,16 +336,16 @@ async function run(keep, pictures) {
   assert.deepEqual([await menus(), (await asked()).length], [[false, false], asksBefore]);
   // Nor does the second press of two that follow fast: the menu went from under it.
   await dots(0);
-  await sleep(450);
+  await ready();
   for (let nth = 0; nth < 2; nth++) await page.press(beside.x, beside.y);
   await sleep(50);
   assert.deepEqual([await menus(), (await asked()).length], [[false, false], asksBefore]);
   // Escape puts the menu away, and not the page, and the keyboard is on the three dots that opened it.
-  await sleep(450);
+  await ready();
   await dots(0);
   await call(() => document.querySelector("dialog[open] .manage[open] button").focus());
   await escape();
-  await sleep(50);
+  await until("the menu put away", async () => (await menus()).every((isOpen) => !isOpen));
   assert.deepEqual([await menus(), await call(() => document.querySelector("dialog[open] h2").textContent), (await asked()).length], [[false, false], "Your CYFRs", asksBefore]);
   assert.equal(await call(() => document.activeElement === document.querySelector("dialog[open] .manage summary")), true, "the keyboard is on the three dots");
   // While a menu stands open the list is not drawn anew under it: a press meant for Remove falls on Remove, whatever another CYFR comes to meanwhile.
@@ -360,9 +362,9 @@ async function run(keep, pictures) {
   assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Out of reach")), true);
   assert.equal((await asked()).length, asksBefore);
   // A name that is being typed stays while another CYFR comes to stand otherwise, and whoever goes back has the list as it was told last.
-  await sleep(450);
+  await ready();
   await dots(0);
-  await sleep(450);
+  await ready();
   await press("Rename");
   await page.waitFor(PAGE, "the name is asked", () => document.querySelector("dialog[open] h2").textContent === "Rename “Alice”");
   await call(() => document.querySelector("dialog[open] input").select());
@@ -374,7 +376,7 @@ async function run(keep, pictures) {
   await picture("homes-rename-typed");
   // What was typed goes with it, which is said first: the second press closes it.
   await press("Cancel");
-  await sleep(450);
+  await ready();
   await press("Cancel");
   await page.waitFor(PAGE, "the list again", () => document.querySelector("dialog[open] h2").textContent === "Your CYFRs");
   assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Out of reach")), false);
@@ -436,7 +438,7 @@ async function run(keep, pictures) {
     const { x, y, width, height } = [...document.querySelectorAll("dialog[open] button.opens strong")].find((made) => made.textContent === "Bob").getBoundingClientRect();
     return { x: x + width / 2, y: y + height / 2 };
   });
-  await sleep(450);
+  await ready();
   await page.press(name.x, name.y);
   assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { show: { home: "https://bob.example" } } }, token: "three" }]);
   await says({ t: "close", token: "three", why: "replaced" });
@@ -499,7 +501,7 @@ async function run(keep, pictures) {
   assert.deepEqual(await foot(), [4, ""]);
   assert.deepEqual(await stood(), before, "no answer moved as the word that there is more went, and none waits anew");
   await picture("card-long-read");
-  await sleep(450);
+  await ready();
   await press("Allow once");
   assert.deepEqual((await asked()).at(-1), ["system_verdict", { t: "verdict", verdict: "allow_once", token: "long" }]);
   await says({ t: "close", token: "long", why: "answered" });
@@ -539,7 +541,7 @@ async function run(keep, pictures) {
     const { scrollWidth, clientWidth } = dialog.querySelector(".file");
     return [dialog.querySelectorAll("img").length, scrollWidth <= clientWidth, document.activeElement.textContent, dialog.querySelector(".unseen").textContent];
   }), [0, true, "Show less", writes.beside]);
-  await sleep(450);
+  await ready();
   await press("Allow once");
   assert.notEqual((await asked()).at(-1)[1].token, "file", "it was not read to its end");
   await picture("card-file-whole");
@@ -548,7 +550,7 @@ async function run(keep, pictures) {
     dialog.scrollTop = dialog.scrollHeight;
   });
   await page.waitFor(PAGE, "the card read", () => !document.querySelector("dialog[open]").hasAttribute("data-unread"));
-  await sleep(450);
+  await ready();
   await press("Allow once");
   assert.deepEqual((await asked()).at(-1), ["system_verdict", { t: "verdict", verdict: "allow_once", token: "file" }]);
   await says({ t: "close", token: "file", why: "answered" });
@@ -568,7 +570,7 @@ async function run(keep, pictures) {
   await arms("over");
   await picture("card-over");
   await press("Close");
-  await sleep(50);
+  await until("that it is closed", async () => (await asked()).at(-1)[1].token === "over");
   assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token: "over" }]);
   await says({ t: "close", token: "over", why: "answered" });
   await says({ t: "page", showing: { token: "unfinished", seq: 5, home: null }, page: { page: "notice", notice: "not_finished" } });
@@ -594,12 +596,12 @@ async function run(keep, pictures) {
   await arming;
   await page.type(" \n");
   assert.deepEqual([(await asked()).length, await call(() => document.activeElement === document.querySelector("dialog[open]"))], [signing, true], "what was typed for the computer answers nothing");
-  await sleep(REST_MS + 50);
+  await ready();
   await picture("card-got-no-answer");
   // Return alone does nothing, and what was filled in is thrown away by a second press of its own.
   await page.type("\n");
   await press("Cancel");
-  await sleep(450);
+  await ready();
   assert.equal((await asked()).length, signing);
   await picture("card-cancel-said-once");
   await press("Cancel");
@@ -660,11 +662,28 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "unsent", why: "answered" });
   step("whoever leaves something unsent is told where, stays by Return, and goes by the page's own key");
 
+  for (const seen of ["dock", "clock", "panel", "nowhere"]) {
+    const token = `stays-${seen}`;
+    await says({ t: "page", showing: { token, seq: 6, home: null }, page: { page: "stays", seen } });
+    await arms(token);
+    await picture(token);
+    await page.type("\n");
+    await until("they have read it", async () => (await asked()).at(-1)[1].token === token);
+    assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token }]);
+    await says({ t: "close", token, why: "answered" });
+  }
+  await says({ t: "page", showing: { token: "stays", seq: 6, home: null }, page: { page: "stays", seen: "dock" } });
+  await arms("stays");
+  await press("Quit CYFR");
+  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "stays" }, token: "stays" }]);
+  await says({ t: "close", token: "stays", why: "answered" });
+  step("an app that goes on without its window says so on one page, which Return closes, and its person may quit there");
+
   await says({ t: "ask", showing: { token: "ask", seq: 5, home: alice }, ask: "open_link", facts: [{ label: "Address", value: "example.com", untrusted: true }] });
   const stands = () => call(() => [...document.querySelectorAll("dialog[open]")].map((dialog) => [dialog.querySelector("h2").textContent, dialog.querySelectorAll("button:enabled").length]));
   // A browser closes a dialog at a second Escape whatever its page says.
   for (let nth = 0; nth < 3; nth++) await escape();
-  await sleep(50);
+  await until("that it is closed, and stands", async () => (await asked()).at(-1)[1].token === "ask" && (await stands())[0]?.[1] === 0);
   assert.deepEqual([(await asked()).at(-1), await stands()], [["system_closed", { t: "closed", token: "ask" }], [["Open this in your browser?", 0]]]);
   await says({ t: "close", token: "ask", why: "answered" });
   assert.deepEqual(await stands(), []);
@@ -683,7 +702,7 @@ async function run(keep, pictures) {
     assert.deepEqual((await asked()).slice(before).map(([, { submit }]) => submit.act), ["start", "failed"].includes(signIn.step) ? [{ start: {} }] : [], signIn.step);
     if (signIn.step === "failed") await says({ t: "say", token, refusal: { class: "unavailable", reason: "busy", message: "Not now.", stage: "surface" } });
   }
-  await sleep(450);
+  await ready();
   await press("Use another account");
   assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "sign_in", act: { another: {} } }, token: `sign-in-${signIns.length - 1}` }]);
   step("each step of a sign-in is shown in the app's window, and Return begins one and ends none");
@@ -710,7 +729,7 @@ async function run(keep, pictures) {
     await says({ t: "page", showing: { token, seq: 20, home: alice }, page: { page: "form", form, accounts: "accounts.example" } });
     await until(`the form ${form}`, async () => (await answer(more), await call((shown) => document.querySelector("dialog[open]").innerText.includes(shown), shown)));
     await arms(token);
-    await sleep(450);
+    await ready();
     // Where what came of a press is said stays in the window with the answers, however long the form is.
     assert.deepEqual(await call(() => {
       const says = document.querySelector("dialog[open] .answers .status");
@@ -779,7 +798,7 @@ async function run(keep, pictures) {
   const security = await opens("security", "Sign out of this app");
   const key = "Remove";
   await call((label) => [...document.querySelectorAll("dialog[open] .row button")].find((made) => made.textContent === label).scrollIntoView({ block: "center" }), key);
-  await sleep(450);
+  await ready();
   await press(key);
   await until("what the row asks", async () => (await asked()).at(-1)[1].op === "pairing.remove");
   // Its home wants a signature: the host has the form go, whose call is answered to nobody, and asks the card.

@@ -945,21 +945,33 @@ func startsWith(svc *yaml.Node, profiles []string) bool {
 // ask prompts on out (askedAt) and reads a line from r: def answers an empty line,
 // and a line that Enter does not end, cut off by the end of the input or a
 // failed read, is no answer, "";
-// ctx's error once ctx ends before a line arrives. Main's handler catches
-// Ctrl-C, so a read of the terminal never ends on it, nor can it be
+// ctx's error once ctx ends before a line arrives. Without Enter the question's
+// line is ended here, so that what is said next begins one of its own. Main's
+// handler catches Ctrl-C, so a read of the terminal never ends on it, nor can it be
 // cancelled: the read runs in a goroutine of its own, which the process's
 // exit ends, and the question ends with ctx.
 func ask(ctx context.Context, r *bufio.Reader, out io.Writer, question, def string) (string, error) {
 	at, done := askedAt(out)
+	defer done()
 	askQuestion(at, question, def)
-	done()
-	answered := make(chan string, 1)
-	go func() { answered <- readAnswer(r, def) }()
+	type reading struct {
+		line string
+		err  error
+	}
+	read := make(chan reading, 1)
+	go func() {
+		line, err := r.ReadString('\n')
+		read <- reading{line, err}
+	}()
 	select {
-	case answer := <-answered:
-		return answer, nil
+	case it := <-read:
+		if it.err != nil {
+			fmt.Fprintln(at)
+			return "", nil
+		}
+		return cmp.Or(strings.TrimSpace(it.line), def), nil
 	case <-ctx.Done():
-		fmt.Fprintln(out)
+		fmt.Fprintln(at)
 		return "", ctx.Err()
 	}
 }
@@ -992,15 +1004,6 @@ func askQuestion(out io.Writer, question, def string) {
 	} else {
 		fmt.Fprintf(out, "%s: ", question)
 	}
-}
-
-// readAnswer reads ask's answer from r.
-func readAnswer(r *bufio.Reader, def string) string {
-	line, err := r.ReadString('\n')
-	if err != nil {
-		return ""
-	}
-	return cmp.Or(strings.TrimSpace(line), def)
 }
 
 var upCmd = &cobra.Command{
@@ -1152,8 +1155,9 @@ func ownFolder(ctx context.Context, out io.Writer) error {
 }
 
 // runUp is cyfr up's start of the CYFR in the working directory. A first
-// start, no one set up yet, says the setup link in the CYFR app, where the
-// private link is on, and in a browser (setupNext), after CYFR's addresses, and
+// start, no one set up yet, says the setup link (setupNext), and only after it
+// CYFR's addresses, which let nobody in before that: for the CYFR app too, where
+// the private link is on, and
 // waits for the private link as a change of it does. Any other start with the
 // link on looks for it a few seconds and prints it before them. With pull, under the lock and before
 // anything starts, it pulls the images the head starts and this machine lacks
@@ -1252,12 +1256,12 @@ func startUp(ctx context.Context, o initOptions, out io.Writer) error {
 		} else if local := (startedLocally{}); errors.As(startErr, &local) {
 			warnLocusWall(context.WithoutCancel(ctx), e, out)
 		}
-		app := ""
+		app := appWay{}
 		if local := (startedLocally{}); errors.As(startErr, &local) {
 			// The private link leads to a CYFR whose tailnet does not serve it.
 			app = startedLink(ctx, e, head, out)
 		}
-		sayUnusedSetup(out, words, app, startErr)
+		sayUnusedSetup(out, head, words, app, startErr)
 		return startErr
 	}
 	// Why Locus is down is the command's failure, its last words.
@@ -1280,34 +1284,40 @@ func startUp(ctx context.Context, o initOptions, out io.Writer) error {
 	if words.Browser != "" {
 		where = append(where, "  Open in a browser:     "+hyperlink(out, words.Browser+"/"))
 	}
-	if len(where) > 0 {
-		fmt.Fprintln(out)
-		fmt.Fprintln(out, strings.Join(where, "\n"))
-	}
 	if firstStart {
 		fmt.Fprintln(out, "\n"+setupNext(out, head, words, app))
+	}
+	if len(where) > 0 {
+		fmt.Fprintln(out)
+		if firstStart {
+			fmt.Fprintln(out, "Once CYFR is set up:")
+		}
+		fmt.Fprintln(out, strings.Join(where, "\n"))
+	}
+	if firstStart && head.Browser == access.BrowserProxy {
+		fmt.Fprintln(out, "\n"+proxyNext(head))
 	}
 	return failed
 }
 
 // startedLink is what a start of the CYFR at head, which runs, says of its
-// private link, read under the lock from the stack it started; "" where the
+// private link, read under the lock from the stack it started; nothing where the
 // link is off. At a first start it answers how the CYFR app sets up the first
 // person by it (setupInApp), for what is said of that; at any other it prints
 // the link. One that is not ready in its time is said, never a failed start,
 // and an interrupt ends the wait at once, the stack left as started.
-func startedLink(ctx context.Context, e stackEngine, head access.Head, out io.Writer) string {
+func startedLink(ctx context.Context, e stackEngine, head access.Head, out io.Writer) appWay {
 	switch {
 	case !head.Link():
-		return ""
+		return appWay{}
 	case setupMinted != "":
 		l, err := readyLink(ctx, e, head, linkWait, out)
-		return setupInApp(l, err, "set up its first administrator")
+		return setupInApp(l, err, firstPerson)
 	}
 	l, err := readyLink(ctx, e, head, linkGrace, io.Discard)
 	fmt.Fprintln(out)
 	sayLink(out, l, err)
-	return ""
+	return appWay{}
 }
 
 // withBootFatal is a failed start with the refusal a boot of the stack

@@ -77,7 +77,7 @@ fn says(why: &str) -> Option<&'static str> {
             "Your message is kept. {program} is being installed or updated. Write again once that’s done."
         }
         "program_signed_out" => {
-            "The program it uses isn’t signed in. Give it a key from its provider under Programs, or choose a model or another program."
+            "The program it uses isn’t signed in. Sign in to it under Programs, or choose a model or another program."
         }
         "program_denied" => {
             "The program it uses asked for something that can’t be allowed while it answers, and stopped. Ask another way, or choose a model or another program."

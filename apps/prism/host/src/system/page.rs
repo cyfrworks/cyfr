@@ -395,6 +395,45 @@ pub enum UpdatePage {
 pub enum Leaving {
     Quit,
     SignOut,
+    /// A newer app that lies in this one's place, which they started.
+    Newer,
+}
+
+/// Where the app is seen while its window is closed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Seen {
+    /// In a Mac's Dock.
+    Dock,
+    /// By its picture beside the clock of Windows.
+    Clock,
+    /// By its picture in the panel of a Linux desktop.
+    Panel,
+    /// Nowhere: the desktop has no place for it.
+    #[default]
+    Nowhere,
+}
+
+impl Seen {
+    const ALL: [Self; 4] = [Self::Dock, Self::Clock, Self::Panel, Self::Nowhere];
+
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Dock => "dock",
+            Self::Clock => "clock",
+            Self::Panel => "panel",
+            Self::Nowhere => "nowhere",
+        }
+    }
+
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|it| it.name() == name)
+    }
+}
+
+impl Serialize for Seen {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
 }
 
 /// A page, from the host.
@@ -445,6 +484,11 @@ pub enum Page {
         #[serde(skip_serializing_if = "Option::is_none")]
         deadline: Option<Wall>,
     },
+    /// The app goes on once its window is closed, and is `seen` there. Its
+    /// person may quit here.
+    Stays {
+        seen: Seen,
+    },
 }
 
 impl Page {
@@ -461,7 +505,8 @@ impl Page {
             | Self::SignIn(_)
             | Self::Works { .. }
             | Self::Update(_)
-            | Self::Unsent { .. } => false,
+            | Self::Unsent { .. }
+            | Self::Stays { .. } => false,
         }
     }
 }
@@ -537,6 +582,8 @@ pub enum Submit {
     Leave {
         leaving: Leaving,
     },
+    /// The app is not to go on without its window: they quit.
+    Quit,
 }
 
 /// Which page it is of, and nothing that was typed.
@@ -548,6 +595,7 @@ impl std::fmt::Debug for Submit {
             Self::Update => "an update",
             Self::LetGo => "that something is let go of",
             Self::Leave { .. } => "that they leave",
+            Self::Quit => "that they quit",
         })
     }
 }
@@ -623,6 +671,11 @@ impl Submit {
                 of("unsent")?;
                 fields.only("submit", &["page"], &[])?;
                 Ok(Self::Leave { leaving: *leaving })
+            }
+            Page::Stays { .. } => {
+                of("stays")?;
+                fields.only("submit", &["page"], &[])?;
+                Ok(Self::Quit)
             }
             // While it goes on the page takes nothing: it is only closed.
             Page::Update(_) => Err(Unfit("page")),

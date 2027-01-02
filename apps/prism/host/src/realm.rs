@@ -106,6 +106,11 @@ pub enum Act {
         generation: u64,
         next: Option<Home>,
     },
+    /// Puts the application's window out of its person's sight, and any that is
+    /// made from now on. Its page goes on.
+    HideMain,
+    /// Has it be seen again, as it was.
+    ShowMain,
     ToMain {
         generation: u64,
         payload: Payload,
@@ -170,6 +175,8 @@ pub enum Act {
     Quit {
         failed: bool,
     },
+    /// The program ends, for the one that is in its place by now to begin.
+    GiveWay,
     Prompt(CardFace),
     EndPrompt(u64),
     /// Puts the text on the clipboard. `Homes::replied` is told what came of
@@ -590,13 +597,15 @@ enum Opened {
     },
     /// The one of a newer release (`update.rs`).
     Update,
+    /// The one that says that the app goes on without its window (`sight.rs`).
+    Stays,
 }
 
 impl Opened {
     /// The request of the application's that it was opened for.
     fn asker(&self) -> Option<Asker> {
         match self {
-            Self::Homes | Self::Own | Self::Update => None,
+            Self::Homes | Self::Own | Self::Update | Self::Stays => None,
             Self::Form(open) => open.asker,
             Self::Question { asker, .. } => Some(*asker),
         }
@@ -727,8 +736,12 @@ pub struct Homes {
     callers: Vec<(Option<Home>, Steady)>,
     /// Whether something asks that they are to be called for once that is over.
     calls_later: bool,
-    /// Whether the keyboard is with a window of this app's.
+    /// Whether its person is here, or pressed their way here.
     is_attended: bool,
+    /// Whether the keyboard is with the surface's own window.
+    is_at_surface: bool,
+    /// Whether the app goes on without a window (`sight.rs`).
+    sight: sight::Sight,
     /// What the app's icon says.
     counted: usize,
     /// What this device calls itself, to its homes.
@@ -829,6 +842,8 @@ impl Homes {
             callers: Vec::new(),
             calls_later: false,
             is_attended: false,
+            is_at_surface: false,
+            sight: sight::Sight::default(),
             counted: 0,
             device: device_name(device),
             grants: Grants::default(),
@@ -1213,7 +1228,8 @@ impl Homes {
                 | Opened::Homes
                 | Opened::Own
                 | Opened::Question { .. }
-                | Opened::Update => None,
+                | Opened::Update
+                | Opened::Stays => None,
             })
     }
 
@@ -1287,7 +1303,11 @@ impl Homes {
     fn allowed_for_good(&self, home: &Home, acts: &mut Vec<Act>) {
         let pages = self.opened.iter().filter(|(_, it)| match it {
             Opened::Form(open) => open.follows.is_some() && open.home == *home,
-            Opened::Homes | Opened::Own | Opened::Question { .. } | Opened::Update => false,
+            Opened::Homes
+            | Opened::Own
+            | Opened::Question { .. }
+            | Opened::Update
+            | Opened::Stays => false,
         });
         for (page, _) in pages {
             self.tells(self.surface.changes(*page, false), acts);
@@ -1314,7 +1334,11 @@ impl Homes {
                 let followed = match self.opened.get(&page) {
                     Some(Opened::Form(open)) => open.follows,
                     Some(
-                        Opened::Homes | Opened::Own | Opened::Question { .. } | Opened::Update,
+                        Opened::Homes
+                        | Opened::Own
+                        | Opened::Question { .. }
+                        | Opened::Update
+                        | Opened::Stays,
                     )
                     | None => None,
                 };
@@ -2197,7 +2221,11 @@ impl Homes {
                     let page = match self.opened.get(&asked.page) {
                         Some(Opened::Form(open)) => open.visits.clone(),
                         Some(
-                            Opened::Homes | Opened::Own | Opened::Question { .. } | Opened::Update,
+                            Opened::Homes
+                            | Opened::Own
+                            | Opened::Question { .. }
+                            | Opened::Update
+                            | Opened::Stays,
                         )
                         | None => None,
                     };
@@ -2261,6 +2289,10 @@ impl Homes {
                         }
                         Opened::Update => {
                             self.update_closed(acts);
+                            continue;
+                        }
+                        Opened::Stays => {
+                            self.was_told_that_it_stays(now, acts);
                             continue;
                         }
                         Opened::Form(open) => Reply::Form(open.ends()),
@@ -2343,6 +2375,11 @@ impl Homes {
             Submit::Update => self.update_begins(number, now, acts),
             Submit::LetGo => self.lets_go(number, now, acts),
             Submit::Leave { leaving } => self.leaves(leaving, now, acts),
+            // Whoever quits there has not taken it that the app goes on.
+            Submit::Quit => {
+                self.close_page(number, FormEnd::Done, now, acts);
+                acts.extend(self.quits(now));
+            }
         }
     }
 
@@ -2398,12 +2435,14 @@ impl Homes {
         let done = then(&mut self.surface);
         let mut acts = Vec::new();
         self.surfaced(done, now, &mut acts);
+        self.is_told(now, &mut acts);
         self.tell(&mut acts);
         acts
     }
 
     /// The system document of `instance` hands over its channel.
     pub fn system_listen(&mut self, instance: u64, now: Now) -> Vec<Act> {
+        self.is_about_to_tell(now);
         self.on_surface(now, |surface| surface.listen(instance, now.steady))
     }
 
@@ -2449,16 +2488,21 @@ impl Homes {
     /// The surface of `instance` is gone: it was to be, or its person closed
     /// it, or it ended by itself, which closes nothing.
     pub fn system_gone(&mut self, instance: u64, now: Now) -> Vec<Act> {
+        self.is_at_surface = false;
         let mut acts = self.on_surface(now, |surface| surface.gone(instance, now.steady));
         self.stay_seen(now, &mut acts);
         acts
     }
 
-    /// The program is never there with nothing to be seen of it. Where the
-    /// last window went and none is to come, it ends if its person closed
-    /// that one, or if none can be made. Otherwise something was finished,
-    /// or a sign-in goes on in the browser, and what comes next is shown.
+    /// The program is never there with nothing to be seen of it, but where its
+    /// person knows that it goes on so. Where the last window went and none is to
+    /// come, it ends if its person closed that one, or if none can be made.
+    /// Otherwise something was finished, or a sign-in goes on in the browser, and
+    /// what comes next is shown.
     fn stay_seen(&mut self, now: Now, acts: &mut Vec<Act>) {
+        if self.is_unseen() {
+            return;
+        }
         let main_is_there = match &self.main {
             Main::Shown(_) | Main::Going { .. } => true,
             Main::Waiting { until, .. } => until.is_some(),
@@ -2916,6 +2960,11 @@ impl Homes {
     }
 
     fn host(&mut self, home: &Home, asker: Asker, act: HostAct, now: Now, acts: &mut Vec<Act>) {
+        // Nor does anything where its person closed the window and is not back.
+        if self.is_unseen() {
+            self.refuse(asker, Fault::NotGranted, acts);
+            return;
+        }
         // Nothing the application asks for opens over what is presented.
         if let Some(open) = self.surface.busy() {
             self.refuse(asker, busy(open), acts);
@@ -2963,14 +3012,25 @@ impl Homes {
     }
 
     /// An entry of the program's menu was pressed. Nothing of it opens over
-    /// what is presented, and a page of a home is of the one that is shown.
+    /// what is presented, and a page of a home is of the one that is shown. What
+    /// it leads to is seen: a Mac has the menu where there is no window too.
     pub fn pressed(&mut self, entry: Entry, now: Now) -> Vec<Act> {
+        let mut acts = match entry.opens() {
+            true => self.reopens(now),
+            false => Vec::new(),
+        };
+        acts.extend(self.leads_to(entry, now));
+        acts
+    }
+
+    fn leads_to(&mut self, entry: Entry, now: Now) -> Vec<Act> {
         match entry {
             Entry::Homes => self.open_switcher(now),
             Entry::Cards => self.on_surface(now, |surface| surface.resume(now.steady)),
             Entry::Update => self.asks_update(now),
             Entry::SignOut => self.asks_to_sign_out(now),
             Entry::Tells => self.turns_telling(),
+            Entry::Stays => self.turns_staying(),
             Entry::Licences => vec![Act::Licences],
             Entry::Security => {
                 let mut acts = Vec::new();
@@ -3027,7 +3087,11 @@ impl Homes {
             Ok((number, shown)) => {
                 let follows = match &opened {
                     Opened::Form(open) => open.follows,
-                    Opened::Homes | Opened::Own | Opened::Question { .. } | Opened::Update => None,
+                    Opened::Homes
+                    | Opened::Own
+                    | Opened::Question { .. }
+                    | Opened::Update
+                    | Opened::Stays => None,
                 };
                 self.opened.insert(number, opened);
                 self.surfaced(shown, now, acts);
@@ -3454,6 +3518,7 @@ mod door;
 mod held_back;
 mod leaving;
 mod news;
+pub mod sight;
 #[cfg(test)]
 mod tests;
 mod update;
