@@ -109,7 +109,7 @@ ADDED = {
     "usr/local/share/cyfr/locus/apps/locus/keeper/seccomp/keeper.json": "apps/locus/keeper/seccomp/keeper.json",
     "usr/local/share/cyfr/locus/apparmor-profile": "apps/codex/internal/apparmor/name",
 }
-NOTICES = {f"usr/share/doc/cyfr/{name.rsplit('/')[-1]}": name
+NOTICES = {f"usr/share/doc/cyfr/{name}": name
            for name in ("LICENSE", "LICENSES/Apache-2.0.txt", "LICENSES/FSL-1.1-Apache-2.0.txt")}
 
 

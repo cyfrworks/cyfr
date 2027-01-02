@@ -43,7 +43,7 @@ async function rebuild() {
 }
 
 let timer;
-for (const directory of ["kernel/src", "kernel/static", "app/src", "app/static"]) {
+for (const directory of ["kernel/src", "kernel/static", "app/src", "app/static", "shared/src"]) {
   watch(at(directory), { recursive: true }, () => {
     clearTimeout(timer);
     timer = setTimeout(rebuild, 20);

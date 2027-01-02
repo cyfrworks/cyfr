@@ -44,7 +44,7 @@ pub const SHIPPED: [&str; 6] = [
     "r:local.http:2.0.4",
     "r:local.openai:2.1.1",
     "r:local.openrouter:2.1.1",
-    "s:local.cyfr:1.2.8",
+    "s:local.cyfr:1.2.9",
 ];
 
 const MAX_DEPTH: usize = 8;

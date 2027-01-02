@@ -164,7 +164,7 @@ func TestAProgramThatCannotBeLookedUpIsNeverInstalledOver(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(home, ".local", "bin"), 0o755)
 	_ = os.Symlink("standin", filepath.Join(home, ".local", "bin", "standin"))
 	p := program("standin", `touch "$HOME/installed"`, []string{"update"}, [3]int{1, 0, 0})
-	if got := asked(t, p, home, "update"); got["t"] != "refused" || got["program"] != "blocked" || got["reason"] != "Stand-in is in its folder and cannot be run. Reset its folder, then install it again." {
+	if got := asked(t, p, home, "update"); got["t"] != "refused" || got["program"] != "blocked" || got["reason"] != "Stand-in is in its folder and cannot be run. Empty its folder, then install it again." {
 		t.Fatalf("refused: %v", got)
 	}
 	if _, err := os.Stat(filepath.Join(home, "installed")); !os.IsNotExist(err) {
