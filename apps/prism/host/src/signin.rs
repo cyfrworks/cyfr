@@ -952,6 +952,12 @@ impl SignIn {
         self.ends(Step::Start)
     }
 
+    /// Whether what puts the key here on the account went there. Whoever cancels by
+    /// then may have it listed all the same.
+    pub(crate) fn is_sent(&self) -> bool {
+        matches!(self.phase, Phase::Reading { is_sent: true, .. })
+    }
+
     /// The person cancels.
     pub fn cancel(&mut self) -> Vec<Act> {
         if self.is_under_way() {
@@ -1261,9 +1267,10 @@ impl SignIn {
     /// Destroys the device's key, for a person who has everything of theirs
     /// removed here. Where it stays the account does too, to be removed again, and
     /// where it is locked away this press has its person asked to open that. One
-    /// that the account lists no more is of use to nobody, and keeps nothing here.
+    /// that the account lists no more, or that does not open, is of use to nobody,
+    /// and keeps nothing here.
     pub fn drops_key(&self) -> Result<(), HolderError> {
-        if self.account.as_ref().is_some_and(|it| it.taken.is_some()) {
+        if self.is_shut || self.account.as_ref().is_some_and(|it| it.taken.is_some()) {
             return Ok(());
         }
         match self.holder.destroy_device() {

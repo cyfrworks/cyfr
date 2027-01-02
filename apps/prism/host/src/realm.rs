@@ -139,7 +139,7 @@ pub enum Act {
         webview: &'static str,
     },
     /// Everything that the next start is to find, in the place of all before.
-    /// `Homes::was_kept` is told whether it could be written.
+    /// `Homes::was_kept` is told what came of it.
     Keep(Box<Kept>),
     /// Opens the account pages, in the window the system has for a sign-in or
     /// else in its browser.
@@ -705,6 +705,8 @@ pub struct Homes {
     writes: (u64, u64),
     /// When it is tried again, where it could not be written.
     unkept: Option<Steady>,
+    /// Whether its person was told that, since the last that could be.
+    is_unkept_told: bool,
     /// The home that is gone to for the page that asks to add one.
     adding: Option<Adding>,
     /// A link to a home that was pressed elsewhere, until its person sends it or
@@ -722,8 +724,8 @@ pub struct Homes {
     step: Step,
     /// How its person just left, for the page that is there then.
     left: Option<Left>,
-    /// What the removal of everything waits for, where one is under way.
-    removing: Option<leaving::Removing>,
+    /// What the disk says is owed to them.
+    owes: owed::Owes,
     trial: Trial,
     /// Whether the last page of the host's own that there was closed, and
     /// nothing was sent from it.
@@ -830,6 +832,7 @@ impl Homes {
             kept: Kept::default(),
             writes: (0, 0),
             unkept: None,
+            is_unkept_told: false,
             adding: None,
             offered: None,
             confirmed: VecDeque::new(),
@@ -837,7 +840,7 @@ impl Homes {
             offering: None,
             step: Step::Start,
             left: None,
-            removing: None,
+            owes: owed::Owes::default(),
             trial: Trial::default(),
             dismissed: false,
             leaving: None,
@@ -2375,7 +2378,7 @@ impl Homes {
                 self.show_rows(now, acts);
                 acts.extend(self.asks_to_sign_out(now));
             }
-            Submit::SignIn(act) => self.signs_in(act, now, acts),
+            Submit::SignIn(act) => self.signs_in(number, act, now, acts),
             Submit::Update => self.update_begins(number, now, acts),
             Submit::LetGo => self.lets_go(number, now, acts),
             Submit::Leave { leaving } => self.leaves(Leaves::Ends(leaving), now, acts),
@@ -2460,6 +2463,9 @@ impl Homes {
         text: Zeroizing<String>,
         now: Now,
     ) -> Vec<Act> {
+        if command == Command::SystemClosed && self.is_in_doubt() {
+            return Vec::new();
+        }
         let done = self.surface.respond(instance, command, text, now.steady);
         let mut acts = Vec::new();
         self.goes_on_beside(&done, &mut acts);
@@ -3541,6 +3547,7 @@ mod door;
 mod held_back;
 mod leaving;
 mod news;
+mod owed;
 pub mod sight;
 #[cfg(test)]
 mod tests;

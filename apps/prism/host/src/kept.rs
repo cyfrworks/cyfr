@@ -255,6 +255,17 @@ impl KeptHome {
     }
 }
 
+/// What came of having something kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Written {
+    /// The next start finds it.
+    Done,
+    /// It could not be written, and what was there is set aside (`Kept::aside`).
+    Aside,
+    /// It could not be written, and the next start finds what was there.
+    Not,
+}
+
 /// What its person asked for, and is not done: the next start does it before
 /// anything else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -408,16 +419,44 @@ impl Kept {
         json::write(&Value::Object(members))
     }
 
-    /// Whether `before` had somebody signed in who is not signed in here, or an
-    /// account where none is kept any more. A start that went by `before` would sign
-    /// them in again, or have what was removed.
-    pub fn signs_out(&self, before: &Self) -> bool {
-        let signed_in = |it: &Self| {
-            let account = it.account.as_ref().filter(|it| it.signed_in);
+    /// Whether a start that finds this would do what its person wants no more, who has
+    /// `next` kept: sign somebody in who asked to be out, or remove what is to stay.
+    pub fn is_called_off_by(&self, next: &Self) -> bool {
+        let comes_in = |it: &Self| {
+            let account = it.account.as_ref();
+            let account = account.filter(|account| account.signed_in && it.owed.is_none());
             account.map(|it| it.identifier)
         };
-        let is_removed = before.account.is_some() && self.account.is_none();
-        is_removed || signed_in(before).is_some() && signed_in(self) != signed_in(before)
+        let removes = |it: &Self| it.owed == Some(Owed::Removal);
+        let has_any = next.account.is_some() || !next.homes.is_empty();
+        let is_in = comes_in(self).is_some() && comes_in(next) != comes_in(self);
+        is_in || removes(self) && !removes(next) && has_any
+    }
+
+    /// The same once it is set aside, where what came after it could not be written. The
+    /// next start goes by the more careful of the two: it has whoever is signed in here
+    /// signed out, and removes nothing.
+    #[must_use]
+    pub fn aside(mut self) -> Self {
+        self.owed = Some(Owed::SignOut);
+        self
+    }
+
+    /// What a start that finds this makes of it: whoever asked to be out is, and nothing
+    /// is there of anybody where all of it was to be removed.
+    #[must_use]
+    pub fn comes_to(&self) -> Self {
+        let mut kept = self.clone();
+        match kept.owed.take() {
+            None => {}
+            Some(Owed::Removal) => kept.leave_all(),
+            Some(Owed::SignOut) => {
+                if let Some(account) = &mut kept.account {
+                    account.signed_in = false;
+                }
+            }
+        }
+        kept
     }
 
     /// The homes of this account, in the order they were added.
@@ -704,25 +743,49 @@ mod tests {
         }
     }
 
+    /// What is there is set aside where a start by it would sign somebody in who is to be
+    /// out, or remove what is to stay, and for nothing else.
     #[test]
-    fn signing_out_is_told_from_every_other_change() {
-        let signed_in = read(&whole()).unwrap();
-        let mut signed_out = signed_in.clone();
-        signed_out.account.as_mut().unwrap().signed_in = false;
-        let mut waits_no_more = signed_in.clone();
+    fn what_is_called_off_is_told_from_every_other_change() {
+        let is_in = read(&whole()).unwrap();
+        let owes = |owed: Option<Owed>, signed_in: bool| {
+            let mut kept = is_in.clone();
+            kept.owed = owed;
+            kept.account.as_mut().unwrap().signed_in = signed_in;
+            kept
+        };
+        let (out, asked) = (owes(None, false), owes(Some(Owed::SignOut), true));
+        let removes = owes(Some(Owed::Removal), true);
+        let nobodys = Kept::default();
+        let mut waits_no_more = is_in.clone();
         waits_no_more.pending = None;
-        assert!(signed_out.signs_out(&signed_in));
-        assert!(Kept::default().signs_out(&signed_in));
-        for (now, before) in [
-            (&waits_no_more, &signed_in),
-            (&signed_in, &signed_out),
-            (&signed_out, &signed_out),
-            (&signed_in, &Kept::default()),
-        ] {
-            assert!(!now.signs_out(before));
+        let rows = [
+            // They are to be out, whether or not they said how.
+            (&is_in, &out, true),
+            (&is_in, &asked, true),
+            (&is_in, &nobodys, true),
+            // A removal is called off, for whoever stays and for whoever does not.
+            (&removes, &is_in, true),
+            (&removes, &asked, true),
+            (&removes, &out, true),
+            // It is ended by the next start, and so is one that is begun.
+            (&removes, &nobodys, false),
+            (&is_in, &removes, true),
+            (&asked, &removes, false),
+            // They stay, or come in: the next start has them out, and that is careful.
+            (&asked, &is_in, false),
+            (&out, &is_in, false),
+            (&nobodys, &is_in, false),
+            (&is_in, &waits_no_more, false),
+            (&out, &out, false),
+        ];
+        for (nth, (there, next, is_called_off)) in rows.into_iter().enumerate() {
+            assert_eq!(there.is_called_off_by(next), is_called_off, "{nth}");
+            // By what is set aside nobody comes in, and everything is there.
+            let aside = there.clone().aside();
+            assert!(!aside.is_called_off_by(&out), "{nth}");
+            assert_eq!(aside.homes, there.homes);
         }
-        // What was removed is not to be there again, whoever had signed out by then.
-        assert!(Kept::default().signs_out(&signed_out));
     }
 
     /// Whoever is of another account from now on chooses among its homes, signed

@@ -24,7 +24,7 @@ impl App {
         self.comes()
     }
 
-    fn signs_out(&mut self) -> Vec<String> {
+    pub(super) fn signs_out(&mut self) -> Vec<String> {
         let now = self.now();
         let acts = self.homes.pressed(Entry::SignOut, now);
         self.done(acts);
@@ -42,17 +42,17 @@ impl App {
     }
 
     /// The page that asks them, but for how long it waits.
-    fn leaves_by(&self) -> Json {
+    pub(super) fn leaves_by(&self) -> Json {
         let mut page = self.shown["page"].clone();
         page.as_object_mut().unwrap().remove("deadline");
         page
     }
 
     /// The host hears of every write that it did not hear of yet.
-    fn hears_of_writes(&mut self) {
-        for _ in 0..std::mem::take(&mut self.unheard_writes) {
+    pub(super) fn hears_of_writes(&mut self) {
+        for came in std::mem::take(&mut self.unheard_writes) {
             let now = self.now();
-            let acts = self.homes.was_kept(true, now);
+            let acts = self.homes.was_kept(came, now);
             self.done(acts);
         }
     }
@@ -64,11 +64,11 @@ impl App {
             self.done(acts);
             return false;
         }
+        self.shown = Json::Null;
         for closes in [Homes::system_dismissed, Homes::system_gone] {
             let acts = closes(&mut self.homes, instance, now);
             self.done(acts);
         }
-        self.shown = Json::Null;
         true
     }
 }
@@ -149,12 +149,12 @@ fn says(leaving: &str, homes: &[&str]) -> Json {
 }
 
 /// What asks them how they sign out, who wrote something for the homes `unsent`.
-fn how(unsent: &[&str]) -> Json {
+pub(super) fn how(unsent: &[&str]) -> Json {
     json!({"page": "sign_out", "unsent": unsent})
 }
 
 /// Alice's home is kept here, and is the one that she is at.
-fn kept() -> App {
+pub(super) fn kept() -> App {
     let mut app = App::live();
     app.homes.kept.account = app.homes.sign_in.account().cloned();
     let client = Client {
@@ -162,17 +162,18 @@ fn kept() -> App {
         key: app.holder.key().kid(),
     };
     app.homes.kept.put(row(account(), "alice", "alice", client));
+    app.homes.owes.begins(&app.homes.kept);
     app.kept = Some(app.homes.kept.clone());
     app
 }
 
 /// What they answer there.
-fn answer(act: &str) -> Json {
+pub(super) fn answer(act: &str) -> Json {
     json!({"page": "sign_out", "act": {act: {}}})
 }
 
 /// The first page, as it is before whoever `left` the app just now.
-fn first_page(left: &str) -> Json {
+pub(super) fn first_page(left: &str) -> Json {
     json!({"page": "sign_in", "step": "start", "accounts": "account.example", "left": left})
 }
 
@@ -559,7 +560,7 @@ fn nothing_is_removed_while_the_key_stays() {
         stays(&app.holder);
         app.submits(&answer("remove"));
         // It may be that their account lists this computer no more.
-        assert_eq!(app.did(), ["say \"key_not_deleted\"", "read"]);
+        assert_eq!(app.did(), ["read", "say \"key_not_deleted\""]);
         app.is_told_of(&lists(&app));
         assert_eq!(app.shown["page"], how(&["alice"]), "and no time runs");
         assert_eq!(app.holder.asked(), asked, "to have the keyring opened");
@@ -675,17 +676,24 @@ fn a_removal_is_what_is_on_the_disk() {
     app.submits(&answer("remove"));
     assert_eq!(app.shown["page"], first_page("removed"));
 
-    // It can, and not that nothing is left: that is tried again, and said then.
+    // It can, and not that nothing is left: that is said, tried again, and said then.
     let mut app = kept();
     app.signs_out();
     app.is_full_after = Some(1);
     app.submits(&answer("remove"));
     assert_eq!(app.holder.holds(), Holds::Nothing);
     assert_eq!(app.kept.as_ref().unwrap().owed, Some(Owed::Removal));
-    assert_eq!(app.shown["page"]["notice"], "not_kept");
-    app.closes();
     assert_eq!(app.shown["page"].get("left"), None);
+    let said = |app: &mut App| {
+        app.did()
+            .into_iter()
+            .filter(|it| it.starts_with("say"))
+            .count()
+    };
+    assert_eq!(said(&mut app), 1, "{}", app.said);
     assert!(app.homes.left.is_none(), "nor is it on any page to come");
+    app.pass(30_000);
+    assert_eq!((said(&mut app), app.shown["page"].get("left")), (0, None));
     app.is_full = false;
     app.pass(30_000);
     assert_eq!(app.kept.as_ref().unwrap().account, None);

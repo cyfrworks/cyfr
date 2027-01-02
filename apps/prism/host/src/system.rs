@@ -259,6 +259,8 @@ struct Item {
     /// Whether it goes before the list of the homes and a sign-in
     /// (`Surface::tell_page`).
     is_told: bool,
+    /// What is said beside it once it is presented, where it waited as that came.
+    says: Option<GateRejection>,
 }
 
 impl Item {
@@ -267,16 +269,21 @@ impl Item {
             place,
             subject,
             is_told: false,
+            says: None,
         }
     }
 
-    /// Whether it is the list of the homes or a sign-in, and says nothing that
-    /// its person has to read while the system asks.
+    /// Whether it is the list of the homes, a sign-in, or what asks how they sign out,
+    /// and says nothing that its person has to read while the system asks.
     fn is_own(&self) -> bool {
         let Subject::Page { page, .. } = &self.subject else {
             return false;
         };
-        matches!(page, Page::Homes { .. } | Page::SignIn(_)) && !page.is_asked_over()
+        let is_own = matches!(
+            page,
+            Page::Homes { .. } | Page::SignIn(_) | Page::SignOut { .. }
+        );
+        is_own && !page.is_asked_over()
     }
 
     fn is_of(&self, home: &Home) -> bool {
@@ -1008,12 +1015,20 @@ impl Surface {
 
     /// What was submitted was not done: the page is presented anew, and says
     /// why not. One that has said so stands as it is, with what its person
-    /// typed since, and says this now.
+    /// typed since, and says this now. One that waits says it once it is there.
     pub fn finish(&mut self, number: u64, why: GateRejection, now: Steady) -> Vec<Act> {
         let is_it = |shown: &Shown| shown.item.number() == Some(number);
         let works = |shown: &mut Shown| is_it(shown) && matches!(shown.stage, Stage::Working);
         if let Some(shown) = self.shown.take_if(works) {
             return self.again_saying(&shown.token, shown.item, why, now);
+        }
+        if let Some(item) = self
+            .waiting
+            .iter_mut()
+            .find(|it| it.number() == Some(number))
+        {
+            item.says = Some(why);
+            return Vec::new();
         }
         let stands = self.shown.as_ref().is_some_and(is_it);
         let said = stands.then(|| self.say(None, why)).flatten();
@@ -1584,7 +1599,7 @@ impl Surface {
     }
 
     /// A new presentation of `item`, under a token of its own.
-    fn present(&mut self, item: Item, now: Steady) -> Vec<Act> {
+    fn present(&mut self, mut item: Item, now: Steady) -> Vec<Act> {
         let token = b64::encode_url(&self.draw.bytes::<TOKEN_BYTES>());
         let seq = self.number();
         let showing = Showing {
@@ -1612,6 +1627,7 @@ impl Surface {
             },
         };
         let is_unanswered = self.unanswered.has(&item);
+        let says = item.says.take();
         self.shown = Some(Shown {
             item,
             seq,
@@ -1629,6 +1645,7 @@ impl Surface {
         if is_unanswered {
             acts.extend(self.say(None, unanswered()));
         }
+        acts.extend(says.and_then(|why| self.say(None, why)));
         acts
     }
 
@@ -1712,9 +1729,8 @@ impl Surface {
         refusal: GateRejection,
         now: Steady,
     ) -> Vec<Act> {
-        let mut acts = self.again(token, item, now);
-        acts.extend(self.say(None, refusal));
-        acts
+        let says = Some(refusal);
+        self.again(token, Item { says, ..item }, now)
     }
 
     /// Whether its person typed something there that is not sent.

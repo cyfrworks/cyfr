@@ -136,6 +136,15 @@ impl App {
     pub(super) fn sends_its_key(&mut self, log: &mut FakeLog) -> Entry {
         log.passkey();
         self.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+        let entry = self.comes_back_with_its_key(log);
+        // The app is what writes it, and nothing did before.
+        assert_eq!(self.reads(log, "alice"), [(log.account(), entry.clone())]);
+        entry
+    }
+
+    /// Their browser leads them back from the account's pages, where the passkey of `log`
+    /// signed for the key that is offered.
+    pub(super) fn comes_back_with_its_key(&mut self, log: &FakeLog) -> Entry {
         let id = self.homes.sign_in.attempt().unwrap();
         let attempt = Attempt { id, expires_at: 0 };
         let key = self.holder.create_pending(&attempt).unwrap();
@@ -149,14 +158,12 @@ impl App {
         assert!(self.homes.awaits(&link, now));
         let acts = self.homes.returned(&link, now);
         self.done(acts);
-        // The app is what writes it, and nothing did before.
-        assert_eq!(self.reads(log, "alice"), [(account, entry.clone())]);
         entry
     }
 
     /// The directory answers with `log`. Says what the app sends for that, and to
     /// whose account.
-    fn reads(&mut self, log: &FakeLog, handle: &str) -> Vec<(Identifier, Entry)> {
+    pub(super) fn reads(&mut self, log: &FakeLog, handle: &str) -> Vec<(Identifier, Entry)> {
         let directory = Directory::Answered {
             log: log.values(),
             handle: Called::Held(handle.to_owned()),
@@ -201,6 +208,15 @@ impl App {
         let list = serde_json::to_value(self.homes.switcher()).unwrap();
         let mut rows = list["homes"].as_array().unwrap().iter();
         rows.find(|it| it["origin"] == origin).unwrap().clone()
+    }
+
+    /// Something changes that the disk has no room for.
+    pub(super) fn loses_a_change(&mut self) {
+        self.is_full = true;
+        let mut acts = Vec::new();
+        self.homes
+            .keeps(|kept| kept.hushed = !kept.hushed, &mut acts);
+        self.done(acts);
     }
 
     /// The process ends, and another starts with what was kept.
@@ -979,6 +995,28 @@ fn a_link_that_is_pressed_first_stands_there_once_its_person_is_signed_in() {
     }
 }
 
+/// Whoever cancels once the key went to their account may have this computer listed there
+/// all the same, and hears where to take it off. Before that there is nothing to take off.
+#[test]
+fn whoever_cancels_too_late_hears_that_this_computer_may_be_listed() {
+    let cancels = json!({"page": "sign_in", "act": {"cancel": {}}});
+    for is_sent in [false, true] {
+        let mut app = App::signed_out();
+        let mut log = FakeLog::new(1);
+        if is_sent {
+            app.sends_its_key(&mut log);
+        } else {
+            log.passkey();
+            app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+        }
+        app.did();
+        app.submits(&cancels);
+        assert_eq!(app.shown["page"]["step"], "start");
+        let says = "say \"may_be_listed\"";
+        assert_eq!(app.did().iter().any(|it| it == says), is_sent);
+    }
+}
+
 /// A sign-in that this app did not ask for changes nothing, and its person is
 /// told of it: somebody else's link may have had them sign it.
 #[test]
@@ -1256,16 +1294,11 @@ fn a_home_that_is_removed_is_named_nowhere_any_more() {
 #[test]
 fn what_could_not_be_written_is_told_before_the_page_that_stands_there() {
     let notice = json!({"page": "notice", "notice": "not_kept"});
-    let fails = |app: &mut App| {
-        let now = app.now();
-        let acts = app.homes.was_kept(false, now);
-        app.done(acts);
-    };
     let mut app = after_two();
     let mut list = App::asks_to_add(Lets::In);
     for app in [&mut app, &mut list] {
         let page = app.shown["page"].clone();
-        fails(app);
+        app.loses_a_change();
         assert_eq!(app.shown["page"], notice);
         app.closes();
         assert_eq!(app.shown["page"], page, "it is there again");
@@ -1273,7 +1306,7 @@ fn what_could_not_be_written_is_told_before_the_page_that_stands_there() {
     // What is asked of a person is not taken from before them.
     let mut app = App::live();
     app.card("alice", &line(1));
-    fails(&mut app);
+    app.loses_a_change();
     assert_ne!(app.shown["page"], notice);
 }
 
@@ -1281,9 +1314,7 @@ fn what_could_not_be_written_is_told_before_the_page_that_stands_there() {
 fn what_could_not_be_written_is_told_once_and_tried_again() {
     let mut app = App::live();
     let keeps = |acts: &[Act]| acts.iter().any(|act| matches!(act, Act::Keep(_)));
-    let now = app.now();
-    let acts = app.homes.was_kept(false, now);
-    app.done(acts);
+    app.loses_a_change();
     let says = json!({"page": "notice", "notice": "not_kept"});
     assert_eq!(app.shown["page"], says);
     app.closes();
@@ -1294,13 +1325,15 @@ fn what_could_not_be_written_is_told_once_and_tried_again() {
         app.clock.pass(1_000);
         assert!(keeps(&app.homes.tick(app.now())));
         assert!(!keeps(&app.homes.tick(app.now())), "each time once");
-        assert!(app.homes.was_kept(false, app.now()).is_empty());
+        assert!(app.homes.was_kept(Written::Not, app.now()).is_empty());
     }
     // It could be, and the next that cannot is told again.
-    assert!(app.homes.was_kept(true, app.now()).is_empty());
+    app.is_full = false;
+    app.pass(30_000);
     app.clock.pass(60_000);
     assert!(!keeps(&app.homes.tick(app.now())));
-    assert!(!app.homes.was_kept(false, app.now()).is_empty());
+    app.loses_a_change();
+    assert_eq!(app.shown["page"], says);
 }
 
 #[test]

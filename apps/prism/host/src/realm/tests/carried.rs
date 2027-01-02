@@ -295,7 +295,7 @@ fn asks(id: u64) -> Json {
 }
 
 impl App {
-    fn enters(&mut self, state: DeviceState) {
+    pub(super) fn enters(&mut self, state: DeviceState) {
         self.watch.enter(state);
         let now = self.now();
         let acts = self.homes.device(state, now);
@@ -2065,8 +2065,7 @@ fn what_ends_behind_a_lock_is_said_after_it() {
     assert_eq!(app.shown["page"]["notice"], "not_finished");
 
     let mut app = App::live();
-    let acts = app.homes.was_kept(false, app.now());
-    app.done(acts);
+    app.loses_a_change();
     let page = json!({"page": "notice", "notice": "not_kept"});
     assert_eq!(app.shown["page"], page);
     let acts = app.homes.sign_out(app.now());

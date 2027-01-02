@@ -201,6 +201,14 @@ impl Homes {
         }
     }
 
+    /// Its person wrote something that is not sent since they agreed: that was of less.
+    /// They are asked again before it is put in place.
+    pub(super) fn agrees_no_more(&mut self) {
+        if let Some(newer) = &mut self.newer {
+            newer.told = false;
+        }
+    }
+
     /// The page is gone: its person closed it, or there is no surface.
     pub(super) fn update_closed(&mut self, acts: &mut Vec<Act>) {
         let Some(newer) = &mut self.newer else {
