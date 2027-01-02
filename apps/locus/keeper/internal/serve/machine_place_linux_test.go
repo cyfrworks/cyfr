@@ -6,15 +6,19 @@ package serve
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/home"
+	"github.com/cyfr/locus/keeper/internal/logx"
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/vm"
 )
 
 // A person's VM and the places that name it: a VM no place names is never
@@ -392,5 +396,26 @@ func TestAStartItsVMHasNoRoomForIsRefusedForRoomWithWhatHoldsTheVM(t *testing.T)
 				t.Fatalf("the refusal for room held %s, want the guest's %s", got, want)
 			}
 		})
+	}
+}
+
+// A VM is told of the operator's private hosts as its kernel's command line names
+// them, and of as many as that takes where there are more, each whole.
+func TestAVMIsToldOfAsManyPrivateHostsAsItsCommandLineTakes(t *testing.T) {
+	log := &lockedLog{}
+	s := &server{log: logx.NewWriter(log, "cyfr-locus", false)}
+	if got := s.privateHosts([]string{"192.168.1.20", "10.9.0.0/16"}); got != "192.168.1.20,10.9.0.0/16" || s.privateHosts(nil) != "" {
+		t.Fatalf("two private hosts are told as %q, none as %q", got, s.privateHosts(nil))
+	}
+	hosts := make([]string, 200)
+	for i := range hosts {
+		hosts[i] = fmt.Sprintf("192.168.%d.%d", i, 200-i)
+	}
+	told := strings.Split(s.privateHosts(hosts), ",")
+	if len(told) < 60 || !slices.Equal(told, hosts[:len(told)]) || len(strings.Join(hosts[:len(told)+1], ",")) <= vm.MaxPrivateBytes {
+		t.Fatalf("of 200 private hosts %d are told: %v", len(told), told)
+	}
+	if said := log.lines(fmt.Sprintf("is told of the first %d", len(told))); len(said) != 1 {
+		t.Fatalf("the log says %q", log.lines("private hosts"))
 	}
 }

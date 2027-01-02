@@ -147,9 +147,10 @@ type Config struct {
 }
 
 // Network is a person's VM's route: the guest's address and its gateway,
-// the guard's end, a /30's two hosts.
+// the guard's end, a /30's two hosts, and PrivateArg's value, "" for none.
 type Network struct {
 	Inner, Gateway netip.Addr
+	PrivateHosts   string
 }
 
 // Machine is a running VMM and its guest.
@@ -757,6 +758,9 @@ func (m *Machine) puts(cfg Config) []put {
 	}
 	if m.network.Inner.IsValid() {
 		args += " " + NetArg + "=" + m.network.Inner.String() + "," + m.network.Gateway.String()
+	}
+	if m.network.PrivateHosts != "" {
+		args += " " + PrivateArg + "=" + m.network.PrivateHosts
 	}
 	ps := []put{
 		{"/machine-config", map[string]any{"vcpu_count": cfg.VCPUs, "mem_size_mib": cfg.BootMiB}},

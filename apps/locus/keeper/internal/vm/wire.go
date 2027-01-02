@@ -129,6 +129,13 @@ const (
 	// command line, NetArg=<inner>,<gateway>, which its first process sets
 	// its card to (guard.GuestLink).
 	NetArg = "cyfr.net"
+	// PrivateArg names, on the same command line, the private hosts the
+	// operator named, as the host's guard resolved them: IPv4 addresses and
+	// CIDRs, a comma between two. The guest's guard passes what its spaces
+	// ask of them on, and the host's judges it. MaxPrivateBytes bounds them,
+	// well inside what a kernel's command line may be (2,048 bytes).
+	PrivateArg      = "cyfr.private"
+	MaxPrivateBytes = 1024
 	// MemoryArg names the most memory a person's VM may have, in MiB, on
 	// the same command line, which its boot's own does not say.
 	MemoryArg = "cyfr.memory"

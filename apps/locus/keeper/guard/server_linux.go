@@ -190,6 +190,7 @@ func (g starting) start() (*net.UnixListener, *server, int) {
 	}
 	s := newServer(log, netns, rng, newKernelRoutes(st, &rulesOf{log: log, at: p, st: st, lock: lock, bound: applyTimeout}))
 	s.upstream = upstream
+	s.privateHosts = privateHosts(st.targets)
 	resolv, _ := os.ReadFile(p.resolv)
 	s.search = searchDomains(string(resolv))
 	// A guard whose kernel cannot hold a machine's route to whole IPv4
@@ -465,6 +466,9 @@ type server struct {
 	// (probeMachines): its hello says it, and each machine's admit is
 	// refused with it.
 	machines string
+	// privateHosts are the operator's private hosts, as a machine is told of
+	// them (Message.PrivateHosts).
+	privateHosts []string
 
 	mu sync.Mutex
 	// taken holds the slots of routes made and not yet wholly withdrawn: a
@@ -604,7 +608,7 @@ func (s *server) answer(id uint64, conn *net.UnixConn, packet []byte, files []*o
 		}
 		keep = true
 		if r.machine {
-			return Message{Type: TypeAdmitted, SpawnID: req.SpawnID, Inner: r.inner.String(), Gateway: r.gateway.String()}
+			return Message{Type: TypeAdmitted, SpawnID: req.SpawnID, Inner: r.inner.String(), Gateway: r.gateway.String(), PrivateHosts: s.privateHosts}
 		}
 		return Message{Type: TypeAdmitted, SpawnID: req.SpawnID}
 	case TypeChange:

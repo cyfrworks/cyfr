@@ -19,6 +19,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -335,6 +336,18 @@ func (s *server) machineFor(r *role, athanor string, known macenvelope.Key) *mac
 	return m
 }
 
+// privateHosts are hosts as a guest is told of them (vm.PrivateArg), as many as
+// its command line takes: a VM reaches none of those left out, which the log says.
+func (s *server) privateHosts(hosts []string) string {
+	said := strings.Join(hosts, ",")
+	if len(said) <= vm.MaxPrivateBytes {
+		return said
+	}
+	said = said[:strings.LastIndexByte(said[:vm.MaxPrivateBytes+1], ',')]
+	s.log.Warn("of the %d addresses of private hosts a person's VM is told of the first %d: name a range for the rest", len(hosts), strings.Count(said, ",")+1)
+	return said
+}
+
 // unplaced is a session place of m's that went, with s.mu held: a VM no
 // place names any more and never booted goes with it.
 func (s *server) unplaced(m *machine) {
@@ -553,7 +566,7 @@ func (s *server) startMachine(m *machine, b vmBoot, may bool) (guestVM, string, 
 		defer s.mu.Unlock()
 		route := mr.Route
 		m.route, m.routeID, m.reach, m.hosts = &route, m.id, guard.ReachNone, nil
-		m.network = vm.Network{Inner: mr.Inner, Gateway: mr.Gateway}
+		m.network = vm.Network{Inner: mr.Inner, Gateway: mr.Gateway, PrivateHosts: s.privateHosts(mr.PrivateHosts)}
 		if s.lostRoutes[mr.Conn] || !s.guard.Live(mr.Route) {
 			code = protocol.CodeGuardUnavailable
 			return vm.Network{}, errors.New("the guard's connection ended as the VM's route was admitted")
