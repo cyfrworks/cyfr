@@ -326,6 +326,34 @@ func TestUpdateNamesItsProfileAndRetiresTheOld(t *testing.T) {
 	if want := [][]string{{"apparmor_parser -R " + old, "rm " + old}}; !slices.EqualFunc(applied, want, slices.Equal) {
 		t.Errorf("root ran %q, want the older profile's removal alone", applied)
 	}
+	if want := "These commands remove it as root:\n  apparmor_parser -R " + old + "\n  rm " + old + "\n"; !strings.Contains(out, want) {
+		t.Errorf("the update does not show what root runs, %q:\n%s", want, out)
+	}
+}
+
+// A profile that .env names and that is none of CYFR's is a person's own: an
+// update that no longer runs under it leaves it on the machine, and root runs
+// nothing.
+func TestUpdateLeavesAProfileThatIsNotCYFRs(t *testing.T) {
+	for _, theirs := range []string{"usr.sbin.mysqld", "docker-default", "cyfr-locus-mine", olderName + "x", "../apparmor.d/" + olderName} {
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		if err := access.EditEnvFile(".env", map[string]string{appArmorEnv: theirs}, nil); err != nil {
+			t.Fatal(err)
+		}
+		appArmorOn(t, theirs, name)
+		machine.passwordless = func() bool { return true }
+		machine.apply = func(_ io.Writer, commands []string) error {
+			t.Errorf("for %s root ran %q", theirs, commands)
+			return nil
+		}
+		out, err := s.run(context.Background())
+		if err != nil || strings.Contains(out, "as root") {
+			t.Errorf("with %s the update answered %v\n%s", theirs, err, out)
+		}
+		if values, _ := access.ReadEnvValues(".env"); values[appArmorEnv] != name {
+			t.Errorf(".env names %q after the update, want %q", values[appArmorEnv], name)
+		}
+	}
 }
 
 // cyfr restore refuses before the start, the restore declared.

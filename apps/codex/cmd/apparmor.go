@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/cyfr/codex/internal/apparmor"
 	"github.com/spf13/cobra"
@@ -107,17 +108,21 @@ func offerAppArmor(ctx context.Context, out io.Writer, again string) (bool, erro
 }
 
 // retireAppArmor takes off this machine the profile named old, which an
-// update has replaced and no longer runs under, through sudo's login when
-// the update holds it, and says the command that does so when it cannot.
+// update has replaced and no longer runs under, showing the commands before
+// root runs them, and says the one that does so when it cannot. A name that
+// is none of CYFR's (apparmor.IsName) is a profile of the person's own, which
+// .env may name, and stays.
 func retireAppArmor(out io.Writer, old string) {
-	if old == "" || old == apparmor.ProfileName {
+	if !apparmor.IsName(old) || old == apparmor.ProfileName {
 		return
 	}
 	if loaded, _ := machine.appArmorLoaded(old); !loaded {
 		return
 	}
-	if unlockSudo(out, "") != nil || machine.apply(out, []string{"apparmor_parser -R " + apparmor.Target(old), "rm " + apparmor.Target(old)}) != nil {
-		fmt.Fprintf(out, "This machine still has the AppArmor profile %s, which CYFR no longer uses. This command removes it:\n  %s\n", old, appArmorRemoval(old))
+	commands := []string{"apparmor_parser -R " + apparmor.Target(old), "rm " + apparmor.Target(old)}
+	fmt.Fprintf(out, "CYFR no longer uses the AppArmor profile %s. These commands remove it as root:\n  %s\n", old, strings.Join(commands, "\n  "))
+	if unlockSudo(out, "") != nil || machine.apply(out, commands) != nil {
+		fmt.Fprintf(out, "The profile is still on this machine. This command removes it:\n  %s\n", appArmorRemoval(old))
 	}
 }
 
