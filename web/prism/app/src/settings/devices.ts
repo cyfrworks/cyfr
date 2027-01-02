@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// A person's paired devices and their sessions.
+// A person's devices and where they are signed in.
 
 import { el } from "../dom.ts";
 import type { Device } from "../gen/session.ts";
@@ -35,6 +35,6 @@ export function devices(ground: Ground, page: Page): void {
   );
   page.add(
     part("Your devices", list.element),
-    part("Where you’re signed in", el("p", { class: "quiet" }, `To sign a browser out, open ${security(ground)}. Its passkey can still sign in again. Removing the passkey at cyfr.run, under Your passkeys, stops that, usually within five minutes, and signs out every browser and device it let in. Left alone, a browser stays signed in for 14 days.`), sessions),
+    part("Where you’re signed in", el("p", { class: "quiet" }, `To sign a browser out, open ${security(ground)}.`), sessions),
   );
 }

@@ -35,9 +35,9 @@ const SUSPENDED: Record<Reason, string> = {
 };
 const isReason = (reason: unknown): reason is Reason => typeof reason === "string" && Object.hasOwn(SUSPENDED, reason);
 
-/** What the row of a sign-in says that a paired device opened, in the place of a key that signs it out. */
+/** What the row of a sign-in says that a device opened, in the place of a key that signs it out. */
 const COMES_BACK = ". It signs in again automatically. To stop it, remove it under Devices.";
-/** What stands beneath the sign-ins where a device is paired, or may be: one that is off or locked has no row there. */
+/** What stands beneath the sign-ins where a device is let in, or may be: one that is off or locked has no row there. */
 const STAYS_PAIRED = "To sign a device out, remove it under Devices.";
 /** Why a device has no key that signs it out. */
 const SIGNS_IN_AGAIN = "A device signs in again automatically, so it can’t be signed out here.";
@@ -230,7 +230,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself, at, here_at }) => row(device, quoted(String(name)), `${device === own ? `, this computer${since(calls_itself) || ","}` : since(calls_itself)} opens this CYFR as you. Let in ${timed(at)}. ${device === own ? "In use now" : `Last used ${timed(here_at)}`}`, [["Remove", "pairing.remove", { device }, "takes"]], { code: codeOf(String(device)) })),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself) || ","} removed`, [], { code: codeOf(String(device)) })),
   ];
-  /** Whether a paired device opened a session. The home ends those of a device with the device, so it is paired still, whatever this page has read of it. Signed out, it is in again within seconds, so its row offers no such key: what shuts it out is removing the device, and the row says so. */
+  /** Whether a device opened a session. The home ends those of a device with the device, so it is let in still, whatever this page has read of it. Signed out, it is in again within seconds, so its row offers no such key: what shuts it out is removing the device, and the row says so. */
   const comesBack = (opened: unknown) => opened !== undefined;
   /** Where its person is signed in, each with the device that opened it `by` the name it has here. */
   const places = (sessions: (Record<string, unknown> & { by: unknown })[] | undefined): HTMLElement[] => {
