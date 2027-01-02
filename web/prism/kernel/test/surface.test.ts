@@ -464,6 +464,10 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   // A greeting, the line that says what CYFR is, and the key: the title never says what the key under it says. Where the browser opens is said before it does, by the host's own word for it: what to look for there, and that whoever has no account gets one there.
   const first = `Welcome to CYFR${TAGLINE}` + "Sign in" + "Your browser opens at cyfr.run. New to CYFR? You get your @name there.";
   assert.equal(said, first);
+  // Where that key leads to the page that asks for a CYFR, no browser opens by it, and the page says of none that it does: whoever is new has a key of their own.
+  shows({ t: "page", page: { page: "sign_in", step: "start", accounts: "cyfr.run", first: true } }, null);
+  assert.deepEqual([form().textContent, labels()], [`Welcome to CYFR${TAGLINE}Sign inGet your @name`, ["Sign in", "Get your @name"]]);
+  shows({ t: "page", page: { page: "sign_in", step: "start", accounts: "cyfr.run" } }, null);
   // For whoever hears it the window is called by what it is for, which its title does not say.
   assert.deepEqual([form().getAttribute("aria-label"), form().getAttribute("aria-labelledby")], ["Sign in to CYFR", null]);
   // Whoever signed out has the same page, word for word, which names nobody. What came of signing out passes over it, as the host says it once: it is said a moment after the page is there, politely, and goes by itself.
@@ -612,7 +616,7 @@ test("where this computer's key does not open, or what is kept can't be read, ev
     const keys = why === "unread" ? [all, "Try again"] : ["Try again", all];
     assert.deepEqual(labels(), keys);
     const reads = form().textContent;
-    if (why === "unread") assert.equal(reads, `What this app kept here can’t be readRemove everything, then sign in again. Nothing in your CYFRs changes, and each asks for your passkey once.${all}Try again`);
+    if (why === "unread") assert.equal(reads, `What this app kept here can’t be readRemove everything from this computer, then sign in and add your CYFRs again. Nothing in them changes.${all}Try again`);
     button(all).click();
     assert.match(form().textContent, /^Remove everything from this computer\?This app removes its key and its CYFRs, those of other accounts too\. Nothing in the CYFRs changes\./);
     // What was kept is there still, and goes once its person says so again: the page stands where they keep it.
@@ -847,7 +851,7 @@ test("over the system's own window the page says which CYFR lets in which comput
       shows({ t: "page", page: { page: "homes", homes: [] } }, null);
     }
   };
-  const then = "It can then read and do everything as you there, until you remove it.Confirm in your browserCancel";
+  const then = "It can then read and do everything as you there, until you remove it.Is your passkey in your browser? Confirm there, then you come back here.Cancel";
   for (const [why, sees] of [
     ["one that says what the system asks a passkey for", `Let this computer in?CYFRcarol.exampleCode7f3a 09c4 e1b2 55d8${then}`],
     // Of an address that has no room the end is there: what is before it may say anything.
@@ -856,11 +860,13 @@ test("over the system's own window the page says which CYFR lets in which comput
   ] as const) {
     shows({ t: "page", page: of(why) }, null);
     assert.equal(form().textContent, sees, why);
-    assert.deepEqual(labels(), ["Confirm in your browser", "Cancel"], why);
+    assert.deepEqual(labels(), ["Confirm there", "Cancel"], why);
+    // Each is in the one frame of a page that the system's window lies over: the column of the pages that sign in, from the top. What can be pressed is a word of the line that stands at its foot, clear of that window.
+    assert.deepEqual([form().getAttribute("data-face"), form().getAttribute("data-under")], ["signin", ""], why);
     // Return, which may be meant for the system's window, lets go of nothing.
     assert.equal(document.activeElement, form(), why);
   }
-  await does(asks, [["Confirm in your browser", { confirm: { home, in_browser: true } }], ["Cancel", { stop: {} }]]);
+  await does(asks, [["Confirm there", { confirm: { home, in_browser: true } }], ["Cancel", { stop: {} }]]);
   // In the list, letting go of a press is a key of its own, which no press on the row comes to.
   const list = of("the list, where a home is to say what its person signs");
   shows({ t: "page", page: list }, null);
@@ -1024,10 +1030,10 @@ test("a computer that knows nobody is asked for its person's CYFR, and one touch
   // Over the system's own window the page says what the one touch does, and that the CYFR is only asked: it may still say no. What is signed for stands there as on every such page.
   const asks = of("what the system asks their passkey for there");
   token = shows({ t: "page", page: asks.page }, null);
-  assert.equal(form().textContent, "Signing in to carol.exampleCYFRcarol.exampleCode7f3a 09c4 e1b2 55d8One touch signs you in and asks carol.example to let this computer in.Confirm in your browserCancel");
+  assert.equal(form().textContent, "Signing in to carol.exampleCYFRcarol.exampleCode7f3a 09c4 e1b2 55d8One touch signs you in and asks carol.example to let this computer in.Is your passkey in your browser? Sign in there, then you come back here.Cancel");
   assert.deepEqual([form().getAttribute("data-under"), document.activeElement === form()], ["", true]);
   wait(GUARD_MS);
-  button("Confirm in your browser").click();
+  button("Sign in there").click();
   await settle();
   assert.deepEqual(answered.at(-1), { t: "submit", submit: sent(asks, "confirm"), token });
   // While that CYFR has this computer wait, the page is the one of a CYFR that asks, and names nobody.
@@ -1039,12 +1045,12 @@ test("a computer that knows nobody is asked for its person's CYFR, and one touch
 test("what a browser brought for an account that is not here waits for its person's word: whose it is, which CYFR, and the code", async () => {
   const of = (said: string) => vectors.pages.find(({ why }: Json) => String(why).startsWith(said)) as { page: Extract<HostPage, { page: "homes" }>; taken: Json[] };
   const named = of("whose passkey signed it in a browser, and for which CYFR");
-  for (const [label, act] of [["Add this computer", "add_computer"], ["That’s not me", "stop"], ["Escape", "stop"]] as const) {
+  for (const [label, act] of [["Let this computer in", "add_computer"], ["That’s not me", "stop"], ["Escape", "stop"]] as const) {
     const { shows, button, form, answered, labels, wait, document } = surfaced();
     const token = shows({ t: "page", page: named.page }, null);
     // The title asks, and the line says where the code was seen: the browser's page showed the same one.
-    assert.equal(form().textContent, "Is this you?You signed in with your browser. It showed the same code.CEcarol.exampleAccount@aliceThis computer’s code7f3a 09c4 e1b2 55d8Add this computerThat’s not me");
-    assert.deepEqual([labels(), form().getAttribute("data-face")], [["Add this computer", "That’s not me"], "waits"]);
+    assert.equal(form().textContent, "Is this you?You signed in with your browser. It showed the same code.CEcarol.exampleAccount@aliceThis computer’s code7f3a 09c4 e1b2 55d8Let this computer inThat’s not me");
+    assert.deepEqual([labels(), form().getAttribute("data-face")], [["Let this computer in", "That’s not me"], "waits"]);
     // Return adds nothing: the dialog has the focus.
     assert.equal(document.activeElement, form());
     wait(GUARD_MS);
@@ -1068,8 +1074,8 @@ test("where the system had no passkey to give, the page asks where it is: two wa
     // The title asks, and no line stands under it: a passkey that is in a browser may be on this very computer.
     assert.equal(form().textContent, "Where’s your passkey?It’s on my phoneI’m new hereIt’s in my browserI lost itBack");
     assert.deepEqual(labels(), ways.slice(0, 5).map(([label]) => label));
-    // The two that continue in the browser show it by a mark, and say it to whoever does not see that.
-    assert.deepEqual(form().querySelectorAll("button").map((made) => [made.getAttribute("title"), made.querySelectorAll("svg").length]), [[null, 0], [null, 0], ["Opens your browser", 1], ["Opens your browser", 1], [null, 0]]);
+    // The two that continue in the browser show it by a mark, and say it to whoever does not see that, as the end of their name: the mark itself is no part of it.
+    assert.deepEqual(form().querySelectorAll("button").map((made) => [made.getAttribute("aria-label"), made.querySelectorAll("svg").map((mark) => mark.getAttribute("aria-hidden"))]), [[null, []], [null, []], ["It’s in my browser, opens your browser", ["true"]], ["I lost it, opens your browser", ["true"]], [null, []]]);
     // Return chooses nothing: the dialog has the keyboard.
     assert.equal(document.activeElement, form());
     wait(GUARD_MS);
@@ -1156,6 +1162,11 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
   assert.match(form().textContent, /^carol\.example asks for your passkeyCEcarol\.exampleThis computer’s code7f3a 09c4 e1b2 55d8DetailsIt says: “This computer is new here\. Confirm with your passkey, on this device, to let it in\.”Let this computer inSigned in as @aliceSign out$/);
   // It has one key. Why the CYFR asks is in its own words, under Details, and the page says nothing in their place.
   assert.deepEqual(labels(), ["Let this computer in", "Sign out"]);
+  // Where the CYFR says that it had let this computer in before, the page says so under its title, whether it was removed there or everything of the account was replaced.
+  const { note } = waits.page.adding;
+  shows({ t: "page", page: { ...waits.page, adding: { ...waits.page.adding, note: { waits: { ...note.waits, removed: true } } } } }, null);
+  assert.match(form().textContent, /^carol\.example asks for your passkeyThis computer no longer has access there\.CEcarol\.exampleThis computer’s code7f3a 09c4 e1b2 55d8Details/);
+  token = shows({ t: "page", page: waits.page }, null);
   // A CYFR that has no name yet is said once, by where it is.
   // It is a page of its own: nothing is typed on it, and no other CYFR is listed.
   assert.deepEqual([form().querySelectorAll("input").length, form().getAttribute("data-face")], [0, "waits"]);

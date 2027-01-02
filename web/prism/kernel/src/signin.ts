@@ -45,7 +45,7 @@ const FAILED: Record<Exclude<Failure, "unread">, string> = {
   no_browser: "No browser opened. Set a default browser, then try again.",
 };
 /** What is kept here can't be read, as that of an older release is after an update: the way on is to remove it and sign in, which the page says and has as its key. Nothing of a CYFR goes by that, and each asks for the passkey once more. */
-const UNREAD: [title: string, says: string] = ["What this app kept here can’t be read", "Remove everything, then sign in again. Nothing in your CYFRs changes, and each asks for your passkey once."];
+const UNREAD: [title: string, says: string] = ["What this app kept here can’t be read", "Remove everything from this computer, then sign in and add your CYFRs again. Nothing in them changes."];
 /** What the waiting page says beside where to go on: how long there is, and what to do where the browser's page never came or was closed, of which nothing tells the app. */
 const NO_PAGE = `Finish there within ${SIGN_IN_LASTS}. No page there? Press Cancel and try again.`;
 /** What its person does in the browser, and that they are back here after it: they sign in there, or make their account, where that is what they pressed for. The app stays theirs to use. */
@@ -105,9 +105,9 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
   if (page.step === "start" || page.step === "failed") isNaming = false;
   switch (page.step) {
     case "start": {
-      const { offered, passkey } = page;
-      // Whoever has no account gets one in the browser: by a key of its own where the system asks for the passkey itself, and on the page that opens anyway where it does not. That is said to whoever signed out too: the page is the same, and names nobody.
-      const newcomer = passkey ? [key("Get your @name", { browse: {} }, "quiet wide", () => void (isNaming = true))] : [quiet(`${OPENS(page.accounts)} ${NEWCOMER}`)];
+      const { offered, passkey, first } = page;
+      // Whoever has no account gets one in the browser: by a key of its own where the key that signs in opens none, since the system asks for the passkey itself or the page that asks for a CYFR comes first, and on the page that opens anyway where it does. That is said to whoever signed out too: the page is the same, and names nobody.
+      const newcomer = passkey || first ? [key("Get your @name", { browse: {} }, "quiet wide", () => void (isNaming = true))] : [quiet(`${OPENS(page.accounts)} ${NEWCOMER}`)];
       const link = offered ? [quiet(LINK_KEPT)] : [];
       // What came of signing out passes over the page, which is the first page besides and names nobody.
       const told = page.left ? [passing(LEFT[page.left], PASSES_MS)] : [];
@@ -125,7 +125,8 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
       const out = (label: string, act: Act) => {
         const made = key(label, act, "quiet wide goes-out");
         made.append(leaves());
-        made.setAttribute("title", "Opens your browser");
+        // Whoever does not see the mark hears what it says, as the end of the key's own name.
+        made.setAttribute("aria-label", `${label}, opens your browser`);
         return made;
       };
       return void form.ask("Where’s your passkey?", "", [key("It’s on my phone", { phone: {} }, "quiet wide"), key("I’m new here", { name: {} }, "quiet wide"), out("It’s in my browser", { browse: {} }), out("I lost it", { recover: {} }), quiet(key("Back", { cancel: {} }, "plain"))], undefined, { face: FACE, callsOff: true, above: [medal("lock")] });

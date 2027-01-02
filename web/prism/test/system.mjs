@@ -36,6 +36,8 @@ const UNANSWERED = { class: "unavailable", reason: "not_answered", message: "You
 const PAGE = /^http:\/\/127\.0\.0\.1:\d+\/system\.html$/;
 /** The size of the app's window for it (`apps/prism/shell/src/windows.rs`). */
 const WINDOW = { width: 520, height: 640 };
+/** The most of the window's foot that the keys of a page under the system's window take up: a quiet line of two rows and the key under it. */
+const FOOT_PX = 140;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const step = (what) => console.log(`ok  ${what}`);
 
@@ -177,17 +179,21 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "read", why: "answered" });
   step("nothing is answered from when the host says that another window is in front until it says that this one is, and each answer says under which of its words it was given");
 
-  /** What a page says of the passkey the system asks for stands above the system's window, in the strongest ink, and what can be pressed may lie under it. */
+  /** What a page says of the passkey the system asks for stands above the system's window, in the strongest ink. What can be pressed stands at the page's foot, clear of that window: the line that has the way by the browser, and what lets go. */
   const saidAbove = async (what) => {
     const measured = () => call(() => {
-      const words = [...document.querySelectorAll("dialog[open] :is(h1, h2, h3, p, dt, dd)")].filter((said) => said.checkVisibility() && said.textContent.trim() !== "");
-      const inks = new Set([getComputedStyle(document.querySelector("dialog[open]")).backgroundColor, ...words.map((said) => getComputedStyle(said).color)]);
-      return [Math.max(...words.map((said) => said.getBoundingClientRect().bottom)), [...inks]];
+      const dialog = document.querySelector("dialog[open]");
+      const words = [...dialog.querySelectorAll(":is(h1, h2, h3, p, dt, dd):not(.quiet-line)")].filter((said) => said.checkVisibility() && said.textContent.trim() !== "");
+      const inks = new Set([getComputedStyle(dialog).backgroundColor, ...words.map((said) => getComputedStyle(said).color)]);
+      const keys = [...dialog.querySelectorAll("button")].filter((key) => key.checkVisibility()).map((key) => key.getBoundingClientRect());
+      return [Math.max(...words.map((said) => said.getBoundingClientRect().bottom)), [...inks], dialog.clientHeight - Math.min(...keys.map(({ top }) => top)), dialog.clientHeight - Math.max(...keys.map(({ bottom }) => bottom)), dialog.getAttribute("data-face")];
     });
     for (const value of ["light", "dark"]) {
       await page.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
-      const [ends, inks] = await measured();
+      const [ends, inks, from, to, face] = await measured();
       assert.ok(ends > 0 && ends <= limits.passkey_room_px, `${what} ends at ${ends}`);
+      // Every such page is of one frame, and its keys are the last of it: within the foot of the window, whatever stands above.
+      assert.deepEqual([face, from <= FOOT_PX, to >= 0], ["signin", true, true], `${what}: the keys stand ${from} to ${to} from the foot`);
       // The system dims all of it: its own ground and its strongest ink are the most there is, black on white by day and white on its dark ground by night.
       const [ground, ...ink] = inks;
       const dark = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(ground).slice(1).every((part) => Number(part) < 64);
@@ -275,7 +281,8 @@ async function run(keep, pictures) {
       // The end of an address is there however long it is.
       const said = await call(() => document.querySelector("dialog[open] .asked dd").textContent);
       assert.ok(page.confirms.by_link || page.confirms.origin.endsWith(said.replace("…", "")), said);
-      await press("Confirm in your browser");
+      // Whoever is not signed in yet signs in there, and whoever is confirms.
+      await press(page.first ? "Sign in there" : "Confirm there");
       assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { confirm: { home: page.confirms.home, in_browser: true } } }, token }]);
       // Whoever lets go of it, by the key or by Escape, has the page that they pressed on, and no list that closes.
       for (const way of ["key", "escape"]) {
@@ -309,7 +316,7 @@ async function run(keep, pictures) {
       const before = (await asked()).length;
       await types("\n");
       assert.equal((await asked()).length, before);
-      await press("Add this computer");
+      await press("Let this computer in");
       assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { add_computer: {} } }, token }]);
     }
     await says({ t: "close", token, why: "replaced" });

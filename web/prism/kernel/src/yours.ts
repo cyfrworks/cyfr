@@ -91,6 +91,8 @@ const NOT_BY_LINK = `If the link is right, that CYFR may not be running, or the 
 const NO_RELAY = "This computer can’t reach the service that link goes through. Check that it is online.";
 /** Of one that only its link leads to, and that has not let this computer in by its key: what it may be, and who can help. */
 const NO_PLACE = `That CYFR may not be running, or it doesn’t know this computer. ${OWN_LINK}`;
+/** What the page of a CYFR that asks says where that CYFR had let this computer in before: it was removed there, or everything of its person's account was replaced, and the CYFR tells the two apart for nobody. */
+const NO_LONGER = "This computer no longer has access there.";
 /** Why what a passkey signed was not told to its CYFR: it does not hold by its account's record. */
 const UNHELD: Record<Unheld, string> = {
   unknown_passkey: "Your account doesn’t list that passkey. Try another.",
@@ -299,7 +301,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   const last = (...parts: HTMLElement[]) => [el("p", { class: "foot" }, ...parts)];
   const foot = signedIn ? last(el("span", {}, signedIn), key("Sign out", { sign_out: {} }, "plain")) : last();
   /** The browser as the place of a passkey that this computer has not: offered where the system asks for it, in the words every such page has, with what is done there. */
-  const there = (act: Act) => el("p", { class: "quiet-line" }, "Is your passkey in your browser? ", key("Confirm there", act, "plain"), ", then you come back here.");
+  const there = (act: Act, does = "Confirm there") => el("p", { class: "quiet-line" }, "Is your passkey in your browser? ", key(does, act, "plain"), ", then you come back here.");
   /** The way to a CYFR of one's own: the page that says how is the host's to name. */
   const ways = el("p", { class: "ways" }, "Don’t have one? ", key("Set up your own", { guide: {} }, "plain"));
   const address = (attributes: Record<string, string>, label: string) => {
@@ -324,14 +326,14 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     field.setSelectionRange(...at);
   };
 
-  // The system asks for a passkey in a window over this one, which says nothing of what is signed: that is said here, in the words of the account's page, and above that window. The other way is a key and no sentence: what is read has the room above that window, and no more. Where this computer knows nobody, the same touch says who they are: the CYFR may still not let it in.
+  // The system asks for a passkey in a window over this one, which says nothing of what is signed: that is said here, in the words of the account's page, and above that window. What can be pressed stands at the page's foot, clear of it: the way by the browser, and what lets go. Where this computer knows nobody, the same touch says who they are: the CYFR may still not let it in.
   if (page.confirms) {
     const { home, name, by_link: linked, code, removed } = page.confirms;
     mine.no = { t: "submit", submit: does({ stop: {} }) };
     const facts = el("dl", { class: "asked" }, el("dt", {}, "CYFR"), el("dd", linked ? {} : { class: "address" }, asked(page.confirms)), el("dt", {}, "Code"), el("dd", { class: "code" }, code));
     const [title, says] = page.first ? [`Signing in to ${name}`, `One touch signs you in and asks ${name} to let this computer in.`] : [removed ? "Let this computer back in?" : "Let this computer in?", "It can then read and do everything as you there, until you remove it."];
-    // Whoever signs in by it has the page in the column of the pages that sign in, as the one before it was.
-    void form.ask(title, "", [facts, el("p", {}, says), key("Confirm in your browser", { confirm: { home, in_browser: true } })], undefined, { ...(page.first ? { face: "signin" } : {}), closes: "Cancel", under: true });
+    // Whoever is not signed in yet signs in there, and whoever is confirms.
+    void form.ask(title, "", [facts, el("p", {}, says), there({ confirm: { home, in_browser: true } }, page.first ? "Sign in there" : "Confirm there")], undefined, { face: "signin", closes: "Cancel", under: true });
     return;
   }
 
@@ -341,7 +343,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     mine.no = { t: "submit", submit: does({ stop: {} }) };
     const who = whose.name === undefined ? account(whose.id, undefined) : `@${whose.name}`;
     const facts = el("dl", { class: "listed" }, el("dt", {}, "Account"), el("dd", {}, who), el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code));
-    void form.ask("Is this you?", "You signed in with your browser. It showed the same code.", [el("div", { class: "chip" }, ...named(name, origin, byLink)), facts, key("Add this computer", { add_computer: {} }, "approve wide"), key("That’s not me", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true });
+    void form.ask("Is this you?", "You signed in with your browser. It showed the same code.", [el("div", { class: "chip" }, ...named(name, origin, byLink)), facts, key("Let this computer in", { add_computer: {} }, "approve wide"), key("That’s not me", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true });
     return;
   }
 
@@ -363,8 +365,8 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     const came = cameOf(going.note as Note);
     const browser: Act = { confirm: { home, ...(page.passkey ? { in_browser: true } : {}) } };
     const confirm = came === "pressed" || came === "signed" ? [] : came === "opened" ? [key("Open the page again", browser, "quiet wide")] : [key("Let this computer in", { confirm: { home } }, "approve wide"), ...(page.passkey ? [there(browser)] : [])];
-    // What came of their passkey is the page's line. Before anything did there is none of the page's own: why the CYFR asks is in its words, under Details.
-    const said = passkeyOf(going.note as Note, "");
+    // What came of their passkey is the page's line. Before anything did, it says that this computer was let in there before, where the CYFR says so, and else nothing: why the CYFR asks is in its own words, under Details.
+    const said = passkeyOf(going.note as Note, "waits" in (going.note as Note) && (going.note as Extract<Note, { waits: unknown }>).waits.removed ? NO_LONGER : "");
     const chip = el("div", { class: "chip", role: "status" }, ...named(name, origin, byLink), ...(came === "pressed" || came === "signed" ? [spin("Waiting")] : []));
     // One key, which lets this computer in. Leaving the page lets go of that CYFR.
     mine.no = { t: "submit", submit: does({ stop: {} }) };
@@ -385,7 +387,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     if (going && !said) {
       const sent = address({}, "Link");
       sent.value ||= byLink ? "cyfr://link/…" : home;
-      const busy = el("button", { type: "button", class: "approve", "aria-busy": "true", "aria-label": "Adding" }, spin());
+      const busy = el("button", { type: "button", class: "approve", "aria-busy": "true", "aria-label": page.first ? "Signing in" : "Adding" }, spin());
       sent.disabled = busy.disabled = true;
       void form.ask(...asks, [el("div", { class: "pasted" }, sent, busy), comes(sent), moving(), key("Cancel", { stop: {} }, "quiet")], undefined, { face: "add", callsOff: true, above: [aqua()], below: [way, ...foot] });
       return;

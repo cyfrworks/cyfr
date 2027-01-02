@@ -228,6 +228,15 @@ form > details.more[open] > summary { margin-block-end: 12px; }
 .surface dialog:is([data-face="list"], [data-under])[open]::before { content: none; }
 [data-face="list"] > * { max-width: none; }
 .surface dialog[data-face][data-under][open] { padding-top: 20px; }
+/* What is signed for has the window's whole width there, in its middle, and a title no larger than its words need, so that all of it ends above that window with the longest address too. What is pressed keeps the column. */
+[data-face][data-under] > * { max-width: none; }
+[data-face][data-under] h2 { margin-block-end: 6px; font-size: 1.3rem; letter-spacing: 0; }
+[data-face][data-under] h2 + form { margin-top: 0; }
+[data-face][data-under] form > p:not(.quiet-line) { text-align: center; text-wrap: balance; }
+[data-face][data-under] dl.asked { grid-template-columns: max-content fit-content(85%); justify-content: center; }
+[data-face][data-under] form > :is(.moving, .quiet-line, .answers) { box-sizing: border-box; width: 100%; max-width: 360px; margin-inline: auto; }
+/* What can be pressed there stands at the page's foot, clear of that window: the way by the browser, and under it what lets go. */
+[data-face][data-under] form > .quiet-line { margin-top: auto; }
 /* The mark, the title and its line stand in the middle of the column, on every page alike, so that none jumps as one follows another. What is a list, a field, a box or a code keeps its own left edge. */
 [data-face] h2 { margin-block: 0 10px; font-size: 27px; line-height: 1.2; letter-spacing: -0.025em; text-align: center; text-wrap: balance; }
 [data-face] .lead { margin-block: 0 26px; color: var(--ink-secondary); text-align: center; text-wrap: balance; }
