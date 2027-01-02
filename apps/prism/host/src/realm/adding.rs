@@ -713,18 +713,10 @@ impl Homes {
             Note::Another {} | Note::AppOlder {} | Note::HomeOlder {}
         );
         let is_told_of = parts && enrolled.note.as_ref() != Some(&note);
-        if note.is_no_answer() {
-            // What it said for good stands, and what it said for now is over.
-            // That it does not answer is on its row only after a while.
-            let stands = |it: &Note| !it.is_for_now() || (it.is_no_answer() && !is_quiet);
-            let stood = enrolled.note.take().filter(stands);
-            enrolled.note = match stood {
-                Some(said) if !said.is_for_now() => Some(said),
-                Some(_) => Some(note.clone()),
-                None => (!is_quiet).then(|| note.clone()),
-            };
-        } else {
-            (enrolled.note, enrolled.silence) = (Some(note.clone()), None);
+        // That it does not answer is on its row only after a while.
+        enrolled.note = note.clone().after(enrolled.note.take(), !is_quiet);
+        if !note.is_no_answer() {
+            enrolled.silence = None;
         }
         // What it calls the device goes only where it says so.
         if lasts && self.kept.has(&account, home) {
@@ -733,7 +725,7 @@ impl Homes {
         }
         if let Some(adding) = self.adding.as_mut().filter(|it| it.is_of(home)) {
             // Of an address that is new it is said at once: it may be mistyped.
-            adding.told = (!is_quiet || !adding.known).then_some(note);
+            adding.told = note.after(adding.told.take(), !is_quiet || !adding.known);
             adding.over = lasts;
             if lasts {
                 self.forgets(home, now, acts);

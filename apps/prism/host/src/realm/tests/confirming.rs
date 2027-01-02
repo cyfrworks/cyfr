@@ -247,6 +247,48 @@ fn whoever_confirms_after_everything_was_replaced_is_told_of_that() {
     }
 }
 
+/// That a home did not take what its person signed stays said where they pressed,
+/// with the key for it, though nobody answers the next tries: whether the account
+/// was read before those or after them. Their next press takes its place.
+#[test]
+fn what_a_home_did_not_take_is_said_until_its_person_presses_again() {
+    for is_read_first in [true, false] {
+        let mut app = App::asks_to_add_by_a_link(Lets::Wait);
+        app.adds(LINK);
+        app.is_led(Ok(()));
+        app.presses_confirm_at(LINKED);
+        let request = app.page_opened();
+        app.doors.get_mut(LINKED).unwrap().confirms = None;
+        app.comes_back(&link_of(&signed(&request)));
+        app.hangs_up_at(&Home::parse(LINKED).unwrap(), Close::Unproven);
+        app.doors.get_mut(LINKED).unwrap().is_away = true;
+        let mut log = FakeLog::new(1);
+        log.add(app.holder.key());
+        if is_read_first {
+            app.is_told_of(&log);
+        }
+        app.pass(1_000);
+        if !is_read_first {
+            app.is_told_of(&log);
+        }
+        let refused = json!({"refused": {"says": TOO_LATE}});
+        let of_row = |app: &App| app.row_of(LINKED)["note"]["waits"]["passkey"].clone();
+        assert_eq!([app.passkey(), of_row(&app)], [refused.clone(), refused]);
+        for _ in 0..40 {
+            app.pass(1_000);
+        }
+        assert_eq!(app.came_of(), "waits", "however long nobody answers");
+
+        app.doors.get_mut(LINKED).unwrap().is_away = false;
+        app.pass(10_000);
+        app.presses_confirm_at(LINKED);
+        let request = app.page_opened();
+        assert_eq!(app.passkey(), json!({"opened": {}}));
+        app.comes_back(&link_of(&signed(&request)));
+        assert_eq!(app.keeps(), [("CYFR".to_owned(), true)]);
+    }
+}
+
 #[test]
 fn what_no_home_asked_for_is_told_of_and_brought_to_none() {
     let mut app = App::waits_for_carol();

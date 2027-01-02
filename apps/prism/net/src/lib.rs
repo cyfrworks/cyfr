@@ -231,7 +231,7 @@ async fn directory_of(way: &Way) -> Result<Result<Address, Unnamed>, Unmet> {
             let page = std::str::from_utf8(&answer.body).map_err(|_| Unnamed::Missing);
             Ok(page.and_then(login::read))
         }
-        status if way.says_nothing(status) => Err(Unmet::Silent),
+        status if way.says_nothing(status, &answer.body) => Err(Unmet::Silent),
         // Somebody is there, and it is no home.
         _ => Ok(Err(Unnamed::Missing)),
     }
