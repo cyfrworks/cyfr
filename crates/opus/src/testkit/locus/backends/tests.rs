@@ -463,17 +463,20 @@ impl Case {
                     self.says(Operation::Open, says);
                 }
             }
-            "home_list" => {
-                let pages = each().flat_map(|page| cases(&page["homes"]));
-                let homes = pages.map(|home| answer::KeptHome {
-                    athanor: text(&home["athanor"]).to_owned(),
-                    home_id: text(&home["home"]).to_owned(),
+            "disk_list" => {
+                let pages = each().flat_map(|page| cases(&page["disks"]));
+                let disks = pages.map(|disk| answer::Disk {
+                    athanor: text(&disk["athanor"]).to_owned(),
+                    home_ids: cases(&disk["homes"])
+                        .iter()
+                        .map(|id| text(id).to_owned())
+                        .collect(),
                 });
-                self.service.state().homes_are(homes);
+                self.service.state().disks_are(disks);
             }
             "homes" => {
                 assert_eq!(says, false);
-                self.says(Operation::Homes, unavailable());
+                self.says(Operation::Disks, unavailable());
             }
             "home_measure" => self.measures = each().collect(),
             "attests" => {
@@ -494,10 +497,10 @@ impl Case {
                 });
                 self.service.state().attests = attests.collect();
             }
-            "disk_remove" | "home_reset" | "packs_hold" | "packs_put" => {
+            "disk_remove" | "home_retire" | "packs_hold" | "packs_put" => {
                 let operation = match what {
                     "disk_remove" => Operation::RemoveDisk,
-                    "home_reset" => Operation::Home,
+                    "home_retire" => Operation::RetireHome,
                     "packs_hold" => Operation::PacksHold,
                     _ => Operation::PacksPut,
                 };
@@ -507,7 +510,7 @@ impl Case {
                         // knows by itself.
                         ("packs_hold", "missing") | ("packs_put", "held") => Says::Goes,
                         (_, "held") => Says::Waits,
-                        (_, "removed") => Says::Goes,
+                        (_, "removed" | "retired") => Says::Goes,
                         (_, code) => Says::Refuses(code_named(code).into()),
                     };
                     self.says(operation, says);
@@ -623,7 +626,7 @@ impl Case {
         } else if let Some(what) = step.get("keeper_answers") {
             let operation = match (text(what), text(&step["answer"])) {
                 ("place", "placed") => Operation::Open,
-                ("home_reset", "made") => Operation::Home,
+                ("home_retire", "retired") => Operation::RetireHome,
                 ("disk_remove", "removed") => Operation::RemoveDisk,
                 other => panic!("{other:?}"),
             };

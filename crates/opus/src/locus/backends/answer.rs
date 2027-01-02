@@ -160,8 +160,6 @@ named! {
     ProgramState {
         Idle = "idle",
         Running = "running",
-        /// It ended by itself too often to be started again at this version.
-        Failed = "failed",
     }
 }
 
@@ -389,54 +387,47 @@ impl Answer for Statuses {
     }
 }
 
-named! {
-    /// How a kept home stands once it was changed.
-    HomeState {
-        Empty = "empty",
-        Absent = "absent",
-    }
-}
-
+/// The kept home that is gone.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HomeAnswer {
+pub struct RetiredHome {
     pub home_id: String,
-    pub state: HomeState,
 }
 
-impl Answer for HomeAnswer {
-    const NAMES: &'static [&'static str] = &["home_id", "state"];
+impl Answer for RetiredHome {
+    const NAMES: &'static [&'static str] = &["home_id"];
 
     fn of(fields: Fields<'_>) -> Read<Self> {
         Ok(Self {
             home_id: fields.field("home_id", home_id)?,
-            state: fields.field("state", HomeState::read)?,
         })
     }
 }
 
-/// One kept home, and the athanor whose disk has it.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct KeptHome {
+/// An athanor's disk, and the kept homes on it. It stays with none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Disk {
     pub athanor: String,
-    pub home_id: String,
+    pub home_ids: Vec<String>,
 }
 
-/// Every kept home the service has.
+/// Every disk the service has.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeptHomes(pub Vec<KeptHome>);
+pub struct Disks(pub Vec<Disk>);
 
-impl Answer for KeptHomes {
-    const NAMES: &'static [&'static str] = &["homes"];
+impl Answer for Disks {
+    const NAMES: &'static [&'static str] = &["disks"];
 
     fn of(fields: Fields<'_>) -> Read<Self> {
-        let homes = each(fields.list("homes")?, |entry| {
-            let entry = Fields::of(entry, "homes")?.exactly(&["athanor", "home_id"], &[])?;
-            Ok(KeptHome {
+        let disks = each(fields.list("disks")?, |entry| {
+            let entry = Fields::of(entry, "disks")?.exactly(&["athanor", "home_ids"], &[])?;
+            Ok(Disk {
                 athanor: entry.field("athanor", signed)?,
-                home_id: entry.field("home_id", home_id)?,
+                home_ids: each(entry.list("home_ids")?, |id| {
+                    home_id(id).ok_or(Unread::new(Why::InvalidField, "home_ids"))
+                })?,
             })
         })?;
-        Ok(Self(homes))
+        Ok(Self(disks))
     }
 }
 

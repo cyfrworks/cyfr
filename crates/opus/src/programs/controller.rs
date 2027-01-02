@@ -41,7 +41,7 @@ use crate::loci::{self, At};
 use crate::locus::LocusClient;
 use crate::locus::backends::answer::{DiskState, Greeting, OwnerState};
 use crate::locus::backends::client::{Controller, Undone};
-use crate::locus::backends::message::{HomeChange, OwnerEpoch, Process};
+use crate::locus::backends::message::{OwnerEpoch, Process};
 use crate::locus::backends::{Code, Lifetime, OwnerVersion};
 use crate::ops::program::Way;
 use crate::tables::OpusTables;
@@ -203,7 +203,7 @@ impl Opus {
         };
         // Nothing is run for this opening until it has greeted the service.
         let by = self.controller(&greeting.boot);
-        let left = backends.reconcile(&by, Vec::new()).await;
+        let left = backends.reconcile(&by).await;
         match left {
             Ok(_) => {
                 self.has_nothing_at(locus, &greeting.boot);
@@ -634,33 +634,44 @@ impl Opus {
                 }
             }
         }
-        // The service is asked before the rows are: a program's folder is
-        // written down before it is ever asked for, so one the service has
-        // by now and no row keeps is nobody's.
-        let there = match backends.homes(&by).await {
+        // The service is asked before the rows are: an athanor is there before its
+        // disk is, and a program's folder is written down before it is ever asked
+        // for, so what the service has by now and no row knows is nobody's.
+        let there = match backends.disks(&by).await {
             Ok(there) => there,
             Err(undone) => {
                 self.heard(at, boot, &undone).await;
                 return false;
             }
         };
-        let kept = self.sanctum.store().read(move |tx| {
+        let sanctum = self.sanctum.clone();
+        let kept = self.sanctum.store().write(Lane::Control, move |tx| {
             let home = tx.home::<OpusTables>();
-            let kept = rows::folders(&home)?;
-            let left = there.into_iter().filter(|it| !kept.contains(&it.home_id));
-            let left = left.map(|it| Ok((rows::has_athanor(&home, &it.athanor)?, it)));
-            left.collect::<Result<Vec<_>, arca::StoreError>>()
+            let (kept, mut left) = (rows::folders(&home)?, Vec::new());
+            for disk in there {
+                // All of an athanor's that is there no more goes at once.
+                let is_there = match AthanorId::parse(&disk.athanor) {
+                    Ok(athanor) => sanctum.reactions().is_there(tx, athanor)?,
+                    Err(_) => false,
+                };
+                if !is_there {
+                    left.push((disk.athanor, None));
+                    continue;
+                }
+                let folders = disk.home_ids.into_iter().filter(|it| !kept.contains(it));
+                left.extend(folders.map(|it| (disk.athanor.clone(), Some(it))));
+            }
+            Ok::<_, Refusal>(left)
         });
         let Ok(left) = kept.await else {
             return false;
         };
-        for (has_athanor, folder) in left {
-            let gone = if has_athanor {
-                let retired = backends.home(&by, HomeChange::Retire, folder, None).await;
-                retired.map(|_| true)
+        for (athanor, folder) in left {
+            let gone = if let Some(folder) = folder {
+                let retired = backends.retire_home(&by, &athanor, &folder).await;
+                retired.map(|()| true)
             } else {
-                // All of an athanor's that is there no more goes at once.
-                let removed = backends.remove_disk(&by, &folder.athanor).await;
+                let removed = backends.remove_disk(&by, &athanor).await;
                 removed.map(|state| state == DiskState::Removed)
             };
             match gone {

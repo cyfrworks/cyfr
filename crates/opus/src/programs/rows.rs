@@ -19,15 +19,15 @@ use crate::core::program::Definition;
 use crate::core::session::{Faults, Opened, Over, Stands, State};
 use crate::locus::backends::message::Mode;
 use crate::ops::program::Way;
-use crate::rows::HomeRows;
+use crate::rows::{HomeLooks, HomeRows};
 use crate::tables::{
     ACCOUNT, ADD_ATTACHED, ADD_FOLDER, ADD_PROGRAM, ADD_SESSION, ADD_UNHEARD, ANOTHER_ACCOUNT,
     ASK_ATTACHED, ATTACHED, ATTACHED_BEFORE, ATTACHED_NOW, ATTACHED_UNDER, CLOSED, CLOSES_OWED,
     DETACHED, DROP_FOLDER, DROP_PROGRAM, DROP_SESSION, DROP_UNHEARD, DROP_UNHEARD_OF, END_ATTACHED,
-    END_SESSION, FAULTS_OF, FIRST_SESSION_END, FOLDER_OF, FOLDERS, HAS_ATHANOR, HEARD_OUT,
-    HOLDS_SESSION, NEXT_VERSION, OPEN_OF_VERSION, OpusTables, PROGRAM, PROGRAM_BY_KEY, PROGRAM_OF,
-    PROGRAMS, RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_FOLDER, SET_PROGRAM,
-    SHOWN_VERSION, TAKE_ATTACHED, TAKE_SESSION, UNHEARD, UNWRITTEN_ENDS, WRITTEN_END,
+    END_SESSION, FAULTS_OF, FIRST_SESSION_END, FOLDER_OF, FOLDERS, HEARD_OUT, HOLDS_SESSION,
+    NEXT_VERSION, OPEN_OF_VERSION, OpusTables, PROGRAM, PROGRAM_BY_KEY, PROGRAM_OF, PROGRAMS,
+    RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_FOLDER, SET_PROGRAM, SHOWN_VERSION,
+    TAKE_ATTACHED, TAKE_SESSION, UNHEARD, UNWRITTEN_ENDS, WRITTEN_END,
 };
 
 /// A row that does not read as what was written there.
@@ -788,17 +788,7 @@ impl Record for Folder {
 }
 
 /// Every folder a program of the home keeps.
-pub(crate) fn folders(home: &HomeRead<'_, '_, OpusTables>) -> Result<BTreeSet<String>, StoreError> {
-    let found: Vec<Folder> = home.many(FOLDERS, ())?;
+pub(crate) fn folders(home: &impl HomeLooks) -> Result<BTreeSet<String>, StoreError> {
+    let found: Vec<Folder> = home.looks(FOLDERS, ())?;
     Ok(found.into_iter().map(|folder| folder.0).collect())
-}
-
-/// Whether the home has an athanor `athanor`, by the id the service has it
-/// under.
-pub(crate) fn has_athanor(
-    home: &HomeRead<'_, '_, OpusTables>,
-    athanor: &str,
-) -> Result<bool, StoreError> {
-    let found: Option<Count> = home.one(HAS_ATHANOR, [("athanor_id", Value::Text(athanor))])?;
-    Ok(found.is_some_and(|found| found.0 > 0))
 }

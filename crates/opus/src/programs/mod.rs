@@ -101,11 +101,6 @@ const fn not_done(code: Code) -> Refusal {
             "program_folder_full",
             "The program's folder is full. Make it larger or empty it to run the program again.",
         ),
-        Code::ProgramFailed => (
-            Class::Conflict,
-            "program_failed",
-            "The program crashed too often. Change it to try again.",
-        ),
         Code::HostsUnresolved => (
             Class::Unavailable,
             "program_hosts_not_found",

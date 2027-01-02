@@ -28,7 +28,7 @@ use prima::teller::SessionOwner;
 use message::Owner;
 
 /// The version every body and every answer carries.
-pub const VERSION: u64 = 14;
+pub const VERSION: u64 = 15;
 
 /// What every key is derived over and every signature begins with.
 pub const LABEL: &str = "cyfr-locus/v1/backends";
@@ -146,8 +146,8 @@ pub enum Operation {
     Renew,
     Release,
     Status,
-    Home,
-    Homes,
+    RetireHome,
+    Disks,
     RemoveDisk,
     Open,
     Send,
@@ -168,8 +168,8 @@ impl Operation {
         Self::Renew,
         Self::Release,
         Self::Status,
-        Self::Home,
-        Self::Homes,
+        Self::RetireHome,
+        Self::Disks,
         Self::RemoveDisk,
     ];
     pub const SESSION: [Self; 8] = [
@@ -192,8 +192,8 @@ impl Operation {
             Self::Renew => "renew",
             Self::Release => "release",
             Self::Status => "status",
-            Self::Home => "home",
-            Self::Homes => "homes",
+            Self::RetireHome => "retire_home",
+            Self::Disks => "disks",
             Self::RemoveDisk => "remove_disk",
             Self::Open => "open",
             Self::Send => "send",
@@ -219,8 +219,8 @@ impl Operation {
             Self::Status | Self::Close => CLOSE_WAIT_MS + 3_000,
             Self::Send | Self::Input | Self::Resize => 30_000,
             // Neither has a bound at the service, which first ends what runs
-            // in a home it changes. Both may be asked again.
-            Self::Home | Self::Homes => 120_000,
+            // in a home it retires. Both may be asked again.
+            Self::RetireHome | Self::Disks => 120_000,
             Self::RemoveDisk => REMOVE_DISK_WAIT_MS + 10_000,
             // The service waits for the key's last process, for room and for
             // the person's own space to be made.
@@ -272,7 +272,6 @@ codes! {
     NonceCacheFull = "nonce_cache_full" 503,
     PacksBusy = "packs_busy" 409,
     PacksRefused = "packs_refused" 409,
-    ProgramFailed = "program_failed" 409,
     Replay = "replay" 409,
     StaleBoot = "stale_boot" 409,
     StaleControl = "stale_control" 409,

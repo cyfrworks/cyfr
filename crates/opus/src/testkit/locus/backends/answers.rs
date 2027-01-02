@@ -10,9 +10,9 @@ use prima::locus::pool::Held;
 
 use crate::locus::backends::VERSION;
 use crate::locus::backends::answer::{
-    Attested, Closed, DiskAnswer, Ended, Greeting, Healthy, HomeAnswer, KeptHomes, Opened,
-    OwnerReport, PacksHeld, PacksTaken, ProgramReport, Reading, Refused, Released, Renewal,
-    Reported, Statuses, Synced, Written,
+    Attested, Closed, DiskAnswer, Disks, Ended, Greeting, Healthy, Opened, OwnerReport, PacksHeld,
+    PacksTaken, ProgramReport, Reading, Refused, Released, Renewal, Reported, RetiredHome,
+    Statuses, Synced, Written,
 };
 
 /// An answer, as its members beside the version.
@@ -151,24 +151,21 @@ impl Told for Statuses {
     }
 }
 
-impl Told for HomeAnswer {
+impl Told for RetiredHome {
     fn members(&self) -> Vec<(&'static str, Value)> {
-        vec![
-            ("home_id", self.home_id.as_str().into()),
-            ("state", self.state.name().into()),
-        ]
+        vec![("home_id", self.home_id.as_str().into())]
     }
 }
 
-impl Told for KeptHomes {
+impl Told for Disks {
     fn members(&self) -> Vec<(&'static str, Value)> {
-        let homes = list(&self.0, |it| {
+        let disks = list(&self.0, |it| {
             object([
                 ("athanor", it.athanor.as_str().into()),
-                ("home_id", it.home_id.as_str().into()),
+                ("home_ids", list(&it.home_ids, |id| id.as_str().into())),
             ])
         });
-        vec![("homes", homes)]
+        vec![("disks", disks)]
     }
 }
 

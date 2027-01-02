@@ -142,7 +142,7 @@ Outside a rest the host asked for, the end of the control or memory connection e
 
 A session that ends with its VM exits by `SIGKILL` with no memory cause. The reason is in the keeper's log alone: the keeper protocol carries no word for it.
 
-The keeper says with each exit whether it made the end itself, as it released the session, lost the guard or ended the person's VM: only where the process had not ended by then. An end that the keeper made is no crash of the program. A program that crashes 5 times within 10 minutes is set aside as failed until its home syncs its programs at a new version; one that has its VM hang is ended by the keeper and not counted, so it is never set aside. A program that takes none of its input for 5 seconds is released at once, and what else ends it meanwhile counts.
+The keeper says with each exit whether it made the end itself, as it released the session, lost the guard or ended the person's VM: only where the process had not ended by then. An end that the keeper made is no crash of the program. Each crash of a program within 10 minutes makes its next start wait longer, 1 second after the first and 16 from the fifth on, and none refuses it: whether it is started again is its home's to say. One that has its VM hang is ended by the keeper and not counted. A program that takes none of its input for 5 seconds is released at once, and what else ends it meanwhile counts.
 
 A process that writes a line longer than 1 MiB is ended for it, and its home hears only that it ended: whoever waited is told that the program stopped, and the reason is with the keeper alone.
 

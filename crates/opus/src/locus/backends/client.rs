@@ -18,13 +18,12 @@ use prima::mac::InvalidField;
 use prima::teller::SessionOwner;
 
 use super::answer::{
-    Answer, Closed, DiskAnswer, DiskState, Greeting, Healthy, HomeAnswer, HomeState, KeptHome,
-    KeptHomes, Opened, OwnerReport, PacksHeld, PacksTaken, Reading, Refused, Released, Renewal,
-    Statuses, Synced, Written, read_answer,
+    Answer, Closed, Disk, DiskAnswer, DiskState, Disks, Greeting, Healthy, Opened, OwnerReport,
+    PacksHeld, PacksTaken, Reading, Refused, Released, Renewal, RetiredHome, Statuses, Synced,
+    Written, read_answer,
 };
 use super::message::{
-    Close, Control, HomeChange, Open, Owner, OwnerEpoch, Process, Say, Session, Size, Sync, Unread,
-    health_body,
+    Close, Control, Open, Owner, OwnerEpoch, Process, Say, Session, Size, Sync, Unread, health_body,
 };
 use super::{
     BackendsKey, Code, ControlHeader, InvokeHeader, MAX_RECV_WAIT_MS, NO_BOOT, Operation,
@@ -232,13 +231,9 @@ impl Backends {
         Ok(released.0)
     }
 
-    /// Lets go of every owner of the home but those of `keep`.
-    pub async fn reconcile(
-        &self,
-        by: &Controller,
-        keep: Vec<OwnerEpoch>,
-    ) -> Asked<Vec<OwnerVersion>> {
-        let released: Released = self.said(by, &Control::Reconcile { keep }).await?;
+    /// Lets go of every owner of the home.
+    pub async fn reconcile(&self, by: &Controller) -> Asked<Vec<OwnerVersion>> {
+        let released: Released = self.said(by, &Control::Reconcile).await?;
         Ok(released.0)
     }
 
@@ -255,29 +250,21 @@ impl Backends {
         Ok(statuses.0)
     }
 
-    /// Empties one kept home or takes it away, once what runs in it is
-    /// ended. A home that is being made or changed is `conflict`.
-    pub async fn home(
-        &self,
-        by: &Controller,
-        change: HomeChange,
-        home: KeptHome,
-        athanor_memory_bytes: Option<u64>,
-    ) -> Asked<HomeState> {
-        let control = Control::Home {
-            change,
-            athanor: home.athanor,
-            home_id: home.home_id,
-            athanor_memory_bytes,
+    /// Takes the kept home `home_id` off the disk of `athanor`, once what runs in
+    /// it is ended. One that is being made or taken away is `conflict`.
+    pub async fn retire_home(&self, by: &Controller, athanor: &str, home_id: &str) -> Asked<()> {
+        let control = Control::RetireHome {
+            athanor: athanor.to_owned(),
+            home_id: home_id.to_owned(),
         };
-        let changed: HomeAnswer = self.said(by, &control).await?;
-        Ok(changed.state)
+        let retired: Asked<RetiredHome> = self.said(by, &control).await;
+        retired.map(drop)
     }
 
-    /// Every kept home the service has of this home, and none of another's.
-    pub async fn homes(&self, by: &Controller) -> Asked<Vec<KeptHome>> {
-        let homes: KeptHomes = self.said(by, &Control::Homes).await?;
-        Ok(homes.0)
+    /// Every disk the service has of this home, and none of another's.
+    pub async fn disks(&self, by: &Controller) -> Asked<Vec<Disk>> {
+        let disks: Disks = self.said(by, &Control::Disks).await?;
+        Ok(disks.0)
     }
 
     /// Removes the disk of `athanor` and every home on it, once all it runs

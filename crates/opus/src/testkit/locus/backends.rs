@@ -52,7 +52,7 @@ use super::homes::{Homes, Known, Unheard, home};
 use super::http::{Head, read_head};
 use super::pool::Pool;
 use crate::LocusClient;
-use crate::locus::backends::answer::{EndedBy, KeptHome, Refused, Uids};
+use crate::locus::backends::answer::{Disk, EndedBy, Refused, Uids};
 use crate::locus::backends::client::Backends;
 use crate::locus::backends::message::{Process, Size};
 use crate::locus::backends::{BOOT_HEADER, BackendsKey};
@@ -68,7 +68,7 @@ pub(crate) mod bounds {
         STDERR_TAIL_SLACK_BYTES,
     };
     pub(crate) use super::service::{
-        CRASH_WINDOW_MS, MAX_CRASHES, MAX_NONCES, MAX_SESSIONS, RESTART_BACKOFF_MS,
+        CRASH_WINDOW_MS, MAX_NONCES, MAX_SESSIONS, RESTART_BACKOFF_MS,
     };
 }
 
@@ -403,9 +403,15 @@ impl FakeBackends {
         self.service().has(session, does);
     }
 
-    /// Each kept home it has of the home's.
-    pub fn kept(&self) -> Vec<KeptHome> {
-        self.service().state().kept()
+    /// Each disk it has of the home's people.
+    pub fn disks(&self) -> Vec<Disk> {
+        self.service().state().disks()
+    }
+
+    /// Each kept home on them.
+    pub fn kept(&self) -> Vec<String> {
+        let disks = self.disks().into_iter();
+        disks.flat_map(|disk| disk.home_ids).collect()
     }
 
     /// The packs `digest` names, if they were handed over whole for

@@ -46,8 +46,8 @@ impl Home {
     pub(super) async fn folders(&self) -> Vec<String> {
         let client = client_of(&self.locus).unwrap();
         loop {
-            match client.homes(&self.controller()).await {
-                Ok(homes) => return homes.into_iter().map(|it| it.home_id).collect(),
+            match client.disks(&self.controller()).await {
+                Ok(disks) => return disks.into_iter().flat_map(|it| it.home_ids).collect(),
                 Err(Undone::Refused(refused)) if refused.code == Code::StaleControl => {
                     tokio::time::sleep(LOOKS_EVERY).await;
                 }
@@ -177,7 +177,7 @@ async fn a_message_that_others_overtook_does_not_end_the_home_s_say() {
     overtaken(Operation::Sync);
     let no = home.opens("shell").await.unwrap_err();
     assert_eq!(refused(&no), (Class::Unavailable, "programs_unavailable"));
-    for operation in [Operation::Renew, Operation::Homes, Operation::Release] {
+    for operation in [Operation::Renew, Operation::Disks, Operation::Release] {
         overtaken(operation);
     }
     let session = home.opens("shell").await.unwrap();
@@ -521,4 +521,73 @@ async fn an_athanor_that_is_erased_leaves_no_folder_and_no_row() {
         let rows = read_by_hand(&folder, &format!("SELECT 1 FROM opus_{table}"));
         assert!(rows.is_empty(), "opus_{table}");
     }
+}
+
+/// The disk of an athanor is removed once that is erased, though its programs were
+/// gone by then and with them every folder on it: also by the next opening, which
+/// heard of no erasing.
+#[tokio::test]
+async fn a_disk_with_no_folder_goes_with_its_athanor_after_a_restart() {
+    let folder = Folder::new();
+    let backends = FakeBackends::serve().await;
+    let at = backends.address();
+    let home = Home::within(&folder, backends, at).await;
+    home.signs_for(&shell(), false).await;
+    home.opens("shell").await.unwrap();
+    let speaks = home.speaks();
+    home.deletes("shell").await.unwrap();
+    until(|| home.backends.kept().is_empty()).await;
+    speaks.cancel();
+    let left = home.backends.disks();
+    assert_eq!(left.len(), 1, "a disk outlives its last folder");
+    sanctum::testing::purging(&home.sanctum, home.me).await;
+    let backends = home.gives_up().await;
+
+    let at = backends.address();
+    let next = Home::within(&folder, backends, at).await;
+    next.opus.settle().await.unwrap();
+    let _speaks = next.speaks();
+    until(|| next.backends.disks().is_empty()).await;
+    next.gives_up().await;
+}
+
+/// An opening takes what is nobody's and leaves a person what they keep, also where
+/// no part of the home but the one they are of has heard of them yet.
+#[tokio::test]
+async fn an_opening_leaves_everybody_what_they_keep() {
+    let folder = Folder::new();
+    let backends = FakeBackends::serve().await;
+    let at = backends.address();
+    let home = Home::within(&folder, backends, at).await;
+    home.signs_for(&shell(), false).await;
+    home.opens("shell").await.unwrap();
+    let kept = home.backends.kept();
+    let mut another = shell();
+    another["program"] = json!("another");
+    home.signs_for(&another, false).await;
+    home.opens("another").await.unwrap();
+    home.deletes("another").await.unwrap();
+    assert_eq!((kept.len(), home.backends.kept().len()), (1, 2));
+    let counted = "SELECT 1 FROM opus_usage_athanors";
+    assert!(read_by_hand(&folder, counted).is_empty());
+    let backends = home.gives_up().await;
+
+    let at = backends.address();
+    let next = Home::within(&folder, backends, at).await;
+    next.opus.settle().await.unwrap();
+    let _speaks = next.speaks();
+    until(|| next.backends.kept().len() < 2).await;
+    assert_eq!(next.backends.kept(), kept);
+    next.gives_up().await;
+}
+
+/// Waits until `is_so`, for as long as a test may.
+async fn until(is_so: impl Fn() -> bool) {
+    let so = async {
+        while !is_so() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    };
+    let so = tokio::time::timeout(Duration::from_secs(20), so).await;
+    so.expect("it comes to be so");
 }
