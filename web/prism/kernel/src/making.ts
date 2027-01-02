@@ -8,6 +8,7 @@
 // line, and the key that goes on. What a press does is the host's to decide,
 // as of every page, and a step that this document does not know is no page.
 
+import { type Block, type Inline, read } from "../../shared/src/markdown.ts";
 import { el } from "./dom.ts";
 import { type FormDialog, line } from "./form.ts";
 import type { Outcome } from "./outcome.ts";
@@ -66,12 +67,42 @@ function heldUp(held: Trouble, accounts: string): string {
   return "This computer’s disk is full. Nothing is sent before it is written down.";
 }
 
-/** The terms, drawn in the window: their title and version, and their text by its paragraphs, a heading in stronger letters. Nothing of the text is markup here. */
+/** What a line of the terms holds, as its letters alone. */
+const told = (parts: Inline[]): string => parts.map((part) => (typeof part === "string" ? part : part.t === "code" ? part.text : part.t === "break" ? " " : told(part.in))).join("");
+/** What stands in a line of the terms, by text nodes and the few elements that say how it is meant. A link is its words with its address after them, and leads nowhere: nothing of the terms is an address that the app follows. */
+const words = (parts: Inline[]): (string | HTMLElement)[] =>
+  parts.flatMap((part): (string | HTMLElement)[] => {
+    if (typeof part === "string") return [part];
+    if (part.t === "code") return [part.text];
+    if (part.t === "break") return [el("br", {})];
+    if (part.t === "link") return told(part.in) === part.url ? [part.url] : [...words(part.in), ` (${part.url})`];
+    return part.t === "del" ? words(part.in) : [el(part.t, {}, ...words(part.in))];
+  });
+/** One thing of the terms, drawn: a paragraph, a heading in stronger letters, a list by its items, a table by its rows. */
+function laid(block: Block): HTMLElement[] {
+  switch (block.t) {
+    case "p":
+      return [el("p", {}, ...words(block.in))];
+    case "heading":
+      return [el("p", {}, el("strong", {}, ...words(block.in)))];
+    case "code":
+      return [el("p", {}, block.text)];
+    case "quote":
+      return block.in.flatMap(laid);
+    case "list":
+      return [el(block.from === undefined ? "ul" : "ol", block.from === undefined || block.from === 1 ? {} : { start: String(block.from) }, ...block.items.map((item) => el("li", {}, ...item.in.flatMap((one) => (one.t === "p" ? words(one.in) : laid(one))))))];
+    case "table":
+      return [block.head, ...block.rows].map((row) => el("p", {}, ...row.flatMap((cell, nth) => [...(nth > 0 ? [" · "] : []), ...words(cell)])));
+    case "rule":
+      return [];
+  }
+}
+/** The terms, drawn in the window: their title and version, and their text as it is meant, read by the one reader of Markdown there is (`shared/src/markdown.ts`). What the text begins with as its own heading is the title, and is not said twice. */
 function drawn({ version, title, text }: Terms): HTMLElement {
-  const parts = text.split(/\n{2,}/).map((part) => part.trim()).filter(Boolean);
-  // What the text begins with as its own heading is the title already.
-  const body = parts.filter((part, nth) => !(nth === 0 && part.replace(/^#+\s*/, "") === title));
-  return el("div", { class: "terms", tabindex: "0", role: "group", "aria-label": title }, el("p", {}, el("strong", {}, title), `, version ${version}`), ...body.map((part) => (/^#+\s/.test(part) ? el("p", {}, el("strong", {}, part.replace(/^#+\s*/, ""))) : el("p", {}, part))));
+  const blocks = read(text);
+  const [first] = blocks;
+  const body = first?.t === "heading" && told(first.in).trim() === title ? blocks.slice(1) : blocks;
+  return el("div", { class: "terms", tabindex: "0", role: "group", "aria-label": title }, el("p", {}, el("strong", {}, title), `, version ${version}`), ...body.flatMap(laid));
 }
 
 /** Draws the step of the making that `page` is at, and answers whether it is one that this document knows. */

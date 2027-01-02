@@ -291,7 +291,11 @@ form > details.more[open] > summary { margin-block-end: 12px; }
 .said.bad { color: var(--status-bad); }
 /* The terms, drawn in the window: a box that scrolls, over the tick that accepts them. */
 .terms { max-height: 112px; padding: 10px 14px; overflow-y: auto; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); color: var(--ink-secondary); font-size: 0.87rem; }
-.terms p { margin: 0 0 8px; }
+.terms p { margin: 0 0 8px; overflow-wrap: anywhere; }
+/* Their title and version keep to one line: a version may be as long as a digest. */
+.terms > p:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.terms :is(ul, ol) { margin: 0 0 8px; padding-inline-start: 18px; }
+.terms li { margin: 0 0 4px; overflow-wrap: anywhere; }
 .tick { display: flex; align-items: center; gap: 10px; margin: 0; }
 .tick input { width: 18px; height: 18px; min-height: 0; padding: 0; accent-color: var(--accent); }
 /* The title of a page under the system's window keeps to one line, whatever a CYFR calls itself: what is signed for stands under it. */

@@ -1182,6 +1182,28 @@ test("a name is asked for as its person stops typing, and is theirs to send once
   assert.match(waits.form().textContent, /Getting the terms…CancelThat’s me$/);
 });
 
+test("the terms are drawn as they are meant, by the one reader of Markdown: headings, lists, what is strong, and a link as its words and its address", () => {
+  const { shows, form } = surfaced();
+  const text = "# Terms\r\n\r\nUse it **fairly**, and _kindly_.\r\n\r\n## What we keep\r\n\r\n- your @name\r\n- the public half of your keys\r\n\r\n1. First\r\n2. Then\r\n\r\nRead [the privacy page](https://cyfr.run/privacy), or https://cyfr.run/terms itself.";
+  shows({ t: "page", page: { page: "making", accounts: "cyfr.run", step: "name", terms: { version: "2027-01-01", title: "Terms", text } } }, null);
+  const [box] = form().all.filter((made) => made.getAttribute("class") === "terms") as [FakeElement];
+  const parts = box.children.filter((made): made is FakeElement => typeof made !== "string");
+  // The heading that the text begins with is the title, which stands there once, with the version that is accepted.
+  assert.deepEqual(parts.map((made) => [made.tagName, made.textContent]), [
+    ["p", "Terms, version 2027-01-01"],
+    ["p", "Use it fairly, and kindly."],
+    ["p", "What we keep"],
+    ["ul", "your @namethe public half of your keys"],
+    ["ol", "FirstThen"],
+    ["p", "Read the privacy page (https://cyfr.run/privacy), or https://cyfr.run/terms itself."],
+  ]);
+  // Nobody who is to accept them reads hyphens, stars or brackets, and what is strong is so by an element and not by marks.
+  assert.doesNotMatch(box.textContent, /[#*_[\]]|^- /m);
+  assert.deepEqual([box.querySelectorAll("strong").map((made) => made.textContent), box.querySelectorAll("em").map((made) => made.textContent), box.querySelectorAll("li").length], [["Terms", "fairly", "What we keep"], ["kindly"], 4]);
+  // A link leads nowhere from here: it is no key and no anchor, and its address is read beside its words.
+  assert.deepEqual([box.querySelectorAll("a").length, box.querySelectorAll("button").length], [0, 0]);
+});
+
 test("a recovery code stands whole, its first word over its groups, is covered after a lock, and is saved by its person's word alone", async () => {
   const of = (why: string) => vectors.pages.find((it: Json) => it.why === why);
   const shown = of("one that has the recovery code");

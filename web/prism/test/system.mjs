@@ -90,7 +90,8 @@ async function run(keep, pictures) {
       const face = dialog.getAttribute("data-face");
       if (!face || face === "list" || dialog.hasAttribute("data-under") || dialog.scrollHeight > dialog.clientHeight) return null;
       const foot = dialog.querySelector(".foot");
-      const parts = [...dialog.querySelectorAll("h2, p, button, input, dl, details, .mark, .chip, .trouble, .moving")].filter((made) => made.checkVisibility() && !foot?.contains(made) && getComputedStyle(made).position !== "absolute");
+      // What scrolls in a box of its own counts as that box, and not by what of it is out of sight.
+      const parts = [...dialog.querySelectorAll("h2, p, button, input, dl, details, .mark, .chip, .trouble, .moving, .terms")].filter((made) => made.checkVisibility() && !foot?.contains(made) && !made.parentElement.closest(".terms") && getComputedStyle(made).position !== "absolute");
       const boxes = parts.map((made) => made.getBoundingClientRect());
       const [top, bottom] = [Math.min(...boxes.map(({ top }) => top)), Math.max(...boxes.map(({ bottom }) => bottom))];
       const title = dialog.querySelector("h2").getBoundingClientRect();
@@ -816,7 +817,25 @@ async function run(keep, pictures) {
       assert.equal((await asked()).length, before, why);
     }
   }
-  step("each step of an account that is made in the app is a page in its window, and the one under the system's window says what the passkey is for above it");
+  // Terms as long as real ones, with what they are made of: the box that holds them scrolls, and what accepts them and sends the name stays in sight, in the app's smallest window too.
+  const manyWords = `# Terms\n\n${Array.from({ length: 12 }, (_, nth) => `## Part ${nth + 1}\n\nWhat **we** keep of an account, and what nobody but its person has: said in as many words as such a part takes, so that it runs over some lines of the box.\n\n- one thing\n- [another](https://cyfr.run/privacy)`).join("\n\n")}`;
+  const withTerms = makings.find(({ page }) => page.step === "name" && page.terms).page;
+  for (const [look, size] of [["window", WINDOW], ["small", { width: 400, height: WINDOW.height }]]) {
+    await page.devtools("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 2, mobile: false });
+    const token = `making-terms-${look}`;
+    await says({ t: "page", showing: { token, seq: 90, home: null }, page: { ...withTerms, terms: { ...withTerms.terms, text: manyWords } } });
+    await arms(token);
+    await picture(token, size);
+    const stands = await call(() => {
+      const dialog = document.querySelector("dialog[open]");
+      const terms = dialog.querySelector(".terms");
+      const seen = (made) => made.getBoundingClientRect().bottom <= innerHeight && made.getBoundingClientRect().top >= 0;
+      return { scrolls: terms.scrollHeight > terms.clientHeight, page: dialog.scrollHeight <= dialog.clientHeight, tick: seen(dialog.querySelector(".tick")), key: seen(dialog.querySelector("button.approve")), marks: /[#*[\]]|^- /m.test(terms.textContent) };
+    });
+    assert.deepEqual(stands, { scrolls: true, page: true, tick: true, key: true, marks: false }, look);
+  }
+  await page.devtools("Emulation.setDeviceMetricsOverride", { ...WINDOW, deviceScaleFactor: 2, mobile: false });
+  step("each step of an account that is made in the app is a page in its window, the one under the system's window says what the passkey is for above it, and long terms scroll in their box while what accepts them stays in sight");
 
   const answers = {
     ...HELD,
