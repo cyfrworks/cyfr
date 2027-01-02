@@ -43,6 +43,8 @@ fn main() {
     let hand = said.next().expect("the hand");
     let most: usize = said.next().and_then(|it| it.parse().ok()).expect("how often");
     let after: u64 = said.next().and_then(|it| it.parse().ok()).expect("how long after");
+    // As a screen reader that has read the page before its person presses.
+    let reads = said.next().is_some_and(|it| it == "reads");
     let events = EventLoopBuilder::<Word>::with_user_event().build();
     let asks = events.create_proxy();
     let (tells, heard) = channel::<String>();
@@ -63,6 +65,12 @@ fn main() {
                 continue;
             }
             std::thread::sleep(Duration::from_millis(after));
+            if reads {
+                let _ = Command::new(&hand)
+                    .args(["acts", &std::process::id().to_string(), "nobody"])
+                    .output();
+                std::thread::sleep(Duration::from_millis(1000));
+            }
             let (is_found, mut words) = acts();
             if !is_found {
                 // It takes the engine a moment to tell what is there.
@@ -70,6 +78,9 @@ fn main() {
             }
             if waits(&heard, "click", Duration::from_secs(4), &mut all) {
                 ok += 1;
+                if ok <= 2 {
+                    println!("== came {nth}: its page heard {}", all.join(", "));
+                }
             } else {
                 lost += 1;
                 let first = all.join(", ");
