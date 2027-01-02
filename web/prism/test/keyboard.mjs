@@ -298,6 +298,20 @@ await proof(async (keep) => {
   assert.deepEqual(await wrote(), ["next", 4]);
   step("a click on a switch beside the message leaves the keyboard in the message: the tick that asks one's Aqua alone, on and off, and Send");
 
+  // ── Send by the keyboard ───────────────────────────────────
+  // Somebody who uses no mouse goes to Send by Tab and presses it by Space or by Return. Send takes nothing once nothing is written, so the keyboard is in the message again: what they type next is the next message.
+  const atSend = () => page.call(APP, () => document.hasFocus() && document.activeElement.matches(".compose-send button") && document.activeElement.textContent === "Send");
+  for (const [key, presses] of [["Space", () => page.type(" ")], ["Return", () => page.key("Enter")]]) {
+    for (let nth = 0; nth < 8 && !(await atSend()); nth++) await page.key("Tab");
+    assert.equal(await atSend(), true, "Tab leads from the message to Send");
+    await presses();
+    await gets("TEXTAREA", `after ${key} at Send`);
+    assert.deepEqual(await wrote(), ["", 0]);
+    await page.type("on");
+    assert.deepEqual(await wrote(), ["on", 2]);
+  }
+  step("Send pressed by Space or by Return at it leaves the keyboard in the message, and what is typed next is the next message");
+
   // ── the tick by the keyboard ───────────────────────────────
   // What the page says to somebody who does not see the line of who reads, each time it says something.
   await page.call(APP, () => {

@@ -1289,7 +1289,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
    * place in it as they were: what is typed next is the message. Left at the tick, its first space would take the tick away
    * again, and what was meant for one's Aqua alone would go to everyone; left at Send or Stop, which are gone or take nothing
    * once they are pressed, it would be lost. A click by a hand counts itself, and one that a key made counts nothing: whoever
-   * came to a switch by the keyboard stays there, and goes on by Tab. Some browsers give a switch the keyboard only once the
+   * came to the tick by the keyboard stays there, and Space turns it again. Send hands the keyboard back however it was
+   * pressed: whoever sends by Space or Return at it goes on writing. Some browsers give a switch the keyboard only once the
    * click is over, so the message takes it after that.
    *
    * A finger on Stop is the one that hands nothing back: whoever stops an answer on a phone wants to read it, and the
@@ -1299,7 +1300,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   stop.addEventListener("pointerdown", (event) => void (isStopTouched = event.pointerType === "touch"));
   for (const pressed of [asides, send, stop]) {
     pressed.addEventListener("click", (event) => {
-      if ((event as MouseEvent).detail > 0 && !(pressed === stop && isStopTouched)) setTimeout(() => focuses(body, { preventScroll: true }));
+      const isByHand = (event as MouseEvent).detail > 0 && !(pressed === stop && isStopTouched);
+      if (isByHand || pressed === send) setTimeout(() => focuses(body, { preventScroll: true }), 0);
     });
   }
   /**

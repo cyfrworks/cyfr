@@ -105,7 +105,7 @@ test("a shared thread draws its canvas beside what is said, and asking one's own
   assert.equal(readers(), "Everyone in this thread reads this");
 });
 
-test("a click on the tick of a shared thread leaves the keyboard in the message, and a key's press of it leaves the keyboard at the tick", async () => {
+test("a click on the tick of a shared thread leaves the keyboard in the message, a key's press of it leaves the keyboard at the tick, and Send hands it back either way", async () => {
   const { ground: on } = await ground([]);
   const made = await shown(threadView(on, { title: "Plans", known() {}, changed() {}, update }, SHARED));
   const aside = made.tagged("input").find((input) => input.getAttribute("type") === "checkbox" && input.parentElement?.classList.contains("aside")) as Page;
@@ -129,16 +129,15 @@ test("a click on the tick of a shared thread leaves the keyboard in the message,
   // By a key: whoever came to it by the keyboard stays, and goes on by Tab.
   await presses(0);
   assert.deepEqual([document.activeElement === (aside as unknown), aside.checked, made.classed("readers")[0]?.textContent], [true, true, "Only you and your Aqua read this"]);
-  // Send takes nothing once it was pressed: a hand that pressed it has the keyboard in the message, and a key that did stays.
+  // Send takes nothing once it was pressed: whoever pressed it, by a hand or by Space or Return at it, goes on writing in the message.
   const send = made.tagged("button").find(({ textContent }) => textContent === "Send") as Page;
-  for (const [detail, stays] of [[1, false], [0, true]] as const) {
+  for (const detail of [1, 0]) {
     words.value = "More";
     words.dispatch("input");
     send.focus();
     send.dispatch("click", { detail });
     await over();
-    assert.equal(document.activeElement === (send as unknown), stays, `Send, ${detail}`);
-    if (!stays) assert.equal(document.activeElement, words);
+    assert.equal(document.activeElement === (words as unknown), true, `Send, ${detail}`);
   }
 });
 
