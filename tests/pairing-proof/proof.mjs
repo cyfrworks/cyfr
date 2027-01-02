@@ -100,7 +100,8 @@ async function main(browser, proxyPort) {
   const passedOn = greets(onY, Y);
   await letsIn(passedOn.channel, async () => signed);
   const { code: closed, refused } = await passedOn.outcome;
-  assert.deepEqual([closed, refused?.message.endsWith("Confirm with your passkey again."), await standing(atY)], [4401, true, {}], "what was signed for one home lets a device in at another");
+  // It is to come again and ask anew.
+  assert.deepEqual([closed, refused?.message.endsWith("Confirm with your passkey again."), await standing(atY)], [4408, true, {}], "what was signed for one home lets a device in at another");
   const { channel: chY } = await comesIn(onY, Y, byPhone, IS_NEW);
   assert.equal((await readLog(DIR, identifier)).head, head, "a computer that is let in changes the account");
   step("page: a device waits at each home until its person lets it in there, by a passkey at their account's page, and the account knows nothing of it");

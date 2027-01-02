@@ -36,7 +36,7 @@ not.
 | Step | What holds |
 |---|---|
 | `account` | `@pair-a` is made in one browser, sets up both homes by their setup links, and has a second passkey in another |
-| `page` | the device waits at X. The page it opens says which home and which code, and X lets it in by what was signed there. Y knows nothing of that, refuses the same answer (`4401`), and lets it in once its person signs for Y. The account's log is as it was |
+| `page` | the device waits at X. The page it opens says which home and which code, and X lets it in by what was signed there. Y knows nothing of that, refuses the same answer and has the device come again (`4408`), and lets it in once its person signs for Y. The account's log is as it was |
 | `device_confirm` | a chat app's token, asked for in the browser at X, waits for a signature. The device reads the card by its reference and signs it, and the token is made once. Another key's signature is refused, and Y shows the same device nothing of X's card (`not_found`) |
 | `renewal` | the device's certificate is renewed on its open channel: for the same client, and longer. The channel goes on |
 | `remove_passkey` | the passkey that let it in is removed at the account's page, with the other. Both homes close the device's channel (`4403`) and list it as removed. The browser's sessions, which the other passkey opened, go on |
