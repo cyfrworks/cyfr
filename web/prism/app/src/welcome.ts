@@ -5,12 +5,15 @@
 // do first. What else there is to run here is in the settings.
 
 import { aquaFace } from "../../shared/src/aqua.ts";
+import { KNOWN } from "../../shared/src/setups.ts";
 import { TAGLINE } from "../../shared/src/tagline.ts";
 import { el } from "./dom.ts";
 import type { People } from "./people.ts";
 
+/** That one way to an Aqua that answers costs nothing and asks for no account: the program that answers by free models of its own, for whoever has neither a plan nor a key. */
+export const FREE_WAY = `${KNOWN.find(({ isFree }) => isFree)?.title} is free and needs no account`;
 /** What their Aqua lacks before it has anything to answer by. */
-export const UNSET = "Connect a program you have a plan for, or an API key, so your Aqua can reply.";
+export const UNSET = `Connect a program or an API key so your Aqua can reply. ${FREE_WAY}.`;
 
 /** Greets its person by the name that everyone here reads, once the home has one. */
 export function greeting(people: People): HTMLElement {

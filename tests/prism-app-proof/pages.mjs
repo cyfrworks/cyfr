@@ -38,7 +38,7 @@ export const SAYS = {
   named: (host) => `${host}, your CYFRs`,
   live: (host) => `Connected · ${host}`,
   locked: (host) => `Locked · ${host}`,
-  keyless: "Connect a program you have a plan for, or an API key, so your Aqua can reply",
+  keyless: "Connect a program or an API key so your Aqua can reply",
   /** What Today says to whoever has a key and nobody in their crew yet, the one press for it, and what it says once somebody is their Aqua by that. */
   keyed: "You have a key for OpenAI. Use it, and your Aqua can reply.",
   usesKey: "Use your key",

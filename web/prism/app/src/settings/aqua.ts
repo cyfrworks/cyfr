@@ -356,10 +356,10 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, to?: "keys" 
   let programs: readonly Program[] = [];
   let titles = new Map<string, string>();
   /** Gives the role to `name`, in one press. Where somebody else has it by now, that is said and nothing is done. */
-  const makes = async (name: string, again: () => unknown) => {
+  const makes = async (name: string, hasOwn: boolean, again: () => unknown) => {
     const answer = await page.does(() => kernel.call("crew.make_aqua", { name, ...(role?.is !== undefined && { was: role.is }) }));
     if (!answer) return;
-    if ("made" in answer) page.feedback(madeAqua(who(name)));
+    if ("made" in answer) page.feedback(madeAqua(who(name), { hasOwn }));
     else page.say("Your Aqua was changed elsewhere just now, so nothing was done.");
     void connected.again();
     again();
@@ -376,7 +376,7 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, to?: "keys" 
       return { items: crew.members, next: crew.next };
     },
     (member, again) => {
-      const { name, title, brain, retired, avatar } = member;
+      const { name, title, brain, retired, avatar, text } = member;
       // The list is what the home says each of them wears.
       wears(name, avatar);
       const isAqua = name === role?.is;
@@ -395,7 +395,7 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, to?: "keys" 
         title,
         el("div", { class: "setting-meta" }, retired && pill("Retired"), uses, stands.state),
         stands.next,
-        !isAqua && !retired && button("Make Aqua", () => makes(name, again), { "aria-label": `Make ${title} your Aqua` }),
+        !isAqua && !retired && button("Make Aqua", () => makes(name, text !== "", again), { "aria-label": `Make ${title} your Aqua` }),
         button("Change", () => change(name, anew), { "aria-label": `Change ${title}` }),
       );
       // Who has the role has the drop beside their name.
@@ -489,7 +489,14 @@ async function freeName({ kernel }: Pick<Ground, "kernel">, title: string, taken
 }
 
 /** What is said of whoever was given the role: *Make Aqua* says it, and so does every press that finds or adds who uses something. */
-export const madeAqua = (title: string): string => `${title} is your Aqua from your next message.`;
+export const madeAqua = (title: string, { hasOwn = false, isAdded = false }: { hasOwn?: boolean; isAdded?: boolean } = {}): string =>
+  [
+    `${title} is your Aqua from your next message.`,
+    // Whoever has instructions of their own goes by the role's in Today, and by their own in a thread with them alone.
+    hasOwn && `In Today, your Aqua’s instructions apply, not ${title}’s own.`,
+    // Whoever a press added was asked for no name, and is called as what they use.
+    isAdded && "You can change that name under Your Aqua.",
+  ].filter(Boolean).join(" ");
 
 /** Whether two of the crew use the same thing: the same program, or a key for the same reagent, whichever model, effort or access each has of their own. */
 const usesSame = (one: Brain, other: Brain): boolean => {
@@ -502,6 +509,10 @@ const usesSame = (one: Brain, other: Brain): boolean => {
 export interface Given {
   title: string;
   isNew: boolean;
+  /** Whether they have instructions of their own, which are not the Aqua's. */
+  hasOwn: boolean;
+  /** Whether the press added them, called as what they use. */
+  isAdded: boolean;
 }
 
 /**
@@ -528,12 +539,13 @@ async function gives(kernel: Ground["kernel"], brain: Brain, called: string): Pr
   const makes = async (name: string) => "made" in (await kernel.call("crew.make_aqua", { name, ...(aqua.is !== undefined && { was: aqua.is }) }));
   const using = members.filter((one) => !one.retired && usesSame(one.brain, brain));
   const there = using.find(({ name }) => name === aqua.is) ?? using[0];
-  if (there) return there.name === aqua.is ? { title: there.title, isNew: false } : (await makes(there.name)) && { title: there.title, isNew: true };
+  const found = there && { title: there.title, hasOwn: there.text !== "", isAdded: false };
+  if (found) return there.name === aqua.is ? { ...found, isNew: false } : (await makes(there.name)) && { ...found, isNew: true };
   // Where somebody took the name meanwhile, the next is tried, and nobody is told.
   for (const taken = members.map(({ name }) => name); ; ) {
     const name = await freeName({ kernel }, called, taken);
     const answer = await kernel.call("crew.set", { name, title: called, seen: 0, text: "", brain });
-    if ("set" in answer) return (aqua.is === undefined || (await makes(name))) && { title: called, isNew: true };
+    if ("set" in answer) return (aqua.is === undefined || (await makes(name))) && { title: called, isNew: true, hasOwn: false, isAdded: true };
     if (taken.length > members.length + 8) return false;
     taken.push(name);
   }
