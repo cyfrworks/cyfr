@@ -243,7 +243,7 @@ arca::statements! { SanctumTables;
     SET_CARD_SEQ = update sanctum_card_places set "last = :last" where "id = 1";
     ADD_CARD_EVENT = insert sanctum_card_events (seq, athanor_id, card_id, revision, state, verdict, deadline);
     ADD_CARD = insert sanctum_cards (card_id, athanor_id, kind, asker, number, digest, code, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, answered_through, signed_by);
-    SET_CARD = update sanctum_cards set "code = :code, entry = :entry, shown = :shown, revision = :revision, state = :state, verdict = :verdict, deadline = :deadline, seq = :seq, put_away = :put_away, answered_on = :answered_on, answered_through, signed_by = :signed_by" where "card_id = :card_id";
+    SET_CARD = update sanctum_cards set "code = :code, entry = :entry, shown = :shown, revision = :revision, state = :state, verdict = :verdict, deadline = :deadline, seq = :seq, put_away = :put_away, answered_on = :answered_on, answered_through = :answered_through, signed_by = :signed_by" where "card_id = :card_id";
 
     ANSWER = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND line = :line";
     ANSWER_NAMED = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE answer_id = :answer_id";
