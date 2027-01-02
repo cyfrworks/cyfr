@@ -84,7 +84,8 @@ await proof(async (keep) => {
     if (!part || part.tagName !== "SECTION") return null;
     const rows = [...part.querySelectorAll(".row")].filter((row) => row.querySelector(".setting-meta")).map((row) => ({
       title: row.querySelector("strong")?.textContent,
-      pills: [...row.querySelectorAll(".pill")].map(({ textContent }) => textContent),
+      // The drop beside whoever is the Aqua by its word, where it is drawn and can be seen, and then what stands in words.
+      pills: [...[...row.querySelectorAll(".aqua-mark")].filter((mark) => mark.checkVisibility() && mark.querySelector("svg path")).map((mark) => mark.getAttribute("aria-label")), ...[...row.querySelectorAll(".pill")].map(({ textContent }) => textContent)],
       uses: row.querySelector(".setting-meta > div")?.textContent,
       keys: [...row.querySelectorAll("button")].filter((one) => one.checkVisibility()).map((one) => one.textContent || one.title),
     }));

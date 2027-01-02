@@ -454,6 +454,8 @@ button.home-way:hover { background: var(--surface-subtle); }
 /* The cards that wait stand over the pages: as one comes or goes, only the threads have less or more room. */
 .host-waits { flex: none; margin: 0 var(--space-2) var(--space-2); }
 .glyph { display: inline-block; flex: none; width: 17px; height: 17px; vertical-align: middle; }
+.aqua-mark { display: inline-block; margin-inline-start: var(--space-1); color: var(--accent); vertical-align: -0.15em; line-height: 1; }
+.aqua-mark > .glyph { width: 1.05em; height: 1.05em; vertical-align: baseline; }
 /* Aqua's eyes are as small as its logo has them, and are lost under 24 pixels: it is nowhere smaller, and stands over a line that is lower than it. */
 .glyph.aqua-face { width: 28px; height: 28px; margin-block: -6px; }
 /* The face of an Aqua or of one of the crew, beside the name of whose it is, as large as the frame is within. That ends its shoulders, and holds a dark one apart from a dark page. */
