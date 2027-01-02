@@ -12,9 +12,10 @@ const on = async () => { await run("cmd", ["/c", "start", "", join(process.env.S
 const watches = async (most) => { const began = performance.now(); let read; while (performance.now() - began < most) { if (!read && (await does("is read"))) { read = performance.now() - began; say(`reads after ${Math.round(read)} ms`); } if (await updates()) { say(`UPDATES came after ${Math.round(performance.now() - began)} ms`); return true; } await wait(300); } say(`no updates in ${most} ms`); return false; };
 await run("taskkill", ["/f", "/im", "WWAHost.exe"]);
 await run("reg", ["add", "HKCU\\Software\\Microsoft\\Narrator\\NarratorHome", "/v", "AutoStart", "/t", "REG_DWORD", "/d", "0", "/f"]);
+for (const one of process.env.PRESET.split(",")) { const [name, value] = one.split("="); await run("reg", ["add", "HKCU\\Software\\Microsoft\\Narrator", "/v", `DiscoverabilityDialog${name}`, "/t", "REG_DWORD", "/d", value, "/f"]); }
 await changes("as the proof sets it");
 for (let nth = 1; nth <= 2; nth++) {
-  await on(); const came = await watches(60_000); await changes(`start ${nth}`);
+  await on(); const came = await watches(45_000); await changes(`start ${nth}`);
   if (came) { await does("presses", "ShellHost", "button", "Close"); await wait(1500); await changes("closed"); say("there still:", await updates()); }
   if (process.env.ENDS === "keys") { await does("keys", "win+ctrl+Return"); await wait(3000); } else await run("taskkill", ["/f", "/im", "Narrator.exe"]);
   await wait(1000); say("Narrator runs after its end:", await runs(), "reads:", await does("is read")); await changes("ended");
