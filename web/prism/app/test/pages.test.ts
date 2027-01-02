@@ -6061,7 +6061,7 @@ test("an Aqua that could not answer says why, and leads to where its person puts
 
 /** Who the home says something in a thread is by: Scout as themselves, and Tom Hagen as the person's Aqua. */
 const SCOUT = { name: "scout", title: "Scout", as_aqua: false };
-const AS_AQUA = { name: "tom", title: "Tom Hagen", as_aqua: true };
+const BY_TOM = { name: "tom", title: "Tom Hagen", as_aqua: true };
 /** The crew those two are of, as every page knows it once it was read. */
 const crewOfTwo = () => crewed([{ name: "scout", title: "Scout" }, { name: "tom", title: "Tom Hagen" }], "tom");
 
@@ -6077,7 +6077,7 @@ test("what the home says in an Aqua's place, since no turn can begin, is said in
   made.button("Set up your Aqua").click();
   assert.deepEqual(gone.at(-1), { page: "settings", section: "aqua" });
   // Whoever is the Aqua and cannot begin is named, and nothing is theirs to put right.
-  kernel.says(THREAD, { message: { id: "m3", at: 3, author: { aqua: ME }, body: "Not now.", waits: "not_begun", by: AS_AQUA } }, 3);
+  kernel.says(THREAD, { message: { id: "m3", at: 3, author: { aqua: ME }, body: "Not now.", waits: "not_begun", by: BY_TOM } }, 3);
   assert.deepEqual(lines()[2], ["home waits", "Tom Hagen can’t start right now. Your message is kept, and is answered once it can."]);
   view.end?.();
 });
@@ -6124,9 +6124,9 @@ test("who answers next in the thread of one of the crew is said by how they stan
   kernel.says(THREAD, { turn: { id: "t", state: "answered", by: SCOUT } }, 1);
   assert.equal(told(), INSTEAD);
   // Whoever is at work is said by their own name, as the Aqua too.
-  kernel.says(THREAD, { turn: { id: "u", state: "working", by: AS_AQUA } }, 2);
+  kernel.says(THREAD, { turn: { id: "u", state: "working", by: BY_TOM } }, 2);
   assert.equal(told(), `${INSTEAD} Tom Hagen is working…`);
-  kernel.says(THREAD, { turn: { id: "u", state: "answered", by: AS_AQUA } }, 3);
+  kernel.says(THREAD, { turn: { id: "u", state: "answered", by: BY_TOM } }, 3);
   // They are brought back: that an Aqua gave the last answer says nothing of the next.
   view.stands({ listed });
   assert.equal(told(), "");
@@ -6136,8 +6136,8 @@ test("who answers next in the thread of one of the crew is said by how they stan
   assert.match(told(), /^Scout couldn’t answer\. /);
   assert.deepEqual(reads, []);
   // They were retired elsewhere since, which the turn that begins shows: the list is read again, once.
-  kernel.says(THREAD, { turn: { id: "w", state: "working", by: AS_AQUA } }, 6);
-  kernel.says(THREAD, { turn: { id: "w", state: "waiting", by: AS_AQUA } }, 7);
+  kernel.says(THREAD, { turn: { id: "w", state: "working", by: BY_TOM } }, 6);
+  kernel.says(THREAD, { turn: { id: "w", state: "waiting", by: BY_TOM } }, 7);
   assert.deepEqual(reads, [THREAD]);
 });
 
@@ -6202,10 +6202,10 @@ test("each answer has the face of whoever gave it, and so has who is at work, wi
   assert.equal(at.hidden, true);
   // Whoever is the Aqua has their own face there too, and Aqua's stands where the home names nobody.
   tells("and you?", 6, { person: ME });
-  turns("working", 7, 6, { by: AS_AQUA });
+  turns("working", 7, 6, { by: BY_TOM });
   assert.deepEqual(works(), [false, "img", true]);
-  tells("here", 8, { aqua: ME }, AS_AQUA);
-  turns("answered", 9, 6, { by: AS_AQUA });
+  tells("here", 8, { aqua: ME }, BY_TOM);
+  turns("answered", 9, 6, { by: BY_TOM });
   tells("and now?", 10, { person: ME });
   turns("working", 11, 10);
   assert.deepEqual(works(), [false, "aqua", true]);
@@ -6240,8 +6240,8 @@ test("a thread with one of the crew speaks of who answers there, in what is aske
   // Retired, whoever is their person's Aqua answers from then on, by their own name: what Scout said stays Scout's.
   view.stands({ listed: { ...listed, retired: true } });
   assert.equal(asks(), "Say something to Tom Hagen");
-  turns("working", 7, 7, { by: AS_AQUA });
-  says("m3", 8, AS_AQUA);
+  turns("working", 7, 7, { by: BY_TOM });
+  says("m3", 8, BY_TOM);
   assert.deepEqual(by(), ["Scout", "Scout", "Scout", "Tom Hagen · Aqua"]);
   view.stands({ listed });
   assert.equal(asks(), "Say something to Scout");
@@ -6394,7 +6394,7 @@ test("what is said and placed is signed by whoever the home says it is by, with 
   for (const listed of [row({ kind: "crew", member: "scout" }), row({ kind: "crew", member: "scout", retired: true }), row({ kind: "workspace" }), undefined]) {
     const { ground: on, kernel } = await ground({ "tile.list": { tiles: { tiles: [] } } });
     const made = await shown(threadView(on, { ...(listed && { listed: listed as never }), known() {}, changed() {}, update }, THREAD));
-    for (const [event, seq] of [says("m1", 1, SCOUT), tile(2, SCOUT), says("m2", 3, AS_AQUA), tile(4, AS_AQUA), says("m3", 5), tile(6)]) kernel.says(THREAD, event, seq);
+    for (const [event, seq] of [says("m1", 1, SCOUT), tile(2, SCOUT), says("m2", 3, BY_TOM), tile(4, BY_TOM), says("m3", 5), tile(6)]) kernel.says(THREAD, event, seq);
     const by = (made.classed("said")[0] as Page).children.map((line) => (line as Page).getAttribute("data-by") ?? (line as Page).classed("by")[0]?.textContent);
     assert.deepEqual(by, ["Scout", "Scout", "Tom Hagen · Aqua", "Tom Hagen · Aqua", "Your Aqua", "Your Aqua"], JSON.stringify(listed));
   }
