@@ -471,7 +471,7 @@ async fn what_is_made_here_of_the_code_of_others_says_whose_that_is() {
                 Provenance::Built { others, .. } | Provenance::Forked { others, .. } => {
                     assert_eq!(
                         Vec::from_iter(others),
-                        [maker.clone()],
+                        std::slice::from_ref(&maker),
                         "{named} of {library}"
                     );
                     assert_eq!(versions[0].others, Some(vec![maker.to_string()]), "{named}");
