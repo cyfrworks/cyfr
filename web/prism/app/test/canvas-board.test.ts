@@ -684,11 +684,17 @@ test("in a shared thread a press stands on the node, attributed, starts nobody's
   const before = home.calls.length;
   strip.button("Ask my Aqua").click();
   assert.deepEqual([asked, home.calls.length], [[{ revision: 4, nodes: ["go"] }], before]);
-  strip.button("Everyone who used Approve the plan").click();
+  const opener = strip.button("Everyone who used Approve the plan");
+  opener.focus();
+  opener.click();
   await settle();
   assert.deepEqual(home.asked("canvas.read").at(-1), { thread: THREAD, of: { acts: "go" } });
   const acts = root.classed("cv-acts")[0] as Page;
   assert.deepEqual([acts.hidden, acts.tagged("li").map((line) => line.textContent.replace(/ · .* · /, " · "))], [false, ["Ben · Pressed", "Ana · Pressed"]]);
+  // The keyboard is in the list while it stands there, Escape closes it, and it is back at what opened it.
+  assert.equal(document.activeElement, acts.button("Close") as unknown);
+  acts.dispatch("keydown", { key: "Escape", stopPropagation() {} });
+  assert.deepEqual([acts.hidden, document.activeElement === (opener as unknown)], [true, true]);
 });
 
 test("in a person's own thread a press tells their Aqua, and the offer to ask it is not shown", async () => {
@@ -726,11 +732,11 @@ test("what a person types into a form stays on their screen until they send it, 
   const form = node("lunch");
   assert.deepEqual(words(form, "cv-seen"), ["Sent as you · seen by everyone here · not for secrets"]);
   // No field hides what is typed into it.
-  assert.deepEqual(form.tagged("input").map((input) => input.getAttribute("type")), ["text", "checkbox", "radio", "radio"]);
+  assert.deepEqual(form.tagged("input").map((input) => input.getAttribute("type")), ["text", "radio", "radio", "radio", "radio"]);
   const before = home.calls.length;
-  const [dish, veg, monday, tuesday] = form.tagged("input") as [Page, Page, Page, Page];
-  // A choice is known by its place among the others.
-  assert.deepEqual([monday, tuesday].map((choice) => choice.getAttribute("data-key")), ["day.0", "day.1"]);
+  const [dish, veg, meat, monday, tuesday] = form.tagged("input") as [Page, Page, Page, Page, Page];
+  // A choice is known by its place among the others, and Yes and No by their words. Neither of those is chosen before its person does.
+  assert.deepEqual([veg, meat, monday, tuesday].map((choice) => [choice.getAttribute("data-key"), choice.checked]), [["veg.yes", false], ["veg.no", false], ["day.0", false], ["day.1", false]]);
   dish.value = "Soup";
   dish.dispatch("input");
   veg.checked = true;
@@ -741,6 +747,16 @@ test("what a person types into a form stays on their screen until they send it, 
   form.button("Order").click();
   await settle();
   assert.deepEqual(home.asked("canvas.act"), [{ thread: THREAD, node: "lunch", seen: fixtureDigest(1), did: { sent: [{ key: "dish", value: { words: "Soup" } }, { key: "veg", value: { yes: true } }, { key: "day", value: { picked: [1] } }] } }]);
+  // Whoever means No says so by choosing it, and is not asked for an answer they gave.
+  const asked = await canvas([lunch(fixtureDigest(1))], { answers: { "canvas.act": { acted: { revision: 5, told: false } } } });
+  const [soup, , no] = asked.node("lunch").tagged("input") as [Page, Page, Page];
+  soup.value = "Soup";
+  soup.dispatch("input");
+  no.checked = true;
+  no.dispatch("change");
+  asked.node("lunch").button("Order").click();
+  await settle();
+  assert.deepEqual(asked.home.asked("canvas.act").at(-1)?.did, { sent: [{ key: "dish", value: { words: "Soup" } }, { key: "veg", value: { yes: false } }] });
 });
 
 test("everyone who sent a form is listed with each answer in words, under its question", async () => {
@@ -843,7 +859,7 @@ test("a choice someone sent is named only while the form is as it was sent: once
   const fields = (was.is as { form: { fields: { key: string; choices?: string[] }[] } }).form.fields;
   assert.deepEqual(fields.find(({ key }) => key === "day")?.choices?.slice(0, 2), ["Monday", "Tuesday"]);
   const turned = { ...was, changed: 5, face: fixtureDigest(2), is: { form: { ...(was.is as { form: object }).form, fields: fields.map((field) => (field.key === "day" ? { ...field, choices: [...(field.choices ?? [])].reverse() } : field)) } } } as NodeView;
-  for (const [form, says] of [[was, /Day = Tuesday$/], [turned, /Day = Choice 2$/]] as const) {
+  for (const [form, says] of [[was, /Day = Tuesday$/], [turned, /Day = Choice 2 \(the form has changed since\)$/]] as const) {
     const { node, root } = await canvas([form], { answers: { "canvas.read": ({ of }: { of?: { acts?: string } }) => (of?.acts ? { acts: { revision: 5, acts: [sent] } } : paged(5, [form])) } });
     node("lunch").button("Everyone who used Lunch").click();
     await settle();
@@ -3277,12 +3293,12 @@ test("an answer names a choice of the form on the screen only where that form is
     await settle();
     return (root.classed("cv-acts")[0] as Page).tagged("li")[0]?.textContent ?? "";
   };
-  assert.match(await listed(), /Sent: Day = Choice 2$/);
+  assert.match(await listed(), /Sent: Day = Choice 2 \(the form has changed since\)$/);
   // Something else on the canvas is told at revision 5: the canvas is read that far, and the form on the screen is still the one of revision 3.
   home.says("canvas.changes", batch(5, [view("aside", { note: { text: "x" } }, { ...at(500, 40, 100, 100), changed: 5 })]));
   await settle();
   assert.deepEqual([made.store.revision, made.store.view("lunch")?.changed], [5, 3]);
-  assert.match(await listed(), /Sent: Day = Choice 2$/);
+  assert.match(await listed(), /Sent: Day = Choice 2 \(the form has changed since\)$/);
   // Once the form itself is the one of the sending's revision, the place is the choice standing there.
   home.says("canvas.changes", batch(5, [{ ...form, changed: 5 }]));
   await settle();
@@ -3290,7 +3306,7 @@ test("an answer names a choice of the form on the screen only where that form is
   // Written after the sending, it is another form again.
   home.says("canvas.changes", batch(6, [{ ...form, changed: 6 }]));
   await settle();
-  assert.match(await listed(), /Sent: Day = Choice 2$/);
+  assert.match(await listed(), /Sent: Day = Choice 2 \(the form has changed since\)$/);
 });
 
 test("who used a form last is said in its strip alone when it is read: the form is not drawn anew, and what is typed into it stays under its caret", async () => {

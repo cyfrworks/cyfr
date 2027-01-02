@@ -130,10 +130,11 @@ function does({ did, revision }: Acted, of: NodeView | undefined): string {
   if ("switched" in did) return did.switched ? "Switched on" : "Switched off";
   const fields = propsOf(of, "form")?.fields ?? [];
   const asItWas = of?.changed === revision;
+  // Its fields are called as the form calls them now, which may be otherwise than as it was sent: that is said.
   return `Sent: ${did.sent.map(({ key, value }) => {
     const field = fields.find((one) => one.key === key);
     return `${field ? labelOf(field) : key} = ${saidOf(value, asItWas ? field?.choices : [])}`;
-  }).join("; ")}`;
+  }).join("; ")}${asItWas ? "" : " (the form has changed since)"}`;
 }
 
 export function canvasView(options: CanvasOptions): CanvasView {
@@ -599,20 +600,35 @@ export function canvasView(options: CanvasOptions): CanvasView {
   let listing = 0;
   /** Whose users the open list is of. */
   let actsOf: NodeId | undefined;
+  /** Closes the open list, as its own key does. */
+  let closesActs = () => {};
+  acts.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || acts.hidden) return;
+    event.stopPropagation();
+    closesActs();
+  });
   async function showActs(node: NodeId): Promise<void> {
     const of = store.view(node);
     if (!of) return;
     actsOf = node;
     const mine = ++listing;
     const list = el("ol", {});
-    acts.replaceChildren(el("h3", {}, `Everyone who used ${of ? called(of) : "this"}`), list, button("Close", () => (acts.hidden = true)));
+    // The keyboard is in the list while it stands there, and back at what opened it once it is closed.
+    const from = document.activeElement as HTMLElement | null;
+    closesActs = () => {
+      acts.hidden = true;
+      if (from?.isConnected) focuses(from);
+    };
+    const close = button("Close", closesActs);
+    acts.replaceChildren(el("h3", {}, `Everyone who used ${of ? called(of) : "this"}`), list, close);
     acts.hidden = false;
+    focuses(close);
     try {
       const wanted = () => listing === mine && !acts.hidden;
       const read = await readActs(of, (page) => void list.append(...page.map((act) => el("li", {}, el("strong", {}, name(act.person)), ` · ${when(act.at)} · ${does(act, store.view(node))}`))), wanted);
       if (read && list.children.length === 0) list.append(el("li", { class: "quiet" }, "Nobody has used it yet."));
     } catch {
-      if (!ended && listing === mine) list.append(el("li", { class: "trouble" }, "That couldn’t be read."));
+      if (!ended && listing === mine) list.append(el("li", { class: "trouble", role: "alert" }, "That couldn’t be read."));
     }
   }
 
