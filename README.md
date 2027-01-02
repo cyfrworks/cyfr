@@ -259,7 +259,7 @@ It sends no usage data and no crash reports, and it does not start with your com
 |---|---|---|
 | macOS | `CYFR.app`, where you drag it | `~/Library/Application Support/works.cyfr.prism`, with its key, which only this Mac can open |
 | Windows | `%LOCALAPPDATA%\CYFR`, shortcuts in the start menu and on the desktop, and its entries in your part of the registry. It needs no administrator | `%LOCALAPPDATA%\works.cyfr.prism`, with its key, sealed by the computer's TPM chip if it has one |
-| Linux | `/usr/bin/prism`, an entry in the menu, and `/usr/share/polkit-1/actions/works.cyfr.prism.policy`. On Ubuntu and Debian also `/etc/apparmor.d/works.cyfr.prism` | `~/.local/share/works.cyfr.prism`, and its key in your keyring, as "CYFR: the key of this device" |
+| Linux | `/usr/bin/prism` and `/usr/bin/cyfr-dial`, its licences in `/usr/share/cyfr`, an entry in the menu, and `/usr/share/polkit-1/actions/works.cyfr.prism.policy`. On Ubuntu and Debian also `/etc/apparmor.d/works.cyfr.prism` | `~/.local/share/works.cyfr.prism`, and its key in your keyring, as "CYFR: the key of this device" |
 
 - **Links that begin with `cyfr:`** open the app. A private link that you press is filled in for you, and you add it. On Windows and Linux, links that begin with `works.cyfr.prism:` open the app too. Your browser uses them to bring you back to it, for example after a sign-in. A Mac does that by itself, without such a link.
 - **The rule for polkit** lets the app have the system ask for your password before a change is approved. It gives the app no rights over the computer.
