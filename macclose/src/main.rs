@@ -36,6 +36,14 @@ static GONE: Mutex<Option<Receiver<()>>> = Mutex::new(None);
 unsafe extern "C-unwind" fn told(this: &AnyObject, _: Sel, key: *mut AnyObject) {
     let above = AnyClass::get(c"WKWebView").unwrap();
     let _: () = unsafe { msg_send![super(this, above), didChangeValueForKey: key] };
+    // Only a commit changes this one. Others are told as the view leaves its window.
+    let name = AnyClass::get(c"NSString").unwrap();
+    let its: *mut AnyObject =
+        unsafe { msg_send![name, stringWithUTF8String: c"themeColor".as_ptr()] };
+    let is_it: bool = unsafe { msg_send![&*key, isEqual: its] };
+    if !is_it {
+        return;
+    }
     TOLD.fetch_add(1, Ordering::AcqRel);
     if WAITS.swap(false, Ordering::AcqRel) {
         WITHIN.fetch_add(1, Ordering::AcqRel);
@@ -115,8 +123,8 @@ fn main() {
         {
             if let Some(view) = leaves.take() {
                 std::thread::sleep(Duration::from_millis(40));
-                WAITS.store(true, Ordering::Release);
                 drop(view);
+                WAITS.store(true, Ordering::Release);
             }
             return;
         }
