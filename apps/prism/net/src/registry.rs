@@ -250,13 +250,13 @@ mod tests {
     /// something else on the way, one that leads elsewhere, one that is too
     /// large, a refusal in an answer that none is given in, and none at all.
     fn nothing(large: usize) -> Vec<Says> {
+        let refusal = r#"{"errors":[{"code":"SLUG_TAKEN","message":"no"}],"error":"gone"}"#;
         vec![
             None,
             says(200, "<html>"),
-            says(
-                200,
-                r#"{"errors":[{"code":"SLUG_TAKEN","message":"no"}],"error":"gone"}"#,
-            ),
+            says(200, refusal),
+            says(302, refusal),
+            says(502, r#"{"result":"created"}"#),
             says(200, " ".repeat(large)),
             says(502, "Bad Gateway"),
             says(404, "<html>"),

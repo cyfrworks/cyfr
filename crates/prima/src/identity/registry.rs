@@ -164,6 +164,13 @@ impl Operation {
             Self::Claim { name } => ("handle", name.to_string().as_str().into()),
         }
     }
+
+    /// Whether `answer`, one that something was done, is of this: it says again
+    /// what was asked for.
+    pub fn is_done(&self, answer: &[u8]) -> bool {
+        let (name, said) = self.said();
+        json::read(answer).is_ok_and(|answer| answer.get(name) == Some(&said))
+    }
 }
 
 /// What is asked of a registry, to be signed.
@@ -257,15 +264,6 @@ impl Signed {
     /// What it asks for, and the bytes that are sent there.
     pub fn into_parts(self) -> (Operation, String) {
         (self.operation, self.bytes)
-    }
-}
-
-impl Operation {
-    /// Whether `answer`, one that something was done, is of this: it says again
-    /// what was asked for.
-    pub fn is_done(&self, answer: &[u8]) -> bool {
-        let (name, said) = self.said();
-        json::read(answer).is_ok_and(|answer| answer.get(name) == Some(&said))
     }
 }
 
@@ -564,9 +562,9 @@ mod tests {
     #[test]
     fn what_is_larger_than_any_is_taken_is_not_sent() {
         let home = Home::parse("https://cyfr.run").unwrap();
-        let signed = |bytes: usize| {
+        let signed = |version: &str, bytes: usize| {
             let (account, signer) = (Identifier(Digest::of(b"")), Signer::Key(Digest::of(b"")));
-            let operation = Operation::accept("v1").unwrap();
+            let operation = Operation::accept(version).unwrap();
             let request = Request::new(&home, operation, account, signer, [7; 16], 1);
             let signature = vec![0; bytes];
             request.signed(&Signature::Passkey(Assertion {
@@ -575,12 +573,12 @@ mod tests {
                 signature,
             }))
         };
-        let sent = signed(11_000).unwrap();
+        let sent = signed("v1", 11_000).unwrap();
         assert_eq!(format!("{sent:?}"), "a signed policy.accept");
         let beside = sent.into_parts().1.len() - b64::encode_url(&[0; 11_000]).len();
         let most = (MAX_BYTES - beside) * 3 / 4;
-        assert_eq!(signed(most).unwrap().into_parts().1.len(), MAX_BYTES);
-        assert!(signed(most + 1).is_none());
+        assert_eq!(signed("v1", most).unwrap().into_parts().1.len(), MAX_BYTES);
+        assert!(signed("v1+", most).is_none());
     }
 
     #[test]
