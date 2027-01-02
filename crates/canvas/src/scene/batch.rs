@@ -315,6 +315,26 @@ pub(crate) fn writes(
 /// does not go with the rest. Past that it is told all it wrote there.
 const TRIES: usize = 256;
 
+/// Whether `set`, which gives `node` the properties `to`, says anything of it,
+/// though that may be so already. A list of nothing says nothing, and so does an
+/// entry that gives no more than the key of one that is there.
+fn says_something(node: &Node, set: &Set, to: &Map<String, Json>) -> bool {
+    let is_given = |value: &Json| value.as_object().is_some_and(|it| !it.is_empty());
+    let rect = set.rect.as_ref().and_then(|rect| untyped(rect).ok());
+    let mut own = kinds::each(to).map(|(what, value)| {
+        let is_entry = kinds::list_of(&what) != what;
+        let members = value.as_object().map_or(0, Map::len);
+        !is_entry || members > 1 || node.value(&what).is_none()
+    });
+    set.name.is_some()
+        || set.align_to.is_some()
+        || set.locked.is_some()
+        || set.hidden.is_some()
+        || set.without.is_some()
+        || rect.as_ref().is_some_and(is_given)
+        || own.any(|says| says)
+}
+
 impl Draft {
     fn changed(mut self) -> Outcome {
         // Nothing of it was done.
@@ -371,6 +391,9 @@ impl Draft {
             }
             None => Map::new(),
         };
+        if !says_something(node, set, &to) {
+            return Err(no::NOTHING.into());
+        }
         // First, so that what it unlocks it may write.
         if let Some(locked) = set.locked {
             self.writes_one(&id, "locked", locked.then_some(Json::Bool(true)))?;

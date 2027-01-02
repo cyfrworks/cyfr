@@ -342,6 +342,8 @@ A canvas is a flat set of nodes. Each has:
 
 **A scene is right-handed and Y-up, in metres at the asset boundary**, as glTF defines it: one metre in an asset is 1,000,000 here. `pose.turn` applies about X, then Y, then Z, each about the node's own turned axes. `scene.unit` chooses only the unit a length is shown in.
 
+**A `set` that says nothing of its node is refused** (`set_changes_nothing`), and never answered as done: one with no member, an empty kind or rectangle, a list of nothing, or an entry that gives no more than the key of one that is there. What says that something is as it is already is done.
+
 **Lists whose entries have a key merge by it.** `rows`, `columns`, `fields`, `series`, `params`, and `blocks` go by `key`, and `parts` by `node_index`. A `set` changes the entries it names and the members it gives, each entry has its own revision (`params.hole_spacing`), and `without: ["rows.r7"]` takes one out. A part's key is its place in the file, written one way (`parts.3`, never `parts.03`), and any other is refused. Two people editing two parameters both keep their edit. Every other value is replaced whole.
 
 **What holds on to a node goes when it goes.** A `connector`, `annotation`, `measure`, or `inspector` that names a removed node, and a `slider` or `toggle` that moves a removed node's parameter or a parameter that is taken out, is removed in the same batch. A table row's `about`, an `align_to`, and a scene's `opens_at` are cleared instead. No accepted batch leaves a name that names nothing.
