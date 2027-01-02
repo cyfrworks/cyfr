@@ -211,8 +211,9 @@ async fn both_doors(chat: bool, names: &[&str]) -> usize {
             };
             assert_eq!(came(&over_http), came(&over_socket), "{name} {args}");
             // What the catalog says is none of an operation's arguments is
-            // refused as that, whoever asks.
-            if !accepted {
+            // refused as that, whoever asks. Aqua's own test says so of
+            // `message.send`: what stands in for it here holds less of it.
+            if !accepted && *name != "message.send" {
                 let Came::Refused(why) = &over_http else {
                     panic!("{name} {args}: {over_http:?}")
                 };
