@@ -268,10 +268,6 @@ pub fn kill_body(execution_id: &str) -> String {
     )
 }
 
-pub fn status_body() -> String {
-    request(Callback::Status, &object([]))
-}
-
 fn request(callback: Callback, args: &Value) -> String {
     let none = Members::new();
     envelope::write_request(callback.name(), args.as_object().unwrap_or(&none))
@@ -322,24 +318,6 @@ pub fn read_dispatched(status: u16, body: &[u8]) -> Dispatched {
     }
 }
 
-/// What a status is answered: what the service holds, or its refusal of the
-/// request, or nothing that says.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Reported {
-    Status(Status),
-    Refused(String),
-    Lost,
-}
-
-/// Reads the answer of a status at its status.
-pub fn read_reported(status: u16, body: &[u8]) -> Reported {
-    match (status, envelope::read_answer(body)) {
-        (200, Answer::Ok(value)) => Status::read(&value).map_or(Reported::Lost, Reported::Status),
-        (200, Answer::Refused { error, .. }) => Reported::Refused(error),
-        _ => Reported::Lost,
-    }
-}
-
 /// Why a worker service starts no runner, its keeper's word or its own for want
 /// of a place, for whoever runs the machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -361,50 +339,6 @@ impl KeeperRefusal {
         (named && said).then(|| Self {
             reason: reason.to_owned(),
             message: message.to_owned(),
-        })
-    }
-}
-
-/// What a worker service holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Status {
-    pub service: String,
-    pub boot: String,
-    pub busy: u64,
-    pub fresh: u64,
-    pub idle: u64,
-    pub tainted: u64,
-    pub attempts: Vec<String>,
-    /// The memory each runner is bounded to, or none where nothing bounds
-    /// it.
-    pub memory_bytes: Option<u64>,
-    pub refusal: Option<KeeperRefusal>,
-}
-
-impl Status {
-    pub fn read(value: &Value) -> Option<Self> {
-        let members = value.as_object().filter(|members| members.len() == 6)?;
-        let runners = members
-            .get("runners")?
-            .as_object()
-            .filter(|runners| runners.len() == 4)?;
-        let count = |name: &str| runners.get(name)?.as_integer();
-        let text = |name: &str| members.get(name)?.as_text().map(str::to_owned);
-        Some(Self {
-            service: text("service")?,
-            boot: text("boot")?,
-            busy: count("busy")?,
-            fresh: count("fresh")?,
-            idle: count("idle")?,
-            tainted: count("tainted")?,
-            attempts: members
-                .get("attempts")?
-                .as_list()?
-                .iter()
-                .map(|attempt| attempt.as_text().map(str::to_owned))
-                .collect::<Option<_>>()?,
-            memory_bytes: nullable(members.get("memory_bytes")?, positive)?,
-            refusal: nullable(members.get("refusal")?, KeeperRefusal::read)?,
         })
     }
 }
@@ -661,15 +595,6 @@ impl Reader<'_> {
 
     fn done(&self) -> bool {
         self.members.len() == self.read
-    }
-}
-
-/// A member that is always there, and `null` when it holds nothing.
-fn nullable<T>(value: &Value, read: impl Fn(&Value) -> Option<T>) -> Option<Option<T>> {
-    if *value == Value::Null {
-        Some(None)
-    } else {
-        read(value).map(Some)
     }
 }
 
@@ -956,15 +881,15 @@ mod tests {
                 "retries",
                 "timeouts_ms",
                 "requests",
-                "status",
                 "max_body_bytes",
                 "request_bodies",
                 "answers",
                 "answer_writes",
             ],
-            // A worker service's own side: how it takes a start, and what a
-            // report of its runners holds.
+            // A worker service's own side: how it takes a start, what it holds,
+            // which no home asks it, and what a report of its runners holds.
             &[
+                "status",
                 "starts",
                 "max_report_attempts",
                 "keeper_refusals",
@@ -982,7 +907,6 @@ mod tests {
 
     #[test]
     fn worker_api_requests() {
-        let auth = vectors("worker_auth");
         for case in vectors("worker_api").cases("requests") {
             let sent: Json = serde_json::from_str(text(&case["body"])).unwrap();
             let args = &sent["args"];
@@ -994,7 +918,8 @@ mod tests {
                 }
                 .body(),
                 "kill" => kill_body(text(&args["execution_id"])),
-                "status" => status_body(),
+                // Locus answers it, and nothing here asks.
+                "status" => continue,
                 other => panic!("{other}"),
             };
             assert_eq!(body, text(&case["body"]));
@@ -1004,14 +929,6 @@ mod tests {
                 let status = u16::try_from(integer(&refusal["status"])).unwrap();
                 (status, text(&refusal["answer"]).as_bytes())
             });
-            if case["callback"] == "status" {
-                let Reported::Status(status) = read_reported(200, answer) else {
-                    panic!("a status is answered")
-                };
-                assert_eq!(status.service, text(auth.section("service")));
-                assert_eq!(refusals.count(), 0);
-                continue;
-            }
             assert_eq!(read_dispatched(200, answer), Dispatched::Done);
             let read: Vec<_> = refusals
                 .map(|(status, answer)| read_dispatched(status, answer))
@@ -1071,24 +988,6 @@ mod tests {
         ] {
             let read = read_dispatched(503, answer(&held).as_bytes());
             assert_eq!(read, Dispatched::Lost, "{held}");
-        }
-    }
-
-    #[test]
-    fn worker_api_status() {
-        let vectors = vectors("worker_api");
-        let read =
-            |case: &Json| Status::read(&json::read(case["wire"].to_string().as_bytes()).unwrap());
-        for case in vectors.section("status")["valid"].as_array().unwrap() {
-            let status = read(case).unwrap_or_else(|| panic!("{}", case["why"]));
-            assert_eq!(status.memory_bytes, case["wire"]["memory_bytes"].as_u64());
-            assert_eq!(
-                status.refusal.is_some(),
-                case["wire"]["refusal"].is_object()
-            );
-        }
-        for case in vectors.section("status")["invalid"].as_array().unwrap() {
-            assert_eq!(read(case), None, "{}", case["why"]);
         }
     }
 }

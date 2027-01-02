@@ -105,7 +105,7 @@ fn an_account_is_made_as_the_pages_make_it() {
     else {
         panic!("{:?}", making.says());
     };
-    assert_eq!(code.as_str(), text(&of("code")));
+    assert_eq!(*code, *text(&of("code")));
 
     making.saved();
     let acts = making.goes();
@@ -116,7 +116,7 @@ fn an_account_is_made_as_the_pages_make_it() {
     // What is written down opens the account to nobody.
     let seed = text(&of("recovery")["seed"]).to_owned();
     let down = prima::json::write(&begun.to_json());
-    assert!(!down.contains(&seed) && !down.contains(code.as_str()));
+    assert!(!down.contains(&seed) && !down.contains(&*code));
     let entries = vectors.texts("entries");
     let (number, question) = asked(making.is_written(true));
     assert_eq!(sent(&question), entries[0]);

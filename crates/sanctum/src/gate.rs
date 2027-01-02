@@ -464,7 +464,7 @@ pub(crate) const NOWHERE: Refusal = Refusal::new(
 pub(crate) const MISDECLARED: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("scope_misdeclared"),
-    "Something went wrong.",
+    prima::FAULT,
 )
 .at(Stage::Where);
 
@@ -527,6 +527,9 @@ pub(crate) struct Met {
     /// Whether it only takes authority away, once that is known
     /// (`room::only_takes_away`).
     pub(crate) reduces: bool,
+    /// Whether it deletes what its person keeps and takes no authority away
+    /// (`OpDecl::gives_room`).
+    pub(crate) gives_room: bool,
     /// Whether it is let in while the home takes on nothing more
     /// (`room::takes_nothing_on`), once that is known.
     pub(crate) light: bool,
@@ -612,6 +615,7 @@ impl Met {
             if_changed: None,
             recorded: true,
             reduces: false,
+            gives_room: false,
             light: false,
             earlier: None,
             confirmation: None,
@@ -1036,15 +1040,15 @@ pub(crate) trait Judge:
     /// says what became of it before that goes.
     fn unsaid(&self, core: &Arc<Core>, met: &Met) -> Option<Unsaid>;
 
-    /// Writes how the call of `record` ended, which only takes authority
-    /// away if it `reduces`. One that is never written is what `uncertain`
+    /// Writes how the call of `record` ended, in the `lane` such calls are
+    /// recorded in. One that is never written is what `uncertain`
     /// is said of, and one that ended because its right had holds its key no
     /// more (`Ended::frees_key`).
     fn finish<'a>(
         &'a self,
         core: &'a Arc<Core>,
         record: RecordId,
-        reduces: bool,
+        lane: Lane,
         ended: Ended,
     ) -> BoxFuture<'a, ()>;
 
@@ -1430,6 +1434,7 @@ impl Gate {
     ) -> Result<Passed<O>, GateRejection> {
         let mut met = Met::call(caller, O::NAME, &raw);
         met.recorded = O::DECL.recorded;
+        met.gives_room = O::DECL.gives_room;
         met.once = met.recorded && met.idem.is_some() && O::DECL.replay != Replay::Safe;
         let is_compared = met.once || O::DECL.fresh.is_some();
         met.digest = is_compared.then(|| digest(&raw.args));
@@ -1644,8 +1649,12 @@ impl Gate {
                     came_to: came_to.filter(|_| outcome.is_ok()),
                     read: read.clone(),
                 };
-                let reduces = taking.is_some();
-                judge.finish(&self.core, record, reduces, ended).await;
+                let lane = match taking {
+                    Some(_) => Lane::Control,
+                    None if O::DECL.gives_room => Lane::Room,
+                    None => Lane::Audit,
+                };
+                judge.finish(&self.core, record, lane, ended).await;
             }
             // It took nothing, or it is what has no row: how it ended is what
             // there is to say.
@@ -1659,7 +1668,7 @@ impl Gate {
             Ok(answer) => Ok(Answered {
                 answer,
                 read,
-                place: working.as_ref().map(|it| Seq(it.record.0)),
+                place: record.map(|it| Seq(it.0)),
                 is_repeat: false,
             }),
             Err(why) => Err(GateRejection::from(why).told_from(read)),
@@ -1951,10 +1960,12 @@ impl<O: Operation> Admitted<O> {
     /// declaration and its arguments, before it was admitted, whether it
     /// only takes authority away (`room::only_takes_away`): one that does
     /// is written in the lane of such changes, which a home whose storage
-    /// is depleted still takes.
+    /// is depleted still takes. So is one that gives room back, in its own.
     pub fn lane(&self) -> Lane {
         if self.admission.basis.reduces {
             Lane::Control
+        } else if O::DECL.gives_room {
+            Lane::Room
         } else {
             Lane::Normal
         }
@@ -2050,7 +2061,7 @@ pub(crate) const ENDED: Refusal = Refusal::new(
 const NO_ROWS: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("scope_without_rows"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 /// How long a call of `replay: keyed` is answered again under its key. The

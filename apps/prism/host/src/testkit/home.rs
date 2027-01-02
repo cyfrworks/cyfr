@@ -552,10 +552,10 @@ pub fn at_the_doors(
             at.expect("a home there is").called = Some(home.clone());
         }
         let door = door_of(doors, &home).expect("a home there is");
-        next.extend(match net {
+        next.extend(match &net {
             Net::Look | Net::Dial(_) if door.is_away => {
-                let socket = match net {
-                    Net::Dial(socket) => Some(socket),
+                let socket = match &net {
+                    Net::Dial(socket) => Some(*socket),
                     _ => None,
                 };
                 match (door.unmet, socket) {
@@ -565,28 +565,28 @@ pub fn at_the_doors(
                 }
             }
             Net::Look => homes.looked(&home, door.names.clone(), now),
-            Net::Dial(socket) if socket.line == Line::Device => {
+            &Net::Dial(socket) if socket.line == Line::Device => {
                 homes.opened(&home, socket, door.met(now.wall), now)
             }
             // What came with the channel is held to it by the host itself.
             Net::Knows(key) => {
-                assert_eq!(key, door.home_key(), "{home:?}");
+                assert_eq!(*key, door.home_key(), "{home:?}");
                 left.push(Act::Net { home, net });
                 continue;
             }
             Net::Send(socket, Text(text)) if socket.line == Line::Device => {
-                let said = door.hears(&text, now.wall).into_iter();
-                said.flat_map(|it| homes.text(&home, socket, &it, now))
+                let said = door.hears(text, now.wall).into_iter();
+                said.flat_map(|it| homes.text(&home, *socket, &it, now))
                     .collect()
             }
             Net::Redeem {
                 number,
                 ticket: Text(ticket),
             } if !door.is_slow => {
-                let came = door.redeems(&ticket);
-                homes.redeemed(&home, number, came, now)
+                let came = door.redeems(ticket);
+                homes.redeemed(&home, *number, came, now)
             }
-            net => {
+            _ => {
                 left.push(Act::Net { home, net });
                 continue;
             }

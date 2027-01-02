@@ -37,7 +37,7 @@ use crate::outside::{Millis, Now, Steady};
 use crate::refusals::refused;
 use crate::signin::{Failure, Step};
 use crate::system::page::Left;
-use crate::wire::Private;
+use crate::wire::Text;
 
 /// How long until what could not be read is read again first.
 const READ_AGAIN_MS: Millis = 1_000;
@@ -56,7 +56,7 @@ pub(super) struct Owes {
 /// A start that waits for what is kept to be read.
 struct Unbegun {
     /// The link that it came with, or the last that came since.
-    link: Option<Private>,
+    link: Option<Text>,
     /// When it is read again, and how long after that once more: a disk that fails for a
     /// moment is gone to soon.
     again: Steady,
@@ -171,7 +171,7 @@ impl Homes {
     /// The process started, and what is kept can't be read: it begins once that can be.
     pub(super) fn cannot_begin(&mut self, link: Option<&str>, now: Now) -> Vec<Act> {
         self.owes.unread = Some(Unbegun {
-            link: link.map(Private::of),
+            link: link.map(|it| Text(it.to_owned())),
             again: now.steady + READ_AGAIN_MS,
             wait: READ_AGAIN_MS,
             asked_on: None,
@@ -185,7 +185,9 @@ impl Homes {
     /// Keeps `link` for the start that waits, if one does.
     pub(super) fn waits_with(&mut self, link: &str) -> bool {
         let unread = self.owes.unread.as_mut();
-        unread.map(|it| it.link = Some(Private::of(link))).is_some()
+        unread
+            .map(|it| it.link = Some(Text(link.to_owned())))
+            .is_some()
     }
 
     /// Has what is kept read again, as it is time or its person pressed for it on that
@@ -214,7 +216,7 @@ impl Homes {
             self.step = Step::Start;
             // How the program goes on by itself they may have changed meanwhile.
             let (hushed, stays) = (self.kept.hushed, self.kept.stays);
-            acts.extend(self.begin(kept, link.as_ref().map(Private::as_str), now));
+            acts.extend(self.begin(kept, link.as_deref(), now));
             self.keeps(
                 |kept| (kept.hushed, kept.stays) = (kept.hushed || hushed, stays.or(kept.stays)),
                 &mut acts,

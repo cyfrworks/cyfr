@@ -30,15 +30,15 @@ pub(crate) const SCROLL_BOUNDS: Bounds = Bounds {
     file_bytes: 1024 * 1024,
     bytes: 16 * 1024 * 1024,
 };
-/// A path within its pack, as the keeper takes one, and how many names it
-/// has.
-const PATH_BYTES: usize = 255;
+/// The most bytes of a path within its pack, as the keeper takes one.
+pub const PATH_BYTES: usize = 255;
+/// How many names a path has.
 const DEPTH: usize = 8;
 
 /// The most that every scroll a person uses comes to together, which is what
 /// a program is given (`keeper_protocol.json`, `pack_bounds`).
-const SET_FILES: usize = 8_192;
-const SET_BYTES: u64 = 128 * 1024 * 1024;
+pub const SET_FILES: usize = 8_192;
+pub const SET_BYTES: u64 = 128 * 1024 * 1024;
 
 const SKILL: &str = "SKILL.md";
 /// The folder of a pack's scrolls, each in one of its own.
@@ -683,7 +683,7 @@ mod tests {
     #[test]
     fn a_scrolls_folder_is_its_own_and_nothing_in_it_says_which() {
         let named = |text: &str| mount(&EntryRef::parse(text).unwrap());
-        assert_eq!(named("s:local.cyfr:1.2.8"), "cyfr");
+        assert_eq!(named("s:local.cyfr:1.2.9"), "cyfr");
         assert_eq!(named("s:local.cyfr"), "cyfr");
         assert_eq!(named("s:alice.cyfr"), "alice.cyfr");
         assert_eq!(named("s:api.stripe.com.cyfr"), "api.stripe.com.cyfr");

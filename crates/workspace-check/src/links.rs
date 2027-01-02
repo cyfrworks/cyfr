@@ -9,12 +9,11 @@ use std::path::Path;
 
 /// Where they are, and those that stand by themselves.
 const FOLDERS: [&str; 4] = ["architecture", "contracts", "crates", "web/prism"];
-const PAPERS: [&str; 4] = [
-    "CONTRIBUTING.md",
-    "FAIR_SOURCE.md",
-    "README.md",
-    "seed/entries/local/s/cyfr/1.2.8/skills/builder/references/reagent-guide.md",
-];
+const PAPERS: [&str; 3] = ["CONTRIBUTING.md", "FAIR_SOURCE.md", "README.md"];
+/// Where each version of the scroll that says how CYFR is used is, and the guide
+/// in it that links to what stands here.
+const SCROLL: &str = "seed/entries/local/s/cyfr";
+const GUIDE: &str = "skills/builder/references/reagent-guide.md";
 
 const MADE: [&str; 4] = ["target", "node_modules", "dist", "data"];
 
@@ -23,11 +22,11 @@ pub fn broken(root: &Path) -> Result<Vec<String>, String> {
     for folder in FOLDERS {
         found(root, folder, &mut documents)?;
     }
-    let papers = PAPERS.iter().filter(|paper| root.join(paper).is_file());
-    documents.extend(papers.map(|paper| (*paper).to_owned()));
     if documents.is_empty() {
         return Err("no document was found, so no link was read".to_owned());
     }
+    documents.extend(PAPERS.map(str::to_owned));
+    documents.extend(guides(root)?);
     let mut broken = Vec::new();
     for path in documents {
         let text =
@@ -44,6 +43,23 @@ pub fn broken(root: &Path) -> Result<Vec<String>, String> {
         }
     }
     Ok(broken)
+}
+
+/// The guide of each version of the scroll that is there.
+fn guides(root: &Path) -> Result<Vec<String>, String> {
+    let wrong = |why| format!("{SCROLL}: {why}");
+    let versions = std::fs::read_dir(root.join(SCROLL)).map_err(wrong)?;
+    let guides = versions.map(|version| {
+        let version = version.map_err(wrong)?.file_name();
+        Ok(format!("{SCROLL}/{}/{GUIDE}", version.to_string_lossy()))
+    });
+    let guides: Vec<String> = guides.collect::<Result<_, String>>()?;
+    if guides.is_empty() {
+        return Err(format!(
+            "{SCROLL} has no version, so its guide was not read"
+        ));
+    }
+    Ok(guides)
 }
 
 fn found(root: &Path, folder: &str, documents: &mut Vec<String>) -> Result<(), String> {
@@ -334,8 +350,37 @@ mod tests {
     use super::*;
     use crate::scratch::Scratch;
 
-    fn of(text: &str) -> Vec<String> {
+    /// A tree with each document that has to be there.
+    fn whole() -> Scratch {
         let scratch = Scratch::new("links");
+        for paper in PAPERS {
+            scratch.write(paper, "");
+        }
+        scratch.write(&format!("{SCROLL}/2.0.0/{GUIDE}"), "");
+        scratch
+    }
+
+    #[test]
+    fn a_document_that_is_not_there_is_not_passed_over() {
+        let scratch = whole();
+        scratch.write("crates/arca/README.md", "");
+        assert_eq!(broken(&scratch.0), Ok(Vec::new()));
+        for gone in ["README.md".to_owned(), format!("{SCROLL}/2.0.0/{GUIDE}")] {
+            std::fs::remove_file(scratch.0.join(&gone)).unwrap();
+            let why = broken(&scratch.0).unwrap_err();
+            assert!(why.starts_with(&gone), "{why}");
+            scratch.write(&gone, "[a](gone.md)");
+            let said = broken(&scratch.0).unwrap();
+            assert_eq!(
+                said,
+                [format!("{gone} links to gone.md, which is not there")]
+            );
+            scratch.write(&gone, "");
+        }
+    }
+
+    fn of(text: &str) -> Vec<String> {
+        let scratch = whole();
         scratch.write("crates/arca/README.md", text);
         scratch.write("crates/arca/src/lib.rs", "");
         scratch.write(

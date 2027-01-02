@@ -530,6 +530,10 @@ async fn a_key_is_kept_with_what_was_taken_under_it() {
             "flood" => home.flooded(first).await,
             _ => first.await,
         };
+        let place = first.as_ref().unwrap().place;
+        assert!(place.is_some(), "{how}");
+        let again = home.turns_away(&me, under, &device).await.unwrap();
+        assert!(again.is_repeat && again.place == place, "{how}");
         let first = answer(first);
         assert_eq!(first, json!({ "removed": { "device": device } }), "{how}");
         assert_eq!(answer(home.turns_away(&me, under, &device).await), first);
@@ -952,6 +956,63 @@ impl Operation for Forget {
 
     fn thread(_args: &ProbeArgs) -> Option<ThreadRef> {
         None
+    }
+}
+
+/// Something that gives room back.
+pub(super) struct Clear;
+
+impl Operation for Clear {
+    const NAME: OpName = OpName::declared("test.clear");
+    const DECL: &'static OpDecl = &{
+        let mut decl = declared(Self::NAME, Effect::Destructive, &[Plane::External], None);
+        decl.gives_room = true;
+        decl
+    };
+    type Args = ProbeArgs;
+    type Answer = ();
+
+    fn thread(_args: &ProbeArgs) -> Option<ThreadRef> {
+        None
+    }
+}
+
+/// What gives room back is let in on a disk that is nearly full and written down
+/// with its key and how it ended. It takes no authority away, and is counted among
+/// its caller's calls as any other. Once what is kept for that is all there is,
+/// it is refused as well.
+#[tokio::test]
+async fn what_gives_room_back_is_written_down_on_a_disk_that_is_nearly_full() {
+    let home = home();
+    let me = home.alice().await;
+    let gate = home.sanctum.gate();
+    let leaves = |free| {
+        home.clock.leave_free(free);
+        arca::testkit::look_at_disk(home.sanctum.store());
+    };
+    leaves(arca::testkit::MARK - 1);
+    let (before, counted) = (home.last().await, home.counts().await);
+    answer(done::<Clear>(gate, &me, keyed("k", json!({}))).await);
+    let written = home.since(before).await;
+    assert_eq!(said(&written), [("test.clear", true, None, 0)]);
+    assert!(written[0].ended && written[0].idem.is_some());
+    assert_eq!(home.counts().await, counted);
+    // Another under the same key is not done twice.
+    assert!(
+        done::<Clear>(gate, &me, keyed("k", json!({})))
+            .await
+            .is_err()
+    );
+
+    let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
+    assert_eq!(why(done::<Probe>(gate, &me, raw(json!({}))).await), no_room);
+    leaves(arca::testkit::MARK / 2);
+    assert_eq!(why(done::<Clear>(gate, &me, raw(json!({}))).await), no_room);
+    leaves(arca::testkit::MARK - 1);
+    let mut asked = 0;
+    while done::<Clear>(gate, &me, raw(json!({}))).await.is_ok() {
+        asked += 1;
+        assert!(asked < 10_000, "nobody counts it");
     }
 }
 

@@ -1630,7 +1630,7 @@ fn a_link_that_is_pressed_by_nobody_who_is_signed_in_is_offered() {
     assert_eq!(says(&app), (json!("start"), None));
     app.comes_back(LINK);
     assert_eq!(says(&app), (json!("start"), Some(json!(true))));
-    assert_eq!(app.homes.offered.as_ref().unwrap().link.as_str(), LINK);
+    assert_eq!(*app.homes.offered.as_ref().unwrap().link, *LINK);
 
     let mut app = App::signed_out();
     app.comes_back(LINK);
@@ -1678,7 +1678,7 @@ fn a_link_waits_for_a_sign_in_as_long_as_one_lasts() {
 fn no_link_takes_the_place_of_one_that_waits_unseen() {
     let other = LINK.replace("/4000/", "/4001/");
     let mut app = App::known();
-    let waits = |app: &App| app.homes.offered.as_ref().unwrap().link.as_str().to_owned();
+    let waits = |app: &App| str::to_owned(&app.homes.offered.as_ref().unwrap().link);
     app.comes_back(&other);
     app.comes_back(LINK);
     assert_eq!(waits(&app), LINK);

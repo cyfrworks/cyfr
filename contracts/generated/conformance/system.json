@@ -235,6 +235,7 @@
                 "$repeat": [
                   [
                     {
+                      "aside": true,
                       "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "untrusted": true,
                       "value": {
@@ -878,6 +879,7 @@
             "$repeat": [
               [
                 {
+                  "aside": true,
                   "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                   "untrusted": true,
                   "value": {

@@ -19,7 +19,6 @@ pub mod assets;
 pub mod bridge;
 pub mod by_link;
 pub mod catalog;
-pub mod catalog_digest;
 pub mod channel;
 pub mod commands;
 mod curves;
@@ -52,4 +51,4 @@ pub mod whose;
 mod wire;
 
 pub use prima;
-pub use wire::{Private, Raw, Text, Unfit, Wiped};
+pub use wire::{Raw, Text, Unfit, Wiped};

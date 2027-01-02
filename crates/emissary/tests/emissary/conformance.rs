@@ -8,7 +8,7 @@
 //! the same refusal, and over HTTP the status its class has.
 
 use prima::Class;
-use prima::testkit::contracts_json;
+use prima::testkit::{contracts_json, spelled};
 use serde_json::{Value, json};
 
 use crate::support::{Ask, Heard, House, Kernel, OPERATIONS, ORIGIN, THREAD, WITHIN};
@@ -35,26 +35,6 @@ const ANSWERED: [&str; 14] = [
 /// The most of a call's arguments that both doors take: a socket's frame is
 /// the smaller of the two, and has the rest of the call in it too.
 const MOST: usize = 200 * 1024;
-
-/// `value` with each `{"$repeat": [what, times]}` written out.
-fn spelled(value: &Value) -> Value {
-    let Some([what, times]) = value["$repeat"].as_array().map(Vec::as_slice) else {
-        return match value {
-            Value::Array(items) => items.iter().map(spelled).collect(),
-            Value::Object(members) => {
-                let member = |(name, value): (&String, &Value)| (name.clone(), spelled(value));
-                members.iter().map(member).collect()
-            }
-            _ => value.clone(),
-        };
-    };
-    let times = usize::try_from(times.as_u64().unwrap()).unwrap();
-    match what {
-        Value::String(text) => text.repeat(times).into(),
-        Value::Array(items) => vec![spelled(&items[0]); times].into(),
-        _ => panic!("{what} is not repeated"),
-    }
-}
 
 /// The catalog's examples of `name`'s calls, each with whether its
 /// arguments are its own.
@@ -230,8 +210,12 @@ async fn both_doors(chat: bool, names: &[&str]) -> usize {
             };
             assert_eq!(came(&over_http), came(&over_socket), "{name} {args}");
             // What the catalog says is none of an operation's arguments is
-            // refused as that, whoever asks.
-            if !accepted && let Came::Refused(why) = &over_http {
+            // refused as that, whoever asks. Aqua's own test says so of
+            // `message.send`: what stands in for it here holds less of it.
+            if !accepted && *name != "message.send" {
+                let Came::Refused(why) = &over_http else {
+                    panic!("{name} {args}: {over_http:?}")
+                };
                 assert_eq!(why["class"], "invalid_argument", "{name} {args}");
             }
             if *name == "session.end" && !chat {

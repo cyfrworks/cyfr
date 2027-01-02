@@ -233,7 +233,7 @@ impl Homes {
         if let Some(page) = page {
             self.close_page(page, FormEnd::Done, now, acts);
         }
-        if let (Some(Text(gave)), Some(page)) = (gave, self.switcher_page()) {
+        if let (Some(gave), Some(page)) = (gave, self.switcher_page()) {
             self.add(page, &gave, now, acts);
         }
     }

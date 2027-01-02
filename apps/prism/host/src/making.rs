@@ -53,7 +53,7 @@ use crate::outside::{Draw, Millis, Now, Steady};
 use crate::passkeys::{Ask, Given, Made, Make, Ungiven};
 use crate::signin::{Called, Directory, Unverified, Verified, is_over, is_signed_by, verified};
 use crate::system::page::{MakingStep, Reserved, Signs, TermsFace, Trouble, Unfinished, Unmade};
-use crate::wire::{Fields, Private, Unfit};
+use crate::wire::{Fields, Text, Unfit};
 
 /// How long until what nothing came of is asked again, and the longest between two
 /// tries.
@@ -118,7 +118,7 @@ pub enum Act {
     /// Nobody can finish that account here, and its person begins anew: nothing of it is
     /// kept.
     LetGo(Identifier),
-    Copy(Private),
+    Copy(Text),
     /// The name is theirs: whoever the account is of is in.
     IsMade {
         state: Box<State>,
@@ -1277,9 +1277,9 @@ impl Making {
 
 impl Saving {
     /// The code that spells the account and its recovery key.
-    fn code(&self) -> Private {
+    fn code(&self) -> Text {
         let code = recovery::compose(&self.begun.account(), self.recovery.expose_secret());
-        Private::of(code.expose_secret())
+        Text(code.expose_secret().to_owned())
     }
 }
 

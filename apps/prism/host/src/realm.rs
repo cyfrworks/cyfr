@@ -68,7 +68,7 @@ use crate::system::page::{Fact, HomesAct, Left, MAX_LISTED, Note, Notice, Page, 
 use crate::system::port::{Asks, HomeFace, ToSystem};
 use crate::system::{self, Asked, Busy, Next, Place, Settle, Surface, Waits};
 use crate::transport::{Errand, Line, Net, Post};
-use crate::wire::{Private, Raw, Text};
+use crate::wire::{Raw, Text};
 use news::{CHANGES_OWNER, EVENTS, LAST_OWNER, News};
 use update::Newer;
 
@@ -159,7 +159,7 @@ pub enum Act {
     /// `Homes::code_copied` is told whether it is there.
     CopySecret {
         page: u64,
-        text: Private,
+        text: Text,
     },
     /// Has the system ask for a passkey, in the place of whatever a sign-in has
     /// open. `Homes::given` is told what came.
@@ -469,7 +469,7 @@ struct Enrolled {
     session: Option<SessionId>,
     /// Counts the home's sessions here.
     epoch: u64,
-    draft: Option<String>,
+    draft: Option<Text>,
     /// Where in the application its person is, as it last said, or where the
     /// host leads them.
     place: Option<Whereabouts>,
@@ -670,7 +670,7 @@ impl Open {
 
 /// A link to a home that was pressed elsewhere, and since when by the wall.
 struct Offered {
-    link: Private,
+    link: Text,
     at: Wall,
 }
 
@@ -2584,11 +2584,6 @@ impl Homes {
         acts
     }
 
-    /// A press on the surface, from a container that sees them.
-    pub fn system_input(&mut self, input: system::Input) {
-        self.surface.input(input);
-    }
-
     /// What the prompt for a decision came to.
     pub fn decided(
         &mut self,
@@ -2983,9 +2978,8 @@ impl Homes {
                 Vec::new()
             }
             FromApp::Draft(draft) => {
-                let is_more =
-                    !draft.0.is_empty() && self.homes[at].draft.as_ref() != Some(&draft.0);
-                self.homes[at].draft = Some(draft.0);
+                let is_more = !draft.is_empty() && self.homes[at].draft.as_ref() != Some(&draft);
+                self.homes[at].draft = Some(draft);
                 if is_more {
                     self.writes_on(now, acts);
                 }

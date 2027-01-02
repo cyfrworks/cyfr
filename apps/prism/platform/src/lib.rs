@@ -163,6 +163,19 @@ pub fn copy_secret(text: &str) -> io::Result<()> {
     system::copy_secret(text)
 }
 
+/// Gives the file at `to` the access list of the one at `from`, or none where
+/// that has none, whatever its folder gives to every new file.
+#[cfg(unix)]
+pub fn keeps_list(from: &Path, to: &Path) -> io::Result<()> {
+    system::keeps_list(from, to)
+}
+
+/// Takes the access list of the file at `path` from it, where it has one.
+#[cfg(target_os = "macos")]
+pub fn drops_list(path: &Path) -> io::Result<()> {
+    system::drops_list(path)
+}
+
 /// Marks the file at `path` as one that came from elsewhere, so that the
 /// system asks its person before it is run. Linux has no such mark.
 #[cfg(not(target_os = "linux"))]

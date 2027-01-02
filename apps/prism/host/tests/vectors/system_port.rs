@@ -9,8 +9,8 @@ use std::sync::Arc;
 use prima::identity::grammar::Home;
 use prima::testkit::{Vectors, cases, integer, own_vectors, text};
 use prima::{CardId, GateRejection, b64};
-use prism_host::Private;
 use prism_host::Raw;
+use prism_host::Text;
 use prism_host::commands::Command;
 use prism_host::keys::{CardFace, Presence as _, PresenceError};
 use prism_host::lock::{DeviceState, Keys};
@@ -197,7 +197,7 @@ fn making_step(json: &Json) -> MakingStep {
         },
         "code" => MakingStep::Code {
             name: name(),
-            code: json.get("code").map(|it| Private::of(text(it))),
+            code: json.get("code").map(|it| Text(text(it).to_owned())),
             copied: json.get("copied").is_some(),
         },
         "saved" => MakingStep::Saved { name: name() },
@@ -271,7 +271,7 @@ fn page_of(json: &Json) -> Page {
                     note: it.get("note").map(note),
                 })
             }),
-            offered: json.get("offered").map(|it| Private::of(text(it))),
+            offered: json.get("offered").map(|it| Text(text(it).to_owned())),
             passkey: json.get("passkey").is_some(),
             confirms: json.get("confirms").map(|it| {
                 Box::new(LetsIn {
@@ -477,7 +477,7 @@ fn submit_json(submit: &Submit) -> Json {
         Submit::Update => json!({"page": "update"}),
         Submit::Homes(act) => json!({"page": "homes", "act": match act {
             HomesAct::Show { home } => json!({"show": {"home": home.as_str()}}),
-            HomesAct::Add { address } => json!({"add": {"address": address}}),
+            HomesAct::Add { address } => json!({"add": {"address": address.0}}),
             HomesAct::Rename { home, name } => {
                 json!({"rename": {"home": home.as_str(), "name": name}})
             }

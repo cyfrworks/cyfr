@@ -51,6 +51,7 @@ pub mod pairing {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: None,
             labels: &[("open", "Can ask")],
@@ -117,6 +118,7 @@ pub mod pairing {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[],
@@ -180,6 +182,7 @@ pub mod pairing {
             fresh: Some(::prima::op::Fresh::PairingRevocation),
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::Yes,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "device",

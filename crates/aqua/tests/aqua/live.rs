@@ -1275,6 +1275,7 @@ async fn a_stopped_turn_opens_nothing_in_a_home_that_is_opened_again() {
     drop(home);
     let (home, lease) = opened(&kept.folder, script.clone());
     kept.lease = Some(lease);
-    home.aqua.settle().await.unwrap();
+    // The opening takes up every turn that was left, and this is none.
+    aqua::testkit::recovers(&home.aqua).await;
     refuses(&home).await;
 }

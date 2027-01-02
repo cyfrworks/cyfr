@@ -31,7 +31,6 @@ use crate::testkit::{
 };
 use crate::transport::{Socket, Unmet};
 use crate::whose::Met;
-use crate::wire::Private;
 use crate::wire::Text;
 
 const ACT: &str = "act_01a09fee-045b-770b-b745-a62792bb8800";
@@ -114,7 +113,7 @@ struct App {
     /// What the account service is asked, as an account is made here.
     questions: VecDeque<(u64, Question)>,
     /// What is to be on the clipboard and nowhere else.
-    secret: Option<(u64, Private)>,
+    secret: Option<(u64, Text)>,
     /// What passkey the system was asked for last.
     asked: Option<Ask>,
     /// The page that stood there as it was.
@@ -449,8 +448,8 @@ impl App {
                         None => continue,
                     }
                 }
-                Act::Open(Text(address)) => {
-                    self.pages.push(address);
+                Act::Open(Text(ref address)) => {
+                    self.pages.push(address.clone());
                     "open".to_owned()
                 }
                 Act::Ask(ask) => {
@@ -526,8 +525,8 @@ impl App {
         for (home, net) in self.net.taken() {
             let name = home.host().split('.').next().unwrap().to_owned();
             match net {
-                Net::Send(_, Text(text)) => {
-                    let frame = serde_json::from_str(&text).unwrap();
+                Net::Send(_, Text(ref text)) => {
+                    let frame = serde_json::from_str(text).unwrap();
                     self.sent.get_mut(&*name).unwrap().push_back(frame);
                 }
                 Net::Post(post) => self.posts.push_back((home, post)),

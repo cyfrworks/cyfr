@@ -54,6 +54,7 @@ pub mod file {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "offer",
@@ -126,6 +127,7 @@ pub mod file {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "offer",
@@ -223,6 +225,7 @@ pub mod file {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: true,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "path",
@@ -333,6 +336,7 @@ pub mod file {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[("after", "After"), ("folder", "Folder"), ("whole", "All of it")],
@@ -419,6 +423,7 @@ pub mod file {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: Some(::prima::op::Resource {
                 arg: "path",
@@ -491,6 +496,7 @@ pub mod file {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "path",
@@ -582,6 +588,7 @@ pub mod file {
             fresh: None,
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: None,
             labels: &[("files", "Files"), ("thread", "In"), ("to", "To")],
@@ -676,6 +683,7 @@ pub mod file {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[("before", "Before"), ("thread", "In")],
@@ -765,6 +773,7 @@ pub mod file {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: Some(::prima::op::Resource {
                 arg: "path",
@@ -835,6 +844,7 @@ pub mod file {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "offer",
@@ -952,6 +962,7 @@ pub mod file {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "path",

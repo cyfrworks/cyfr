@@ -162,7 +162,7 @@ ids! {
     CardId = "card";
     /// One tile: what a person's Aqua put in a thread.
     TileId = "til";
-    /// A key, schedule, webhook, feed or channel that acts for its person.
+    /// A schedule, webhook, feed or channel that acts for its person.
     StandingId = "std";
     /// One signed-in session of a person's browser.
     SessionId = "ses";

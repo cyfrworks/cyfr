@@ -130,7 +130,7 @@ pub fn run() {
         RunEvent::Exit if app.state::<Shell>().gives_way() => {
             #[cfg(target_os = "linux")]
             replaced::begins(app);
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "macos")]
             update::begins();
         }
         #[cfg(target_os = "macos")]

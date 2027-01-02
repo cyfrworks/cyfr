@@ -89,7 +89,7 @@ async function slice() {
     const once = [...document.querySelectorAll("header button")].filter((made) => made.checkVisibility()).length === 0 && outside.querySelectorAll("button").length === 1;
     return [[...outside.children].map((made) => made.textContent), top >= 0 && bottom <= innerHeight, wraps && main.scrollWidth <= main.clientWidth && document.documentElement.scrollWidth <= innerWidth, middle, once, outside.querySelector(".mark svg") !== null];
   });
-  assert.deepEqual(said, [["", "You’re invited", "This link lets one person in: the first to sign in with it.", "Whoever runs the computer this CYFR is on could read what you keep here.", `You sign in with your account at ${new URL(home.accounts).host} and come back here.`, "This isn’t my computer", "Join this CYFR"], true, true, true, true, true]);
+  assert.deepEqual(said, [["", "You’re invited", "This link lets one person in: the first to sign in with it.", "Anyone who runs the computer this CYFR is on could read what you keep here.", `You sign in with your account at ${new URL(home.accounts).host} and come back here.`, "This isn’t my computer", "Join this CYFR"], true, true, true, true, true]);
   await page.call(invited, click, "main .outside button", "Join this CYFR");
   await sign();
   assert.deepEqual(await back(), ["reload", ""]);

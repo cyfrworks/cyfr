@@ -10,9 +10,6 @@
 /** A kind of credential, as `vault.put` names it. */
 type Kind = string;
 
-/** The kinds that go in requests, and so say where. */
-const PLACED: readonly Kind[] = ["api_key", "chat", "registry", "oauth"];
-
 /** Where each service reads its secret, by the host it is sent to. */
 const READERS: readonly [kind: Kind, host: string, placement: string, service: string][] = [
   ["chat", "api.telegram.org", "/bot{}", "Telegram"],
@@ -38,9 +35,6 @@ const MEMBER = /^\?[\w.~-]+=[^&;#]*$/;
 /** With the secret in it, a path is one that a destination may have: the home's own characters, and no step that climbs. */
 const PATH = /^(?:\/(?!\.{1,2}(?:\/|$))[\w.~!$&'()*+,=:@-]+)+$/;
 
-/** Whether a secret of `kind` goes in requests. */
-export const isPlaced = (kind: Kind): boolean => PLACED.includes(kind);
-
 /**
  * What was typed, in the home's one form of it, with `{}` for the secret: a
  * header by its name in lower case, `authorization: Bearer {}`; a member of
@@ -60,7 +54,7 @@ export function placementOf(typed: string): string {
 export function misplaced(placement: string, kind: Kind): string | undefined {
   const isOne = /^[ -~]{3,512}$/.test(placement) && placement.split("{}").length === 2;
   const [, header] = HEADER.exec(placement) ?? [];
-  if (!isOne || !(header || MEMBER.test(placement) || PATH.test(placement.replace("{}", "x")))) return "Enter one place in a request, with {} for the secret, such as authorization: Bearer {}.";
+  if (!isOne || !(header || MEMBER.test(placement) || PATH.test(placement.replace("{}", "x")))) return "Enter one place in a request, with {} for the credential, such as authorization: Bearer {}.";
   if (header && (ITS_OWN.has(header) || header.startsWith("x-forwarded-"))) return `This CYFR sets the header ${header} itself. Choose another place.`;
   if (header && IN_PARTS.includes(header)) return `The header ${header} asks for part of a response. Choose another place.`;
   if (kind !== "chat" && /^(?:\/|socket )/.test(placement)) return "Only a chat bot’s token goes there. Use a header, or ?name={} for the address.";

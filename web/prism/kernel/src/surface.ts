@@ -9,7 +9,7 @@
 
 import { account, quoted } from "../../shared/src/names.ts";
 import { Asking } from "./asking.ts";
-import { CardDialog, howEnded, secondsTo } from "./card.ts";
+import { CardDialog, drawn, howEnded, secondsTo } from "./card.ts";
 import { el } from "./dom.ts";
 import { AT_WORK, FormDialog } from "./form.ts";
 import { Forms, SHARE } from "./forms.ts";
@@ -344,8 +344,12 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
         const [older, unknown] = [page.older, page.unknown];
         const wont = older.length > 0 ? `${all(older)} won’t open in it until ${older.length > 1 ? "they are" : "it is"} updated too.` : "";
         const unsent = page.unsent.length > 0 ? [el("p", { class: "lead" }, notSent(page.unsent, "CYFR starts again"))] : [];
-        const rest = [`You have ${page.this}.`, ...(unknown.length > 0 ? [`${all(unknown)} ${unknown.length > 1 ? "haven’t said their version" : "hasn’t said its version"} yet.`] : []), `See what’s new at ${page.notes}.`];
-        return void form.ask(`CYFR ${page.newer} is ready`, wont, [...unsent, ...(page.why ? [trouble({ says: page.why })] : []), more(rest.join(" "))], begins, { sends: "Update", closes: "Not now", onward: page.unsent.length === 0, face: "update", names: `Update to CYFR ${page.newer}?`, above });
+        const rest = [page.why === null ? `You have ${page.this}.` : `You have ${page.this}, and ${page.newer} is ready.`, ...(unknown.length > 0 ? [`${all(unknown)} ${unknown.length > 1 ? "haven’t said their version" : "hasn’t said its version"} yet.`] : []), `See what’s new at ${page.notes}.`];
+        if (page.why !== null) {
+          const first = [trouble({ says: page.why }), ...(wont === "" ? [] : [el("p", { class: "lead" }, wont)])];
+          return void form.ask("CYFR wasn’t updated", "", [...first, ...unsent, more(rest.join(" "))], begins, { sends: "Try again", closes: "Not now", onward: page.unsent.length === 0, face: "update", above });
+        }
+        return void form.ask(`CYFR ${page.newer} is ready`, wont, [...unsent, more(rest.join(" "))], begins, { sends: "Update", closes: "Not now", onward: page.unsent.length === 0, face: "update", names: `Update to CYFR ${page.newer}?`, above });
       }
       case "fetching":
         return void form.ask(`Downloading CYFR ${page.newer}…`, "", [moving()], undefined, { closes: "Cancel", face: "update", above });
@@ -489,8 +493,7 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
       if (message.t === "ask") {
         const [mine, form] = begins(message.showing, plain);
         const [title, next, yes] = QUESTIONS[message.ask];
-        const facts = message.facts.flatMap(({ label, value, untrusted }) => [el("dt", {}, label), el("dd", untrusted ? { class: "untrusted" } : {}, value)]);
-        return void form.ask(title, next, [el("dl", {}, ...facts)], () => new Promise((resolve) => {
+        return void form.ask(title, next, [el("dl", {}, ...drawn(message.facts))], () => new Promise((resolve) => {
           mine.taken = resolve;
           say(mine, { t: "answer", yes: true });
         }), { sends: yes });

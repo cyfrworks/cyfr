@@ -18,7 +18,7 @@ use super::form;
 use crate::outside::Wall;
 use crate::sync::State;
 use crate::system::port::{AccountFace, Why};
-use crate::wire::{Fields, Private, Unfit, case, is_nothing, text};
+use crate::wire::{Fields, Text, Unfit, case, is_nothing, text};
 
 /// The most homes the switcher lists.
 pub const MAX_LISTED: usize = 200;
@@ -457,7 +457,7 @@ pub enum MakingStep {
     Code {
         name: String,
         #[serde(skip_serializing_if = "Option::is_none")]
-        code: Option<Private>,
+        code: Option<Text>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         copied: bool,
     },
@@ -670,7 +670,7 @@ pub enum Page {
         /// A link to a home that was pressed elsewhere. The page that adds one has
         /// it in its field, and sends nothing by itself.
         #[serde(skip_serializing_if = "Option::is_none")]
-        offered: Option<Private>,
+        offered: Option<Text>,
         /// The system asks for a passkey itself, and the browser is the other way.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         passkey: bool,
@@ -756,7 +756,7 @@ pub enum HomesAct {
     },
     /// An address, or an invitation's link.
     Add {
-        address: String,
+        address: Text,
     },
     Rename {
         home: Home,
@@ -1051,7 +1051,7 @@ fn homes_act(
             own(&["address"])?;
             let address = fields.need("address", |it| text(it, MAX_ADDRESS_CHARS))?;
             HomesAct::Add {
-                address: address.to_owned(),
+                address: Text(address.to_owned()),
             }
         }
         "rename" => {

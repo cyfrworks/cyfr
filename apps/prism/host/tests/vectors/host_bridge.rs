@@ -313,6 +313,9 @@ fn a_host_counts_and_refuses_as_the_vector_says() {
         let class = serde_json::to_value(rejection.refusal().class).unwrap();
         assert_eq!(case["class"], class, "{}", case["reason"]);
         assert_eq!(rejection.refusal().reason.as_str(), fault.reason());
+        if let Some(message) = case.get("message") {
+            assert_eq!(*message, *rejection.refusal().message);
+        }
     }
 
     let catalog = vectors.section("catalog");

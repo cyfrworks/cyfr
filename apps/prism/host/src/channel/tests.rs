@@ -77,13 +77,13 @@ impl Rig {
                     let met = self.home.met(self.now);
                     out.extend(self.channel.opened(met, &device, self.now));
                 }
-                Out::Send(Text(text)) => {
-                    for said in self.home.hears(&text, self.now) {
+                Out::Send(Text(ref text)) => {
+                    for said in self.home.hears(text, self.now) {
                         out.extend(self.channel.text(&said, &device, self.now));
                     }
                 }
-                Out::Redeem(Text(ticket)) => {
-                    let came = self.home.redeems(&ticket);
+                Out::Redeem(Text(ref ticket)) => {
+                    let came = self.home.redeems(ticket);
                     out.extend(self.channel.redeemed(came, self.now));
                 }
                 Out::Close => self.did.push("close".to_owned()),

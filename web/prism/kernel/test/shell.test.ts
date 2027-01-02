@@ -253,7 +253,7 @@ test("a link's page says in the middle of it what the link does and where its pe
     const kernel = await document_({ page, fragment: word });
     const [outside] = kernel.stage.elements as [FakeElement];
     // Aqua's face, a title that says what the link is and never what the key under it says, what the link does, and the key.
-    assert.deepEqual(outside.elements.map((made) => [made.tagName, made.textContent]), [["div", ""], ["h2", { "/setup": "This is a setup link", "/invite": "You’re invited" }[page]], ["p", does[page as keyof typeof does]], ...(page === "/invite" ? [["p", "Whoever runs the computer this CYFR is on could read what you keep here."]] : []), ["p", "You sign in with your account at accounts.example and come back here."], ...(page === "/invite" ? [["label", "This isn’t my computer"]] : []), ["button", says]], page);
+    assert.deepEqual(outside.elements.map((made) => [made.tagName, made.textContent]), [["div", ""], ["h2", { "/setup": "This is a setup link", "/invite": "You’re invited" }[page]], ["p", does[page as keyof typeof does]], ...(page === "/invite" ? [["p", "Anyone who runs the computer this CYFR is on could read what you keep here."]] : []), ["p", "You sign in with your account at accounts.example and come back here."], ...(page === "/invite" ? [["label", "This isn’t my computer"]] : []), ["button", says]], page);
     // Its key is the one way on: it asks the link's door, and leaves for the account's pages.
     (outside.elements.at(-1) as FakeElement).click();
     await settle();
@@ -2958,6 +2958,13 @@ test("a frame has the keyboard once its application has spoken and not before: w
   application(left.kernel).send({ t: "sub", id: 1, stream: "thread.events", args: { thread: THREAD }, credit: 2 });
   await until(() => left.page.activeElement === left.frame);
   left.kernel.end();
+
+  // One browser names the dialog that closed as what has the focus for a moment more, and gives it to nothing then: its application speaks in that moment, and has the keyboard all the same.
+  const named = await early();
+  named.page.activeElement = named.kernel.system;
+  application(named.kernel).send({ t: "sub", id: 1, stream: "thread.events", args: { thread: THREAD }, credit: 2 });
+  await until(() => named.page.activeElement === named.frame);
+  named.kernel.end();
 
   // Its person went to a key of the kernel's line while it loaded: they are there still.
   const gone = await early();

@@ -3,10 +3,10 @@
 
 //! Text put on the clipboard. Nothing reads it from there.
 
+use prism_host::Text;
 use prism_host::bridge::Reply;
 use prism_host::commands::{MAIN, SYSTEM};
 use prism_host::realm::Asker;
-use prism_host::{Private, Text};
 use tauri::{AppHandle, Manager as _};
 #[cfg(target_os = "linux")]
 use zeroize::Zeroizing;
@@ -16,7 +16,7 @@ use crate::Shell;
 use crate::shell::told_of;
 
 pub(crate) fn copy(shell: &Shell, asker: Asker, text: &Text) {
-    let Text(text) = text.clone();
+    let text = text.clone();
     let app = shell.app().clone();
     // The clipboard is the thread's that has the windows.
     let _ = shell.app().run_on_main_thread(move || {
@@ -116,11 +116,11 @@ pub(crate) fn command(shell: &Shell, page: u64, command: &str) {
 
 /// The recovery code of an account that is made here, for the page of this number. They
 /// pressed for it there, as for the command.
-pub(crate) fn secret(shell: &Shell, page: u64, text: Private) {
+pub(crate) fn secret(shell: &Shell, page: u64, text: Text) {
     let app = shell.app().clone();
     // The clipboard is the thread's that has the windows.
     let _ = shell.app().run_on_main_thread(move || {
-        let came = put(text.as_str(), true);
+        let came = put(&text, true);
         let came = came.map_err(|_| undone("not_copied", "Couldn’t copy that."));
         let shell = app.state::<Shell>();
         shell.with(|homes, now| homes.code_copied(page, came, now));

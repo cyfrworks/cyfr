@@ -226,3 +226,10 @@ fn a_form_and_what_is_at_work_send_nothing() {
         }
     }
 }
+
+#[test]
+fn a_link_that_is_added_is_in_no_log() {
+    let address = Text("https://bob.example/invite#K7Q2MXW9D".to_owned());
+    let adds = HomesAct::Add { address };
+    assert!(!format!("{adds:?}").contains("K7Q2MXW9D"));
+}

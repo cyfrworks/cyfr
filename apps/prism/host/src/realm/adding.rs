@@ -66,7 +66,7 @@ use crate::signin::ATTEMPT_MS;
 use crate::sync::{Older, State};
 use crate::system::page::{Going, HomeRow, MAX_NAME_CHARS, Note, Notice, Page, Passkey};
 use crate::way::{Astray, To, Way};
-use crate::wire::{Private, Text};
+use crate::wire::Text;
 
 /// A home that is gone to for the page of this number.
 pub(super) struct Adding {
@@ -532,7 +532,7 @@ impl Homes {
             return;
         }
         self.offered = Some(Offered {
-            link: Private::of(link),
+            link: Text(link.to_owned()),
             at: now.wall,
         });
         if !self.is_signed_in() && (is_busy || !self.may_come_first()) {

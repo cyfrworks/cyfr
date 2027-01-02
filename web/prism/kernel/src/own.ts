@@ -12,10 +12,11 @@
 import { codeOf } from "../../shared/src/code.ts";
 import { el } from "./dom.ts";
 import type { Filled } from "./form.ts";
-import { CHATS, type Forms, isOwn, timed } from "./forms.ts";
+import { type Forms, chatApp, isOwn, timed } from "./forms.ts";
 import { type Home, type Ways, administers, readList, readWays } from "./home.ts";
 import { isObject } from "./wire/port.ts";
 import { isByLink } from "../../shared/src/address.ts";
+import { ANOTHER_CHAT } from "../../shared/src/called.ts";
 import { apart, quoted, titled } from "../../shared/src/names.ts";
 import { endsByItself } from "../../shared/src/signed.ts";
 import { more } from "./yours.ts";
@@ -324,7 +325,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     area(({ chats }) => chats?.filter(({ state }) => state !== "revoked").map(({ channel, platform, label, chat, state, reason, allow_once }) => ({ channel, platform, label, chat, state, reason, allow_once })), (chats) => part("Chats", (chats ?? []).map(({ channel, platform, label, chat, state, reason, allow_once }) => {
       const once: Act = allow_once === true ? ["Stop it allowing cards", "channel.update", { channel, allow_once: false }, "takes"] : ["Let it allow cards once", "channel.update", { channel, allow_once: true }];
       const stands = isReason(reason) ? SUSPENDED[reason] : state === "active" ? "active" : "suspended";
-      return row(channel, typeof label === "string" ? quoted(label) : (CHATS[String(platform)]?.[0] ?? "Another chat app"), ` ${[chat, stands, allow_once === true && "can allow a card once"].filter(Boolean).join(", ")}`, [once, ...turns(channel, state, reason, platform === "external" || Boolean(chat))]);
+      return row(channel, typeof label === "string" ? quoted(label) : (chatApp(String(platform)) ?? ANOTHER_CHAT), ` ${[chat, stands, allow_once === true && "can allow a card once"].filter(Boolean).join(", ")}`, [once, ...turns(channel, state, reason, platform === "external" || Boolean(chat))]);
     }), "No chat is connected.", [!chats && "Your chats"])),
     area(({ schedules, feeds, webhooks }) => ({ schedules: paused(schedules, "schedule"), feeds: paused(feeds, "feed"), webhooks: paused(webhooks, "webhook") }), ({ schedules, feeds, webhooks }) => part("Paused or suspended schedules, feeds and webhooks", [...rests("schedule", schedules), ...rests("feed", feeds), ...rests("webhook", webhooks)], "None.", [!schedules && "Your schedules", !feeds && "Your feeds", !webhooks && "Your webhooks"])),
     area(({ credentials }) => credentials?.filter(({ state }) => state === "suspended").map(({ entry, name }) => ({ entry, name })), (credentials) => part("Credentials suspended by a restore", (credentials ?? []).map(({ entry, name }) => row(entry, quoted(String(name)), " suspended", [["Use again", "system.reenable", { item: entry }]])), "None.", [!credentials && "Your credentials"])),

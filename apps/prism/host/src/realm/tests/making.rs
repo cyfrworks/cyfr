@@ -248,7 +248,7 @@ fn somebody_new_is_in_at_the_home_they_gave_by_two_touches() {
     );
     new.app.submits(&act("copy", &json!({})));
     let (page, text) = new.app.secret.take().unwrap();
-    assert_eq!(text.as_str(), code);
+    assert_eq!(*text, *code);
     let acts = new.app.homes.code_copied(page, Ok(()), new.app.now());
     new.app.done(acts);
     assert_eq!(new.page()["copied"], true);

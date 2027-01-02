@@ -111,9 +111,7 @@ const MAX_RUNS: usize = 4 * 1024;
 /// platform say what they choose learns nothing of the token by it.
 struct Look<'a> {
     lagging: Lagging<'a>,
-    /// How many bytes of it came that the search has not let go of.
-    unclear: usize,
-    /// How many it has let go of that still wait behind others.
+    /// How many bytes of it the search has let go of that still wait behind others.
     clear: usize,
 }
 
@@ -121,13 +119,11 @@ impl<'a> Look<'a> {
     fn new(mask: &'a Forms) -> Self {
         Self {
             lagging: mask.lagging(),
-            unclear: 0,
             clear: 0,
         }
     }
 
     fn take(&mut self, piece: &[u8]) -> Result<(), TellerRefusal> {
-        self.unclear += piece.len();
         let let_go = self.lagging.push(piece);
         self.clears(&let_go)
     }
@@ -145,7 +141,6 @@ impl<'a> Look<'a> {
         if self.lagging.has_found() {
             return Err(TellerRefusal::CredentialEchoed);
         }
-        self.unclear -= let_go.len();
         self.clear += let_go.len();
         Ok(())
     }

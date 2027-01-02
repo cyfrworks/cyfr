@@ -63,7 +63,7 @@ WHAT IT DOES
 It stops CYFR, restores every part and starts CYFR again; with --no-start, CYFR stays stopped. If it refuses, nothing in the folder has changed. If it fails or is interrupted after it began to replace, CYFR cannot start until you run the same 'cyfr restore <backup>' again, which starts from the beginning.
 
 AFTERWARDS
-The people of the backup are back with everything of theirs, and everyone is signed out. Shared credentials and Always allow answers are gone. Each device waits until its owner confirms it with their passkey. Credentials, connected chats, API keys, schedules, webhooks and feeds are suspended until each person presses Use again for their own, under Settings → Security. Someone you removed after the backup was made can sign in again until an administrator removes them again.
+The people of the backup are back with everything of theirs, and everyone is signed out. Shares and Always allow answers are gone. Each device waits until its owner confirms it with their passkey. The ` + restoreSuspends + `. ` + restoreAdmits + `, until an administrator removes them again. ` + restoredPrograms + `
 
 The private link stays as it is now if you made a new one with 'cyfr access link rotate' after the backup.
 
@@ -120,7 +120,7 @@ func proxyTrustLimit(publish string) string {
 // setupLinkLong is what `cyfr setup-link` says of itself.
 const setupLinkLong = `Make a new setup link for the CYFR in CYFR's folder, ~/cyfr or the full path that CYFR_FOLDER names, and print it once.
 
-Whoever opens it signs in with their account and becomes an administrator of this CYFR. So it is also the way back in if no administrator is left. The setup link before it stops working.
+Anyone who opens it signs in with their account and becomes an administrator of this CYFR. So it is also the way back in if no administrator is left. The setup link before it stops working.
 
 It opens in a browser on this computer and at CYFR's address if it has one. With the private link on, it also opens in the CYFR app on any computer (good for an hour). The way you chose is printed first. It works once and is not saved anywhere.
 
