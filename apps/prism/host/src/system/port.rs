@@ -117,8 +117,16 @@ pub enum ToSystem {
         ask: Asks,
         facts: Vec<Fact>,
     },
-    /// The guard elapsed with nothing changed.
+    /// The guard elapsed with nothing changed, and the window in front, for the
+    /// `nth` time. What the document says brings back under which of them it was
+    /// said.
     Arm {
+        token: String,
+        nth: u64,
+    },
+    /// Something changed since, or another window is in front: nothing counts
+    /// until it is armed again.
+    Hold {
         token: String,
     },
     /// A sign was taken, and presence is being asked.
@@ -167,6 +175,7 @@ impl fmt::Debug for ToSystem {
             Self::Page { showing, .. } => write!(f, "{showing:?} of a page"),
             Self::Ask { showing, ask, .. } => write!(f, "{showing:?} of {ask:?}"),
             Self::Arm { .. } => f.write_str("arm"),
+            Self::Hold { .. } => f.write_str("hold"),
             Self::Wait { .. } => f.write_str("wait"),
             Self::Signed { .. } => f.write_str("signed"),
             Self::Leaves { .. } => f.write_str("leaves"),
@@ -308,9 +317,10 @@ impl FromSystem {
         }
     }
 
-    /// The message `text` is. It may hold what a person typed, so both it
-    /// and what is read of it are overwritten.
-    pub fn read(text: Zeroizing<String>) -> Result<Self, Unfit> {
+    /// The message `text` is, with the number of the arming it was said under: 0
+    /// before there was any. It may hold what a person typed, so both it and what is
+    /// read of it are overwritten.
+    pub fn read(text: Zeroizing<String>) -> Result<(u64, Self), Unfit> {
         const WHOLE: &str = "message";
         if text.len() > MAX_ARGS_BYTES + MAX_BESIDE_BYTES {
             return Err(Unfit(WHOLE));
@@ -323,20 +333,21 @@ impl FromSystem {
         let fields = Fields::of(&value, WHOLE)?;
         let kind = fields.need("t", Value::as_text)?;
         let own: &[&'static str] = match kind {
-            "verdict" => &["t", "token", "verdict"],
-            "submit" => &["t", "token", "submit"],
-            "answer" => &["t", "token", "yes"],
-            "closed" | "removes" | "begins" => &["t", "token"],
-            "visit" | "sign_out" => &["t", "token", "id"],
-            "call" => &["t", "token", "id", "op", "args"],
-            "copy" => &["t", "token", "id", "text"],
-            "typed" => &["t", "token", "is"],
+            "verdict" => &["t", "token", "arm", "verdict"],
+            "submit" => &["t", "token", "arm", "submit"],
+            "answer" => &["t", "token", "arm", "yes"],
+            "closed" | "removes" | "begins" => &["t", "token", "arm"],
+            "visit" | "sign_out" => &["t", "token", "arm", "id"],
+            "call" => &["t", "token", "arm", "id", "op", "args"],
+            "copy" => &["t", "token", "arm", "id", "text"],
+            "typed" => &["t", "token", "arm", "is"],
             _ => return Err(Unfit("t")),
         };
         fields.only(WHOLE, own, &[])?;
         let token = fields.need("token", Value::as_text)?.to_owned();
+        let arm = fields.need("arm", Value::as_integer)?;
         let id = || fields.need("id", Value::as_integer);
-        Ok(match kind {
+        let said = match kind {
             "verdict" => Self::Verdict {
                 token,
                 verdict: fields.need("verdict", |it| Verdict::parse(it.as_text()?))?,
@@ -375,7 +386,8 @@ impl FromSystem {
                 is: fields.need("is", Value::as_bool)?,
             },
             _ => Self::Closed { token },
-        })
+        };
+        Ok((arm, said))
     }
 }
 
@@ -391,16 +403,18 @@ mod tests {
     #[test]
     fn nothing_prints_a_token_or_what_was_typed() {
         let submit = format!(
-            r#"{{"t":"submit","token":"{TOKEN}","submit":{{"page":"homes","act":{{"add":{{"address":"https://bob.example/invite#{TYPED}"}}}}}}}}"#
+            r#"{{"t":"submit","token":"{TOKEN}","arm":1,"submit":{{"page":"homes","act":{{"add":{{"address":"https://bob.example/invite#{TYPED}"}}}}}}}}"#
         );
-        let read = |text: String| FromSystem::read(Zeroizing::new(text)).unwrap();
+        let read = |text: String| FromSystem::read(Zeroizing::new(text)).unwrap().1;
         let said = [
             read(submit),
             read(format!(
-                r#"{{"t":"verdict","token":"{TOKEN}","verdict":"sign"}}"#
+                r#"{{"t":"verdict","token":"{TOKEN}","arm":1,"verdict":"sign"}}"#
             )),
-            read(format!(r#"{{"t":"answer","token":"{TOKEN}","yes":true}}"#)),
-            read(format!(r#"{{"t":"closed","token":"{TOKEN}"}}"#)),
+            read(format!(
+                r#"{{"t":"answer","token":"{TOKEN}","arm":1,"yes":true}}"#
+            )),
+            read(format!(r#"{{"t":"closed","token":"{TOKEN}","arm":1}}"#)),
         ];
         let token = || TOKEN.to_owned();
         let showing = || Showing {
@@ -428,7 +442,10 @@ mod tests {
                 ask: Asks::OpenLink,
                 facts: Vec::new(),
             },
-            ToSystem::Arm { token: token() },
+            ToSystem::Arm {
+                token: token(),
+                nth: 1,
+            },
             ToSystem::Wait { token: token() },
             ToSystem::Say {
                 token: token(),

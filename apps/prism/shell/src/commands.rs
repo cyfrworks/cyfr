@@ -11,10 +11,10 @@ use prism_host::commands::{self, Caller, Command};
 use prism_host::prima::GateRejection;
 use prism_host::refusals::Fault;
 use tauri::ipc::Channel;
-use tauri::{State, Webview};
+use tauri::{Manager as _, State, Webview};
 use zeroize::Zeroizing;
 
-use crate::Shell;
+use crate::{Shell, windows};
 
 /// The WebView a call came from. The framework hands a command the instance
 /// that made it, and what is asked here is asked of that instance.
@@ -106,6 +106,7 @@ fn respond(
 ) -> Result<(), GateRejection> {
     let message = Zeroizing::new(message);
     let instance = admitted(command, webview, shell)?;
+    windows::asks_who_is_in_front(webview.app_handle());
     shell.with(|homes, now| homes.system_respond(instance, command, message, now));
     Ok(())
 }

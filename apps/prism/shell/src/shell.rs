@@ -372,6 +372,17 @@ impl Shell {
         self.comes(|homes, now| then(homes, now).into_iter().map(Next::from));
     }
 
+    /// Tells the host something, and no more, from a thread that is to hear the next at
+    /// once. What the host says to it is done by the ticking, which this wakes.
+    pub(crate) fn tells(&self, then: impl FnOnce(&mut Homes, Now) -> Vec<Act>) {
+        {
+            let mut homes = held(&self.homes);
+            let acts = then(&mut homes, self.clock.now());
+            held(&self.acts).extend(acts.into_iter().map(Next::from));
+        }
+        self.changed.notify_one();
+    }
+
     /// Tells it what its person does by a press for CYFR. They are here as the host
     /// hears of that, and where it `then` leads to something they have that before
     /// them by the press, once all the windows are there that come of it. Answers
@@ -383,8 +394,9 @@ impl Shell {
     ) -> bool {
         let mut is_led = false;
         self.comes(|homes, now| {
-            homes.attended(true);
-            let (leads, acts) = then(homes, now);
+            let mut acts = homes.attended(true, now);
+            let (leads, then) = then(homes, now);
+            acts.extend(then);
             is_led = leads;
             Next::led(by, acts, leads)
         });

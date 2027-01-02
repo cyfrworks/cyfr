@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Whatever happens, in whichever order and however late it is done: nothing of its
-//! person's is lost unseen, nothing waits unheard, and nothing takes the front from
-//! another program.
+//! person's is lost unseen, nothing waits unheard, nothing takes the front from
+//! another program, and the host hears of each time that its own window had it not.
 //!
 //! The line, who has the keyboard and what is to be seen are the shell's own. The
 //! desktop and the host are stand-ins: of each kind of `Desktop`; and of a host with a card or something not
@@ -23,8 +23,8 @@ enum Desktop {
     /// The front is for the last press alone, and a window that is put away is known as
     /// that at once: a Mac.
     TellsAtOnce,
-    /// The same, and no window says that it has the keyboard, or has it no more. The
-    /// system says so, and is asked: Windows.
+    /// The same, and no window says that it has the keyboard. The system is asked for
+    /// that, and says at once itself that another program is in front: Windows.
     IsAsked,
     /// The same, and it says that later than who has the keyboard: X11.
     TellsLate,
@@ -50,6 +50,9 @@ enum Event {
     PutsAway,
     /// They go to another program.
     Leaves,
+    /// Another program is in front for a moment, and the thread of the windows had no
+    /// time meanwhile.
+    Blinks,
     /// A card comes.
     Card,
     /// The same, and they go to another program while the engine makes its window.
@@ -58,7 +61,7 @@ enum Event {
     PageEnds,
 }
 
-const EVENTS: [Event; 10] = [
+const EVENTS: [Event; 11] = [
     Event::Quits,
     Event::SignsOut,
     Event::Chooses,
@@ -66,6 +69,7 @@ const EVENTS: [Event; 10] = [
     Event::Closes,
     Event::PutsAway,
     Event::Leaves,
+    Event::Blinks,
     Event::Card,
     Event::CardAsTheyGo,
     Event::PageEnds,
@@ -102,6 +106,8 @@ enum Does {
     },
     /// The window of this label that was the nth says so.
     Told((&'static str, usize), bool),
+    /// The system said that another program is in front.
+    Gone,
     /// The windows had their word of who has the keyboard.
     Decides,
     Passes,
@@ -157,6 +163,9 @@ struct World {
     /// Whether they are at the host's own window, and were since it says what is not
     /// sent. A sign-out goes by itself a while after that.
     is_at_surface: bool,
+    /// Whether that window went from the front since, and the host has not heard of it:
+    /// an answer there counts as if it had been before them all the while.
+    went_unheard: bool,
     was_seen: bool,
     goes_at: Option<Instant>,
     cards: usize,
@@ -204,6 +213,7 @@ impl World {
             page: None,
             is_read: false,
             is_at_surface: false,
+            went_unheard: false,
             was_seen: false,
             goes_at: None,
             cards: 0,
@@ -237,7 +247,7 @@ impl World {
 
     fn comes(&mut self, does: Does) {
         let is_here = self.front.is_some() || self.is_awaited;
-        let is_word = matches!(does, Does::Told(..) | Does::Decides);
+        let is_word = matches!(does, Does::Told(..) | Does::Gone | Does::Decides);
         self.line.comes(is_word, (is_here, does));
     }
 
@@ -275,6 +285,12 @@ impl World {
         }
         if let Some(from) = std::mem::replace(&mut self.front, to) {
             self.is_awaited = false;
+            self.went_unheard |= from == SYSTEM && self.is_at_surface;
+            if to.is_none() && self.desktop == Desktop::IsAsked {
+                // The host is told before the thread of the windows has time.
+                self.leaves_the_surface();
+                self.comes(Does::Gone);
+            }
             self.tells(from, false);
         }
         if let Some(to) = to {
@@ -329,6 +345,7 @@ impl World {
             self.main = None;
         } else {
             (self.asking, self.waits) = (None, false);
+            self.leaves_the_surface();
         }
         if self.front == Some(label) {
             self.front = None;
@@ -407,7 +424,12 @@ impl World {
     /// The host hears that its person is here no more.
     fn went(&mut self) {
         self.is_awaited = false;
-        self.is_at_surface = false;
+        self.leaves_the_surface();
+    }
+
+    /// The host hears that its own window has not the keyboard.
+    fn leaves_the_surface(&mut self) {
+        (self.is_at_surface, self.went_unheard) = (false, false);
     }
 
     fn presses(&mut self, then: impl FnOnce(&mut Self, &mut Vec<Does>) -> bool) {
@@ -463,6 +485,11 @@ impl World {
                 self.presses += 1;
                 self.went = self.presses;
                 self.gives(None);
+            }
+            Event::Blinks => {
+                let front = self.front;
+                self.gives(None);
+                self.gives(front);
             }
             Event::Card => {
                 self.cards += 1;
@@ -620,6 +647,12 @@ impl World {
         match does {
             Does::Passes => {}
             Does::Decides => self.finds(self.keyboard.decided(|label| self.place(label))),
+            Does::Gone => {
+                if let Keyboard::In(label) = self.keyboard {
+                    let nth = self.of(label).map_or(0, |it| it.nth);
+                    self.does(Does::Told((label, nth), false));
+                }
+            }
             Does::Pressed => {
                 self.were_at_one = self.keyboard.is_at_one();
                 self.keyboard = self.keyboard.pressed(self.now);
@@ -628,13 +661,18 @@ impl World {
                 if self.of(label).is_none_or(|it| it.nth != nth) {
                     return;
                 }
-                self.keyboard = self.keyboard.told(label, has);
-                if !has {
+                let came = self.keyboard;
+                self.keyboard = came.told(label, has);
+                if !has && came == Keyboard::In(label) {
+                    if label == SYSTEM {
+                        self.leaves_the_surface();
+                    }
                     self.comes(Does::Decides);
                 }
                 // Whoever is at CYFR reads there how many wait.
                 self.unheard &= !has;
                 if has {
+                    self.leaves_the_surface();
                     self.is_at_surface = label == SYSTEM;
                     self.is_told();
                 }
@@ -774,7 +812,16 @@ impl World {
         if self.front == Some(MAIN) && self.asking.is_some() {
             return Err("the application is before what asks");
         }
-        Ok(())
+        if self.went_unheard {
+            return Err("what asks was away, and the host never heard of it");
+        }
+        // The host takes an answer where it has its own window for in front, and there
+        // alone.
+        match (self.is_at_surface, self.front == Some(SYSTEM)) {
+            (true, false) => Err("an answer counts while another window is in front"),
+            (false, true) => Err("nobody can answer what is in front"),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -841,5 +888,5 @@ fn nothing_is_lost_or_unheard_in_any_order() {
         wrongs.len(),
         wrongs.join("\n")
     );
-    assert_eq!(tried, (100 * 9 + 1_000 * 27) * 4 * 3 * 4);
+    assert_eq!(tried, (121 * 9 + 1_331 * 27) * 4 * 3 * 4);
 }

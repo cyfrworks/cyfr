@@ -260,27 +260,35 @@ impl Homes {
     }
 
     /// Whether its person is here, or pressed their way here. It decides what they
-    /// need not be told of: what they have before them.
-    pub fn attended(&mut self, is: bool) {
+    /// need not be told of: what they have before them. Once they went no window of
+    /// this app's is in front.
+    pub fn attended(&mut self, is: bool, now: Now) -> Vec<Act> {
         self.is_attended = is;
         // Whoever comes has before them what asks. They are called anew for what
         // does once they went.
         if is {
             self.calls_later = false;
             self.callers.clear();
-        } else {
-            self.is_at_surface = false;
-            self.came = None;
-            self.called
-                .take_if(|it| matches!(it, Calls::SignedIn | Calls::LetIn));
+            return Vec::new();
         }
+        self.came = None;
+        self.called
+            .take_if(|it| matches!(it, Calls::SignedIn | Calls::LetIn));
+        self.is_left(now)
+    }
+
+    /// The surface's own window has the keyboard no more. Whether its person is at
+    /// another of this app's then, or went, is told next.
+    pub fn is_left(&mut self, now: Now) -> Vec<Act> {
+        let told = self.surface.has_front(false, now.steady);
+        self.surface_hears(told)
     }
 
     /// The keyboard is with a window of this app's: with the surface's own, or not.
     pub fn is_come(&mut self, is_at_surface: bool, now: Now) -> Vec<Act> {
-        self.attended(true);
-        self.is_at_surface = is_at_surface;
-        let mut acts = Vec::new();
+        let mut acts = self.attended(true, now);
+        let told = self.surface.has_front(is_at_surface, now.steady);
+        acts.extend(self.surface_hears(told));
         self.is_told(now, &mut acts);
         acts
     }
@@ -722,9 +730,8 @@ impl Homes {
     /// app's has the keyboard. What came to ask while they counted as here they
     /// are called for now.
     pub fn came_not(&mut self, now: Now) -> Vec<Act> {
-        let mut acts = Vec::new();
         self.is_attended = false;
-        self.is_at_surface = false;
+        let mut acts = self.is_left(now);
         self.calls_later = self.called.is_some();
         self.calls(now, &mut acts);
         acts
