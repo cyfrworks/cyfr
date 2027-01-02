@@ -335,7 +335,9 @@ cat > "$scratch/bin/cargo" <<'EOF'
 #!/bin/sh
 [ "$1" = build ] || exit 0
 [ -z "${FLAGS:-}" ] || printf '%s\n' "${RUSTFLAGS:-none}" "$CARGO_ENCODED_RUSTFLAGS" | tr '\037' '\n' > "$FLAGS"
-mkdir -p target/wasm32-wasip2/release && printf '%s' "$BUILT" > target/wasm32-wasip2/release/model.wasm
+while [ "$1" != --target-dir ]; do shift; done
+mkdir -p "$2/wasm32-wasip2/release" && printf '%s' "$BUILT" > "$2/wasm32-wasip2/release/model.wasm"
+[ -z "${TWO:-}" ] || cp "$2/wasm32-wasip2/release/model.wasm" "$2/wasm32-wasip2/release/other.wasm"
 EOF
 cat > "$scratch/bin/rustc" <<'EOF'
 #!/bin/sh
@@ -350,6 +352,24 @@ if [ "$code" -eq 1 ] && has_err "holds a path below $scratch/home" && [ "$(cat "
 else
   fail "$label"
 fi
+
+label="a build ships what it made, and nothing an older one or another's left, and refuses two programs"
+stamp_repo
+mkdir -p "$ra/src/target/wasm32-wasip2/release" "$scratch/shared/wasm32-wasip2/release"
+printf 'old' | tee "$ra/src/target/wasm32-wasip2/release/a.wasm" > "$scratch/shared/wasm32-wasip2/release/a.wasm"
+PATH="$scratch/bin:$PATH" HOME="$scratch/home" CARGO_HOME= CARGO_TARGET_DIR="$scratch/shared" BUILT=built run "$stamp_check" "$ra" --feature one
+if [ "$code" -eq 0 ] && [ "$(cat "$ra/reagent.wasm")" = built ] && [ "$(cat "$scratch/shared/wasm32-wasip2/release/a.wasm")" = old ]; then
+  PATH="$scratch/bin:$PATH" HOME="$scratch/home" CARGO_HOME= BUILT=again TWO=1 run "$stamp_check" "$ra" --feature one
+  if [ "$code" -eq 1 ] && has_err 'left 2 programs, not one' && [ "$(cat "$ra/reagent.wasm")" = built ]; then pass "$label"; else fail "$label"; fi
+else
+  fail "$label"
+fi
+
+label="a crate's features are read as Cargo reads them, in any case, spacing and quotes"
+stamp_repo
+printf '[package]\nname = "model"\nversion = "2.0.0"\n[dependencies.x]\nversion = "9"\n[features]\n"One"\t= []\nTwo_2=[]\n' > "$ra/src/Cargo.toml"
+if [ "$(python3 -I "$root/scripts/lib/crate.py" features "$ra/src/Cargo.toml" | paste -sd ' ')" = 'One Two_2' ] &&
+  [ "$(python3 -I "$root/scripts/lib/crate.py" version "$ra/src/Cargo.toml")" = 2.0.0 ]; then pass "$label"; else fail "$label"; fi
 
 # Cargo splits RUSTFLAGS at its spaces, and CARGO_ENCODED_RUSTFLAGS at none.
 label="a build in a folder with a space in its name gives rustc each path whole"
