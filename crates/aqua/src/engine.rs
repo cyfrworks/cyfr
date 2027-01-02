@@ -83,7 +83,7 @@ const LOST: Refusal = Repeat::<RunStart>::unanswerable();
 const UNREADABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("answer_unreadable"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 /// How often in a row a turn is tried again that cannot go on just now, and

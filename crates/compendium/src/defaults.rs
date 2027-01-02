@@ -275,7 +275,7 @@ impl Elsewhere {
         facts.extend(said("Another version sends to", &others.requests));
         if self.reads && !self.requests.is_empty() || others.reads {
             let secret = "Could be sent there too: nothing limits where it goes";
-            facts.push(Fact::said("A secret it can read", secret));
+            facts.push(Fact::said("A credential it can read", secret));
         }
         if self.keys != self.requests {
             facts.extend(said("Sends your credential to", &self.keys));

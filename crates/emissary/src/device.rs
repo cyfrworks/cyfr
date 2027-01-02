@@ -54,7 +54,7 @@ use crate::socket::{self, Broken, Incoming, Reader};
 const UNREADABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("answer_unreadable"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 /// How long a device that has proven nothing may take over its next step.

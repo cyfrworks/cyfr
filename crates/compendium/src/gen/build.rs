@@ -69,6 +69,7 @@ pub mod build {
             fresh: None,
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "entry",
@@ -84,7 +85,7 @@ pub mod build {
             ),
             title: "Build this",
             sentence: Some(
-                "The new version is stored. It isn't used until you choose it.",
+                "The new version is stored. It isn't used until you choose it, unless something asks for this exact version.",
             ),
         };
         type Args = BuildCompileArgs;
@@ -148,6 +149,7 @@ pub mod build {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[],
@@ -215,6 +217,7 @@ pub mod build {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: Some(::prima::op::Resource {
                 arg: "entry",

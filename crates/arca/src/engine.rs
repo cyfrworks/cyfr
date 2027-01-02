@@ -420,6 +420,15 @@ pub(crate) fn read_home(db: &Db) -> rusqlite::Result<Option<HomeId>> {
     })
 }
 
+/// Has the connection go by the time alone again, however the write ends.
+struct Looks<'e>(&'e Engine);
+
+impl Drop for Looks<'_> {
+    fn drop(&mut self) {
+        self.0.db.looks(None);
+    }
+}
+
 impl Engine {
     /// Runs `f` for a domain that asked for it in `lane`. It has `budget`,
     /// if it said how much it needs.
@@ -492,6 +501,7 @@ impl Engine {
         work: &mut dyn FnMut(&WriteTx<'_>) -> bool,
     ) -> Result<(), StoreError> {
         self.takes(lane)?;
+        let _looks = self.looks(lane);
         self.begin("BEGIN IMMEDIATE")?;
         let tx = WriteTx::begin(self, lane);
         let worked = || {
@@ -528,6 +538,15 @@ impl Engine {
             }
             Ok(keep)
         });
+        // One that was stopped since the disk filled up is told that.
+        let kept = kept.map_err(|why| match lane {
+            Lane::Room if why == StoreError::Timeout => {
+                // What it left in the journal is room again once that is folded.
+                self.wrote.set(true);
+                self.takes(lane).err().unwrap_or(why)
+            }
+            _ => why,
+        });
         self.rollback();
         // With its commit: one that a slow disk held is said as well.
         self.tells((began.elapsed(), budget), last, || {
@@ -548,6 +567,17 @@ impl Engine {
             }
         }
         Ok(())
+    }
+
+    /// Has what is written in `lane` be held to the room there is at every step of
+    /// it, where that is less than all: what is kept for taking authority away is
+    /// held through the whole of a write, however much it turns out to be.
+    fn looks(&self, lane: Lane) -> Option<Looks<'_>> {
+        (lane == Lane::Room).then(|| {
+            let reserve = self.reserve.clone();
+            self.db.looks(Some(Arc::new(move || !reserve.takes(lane))));
+            Looks(self)
+        })
     }
 
     /// Runs `change` while no other opening can take the home, if it is this

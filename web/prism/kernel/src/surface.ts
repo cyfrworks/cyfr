@@ -9,7 +9,7 @@
 
 import { account, quoted } from "../../shared/src/names.ts";
 import { Asking } from "./asking.ts";
-import { CardDialog, howEnded, secondsTo } from "./card.ts";
+import { CardDialog, drawn, howEnded, secondsTo } from "./card.ts";
 import { el } from "./dom.ts";
 import { AT_WORK, FormDialog } from "./form.ts";
 import { Forms, SHARE } from "./forms.ts";
@@ -493,8 +493,7 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
       if (message.t === "ask") {
         const [mine, form] = begins(message.showing, plain);
         const [title, next, yes] = QUESTIONS[message.ask];
-        const facts = message.facts.flatMap(({ label, value, untrusted }) => [el("dt", {}, label), el("dd", untrusted ? { class: "untrusted" } : {}, value)]);
-        return void form.ask(title, next, [el("dl", {}, ...facts)], () => new Promise((resolve) => {
+        return void form.ask(title, next, [el("dl", {}, ...drawn(message.facts))], () => new Promise((resolve) => {
           mine.taken = resolve;
           say(mine, { t: "answer", yes: true });
         }), { sends: yes });

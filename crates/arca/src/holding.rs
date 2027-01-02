@@ -20,7 +20,7 @@ use crate::reserve::Marks;
 use crate::schema::number;
 use crate::sql;
 use crate::storage::StorageAllowance;
-use crate::store::{Lane, ReserveState, WallTime};
+use crate::store::{Lane, WallTime};
 
 /// What `storage_reserve` calls the disk the home's folder is on.
 const HOME: &str = "home";
@@ -68,15 +68,10 @@ fn object(row: &rusqlite::Row<'_>) -> rusqlite::Result<Object> {
 }
 
 impl Engine {
-    /// Fails if the home takes on nothing more and `lane` is where it would:
-    /// what is left is for what takes authority away.
+    /// Fails if the home takes on nothing more and `lane` is where it would.
     pub(crate) fn takes(&self, lane: Lane) -> Result<(), StoreError> {
-        let depleted = self.reserve.state() == ReserveState::Depleted;
-        if depleted && lane != Lane::Control {
-            Err(StoreError::Depleted)
-        } else {
-            Ok(())
-        }
+        let takes = self.reserve.takes(lane);
+        takes.then_some(()).ok_or(StoreError::Depleted)
     }
 
     /// Charges `payer` for `bytes`, unless that is past their ceiling with all they
