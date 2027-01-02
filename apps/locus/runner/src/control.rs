@@ -469,34 +469,13 @@ pub const RUNNER_ID: &str = "RUNTIME_RUNNER_ID";
 pub const SERVICE_ID: &str = "RUNTIME_SERVICE_ID";
 /// The boot of that worker service.
 pub const BOOT_ID: &str = "RUNTIME_BOOT_ID";
-/// The descriptor of the control channel: 3 when unset, 0 for standard
-/// input and output.
-pub const CONTROL_FD: &str = "RUNTIME_CONTROL_FD";
-/// The unix socket the test build's direct launcher names for the relay,
-/// in place of descriptor 4.
-pub const RELAY_SOCKET: &str = "RUNTIME_RELAY_SOCKET";
 
-/// The control descriptor when its variable is unset.
-pub const DEFAULT_CONTROL_FD: u32 = 3;
-/// The relay's descriptor when no socket is named.
-pub const RELAY_FD: u32 = 4;
-
-/// Where a runner's relay is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Relay {
-    Fd(u32),
-    Socket(String),
-}
-
-/// What a runner reads from its environment: who it is and where its two
-/// channels are.
+/// What a runner reads from its environment: who it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Environment {
     pub runner_id: String,
     pub service_id: String,
     pub boot: String,
-    pub control_fd: u32,
-    pub relay: Relay,
 }
 
 /// Why an environment does not start a runner, and the variable it names.
@@ -517,27 +496,19 @@ impl std::fmt::Display for EnvironmentRefusal {
 
 impl Environment {
     /// The runner an environment names, or the first refusal: the runner
-    /// id, then the service, the boot, the control descriptor and the relay
-    /// socket. A name it does not read is
+    /// id, then the service and the boot. A name it does not read is
     /// ignored; a value that is no text is malformed.
     pub fn read(
         variables: impl IntoIterator<Item = (OsString, OsString)>,
     ) -> Result<Self, EnvironmentRefusal> {
         let variables: BTreeMap<OsString, OsString> = variables.into_iter().collect();
-        let get = |name: &'static str| match variables.get(&OsString::from(name)) {
-            None => Ok(None),
-            Some(value) => value
-                .to_str()
-                .map(Some)
-                .ok_or(EnvironmentRefusal::Malformed(name)),
-        };
-        let required = |name: &'static str| get(name)?.ok_or(EnvironmentRefusal::Missing(name));
         let identifier = |name: &'static str| {
-            let value = required(name)?;
-            if is_value(value) {
-                Ok(value.to_owned())
-            } else {
-                Err(EnvironmentRefusal::Malformed(name))
+            let value = variables
+                .get(&OsString::from(name))
+                .ok_or(EnvironmentRefusal::Missing(name))?;
+            match value.to_str() {
+                Some(value) if is_value(value) => Ok(value.to_owned()),
+                _ => Err(EnvironmentRefusal::Malformed(name)),
             }
         };
         let runner_id = identifier(RUNNER_ID)?;
@@ -546,27 +517,10 @@ impl Environment {
             return Err(EnvironmentRefusal::Malformed(SERVICE_ID));
         }
         let boot = identifier(BOOT_ID)?;
-        let control_fd = match get(CONTROL_FD)? {
-            None => DEFAULT_CONTROL_FD,
-            // A decimal with its sign, `-0` among them, that is no
-            // descriptor below zero.
-            Some(value) => value
-                .parse::<i64>()
-                .ok()
-                .and_then(|fd| u32::try_from(fd).ok())
-                .ok_or(EnvironmentRefusal::Malformed(CONTROL_FD))?,
-        };
-        let relay = match get(RELAY_SOCKET)? {
-            None => Relay::Fd(RELAY_FD),
-            Some(path) if is_normal_absolute(path) => Relay::Socket(path.to_owned()),
-            Some(_path) => return Err(EnvironmentRefusal::Malformed(RELAY_SOCKET)),
-        };
         Ok(Environment {
             runner_id,
             service_id,
             boot,
-            control_fd,
-            relay,
         })
     }
 }
@@ -579,18 +533,6 @@ fn is_service_id(text: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     })
-}
-
-/// An absolute path that names itself: no empty, `.` or `..` step, and no
-/// trailing slash but the root's.
-fn is_normal_absolute(path: &str) -> bool {
-    match path.strip_prefix('/') {
-        Some("") => true,
-        Some(rest) => rest
-            .split('/')
-            .all(|step| !step.is_empty() && step != "." && step != ".."),
-        None => false,
-    }
 }
 
 // ============================================================================

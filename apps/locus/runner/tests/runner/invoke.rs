@@ -2439,15 +2439,13 @@ where
         runner_id: support::RUNNER.to_owned(),
         service_id: support::SERVICE.to_owned(),
         boot: support::BOOT.to_owned(),
-        control_fd: 0,
-        relay: control::Relay::Fd(4),
     };
     cyfr_runner::subtree::serve(
         environment,
         engine,
         Lines::new(read),
         Writer::start(writer),
-        Some(relay),
+        relay,
     )
     .await
 }
@@ -2729,7 +2727,7 @@ fn nothing_of_a_childs_token_or_keys_is_left_in_the_runners_memory_after_its_sub
     // On descriptor 3, as the keeper hands it: standard input is read
     // through a buffer of Tokio's own, which keeps the root's assign, and
     // every token's first bytes are alike.
-    let mut service = Service::start_on(support::Control::Descriptor3, &[]);
+    let mut service = Service::start();
     let job = probe(
         "in-turn",
         json!({"ops": [run("echo", &json!({"text": "x"}))]}),

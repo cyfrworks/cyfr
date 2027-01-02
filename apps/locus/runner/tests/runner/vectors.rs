@@ -42,7 +42,7 @@ use prima::seal::Unsealable;
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
-use cyfr_runner::control::{self, Environment, EnvironmentRefusal, Message, Relay};
+use cyfr_runner::control::{self, Environment, EnvironmentRefusal, Message};
 use cyfr_runner::host::{self, Caller, Keyed, Outcome, Place, Post, Reached, Reading};
 use cyfr_runner::imports::http::{Origin, Url};
 use cyfr_runner::recipient::{Recipient, Unopened};
@@ -386,13 +386,8 @@ fn environment(value: &Value) -> Vec<(OsString, OsString)> {
 }
 
 fn runner_json(read: &Environment) -> Value {
-    let relay = match &read.relay {
-        Relay::Fd(fd) => serde_json::json!({ "fd": fd }),
-        Relay::Socket(path) => serde_json::json!({ "socket": path }),
-    };
     serde_json::json!({
         "runner_id": read.runner_id, "service_id": read.service_id, "boot": read.boot,
-        "control_fd": read.control_fd, "relay": relay,
     })
 }
 
@@ -410,10 +405,6 @@ fn control_every_environment_reads_as_its_runner_or_is_refused_naming_its_variab
     assert_eq!(read.runner_id, s(&settings["runner_id"]));
     assert_eq!(read.service_id, s(&settings["service_id"]));
     assert_eq!(read.boot, s(&settings["boot"]));
-    assert_eq!(
-        (read.control_fd, &read.relay),
-        (control::DEFAULT_CONTROL_FD, &Relay::Fd(control::RELAY_FD))
-    );
 
     for case in cases(&env["valid"], "valid") {
         let why = s(&case["why"]);
@@ -424,17 +415,14 @@ fn control_every_environment_reads_as_its_runner_or_is_refused_naming_its_variab
 
     let invalid = cases(&env["invalid"], "invalid");
     assert!(
-        invalid.len() >= 19,
+        invalid.len() >= 11,
         "{} invalid environments",
         invalid.len()
     );
     for case in invalid {
         let why = s(&case["why"]);
         let name = s(&case["name"]);
-        assert!(
-            names.contains(&name) || [control::CONTROL_FD, control::RELAY_SOCKET].contains(&name),
-            "{why}: {name}"
-        );
+        assert!(names.contains(&name), "{why}: {name}");
         let refused = match Environment::read(environment(&case["environment"])) {
             Err(EnvironmentRefusal::Missing(variable)) => ("missing", variable),
             Err(EnvironmentRefusal::Malformed(variable)) => ("malformed", variable),

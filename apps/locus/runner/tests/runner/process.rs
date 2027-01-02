@@ -721,27 +721,6 @@ fn the_relays_end_while_a_guest_runs_ends_the_runner_at_once() {
 }
 
 #[test]
-fn a_relay_socket_the_runner_cannot_connect_to_ends_it_at_its_start_with_78() {
-    // The runner connects before its filter, which allows no `connect`:
-    // a socket nobody listens on ends it at once, before any assign.
-    let dir = std::env::temp_dir().join(format!("cyfr-runner-unheard-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("a test folder");
-    let socket = dir.join("nobody.sock");
-    let mut service =
-        Service::start_with(&[("RUNTIME_RELAY_SOCKET", socket.to_str().expect("a path"))]);
-    assert_eq!(service.exit(SOON).code(), Some(78));
-    assert!(
-        service.errors().contains(&format!(
-            "cyfr-runner: the relay socket {} cannot be connected",
-            socket.display()
-        )),
-        "{}",
-        service.errors()
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn the_runner_runs_under_its_own_two_filters() {
     // clone3's ENOSYS and the list (`cyfr_runner::filter`), on every thread,
     // above whatever filters this test itself runs under.
@@ -1950,20 +1929,30 @@ fn a_reagent_importing_wasis_own_http_is_refused_at_instantiation() {
 // ============================================================================
 
 #[test]
-fn a_control_descriptor_equal_to_the_relays_is_refused_before_either_is_adopted() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_cyfr-runner"))
-        .env_clear()
-        .env("RUNTIME_RUNNER_ID", support::RUNNER)
-        .env("RUNTIME_SERVICE_ID", support::SERVICE)
-        .env("RUNTIME_BOOT_ID", support::BOOT)
-        .env("RUNTIME_CONTROL_FD", "4")
-        .output()
-        .expect("the runner runs");
-    assert_eq!(output.status.code(), Some(78));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stderr),
-        "cyfr-runner: the control descriptor 4 is the relay's\n"
-    );
+fn a_channel_that_is_not_handed_ends_the_runner_at_its_start_with_78() {
+    use std::os::fd::OwnedFd;
+    let (_ours, control) = std::os::unix::net::UnixStream::pair().expect("a pair");
+    for (handed, said) in [
+        ("3<&- 4<&0", "the control descriptor 3 is not open"),
+        ("3<&0 4<&-", "the relay descriptor 4 is not open"),
+    ] {
+        let output = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!(r#"exec "$0" {handed}"#))
+            .arg(env!("CARGO_BIN_EXE_cyfr-runner"))
+            .env_clear()
+            .env("RUNTIME_RUNNER_ID", support::RUNNER)
+            .env("RUNTIME_SERVICE_ID", support::SERVICE)
+            .env("RUNTIME_BOOT_ID", support::BOOT)
+            .stdin(OwnedFd::from(control.try_clone().expect("the socket")))
+            .output()
+            .expect("the runner runs");
+        assert_eq!(output.status.code(), Some(78), "{handed}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            format!("cyfr-runner: {said}\n")
+        );
+    }
 }
 
 #[test]
@@ -1975,13 +1964,7 @@ fn every_name_the_service_writes_for_a_runner_is_one_the_runner_reads() {
         .as_object()
         .expect("the written environment");
     assert!(!written.is_empty());
-    let read = [
-        control::RUNNER_ID,
-        control::SERVICE_ID,
-        control::BOOT_ID,
-        control::CONTROL_FD,
-        control::RELAY_SOCKET,
-    ];
+    let read = [control::RUNNER_ID, control::SERVICE_ID, control::BOOT_ID];
     let without = |left_out: &str| -> Vec<(OsString, OsString)> {
         written
             .iter()
@@ -2010,18 +1993,12 @@ fn every_name_the_service_writes_for_a_runner_is_one_the_runner_reads() {
 }
 
 #[test]
-fn every_environment_the_vectors_refuse_ends_the_binary_before_it_reads_or_writes_a_line() {
+fn every_environment_the_vectors_refuse_ends_the_binary_before_it_takes_a_channel() {
     use cyfr_runner::control::{self, EnvironmentRefusal};
     let v = support::fixture("runner_control.json");
     let invalid = v["environment"]["invalid"].as_array().expect("invalid");
     assert!(!invalid.is_empty());
-    let names = [
-        control::RUNNER_ID,
-        control::SERVICE_ID,
-        control::BOOT_ID,
-        control::CONTROL_FD,
-        control::RELAY_SOCKET,
-    ];
+    let names = [control::RUNNER_ID, control::SERVICE_ID, control::BOOT_ID];
     for case in invalid {
         let why = case["why"].as_str().expect("a why");
         let name = names
@@ -2038,19 +2015,9 @@ fn every_environment_the_vectors_refuse_ends_the_binary_before_it_reads_or_write
         for (variable, value) in case["environment"].as_object().expect("an environment") {
             command.env(variable, value.as_str().expect("a value"));
         }
-        // An assign waits on its input: a runner that started would read it.
-        let mut child = command
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .expect("the runner runs");
-        let job = guest(&test_wasm("echo"), "{}");
-        let line = cyfr_runner::control::encode(&job.assign()).expect("an assign");
-        let _ = std::io::Write::write_all(child.stdin.as_mut().expect("its input"), &line);
-        let output = child.wait_with_output().expect("the runner ends");
+        // It is handed no channel: one that looked for them would say so.
+        let output = command.output().expect("the runner runs");
         assert_eq!(output.status.code(), Some(78), "{why}");
-        assert!(output.stdout.is_empty(), "{why}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
             format!("cyfr-runner: {refusal}\n"),
@@ -2061,19 +2028,9 @@ fn every_environment_the_vectors_refuse_ends_the_binary_before_it_reads_or_write
 }
 
 #[test]
-fn the_runner_adopts_descriptor_3_as_its_control_channel() {
-    let mut service = Service::start_on(support::Control::Descriptor3, &[]);
-    let job = guest(&test_wasm("echo"), r#"{"a":1}"#);
-    service.assign(&job, Box::new(standard));
-    assert_eq!(service.line(SOON)["clean"], true);
-    service.close_control();
-    assert_eq!(service.exit(SOON).code(), Some(0));
-}
-
-#[test]
 fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_runners_memory() {
     // P6's heap scan, after the attempt's close.
-    let mut service = Service::start_on(support::Control::Descriptor3, &[]);
+    let mut service = Service::start();
     // The input carries what a reagent might fetch with, in a string
     // argument past the first 32 bytes of the text it is written to, which
     // an allocator overwrites once that text is freed. The probe takes the
@@ -2269,16 +2226,13 @@ impl tokio::io::AsyncWrite for BrokenPipe {
 async fn a_complete_the_control_channel_does_not_take_ends_the_runner_unsent() {
     use cyfr_runner::control::{Environment, Lines, Writer};
     use cyfr_runner::subtree::serve;
-    let dir = std::env::temp_dir().join(format!("cyfr-runner-broken-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("a test folder");
-    let socket = dir.join("relay.sock");
-    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("the relay socket");
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("a pair");
+    theirs.set_nonblocking(true).expect("nonblocking");
     let job = guest(&test_wasm("echo"), "{}");
     let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let (served, recorded) = (job.clone(), calls.clone());
     std::thread::spawn(move || {
-        let (stream, _) = listener.accept().expect("the relay");
-        support::relay(stream, served, Box::new(standard), recorded);
+        support::relay(ours, served, Box::new(standard), recorded);
     });
     let (mut service_end, runner_end) = tokio::io::duplex(1 << 20);
     let line = cyfr_runner::control::encode(&job.assign()).expect("an assign line");
@@ -2293,8 +2247,6 @@ async fn a_complete_the_control_channel_does_not_take_ends_the_runner_unsent() {
         runner_id: support::RUNNER.to_owned(),
         service_id: support::SERVICE.to_owned(),
         boot: support::BOOT.to_owned(),
-        control_fd: 0,
-        relay: cyfr_runner::control::Relay::Socket(socket.display().to_string()),
     };
     let engine = cyfr_runner::engine::Engine::new().expect("the engine");
     let status = serve(
@@ -2302,11 +2254,7 @@ async fn a_complete_the_control_channel_does_not_take_ends_the_runner_unsent() {
         engine,
         Lines::new(runner_end),
         Writer::start(BrokenPipe),
-        Some(
-            tokio::net::UnixStream::connect(&socket)
-                .await
-                .expect("the relay socket"),
-        ),
+        tokio::net::UnixStream::from_std(theirs).expect("the relay"),
     )
     .await;
     // The attempt closed with CYFR; its complete reached no service, so
@@ -2319,5 +2267,4 @@ async fn a_complete_the_control_channel_does_not_take_ends_the_runner_unsent() {
         .map(|call| call.op.clone())
         .collect();
     assert_eq!(ops, ["attach", "fetch_artifact", "complete"]);
-    let _ = std::fs::remove_dir_all(&dir);
 }

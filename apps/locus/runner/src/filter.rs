@@ -608,15 +608,11 @@ pub const LIBC_IMPORTS: &[(&str, Reach)] = &[
     ),
     (
         "socket",
-        Reach::Unreached(
-            "the relay's socket, connected before the install; and a WASI socket's, refused before the call",
-        ),
+        Reach::Unreached("a WASI socket's, refused before the call"),
     ),
     (
         "connect",
-        Reach::Unreached(
-            "the relay's socket, connected before the install; and a WASI socket's, refused before the call",
-        ),
+        Reach::Unreached("a WASI socket's, refused before the call"),
     ),
     ("accept4", Reach::Unreached(SOCKETS)),
     ("bind", Reach::Unreached(SOCKETS)),
