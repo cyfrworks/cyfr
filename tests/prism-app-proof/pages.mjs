@@ -25,9 +25,8 @@ export const SAYS = {
   newElsewhere: "CYFR · New in another CYFR",
   /** What that one's line of the menu says after its name. */
   isNew: " · New",
-  signIn: "Sign in to CYFR",
-  /** The same page of an app that has an account and nobody signed in. */
-  signedOut: "Signed out",
+  /** The app's first page, by its title: the same for whoever is new and whoever signed out. */
+  signIn: "Welcome to CYFR",
   browser: "Continue in your browser",
   /** Whose account it is: by its name, and by the end of what it is known by. */
   signedIn: (name) => new RegExp(`Signed in as @${name} \\(…[0-9a-f]{8}\\)`),
@@ -72,7 +71,9 @@ export const SAYS = {
   word: "CYFR has something to tell you.",
   signedInAgain: "You’re signed in.",
   // An update.
-  update: "Update to CYFR ",
+  /** The page that asks whether the app becomes a newer one, by its title: of whichever version, and of one. */
+  update: /^heading: CYFR \S+ is ready$/m,
+  updateTo: (version) => `CYFR ${version} is ready`,
   notTaken: "The download wasn’t CYFR’s: it wasn’t signed as this version. Nothing was changed.",
   install: "Install CYFR ",
   updated: (version) => `CYFR is now ${version}`,
@@ -110,8 +111,7 @@ export function pages(desk) {
       await app.looksAtHomes();
       await desk.presses("menu item", "Your CYFRs…");
       await presses("Sign out");
-      // The list may say of a row that it is signed out: the page is known by its heading.
-      await until("the page of whoever is signed out", async () => (await desk.shows()).split("\n").includes(`heading: ${SAYS.signedOut}`));
+      await desk.sees(SAYS.signIn);
     },
 
     /** Has the menu come up at the name of the home that is shown. */

@@ -217,23 +217,22 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
  * between what is over the column and its form, whose last line is that foot: so the column is in the middle of what
  * is above it, whatever the window's size, and a page that is longer than its window begins at the top and scrolls.
  */
-.surface dialog[data-face][open] {
-  --pad: 28px; --column: min(360px, 100vw - 2 * var(--pad)); --edge: calc((100vw - 2 * var(--pad) - var(--column)) / 2);
-  display: flex; flex-direction: column; padding: 40px var(--pad) 16px; background: var(--surface-ground);
-}
+.surface dialog[data-face][open] { display: flex; flex-direction: column; padding: 40px 28px 16px; background: var(--surface-ground); }
 .surface dialog[data-face][open]::before { content: ""; flex: 1 0 0; }
 /* A page that only stands there while something goes on has no form: the other half of the room is under it. */
 .surface dialog[data-face][aria-busy][open]::after { content: ""; flex: 1 0 0; }
-[data-face] > * { box-sizing: border-box; flex: none; width: 100%; max-width: var(--column); margin-inline: auto; }
-/* The form is as wide as the window, with the column in its middle: its foot has the whole width, and what closes the page the end of that. */
-[data-face] > form { max-width: none; padding-inline: var(--edge); }
+[data-face] > * { box-sizing: border-box; flex: none; width: 100%; max-width: 360px; margin-inline: auto; }
+/* The form is as wide as the window, with the column in its middle: its foot has the whole width, which is the window's less its edges, and what closes the page the end of that. */
+[data-face] > form { max-width: none; padding-inline: max(0px, (100% - 360px) / 2); }
+[data-face] .foot { margin-inline: min(0px, (360px - 100vw + 56px) / 2); }
 /* The list has the whole window, from its top. A page that the system's own window lies over begins at the top too: that window covers all but the top of it. */
-.surface dialog[data-face="list"][open] { --edge: 0px; }
+[data-face="list"] > form { padding-inline: 0; }
+[data-face="list"] .foot { margin-inline: 0; }
 .surface dialog:is([data-face="list"], [data-under])[open]::before { content: none; }
 [data-face="list"] > * { max-width: none; }
 .surface dialog[data-face][data-under][open] { padding-top: 20px; }
 [data-face] h2 { margin-block: 0 10px; font-size: 27px; line-height: 1.2; letter-spacing: -0.025em; }
-[data-face] .lead { margin-block: 0 26px; color: var(--ink-secondary); }
+[data-face] .lead { margin-block: 0 26px; color: var(--ink-secondary); text-wrap: balance; }
 [data-face][data-under] .lead { margin-block-end: 14px; color: CanvasText; }
 [data-face] form { position: relative; display: flex; flex: 1 0 auto; flex-direction: column; gap: 14px; }
 [data-face] .answers { position: static; flex-wrap: nowrap; align-items: center; margin: 0; padding: 0; border: 0; background: none; }
@@ -245,13 +244,16 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 /* What closes the page stands at the end of its last line, small: the window closes it too. */
 [data-face] button.safe { position: absolute; inset-block-end: 0; inset-inline-end: 0; min-height: 0; padding: 2px 4px; border: 0; background: none; color: var(--ink-secondary); font-size: 0.87rem; font-weight: var(--weight-medium); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 2.5px; }
 .foot, .ways { margin: 0; color: var(--ink-muted); font-size: 0.87rem; }
-.foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; min-height: 1.6em; margin: auto calc(0px - var(--edge)) 0; padding: 12px 52px 0; }
+.foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; min-height: 1.6em; margin: auto 0 0; padding: 12px 52px 0; }
 [data-face] :is(.foot, .ways, .quiet-line) button.plain { font-size: inherit; }
 /* What else a page says or has to press, under its keys: a quiet line, and a word in it that is a key. */
 .quiet-line { margin: 6px 0 0; color: var(--ink-secondary); font-size: 0.87rem; }
 .quiet-line button.plain { padding-inline: 0; }
 [data-under] .quiet-line { font-size: 0.87rem; font-weight: var(--weight-normal); }
 [data-face="signin"] details.more { margin-top: 6px; }
+/* What passes: a line over the page that says something for a while and goes by itself. It takes no room from what stands there, and is there before it says anything, so that it is heard as it does. */
+[data-face] > .passing { position: absolute; inset-block-start: 14px; inset-inline: 0; width: fit-content; max-width: calc(100% - 32px); margin: 0 auto; padding: 6px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-pill); background: var(--surface-raised); box-shadow: var(--overlay-shadow); color: var(--ink-secondary); font-size: 0.87rem; pointer-events: none; transition: opacity 0.2s; }
+[data-face] > .passing:empty { opacity: 0; }
 /* Whose account a page signs in with: its first letter in a round mark, as the key under it names it. */
 .tile.who { width: 36px; height: 36px; border-radius: 50%; background: var(--action-bg); color: var(--action-ink); font-size: 15px; }
 /* The sign-in's pages: the key that goes on is as wide as the column, and so is the one that calls off what is under way, where that is all there is to press. */
@@ -336,7 +338,8 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 }
 /* In a narrow window, as with large letters, the page has less of an edge, and in a low one the whole page scrolls and not the list in it: the rows have the room. */
 @media (max-width: 24rem) {
-  .surface dialog[data-face][open] { --pad: 16px; }
+  .surface dialog[data-face][open] { padding-inline: 16px; }
+  [data-face] .foot { margin-inline: min(0px, (360px - 100vw + 32px) / 2); }
   .cyfr .stands { padding-left: 0; }
   .cyfr .beside, .cyfr details.more { padding-left: 15px; }
 }

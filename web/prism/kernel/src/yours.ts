@@ -318,7 +318,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
 
   // The keyring is locked, and nothing opens before it is not: the system's own window for it may have been put away, and a press asks for it again.
   if (!going && page.homes.some(({ state }) => state === "key_locked")) {
-    void form.ask("Unlock your keyring", "Your keyring is locked. Your CYFRs open once it is unlocked.", [key("Unlock keyring", { unlock: {} }, "approve wide")], undefined, { face: "keyring", above: [medal("lock")], below: foot });
+    void form.ask("Your keyring is locked", "Your CYFRs open once it is unlocked.", [key("Unlock keyring", { unlock: {} }, "approve wide")], undefined, { face: "keyring", names: "Unlock your keyring", above: [medal("lock")], below: foot });
     return;
   }
 

@@ -228,8 +228,8 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
     });
 
   /** A key of the page `mine` that sends `submit`, and says in its form why the host would not. */
-  const goes = (mine: Presented, form: FormDialog, label: string, submit: Submission) =>
-    guard.button(label, () => mine.taken || void sends(mine, submit).then((outcome) => void ("refusal" in outcome && (form.status.textContent = outcome.refusal.message))));
+  const goes = (mine: Presented, form: FormDialog, label: string, submit: Submission, pressed?: () => void) =>
+    guard.button(label, () => mine.taken || (pressed?.(), void sends(mine, submit).then((outcome) => void ("refusal" in outcome && (form.status.textContent = outcome.refusal.message)))));
 
   /** Asks its person for more before the page `mine` sends something, in that page's place. Where they keep it, `again` shows the page as it was: neither is the end of it. */
   function aside(mine: Presented, form: FormDialog, again: () => void, title: string, sentence: string, fields: HTMLElement[], submit: () => Submission, yes: string, no: string): void {
@@ -321,7 +321,7 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
         const wont = older.length > 0 ? `${all(older)} won’t open in it until ${older.length > 1 ? "they are" : "it is"} updated too.` : "";
         const unsent = page.unsent.length > 0 ? [el("p", { class: "lead" }, notSent(page.unsent, "CYFR starts again"))] : [];
         const rest = [`You have ${page.this}.`, ...(unknown.length > 0 ? [`${all(unknown)} ${unknown.length > 1 ? "haven’t said their version" : "hasn’t said its version"} yet.`] : []), `See what’s new at ${page.notes}.`];
-        return void form.ask(`Update to CYFR ${page.newer}?`, wont, [...unsent, ...(page.why ? [trouble({ says: page.why })] : []), more(rest.join(" "))], begins, { sends: "Update", closes: "Not now", onward: page.unsent.length === 0, face: "update", above });
+        return void form.ask(`CYFR ${page.newer} is ready`, wont, [...unsent, ...(page.why ? [trouble({ says: page.why })] : []), more(rest.join(" "))], begins, { sends: "Update", closes: "Not now", onward: page.unsent.length === 0, face: "update", names: `Update to CYFR ${page.newer}?`, above });
       }
       case "fetching":
         return void form.ask(`Downloading CYFR ${page.newer}…`, "", [moving()], undefined, { closes: "Cancel", face: "update", above });
