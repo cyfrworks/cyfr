@@ -330,7 +330,8 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     mine.no = { t: "submit", submit: does({ stop: {} }) };
     const facts = el("dl", { class: "asked" }, el("dt", {}, "CYFR"), el("dd", linked ? {} : { class: "address" }, asked(page.confirms)), el("dt", {}, "Code"), el("dd", { class: "code" }, code));
     const [title, says] = page.first ? [`Signing in to ${name}`, `One touch signs you in and asks ${name} to let this computer in.`] : [removed ? "Let this computer back in?" : "Let this computer in?", "It can then read and do everything as you there, until you remove it."];
-    void form.ask(title, "", [facts, el("p", {}, says), key("Confirm in your browser", { confirm: { home, in_browser: true } })], undefined, { closes: "Cancel", under: true });
+    // Whoever signs in by it has the page in the column of the pages that sign in, as the one before it was.
+    void form.ask(title, "", [facts, el("p", {}, says), key("Confirm in your browser", { confirm: { home, in_browser: true } })], undefined, { ...(page.first ? { face: "signin" } : {}), closes: "Cancel", under: true });
     return;
   }
 
