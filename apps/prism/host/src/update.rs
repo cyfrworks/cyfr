@@ -21,11 +21,10 @@ use semver::Version;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::release::is_one;
+use crate::links::RELEASES;
+use crate::release::{is_one, named};
 
-const RELEASES: &str = "https://api.github.com/repos/cyfrworks/cyfr/releases";
-/// Where a person finds each release of the app.
-pub const PAGE: &str = "https://github.com/cyfrworks/cyfr/releases";
+const LISTING: &str = "https://api.github.com/repos/cyfrworks/cyfr/releases";
 const MANIFEST: &str = "latest.json";
 
 /// What GitHub gives of its list at once.
@@ -122,7 +121,7 @@ impl System {
 }
 
 fn address(version: &Version, file: &str) -> String {
-    format!("{PAGE}/download/{version}/{file}")
+    format!("https://{RELEASES}/download/{version}/{file}")
 }
 
 /// A release as GitHub lists it.
@@ -157,7 +156,7 @@ impl Listing {
     /// Where the next page is. None once there is none.
     pub fn next(&self) -> Option<String> {
         let at = self.pages + 1;
-        (!self.is_whole).then(|| format!("{RELEASES}?per_page={ON_A_PAGE}&page={at}"))
+        (!self.is_whole).then(|| format!("{LISTING}?per_page={ON_A_PAGE}&page={at}"))
     }
 
     pub fn add(&mut self, page: &[u8]) -> Result<(), NotWhole> {
@@ -175,9 +174,9 @@ impl Listing {
     /// Each release that is out, with whether it is no pre-release.
     fn releases(&self) -> impl Iterator<Item = (bool, Version, &Listed)> {
         self.listed.iter().filter_map(|it| {
-            let version = Version::parse(&it.tag_name).ok()?;
+            let version = named(&it.tag_name)?;
             let is_whole = !it.prerelease && version.pre.is_empty();
-            (is_one(&version) && !it.draft).then_some((is_whole, version, it))
+            (!it.draft).then_some((is_whole, version, it))
         })
     }
 
@@ -317,15 +316,16 @@ pub enum NotUpdated {
 }
 
 impl NotUpdated {
+    /// What its person reads under the title that says that it wasn’t updated.
     pub fn why(&self) -> String {
         match self {
-            Self::NotFetched => "Couldn’t download it. Nothing was changed.".to_owned(),
-            Self::NotOurs => "The download wasn’t CYFR’s: it wasn’t signed as this version. Nothing was changed.".to_owned(),
-            Self::NotHere => "CYFR can’t be updated where it is now. Quit it, copy it to a folder of your own, such as Applications in your home folder, then open and update it there. Nothing was changed.".to_owned(),
-            Self::NoRoom => "Not enough room on this disk. Nothing was changed.".to_owned(),
-            Self::NotInstalled if cfg!(target_os = "macos") => "Your Mac didn’t allow the update. Open CYFR from Applications and allow it if asked. Nothing was changed.".to_owned(),
-            Self::NotInstalled if cfg!(target_os = "linux") => "Couldn’t save the download. Nothing was changed.".to_owned(),
-            Self::NotInstalled => "Windows didn’t start the installer. Nothing was changed.".to_owned(),
+            Self::NotFetched => "Couldn’t download it. Check that this computer is online, then try again.".to_owned(),
+            Self::NotOurs => "Couldn’t verify the download, so it wasn’t installed. Try again later.".to_owned(),
+            Self::NotHere => "CYFR can’t be updated where it is now. Quit it, copy it to a folder of your own, such as Applications in your home folder, then open and update it there.".to_owned(),
+            Self::NoRoom => "Not enough room on this disk. Free some space, then try again.".to_owned(),
+            Self::NotInstalled if cfg!(target_os = "macos") => "Your Mac didn’t allow the update. Open CYFR from Applications and allow it if asked.".to_owned(),
+            Self::NotInstalled if cfg!(target_os = "linux") => "Couldn’t save the download. Try again later.".to_owned(),
+            Self::NotInstalled => "Windows didn’t start the installer. Try again later.".to_owned(),
         }
     }
 }
@@ -367,7 +367,10 @@ mod tests {
             let of =
                 |named: &dyn Fn(&str) -> String| Update::of(&version, *by, &manifest_of(named));
             let ours = of(&|file| format!("file:{file}\tversion:1.2.3")).unwrap();
-            let own = format!("{PAGE}/download/1.2.3/CYFR-1.2.3-{}{ending}", HERE.name);
+            let own = format!(
+                "https://{RELEASES}/download/1.2.3/CYFR-1.2.3-{}{ending}",
+                HERE.name
+            );
             assert_eq!((&ours.address, &ours.announced["url"]), (&own, &json!(own)));
             assert_eq!(ours.announced["version"], "1.2.3");
             assert!(ours.is_ours());
@@ -501,7 +504,10 @@ mod tests {
     fn the_files_of_a_release_are_named_as_the_release_names_them() {
         let vectors = prima::testkit::own_vectors("app_packages");
         let version = Version::parse(prima::testkit::text(vectors.section("version"))).unwrap();
-        assert_eq!(vectors.section("downloads"), &format!("{PAGE}/download"));
+        assert_eq!(
+            vectors.section("downloads"),
+            &format!("https://{RELEASES}/download")
+        );
         let cases = vectors.cases("systems");
         assert_eq!(cases.len(), SYSTEMS.len());
         for (system, case) in SYSTEMS.iter().zip(cases) {

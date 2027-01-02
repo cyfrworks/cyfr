@@ -14,14 +14,9 @@ import type { AthanorGetAnswer } from "./gen/athanor.ts";
 import type { Author, By } from "./gen/thread.ts";
 import type { Kernel } from "./kernel.ts";
 import { SOUL } from "./settings/aqua.ts";
-import { type Choice, among, called } from "../../shared/src/names.ts";
+import { AGAIN_MS, type Choice, SOON_MS, among, called } from "../../shared/src/names.ts";
 
 export type Me = AthanorGetAnswer["athanor"];
-
-/** How long after the names were read they are read again, while everyone shown has one. */
-export const AGAIN_MS = 5 * 60_000;
-/** How soon they are read again while someone shown has none: a home asks a registry about whoever just came in. After the last of these it is `AGAIN_MS`. */
-export const SOON_MS = [2_000, 10_000, 60_000];
 
 /** Runs `run` once, `ms` from now, and answers what calls it off. */
 export type Later = (ms: number, run: () => void) => () => void;

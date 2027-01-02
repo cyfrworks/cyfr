@@ -32,7 +32,7 @@ use semver::Version;
 use crate::catalog::Catalog;
 use crate::outside::{Draw, Millis, Retry, Steady};
 use crate::refusals::Fault;
-use crate::release::is_one;
+use crate::release::{is_one, named};
 use crate::wire::{Raw, Text};
 use frame::{Answer, FromHome, MAX_FRAME_BYTES, Ready, ToHome};
 
@@ -675,8 +675,7 @@ impl Sync {
     }
 
     fn ready(&mut self, ready: Ready, now: Steady) -> Vec<Out> {
-        let of = ready.release.as_deref().map(Version::parse);
-        self.of = of.and_then(Result::ok).filter(is_one);
+        self.of = ready.release.as_deref().and_then(named);
         if !self.catalog.agrees(ready.catalog) {
             return self.disagree();
         }

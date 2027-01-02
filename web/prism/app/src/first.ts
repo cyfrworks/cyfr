@@ -10,7 +10,6 @@ import type { Program } from "./gen/program.ts";
 import { type Has, type Keyed, keyFor, keyed } from "./keyed.ts";
 import { calledOf, isAquas } from "./known.ts";
 import { type Ground, turns } from "./parts.ts";
-import { SOON_MS } from "./people.ts";
 import { aquaStands, says } from "./standing.ts";
 import { uses } from "./settings/aqua.ts";
 import { AWAY } from "./standing-view.ts";
@@ -18,6 +17,7 @@ import { type Standings, standingsOf } from "./standings.ts";
 import { why } from "./thread.ts";
 import { lent } from "./unanswered.ts";
 import { FREE, UNSET, greeting, welcome } from "./welcome.ts";
+import { SOON_MS } from "../../shared/src/names.ts";
 
 /** What today's thread is, for whoever asks at its title too. */
 export const TODAY = "Today is your thread with your Aqua, a new one each day.";

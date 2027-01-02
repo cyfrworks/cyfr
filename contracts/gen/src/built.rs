@@ -27,6 +27,7 @@ pub const SOURCES: &[(&str, &str)] = sources![
     "emit/rust.rs",
     "emit/schema.rs",
     "emit/typescript.rs",
+    "emit/words.rs",
     "lib.rs",
     "load.rs",
     "main.rs",

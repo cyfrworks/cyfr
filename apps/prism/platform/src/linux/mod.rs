@@ -27,6 +27,7 @@ mod login;
 mod prompt;
 mod publish;
 mod refuse;
+mod rights;
 mod sealed;
 mod shown;
 
@@ -34,6 +35,7 @@ pub use front::is_another_in_front;
 pub use keys::{sees_keys, went_down};
 pub use publish::{NO_LINKS, move_new};
 pub use refuse::refuse;
+pub use rights::keeps_list;
 pub use shown::{Shown, shown};
 
 /// How long a service has to answer what no person is asked for.

@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { classes, isCardId, readRejection, stages } from "../src/wire/rejection.ts";
+import { isCardId, readRejection } from "../src/wire/rejection.ts";
+import { classes, stages } from "../../shared/src/port.ts";
 
 const vectors = JSON.parse(
   readFileSync(new URL("../../../../contracts/vectors/rejection.json", import.meta.url), "utf8"),
