@@ -74,6 +74,11 @@ test("the first and the last step say how their Aqua stands: to whoever runs thi
   const alone = ends({ runs: false, stands: "unset", bar: true, canvas: true });
   assert.equal(alone.first[1], "Your assistant. Ask an administrator to share a key, or connect one of your own, and it answers here.");
   assert.match(alone.last[1], /^Ask an administrator of this CYFR to share a key with you/);
+  // With a program ready, adding the first of the crew is what is left, for either: nobody is sent to ask for a key, and the step points at where that is done.
+  for (const runs of [true, false]) {
+    const left = ends({ runs, stands: "unset", ready: true, bar: true, canvas: true, invited: "Mira" });
+    assert.deepEqual([left.first[1], left.last, left.at, left.places.at(-1)], ["Your assistant. You write to it here once it is set up. The last step shows you where.", ["Set up your Aqua", "Add your first crew member here. It becomes your Aqua."], ["#aqua-crew"], "settings"]);
+  }
   // One that is set up is said to be, to either, and the step points at what says whether it can answer.
   for (const runs of [true, false]) {
     const ready = ends({ runs, stands: "set_up", bar: true, canvas: true, invited: "Mira" });
@@ -133,7 +138,7 @@ test("a step stands beside what it points at and never over it, in the corner wh
  * `unset`, and Mira shares a key with them then that goes to the address `shared`, where one is named. Else Tom Hagen is, who uses a program, or a model
  * that a key of their own goes to where they are `keyed`.
  */
-function shown({ file, unset = false, keyed = false, shared, me = { administrator: true } as Json, bar = true, unreadable = false }: { file?: string; unset?: boolean; keyed?: boolean; shared?: string; me?: Json; bar?: boolean; unreadable?: boolean } = {}) {
+function shown({ file, unset = false, ready = false, keyed = false, shared, me = { administrator: true } as Json, bar = true, unreadable = false }: { file?: string; unset?: boolean; ready?: boolean; keyed?: boolean; shared?: string; me?: Json; bar?: boolean; unreadable?: boolean } = {}) {
   const body = page();
   const kept = { text: file, revision: file === undefined ? 0 : 3 };
   /** What the home waits for before it says how their Aqua stands, where it is made to. */
@@ -154,7 +159,8 @@ function shown({ file, unset = false, keyed = false, shared, me = { administrato
     },
     "crew.list": async () => (await slow.waits, { crew: { aqua: { text: "", tools: [], revision: 1, shipped: true, ...aqua }, members: aqua.is === undefined ? [] : [tom] } }),
     "crew.inspect": ({ name }: Json) => (name === aqua.is ? { crew: { crew: { ...tom, offered: false, release: { revision: 1 } } } } : refusal("crew_member_not_found", "Nobody in your crew has that name.", "not_found")),
-    "program.list": { programs: { programs: [program] } },
+    // Where nobody is their Aqua they have no program either, unless one is `ready` for the first of their crew.
+    "program.list": { programs: { programs: unset && !ready ? [] : [program] } },
     "program.status": { status: { program: "claude-code", revision: 1, installs: false, updates: true, is: "available", account: { is: "signed_in" } } },
     "entry.inspect": { entry: { described: { manifest: { needs: { key: { hosts: ["api.example.com"] } } } }, changes: {} } },
     "vault.list": { entries: { entries: keyed ? [{ entry: "ent_01a09fee-045b-770b-b745-a62792bb8790", name: "Model", kind: "api_key", state: "live", hosts: ["api.example.com"], revision: 1, disclosable: false }] : [], more: false } },
@@ -176,6 +182,8 @@ function shown({ file, unset = false, keyed = false, shared, me = { administrato
     name: part("home-way", box(8, 8, 204, 40)),
     secures: part("secures", box(240, 100, 200, 40)),
     connect: part("aqua-step", box(480, 160, 600, 200), "aqua-connect"),
+    // The second step of the set-up, which is on the page while nobody is the Aqua.
+    crew: part("aqua-step", box(480, 380, 600, 240), "aqua-crew"),
     ready: part("pill", box(700, 60, 80, 24), "aqua-ready"),
   };
   // What the page of a thread that nothing was said in has a guest do first: ask whoever invited them, which is there once it is known who did, or set their Aqua up.
@@ -490,6 +498,20 @@ test("somebody with a key that is shared with them and goes to a service is told
   assert.deepEqual([elsewhere.words(), elsewhere.count()], [MORE, "1 of 6"]);
   for (let step = 1; step < 6; step++) await elsewhere.press("Next");
   assert.deepEqual([elsewhere.title(), elsewhere.words(), elsewhere.went.at(-1)], ["Set up your Aqua", MORE, { page: "settings", section: "aqua" }]);
+});
+
+test("with a program ready and nobody as their Aqua the last step rings the second step of the set-up, once it is known that the program is ready", async () => {
+  for (const me of [{ administrator: true }, { administrator: false, invited_by: "usr_mira" }]) {
+    const on = shown({ unset: true, ready: true, me });
+    await on.reads();
+    // How the program stands is asked for it, and is there a moment later: nobody is told to ask for a key meanwhile or after.
+    for (let turn = 0; turn < 6; turn++) await turns();
+    assert.deepEqual([on.title(), on.words(), on.count()], ["This is your Aqua", "Your assistant. You write to it here once it is set up. The last step shows you where.", "1 of 6"]);
+    for (let step = 1; step < 6; step++) await on.press("Next");
+    assert.deepEqual([on.title(), on.words(), on.went.at(-1)], ["Set up your Aqua", "Add your first crew member here. It becomes your Aqua.", { page: "settings", section: "aqua" }]);
+    // The ring is round the second step, and not round the first, which is done.
+    assert.deepEqual([on.ring.style.left, on.ring.style.top, on.ring.style.height], ["475px", "375px", "250px"]);
+  }
 });
 
 test("done is for good: a step pressed in another window is never kept over it, the walk ends there too, and only Show me around begins it again", async () => {
