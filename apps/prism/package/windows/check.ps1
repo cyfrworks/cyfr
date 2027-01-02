@@ -61,6 +61,7 @@ $schemes = $called, "cyfr" | ForEach-Object { "HKCU:\Software\Classes\$_" }
 $shortcuts = @("Programs", "DesktopDirectory" | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) "CYFR.lnk" })
 
 function Signed($file) {
+  Write-Host "    signed $(Split-Path -Leaf $file)"
   $signature = Get-AuthenticodeSignature -LiteralPath $file
   if ($Signer -eq "nobody") {
     if ($signature.Status -ne "NotSigned") { throw "$file is signed, and was to be by nobody" }
@@ -72,6 +73,7 @@ function Signed($file) {
 }
 
 function Until($what, $seconds, [scriptblock]$so) {
+  Write-Host "    until not: $what"
   $end = [DateTime]::UtcNow.AddSeconds($seconds)
   while (-not (& $so)) {
     if ([DateTime]::UtcNow -gt $end) { throw "$what, not within $seconds s" }
@@ -80,9 +82,11 @@ function Until($what, $seconds, [scriptblock]$so) {
 }
 
 function Run($file, $arguments, [scriptblock]$meanwhile) {
+  Write-Host "    run $(Split-Path -Leaf $file) $arguments"
   $run = if ($arguments) { Start-Process $file -ArgumentList $arguments -PassThru } else { Start-Process $file -PassThru }
   if ($meanwhile) { & $meanwhile $run }
   if (-not $run.WaitForExit(180000)) { $run.Kill($true); throw "$(Split-Path -Leaf $file) $arguments did not end" }
+  Write-Host "    ended $($run.ExitCode)"
   $run.ExitCode
 }
 
@@ -94,6 +98,7 @@ function Shown {
 
 # A shortcut leads to the app, and the app is called by its name there.
 function Leads($one) {
+  Write-Host "    leads $(Split-Path -Leaf (Split-Path $one))"
   $item = (New-Object -ComObject Shell.Application).NameSpace((Split-Path $one)).ParseName((Split-Path -Leaf $one))
   $leads = "$($item.GetLink.Path) as $($item.ExtendedProperty("System.AppUserModel.ID"))"
   if ($leads -ne "$app as $called") { throw "$one leads to $leads" }
@@ -128,6 +133,7 @@ function Dials {
   $running
 }
 function Refuses {
+  Write-Host "    refuses"
   $running = Dials
   $running.StandardInput.WriteLine("{}")
   $says = $running.StandardOutput.ReadLine()
@@ -185,6 +191,7 @@ function Reads($file) { [IO.File]::Open($file, "Open", "Read", "Read") }
 
 # It shows a page, stays for so many seconds, and ends when its window is closed.
 function Opens($file, $arguments, $stays = 10) {
+  Write-Host "    opens"
   if ($arguments) { Start-Process $file -ArgumentList $arguments } else { Start-Process $file }
   Until "no page was shown" 60 { Shown }
   Start-Sleep -Seconds $stays
@@ -198,6 +205,7 @@ function Opens($file, $arguments, $stays = 10) {
 
 # Everything of CYFR's that this person's folders and registry hold.
 function Left {
+  Write-Host "    what is left"
   $files = Get-ChildItem -LiteralPath $env:USERPROFILE -Recurse -Force -ErrorAction Ignore |
     Where-Object { $_.FullName.Substring($env:USERPROFILE.Length) -match "cyfr|prism|WebView|\\Temp\\~?ns" } |
     ForEach-Object FullName
@@ -540,6 +548,7 @@ $old, $new = (Sums $whole), (Sums)
 $newest = Join-Path $env:TEMP "newest"
 Copy-Item -LiteralPath $folder $newest -Recurse
 function IsOlder {
+  Write-Host "    is older"
   if (-not (Test-Path $entry)) { Run $Older "/S" | Out-Null }
   if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
   Copy-Item -LiteralPath $whole $folder -Recurse
@@ -576,7 +585,9 @@ Installed $Version
 foreach ($seconds in 3, 60) {
   foreach ($file in $laid) {
     IsOlder
+    Write-Host "    reads $file $seconds"
     $says = [Installs]::Read($Installer, (Join-Path $beside $file), $seconds)
+    Write-Host "    $says"
     # It gives up only for who goes on. Whoever opens a file once the installer has looked at
     # it comes too late to hold it up: then the newer one is there, and its next start makes
     # it whole and clears the rest.
@@ -607,6 +618,7 @@ foreach ($pair in ($Installer, $Installer), ($Older, $Installer), ($Installer, $
     $one = Start-Process $pair[0] "/S /UPDATE" -PassThru
     Start-Sleep -Milliseconds $apart
     $two = Start-Process $pair[1] "/S /UPDATE" -PassThru
+    Write-Host "    two at once, $apart"
     foreach ($run in $one, $two) { if (-not $run.WaitForExit(60000)) { $run.Kill(); throw "an installer did not end beside another" } }
     $codes = "$($one.ExitCode) and $($two.ExitCode)"
     if (($pair[0] -eq $Installer -and $one.ExitCode) -or ($pair[1] -eq $Installer -and $two.ExitCode)) { throw "the newer one was not installed beside another, $apart ms apart: $codes" }
@@ -655,7 +667,9 @@ $seen = @{}
 # program, with each of the others in its place or whole beside it.
 function Stopped($file, $gone, $then) {
   IsOlder
+  Write-Host "    cut $file $gone $then"
   $cut = [Installs]::Cut($Installer, "/S /UPDATE", (Join-Path $beside $file), $gone, $then)
+  Write-Host "    cut: $cut"
   $at = "stopped at ${file}, $gone, ${then}"
   $there, $lies, $was, $is = (Sums).Split(" "), (Sums $beside).Split(" "), $old.Split(" "), $new.Split(" ")
   $which = if ($there[0] -eq $was[0]) { "the older one" } elseif ($there[0] -eq $is[0]) { "the newer one" } else { throw "${at}: the program is neither" }
@@ -708,7 +722,9 @@ foreach ($one in $shortcuts) {
   foreach ($gone in $false, $true) {
     $before = $stops
     foreach ($then in 0, 50, 200, 1000, 5000) {
+      Write-Host "    cut at $one $gone $then"
       if ([Installs]::Cut($Installer, "/S", "$one.next", $gone, $then)) { $stops++ }
+      Write-Host "    cut, $stops"
       if (Test-Path -LiteralPath "$one.next") { $waits++ }
       Remove-Item -LiteralPath "$one.next" -ErrorAction Ignore
       Keeps "stopped as it wrote $one"
