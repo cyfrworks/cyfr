@@ -649,11 +649,13 @@ impl Opus {
             let home = tx.home::<OpusTables>();
             let (kept, mut left) = (rows::folders(&home)?, Vec::new());
             for disk in there {
-                // All of an athanor's that is there no more goes at once.
-                let is_there = match AthanorId::parse(&disk.athanor) {
-                    Ok(athanor) => sanctum.reactions().is_there(tx, athanor)?,
-                    Err(_) => false,
-                };
+                // All of an athanor's that is there no more goes at once: once
+                // Sanctum has it no more and nothing is written down of it here.
+                let is_there = rows::has_athanor(&home, &disk.athanor)?
+                    || match AthanorId::parse(&disk.athanor) {
+                        Ok(athanor) => sanctum.reactions().is_there(tx, athanor)?,
+                        Err(_) => false,
+                    };
                 if !is_there {
                     left.push((disk.athanor, None));
                     continue;

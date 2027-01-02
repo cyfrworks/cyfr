@@ -540,7 +540,11 @@ async fn a_disk_with_no_folder_goes_with_its_athanor_after_a_restart() {
     speaks.cancel();
     let left = home.backends.disks();
     assert_eq!(left.len(), 1, "a disk outlives its last folder");
+    let erases = home.runs("opus.purge");
     sanctum::testing::purging(&home.sanctum, home.me).await;
+    let counted = "SELECT 1 FROM opus_usage_athanors";
+    until(|| read_by_hand(&folder, counted).is_empty()).await;
+    erases.cancel();
     let backends = home.gives_up().await;
 
     let at = backends.address();

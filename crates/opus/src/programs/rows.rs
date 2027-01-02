@@ -24,10 +24,10 @@ use crate::tables::{
     ACCOUNT, ADD_ATTACHED, ADD_FOLDER, ADD_PROGRAM, ADD_SESSION, ADD_UNHEARD, ANOTHER_ACCOUNT,
     ASK_ATTACHED, ATTACHED, ATTACHED_BEFORE, ATTACHED_NOW, ATTACHED_UNDER, CLOSED, CLOSES_OWED,
     DETACHED, DROP_FOLDER, DROP_PROGRAM, DROP_SESSION, DROP_UNHEARD, DROP_UNHEARD_OF, END_ATTACHED,
-    END_SESSION, FAULTS_OF, FIRST_SESSION_END, FOLDER_OF, FOLDERS, HEARD_OUT, HOLDS_SESSION,
-    NEXT_VERSION, OPEN_OF_VERSION, OpusTables, PROGRAM, PROGRAM_BY_KEY, PROGRAM_OF, PROGRAMS,
-    RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_FOLDER, SET_PROGRAM, SHOWN_VERSION,
-    TAKE_ATTACHED, TAKE_SESSION, UNHEARD, UNWRITTEN_ENDS, WRITTEN_END,
+    END_SESSION, FAULTS_OF, FIRST_SESSION_END, FOLDER_OF, FOLDERS, HAS_ATHANOR, HEARD_OUT,
+    HOLDS_SESSION, NEXT_VERSION, OPEN_OF_VERSION, OpusTables, PROGRAM, PROGRAM_BY_KEY, PROGRAM_OF,
+    PROGRAMS, RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_FOLDER, SET_PROGRAM,
+    SHOWN_VERSION, TAKE_ATTACHED, TAKE_SESSION, UNHEARD, UNWRITTEN_ENDS, WRITTEN_END,
 };
 
 /// A row that does not read as what was written there.
@@ -791,4 +791,11 @@ impl Record for Folder {
 pub(crate) fn folders(home: &impl HomeLooks) -> Result<BTreeSet<String>, StoreError> {
     let found: Vec<Folder> = home.looks(FOLDERS, ())?;
     Ok(found.into_iter().map(|folder| folder.0).collect())
+}
+
+/// Whether anything is counted for an athanor `athanor`, by the id the service has
+/// it under: from soon after it was made until it is erased.
+pub(crate) fn has_athanor(home: &impl HomeLooks, athanor: &str) -> Result<bool, StoreError> {
+    let found: Option<Count> = home.look(HAS_ATHANOR, [("athanor_id", Value::Text(athanor))])?;
+    Ok(found.is_some_and(|found| found.0 > 0))
 }
