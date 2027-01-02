@@ -8,7 +8,10 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 
 /// For as long as it is held, a page takes no press. One that took none already
-/// is another's to give back.
+/// is another's to give back. It is for a menu over the page, which Windows may
+/// have hear nothing of the pointer, however it was opened: from the loop
+/// ([`crate::later`]), as CYFR's is, or from a call of the framework's, which
+/// would hold a card up besides.
 pub struct Still(Option<isize>);
 
 /// Has the page in the WebView of `controller` take no press until what this

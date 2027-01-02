@@ -93,10 +93,12 @@ impl Homes {
     /// host's with no application there. The app is `seen` there without one.
     pub fn closes(&mut self, is_own: bool, seen: Seen, now: Now) -> (Closes, Vec<Act>) {
         self.sight.at = seen;
-        let mut acts = Vec::new();
         if !self.stays() || !self.hears_of_a_home() {
-            return (Closes::Ends, acts);
+            let acts = self.quits(now);
+            let ends = acts.iter().any(|it| matches!(it, Act::Quit { .. }));
+            return (if ends { Closes::Ends } else { Closes::Held }, acts);
         }
+        let mut acts = Vec::new();
         let mut closes = Closes::Unseen;
         let says = self.surface.page(|page| matches!(page, Page::Stays { .. }));
         if let Some(page) = says {

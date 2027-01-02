@@ -111,14 +111,14 @@ CYFR does not bundle a free model; Aqua calls a model provider or coding program
 - **OpenRouter (`r:local.openrouter`, paid and free-tier models):** one API key for the models of many providers, [free ones](https://openrouter.ai/docs/guides/routing/model-variants/free) among them, within OpenRouter's limits and terms.
 - **A coding program you already have a subscription or account for:** Claude Code, OpenAI Codex, Antigravity, OpenCode or Grok Build. CYFR installs it, and you sign in to it with your own plan.
 
-**Settings → Your Aqua** leads you in two steps until your Aqua has something to answer with:
+Aqua is a role that one member of your crew has. A crew member has a name you give, a program or a key, and a model. **Settings → Your Aqua** leads you in two steps until somebody is your Aqua:
 
 1. **Connect a program or a key.** One is enough. Press **Set up** beside a program: you sign once to add it, CYFR installs it, and you sign in on its maker's own page. Or press **Add key** beside a service: give the key a name, choose **API key**, paste it, and name the host it may be sent to, `api.openai.com` or `openrouter.ai`. For another service that works like OpenAI's, read on below first.
-2. **Choose what your Aqua uses:** what you connected, and which of its models.
+2. **Add your first crew member:** a name, what you connected, and which of its models. The first one is your Aqua.
 
 CYFR asks you to sign for what you add: in a browser with your passkey, and you come back to the same page; in the app as you unlock your computer.
 
-The word at the top of that page then says **Ready**, and **Ask Aqua** takes you to **Today**. With a key, a card asks the first time whether it may be used. With **Always allow** you are not asked again for that use. A program that can't tell whether it is signed in says **Sign-in unconfirmed**: your Aqua's first answer shows it.
+The word at the top of that page then says **Ready**, and **Ask Aqua** takes you to **Today**. From then on the page lists your crew. Each row shows what that member uses and its status, with **Sign in**, **Update** or **Install** beside it when it needs one of them. **Add a crew member** adds another, **Change** changes one, and **Make Aqua** gives the role to another in one press. What your Aqua is told and may use stays with the role. In a thread, an answer carries the name of the member who wrote it. With a key, a card asks the first time whether it may be used. With **Always allow** you are not asked again for that use. A program that can't tell whether it is signed in says **Sign-in unconfirmed**: your Aqua's first answer shows it.
 
 **With an OpenRouter key,** type the model's full ID under **Model**. [OpenRouter's free models](https://openrouter.ai/models?max_price=0) end in `:free`.
 

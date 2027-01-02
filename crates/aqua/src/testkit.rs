@@ -32,14 +32,14 @@ use crate::ops::{
     ThreadUnreadAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
 use crate::tables::{
-    ADD_REVISION, AquaTables, CREW_AT, CREW_HEAD, CREW_ONE, CrewRow, HeadRow, SET_CREW, TURN,
-    TurnRow, integer,
+    ADD_REVISION, AquaTables, CREW_AT, CREW_HEAD, CREW_ONE, CrewRow, DROP_ROLE, HeadRow, SET_CREW,
+    TURN, TurnRow, integer,
 };
 
-/// All that the Aqua nobody changed is offered of `catalog`, as a program is told
-/// it, asked alone or `beside` a shared thread.
+/// All that an Aqua nobody changed is offered of `catalog`, whoever it is, as a program
+/// is told it, asked alone or `beside` a shared thread.
 pub fn offered_to_programs(catalog: &prima::Catalog, beside: bool) -> Vec<opus::BrainTool> {
-    let tools = crate::brain::offered(catalog, &crate::crew::Crew::unwritten().tools, beside);
+    let tools = crate::brain::offered(catalog, &crate::crew::unwritten().tools, beside);
     let told = crate::brain::told(catalog, &tools, beside);
     crate::brain::for_program(&told).unwrap()
 }
@@ -67,7 +67,15 @@ pub const TILES_READ_BEFORE: &str = "card.list";
 /// puts in a thread was called a tile.
 pub const BEFORE_TILES: &str = "
     PRAGMA ignore_check_constraints = ON;
+    DROP INDEX aqua_crew_is_aqua;
+    ALTER TABLE aqua_crew DROP COLUMN is_aqua;
     DROP INDEX aqua_turns_answered;
+    ALTER TABLE aqua_turns DROP COLUMN called;
+    ALTER TABLE aqua_turns DROP COLUMN as_aqua;
+    ALTER TABLE aqua_messages DROP COLUMN called;
+    ALTER TABLE aqua_messages DROP COLUMN as_aqua;
+    ALTER TABLE aqua_messages DROP COLUMN unbegun;
+    ALTER TABLE aqua_crew_revisions DROP COLUMN title;
     ALTER TABLE aqua_turns DROP COLUMN thinks_with;
     ALTER TABLE aqua_turns ADD COLUMN settled_call TEXT;
     ALTER TABLE aqua_turns ADD COLUMN settled_allowed INTEGER;
@@ -289,7 +297,7 @@ arca::statements! { Older;
 }
 
 /// The columns that later migrations give a table those leave.
-const ADDED_SINCE: [&str; 14] = [
+const ADDED_SINCE: [&str; 19] = [
     "stopped_at",
     "waits",
     "record",
@@ -304,6 +312,11 @@ const ADDED_SINCE: [&str; 14] = [
     "began_with",
     "brain_missed",
     "thinks_with",
+    "is_aqua",
+    "called",
+    "as_aqua",
+    "unbegun",
+    "r.title",
 ];
 
 /// A table that a later migration makes.
@@ -326,6 +339,11 @@ fn is_of_older(statement: &arca::Statement) -> bool {
             condition,
         } => vec![table, set, condition],
     };
+    // A revision of the crew was not called anything.
+    if matches!(statement.shape, arca::Shape::Insert { table, .. } if table == "aqua_crew_revisions")
+    {
+        return false;
+    }
     let names = |column: &str| says.iter().any(|it| it.contains(column));
     let since = [MADE_SINCE, NAMED_SINCE.0];
     !ADDED_SINCE.into_iter().chain(since).any(names)
@@ -354,6 +372,44 @@ pub fn older() -> arca::DomainSpec {
     }
 }
 
+/// Who the Aqua of a test's people is, until a test says otherwise.
+pub const FIRST: &str = "first";
+
+/// Adds `FIRST` to the crew, who thinks with a model that OpenAI's reagent asks,
+/// unless they are there, and has them be the Aqua of these rows if nobody is.
+pub fn has_first(rows: &AthanorTx<'_, '_>) -> Result<(), Refusal> {
+    let args = crate::ops::CrewSetArgs {
+        avatar: None,
+        brain: Some(crate::ops::crew::Brain::Model(crate::ops::crew::Model {
+            model: "m-0".to_owned(),
+            reagent: "r:local.openai".to_owned(),
+        })),
+        in_use: None,
+        name: FIRST.to_owned(),
+        release: None,
+        retired: None,
+        seen: 0,
+        text: None,
+        title: Some("First".to_owned()),
+        tools: None,
+    };
+    crate::Crew::set(rows, &args, None, |_| Ok(None))?;
+    if crate::Crew::is_aqua(rows)?.is_none() {
+        let args = crate::ops::CrewMakeAquaArgs {
+            name: FIRST.to_owned(),
+            was: None,
+        };
+        crate::Crew::make_aqua(rows, &args)?;
+    }
+    Ok(())
+}
+
+/// Has the person's Aqua be nobody of their crew.
+pub fn aqua_is_nobody(rows: &AthanorTx<'_, '_>) -> Result<(), Refusal> {
+    rows.run(DROP_ROLE, ())?;
+    Ok(())
+}
+
 /// Has `name` of the crew be at a revision that is there, and of which no row
 /// can be read.
 pub fn crew_is_garbled(rows: &AthanorTx<'_, '_>, name: &str) -> Result<(), Refusal> {
@@ -361,6 +417,7 @@ pub fn crew_is_garbled(rows: &AthanorTx<'_, '_>, name: &str) -> Result<(), Refus
     let row = [
         ("name", arca::Value::Text(name)),
         garbled,
+        ("title", arca::Value::Null),
         ("text", arca::Value::Text("")),
         ("tools", arca::Value::Null),
         ("brain", arca::Value::Null),
@@ -533,6 +590,8 @@ impl ScriptedThreads {
             author,
             body,
             id,
+            by: None,
+            waits: None,
             pointing,
         }));
         (id, Seq(events.len() as u64))

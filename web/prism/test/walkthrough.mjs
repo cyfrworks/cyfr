@@ -8,7 +8,7 @@
 // phone's width; it is moved by keys, kept with its person, gone while a card
 // of CYFR's own is asked, and drawn without motion for whoever asked for less.
 // Every way through is walked: whoever runs the CYFR, somebody who was invited and
-// has no key, and somebody with a key that is shared with them and goes elsewhere. Who is
+// has no key, and somebody with a key that is shared with them and goes to a service. Who is
 // done with it starts it again where a page's help is, and is shown nothing before it is read
 // how their Aqua stands, on a home that answers late too. Done in one window, it is
 // gone in another, and no step is kept over that.
@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { stubHome } from "../kernel/test/stub-home.ts";
-import { browser, click, proof, says } from "./browser.mjs";
+import { browser, click, proof, says, until } from "./browser.mjs";
 import { APP, CARD, person } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
@@ -36,7 +36,7 @@ const THREADS = ["Today and your threads", [".thread-rows", ".drawer"]];
 const CANVAS = ["Every thread has a canvas", [".board", ".tabs", ".canvas-way"]];
 const PAGES = ["Entries, Automation, Files", [".rail"]];
 const SECURITY = ["Security", [".secures", ".settings-sections-toggle"]];
-const LENT = "It has no key for api.openai.com, the address of its model. “Studio’s model”, which @bob shares with you, is for models.studio.test. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
+const SHARED = "@bob shares a key for OpenAI with you. Use it, and your Aqua can reply.";
 /**
  * The ways through, by whom the stub home has there: the steps each is shown, what the first says and what the last says, on which page the walk
  * ends, and what is kept of each step that a press came to, by its place among all the steps there are. Neither has said anything yet, so the thread has
@@ -62,12 +62,22 @@ const WAYS = [
     kept: [1, 3, 7],
   },
   {
-    // They are told what today's thread tells them, at the first step and where it is mended, and to ask nobody.
-    name: "lent",
-    home: { bare: true, unused: true, lent: true, guest: true },
-    first: LENT,
+    // They are told what today's thread tells them, at the first step and where the one press for it stands, and to ask nobody.
+    name: "shared",
+    home: { bare: true, unused: true, shared: true, guest: true },
+    first: SHARED,
     steps: [FIRST, THREADS, PAGES, SECURITY, ["Set up your Aqua", ["#aqua-connect"]]],
-    last: LENT,
+    last: SHARED,
+    ends: "settings",
+    kept: [1, 3, 5, 6],
+  },
+  {
+    // A program is ready and nobody is their Aqua: adding the first of the crew is what is left, and the last step rings where that is done.
+    name: "ready",
+    home: { bare: true, unused: true, programs: [{ program: "claude-code", command: "cyfr-claude-code claude", is: "available", version: "2.1.358", account: { is: "signed_in", plan: "Max" } }] },
+    first: "Your assistant. You write to it here once it is set up. The last step shows you where.",
+    steps: [FIRST, THREADS, PAGES, SECURITY, ["Set up your Aqua", ["#aqua-crew"]]],
+    last: "Add your first crew member here. The first one is your Aqua.",
     ends: "settings",
     kept: [1, 3, 5, 6],
   },
@@ -181,7 +191,7 @@ await proof(async (keep) => {
       assert.equal(is.keyboard, "nowhere", "it took no keyboard");
       assert.equal(is.firstKey, "Skip", "whoever moves by the keyboard meets the step first");
       assert.equal(is.said, `${is.title}. ${is.words}`, "what it says is said by a status");
-      if (way.name === "lent") assert.equal(await page.call(APP, () => document.querySelector(".its-aqua p:nth-of-type(2)").textContent), `${LENT} Then write below.`, "as the page under it says it");
+      if (way.name === "shared") assert.equal(await page.call(APP, () => document.querySelector(".its-aqua p:nth-of-type(2)").textContent), SHARED, "as the page under it says it");
       assert.deepEqual(writes(), [], "nothing is kept of a step that nobody pressed");
       step(`${way.name}, ${size}: whoever is new is offered it beside the message box, and it takes no keyboard`);
       await shoot("1");
@@ -254,7 +264,7 @@ await proof(async (keep) => {
         // Started again on a home that answers late: nothing is said of them before it is read how their Aqua stands, and the key that was pressed is busy until then.
         await page.call(APP, () => document.querySelector(".thread-head .help summary").click());
         await page.waitFor(APP, "Show me around", () => [...document.querySelectorAll(".help button")].some((made) => made.textContent === "Show me around" && made.checkVisibility()));
-        home.late = 500;
+        home.late = 800;
         await page.call(APP, () => {
           // Every sentence that a box was drawn with, from the press on.
           globalThis.drawn = [];
@@ -270,11 +280,17 @@ await proof(async (keep) => {
         await page.waitFor(APP, "the key busy", () => document.querySelector(".help button[aria-busy=true]") !== null);
         is = await at();
         assert.deepEqual([is.hidden, is.busy, is.help], [true, ["Show me around"], true]);
+        // After a second it is said why, where the step will stand: with no key, and the keyboard where it was.
+        await page.waitFor(APP, "why it waits", () => !document.querySelector(".walkthrough-drawn").hidden && document.querySelector(".walkthrough-box p").textContent === "Checking how your Aqua is set up…");
+        is = await at();
+        assert.deepEqual([is.title, is.said, is.busy, is.keyboard, await page.call(APP, () => document.querySelector(".walkthrough-box footer").hidden)], ["Show me around", "Show me around. Checking how your Aqua is set up…", ["Show me around"], "elsewhere", true]);
+        assert.ok(is.frame && within(is.frame, is.view) && Math.round(is.view.bottom - is.frame.bottom) === 16, "at the foot of the screen");
+        await shoot("waits");
         is = await comes(`1 of ${of}`, FIRST[1]);
         home.late = 0;
         assert.deepEqual([is.words, is.keyboard, is.help, is.busy], [way.first, "Next", false, []]);
-        assert.deepEqual(await page.call(APP, () => globalThis.drawn), [way.first], "no other sentence was drawn meanwhile");
-        step("on a home that answers late, the key that starts it again is busy until it is read whom the steps are said to, and nothing else is said first");
+        assert.deepEqual(await page.call(APP, () => globalThis.drawn), ["Checking how your Aqua is set up…", way.first], "nothing was said of its reader before it was read");
+        step("on a home that answers late, the key that starts it again is busy until it is read whom the steps are said to: after a second it is said why, and nothing of its reader before that is known");
       }
       await page.close();
       await home.close();
@@ -297,7 +313,11 @@ await proof(async (keep) => {
     await page.call(APP, () => document.querySelector(".help summary").click());
     await page.waitFor(APP, "Show me around", () => [...document.querySelectorAll(".help button")].some((made) => made.textContent === "Show me around" && made.checkVisibility()));
     await page.call(APP, click, ".help button", "Show me around");
-    const shown = (count) => page.waitFor(APP, `the step ${count}`, (count) => document.querySelector(".walkthrough-count")?.textContent === count && document.querySelector(".walkthrough-ring").hasAttribute("data-placed"), count);
+    /** The step `count`, once its ring is round what it points at. */
+    const shown = (count, targets) => until(`the step ${count}`, async () => {
+      const is = await page.call(APP, stands, targets);
+      return is.count === count && is.target && is.ring && within(is.target, is.ring, 4) && is;
+    });
     const shoot = async (name) => {
       if (!pictures) return;
       for (const scheme of ["light", "dark"]) {
@@ -307,22 +327,18 @@ await proof(async (keep) => {
       }
     };
     // Their thread has the way to its canvas, so there is a step for that too.
-    const steps = [FIRST, THREADS, CANVAS, PAGES, SECURITY, ["Your Aqua is set up", ["#aqua-ready"]]];
-    await shown("1 of 6");
-    await sleep(300);
-    let is = await page.call(APP, stands, FIRST[1]);
+    const steps = [FIRST, THREADS, CANVAS, PAGES, SECURITY, ["Your Aqua is set up", ["#aqua-connect"]]];
+    let is = await shown("1 of 6", FIRST[1]);
     assert.deepEqual([is.title, is.words, is.page], ["This is your Aqua", "Your assistant. Write to it here: it answers, remembers and makes things for you.", "thread"]);
     await shoot("1");
     for (let nth = 1; nth < steps.length; nth++) {
       await page.call(APP, click, ".walkthrough-box button", "Next");
-      await shown(`${nth + 1} of 6`);
-      await sleep(300);
       const [title, targets] = steps[nth];
-      is = await page.call(APP, stands, targets);
-      assert.deepEqual([is.title, is.target !== null && is.ring !== null], [title, true], `step ${nth + 1}`);
+      is = await shown(`${nth + 1} of 6`, targets);
+      assert.equal(is.title, title, `step ${nth + 1}`);
       await shoot(`${nth + 1}`);
     }
-    assert.deepEqual([is.words, is.keys, is.keyboard, is.help], ["Look here if it ever doesn’t answer. Write to it in Today.", ["Back", "Done"], "Done", false]);
+    assert.deepEqual([is.words, is.keys, is.keyboard, is.help], ["It’s one of your crew. Make someone else your Aqua here, or look here if it ever doesn’t answer.", ["Back", "Done"], "Done", false]);
     // Begun anew over “done”, which their file said, and each step kept once from there.
     assert.deepEqual(home.heard.map((text) => JSON.parse(text)).filter(({ t, op }) => t === "call" && op === "file.write").map(({ args }) => JSON.parse(args.content.text).around), [0, 1, 2, 3, 5, 6]);
     step("one whose Aqua is set up is told so, and has a step for the canvas of a thread that has one");

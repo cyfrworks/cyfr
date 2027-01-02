@@ -610,6 +610,26 @@ pub mod thread {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct By {
+        pub as_aqua: bool,
+        pub name: String,
+        pub title: String,
+    }
+    ::prima::object_only!(By);
+    impl ::std::fmt::Debug for By {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("By")
+        }
+    }
+    impl ::prima::op::Bounded for By {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("name", &self.name, 1, 64)?;
+            ::prima::op::check_text("title", &self.title, 1, 64)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Lists {
         pub change: u64,
     }
@@ -635,6 +655,12 @@ pub mod thread {
     pub struct PlacedTile {
         pub at: u64,
         pub author: Author,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub by: Option<By>,
         pub id: ::prima::TileId,
         pub tile_kind: String,
         pub title: String,
@@ -649,6 +675,9 @@ pub mod thread {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
             ::prima::op::check_within("author", &self.author)?;
+            if let Some(value) = &self.by {
+                ::prima::op::check_within("by", value)?;
+            }
             ::prima::op::check_written("id", &self.id, 40, 40)?;
             ::prima::op::check_text("tile_kind", &self.tile_kind, 1, 32)?;
             ::prima::op::check_text("title", &self.title, 1, 120)?;
@@ -667,6 +696,12 @@ pub mod thread {
         pub attachments: Option<Vec<Attached>>,
         pub author: Author,
         pub body: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub by: Option<By>,
         pub id: ::prima::MessageId,
         #[serde(
             default,
@@ -674,6 +709,12 @@ pub mod thread {
             skip_serializing_if = "Option::is_none"
         )]
         pub pointing: Option<::prima::canvas::Pointing>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub waits: Option<Unanswered>,
     }
     ::prima::object_only!(PostedMessage);
     impl ::std::fmt::Debug for PostedMessage {
@@ -697,6 +738,9 @@ pub mod thread {
             }
             ::prima::op::check_within("author", &self.author)?;
             ::prima::op::check_text("body", &self.body, 0, 32768)?;
+            if let Some(value) = &self.by {
+                ::prima::op::check_within("by", value)?;
+            }
             ::prima::op::check_written("id", &self.id, 40, 40)?;
             if let Some(value) = &self.pointing {
                 ::prima::op::check_within("pointing", value)?;
@@ -830,13 +874,13 @@ pub mod thread {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct TurnChange {
-        pub id: ::prima::TurnId,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub member: Option<String>,
+        pub by: Option<By>,
+        pub id: ::prima::TurnId,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
@@ -865,10 +909,10 @@ pub mod thread {
     }
     impl ::prima::op::Bounded for TurnChange {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_written("id", &self.id, 41, 41)?;
-            if let Some(value) = &self.member {
-                ::prima::op::check_text("member", value, 1, 64)?;
+            if let Some(value) = &self.by {
+                ::prima::op::check_within("by", value)?;
             }
+            ::prima::op::check_written("id", &self.id, 41, 41)?;
             if let Some(value) = &self.program {
                 ::prima::op::check_text("program", value, 1, 64)?;
             }
@@ -889,6 +933,10 @@ pub mod thread {
     )]
     #[serde(remote = "Self")]
     pub enum Unanswered {
+        #[serde(rename = "nobody")]
+        Nobody,
+        #[serde(rename = "not_begun")]
+        NotBegun,
         #[serde(rename = "key_missing")]
         KeyMissing,
         #[serde(rename = "key_elsewhere")]

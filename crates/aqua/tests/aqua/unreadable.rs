@@ -30,14 +30,18 @@ use super::assistant::{admitted, fires, fires_unheard, hears, owes, schedule, wo
 use super::pressed::{acts, controls, draws};
 use super::program::{texts, thinking, until_posted};
 use super::seed::{Place, Release};
-use super::turns::{Home, ended, home, in_a_word, me, says, turn, until_it_waits, waiting};
+use super::turns::{
+    Home, ended, has_first, home, in_a_word, me, says, turn, until_it_waits, waiting,
+};
 
 fn opens(place: &Place) -> (Home, LeaseKeeper) {
     let parts = Parts {
         catalog: canvas::ops::declare(Catalog::default()),
         ..Parts::default()
     };
-    place.opens_of(parts, aqua::DOMAIN, &Release::of("v1"))
+    let (home, lease) = place.opens_of(parts, aqua::DOMAIN, &Release::of("v1"));
+    has_first(&home);
+    (home, lease)
 }
 
 async fn closes(home: Home, lease: LeaseKeeper) {
@@ -84,7 +88,7 @@ async fn comes(home: &Home, thread: ThreadId, what: Comes) {
 
 /// What makes one of the crew not read, and what makes them read again.
 const DOES_NOT_READ: [[&str; 2]; 2] = [
-    ["brain = '{}'", "brain = NULL"],
+    ["tools = '{}'", "tools = NULL"],
     // The revision they are at is not there.
     ["revision = revision + 100", "revision = revision - 100"],
 ];
@@ -203,6 +207,7 @@ async fn one_who_does_not_read_undoes_no_answer_from_before() {
 async fn a_program_goes_on_with_its_session_after_a_turn_that_did_not_begin() {
     let (home, program, _service) = thinking(|_| None).await;
     testing::resident(&home.sanctum, me()).await;
+    sets(&home, json!({ "name": "aqua", "text": "You are brief." })).await;
     let thread = home.say("k1", "One.").await;
     let mut carried = home.carried().unwrap();
     until_posted(&mut carried, &program, 1).await;
@@ -468,7 +473,7 @@ async fn answers(home: &Home, thread: ThreadId, nth: usize) -> Option<String> {
         if let ThreadEvent::Turn(turn) = events.next().await.unwrap().data {
             turns.insert(turn.id);
             if turns.len() == nth {
-                return turn.member;
+                return turn.by.filter(|by| !by.as_aqua).map(|by| by.name);
             }
         }
     }
@@ -483,6 +488,10 @@ async fn sets(home: &Home, mut args: serde_json::Value) {
     args["seen"] = stands.as_ref().map_or(0, |it| it.revision).into();
     if let (None, Some(text)) = (args.get("text"), stands.and_then(|it| it.text)) {
         args["text"] = text.into();
+    }
+    if args["name"] != "aqua" {
+        args["title"] = args["name"].clone();
+        args["brain"] = json!({ "model": { "reagent": "r:local.openai", "model": "m-0" } });
     }
     let call = admitted::<CrewSet>(home, me(), "s", &args).await;
     let set = CrewHandlers::set(&*home.aqua, call).await;

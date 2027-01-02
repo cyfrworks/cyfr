@@ -433,7 +433,8 @@ func lettersIn(bucket *replicatest.Bucket) []string {
 	return slices.DeleteFunc(bucket.Keys(), func(key string) bool { return !strings.HasPrefix(key, "group/transfers/") })
 }
 
-// holds has the bucket refuse some of what is asked of it until free is called.
+// holds has the bucket refuse some of what is asked of it until free is called, in the place of what it refused
+// before: that is not let go first, or the nodes could go further in between.
 func holds(bucket *replicatest.Bucket, is func(method, key string, text []byte) bool) (free func()) {
 	bucket.Breaks(func(r *http.Request) int {
 		text, err := io.ReadAll(r.Body)

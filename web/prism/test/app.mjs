@@ -154,8 +154,9 @@ await proof(async (keep) => {
       await press(section, ".sections button");
       await looks(section);
       if (section !== "Your Aqua") continue;
-      // What CYFR has for one of the crew is one long line: it is scrolled in its own box.
-      await press("Change", ".row button");
+      // What CYFR has for the role is one long line: it is scrolled in its own box.
+      await page.waitFor(APP, "the role's own row", () => [...document.querySelectorAll(".row")].some((row) => row.querySelector("strong")?.textContent === "Your Aqua"));
+      await page.call(APP, () => [...document.querySelectorAll(".row")].find((row) => row.querySelector("strong")?.textContent === "Your Aqua").querySelector("button").click());
       await page.waitFor(APP, "the words CYFR comes with", () => document.querySelector(".ships pre")?.checkVisibility());
       assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".ships, .ships button")].filter((made) => made.getBoundingClientRect().right > document.querySelector(".page").getBoundingClientRect().right).map((made) => made.className)), [], `beside what its person wrote, ${held}`);
       await looks(section);

@@ -229,6 +229,8 @@ fn op() -> impl Strategy<Value = Json> {
         }),
         1 => (a("board"), a("board")).prop_map(|(node, after)| json!({ "place": { "node": node, "at": { "after": after } } })),
         3 => a("any").prop_map(|node| json!({ "remove": node })),
+        1 => set(a("any"), "[a-c]".prop_map(|name| json!({ "name": name }))),
+        1 => set(a("any"), Just(json!({ "without": ["name"] }))),
     ]
 }
 
@@ -869,21 +871,33 @@ proptest! {
     }
 
     /// Whoever is asked has every operation before them, word for word, ahead
-    /// of whatever follows from it.
+    /// of whatever follows from it, and knows by that all it comes to. So they
+    /// do of what undoes it.
     #[test]
     fn what_a_card_shows_is_the_batch(batches in batches()) {
         let mut board = begun();
-        for (_, _, ops) in batches {
-            let ops = named(&board, &json!(ops));
+        for (is_whole, _, ops) in batches {
+            // Some are good only as a whole, and more without what is not.
+            let ops = match is_whole {
+                true => named(&board, &json!(ops)),
+                false => going(&board, board.revision(), &ops),
+            };
+            if ops == json!([]) {
+                continue;
+            }
             let Some(shown) = disclosure::shown(&board, &ops) else {
                 continue;
             };
-            let ops = ops.as_array().unwrap();
-            prop_assert!(shown.len() >= ops.len());
-            for (op, line) in ops.iter().zip(&shown) {
+            for (op, line) in ops.as_array().unwrap().iter().zip(&shown) {
                 prop_assert_eq!(&disclosure::read_back(line), op, "{}", line);
             }
-            board.hand(json!(ops));
+            disclosure::is_told(&board, &ops, &shown);
+            let at = board.revision();
+            board.does(By::aqua(person(1)), at, ops).applied();
+            let undo = json!([{ "undo": at + 1 }]);
+            if let Some(shown) = disclosure::shown(&board, &undo) {
+                disclosure::is_told(&board, &undo, &shown);
+            }
         }
     }
 

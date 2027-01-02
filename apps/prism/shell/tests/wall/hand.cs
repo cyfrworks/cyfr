@@ -39,6 +39,9 @@ static class Hand {
   [DllImport("user32")] static extern bool PeekMessage(out Message message, IntPtr window, uint first, uint last, uint takes);
   [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
   [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32")] static extern bool AttachThreadInput(uint one, uint other, bool are);
+  [DllImport("user32")] static extern IntPtr SetFocus(IntPtr window);
+  [DllImport("kernel32")] static extern uint GetCurrentThreadId();
 
   /// The windows on the screen of the processes `of`, and what each is called. One
   /// that is put away is visible to Windows, and to nobody else.
@@ -71,6 +74,12 @@ static class Hand {
     return string.Format("\"{0}\" {1} {2}x{3} of \"{4}\"", Title(window), kind,
       box.right - box.left, box.bottom - box.top, Title(GetWindow(window, 4)));
   }
+
+  /// Each by its number.
+  static readonly Dictionary<string, byte> Keys = new Dictionary<string, byte> {
+    { "enter", 0x0D }, { "a", 0x41 }, { "alt", 0x12 }, { "f10", 0x79 }, { "space", 0x20 },
+    { "escape", 0x1B }, { "previous", 0x26 }, { "next", 0x28 },
+  };
 
   /// Moves there, and has the left button or the right one go down and up.
   static void Press(Point at, bool left) {
@@ -117,6 +126,16 @@ static class Hand {
       case "front":
         Console.WriteLine(Whose(GetForegroundWindow()));
         return 0;
+      case "drops":
+        // For so many milliseconds the page in front lets go of the keyboard again
+        // and again, and its window keeps it, as where a screen reader presses.
+        for (var until = Environment.TickCount + int.Parse(said[1]); Environment.TickCount < until; Thread.Sleep(20)) {
+          uint process, here = GetCurrentThreadId(), there = GetWindowThreadProcessId(GetForegroundWindow(), out process);
+          AttachThreadInput(here, there, true);
+          SetFocus(IntPtr.Zero);
+          AttachThreadInput(here, there, false);
+        }
+        return 0;
       case "taskbar":
         // The button that the taskbar has for the program's windows.
         var named = Process.GetProcessById(int.Parse(said[1])).ProcessName;
@@ -150,7 +169,7 @@ static class Hand {
       case "again":
       case "up":
         // One that is held down says so again and again, as it did at first.
-        var key = said[1] == "enter" ? (byte)0x0D : (byte)0x41;
+        var key = Keys[said[1]];
         if (said[0] != "up") keybd_event(key, 0, 0, UIntPtr.Zero);
         if (said[0] == "key" || said[0] == "up") keybd_event(key, 0, 2, UIntPtr.Zero);
         return 0;
@@ -165,7 +184,7 @@ static class Hand {
           foreach (var page in Children(engine, "--type=renderer")) Process.GetProcessById((int)page).Kill();
         return 0;
       default:
-        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key, down, again or up, and a or enter, close PID, end PID, front, taskbar PID or listens MS");
+        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key, down, again or up, and a key of Keys, close PID, end PID, front, drops MS, taskbar PID or listens MS");
         return 2;
     }
   }

@@ -142,6 +142,16 @@ const TRIES: &[Try] = &[
         "what CYFR asks by itself waits while they are elsewhere",
         asked_while_they_are_elsewhere,
     ),
+    #[cfg(not(target_os = "macos"))]
+    (
+        "what CYFR asks takes nothing from who goes elsewhere while it is made",
+        gone_while_it_is_made,
+    ),
+    #[cfg(windows)]
+    (
+        "what waits comes by a press on an application that was made behind",
+        by_a_press_from_behind,
+    ),
     (
         "what CYFR asked while the application was put away is put away as that goes",
         what_waited_outlives_it,
@@ -158,6 +168,16 @@ const TRIES: &[Try] = &[
     (
         "no window is put away by itself where the app is closed",
         nothing_put_away_once_closed,
+    ),
+    #[cfg(windows)]
+    (
+        "whoever is at the application stays there as its page lets go of the keyboard",
+        here_without_the_page,
+    ),
+    #[cfg(windows)]
+    (
+        "a menu keeps the keys for as long as it is open, and the page has them after it",
+        keys_for_the_menu,
     ),
     #[cfg(windows)]
     ("both come by a press in the taskbar", both_by_the_taskbar),
@@ -198,6 +218,9 @@ const TRIES: &[Try] = &[
 const TRY: &str = "PRISM_WALL_TRY";
 /// What a process is for that is another program to one of them.
 const ANOTHER: &str = "another program";
+/// The same, which leaves room for this one's window beside its own.
+#[cfg(not(target_os = "macos"))]
+const BESIDE: &str = "another program beside it";
 /// The first window that the engine makes since the machine was started, for which
 /// it may take far longer than for any after it. So it is made before the tries.
 const FIRST: &str = "the engine makes its first window";
@@ -211,6 +234,10 @@ pub fn main() {
     if let Ok(name) = std::env::var(TRY) {
         if name == ANOTHER {
             run(typed_into);
+        }
+        #[cfg(not(target_os = "macos"))]
+        if name == BESIDE {
+            run(typed_into_beside);
         }
         if name == FIRST {
             run(|app| open_within(app, MAIN, FIRST_COMES));
@@ -685,6 +712,51 @@ fn goes_elsewhere(app: &AppHandle, label: &str) -> Child {
     another
 }
 
+/// The application's window is open at the left of the screen, and another program's
+/// at the right, with where to press in that.
+#[cfg(not(target_os = "macos"))]
+fn side_by_side(app: &AppHandle) -> (Child, [f64; 2]) {
+    open(app, MAIN);
+    stands_aside(app, false);
+    let mut another = Command::new(std::env::current_exe().expect("this program"))
+        .env(TRY, BESIDE)
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("it starts");
+    let said = first_line(&mut another);
+    let at: Vec<f64> = (said.split(' ').map(|it| it.parse().expect("a place"))).collect();
+    (another, [at[0], at[1]])
+}
+
+#[cfg(not(target_os = "macos"))]
+fn typed_into_beside(app: &AppHandle) {
+    open(app, MAIN);
+    stands_aside(app, true);
+    let [x, y] = place_in(app, MAIN, 340.0);
+    println!("{x} {y}");
+    until("the key", || heard(app, MAIN).contains("keydown"));
+}
+
+/// Has the window stand as small as it can be, where the one in the middle covers
+/// neither side of the screen.
+#[cfg(not(target_os = "macos"))]
+fn stands_aside(app: &AppHandle, is_right: bool) {
+    there(app, move |app| {
+        let main = app.get_webview_window(MAIN).expect("it is open");
+        let screen = main
+            .current_monitor()
+            .expect("it says so")
+            .expect("it is on one");
+        let wide = screen.size().to_logical::<f64>(screen.scale_factor()).width;
+        let size = tauri::LogicalSize::new(400.0, 640.0);
+        main.set_size(size).expect("it takes it");
+        let x = if is_right { wide - 400.0 } else { 0.0 };
+        let place = tauri::LogicalPosition::new(x, 40.0);
+        main.set_position(place).expect("it goes there");
+    });
+    sleep(NEVER / 4);
+}
+
 /// What `child` says first.
 fn first_line(child: &mut Child) -> String {
     let says = child.stdout.take().expect("it says so");
@@ -697,6 +769,59 @@ fn typed_into(app: &AppHandle) {
     open(app, MAIN);
     println!("{ANOTHER}");
     hears(app, r#"["pointerdown","keydown"]"#);
+}
+
+/// It takes the engine a while to make a window, and the shell hears of nothing
+/// meanwhile. They have what was asked as they come back.
+///
+/// An X server gives the front to who has not heard each time. Windows does it now and
+/// then, and never where a try has it happen: what this holds there is the way back.
+#[cfg(not(target_os = "macos"))]
+fn gone_while_it_is_made(app: &AppHandle) {
+    let (another, [x, y]) = side_by_side(app);
+    press(app, MAIN);
+    let main = app.get_webview_window(MAIN).expect("it is open");
+    until("the keyboard at the application", || {
+        main.is_focused().unwrap_or(false)
+    });
+    windows::then(app, |turn| {
+        windows::make(turn, SYSTEM, u64::from(id()), Made).expect("it is made");
+        sleep(NEVER);
+        windows::arrange(turn);
+    });
+    sleep(NEVER / 2);
+    press_at("press", x, y);
+    sleep(NEVER * 2);
+    hand(&["key", "enter"]);
+    assert_eq!(ends(another, COMES), Some(0), "nothing was typed there");
+    hears_presses(app, SYSTEM);
+    press(app, MAIN);
+    asks_in_front(app);
+}
+
+/// They opened the application again, and Windows left the other program in front. It
+/// tells the frame alone as a window comes to the front that was to before.
+#[cfg(windows)]
+fn by_a_press_from_behind(app: &AppHandle) {
+    let (mut another, [x, y]) = side_by_side(app);
+    let main = app.get_webview_window(MAIN).expect("it is open");
+    // Now and then it lets this one come all the same, and they go once more.
+    let is_behind = (0..5).any(|_| {
+        press_at("press", x, y);
+        sleep(NEVER * 2);
+        opens_again(app);
+        sleep(NEVER * 2);
+        !main.is_focused().expect("it says how it is")
+    });
+    assert!(is_behind, "another program stays in front");
+    turn(app, |turn| made(turn, SYSTEM));
+    hears_presses(app, SYSTEM);
+    let asking = app.get_webview_window(SYSTEM).expect("it is open");
+    let is_seen = asking.is_visible().expect("it says how it is");
+    assert!(!is_seen, "it waits for its person");
+    press(app, MAIN);
+    asks_in_front(app);
+    let _ = (another.kill(), another.wait());
 }
 
 /// Whoever waits to be let in goes to another program, and the application's window
@@ -1420,6 +1545,80 @@ fn nothing_put_away_once_closed(app: &AppHandle) {
     assert!(!asking.is_minimized().expect("it says how it is"));
 }
 
+/// The page hears their next key all the same, and what is asked meanwhile is before
+/// them.
+#[cfg(windows)]
+fn here_without_the_page(app: &AppHandle) {
+    open(app, MAIN);
+    press(app, MAIN);
+    hears(app, r#"["pointerdown"]"#);
+    hand(&["drops", "1"]);
+    sleep(NEVER / 2);
+    hand(&["key", "a"]);
+    hears(app, r#"["pointerdown","keydown"]"#);
+    let drops = Command::new(HAND).args(["drops", "2000"]).spawn();
+    sleep(NEVER / 2);
+    open(app, SYSTEM);
+    let ended = ends(drops.expect("it was made"), COMES);
+    assert_eq!(ended, Some(0), "the page let go of it all the while");
+    asks_in_front(app);
+}
+
+/// How long a person looks at a menu before they press the next key.
+#[cfg(windows)]
+const READS: Duration = Duration::from_millis(400);
+
+/// By the bar, at the name, and by the menu that Windows has for the window.
+#[cfg(windows)]
+fn keys_for_the_menu(app: &AppHandle) {
+    let keys = |keys: &[&str]| {
+        for key in keys {
+            hand(&["key", key]);
+            sleep(READS);
+        }
+    };
+    open(app, MAIN);
+    press(app, MAIN);
+    hears(app, r#"["pointerdown"]"#);
+    let asks = "addEventListener('click', () => __TAURI_INTERNALS__.invoke('bridge_post').catch(() => {}))";
+    says(app, MAIN, asks);
+    let before = on_screen(id());
+    let is_over = |nth: usize| {
+        until("a line is chosen", || CHOSEN.load(Ordering::Relaxed) == nth);
+        until("the menu is gone", || since(&before).is_empty());
+        let had = heard(app, MAIN).matches("keydown").count();
+        until("the page hears the next key", || {
+            hand(&["key", "a"]);
+            heard(app, MAIN).matches("keydown").count() > had
+        });
+    };
+    for (nth, opens) in [(1, "alt"), (2, "f10")] {
+        // The last line of it is there whatever else is.
+        keys(&[opens, "next"]);
+        until("the menu of the bar", || !since(&before).is_empty());
+        // The page is given the keyboard back while it is open.
+        hand(&["drops", "1"]);
+        sleep(READS);
+        keys(&["previous", "enter"]);
+        is_over(nth);
+    }
+    press(app, MAIN);
+    until("the menu at the name", || !since(&before).is_empty());
+    sleep(READS);
+    keys(&["next", "enter"]);
+    is_over(3);
+    hand(&["down", "alt"]);
+    hand(&["key", "space"]);
+    hand(&["up", "alt"]);
+    until("the window's own menu", || !since(&before).is_empty());
+    sleep(READS);
+    assert!(!since(&before).is_empty(), "it went by itself");
+    keys(&["next", "escape"]);
+    until("the window's own menu is gone", || {
+        since(&before).is_empty()
+    });
+}
+
 /// Whether what CYFR asks was there before or came meanwhile.
 #[cfg(windows)]
 fn both_by_the_taskbar(app: &AppHandle) {
@@ -1787,6 +1986,13 @@ fn press(app: &AppHandle, label: &str) {
 }
 
 fn press_with(app: &AppHandle, label: &str, button: &str) {
+    let [x, y] = place_in(app, label, 60.0);
+    press_at(button, x, y);
+}
+
+/// Where the hand goes that presses half way down the window of `label`, and so far
+/// `within` from its left side.
+fn place_in(app: &AppHandle, label: &str, within: f64) -> [f64; 2] {
     let window = app.get_webview_window(label).expect("it is open");
     let at = window.outer_position().expect("it is somewhere");
     let size = window.outer_size().expect("it has a size");
@@ -1795,9 +2001,9 @@ fn press_with(app: &AppHandle, label: &str, button: &str) {
         true => window.scale_factor().expect("its screen has one"),
         false => 1.0,
     };
-    let x = f64::from(at.x) / by + 60.0;
+    let x = f64::from(at.x) / by + within;
     let y = (f64::from(at.y) + f64::from(size.height) / 2.0) / by;
-    press_at(button, x, y);
+    [x, y]
 }
 
 fn press_at(button: &str, x: f64, y: f64) {

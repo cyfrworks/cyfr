@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""What package.sh does with the certificate before it signs, on any machine:
-Apple's `security` is stood in for by one that says whose the certificate is at
-every turn, and fails where it is told to."""
+"""What package.sh does with the certificate before it signs, and how it asks the
+notary, on any machine: Apple's `security` is stood in for by one that says whose the
+certificate is at every turn, and fails where it is told to, and its notary by one
+that has the number 7 for whatever it is sent, and answers what it is told to."""
 
 import base64
 import os
@@ -26,6 +27,61 @@ case $1 in
   find-identity) echo "  1) $KNOWN \\"Developer ID Application: $WHO (ABCDE12345)\\"" ;;
 esac
 """
+
+
+XCRUN = """#!/bin/sh
+[ "$1" != stapler ] || { shift 3; echo "staples $*"; exit; }
+echo "asks: $2 $3" >&2
+echo "$2" >>"$ASKED"
+nth=$(grep -cx "$2" "$ASKED")
+case $2 in
+  submit) [ "$ANSWERS" != refused ] || { echo "HTTP status code: 401" >&2; exit 69; }
+    [ "$ANSWERS$nth" != hangs1 ] || exec /bin/sleep 98765
+    echo '{"id": "7", "message": "Successfully uploaded file"}' ;;
+  wait) [ "$ANSWERS$nth" != late1 ] && [ "$ANSWERS" != silent ] || { echo '{"id": "7", "message": "Timeout of 540.0 second(s) was reached"}'; exit 124; }
+    case $ANSWERS in hangs | late) ANSWERS=Accepted ;; esac
+    echo "{\\"id\\": \\"7\\", \\"status\\": \\"$ANSWERS\\"}" ;;
+  log) echo '{"issues": "what was wrong"}' ;;
+esac
+"""
+
+
+class Notary(unittest.TestCase):
+    def asks(self, answers):
+        """What the script's own `notarise` ends with, and says, in the order of both. What hangs has two seconds."""
+        script = (HERE / "package.sh").read_text()
+        begins, ends = script.index("notary() {\n"), script.index("\n}\n", script.index("notarise() {\n")) + 3
+        does = f'set -euo pipefail\nretry={HERE.parents[3]}/scripts/ci/retry.sh work=. APPLE_API_KEY_ID=id APPLE_API_ISSUER=issuer\n' + \
+            script[begins:ends].replace("RETRY_WITHIN=600", "RETRY_WITHIN=2") + 'notarise sent.zip shown/CYFR.app\necho "goes on"\n'
+        with tempfile.TemporaryDirectory() as tools:
+            # The gaps between the tries are not waited, and nothing comes over the network.
+            quiet = '#!/bin/sh\n[ "$1" = /proc/net/dev ] || exec /bin/cat "$@"\n'
+            for name, text in (("xcrun", XCRUN), ("sleep", "#!/bin/sh\n"), ("cat", quiet)):
+                pathlib.Path(tools, name).write_text(text)
+                pathlib.Path(tools, name).chmod(0o755)
+            ran = subprocess.run(["bash", "-c", does], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
+                                 env={"PATH": f"{tools}:{os.environ['PATH']}", "ASKED": f"{tools}/asked", "ANSWERS": answers, "RETRY_WITHIN": "2"})
+        return ran.returncode, ran.stdout.decode().splitlines()
+
+    def test_its_number_is_said_before_it_is_waited_for(self):
+        status, said = self.asks("Accepted")
+        self.assertEqual(status, 0, said)
+        self.assertEqual(said, ["asks: submit sent.zip", "the notary has CYFR.app: 7", "asks: wait 7",
+                                "the notary accepted CYFR.app: 7", "staples shown/CYFR.app", "goes on"])
+
+    def test_one_that_hangs_or_is_late_is_asked_again(self):
+        for answers, what in (("hangs", "submit sent.zip"), ("late", "wait 7")):
+            status, said = self.asks(answers)
+            self.assertEqual((status, said[-1], said.count(f"asks: {what}")), (0, "goes on", 2), said)
+            self.assertIn("the notary accepted CYFR.app: 7", said)
+
+    def test_one_that_is_silent_or_says_no_staples_nothing(self):
+        silent = "the notary has not answered about CYFR.app, and may still: 7"
+        for answers, says in (("silent", silent), ("In Progress", silent), ("Invalid", '{"issues": "what was wrong"}'), ("refused", "HTTP status code: 401")):
+            status, said = self.asks(answers)
+            self.assertNotEqual(status, 0, answers)
+            self.assertIn(says, said)
+            self.assertFalse([line for line in said if line.startswith(("staples", "goes on"))], answers)
 
 
 class Package(unittest.TestCase):

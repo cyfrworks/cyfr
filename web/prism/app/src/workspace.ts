@@ -391,7 +391,7 @@ export function workspace(transport: Transport): void {
       case "files":
         return files(ground, place.path, place.puts);
       case "settings":
-        return settings(ground, place.section, place.keys);
+        return settings(ground, place.section, place.keys ? "keys" : place.sets ? "crew" : undefined);
     }
   }
 

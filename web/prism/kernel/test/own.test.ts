@@ -104,7 +104,7 @@ test("the page says who acts for its person and how each stands, every page of i
       ["r:local.http always allowed: drop_table", ["Remove", "Allow for any reagent"]],
       // An answer that is the asker's alone is never offered to any other.
       ["r:local.http always allowed: Reach wttr.in over https, for GET requests", ["Remove"]],
-      ["Your Aqua always allowed: OpenAI", ["Remove"]],
+      ["Your Aqua and everyone in your crew always allowed: OpenAI", ["Remove"]],
       ["Telegram 4729, suspended by a restore", ["Let it allow cards once", "Use again"]],
       ["“Matrix” suspended by a restore, can allow a card once", ["Stop it allowing cards", "Use again"]],
       ["Slack C024, paused, can allow a card once", ["Stop it allowing cards", "Resume"]],
@@ -610,7 +610,7 @@ test("no two things of the page are called the same, and each button is of what 
       "pairing.waiting": { ok: { waiting: { devices: listed(devices.slice(0, 2)) } } },
       // One that asks to come in and one that is here are told apart as well.
       "session.list": { ok: { listed: { more: false, sessions: [], devices: listed(devices.slice(2)).map((one) => ({ ...one, state: "suspended", calls_itself: "Lap\u200btop" })) } } },
-      "system.answers": { ok: { answers: { more: false, answers: listed(names.map((name, nth) => ({ answer: `a${nth}`, line: "ask", caller: "Your Aqua", about: titled(name), may_be_for_any: false }))) } } },
+      "system.answers": { ok: { answers: { more: false, answers: listed(names.map((name, nth) => ({ answer: `a${nth}`, line: "ask", caller: "Your Aqua and everyone in your crew", about: titled(name), may_be_for_any: false }))) } } },
       "channel.list": { ok: { channels: { more: false, channels: listed(chats) } } },
       "vault.list": { ok: { entries: { more: false, entries: listed(entries) } } },
       "pairing.refuse": refusal, "pairing.remove": refusal, "system.forget": refusal, "channel.update": refusal, "system.reenable": refusal,
@@ -629,17 +629,17 @@ test("no two things of the page are called the same, and each button is of what 
       assert.deepEqual(await does(name, isIn ? ", calls itself now “Laptop”, suspended" : ", asks", isIn ? "Remove" : "Refuse"), { device: `k${nth}` });
       assert.deepEqual(await does(name, " at ", "Pause"), { channel: fixtureId("std", nth + 1), paused: true });
       assert.deepEqual(await does(name, " suspended", "Use again"), { item: fixtureId("ent", nth + 1) });
-      assert.deepEqual(await does(`Your Aqua always allowed: ${about[nth]}`, "", "Remove"), { answer: `a${nth}` });
+      assert.deepEqual(await does(`Your Aqua and everyone in your crew always allowed: ${about[nth]}`, "", "Remove"), { answer: `a${nth}` });
     }
   }
 });
 
 test("what is allowed for good is said to the last space, as the card said it", async () => {
   const about = ["Write data/a b.md", "Write data/a  b.md", "Write data/a b.md"];
-  const answers = about.map((about, nth) => ({ answer: `a${nth}`, line: "storage", caller: "Your Aqua", about, may_be_for_any: false }));
+  const answers = about.map((about, nth) => ({ answer: `a${nth}`, line: "storage", caller: "Your Aqua and everyone in your crew", about, may_be_for_any: false }));
   const { rows } = await shown({ "system.answers": { ok: { answers: { more: false, answers } } } });
   const said = rows().map((row) => row.querySelectorAll("p")[0]?.textContent).filter((words) => words?.includes("data/a"));
-  assert.deepEqual(said, ["Write data/a b.md (1 of 2)", "Write data/a  b.md", "Write data/a b.md (2 of 2)"].map((it) => `Your Aqua always allowed: ${it}`));
+  assert.deepEqual(said, ["Write data/a b.md (1 of 2)", "Write data/a  b.md", "Write data/a b.md (2 of 2)"].map((it) => `Your Aqua and everyone in your crew always allowed: ${it}`));
   // A browser folds spaces wherever its style does not keep them.
   const style = readFileSync(new URL("../src/kernel.css", import.meta.url), "utf8");
   assert.match(style, /(^|, )\.row p[^{]*\{ white-space: pre-wrap; \}/m);
