@@ -70,7 +70,7 @@ async function somebodyNew() {
   await passkey("has none", SAYS.signingIn("home.test"), "signing-in");
   await desk.sees(SAYS.where);
   await desk.picture("where-is-it");
-  await app.isNew();
+  await app.getsTheirName();
   said("their CYFR's link is pasted; the system has no passkey of theirs, and they say that they are new");
   const code = await becomes("bea");
   await app.savesCode();

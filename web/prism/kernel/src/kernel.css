@@ -72,6 +72,8 @@ h2 { margin: 0 0 8px; font-size: 1.25rem; line-height: 1.28; font-weight: var(--
 strong { font-weight: var(--weight-semibold); }
 /* What a fact is called takes two fifths of its line at the most, and wraps there: what it says is what is signed for. */
 dl { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 4px 12px; margin: 12px 0; }
+/* The page of a CYFR that waits has each on one line, and stands whole in the window by that. */
+:where([data-face="waits"]) dl { grid-template-columns: fit-content(50%) minmax(0, 1fr); }
 dd { margin: 0; }
 /* On a narrow page it stands above what it says, which has the whole line. */
 @media (max-width: 30rem) {

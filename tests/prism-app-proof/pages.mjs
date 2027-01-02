@@ -226,8 +226,6 @@ export function pages(desk) {
       await presses(SAYS.adds);
     },
     /** Says, where the system has no passkey of theirs, that they have none yet. */
-    isNew: () => presses("I’m new here"),
-    /** The same on the first page. */
     getsTheirName: () => presses("Get your @name"),
     /** Chooses `name`, which the page says is free, and accepts the terms. */
     async isCalled(name) {

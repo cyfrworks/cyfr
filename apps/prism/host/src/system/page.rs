@@ -16,7 +16,6 @@ use serde::Serialize;
 use super::card::{AnsweredOn, Verdict};
 use super::form;
 use crate::outside::Wall;
-use crate::signin::Failure;
 use crate::sync::State;
 use crate::system::port::{AccountFace, Why};
 use crate::wire::{Fields, Text, Unfit, case, is_nothing, text};
@@ -246,14 +245,16 @@ pub struct Going {
 }
 
 impl Going {
-    /// Whether their passkey is of no account that there is.
-    fn is_of_nobody(&self) -> bool {
-        let passkey = match &self.note {
-            Some(Note::Waits { passkey, .. }) => passkey.as_ref(),
-            _ => None,
+    /// Whether the home waits for its person, and nothing is under way for that.
+    fn waits_for_them(&self) -> bool {
+        use Passkey::{Opened, Pressed, Signed};
+        let Some(Note::Waits { passkey, .. }) = &self.note else {
+            return false;
         };
-        let none = Failure::NoSuchAccount.name();
-        passkey.is_some_and(|it| matches!(it, Passkey::Failed { why } if *why == none))
+        !matches!(
+            passkey,
+            Some(Pressed { .. } | Opened { .. } | Signed { .. })
+        )
     }
 }
 
@@ -968,7 +969,11 @@ impl Submit {
                     computer: computer.is_some(),
                     elsewhere: *elsewhere,
                     makes: *elsewhere
-                        || *first && *passkey && adding.as_deref().is_some_and(Going::is_of_nobody),
+                        || *first
+                            && *passkey
+                            && confirms.is_none()
+                            && computer.is_none()
+                            && adding.as_deref().is_some_and(Going::waits_for_them),
                     going: adding.as_deref(),
                 };
                 Ok(Self::Homes(homes_act(act, homes, &offers)?))
@@ -1044,7 +1049,7 @@ struct Offers<'a> {
     /// They say where their passkey is.
     elsewhere: bool,
     /// Whoever is not known here may have an account made: they say where their passkey
-    /// is, or the one that they used is of none.
+    /// is, or a home waits for one, whatever came of any so far.
     makes: bool,
     /// The home that it goes to, which no row has before it is kept.
     going: Option<&'a Going>,
