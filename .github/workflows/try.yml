@@ -29,6 +29,7 @@ jobs:
         with: { node-version: 26, package-manager-cache: false }
       - run: |
           npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
+          set +e; set +o pipefail
           apps/prism/package/tauri.sh build --no-bundle -- --locked 2>&1 | tee out | grep -E '^(error|warning: unused)' -A9 | sed 's/^/== b: /' | head -80; tail -3 out; ls -la apps/prism/target/release/prism.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with: { name: "traced-${{ matrix.architecture }}", path: apps/prism/target/release/prism.exe, if-no-files-found: error, retention-days: 1 }
