@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -33,7 +32,7 @@ const askedChild = "CYFR_TEST_ASKED_CHILD"
 func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
 	const text, question = "What it changes.\nAnd what it keeps.\n", "Update your CYFR? (yes/no)"
 	if os.Getenv(askedChild) != "" {
-		if !personAtTerminal() {
+		if !personAt(os.Stdout) {
 			t.Fatal("no person at the terminal")
 		}
 		at, done := askedAt(os.Stdout, true)
@@ -106,29 +105,39 @@ func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
 // unseenChild has this test binary say whether it would ask, or ask for a domain.
 const unseenChild = "CYFR_TEST_UNSEEN_CHILD"
 
-// Nobody is asked what they would not see: with the output elsewhere, a process
-// that has no terminal of its own asks nothing, though one is its input.
+// Nobody is asked what they would not see, and everybody what they do: each
+// question goes by the stream it is written to, or by a terminal of the process's
+// own where that leads elsewhere.
 func TestNothingIsAskedWhereNobodySeesIt(t *testing.T) {
 	if to := os.Getenv(unseenChild); to != "" {
-		_ = os.WriteFile(to, []byte(strconv.FormatBool(personAtTerminal())), 0o600)
+		_ = os.WriteFile(to, fmt.Append(nil, personAt(os.Stdout), personAt(os.Stderr)), 0o600)
 		return
 	}
-	for own, asks := range map[bool]string{true: "true", false: "false"} {
+	for _, c := range []struct {
+		own, out, err bool // whether the process has a terminal of its own, and whether each stream is at one
+		asks          string
+	}{
+		{true, false, false, "true true"},
+		{false, false, false, "false false"},
+		{false, true, false, "true false"},
+		{false, false, true, "false true"},
+	} {
 		_, pts := openTerminal(t)
 		to := filepath.Join(t.TempDir(), "asks")
 		log, err := os.Create(to + ".log")
 		if err != nil {
 			t.Fatal(err)
 		}
+		at := map[bool]*os.File{true: pts, false: log}
 		command := exec.Command(os.Args[0], "-test.run=^TestNothingIsAskedWhereNobodySeesIt$")
 		command.Env = append(os.Environ(), unseenChild+"="+to, "CYFR_NO_INTERACTIVE=")
-		command.Stdin, command.Stdout, command.Stderr = pts, log, log
-		command.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: own}
+		command.Stdin, command.Stdout, command.Stderr = pts, at[c.out], at[c.err]
+		command.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: c.own}
 		if err := errors.Join(command.Run(), log.Close()); err != nil {
 			t.Fatal(err)
 		}
-		if got := read(t, to); got != asks {
-			t.Errorf("with a terminal of its own %v, it asks: %s", own, got)
+		if got := read(t, to); got != c.asks {
+			t.Errorf("%+v: it asks there %s", c, got)
 		}
 	}
 }

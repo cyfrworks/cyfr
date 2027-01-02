@@ -568,7 +568,7 @@ const replacesAll = "It replaces everything in this CYFR: what was made since th
 // nothing: the lock is not held meanwhile, and the restore goes on only over the CYFR
 // the person was told of.
 func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) ([]folderFile, error) {
-	if !personAtTerminal() {
+	if !personAt(out) {
 		return nil, nil
 	}
 	e, err := openEngine(".")

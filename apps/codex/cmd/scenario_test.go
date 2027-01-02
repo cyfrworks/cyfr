@@ -996,14 +996,14 @@ func askWith(t *testing.T, terminal bool, answer io.Reader) {
 // atTerminal has a person at the terminal that cyfr runs on, or none.
 func atTerminal(person bool) {
 	personAtTerminal = func() bool { return person }
-	drawsAtTerminal = personAtTerminal
+	drawsAtTerminal, ownTerminal = personAtTerminal, personAtTerminal
 }
 
 // keepTerminal puts the terminal and its input back as they are once t ends.
 func keepTerminal(t *testing.T) {
 	t.Helper()
-	person, draws, input := personAtTerminal, drawsAtTerminal, askInput
-	t.Cleanup(func() { personAtTerminal, drawsAtTerminal, askInput = person, draws, input })
+	person, draws, own, input := personAtTerminal, drawsAtTerminal, ownTerminal, askInput
+	t.Cleanup(func() { personAtTerminal, drawsAtTerminal, ownTerminal, askInput = person, draws, own, input })
 }
 
 // treeOf is every path under dir with its bytes, mode and owner, so a test

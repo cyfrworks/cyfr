@@ -444,11 +444,11 @@ func (p *uninstallPlan) carryOut(ctx context.Context, out io.Writer, yes bool) e
 			return err
 		}
 	}
-	at, done := askedAt(out, !yes && personAtTerminal())
+	at, done := askedAt(out, !yes && personAt(out))
 	defer done()
 	p.show(at)
 	if !yes {
-		if !personAtTerminal() {
+		if !personAt(out) {
 			return errors.New("Nothing was removed: there is no terminal to ask at. Run it again at a terminal, or with --yes to uninstall without asking")
 		}
 		a, err := ask(ctx, bufio.NewReader(askInput), at, "Uninstall CYFR? (yes/no)", "no")

@@ -527,7 +527,7 @@ func prepareMachine(ctx context.Context, again continuation, out, errOut io.Writ
 	if loginIsMissing(ctx) {
 		return true, fmt.Errorf("%s. Then run `%s` again", loginAgain, commandSaid(again.said))
 	}
-	if !personAtTerminal() {
+	if !personAt(out) {
 		return false, dockerNeeded(ctx, again.typed())
 	}
 	if system := machine.system(); system == "darwin" || system == "windows" {

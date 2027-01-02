@@ -173,7 +173,7 @@ func (r *restorer) saysNoHolder(said string) bool {
 // acceptUnread has a person at a terminal, or --force, take it on themselves
 // that no other server has the home whose database is damaged as damage says.
 func (r *restorer) acceptUnread(damage string) error {
-	at, done := askedAt(r.errOut, !r.force && personAtTerminal())
+	at, done := askedAt(r.errOut, !r.force && personAt(r.errOut))
 	defer done()
 	fmt.Fprintf(at, `CYFR's database, %s, is damaged (cyfrd: %s), so cyfr cannot see whether another server still uses it.
 CYFR is stopped, and nothing else on this computer uses the database. If a server on another computer shares this folder, stop it first: it would write over what is restored.
@@ -183,7 +183,7 @@ The damaged files are not deleted. They are moved to %s.
 		fmt.Fprintln(at, "Continuing, because you gave --force.")
 		return nil
 	}
-	if !personAtTerminal() {
+	if !personAt(r.errOut) {
 		return errors.New("cyfr cannot tell whether another server uses the damaged database, and there is no terminal to ask at. If none does, run it again with --force")
 	}
 	typed, err := ask(r.ctx, bufio.NewReader(askInput), at, "Restore over it? Say yes only if no other computer uses this folder. (yes/no)", "no")

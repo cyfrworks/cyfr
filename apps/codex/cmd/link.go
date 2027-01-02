@@ -131,7 +131,7 @@ func runLinkSwitch(ctx context.Context, value string, yes bool, again string, ou
 	if err != nil {
 		return err
 	}
-	if !yes && !personAtTerminal() {
+	if !yes && !personAt(out) {
 		e, err := openEngine(".")
 		if err != nil {
 			return engineFailure(err)
@@ -662,7 +662,7 @@ func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io
 		shown = edit.shown(words.Private)
 		return head, nil
 	}
-	if !yes && !personAtTerminal() {
+	if !yes && !personAt(out) {
 		e, err := openEngine(".")
 		if err != nil {
 			return engineFailure(err)

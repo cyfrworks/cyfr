@@ -74,7 +74,7 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		return fmt.Errorf("%w, so nothing was done. Once `docker ps` answers, run `cyfr setup-link` again", err)
 	}
 	if running && !yes {
-		if !personAtTerminal() {
+		if !personAt(out) {
 			return errors.New("To make the link, CYFR is stopped for a few seconds, and there is no terminal to ask at. Nothing was done. Run it again at a terminal, or with --yes")
 		}
 		warn := func(at io.Writer) {

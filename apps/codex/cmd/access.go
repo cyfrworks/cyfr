@@ -847,7 +847,7 @@ At a terminal, cyfr access shows how your CYFR is reached and asks what the firs
 		if err := cobra.NoArgs(cmd, args); err != nil {
 			return err
 		}
-		if resume, _ := cmd.Flags().GetBool("resume"); !resume && !personAtTerminal() {
+		if resume, _ := cmd.Flags().GetBool("resume"); !resume && !personAt(cmd.OutOrStdout()) {
 			return errors.New("say what to do: cyfr access browser none, tailnet, domain or proxy chooses the browser address; cyfr access link on, off, show, rotate, relay or expect is for the private link; and cyfr access status shows how CYFR is reached")
 		}
 		return nil
@@ -959,7 +959,7 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 		if taken := takenPorts(ctx); taken != "" {
 			http, https := domainPorts()
 			taken += " used by another program on this machine, and to serve a domain itself CYFR needs ports " + http + " and " + https + "."
-			if !yes && personAtTerminal() && access.PublicDomain(o.domain) {
+			if !yes && personAt(out) && access.PublicDomain(o.domain) {
 				return offerProxy(ctx, in, out, taken, o)
 			}
 			fmt.Fprintln(out, taken)
@@ -974,7 +974,7 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	if err != nil {
 		return err
 	}
-	if !yes && !personAtTerminal() {
+	if !yes && !personAt(out) {
 		return showUnconfirmed(ctx, target, o, out)
 	}
 	choice := joinChoice{optionsGiven: o.hostname != "" || o.keyFile != "", onAuthURL: openJoinLink(o.noOpen, out)}
@@ -988,7 +988,7 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 				return accessChange{}, err
 			}
 		}
-		if target.Link = defaultLink(); target.Link == access.LinkOn {
+		if target.Link = defaultLink(out); target.Link == access.LinkOn {
 			if err := linkable(o.again); err != nil {
 				return accessChange{}, err
 			}
@@ -1367,7 +1367,7 @@ func runAccessAsk(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	was, err := e.Head()
-	if err == nil && chosen == appOnly && !was.Link() && defaultLink() == "" && (was.Browser == access.BrowserNone || neverBooted()) {
+	if err == nil && chosen == appOnly && !was.Link() && defaultLink(out) == "" && (was.Browser == access.BrowserNone || neverBooted()) {
 		// Where an address goes, the preview's list says it.
 		fmt.Fprintln(out, access.LinkStaysOff)
 	}

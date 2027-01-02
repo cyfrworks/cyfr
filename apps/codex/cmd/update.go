@@ -369,8 +369,8 @@ func (u *updater) changes() bool {
 // (refuseUnasked), read through and shown nowhere: nil where it asks nothing,
 // or a person is there. Without --yes a plan that cannot be made refuses too;
 // with it, the update says that itself.
-func unasked(ctx context.Context, o updateOptions, v string) error {
-	if personAtTerminal() || !release.IsVersion(v) {
+func unasked(ctx context.Context, out io.Writer, o updateOptions, v string) error {
+	if personAt(out) || !release.IsVersion(v) {
 		return nil
 	}
 	if holds, err := enterCYFR(); err != nil || !holds {
@@ -417,7 +417,7 @@ func goesOn(ctx context.Context, out io.Writer, target string, emptied bool) err
 // person's own file.
 func (u *updater) refuseUnasked(yes bool, edits string) error {
 	switch {
-	case personAtTerminal() || yes && edits == "":
+	case personAt(u.out) || yes && edits == "":
 		return nil
 	case edits != "":
 		is, it := "is not the one", "it"
@@ -452,7 +452,7 @@ func (u *updater) neverStarted() error {
 // stand.
 func (u *updater) startOnRelease(yes bool) error {
 	on, off := u.devicesTurn()
-	if on || !yes && !personAtTerminal() {
+	if on || !yes && !personAt(u.out) {
 		if done, err := u.offer(yes); done || err != nil {
 			return err
 		}
@@ -858,7 +858,7 @@ func (u *updater) offer(yes bool) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	at, done := askedAt(u.out, personAtTerminal() && !(yes && edits == ""))
+	at, done := askedAt(u.out, personAt(u.out) && !(yes && edits == ""))
 	defer done()
 	fmt.Fprint(at, text)
 	question := "Update your CYFR? (yes/no)"

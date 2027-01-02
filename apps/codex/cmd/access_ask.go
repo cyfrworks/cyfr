@@ -56,9 +56,9 @@ const waysAsked = `How do you want to open CYFR in a browser on your other devic
 // working directory, by the question or by `cyfr access browser`: on, where it has
 // never started, somebody is at a terminal and nobody has decided the link yet; ""
 // for any other, which keeps it as it is.
-func defaultLink() string {
+func defaultLink(out io.Writer) string {
 	values, err := access.ReadEnvValues(".env")
-	if err != nil || !personAtTerminal() || !neverBooted() || !access.LinkUndecided(values) {
+	if err != nil || !personAt(out) || !neverBooted() || !access.LinkUndecided(values) {
 		return ""
 	}
 	return access.LinkOn
@@ -129,7 +129,7 @@ func makeWay(ctx context.Context, in *bufio.Reader, out io.Writer, chosen int, w
 // again, but for Tailscale left out while it waited (errTailscaleLeftOut): CYFR then
 // starts as with no browser.
 func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
-	if !personAtTerminal() || !neverBooted() || !access.HasComposeFile(".") {
+	if !personAt(out) || !neverBooted() || !access.HasComposeFile(".") {
 		return nil
 	}
 	e, err := openEngine(".")
@@ -143,7 +143,7 @@ func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
 	}
 	in := bufio.NewReader(askInput)
 	take := func(chosen int) error {
-		if chosen != appOnly || defaultLink() != "" {
+		if chosen != appOnly || defaultLink(out) != "" {
 			return makeWay(ctx, in, out, chosen, was, accessOptions{pull: pull, again: "cyfr up", first: &was})
 		}
 		// Nothing is left to change, unless another terminal chose meanwhile.
