@@ -1574,7 +1574,7 @@ test("This CYFR says to everybody in it whose computer it is on, and names nobod
   for (const administrator of [true, false]) {
     const { ground: on } = await ground({ "athanor.get": { athanor: { administrator, bytes: 1, state: "live", person: ME, name_read: true, athanor: fixtureId("ath", 1) } } });
     const made = await shown(settings(on, "home"));
-    assert.match(made.textContent, /Whoever runs the computer this CYFR is on could read what you keep here\./);
+    assert.match(made.textContent, /Anyone who runs the computer this CYFR is on could read what you keep here\./);
   }
 });
 
