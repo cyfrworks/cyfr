@@ -28,7 +28,7 @@ use prima::link::PlainLink;
 use prima::net::is_this_computer;
 use prima::op::{IdempotencyKey, Lane, Replay};
 use prima::refusal::{CARD_REFUSED, STILL_AT_WORK};
-use prima::{CardId, Class, EntryId, GateRejection, PersonId, SessionId, ThreadRef, b64};
+use prima::{CardId, Class, GateRejection, PersonId, SessionId, ThreadRef, b64};
 use semver::Version;
 use zeroize::Zeroizing;
 
@@ -1971,11 +1971,11 @@ impl Homes {
 
     // ----- CYFR's own forms.
 
-    fn form_page(&self, form: Form, entry: Option<EntryId>, done: Option<Done>) -> Page {
+    fn form_page(&self, form: Form, of: Option<form::Of>, done: Option<Done>) -> Page {
         Page::Form(Box::new(form::Shown {
             form,
             accounts: self.sign_in.accounts(),
-            entry,
+            of,
             done,
         }))
     }
@@ -3005,8 +3005,8 @@ impl Homes {
                 self.surfaced(shown, now, acts);
                 self.reply(asker, &Reply::Shown, acts);
             }
-            HostAct::Form(form, entry) => {
-                let page = self.form_page(form, entry, None);
+            HostAct::Form(form, of) => {
+                let page = self.form_page(form, of, None);
                 let open = Open {
                     follows: form.follows(),
                     ..Open::of(home, Some(asker), form)

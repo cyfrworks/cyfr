@@ -184,6 +184,9 @@ details.more summary::-webkit-details-marker { display: none; }
 details.more summary::before { content: ""; width: 6px; height: 6px; border-right: 1.8px solid currentColor; border-bottom: 1.8px solid currentColor; transform: rotate(-45deg); }
 details.more[open] summary::before { transform: rotate(45deg); }
 details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
+/* All else of a form that asks for one thing, folded under its one quiet key. */
+form > details.more { margin-block: 4px 12px; }
+form > details.more[open] > summary { margin-block-end: 12px; }
 /* What went wrong, in one shape wherever it is said. */
 .trouble { padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); }
 .trouble .head { display: flex; align-items: center; gap: 10px; }

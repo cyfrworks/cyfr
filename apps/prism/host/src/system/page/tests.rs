@@ -164,7 +164,7 @@ fn a_form_and_what_is_at_work_send_nothing() {
     let form = Page::Form(Box::new(form::Shown {
         form: form::Form::Secret,
         accounts: "account.example".into(),
-        entry: None,
+        of: None,
         done: None,
     }));
     for (page, name) in [(form, "form"), (Page::Works { later: false }, "works")] {
