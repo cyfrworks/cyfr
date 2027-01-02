@@ -10,6 +10,9 @@ restarting, is the one exception to the listing, and it is read from the call.
 A stalled client sends its signed messages whole but for the last's body, and
 reads nothing.
 
+A brain's driver is read by the events of its wire: a line that is none, or
+has a member too few or too many, fails the suite.
+
 The session client signs every session message as the wire's vectors do,
 writes an absent optional member as absent, and its MCP client, against a
 service stood in for here, initializes once, opens the session again and
@@ -35,6 +38,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import driver  # noqa: E402
 import e2e  # noqa: E402
 import egress  # noqa: E402
 import harness  # noqa: E402
@@ -653,6 +657,39 @@ class Sessions(unittest.TestCase):
                  if '"hog"' in line]
         self.assertEqual(len(calls), 1)
         self.assertIsNone(self.c.mcp(OWNER, "probe").session)
+
+
+class DriverLines(unittest.TestCase):
+    """A driver whose session writes `lines`, one answer each."""
+
+    class Client:
+        def __init__(self, lines):
+            self.left = list(lines)
+
+        def open(self, *_args, **_options):
+            return 200, {"resumed": False, "session": "ses_1"}
+
+        def lines_until(self, _owner, _session, _found, after, timeout_s):
+            return [self.left.pop(0)], after + 1, True
+
+    def reading(self, *events):
+        client = self.Client(json.dumps(event) for event in events)
+        return driver.Driver(client, harness.owner_of("lines"), "mcp_lines", "brain", "lines")
+
+    def test_events_are_read_up_to_the_one_asked_for(self):
+        pinned = driver.VECTORS["events"]
+        hello, gone, accepted = (pinned[t]["example"] for t in ("hello", "gone", "accepted"))
+        read = self.reading(hello, gone, accepted)
+        self.assertEqual(read.expect("hello", "the hello"), hello)
+        self.assertEqual(read.until("accepted"), [gone, accepted])
+        read = self.reading(accepted, hello, gone)
+        self.assertEqual(read.until_each("gone", "accepted"), [accepted, hello, gone])
+
+    def test_a_line_that_is_no_event_of_the_wire_fails(self):
+        hello = driver.VECTORS["events"]["hello"]["example"]
+        for line in ({"t": "nothing"}, {**hello, "more": 1}, {k: v for k, v in hello.items() if k != "boot"}):
+            with self.assertRaises(SystemExit, msg=line):
+                self.reading(line).event()
 
 
 if __name__ == "__main__":

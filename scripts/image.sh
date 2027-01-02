@@ -34,15 +34,17 @@
 # bind mount with no source.
 #
 # The hash is the SHA-256 of: for each input path in byte order (the
-# Dockerfile, .dockerignore when the tree has one, and every resolved
+# Dockerfile, the ignore file Docker reads beside it (<Dockerfile>.dockerignore,
+# else .dockerignore) when the tree has one, and every resolved
 # source) the path and a newline, then its mode, a space, its blob id and
 # a newline; then the Docker daemon's platform (os/arch) and a newline;
 # then each build argument as NAME=value and a newline, sorted by name.
-# The only argument is APT_REFRESH, which Dockerfile.locus reads: the UTC
-# date, so a local image takes the archive's fixes once a day (CI passes the
-# archive's key, which scripts/apt-key.sh reads), or 0 with --undated, as a
-# build that is given none has it.
-# .dockerignore's exclusions are not applied to the hash: a spare build is
+# The only argument is APT_REFRESH, which Dockerfile.locus alone reads and
+# is given: the UTC date, so a local image takes the archive's fixes once a
+# day (CI passes the archive's key, which scripts/apt-key.sh reads), or 0
+# with --undated, as a build that is given none has it. The home's image has
+# nothing of the archive's, so no day makes it another.
+# The ignore file's exclusions are not applied to the hash: a spare build is
 # the cheaper error than a hash that misses a file the build reads.
 #
 # The build's context is a tar written from exactly those files' blobs,
@@ -143,7 +145,10 @@ root=$(git -C "$here/.." rev-parse --show-toplevel 2>/dev/null) || root=
 platform=$(docker version -f '{{.Server.Os}}/{{.Server.Arch}}' 2>/dev/null) || platform=
 [[ $platform =~ ^[a-z0-9]+/[a-z0-9_]+$ ]] || die 69 'no Docker daemon answers (docker version)'
 
-if $dated; then apt_refresh=$(date -u +%F); else apt_refresh=0; fi
+build_args=()
+if [ "$kind" = locus ]; then
+  if $dated; then build_args=("APT_REFRESH=$(date -u +%F)"); else build_args=(APT_REFRESH=0); fi
+fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-image.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -157,7 +162,7 @@ tree=$(GIT_INDEX_FILE="$work/index" git -C "$root" write-tree)
 # Reads the Dockerfile from the tree, resolves its sources, writes the
 # inputs as `git update-index -z --index-info` lines to $5 and prints the
 # hash. Exits 65, naming the line, on a form it does not read.
-digest=$(python3 -I - "$root" "$tree" "$dockerfile" "$platform" "$work/inputs" "APT_REFRESH=$apt_refresh" <<'PY'
+digest=$(python3 -I - "$root" "$tree" "$dockerfile" "$platform" "$work/inputs" ${build_args[@]+"${build_args[@]}"} <<'PY'
 import fnmatch, hashlib, subprocess, sys
 
 root, tree, dockerfile, platform, inputs_path, *build_args = sys.argv[1:]
@@ -251,8 +256,9 @@ def resolve(line, source):
 
 
 inputs = {dockerfile}
-if ".dockerignore" in listing:
-    inputs.add(".dockerignore")
+ignore = next((name for name in (dockerfile + ".dockerignore", ".dockerignore") if name in listing), None)
+if ignore:
+    inputs.add(ignore)
 for line, content in logical:
     words = content.split()
     instruction = words[0].upper()
@@ -361,7 +367,7 @@ if docker image inspect "$tag" >/dev/null 2>&1; then
 else
   set +e
   python3 -I -c "$context_tar" "$root" "$work/inputs" |
-    docker build --platform "$platform" -f "$dockerfile" --build-arg "APT_REFRESH=$apt_refresh" \
+    docker build --platform "$platform" -f "$dockerfile" ${build_args[@]+--build-arg "${build_args[@]}"} \
       --label "works.cyfr.image-inputs=$h" --tag "$tag" - >&2
   statuses=("${PIPESTATUS[@]}")
   set -e

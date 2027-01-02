@@ -425,7 +425,7 @@ def reason(message):
 
 
 def main():
-    scratch = tempfile.mkdtemp(prefix="cyfr-license-boundary-test.")
+    scratch = tempfile.mkdtemp(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-license-boundary-test.")
     try:
         found = lb.check(checkout(scratch, {}), not_checked={}, examples={}, shows={})
         report("the small checkout passes", found == [], found)

@@ -19,7 +19,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 sound=$S/sound
 put() { mkdir -p "$(dirname "$sound/$1")" && printf '%s\n' "$2" >"$sound/$1"; }
 put seed/aqua/aqua.md Aqua.
-put seed/entries/local/r/http/1.0.0/src/Cargo.toml 'version = "1.0.0"'
+put seed/entries/local/r/http/1.0.0/src/Cargo.toml $'[package]\nversion = "1.0.0"'
 put seed/entries/local/t/plain/1.0.0/cyfr-manifest.json '{"tincture":{}}'
 put seed/entries/local/t/plain/1.0.0/index.html '<script src="./app.js?v=1"></script><a href="https://example.org/x">x</a><a href="#top">top</a>'
 put seed/entries/local/t/plain/1.0.0/app.js 'app();'
@@ -32,7 +32,9 @@ for name in test-reagents build-seed-guest check-seed-canvas; do
   put "scripts/$name.sh" "#!/usr/bin/env bash
 [ ! -e fails-$name ] || { echo \"$name says no\"; exit 1; }"
 done
+mkdir -p "$sound/scripts/lib"
 cp "$root/scripts/seed.sh" "$sound/scripts/"
+cp "$root/scripts/lib/crate.py" "$sound/scripts/lib/"
 chmod +x "$sound"/scripts/*.sh
 git -C "$sound" init -q -b main
 git -C "$sound" add -A
@@ -60,7 +62,7 @@ seed 0 'tracked: ok' true
 seed 1 'reagents: failed' touch fails-test-reagents
 seed 1 'builds: failed' touch fails-build-seed-guest
 seed 1 'canvases: failed' touch fails-check-seed-canvas
-seed 1 'its Cargo.toml says 1.0.1' says seed/entries/local/r/http/1.0.0/src/Cargo.toml 'version = "1.0.1"'
+seed 1 'its Cargo.toml says 1.0.1' says seed/entries/local/r/http/1.0.0/src/Cargo.toml $'[package]\nversion = "1.0.1"'
 seed 1 'there is no reagent' rm -r seed/entries/local/r
 seed 1 'seed/entries/local/r/http/1.0.0/src/target' mkdir seed/entries/local/r/http/1.0.0/src/target
 seed 1 'seed/aqua is no folder with a tracked file' git rm -q -r --cached seed/aqua

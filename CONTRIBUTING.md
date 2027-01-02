@@ -155,15 +155,15 @@ The programs that tests run are in `tests/wasm/`, each with the script that buil
 
 ## The host's nightly
 
-Some proofs need a machine of our own, and no workflow runs them. A timer on the verification host runs `scripts/nightly.sh` each night at about 04:00, on `main`'s head. It runs the `nightly` rows of `scripts/stages.tsv`, one after another:
+Some proofs need a machine of our own, and no workflow runs them but `update-proof`, which is a suite as well. A timer on the verification host runs `scripts/nightly.sh` each night at about 04:00, on `main`'s head. It runs the `nightly` rows of `scripts/stages.tsv`, one after another:
 
 | Row | What it does |
 |---|---|
-| `janitor` | Removes what earlier runs left, and images no checkout uses |
+| `janitor` | Removes what earlier runs left, and images no checkout uses. Started by hand, `scripts/janitor.sh` clears Docker's build cache too, what was unused for a week, of every project on that computer; `--keep-build-cache` leaves it |
 | `install-server-proof` | Installs CYFR on a fresh Ubuntu server, as a person does |
 | `handle-proof` | Proves accounts and names against the real account service's code. It needs a checkout of [cyfr.run](https://github.com/cyfrworks/cyfr.run), which `CYFR_RUN_DIR` names |
 | `publish-proof` | Has a person publish under their name at the real registry's code, signed and unsigned, and another CYFR get it. It needs the same checkout |
-| `update-proof` | Updates an older release's CYFR to this tree with `cyfr update`, and finds everything its person had |
+| `update-proof` | Updates an older CYFR to this tree with `cyfr update`, and finds everything its person had. The older one is the newest release whose database is as this tree's, or a commit of `main` where no release is (`tests/update-proof/choose.sh`) |
 
 It then reports to `host-nightly.yml`: the commit, the exit status, a line for each row and where the logs are on the host. That run is red unless every row passed. A watchdog there is red when no report came within 26 hours. Each red opens an issue, or adds to it, and the next green closes it.
 
@@ -206,7 +206,7 @@ WantedBy=timers.target
 
 ## Releasing
 
-A version is the root `Cargo.toml`'s. It changes by a pull request, as anything else does:
+A version is the root `Cargo.toml`'s. It changes by a pull request, as anything else does. One before a release is `-alpha.N`, `-beta.N` or `-rc.N`, since no other is in the same place among the versions to every system that installs the app:
 
 ```bash
 scripts/release/bump.sh <version>          # writes it there and in each lockfile that records it

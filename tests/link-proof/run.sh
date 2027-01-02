@@ -119,8 +119,10 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
+# shellcheck source=../../scripts/lib/run-names.sh
+. "$ROOT/scripts/lib/run-names.sh"
 IMAGE="${LINK_PROOF_IMAGE:-cyfr:ci}"
-LOCUS_IMAGE="${LINK_PROOF_LOCUS_IMAGE:-debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0}"
+LOCUS_IMAGE="${LINK_PROOF_LOCUS_IMAGE:-$("$ROOT/scripts/lib/image-pin.sh" Dockerfile.locus debian)}"
 # The run's compose calls read no COMPOSE_* setting of the caller's.
 for name in $(compgen -e); do
   case "$name" in COMPOSE_*) unset "$name" ;; esac
@@ -148,19 +150,7 @@ DIR_PID="" DIR_PORT="" GATEWAY="" HOUSES="" STREET="" RELAY="" SETUP_TOKEN=""
 PORTS=anew
 
 redact_text() {
-  python3 -I -c '
-import re, sys
-text = sys.stdin.buffer.read().decode("utf-8", "replace")
-text = re.sub(r"/setup#[0-9a-f]{64}", "/setup#<redacted>", text)
-text = re.sub(r"cyfr://\S+", "cyfr://<redacted>", text)
-text = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", r"\1 <redacted>", text)
-text = re.sub(r"((?:__Host-)?cyfr_session=)[^;\s\"\x27&,}]+", r"\1<redacted>", text)
-for secret in sys.argv[1:]:
-    if secret:
-        text = text.replace(secret, "<redacted>")
-lines = [line for line in text.splitlines(True) if not any(ch in line for ch in "█▀▄")]
-sys.stdout.write("".join(lines))
-' "${TOKEN:-}" "${BOB:-}" "${SETUP_TOKEN:-}"
+  REDACT_SECRETS="$(printf '%s\n' "${TOKEN:-}" "${BOB:-}" "${SETUP_TOKEN:-}")" node "$ROOT/tests/browser/redact.mjs"
 }
 
 step() { echo; echo "==> $*"; }
@@ -494,8 +484,7 @@ print(*free[:2], streets[0], streets[0][10])
 PY
 ) || fail "there is no room for the run's networks"
 GATEWAY="${PROOF_NET}.129"
-DIR_PORT="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
-PORT="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+DIR_PORT="$(run_names_free_port 0.0.0.0)"
 # Bind 0.0.0.0 so both the host helper (127.0.0.1, required by accounts.mjs)
 # and cyfrd (via the compose network gateway ${PROOF_NET}.129) reach dir.test.
 python3 -I "$ROOT/tests/registry-stand-in/standin.py" \
@@ -504,6 +493,8 @@ python3 -I "$ROOT/tests/registry-stand-in/standin.py" \
 DIR_PID=$!
 dir_ready() { [ -s "$WORK/dir.ready" ]; }
 await "the local directory stand-in to listen" 30 dir_ready
+# Another than the one that is listened on by now.
+PORT="$(run_names_free_port)"
 
 cp "$ROOT/apps/locus/keeper/seccomp/keeper.json" "$WORK/keeper.seccomp.json"
 cp "$ROOT/apps/locus/keeper/seccomp/container.json" "$WORK/container.seccomp.json"

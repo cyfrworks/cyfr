@@ -168,7 +168,7 @@ def build_canary():
         "docker", "run", "--rm", "--name", f"{PROJECT_PREFIX}cyfr-canary-build-{os.getpid()}",
         "-v", f"{os.path.join(ROOT, 'tests', 'fixtures')}:/src:ro", "-v", f"{HERE}:/here:ro", "-v", f"{out}:/out",
         "-e", "CGO_ENABLED=0", "-e", "GOCACHE=/tmp/go-cache", "-e", "GOFLAGS=-buildvcs=false",
-        "-w", "/src", "golang:1.27.2-alpine", "sh", "-c",
+        "-w", "/src", imagesuite.image_pin("Dockerfile.locus", "golang"), "sh", "-c",
         "go build -o /out/canary residue-canary.go && go build -o /out/guard-role-space /here/guard-role-space.go",
     )
     return out

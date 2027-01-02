@@ -358,7 +358,7 @@ def check(root, not_checked=None, examples=None, shows=None):
 def self_test():
     from tempfile import TemporaryDirectory
 
-    with TemporaryDirectory(prefix="cyfr-license-boundary-") as directory:
+    with TemporaryDirectory(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-license-boundary-") as directory:
         root = Path(directory) / "checkout"
         root.mkdir()
 

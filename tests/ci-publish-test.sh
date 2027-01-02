@@ -43,17 +43,17 @@ set_out="$root/scripts/ci/candidate-image.sh"
 buildkit_image=$("$root/scripts/ci/buildkit.sh") || exit 1
 registry_image=registry:3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
 tmp=${TMPDIR:-/tmp}
-scratch=$(mktemp -d "${tmp%/}/cyfr-ci-publish-test.XXXXXX") || {
+scratch=$(mktemp -d "${tmp%/}/${PROOF_RUN_PREFIX:-}cyfr-ci-publish-test.XXXXXX") || {
   echo "FAIL: cannot create a temporary directory"
   exit 1
 }
-name="cyfr-ci-publish-test-$$"
+name="${PROOF_RUN_PREFIX:-}cyfr-ci-publish-test-$$"
 export BUILDX_CONFIG="$scratch/buildx"
 registry_id=
 registry_volumes=
 builder=
 # What is set out, under the name that its proofs know it by.
-proved="cyfr-ci-publish-proved:$$"
+proved="${PROOF_RUN_PREFIX:-}cyfr-ci-publish-proved:$$"
 
 # -v: the registry image declares a volume, and a container removed
 # without it leaves that anonymous volume behind on every run.

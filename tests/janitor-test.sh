@@ -118,6 +118,15 @@ record "$d5" '' "$HEAVY_CHECK_LOCK.quarter3.holder"
 # A stale record, its group and watchdog gone, for a pid that still lives.
 record "$l2" "group=$(dead_pid) watchdog=$(dead_pid)" "$HEAVY_CHECK_LOCK.quarter4.holder"
 plant_container other-project-db
+# What somebody named after a commit, a pull request and an hour: each has the
+# form of a run's name, and its number is no process's.
+commit=$(git -C "$S/repo" rev-parse HEAD); named=("cyfr-${commit:0:10}-$d1-review" "cyfr-2026122512-$d1-backup")
+for own in "${named[@]}"; do
+  plant_container "$own"
+  touch "$DOCKER_STUB/networks/$own" "$DOCKER_STUB/volumes/$own"
+  plant_image "$own:kept" '' "$OLD"
+  mkdir -p "$S/tmp/$own" "$S/tmp/$own-install-screen.Ab12Cd"; age 8 "$S/tmp/$own" "$S/tmp/$own-install-screen.Ab12Cd"
+done
 # Rule 1: the install-screen proof's scratch directories, one of a finished
 # run and one of a live run, beside another directory named under the
 # finished run's prefix, which that run may keep, and one under no prefix.
@@ -143,14 +152,9 @@ plant_image "$t3" "${t3##*:in-}" "$OLD"
 plant_container uses-t3 "$t3"
 plant_image "$t4" "${t4##*:in-}" "$NOW"
 plant_image "$t5" 'another-label' "$OLD"
-plant_image cyfr-locus:c2c6 '' "$OLD"
-# Tags made by hand: one a container uses, one made today, and another
-# project's, beside the old unused cyfr-locus:c2c6.
-plant_image cyfr:hand-used '' "$OLD"
-plant_container uses-hand cyfr:hand-used
-plant_image cyfr:hand-young '' "$NOW"
-# Six and a half days old: inside the week by half a day.
-plant_image cyfr:hand-sixdays '' "$(date -u -d '156 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+# Tags that somebody made by hand, and another project's, all old and unused.
+by_hand=(cyfr:fable3-53288 cyfr:licences-proof cyfr:compose-proof cyfr-locus:keep-r-dev cyfr-locus:c2c6)
+for tag in "${by_hand[@]}"; do plant_image "$tag" '' "$OLD"; done
 plant_image other-project:old '' "$OLD"
 # A worktree whose tag could be read before, and no longer can.
 printf '# wt3\n' >>"$S/wt3/deny.toml"
@@ -167,7 +171,7 @@ plant_image "$tp" "${tp##*:in-}" "$OLD"
 plant_image "$tq" "${tq##*:in-}" "$OLD"
 ln -s boot.sh "$S/wt3/$proof/guest/link.sh"
 
-# Rule 7: the base-image cache. The repository pins the real sum; wt2, by
+# Rule 6: the base-image cache. The repository pins the real sum; wt2, by
 # an uncommitted edit, another; wt3's file has no readable pin; the clone,
 # which is no worktree, pins one that therefore goes.
 sum0=$(sed -n 's/^CLOUD_IMAGE_SHA256=//p' "$S/repo/$proof/base-image.sh")
@@ -190,41 +194,43 @@ echo other >"$S/cache/notasum/file"
 age 30 "$S/cache/$sum0" "$S/cache/$sum2" "$S/cache/$sum3" "$S/cache/$sum5" "$S/cache/.fetch-123" "$S/cache/notasum"
 age 0.5 "$S/cache/$sum4"
 
-# Rules 4 and 5: run, log and evidence directories.
-run_dir() { # NAME RUNNER-PID: a runner directory with its pid
-  mkdir -p "$S/tmp/$1"
-  echo "$2" >"$S/tmp/$1/runner-pid"
-}
-run_dir cyfr-t.r1 "$(dead_pid)"; mkdir -p "$S/tmp/cyfr-t.r1/p1"; echo "export CYFR_TEST_CORES='1'" >"$S/tmp/cyfr-t.r1/p1.env"
-run_dir cyfr-t.r4 "$(live_pid)"; mkdir -p "$S/tmp/cyfr-t.r4/p1"
-run_dir cyfr-t.r5 "$(dead_pid)"; mkdir -p "$S/tmp/cyfr-t.r5/p1"
-run_dir cyfr-t.r7 "$(dead_pid)"; mkdir -p "$S/tmp/cyfr-t.r7/p1"
-mkdir -p "$S/tmp/cyfr-stage.nightly.a" "$S/tmp/cyfr-stage.save.c" \
-  "$S/tmp/cyfr-evidence.install-screen-case2.d" "$S/tmp/cyfr-evidence.install-screen-case3.e"
-# Rule 5: what a check left in the folder, old and young, and the record
-# of the host's load with its previous file, which rule 8 keeps.
-mkdir -p "$S/tmp/go-build123/x"
+# Rule 4: log and evidence directories.
+mkdir -p "$S/tmp/cyfr-stage.nightly.Ab12Cd" "$S/tmp/cyfr-stage.save.3fGh4J" \
+  "$S/tmp/cyfr-evidence.install-screen.Kl56Mn" "$S/tmp/cyfr-evidence.install-screen.Op78Qr"
+# Rule 4: what a check left in the folder, old and young, beside what a
+# person keeps there and the record of the host's load.
+mkdir -p "$S/tmp/go-build1002845377/x"
 # What a Go test left with folders its owner cannot write (a pack's
 # read-only parts), which rm -rf alone cannot empty.
-mkdir -p "$S/tmp/TestPacks123/001/part/p0"; echo pack >"$S/tmp/TestPacks123/001/part/p0/f0"
-chmod 0444 "$S/tmp/TestPacks123/001/part/p0/f0"
-chmod 0555 "$S/tmp/TestPacks123/001/part/p0" "$S/tmp/TestPacks123/001/part"
-echo leak >"$S/tmp/tmp.Ab12Cd"; echo young >"$S/tmp/tmp.Ef34Gh"
+mkdir -p "$S/tmp/TestPacks3274239642/001/part/p0"; echo pack >"$S/tmp/TestPacks3274239642/001/part/p0/f0"
+chmod 0444 "$S/tmp/TestPacks3274239642/001/part/p0/f0"
+chmod 0555 "$S/tmp/TestPacks3274239642/001/part/p0" "$S/tmp/TestPacks3274239642/001/part"
+echo leak >"$S/tmp/arca-3123475-1"; echo young >"$S/tmp/cyfr-seed-3123475-1"
+# Old at its top, and written in since.
+mkdir -p "$S/tmp/cyfr-stage.handoff.Ab12Cd/logs"
+echo now >"$S/tmp/cyfr-stage.handoff.Ab12Cd/logs/today"
+# What somebody keeps there, each older than any run's.
+mkdir -p "$S/tmp/for-the-user/day" "$S/tmp/cyfr-notes-2026-12-25"
+echo theirs >"$S/tmp/for-the-user/day/picture"; echo theirs >"$S/tmp/review-1849.md"; echo theirs >"$S/tmp/tmp.Ab12Cd"
+theirs=(aqua-real audit design release reviews signin cyfr-backup-2026 cyfr-pr-2220-diff TestPlan-2026 cyfr-dump.sqlite3 cyfr-t.notes)
+for own in "${theirs[@]}"; do echo theirs >"$S/tmp/$own"; age 8 "$S/tmp/$own"; done
 echo line >"$S/tmp/heavy-check.log"; echo line >"$S/tmp/heavy-check.log.1"
 # An old entry that is a symlink to a folder outside, which is not the
 # janitor's to empty.
 mkdir -p "$S/outside"; echo theirs >"$S/outside/kept"
-ln -s "$S/outside" "$S/tmp/link"
-touch -h -d '8 days ago' "$S/tmp/link"
+ln -s "$S/outside" "$S/tmp/go-build3003409326"
+touch -h -d '8 days ago' "$S/tmp/go-build3003409326"
 age 8 "$S/outside" "$S/outside/kept"
-age 4 "$S"/tmp/cyfr-t.r1 "$S"/tmp/cyfr-t.r7
-age 1 "$S/tmp/cyfr-t.r5" "$S/tmp/cyfr-stage.save.c" "$S/tmp/cyfr-evidence.install-screen-case3.e" "$S/tmp/tmp.Ef34Gh"
-# A run directory and an install-screen scratch directory are rule 4's and
-# rule 1's, however old.
-age 8 "$S/tmp/cyfr-stage.nightly.a" "$S/tmp/cyfr-evidence.install-screen-case2.d" "$S/tmp/cyfr-t.r4" "$scratch_live" \
-  "$S/tmp/go-build123" "$S/tmp/TestPacks123" "$S/tmp/tmp.Ab12Cd" "$S/tmp/heavy-check.log" "$S/tmp/heavy-check.log.1"
+age 1 "$S/tmp/cyfr-stage.save.3fGh4J" "$S/tmp/cyfr-evidence.install-screen.Op78Qr" "$S/tmp/cyfr-seed-3123475-1"
+# An install-screen scratch directory is rule 1's, however old.
+age 8 "$S/tmp/cyfr-stage.nightly.Ab12Cd" "$S/tmp/cyfr-evidence.install-screen.Kl56Mn" "$scratch_live" \
+  "$S/tmp/go-build1002845377/x" "$S/tmp/go-build1002845377" "$S/tmp/TestPacks3274239642/001/part/p0/f0" "$S/tmp/TestPacks3274239642/001/part/p0" \
+  "$S/tmp/TestPacks3274239642/001/part" "$S/tmp/TestPacks3274239642/001" "$S/tmp/TestPacks3274239642" "$S/tmp/arca-3123475-1" \
+  "$S/tmp/cyfr-stage.handoff.Ab12Cd" "$S/tmp/for-the-user/day/picture" \
+  "$S/tmp/for-the-user/day" "$S/tmp/for-the-user" "$S/tmp/cyfr-notes-2026-12-25" "$S/tmp/review-1849.md" "$S/tmp/tmp.Ab12Cd" \
+  "$S/tmp/heavy-check.log" "$S/tmp/heavy-check.log.1"
 
-# Rule 6: uses with dead and live pids.
+# Rule 5: uses with dead and live pids.
 h6=66666666666666666666
 printf '%s\n' "$(dead_pid)" "$user" "$(dead_pid)" >"$STATE/$h6.uses"
 touch "$STATE/$h6.lock"
@@ -243,16 +249,17 @@ diff "$S/before" "$S/after" >/dev/null || fail "the dry run changed: $(diff "$S/
 if grep -E '^(rm|network rm|volume rm|image rm|image prune|builder|run) ' "$DOCKER_STUB/calls"; then fail 'the dry run called a removal'; fi
 has dry "would remove container cyfr-$seed-$d1-compose-proof-cyfr-1"
 has dry "would remove image $t0"
-has dry "would remove directory $S/tmp/cyfr-t.r1"
 has dry "would remove 2 dead uses of $h6"
 has dry "would remove image $tq"
-has dry "would remove directory $S/tmp/cyfr-evidence.install-screen-case2.d"
+has dry "would remove directory $S/tmp/cyfr-evidence.install-screen.Kl56Mn"
 has dry "would remove base-image $S/cache/$sum3"
 has dry "would remove directory $scratch_done"
-has dry "would remove image cyfr-locus:c2c6"
-has dry "would remove file $S/tmp/tmp.Ab12Cd"
+has dry "would remove file $S/tmp/arca-3123475-1"
 
 lock_inode=$(inode "$STATE/$h6.lock")
+# Old, and not to be read to its end.
+mkdir -p "$S/tmp/cyfr-stage.handoff.Cl34Os/shut"; age 8 "$S/tmp/cyfr-stage.handoff.Cl34Os/shut" "$S/tmp/cyfr-stage.handoff.Cl34Os"
+chmod 0000 "$S/tmp/cyfr-stage.handoff.Cl34Os/shut"
 begin 'rule 1: a finished run, by its record or by no record and no process, loses its objects'
 : >"$DOCKER_STUB/calls"
 janitor main || fail "the janitor exited $?"
@@ -284,6 +291,13 @@ there "$scratch_live"; has main "kept directory $scratch_live: its pid $l1 is al
 there "$S/tmp/cyfr-$seed-$d1-cyfr-browser-Ij56Kl"; lacks main cyfr-browser-Ij56Kl
 there "$S/tmp/cyfr-install-screen.Mn78Op"; lacks main cyfr-install-screen.Mn78Op
 
+begin "rules 1 and 4: what somebody named after a commit or an hour is not a run's"
+for own in "${named[@]}"; do
+  for kind in containers networks volumes; do there "$DOCKER_STUB/$kind/$own"; done
+  there "$(image_file "$own:kept")"; there "$S/tmp/$own"; there "$S/tmp/$own-install-screen.Ab12Cd"
+  lacks main "$own"
+done
+
 begin 'rule 2: an old image no worktree produces, no live use names and no container uses goes; each reason alone keeps one'
 gone "$(image_file "$t0")"; has main "removed image $t0"
 has main "kept image $base: a worktree produces it"
@@ -293,12 +307,8 @@ has main "kept image $t4: it is younger than 24 hours"
 for t in "$base" "$t2" "$t3" "$t4" "$t5"; do there "$(image_file "$t")"; done
 lacks main "$t5"
 
-begin "rule 2: a tag made by hand of cyfr or cyfr-locus goes once a week old and unused; another project's is not touched"
-gone "$(image_file cyfr-locus:c2c6)"; has main 'removed image cyfr-locus:c2c6'
-grep -qxF 'image rm cyfr-locus:c2c6' "$DOCKER_STUB/calls" || fail 'the hand tag went other than by image rm without force'
-has main 'kept image cyfr:hand-used: a container uses it'; there "$(image_file cyfr:hand-used)"
-has main 'kept image cyfr:hand-young: it is younger than seven days'; there "$(image_file cyfr:hand-young)"
-has main 'kept image cyfr:hand-sixdays: it is younger than seven days'; there "$(image_file cyfr:hand-sixdays)"
+begin "rule 2: a tag that somebody made by hand stays, however old and unused, and so does another project's"
+for tag in "${by_hand[@]}"; do there "$(image_file "$tag")"; lacks main "$tag"; done
 there "$(image_file other-project:old)"; lacks main other-project
 grep -qxF "image rm $t0" "$DOCKER_STUB/calls" || fail 'the old image went other than by image rm without force'
 grep -qxF 'image prune -f --filter label=works.cyfr.image-inputs' "$DOCKER_STUB/calls" || fail 'no labelled dangling prune'
@@ -316,78 +326,81 @@ begin 'rule 3: build cache unused for seven days is pruned'
 grep -qxF 'builder prune -f --filter until=168h' "$DOCKER_STUB/calls" || fail 'no build-cache prune'
 has main 'removed build-cache unused for 168h'
 
-begin "rule 4: an old run directory of a dead runner goes; a live runner's and a young one stay"
-gone "$S/tmp/cyfr-t.r1"; has main "removed directory $S/tmp/cyfr-t.r1"
-gone "$S/tmp/cyfr-t.r7"; has main "removed directory $S/tmp/cyfr-t.r7"
-has main "kept directory $S/tmp/cyfr-t.r4: its runner $(cat "$S/tmp/cyfr-t.r4/runner-pid") is alive"
-for d in r4 r5; do there "$S/tmp/cyfr-t.$d"; done
-lacks main cyfr-t.r5
-
-begin "rule 5: everything of this user's in the folder unchanged for seven days goes, but the run directories, the install-screen scratch and the record of the host's load"
-gone "$S/tmp/cyfr-stage.nightly.a"; there "$S/tmp/cyfr-stage.save.c"
-has main "removed directory $S/tmp/cyfr-stage.nightly.a"
-gone "$S/tmp/cyfr-evidence.install-screen-case2.d"; has main "removed directory $S/tmp/cyfr-evidence.install-screen-case2.d"
-there "$S/tmp/cyfr-evidence.install-screen-case3.e"; lacks main cyfr-evidence.install-screen-case3.e
-gone "$S/tmp/go-build123"; has main "removed directory $S/tmp/go-build123"
-gone "$S/tmp/TestPacks123"; has main "removed directory $S/tmp/TestPacks123"
-gone "$S/tmp/tmp.Ab12Cd"; has main "removed file $S/tmp/tmp.Ab12Cd"
-there "$S/tmp/tmp.Ef34Gh"; lacks main tmp.Ef34Gh
-there "$S/tmp/cyfr-t.r4"; there "$scratch_live"
+begin 'rule 4: what a run left goes once nothing in it changed for seven days'
+gone "$S/tmp/cyfr-stage.nightly.Ab12Cd"; there "$S/tmp/cyfr-stage.save.3fGh4J"
+has main "removed directory $S/tmp/cyfr-stage.nightly.Ab12Cd"
+gone "$S/tmp/cyfr-evidence.install-screen.Kl56Mn"; has main "removed directory $S/tmp/cyfr-evidence.install-screen.Kl56Mn"
+there "$S/tmp/cyfr-evidence.install-screen.Op78Qr"; lacks main cyfr-evidence.install-screen.Op78Qr
+gone "$S/tmp/go-build1002845377"; has main "removed directory $S/tmp/go-build1002845377"
+gone "$S/tmp/TestPacks3274239642"; has main "removed directory $S/tmp/TestPacks3274239642"
+gone "$S/tmp/arca-3123475-1"; has main "removed file $S/tmp/arca-3123475-1"
+there "$S/tmp/cyfr-seed-3123475-1"; lacks main cyfr-seed-3123475-1
+there "$scratch_live"
 there "$S/tmp/heavy-check.log"; there "$S/tmp/heavy-check.log.1"; lacks main heavy-check.log
-[ ! -e "$S/tmp/link" ] && [ ! -L "$S/tmp/link" ] || fail 'an old symlink stayed'
-has main "removed file $S/tmp/link"
+[ ! -e "$S/tmp/go-build3003409326" ] && [ ! -L "$S/tmp/go-build3003409326" ] || fail 'an old symlink stayed'
+has main "removed file $S/tmp/go-build3003409326"
 there "$S/outside/kept"
 
-begin "rule 5: an old entry that is not this user's stays"
+begin 'rule 4: a directory in which something changed since stays, whatever its own date, and one that cannot be read'
+there "$S/tmp/cyfr-stage.handoff.Ab12Cd/logs/today"
+has main "kept directory $S/tmp/cyfr-stage.handoff.Ab12Cd: $S/tmp/cyfr-stage.handoff.Ab12Cd/logs changed within seven days"
+there "$S/tmp/cyfr-stage.handoff.Cl34Os/shut"; has main "kept directory $S/tmp/cyfr-stage.handoff.Cl34Os: what is in it cannot all be read"
+
+begin "rule 4: what no run named is somebody's own, and is not touched however old"
+for own in for-the-user/day/picture cyfr-notes-2026-12-25 review-1849.md tmp.Ab12Cd "${theirs[@]}"; do there "$S/tmp/$own"; lacks main "${own%%/*}"; done
+
+begin "rule 4: an old entry that is not this user's stays"
 # The janitor is told it is another user, so nothing in the folder is its
 # own: the stand-in for an entry another user left there.
 mkdir -p "$S/other-user"
 printf '#!/bin/sh\nif [ "$1" = -u ]; then echo %s; else exec /usr/bin/id "$@"; fi\n' "$(( $(id -u) + 1 ))" >"$S/other-user/id"
 chmod +x "$S/other-user/id"
-echo theirs >"$S/tmp/tmp.Foreign"; age 8 "$S/tmp/tmp.Foreign"
+echo theirs >"$S/tmp/go-build2777777777"; age 8 "$S/tmp/go-build2777777777"
 PATH="$S/other-user:$PATH" janitor foreign || fail "the janitor exited $?"
-there "$S/tmp/tmp.Foreign"; lacks foreign tmp.Foreign
-rm -f "$S/tmp/tmp.Foreign"
+there "$S/tmp/go-build2777777777"; lacks foreign go-build2777777777
+rm -f "$S/tmp/go-build2777777777"
 
-begin "rule 5: a folder mounted below an old entry keeps its modes and its files"
-# A user and mount namespace mounts a tmpfs, read-only by its own mode and
-# holding one file, below an old entry; a namespace nested in it runs the
-# janitor as this user again, without the namespace's root, so the
-# folders' modes bind it as they bind the night. Where unshare is refused
-# (Ubuntu's AppArmor restricts unprivileged user namespaces) the case is
-# skipped and says so.
+begin 'nothing goes of an old entry that a folder is mounted in, neither of that folder nor beside it'
+# A user and mount namespace mounts a tmpfs holding one old file below an old
+# entry, for this user to write in; a namespace nested in it runs the
+# janitor as this user again, without the namespace's root. Where unshare is
+# refused (Ubuntu's AppArmor restricts unprivileged user namespaces) the case
+# is skipped and says so, but in CI, whose machine is told to allow it.
 if ! unshare -U -r -m true 2>/dev/null; then
+  [ -z "${CI:-}" ] || fail 'unshare refuses an unprivileged user and mount namespace here'
   echo "    skipped: unshare refuses an unprivileged user and mount namespace here"
 else
-  mounted="$S/tmp/TestMounted123"
-  mkdir -p "$mounted/m"; age 8 "$mounted"
+  mounted="$S/tmp/TestMounted3274239642"
+  mkdir -p "$mounted/m"; echo beside >"$mounted/beside"; age 8 "$mounted/beside" "$mounted/m" "$mounted"
   status=0
   # shellcheck disable=SC2016
   unshare -U -r -m bash -c '
-    mount -t tmpfs mounted "$1/m" && echo theirs >"$1/m/sentinel" && chmod 0555 "$1/m" || exit 70
+    mount -t tmpfs mounted "$1/m" && echo theirs >"$1/m/sentinel" && touch -d "8 days ago" "$1/m/sentinel" "$1/m" || exit 70
     status=0
     unshare -U --map-user="$2" --map-group="$3" bash -c "cd \"\$1/repo\" && scripts/janitor.sh" _ "$4" >"$4/mounted.out" 2>&1 || status=$?
     if [ -e "$1/m/sentinel" ]; then echo "sentinel stands" >>"$4/mounted.out"; fi
     exit "$status"' _ "$mounted" "$(id -u)" "$(id -g)" "$S" || status=$?
   sed 's/^/    /' "$S/mounted.out"
   [ "$status" = 1 ] || fail "the janitor exited $status, not 1"
-  has mounted "failed directory $mounted: rm -rf failed"
+  has mounted "failed directory $mounted: something is mounted in it, or that cannot be told"
   has mounted 'sentinel stands'
+  there "$mounted/beside"
   rm -rf "$mounted"
 fi
 
-begin "rule 2: a hand tag whose containers cannot be listed is kept, and the run says so and fails"
-plant_image cyfr:hand-unlisted '' "$OLD"
-echo 'ancestor=cyfr:hand-unlisted' >"$DOCKER_STUB/ps-fail"
+begin 'rule 2: a tag whose containers cannot be listed is kept, and the run says so and fails'
+unlisted=cyfr:in-99999999999999999999
+plant_image "$unlisted" "${unlisted##*:in-}" "$OLD"
+echo "ancestor=$unlisted" >"$DOCKER_STUB/ps-fail"
 status=0; janitor unlisted || status=$?
 rm -f "$DOCKER_STUB/ps-fail"
 [ "$status" != 0 ] || fail 'a failed listing left the run green'
-has unlisted 'failed image cyfr:hand-unlisted: its containers could not be listed: stub: the listing failed'
-there "$(image_file cyfr:hand-unlisted)"
-! grep -qxF 'image rm cyfr:hand-unlisted' "$DOCKER_STUB/calls" || fail 'a tag whose containers could not be listed was removed'
-rm -f "$(image_file cyfr:hand-unlisted)"
+has unlisted "failed image $unlisted: its containers could not be listed: stub: the listing failed"
+there "$(image_file "$unlisted")"
+! grep -qxF "image rm $unlisted" "$DOCKER_STUB/calls" || fail 'a tag whose containers could not be listed was removed'
+rm -f "$(image_file "$unlisted")"
 
-begin 'rule 7: a base-image set no worktree pins goes once a day old; pinned, young and other entries stay'
+begin 'rule 6: a base-image set no worktree pins goes once a day old; pinned, young and other entries stay'
 has main "kept base-image $S/cache/$sum0: a worktree pins it"; there "$S/cache/$sum0/ubuntu-26.04-server-cloudimg-amd64.img"
 has main "kept base-image $S/cache/$sum2: a worktree pins it"; there "$S/cache/$sum2"
 has main "removed base-image $S/cache/$sum3"; gone "$S/cache/$sum3"
@@ -397,7 +410,7 @@ has main "worktree $S/wt3: no base-image pin"
 there "$S/cache/.fetch-123/part"; there "$S/cache/notasum/file"
 lacks main .fetch-123; lacks main notasum
 
-begin 'rule 6: dead uses go under the lock, and no lock file is ever removed'
+begin 'rule 5: dead uses go under the lock, and no lock file is ever removed'
 [ "$(cat "$STATE/$h6.uses")" = "$user" ] || fail "the uses left: $(cat "$STATE/$h6.uses" | tr '\n' ' ')"
 has main "removed 2 dead uses of $h6"
 [ "$(inode "$STATE/$h6.lock")" = "$lock_inode" ] || fail 'the lock file was replaced'
@@ -549,7 +562,7 @@ holds_open() {
   return 1
 }
 
-begin "rule 8: the record of the host's load past 64 MiB becomes its .1, replacing the one there; a dry run only says so"
+begin "rule 7: the record of the host's load past 64 MiB becomes its .1, replacing the one there; a dry run only says so"
 truncate -s 65M "$S/tmp/heavy-check.log"
 echo older >"$S/tmp/heavy-check.log.1"
 janitor rotate-dry --dry-run || fail "the dry run exited $?"
@@ -569,7 +582,7 @@ echo line >"$S/tmp/heavy-check.log"
 janitor small || fail "the janitor exited $?"
 lacks small 'rotated record'; there "$S/tmp/heavy-check.log"
 
-begin "rule 7: a set goes only under the cache's lock"
+begin "rule 6: a set goes only under the cache's lock"
 sum6=6666666666666666666666666666666666666666666666666666666666666666
 mkdir -p "$S/cache/$sum6"
 echo image >"$S/cache/$sum6/ubuntu-26.04-server-cloudimg-amd64.img"

@@ -152,7 +152,7 @@ func head(from *bufio.Reader) string {
 
 func TestTheHostnameIsTheOneThingThatIsRead(t *testing.T) {
 	for given, want := range map[string]string{
-		host: host, "HOME-01.Example": host, host + ":443": host, host + ":4001": host,
+		host: host, "HOME-01.Example": host, host + ":443": host, host + ":4002": host,
 		host + ":": "", host + ":x": "", host + ":99999": "", host + ":-1": "", "": "", "[::1]:443": "", "::1": "",
 		host + ".": host + ".", "x." + host: "x." + host, "127.0.0.1:80": "127.0.0.1",
 	} {

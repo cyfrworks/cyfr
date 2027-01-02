@@ -80,7 +80,7 @@ func TestWhatItIsStartedWith(t *testing.T) {
 	files := []string{"--tls-certificate", "/etc/cyfr/certificate.pem", "--tls-key", "/etc/cyfr/key.pem"}
 	bucket := []string{"--replica-bucket", "cyfr-homes", "--replica-region", "eu-west-1", "--replica-credentials", "/etc/cyfr/bucket.env"}
 	for _, args := range [][]string{
-		with("--listen", "127.0.0.2:4001"), with("--listen", "[::1]:4001"), with("--listen", "[::ffff:127.0.0.1]:80"),
+		with("--listen", "127.0.0.2:4002"), with("--listen", "[::1]:4002"), with("--listen", "[::ffff:127.0.0.1]:80"),
 		with("--last-user", "4294967293"),
 		with("--prism", "/usr/share/cyfr/prism", "--seed", "/usr/share/cyfr/seed", "--most-open", "1", "--quiet", "1s"),
 		with("--mode", "terminate", "--listen", "0.0.0.0:8443"), with("--mode", "terminate", "--listen", ":443"),
@@ -100,11 +100,11 @@ func TestWhatItIsStartedWith(t *testing.T) {
 		"a certificate behind a proxy": with(files...), "half of one": with(append(files[:2:2], "--mode", "terminate")...),
 		"one from here":              with("--mode", "terminate", "--tls-certificate", "c", "--tls-key", "k"),
 		"two ways to one":            with(append(files, "--mode", "terminate", "--acme-email", "a@b.example")...),
-		"every address in the clear": with("--listen", ":4001"),
+		"every address in the clear": with("--listen", ":4002"),
 		"a root from here":           with("--root", "srv"), "a program from here": with("--cyfrd", "cyfrd"),
-		"every address": with("--listen", "0.0.0.0:4001"), "every IPv6 address": with("--listen", "[::]:4001"),
-		"an address of a network": with("--listen", "10.0.0.2:4001"), "one of IPv6": with("--listen", "[fd00::1]:4001"),
-		"a public address": with("--listen", "9.9.9.9:4001"), "a name": with("--listen", "localhost:4001"),
+		"every address": with("--listen", "0.0.0.0:4002"), "every IPv6 address": with("--listen", "[::]:4002"),
+		"an address of a network": with("--listen", "10.0.0.2:4002"), "one of IPv6": with("--listen", "[fd00::1]:4002"),
+		"a public address": with("--listen", "9.9.9.9:4002"), "a name": with("--listen", "localhost:4002"),
 		"no home": with("--most-open", "0"), "no quiet": with("--quiet", "0s"), "less than none": with("--quiet", "-1s"),
 		"the machine's own users": with("--first-user", "0"), "no users": with("--last-user", "20000"),
 		"a user that would be root":    with("--first-user", "4294967296", "--last-user", "4294987296"),

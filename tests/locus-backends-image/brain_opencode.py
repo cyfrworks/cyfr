@@ -74,11 +74,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from acp_questions import questions  # noqa: E402
-from harness import ROOT, Stack, ending, eventually, expect, owner_of, probe, require_docker  # noqa: E402
-
-with open(os.path.join(ROOT, "contracts", "vectors", "brain_wire.json"), encoding="utf-8") as _vectors:
-    VECTORS = json.load(_vectors)
-EVENTS = VECTORS["events"]
+from driver import TIMEOUT_S, VECTORS, Driver  # noqa: E402
+from harness import Stack, ending, eventually, expect, owner_of, probe, require_docker  # noqa: E402
 
 OWNER = owner_of("brain-opencode")
 HOME = "mcp_brain-opencode"
@@ -99,61 +96,10 @@ WORK = "trn_brain_1"
 STORE_DIR = ".local/share/opencode"
 SESSION = re.compile(r"^ses_[0-9a-f]{26}$")
 LISTED = [("opencode/big-pickle", []), ("probe/think", ["low", "medium", "high"]), ("probe/plain", [])]
-TIMEOUT_S = 60
 
 
-class Driver:
-    """One run session of the driver, spoken to as the holder speaks to it."""
-
-    def __init__(self, c, key, program=PROGRAM):
-        self.c = c
-        status, opened = c.open(OWNER, program["name"], key=key, argv=[], home_id=HOME)
-        expect(status == 200 and opened["resumed"] is False, "a run session of the brain row opens fresh", opened)
-        self.session = opened["session"]
-        self.after = 0
-        self.pending = []
-        self.lines = []
-
-    def send(self, command):
-        status, answer = self.c.send(OWNER, self.session, [json.dumps(command)])
-        expect(status == 200 and answer["status"] == "running", f"the driver takes {command['t']}", answer)
-
-    def event(self):
-        while not self.pending:
-            lines, self.after, running = self.c.lines_until(OWNER, self.session, lambda got: got, self.after,
-                                                            timeout_s=TIMEOUT_S)
-            expect(running or lines, "the driver still runs", self.session)
-            for line in lines:
-                self.lines.append(line)
-                event = json.loads(line)
-                spec = EVENTS.get(event.get("t"))
-                expect(spec is not None and set(spec["fields"]) <= set(event)
-                       and set(event) <= set(spec["fields"]) | set(spec["optional"]),
-                       "every line the driver writes is an event of the wire, with exactly its members", line)
-                self.pending.append(event)
-        return self.pending.pop(0)
-
-    def expect(self, t, what):
-        event = self.event()
-        expect(event["t"] == t, what, event)
-        return event
-
-    def until_each(self, *types):
-        """The events up to the first moment one of each of `types` has come, in whatever order they come."""
-        got = []
-        while not all(any(e["t"] == t for e in got) for t in types):
-            got.append(self.event())
-        return got
-
-    def until(self, t):
-        got = []
-        while True:
-            got.append(self.event())
-            if got[-1]["t"] == t:
-                return got
-
-    def close(self):
-        self.c.close(OWNER, self.session)
+def open_driver(c, key):
+    return Driver(c, OWNER, HOME, PROGRAM["name"], key)
 
 
 def harnesses(stack):
@@ -203,7 +149,7 @@ def main():
         expect(status == 200, "an owner of the brain row, kept, is synced", synced)
 
         # ————— hello, and a listing with no program running —————
-        d = Driver(c, "brain-one")
+        d = open_driver(c, "brain-one")
         hello = d.expect("hello", "the driver's first line is its hello")
         expect(hello["v"] == VECTORS["version"] and hello["driver"] == "cyfr-opencode" and len(hello["boot"]) == 32,
                "hello names the wire's version, the driver and a boot of its own", hello)
@@ -297,7 +243,7 @@ def main():
                "handed again", later)
 
         # ————— a second session of the same home at once —————
-        b = Driver(c, "brain-beside")
+        b = open_driver(c, "brain-beside")
         b.expect("hello", "a second run session of the same home says hello")
         b.send({"t": "start", "gen": 4, "config": {}, "system": SYSTEM, "tools": [FILES]})
         second = b.expect("started", "a second session starts while the first runs, its socket bound in its own space")["session"]
@@ -320,7 +266,7 @@ def main():
         eventually(lambda: not harnesses(stack), "the closed sessions' programs to end")
 
         # ————— the program's own questions in a turn —————
-        d = Driver(c, "brain-asked")
+        d = open_driver(c, "brain-asked")
         d.expect("hello", "a process to be asked something says hello")
         d.send({"t": "start", "gen": 6, "config": {}, "tools": [FILES]})
         d.expect("started", "it starts")
@@ -336,7 +282,7 @@ def main():
         seen += d.lines
 
         # ————— a new process resumes the session —————
-        d = Driver(c, "brain-two")
+        d = open_driver(c, "brain-two")
         d.expect("hello", "a new process says hello")
         d.send({"t": "start", "gen": 5, "session": first, "config": {"model": "probe/plain"}, "system": SYSTEM,
                 "tools": [FILES], "pending": ["stp_post_1", "stp_never"]})
@@ -353,13 +299,13 @@ def main():
         seen += d.lines
         d.close()
         for key, session in (("brain-gone", "ses_" + "0" * 26), ("brain-gone-uuid", str(uuid.uuid4()))):
-            d = Driver(c, key)
+            d = open_driver(c, key)
             d.expect("hello", f"{key}: another process says hello")
             d.send({"t": "start", "gen": 7, "session": session, "config": {}})
             d.expect("gone", f"{key}: a resume of a session the store does not hold is gone")
             seen += d.lines
             d.close()
-        d = Driver(c, "brain-three")
+        d = open_driver(c, "brain-three")
         d.expect("hello", "another process says hello")
         d.send({"t": "start", "gen": 8, "config": {}, "tools": [FILES]})
         d.expect("started", "a fresh start runs")
@@ -370,7 +316,7 @@ def main():
 
         # ————— a start the driver cannot honour ends it —————
         for key, start in (("brain-unlisted-access", {"t": "start", "gen": 9, "config": {"access": "default"}, "tools": [FILES]}),):
-            r = Driver(c, key)
+            r = open_driver(c, key)
             r.expect("hello", f"{key}: a driver to refuse a start it cannot honour")
             status, answer = c.send(OWNER, r.session, [json.dumps(start)])
             expect(status == 200, f"{key}: the start is written", answer)

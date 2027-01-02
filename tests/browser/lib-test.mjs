@@ -17,7 +17,7 @@ let authority;
 let cert;
 let key;
 before(() => {
-  authority = mkdtempSync(join(tmpdir(), "cyfr-browser-sockets-"));
+  authority = mkdtempSync(join(tmpdir(), `${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-browser-sockets-`));
   cert = join(authority, "cert.pem");
   key = join(authority, "key.pem");
   execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
@@ -207,10 +207,22 @@ test("an idle askHome reset leaves its completed answer intact", { timeout: 10_0
   assert.equal((await askHome(home, "/")).body, "complete");
 });
 
+test("a shell's text is redacted as one of Node's is", () => {
+  const { cases } = JSON.parse(readFileSync(new URL("../lib/redaction.json", import.meta.url), "utf8"));
+  for (const { why, text, secrets, printed } of cases) {
+    const said = execFileSync(process.execPath, [new URL("redact.mjs", import.meta.url).pathname], { input: text, encoding: "utf8", env: { REDACT_SECRETS: ["", "abc", ...secrets].join("\n") } });
+    assert.equal(said, printed, why);
+  }
+});
+
 test("a known secret, a named one and a bearer's are masked, and JSON stays JSON", () => {
   const secret = "a-session-of-somebodys";
   assert.equal(redact(`at ${secret}, cut short at ${secret.slice(0, 9)}`, [secret]), `at ${MARKER}, cut short at ${MARKER}`);
-  assert.equal(redact("Authorization: Bearer abc.def"), `Authorization: Bearer ${MARKER}`);
+  const { cases } = JSON.parse(readFileSync(new URL("../lib/redaction.json", import.meta.url), "utf8"));
+  for (const { why, text, secrets, printed } of cases) {
+    assert.equal(redact(text, secrets), printed, why);
+    assert.equal(redact(printed, secrets), printed, `${why}, again`);
+  }
   const said = redact(JSON.stringify({ token: "abc", kept: "abc", inner: JSON.stringify({ session: "abc", kept: "abc" }) }));
   const { token, kept, inner } = JSON.parse(said);
   assert.deepEqual([token, kept, JSON.parse(inner)], [MARKER, "abc", { session: MARKER, kept: "abc" }]);

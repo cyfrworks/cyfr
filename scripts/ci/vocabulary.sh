@@ -45,8 +45,7 @@ paths='apps wit scripts tests .github Caddyfile docker-compose.yml Dockerfile Do
   .env.example .env.locus.example .gitignore .dockerignore README.md CONTRIBUTING.md architecture
   Cargo.lock Cargo.toml clippy.toml deny.toml rust-toolchain.toml web/account web/prism seed/aqua seed/entries/local/s
   contracts/admission.json contracts/authority.json contracts/catalog contracts/gen contracts/generated contracts/schema contracts/vectors
-  crates/aqua crates/aqua-core crates/aqua-memory crates/arca crates/bridges crates/build crates/canvas crates/compendium
-  crates/opus crates/prima crates/sanctum crates/teller crates/workspace-check'
+  crates enterprise'
 # Antigravity's own command that removes a session is held in one file of
 # its driver's, which its stand-in answers, and Claude Code's stand-in says
 # what Claude Code says of a session it does not hold: the programs' words,
@@ -57,7 +56,7 @@ paths='apps wit scripts tests .github Caddyfile docker-compose.yml Dockerfile Do
 # The WIT of shipped reagents, which the stand-ins' crates and a vector have
 # as it was shipped, names the grammar of its events by such a module.
 # This script spells every pattern it refuses.
-excl=':(exclude)**/node_modules/** :(exclude)**/package-lock.json :(exclude)**/priv/static/** :(exclude)tests/locus-backends-image/fake-claude.mjs :(exclude)tests/locus-backends-image/fake-acp.mjs :(exclude)apps/locus/keeper/cmd/cyfr-acp/antigravity_words.go :(exclude)apps/locus/keeper/cmd/cyfr-codex/codex_words.go :(exclude)tests/wasm/*/wit/chat.wit :(exclude)scripts/ci/vocabulary.sh'
+excl=':(exclude)**/node_modules/** :(exclude)**/package-lock.json :(exclude)tests/locus-backends-image/fake-claude.mjs :(exclude)tests/locus-backends-image/fake-acp.mjs :(exclude)apps/locus/keeper/cmd/cyfr-acp/antigravity_words.go :(exclude)apps/locus/keeper/cmd/cyfr-codex/codex_words.go :(exclude)tests/wasm/*/wit/chat.wit :(exclude)scripts/ci/vocabulary.sh'
 fail=0
 # A path the list names that is gone, or a pattern git grep cannot
 # read (exit 2 or more), fails: either would end that part of the
@@ -201,7 +200,7 @@ for p in \
   ; do
   status=0
   # A mark alone in Rust, '“', is one that is looked for.
-  hits="$(LC_ALL=C.UTF-8 git grep -In "$regex" "$p" -- 'web/prism/*.ts' 'web/prism/*.js' 'web/prism/*.mjs' 'web/account/*.js' 'web/account/*.mjs' 'crates/*.rs' 'apps/*.rs' 'apps/*.go' \
+  hits="$(LC_ALL=C.UTF-8 git grep -In "$regex" "$p" -- 'web/prism/*.ts' 'web/prism/*.js' 'web/prism/*.mjs' 'web/account/*.js' 'web/account/*.mjs' 'crates/*.rs' 'apps/*.rs' 'apps/*.go' 'enterprise/*.go' \
     ':(exclude)**/test/**' ':(exclude)**/tests/**' ':(exclude)**/tests.rs' ':(exclude)**/*_test.go' ':(exclude)web/account/dist/**' |
     LC_ALL=C.UTF-8 grep -vE "'[“”]'")" || status=$?
   if [ "$status" -gt 1 ]; then
@@ -396,7 +395,8 @@ assert_spelling() {
 }
 assert_spelling docker-compose.yml './data/home:/srv/cyfr/home'
 assert_spelling docker-compose.yml './data/teller:/srv/cyfr/teller'
-assert_spelling Dockerfile 'COPY seed/entries/ /usr/share/cyfr/seed/entries/'
+assert_spelling Dockerfile 'COPY seed/entries/local/r/ /usr/share/cyfr/seed/entries/local/r/'
+assert_spelling Dockerfile 'COPY seed/entries/local/s/ /usr/share/cyfr/seed/entries/local/s/'
 assert_spelling Dockerfile 'COPY seed/aqua/ /usr/share/cyfr/seed/aqua/'
 assert_spelling apps/codex/cmd/stack.go 'filepath.Join("data", "home", "home.db")'
 # The prose surfaces (README.md, the reagents' guide and the access
@@ -537,7 +537,7 @@ def literals(text, quotes):
     program(0, False)
     return found
 times = dict.fromkeys(said, 0)
-for path in tracked("web/prism/app/src", "web/prism/kernel/src", "crates/emissary/src/chat/unanswered.rs"):
+for path in tracked("web/prism/app/src", "web/prism/kernel/src", "web/prism/shared/src", "crates/emissary/src/chat/unanswered.rs"):
     if "/gen/" in path or not path.endswith((".ts", ".rs")):
         continue
     try:

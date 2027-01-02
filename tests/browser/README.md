@@ -175,9 +175,12 @@ reads by its reference (`confirmCard`). Its log has every frame's type and each
 close with its code, and no argument, signature or token.
 
 **Redaction.** `redact` replaces each secret it is given by `[secret]`, and the
-beginning of one where a text was cut short in it. It does the same to the value
-of a `session`, `token` or `proof` member and to a bearer's credential, whoever
-knows of them.
+beginning of one where a text was cut short in it. It does the same to what
+hides itself, whoever knows of it: a member that names a secret, a bearer's
+credential, what is behind the `#` of a link that opens something, a private
+link and its code to scan, and cookies. `redact.mjs` is the same for a shell's
+pipe, and `../lib/redaction.json` the cases that it and the image suites' own,
+which have no Node, are held to.
 
 ## What the harness proves of itself
 

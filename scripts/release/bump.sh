@@ -65,4 +65,4 @@ for lock in locks:
     wrong += [] if recorded else [f"{lock} records no crate of the workspace"]
 sys.exit("\n".join(wrong) or None)
 PY
-echo "Cargo.toml and its ${#locks[@]} lockfiles declare $version. Propose them by a pull request; once full.yml has passed its merge, scripts/release.sh $version tags it."
+echo "Cargo.toml and its ${#locks[@]} lockfiles declare $version. Propose them by a pull request. CONTRIBUTING.md says how a release goes from there (Releasing)."

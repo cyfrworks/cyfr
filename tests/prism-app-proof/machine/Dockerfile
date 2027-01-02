@@ -7,7 +7,7 @@
 ARG HOMES
 FROM ${HOMES} AS homes
 
-FROM alpine:3.22 AS kernel
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS kernel
 # With the kernel, the modules it finds a network card with, in the order they go in.
 RUN apk add --no-cache linux-virt \
   && mkdir /modules \
@@ -15,7 +15,7 @@ RUN apk add --no-cache linux-virt \
     | while read -r module; do nth=$((${nth:-0} + 1)); gunzip -c "$module" >"/modules/$nth.ko"; done \
   && test -s /modules/1.ko
 
-FROM debian:trixie-slim AS root
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS root
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cpio iproute2 kmod socat \
   && rm -rf /var/lib/apt/lists/*

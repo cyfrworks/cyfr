@@ -261,6 +261,11 @@ jobs:
           - image: cyfr-locus
             file: Dockerfile.locus
     runs-on: ${{ matrix.runner }}
+    outputs:
+      cyfr-amd64: ${{ matrix.image == 'cyfr' && matrix.arch == 'amd64' && steps.handed.outputs.artifact-id || '' }}
+      cyfr-arm64: ${{ matrix.image == 'cyfr' && matrix.arch == 'arm64' && steps.handed.outputs.artifact-id || '' }}
+      cyfr-locus-amd64: ${{ matrix.image == 'cyfr-locus' && matrix.arch == 'amd64' && steps.handed.outputs.artifact-id || '' }}
+      cyfr-locus-arm64: ${{ matrix.image == 'cyfr-locus' && matrix.arch == 'arm64' && steps.handed.outputs.artifact-id || '' }}
     steps:
       - &image-checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -384,9 +389,13 @@ jobs:
           echo "- $ARCH: \`$PUSHED@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
 
       # Kept for as long as GitHub lets a run's failed jobs be run again, as is
-      # each artifact of this run that a later job reads.
+      # each artifact of this run that a later job reads. What is built on it,
+      # merged or signed takes it by its number (outputs, above): a name is given
+      # again to what another job of this run puts in its place, and the suites,
+      # which run programs of others', are jobs of it. They take it by its name.
       - &image-digest
         name: Upload the digest
+        id: handed
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digest-${{ matrix.image }}-${{ matrix.arch }}
@@ -418,18 +427,21 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    outputs:
+      cyfr-enterprise-amd64: ${{ matrix.arch == 'amd64' && steps.handed.outputs.artifact-id || '' }}
+      cyfr-enterprise-arm64: ${{ matrix.arch == 'arm64' && steps.handed.outputs.artifact-id || '' }}
     steps:
       - *image-checkout
       - *image-buildkit
       - *image-buildx
       - *image-login
 
-      # By exact name: cyfr is a prefix of cyfr-locus.
       - name: Download the home's digest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: digest-cyfr-${{ matrix.arch }}
+          artifact-ids: ${{ needs.images.outputs[format('cyfr-{0}', matrix.arch)] }}
           path: home
+          merge-multiple: true
 
       - name: Read the home's digest
         id: home
@@ -525,6 +537,10 @@ jobs:
       matrix:
         image: [cyfr, cyfr-enterprise, cyfr-locus]
     runs-on: ubuntu-latest
+    outputs:
+      cyfr: ${{ matrix.image == 'cyfr' && steps.handed.outputs.artifact-id || '' }}
+      cyfr-enterprise: ${{ matrix.image == 'cyfr-enterprise' && steps.handed.outputs.artifact-id || '' }}
+      cyfr-locus: ${{ matrix.image == 'cyfr-locus' && steps.handed.outputs.artifact-id || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -535,18 +551,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # By exact name: cyfr is a prefix of cyfr-enterprise and cyfr-locus.
       - name: Download the amd64 digest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: digest-${{ matrix.image }}-amd64
+          artifact-ids: ${{ needs.images.outputs[format('{0}-amd64', matrix.image)] || needs.hosting.outputs[format('{0}-amd64', matrix.image)] }}
           path: digests
+          merge-multiple: true
 
       - name: Download the arm64 digest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: digest-${{ matrix.image }}-arm64
+          artifact-ids: ${{ needs.images.outputs[format('{0}-arm64', matrix.image)] || needs.hosting.outputs[format('{0}-arm64', matrix.image)] }}
           path: digests
+          merge-multiple: true
 
       - name: Create and push the multi-arch manifest
         id: manifest
@@ -581,6 +598,7 @@ jobs:
           echo "$DIGEST" > merged/digest
 
       - name: Upload the merged digest
+        id: handed
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: merged-${{ matrix.image }}
@@ -631,26 +649,28 @@ jobs:
         with:
           cosign-release: 'v3.1.7'
 
-      # By exact name: cyfr is a prefix of cyfr-enterprise and cyfr-locus.
       # Outside the checkout, so GoReleaser finds the tree as the tag left
       # it.
       - name: Download the merged cyfr digest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: merged-cyfr
+          artifact-ids: ${{ needs.merge.outputs.cyfr }}
           path: ${{ runner.temp }}/merged/cyfr
+          merge-multiple: true
 
       - name: Download the merged cyfr-enterprise digest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: merged-cyfr-enterprise
+          artifact-ids: ${{ needs.merge.outputs.cyfr-enterprise }}
           path: ${{ runner.temp }}/merged/cyfr-enterprise
+          merge-multiple: true
 
       - name: Download the merged cyfr-locus digest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: merged-cyfr-locus
+          artifact-ids: ${{ needs.merge.outputs.cyfr-locus }}
           path: ${{ runner.temp }}/merged/cyfr-locus
+          merge-multiple: true
 
       - name: Download which release the suites were proved against
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

@@ -20,7 +20,7 @@
 #
 # The log directory is LOGDIR, else a fresh cyfr-stage.nightly.XXXXXX in
 # scripts/lib/run-names.sh's run_names_root,
-# which scripts/janitor.sh removes after seven days (its rule 5); it is
+# which scripts/janitor.sh removes after seven days (its rule 4); it is
 # named on stderr when the stage starts, and holds the stage's stdout as
 # stage.out and its stderr as stage.err beside each row's log. Stdout is the
 # stage's own, framed by its pid, written once the stage has ended; this
