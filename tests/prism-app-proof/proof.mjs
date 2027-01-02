@@ -224,6 +224,10 @@ async function slice() {
   // ── what its Aqua thinks with ───────────────────────────────
   // A first page has nothing before its person but the way to set their Aqua up. A key alone is added in Settings.
   await app.looksAtSettings();
+  await app.asksToStore("A try", KEY);
+  await desk.signsOften(SAYS.unanswered);
+  throw new Error("as far as this goes");
+  await app.looksAtSettings();
   await stores(desk, "OpenAI", KEY, said);
   await sleep(45_000);
   throw new Error("as far as this goes");
