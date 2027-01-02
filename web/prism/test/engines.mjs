@@ -7,6 +7,7 @@
 
 import { launch } from "../../../tests/browser/launch.mjs";
 import { browser, until, within } from "./browser.mjs";
+import { clock } from "./noon.mjs";
 
 export const ENGINE = process.env.ENGINE ?? "chromium";
 
@@ -15,6 +16,7 @@ async function playwright(engine) {
   const { [engine]: type } = await import("playwright");
   const launched = await launch(type);
   const page = await launched.newPage();
+  await page.addInitScript(clock);
   const framed = (where) => page.frames().find((frame) => where.test(frame.url()));
   const run = (frame, fn, args) => within(frame.evaluate(`(${fn})(...${JSON.stringify(args)})`), "the answer of what was called in a page");
   return {
