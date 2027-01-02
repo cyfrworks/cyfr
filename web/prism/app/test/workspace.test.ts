@@ -554,6 +554,19 @@ test("what leads elsewhere while something stands filled in leaves the page open
   assert.deepEqual([on.heading(), typed.isConnected, lines("led"), lines("trouble")], ["Move the blog", false, [], []]);
 });
 
+test("an entry that is there already is offered once, in the form that was sent for it: the line over the page says why the page stays, with no second key", async () => {
+  const on = await opened(1200, { "entry.search": { entries: { more: false, entries: [] } }, "entry.inspect": (args: Json) => ({ entry: { entry: args.entry, versions: [], source: { revision: 1, more: false, files: [] } } }) }, undefined, undefined, { page: "entries" });
+  const form = on.body.classed("page")[0]?.tagged("details").find((made) => made.tagged("summary")[0]?.textContent === "Write your own") as Page;
+  form.open = true;
+  const name = form.tagged("input")[0] as Page;
+  name.value = "mine";
+  name.dispatch("input");
+  await on.press("Write your own", form);
+  for (let turn = 0; turn < 3; turn++) await on.turns();
+  assert.deepEqual([on.heading(), on.body.classed("led").map((line) => [line.textContent, line.tagged("button").length])], ["Entries", [["Write your own is filled in and not sent.", 0]]]);
+  assert.deepEqual(form.tagged("button").map(({ textContent }) => textContent).filter((label) => /^Open/.test(label)), ["Open it"]);
+});
+
 test("a call that is handed back while its page is open is said there in place: what its person typed in another form of the page stays, and so does whoever typed on another page", async (t) => {
   const read = reading(t);
   const back = { op: "webhook.create", args: { title: "Pushes", signed_with: "ent_1", sent: { header: "x-sig", delivery: "x-id" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }, why: "This CYFR is busy." };

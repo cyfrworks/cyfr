@@ -260,8 +260,8 @@ export function workspace(transport: Transport): void {
       open: (url) => void kernel.openLink(url).catch(says),
       copy: (text) => void kernel.copy(text).catch(says),
     },
-    go(place, done) {
-      if (go(place, true, { done, again: () => ground.go(place) }) && place.page === "thread" && place.begun) threadShown?.answers();
+    go(place, done, offered) {
+      if (go(place, true, { done, offered, again: () => ground.go(place) }) && place.page === "thread" && place.begun) threadShown?.answers();
     },
     get called() {
       return homeName.textContent ?? "";
@@ -373,14 +373,14 @@ export function workspace(transport: Transport): void {
    * Goes to `place`, and says whether it did. What is filled in and not sent on the page that is open is said before
    * that is left, by the rule the pages have inside them (`goesWith`): the question is asked of whoever pressed a way
    * elsewhere, and a second press of the same way leaves, once the question could be read. Where nobody pressed one,
-   * and something that was `done`, a notice or a list leads on, the page stays and the way there is offered: to press
-   * that is to go `again`.
+   * and something that was `done`, a notice or a list leads on, the page stays and the way there is offered, unless it
+   * is `offered` where its person looks: to press that is to go `again`.
    */
-  function go(place: Place, focus = false, { done, again = () => void go(place, true) }: { done?: string | undefined; again?: () => void } = {}): boolean {
+  function go(place: Place, focus = false, { done, offered, again = () => void go(place, true) }: { done?: string | undefined; offered?: true | undefined; again?: () => void } = {}): boolean {
     const filled = goesWith(main);
     const by = pressing();
     if (filled !== undefined && !by) {
-      led.replaceChildren(`${done ? `${done} ` : ""}${unsent(filled)} `, button(wayTo(place), again));
+      led.replaceChildren(`${done ? `${done} ` : ""}${unsent(filled)}`, ...(offered ? [] : [" ", button(wayTo(place), again)]));
       return false;
     }
     if (filled !== undefined && by) {

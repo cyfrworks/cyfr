@@ -199,7 +199,7 @@ export function entries(ground: Ground): View {
         async there(filled) {
           const entry = own(filled);
           if (!(await find(ground, entry))) return { revision: 0 };
-          go({ page: "entries", entry });
+          go({ page: "entries", entry }, undefined, true);
           return { revision: 0, now: { says: `You already have ${entry}. Nothing was changed.`, shown: [button("Open it", () => go({ page: "entries", entry }))] } };
         },
       },

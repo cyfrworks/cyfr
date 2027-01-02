@@ -29,8 +29,8 @@ export interface Ground {
   appearance: Appearance;
   /** What a link and a copy ask the kernel for. */
   asks: Asks;
-  /** Goes to `place`. Where its person pressed no way there, and something stands filled in, they stay: it is said what was `done` that leads there, and the way is offered. */
-  go(place: Place, done?: string): void;
+  /** Goes to `place`. Where its person pressed no way there, and something stands filled in, they stay: it is said what was `done` that leads there, and the way is offered, unless whoever leads there offers it where its person looks (`offered`). */
+  go(place: Place, done?: string, offered?: true): void;
   /** What its person filled in for `op` and signed for, where the home then refused it, and why: kept until it is `taken`, by being opened again or let go. */
   handed<Name extends Operation>(op: Name): { args: Args<Name>; why: string; taken(): void } | undefined;
   /** What this CYFR is called here. */
