@@ -94,8 +94,9 @@ echo "the app is signed by the certificate $signer"
 base64 -d <<<"$APPLE_API_KEY" >"$work/notary.p8"
 sign() { codesign --sign "$signer" --keychain "$keychain" --force --timestamp "$@"; }
 
+# Asked again where it fails or hangs, which it has far past a limit it was given.
 notary() {
-  xcrun notarytool "$@" --key "$work/notary.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER"
+  "$retry" xcrun notarytool "$@" --key "$work/notary.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER"
 }
 
 # notarise SENT WHAT: asks the notary about SENT, and staples its ticket to WHAT. The
@@ -103,10 +104,10 @@ notary() {
 # number it gave.
 notarise() {
   local id answer status
-  id=$(notary submit "$1" --output-format json | jq -er .id)
+  id=$(notary submit "$1" --output-format json | jq -ers 'last.id')
   echo "the notary has ${2##*/}: $id"
-  answer=$(notary wait "$id" --timeout 25m --output-format json) || true
-  status=$(jq -r .status <<<"$answer") || true
+  answer=$(RETRY_WITHIN=600 notary wait "$id" --timeout 9m --output-format json) || true
+  status=$(jq -rs 'last.status' <<<"$answer") || true
   case "$status" in
     Accepted) echo "the notary accepted ${2##*/}: $id" ;;
     Invalid | Rejected)
