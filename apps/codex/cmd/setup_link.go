@@ -23,7 +23,7 @@ func init() {
 var setupLinkCmd = &cobra.Command{
 	Use:         "setup-link",
 	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes", folderAnnotation: folderNeeded},
-	Short:       "Make a new setup link, which makes whoever opens it an administrator",
+	Short:       "Make a new setup link. Anyone who opens it becomes an administrator",
 	GroupID:     "server",
 	Long:        setupLinkLong,
 	Example:     "  cyfr setup-link",
@@ -78,7 +78,7 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 			return errors.New("To make the link, CYFR is stopped for a few seconds, and there is no terminal to ask at. Nothing was done. Run it again at a terminal, or with --yes")
 		}
 		warn := func(at io.Writer) {
-			fmt.Fprintln(at, "This stops CYFR for a few seconds. Whoever opens the new link becomes an administrator, and the old link stops working.")
+			fmt.Fprintln(at, "This stops CYFR for a few seconds. Anyone who opens the new link becomes an administrator, and the old link stops working.")
 		}
 		if err := askConfirmed(ctx, bufio.NewReader(askInput), out, false, warn); err != nil {
 			if errors.Is(err, errDeclined) {

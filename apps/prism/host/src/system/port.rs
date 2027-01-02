@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 use super::card::{Card, Verdict};
 use super::form::Came;
 use super::page::{Fact, Page};
-use crate::bridge::{MAX_ARGS_BYTES, MAX_BESIDE_BYTES, MAX_COPY_CHARS, MAX_MESSAGE_DEPTH};
+use crate::bridge::{MAX_ARGS_BYTES, MAX_BESIDE_BYTES, MAX_MESSAGE_DEPTH, copied};
 use crate::commands::Command;
 use crate::signin::Account;
 use crate::wire::{Fields, Raw, Text, Unfit, Wiped, text as text_of, written};
@@ -371,11 +371,7 @@ impl FromSystem {
             "copy" => Self::Copy {
                 token,
                 id: id()?,
-                text: Text(
-                    fields
-                        .need("text", |it| text_of(it, MAX_COPY_CHARS))?
-                        .to_owned(),
-                ),
+                text: fields.need("text", copied)?,
             },
             "visit" => Self::Visit { token, id: id()? },
             "sign_out" => Self::SignOut { token, id: id()? },

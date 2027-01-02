@@ -71,10 +71,18 @@ const (
 	restoreBarrier = "CYFR_RESTORE_INCOMPLETE"
 )
 
-// restoredSignIns is the declared restore's one exception, said once: a
-// program's own sign-in is no credential CYFR holds, so the restore cannot
-// suspend it, and it comes back live with the folder that holds it.
-const restoredSignIns = "Each program is signed in as it was when the backup was made, also one that was signed out since. If someone else may have a copy of this backup, sign each program out at its provider, choose Reset folder on the program, then sign in again."
+// restoredPrograms is the declared restore's one exception: a program's own
+// sign-in is no credential CYFR holds, so the restore cannot suspend it, and it
+// comes back live with the folder that holds it.
+const restoredPrograms = "Each program is signed in as it was when the backup was made, also one that was signed out since."
+
+// restoredSignIns is that exception with what to do about it, said once as the
+// restore is declared.
+const restoredSignIns = restoredPrograms + " If someone else may have a copy of this backup, each person has to do this for their programs: sign each one out at its provider, then " + emptyTheFolder + " Then set it up again."
+
+// emptyTheFolder is how a person empties the folder a program keeps, by the names
+// its page has for it, and what goes with that.
+const emptyTheFolder = "open Settings → Programs, press Settings on the program's row, then Its folder and Empty its folder. That deletes everything in the folder, the installed program included."
 
 // sayNext says, as a declared restore ends, what its people do next: their
 // pages list what there is to do, where there is any.
@@ -545,8 +553,9 @@ const (
 // replacesAll is what a restore over a CYFR does to it, said before the question.
 const replacesAll = "It replaces everything in this CYFR: what was made since that backup is gone."
 
-// confirmRestore asks a person at a terminal (personAtTerminal, the rule of
-// every call that destroys) for the name of CYFR's folder before snap
+// confirmRestore tells a person at a terminal (personAtTerminal, the rule of
+// every call that destroys) what snap replaces and whom and what it lets in
+// again, and asks them for the name of CYFR's folder before it
 // replaces what that folder holds, as destroyAsk asks for the name of what
 // goes: anything else typed, or the end of the input, changes nothing.
 // Every restore at a terminal asks, one that goes on with a restore cut off
@@ -618,6 +627,11 @@ func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) ([]
 	default:
 		fmt.Fprintln(at, replacesAll)
 		fmt.Fprintln(at, "To keep what is in it now, stop here and run 'cyfr backup' first. That works only if the database can be read, which cyfr cannot tell from here.")
+	}
+	fmt.Fprintln(at, restoreLoses)
+	fmt.Fprintln(at, restoreAdmits+".")
+	if snap.parts["homes"] {
+		fmt.Fprintln(at, restoredPrograms)
 	}
 	typed, err := ask(ctx, bufio.NewReader(askInput), at, "  Type "+name+", the name of CYFR's folder, to continue", "")
 	if err != nil {
@@ -1351,17 +1365,18 @@ type offlineFailure struct {
 func (f offlineFailure) Unwrap() error { return f.error }
 
 // restoredAppArmor says, on a machine that enforces AppArmor, when the
-// restored .env names a profile the machine has not loaded: an update's
-// start takes the profile it replaced off the machine, and only the
-// restored release's own cyfr carries that profile to load again.
+// restored .env names a profile of CYFR's the machine has not loaded: it may have
+// been removed since the backup, and only the restored release's own cyfr carries
+// it to load again. A profile of the person's own (apparmor.IsName) is not CYFR's to
+// write.
 func restoredAppArmor(out io.Writer, version string) {
 	values, err := access.ReadEnvValues(".env")
 	name := values[appArmorEnv]
-	if err != nil || name == "" || name == apparmor.ProfileName || machine.system() != "linux" || !machine.appArmor() {
+	if err != nil || !apparmor.IsName(name) || name == apparmor.ProfileName || machine.system() != "linux" || !machine.appArmor() {
 		return
 	}
 	if loaded, visible := machine.appArmorLoaded(name); loaded || !visible {
 		return
 	}
-	fmt.Fprintf(out, "The restored .env names the AppArmor profile %s, which is not loaded on this machine: an update since the backup may have removed it. Without it, release %s cannot run reagents and programs. Load it with the cyfr command of release %s (%s | CYFR_VERSION=%s sh installs it):\n  %s\n", name, version, version, installScript, version, fmt.Sprintf(loadAppArmorFormat, name))
+	fmt.Fprintf(out, "The restored .env names the AppArmor profile %s, which is not loaded on this machine: it may have been removed since the backup. Without it, release %s cannot run reagents and programs. Load it with the cyfr command of release %s (%s | CYFR_VERSION=%s sh installs it):\n  %s\n", name, version, version, installScript, version, fmt.Sprintf(loadAppArmorFormat, name))
 }

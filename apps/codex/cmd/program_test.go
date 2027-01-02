@@ -381,10 +381,15 @@ func TestUpdateRefusesWhatDoesNotVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(filepath.Dir(s.self), 0755) })
-	if out, err := s.run(updateOptions{}); err == nil || !strings.Contains(err.Error(), "could not be installed") || !strings.Contains(err.Error(), "'sudo cyfr update'") {
-		t.Fatalf("cyfr update answered %v:\n%s", err, out)
+	// Root is told to write the program alone, and only the install script's own
+	// sudo: the update itself goes on as the person, to the release they named.
+	for _, version := range []string{"", "0.9.1"} {
+		out, err := s.run(updateOptions{version: version})
+		if install := installScript + " | CYFR_INSTALL_DIR='" + filepath.Dir(resolvedPath(t, s.self)) + "' CYFR_VERSION=0.9.1 sh\nThen run 'cyfr update --version 0.9.1', without sudo"; err == nil || !strings.Contains(err.Error(), "could not be installed") || !strings.HasSuffix(err.Error(), install) {
+			t.Fatalf("cyfr update --version %q answered %v, want it to end on %q:\n%s", version, err, install, out)
+		}
+		s.unchanged()
 	}
-	s.unchanged()
 }
 
 // After the install: a handover that cannot start the new program says

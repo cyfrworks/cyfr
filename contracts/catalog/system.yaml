@@ -231,7 +231,7 @@ $defs:
       allow_once: allowed once
       allow_always: always allowed
       cancel: cancelled
-      sign: confirmed
+      sign: signed
       dismiss: dismissed
   # No card is longer than a frame of `/sync` carries, whatever it shows:
   # with every character of every text written in six bytes, the most JSON

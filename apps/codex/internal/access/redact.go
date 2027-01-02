@@ -18,6 +18,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/cyfr/codex/internal/apparmor"
 	"github.com/cyfr/codex/internal/link"
 )
 
@@ -106,12 +107,8 @@ var plainSettings = map[string]func(value string) bool{
 	KVMSetting:                func(v string) bool { return v == "/dev/kvm" },
 	TunSetting:                func(v string) bool { return v == "/dev/net/tun" },
 	ProjectVar:                projectPattern.MatchString,
-	"CYFR_LOCUS_APPARMOR":     profileName.MatchString,
+	"CYFR_LOCUS_APPARMOR":     func(v string) bool { return apparmor.IsName(v) || v == "docker-default" || v == "unconfined" },
 }
-
-// profileName is the name of an AppArmor profile a release's Locus runs under,
-// or one of Docker's own two words for a container's.
-var profileName = regexp.MustCompile(`^(cyfr-locus-[0-9a-f]{12}|docker-default|unconfined)$`)
 
 // fromRoot is the beginning of a path from the root of a disk, as either kind of
 // system writes one: what is said of a .env is the same wherever it is read.
