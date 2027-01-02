@@ -301,7 +301,6 @@ func TestSettingsNoHomeIsDescribedBy(t *testing.T) {
 		"an address in two brackets":     {map[string]string{HTTPSPortVar: "[[::1]]:8443"}, "CYFR_HTTPS_PORT in .env is not a port"},
 		"authorities by no path":         {map[string]string{RootsVar: "./a-key-on/the-wrong-line="}, "CYFR_CERTIFICATE_ROOTS names a file that could not be read (" + notThere(t, "no-folder/of-this-name") + ")"},
 		"two proxies":                    {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "2"}), "access_setting_invalid key=CYFR_TRUSTED_PROXY_HOPS value=2"},
-		"proxies by their addresses":     {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "", "CYFR_TRUSTED_PROXY_CIDRS": "10.0.0.0/8"}), "access_setting_invalid key=CYFR_TRUSTED_PROXY_CIDRS"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHome(t)
@@ -341,7 +340,6 @@ func TestEverySettingIsInTheExample(t *testing.T) {
 			}
 		}
 	}
-	written["CYFR_TRUSTED_PROXY_CIDRS"] = true // refused wherever it says anything
 	for _, name := range settings {
 		if !named[name] && !written[name] {
 			t.Errorf(".env.example does not have %s", name)

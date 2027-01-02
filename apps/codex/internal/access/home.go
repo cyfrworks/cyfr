@@ -97,7 +97,7 @@ const (
 // and those docker-compose.yml alone reads. Any other is refused by name
 // (checkSettings), so none is taken for one that holds.
 var settings = slices.Concat(headKeys(), []string{
-	"CYFR_TRUSTED_PROXY_HOPS", "CYFR_TRUSTED_PROXY_CIDRS",
+	trustKey,
 	InstanceVar, directoryVar, RootsVar, privateVar, runtimeVar,
 	link.KeyVar, link.SecretVar, link.RelayVar,
 	"CYFR_LOCUS_APPARMOR", "CYFR_LOCUS_KVM", "CYFR_LOCUS_TUN",

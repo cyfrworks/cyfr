@@ -85,7 +85,7 @@ func publishedNames(dir string) []string {
 
 // engineWords are the names and words the engine itself says: its
 // services, the modes, the settings a head is read from (ReadHead).
-var engineWords = slices.Concat([]string{CyfrService, serveService, BrowserNone, BrowserTailnet, BrowserDomain, BrowserProxy, "localhost", redactedText}, headKeys(), trustKeys)
+var engineWords = slices.Concat([]string{CyfrService, serveService, BrowserNone, BrowserTailnet, BrowserDomain, BrowserProxy, "localhost", redactedText}, headKeys(), []string{trustKey})
 
 // plainSettings are the settings of .env beside the head's that say where a
 // file is, which port is opened, which relay the private link goes through or
