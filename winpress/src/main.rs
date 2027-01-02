@@ -68,7 +68,7 @@ fn main() {
         };
         let mut tally = [(0, 0); 4];
         for nth in 1..=most {
-            let way = nth % 4;
+            let way = nth % 2;
             let mut all = Vec::new();
             let _ = asks.send_event(Word::Make(nth));
             if !waits(&heard, "there", Duration::from_secs(20), &mut all) {
@@ -84,7 +84,7 @@ fn main() {
             }
             if way == 1 {
                 let _ = Command::new(&hand)
-                    .args(["acts", &std::process::id().to_string(), "nobody"])
+                    .args(["reads", &std::process::id().to_string()])
                     .output();
                 std::thread::sleep(Duration::from_millis(1000));
             }
@@ -111,7 +111,7 @@ fn main() {
             std::thread::sleep(Duration::from_millis(300));
             while heard.try_recv().is_ok() {}
         }
-        for (way, (ok, lost)) in WAYS.iter().zip(tally) {
+        for (way, (ok, lost)) in WAYS.iter().zip(tally).take(2) {
             println!("== {way}: {ok} came, {lost} lost");
         }
         std::process::exit(0);

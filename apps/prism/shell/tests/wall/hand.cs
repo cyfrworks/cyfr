@@ -128,6 +128,13 @@ static class Hand {
       case "front":
         Console.WriteLine(Whose(GetForegroundWindow()));
         return 0;
+      case "reads":
+        // Goes through all that so many processes' windows have, as a screen reader does
+        // as one comes: for what none is called.
+        var none = new PropertyCondition(AutomationElement.NameProperty, "what nobody is called");
+        foreach (var window in Windows(new[] { uint.Parse(said[1]) }))
+          AutomationElement.FromHandle(window.Key).FindFirst(TreeScope.Descendants, none);
+        return 0;
       case "acts":
         // As Narrator presses, by no hand: the key of so many processes' windows that
         // is called so.
@@ -215,7 +222,7 @@ static class Hand {
           foreach (var page in Children(engine, "--type=renderer")) Process.GetProcessById((int)page).Kill();
         return 0;
       default:
-        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key, down, again or up, and a key of Keys, close PID, end PID, front, acts PID NAME, takes MS, drops MS, taskbar PID or listens MS");
+        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key, down, again or up, and a key of Keys, close PID, end PID, front, reads PID, acts PID NAME, takes MS, drops MS, taskbar PID or listens MS");
         return 2;
     }
   }
