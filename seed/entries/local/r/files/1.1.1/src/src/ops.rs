@@ -243,7 +243,8 @@ fn line_end(text: &str) -> &'static str {
 }
 
 /// An edit as it is applied: `content` in the place of the original lines
-/// `start` to `end`, or after line `start` where it `inserts`.
+/// `start` to `end`. One that `inserts` after line `start` puts it after line
+/// `end`, the last of those that go together with it.
 struct Planned {
     start: usize,
     end: usize,
@@ -269,25 +270,32 @@ impl Planned {
     }
 }
 
-/// The edits from the highest start line down, an insert after a line before
-/// the edit of that line, so that none moves a line another one names.
+/// The edits from the last place down, so that none moves a line another one
+/// names.
 fn plan(edits: Vec<LineEdit>) -> Result<Vec<Planned>, Failure> {
     let mut planned: Vec<Planned> = edits.into_iter().filter_map(Planned::of).collect();
-    planned.sort_by_key(|e| (std::cmp::Reverse(e.start), !e.inserts));
-    let mut named = 0;
-    for e in planned.iter().rev() {
-        let line = e.start;
-        let what = if e.inserts && line < named {
-            format!("An insert after line {line} stands among lines that another edit names.")
-        } else if !e.inserts && line <= named {
-            format!("Two edits name line {line}.")
-        } else {
-            named = named.max(e.end);
-            continue;
-        };
-        let message = format!("{what} Nothing was changed: make one edit of them.");
+    let named = planned.iter().filter(|e| !e.inserts);
+    let mut named: Vec<(usize, usize)> = named.map(|e| (e.start, e.end)).collect();
+    named.sort_unstable();
+    if let Some(two) = named.windows(2).find(|two| two[1].0 <= two[0].1) {
+        let line = two[1].0;
+        let message = format!(
+            "Two edits replace or delete line {line}. Nothing was changed: make one edit of them."
+        );
         return Err(refused("overlapping_edits", message));
     }
+    for e in planned.iter_mut().filter(|e| e.inserts) {
+        let before = named.partition_point(|(start, _)| *start <= e.start);
+        if let Some((_, end)) = named[..before].last() {
+            e.end = e.end.max(*end);
+        }
+    }
+    // What is put in one place later stands before what is there already.
+    planned.reverse();
+    planned.sort_by_key(|e| {
+        let place = if e.inserts { e.end } else { e.start };
+        std::cmp::Reverse((place, e.inserts, e.start))
+    });
     Ok(planned)
 }
 
@@ -306,18 +314,20 @@ pub(crate) async fn edit<S: Storage>(
         .map(|whole| whole.split_at(whole.lines().next().unwrap_or_default().len()))
         .collect();
     let eol = line_end(&text);
+    // A `\r` that is a line's own is not the beginning of its ending.
+    let ending = |line: &str| if line.ends_with('\r') { "\r\n" } else { eol };
 
     let there = lines.len();
     let mut applied = 0usize;
     for e in &planned {
         let range = if e.inserts {
-            e.start.min(there)..e.start.min(there)
+            e.end.min(there)..e.end.min(there)
         } else if e.start <= there {
             e.start - 1..e.end.min(there)
         } else {
             continue;
         };
-        lines.splice(range, e.content.lines().map(|line| (line, eol)));
+        lines.splice(range, e.content.lines().map(|line| (line, ending(line))));
         applied += 1;
     }
 
@@ -327,7 +337,7 @@ pub(crate) async fn edit<S: Storage>(
     for (i, (line, end)) in lines.iter_mut().enumerate() {
         if i + 1 < total || text.ends_with('\n') || line.is_empty() {
             if end.is_empty() {
-                *end = eol;
+                *end = ending(line);
             }
         } else {
             *end = "";

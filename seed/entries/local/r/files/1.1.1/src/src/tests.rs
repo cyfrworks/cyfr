@@ -394,16 +394,14 @@ fn an_edit_keeps_each_untouched_line_and_its_ending_byte_for_byte() {
 }
 
 #[test]
-fn edits_with_one_start_apply_in_the_order_given() {
+fn inserts_after_one_line_stand_in_the_order_given() {
     let mem = Mem::with(&[("f", "A\nB")]);
     let edits = vec![
         edit(Some(EditAction::Insert), Some(1), None, Some("first")),
         edit(Some(EditAction::Insert), Some(1), None, Some("second")),
     ];
     run(ops::edit(&mem, "f", edits)).unwrap();
-    // Each insert goes after line 1 as it stands, so the later one lands
-    // above the earlier.
-    assert_eq!(mem.text("f"), "A\nsecond\nfirst\nB");
+    assert_eq!(mem.text("f"), "A\nfirst\nsecond\nB");
 }
 
 /// Numbers that look random and are the same at every run (xorshift).
@@ -431,6 +429,9 @@ impl Dice {
             && self.below(2) == 0
         {
             *end = "";
+            if self.below(3) == 0 {
+                line.push('\r');
+            }
         }
         lines
     }
@@ -473,7 +474,7 @@ fn joined(lines: &[(String, &str)]) -> String {
 
 /// What `edit` promises, read one line of the file after the other: the lines
 /// afterwards and how many edits found something to do, or nothing where two
-/// edits are of one line.
+/// replace or delete one line.
 fn promised(
     old: &[(String, &'static str)],
     edits: &[LineEdit],
@@ -486,25 +487,25 @@ fn promised(
     };
     for line in 1..PAST {
         let named = |e: &&LineEdit| names(e, line);
-        let between = |e: &LineEdit| names(e, line) && names(e, line + 1);
-        if edits.iter().filter(named).count() > 1
-            || (edits.iter().any(between) && edits.iter().any(|e| inserts(e) && first(e) == line))
-        {
+        if edits.iter().filter(named).count() > 1 {
             return None;
         }
     }
     let eol = old
         .first()
         .map_or("\n", |(_, end)| if end.is_empty() { "\n" } else { end });
+    let ending = |line: &str| if line.ends_with('\r') { "\r\n" } else { eol };
     let written = |e: &LineEdit| -> Vec<(String, &'static str)> {
         let content = e.content.clone().unwrap_or_default().replace("\r\n", "\n");
-        let lines = content.split('\n').map(|line| (line.to_string(), eol));
+        let lines = content
+            .split('\n')
+            .map(|line| (line.to_string(), ending(line)));
         let mut lines: Vec<(String, &'static str)> = lines.collect();
         lines.pop_if(|(line, _)| line.is_empty());
         lines
     };
     let there = old.len() as u32;
-    let mut new = Vec::new();
+    let (mut new, mut waiting) = (Vec::new(), Vec::new());
     for line in 0..PAST {
         let by = edits.iter().find(|e| names(e, line));
         match by {
@@ -516,12 +517,12 @@ fn promised(
             }
             _ => {}
         }
-        for e in edits
-            .iter()
-            .rev()
-            .filter(|e| inserts(e) && first(e) == line)
-        {
-            new.extend(written(e));
+        // All that stands after a line of a range stands after the whole.
+        for e in edits.iter().filter(|e| inserts(e) && first(e) == line) {
+            waiting.extend(written(e));
+        }
+        if !by.is_some_and(|e| names(e, line + 1)) {
+            new.append(&mut waiting);
         }
     }
     let ended = old.last().is_some_and(|(_, end)| !end.is_empty());
@@ -530,7 +531,7 @@ fn promised(
         if at == last && !ended && !line.is_empty() {
             *end = "";
         } else if end.is_empty() {
-            *end = eol;
+            *end = ending(line);
         }
     }
     let applied = |e: &&LineEdit| inserts(e) || (1..=there).any(|line| names(e, line));
@@ -606,9 +607,60 @@ fn lines_are_shown_and_found_with_the_numbers_they_have() {
             match_case: None,
         };
         let found = run(ops::grep(&mem, asked)).unwrap().matches;
-        let found: Vec<(u32, &String)> = found.iter().map(|it| (it.line, &it.content)).collect();
-        let said = numbered.into_iter().filter(|(_, line)| !line.is_empty());
+        let found: Vec<(u32, &str)> = found.iter().map(|it| (it.line, &*it.content)).collect();
+        // Each is told trimmed.
+        let said = numbered.iter().map(|(n, line)| (*n, line.trim()));
+        let said = said.filter(|(_, line)| !line.is_empty());
         assert_eq!(found, said.collect::<Vec<_>>(), "{case}");
+    }
+}
+
+#[test]
+fn an_insert_after_a_line_that_goes_is_put_where_it_was() {
+    use EditAction::{Delete, Insert, Replace};
+    let of = |action, start, end, text| edit(Some(action), Some(start), end, Some(text));
+    for (edits, after) in [
+        (
+            vec![of(Delete, 2, None, ""), of(Insert, 2, None, "X")],
+            "A\nX\nC\nD\n",
+        ),
+        (
+            vec![of(Insert, 2, None, "X"), of(Replace, 2, None, "1\n2")],
+            "A\n1\n2\nX\nC\nD\n",
+        ),
+        // Inside what goes together, in the order of their lines.
+        (
+            vec![
+                of(Insert, 3, None, "Y"),
+                of(Insert, 2, None, "X"),
+                of(Replace, 2, Some(3), "1"),
+            ],
+            "A\n1\nX\nY\nD\n",
+        ),
+    ] {
+        let mem = Mem::with(&[("f", "A\nB\nC\nD\n")]);
+        run(ops::edit(&mem, "f", edits)).unwrap();
+        assert_eq!(mem.text("f"), after);
+    }
+}
+
+/// A line that is put at the end and deleted again leaves every byte as it was,
+/// a `\r` with no line break after it too.
+#[test]
+fn a_line_put_at_the_end_and_deleted_leaves_the_file_as_it_was() {
+    let mut dice = Dice(0xb0b);
+    let mut texts: Vec<_> = (0..5_000).map(|_| joined(&dice.lines())).collect();
+    texts.push("A\r".into());
+    for text in texts {
+        let mem = Mem::with(&[("f", &text)]);
+        let end = text.split_inclusive('\n').count() as u32;
+        let insert = edit(Some(EditAction::Insert), Some(end), None, Some("B"));
+        run(ops::edit(&mem, "f", vec![insert])).unwrap();
+        let shown = run(ops::read_lines(&mem, "f", Some(end + 1), None)).unwrap();
+        assert!(shown.content.ends_with("\tB"), "{text:?}");
+        let delete = edit(Some(EditAction::Delete), Some(end + 1), None, None);
+        run(ops::edit(&mem, "f", vec![delete])).unwrap();
+        assert_eq!(mem.text("f"), text);
     }
 }
 
@@ -616,17 +668,10 @@ fn lines_are_shown_and_found_with_the_numbers_they_have() {
 fn edits_of_one_line_are_refused_before_anything_is_read() {
     let of = |action, start, end| edit(Some(action), Some(start), Some(end), Some("X"));
     use EditAction::{Delete, Insert, Replace};
-    let line = "Two edits name line 3. Nothing was changed: make one edit of them.";
-    let among = "An insert after line 3 stands among lines that another edit names. \
-                 Nothing was changed: make one edit of them.";
-    for (edits, why) in [
-        (vec![of(Delete, 3, 3), of(Delete, 2, 3)], line),
-        (
-            vec![of(Replace, 1, 9), of(Insert, 0, 0), of(Delete, 3, 4)],
-            line,
-        ),
-        (vec![of(Insert, 3, 3), of(Delete, 2, 4)], among),
-        (vec![of(Replace, 3, 4), of(Insert, 3, 3)], among),
+    let why = "Two edits replace or delete line 3. Nothing was changed: make one edit of them.";
+    for edits in [
+        vec![of(Delete, 3, 3), of(Delete, 2, 3)],
+        vec![of(Replace, 1, 9), of(Insert, 0, 0), of(Delete, 3, 4)],
     ] {
         let mem = Mem::with(&[("f", "A\nB\nC\nD\n")]);
         let Err(Failure::Refused(problem)) = run(ops::edit(&mem, "f", edits)) else {
