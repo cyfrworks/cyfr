@@ -51,7 +51,7 @@ use crate::handlers::BINDING;
 use crate::instead;
 use crate::ops::SystemBroaden;
 use crate::ops::system::{self, AnsweredOn, AnsweredOnKind as On, SystemSettleArgs, Verdict};
-use crate::people::{self, Belief, RETURN_PATH, signs_for};
+use crate::people::{self, Belief, JustSigned, RETURN_PATH, signs_for};
 use crate::ports::{BegunBy, Credentials, OfTheCrew};
 use crate::rows::{
     AnswerRow, AthanorRow, CardEvent, CardKind, CardRow, CardState, Carried, EntryRow, Kept,
@@ -869,10 +869,12 @@ pub(crate) fn lapse_at(rows: &RowsMut<'_, '_>, athanor: AthanorId, place: Throug
 /// each call it signed for, or that was allowed once in a session it opened, and that
 /// nobody made yet. What was signed for by a device, or allowed on it, goes as that does.
 /// What waits for a signature is asked about anew: one that was made before would count
-/// where the account lists its passkey again.
+/// where the account lists its passkey again. But a card that was just `signed` waits on,
+/// where neither the key that did it is gone nor the passkey that let it in, for a device.
 pub(crate) fn end_signed_by(
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
+    signed: Option<&JustSigned>,
     is_gone: impl Fn(&Digest) -> bool,
 ) -> Kept<()> {
     lapse_where(rows, athanor, |row| {
@@ -886,8 +888,16 @@ pub(crate) fn end_signed_by(
         };
         Ok(signed || opened)
     })?;
+    let counts = |signed: &JustSigned| -> Kept<bool> {
+        let device = rows.device(&signed.by)?;
+        Ok(!is_gone(&device.map_or(signed.by, |device| device.signer)))
+    };
+    let signed = match signed {
+        Some(signed) if counts(signed)? => Some(signed.card),
+        Some(_) | None => None,
+    };
     for row in rows.cards_waiting(athanor)? {
-        if row.kind == CardKind::Fresh {
+        if row.kind == CardKind::Fresh && Some(row.id) != signed {
             withdrawn(rows, row, rows.now())?;
         }
     }

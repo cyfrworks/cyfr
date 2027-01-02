@@ -1466,7 +1466,14 @@ impl Cards {
             // holds, at the address the card was raised at.
             let (request, _) = deck::signing(&row)?;
             let signed = Signed::read(&signed)?;
-            let signer = signed_by(&core, found.person, &home, &request, &signed).await?;
+            let signer = signed_by(
+                &core,
+                found.person,
+                &home,
+                (settlement.card, &request),
+                &signed,
+            )
+            .await?;
             settlement.signed_by = Some(signer);
         }
         let (card, verdict) = (settlement.card, settlement.verdict);

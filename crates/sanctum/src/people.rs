@@ -32,7 +32,8 @@ use prima::net::is_this_computer;
 use prima::secret::{Secret, eq_ct};
 use prima::task::{BoxFuture, Exit, Token};
 use prima::{
-    AthanorId, Class, Ingress, PersonId, Reason, Refusal, Revision, SessionId, Stage, StandingId,
+    AthanorId, CardId, Class, Ingress, PersonId, Reason, Refusal, Revision, SessionId, Stage,
+    StandingId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
@@ -698,6 +699,19 @@ pub(crate) async fn reading(
     account: &str,
     home: &Home,
 ) -> Result<Reading, Refusal> {
+    match looked(core, account, home).await? {
+        (reading, Some(person)) if reading.more => kept(core, person, reading).await,
+        (reading, _) => Ok(reading),
+    }
+}
+
+/// The same with nothing of it kept yet but that the account was closed, and whose
+/// account it is, where the home has met them.
+async fn looked(
+    core: &Arc<Core>,
+    account: &str,
+    home: &Home,
+) -> Result<(Reading, Option<PersonId>), Refusal> {
     // Before the home's own row is read: one from before a closing is of an
     // account that is open.
     let began = core.readings.begin(account);
@@ -719,15 +733,14 @@ pub(crate) async fn reading(
                 began,
             }),
     };
-    match (read, known) {
-        (Ok(reading), Some(person)) if reading.more => kept(core, person.id, reading).await,
-        (Ok(reading), _) => Ok(reading),
+    match read {
+        Ok(reading) => Ok((reading, known.map(|person| person.id))),
         // Whoever was let in meanwhile is met by now.
-        (Err(Unread::Closed), _) => {
+        Err(Unread::Closed) => {
             closed(core, account).await?;
             Err(ACCOUNT_UNKNOWN)
         }
-        (Err(Unread::Refused(why)), _) => Err(why),
+        Err(Unread::Refused(why)) => Err(why),
     }
 }
 
@@ -740,12 +753,14 @@ pub(crate) async fn reading(
 /// all of it. What was asked before this counts by none of them, and what one of them
 /// signed for, or was allowed once where it had let its person in, and nobody did yet, is
 /// done by none. Whoever was paused goes on once the reading is one that is believed. An
-/// account that was closed is opened by no reading that began before.
+/// account that was closed is opened by no reading that began before. The reading may be
+/// for a card that was just `signed`: that one waits on where its signature counts.
 pub(crate) fn keep(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
     person: PersonId,
     reading: &Reading,
+    signed: Option<&JustSigned>,
 ) -> Result<State, Refusal> {
     let state = &reading.state;
     let rows = core.rows_mut(tx);
@@ -785,7 +800,7 @@ pub(crate) fn keep(
     if since().next().is_some() || held.keys.iter().any(|key| is_gone(&key.kid())) {
         rows.reduces()?;
         if let Some(athanor) = rows.athanor_of(person)? {
-            deck::end_signed_by(&rows, athanor.id, is_gone)?;
+            deck::end_signed_by(&rows, athanor.id, signed, is_gone)?;
         }
     }
     for (_, taken) in since() {
@@ -938,7 +953,7 @@ pub(crate) fn end_sessions(
 async fn kept(core: &Arc<Core>, person: PersonId, reading: Reading) -> Result<Reading, Refusal> {
     let held = core.clone();
     let written = core.store.write(Lane::Control, move |tx| {
-        let state = keep(&held, tx, person, &reading)?;
+        let state = keep(&held, tx, person, &reading, None)?;
         Ok::<_, Refusal>(Reading { state, ..reading })
     });
     written.await
@@ -1131,14 +1146,22 @@ pub(crate) fn signs_for(rows: &Rows<'_, '_>, person: PersonId, signer: &Digest) 
     Ok(account.is_some_and(|account| account.key(signer).is_some()))
 }
 
-/// The key that signed `request` for `person` at `home`: a passkey of their
-/// account, or a device of theirs. Their account is read again first, whichever it
-/// is: a passkey that is gone from it takes with it what it let in.
+/// A card, and the key whose signature for it is good: whether that key signs for its
+/// person still is another question.
+pub(crate) struct JustSigned {
+    pub(crate) card: CardId,
+    pub(crate) by: Digest,
+}
+
+/// The key that signed `request`, which is of `card`, for `person` at `home`: a passkey of
+/// their account, or a device of theirs. Their account is read again first, whichever it
+/// is: a passkey that is gone from it takes with it what it let in, and every other card
+/// that waits for a signature.
 pub(crate) async fn signed_by(
     core: &Arc<Core>,
     person: PersonId,
     home: &Home,
-    request: &Request,
+    (card, request): (CardId, &Request),
     signed: &Signed,
 ) -> Result<Digest, Refusal> {
     let held = core.clone();
@@ -1155,28 +1178,38 @@ pub(crate) async fn signed_by(
         Ok::<_, Refusal>((rows.person(person)?.ok_or(REFUSED)?, device))
     });
     let (row, device) = known.await?;
-    let reading = reading(core, &row.account, home).await?;
+    let (reading, _) = looked(core, &row.account, home).await?;
     let now = core.store.now().0;
-    let signer = match signed {
+    let by = match signed {
         // An answer that names another account is none of this one's.
-        Signed::Passkey(answer) => answer
-            .verify(request, &reading.state, home, now, &Curves)
-            .map(|key| key.kid()),
+        Signed::Passkey(answer) => {
+            let key = answer.verify(request, &reading.state, home, now, &Curves);
+            key.ok().map(|key| key.kid())
+        }
         Signed::Device(answer) => {
-            let key = device.ok_or(REFUSED)?.key;
-            let signed = answer.verify(request, &key, home, now, &Curves);
-            signed.map(|()| answer.kid)
+            let signer = device.filter(|device| {
+                let signed = answer.verify(request, &device.key, home, now, &Curves);
+                signed.is_ok()
+            });
+            signer.map(|device| device.kid)
         }
     };
-    let signer = signer.map_err(|_| REFUSED)?;
-    // Whoever signed is the account's own: the reading that showed it is
-    // the home's from now.
+    let signed = by.map(|by| JustSigned { card, by });
+    if signed.is_none() && !reading.more {
+        return Err(REFUSED);
+    }
+    // What the account says anew is the home's from now, whoever signed. It is kept in one
+    // with what it makes of this signature.
     let held = core.clone();
     let believed = core.store.write(Lane::Control, move |tx| {
-        keep(&held, tx, person, &reading)?;
-        Ok::<_, Refusal>(signs_for(&held.rows(tx), person, &signer)?)
+        keep(&held, tx, person, &reading, signed.as_ref())?;
+        let Some(JustSigned { by, .. }) = signed else {
+            return Ok(None);
+        };
+        let signs = signs_for(&held.rows(tx), person, &by)?;
+        Ok::<_, Refusal>(signs.then_some(by))
     });
-    believed.await?.then_some(signer).ok_or(REFUSED)
+    believed.await?.ok_or(REFUSED)
 }
 
 /// A token drawn for whoever is to hold it: what they are told once, and
@@ -1405,7 +1438,7 @@ impl Arrival {
                 // Whoever signed is believed by what the home has read of
                 // the account by now, which may be more than they signed
                 // against.
-                let stands = keep(core, tx, row.id, &self.reading)?;
+                let stands = keep(core, tx, row.id, &self.reading, None)?;
                 if stands.key(&self.signer).is_none() {
                     return Err(REFUSED);
                 }

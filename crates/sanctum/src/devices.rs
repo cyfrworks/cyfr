@@ -882,7 +882,7 @@ fn stood(
 ) -> Result<(DeviceRow, (Certificate, bool)), Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now());
     let (person, _) = let_in(&rows, proving.kid)?;
-    keep(core, tx, person.id, reading)?;
+    keep(core, tx, person.id, reading, None)?;
     let (person, mut device) = let_in(&rows, proving.kid)?;
     let home = &proving.home;
     let certificate = match &proving.certificate {
@@ -1055,7 +1055,7 @@ impl Devices {
             let Some(device) = rows.device(&kid)? else {
                 return Ok(None);
             };
-            keep(&held, tx, device.person, &reading)?;
+            keep(&held, tx, device.person, &reading, None)?;
             // What the reading showed may have ended it.
             let (person, mut device) = match let_in(&rows, kid) {
                 Err(why) if why == NOT_LET_IN => return Ok(None),

@@ -436,29 +436,116 @@ async fn what_a_passkey_signed_is_not_done_once_it_was_taken_off_though_it_is_ba
 }
 
 /// Nor does what it signed before that count where it is said only once the account lists
-/// it again: the card it was for waits no more, and its person is asked anew.
+/// it again: the card it was for waits no more, and its person is asked anew. That is so
+/// where the home heard of it before, where it hears by that very signature, and where the
+/// same was refused in between.
 #[tokio::test]
 async fn what_a_passkey_signed_before_it_was_taken_off_is_said_in_vain_once_it_is_back() {
+    for how in ["heard before", "heard by it", "refused in between"] {
+        let other = alice().with_another_passkey();
+        let home = home();
+        let serves = |log| home.directory.serve(&other.identifier, log);
+        serves(other.log.clone());
+        let me = home.alice().await;
+        let args = a_key("OpenAI", "api_key", KEY, 1);
+        let card = asked(home.put(&me, raw(args.clone())).await);
+        let shown = home.card(&me, card).await;
+        let signed = other.passkey_signs(shown.signing.as_deref().unwrap());
+        let says = || {
+            raw(json!({
+                "card": card, "revision": shown.revision, "verdict": "sign", "signed": signed,
+            }))
+        };
+        if how == "refused in between" {
+            serves(other.without_its_passkey());
+            assert_eq!(why(home.settle(&me, says()).await).1, "signature_refused");
+        }
+        serves(other.with_its_passkey_again());
+        if how == "heard before" {
+            testing::follow_all(&home.sanctum).await;
+        }
+        assert_eq!(
+            why(home.settle(&me, says()).await).1,
+            "card_settled",
+            "{how}"
+        );
+        home.seals();
+        let anew = asked(home.put(&me, with(card, args.clone())).await);
+        assert_ne!(anew, card, "{how}");
+        answer(home.signs(&me, &other, anew).await);
+        drop(answer(home.put(&me, with(anew, args)).await));
+    }
+}
+
+/// Whoever takes a passkey off and confirms something here at once is believed, though it
+/// is by their signature that the home hears of it: with a passkey that stays, or a device
+/// that such a one let in. What else waits is asked about anew. A device that the passkey
+/// that is gone let in signs for nothing by then.
+#[tokio::test]
+async fn a_signature_by_which_the_home_hears_of_a_passkey_taken_off_counts() {
+    const BESIDE: &str = "ent_01a09fee-045b-770b-b745-a62792bb8797";
     let other = alice().with_another_passkey();
-    let home = home();
-    home.directory.serve(&other.identifier, other.log.clone());
-    let me = home.alice().await;
-    let args = a_key("OpenAI", "api_key", KEY, 1);
-    let card = asked(home.put(&me, raw(args.clone())).await);
-    let shown = home.card(&me, card).await;
-    let signed = other.passkey_signs(shown.signing.as_deref().unwrap());
-    home.directory
-        .serve(&other.identifier, other.with_its_passkey_again());
-    testing::follow_all(&home.sanctum).await;
-    let says = json!({
-        "card": card, "revision": shown.revision, "verdict": "sign", "signed": signed,
-    });
-    assert_eq!(why(home.settle(&me, raw(says)).await).1, "card_settled");
-    home.seals();
-    let anew = asked(home.put(&me, with(card, args.clone())).await);
-    assert_ne!(anew, card);
-    answer(home.signs(&me, &other, anew).await);
-    drop(answer(home.put(&me, with(anew, args)).await));
+    for (by, counts) in [
+        ("a passkey that stays", true),
+        ("a device it let in", true),
+        ("a device the other let in", false),
+    ] {
+        let home = home();
+        home.directory.serve(&other.identifier, other.log.clone());
+        let me = home.alice().await;
+        match by {
+            "a device it let in" => drop(home.lets_device_in(&alice()).await),
+            "a device the other let in" => drop(home.lets_device_in(&other).await),
+            _ => {}
+        }
+        let args = a_key("OpenAI", "api_key", KEY, 1);
+        let card = asked(home.put(&me, raw(args.clone())).await);
+        let beside = a_key("Another", "api_key", BESIDE, 1);
+        let waits = asked(home.put(&me, raw(beside.clone())).await);
+        home.directory
+            .serve(&other.identifier, other.with_its_passkey_again());
+        let signs = match by {
+            "a passkey that stays" => home.signs(&me, &alice(), card).await,
+            _ => home.signs_by_device(&me, &alice(), card).await,
+        };
+        home.seals();
+        let put = home.put(&me, with(card, args)).await;
+        if counts {
+            drop(answer(signs));
+            drop(answer(put));
+        } else {
+            assert_eq!(why(signs).1, "signature_refused");
+            assert_ne!(asked(put), card, "{by}");
+        }
+        let anew = asked(home.put(&me, with(waits, beside)).await);
+        assert_ne!(anew, waits, "{by}");
+    }
+}
+
+/// What the home reads of an account as somebody signs is its own though the signature is
+/// refused: what a passkey that is gone had opened ends by it.
+#[tokio::test]
+async fn a_signature_that_is_refused_brings_the_news_of_its_account_all_the_same() {
+    let other = alice().with_another_passkey();
+    for by_device in [false, true] {
+        let home = home();
+        home.directory.serve(&other.identifier, other.log.clone());
+        let me = home.alice().await;
+        let (there, _) = home.signs_in(&other).await.unwrap();
+        let args = a_key("OpenAI", "api_key", KEY, 1);
+        let card = asked(home.put(&me, raw(args)).await);
+        home.directory
+            .serve(&other.identifier, other.without_its_passkey());
+        assert!(home.acts(&there).await);
+        let signs = if by_device {
+            home.signs_by_device(&me, &alice(), card).await
+        } else {
+            home.signs(&me, &other, card).await
+        };
+        assert_eq!(why(signs).1, "signature_refused");
+        assert!(!home.acts(&there).await, "by a device: {by_device}");
+        assert!(home.acts(&me).await);
+    }
 }
 
 /// What another key signed is done still once a passkey was taken off: one that stays, or

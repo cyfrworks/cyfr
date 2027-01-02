@@ -1013,8 +1013,8 @@ async fn what_was_allowed_once_ends_with_the_place_it_was_allowed_at() {
     }
 }
 
-/// The same of a chat that is disconnected, paired anew or paused, and of nothing that
-/// leaves it as it is.
+/// The same of a chat that is disconnected, paired anew or paused, or that may allow
+/// nothing more, and of nothing that leaves it as it is.
 #[tokio::test]
 async fn what_was_allowed_once_in_a_chat_ends_with_that_chat() {
     for (how, ends) in [
@@ -1024,6 +1024,8 @@ async fn what_was_allowed_once_in_a_chat_ends_with_that_chat() {
         ("paired anew", true),
         ("paused", true),
         ("paused and resumed", true),
+        ("it may allow no more", true),
+        ("it may allow still", false),
     ] {
         let (home, me) = home_that_asks().await;
         home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
@@ -1035,8 +1037,8 @@ async fn what_was_allowed_once_in_a_chat_ends_with_that_chat() {
         let line = |number| step(asks(&me, number, "code", gets("example.com")));
         home.asked_and(&chat, line(1), "allow_once").await;
         home.asked_and(&me, line(2), "allow_once").await;
-        let pauses = async |paused: bool| {
-            let args = json!({ "channel": standing, "paused": paused });
+        let updates = async |said: &str, so: bool| {
+            let args = json!({ "channel": standing, said: so });
             answer(home.updates(&me, args).await);
         };
         match how {
@@ -1049,11 +1051,13 @@ async fn what_was_allowed_once_in_a_chat_ends_with_that_chat() {
                 let (_, code) = home.pairs(&me).await;
                 home.redeems(&code).await.unwrap();
             }
-            "paused" => pauses(true).await,
+            "paused" => updates("paused", true).await,
             "paused and resumed" => {
-                pauses(true).await;
-                pauses(false).await;
+                updates("paused", true).await;
+                updates("paused", false).await;
             }
+            "it may allow no more" => updates("allow_once", false).await,
+            "it may allow still" => updates("allow_once", true).await,
             _ => {}
         }
         assert_eq!(home.asks_again(line(1)).await, ends, "{how}");
