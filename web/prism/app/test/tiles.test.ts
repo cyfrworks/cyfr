@@ -529,6 +529,29 @@ test("what was written for a question that is answered elsewhere, or is another 
   }
 });
 
+test("what was begun for a question and kept with the thread is said with its words by whoever comes back, where the question was answered elsewhere or is another by then", async () => {
+  const answer = { picked: ["Netlify"], words: "", at: 1_800_000_000_000 };
+  const begun = where().question as string;
+  const UNSENT = "This question is no longer open. Your answer wasn’t sent: Our own box";
+  const cases: [string, Partial<Tile>, string, string, true?][] = [
+    ["answered on another screen", { revision: 2, waits: false, answer }, "Our own box", UNSENT],
+    ["another question", { revision: 2, title: "And where should it sleep?", question: "ffffffffffffffff" }, "Our own box", UNSENT],
+    ["answered, and not opened whole", { revision: 2, waits: false, answer }, "Our own box", UNSENT, true],
+    ["only picked, and nothing written", { revision: 2, waits: false, answer }, "", ""],
+  ];
+  for (const [what, now, words, says, brief] of cases) {
+    const { kernel } = home([where(now)]);
+    const kept = new Map([[fixtureId("til", 1), { question: begun, picked: [1], words }]]);
+    const made = await drawn(new Tiles(kernel.as, OWN, true, kept), fixtureId("til", 1), undefined, brief);
+    assert.deepEqual([said(made)[1], kept.size, made.tagged("textarea")[0]?.value ?? ""], [says, 0, ""], what);
+  }
+  // The same question stands as it was begun, and nothing is said.
+  const { kernel } = home([where()]);
+  const kept = new Map([[fixtureId("til", 1), { question: begun, picked: [1], words: "Our own box" }]]);
+  const made = await drawn(new Tiles(kernel.as, OWN, true, kept), fixtureId("til", 1));
+  assert.deepEqual([said(made)[1], kept.size, (made.tagged("textarea")[0] as Page).value, (made.tagged("input")[1] as Page).checked], ["", 1, "Our own box", true]);
+});
+
 test("an answer of one's own that is on its way is not said to be unsent, whatever is read of the tile meanwhile", async () => {
   let acknowledge = (_: unknown) => {};
   const { kernel, held } = home([where()], new Promise((resolve) => (acknowledge = resolve)));

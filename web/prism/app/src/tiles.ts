@@ -407,9 +407,10 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       isAnswering = true;
       const isTold = await does(() => tiles.answer(tile, picked, written), "Told your Aqua.", send, tile.question);
       isAnswering = false;
-      if (isTold) tiles.answers.delete(id);
+      const isOver = isTold || shown?.question !== tile.question;
+      if (isOver && tiles.answers.get(id)?.question === tile.question) tiles.answers.delete(id);
       // It was refused, and the question is another by now or none: what was written for it is in no field any more.
-      if (!isTold && written !== "" && shown?.question !== tile.question) unsent(written);
+      if (!isTold && written !== "" && isOver) unsent(written);
     }, { class: "send" });
     shows(
       form,
@@ -428,20 +429,22 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
     // Where it may be cut off, it is opened before anything is done with it.
     const asking = !brief && waits ? tile : undefined;
     asks?.(asking !== undefined);
+    // What was begun for a question that the tile, as it is read, asks no more was sent to nobody: on this page, or kept with the thread while its person was on another. It is said so, with the words, which are in no field any more. While an answer of one's own is on its way the question goes by that, and how it ended is said then.
+    const kept = tile && !isAnswering ? tiles.answers.get(id) : undefined;
+    const isKeptOver = kept !== undefined && !(waits && kept.question === tile?.question);
+    if (isKeptOver) tiles.answers.delete(id);
+    const written = isAnswering ? "" : asked === undefined ? (isKeptOver ? kept.words.trim() : "") : asking?.question !== asked ? (field?.value.trim() ?? "") : "";
     if (asking?.question !== asked) {
-      // What was written for a question that is another now, or none, was sent to nobody: it is said so, with the words, which are in no field any more. While an answer of one's own is on its way the question goes by that, and how it ended is said then.
-      const written = asked === undefined || isAnswering ? "" : (field?.value.trim() ?? "");
       asked = asking?.question;
       form.hidden = asking === undefined;
       if (asking) question(asking);
       else {
         field = undefined;
         form.replaceChildren();
-        tiles.answers.delete(id);
         if (!brief) acts.append(dismiss);
       }
-      if (written !== "") unsent(written);
     }
+    if (written !== "") unsent(written);
     // The tile is another than the one a first press was of, and may ask another question than what is said under it is of.
     unpress();
     shown = tile;
