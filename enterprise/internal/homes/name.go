@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 )
 
 var (
@@ -19,12 +21,10 @@ var (
 	// number is a label that a browser reads as a number, and a name that ends
 	// with one as an address.
 	number = regexp.MustCompile(`^([0-9]+|0x[0-9a-f]*)$`)
-	isID   = regexp.MustCompile(`^[a-z2-7]{16}$`)
 )
 
-// IsID is whether the text is written as a home's id is: 16 characters, each
-// a letter in lower case or a digit from 2 to 7.
-func IsID(text string) bool { return isID.MatchString(text) }
+// IsID is whether the text is written as a home's id is.
+func IsID(text string) bool { return replica.IsHome(text) }
 
 // IsName is whether the text is written as a hostname is, as a browser says
 // it: in lower case, with no port and no dot at its end.

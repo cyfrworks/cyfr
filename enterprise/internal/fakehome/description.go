@@ -23,6 +23,7 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
 	"github.com/cyfrworks/cyfr/enterprise/internal/control/controltest"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 )
 
 // description is what the fake needs of one, which it holds to all of the
@@ -298,7 +299,7 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 	need(top, "version", whole(contract.Version, contract.Version))
 	d.HomeID = need(top, "home_id", func(value any) (string, bool) {
 		id, _ := text(value)
-		return id, regexp.MustCompile(`^[a-z2-7]{16}$`).MatchString(id)
+		return id, replica.IsHome(id)
 	})
 	d.Folder = need(top, "folder", path)
 	d.Teller = need(top, "teller", socket)

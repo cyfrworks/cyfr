@@ -42,7 +42,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,7 +56,8 @@ import (
 const (
 	// service is what the Locus's runtime calls itself to every home.
 	service = "wrk_locus"
-	// The Locus's three roles, each at its own port, as its image has them.
+	// The Locus's three roles, each at its own port, as its image has them
+	// (contracts/vectors/locus_roles.json).
 	runtimePort, buildsPort, backendsPort = 4200, 4100, 4101
 	// GoneWithin is how long the Locus takes at the most to end all it has of a
 	// home that it knows no more.
@@ -97,13 +97,11 @@ func (l *Locus) dials(port int) string { return net.JoinHostPort(l.At, strconv.I
 
 func credential(id string) string { return id + ".json" }
 
-var isName = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
-
 // IsHost is whether the text is a host that a home could dial: an address by its
 // number, or a name, with no port.
 func IsHost(text string) bool {
 	at, err := netip.ParseAddr(text)
-	return err == nil && !at.IsUnspecified() && at.Zone() == "" || err != nil && len(text) <= 253 && isName.MatchString(text)
+	return err == nil && !at.IsUnspecified() && at.Zone() == "" || err != nil && homes.IsName(text)
 }
 
 // part is a folder here: its name in the one it is in, and the mode it has.
