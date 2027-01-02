@@ -1519,9 +1519,11 @@ mod tests {
             ("apps/codex/go.mod", &["hosting", "stack"]),
             ("web/prism/package-lock.json", &["hosting", "stack"]),
             (
-                "seed/entries/local/t/x/1.0.0/package-lock.json",
+                "seed/entries/local/r/x/1.0.0/src/Cargo.lock",
                 &["hosting", "stack"],
             ),
+            // No home is given a tincture.
+            ("seed/entries/local/t/x/1.0.0/package-lock.json", &[]),
             ("enterprise/go.mod", &["hosting"]),
             ("scripts/release/enterprise.Dockerfile", &["hosting"]),
             ("rust-toolchain.toml", &["locus"]),
