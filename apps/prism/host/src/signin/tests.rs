@@ -177,7 +177,7 @@ fn the_request_names_the_offered_key_and_no_return_address() {
         panic!("{acts:?}");
     };
     assert_eq!(pending.attempt.expires_at, 5_000 + ATTEMPT_MS);
-    assert_eq!(pending.account, Some(device.log.account()));
+    assert_eq!(pending.account, None, "whoever signs says whose it is");
     // What its page says of where the browser opens is where this one does.
     let pages = format!("https://{}/account/device#", device.sign_in.accounts());
     let request = url.0.strip_prefix(pages.as_str()).unwrap();
@@ -191,7 +191,7 @@ fn the_request_names_the_offered_key_and_no_return_address() {
             .to_owned()
     };
     let names: Vec<&str> = request.as_object().unwrap().names().collect();
-    let all = ["account", "attempt", "expires_at", "key", "known", "v"];
+    let all = ["attempt", "expires_at", "key", "known", "v"];
     assert_eq!(names, all);
     let key: [u8; 32] = prima::b64::decode_url(&said("key"))
         .unwrap()
@@ -199,7 +199,6 @@ fn the_request_names_the_offered_key_and_no_return_address() {
         .unwrap();
     assert_eq!(pending.kid, Digest::of(&key));
     assert_eq!(said("known"), known.to_string());
-    assert_eq!(said("account"), device.log.account().to_string());
     let ends = request.get("expires_at").and_then(Value::as_integer);
     assert_eq!(ends, Some(pending.attempt.expires_at));
     // One attempt is open at a time.
@@ -927,75 +926,20 @@ fn a_log_that_lists_the_device_no_more_signs_its_person_out() {
     assert!(device.sign_in.check().is_empty());
 }
 
-/// Whoever has their account forgotten is out, by their own word or since the
-/// key does not open, and it is asked after for them.
+/// The key goes before anything else of whoever has everything removed here. One that
+/// their account lists no more may stay where it cannot be deleted: it is of use to
+/// nobody.
 #[test]
-fn a_log_is_read_for_whoever_presses_for_it_and_holds_up_no_sign_in() {
-    let shut = || {
-        let mut device = Device::signed_out();
-        device.sign_in.account.as_mut().unwrap().signed_in = true;
-        device.sign_in.shut();
-        device
-    };
-    for mut device in [Device::signed_out(), shut()] {
-        let known = device.holder.key().kid();
-        let reads = [Act::Read(device.log.account())];
-        assert_eq!(device.sign_in.check_to_forget(), reads);
-        assert!(device.read(1).is_empty() && !device.sign_in.is_signed_in());
-        device.log.remove(known);
-        assert_eq!(device.sign_in.check_to_forget(), reads);
-        assert_eq!(device.read(1), [Act::Forget, Act::Show(Step::Start)]);
-        assert_eq!(device.sign_in.account(), None);
-    }
-    // One that does not answer is asked again, and a sign-in goes before it.
-    for begins in [SignIn::start, SignIn::start_another] {
-        let mut device = Device::signed_out();
-        device.sign_in.check_to_forget();
-        let (account, nothing) = (device.log.account(), Directory::Unreachable);
-        assert!(device.sign_in.read(&account, &nothing, 1).is_empty());
-        assert!(device.sign_in.due().is_some());
-        begins(&mut device.sign_in, &device.draw, 2);
-        assert!(device.sign_in.is_under_way());
-    }
-}
-
-/// Their word stands until the log is read, whatever else has that read before or
-/// after.
-#[test]
-fn whoever_presses_to_have_their_account_forgotten_has_it_forgotten() {
-    let signed_in = || {
-        let mut device = Device::signed_out();
-        device.sign_in.account.as_mut().unwrap().signed_in = true;
-        device
-    };
-    let is_forgotten = |mut device: Device| {
-        device.log.remove(device.holder.key().kid());
-        assert_eq!(device.read(1), [Act::Forget, Act::Show(Step::Start)]);
-        assert_eq!(device.sign_in.account(), None);
-    };
-    // Pressed while it is read for a home.
-    let mut device = signed_in();
-    device.sign_in.check();
-    assert!(device.sign_in.check_to_forget().is_empty());
-    is_forgotten(device);
-    // Read for a home once it did not answer whoever pressed.
-    let mut device = signed_in();
-    device.sign_in.check_to_forget();
-    let (account, nothing) = (device.log.account(), Directory::Unreachable);
-    assert!(device.sign_in.read(&account, &nothing, 1).is_empty());
-    assert_eq!(device.sign_in.check(), [Act::Read(account)]);
-    is_forgotten(device);
-}
-
-/// Its person opened the keyring and took the key from there by hand, once the press
-/// had found it locked.
-#[test]
-fn an_account_whose_key_is_gone_meanwhile_is_forgotten_as_its_person_asked() {
+fn a_key_that_cannot_be_deleted_keeps_what_is_here_while_the_account_lists_it() {
     let mut device = Device::signed_out();
-    device.sign_in.check_to_forget();
-    device.holder.destroy_device().unwrap();
-    assert_eq!(device.read(1), [Act::Forget, Act::Show(Step::Start)]);
-    assert_eq!(device.sign_in.account(), None);
+    device.sign_in.account.as_mut().unwrap().signed_in = true;
+    device.holder.goes_away();
+    assert_eq!(device.sign_in.drops_key(), Err(HolderError::Unavailable));
+    assert!(device.sign_in.is_signed_in());
+    let (how, at) = (How::Removed, 1);
+    let account = device.sign_in.account.as_mut().unwrap();
+    (account.signed_in, account.taken) = (false, Some(Taken { how, at }));
+    assert_eq!(device.sign_in.drops_key(), Ok(()));
 }
 
 /// That an account is closed is signed by nobody, and it may be open again: it
@@ -1170,66 +1114,60 @@ fn asked(acts: &[Act], name: &str) -> Option<String> {
     request.get(name)?.as_text().map(str::to_owned)
 }
 
+/// Nobody is named beforehand: the passkey says whose account it is. That of the
+/// one who was here last is enough by itself, and any other's account has a new
+/// key put on it.
 #[test]
-fn another_account_takes_the_place_of_the_one_there_once_its_key_is_on_it() {
+fn whoever_signs_in_takes_the_place_of_the_one_before() {
     let mut device = Device::signed_out();
     let (alices, known) = (device.log.account(), device.sign_in.known_kid().unwrap());
-    let another = |device: &mut Device| {
-        let acts = device.sign_in.start_another(&device.draw, 10);
+    let starts = |device: &mut Device| {
+        let acts = device.sign_in.start(&device.draw, 10);
         assert_eq!(asked(&acts, "account"), None);
         assert_eq!(asked(&acts, "known"), Some(known.to_string()));
         let [Act::Keep(pending), ..] = &acts[..] else {
             panic!("{acts:?}");
         };
+        assert_eq!(pending.account, None);
         pending.clone()
     };
-    // Whoever comes back with none has the account they had.
-    another(&mut device);
+    // Whoever calls it off leaves the app as it was.
+    starts(&mut device);
     let ended = device.sign_in.cancel(11);
     assert_eq!(ended, [Act::Forget, Act::Show(Step::Start)]);
     assert_eq!(device.sign_in.account().unwrap().identifier, alices);
     assert_eq!(device.sign_in.known_kid(), Some(known));
-    // And so does whoever picks a passkey of that very account.
-    let pending = another(&mut device);
+    // The same person is in by their passkey alone, with the key that is here.
+    let pending = starts(&mut device);
     let acts = device.goes_through(&device.proven(&pending), 12);
     assert!(is_in(&acts), "{acts:?}");
     assert_eq!(device.sign_in.known_kid(), Some(known));
     // Nobody changes accounts who is signed in.
-    let refused = device.sign_in.start_another(&device.draw, 13);
-    assert_eq!(refused, []);
+    assert_eq!(device.sign_in.start(&device.draw, 13), []);
     device.sign_in.sign_out();
 
+    // That another one's passkey was used is not enough there: no key of this
+    // device is on their account.
+    let pending = starts(&mut device);
+    let alices_log = std::mem::replace(&mut device.log, with_passkey(2));
+    let acts = device.goes_through(&device.proven(&pending), 14);
+    let told = Act::Show(Step::Failed(Failure::NotListed));
+    assert_eq!(acts, [Act::Forget, told]);
+    assert_eq!(device.sign_in.account().unwrap().identifier, alices);
+    device.log = alices_log;
+
     // Until the other one lists its key, the app is the first one's.
-    let pending = another(&mut device);
+    let pending = starts(&mut device);
     device.log = with_passkey(2);
-    device.sign_in.returned(&device.done(&pending), 14);
-    let sent = device.read(14);
+    device.sign_in.returned(&device.done(&pending), 15);
+    let sent = device.read(15);
     assert_eq!(device.sign_in.account().unwrap().identifier, alices);
     device.takes(&sent);
-    let acts = device.read(14);
+    let acts = device.read(15);
     assert!(is_in(&acts), "{acts:?}");
     let account = device.sign_in.account().unwrap();
     assert_eq!(account.identifier, device.log.account());
     assert_eq!(device.sign_in.known_kid(), Some(pending.kid));
-}
-
-#[test]
-fn a_return_for_another_account_than_was_asked_for_is_told() {
-    let mut device = Device::signed_out();
-    let known = device.sign_in.known_kid();
-    let pending = device.start(10);
-    let bobs = with_passkey(2);
-    let back = Return::Done {
-        attempt: pending.attempt.id,
-        account: bobs.account(),
-        signed: Signed::Entry(Box::new(bobs.signs(device.offered(&pending)))),
-    };
-    let acts = device.sign_in.returned(&back, 11);
-    let told = Act::Show(Step::Failed(Failure::OtherAccount));
-    assert_eq!(acts, [Act::Forget, told]);
-    assert_eq!(device.holder.holds(), Holds::Own);
-    assert_eq!(device.sign_in.known_kid(), known);
-    assert!(!device.sign_in.is_signed_in());
 }
 
 #[test]
@@ -1243,13 +1181,12 @@ fn a_log_that_nobody_waits_for_any_more_says_nothing() {
     device.takes(&sent);
     let late = (device.log.account(), device.answered());
     assert_eq!(device.sign_in.cancel(12), [Act::Show(Step::Start)]);
-    let acts = device.sign_in.start_another(&device.draw, 12);
-    let [Act::Forget, Act::Keep(pending), ..] = &acts[..] else {
-        panic!("{acts:?}");
-    };
+    let settled = device.read(12);
+    assert!(!is_in(&settled), "{settled:?}");
+    let pending = device.start(12);
     assert_eq!(device.sign_in.read(&late.0, &late.1, 13), []);
     device.log = with_passkey(2);
-    let back = device.done(pending);
+    let back = device.done(&pending);
     device.sign_in.returned(&back, 14);
     assert_eq!(device.sign_in.read(&late.0, &late.1, 15), []);
     let sent = device.read(16);
@@ -1262,8 +1199,6 @@ fn a_key_that_does_not_open_is_named_to_nobody() {
     let mut device = Device::signed_out();
     assert_eq!(device.sign_in.shut(), [], "nobody is signed in");
     let acts = device.sign_in.start(&device.draw, 10);
-    let account = device.log.account();
-    assert_eq!(asked(&acts, "account"), Some(account.to_string()));
     assert_eq!(asked(&acts, "known"), None);
     let [Act::Keep(pending), ..] = &acts[..] else {
         panic!("{acts:?}");
@@ -1558,14 +1493,6 @@ fn a_passkey_that_the_account_does_not_list_signs_nobody_in() {
     came.user_id = b"somebody".to_vec();
     let acts = device.sign_in.given(&ask.challenge, Ok(came), 1);
     assert_eq!(acts, [Act::Unask, Act::Forget, unknown]);
-
-    // One of another account than this app's.
-    let mut device = Device::signed_out().with_passkeys();
-    let (_, ask) = device.asks(Touch::Only, 0);
-    let came = gives(&with_passkey(2), &ask);
-    let acts = device.sign_in.given(&ask.challenge, came, 1);
-    let other = Act::Show(Step::Failed(Failure::OtherAccount));
-    assert_eq!(acts, [Act::Unask, Act::Forget, other]);
 }
 
 /// What comes for the first question is no answer to the second, and a browser
@@ -1620,27 +1547,26 @@ fn nobody_is_asked_once_more_after_the_attempt_is_over() {
     assert_eq!(device.read(ATTEMPT_MS), [Act::Forget, held_up]);
 }
 
-/// Another account is asked for by the system's window too, which says whose it
-/// is.
+/// Somebody else's passkey on a computer that has a key of another's: one touch
+/// says whose it is, and a second by that very passkey lets the computer in.
 #[test]
-fn another_account_is_asked_for_where_the_first_was() {
+fn the_systems_passkey_signs_twice_for_somebody_else() {
     let mut device = Device::signed_out().with_passkeys();
-    let acts = device.sign_in.start_another(&device.draw, 0);
-    let [
-        Act::Keep(pending),
-        Act::Show(Step::Passkey(Touch::First)),
-        Act::Ask(ask),
-    ] = &acts[..]
-    else {
-        panic!("{acts:?}");
-    };
-    assert_eq!(pending.account, None);
+    let known = device.sign_in.known_kid();
+    let (pending, ask) = device.asks(Touch::Only, 0);
     device.log = with_passkey(2);
-    let came = gives(&device.log, ask);
+    let came = gives(&device.log, &ask);
     let acts = device.sign_in.given(&ask.challenge, came, 1);
     assert_eq!(acts, goes_on(device.log.account()));
     let acts = device.read(2);
-    once_more(&acts, &device.log);
+    let second = once_more(&acts, &device.log);
+    assert_eq!(device.sign_in.known_kid(), known);
+    let came = gives(&device.log, &second);
+    device.sign_in.given(&second.challenge, came, 3);
+    let acts = device.read(4);
+    device.takes(&acts);
+    assert!(is_in(&device.read(5)));
+    assert_eq!(device.sign_in.known_kid(), Some(pending.kid));
 }
 
 /// The second signature is for the log as it was read: what was added since has

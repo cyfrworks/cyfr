@@ -158,7 +158,6 @@ fn step_json(step: &Step) -> Json {
             Failure::AccountNewer => "account_newer",
             Failure::Unreachable => "unreachable",
             Failure::NoKey => "no_key",
-            Failure::OtherAccount => "other_account",
             Failure::KeyUnopened => "key_unopened",
             Failure::Unread => "unread",
             Failure::KeyLocked => "key_locked",
@@ -258,11 +257,7 @@ fn the_account_pages_are_opened_with_one_request() {
         let mut sign_in = SignIn::new(holder, directory, account);
         let draw = Drawn::new([bytes(&request["attempt"])]);
         let at = integer(&case["at"]);
-        let acts = if case["another"] == true {
-            sign_in.start_another(&draw, at)
-        } else {
-            sign_in.start(&draw, at)
-        };
+        let acts = sign_in.start(&draw, at);
         let [
             Act::Keep(kept),
             Act::Show(Step::Waiting { instead: false }),
@@ -422,9 +417,8 @@ impl Device {
     }
 }
 
-const HAPPENS: [&str; 8] = [
+const HAPPENS: [&str; 7] = [
     "starts",
-    "starts_another",
     "link",
     "directory",
     "cancels",
@@ -446,7 +440,6 @@ fn an_app_is_signed_in_by_what_a_passkey_signed_and_by_nothing_else() {
             let sign_in = &mut device.sign_in;
             let acts = match happens {
                 "starts" => sign_in.start(&device.draw, at),
-                "starts_another" => sign_in.start_another(&device.draw, at),
                 "link" => sign_in.returned(&Return::parse(text(held)).expect(&why), at),
                 "directory" => {
                     let of = device.asked.expect(&why);

@@ -24,6 +24,10 @@
 //! key that was made for it. Cancelling, `none`, expiry and a restart each
 //! leave the app signed out, whatever the log lists.
 //!
+//! **Nobody is named beforehand.** The passkey that is used says whose account it
+//! is, whoever was signed in here last. A key of this device that the account
+//! lists already is enough then, and another account gets a new one.
+//!
 //! A return link is transport and no evidence: another program may imitate it,
 //! and what it brings is held to the log.
 
@@ -95,7 +99,7 @@ pub struct Pending {
     pub attempt: Attempt,
     /// The offered key's name.
     pub kid: Digest,
-    /// The account the attempt is for, once there is one.
+    /// The account the attempt is for, once what a passkey signed said so.
     pub account: Option<Identifier>,
     /// Whether the entry that lists the key was sent to that account's
     /// directory. Until then no log can have it.
@@ -346,9 +350,6 @@ pub enum Failure {
     Unreachable,
     /// The device could not make a key, or keep one.
     NoKey,
-    /// The person signed in to another account than the one that was asked
-    /// for.
-    OtherAccount,
     /// The key this app signed in with does not open here.
     KeyUnopened,
     /// What was kept here does not read, so nobody knows who was signed in.
@@ -391,8 +392,8 @@ pub enum Holdup {
 pub enum Touch {
     /// It says whose account it is. A second one lets this device into that.
     First,
-    /// It says that its person is there. Their account lists this device, as far
-    /// as this app knows.
+    /// It says the same on a device that has a key. Where the account lists that
+    /// it is the only one.
     Only,
     /// It lets this device into the account.
     Second,
@@ -495,10 +496,8 @@ enum Phase {
         wait: Millis,
     },
     /// The person is signed in, and the log is read, or will be again at
-    /// `again`, for whether it still lists the device. `forgets` is that they
-    /// have the account forgotten here once it does not.
+    /// `again`, for whether it still lists the device.
     Checking {
-        forgets: bool,
         again: Option<Wall>,
         wait: Millis,
     },
@@ -685,36 +684,14 @@ impl SignIn {
             }
             Phase::Reading { .. } | Phase::Waiting(..) => return Vec::new(),
         }
-        let account = self.account.as_ref().map(|it| it.identifier);
-        self.begins(account, here, draw, now)
+        self.begins(here, draw, now)
     }
 
-    /// The person begins, and it is not for the account this app has: what they
-    /// sign says for which. Until the key is on another one the app stays
-    /// that account's.
-    pub fn start_another(&mut self, draw: &dyn Draw, now: Wall) -> Vec<Act> {
-        let mut acts = Vec::new();
-        match &self.phase {
-            Phase::Idle | Phase::Checking { .. } if !self.is_signed_in() => {}
-            // The key of an attempt before is asked after no more.
-            Phase::Reading { .. } => acts = self.destroys(),
-            Phase::Idle | Phase::Waiting(..) | Phase::Checking { .. } => return acts,
-        }
-        self.phase = Phase::Idle;
-        acts.extend(self.begins(None, self.has_passkeys, draw, now));
-        acts
-    }
-
-    /// Offers a new key to `account`, or to whichever the person picks: in the
-    /// system's own window for a passkey where that is asked `here`, and else on
-    /// the account pages.
-    fn begins(
-        &mut self,
-        account: Option<Identifier>,
-        here: bool,
-        draw: &dyn Draw,
-        now: Wall,
-    ) -> Vec<Act> {
+    /// Offers a new key to the account whose passkey the person uses: in the
+    /// system's own window for one where that is asked `here`, and else on the
+    /// account pages. Until the key is on another account the app stays the one's
+    /// it was.
+    fn begins(&mut self, here: bool, draw: &dyn Draw, now: Wall) -> Vec<Act> {
         let attempt = Attempt {
             id: AttemptId::draw(draw),
             expires_at: now.saturating_add(ATTEMPT_MS),
@@ -726,7 +703,7 @@ impl SignIn {
         let pending = Pending {
             attempt,
             kid: key.kid(),
-            account,
+            account: None,
             is_sent: false,
         };
         let mut request = Members::from([
@@ -738,9 +715,6 @@ impl SignIn {
             ),
             ("expires_at".to_owned(), attempt.expires_at.into()),
         ]);
-        if let Some(account) = &pending.account {
-            request.insert("account".to_owned(), account.to_string().as_str().into());
-        }
         if let Some(known) = self.known_kid() {
             request.insert("known".to_owned(), known.to_string().as_str().into());
         }
@@ -753,10 +727,7 @@ impl SignIn {
         if self.begun.len() >= MAX_BEGUN {
             self.begun.remove(0);
         }
-        self.begun.push(Pending {
-            account: None,
-            ..pending.clone()
-        });
+        self.begun.push(pending.clone());
         let mut acts = Vec::new();
         // Whoever was in by a key that does not open signs in anew.
         if let Some(account) = self.account.as_mut().filter(|it| it.signed_in) {
@@ -770,8 +741,10 @@ impl SignIn {
         });
         acts.extend(match here {
             Some(here) => {
-                let is_known = pending.account.is_some() && self.known().is_some();
-                let touch = if is_known { Touch::Only } else { Touch::First };
+                let touch = match self.known() {
+                    Some(_) => Touch::Only,
+                    None => Touch::First,
+                };
                 self.asks(pending, here, Signs::Use, touch)
             }
             None => {
@@ -853,9 +826,6 @@ impl SignIn {
         let Some((account, signed)) = signed else {
             return self.ends(Step::Failed(Failure::UnknownPasskey), now);
         };
-        if pending.account.is_some() && pending.account != account {
-            return self.ends(Step::Failed(Failure::OtherAccount), now);
-        }
         let pending = Pending {
             account,
             ..pending.clone()
@@ -929,7 +899,7 @@ impl SignIn {
     }
 
     /// A link came back. One that the open attempt does not wait for changes
-    /// nothing. One for another account than was asked for ends the attempt.
+    /// nothing.
     pub fn returned(&mut self, back: &Return, now: Wall) -> Vec<Act> {
         if !self.awaits(back, now) {
             return Vec::new();
@@ -943,9 +913,6 @@ impl SignIn {
         else {
             return self.ends(Step::Failed(Failure::NotAnswered), now);
         };
-        if pending.account.is_some_and(|it| it != *account) {
-            return self.ends(Step::Failed(Failure::OtherAccount), now);
-        }
         let pending = Pending {
             account: Some(*account),
             ..pending.clone()
@@ -1059,21 +1026,26 @@ impl SignIn {
     }
 
     /// Has the log read for whether it still lists this device: as the app
-    /// starts, and where a home lets the device in no more. Nobody who is
-    /// signed out is asked after.
+    /// starts, where a home lets the device in no more, and where its key could not
+    /// be deleted for whoever has everything removed here. Nobody who is signed out
+    /// is asked after.
     pub fn check(&mut self) -> Vec<Act> {
-        if self.is_signed_in() {
-            self.checks(false)
-        } else {
-            Vec::new()
+        let reads = match &self.phase {
+            Phase::Idle | Phase::Checking { again: Some(_), .. } => self.is_signed_in(),
+            Phase::Checking { again: None, .. } | Phase::Reading { .. } | Phase::Waiting(..) => {
+                false
+            }
+        };
+        match &self.account {
+            Some(account) if reads => {
+                self.phase = Phase::Checking {
+                    again: None,
+                    wait: FIRST_RETRY_MS,
+                };
+                vec![Act::Read(account.identifier)]
+            }
+            _ => Vec::new(),
         }
-    }
-
-    /// The same for whoever pressed for it, signed in or not: they have the
-    /// account forgotten here, and its key was not deleted. It is forgotten once
-    /// the log does not list that any more.
-    pub fn check_to_forget(&mut self) -> Vec<Act> {
-        self.checks(true)
     }
 
     /// Whether the log is on its way, for whether it still lists this device.
@@ -1081,49 +1053,15 @@ impl SignIn {
         matches!(self.phase, Phase::Checking { again: None, .. })
     }
 
-    /// Whoever has asked to have the account forgotten has asked until the log is
-    /// read, whatever else it is read for.
-    fn checks(&mut self, mut forgets: bool) -> Vec<Act> {
-        if let Phase::Checking {
-            forgets: asked,
-            again,
-            ..
-        } = &mut self.phase
-        {
-            *asked |= forgets;
-            forgets = *asked;
-            if again.is_none() {
-                return Vec::new();
-            }
-        }
-        match (&self.phase, &self.account) {
-            (Phase::Idle | Phase::Checking { .. }, Some(account)) => {
-                self.phase = Phase::Checking {
-                    forgets,
-                    again: None,
-                    wait: FIRST_RETRY_MS,
-                };
-                vec![Act::Read(account.identifier)]
-            }
-            (_, _) => Vec::new(),
-        }
-    }
-
     /// What the log says of the device. One that lists its key no more signs its
     /// person out and ends that key, whether or not it opens: the account stays
     /// the app's, with how that came about, for its person to sign in to again.
     /// One that does not follow says nothing that is believed.
-    fn checked(
-        &mut self,
-        directory: &Directory,
-        (forgets, wait): (bool, Millis),
-        now: Wall,
-    ) -> Vec<Act> {
+    fn checked(&mut self, directory: &Directory, wait: Millis, now: Wall) -> Vec<Act> {
         self.phase = Phase::Idle;
         let known = self.holder.key().map(|key| key.kid());
         let (Some(known), Some(account)) = (known, &mut self.account) else {
-            // A key that is not there is listed for nothing.
-            return if forgets { self.removed() } else { Vec::new() };
+            return Vec::new();
         };
         let seen = Some((account.seq, account.head));
         match reconcile(directory, &account.identifier, seen, &known, None) {
@@ -1139,7 +1077,6 @@ impl SignIn {
                     .into_iter()
                     .collect()
             }
-            Reconciled::Absent(_) if forgets => self.removed(),
             Reconciled::Absent(state) => {
                 (account.seq, account.head) = (state.seq, state.head);
                 account.signed_in = false;
@@ -1158,7 +1095,6 @@ impl SignIn {
             Reconciled::NotTrusted | Reconciled::Newer => Vec::new(),
             Reconciled::Unreachable => {
                 self.phase = Phase::Checking {
-                    forgets,
                     again: Some(now.saturating_add(wait)),
                     wait: (wait * 2).min(LAST_CHECK_MS),
                 };
@@ -1186,13 +1122,8 @@ impl SignIn {
         if self.asks_of() != Some(*account) {
             return Vec::new();
         }
-        if let Phase::Checking {
-            forgets,
-            again: None,
-            wait,
-        } = self.phase
-        {
-            return self.checked(directory, (forgets, wait), now);
+        if let Phase::Checking { again: None, wait } = self.phase {
+            return self.checked(directory, wait, now);
         }
         let Phase::Reading {
             pending,
@@ -1436,10 +1367,14 @@ impl SignIn {
         vec![Act::Remember(account.clone())]
     }
 
-    /// Destroys the device's key, for a person who has the account forgotten
-    /// here. Where it stays the account does too, to be forgotten again, and
-    /// where it is locked away this press has its person asked to open that.
+    /// Destroys the device's key, for a person who has everything of theirs
+    /// removed here. Where it stays the account does too, to be removed again, and
+    /// where it is locked away this press has its person asked to open that. One
+    /// that the account lists no more is of use to nobody, and keeps nothing here.
     pub fn drops_key(&self) -> Result<(), HolderError> {
+        if self.account.as_ref().is_some_and(|it| it.taken.is_some()) {
+            return Ok(());
+        }
         match self.holder.destroy_device() {
             Ok(()) | Err(HolderError::Absent) => Ok(()),
             Err(why) => {
@@ -1457,7 +1392,7 @@ impl SignIn {
         self.holder.clears();
     }
 
-    /// Its person has the account forgotten here: the device is nobody's.
+    /// Everything is removed here: the device is nobody's.
     pub fn removed(&mut self) -> Vec<Act> {
         self.phase = Phase::Idle;
         self.account = None;

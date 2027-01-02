@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What its person wrote in threads that is not sent, as they leave.
+//! How its person leaves: what they wrote in threads and did not send, and what
+//! of theirs stays on this computer.
 //!
 //! It is held in memory alone, so it is gone once they quit or sign out, or a
 //! newer app takes this one's place. The first press of any is held back for
@@ -11,15 +12,20 @@
 //! that cannot say it: the page has a while to come, and whoever closes its window
 //! was told, whatever that showed them.
 //!
+//! **Whoever signs out is asked each time,** whatever they pressed for it: whether
+//! that is all, or whether everything that is kept of theirs is to be removed from
+//! this computer. They are seldom there again to say so once they are out.
+//!
 //! **Whoever signs out and walks away means it.** So that goes by itself after
 //! a while that the page counts from when it was before them, and nobody who finds
 //! it there later can call it off. Until then it waits: nothing is lost that nobody
-//! was told of.
+//! was told of. Nothing is removed by itself.
 
 use super::{Act, Homes};
+use crate::keys::HolderError;
 use crate::outside::{Millis, Now, Steady, Wall};
 use crate::refusals::refused;
-use crate::system::page::{Leaving, Page};
+use crate::system::page::{Leaving, Left, Page};
 use crate::system::{self, GUARD_MS};
 use prima::{Class, GateRejection};
 
@@ -37,10 +43,18 @@ const STANDS_MS: Millis = 10_000;
 /// How long a sign-out waits for its person, who may be gone by then.
 pub(super) const ANSWERS_MS: Millis = 60_000;
 
+/// How they leave.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Leaves {
+    /// The program ends.
+    Ends(Leaving),
+    SignOut,
+}
+
 /// What was held back, and since when.
 #[derive(Clone, Copy)]
 pub(super) struct Held {
-    leaving: Leaving,
+    by: Leaves,
     /// The page that says so. None where it was said beside a form, or its
     /// window was closed.
     page: Option<u64>,
@@ -98,8 +112,8 @@ impl Homes {
 
     /// Whether anything is lost where the app gives way to another by itself: what
     /// is typed in a form too, whose person is not at leaving.
-    fn is_typing(&self, leaving: Leaving) -> bool {
-        leaving == Leaving::Newer && self.surface.is_typed()
+    fn is_typing(&self, by: Leaves) -> bool {
+        by == Leaves::Ends(Leaving::Newer) && self.surface.is_typed()
     }
 
     /// Whether anything is lost by leaving.
@@ -110,13 +124,13 @@ impl Homes {
     /// The person quits, by the program's menu or by closing the last window
     /// that is theirs to close.
     pub fn quits(&mut self, now: Now) -> Vec<Act> {
-        self.asks_to_leave(Leaving::Quit, now)
+        self.asks_to_leave(Leaves::Ends(Leaving::Quit), now)
     }
 
     /// The desktop ends their session, which waits for nobody: what is not sent goes.
     pub fn session_ends(&mut self, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
-        self.leaves(Leaving::Quit, now, &mut acts);
+        self.leaves(Leaves::Ends(Leaving::Quit), now, &mut acts);
         self.tell(&mut acts);
         acts
     }
@@ -124,10 +138,11 @@ impl Homes {
     /// The app is started, and a newer one lies in this one's place. Where nobody
     /// pressed for that, nobody is there to say that what is not sent may go.
     pub fn gives_way(&mut self, is_pressed: bool, now: Now) -> Vec<Act> {
-        if !is_pressed && (self.is_unsent() || self.is_typing(Leaving::Newer)) {
+        let by = Leaves::Ends(Leaving::Newer);
+        if !is_pressed && (self.is_unsent() || self.is_typing(by)) {
             return Vec::new();
         }
-        self.asks_to_leave(Leaving::Newer, now)
+        self.asks_to_leave(by, now)
     }
 
     /// The program ends, whoever ends it. Nothing is signed from then on: what
@@ -140,9 +155,42 @@ impl Homes {
         acts
     }
 
-    /// The person signs out where nothing says what that drops.
+    /// The person signs out. Whoever is out already is asked nothing.
     pub(super) fn asks_to_sign_out(&mut self, now: Now) -> Vec<Act> {
-        self.asks_to_leave(Leaving::SignOut, now)
+        if !self.is_signed_in() {
+            return Vec::new();
+        }
+        self.asks_to_leave(Leaves::SignOut, now)
+    }
+
+    /// What asks them how they sign out, and says when it goes where it is
+    /// `counted`.
+    fn asks_how(&self, is_counted: bool, now: Now) -> Page {
+        Page::SignOut {
+            unsent: self.unsent(),
+            others: self.kept.has_others(),
+            deadline: is_counted.then_some(now.wall + ANSWERS_MS),
+        }
+    }
+
+    /// Everything that is kept here goes, as they said on the page `number`: the
+    /// device's key first, and where that stays nothing goes, and they are told. They
+    /// are there then, and are signed out by nothing but their word, or their account's
+    /// that it lists this device no more.
+    pub(super) fn removes(&mut self, number: u64, now: Now, acts: &mut Vec<Act>) {
+        let Err(why) = self.sign_in.drops_key() else {
+            self.left = Some(Left::Removed);
+            let done = self.sign_in.removed();
+            return acts.extend(self.signed_out(done, now));
+        };
+        if let Some(held) = self.leaving.as_mut().filter(|it| it.page == Some(number)) {
+            held.goes = Goes::Never;
+            let says = self.asks_how(false, now);
+            self.surface.becomes(number, says);
+        }
+        let shown = self.surface.finish(number, not_removed(why), now.steady);
+        self.surfaced(shown, now, acts);
+        self.check_account(now, acts);
     }
 
     /// Whether a press now is a word of theirs: what was said has had the time to
@@ -196,11 +244,7 @@ impl Homes {
         let Some(page) = self.leaving.and_then(|it| it.page) else {
             return Vec::new();
         };
-        let says = Page::Unsent {
-            leaving: Leaving::SignOut,
-            homes: self.unsent(),
-            deadline: Some(now.wall + ANSWERS_MS),
-        };
+        let says = self.asks_how(true, now);
         self.surface.replace_page(page, says, now.steady)
     }
 
@@ -252,31 +296,31 @@ impl Homes {
     /// It goes by itself once it is time.
     pub(super) fn leaves_unanswered(&mut self, now: Now, acts: &mut Vec<Act>) {
         if self.leaves_at().is_some_and(|at| now.wall >= at) {
-            self.leaves(Leaving::SignOut, now, acts);
+            self.leaves(Leaves::SignOut, now, acts);
         }
     }
 
-    fn asks_to_leave(&mut self, leaving: Leaving, now: Now) -> Vec<Act> {
+    fn asks_to_leave(&mut self, by: Leaves, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
-        if !self.holds_back(leaving, now, &mut acts) {
-            self.leaves(leaving, now, &mut acts);
+        if !self.holds_back(by, now, &mut acts) {
+            self.leaves(by, now, &mut acts);
         }
         self.tell(&mut acts);
         acts
     }
 
     /// They leave, whatever is not sent.
-    pub(super) fn leaves(&mut self, leaving: Leaving, now: Now, acts: &mut Vec<Act>) {
+    pub(super) fn leaves(&mut self, by: Leaves, now: Now, acts: &mut Vec<Act>) {
         if let Some(page) = self.leaving.take().and_then(|it| it.page) {
             self.close_page(page, crate::bridge::FormEnd::Done, now, acts);
         }
-        match leaving {
-            Leaving::Quit => {
+        match by {
+            Leaves::Ends(Leaving::Quit) => {
                 acts.extend(self.signs_no_more(now));
                 acts.push(Act::Quit { failed: false });
             }
-            Leaving::SignOut => acts.extend(self.sign_out(now)),
-            Leaving::Newer => {
+            Leaves::SignOut => acts.extend(self.sign_out(now)),
+            Leaves::Ends(Leaving::Newer) => {
                 acts.extend(self.signs_no_more(now));
                 acts.push(Act::GiveWay);
             }
@@ -284,28 +328,26 @@ impl Homes {
     }
 
     /// Whether they stay for now, and are told what for.
-    fn holds_back(&mut self, leaving: Leaving, now: Now, acts: &mut Vec<Act>) -> bool {
-        let homes = self.unsent();
-        let is_typing = self.is_typing(leaving);
-        if (homes.is_empty() && !is_typing) || self.surface.is_unmade() {
+    fn holds_back(&mut self, by: Leaves, now: Now, acts: &mut Vec<Act>) -> bool {
+        let is_typing = self.is_typing(by);
+        let asks = by == Leaves::SignOut || self.is_unsent() || is_typing;
+        if !asks || self.surface.is_unmade() {
             return false;
         }
         let stands = |it: &Held| it.page.is_some() || now.steady < it.at + STANDS_MS;
         let before = self.leaving;
-        if before.is_some_and(|it| it.leaving == leaving && stands(&it)) {
+        if before.is_some_and(|it| it.by == by && stands(&it)) {
             return !self.is_their_word(now);
         }
-        let goes = match leaving {
-            Leaving::Quit | Leaving::Newer => Goes::Never,
-            Leaving::SignOut => Goes::OnceSeen,
-        };
         // It is said where they see it.
         acts.extend(self.reopens(now));
-        let is_counted = self.surface.is_in_front() && goes == Goes::OnceSeen;
-        let says = Page::Unsent {
-            leaving,
-            homes,
-            deadline: is_counted.then_some(now.wall + ANSWERS_MS),
+        let homes = self.unsent();
+        let (goes, says) = match by {
+            Leaves::SignOut => {
+                let is_counted = self.surface.is_in_front();
+                (Goes::OnceSeen, self.asks_how(is_counted, now))
+            }
+            Leaves::Ends(leaving) => (Goes::Never, Page::Unsent { leaving, homes }),
         };
         let page = if let Some(page) = before.and_then(|it| it.page) {
             let shown = self.surface.replace_page(page, says, now.steady);
@@ -316,12 +358,12 @@ impl Homes {
             self.presented((page, super::Opened::Own), shown, now, acts);
             Some(page)
         } else {
-            let said = self.surface.says(unsent(leaving, is_typing));
+            let said = self.surface.says(beside(by, is_typing, self.is_unsent()));
             self.surfaced(said.into_iter().collect(), now, acts);
             None
         };
         self.leaving = Some(Held {
-            leaving,
+            by,
             page,
             at: now.steady,
             pressed: now.steady,
@@ -333,21 +375,37 @@ impl Homes {
     }
 }
 
-/// The same where a form stands, which gives way to nothing.
-fn unsent(leaving: Leaving, is_typing: bool) -> GateRejection {
-    let message = match leaving {
-        Leaving::Newer if is_typing => {
+/// Why nothing was removed here: a key of theirs is here still.
+fn not_removed(why: HolderError) -> GateRejection {
+    let message = if why == HolderError::Locked {
+        "This computer’s keyring is locked, so nothing was removed. Unlock it and try again."
+    } else {
+        "This app’s key couldn’t be deleted here, so nothing was removed. In your browser, \
+         remove this computer from your account’s devices, then try again."
+    };
+    refused(Class::Unavailable, "key_not_deleted", message)
+}
+
+/// The same where a form stands, which gives way to nothing: with what they wrote in
+/// a thread and did not send, or without.
+fn beside(by: Leaves, is_typing: bool, is_unsent: bool) -> GateRejection {
+    let message = match by {
+        Leaves::Ends(Leaving::Newer) if is_typing => {
             "A newer version of CYFR is installed, and what you typed here isn’t sent yet. \
              Open CYFR again to switch to it and discard this."
         }
-        Leaving::Quit => {
+        Leaves::Ends(Leaving::Quit) => {
             "You wrote something in a thread that isn’t sent yet. Quit once more, and it is lost."
         }
-        Leaving::SignOut => {
+        Leaves::SignOut if is_unsent => {
             "You wrote something in a thread that isn’t sent yet. \
              Sign out once more, or leave this open for a minute, and it is lost."
         }
-        Leaving::Newer => {
+        Leaves::SignOut => {
+            "What you typed here isn’t saved yet. \
+             Sign out once more, or leave this open for a minute, and it is lost."
+        }
+        Leaves::Ends(Leaving::Newer) => {
             "A newer version of CYFR is installed, and you have an unsent message in a thread. \
              Open CYFR again to switch to it and discard it."
         }
