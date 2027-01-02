@@ -1672,12 +1672,14 @@ async fn a_depleted_home_still_ends_a_session_and_a_device() {
     let begun = home.begins(&device).await;
     home.depletes();
 
-    // It takes on no more than it has, and lets in a device of somebody it knows: by
-    // that they may come to take away what fills it.
-    let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
+    // It lets in a device of somebody it knows, and has one open its session: by that
+    // they may come to take away what fills it.
     drop(home.lets_device_in(&bob).await);
     let proof = proof_args(&alice.device_proves(&begun));
-    assert_eq!(why(home.unlock(&device, proof).await), no_room);
+    drop(answer(home.unlock(&device, proof).await));
+    let anew = home.unlocks(&device, &alice).await;
+    let sessions = home.listed(&anew.caller).await["sessions"].clone();
+    assert_eq!(sessions.as_array().map(Vec::len), Some(3));
     // A device that is let in is there still, and so is what it unlocked.
     let devices = home.sanctum.devices();
     assert!(devices.refresh(&let_in.caller).await.is_ok());
@@ -1686,11 +1688,13 @@ async fn a_depleted_home_still_ends_a_session_and_a_device() {
 
     home.removes_device(&bob_here, &bob).await;
     answer(home.lock(&device, &unlocked.lock).await);
-    assert!(!home.acts(&unlocked.caller).await);
+    assert!(home.finds(&unlocked.token).await.is_err() && home.finds(&anew.token).await.is_ok());
     home.removes_device(&me, &alice).await;
-    assert!(!home.acts(&device).await);
-    answer(home.ends_session(&me, me.session().unwrap().id()).await);
-    assert!(!home.acts(&me).await);
+    assert!(home.finds(&anew.token).await.is_err());
+    assert!(let_in.caller.device().unwrap().revoked().is_cancelled());
+    let own = me.session().unwrap();
+    answer(home.ends_session(&me, own.id()).await);
+    assert!(own.revoked().is_cancelled());
 }
 
 /// A call that a home with no room left refuses holds no key of its

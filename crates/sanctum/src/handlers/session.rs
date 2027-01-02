@@ -369,7 +369,8 @@ impl SessionHandlers for Sanctum {
         call: Admitted<SessionUnlock>,
     ) -> BoxFuture<'_, Result<SessionUnlockAnswer, Refusal>> {
         let core = self.core.clone();
-        Box::pin(self.core.store.write(Lane::Normal, move |tx| {
+        // A home whose storage is depleted does it too, as it lets in whoever signs in.
+        Box::pin(self.core.store.write(Lane::Control, move |tx| {
             let (athanor, now) = (call.enter(tx)?.athanor(), tx.now().0);
             let asked = Unlock::read(&args(call.args().proof.as_ref()));
             match asked.map_err(|_| malformed())? {
