@@ -29,6 +29,7 @@
 
 import {refuse} from "../encoding.js"
 import {next} from "../identity.js"
+import {checkRoom} from "../network.js"
 import {appendOnce, here, listedPasskeys, listing, namedByPasskey, newPasskey, removing, shownName, signedByPasskey, stillListed} from "./common.js"
 import {codeAsked} from "../code_asked.js"
 import {$, attempt, focusOn, keyRow, only, say, showRows, tell, words} from "../view.js"
@@ -130,6 +131,7 @@ export async function run(doc, env) {
       const retry = kept !== null
       if (!retry) {
         session = {...session, ...(await stillListed(place, session))}
+        checkRoom(session.entries, false)
         const confirms = () => say(doc, "add-note", "Now confirm with the passkey in use.")
         // Where the registry does not say the name, the passkey is made all the same.
         const name = await shownName(place, session.identifier).catch(() => session.identifier)
@@ -139,8 +141,9 @@ export async function run(doc, env) {
       try {
         read = await appendOnce(place.directory, session.identifier, kept, retry, () => (kept = null))
       } catch (error) {
-        // Refused for good, the passkey is on their device and on no account.
-        if (kept === null) refuse("made_not_added")
+        // Refused for good, the passkey is on their device and on no account. Where
+        // the log is full, another one is as well.
+        if (kept === null && error.reason !== "log_full") refuse("made_not_added")
         throw error
       }
       kept = null

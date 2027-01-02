@@ -7,7 +7,7 @@ import {describe, test} from "node:test"
 
 import {b64, unb64} from "../src/encoding.js"
 import {identifierForUserId, userId} from "../src/identity.js"
-import {answer, digest, fragment, parseFragment, readRequest} from "../src/sign_in.js"
+import {answer, digest, fragment, isText, parseFragment, readRequest} from "../src/sign_in.js"
 
 const vectors = JSON.parse(readFileSync(new URL("../../../contracts/vectors/sign_in.json", import.meta.url), "utf8"))
 
@@ -36,6 +36,11 @@ describe("sign_in.json", () => {
     for (const {name, request, error, field} of vectors.request_refusals) {
       assert.deepEqual(refusalOf(() => readRequest(request)), field ? {reason: error, field} : {reason: error}, name)
     }
+  })
+
+  test("takes as text what a person who reads it sees as it is written", () => {
+    for (const text of vectors.shown.shown) assert.equal(isText(text), true, JSON.stringify(text))
+    for (const text of vectors.shown.not_shown) assert.equal(isText(text), false, JSON.stringify(text))
   })
 
   test("composes each answer the page makes from its assertion, and its fragment", async () => {

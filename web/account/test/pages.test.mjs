@@ -7,8 +7,9 @@ import {describe, test} from "node:test"
 
 import {passkeys} from "../src/ceremony.js"
 import {Refusal, b64, concat, digestOf, jcs, sha256, unb64, utf8} from "../src/encoding.js"
-import {hash, next, passkeyAdded, userId, walk} from "../src/identity.js"
-import {ANSWER_MS, MAX_ENTRIES, MAX_PAGES, Unreachable} from "../src/network.js"
+import {hash, next, passkeyAdded, signWith, userId, walk} from "../src/identity.js"
+import {readCode} from "../src/recovery.js"
+import {ANSWER_MS, LIMITS, Unreachable, checkRoom, directory} from "../src/network.js"
 import {attempts} from "../src/attempts.js"
 import {BUILD} from "../src/build_mark.js"
 import {asked} from "../src/native_sign_in.js"
@@ -156,6 +157,8 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     const most = entry.signer.startsWith("recovery:") ? limits : limits.by_passkey
     if (entries.length + 1 > most.entries || bytesOf([...entries, entry]) > most.bytes) return json(409, {error: "log_full"})
     entries.push(entry)
+    // Everything replaced, its keys for publishing end.
+    if (entry.kind === "recover") tokens.splice(0, tokens.length, ...tokens.filter(({by}) => by !== identifier))
     return json(200, {identifier, seq: entry.seq, entry_hash: await hash(entry), result: "accepted"})
   }
 
@@ -464,6 +467,14 @@ describe("/account/sign", () => {
     for (const [page, run, hash] of [["sign", run_sign, ""], ["new", createdRun, "request="], ["recover", recoveryRun, "request="]]) {
       const doc = documentFor(page)
       await run(doc, {...environment({}, world()), now: () => now, location: {hash: `#${hash}${fragment(without)}`}, navigate: () => assert.fail("navigated")})
+      assert.deepEqual([doc.getElementById("refused").hidden, doc.getElementById("refused-text").textContent], [false, "This link does not work here."], page)
+    }
+  })
+
+  test("refuses a request that says nothing, on each page that takes one", async () => {
+    for (const [page, run] of [["new", createdRun], ["recover", recoveryRun]]) {
+      const doc = documentFor(page)
+      await run(doc, {...environment({}, world()), location: {hash: "#request="}})
       assert.deepEqual([doc.getElementById("refused").hidden, doc.getElementById("refused-text").textContent], [false, "This link does not work here."], page)
     }
   })
@@ -3217,6 +3228,13 @@ describe("a server asked too often", () => {
 
   // The recovery page of an account, opened by its code, and a check that a
   // code recovers the account.
+  /** An entry after all but the last of the log, signed by its recovery code: another than the last. */
+  async function otherEntry(net, identifier, code) {
+    const log = net.logs.get(identifier).slice(0, -1)
+    const {state} = await walk(log)
+    const {key} = await readCode(code)
+    return signWith(next(state, "add_recovery", {recovery: [...state.recovery, b64(new Uint8Array(32).fill(9))]}, {at: 1, signer: key.signer}), key)
+  }
   async function recovering(net) {
     const account = await accountWithPasskey(net)
     const doc = documentFor("recover")
@@ -3292,6 +3310,56 @@ describe("a server asked too often", () => {
     await at("retry").click()
     assert.deepEqual([await opens(code), await opens(saved)], ["code_replaced", true])
     assert.deepEqual([at("code-note").hidden, tellsToThrow()], [true, ["added-note"]])
+  })
+
+  test("a code that was saved is copied no more, and whoever comes back to the page finds neither a code nor the account", async () => {
+    const net = world()
+    const account = await accountWithPasskey(net)
+    const doc = documentFor("recover")
+    const at = (id) => doc.getElementById(id)
+    const heard = []
+    await recoveryRun(doc, {...account.env, leaving: (does) => heard.push(does), anewAfter: () => heard.push("anew")})
+    at("code-input").value = account.code
+    await at("enter-code").click()
+    await presses(at, "add-code")
+    assert.equal(typeof at("copy").onclick, "function")
+    at("saved").click()
+    await until(() => !at("saved")["aria-disabled"] && !at("account").hidden)
+    assert.deepEqual([codeOn(at), at("copy").onclick], ["", null])
+
+    await presses(at, "add-code")
+    at("code-input").value = account.code
+    heard[0]()
+    assert.deepEqual([codeOn(at), at("copy").onclick, at("code-input").value, heard.slice(1)], ["", null, "", ["anew"]])
+  })
+
+  test("a change is on the account once the log that is read has that very entry", async () => {
+    for (const [then, says, waits] of [["behind", "CYFR couldn't answer just now. Try again in a moment.", true], ["another", "Your account changed meanwhile. Start again.", false]]) {
+      const net = world()
+      const {at, line, identifier, append, opens, code} = await recovering(net)
+      await at("enter-code").click()
+      await presses(at, "add-code")
+      const saved = codeOn(at)
+      const {fetch} = line
+      let sent = false
+      line.fetch = async (url, init) => {
+        const answer = await fetch(url, init)
+        if (url.endsWith(append)) sent = true
+        else if (sent && url.includes(`/directory/v1/${identifier}?`)) {
+          line.fetch = fetch
+          const log = net.logs.get(identifier)
+          const entries = then === "behind" ? log.slice(0, -1) : [...log.slice(0, -1), await otherEntry(net, identifier, code)]
+          return {status: 200, headers: new Headers(), text: async () => JSON.stringify({identifier, from: 0, next: null, head: await hash(entries.at(-1)), length: entries.length, entries})}
+        }
+        return answer
+      }
+      at("saved").click()
+      await until(() => !at("saved")["aria-disabled"] && at("account-error").textContent !== "")
+      assert.deepEqual([at("account-error").textContent, at("retry").hidden], [says, !waits], then)
+      if (!waits) continue
+      await at("retry").click()
+      assert.deepEqual([at("account-error").textContent, at("code-note").hidden, await opens(saved)], ["", true, true], then)
+    }
   })
 
   test("a second change of the codes before there is a passkey says nothing of the first, whose code is the one that works until it is done", async () => {
@@ -3584,6 +3652,39 @@ describe("/account/new terms", () => {
     await doc.getElementById("policy-again-submit").click()
     await settled()
     assert.deepEqual([...net.handles.keys()], ["alice"], "the terms shown are the ones accepted, and the account is finished")
+  })
+
+  test("shows with a version the title and the text of that one alone, however late those of the one before come", async () => {
+    const doc = documentFor("new")
+    const policy = {version: "v1", url: `${ORIGIN}/terms/v1`}
+    const net = world({policy})
+    const waiting = new Map()
+    const env = environment(await authenticator(identity.keys.passkey_1, null), net)
+    const {fetch} = env
+    env.fetch = (url, init) => (url.startsWith(`${ORIGIN}/terms/`) ? new Promise((comes) => waiting.set(url.split("/").at(-1), comes)) : fetch(url, init))
+    const comes = async (version) => {
+      waiting.get(version)({status: 200, headers: new Headers(), text: async () => JSON.stringify({title: `Terms ${version}`, content_markdown: `Of ${version}`})})
+      await settled()
+    }
+    const changes = (version) => Object.assign(policy, {version, url: `${ORIGIN}/terms/${version}`})
+    const shown = () => ["policy-again-link", "policy-again-version", "terms-again"].map((id) => (id === "terms-again" ? text(doc.getElementById(id)) : doc.getElementById(id).textContent))
+    await createdRun(doc, {...env, location: {hash: ""}})
+    doc.getElementById("name").value = "alice"
+    doc.getElementById("accept").checked = true
+    doc.getElementById("accept").handlers.change()
+    await doc.getElementById("create").click()
+    changes("v2")
+    await doc.getElementById("saved").click()
+    await settled()
+    changes("v3")
+    doc.getElementById("accept-again").checked = true
+    doc.getElementById("accept-again").handlers.change()
+    await doc.getElementById("policy-again-submit").click()
+    await settled()
+    assert.deepEqual([...waiting.keys()], ["v1", "v2", "v3"])
+    await comes("v3")
+    await comes("v2")
+    assert.deepEqual(shown(), ["Terms v3", ", version v3", "Of v3"])
   })
 
   // "That's me" and "I saved it" on a page whose terms change once they were
@@ -4787,27 +4888,120 @@ describe("an account's log that somebody fills", () => {
     await recovery.replace(fresh)
     assert.deepEqual([recovery.state.keys, recovery.landed.kind, log.length], [[], "recover", full + 1])
 
-    // And the code writes as much as it may, which every reader reads: everything replaced by 63 passkeys.
+    // A passkey that is added now changes nothing more, and no other is made to find that out.
+    // Small entries by the code until `most` is spent, each replacing everything by this passkey.
+    const own = before.state.keys[0]
+    const spends = async (most, by) => {
+      while (log.reduce((sum, entry) => sum + bytesOf(entry), 0) < most.bytes) {
+        const state = {seq: log.at(-1).seq, head: await hash(log.at(-1))}
+        log.push(await by.sign.call({...by, state}, "recover", {keys: [own], recovery: [by.key.pubText]}))
+      }
+    }
+    await spends(limits.by_passkey, recovery)
+    const makes = () => env.passkeys.calls.filter((call) => call.create).length
+    const made = makes()
+    const list = documentFor("passkeys")
+    await passkeysRun(list, env)
+    await list.getElementById("open").click()
+    await list.getElementById("add-passkey").click()
+    assert.deepEqual([list.getElementById("list-error").textContent, makes()], [words(refused), made])
+
+    // And the code writes as much as it may, which every reader reads: everything replaced by 11 passkeys of long names.
     const again = await Recovery.open(env, place, saved)
     const keys = await Promise.all(
-      Array.from({length: 63}, async (_, n) => {
+      Array.from({length: 11}, async (_, n) => {
         const pub = new Uint8Array(65).fill(n + 1)
         pub[0] = 4
         return {kid: `sha256:${Buffer.from(await sha256(pub)).toString("hex")}`, alg: "es256", kind: "passkey", pub: b64(pub), credential_id: "AA"}
       })
     )
     const ended = await fills(again.state, limits, async (state) => {
-      const signed = (padding) => again.sign.call({...again, state}, "recover", {keys: keys.map((key, n) => (n < 3 ? {...key, credential_id: b64(new Uint8Array(1 + Math.floor(padding / 3)))} : key)), recovery: [again.key.pubText]})
-      return signed(Math.floor(((16384 - bytesOf(await signed(0))) * 3) / 4) - 8)
+      const signed = (padding) => again.sign.call({...again, state}, "recover", {keys: keys.map((key) => ({...key, credential_id: b64(new Uint8Array(1 + Math.floor(padding / 11)))})), recovery: [again.key.pubText]})
+      return signed(Math.floor(((16384 - bytesOf(await signed(0))) * 3) / 4) - 24)
     })
     assert.deepEqual([ended.reason, words(ended)], ["log_ended", "This account has been changed as often as it can be."])
+    // What is left takes no passkey and no code, and none is made or shown.
+    await spends(limits, again)
+    const page = documentFor("recover")
+    const at = (id) => page.getElementById(id)
+    await recoveryRun(page, env)
+    at("code-input").value = saved
+    await at("enter-code").click()
+    for (const press of [["add-passkey"], ["add-code"], ["replace", "replace-yes"]]) {
+      for (const id of press) await at(id).click()
+      assert.deepEqual([at("account-error").textContent, at("show-code").hidden, makes()], [words(ended), true, made], press[0])
+    }
     net.pages = 0
     const {entries} = await place.directory.read(identifier)
     assert.deepEqual([entries.length, net.pages <= limits.pages], [log.length, true], `${entries.length} entries in ${net.pages} pages`)
     assert.ok(net.pages > limits.pages / 2, `${net.pages} pages`)
   })
 
-  test("the page reads a log as far as the contract says that one goes", () => {
-    assert.deepEqual([MAX_PAGES, MAX_ENTRIES], [limits.pages, limits.entries])
+  test("the page's limits are the contract's, and it tells a passkey's from a recovery code's", () => {
+    assert.deepEqual(LIMITS, limits)
+    const small = (length) => Array.from({length}, () => ({}))
+    const large = (bytes) => [{x: "x".repeat(bytes - 8)}]
+    for (const [byRecovery, most, reason] of [[false, limits.by_passkey, "log_full"], [true, limits, "log_ended"]]) {
+      for (const at of [small, large]) {
+        const full = at === small ? most.entries : most.bytes
+        checkRoom(at(full - 1), byRecovery)
+        assert.throws(() => checkRoom(at(full), byRecovery), {reason})
+      }
+    }
+  })
+})
+
+describe("what the page takes from a directory", () => {
+  const genesis = identity.entries.alice_genesis.entry
+  const {identifier} = identity.identifiers.alice
+  const answering = (answers) => {
+    const asked = []
+    const fetch = async (url) => {
+      asked.push(url)
+      const [status, body] = answers(Number(new URL(url).searchParams.get("after") ?? -2), asked.length)
+      return {status, headers: new Headers(), text: async () => JSON.stringify(body)}
+    }
+    return {asked, at: directory(ORIGIN, fetch)}
+  }
+
+  test("a page that is not the one that was asked for, or ends elsewhere than it says, is none of a log, and no log goes on for ever", async () => {
+    const head = await hash(genesis)
+    const whole = {identifier, from: 0, entries: [genesis], next: null, head, length: 1}
+    assert.equal((await answering(() => [200, whole]).at.read(identifier)).state.head, head)
+    const endless = (after, entries) => ({identifier, from: after + 1, entries: Array(entries).fill(genesis), next: after + entries, head, length: 1e6})
+    const other = `sha256:${"9".repeat(64)}`
+    for (const [name, pages, times] of [
+      ["longer than what came", () => ({...whole, length: 7}), 1],
+      ["with another head", () => ({...whole, head: other}), 1],
+      ["that goes on behind its last entry", () => ({...whole, next: 1, length: 9}), 1],
+      ["that goes on before its last entry", () => ({...whole, entries: [genesis, genesis], next: 0, length: 9}), 1],
+      ["that goes on with nothing in it", () => ({...whole, entries: [], next: -1, length: 9}), 1],
+      ["that never ends", (after) => endless(after, 1), limits.pages],
+      ["with more entries than a log has", (after) => endless(after, 100), limits.entries / 100 + 1]
+    ]) {
+      const {asked, at} = answering((after) => [200, pages(after)])
+      await assert.rejects(at.read(identifier), {reason: "invalid_page"}, name)
+      assert.equal(asked.length, times, name)
+    }
+  })
+
+  test("a write has landed by an answer of that very entry, is refused by a refusal that is certain, and by any other answer neither", async () => {
+    const taken = {identifier, seq: 0, entry_hash: await hash(genesis), result: "created"}
+    const says = (status, body) => answering(() => [status, body]).at.register(genesis).then(() => "landed", (error) => error.reason ?? "unknown")
+    assert.equal(await says(200, taken), "landed")
+    for (const [member, other] of [["identifier", identifier.replace(/.$/, "0").replace(/^per_./, "per_f")], ["seq", 1], ["entry_hash", `sha256:${"9".repeat(64)}`], ["result", "gone"]]) {
+      assert.equal(await says(200, {...taken, [member]: other}), "unknown", member)
+      const {[member]: _gone, ...less} = taken
+      assert.equal(await says(200, less), "unknown", `no ${member}`)
+    }
+    for (const [status, body, outcome] of [
+      [409, {error: "log_full"}, "log_ended"],
+      [422, {error: "unverified", reason: "wrong_signer"}, "unverified"],
+      [503, {error: "capacity", exhausted: "log_bytes"}, "full"],
+      [500, {error: "capacity", exhausted: "log_bytes"}, "unknown"],
+      [422, {error: "capacity", exhausted: "log_bytes"}, "unknown"],
+      [422, {error: "something_new"}, "unknown"],
+      [404, "<html>", "unknown"]
+    ]) assert.equal(await says(status, body), outcome, `${status} ${JSON.stringify(body)}`)
   })
 })

@@ -70,6 +70,9 @@ const isNameRefused = (error) => error instanceof Refusal && Object.values(NAME_
 const TERMS = {box: "terms", link: "policy-link", version: "policy-version"}
 const TERMS_AGAIN = {box: "terms-again", link: "policy-again-link", version: "policy-again-version"}
 
+/** The policy each box shows, or waits for. */
+const shown = new WeakMap()
+
 /**
  * The terms `policy.url` serves drawn into the box `ids.box`, the link
  * `ids.link` renamed to their title, and the version accepted, which is
@@ -83,8 +86,12 @@ async function showTerms(doc, env, policy, ids) {
   // A version ends in its text's SHA-256, whose first 8 digits are enough to see.
   $(doc, ids.version).textContent = `, version ${policy.version.replace(/(-[0-9a-f]{8})[0-9a-f]{56}$/, "$1")}`
   box.hidden = true
+  link.textContent = "terms"
+  shown.set(box, policy)
   try {
     const {title, markdown: text} = await readTerms(policy.url, env.fetch)
+    // Others are shown by now.
+    if (shown.get(box) !== policy) return
     box.replaceChildren(...markdown(doc, text))
     box.hidden = false
     link.textContent = title
@@ -307,7 +314,7 @@ export async function run(doc, env) {
   let creation
   try {
     app = forApp(params, env.now())
-    if (!app && params.get("request")) request = readRequest(parseFragment(params.get("request")))
+    if (!app && params.has("request")) request = readRequest(parseFragment(params.get("request")))
     if (request && request.purpose !== "sign_in") refuse("bad_link")
     creation = await Creation.open(env)
   } catch (error) {

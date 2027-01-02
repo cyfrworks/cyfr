@@ -6,6 +6,7 @@
 // what either sends is the same byte for byte.
 
 import assert from "node:assert/strict"
+import {createHash} from "node:crypto"
 import {readFileSync} from "node:fs"
 import {test} from "node:test"
 
@@ -27,6 +28,7 @@ const SPKI = Uint8Array.from([
   0x03, 0x42, 0x00
 ])
 
+const hashed = (entry) => `sha256:${createHash("sha256").update(entry).digest("hex")}`
 const bytes = (text) => new Uint8Array(Buffer.from(text, "base64url"))
 
 test("the page makes the account of the vectors, and sends it as they have it", async () => {
@@ -52,10 +54,11 @@ test("the page makes the account of the vectors, and sends it as they have it", 
   const posted = []
   const answers = {
     "/account/config.json": {directory, registry: directory, policy: {version, url: `${directory}/v1/legal/terms/${version}`}},
-    "/directory/v1/register": {result: "created"},
-    [`/directory/v1/${vectors.identifier}/append`]: {result: "accepted"},
+    "/directory/v1/register": {identifier: vectors.identifier, seq: 0, entry_hash: hashed(vectors.entries[0]), result: "created"},
+    [`/directory/v1/${vectors.identifier}/append`]: {identifier: vectors.identifier, seq: 1, entry_hash: hashed(vectors.entries[1]), result: "accepted"},
     [`/v1/handles/${name}`]: {errors: [{code: "HANDLE_NOT_FOUND", message: "no such handle"}]},
-    ...Object.fromEntries(requests.map(({path}) => [path, {}]))
+    [ROUTES["policy.accept"]]: {accepted_at: "2026-09-21T14:13:21Z", policy_version: version},
+    [ROUTES["handle.claim"]]: {handle: name, identifier: vectors.identifier}
   }
   const env = {
     origin: directory,

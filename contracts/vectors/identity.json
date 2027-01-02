@@ -1497,9 +1497,43 @@
         "reason": "wrong_signer"
       },
       "name": "add key by a recovery key the recovery replaced"
+    },
+    {
+      "name": "a genesis that lists a recovery key of small order",
+      "entries": [
+        "alice_genesis_lists_a_point_of_small_order"
+      ],
+      "error": {
+        "index": 0,
+        "reason": "invalid_field",
+        "field": "recovery"
+      }
+    },
+    {
+      "name": "a recovery key of small order added",
+      "entries": [
+        "alice_genesis",
+        "add_recovery_of_a_point_of_small_order"
+      ],
+      "error": {
+        "index": 1,
+        "reason": "invalid_field",
+        "field": "recovery"
+      }
+    },
+    {
+      "name": "a recovery key's signature whose first half is a point of small order",
+      "entries": [
+        "alice_genesis",
+        "add_recovery_signed_with_a_point_of_small_order"
+      ],
+      "error": {
+        "index": 1,
+        "reason": "wrong_signer"
+      }
     }
   ],
-  "comment": "The vectors pinning Prima.Identity (cyfr-identity/v2), read by CYFR, by cyfr.run and by the account pages. Every side derives each Ed25519 public key from its seed and each P-256 point from its private scalar, and each kid as sha256:<hex> over the public key's bytes; re-signs every entry whose signer is an Ed25519 key and reproduces its sig byte for byte over the JCS bytes of the entry without sig (a passkey's signature is randomised, so an es256 signer's entries are verified, never re-signed); reproduces every hash and identifier as SHA-256 over the entry's JCS bytes; maps each identifier to its 32 user_id bytes (a passkey's WebAuthn user.id) and back; walks every chain to its state, or to the index and reason of the first entry refused; and checks every webauthn case's assertion over its challenge at its origin and relying party, reaching ok or a refusal named by the check that fails first, in the order type, challenge, origin, crossOrigin, authenticator data, rpIdHash, user presence, user verification, signature. An account lists passkeys and recovery keys and nothing else: a listed passkey adds and removes keys, never itself, and a recovery key does that, adds recovery keys, and recovers. Any other key, a computer's among them, is invalid_field at key or keys. In a chain every WebAuthn refusal is wrong_signer, and a refusal that names a field or a kind carries it as field or kind, as each side's typed result does. Client data is JSON that every reader takes alike: UTF-8, no name twice in one object, no half of a surrogate pair, and at most 128 lists and objects in one another. An account's log is good for its readers only as far as each of them reads it, so whoever takes an entry into one refuses what any reader does; cyfr.run refuses more, a number with a fraction and 65 in one another, which no browser writes. A signer of null was altered after signing or is not signed by any key the vectors hold.",
+  "comment": "The vectors pinning Prima.Identity (cyfr-identity/v2), read by CYFR, by cyfr.run and by the account pages. Every side derives each Ed25519 public key from its seed and each P-256 point from its private scalar, and each kid as sha256:<hex> over the public key's bytes; re-signs every entry whose signer is an Ed25519 key and reproduces its sig byte for byte over the JCS bytes of the entry without sig (a passkey's signature is randomised, so an es256 signer's entries are verified, never re-signed); reproduces every hash and identifier as SHA-256 over the entry's JCS bytes; maps each identifier to its 32 user_id bytes (a passkey's WebAuthn user.id) and back; walks every chain to its state, or to the index and reason of the first entry refused; and checks every webauthn case's assertion over its challenge at its origin and relying party, reaching ok or a refusal named by the check that fails first, in the order type, challenge, origin, crossOrigin, authenticator data, rpIdHash, user presence, user verification, signature. An account lists passkeys and recovery keys and nothing else: a listed passkey adds and removes keys, never itself, and a recovery key does that, adds recovery keys, and recovers. Any other key, a computer's among them, is invalid_field at key or keys. In a chain every WebAuthn refusal is wrong_signer, and a refusal that names a field or a kind carries it as field or kind, as each side's typed result does. An Ed25519 point of small order is refused, as a recovery key that is listed (invalid_field at recovery) and as the first half of a signature (wrong_signer): with its highest bit cleared it is one of seven encodings, and verifiers differ about each. Client data is JSON that every reader takes alike: UTF-8 with no byte-order mark, no name twice in one object, no half of a surrogate pair, no number past a double's range and no integer of more than 1,024 characters, and at most 128 lists and objects in one another. An account's log is good for its readers only as far as each of them reads it, so whoever takes an entry into one refuses what any reader does; cyfr.run refuses more, a number with a fraction and 65 in one another, which no browser writes. A signer of null was altered after signing or is not signed by any key the vectors hold.",
   "directory": "https://directory.example",
   "entries": {
     "a_passkey_signature_for_another_relying_party": {
@@ -3766,6 +3800,57 @@
       },
       "hash": "sha256:2d0f3e81635f9bb1484697f14f40be84ac191903d59b22d23a04f747768e1eb4",
       "signer": "kit_a"
+    },
+    "alice_genesis_lists_a_point_of_small_order": {
+      "entry": {
+        "at": 1790000000000,
+        "directory": "https://directory.example",
+        "kind": "genesis",
+        "protocol": "cyfr-identity/v2",
+        "recovery": [
+          "Bzg7XuOrzaXGs9_VyThVhQuqNAdDmKJVLFHvJNC2AbI",
+          "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        "seq": 0,
+        "signer": "recovery:sha256:6c571e46beaeff946514ff0c706ee9d50b65c656e1fc08dde3934b4f51de3557",
+        "sig": "B29-52NkKeEc-6VcbrIJrLXMB4hwVqBG-T_hqzslJI7BWC9Tuz3FRpYsYKKwETo69NbVBRb-qyPuSusG2ajiCQ"
+      },
+      "hash": "sha256:430f0054fd703c3cc0bec866cbc7562be690f04570b51e36ed67255b8152c657",
+      "signer": "kit_a"
+    },
+    "add_recovery_of_a_point_of_small_order": {
+      "entry": {
+        "protocol": "cyfr-identity/v2",
+        "kind": "add_recovery",
+        "seq": 1,
+        "prev": "sha256:4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
+        "at": 1790000001000,
+        "recovery": [
+          "Bzg7XuOrzaXGs9_VyThVhQuqNAdDmKJVLFHvJNC2AbI",
+          "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        "signer": "recovery:sha256:6c571e46beaeff946514ff0c706ee9d50b65c656e1fc08dde3934b4f51de3557",
+        "sig": "tIVkNPkbSPvf8UBp2_TnGs38tSyF3C-Sviqupaoz-HkDk5-W_famwRkvqPlIIpqDQgZNdb2hV2R_sETLrO20Dg"
+      },
+      "hash": "sha256:88d195bb202eda6efca3d041b8046fa5351a8b83566e6c94aa2eb194306c4a90",
+      "signer": "kit_a"
+    },
+    "add_recovery_signed_with_a_point_of_small_order": {
+      "entry": {
+        "protocol": "cyfr-identity/v2",
+        "kind": "add_recovery",
+        "seq": 1,
+        "prev": "sha256:4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
+        "at": 1790000001000,
+        "recovery": [
+          "Bzg7XuOrzaXGs9_VyThVhQuqNAdDmKJVLFHvJNC2AbI",
+          "NX6ReiqEOZ5JGQ1_tQahgadRBiDCW4vxG5_3rMCGqZU"
+        ],
+        "signer": "recovery:sha256:6c571e46beaeff946514ff0c706ee9d50b65c656e1fc08dde3934b4f51de3557",
+        "sig": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4LSv6ApY43saxOX9x6VJVv4wOVL_DwfKN0moyc92vAw"
+      },
+      "hash": "sha256:589b2379388d90cd1352ad5902a377b291b68e91c6b7f1f57f1aee388e5399cc",
+      "signer": null
     }
   },
   "identifiers": {
@@ -3989,6 +4074,45 @@
       "error": "malformed",
       "key": "passkey_1",
       "name": "client data nested deeper than 128 lists and objects",
+      "origin": "https://directory.example",
+      "rp_id": "directory.example"
+    },
+    {
+      "assertion": {
+        "authenticator_data": "RoGqFkEODMYMrmFSRO0D3FE2MjlemGhulIRX3sgiGvwFAAAABw",
+        "client_data": "77u_eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicjVTekwzU1NfVnVBbVQ4NDFKMzFWNGpEWDBLdUp2bDFMZ1VaekRPanZWQSIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyZWN0b3J5LmV4YW1wbGUiLCJjcm9zc09yaWdpbiI6ZmFsc2UsIm90aGVyIjoxfQ",
+        "signature": "MEYCIQCa6SjLdsZaiw2uAaASQEaAq9f2fUGsmtr33CpThQHUYAIhALmTfUZSnWGzGDha1OiBYh4vVBsYRTPtSrdP2uCTiT3u"
+      },
+      "challenge": "r5SzL3SS_VuAmT841J31V4jDX0KuJvl1LgUZzDOjvVA",
+      "error": "malformed",
+      "key": "passkey_1",
+      "name": "client data behind a byte-order mark",
+      "origin": "https://directory.example",
+      "rp_id": "directory.example"
+    },
+    {
+      "assertion": {
+        "authenticator_data": "RoGqFkEODMYMrmFSRO0D3FE2MjlemGhulIRX3sgiGvwFAAAABw",
+        "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicjVTekwzU1NfVnVBbVQ4NDFKMzFWNGpEWDBLdUp2bDFMZ1VaekRPanZWQSIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyZWN0b3J5LmV4YW1wbGUiLCJjcm9zc09yaWdpbiI6ZmFsc2UsIm90aGVyIjoxZTk5OX0",
+        "signature": "MEUCID5cRomEmxvhHZPSCjM_74LXb9CFNY-FBRfMlE52mV7BAiEA5q2TyOj-CqSjw8M4jVU9F7u3HDP1KgYsJLY9S6hJWQU"
+      },
+      "challenge": "r5SzL3SS_VuAmT841J31V4jDX0KuJvl1LgUZzDOjvVA",
+      "error": "malformed",
+      "key": "passkey_1",
+      "name": "client data with a number past a double's range",
+      "origin": "https://directory.example",
+      "rp_id": "directory.example"
+    },
+    {
+      "assertion": {
+        "authenticator_data": "RoGqFkEODMYMrmFSRO0D3FE2MjlemGhulIRX3sgiGvwFAAAABw",
+        "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicjVTekwzU1NfVnVBbVQ4NDFKMzFWNGpEWDBLdUp2bDFMZ1VaekRPanZWQSIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyZWN0b3J5LmV4YW1wbGUiLCJjcm9zc09yaWdpbiI6ZmFsc2UsIm90aGVyIjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMX0",
+        "signature": "MEQCIGYQw7Lma-TNZ9amuq51Hsyve1eVFr-GHgPdZa5GivTsAiAu0oTak7zE8fwYJQgEt1zeLv-2Arw8lXDMTWhB3jALlw"
+      },
+      "challenge": "r5SzL3SS_VuAmT841J31V4jDX0KuJvl1LgUZzDOjvVA",
+      "error": "malformed",
+      "key": "passkey_1",
+      "name": "client data with an integer of more than 1,024 characters",
       "origin": "https://directory.example",
       "rp_id": "directory.example"
     },

@@ -15,6 +15,8 @@ use std::fmt;
 use super::grammar::Address;
 use super::registry::Refused;
 use super::{Entry, Identifier};
+use crate::digest::Digest;
+use crate::jcs;
 use crate::json::{self, Value};
 
 /// The most bytes one page of a log spans, and an answer of one name.
@@ -52,7 +54,8 @@ pub fn append_path(account: &str) -> String {
 }
 
 /// An account's log on its way from the directory, page after page. Whoever
-/// reads one asks for the page at `path`, and has `take` read what came.
+/// reads one asks for the page that begins with the entry `from`, and has
+/// `take` read what came.
 #[derive(Debug)]
 pub struct Pages<'a> {
     account: &'a str,
@@ -88,7 +91,9 @@ impl<'a> Pages<'a> {
 
     /// What `bytes`, the next page, make of it. None where they are no page of
     /// this log from there, or the log goes on for longer than one does. A page
-    /// that is not the last has entries and names its own last one.
+    /// that is not the last has entries and names its own last one. The last one
+    /// has the log's head, by its length and by the hash of its last entry: a log
+    /// that was cut says otherwise.
     pub fn take(mut self, bytes: &[u8]) -> Option<Came<'a>> {
         let page = json::read(bytes).ok()?;
         let is_asked = page.get("identifier")?.as_text()? == self.account
@@ -102,7 +107,12 @@ impl<'a> Pages<'a> {
         self.taken += 1;
         let last = page.get("next")?;
         if *last == Value::Null {
-            return Some(Came::Whole(self.entries));
+            let is_whole = page.get("length")?.as_integer()? == end
+                && self.entries.last().is_none_or(|last| {
+                    let hash = jcs::canonical(last).map(|it| Digest::of(it.as_bytes()).to_string());
+                    hash.is_ok_and(|hash| page.get("head").and_then(Value::as_text) == Some(&hash))
+                });
+            return is_whole.then_some(Came::Whole(self.entries));
         }
         let goes_on = end > self.from && last.as_integer()? == end - 1 && self.taken < MAX_PAGES;
         self.from = end;
@@ -297,7 +307,14 @@ mod tests {
             let entries: Vec<_> = (from..from + entries)
                 .map(|seq| json!({"seq": seq}))
                 .collect();
-            json!({"identifier": ALICE, "from": from, "entries": entries, "next": next})
+            let head = entries.last().map(|last| {
+                let last = json::read(last.to_string().as_bytes()).unwrap();
+                Digest::of(jcs::canonical(&last).unwrap().as_bytes()).to_string()
+            });
+            json!({
+                "identifier": ALICE, "from": from, "next": next,
+                "length": from + entries.len() as u64, "head": head, "entries": entries,
+            })
         };
         // How many entries came, and where the log goes on.
         let take = |page: &serde_json::Value, from| {
@@ -323,12 +340,22 @@ mod tests {
         let mut others = page(0, 2, json!(null));
         others["identifier"] = "per_1".into();
         assert_eq!(take(&others, 0), None);
-        for member in ["identifier", "from", "entries", "next"] {
+        for member in ["identifier", "from", "entries", "next", "head", "length"] {
             let mut less = page(0, 2, json!(null));
             less.as_object_mut().unwrap().remove(member);
             assert_eq!(take(&less, 0), None, "{member}");
         }
         assert!(Pages::new(ALICE, 0).take(b"<html>").is_none());
+        // One that was cut: it has more entries, or its head is another.
+        for (member, other) in [
+            ("length", json!(1)),
+            ("length", json!(3)),
+            ("head", json!(format!("sha256:{}", "9".repeat(64)))),
+        ] {
+            let mut cut = page(0, 2, json!(null));
+            cut[member] = other;
+            assert_eq!(take(&cut, 0), None, "{member}");
+        }
 
         // No further than a log goes, in entries and in pages.
         let limits = vectors("directory_wire");

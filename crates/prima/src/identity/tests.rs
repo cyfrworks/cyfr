@@ -249,6 +249,7 @@ fn sign_in_requests() {
             "fragments",
             "verify",
             "apart",
+            "shown",
         ],
         &[],
     );
@@ -601,8 +602,10 @@ fn a_log_as_long_as_one_goes_is_read_and_recovered() {
         } else {
             Json::Null
         };
-        let page =
-            json!({"identifier": account, "from": from, "entries": log[from..to], "next": next});
+        let page = json!({
+            "identifier": account, "from": from, "entries": log[from..to], "next": next,
+            "head": digest(log.last().unwrap()).to_string(), "length": log.len(),
+        });
         match pages.take(page.to_string().as_bytes()).expect("a page") {
             super::directory::Came::Part(part) => pages = part,
             super::directory::Came::Whole(all) => break all,
@@ -620,4 +623,23 @@ fn a_log_as_long_as_one_goes_is_read_and_recovered() {
             .recovery
             .contains(&recovery.verifying_key().to_bytes())
     );
+}
+
+/// Each encoding that is refused is one of a point of small order, as the
+/// curve's own library says, and it knows of no other.
+#[test]
+fn a_point_of_small_order_is_no_key_of_an_account() {
+    use ed25519_dalek::VerifyingKey;
+    for point in SMALL_ORDER {
+        for sign in [0x00, 0x80] {
+            let mut key = point;
+            key[31] |= sign;
+            assert!(is_small_order(&key));
+            assert!(VerifyingKey::from_bytes(&key).is_ok_and(|key| key.is_weak()));
+        }
+    }
+    for seed in 0..32 {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]).verifying_key();
+        assert!(!is_small_order(key.as_bytes()) && !key.is_weak());
+    }
 }

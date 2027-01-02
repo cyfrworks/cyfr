@@ -54,9 +54,8 @@ export function readRequest(map) {
 
 const isTitle = (value) => isText(value) && utf8(value).length <= MAX_TITLE_BYTES
 
-export function isText(value) {
-  return typeof value === "string" && value !== "" && ![...value].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)
-}
+/** Whether a person who is shown `value` sees what it says (Prima's `is_shown`): it is text, and holds no control character and none that has what is around it read in another order. */
+export const isText = (value) => typeof value === "string" && /^[^\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+$/u.test(value)
 
 /**
  * The change a confirm request signs, in its own words, once the record it

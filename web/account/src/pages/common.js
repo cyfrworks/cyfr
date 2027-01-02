@@ -8,7 +8,7 @@
 import {Refusal, b64, directoryOrigin, jcs, refuse, sha256, unb64} from "../encoding.js"
 import {attach, challenge, next, passkeyAdded, userId} from "../identity.js"
 import {compose, sent, signingBytes} from "../registry.js"
-import {directory, readConfig, registry} from "../network.js"
+import {Unreachable, checkRoom, directory, readConfig, registry} from "../network.js"
 import {verifyAssertion} from "../webauthn.js"
 import {shownTime} from "../local_time.js"
 import {ASKS_WITH_SIGNED} from "../browser_asks.js"
@@ -196,6 +196,9 @@ export async function newPasskey(env, identifier, name, exclude = []) {
 /** The passkeys that `state` lists, by their raw credential ids: none that an authenticator is to replace with a new one. */
 export const listedPasskeys = ({keys}) => keys.map(({credential_id}) => unb64(credential_id, 1, 1023))
 
+/** Whether the log that was `read` has this very entry. */
+const holds = ({entries}, entry) => entries.length > entry.seq && jcs(entries[entry.seq]) === jcs(entry)
+
 /**
  * Append `entry` and answer the log read after it. A `retry` of an entry
  * whose response or read was lost reads first: when the log already holds
@@ -203,13 +206,13 @@ export const listedPasskeys = ({keys}) => keys.map(({credential_id}) => unb64(cr
  * directory's `exists` is success. An entry is worth sending again only
  * while its outcome is unknown, or the directory was asked too often to look
  * at it: when it answers the append with any other refusal, `refused()` is
- * called, so the caller drops it, and the refusal is thrown.
+ * called, so the caller drops it, and the refusal is thrown. It has landed once
+ * the log that is read has it.
  */
 export async function appendOnce(dir, identifier, entry, retry, refused = () => {}) {
   if (retry) {
     const read = await dir.read(identifier)
-    const held = read.entries[entry.seq]
-    if (held && jcs(held) === jcs(entry)) return read
+    if (holds(read, entry)) return read
   }
   try {
     await dir.append(identifier, entry)
@@ -217,7 +220,12 @@ export async function appendOnce(dir, identifier, entry, retry, refused = () => 
     if (error instanceof Refusal && error.reason !== "rate_limited") refused()
     throw error
   }
-  return dir.read(identifier)
+  const read = await dir.read(identifier)
+  if (holds(read, entry)) return read
+  // Another one stands there, or the log that came is from before it landed.
+  if (read.entries.length <= entry.seq) throw new Unreachable({isAnswered: true})
+  refused()
+  return refuse("stale_head")
 }
 
 /**
@@ -234,6 +242,7 @@ export function removing(env, place, session, kid) {
     if (!retry) {
       const read = await stillListed(place, session)
       if (!read.state.keys.some((key) => key.kid === kid)) return read
+      checkRoom(read.entries, false)
       kept = await signedByPasskey(env, session, next(read.state, "remove_key", {kid}, {at: env.now(), signer: session.passkey.kid}))
     }
     const read = await appendOnce(place.directory, session.identifier, kept, retry, () => (kept = null))

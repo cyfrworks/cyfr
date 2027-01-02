@@ -35,7 +35,7 @@
 // offers that, for whatever change, it makes no other.
 
 import {Refusal, refuse} from "../encoding.js"
-import {Unreachable} from "../network.js"
+import {Unreachable, checkRoom} from "../network.js"
 import {MAX_RECOVERY, next, signWith} from "../identity.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {appendOnce, here, listedPasskeys, listing, newPasskey, shownName, untilOver} from "./common.js"
@@ -90,11 +90,11 @@ export class Recovery {
    * on the account, which it may never be. The log is
    * read before the passkey is made and again after its prompt, which a
    * person may leave waiting. One made and then refused is on no account:
-   * `made_not_added` says so; one whose entry's outcome is unknown stays
+   * `made_not_added` says so, but where the log takes no other either; one whose entry's outcome is unknown stays
    * pending.
    */
   async addPasskey() {
-    await this.reread()
+    await this.room()
     const own = await newPasskey(this.env, this.identifier, await this.name(), listedPasskeys(this.state)).catch((error) => {
       throw error?.name === "InvalidStateError" ? new Refusal("held_here") : error
     })
@@ -102,7 +102,7 @@ export class Recovery {
       await this.reread()
       await this.submit(await this.sign("add_key", own))
     } catch (error) {
-      if (this.pending) throw error
+      if (this.pending || error.reason === "log_ended") throw error
       refuse("made_not_added")
     }
   }
@@ -122,9 +122,15 @@ export class Recovery {
     return {code, key}
   }
 
-  /** The log read again, which must have room for one more code: throws `codes_full`. */
-  async roomForCode() {
+  /** The log read again, which must take one more change: throws `log_ended`. */
+  async room() {
     await this.reread()
+    checkRoom(this.entries, true)
+  }
+
+  /** The same, and the account must have room for one more code: throws `codes_full`. */
+  async roomForCode() {
+    await this.room()
     if (this.state.recovery.length >= MAX_RECOVERY) refuse("codes_full")
   }
 
@@ -264,7 +270,7 @@ export async function run(doc, env) {
           retry.hidden = !recovery.pending && !unsent
           if (unfinished) {
             if (retry.hidden) unfinished = null
-            say(doc, "code-note", unfinished ? "Keep both recovery codes until this is done. The new one may not work yet." : `Your new recovery code does not work.${error.reason === "codes_full" ? "" : " Make another."}`)
+            say(doc, "code-note", unfinished ? "Keep both recovery codes until this is done. The new one may not work yet." : `Your new recovery code does not work.${["codes_full", "log_ended"].includes(error.reason) ? "" : " Make another."}`)
           }
           throw error
         }
@@ -357,14 +363,28 @@ export async function run(doc, env) {
   })
   const yes = $(doc, "replace-yes")
   yes.addEventListener("click", () =>
-    attempt(doc, yes, "account-error", () => showCode((key) => recovery.replace(key), "Keep your old code until this page says that everything is replaced."))
+    attempt(doc, yes, "account-error", async () => {
+      await recovery.room()
+      await showCode((key) => recovery.replace(key), "Keep your old code until this page says that everything is replaced.")
+    })
   )
+  const hideCode = () => {
+    $(doc, "code").replaceChildren()
+    copiesCode($(doc, "copy"))
+  }
+  // Whoever comes back to the page finds neither a code nor the account it opened.
+  env.leaving(() => {
+    hideCode()
+    $(doc, "code-input").value = ""
+    env.anewAfter()
+  })
   $(doc, "print").addEventListener("click", () => env.print())
   const saved = $(doc, "saved")
   saved.addEventListener("click", () => {
-    $(doc, "code").replaceChildren()
+    hideCode()
     draw()
     unfinished = afterSaved
+    afterSaved = null
     submits(saved, unfinished)
   })
 

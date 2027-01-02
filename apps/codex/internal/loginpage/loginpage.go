@@ -156,7 +156,7 @@ const maxPort = 65535
 
 var (
 	hostShape = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
-	portShape = regexp.MustCompile(`^(0|[1-9][0-9]{0,4})$`)
+	portShape = regexp.MustCompile(`^[1-9][0-9]{0,4}$`)
 	pathShape = regexp.MustCompile(`^(/[A-Za-z0-9._~!$&'()*+,;=:@%-]+)*$`)
 )
 

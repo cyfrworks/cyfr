@@ -537,7 +537,7 @@
         [
           "A note",
           [
-            "<b>not</b> markup & \u202e\u05d0\u05d1"
+            "<b>not</b> markup & \u05d0\u05d1"
           ]
         ],
         [
@@ -554,7 +554,7 @@
           ]
         ]
       ],
-      "name": "values holding markup, a comma and characters that turn a line's direction",
+      "name": "values holding markup, a comma and letters written from right to left",
       "request": {
         "audience": "https://alice.example",
         "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
@@ -578,7 +578,7 @@
                 "one, two",
                 "three"
               ],
-              "note": "<b>not</b> markup & \u202e\u05d0\u05d1"
+              "note": "<b>not</b> markup & \u05d0\u05d1"
             },
             "home": "https://alice.example",
             "labels": [
@@ -598,10 +598,163 @@
           "rp_id": "alice.example"
         },
         "return": "https://alice.example/login",
-        "subject": "sha256:29805b839f53e44a1edc3b102988366894ec44adc11f6c4037bbfa2f05b6bb41",
+        "subject": "sha256:bb5f559cb4265a45caefd51f524b7c4f091f55e7fae012f129e7c548bfcb0417",
         "title": "Add the program"
       },
       "says": "Add the program"
+    },
+    {
+      "field": "record",
+      "name": "a value with a character that turns a line's direction",
+      "refused": "invalid_field",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "program_definition",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "programs.create",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "details": {
+              "list": [
+                "one, two",
+                "three"
+              ],
+              "note": "pay \u202ealice"
+            },
+            "home": "https://alice.example",
+            "labels": [
+              [
+                "note",
+                "A note"
+              ],
+              [
+                "list",
+                "A list"
+              ]
+            ],
+            "operation": "programs.create",
+            "resource": "<i>odd</i>"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:d67248238f67b0b9dd372bacda90fffce309b8432632e1b3be9735c9a06fa36c",
+        "title": "Add the program"
+      }
+    },
+    {
+      "field": "record",
+      "name": "a value with a control character past ASCII",
+      "refused": "invalid_field",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "program_definition",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "programs.create",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "details": {
+              "list": [
+                "one\u0085two",
+                "three"
+              ],
+              "note": "<b>not</b> markup & \u05d0\u05d1"
+            },
+            "home": "https://alice.example",
+            "labels": [
+              [
+                "note",
+                "A note"
+              ],
+              [
+                "list",
+                "A list"
+              ]
+            ],
+            "operation": "programs.create",
+            "resource": "<i>odd</i>"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:3d00a343d099d2267180b1614a5b903d2914367585447a901a0428b868136e39",
+        "title": "Add the program"
+      }
+    },
+    {
+      "field": "record",
+      "name": "a label with a character that turns a line's direction",
+      "refused": "invalid_field",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "program_definition",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "programs.create",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "details": {
+              "list": [
+                "one, two",
+                "three"
+              ],
+              "note": "<b>not</b> markup & \u05d0\u05d1"
+            },
+            "home": "https://alice.example",
+            "labels": [
+              [
+                "note",
+                "A \u2066note"
+              ],
+              [
+                "list",
+                "A list"
+              ]
+            ],
+            "operation": "programs.create",
+            "resource": "<i>odd</i>"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:81d47d2ce51304925033ab758a9839ce568155ea12488fbf8ba7b5b0e1ec4da7",
+        "title": "Add the program"
+      }
     },
     {
       "field": "title",
@@ -1068,6 +1221,6 @@
       }
     }
   ],
-  "comment": "max_preview_bytes is the most a record's preview holds, in bytes of its JCS form, so a request carrying any record fits the link. cases: What the account pages' sign page says a confirm request asks (Prima.SignIn, cyfr-sign-in/v1): a request carrying no record says no change, and is refused (missing_field, record), and nothing is signed; a request carrying the record whose digest is its subject says its title and draws the preview's facts, each [label, lines]: the CYFR where the change was asked (the preview's home, whatever address the page was opened from) by its address, whatever that is, then each detail by the labels the preview carries and in their order (Prima.Confirmation.Preview), or by its own name in a record stored without labels, and last what the change is done to, the preview's resource, where no detail says it, as on that CYFR's own card. A request whose record travels with no title is refused, missing_field title; a record that is not the one the subject names, and one whose labels are not exactly one for each detail or whose resource or a value is not text, is refused, invalid_field record. A refused request shows no part of the change, offers nothing to press and signs nothing. Every side reads each request: the CYFR that mints it (crates/sanctum), the account pages (web/account/src) and the account service's vendored copy, which checks each record's digest against its subject.",
+  "comment": "max_preview_bytes is the most a record's preview holds, in bytes of its JCS form, so a request carrying any record fits the link. cases: What the account pages' sign page says a confirm request asks (Prima.SignIn, cyfr-sign-in/v1): a request carrying no record says no change, and is refused (missing_field, record), and nothing is signed; a request carrying the record whose digest is its subject says its title and draws the preview's facts, each [label, lines]: the CYFR where the change was asked (the preview's home, whatever address the page was opened from) by its address, whatever that is, then each detail by the labels the preview carries and in their order (Prima.Confirmation.Preview), or by its own name in a record stored without labels, and last what the change is done to, the preview's resource, where no detail says it, as on that CYFR's own card. A request whose record travels with no title is refused, missing_field title; a record that is not the one the subject names, and one whose labels are not exactly one for each detail or whose resource, label or value is not text that is shown as it is written (sign_in.json, shown), is refused, invalid_field record. A refused request shows no part of the change, offers nothing to press and signs nothing. Every side reads each request: the CYFR that mints it (crates/sanctum), the account pages (web/account/src) and the account service's vendored copy, which checks each record's digest against its subject.",
   "max_preview_bytes": 21504
 }

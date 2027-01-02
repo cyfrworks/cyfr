@@ -16,6 +16,7 @@ const FIXED_BYTES = 37
 const USER_PRESENT = 0x01
 const USER_VERIFIED = 0x04
 const MAX_DEPTH = 128
+const MAX_INTEGER_CHARS = 1024
 
 /**
  * Check `assertion` (`{authenticator_data, client_data, signature}` as
@@ -44,7 +45,7 @@ export async function verifyAssertion(assertion, pub, challenge, origin, rpId) {
 // refuses breaks an account's log for that one.
 function clientData(bytes) {
   try {
-    const text = new TextDecoder("utf-8", {fatal: true}).decode(bytes)
+    const text = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(bytes)
     const client = JSON.parse(text)
     return isObject(client) && readsOneWay(text) ? client : null
   } catch (_error) {
@@ -52,10 +53,10 @@ function clientData(bytes) {
   }
 }
 
-/** Whether the JSON `text`, which reads, gives no name twice in one object, holds no half of a surrogate pair, and nests no deeper than MAX_DEPTH. */
+/** Whether the JSON `text`, which reads, gives no name twice in one object, holds no half of a surrogate pair and no number that a reader refuses, and nests no deeper than MAX_DEPTH. */
 function readsOneWay(text) {
   const open = []
-  for (const [token, string, isName] of text.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[[{}\]]/g)) {
+  for (const [token, string, isName] of text.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[[{}\]]|-?\d[\d.eE+-]*/g)) {
     if (string) {
       const said = JSON.parse(string)
       if (/\p{Surrogate}/u.test(said)) return false
@@ -65,7 +66,8 @@ function readsOneWay(text) {
       names.add(said)
     } else if (token === "{" || token === "[") {
       if (open.push(new Set()) > MAX_DEPTH) return false
-    } else open.pop()
+    } else if (token === "}" || token === "]") open.pop()
+    else if (!Number.isFinite(Number(token)) || (/^-?\d+$/.test(token) && token.length > MAX_INTEGER_CHARS)) return false
   }
   return true
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 1f09eeb04f70f989
+// Built from web/account/src by web/account/build.mjs: 9b7c42c0bdbc2a38
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "1f09eeb04f70f989";
+  var BUILD = "9b7c42c0bdbc2a38";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -57,7 +57,7 @@
   var DIGEST = /^sha256:[0-9a-f]{64}$/;
   var IDENTIFIER = /^per_[0-9a-f]{64}$/;
   var PATH = /^(?:\/[A-Za-z0-9._~!$&'()*+,;=:@%-]+)*$/;
-  var ORIGIN = /^(https?):\/\/([^/:?#@]+)(?::(0|[1-9][0-9]{0,4}))?/;
+  var ORIGIN = /^(https?):\/\/([^/:?#@]+)(?::([1-9][0-9]{0,4}))?/;
   var MAX_URL_BYTES = 2048;
   var MAX_HOME_BYTES = 300;
   var utf8 = (text) => new TextEncoder().encode(text);
@@ -156,6 +156,7 @@
   var USER_PRESENT = 1;
   var USER_VERIFIED = 4;
   var MAX_DEPTH = 128;
+  var MAX_INTEGER_CHARS = 1024;
   async function verifyAssertion(assertion, pub, challenge2, origin, rpId) {
     const client = clientData(assertion.client_data);
     if (!client) return "malformed";
@@ -172,7 +173,7 @@
   }
   function clientData(bytes2) {
     try {
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes2);
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes2);
       const client = JSON.parse(text);
       return isObject(client) && readsOneWay(text) ? client : null;
     } catch (_error) {
@@ -181,7 +182,7 @@
   }
   function readsOneWay(text) {
     const open = [];
-    for (const [token, string, isName] of text.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[[{}\]]/g)) {
+    for (const [token, string, isName] of text.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[[{}\]]|-?\d[\d.eE+-]*/g)) {
       if (string) {
         const said = JSON.parse(string);
         if (/\p{Surrogate}/u.test(said)) return false;
@@ -191,7 +192,8 @@
         names2.add(said);
       } else if (token === "{" || token === "[") {
         if (open.push(/* @__PURE__ */ new Set()) > MAX_DEPTH) return false;
-      } else open.pop();
+      } else if (token === "}" || token === "]") open.pop();
+      else if (!Number.isFinite(Number(token)) || /^-?\d+$/.test(token) && token.length > MAX_INTEGER_CHARS) return false;
     }
     return true;
   }
@@ -317,8 +319,7 @@
     const entry = await read(map);
     if (entry.kind === "genesis") refuse("unexpected_genesis");
     if (map.prev !== state.head || map.seq !== state.seq + 1) refuse("broken_link");
-    await authorized(map, state);
-    await signed2(entry, await signerKey(map.signer, state), state.directory);
+    await signed2(entry, await authorized(map, state), state.directory);
     const after = await applied(map, state);
     return { ...after, head: await hash(map), seq: map.seq };
   }
@@ -339,24 +340,21 @@
   async function authorized(map, state) {
     const { kind, signer } = map;
     if (signer.startsWith("recovery:")) {
-      if (await listedRecovery(state.recovery, signer)) return;
+      const pub = await listedRecovery(state.recovery, signer);
+      if (pub) return { recovery: pub };
     } else if (kind === "add_key" || kind === "remove_key" && signer !== map.kid) {
-      if (listed(state, signer)) return;
+      const key = listed(state, signer);
+      if (key) return { key };
     }
     refuse("wrong_signer");
   }
   var listed = (state, kidValue) => state.keys.find((key) => key.kid === kidValue);
   async function listedRecovery(recovery2, signer) {
-    for (const pub of recovery2) if (await recoverySigner(unb64(pub, KEY_BYTES)) === signer) return unb64(pub, KEY_BYTES);
-    return null;
-  }
-  async function signerKey(signer, state) {
-    if (signer.startsWith("recovery:")) {
-      const pub = await listedRecovery(state.recovery, signer);
-      return pub && { recovery: pub };
+    for (const text of recovery2) {
+      const pub = unb64(text, KEY_BYTES);
+      if (await recoverySigner(pub) === signer) return pub;
     }
-    const key = listed(state, signer);
-    return key && { key };
+    return null;
   }
   async function signed2(entry, signer, directory2) {
     const sig = entry.sig;
@@ -369,6 +367,7 @@
     if (!ok) refuse("wrong_signer");
   }
   async function ed25519(map, sig, pub) {
+    if (isSmallOrder(sig.subarray(0, KEY_BYTES))) return false;
     try {
       const key = await crypto.subtle.importKey("raw", pub, { name: "Ed25519" }, false, ["verify"]);
       return await crypto.subtle.verify("Ed25519", key, sig, signingBytes(map));
@@ -422,10 +421,24 @@
     }
     return { map, kind, sig: signature(map.sig) };
   }
+  var SMALL_ORDER = [
+    "00".repeat(32),
+    "01" + "00".repeat(31),
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+    "ec" + "ff".repeat(30) + "7f",
+    "ed" + "ff".repeat(30) + "7f",
+    "ee" + "ff".repeat(30) + "7f"
+  ];
+  function isSmallOrder(point) {
+    const cleared = Uint8Array.from(point);
+    cleared[31] &= 127;
+    return SMALL_ORDER.includes(hex(cleared));
+  }
   function recovery(map) {
     const list = map.recovery;
     if (!Array.isArray(list) || list.length === 0 || list.length > MAX_RECOVERY) invalid("recovery");
-    if (list.some((pub) => !unb64(pub, KEY_BYTES)) || new Set(list).size !== list.length) invalid("recovery");
+    if (list.some((pub) => isSmallOrder(unb64(pub, KEY_BYTES) ?? invalid("recovery"))) || new Set(list).size !== list.length) invalid("recovery");
   }
   async function keys(map) {
     const list = map.keys;
@@ -619,9 +632,7 @@
     return map;
   }
   var isTitle = (value) => isText(value) && utf8(value).length <= MAX_TITLE_BYTES;
-  function isText(value) {
-    return typeof value === "string" && value !== "" && ![...value].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
-  }
+  var isText = (value) => typeof value === "string" && /^[^\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+$/u.test(value);
   async function named(request) {
     if (request.purpose !== "confirm") return null;
     if (!Object.hasOwn(request, "record")) refuse("missing_field", { field: "record" });
@@ -789,6 +800,11 @@
     }
     return REFUSALS[first.code];
   }
+  function isDone(bytes2, { operation, identifier: identifier2, body }) {
+    const answer2 = parse(bytes2);
+    const said = (name, value) => isObject(answer2) && Object.hasOwn(answer2, name) && answer2[name] === value;
+    return Object.entries(body).every(([name, value]) => said(name, value)) && (operation !== "handle.claim" || said("identifier", identifier2));
+  }
   function nameAnswer(bytes2, identifier2, registry2) {
     const found = handleAnswer(bytes2, parse(bytes2)?.handle, registry2);
     return found.answer && found.answer.identifier !== identifier2 ? { error: "malformed_answer" } : found;
@@ -913,14 +929,14 @@
   }
 
   // network.js
-  var MAX_PAGES = 64;
-  var MAX_ENTRIES = 2e3;
+  var LIMITS = { pages: 64, entries: 2e3, bytes: 2097152, by_passkey: { entries: 1e3, bytes: 1048576 } };
+  var UNWRITTEN = ["not_found", "gone", "stale_head", "duplicate_key", "invalid", "unverified", "wrong_directory", "log_full", "rate_limited"];
   var ANSWER_MS = 15 * 1e3;
   var Unreachable = class extends Error {
-    /** `isAnswered` where a server said that it cannot, `said` being what it said, if that reads, and `wait` for how long. */
-    constructor({ isAnswered = false, said = null, wait } = {}) {
+    /** `isAnswered` where a server said that it cannot, with `status`, `said` being what it said, if that reads, and `wait` for how long. */
+    constructor({ isAnswered = false, status, said = null, wait } = {}) {
       super("unreachable");
-      Object.assign(this, { isAnswered, said, wait });
+      Object.assign(this, { isAnswered, status, said, wait });
     }
   };
   async function call(fetchFn, url, { method = "GET", body } = {}) {
@@ -961,7 +977,7 @@
     }
     const said = response.headers.get("retry-after") ?? "";
     const wait = /^[1-9][0-9]*$/.test(said) && Number(said) * 1e3 <= LIFETIME_MS2 ? Number(said) : void 0;
-    if (response.status >= 500) throw new Unreachable({ isAnswered: true, said: json, wait });
+    if (response.status >= 500) throw new Unreachable({ isAnswered: true, status: response.status, said: json, wait });
     return { status: response.status, text, json, wait };
   }
   var refused = (reason, wait, detail = {}) => refuse(reason, reason === "rate_limited" ? { ...detail, wait } : detail);
@@ -982,13 +998,14 @@
   }
   function directory(url, fetchFn) {
     const base = `${url}/directory/v1`;
-    async function write2(path, entry) {
+    async function write2(path, account, entry) {
       const { status, json, wait } = await call(fetchFn, `${base}${path}`, { method: "POST", body: jcs(entry) }).catch((error2) => {
-        if (error2.said?.error !== "capacity") throw error2;
+        if (error2.status !== 503 || error2.said?.error !== "capacity") throw error2;
         return error2.said.exhausted === "writes" ? refused("rate_limited", error2.wait ?? Infinity) : refuse("full");
       });
-      if (status === 200 && isObject(json) && ["created", "exists", "accepted"].includes(json.result)) return json;
-      if (status < 400 || !isObject(json) || typeof json.error !== "string") throw new Unreachable();
+      const isOurs = isObject(json) && json.identifier === account && json.seq === entry.seq && json.entry_hash === await hash(entry);
+      if (status === 200 && isOurs && ["created", "exists", "accepted"].includes(json.result)) return json;
+      if (status < 400 || !UNWRITTEN.includes(json?.error)) throw new Unreachable();
       const { error, ...detail } = json;
       return refused(error === "log_full" && entry.signer.startsWith("recovery:") ? "log_ended" : error, wait, detail);
     }
@@ -1003,14 +1020,14 @@
       async read(identifier2) {
         const entries = [];
         let after = -1;
-        for (let pages = 0; pages < MAX_PAGES; pages++) {
+        for (let pages = 0; pages < LIMITS.pages; pages++) {
           const { status, json, wait } = await call(fetchFn, `${base}/${identifier2}?after=${after}`);
           if (status === 410 && json?.error === "gone") refuse("gone");
           if (status === 404 && json?.error === "not_found") refuse("not_found");
           if (status === 429) refused("rate_limited", wait);
           if (status !== 200 || !isObject(json) || json.identifier !== identifier2 || json.from !== after + 1 || !Array.isArray(json.entries)) refuse("invalid_page");
           entries.push(...json.entries);
-          if (entries.length > MAX_ENTRIES) refuse("invalid_page");
+          if (entries.length > LIMITS.entries) refuse("invalid_page");
           if (json.next === null) {
             const { error, state } = await walk(entries);
             if (error) refuse("unverified", error);
@@ -1023,10 +1040,15 @@
         return refuse("invalid_page");
       },
       /** Register a genesis: resolves to the directory's answer, `created` or `exists`. */
-      register: (genesis2) => write2("/register", genesis2),
+      register: async (genesis2) => write2("/register", await identifier(genesis2), genesis2),
       /** Append one entry: resolves to `accepted` or `exists`; throws `stale_head`, `duplicate_key` and the rest. */
-      append: (identifier2, entry) => write2(`/${identifier2}/append`, entry)
+      append: (identifier2, entry) => write2(`/${identifier2}/append`, identifier2, entry)
     };
+  }
+  function checkRoom(entries, byRecovery) {
+    const most = byRecovery ? LIMITS : LIMITS.by_passkey;
+    const bytes2 = entries.reduce((sum, entry) => sum + utf8(jcs(entry)).length, 0);
+    if (entries.length >= most.entries || bytes2 >= most.bytes) refuse(byRecovery ? "log_ended" : "log_full");
   }
   function registry(origin, fetchFn) {
     const host = new URL(origin).hostname;
@@ -1046,11 +1068,12 @@
       handle: (name) => asked2(`/v1/handles/${encodeURIComponent(name)}`, (text) => handleAnswer(text, name, host)),
       /** The name `identifier` holds: `{answer}`, or `{error}` (`handle_not_found` for an account with none). */
       nameOf: (identifier2) => asked2(`/v1/identities/${identifier2}/handle`, (text) => nameAnswer(text, identifier2, host)),
-      /** Send a signed operation's bytes: resolves to the registry's answer, or throws its refusal. */
+      /** Send a signed operation's bytes: resolves to the registry's answer, throws its refusal, or `Unreachable` for one that is of something else, which says nothing of this. */
       async send(operation, bytes2) {
         const { status, text, json, wait } = await call(fetchFn, `${origin}${ROUTES[operation]}`, { method: "POST", body: bytes2 });
-        if (status >= 200 && status < 300) return json;
-        return refused(refusal(text), wait);
+        if (status < 200 || status >= 300) return refused(refusal(text), wait);
+        if (!isDone(text, JSON.parse(bytes2))) throw new Unreachable({ isAnswered: true });
+        return json;
       },
       /** Send the bytes of a signed `operation` about tokens: resolves to its answer, throws its refusal, or `Unreachable` for one that does not read, which may have been carried out. */
       async tokens(operation, bytes2) {
@@ -1206,7 +1229,7 @@
     waitSaid.set($(doc, errorId), held);
     return true;
   }
-  async function attempt(doc, button, errorId, action, holds = () => [button]) {
+  async function attempt(doc, button, errorId, action, holds2 = () => [button]) {
     if (stillWaits(doc, button, errorId) || button.getAttribute("aria-disabled") === "true") return;
     const others = [...doc.querySelectorAll("main :is(button, input, select, textarea)")].filter((other) => other !== button && !other.disabled);
     for (const other of others) other.disabled = true;
@@ -1218,7 +1241,7 @@
       tell(doc, errorId, error);
       if (error.detail?.request) button.hidden = true;
       if (button.offsetParent === null) focusOn($(doc, errorId));
-      holdFor(doc, holds(), errorId, error);
+      holdFor(doc, holds2(), errorId, error);
     } finally {
       if (!waiting.has(button)) button.removeAttribute("aria-disabled");
       for (const other of others) other.disabled = false;
@@ -1455,12 +1478,12 @@
     return passkeyAdded(await env2.passkeys.create({ userId: userId(identifier2), name, challenge: env2.random(32), exclude }));
   }
   var listedPasskeys = ({ keys: keys2 }) => keys2.map(({ credential_id }) => unb64(credential_id, 1, 1023));
+  var holds = ({ entries }, entry) => entries.length > entry.seq && jcs(entries[entry.seq]) === jcs(entry);
   async function appendOnce(dir, identifier2, entry, retry, refused2 = () => {
   }) {
     if (retry) {
-      const read2 = await dir.read(identifier2);
-      const held = read2.entries[entry.seq];
-      if (held && jcs(held) === jcs(entry)) return read2;
+      const read3 = await dir.read(identifier2);
+      if (holds(read3, entry)) return read3;
     }
     try {
       await dir.append(identifier2, entry);
@@ -1468,7 +1491,11 @@
       if (error instanceof Refusal && error.reason !== "rate_limited") refused2();
       throw error;
     }
-    return dir.read(identifier2);
+    const read2 = await dir.read(identifier2);
+    if (holds(read2, entry)) return read2;
+    if (read2.entries.length <= entry.seq) throw new Unreachable({ isAnswered: true });
+    refused2();
+    return refuse("stale_head");
   }
   function removing(env2, place, session, kid2) {
     let kept = null;
@@ -1477,6 +1504,7 @@
       if (!retry) {
         const read3 = await stillListed(place, session);
         if (!read3.state.keys.some((key) => key.kid === kid2)) return read3;
+        checkRoom(read3.entries, false);
         kept = await signedByPasskey(env2, session, next(read3.state, "remove_key", { kid: kid2 }, { at: env2.now(), signer: session.passkey.kid }));
       }
       const read2 = await appendOnce(place.directory, session.identifier, kept, retry, () => kept = null);
@@ -1904,14 +1932,18 @@
   var isNameRefused = (error) => error instanceof Refusal && Object.values(NAME_REFUSED).includes(error.reason);
   var TERMS = { box: "terms", link: "policy-link", version: "policy-version" };
   var TERMS_AGAIN = { box: "terms-again", link: "policy-again-link", version: "policy-again-version" };
+  var shown = /* @__PURE__ */ new WeakMap();
   async function showTerms(doc, env2, policy, ids) {
     const link2 = $(doc, ids.link);
     const box = $(doc, ids.box);
     link2.href = policy.url;
     $(doc, ids.version).textContent = `, version ${policy.version.replace(/(-[0-9a-f]{8})[0-9a-f]{56}$/, "$1")}`;
     box.hidden = true;
+    link2.textContent = "terms";
+    shown.set(box, policy);
     try {
       const { title, markdown: text } = await readTerms(policy.url, env2.fetch);
+      if (shown.get(box) !== policy) return;
       box.replaceChildren(...markdown(doc, text));
       box.hidden = false;
       link2.textContent = title;
@@ -2108,7 +2140,7 @@
     let creation;
     try {
       app = forApp(params, env2.now());
-      if (!app && params.get("request")) request = readRequest(parseFragment(params.get("request")));
+      if (!app && params.has("request")) request = readRequest(parseFragment(params.get("request")));
       if (request && request.purpose !== "sign_in") refuse("bad_link");
       creation = await Creation.open(env2);
     } catch (error) {
@@ -2379,6 +2411,7 @@
         const retry = kept !== null;
         if (!retry) {
           session = { ...session, ...await stillListed(place, session) };
+          checkRoom(session.entries, false);
           const confirms = () => say(doc, "add-note", "Now confirm with the passkey in use.");
           const name = await shownName(place, session.identifier).catch(() => session.identifier);
           kept = await addition(env2, session, name, confirms);
@@ -2387,7 +2420,7 @@
         try {
           read2 = await appendOnce(place.directory, session.identifier, kept, retry, () => kept = null);
         } catch (error) {
-          if (kept === null) refuse("made_not_added");
+          if (kept === null && error.reason !== "log_full") refuse("made_not_added");
           throw error;
         }
         kept = null;
@@ -2489,11 +2522,11 @@
     const look = $(doc, "look");
     const makeKey = $(doc, "make-key");
     const draw = () => {
-      const shown = names(keys2.tokens);
+      const shown2 = names(keys2.tokens);
       const rows = keys2.tokens.map(
-        (token, at) => keyRow(doc, { kid: token.id, label: keyLine(shown[at], token) }, (button) => act(button, () => keys2.end(token.id).then(draw)), {
+        (token, at) => keyRow(doc, { kid: token.id, label: keyLine(shown2[at], token) }, (button) => act(button, () => keys2.end(token.id).then(draw)), {
           press: "End",
-          question: `End ${shown[at]}? Nothing can be published with it any more. What is published stays.`
+          question: `End ${shown2[at]}? Nothing can be published with it any more. What is published stays.`
         })
       );
       $(doc, "no-keys").hidden = rows.length > 0;
@@ -2605,11 +2638,11 @@
      * on the account, which it may never be. The log is
      * read before the passkey is made and again after its prompt, which a
      * person may leave waiting. One made and then refused is on no account:
-     * `made_not_added` says so; one whose entry's outcome is unknown stays
+     * `made_not_added` says so, but where the log takes no other either; one whose entry's outcome is unknown stays
      * pending.
      */
     async addPasskey() {
-      await this.reread();
+      await this.room();
       const own = await newPasskey(this.env, this.identifier, await this.name(), listedPasskeys(this.state)).catch((error) => {
         throw error?.name === "InvalidStateError" ? new Refusal("held_here") : error;
       });
@@ -2617,7 +2650,7 @@
         await this.reread();
         await this.submit(await this.sign("add_key", own));
       } catch (error) {
-        if (this.pending) throw error;
+        if (this.pending || error.reason === "log_ended") throw error;
         refuse("made_not_added");
       }
     }
@@ -2634,9 +2667,14 @@
       secret.fill(0);
       return { code, key };
     }
-    /** The log read again, which must have room for one more code: throws `codes_full`. */
-    async roomForCode() {
+    /** The log read again, which must take one more change: throws `log_ended`. */
+    async room() {
       await this.reread();
+      checkRoom(this.entries, true);
+    }
+    /** The same, and the account must have room for one more code: throws `codes_full`. */
+    async roomForCode() {
+      await this.room();
       if (this.state.recovery.length >= MAX_RECOVERY) refuse("codes_full");
     }
     async addCode(key) {
@@ -2752,7 +2790,7 @@
           retry.hidden = !recovery2.pending && !unsent;
           if (unfinished) {
             if (retry.hidden) unfinished = null;
-            say(doc, "code-note", unfinished ? "Keep both recovery codes until this is done. The new one may not work yet." : `Your new recovery code does not work.${error.reason === "codes_full" ? "" : " Make another."}`);
+            say(doc, "code-note", unfinished ? "Keep both recovery codes until this is done. The new one may not work yet." : `Your new recovery code does not work.${["codes_full", "log_ended"].includes(error.reason) ? "" : " Make another."}`);
           }
           throw error;
         }
@@ -2835,14 +2873,27 @@
     const yes = $(doc, "replace-yes");
     yes.addEventListener(
       "click",
-      () => attempt(doc, yes, "account-error", () => showCode((key) => recovery2.replace(key), "Keep your old code until this page says that everything is replaced."))
+      () => attempt(doc, yes, "account-error", async () => {
+        await recovery2.room();
+        await showCode((key) => recovery2.replace(key), "Keep your old code until this page says that everything is replaced.");
+      })
     );
+    const hideCode = () => {
+      $(doc, "code").replaceChildren();
+      copiesCode($(doc, "copy"));
+    };
+    env2.leaving(() => {
+      hideCode();
+      $(doc, "code-input").value = "";
+      env2.anewAfter();
+    });
     $(doc, "print").addEventListener("click", () => env2.print());
     const saved = $(doc, "saved");
     saved.addEventListener("click", () => {
-      $(doc, "code").replaceChildren();
+      hideCode();
       draw();
       unfinished = afterSaved;
+      afterSaved = null;
       submits(saved, unfinished);
     });
     retry.addEventListener("click", () => submits(retry, () => recovery2.pending ? recovery2.submit() : unfinished()));

@@ -5,7 +5,7 @@
 # The cyfr.run stand-in, a tool for the proofs only. It answers for cyfr.run's
 # registry, its identity directory and, with --pages, its account pages on one
 # plain-HTTP listener, and it checks no signature on any registry request or
-# directory entry and enforces no rate window or quota: a request is read for
+# directory entry and enforces no rate window, quota or limit of a log: a request is read for
 # its fields alone, and one about keys for the form of its signature too, which
 # is a passkey's. CYFR verifies every chain it reads from a directory, so
 # honest use behaves as at cyfr.run. It is the account service of each release
@@ -101,8 +101,7 @@
 # The directory (the shapes of contracts/vectors/directory_wire.json,
 # cyfr-directory/v2 over cyfr-identity/v2 entries):
 #   POST /directory/v1/register, POST /directory/v1/{identifier}/append,
-#   GET /directory/v1/{identifier}?after=N and
-#   GET /directory/v1/{identifier}/from/{hash}.
+#   and GET /directory/v1/{identifier}?after=N.
 # A write answers its result: created, accepted, or exists for an entry
 # already the one after its prev, with the current head. It decides every
 # refusal the vectors name that needs no signature: stale_head,
@@ -154,6 +153,8 @@ PAGES = [
 ]
 # The page served at /open with --pages.
 OPEN = "open.html"
+# What no page of an account does: be based elsewhere, send a form, stand in another.
+CONFINED = "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 MAX_ENTRY = 16_384
 MAX_KEYS = 64
 POINT_BYTES = 65
@@ -280,8 +281,8 @@ def etag(body):
 
 
 def read_pages(folder):
-    """Each page's bytes, type and ETag, read once at the start: a file
-    missing from the bundle refuses it."""
+    """Each page's bytes, type and ETag, which the one at /open has none of, read
+    once at the start: a file missing from the bundle refuses it."""
     pages = {}
     for name, file, content_type in [*PAGES, (OPEN, OPEN, "text/html; charset=utf-8")]:
         path = os.path.join(folder, file)
@@ -289,7 +290,7 @@ def read_pages(folder):
             raise SystemExit("standin: %s is not in the account pages' bundle %s" % (file, folder))
         with open(path, "rb") as f:
             body = f.read()
-        pages[name] = (body, content_type, etag(body))
+        pages[name] = (body, content_type, None if name == OPEN else etag(body))
     return pages
 
 
@@ -320,8 +321,9 @@ class StandIn:
         return {
             "Referrer-Policy": "no-referrer",
             "Cache-Control": "public, max-age=0, must-revalidate",
+            "Cross-Origin-Opener-Policy": "same-origin",
             "Content-Security-Policy":
-                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' " + self.origin,
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' %s; %s" % (self.origin, CONFINED),
         }
 
     def account(self, name, request_headers):
@@ -331,11 +333,11 @@ class StandIn:
         if name == "config.json":
             _, text = self.config()
             body, content_type = text.encode("utf-8"), "application/json"
+            tag = etag(body)
         elif name in self.pages and name != OPEN:
-            body, content_type, _ = self.pages[name]
+            body, content_type, tag = self.pages[name]
         else:
             return 404, jcs({"error": "not_found"}), "application/json", headers
-        tag = etag(body)
         headers["ETag"] = tag
         if revalidated(request_headers.get_all("If-None-Match") or [], tag):
             return 304, b"", content_type, headers
@@ -350,7 +352,7 @@ class StandIn:
             "Cross-Origin-Opener-Policy": "same-origin",
             "Content-Security-Policy":
                 "default-src 'none'; script-src %s/account/open.js; style-src %s/account/account.css; "
-                "base-uri 'none'; form-action 'none'; frame-ancestors 'none'" % (self.origin, self.origin),
+                "%s" % (self.origin, self.origin, CONFINED),
         }
 
     # ---- the registry -------------------------------------------------------
@@ -574,6 +576,9 @@ class StandIn:
             log["entries"].append(canonical)
             log["hashes"].append("sha256:" + sha256(canonical))
             log["kids"] = kids
+            # Everything replaced, the account's keys for publishing end.
+            if entry["kind"] == "recover":
+                self.state.data["tokens"] = [t for t in self.state.data["tokens"] if t["by"] != identifier]
             self.state.save()
             return self.wrote(identifier, log, len(log["hashes"]) - 1, "accepted")
 
@@ -629,13 +634,6 @@ class StandIn:
         with self.state.lock:
             return self.page_after(identifier, int(after[0]))
 
-    def page_from(self, identifier, entry_hash):
-        with self.state.lock:
-            log = self.log(identifier)
-            if entry_hash not in log["hashes"]:
-                raise Refused(404, {"error": "not_found"})
-            return self.page_after(identifier, log["hashes"].index(entry_hash))
-
     # ---- routing ------------------------------------------------------------
 
     def route(self, method, path, query, read_body, headers):
@@ -672,8 +670,6 @@ class StandIn:
             owned = ("GET", lambda: self.page(parts[2], query))
         if owned is None and len(parts) == 4 and parts[:2] == ["directory", "v1"] and parts[3] == "append":
             owned = ("POST", lambda: self.append(parts[2], read_body()))
-        if owned is None and len(parts) == 5 and parts[:2] == ["directory", "v1"] and parts[3] == "from":
-            owned = ("GET", lambda: self.page_from(parts[2], parts[4]))
         if owned is None and len(parts) == 3 and parts[:2] == ["stand-in", "tombstone"]:
             owned = ("POST", lambda: self.tombstone(parts[2]))
         if owned is None:

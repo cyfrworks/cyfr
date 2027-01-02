@@ -36,7 +36,7 @@
       "reagent_features": ["crates/compendium"]
     }},
     {"pins": "Identity and devices", "awaited_by": ["crates/prima", "crates/sanctum", "web/prism/kernel"], "files": {
-      "addresses": [],
+      "addresses": ["crates/prima"],
       "confirm_words": [],
       "confirmation": ["crates/prima"],
       "confirmation_pending": [],

@@ -285,10 +285,46 @@ fn public_keys(value: &Value) -> Option<Vec<[u8; 32]>> {
     (!keys.is_empty() && once).then_some(keys)
 }
 
+/// Each encoding of an Ed25519 point of small order, its highest bit cleared.
+/// Verifiers differ about what such a key is good for, so no account lists one.
+const SMALL_ORDER: [[u8; 32]; 7] = [
+    repeated(0x00, 0x00, 0x00),
+    repeated(0x01, 0x00, 0x00),
+    [
+        0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98,
+        0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53,
+        0xfc, 0x05,
+    ],
+    [
+        0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67,
+        0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac,
+        0x03, 0x7a,
+    ],
+    repeated(0xec, 0xff, 0x7f),
+    repeated(0xed, 0xff, 0x7f),
+    repeated(0xee, 0xff, 0x7f),
+];
+
+/// 32 bytes, all but the first and the last alike.
+const fn repeated(first: u8, between: u8, last: u8) -> [u8; 32] {
+    let mut all = [between; 32];
+    all[0] = first;
+    all[31] = last;
+    all
+}
+
+/// Whether `key` is a point of small order.
+fn is_small_order(key: &[u8; 32]) -> bool {
+    let mut cleared = *key;
+    cleared[31] &= 0x7f;
+    SMALL_ORDER.contains(&cleared)
+}
+
 fn recovery_keys(value: &Value) -> Option<Vec<[u8; 32]>> {
     // Counted before any is read: each is held to every one before it.
     let listed = value.as_list()?.len() <= MAX_RECOVERY;
-    listed.then(|| public_keys(value)).flatten()
+    let keys = listed.then(|| public_keys(value)).flatten()?;
+    (!keys.iter().any(is_small_order)).then_some(keys)
 }
 
 /// 32 lowercase hexadecimal digits in a UUID's groups.
