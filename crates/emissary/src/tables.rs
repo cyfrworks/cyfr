@@ -72,7 +72,8 @@ arca::statements! { EmissaryTables;
     ENDS_PAST = delete emissary_bridge_sent where "channel = :channel AND until < :now";
     FORGET_SENT = delete emissary_bridge_sent where "channel = :channel";
 
-    IDLE_STOP = query "SELECT i.until FROM emissary_idle_stops i WHERE i.message = :message";
+    IDLE_STOP = query "SELECT i.until FROM emissary_idle_stops i
+        WHERE i.message = :message AND i.until >= :now";
     STOPS_NOTHING = insert emissary_idle_stops (message, until);
     PAST_IDLE_STOPS = delete emissary_idle_stops where "until < :now";
 }
@@ -366,43 +367,47 @@ pub(crate) async fn takes(store: &Store, bot: EntryId, offset: String) -> Result
     takes.await
 }
 
+/// `at` as a row of these stops has it.
+fn moment(at: u64) -> Result<Value<'static>, StoreError> {
+    let at = i64::try_from(at).map_err(|_| corrupt("emissary_idle_stops"))?;
+    Ok(Value::Integer(at))
+}
+
 /// Whether the stop that `message` is the key of came before, and was refused or
-/// met no thread.
+/// met no thread. It is known for as long as `stops_nothing` was told.
 pub(crate) async fn stopped_nothing(store: &Store, message: String) -> Result<bool, StoreError> {
     let ended = store.read(move |tx| {
         let rows = tx.home::<EmissaryTables>();
-        let known: Option<Until> = rows.one(IDLE_STOP, [("message", Value::Text(&message))])?;
+        let of = [
+            ("message", Value::Text(&message)),
+            ("now", moment(tx.now().0)?),
+        ];
+        let known: Option<Until> = rows.one(IDLE_STOP, of)?;
         Ok(known.is_some())
     });
     ended.await
 }
 
-/// Keeps that it did, for `repeats` milliseconds. A home without room keeps
-/// nothing of it: nothing new begins there that it could end.
+/// Keeps that it did, for `repeats` milliseconds, on a disk that is nearly full
+/// too: once there is room again, it would end what began since.
 pub(crate) async fn stops_nothing(
     store: &Store,
     message: String,
     repeats: u64,
 ) -> Result<(), StoreError> {
-    let ends = store.write(Lane::Normal, move |tx| {
+    let ends = store.write(Lane::Control, move |tx| {
         let (rows, now) = (tx.home::<EmissaryTables>(), tx.now().0);
-        let moment = |at: u64| i64::try_from(at).map_err(|_| corrupt("emissary_idle_stops"));
-        rows.run(PAST_IDLE_STOPS, [("now", Value::Integer(moment(now)?))])?;
+        let at = ("now", moment(now)?);
+        rows.run(PAST_IDLE_STOPS, [at])?;
         let of = ("message", Value::Text(&message));
-        let known: Option<Until> = rows.one(IDLE_STOP, [of])?;
+        let known: Option<Until> = rows.one(IDLE_STOP, [of, at])?;
         if known.is_none() {
-            let until = (
-                "until",
-                Value::Integer(moment(now.saturating_add(repeats))?),
-            );
+            let until = ("until", moment(now.saturating_add(repeats))?);
             rows.run(STOPS_NOTHING, [of, until])?;
         }
         Ok(())
     });
-    match ends.await {
-        Err(StoreError::Depleted) => Ok(()),
-        ends => ends,
-    }
+    ends.await
 }
 
 /// Where the chat of `channel` goes on. None before its person wrote
@@ -1085,7 +1090,11 @@ mod tests {
             stops_nothing(&store, "a".to_owned(), 10).await.unwrap();
         }
         assert_eq!((known("a").await, known("b").await), (Ok(true), Ok(false)));
-        clock.advance_ms(11);
+        clock.advance_ms(10);
+        assert_eq!(known("a").await, Ok(true));
+        // No other stop has to come for that.
+        clock.advance_ms(1);
+        assert_eq!(known("a").await, Ok(false));
         stops_nothing(&store, "b".to_owned(), 10).await.unwrap();
         assert_eq!((known("a").await, known("b").await), (Ok(false), Ok(true)));
     }
