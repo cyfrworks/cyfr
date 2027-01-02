@@ -13,6 +13,7 @@ use wry::{WebContext, WebView, WebViewBuilder};
 enum Word {
     Make(usize),
     Close,
+    Focus,
 }
 
 const PAGE: &str = r#"<!doctype html><body><script>
@@ -41,10 +42,16 @@ fn waits(heard: &Receiver<String>, for_it: &str, most: Duration, all: &mut Vec<S
 fn main() {
     let mut said = std::env::args().skip(1);
     let hand = said.next().expect("the hand");
-    let most: usize = said.next().and_then(|it| it.parse().ok()).expect("how often");
-    let after: u64 = said.next().and_then(|it| it.parse().ok()).expect("how long after");
+    let most: usize = said
+        .next()
+        .and_then(|it| it.parse().ok())
+        .expect("how often");
+    let after: u64 = said
+        .next()
+        .and_then(|it| it.parse().ok())
+        .expect("how long after");
     // As a screen reader that has read the page before its person presses.
-    let reads = said.next().is_some_and(|it| it == "reads");
+    const WAYS: [&str; 4] = ["at once", "read first", "1.5 s later", "has the focus"];
     let events = EventLoopBuilder::<Word>::with_user_event().build();
     let asks = events.create_proxy();
     let (tells, heard) = channel::<String>();
@@ -54,51 +61,67 @@ fn main() {
                 .args(["acts", &std::process::id().to_string(), "Allow once"])
                 .output()
                 .unwrap();
-            (done.status.success(), String::from_utf8_lossy(&done.stderr).trim_end().to_owned())
+            (
+                done.status.success(),
+                String::from_utf8_lossy(&done.stderr).trim_end().to_owned(),
+            )
         };
-        let (mut ok, mut lost) = (0, 0);
+        let mut tally = [(0, 0); 4];
         for nth in 1..=most {
+            let way = nth % 4;
             let mut all = Vec::new();
             let _ = asks.send_event(Word::Make(nth));
             if !waits(&heard, "there", Duration::from_secs(20), &mut all) {
                 println!("== {nth}: its page never came");
                 continue;
             }
+            let after = if way == 2 { 1500 } else { after };
             std::thread::sleep(Duration::from_millis(after));
-            if reads {
+            if way == 3 {
+                let _ = asks.send_event(Word::Focus);
+                waits(&heard, "focusin", Duration::from_secs(2), &mut all);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if way == 1 {
                 let _ = Command::new(&hand)
                     .args(["acts", &std::process::id().to_string(), "nobody"])
                     .output();
                 std::thread::sleep(Duration::from_millis(1000));
             }
-            let (is_found, mut words) = acts();
+            let (is_found, words) = acts();
             if !is_found {
-                // It takes the engine a moment to tell what is there.
-                (_, words) = acts();
+                let _ = asks.send_event(Word::Close);
+                std::thread::sleep(Duration::from_millis(300));
+                while heard.try_recv().is_ok() {}
+                continue;
             }
             if waits(&heard, "click", Duration::from_secs(4), &mut all) {
-                ok += 1;
-                if ok <= 2 {
-                    println!("== came {nth}: its page heard {}", all.join(", "));
-                }
+                tally[way].0 += 1;
             } else {
-                lost += 1;
+                tally[way].1 += 1;
                 let first = all.join(", ");
                 let (again, _) = acts();
                 let did = waits(&heard, "click", Duration::from_secs(4), &mut all);
-                println!("== LOST {nth}: {words}; its page heard {first}; pressed once more ({again}): {did}");
+                println!(
+                    "== LOST {nth}, {}: {words}; its page heard {first}; pressed once more ({again}): {did}",
+                    WAYS[way]
+                );
             }
             let _ = asks.send_event(Word::Close);
             std::thread::sleep(Duration::from_millis(300));
             while heard.try_recv().is_ok() {}
         }
-        println!("== {ok} came, {lost} lost, {after} ms after it was there");
+        for (way, (ok, lost)) in WAYS.iter().zip(tally) {
+            println!("== {way}: {ok} came, {lost} lost");
+        }
         std::process::exit(0);
     });
     let mut is_open: Option<(WebView, WebContext, Window)> = None;
     events.run(move |event, target, flow| {
         *flow = ControlFlow::Wait;
-        let Event::UserEvent(word) = event else { return };
+        let Event::UserEvent(word) = event else {
+            return;
+        };
         match word {
             Word::Make(nth) => {
                 let window = WindowBuilder::new()
@@ -106,7 +129,8 @@ fn main() {
                     .build(target)
                     .unwrap();
                 // A browser of its own each time, as a card's window has.
-                let at = std::env::temp_dir().join(format!("winpress-{}-{nth}", std::process::id()));
+                let at =
+                    std::env::temp_dir().join(format!("winpress-{}-{nth}", std::process::id()));
                 let mut context = WebContext::new(Some(at));
                 let tells = tells.clone();
                 let view = WebViewBuilder::new_with_web_context(&mut context)
@@ -119,6 +143,12 @@ fn main() {
                 is_open = Some((view, context, window));
             }
             Word::Close => drop(is_open.take()),
+            Word::Focus => {
+                if let Some((view, ..)) = &is_open {
+                    let _ = view.focus();
+                    let _ = view.evaluate_script("document.querySelector('button').focus()");
+                }
+            }
         }
     });
 }

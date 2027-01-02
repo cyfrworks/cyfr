@@ -15,7 +15,7 @@ jobs:
         with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
   wall:
     needs: documents
-    strategy: { fail-fast: false, matrix: { on: [windows-2025], part: [wallreads, wall, bare, barefull, barelate, barereads], include: [{ on: windows-11-arm, part: bare }, { on: windows-11-arm, part: barereads }, { on: windows-11-arm, part: barelate }] } }
+    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], part: [bare1, bare2, bare3, bare4, bare5], exclude: [{ on: windows-11-arm, part: bare4 }, { on: windows-11-arm, part: bare5 }] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -47,11 +47,4 @@ jobs:
           cd apps/prism/shell; HAND=$(HANDONLY=1 "$B" 2>/dev/null | tr '\\' / | grep hand.exe | tail -1); cd ../../..; echo "== $HAND"; P=${{ matrix.part }}
           A="what CYFR asks goes from the front for another program alone, and for no screen reader"
           case $P in bare*) (cd winpress && cargo build --release 2>&1 | grep -E '^error|Finished' -A12 | sed 's/^/== b: /' | head -40);; esac
-          [ $P = barefull ] && export WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--force-renderer-accessibility=complete
-          [ $P = wallreads ] && export READS=1
-          W=winpress/target/release/winpress; end=$((SECONDS+840))
-          while [ $SECONDS -lt $end ]; do case $P in
-            wall*) (cd apps/prism/shell; FIRST=40 PRISM_WALL_TRY="$A" timeout 400 "$B" 2>err | grep -a '^==' || { echo "== it ended"; grep -a -A3 panicked err | sed 's/^/== e: /'; });;
-            bare|barefull) timeout 400 $W "$HAND" 60 20 2>err | grep -a '^==' || head -5 err | sed 's/^/== e: /';;
-            barelate) timeout 500 $W "$HAND" 60 1500 2>err | grep -a '^==' || head -5 err | sed 's/^/== e: /';;
-            barereads) timeout 500 $W "$HAND" 60 20 reads 2>err | grep -a '^==' || head -5 err | sed 's/^/== e: /';; esac; done
+          end=$((SECONDS+840)); while [ $SECONDS -lt $end ]; do timeout 500 winpress/target/release/winpress "$HAND" 80 20 2>err | grep -a '^==' || head -5 err | sed 's/^/== e: /'; done
