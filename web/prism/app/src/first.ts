@@ -10,6 +10,7 @@ import type { Program } from "./gen/program.ts";
 import { type Has, type Keyed, keyFor, keyed } from "./keyed.ts";
 import { calledOf, isAquas } from "./known.ts";
 import { type Ground, turns } from "./parts.ts";
+import { SOON_MS } from "./people.ts";
 import { aquaStands, says } from "./standing.ts";
 import { uses } from "./settings/aqua.ts";
 import { AWAY } from "./standing-view.ts";
@@ -25,6 +26,8 @@ export const TODAY = "Today is your thread with your Aqua, a new one each day.";
 interface Read {
   is: Keyed | undefined;
   all: readonly Program[];
+  /** Whether all of it was read: the programs of somebody who has no Aqua may not have been, and what is known stands without them. */
+  isWhole: boolean;
   /** The service that a key of theirs goes to, or one that is shared with them, while nobody is their Aqua: they use it in one press. Or who shares one with them that goes to no service. */
   key?: Has | undefined;
 }
@@ -34,7 +37,11 @@ async function read({ kernel }: Ground): Promise<Read> {
   const is = await keyed({ kernel });
   const key = is && "nobody" in is ? await keyFor({ kernel }).catch(() => undefined) : undefined;
   // The programs are read where the Aqua uses one, and while nobody is the Aqua: one of them may be ready for the first of the crew.
-  return { is, all: is && ("program" in is || "nobody" in is) ? (await kernel.call("program.list", {})).programs.programs : [], key };
+  if (!is || !("program" in is || "nobody" in is)) return { is, all: [], isWhole: true, key };
+  const listed = kernel.call("program.list", {}).then(({ programs }) => programs.programs);
+  // Whoever has no Aqua is told what is known without them, and they are read again.
+  const all = "program" in is ? await listed : await listed.catch(() => undefined);
+  return { is, all: all ?? [], isWhole: all !== undefined, key };
 }
 const programOf = ({ is, all }: Read) => (is && "program" in is ? all.find(({ program }) => program === is.program) : undefined);
 /** What whoever has a key is told, while nobody is their Aqua: whose it is and that one press uses it, where it goes to a service, and else where the one they are given is set up if it is for a model: of a key nobody knows what it is for. */
@@ -162,13 +169,20 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     sets.classList.toggle("primary", lacks && asks.hidden && takes.hidden);
   };
   const turn = turns();
+  /** How often it was read again by itself since it last read whole, and what calls the next such reading off. */
+  let [tries, calledOff]: [number, (() => void) | undefined] = [0, undefined];
   const again = () => {
+    calledOff?.();
+    calledOff = undefined;
     if (!unwatched) return;
     const isMine = turn();
     void read(ground).then((now): Read | "failed" => now, () => "failed" as const).then((now) => {
       if (!isMine() || !unwatched) return;
       found = now;
       draws();
+      // What could not be read is read again by itself for as long as the page is shown: sooner, a few times, and then at the longest of those pauses. Once it reads, the page says what is so.
+      if (now === "failed" || !now.isWhole) calledOff = people.later(SOON_MS[Math.min(tries++, SOON_MS.length - 1)] as number, again);
+      else tries = 0;
       const program = now === "failed" ? undefined : programOf(now);
       if (program) standings.asks([program]);
       // While nobody is the Aqua, how each program stands says whether one is ready for the first of the crew.
@@ -180,6 +194,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     if (is === (unwatched !== undefined)) return;
     unwatched?.();
     unwatched = is ? standings.watch(draws, again) : undefined;
+    if (!is) tries = 0;
     again();
   };
   if (runs) return { again, shown, element: welcome(people, stands, trouble, takes, sets) };

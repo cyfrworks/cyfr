@@ -51,11 +51,12 @@ export class People {
   #soon = 0;
   #calledOff: (() => void) | undefined;
   readonly #kernel: Pick<Kernel, "call">;
-  readonly #later: Later;
+  /** Runs something in a while: what reads again by itself, here and on a page, waits by it. */
+  readonly later: Later;
 
   constructor(kernel: Pick<Kernel, "call">, later: Later = timer) {
     this.#kernel = kernel;
-    this.#later = later;
+    this.later = later;
   }
 
   /** Reads who this page's person is. It fails where the home does not say, for whoever draws to say so and ask again. */
@@ -141,7 +142,7 @@ export class People {
     this.#calledOff?.();
     const soon = this.#nameless.size > 0 ? SOON_MS[this.#soon] : undefined;
     if (soon !== undefined) this.#soon++;
-    this.#calledOff = this.#later(soon ?? AGAIN_MS, () => void this.refresh());
+    this.#calledOff = this.later(soon ?? AGAIN_MS, () => void this.refresh());
   }
 
   /**
