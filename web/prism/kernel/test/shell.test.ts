@@ -2372,19 +2372,20 @@ test("that the computer isn't its person's is said as what to sign is asked for,
   nobody(back);
   assert.deepEqual([back.doors(), ticks(back).map(({ checked }) => checked)], [[{ signed: "c2lnbmVk" }], [true]]);
   back.end();
-  // Ended by itself, it says by when that is there.
+  // Once they are in it was used, for that sign-in alone. Ended by itself, over a reload too, that says by when it is there, and whoever signs in next says nothing unless they say it.
+  (await document_({ store })).home.greet();
   const there = await document_({ store });
   there.home.greet();
   there.home.say({ t: "revoke", reason: "expired" });
-  assert.equal((there.stage.elements[0] as FakeElement).elements[1]?.textContent, "Sign in again to continue. This happens after four hours on a computer that isn’t yours, a few minutes after CYFR is closed there, when the passkey is removed from your account, or when you sign this browser out on another device.");
-  const [still] = ticks(there);
-  assert.ok(still?.checked);
-  still.checked = false;
-  still.dispatch("change");
-  there.signIn.click();
-  await settle();
-  assert.deepEqual([there.doors(), [...store.held.keys()].includes("cyfr.borrowed")], [[{}], false]);
-  there.end();
+  for (const kernel of [there, await document_({ store })]) {
+    if (kernel !== there) nobody(kernel);
+    assert.equal((kernel.stage.elements[0] as FakeElement).elements[1]?.textContent, "Sign in again to continue. This happens after four hours on a computer that isn’t yours, a few minutes after CYFR is closed there, when the passkey is removed from your account, or when you sign this browser out on another device.");
+    assert.ok(!ticks(kernel)[0]?.checked);
+    kernel.signIn.click();
+    await settle();
+    assert.deepEqual(kernel.doors(), [{}]);
+    kernel.end();
+  }
   // An invitation has it too. Whoever sets a CYFR up is not asked.
   for (const { page, door, word } of links) {
     const kernel = await document_({ page, fragment: word });
@@ -2396,6 +2397,52 @@ test("that the computer isn't its person's is said as what to sign is asked for,
     assert.deepEqual(kernel.posts.map(([path, body]) => [path, JSON.parse(body)]), [[door, tick ? { borrowed: true } : {}]]);
     kernel.end();
   }
+});
+
+test("what one person said of the computer counts for nobody after them: it goes as they sign out, and as another's link is opened", async () => {
+  const box = (kernel: Awaited<ReturnType<typeof document_>>) => kernel.stage.querySelectorAll("input").find((made) => made.getAttribute("type") === "checkbox") as unknown as FakeElement & { checked: boolean };
+  const says = async (store: FakeStore) => {
+    const kernel = await document_({ store });
+    nobody(kernel);
+    box(kernel).checked = true;
+    box(kernel).dispatch("change");
+    kernel.end();
+  };
+  const next = async (store: FakeStore, at: { page?: string; fragment?: string } = {}) => {
+    const kernel = await document_({ store, ...at });
+    if (!at.page) nobody(kernel);
+    const checked = Boolean(box(kernel).checked);
+    kernel.signIn.click();
+    await settle();
+    kernel.end();
+    return [checked, JSON.parse(kernel.posts[0]?.[1] ?? "")];
+  };
+  // By their own press, and it is not said of how that ended.
+  const out = new FakeStore();
+  await says(out);
+  const leaves = await document_({ store: out });
+  leaves.home.greet();
+  leaves.own.querySelectorAll("button").find((made) => made.textContent === "Sign out")?.click();
+  await settle();
+  leaves.home.say({ t: "revoke", reason: "ended" });
+  assert.deepEqual([Boolean(box(leaves).checked), out.getItem("cyfr.borrowed")], [false, null]);
+  leaves.end();
+  assert.deepEqual(await next(out), [false, {}]);
+  // Somebody else's invitation, in the tab where the first went away.
+  const left = new FakeStore();
+  await says(left);
+  assert.deepEqual(await next(left), [true, { borrowed: true }]);
+  const invite = links.find(({ page }) => page === "/invite") as (typeof links)[number];
+  assert.deepEqual(await next(left, { page: invite.page, fragment: invite.word }), [false, {}]);
+  assert.deepEqual(await next(left), [false, {}]);
+  // It is of the very session that it was said for, and of no other that the tab has after it.
+  const other = new FakeStore();
+  other.setItem("cyfr.borrowed", "ses_of_before");
+  const inside = await document_({ store: other });
+  inside.home.greet();
+  inside.home.say({ t: "revoke", reason: "expired" });
+  assert.match((inside.stage.elements[0] as FakeElement).elements[1]?.textContent ?? "", /after 14 days/);
+  inside.end();
 });
 
 test("whoever was signed out reads that, and not how a stranger comes in: over a reload too, until somebody signs in or is refused", async () => {

@@ -87,13 +87,14 @@ const ended = (after: string) => `Sign in again to continue. This happens after 
 const OUT = {
   pressed: ["You’re signed out", "Sign in again to continue."],
   ended: ["You were signed out", ended("14 days")],
+  /** On a computer that they said isn't theirs. */
+  there: ["You were signed out", ended("four hours on a computer that isn’t yours, a few minutes after CYFR is closed there")],
 } as const;
-/** The same of one that ended on a computer that its person said isn't theirs. */
-const OUT_THERE = ["You were signed out", ended("four hours on a computer that isn’t yours, a few minutes after CYFR is closed there")] as const;
 /** Where the tab keeps which of these it was. */
 const WAS = "cyfr.out";
-/** Where it keeps that its person said the computer isn't theirs, over the visit to their account's pages and a reload too: pressed again, it is still so. */
+/** Where it keeps that its person said the computer isn't theirs, over the visit to their account's pages and a reload too: as `SAID` until they are in, and from then on by the session that it was said for. What one person said counts for nobody after them, so it goes with that session, and as another link is opened. */
 const BORROWED = "cyfr.borrowed";
+const SAID = "said";
 /** What the kernel's line says until the home has said who is signed in, and where it did not. */
 const READING = "Reading who is signed in…";
 /** How much room a field that has the focus keeps below the kernel's line, for the ring around it. */
@@ -230,6 +231,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let unsigned = "";
   /** How whoever was signed in here came to be so no more, until somebody is again. */
   let out: keyof typeof OUT | undefined;
+  /** That the computer isn't its person's, as the tab keeps it. */
+  let lent: string | undefined;
   /** Its person pressed *Sign out*. */
   let leaves = false;
 
@@ -239,7 +242,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       ready,
       revoke(reason, release) {
         // As another session takes its place, or its page is opened anew, nobody was signed out.
-        if (!signedIn.hidden && reason !== "mismatch" && reason !== "session_changed") wasOut(leaves ? "pressed" : "ended");
+        if (!signedIn.hidden && reason !== "mismatch" && reason !== "session_changed") {
+          wasOut(leaves ? "pressed" : lent === own ? "there" : "ended");
+          lends();
+        }
         leaves = false;
         // The session is over first: nothing it began may load a frame or open a form from here on.
         signedIn.hidden = true;
@@ -349,7 +355,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     status.textContent = said ?? (browser.pages ? "Sign in to open this CYFR." : "This CYFR has no account service to sign in with.");
     signIn.hidden = browser.pages === "";
     // A link's page says in the middle of it what the link does, and has the way on there too.
-    const opens = signIn.hidden ? undefined : out && door.kind === "sign_in" ? out === "ended" && borrowed.checked ? OUT_THERE : OUT[out] : OPENS[door.kind];
+    const opens = signIn.hidden ? undefined : out && door.kind === "sign_in" ? OUT[out] : OPENS[door.kind];
     const [title = "", ...all]: readonly string[] = opens ?? [];
     // What the home's own refusal tells already is not told twice.
     const says = all.filter((one) => !said?.includes(one));
@@ -472,8 +478,19 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     } catch {}
   }
 
+  /** Keeps of the computer that it was `said` not to be its person's, or for which session, or nothing of it. */
+  function lends(said?: string): void {
+    lent = said;
+    borrowed.checked = said === SAID;
+    try {
+      if (said) browser.store.setItem(BORROWED, said);
+      else browser.store.removeItem(BORROWED);
+    } catch {}
+  }
+
   function ready(told: Ready): void {
     wasOut();
+    if (lent === SAID) lends(told.session_id);
     signIn.hidden = true;
     outside.replaceChildren();
     signedIn.hidden = false;
@@ -708,12 +725,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     else status.textContent = answer ? AGAIN : UNREACHED;
   };
   for (const button of [signIn, on]) button.addEventListener("click", enter);
-  borrowed.addEventListener("change", () => {
-    try {
-      if (borrowed.checked) browser.store.setItem(BORROWED, "1");
-      else browser.store.removeItem(BORROWED);
-    } catch {}
-  });
+  borrowed.addEventListener("change", () => lends(borrowed.checked ? SAID : undefined));
 
   security.addEventListener("click", () => {
     const began = session;
@@ -762,8 +774,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const left = confirmations.returned();
   try {
     const was = browser.store.getItem(WAS);
-    if (was === "pressed" || was === "ended") out = was;
-    borrowed.checked = browser.store.getItem(BORROWED) !== null;
+    if (was === "pressed" || was === "ended" || was === "there") out = was;
+    const said = browser.store.getItem(BORROWED);
+    if (said) lends(said);
   } catch {}
   const { page } = browser;
   if (page === "/setup" || page === "/invite") {
@@ -775,6 +788,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (isOne) {
       confirmations.clear();
       holds("");
+      lends();
       return invited(page === "/setup" ? { kind: "setup", token: word } : { kind: "invite", code: word });
     }
     if (word !== "") notice = "This link doesn’t work.";

@@ -17,7 +17,7 @@ import { type Home, type Ways, administers, readList, readWays } from "./home.ts
 import { isObject } from "./wire/port.ts";
 import { isByLink } from "../../shared/src/address.ts";
 import { apart, quoted, titled } from "../../shared/src/names.ts";
-import { endsWithItsBrowser } from "../../shared/src/signed.ts";
+import { endsByItself } from "../../shared/src/signed.ts";
 import { more } from "./yours.ts";
 
 /** Something its person can do about one thing here. One that `takes` something away is done whoever the line says is signed in; anything else waits for that. */
@@ -236,7 +236,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   /** Where its person is signed in, each with the device that opened it `by` the name it has here. */
   const places = (sessions: (Record<string, unknown> & { by: unknown })[] | undefined): HTMLElement[] => {
     const rows = (sessions ?? []).map(({ session, address, opened_at, at_latest, here, device, by }) =>
-      row(session, `Signed in ${timed(opened_at)}`, `${isByLink(String(address)) ? " by the private link" : ` at ${address}`}${comesBack(device) ? `, opened by ${typeof by === "string" ? quoted(by) : "a device"}` : ""}${here === true ? `, this ${home.shownIn}` : comesBack(device) ? COMES_BACK : ""}${typeof at_latest === "number" ? `. ${endsWithItsBrowser(at_latest)}.` : ""}`, comesBack(device) ? [] : [here === true ? ["Sign out", "session.end", { session }, "takes"] : ["Sign out", "session.revoke", { session }, "takes"]]));
+      row(session, `Signed in ${timed(opened_at)}`, `${isByLink(String(address)) ? " by the private link" : ` at ${address}`}${comesBack(device) ? `, opened by ${typeof by === "string" ? quoted(by) : "a device"}` : ""}${here === true ? `, this ${home.shownIn}` : comesBack(device) ? COMES_BACK : ""}${typeof at_latest === "number" ? `. ${endsByItself(at_latest)}.` : ""}`, comesBack(device) ? [] : [here === true ? ["Sign out", "session.end", { session }, "takes"] : ["Sign out", "session.revoke", { session }, "takes"]]));
     const isElsewhere = (sessions ?? []).some(({ here, device }) => here !== true && !comesBack(device));
     const all = "Everywhere else";
     return [

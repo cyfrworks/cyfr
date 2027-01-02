@@ -8,7 +8,7 @@ import type { Device } from "../gen/session.ts";
 import { isByLink } from "../../../shared/src/address.ts";
 import { codeOf } from "../../../shared/src/code.ts";
 import { quoted, titled } from "../../../shared/src/names.ts";
-import { endsWithItsBrowser } from "../../../shared/src/signed.ts";
+import { endsByItself } from "../../../shared/src/signed.ts";
 import { type Ground, type Page, empty, part, pill, row, security, when } from "../parts.ts";
 
 /** How a device stands, as its row says it. */
@@ -24,7 +24,7 @@ export function devices(ground: Ground, page: Page): void {
       const { listed } = await kernel.call("session.list", after ? { after } : {});
       // That of a device is renewed for as long as the app is open there: when this one would be over says nothing to anybody.
       const rows = listed.sessions.map(({ address, here, opened_at, expires_at, at_latest, device }) =>
-        row(isByLink(address) ? "By the private link" : address, el("div", { class: "setting-meta" }, here && pill("Here"), [`Signed in ${when(opened_at)}`, at_latest !== undefined ? endsWithItsBrowser(at_latest) : device === undefined && `Expires ${when(expires_at)}`].filter(Boolean).join(" · "))),
+        row(isByLink(address) ? "By the private link" : address, el("div", { class: "setting-meta" }, here && pill("Here"), [`Signed in ${when(opened_at)}`, at_latest !== undefined ? endsByItself(at_latest) : device === undefined && `Expires ${when(expires_at)}`].filter(Boolean).join(" · "))),
       );
       own = listed.sessions.find(({ here }) => here)?.device;
       sessions.replaceChildren(...(rows.length > 0 ? rows : [empty("Nowhere.")]));
