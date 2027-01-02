@@ -338,7 +338,7 @@ pub mod toolserver {
             args_schema: None,
             title: "Disconnect this server",
             sentence: Some(
-                "Its tools are no longer offered, and what you always allowed of them is cleared. If this server is a program of yours that no other server uses, the program stops, and stays under Automation → Programs with its folder.",
+                "Its tools are no longer offered, and what you always allowed of them is cleared. If this server is a program of yours that no other server uses, the program stops, and stays under Settings → Programs with its folder.",
             ),
         };
         type Args = ToolserverDeleteArgs;

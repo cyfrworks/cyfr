@@ -4641,7 +4641,7 @@ test("what cannot be taken back says what it comes to before it is done", async 
   assert.deepEqual(kernel.asked("toolserver.delete"), []);
   // It is said at the button, and over the page: nothing there moves, and nothing above the button is said.
   const asks = made.classed("asks")[0] as Page;
-  assert.match(asks.textContent, /^Disconnect this server: press again.*stays under Automation → Programs with its folder/);
+  assert.match(asks.textContent, /^Disconnect this server: press again.*stays under Settings → Programs with its folder/);
   assert.deepEqual([asks.parentElement?.button("Disconnect this server").textContent, made.classed("feedback")[0]?.textContent], ["Disconnect this server", ""]);
 });
 
