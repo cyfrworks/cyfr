@@ -928,6 +928,15 @@ test("a run says what its person had changed of the reagent's defaults as it beg
   assert.equal(await said(plain), undefined);
 });
 
+test("a version that was made here with the code of others says whose that is, and no other does", async () => {
+  const from = ["https://registry.example, signature not checked", "https://other.example, signed by the key 0123456789abcdef"];
+  const version = (version: string, more: Json) => ({ version, digest: fixtureDigest(1), stored_at: 1, ...more });
+  const { ground: on } = await ground({ "entry.inspect": { entry: { entry: "r:local.made", active: "1.1.0", origin: "built", versions: [version("1.1.0", { origin: "built", others: from }), version("1.0.0", { origin: "built" })] } } });
+  const made = await shown(entry(on, "r:local.made"));
+  const told = made.classed("metadata-detail").map(({ textContent }) => textContent).filter((said) => said.startsWith("Has code from"));
+  assert.deepEqual(told, from.map((one) => `Has code from ${one}.`));
+});
+
 test("an entry says which of the changed defaults its version does not use", async () => {
   const of = (unused?: Json[]) => ({ entry: { entry: "r:local.asks", active: "1.0.0", changes: { at: "https://gw.example", weeks: 1 }, ...(unused && { unused }), versions: [] } });
   const said = async (unused?: Json[]) => {

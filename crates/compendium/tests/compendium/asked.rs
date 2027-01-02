@@ -1032,8 +1032,8 @@ async fn a_card_says_whose_a_version_is_and_whether_what_was_allowed_goes_on() {
     let key = &Digest::of(b"a key").hex()[..16];
     let by_key = format!("https://registry.example, signed by the key {key}");
     let goes_on = "Still counts: the version you use now is from the same maker.";
-    let ends = "No longer counts: the version you use now is from another maker. This one asks you for everything.";
-    let holds_again = "No longer counts: the version you use now is from another maker. What you always allowed this maker's versions before counts again.";
+    let ends = "No longer counts: the version you use now is not from the same makers. This one asks you for everything.";
+    let holds_again = "No longer counts: the version you use now is not from the same makers. What you always allowed these makers' versions before counts again.";
     for (versions, whose, said) in [
         (vec![&open, &open], &by_none, goes_on),
         (vec![&held, &held], &by_key, goes_on),
@@ -2852,6 +2852,7 @@ async fn a_card_shows_what_would_be_done() {
                 ("New version?", "1.0.0"),
                 ("Source", "At revision 1"),
                 ("Library?", "r:local.kept:1.0.0"),
+                ("Library from", "CYFR's own release"),
                 (whole, "Build this: r:local.made"),
             ],
         ),

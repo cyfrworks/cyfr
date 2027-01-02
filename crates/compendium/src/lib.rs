@@ -74,7 +74,7 @@ pub use scroll::{ActiveScroll, ScrollFile};
 pub use seed::{Filling, SHIPPED, Seed, Shipped};
 pub use sources::{SourceWritten, Sources};
 pub use started::{DELIVERY_ARGUMENT, Start, content, described, is_used, start, takes_delivery};
-pub use version::{Embedded, Origin, Provenance, VersionId};
+pub use version::{Embedded, Maker, Origin, Provenance, VersionId};
 
 /// Compendium's tables, the records its commits owe and its own consumers,
 /// for `Store::open`.

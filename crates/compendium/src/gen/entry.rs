@@ -1261,6 +1261,12 @@ pub mod entry {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub others: Option<Vec<String>>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub pulled: Option<Pulled>,
         pub stored_at: u64,
         pub version: String,
@@ -1274,6 +1280,17 @@ pub mod entry {
     impl ::prima::op::Bounded for Stored {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("digest", &self.digest, 71, 71)?;
+            if let Some(value) = &self.others {
+                ::prima::op::check_len("others", value.len(), 1, 64)?;
+                ::prima::op::check_each(
+                    "others",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("others", item, 1, 400)?;
+                        Ok(())
+                    },
+                )?;
+            }
             if let Some(value) = &self.pulled {
                 ::prima::op::check_within("pulled", value)?;
             }

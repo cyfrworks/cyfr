@@ -29,7 +29,7 @@ use crate::tables::{
     DROP_CHOSEN_VERSION, ENTRIES, ENTRY, MANIFESTS, SEEDED, SET_ACTIVATION, SET_ASIDE, SET_CHANGES,
     SETS_ASIDE, SHIPPED, TOUCH_ENTRY, VERSION, VERSIONS,
 };
-use crate::version::{Origin, Provenance, Version};
+use crate::version::{Maker, Origin, Provenance, Version};
 
 /// What an entry that is another athanor's and one that never was are said
 /// to be, alike.
@@ -245,6 +245,8 @@ pub(crate) struct Listed {
     pub(crate) stands: ToolVersion,
     /// Whose it is, as a person reads it.
     pub(crate) maker: String,
+    /// Whose code is in it beside this athanor's own, where it was made there.
+    pub(crate) others: Vec<String>,
     pub(crate) origin: Origin,
     /// As its provenance has it (`Provenance::pulled`).
     pub(crate) pulled: Option<(Digest, bool)>,
@@ -262,6 +264,10 @@ impl Record for Listed {
             manifest,
             stands: tool_version(&entry, manifest, (&from, chosen(row)?)),
             maker: from.maker(),
+            others: match &from {
+                Provenance::Pulled { .. } => Vec::new(),
+                from => from.others().iter().map(Maker::to_string).collect(),
+            },
             origin: from.origin(),
             pulled: from.pulled(),
             stored_at: row.count("stored_at")?,

@@ -4,7 +4,7 @@
 //! The entries an athanor holds: what each is, which version runs, and what
 //! its person may do with it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use arca::{BlobRef, HolderId, Lane, ScopedRead, ScopedTx, Value};
@@ -32,7 +32,7 @@ use crate::scroll::{self, ActiveScroll, Runs, SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, TREE_BOUNDS, Tree};
 use crate::tables::{DROP_ACTIVATION, DROP_CHANGES, DROP_CHOSEN, DROP_ENTRY, DROP_VERSIONS, FORKS};
 use crate::version::{
-    Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId, wit_digest, wit_files,
+    Maker, Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId, wit_digest, wit_files,
 };
 use crate::{builds, registry};
 
@@ -725,11 +725,11 @@ fn allowed_by(held: &Held, before: Option<&Activated>, versions: &[Listed]) -> O
     let said = if ran == tool {
         "Still counts: the version you use now is from the same maker."
     } else if versions.iter().any(is_known) {
-        "No longer counts: the version you use now is from another maker. What you always \
-         allowed this maker's versions before counts again."
+        "No longer counts: the version you use now is not from the same makers. What you always \
+         allowed these makers' versions before counts again."
     } else {
-        "No longer counts: the version you use now is from another maker. This one asks you for \
-         everything."
+        "No longer counts: the version you use now is not from the same makers. This one asks you \
+         for everything."
     };
     Some(Fact::said("What you always allowed", said))
 }
@@ -875,6 +875,8 @@ struct Fork {
     from: EntryRef,
     /// Of that one's manifest.
     manifest: Digest,
+    /// Whose code that one has in it.
+    others: BTreeSet<Maker>,
     /// What that one was made from.
     drew_on: ScopeSet,
 }
@@ -886,6 +888,7 @@ impl Fork {
             version: forked(held, into, artifact)?,
             from: held.manifest.entry.clone(),
             manifest: held.manifest.digest,
+            others: held.provenance.others(),
             drew_on: held.drew_on.clone(),
         })
     }
@@ -918,6 +921,7 @@ impl Fork {
         Provenance::Forked {
             from: self.from.clone(),
             manifest: self.manifest,
+            others: self.others.clone(),
         }
     }
 

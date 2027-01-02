@@ -141,6 +141,7 @@ export interface Source {
 export interface Stored {
   digest: Digest;
   origin: Origin;
+  others?: Array<string>;
   pulled?: Pulled;
   stored_at: number;
   version: Version;

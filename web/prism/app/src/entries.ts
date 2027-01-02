@@ -425,13 +425,14 @@ export function entry(ground: Ground, named: string, file?: string): View {
     page.helps(kind && HELPS[kind][active === undefined ? "unused" : "used"]);
     /** Has `version` used from now on. */
     const uses = (version: string, label?: string) => page.act("entry.activate", { entry: at(entry, version) }, again, label);
-    const stored = versions.map(({ version, digest, origin, pulled, stored_at }) => row(
+    const stored = versions.map(({ version, digest, origin, pulled, others, stored_at }) => row(
       version,
       el("div", { class: "metadata" },
         version === active && pill("In use"),
         el("div", {}, CAME[origin]),
         el("div", { class: "numeric" }, when(stored_at)),
         el("div", {}, "Stored here as ", el("code", { title: digest }, `${digest.slice(0, 19)}…`)),
+        ...(others ?? []).map((from) => el("div", { class: "metadata-detail" }, `Has code from ${from}.`)),
         // Whole, since it is there to be compared with the one its publisher was shown.
         pulled && el("div", { class: "metadata-detail" }, "The release’s digest: ", el("code", {}, pulled.digest)),
         pulled && el("div", { class: "metadata-detail" }, pulled.signed ? "It came signed with its namespace’s signing key." : "Its namespace had no signing key when it came, so no signature was checked."),

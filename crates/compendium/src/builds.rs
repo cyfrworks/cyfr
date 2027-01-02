@@ -13,7 +13,7 @@
 //! may be there and its row says it is open (`ports::Fences`). One the last
 //! opening left running is run again, which comes to the same.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -48,7 +48,7 @@ use crate::tables::{
     END_BUILD, ENDED_BUILDS, HOLDS_BUILD, LAPSE_ORDER, LAST_BUILD, OPEN_BUILDS, ORDER, ORDERS,
     RUN_BUILD, SET_ORDER,
 };
-use crate::version::{Content, Embedded, Provenance, Version, page_files, wit_files};
+use crate::version::{Content, Embedded, Maker, Provenance, Version, page_files, wit_files};
 use crate::{Core, Put, entries, lock};
 
 /// The most of a build's outputs (`contracts/vectors/locus_builds.json`).
@@ -641,6 +641,8 @@ struct Begun {
     row: BuildRow,
     /// Each library's component, and its WIT.
     libraries: Vec<(Embedded, BlobRef, Files)>,
+    /// Whose code is built in by that.
+    others: BTreeSet<Maker>,
 }
 
 /// What a build came to, before it is written.
@@ -695,14 +697,14 @@ impl Builds {
             let (op, core, entry) = (op.clone(), core.clone(), entry.clone());
             move |tx| {
                 let rows = tx.athanor(&op.enter(tx)?);
-                let (libraries, mut drew_on) = libraries(&core, &rows, &op, &named)?;
+                let (libraries, makers, mut drew_on) = libraries(&core, &rows, &op, &named)?;
                 let tree = sources::needed(&rows, &entry)?;
                 has_read(&op, &tree.drew_on);
                 drew_on.absorb(&tree.drew_on);
-                Ok::<_, Refusal>((tree, libraries, drew_on))
+                Ok::<_, Refusal>((tree, (libraries, makers), drew_on))
             }
         });
-        let (tree, libraries, drew_on) = read.await?;
+        let (tree, (libraries, makers), drew_on) = read.await?;
         // The build's own copy of the source is the source as it is.
         let planned = self.core.opens(&tree.files, {
             let entry = entry.clone();
@@ -718,6 +720,7 @@ impl Builds {
             plan,
             tree,
             libraries,
+            makers,
             drew_on,
         };
         let build = RunId::mint(self.core.store().now().0, random()?);
@@ -824,6 +827,8 @@ struct Planned {
     plan: Plan,
     tree: Tree,
     libraries: Vec<Embedded>,
+    /// Who made each of them, as a person reads it.
+    makers: Vec<String>,
     /// What the source and the libraries were written from.
     drew_on: ScopeSet,
 }
@@ -847,27 +852,31 @@ impl Planned {
     /// What a turn's person is asked before it is ordered.
     fn about(&self) -> Result<About, Refusal> {
         let (tree, makes) = (&self.tree, self.plan.entry());
-        let said = (makes, tree.revision.0, tree.files.digest, &self.libraries);
+        let libraries = (&self.libraries, &self.makers);
+        let said = (makes, tree.revision.0, tree.files.digest, libraries);
         let version = makes.version().unwrap_or_default();
         let mut facts = vec![
             Fact::written("New version", version),
             Fact::said("Source", format!("At revision {}", tree.revision.0)),
         ];
-        let library = |it: &Embedded| Fact::written("Library", &it.entry);
-        facts.extend(self.libraries.iter().map(library));
+        for (library, maker) in self.libraries.iter().zip(&self.makers) {
+            facts.push(Fact::written("Library", &library.entry));
+            facts.push(Fact::said("Library from", maker));
+        }
         about(makes, None, said, facts)
     }
 }
 
-/// Finds each library in the rows of whoever `op` is of, and all that they
-/// were written from.
+/// Finds each library in the rows of whoever `op` is of, who made it, and all that
+/// they were written from.
 fn libraries(
     core: &Core,
     rows: &impl ScopedRead,
     op: &Admitted<BuildCompile>,
     named: &[EntryRef],
-) -> Result<(Vec<Embedded>, ScopeSet), Refusal> {
+) -> Result<(Vec<Embedded>, Vec<String>, ScopeSet), Refusal> {
     let (mut found, mut drew_on): (Vec<Embedded>, _) = (Vec::new(), ScopeSet::new());
+    let mut makers = Vec::new();
     for entry in named {
         let once = !found.iter().any(|it| it.entry == *entry);
         if entry.kind != EntryKind::Reagent || entry.version().is_none() || !once {
@@ -875,13 +884,14 @@ fn libraries(
         }
         let held = core.held_for(op, rows, entry)?;
         drew_on.absorb(&held.drew_on);
+        makers.push(held.provenance.maker());
         found.push(Embedded {
             entry: entry.clone(),
             digest: held.artifact,
         });
     }
     (found.len() <= MAX_LIBRARIES)
-        .then_some((found, drew_on))
+        .then_some((found, makers, drew_on))
         .ok_or(LIBRARY_INVALID)
 }
 
@@ -1064,7 +1074,7 @@ async fn begin(core: &Arc<Core>, build: RunId) -> Result<Option<Begun>, Refusal>
         rows.run(RUN_BUILD, now)?;
         home.run(SET_ORDER, now)?;
         let row = self::build(&rows, order.build)?.ok_or(CORRUPT)?;
-        let mut libraries = Vec::new();
+        let (mut libraries, mut others) = (Vec::new(), BTreeSet::new());
         for embedded in &row.libraries {
             // One that was removed meanwhile is not built in, nor one that was
             // made anew from more: its component may be the same, and what it
@@ -1075,6 +1085,7 @@ async fn begin(core: &Arc<Core>, build: RunId) -> Result<Option<Begun>, Refusal>
             let Some(held) = held else { continue };
             let wit = held.wit.as_deref().and_then(wit_files).unwrap_or_default();
             libraries.push((embedded.clone(), held.blob(&rows), wit));
+            others.extend(held.provenance.others());
         }
         Ok(Some(Begun {
             _claim: claim,
@@ -1085,6 +1096,7 @@ async fn begin(core: &Arc<Core>, build: RunId) -> Result<Option<Begun>, Refusal>
             athanor: grant.athanor(),
             row,
             libraries,
+            others,
         }))
     });
     let begun: Result<Option<Begun>, Refusal> = begun.await;
@@ -1243,6 +1255,7 @@ async fn end(core: &Arc<Core>, begun: &Begun, came: Came) -> Result<(), Refusal>
                 toolchain: row.toolchain.clone(),
                 toolchain_digest: *toolchain,
                 libraries: row.libraries.clone(),
+                others: begun.others.clone(),
             };
             Some(core.stage_version(athanor, version, provenance).await)
         }

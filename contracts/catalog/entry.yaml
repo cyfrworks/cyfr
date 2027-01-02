@@ -628,6 +628,9 @@ $defs:
       origin: { $ref: "#/$defs/Origin" }
       stored_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
       pulled: { $ref: "#/$defs/Pulled" }
+      # Whose code is in one that was built or forked here, beside what was made
+      # here: the registry each maker's came from, and the key it was signed by.
+      others: { type: array, minItems: 1, maxItems: 64, items: { type: string, minLength: 1, maxLength: 400 } }
   # Of a version that came from a registry: the digest its maker published it
   # under, which is of its image manifest and not the version's own, and whether
   # the key its namespace was held to then had signed that. Nobody else is known

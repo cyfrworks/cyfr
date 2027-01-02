@@ -488,6 +488,7 @@ async fn a_version_is_its_athanors_own_only_where_it_was_made_there() {
     let forked = Provenance::Forked {
         from: entry(ONE),
         manifest: Digest::of(b"what it was forked from"),
+        others: Default::default(),
     };
     let built = Provenance::Built {
         build: RunId::mint(1, numbered(1)),
@@ -495,6 +496,7 @@ async fn a_version_is_its_athanors_own_only_where_it_was_made_there() {
         toolchain: "a toolchain".to_owned(),
         toolchain_digest: None,
         libraries: Vec::new(),
+        others: Default::default(),
     };
     let home = Live::new().await;
     for (minor, from, is_own) in [

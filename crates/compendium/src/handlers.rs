@@ -309,6 +309,7 @@ fn described(
             .map(|it| entry::Stored {
                 digest: it.manifest.to_string(),
                 origin: it.origin.into(),
+                others: (!it.others.is_empty()).then_some(it.others),
                 pulled: it.pulled.map(from_a_registry),
                 stored_at: it.stored_at,
                 version: it.version,
