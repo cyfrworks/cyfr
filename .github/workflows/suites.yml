@@ -867,9 +867,10 @@ jobs:
       - name: Test the host's queue
         run: bash tests/heavy-check-test.sh
 
-      - name: Test the run names, the shared images, the archive's key, the image store and the janitor
+      - name: Test the run names, the images' pins, the shared images, the archive's key, the image store and the janitor
         run: |
           bash tests/run-names-test.sh
+          bash tests/image-pin-test.sh
           bash tests/image-test.sh
           bash tests/apt-key-test.sh
           bash tests/containerd-image-store-test.sh

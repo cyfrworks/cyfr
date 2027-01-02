@@ -18,7 +18,7 @@ import secrets
 import shlex
 import sys
 
-from imagesuite import PROJECT_PREFIX, run
+from imagesuite import PROJECT_PREFIX, image_pin, run
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The image of the tools (checkpoints.Dockerfile).
@@ -37,7 +37,8 @@ class Volume:
         self.name = f"{PROJECT_PREFIX}checkpoints-{tag}"
         self.cipher = f"{self.name}-cipher"
         self.mapping = f"cyfr-ck-{tag}"
-        run("docker", "build", "--quiet", "--tag", TOOLS, "--file", os.path.join(HERE, "checkpoints.Dockerfile"), HERE)
+        run("docker", "build", "--quiet", "--build-arg", f"BASE={image_pin('Dockerfile.locus', 'debian')}", "--tag", TOOLS,
+            "--file", os.path.join(HERE, "checkpoints.Dockerfile"), HERE)
         run("docker", "volume", "create", self.cipher)
         _made.append(self)
         mapping = shlex.quote(self.mapping)

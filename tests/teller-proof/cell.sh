@@ -44,7 +44,7 @@ outside() {
   done
   docker run -d --name "$EDGE" --network "$EDGE" --read-only --cap-drop ALL \
     --user "$(id -u):$(id -g)" --security-opt no-new-privileges \
-    --sysctl net.ipv4.ip_unprivileged_port_start=0 -v "$SOCKET:/outside:ro" node:22-slim \
+    --sysctl net.ipv4.ip_unprivileged_port_start=0 -v "$SOCKET:/outside:ro" "$(scripts/lib/image-pin.sh Dockerfile node)" \
     node -e 'const net = require("node:net"); net.createServer(client => {
       const peer = net.connect("/outside/tls");
       client.on("error", () => peer.destroy()).on("close", () => peer.destroy());

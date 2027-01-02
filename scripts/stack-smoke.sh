@@ -39,7 +39,7 @@ done
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 name=${PROOF_RUN_PREFIX:-}cyfr-stack-smoke-$$
-tools=busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+tools=$("$root/scripts/lib/image-pin.sh" Dockerfile busybox)
 tree=$(mktemp -d "${TMPDIR:-/tmp}/$name.XXXXXX")
 built='' fetched=()
 # borrow IMAGE: has it here, and removed at the end when it was not.

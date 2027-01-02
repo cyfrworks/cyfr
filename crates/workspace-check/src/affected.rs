@@ -259,6 +259,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "harness",
         true,
         &[
+            "scripts/lib/image-pin.sh",
             "tests/browser/",
             // How the proof of a server's install reads what `cyfr` prints, and
             // which release there is to install.
@@ -281,6 +282,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "stack",
         false,
         &[
+            "scripts/lib/image-pin.sh",
             // What the scan of an image passes over, and what it takes for a
             // secret; and with the image's own file, what it is built from.
             ".trivyignore.yaml",
@@ -402,7 +404,15 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
     ),
     // Of all it is a proof of, what puts the parts together. Each part has
     // suites of its own, and the whole of it runs at each full check.
-    ("slice", false, &["crates/cyfrd/", "tests/slice-proof/"]),
+    (
+        "slice",
+        false,
+        &[
+            "crates/cyfrd/",
+            "scripts/lib/image-pin.sh",
+            "tests/slice-proof/",
+        ],
+    ),
     // The same of the desktop app: its shell; its host and the kernel, which
     // keep two homes apart; and what its proof stands on.
     (
@@ -427,6 +437,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "consent",
         false,
         &[
+            "scripts/lib/image-pin.sh",
             "crates/cyfr-fixture/",
             "crates/sanctum/",
             "scripts/locus-bins.sh",
@@ -451,6 +462,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "hosting",
         false,
         &[
+            "scripts/lib/image-pin.sh",
             ".trivyignore.yaml",
             "trivy-secret.yaml",
             "Cargo.lock",
@@ -498,6 +510,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "homes",
         false,
         &[
+            "scripts/lib/image-pin.sh",
             "contracts/vectors/transport_security.json",
             "crates/emissary/",
             "enterprise/",
@@ -599,6 +612,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "builder",
         false,
         &[
+            "scripts/lib/image-pin.sh",
             ".dockerignore",
             "Dockerfile.locus",
             "apps/codex/internal/apparmor/",
@@ -623,6 +637,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "backends",
         false,
         &[
+            "scripts/lib/image-pin.sh",
             "Dockerfile",
             "Dockerfile.dockerignore",
             ".dockerignore",
@@ -653,6 +668,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "link",
         false,
         &[
+            "scripts/lib/image-pin.sh",
             "Dockerfile",
             "Dockerfile.dockerignore",
             "apps/codex/",
@@ -678,6 +694,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         "compose",
         false,
         &[
+            "scripts/lib/image-pin.sh",
             ".env.locus.example",
             "Dockerfile",
             "Dockerfile.dockerignore",
@@ -713,7 +730,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
 
 /// What starts the one release cell and its outside world for the proofs of
 /// `CELL_PROOFS`.
-const CELL: [&str; 15] = [
+const CELL: [&str; 16] = [
     "tests/teller-proof/cell.sh",
     "tests/teller-proof/home.mjs",
     "tests/lib/home.mjs",
@@ -728,6 +745,7 @@ const CELL: [&str; 15] = [
     "crates/sanctum/src/authority.rs",
     "crates/sanctum/src/live.rs",
     "crates/sanctum/src/custody.rs",
+    "scripts/lib/image-pin.sh",
     "scripts/locus-bins.sh",
 ];
 const CELL_PROOFS: [&str; 4] = ["teller", "shared-thread", "chat", "card"];
@@ -1137,6 +1155,10 @@ mod tests {
             (
                 "scripts/lib/run-names.sh",
                 "compose harness homes hosting tooling update",
+            ),
+            (
+                "scripts/lib/image-pin.sh",
+                "backends builder card chat compose consent harness homes hosting link shared-thread slice stack teller tooling",
             ),
             (
                 "tests/lib/candidate-release.sh",

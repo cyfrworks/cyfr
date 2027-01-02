@@ -122,7 +122,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=../../scripts/lib/run-names.sh
 . "$ROOT/scripts/lib/run-names.sh"
 IMAGE="${LINK_PROOF_IMAGE:-cyfr:ci}"
-LOCUS_IMAGE="${LINK_PROOF_LOCUS_IMAGE:-debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0}"
+LOCUS_IMAGE="${LINK_PROOF_LOCUS_IMAGE:-$("$ROOT/scripts/lib/image-pin.sh" Dockerfile.locus debian)}"
 # The run's compose calls read no COMPOSE_* setting of the caller's.
 for name in $(compgen -e); do
   case "$name" in COMPOSE_*) unset "$name" ;; esac

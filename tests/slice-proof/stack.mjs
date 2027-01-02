@@ -8,7 +8,7 @@
 // machine on it, since Locus as a checkout builds it listens to its own
 // machine alone.
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { X509Certificate, createHash, createHmac, randomBytes } from "node:crypto";
 import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,7 +19,7 @@ import { inventory, written } from "../../crates/teller/tests/custody-proof/scan
 import { until } from "../../web/prism/test/browser.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
-export const IMAGE = "node:22-slim";
+export const IMAGE = execFileSync(join(ROOT, "scripts/lib/image-pin.sh"), ["Dockerfile", "node"], { encoding: "utf8" }).trim();
 export const USERS = { cyfrd: 10001, teller: 10002, locus: 10003, world: 10004 };
 /** Where a credential may go: the model, and what each chat app is reached at. */
 const KEYED = ["api.openai.com", "api.telegram.org", "discord.com", "gateway.discord.gg", "gateway-slice.discord.gg", "graph.facebook.com"];

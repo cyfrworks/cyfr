@@ -390,6 +390,11 @@ def signalled():
     return bool(_signalled)
 
 
+def image_pin(dockerfile, name):
+    """The image of that name a Dockerfile of this checkout begins from (scripts/lib/image-pin.sh)."""
+    return run(os.path.join(ROOT, "scripts", "lib", "image-pin.sh"), dockerfile, name).stdout.strip()
+
+
 def temporary_directory(prefix, mode=None):
     """A new temporary directory, removed at exit if the suite has not removed it by then."""
     path = tempfile.mkdtemp(prefix=PROJECT_PREFIX + prefix)
