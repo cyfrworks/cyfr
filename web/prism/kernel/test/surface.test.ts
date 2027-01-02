@@ -1686,7 +1686,7 @@ test("an account that holds no name is said by the end of its id alone, on the l
 test("a sign-in that came back and that nobody here began is said, with where its person sees their devices", () => {
   const { shows, form, labels } = surfaced();
   shows({ t: "page", page: vectors.pages.find(({ page }: Json) => page.notice === "unasked").page }, null);
-  assert.match(form().textContent, /^This app didn’t ask for that sign-inNothing was changed here\. If someone sent you to that page, look through your devices at cyfr\.run\/account\/devices\.DetailsThey may have wanted to get into your account\. Remove any device there that isn’t yours\.Close$/);
+  assert.match(form().textContent, /^This app didn’t ask for that sign-inNothing was changed here\. If someone sent you to that page, look through your passkeys at cyfr\.run\/account\/passkeys\.DetailsThey may have wanted to get into your account\. Remove any passkey there that isn’t yours\. A computer that isn’t yours is removed under Security, in each CYFR\.Close$/);
   assert.deepEqual(labels(), ["Close"]);
 });
 

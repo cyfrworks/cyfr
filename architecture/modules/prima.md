@@ -220,7 +220,7 @@ Prima reads it and holds it to its bounds, and nothing more. Whether a node is s
 | `device::login` | The account directory a home names on `GET /login`, written by the home and read by the host without running the page |
 
 - **Rules alone.** The time and every nonce are arguments. A key that signs is the caller's `Signer`, and a curve is checked by the caller's `identity::Verifier`, so Prima links no curve.
-- **What only one end reads stays there.** Native sign-in on the account pages and the recovery code are `prism-host`'s ([prism.md](prism.md) §4.2). What a home keeps of a device is a row of Sanctum's.
+- **What only one end reads stays there.** Native sign-in on the account pages is `prism-host`'s ([prism.md](prism.md) §4.2). What a home keeps of a device is a row of Sanctum's.
 
 ### 3.7 Modules
 
@@ -237,7 +237,10 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | `locus::{worker, host_api, builds, backends, pool, roles, keeper}` | Locus wire types and codecs | `worker_api.json`, `host_api.json`, `authority_wire.json`, `instance_wire.json`, `locus_builds.json`, `locus_backends.json`, `locus_pool.json`, `locus_roles.json`, `keeper_protocol.json` (reserved names and bounds) |
 | `locus::recipient` | Who a disclosed value is sealed to: what the Locus signs for a key, and what the value is bound to | `host_api.json`, `locus_backends.json` |
 | `teller` | Jobs, answers, refusals, `Binding`, and `Recipient` | `teller_wire.json` |
-| `identity::directory` | What an account's directory answers whoever reads its log, page by page, and the registry beside it of the account's name. A home and the native host both read them | `registry_wire.json` (`answers`) |
+| `identity::directory` | What an account's directory answers whoever reads its log, page by page, or sends it an entry, and the registry beside it of whose a name is. A home and the native host both read them | `directory_wire.json`, `registry_wire.json` (`answers`) |
+| `identity::registry` | What the registry is asked as somebody is new: the terms of the very service that was asked, and `cyfr-registry-request/v2` to accept them and to claim a name, each signed once and good for two minutes, with the registry's refusals by name, none of which an answer of 500 or above is. While the service has no terms, nobody can make an account | `registry_wire.json` (`requests`, `codes`, `envelopes`), `sign_up.json` |
+| `identity::web_authn` | A passkey's assertion, and a passkey that was just made, each held to its challenge, origin, and relying party. What an attestation claims of its maker is not judged | `identity.json`, `sign_up.json` |
+| `identity::recovery` | `cyfr-recovery-code/v1`: the account and the secret that one line spells, and the line for both | `recovery_code.json` |
 | `identity`, `confirm` | Key logs, sign-in requests, and confirmation records. A passkey or the recovery code changes an account, which lists no other key ([SECURITY.md](../SECURITY.md) §2.1) | Identity group ([contracts.md](contracts.md) §4.4) |
 | `device::{wire, hello, cert, proof, unlock, login}` | The device protocol (§3.6) | `device.json`, `device_cert.json`, `device_unlock.json`, `login_directory.json` |
 | `device::whose` | How a home shows a device which one it is, asked at the start of each connection | `home_proof.json` |

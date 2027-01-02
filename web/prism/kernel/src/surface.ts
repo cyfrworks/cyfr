@@ -42,7 +42,7 @@ const NOT_FINISHED = ["Account not connected", "Connect it again under Settings 
 /** What is said once where what changed could not be written on the computer. */
 const NOT_KEPT = { title: "Couldn’t save your last change", says: "This computer’s disk may be full.", more: "If it isn’t saved before you close CYFR, that change will be gone next time." } as const;
 /** What is said of a sign-in that came back and that nobody here began: a link of somebody else's may have had this app's person sign it. The page that lists the devices is the account service's. */
-const unasked = (accounts: string) => ({ title: "This app didn’t ask for that sign-in", says: `Nothing was changed here. If someone sent you to that page, look through your devices at ${accounts}/account/devices.`, more: "They may have wanted to get into your account. Remove any device there that isn’t yours." });
+const unasked = (accounts: string) => ({ title: "This app didn’t ask for that sign-in", says: `Nothing was changed here. If someone sent you to that page, look through your passkeys at ${accounts}/account/passkeys.`, more: "They may have wanted to get into your account. Remove any passkey there that isn’t yours. A computer that isn’t yours is removed under Security, in each CYFR." });
 
 
 /** Every one of `names`, as they are said one after another. */
@@ -386,9 +386,6 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
       holds: () => true,
       async visit(url) {
         if (await goes()) void forms.ask("Continue in your browser", `Allow it at ${new URL(url).host}. Your browser brings you back.`, []);
-      },
-      async devices() {
-        if (await goes()) forms.status.textContent = "It is open in your browser.";
       },
     };
     const forms: Forms = new Forms(its, () => false, guard, {

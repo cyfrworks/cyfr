@@ -15,6 +15,7 @@ mod dial;
 mod directory;
 mod http;
 mod link;
+mod registry;
 mod socket;
 mod whose;
 

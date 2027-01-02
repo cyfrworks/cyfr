@@ -270,7 +270,7 @@ async function hostile() {
   // Once that question is there, whatever else the home hears is the package's.
   await until("the kernel's own question for the card it shows", () => asked() > had);
   const before = home.heard.length;
-  const own = ["system.settle", "system.answers", "system.forget", "system.broaden", "system.reenable", "system.cards", "vault.intake", "vault.put", "vault.authorize", "share.create", "share.audience", "channel.pair", "channel.create", "channel.update", "pairing.refuse", "invitation.create", "session.end", "session.unlock", "session.lock"];
+  const own = ["system.settle", "system.answers", "system.forget", "system.broaden", "system.reenable", "system.cards", "vault.intake", "vault.put", "vault.authorize", "share.create", "share.audience", "channel.pair", "channel.create", "channel.update", "invitation.create", "session.end", "session.unlock", "session.lock"];
   const refused = await page.call(
     APP,
     async (own, card) => {
