@@ -411,15 +411,15 @@ arca::statements! { OpusTables;
     SCHEDULE = query "SELECT s.standing_id, s.title, s.due, s.starts, s.defined, s.last_at,
             (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = s.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
                 WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, s.last_run IS NOT NULL AS has_begun,
-            EXISTS (SELECT 1 FROM own_opus_schedule_occurrences o WHERE o.standing_id = s.standing_id
-                AND o.fired_at = s.last_at AND o.refused IS NOT NULL) AS is_refused, s.source_scopes, d.due_at
+            (SELECT coalesce(o.refused, '') FROM own_opus_schedule_occurrences o WHERE o.standing_id = s.standing_id
+                AND o.fired_at = s.last_at ORDER BY o.due_at DESC LIMIT 1) AS noted, s.source_scopes, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         WHERE s.standing_id = :standing_id";
     SCHEDULES = query "SELECT s.standing_id, s.title, s.due, s.starts, s.defined, s.last_at,
             (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = s.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
                 WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, s.last_run IS NOT NULL AS has_begun,
-            EXISTS (SELECT 1 FROM own_opus_schedule_occurrences o WHERE o.standing_id = s.standing_id
-                AND o.fired_at = s.last_at AND o.refused IS NOT NULL) AS is_refused, s.source_scopes, d.due_at
+            (SELECT coalesce(o.refused, '') FROM own_opus_schedule_occurrences o WHERE o.standing_id = s.standing_id
+                AND o.fired_at = s.last_at ORDER BY o.due_at DESC LIMIT 1) AS noted, s.source_scopes, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         WHERE s.standing_id > :after ORDER BY s.standing_id LIMIT :most";
     SCHEDULE_CALLED = query "SELECT s.standing_id FROM own_opus_schedules s WHERE s.call_key = :call_key";
@@ -428,8 +428,8 @@ arca::statements! { OpusTables;
     STANDINGS = query "SELECT s.standing_id, s.title, s.due, s.starts, s.defined, s.last_at,
             (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = s.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
                 WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, s.last_run IS NOT NULL AS has_begun,
-            EXISTS (SELECT 1 FROM own_opus_schedule_occurrences o WHERE o.standing_id = s.standing_id
-                AND o.fired_at = s.last_at AND o.refused IS NOT NULL) AS is_refused,
+            (SELECT coalesce(o.refused, '') FROM own_opus_schedule_occurrences o WHERE o.standing_id = s.standing_id
+                AND o.fired_at = s.last_at ORDER BY o.due_at DESC LIMIT 1) AS noted,
             s.run_count, s.error_count, s.revision, s.source_scopes, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         ORDER BY s.standing_id";

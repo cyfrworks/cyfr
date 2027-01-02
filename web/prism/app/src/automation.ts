@@ -31,11 +31,12 @@ const BROUGHT_NOTHING: Record<Exclude<CameTo, "running" | "kept">, string> = {
   unstarted: "its last run couldn’t start",
   gone: "its last run is no longer kept",
 };
-/** How a schedule stands: one that goes on, and whose last time came to nothing, says why as a feed does. */
+/** How a schedule stands: one whose last time came to nothing says why as a feed does, also where it goes on no more. */
 function fires({ state, last }: Schedule): [stands: HTMLElement, why?: string] {
-  if (state !== "active" || !last || last.came_to === "running" || last.came_to === "done" || last.came_to === "gone") return [statePill(state)];
-  const why = BROUGHT_NOTHING[last.came_to];
-  return [last.came_to === "lapsed" ? pill("Asked you last time", "wait") : pill("Not working", "bad"), `${why[0]?.toUpperCase()}${why.slice(1)}.`];
+  if (!last || last.came_to === "running" || last.came_to === "done" || last.came_to === "gone") return [statePill(state)];
+  const lapsed = last.came_to === "lapsed";
+  const why = lapsed && state === "over" ? "its last run asked you something and ended there" : BROUGHT_NOTHING[last.came_to];
+  return [state !== "active" ? statePill(state) : lapsed ? pill("Asked you last time", "wait") : pill("Not working", "bad"), `${why[0]?.toUpperCase()}${why.slice(1)}.`];
 }
 
 /** How a feed stands: one that goes on and brings nothing new says since when, and why. */

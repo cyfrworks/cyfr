@@ -109,9 +109,11 @@ pub(crate) struct Schedule {
     /// that is paused (`Schedule::next`).
     pub(crate) next: Option<u64>,
     pub(crate) last: Option<Last>,
-    /// Whether it began a run then, and whether it was refused to do anything.
+    /// Whether it began a run then.
     has_begun: bool,
-    is_refused: bool,
+    /// What was noted then of why nothing began: empty where something did. None
+    /// where no note of it is kept.
+    noted: Option<String>,
     /// What it was written from: every scope that a turn which set it had
     /// read, for as long as anything of that stands.
     pub(crate) drew_on: ScopeSet,
@@ -130,7 +132,7 @@ impl Record for Schedule {
             next: triggers::number(row, "due_at")?,
             last: triggers::last(row)?,
             has_begun: triggers::number(row, "has_begun")? == Some(1),
-            is_refused: triggers::number(row, "is_refused")? == Some(1),
+            noted: crate::rows::optional(row, "noted")?,
             drew_on: read_scopes(row.text("source_scopes")?)?,
         })
     }
@@ -139,7 +141,7 @@ impl Record for Schedule {
 impl Schedule {
     /// The last time it came due and what came of that, with what the run had
     /// read, as a feed says it (`Feed::ran`).
-    fn ran(
+    pub(crate) fn ran(
         &self,
         rows: &impl ScopedRead,
     ) -> Result<Option<(schedule::Last, ScopeSet)>, arca::StoreError> {
@@ -156,8 +158,12 @@ impl Schedule {
             Some(RunState::Ended(RunEnd::Lapsed)) => CameTo::Lapsed,
             Some(RunState::Ended(RunEnd::Uncertain)) => CameTo::Uncertain,
             None if self.has_begun => CameTo::Gone,
-            None if matches!(self.starts, Starts::Thread(_)) && !self.is_refused => CameTo::Done,
-            None => CameTo::Unstarted,
+            // What it starts now may be another thing than what it did then.
+            None => match self.noted.as_deref() {
+                Some("") => CameTo::Done,
+                Some(_) => CameTo::Unstarted,
+                None => CameTo::Gone,
+            },
         };
         let last = schedule::Last { at, run, came_to };
         Ok(Some((last, read.unwrap_or_default())))

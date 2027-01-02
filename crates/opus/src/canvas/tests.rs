@@ -281,6 +281,15 @@ async fn a_schedule_that_starts_nothing_says_why_and_one_of_a_note_has_no_run() 
     );
     let why = json!({ "class": "not_found", "cause": "not_found" });
     assert_eq!((&failed["reason"], &fired["reason"]), (&why, &Json::Null));
+    let came = home.among(move |rows| {
+        let of = |id| {
+            let is = crate::schedules::find(rows, id)?.unwrap();
+            Ok::<_, arca::StoreError>(is.ran(rows)?.unwrap().0.came_to)
+        };
+        Ok((of(gone)?, of(note)?))
+    });
+    use crate::ops::schedule::CameTo;
+    assert_eq!(came.await, (CameTo::Unstarted, CameTo::Done));
     assert_eq!(
         (&failed["execution_id"], &fired["execution_id"]),
         (&Json::Null, &Json::Null)

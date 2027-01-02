@@ -1101,6 +1101,11 @@ async fn a_schedule_says_what_its_last_time_came_to() {
         tokio::task::yield_now().await;
     }
     assert_eq!(looks().await, Some((LastTime::Done, None)));
+    // What it starts from now on says nothing of that time.
+    let mut another = fetches(cron("* * * * *", 0));
+    another["schedule"] = json!(said);
+    sets(&home, None, another).await.unwrap();
+    assert_eq!(looks().await, Some((LastTime::Done, None)));
     ends_schedule(&home, said).await.unwrap();
 
     let (runs, _) = sets(&home, None, fetches(cron("* * * * *", 0)))

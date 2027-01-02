@@ -383,7 +383,9 @@ $defs:
       # The run it started, where it starts a reagent.
       run: { $ref: "#/$defs/RunId" }
       came_to: { $ref: "#/$defs/CameTo" }
-  # `done` is that its run ended well, or its note was said, `lapsed` that the
-  # run asked its person and had no answer, `unstarted` that nothing could begin,
-  # and `gone` that its run is kept no more, so that how it ended is not known.
+  # Of what it started then, whatever it starts now. `done` is that its run ended
+  # well, or that its note was handed on to be said: whether it was is the
+  # thread's to show. `lapsed` is that the run asked its person and had no answer,
+  # `unstarted` that nothing could begin, and `gone` that what it came to is kept
+  # no more.
   CameTo: { type: string, enum: [running, done, failed, stopped, lapsed, uncertain, unstarted, gone] }

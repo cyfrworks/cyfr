@@ -1399,7 +1399,11 @@ test("a schedule whose last time came to nothing says so in its row and why, in 
     ["uncertain", "Not working", "It’s not known how its last run ended."],
     ["unstarted", "Not working", "Its last run couldn’t start."],
   ] as const) assert.deepEqual(await says({ at: 2_000, came_to }), [pill, why]);
-  assert.deepEqual(await says({ at: 2_000, came_to: "failed" }, { state: "paused" }), ["Paused", undefined]);
+  // One that goes on no more is that, and says what its last time came to beside it.
+  assert.deepEqual(await says({ at: 2_000, came_to: "unstarted" }, { state: "paused" }), ["Paused", "Its last run couldn’t start."]);
+  assert.deepEqual(await says({ at: 2_000, came_to: "failed" }, { state: "over" }), ["Ended", "Its last run failed."]);
+  assert.deepEqual(await says({ at: 2_000, came_to: "lapsed" }, { state: "over" }), ["Ended", "Its last run asked you something and ended there."]);
+  assert.deepEqual(await says({ at: 2_000, run: RUN, came_to: "done" }, { state: "over" }), ["Ended", undefined]);
 });
 
 /** The page of automation over the one schedule and the one feed there are. */
