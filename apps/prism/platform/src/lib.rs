@@ -155,10 +155,17 @@ pub fn copy(text: &str) -> io::Result<()> {
     system::copy(text)
 }
 
-/// Has the file at `to` opened by the access list of the one at `from`, where that has one.
+/// Gives the file at `to` the access list of the one at `from`, or none where
+/// that has none, whatever its folder gives to every new file.
 #[cfg(unix)]
 pub fn keeps_list(from: &Path, to: &Path) -> io::Result<()> {
     system::keeps_list(from, to)
+}
+
+/// Takes the access list of the file at `path` from it, where it has one.
+#[cfg(target_os = "macos")]
+pub fn drops_list(path: &Path) -> io::Result<()> {
+    system::drops_list(path)
 }
 
 /// Marks the file at `path` as one that came from elsewhere, so that the

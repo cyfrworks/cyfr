@@ -216,7 +216,8 @@ impl Part {
     /// Has this, which is `file`, open to whoever the one at `replaced` is open to,
     /// and to nobody else. Where it can't be of the same group, its own group and
     /// everyone else may only do what both might. Where its disk keeps nothing of
-    /// that, or not the access list there is, it stays its person's alone.
+    /// that, or not the access list there is, it stays its person's alone. A Mac goes
+    /// by the list of its folder even then, so nothing is saved there.
     #[cfg(unix)]
     fn opens_as(&self, file: &File, replaced: &Path) -> io::Result<()> {
         let was = fs::metadata(replaced)?;
@@ -229,6 +230,7 @@ impl Part {
         // The list first: whom it shuts out never finds the file open.
         let mode = match prism_platform::keeps_list(replaced, &self.0) {
             Ok(()) => mode,
+            Err(why) if cfg!(target_os = "macos") => return Err(why),
             Err(_) => was.mode() & 0o700,
         };
         let _ = file.set_permissions(Permissions::from_mode(mode));
@@ -246,7 +248,10 @@ const fn in_another_group(mode: u32) -> u32 {
 
 impl Drop for Part {
     fn drop(&mut self) {
-        // One that took its place is there no more under this name.
+        // One that took its place is there no more under this name. What the other
+        // was not to be deleted by holds for this one until it is taken off.
+        #[cfg(target_os = "macos")]
+        let _ = prism_platform::drops_list(&self.0);
         let _ = fs::remove_file(&self.0);
     }
 }
@@ -298,6 +303,24 @@ mod tests {
         );
         assert!(Place::now(folder.0.clone(), None).write(b"one").is_err());
         assert_eq!(names(&folder), Vec::<String>::new());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_is_not_to_be_deleted_stays_and_nothing_beside_it() {
+        let folder = Folder::new("not-deleted");
+        let path = folder.0.join("a.txt");
+        fs::write(&path, b"old").unwrap();
+        let chmod = |args: &[&str]| {
+            let mut chmod = std::process::Command::new("/bin/chmod");
+            assert!(chmod.args(args).arg(&path).status().unwrap().success());
+        };
+        chmod(&["+a", "everyone deny delete"]);
+        let written = Place::now(path.clone(), None).write(b"new");
+        chmod(&["-N"]);
+        assert!(written.is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        assert_eq!(names(&folder), ["a.txt"]);
     }
 
     #[cfg(unix)]
