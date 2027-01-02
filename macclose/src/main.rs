@@ -17,7 +17,7 @@ use tao::event::Event;
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::{Window, WindowBuilder};
 use wry::http::Response;
-use wry::{WebView, WebViewBuilder};
+use wry::{WebView, WebViewBuilder, WebViewExtMacOS};
 
 enum Word {
     Next,
@@ -47,12 +47,14 @@ unsafe extern "C-unwind" fn told(this: &AnyObject, _: Sel, key: *mut AnyObject) 
 }
 
 /// Once, with the first view there.
-fn hears() {
+fn hears(view: &WebView) {
     static IS: AtomicBool = AtomicBool::new(false);
     if IS.swap(true, Ordering::AcqRel) {
         return;
     }
-    let class = AnyClass::get(c"WryWebView").expect("wry's view");
+    let its = view.webview();
+    let its: &AnyObject = &its;
+    let class: &AnyClass = its.class();
     let imp: Imp = unsafe { std::mem::transmute(told as unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject)) };
     let did = unsafe {
         objc2::ffi::class_addMethod(std::ptr::from_ref(class).cast_mut(), sel!(didChangeValueForKey:), imp, c"v@:@".as_ptr())
@@ -122,7 +124,7 @@ fn main() {
                     .with_url("app://localhost/")
                     .build(&window)
                     .unwrap();
-                hears();
+                hears(&view);
                 is_open = Some((view, window));
             }
             Word::Asked(this) => {
