@@ -15,11 +15,11 @@ use windows::Security::Credentials::UI::{
 };
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::WinRT::IUserConsentVerifierInterop;
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 use windows::core::{HSTRING, factory};
 use windows_future::IAsyncOperation;
 
 use self::question::{Line, asked};
+use super::active::in_front;
 
 mod prompts;
 mod question;
@@ -87,17 +87,6 @@ fn over(window: HWND, said: &str) -> windows::core::Result<IAsyncOperation<Came>
     // SAFETY: the window is this program's, and what is asked for is of the
     // type the answer is read as.
     unsafe { verifier.RequestVerificationForWindowAsync(window, &HSTRING::from(said)) }
-}
-
-/// The window in front, where it is this program's own.
-#[expect(unsafe_code, reason = "the window in front has no safe way in")]
-fn in_front() -> Option<HWND> {
-    // SAFETY: it takes nothing.
-    let window = unsafe { GetForegroundWindow() };
-    let mut process = 0;
-    // SAFETY: `process` is written to. Of a window that is none it stays 0.
-    unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
-    (process == std::process::id()).then_some(window)
 }
 
 #[cfg(test)]

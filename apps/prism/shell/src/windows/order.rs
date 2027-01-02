@@ -21,8 +21,11 @@ use super::whose::{Keyboard, Place};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Desktop {
     /// The front is for the last press alone, and a window that is put away is known as
-    /// that at once: Windows, or a Mac.
+    /// that at once: a Mac.
     TellsAtOnce,
+    /// The same, and no window says that it has the keyboard, or has it no more. The
+    /// system says so, and is asked: Windows.
+    IsAsked,
     /// The same, and it says that later than who has the keyboard: X11.
     TellsLate,
     /// Every new window has the front, and it never says that one is put away: GNOME
@@ -49,11 +52,13 @@ enum Event {
     Leaves,
     /// A card comes.
     Card,
+    /// The same, and they go to another program while the engine makes its window.
+    CardAsTheyGo,
     /// The page of the application ends, and another window is made for it.
     PageEnds,
 }
 
-const EVENTS: [Event; 9] = [
+const EVENTS: [Event; 10] = [
     Event::Quits,
     Event::SignsOut,
     Event::Chooses,
@@ -62,6 +67,7 @@ const EVENTS: [Event; 9] = [
     Event::PutsAway,
     Event::Leaves,
     Event::Card,
+    Event::CardAsTheyGo,
     Event::PageEnds,
 ];
 
@@ -134,6 +140,8 @@ struct World {
     has_ended: bool,
     /// Who has the keyboard in truth. None where that is another program.
     front: Option<&'static str>,
+    /// Whether they go while the next window for what is asked is made.
+    goes_within: bool,
     /// How often they pressed anywhere, and when they went to another program last.
     presses: usize,
     went: usize,
@@ -187,6 +195,7 @@ impl World {
             made: 0,
             has_ended: false,
             front: Some(MAIN),
+            goes_within: false,
             presses: 1,
             went: 0,
             is_awaited: false,
@@ -250,6 +259,9 @@ impl World {
 
     /// A window says so, for as long as it is there.
     fn tells(&mut self, label: &'static str, has: bool) {
+        if self.desktop == Desktop::IsAsked {
+            return self.comes(Does::Decides);
+        }
         if let Some(Window { nth, .. }) = self.of(label) {
             self.comes(Does::Told((label, nth), has));
         }
@@ -282,7 +294,22 @@ impl World {
     /// or by having it already. A desktop may give it to every window that is `new`,
     /// also where they went a moment after what it is for.
     fn asks_for_the_front(&mut self, label: &'static str, press: usize, is_new: bool) {
+        if let Keyboard::In(was_at) = self.keyboard
+            && self.front.is_none()
+            && self.says_who()
+        {
+            let nth = self.of(was_at).map_or(0, |it| it.nth);
+            self.does(Does::Told((was_at, nth), false));
+            self.keyboard = Keyboard::Coming(self.now);
+            return self.settles_who();
+        }
         let is_theirs = self.front.is_some() || press > self.went;
+        // A system gives it to a program that has not heard yet that they went. A Mac,
+        // which is not asked, may do so.
+        let is_unheard = matches!(self.keyboard, Keyboard::In(_)) && self.front.is_none();
+        if is_unheard && self.says_who() {
+            self.wrongs.push("it takes the front from where they went");
+        }
         if is_theirs || (is_new && self.has_front()) {
             if !is_theirs && !self.were_here {
                 self.wrongs.push("it stands over another program");
@@ -446,6 +473,16 @@ impl World {
                 }
                 acts.into_iter().for_each(|it| self.comes(it));
             }
+            Event::CardAsTheyGo => {
+                // On Wayland a window has the front as it begins, before they go. A Mac
+                // may have it take the front from where they went.
+                let is_made = self.page.is_none() && !self.is_out && self.says_who();
+                self.happens(Event::Card);
+                match is_made {
+                    true => self.goes_within = true,
+                    false => self.happens(Event::Leaves),
+                }
+            }
             // The next has no page to end before its window is made.
             Event::PageEnds if !std::mem::replace(&mut self.has_ended, true) => {
                 self.comes(Does::Goes(MAIN));
@@ -461,11 +498,16 @@ impl World {
         self.desktop == Desktop::NewInFront
     }
 
+    /// Whether the system says whose window is in front as one is to have it.
+    fn says_who(&self) -> bool {
+        matches!(self.desktop, Desktop::IsAsked | Desktop::TellsLate)
+    }
+
     /// Whether the window of `label` is put away, as far as the shell is told.
     fn is_away(&self, label: &'static str) -> bool {
         let is = self.of(label).is_some_and(|it| it.is_away);
         match self.desktop {
-            Desktop::TellsAtOnce => is,
+            Desktop::TellsAtOnce | Desktop::IsAsked => is,
             Desktop::TellsLate => is && self.keyboard != Keyboard::In(label),
             Desktop::NewInFront => false,
         }
@@ -485,6 +527,12 @@ impl World {
     }
 
     fn settles_who(&mut self) {
+        if self.desktop == Desktop::IsAsked {
+            for (label, has) in self.keyboard.missed(self.front) {
+                let nth = self.of(label).map_or(0, |it| it.nth);
+                self.does(Does::Told((label, nth), has));
+            }
+        }
         self.finds(self.keyboard.found(|label| self.place(label), self.now));
     }
 
@@ -629,6 +677,9 @@ impl World {
                     MAIN => self.waits,
                     _ => stands == Stands::Unseen,
                 };
+                if label == SYSTEM && std::mem::take(&mut self.goes_within) {
+                    self.happens(Event::Leaves);
+                }
                 self.stand(label, stands, true);
                 if sees.calls.is_some() {
                     self.unheard = false;
@@ -758,6 +809,7 @@ fn nothing_is_lost_or_unheard_in_any_order() {
                 for (is_unsent, has_card) in [(false, false), (true, false), (false, true)] {
                     for desktop in [
                         Desktop::TellsAtOnce,
+                        Desktop::IsAsked,
                         Desktop::TellsLate,
                         Desktop::NewInFront,
                     ] {
@@ -789,5 +841,5 @@ fn nothing_is_lost_or_unheard_in_any_order() {
         wrongs.len(),
         wrongs.join("\n")
     );
-    assert_eq!(tried, (81 * 9 + 729 * 27) * 4 * 3 * 3);
+    assert_eq!(tried, (100 * 9 + 1_000 * 27) * 4 * 3 * 4);
 }
