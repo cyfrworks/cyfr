@@ -3,7 +3,7 @@ on: { push: { branches: ["try/na-proof-win*"] } }
 permissions: { contents: read, actions: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
-env: { RUN: "53298083887" }
+env: { RUN: "53303679593" }
 jobs:
   proof:
     strategy: { fail-fast: false, matrix: { architecture: [arm64, x64], nth: [1, 2] } }

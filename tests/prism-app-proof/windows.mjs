@@ -154,28 +154,29 @@ const WINDOWS = {
       goesToBrowser: () => goesTo("msedge"),
       /** They have Narrator on, go to the key of a card that is called `label` by Tab, and press it by Return. */
       async allowsByNarrator(label) {
-        // It begins with a window of its own else, which says what it is.
-        await run("reg", ["add", "HKCU\\Software\\Microsoft\\Narrator\\NarratorHome", "/v", "AutoStart", "/t", "REG_DWORD", "/d", 0, "/f"]);
+        // It begins with a window of its own else, which says what it is, and some seconds later another comes before them, of what is new in it. They have read both, the second as it is by this number.
+        const keeps = (key, name, value) => run("reg", ["add", `HKCU\\Software\\Microsoft\\Narrator${key}`, "/v", name, "/t", "REG_DWORD", "/d", value, "/f"]);
+        await keeps("\\NarratorHome", "AutoStart", 0);
+        await keeps("", "DiscoverabilityDialogRegistryReset", 10);
+        await keeps("", "DiscoverabilityDialogDoneCount", 1);
         await run("cmd", ["/c", "start", "", join(process.env.SystemRoot, "System32", "Narrator.exe")], { stdio: "ignore" });
-        try {
-          await until("Narrator", () => hand("is read"), OPEN_MS);
-          // It takes the keys a while after it says that it is there, and what is new of it may be said before them first.
-          await wait(NARRATOR_MS);
-          if ((await hand("shows", "ShellHost")).includes("Narrator updates")) await hand("presses", "ShellHost", "button", "Close");
-          await goesTo("prism");
-          await until(`the keyboard at "${label}"`, async () => {
-            if ((await hand("focused")) === label) return true;
-            await desk.keys("Tab");
-            await wait(500);
-            return false;
-          });
-          await wait(1000);
-          await desk.picture("narrator-at-it");
-          await desk.keys("Return");
-          await until("the end of what asked", async () => !(await desk.shows()).split("\n").includes(`button: ${label}`));
-        } finally {
-          await run("taskkill", ["/f", "/im", "Narrator.exe"], { check: false });
-        }
+        await until("Narrator", () => hand("is read"), OPEN_MS);
+        // It takes the keys a while after it says that it is there.
+        await wait(NARRATOR_MS);
+        await goesTo("prism");
+        await until(`the keyboard at "${label}"`, async () => {
+          if ((await hand("focused")) === label) return true;
+          await desk.keys("Tab");
+          await wait(500);
+          return false;
+        });
+        await wait(1000);
+        await desk.picture("narrator-at-it");
+        await desk.keys("Return");
+        await until("the end of what asked", async () => !(await desk.shows()).split("\n").includes(`button: ${label}`));
+        // By its own keys, as they turn it off: where its program is ended instead, it counts as on, and Windows starts it again as the computer is unlocked.
+        await desk.keys("win+ctrl+Return");
+        await until("Narrator's end", async () => !(await hand("is read")));
       },
       /** They put its window away, and close it in the taskbar. */
       async quitsFromAway() {
