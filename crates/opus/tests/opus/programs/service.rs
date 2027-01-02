@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use arca::Lane;
-use arca::testkit::read_by_hand;
+use arca::testkit::{by_hand, read_by_hand};
 use opus::ops::{ScheduleHandlers, ScheduleSet};
 use opus::testkit::locus::backends::client::{Controller, Undone};
 use opus::testkit::locus::backends::{Code, Operation, client_of};
@@ -544,15 +544,16 @@ async fn a_disk_with_no_folder_goes_with_its_athanor_after_a_restart() {
     let backends = home.gives_up().await;
 
     let at = backends.address();
-    let next = Home::within(&folder, backends, at).await;
+    let next = Home::opened(&folder, backends, at);
     next.opus.settle().await.unwrap();
     let _speaks = next.speaks();
     until(|| next.backends.disks().is_empty()).await;
     next.gives_up().await;
 }
 
-/// An opening takes what is nobody's and leaves a person what they keep, also where
-/// no part of the home but the one they are of has heard of them yet.
+/// An opening takes what is nobody's and leaves everybody what they keep: whether
+/// somebody is there is not asked of what counts their use, which hears of them
+/// later.
 #[tokio::test]
 async fn an_opening_leaves_everybody_what_they_keep() {
     let folder = Folder::new();
@@ -568,9 +569,8 @@ async fn an_opening_leaves_everybody_what_they_keep() {
     home.opens("another").await.unwrap();
     home.deletes("another").await.unwrap();
     assert_eq!((kept.len(), home.backends.kept().len()), (1, 2));
-    let counted = "SELECT 1 FROM opus_usage_athanors";
-    assert!(read_by_hand(&folder, counted).is_empty());
     let backends = home.gives_up().await;
+    by_hand(&folder, "DELETE FROM opus_usage_athanors");
 
     let at = backends.address();
     let next = Home::within(&folder, backends, at).await;
