@@ -115,6 +115,18 @@ impl Seen {
         format!("{node} ({}{})", self.kind, name.unwrap_or_default())
     }
 
+    /// It has `given` as its `what`. A rectangle and an entry of a list are
+    /// given in part, and keep the rest.
+    fn has(&mut self, what: String, given: &Json) {
+        let is_in_part = what == "rect" || what.contains('.');
+        match (self.props.get_mut(&what), given) {
+            (Some(Json::Object(there)), Json::Object(given)) if is_in_part => {
+                there.extend(given.clone());
+            }
+            _ => _ = self.props.insert(what, given.clone()),
+        }
+    }
+
     /// Each thing that `op`, an `add` or a `set`, says of it.
     fn hears(&mut self, op: &Json) {
         let held = ["is", "to"].iter().find_map(|it| op[*it].as_object());
@@ -125,19 +137,11 @@ impl Seen {
             .iter()
             .filter_map(|it| Some(((*it).to_owned(), op.get(*it)?.clone())));
         for (what, given) in kinds::each(&own.chain(common).collect()) {
-            let there = self.props.remove(&what);
-            let whole = match (there, given) {
-                (_, Json::Bool(false)) if ["hidden", "locked"].contains(&&*what) => continue,
-                // These are given in part, and keep the rest.
-                (Some(Json::Object(mut there)), Json::Object(given))
-                    if what == "rect" || what.contains('.') =>
-                {
-                    there.extend(given.clone());
-                    Json::Object(there)
-                }
-                (_, given) => given.clone(),
-            };
-            self.props.insert(what, whole);
+            if ["hidden", "locked"].contains(&&*what) && *given == json!(false) {
+                self.props.remove(&what);
+            } else {
+                self.has(what, given);
+            }
         }
         for what in op["without"].as_array().into_iter().flatten() {
             let what = what.as_str().unwrap();
@@ -250,14 +254,24 @@ impl Reader {
             let what = read.property();
             assert!(read.has(": "));
             let value = read.value(&format!("{}.{}", seen.kind, kinds::list_of(&what)));
-            let was = seen.props.insert(what, value.clone());
-            assert_ne!(was, Some(value), "{line}");
+            let was = seen.props.get(&what).cloned();
+            seen.has(what.clone(), &value);
+            assert_ne!(was.as_ref(), seen.props.get(&what), "{line}");
         } else {
             assert!(read.has("also clear "), "{line}");
             let (what, node) = read.0.rsplit_once(" of ").unwrap();
-            let what = Read(what).property();
             let seen = self.nodes.get_mut(node).unwrap();
-            assert!(seen.props.remove(&what).is_some(), "{line}");
+            // What only a part of it lost is named before it.
+            let name = Read(what).until(&['"']);
+            let was = match name.split_once(" of ") {
+                None => seen.props.remove(&Read(what).property()),
+                Some((lost, _)) => {
+                    let of = Read(&what[lost.len() + " of ".len()..]).property();
+                    let there = seen.props.get_mut(&of).and_then(Json::as_object_mut);
+                    there.unwrap().remove(&lost.replace(' ', "_"))
+                }
+            };
+            assert!(was.is_some(), "{line}");
         }
         None
     }
@@ -596,12 +610,8 @@ fn what_is_set_and_lost_again_is_told_as_lost() {
     let new = json!({ "add": { "node": "n", "align_to": { "node": "b", "side": "below" }, "is": { "note": { "text": "n" } } } });
     assert_eq!(follows(json!([new, gone])), ["also clear align to of n"]);
     let about = json!({ "key": "r", "about": { "node": "b" } });
-    let told = [r#"also change t: rows "r": (key: "r")"#];
+    let told = [r#"also clear about of rows "r" of t"#];
     assert_eq!(follows(json!([row(about), gone])), told);
-    // A step that says something else of the row says nothing of what that is about.
-    let cells = json!({ "key": "r", "cells": ["one"] });
-    let told = [r#"also change t: rows "r": (cells: ("one"), key: "r")"#];
-    assert_eq!(follows(json!([row(cells), { "remove": "c" }]))[1..], told);
     let other = json!({ "set": { "node": "m", "to": { "model": { "asset": "two" } } } });
     let told = [
         r#"also clear parts "0" of m"#,
@@ -610,6 +620,36 @@ fn what_is_set_and_lost_again_is_told_as_lost() {
     assert_eq!(follows(json!([hides(0), hides(1), other])), told);
     // What a later step says itself is told by that alone.
     assert!(follows(json!([align("a", "b"), align("a", "d"), gone])).is_empty());
+}
+
+/// A step that changes a row's cells leaves what the row is about. Once a later
+/// one removes that, the card names what the row lost, and not the row again.
+#[test]
+fn a_row_that_loses_what_it_is_about_says_so() {
+    let mut board = Board::default();
+    let row = json!({ "key": "tea", "cells": ["Tea", "12"], "about": { "node": "list" } });
+    let columns = json!([{ "key": "what" }, { "key": "cost" }]);
+    board
+        .hand(json!([
+            note("list"),
+            { "add": { "node": "budget", "name": "Costs", "is": { "table": { "columns": columns, "rows": [row] } } } },
+        ]))
+        .applied();
+    let cells = json!({ "key": "tea", "cells": ["Tea", "18"] });
+    let ops = json!([
+        { "set": { "node": "budget", "to": { "table": { "rows": [cells] } } } },
+        { "remove": "list" },
+    ]);
+    let lines = lines(&board, &ops);
+    assert_eq!(
+        lines,
+        [
+            r#"change budget (table "Costs"): rows: ((cells: ("Tea", "18"), key: "tea"))"#,
+            "remove list (note)",
+            r#"also clear about of rows "tea" of budget"#,
+        ]
+    );
+    is_told(&board, &ops, &lines);
 }
 
 /// What is put elsewhere among the same others is told as moved by an undo too.

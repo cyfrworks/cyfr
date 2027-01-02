@@ -131,11 +131,18 @@ pub(crate) fn lines(batch: &Checked, done: &Done, brought: &[Asset]) -> Vec<Stri
 
 /// What of `now` is otherwise than the card has `said` so far: what a later
 /// operation took away again or changed with something else, as much as what no
-/// operation named.
+/// operation named. What is given in part leaves the rest as it was here too, and
+/// what it lost of that is named by itself.
 fn others(said: &Said, now: &Node) -> Vec<String> {
     let mut lines = Vec::new();
     for (what, value) in kinds::each(now.props()) {
-        if said.props.get(&what) != Some(value) {
+        let is_said = match (said.props.get(&what), value) {
+            (Some(Json::Object(said)), Json::Object(now)) if is_in_part(&what) => {
+                now.iter().all(|(name, it)| said.get(name) == Some(it))
+            }
+            (said, now) => said == Some(now),
+        };
+        if !is_said {
             let value = worded(&place(kinds::word(now.kind), name_of(&what)), value);
             lines.push(format!(
                 "also change {}: {}: {value}",
@@ -144,9 +151,15 @@ fn others(said: &Said, now: &Node) -> Vec<String> {
             ));
         }
     }
-    for what in said.props.keys() {
-        if now.value(what).is_none() {
-            lines.push(format!("also clear {} of {}", property(what), now.id));
+    for (what, said) in &said.props {
+        let of = format!("{} of {}", property(what), now.id);
+        match (said, now.value(what)) {
+            (_, None) => lines.push(format!("also clear {of}")),
+            (Json::Object(said), Some(Json::Object(now))) if is_in_part(what) => {
+                let lost = said.keys().filter(|name| !now.contains_key(*name));
+                lines.extend(lost.map(|name| format!("also clear {} of {of}", in_words(name))));
+            }
+            _ => {}
         }
     }
     lines
@@ -197,18 +210,21 @@ impl Said {
         }
     }
 
-    /// It has `given` as its `what`. Of a rectangle and of an entry of a keyed
-    /// list, whatever `given` leaves out stays.
+    /// It has `given` as its `what`.
     fn has(&mut self, what: &str, given: &Json) {
         match (self.props.get_mut(what), given) {
-            (Some(Json::Object(there)), Json::Object(given))
-                if what == "rect" || what.contains('.') =>
-            {
+            (Some(Json::Object(there)), Json::Object(given)) if is_in_part(what) => {
                 there.extend(given.clone());
             }
             _ => _ = self.props.insert(what.to_owned(), given.clone()),
         }
     }
+}
+
+/// Whether the property `what` is given in part, a rectangle or an entry of a
+/// keyed list: whatever is left out of it stays.
+fn is_in_part(what: &str) -> bool {
+    what == "rect" || what.contains('.')
 }
 
 /// `bracket (model "Bracket")`.
