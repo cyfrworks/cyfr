@@ -973,6 +973,9 @@ func ask(ctx context.Context, r *bufio.Reader, out io.Writer, question, def stri
 	}
 }
 
+// terminalName is the process's own terminal, by this system's name for it.
+var terminalName = map[bool]string{true: "CONOUT$", false: "/dev/tty"}[runtime.GOOS == "windows"]
+
 // askedAt is where what a person at the terminal is asked is written, the question
 // and what it is about: out, and where out is no terminal the terminal itself too,
 // since whether what reads a pipe shows it (tee) or hides it (a redirect after it)
@@ -986,11 +989,7 @@ func askedAt(out io.Writer, asks bool) (at io.Writer, done func()) {
 	if !asks || !ok || term.IsTerminal(int(f.Fd())) {
 		return out, stay
 	}
-	name := "/dev/tty"
-	if runtime.GOOS == "windows" {
-		name = "CONOUT$"
-	}
-	terminal, err := os.OpenFile(name, os.O_RDWR, 0)
+	terminal, err := os.OpenFile(terminalName, os.O_RDWR, 0)
 	if err != nil {
 		return out, stay
 	}

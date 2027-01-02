@@ -169,15 +169,8 @@ var machine = machineSeams{
 	// one rule, its manual's "sudo -v" sentence. A password any command
 	// would ask is asked here first, after the sentence.
 	passwordless: func() bool { return exec.Command("sudo", "-n", "-v").Run() == nil },
-	terminal: func() bool {
-		f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-		if err != nil {
-			return false
-		}
-		f.Close()
-		return true
-	},
-	remote: func() bool { return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" },
+	terminal:     ownTerminal,
+	remote:       func() bool { return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" },
 	appArmor: func() bool {
 		raw, err := os.ReadFile("/sys/module/apparmor/parameters/enabled")
 		return err == nil && strings.TrimSpace(string(raw)) == "Y"

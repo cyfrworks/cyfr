@@ -6,14 +6,19 @@ package cmd
 import (
 	"bufio"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/cyfr/codex/internal/access"
 )
 
 // askedChild has this test binary ask one question at the terminal it was
@@ -95,5 +100,83 @@ func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
 				t.Errorf("the answer read is %q, and the output elsewhere %q", got, read(t, log))
 			}
 		})
+	}
+}
+
+// unseenChild has this test binary say whether it would ask, or ask for a domain.
+const unseenChild = "CYFR_TEST_UNSEEN_CHILD"
+
+// Nobody is asked what they would not see: with the output elsewhere, a process
+// that has no terminal of its own asks nothing, though one is its input.
+func TestNothingIsAskedWhereNobodySeesIt(t *testing.T) {
+	if to := os.Getenv(unseenChild); to != "" {
+		_ = os.WriteFile(to, []byte(strconv.FormatBool(personAtTerminal())), 0o600)
+		return
+	}
+	for own, asks := range map[bool]string{true: "true", false: "false"} {
+		_, pts := openTerminal(t)
+		to := filepath.Join(t.TempDir(), "asks")
+		log, err := os.Create(to + ".log")
+		if err != nil {
+			t.Fatal(err)
+		}
+		command := exec.Command(os.Args[0], "-test.run=^TestNothingIsAskedWhereNobodySeesIt$")
+		command.Env = append(os.Environ(), unseenChild+"="+to, "CYFR_NO_INTERACTIVE=")
+		command.Stdin, command.Stdout, command.Stderr = pts, log, log
+		command.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: own}
+		if err := errors.Join(command.Run(), log.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if got := read(t, to); got != asks {
+			t.Errorf("with a terminal of its own %v, it asks: %s", own, got)
+		}
+	}
+}
+
+// What is wrong with an answer stands with the question that is asked again, and
+// so does what the question is about.
+func TestWhyItIsAskedAgainStandsWithTheQuestion(t *testing.T) {
+	if to := os.Getenv(unseenChild); to != "" {
+		domain, err := askDomain(context.Background(), bufio.NewReader(os.Stdin), os.Stdout, "What it is for.\n", "Your domain", "", access.PublicDomain)
+		_ = os.WriteFile(to, fmt.Append(nil, domain, err), 0o600)
+		return
+	}
+	ptmx, pts := openTerminal(t)
+	to := filepath.Join(t.TempDir(), "answered")
+	log, err := os.Create(to + ".log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	command := exec.Command(os.Args[0], "-test.run=^TestWhyItIsAskedAgainStandsWithTheQuestion$")
+	command.Env = append(os.Environ(), unseenChild+"="+to)
+	command.Stdin, command.Stdout, command.Stderr = pts, log, log
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// With the child's alone, the terminal ends as the child does.
+	pts.Close()
+	stuck := time.AfterFunc(10*time.Second, func() { command.Process.Kill() })
+	defer stuck.Stop()
+	shown, buf := "", make([]byte, 4096)
+	shows := func(last string) {
+		t.Helper()
+		for !strings.HasSuffix(shown, last) {
+			n, err := ptmx.Read(buf)
+			if shown += string(buf[:n]); err != nil {
+				t.Fatalf("the terminal shows %q, want %q last", shown, last)
+			}
+		}
+	}
+	shows("What it is for.\r\nYour domain: ")
+	_, _ = io.WriteString(ptmx, "localhost\n")
+	shows("CYFR cannot be reached at localhost: it is not a public domain name.\r\nYour domain: ")
+	_, _ = io.WriteString(ptmx, "cyfr.example.com\n")
+	if err := command.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, to); got != "cyfr.example.com<nil>" {
+		t.Errorf("it answers %q", got)
 	}
 }

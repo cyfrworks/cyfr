@@ -238,13 +238,24 @@ func Execute(ctx context.Context) error {
 }
 
 // personAtTerminal is the one rule for whether a person is asked: standard
-// input is a terminal and nothing said otherwise (--no-interactive,
-// CYFR_NO_INTERACTIVE). Output piped elsewhere is still a person at a
-// terminal, asked there (askedAt); input piped in is a script. Tests stand in
-// for it.
+// input is a terminal, they see what is asked there, and nothing said otherwise
+// (--no-interactive, CYFR_NO_INTERACTIVE). Output piped elsewhere is still a
+// person at a terminal, asked there (askedAt), where the process has one of its
+// own to write to; input piped in is a script. Tests stand in for it.
 var personAtTerminal = func() bool {
-	return !flagNoInteractive && os.Getenv("CYFR_NO_INTERACTIVE") == "" &&
-		term.IsTerminal(int(os.Stdin.Fd()))
+	return !prompt.IsForbidden(flagNoInteractive) && term.IsTerminal(int(os.Stdin.Fd())) &&
+		(term.IsTerminal(int(os.Stdout.Fd())) && term.IsTerminal(int(os.Stderr.Fd())) || ownTerminal())
+}
+
+// ownTerminal is whether the process has a terminal to write to, wherever its
+// output goes (terminalName).
+func ownTerminal() bool {
+	terminal, err := os.OpenFile(terminalName, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	terminal.Close()
+	return true
 }
 
 // sayError prints err as the command's final line.
