@@ -640,7 +640,8 @@ test("whoever has said nothing here yet is welcomed, a guest to which CYFR and b
       // A key of their own for something else is none for a model.
       for (const [entries, offered] of [[[], []], [[github], []], [[], [{ share: fixtureId("shr", 1), name: github.name, kind: github.kind, hosts: github.hosts, owner: OTHER_PERSON }]]]) {
         const at = await opened(1200, { "thread.list": none, "athanor.get": me(runs), "vault.list": { entries: { entries, more: false } }, "share.list": { shares: { yours: [], offered, more: false } }, "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } }, ...crewOf(isMade ? OPENAI : undefined), ...openai });
-        const lent = isMade && offered !== undefined && offered.length > 0;
+        const isLent = offered !== undefined && offered.length > 0;
+        const lent = isMade && isLent;
         const blank = () => at.body.classed("message-empty")[0] as Page;
         const told = blank().classed("first")[0] as Page;
         const its = runs ? told : (told.classed("its-aqua")[0] as Page);
@@ -650,6 +651,9 @@ test("whoever has said nothing here yet is welcomed, a guest to which CYFR and b
             ? `${LENT} Then write below.`
             : isMade
               ? "Your Aqua can’t reply yet. It has no key for api.openai.com."
+              // While nobody is their Aqua, one that is lent takes a step more, which the set-up says: nobody is told to get one.
+              : isLent
+                ? "@bob shares a key with you that needs one more step."
               // Said by who reads it: whoever runs it adds a key, and anybody else is told who can share one.
               : runs
                 ? "Connect a program you have a plan for, or an API key, so your Aqua can reply."
@@ -671,7 +675,7 @@ test("whoever has said nothing here yet is welcomed, a guest to which CYFR and b
         const turn = at.body.classed("turn")[0] as Page;
         const way = lent ? "Open Your Aqua" : "Set up your Aqua";
         // Nothing failed where no key is there yet: what they wrote is kept, and who gives their Aqua a key is said, and where. Whoever would have answered is called as the home calls them.
-        const kept = `Your message is in the thread. ${isMade ? "Tom Hagen" : "Your Aqua"} doesn’t have a key it can use for this model.`;
+        const kept = `Your message is in the thread. ${isMade ? "Tom Hagen" : "Your Aqua"} doesn’t have a key for this model.`;
         assert.equal(turn.textContent.replace(way, ""), lent
           ? `Tom Hagen couldn’t answer. ${LENT} Then ask again.`
           : runs
@@ -777,9 +781,9 @@ test("whoever was given a key that goes to a service has their Aqua use it in on
   assert.deepEqual(at.asked("crew.set"), [{ name: "openai", title: "OpenAI", seen: 0, text: "", brain: OPENAI }]);
   // They are the first of the crew, and so its Aqua: nothing more is asked for that.
   assert.deepEqual([at.asked("crew.make_aqua"), says(), acts()], [[], "Your Aqua is ready. Write below.", ["Open Your Aqua"]]);
-  // A key that goes to no service is none that one press uses.
+  // A key that goes to no service is none that one press uses: it takes a step more, and whoever shares one is asked for none.
   const elsewhere = await first(["models.studio.test"]);
-  assert.deepEqual([elsewhere.says(), elsewhere.acts()], ["Your Aqua needs an API key or a program to reply. Ask @bob for a key, or connect your own.", ["Ask @bob for one", "Set up your Aqua"]]);
+  assert.deepEqual([elsewhere.says(), elsewhere.acts()], ["@bob shares a key with you that needs one more step.", ["Set up your Aqua"]]);
 });
 
 test("whoever has said nothing here yet, and has set up what their Aqua uses, is asked for no key", async () => {
@@ -1926,7 +1930,7 @@ test("a shared thread says how it goes with what was asked there of one's Aqua a
     [8, "working", "Asked your Aqua alone. It answers in Today, where only you see it."],
     [9, "waiting", "Your Aqua is waiting for you in Today."],
     [10, "failed", "Your Aqua couldn’t answer you. See why in Today."],
-    [11, "stopped", "Your Aqua was stopped before it answered you in Today."],
+    [11, "stopped", "Your Aqua was stopped before answering you in Today."],
     [12, "answered", "Your Aqua has answered you in Today."],
   ] as const) {
     turns(seq, state);

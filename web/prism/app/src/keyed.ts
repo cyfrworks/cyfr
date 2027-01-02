@@ -34,8 +34,19 @@ export async function keysOf({ kernel }: Pick<Ground, "kernel">): Promise<{ own:
   const offered = "shares" in answer ? answer.shares.offered : [];
   return { own: own.filter(({ state, kind }) => state === "live" && (kind === "api_key" || kind === "oauth")), offered: offered.filter(({ kind }) => kind === "api_key") };
 }
-/** The first service that a key goes to which the person has, or which is shared with them, and then who shares it: what somebody with no crew yet uses in one press. */
-export async function keyFor(ground: Pick<Ground, "kernel">): Promise<{ service: Service; by?: string } | undefined> {
+/** A key that goes to a service, and who shares it where it is not the person's own. */
+export interface Fits {
+  service: Service;
+  by?: string;
+}
+/** Such a key, or who shares one with the person that goes to no service. */
+export type Has = Fits | { elsewhere: string };
+/**
+ * The first service that a key goes to which the person has, or which is shared with them, and then who shares it: what
+ * somebody with no crew yet uses in one press. Where none goes to a service and one is shared with them all the same,
+ * who shares that (`elsewhere`): it is used by one more step, which the set-up says.
+ */
+export async function keyFor(ground: Pick<Ground, "kernel">): Promise<Has | undefined> {
   const { own, offered } = await keysOf(ground);
   const mine = SERVICES.find(({ host }) => goesThere(own, host));
   if (mine) return { service: mine };
@@ -43,7 +54,7 @@ export async function keyFor(ground: Pick<Ground, "kernel">): Promise<{ service:
     const key = offered.find((key) => goesThere([key], service.host));
     if (key) return { service, by: key.owner };
   }
-  return undefined;
+  return offered[0] && { elsewhere: offered[0].owner };
 }
 /** Whether one of `keys` goes to `host`. */
 export const goesThere = (keys: readonly Key[], host: string) => keys.some(({ hosts }) => goesTo(hosts, host));

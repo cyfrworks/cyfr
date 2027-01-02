@@ -196,7 +196,7 @@ await proof(async (keep) => {
   await page.waitFor(APP, "the keyboard at the Aqua", () => document.activeElement.textContent === "Ask Aqua");
   // The one press added the first of the crew, called as the program is, who is the Aqua by that.
   let now = await crewIs("the crew as it is now", (now) => now.rows.length === 1 && now.rows[0].uses === "Claude Code · Opus");
-  assert.deepEqual([now.head, now.rows, now.stepsHidden, now.folds], ["Crew", [{ title: "Claude Code", pills: ["Aqua", "Ready · Max"], uses: "Claude Code · Opus", keys: ["Change the avatar of Claude Code", "Change"] }], true, 0]);
+  assert.deepEqual([now.head, now.rows, now.stepsHidden, now.folds], ["Crew", [{ title: "Claude Code", pills: ["Aqua", "Ready · Max"], uses: "Claude Code · Opus", keys: ["Change Claude Code’s avatar", "Change"] }], true, 0]);
   await shoot("aqua-3-ready");
   await isNarrow("the page that is set up");
   await press(".sections button", "Programs");
@@ -220,7 +220,7 @@ await proof(async (keep) => {
     const form = [...document.querySelectorAll("#aqua-connect details.form")].find((one) => one.querySelector("summary").textContent === "Add a crew member");
     const seen = (one) => one.checkVisibility();
     return [[...form.querySelectorAll("label > span")].filter(seen).map(({ textContent }) => textContent), [...form.querySelectorAll(".choice select")[0].options].map(({ textContent }) => textContent), form.querySelector("details.advanced").open];
-  }), [["Name", "Uses", "Model"], ["Claude Code", "OpenAI Codex", "A reagent of your own"], false]);
+  }), [["Name", "Uses", "Model"], ["Claude Code", "OpenAI Codex", "Your own reagent"], false]);
   await page.call(APP, () => {
     const form = [...document.querySelectorAll("#aqua-connect details.form")].find((one) => one.querySelector("summary").textContent === "Add a crew member");
     const [name] = form.querySelectorAll("input");

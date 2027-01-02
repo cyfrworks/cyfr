@@ -143,7 +143,7 @@ const STEPS: readonly Step[] = [
     tells: true,
     says: ({ stands, shared }) =>
       stands === "set_up"
-        ? ["Your Aqua is set up", "It is one of your crew. Make another your Aqua here, or look here if it ever doesn’t answer."]
+        ? ["Your Aqua is set up", "It’s one of your crew. Make someone else your Aqua here, or look here if it ever doesn’t answer."]
         : stands === "unread"
           ? ["Your Aqua’s own page", "This says whether your Aqua can answer, and what it needs if it can’t."]
           : ["Set up your Aqua", shared ?? "Connect a program or a key here. One is enough."],
@@ -321,7 +321,7 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
       .then(async (is) => ({
         is,
         program: is && "program" in is ? (await kernel.call("program.list", {})).programs.programs.find(({ program }) => program === is.program) : undefined,
-        // While nobody is their Aqua, a key of theirs that goes to a service, or one that is shared with them, is what they use in one press.
+        // While nobody is their Aqua, a key of theirs that goes to a service, or one that is shared with them, is what they use in one press, and one that goes elsewhere in one step more.
         shared: is && "nobody" in is ? await keyFor(ground).catch(() => undefined) : undefined,
       }))
       .catch(() => undefined);

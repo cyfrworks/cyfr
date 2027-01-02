@@ -115,7 +115,7 @@ export function chooser(ground: Ground, offers: Offers, { brain: base }: { brain
       const id = `key ${service.reagent}`;
       return all.some((one) => idOf(one) === id) || (id === used && !isOffered) ? [[id, `${service.title} key`]] : [];
     });
-    return [...there, ...gone, ...keys, [OWN, "A reagent of your own"]];
+    return [...there, ...gone, ...keys, [OWN, "Your own reagent"]];
   };
   /** Has the fields be those of what is chosen, filled in as what is in use says where that is the same thing. */
   function fills(): void {
@@ -179,11 +179,11 @@ export function chooser(ground: Ground, offers: Offers, { brain: base }: { brain
       const { effort, access } = base && "program" in base && base.program.name === name ? base.program : { effort: undefined, access: undefined };
       return { brain: { program: { name, ...(model.value && { model: model.value }), ...(effort && { effort }), ...(access && { access }) } } };
     }
-    if (id !== OWN) return asked === "" ? { wants: "Enter which model." } : { brain: { model: { reagent: id.slice("key ".length), model: asked } } };
+    if (id !== OWN) return asked === "" ? { wants: "Enter a model." } : { brain: { model: { reagent: id.slice("key ".length), model: asked } } };
     // What the reagent says of itself comes first: one that cannot be asked so is not sent.
     const [wanted, its] = [reagent?.wants?.(), reagent?.read()];
-    if (wanted !== undefined || typeof its !== "string" || its === "") return { wants: wanted ?? "Choose its reagent." };
-    return asked === "" ? { wants: "Enter which model." } : { brain: { model: { reagent: its, model: asked } } };
+    if (wanted !== undefined || typeof its !== "string" || its === "") return { wants: wanted ?? "Choose a reagent." };
+    return asked === "" ? { wants: "Enter a model." } : { brain: { model: { reagent: its, model: asked } } };
   };
   return {
     element,

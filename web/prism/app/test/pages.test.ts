@@ -3185,7 +3185,7 @@ test("a row says how its program stands by its own word, and has what is next as
   const ROWS: [is: Json, word: string, next?: string | undefined, says?: RegExp][] = [
     [{ is: "missing" }, "Not installed", "Install"],
     [{ is: "missing", installs: false }, "Not installed", undefined, /^It can’t be installed or updated from here\./],
-    [{ is: "blocked" }, "Can’t run", undefined, /^Empty its folder under Programs, in its row’s Settings, then install it again\.$/],
+    [{ is: "blocked" }, "Can’t run", undefined, /^Under Programs, open Settings in its row and empty its folder, then install it again\.$/],
     [{ is: "outdated", version: "1.0.0" }, "Needs an update", "Update"],
     [{ is: "unknown" }, "Can’t tell its version", "Refresh"],
     [{ is: "available" }, "Not known yet", "Refresh"],
@@ -3261,7 +3261,7 @@ test("one whose sign-in nobody can confirm is ready on every page once their Aqu
   const more = { "crew.list": crew, "program.session": ({ act }: Json) => ((answered = {}), "open" in act ? { opened: { session: "s1", revision: 3 } } : { closed: act.close }) };
   const aqua = await aquaPage({ programs: [antigravity], is: { antigravity: { is: "available", account: { is: "unknown" } } }, brain: { program: { name: "antigravity" } }, more });
   // When it was is said nowhere: a clock that was set back says a time to come.
-  assert.deepEqual([aqua.ready(), aqua.made.button("Ask Aqua").disabled, aqua.rows(), rowOf(aqua.crewPart(), "Tom Hagen").textContent], ["Ready", false, [["Tom Hagen", ["Aqua", "Ready"], "Antigravity · Opus", ["Change the avatar of Tom Hagen", "Change"]]], "Tom HagenAquaAntigravity · OpusReadyChange"]);
+  assert.deepEqual([aqua.ready(), aqua.made.button("Ask Aqua").disabled, aqua.rows(), rowOf(aqua.crewPart(), "Tom Hagen").textContent], ["Ready", false, [["Tom Hagen", ["Aqua", "Ready"], "Antigravity · Opus", ["Change Tom Hagen’s avatar", "Change"]]], "Tom HagenAquaAntigravity · OpusReadyChange"]);
   aqua.view.end?.();
   const { made, view } = await standing([antigravity], stood({ is: "available", account: { is: "unknown" } }), { "crew.inspect": { crew: { crew: { ...member("tom", "Tom Hagen", { program: { name: "antigravity" } }), offered: false, release: { revision: 1 } } } }, ...more });
   await turnsOf();
@@ -3716,7 +3716,7 @@ test("the page of an Aqua that nobody is leads in two steps, and the second, whi
   assert.match(adds.textContent, /^2Add your first crew memberIt becomes your Aqua\. You can add others later\./);
   // What adds one is in the second step, closed until there is something for them to use, and nothing is chosen for an Aqua anywhere.
   const add = form(made, "Add a crew member");
-  assert.deepEqual([adds.getAttribute("data-stands"), adds.contains(add), add.open, offeredTo(add), made.classed("fold").length], ["later", true, false, ["A reagent of your own"], 0]);
+  assert.deepEqual([adds.getAttribute("data-stands"), adds.contains(add), add.open, offeredTo(add), made.classed("fold").length], ["later", true, false, ["Your own reagent"], 0]);
   assert.deepEqual([made.button("Ask Aqua").hidden, crewPart().hidden], [true, true]);
   view.end?.();
 });
@@ -3731,11 +3731,11 @@ test("the first of the crew is added in one press, filled in with what is connec
   });
   const add = form(made, "Add a crew member");
   // Three fields, and the rest behind what is folded: their name as one gives one, what they use, and which model.
-  assert.deepEqual([ready(), part("aqua-crew").getAttribute("data-stands"), add.open, add.tagged("input")[0]?.value, offeredTo(add), chosenOf(add)], ["Not set up", "now", true, "Claude Code", ["Claude Code", "A reagent of your own"], "Claude Code"]);
+  assert.deepEqual([ready(), part("aqua-crew").getAttribute("data-stands"), add.open, add.tagged("input")[0]?.value, offeredTo(add), chosenOf(add)], ["Not set up", "now", true, "Claude Code", ["Claude Code", "Your own reagent"], "Claude Code"]);
   const folded = add.classed("advanced")[0] as Page;
   const isShown = (one: Page | undefined): boolean => !one || one === add || (!one.hidden && isShown(one.parentElement));
   assert.deepEqual([add.tagged("label").filter((one) => !folded.contains(one) && isShown(one)).map((one) => one.tagged("span")[0]?.textContent), folded.open], [["Name", "Uses", "Model"], false]);
-  assert.deepEqual(add.classed("advanced")[0]?.tagged("small").map(({ textContent }) => textContent), ["Left empty, they go by the rules for the whole crew alone.", "Left empty, they may use what CYFR comes with."]);
+  assert.deepEqual(add.classed("advanced")[0]?.tagged("small").map(({ textContent }) => textContent), ["If you leave this empty, only the rules for the whole crew apply.", "If you leave this empty, they can use CYFR’s default tools."]);
   // Asked for its models, it said what it could not say of itself.
   assert.deepEqual(standsIn(made, "Antigravity"), ["Needs sign-in", "Sign in", "It said: “sign in first”"]);
   const model = add.tagged("label").find((held) => held.tagged("span")[0]?.textContent === "Model")?.tagged("select")[0] as Page;
@@ -3746,7 +3746,7 @@ test("the first of the crew is added in one press, filled in with what is connec
   assert.deepEqual(kernel.asked("crew.set"), [{ name: "claude-code", title: "Claude Code", seen: 0, text: "", brain: { program: { name: "claude-code", model: "sonnet" } } }]);
   // Then the page is of the crew: who is the Aqua, what they use by its maker's names, and how that stands, in one line, with no key that makes them what they are.
   assert.deepEqual([ready(), made.classed("steps")[0]?.hidden, part("aqua-connect").tagged("h2")[0]?.textContent], ["Ready", true, "Crew"]);
-  assert.deepEqual(rows(), [["Claude Code", ["Aqua", "Ready"], "Claude Code · Sonnet", ["Change the avatar of Claude Code", "Change"]]]);
+  assert.deepEqual(rows(), [["Claude Code", ["Aqua", "Ready"], "Claude Code · Sonnet", ["Change Claude Code’s avatar", "Change"]]]);
   // The ways to connect another stand under the crew once, as words.
   const ways = part("aqua-connect").tagged("button").filter((one) => one.classList.contains("link"));
   assert.deepEqual(ways.map(({ textContent }) => textContent), ["Programs", "Credentials"]);
@@ -3980,14 +3980,14 @@ test("how an Aqua is set up is never guessed: what could not be read says so, an
 
 test("the role and who has it are apart: what the Aqua is told has no name and uses nothing, and whoever of the crew is changed is changed by their own form", async () => {
   const { made, kernel, held, ready, rows, view } = await aquaPage({ programs: [knownOne()], brain: { program: { name: "claude-code" } }, crew: [member("ada", "Ada", { model: { reagent: "r:local.openai", model: "gpt-5.2" } })], keys: [stored(2, "openai", { hosts: ["api.openai.com"] })] });
-  assert.deepEqual([ready(), rows()], ["Ready", [["Tom Hagen", ["Aqua", "Ready"], "Claude Code · Opus", ["Change the avatar of Tom Hagen", "Change"]], ["Ada", ["Key added"], "OpenAI · gpt-5.2", ["Change the avatar of Ada", "Make Aqua", "Change"]]]]);
+  assert.deepEqual([ready(), rows()], ["Ready", [["Tom Hagen", ["Aqua", "Ready"], "Claude Code · Opus", ["Change Tom Hagen’s avatar", "Change"]], ["Ada", ["Key added"], "OpenAI · gpt-5.2", ["Change Ada’s avatar", "Make Aqua", "Change"]]]]);
   // The role's own row is apart from the crew, and its form has what it is told and may use alone.
   const own = rowOf(made, "Your Aqua");
   assert.match(own.textContent, /Instructions: CYFR’s default\. May use: CYFR’s default\./);
   own.button("Change").click();
   await turnsOf();
   const role = form(made, "Change your Aqua");
-  assert.deepEqual([role.tagged("fieldset").map((one) => one.tagged("legend")[0]?.textContent), role.classed("choice").length], [["Instructions", "What it may use"], 0]);
+  assert.deepEqual([role.tagged("fieldset").map((one) => one.tagged("legend")[0]?.textContent), role.classed("choice").length], [["Instructions", "May use"], 0]);
   await fill(made, "Change your Aqua", {});
   await turnsOf();
   assert.deepEqual(kernel.asked("crew.set"), [{ name: "aqua", seen: 1, release: 1 }]);
@@ -4006,7 +4006,7 @@ test("the role and who has it are apart: what the Aqua is told has no name and u
   held.keys = [];
   view.anew?.();
   await turnsOf();
-  assert.deepEqual(rows()[1], ["Ada", ["No key"], "OpenAI · gpt-5.2", ["Change the avatar of Ada", "Add key", "Make Aqua", "Change"]]);
+  assert.deepEqual(rows()[1], ["Ada", ["No key"], "OpenAI · gpt-5.2", ["Change Ada’s avatar", "Add key", "Make Aqua", "Change"]]);
   view.end?.();
 });
 
@@ -4045,7 +4045,7 @@ test("whoever says not now to a program is at what adds the first of the crew, w
   await turnsOf();
   // Its row has nothing more to press.
   const add = form(made, "Add a crew member");
-  assert.deepEqual([windowOn(made), rowOf(made, "Claude Code").tagged("button").length, add.open, add.tagged("input")[0]?.value, offeredTo(add), chosenOf(add)], [undefined, 0, true, "Claude Code", ["Claude Code", "A reagent of your own"], "Claude Code"]);
+  assert.deepEqual([windowOn(made), rowOf(made, "Claude Code").tagged("button").length, add.open, add.tagged("input")[0]?.value, offeredTo(add), chosenOf(add)], [undefined, 0, true, "Claude Code", ["Claude Code", "Your own reagent"], "Claude Code"]);
   const at = document.activeElement as unknown as Page;
   assert.deepEqual([at.tagName, add.contains(at)], ["summary", true]);
   view.end?.();
@@ -4060,7 +4060,7 @@ test("a key that goes where a service is asked connects it, a shared one too, an
   };
   const own = await aquaPage({ keys: [openai] });
   // A key alone makes nobody the Aqua: the second step is filled in with it, called as its service is.
-  assert.deepEqual([own.ready(), own.made.classed("steps")[0]?.hidden, own.part("aqua-connect").getAttribute("data-stands"), filled(own.made)], ["Not set up", false, "done", [true, "OpenAI", ["OpenAI key", "A reagent of your own"], "OpenAI key", "gpt-5.2"]]);
+  assert.deepEqual([own.ready(), own.made.classed("steps")[0]?.hidden, own.part("aqua-connect").getAttribute("data-stands"), filled(own.made)], ["Not set up", false, "done", [true, "OpenAI", ["OpenAI key", "Your own reagent"], "OpenAI key", "gpt-5.2"]]);
   await fill(own.made, "Add a crew member", {});
   await turnsOf();
   assert.deepEqual([own.kernel.asked("crew.set"), own.ready(), own.rows()[0]?.slice(0, 3)], [[{ name: "openai", title: "OpenAI", seen: 0, text: "", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } }], "Ready", ["OpenAI", ["Aqua", "Key added"], "OpenAI · gpt-5.2"]]);
@@ -4071,7 +4071,7 @@ test("a key that goes where a service is asked connects it, a shared one too, an
   await turnsOf();
   assert.deepEqual(other.kernel.hosted.map(([act]) => act), ["secret_form"]);
   assert.match(rowOf(other.made, "OpenRouter key").textContent, /Key added/);
-  assert.deepEqual([other.ready(), filled(other.made)], ["Not set up", [true, "OpenRouter", ["OpenRouter key", "A reagent of your own"], "OpenRouter key", "openai/gpt-5.2"]]);
+  assert.deepEqual([other.ready(), filled(other.made)], ["Not set up", [true, "OpenRouter", ["OpenRouter key", "Your own reagent"], "OpenRouter key", "openai/gpt-5.2"]]);
   await fill(other.made, "Add a crew member", {});
   await turnsOf();
   assert.deepEqual(other.kernel.asked("crew.set").at(-1)?.brain, { model: { reagent: "r:local.openrouter", model: "openai/gpt-5.2" } });
@@ -4084,13 +4084,13 @@ test("a key that goes where a service is asked connects it, a shared one too, an
   first.button("Use the key shared with you").click();
   await turnsOf();
   assert.deepEqual([lent.kernel.asked("crew.set"), lent.kernel.asked("crew.make_aqua")], [[{ name: "openai", title: "OpenAI", seen: 0, text: "", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } }], []]);
-  assert.deepEqual([lent.ready(), lent.made.classed("steps")[0]?.hidden, lent.rows()], ["Ready", true, [["OpenAI", ["Aqua", "Shared with you"], "OpenAI · gpt-5.2", ["Change the avatar of OpenAI", "Change"]]]]);
+  assert.deepEqual([lent.ready(), lent.made.classed("steps")[0]?.hidden, lent.rows()], ["Ready", true, [["OpenAI", ["Aqua", "Shared with you"], "OpenAI · gpt-5.2", ["Change OpenAI’s avatar", "Change"]]]]);
   lent.view.end?.();
   // One that is shared for an address of its own is named in the first step, with who shares it and how it is used.
   const apart = await aquaPage({ offered: [{ share: fixtureId("shr", 2), name: "Studio’s model", kind: "api_key", hosts: ["models.studio.test"], owner: OTHER_PERSON }] });
   const studio = rowOf(apart.part("aqua-connect"), "“Studio’s model”");
   assert.deepEqual([apart.ready(), studio.classed("pill")[0]?.textContent, studio.classed("row-says")[0]?.textContent, /An API key for the host models\.studio\.test/.test(studio.textContent)], ["Not set up", "Shared with you", "@bob shares it with you. To use it, set its address in the defaults of r:local.openai under Entries.", true]);
-  assert.deepEqual([filled(apart.made)[0], offeredTo(apart.made)], [false, ["A reagent of your own"]]);
+  assert.deepEqual([filled(apart.made)[0], offeredTo(apart.made)], [false, ["Your own reagent"]]);
   apart.view.end?.();
 });
 
@@ -4185,7 +4185,7 @@ test("a program for thinking is installed from its row, and what came of it is s
 test("a program for thinking that keeps no folder is not installed, and says why", async () => {
   const { made, end } = await programming();
   for (const label of ["Install", "Update", "Sign in"]) assert.throws(() => made.button(label));
-  assert.deepEqual(standsIn(made, "shell"), ["Keeps no folder", undefined, "Nothing can be installed and no sign-in is kept. Give it a folder under Programs: press Change in its row."]);
+  assert.deepEqual(standsIn(made, "shell"), ["Keeps no folder", undefined, "Nothing can be installed and no sign-in is kept. Give it a folder under Programs: open Settings in its row, then press Change."]);
   assert.ok(made.button("Open terminal"));
   end();
 });
@@ -5923,8 +5923,8 @@ test("an open group that is titled as a pair is called never looks like the pair
 
 test("an Aqua without a key says so to who reads it: it is led to where a program or a key is connected, and a guest is told who can share one too", async () => {
   for (const [runs, says] of [
-    [true, "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Connect a program or a key, then ask again."],
-    [false, "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again."],
+    [true, "Your message is in the thread. Your Aqua doesn’t have a key for this model. Connect a program or a key, then ask again."],
+    [false, "Your message is in the thread. Your Aqua doesn’t have a key for this model. Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again."],
   ] as const) {
     const { ground: on, kernel } = await ground({ "athanor.get": athanor(runs) });
     const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
@@ -5966,7 +5966,7 @@ test("whoever was lent a key that is for another address is told which, and wher
     "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } }, ...(changes ? { changes } : {}) } },
   });
   const ELSE = " Choose a model at that address under Your Aqua, or get a key for api.openai.com. Then ask again.";
-  const NONE = "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.";
+  const NONE = "Your message is in the thread. Your Aqua doesn’t have a key for this model. Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.";
   for (const [offered, changes, says, way] of [
     // One, by whom, and where it goes.
     [[lent("Studio’s model", "models.studio.test")], undefined, `Your Aqua couldn’t answer. It has no key for api.openai.com, the address of its model. “Studio’s model”, which @bob shares with you, is for models.studio.test.${ELSE}`, "Open Your Aqua"],
@@ -6036,7 +6036,7 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   const ends = (why: string, seq: number) => kernel.says(THREAD, { turn: { id: "t", state: "failed", why } }, seq);
   ends("key_missing", 1);
   await settle();
-  assert.match(told(), /^Your message is in the thread\. Your Aqua doesn’t have a key it can use for this model\. Connect a program or a key, then ask again\./);
+  assert.match(told(), /^Your message is in the thread\. Your Aqua doesn’t have a key for this model\. Connect a program or a key, then ask again\./);
   made.button("Set up your Aqua").click();
   ends("model_unknown", 2);
   assert.ok(!told().includes("Set up your Aqua"));
@@ -6078,7 +6078,7 @@ test("what the home says in an Aqua's place, since no turn can begin, is said in
   assert.deepEqual(gone.at(-1), { page: "settings", section: "aqua" });
   // Whoever is the Aqua and cannot begin is named, and nothing is theirs to put right.
   kernel.says(THREAD, { message: { id: "m3", at: 3, author: { aqua: ME }, body: "Not now.", waits: "not_begun", by: BY_TOM } }, 3);
-  assert.deepEqual(lines()[2], ["home waits", "Tom Hagen can’t start right now. Your message is kept, and is answered once it can."]);
+  assert.deepEqual(lines()[2], ["home waits", "Tom Hagen can’t start right now. Your message is kept and will be answered as soon as possible."]);
   view.end?.();
 });
 
@@ -6086,7 +6086,7 @@ test("a question whose turn was stopped says so where it stands, whatever is ask
   const { ground: on, kernel } = await ground();
   const asks = (nth: number, body: string) => ({ message: { id: `m${nth}`, at: nth, author: { person: ME }, body } });
   const lines = (made: Page) => (made.classed("said")[0] as Page).children.map((line) => (line as Page).textContent.replace(/Copy$/, ""));
-  const [ONE, OTHER] = ["Your Aqua was stopped before it answered.", "Scout was stopped before it answered."];
+  const [ONE, OTHER] = ["Your Aqua was stopped before answering.", "Scout was stopped before answering."];
   const reads = () => {
     kernel.says(THREAD, asks(1, "What is due?"), 1);
     kernel.says(THREAD, { turn: { id: "t", state: "stopped" } }, 3);
@@ -7105,7 +7105,7 @@ test("what nobody chose of what an Aqua is told and may use is as CYFR comes wit
   // A reagent of their own, at one of its versions, with the model that is written.
   assert.deepEqual(await to({}, { Uses: "own", Reagent: "r:local.openrouter", Version: "2.0.4", Model: "m-1" }), [{ ...adas, brain: { model: { reagent: "r:local.openrouter:2.0.4", model: "m-1" } } }]);
   const half = await changesCrew(ada(), { Uses: "own", Reagent: "r:local.openrouter", Version: "2.0.4", Model: "" });
-  assert.deepEqual([half.sent, half.trouble], [[], "Enter which model."]);
+  assert.deepEqual([half.sent, half.trouble], [[], "Enter a model."]);
   // It begins as the one that asks the model in use.
   const gpt = { brain: { model: { reagent: "r:local.openai:2.0.3", model: "gpt-5" } } };
   assert.deepEqual(await to(gpt, { Model: "gpt-5.2" }), [{ ...adas, brain: { model: { reagent: "r:local.openai:2.0.3", model: "gpt-5.2" } } }]);
@@ -7171,7 +7171,7 @@ test("one who is added to the crew uses what is connected first, unless somethin
   for (let turn = 0; turn < 12; turn++) await settle();
   const ADD = "Add a crew member";
   // What they use is chosen of what there is: what is ready by its maker's name, or a reagent of one's own. What is connected first is chosen.
-  assert.deepEqual([offeredTo(form(made, ADD)), chosenOf(form(made, ADD))], [["Claude Code", "A reagent of your own"], "Claude Code"]);
+  assert.deepEqual([offeredTo(form(made, ADD)), chosenOf(form(made, ADD))], [["Claude Code", "Your own reagent"], "Claude Code"]);
   const uses = { brain: { program: { name: "claude-code" } } };
   await fill(made, ADD, { [labels.title]: "Bo" });
   await fill(made, ADD, { [labels.title]: "Bo Peep", [labels.text]: "Help.", [labels.tools]: " " });
@@ -7181,7 +7181,7 @@ test("one who is added to the crew uses what is connected first, unless somethin
   assert.deepEqual(kernel.asked("crew.set"), [{ name: "bo", title: "Bo", seen: 0, text: "", ...uses }, { name: "bo-peep", title: "Bo Peep", seen: 0, text: "Help.", ...uses }, { name: "bo-peep", title: "Bo Peep", seen: 0, text: "Help.", tools: ["file.read", "note.add"], ...uses }]);
   // Half of what was chosen is said, and nobody is made to use another.
   const named = { [labels.title]: "Bo", [labels.text]: "Help." };
-  for (const [half, why] of [[{ Uses: "own", Model: "m-1" }, /^Choose its reagent\.$/], [{ Uses: "own", Reagent: "r:local.openai", Model: "" }, /^Enter which model\.$/]] as const) {
+  for (const [half, why] of [[{ Uses: "own", Model: "m-1" }, /^Choose a reagent\.$/], [{ Uses: "own", Reagent: "r:local.openai", Model: "" }, /^Enter a model\.$/]] as const) {
     await fill(made, ADD, { ...named, ...half });
     assert.match(form(made, ADD).classed("trouble")[0]?.textContent ?? "", why);
   }
@@ -7313,7 +7313,7 @@ test("whoever chooses what one of the crew uses is told where the address of a m
   const { ground: on } = await ground();
   const add = form(await shown(settings(on, "aqua")), "Add a crew member");
   // It is said where a reagent of one's own is chosen, under that.
-  await choosesTo(add, "A reagent of your own");
+  await choosesTo(add, "Your own reagent");
   const own = add.classed("choice-reagent")[0] as Page;
   assert.deepEqual([own.hidden, own.tagged("small").at(-1)?.textContent], [false, "To use another service that works like OpenAI, set its address in the defaults of r:local.openai under Entries, and add a key for it under Credentials."]);
 });

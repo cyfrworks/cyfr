@@ -174,7 +174,7 @@ export interface Standing extends Stands {
 }
 /** How `program` stands by what is known of it. */
 export function standingOf(is: Course | undefined, { revision, folder }: Pick<Program, "revision" | "folder">): Standing {
-  if (!("kept" in folder)) return { state: "no_folder", isAsked: false, why: "Nothing can be installed and no sign-in is kept. Give it a folder under Programs: press Change in its row." };
+  if (!("kept" in folder)) return { state: "no_folder", isAsked: false, why: "Nothing can be installed and no sign-in is kept. Give it a folder under Programs: open Settings in its row, then press Change." };
   // Of an older one than the page has nothing is known here.
   if (!is || is.revision < revision) return { state: "asking", isAsked: true };
   const { at: _, ...as } = is.stands ?? { at: 0, state: "asking" as const };
@@ -215,7 +215,7 @@ export function standsBy({ is, version, account, installs, updates }: Extract<Pr
     case "outdated":
       return { state: "outdated", ...of(updates) };
     case "blocked":
-      return { state: "blocked", version, why: "Empty its folder under Programs, in its row’s Settings, then install it again." };
+      return { state: "blocked", version, why: "Under Programs, open Settings in its row and empty its folder, then install it again." };
     case "unknown":
       return { state: "unversioned", version };
     case "available":

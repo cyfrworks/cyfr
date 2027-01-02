@@ -77,7 +77,7 @@ test("the first and the last step say how their Aqua stands: to whoever runs thi
   // One that is set up is said to be, to either, and the step points at what says whether it can answer.
   for (const runs of [true, false]) {
     const ready = ends({ runs, stands: "set_up", bar: true, canvas: true, invited: "Mira" });
-    assert.deepEqual([ready.first[1], ready.last, ready.at], ["Your assistant. Write to it here: it answers, remembers and makes things for you.", ["Your Aqua is set up", "It is one of your crew. Make another your Aqua here, or look here if it ever doesn’t answer."], ["#aqua-connect"]]);
+    assert.deepEqual([ready.first[1], ready.last, ready.at], ["Your assistant. Write to it here: it answers, remembers and makes things for you.", ["Your Aqua is set up", "It’s one of your crew. Make someone else your Aqua here, or look here if it ever doesn’t answer."], ["#aqua-connect"]]);
   }
   // Where that is not known, what is so for everybody: no answer is promised, and nothing asked for.
   for (const runs of [true, false]) {
@@ -483,10 +483,13 @@ test("somebody with a key that is shared with them and goes to a service is told
   assert.deepEqual([on.title(), on.words(), on.count()], ["This is your Aqua", SHARED, "1 of 6"]);
   for (let step = 1; step < 6; step++) await on.press("Next");
   assert.deepEqual([on.title(), on.words(), on.went, on.ring.style.left], ["Set up your Aqua", SHARED, [{ page: "settings", section: "devices" }, { page: "settings", section: "aqua" }], "475px"]);
-  // A key that goes to another address is none that one press uses: they are told whom to ask, as anybody without a key.
+  // A key that goes to another address is none that one press uses: they are told that it takes a step more, and end at the set-up, which says how. Nobody is sent to ask for a key by who shares one.
   const elsewhere = shown({ unset: true, shared: "models.studio.test", me: { administrator: false, invited_by: "usr_mira" } });
   await elsewhere.reads();
-  assert.deepEqual([elsewhere.words(), elsewhere.count()], ["Your assistant. Ask Mira to share a key, or connect one of your own, and it answers here.", "1 of 5"]);
+  const MORE = "Mira shares a key with you that needs one more step.";
+  assert.deepEqual([elsewhere.words(), elsewhere.count()], [MORE, "1 of 6"]);
+  for (let step = 1; step < 6; step++) await elsewhere.press("Next");
+  assert.deepEqual([elsewhere.title(), elsewhere.words(), elsewhere.went.at(-1)], ["Set up your Aqua", MORE, { page: "settings", section: "aqua" }]);
 });
 
 test("done is for good: a step pressed in another window is never kept over it, the walk ends there too, and only Show me around begins it again", async () => {

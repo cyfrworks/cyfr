@@ -328,7 +328,7 @@ await proof(async (keep) => {
       assert.deepEqual([is.title, is.target !== null && is.ring !== null], [title, true], `step ${nth + 1}`);
       await shoot(`${nth + 1}`);
     }
-    assert.deepEqual([is.words, is.keys, is.keyboard, is.help], ["It is one of your crew. Make another your Aqua here, or look here if it ever doesn’t answer.", ["Back", "Done"], "Done", false]);
+    assert.deepEqual([is.words, is.keys, is.keyboard, is.help], ["It’s one of your crew. Make someone else your Aqua here, or look here if it ever doesn’t answer.", ["Back", "Done"], "Done", false]);
     // Begun anew over “done”, which their file said, and each step kept once from there.
     assert.deepEqual(home.heard.map((text) => JSON.parse(text)).filter(({ t, op }) => t === "call" && op === "file.write").map(({ args }) => JSON.parse(args.content.text).around), [0, 1, 2, 3, 5, 6]);
     step("one whose Aqua is set up is told so, and has a step for the canvas of a thread that has one");

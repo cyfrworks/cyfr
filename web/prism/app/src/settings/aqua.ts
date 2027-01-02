@@ -124,7 +124,7 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
       is: now,
       now: {
         says: `${who(name)} was changed elsewhere since you opened this. Nothing was saved, and what you filled in is still here.`,
-        shown: [el("p", { class: "quiet" }, others.length > 0 ? `${who(name)} as it is now, what differs:` : `${who(name)} is as it was when you opened this.`), facts(Object.fromEntries(others))],
+        shown: [el("p", { class: "quiet" }, others.length > 0 ? `What changed for ${whom(name)}:` : "Nothing that is shown here was changed."), facts(Object.fromEntries(others))],
         send: "Save mine over it",
       },
     };
@@ -160,7 +160,7 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
         release.text === undefined ? { name: "text", kind: "long", value: text, optional: true } : whose("text", labels.text ?? "", "My own words", { label: labels.text ?? "", long: true, value: text, isOwn: one.text !== undefined }),
         // The role has no name and uses nothing of its own: whoever of the crew has it does.
         ...(isMember && name !== SOUL ? [{ name: "title", value: one.title ?? name }, using(ground, offers, brain, (made) => void choosers.push(made))] : []),
-        ...(isMember ? [whose("tools", "What it may use", "Only these", { label: labels.tools ?? "", value: tools, isOwn: one.tools !== undefined })] : []),
+        ...(isMember ? [whose("tools", labels.tools ?? "", "Only these", { label: labels.tools ?? "", value: tools, isOwn: one.tools !== undefined })] : []),
         // Whoever is the Aqua stays until another is: the check is not there, and a word says why.
         ...(isMember && name !== SOUL ? [name === role?.is ? staying(labels.retired ?? "") : { name: "retired", kind: "check" as const, value: one.retired }] : []),
       ],
@@ -342,7 +342,7 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
     const made = await wardrobe(ground, page, name, async () => {
       await again();
       // The keyboard is back where the wardrobe was opened from, in the row as it is drawn anew.
-      focuses([...crew.element.querySelectorAll("button")].find((one) => one.getAttribute("title") === `Change the avatar of ${who(name)}`));
+      focuses([...crew.element.querySelectorAll("button")].find((one) => one.getAttribute("title") === `Change ${who(name)}’s avatar`));
     });
     if (!made || !row.isConnected) return;
     row.replaceChildren(made);
@@ -399,7 +399,7 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
         button("Change", () => change(name, anew), { "aria-label": `Change ${title}` }),
       );
       // Their face is pressed for another.
-      const wearing = button("", () => dress(name, again, made), { class: "face-key", title: `Change the avatar of ${title}` });
+      const wearing = button("", () => dress(name, again, made), { class: "face-key", title: `Change ${title}’s avatar` });
       wearing.append(face(name, { large: true, retired }));
       made.prepend(wearing);
       made.append(stands.why, later(member, anew));
@@ -415,7 +415,7 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
       made.prepend(aquaFace());
       return made;
     },
-    "What your Aqua is told couldn’t be read.",
+    "Your Aqua’s instructions couldn’t be read.",
   );
   const rules = page.list(
     async () => ({ items: [await look(RULES)] }),
@@ -424,7 +424,7 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
   );
   /** The choices of what a new one uses, which the form to add one made. */
   const adding: Chooser[] = [];
-  const add = page.form("crew.set", [{ name: "title", names: true }, using(ground, offers, undefined, (made) => void adding.push(made)), { name: "text", kind: "long", optional: true, advanced: "folded", about: "Left empty, they go by the rules for the whole crew alone." }, { name: "tools", optional: true, advanced: "folded", about: "Left empty, they may use what CYFR comes with." }], async (filled) => ({ name: await freeName(ground, filled.title, [...called.keys()]), title: filled.title, seen: 0, text: filled.text ?? "", ...(filled.brain ? { brain: filled.brain as Brain } : {}), ...(filled.tools ? { tools: byWords.read(filled.tools) } : {}) }), () => (void connected.again(), crew.again()), "Add a crew member", undefined, { of: ({ title }) => title ?? "", named: true });
+  const add = page.form("crew.set", [{ name: "title", names: true }, using(ground, offers, undefined, (made) => void adding.push(made)), { name: "text", kind: "long", optional: true, advanced: "folded", about: "If you leave this empty, only the rules for the whole crew apply." }, { name: "tools", optional: true, advanced: "folded", about: "If you leave this empty, they can use CYFR’s default tools." }], async (filled) => ({ name: await freeName(ground, filled.title, [...called.keys()]), title: filled.title, seen: 0, text: filled.text ?? "", ...(filled.brain ? { brain: filled.brain as Brain } : {}), ...(filled.tools ? { tools: byWords.read(filled.tools) } : {}) }), () => (void connected.again(), crew.again()), "Add a crew member", undefined, { of: ({ title }) => title ?? "", named: true });
   const notes = page.list(
     async (before) => {
       const { notes } = await kernel.call("note.list", before ? { before } : {});
@@ -451,7 +451,7 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
   );
   about.addEventListener("change", () => void memory.again());
   const adds = el("div", { class: "adds" }, add);
-  const members = part("Crew", el("p", { class: "quiet" }, "Each has a program or a key, and a model. One of them is your Aqua, and answers in Today."), crew.element, changing);
+  const members = part("Crew", el("p", { class: "quiet" }, "Each member has a program or a key, and a model. One of them is your Aqua and answers in Today."), crew.element, changing);
   const connected = connects(ground, page, { crew: members, adds, offers, changed: () => crew.again(), keys });
   page.also(() => connected.again());
   // While nobody is in the crew, what adds the first one stands open and filled in: called as what is connected first, which it uses.
@@ -464,7 +464,7 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
     named.value = "program" in first ? first.title : first.service.title;
     add.setAttribute("open", "");
   });
-  page.add(connected.leads, members, part("Aqua", el("p", { class: "quiet" }, "What your Aqua is told and may use stays with it, whoever of your crew it is."), own.element, rules.element), part("Memory", el("div", { class: "acts" }, about), memory.element), part("Notes", notes.element, page.form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body }), () => notes.again())));
+  page.add(connected.leads, members, part("Aqua", el("p", { class: "quiet" }, "Your Aqua’s instructions and tools stay the same, whichever crew member is your Aqua."), own.element, rules.element), part("Memory", el("div", { class: "acts" }, about), memory.element), part("Notes", notes.element, page.form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body }), () => notes.again())));
   return () => {
     for (const one of adding) one.end();
     offered();

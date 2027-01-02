@@ -1013,7 +1013,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       case "waiting":
       case "paused": return `Your Aqua is waiting for you in ${where}.`;
       case "failed": return `Your Aqua couldn’t answer you. See why in ${where}.`;
-      case "stopped": return `Your Aqua was stopped before it answered you in ${where}.`;
+      case "stopped": return `Your Aqua was stopped before answering you in ${where}.`;
       default: return `Asked your Aqua alone. It answers in ${where}, where only you see it.`;
     }
   }
@@ -1035,7 +1035,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const drawItem = (item: Item): Shown => ({ item, ...("said" in item ? drawSaid(item.said, item) : "tile" in item ? drawTile(item.tile, item) : drawStopped(item)) });
 
   /** That a turn was stopped stands with what it was asked, whatever is asked after it. */
-  const drawStopped = (item: Item): Omit<Shown, "item"> => ({ element: el("li", { class: "home" }, `${byOf(item)?.title ?? "Your Aqua"} was stopped before it answered.`), named() {}, dated() {} });
+  const drawStopped = (item: Item): Omit<Shown, "item"> => ({ element: el("li", { class: "home" }, `${byOf(item)?.title ?? "Your Aqua"} was stopped before answering.`), named() {}, dated() {} });
 
   /** What waits for an Aqua that cannot begin is said in this page's words, as a turn's failing is, with the way to put it right for as long as it is the last that stands there. */
   function drawWaits(why: Unanswered, item: Item): Omit<Shown, "item"> {
