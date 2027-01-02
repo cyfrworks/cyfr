@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 )
@@ -79,10 +80,11 @@ func (h *home) admin() (why string, err error) {
 	// that is claimed, once its teller and its witness have said whether it is old. A restore is
 	// declared of its files as they are here.
 	if h.told.Replica != nil && os.Args[2] != "restore-declare" {
-		if _, err := asks(h.told.Teller, 0, tellerWithin); err != nil {
+		patience := time.Now().Add(answeredWithin)
+		if _, err := asks(h.told.Teller, 0, time.Until(patience)); err != nil {
 			return "teller_absent", err
 		}
-		if h.known, err = h.witnessed(nil); err != nil {
+		if h.known, err = h.witnessedBy(patience, nil); err != nil {
 			return unwitnessed(err), err
 		}
 		claim, why, err := h.claims()
