@@ -5,8 +5,12 @@
 //! is told that it was, and never where.
 
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
+#[cfg(unix)]
+use std::fs::Permissions;
+use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Write as _};
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _, fchown};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -139,7 +143,8 @@ impl Place {
     }
 
     /// Writes all of `bytes` there, or leaves what is there as it is. A file
-    /// that came there since the person was asked is not theirs to lose.
+    /// that came there since the person was asked is not theirs to lose, and
+    /// one that is replaced stays as closed to others as it was.
     fn write(&self, bytes: &[u8]) -> io::Result<()> {
         // Of a link, what it leads to is replaced, and it stays one.
         let path = if self.replaces {
@@ -147,11 +152,12 @@ impl Place {
         } else {
             self.path.clone()
         };
-        if self.replaces && !path.is_file() {
+        let replaced = self.replaces.then(|| fs::metadata(&path)).transpose()?;
+        if replaced.as_ref().is_some_and(|it| !it.is_file()) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        let part = Part::write(folder, bytes)?;
+        let part = Part::write(folder, bytes, replaced.as_ref())?;
         if self.replaces {
             fs::rename(&part.0, &path)
         } else {
@@ -165,8 +171,12 @@ impl Place {
 struct Part(PathBuf);
 
 impl Part {
-    fn write(folder: &Path, bytes: &[u8]) -> io::Result<Self> {
-        let (part, mut file) = Self::new(folder)?;
+    fn write(folder: &Path, bytes: &[u8], replaced: Option<&Metadata>) -> io::Result<Self> {
+        let (part, mut file) = Self::new(folder, replaced.is_some())?;
+        #[cfg(unix)]
+        if let Some(replaced) = replaced {
+            opens_as(&file, replaced);
+        }
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
@@ -177,10 +187,18 @@ impl Part {
         Ok(part)
     }
 
-    fn new(folder: &Path) -> io::Result<(Self, File)> {
+    /// One that is to replace a file is its person's alone at first, before
+    /// anything is in it.
+    fn new(folder: &Path, replaces: bool) -> io::Result<(Self, File)> {
         const TRIES: u32 = 100;
         let mut opens = OpenOptions::new();
         opens.write(true).create_new(true);
+        #[cfg(unix)]
+        if replaces {
+            opens.mode(0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = replaces;
         for nth in 0..TRIES {
             let name = format!(".cyfr-{}-{nth}.part", std::process::id());
             let part = folder.join(name);
@@ -191,6 +209,19 @@ impl Part {
             }
         }
         Err(io::ErrorKind::AlreadyExists.into())
+    }
+}
+
+/// Has `file` open to whoever `replaced` is open to, and to nobody else. Where
+/// it can't be of the same group, or its disk keeps nothing of that, it stays
+/// as it was made.
+#[cfg(unix)]
+fn opens_as(file: &File, replaced: &Metadata) {
+    let group = replaced.gid();
+    let is_of_it = file.metadata().is_ok_and(|it| it.gid() == group);
+    if is_of_it || fchown(file, None, Some(group)).is_ok() {
+        let mode = replaced.mode() & 0o777;
+        let _ = file.set_permissions(Permissions::from_mode(mode));
     }
 }
 
@@ -260,6 +291,38 @@ mod tests {
         Place::now(link.clone(), None).write(b"new").unwrap();
         assert_eq!(fs::read(&real).unwrap(), b"new");
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    }
+
+    /// How far the file at `path` is open to others.
+    #[cfg(unix)]
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().mode() & 0o7777
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_is_replaced_stays_as_closed_as_it_was() {
+        let folder = Folder::new("closed");
+        let (path, link) = (folder.0.join("a.md"), folder.0.join("link"));
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        for (was, stays) in [
+            (0o600, 0o600),
+            (0o640, 0o640),
+            (0o604, 0o604),
+            (0o666, 0o666),
+            (0o4755, 0o755),
+        ] {
+            for at in [&path, &link] {
+                fs::write(&path, b"old").unwrap();
+                fs::set_permissions(&path, Permissions::from_mode(was)).unwrap();
+                Place::now(at.clone(), None).write(b"new").unwrap();
+                assert_eq!(fs::read(&path).unwrap(), b"new");
+                assert_eq!(mode(&path), stays, "{was:o}");
+            }
+        }
+        // It is nobody else's from the moment it is there.
+        let (part, _file) = Part::new(&folder.0, true).unwrap();
+        assert_eq!(mode(&part.0), 0o600);
     }
 
     #[test]
