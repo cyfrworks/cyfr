@@ -251,6 +251,9 @@ pub fn main() {
         run(*tries);
     }
     make_hand();
+    if std::env::var_os("HANDONLY").is_some() {
+        exit(0);
+    }
     let this = std::env::current_exe().expect("this program");
     let first = Command::new(&this).env(TRY, FIRST).spawn();
     let ended = ends(first.expect("it starts"), FIRST_COMES + COMES);
@@ -627,6 +630,11 @@ fn has_a_name(app: &AppHandle, does: &str) -> BTreeSet<String> {
          document.body.append(named);"
     );
     says(app, MAIN, &named);
+    if std::env::var_os("ALWAYS").is_some() {
+        says(app, MAIN, "named.addEventListener('keydown', (e) => e.preventDefault())");
+    }
+    press(app, MAIN);
+    sleep(NEVER / 2);
     on_screen(id())
 }
 
