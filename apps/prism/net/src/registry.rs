@@ -9,6 +9,7 @@
 
 use hyper::StatusCode;
 use hyper::header::{HeaderMap, RETRY_AFTER};
+use prism_host::making::{Answered, Question};
 use prism_host::prima::identity::Identifier;
 use prism_host::prima::identity::directory::{
     MAX_NAME_BYTES, Name, holder, holder_path, is_nameless,
@@ -46,8 +47,22 @@ fn undone(answer: &Answer) -> Undone<Refused> {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the host makes no account yet"))]
 impl Service {
+    /// What comes of a question that the host has as an account is made.
+    pub(crate) async fn answers(&self, question: Question) -> Answered {
+        match question {
+            Question::Terms => Answered::Terms(self.terms().await),
+            Question::Holder(name) => Answered::Holder(self.holder(&name).await),
+            Question::Registers { account, entry } => {
+                Answered::Wrote(self.registers(&account, &entry).await)
+            }
+            Question::Appends { account, entry } => {
+                Answered::Wrote(self.appends(&account, &entry).await)
+            }
+            Question::Does(signed) => Answered::Did(self.does(*signed).await),
+        }
+    }
+
     /// The terms that somebody new accepts.
     pub(crate) async fn terms(&self) -> Result<Terms, Undone<Unoffered>> {
         let offered = self.says(OFFER_PATH, MAX_OFFER_BYTES).await?;
@@ -98,6 +113,18 @@ impl Service {
                 .ok_or(Undone::Nothing);
         }
         Err(undone(&answer))
+    }
+}
+
+/// What comes of it where there is no way to the account service.
+pub(crate) fn unasked(question: &Question) -> Answered {
+    match question {
+        Question::Terms => Answered::Terms(Err(Undone::Nothing)),
+        Question::Holder(_) => Answered::Holder(Err(Undone::Nothing)),
+        Question::Registers { .. } | Question::Appends { .. } => {
+            Answered::Wrote(Err(Undone::Nothing))
+        }
+        Question::Does(_) => Answered::Did(Err(Undone::Nothing)),
     }
 }
 

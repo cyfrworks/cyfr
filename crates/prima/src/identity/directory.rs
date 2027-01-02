@@ -123,9 +123,12 @@ impl<'a> Pages<'a> {
 /// Whether `said`, an answer that a page is gone, is the directory's own that
 /// the account is closed. What is before it may say as much of any page.
 pub fn is_closed(said: &[u8]) -> bool {
-    let said = json::read(said).ok();
-    let error = said.as_ref().and_then(|said| said.get("error"));
-    error.and_then(Value::as_text) == Some("gone")
+    Unwritten::read(410, said) == Some(Unwritten::Gone)
+}
+
+/// The same of an answer that a page is not found: that it has no such account.
+pub fn is_unknown(said: &[u8]) -> bool {
+    Unwritten::read(404, said) == Some(Unwritten::NotFound)
 }
 
 /// Where a registry has the name that `account` holds, at its host.
@@ -385,6 +388,10 @@ mod tests {
         assert!(is_closed(br#"{"error":"gone"}"#));
         for other in [&b"<html>"[..], b"", b"{}", br#"{"error":"not_found"}"#] {
             assert!(!is_closed(other));
+        }
+        assert!(is_unknown(br#"{"error":"not_found"}"#));
+        for other in [&b"<html>"[..], b"", b"{}", br#"{"error":"gone"}"#] {
+            assert!(!is_unknown(other));
         }
         let refuses = |code: &str, more: serde_json::Value| {
             let mut first = json!({"code": code});

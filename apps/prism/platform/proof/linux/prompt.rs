@@ -24,7 +24,7 @@ use prism_host::system::{Act, GUARD_MS, Place, Surface, Waits};
 use prism_host::testkit::{FakeLockWatch, confirm_signing, face_of};
 use zeroize::Zeroizing;
 
-use crate::person::{Computer, PASSWORD, Window, attempt, sh, step, until};
+use crate::person::{Computer, PASSWORD, Window, sh, step, until};
 
 /// Lets everybody do what the app has polkit ask for, and asks nobody.
 fn lets_all() -> String {
@@ -39,7 +39,7 @@ pub fn proof(computer: &Computer) {
     let app = computer.starts();
     let presence = &*app.platform.presence;
     let holder = &app.platform.holder;
-    let key = holder.create_pending(&attempt()).unwrap();
+    let key = holder.create_pending().unwrap();
     holder.adopt().unwrap();
     let home = Home::parse("https://alice.example").unwrap();
     let record = ConfirmRecord::read(&confirm_signing(&home, "Store", 1), &home).unwrap();

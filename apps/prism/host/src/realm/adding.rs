@@ -57,7 +57,7 @@ use super::{Act, Calls, Enrolled, Homes, Offered, Unenrolled};
 use crate::bridge::FormEnd;
 use crate::by_link::{ByLink, TunnelKey, Unled};
 use crate::channel::{Door, Known};
-use crate::kept::{Client, Kept, KeptHome, Written};
+use crate::kept::{Client, Kept, KeptHome, There};
 use crate::lock::DeviceState;
 use crate::outside::{Millis, Now, Steady, Wall};
 use crate::refusals::refused;
@@ -66,13 +66,14 @@ use crate::signin::ATTEMPT_MS;
 use crate::sync::{Older, State};
 use crate::system::page::{Going, HomeRow, MAX_NAME_CHARS, Note, Notice, Page, Passkey};
 use crate::way::{Astray, To, Way};
+use crate::wire::{Private, Text};
 
 /// A home that is gone to for the page of this number.
 pub(super) struct Adding {
     page: u64,
     at: At,
-    /// What the person gave, which is not written out here.
-    given: Digest,
+    /// What the person gave, which may be theirs alone.
+    given: Text,
     /// What the page says of the last try.
     told: Option<Note>,
     /// Whether it was given with an invitation.
@@ -183,11 +184,14 @@ fn newer_link() -> prima::GateRejection {
 }
 
 impl Homes {
-    /// Changes what the next start finds.
+    /// Changes what the next start finds. Where it comes to let in somebody else by that,
+    /// or nobody, and it can't be kept, they are told, whatever they were told of anything
+    /// before.
     pub(super) fn keeps(&mut self, change: impl FnOnce(&mut Kept), acts: &mut Vec<Act>) {
         let before = self.kept.clone();
         change(&mut self.kept);
         if self.kept != before {
+            self.is_unkept_told &= self.kept.lets_in() == before.lets_in();
             self.writes(acts);
         }
     }
@@ -213,33 +217,36 @@ impl Homes {
         self.unkept.is_none() && write <= self.writes.1
     }
 
-    /// What came of having the last of it kept. Where it could not be written its
-    /// person is told, once and before they leave, and it is tried again.
-    pub fn was_kept(&mut self, came: Written, now: Now) -> Vec<Act> {
-        let is_kept = came == Written::Done;
+    /// What is there after the last of it was to be kept. Where it could not be written
+    /// its person is told, once and before they leave, and it is tried again.
+    pub fn was_kept(&mut self, there: There, now: Now) -> Vec<Act> {
+        let is_kept = self.owes.is_told(there);
         self.unkept = (!is_kept).then(|| now.steady + AGAIN_MS);
         self.writes.1 = self.writes.0.min(self.writes.1 + 1);
-        self.owes.is_told(came);
         let mut acts = Vec::new();
         if is_kept {
             acts.extend(self.says_what_it_has());
         }
-        // What became of a removal is said where they pressed for it.
+        // What became of a removal is said where they pressed for it, and so it is of an
+        // account that waits to be written down.
         let is_said = self.settles(now, &mut acts) || self.is_unkept_told;
+        let is_said = self.is_making_written() || is_said;
+        self.makes_what_is_written(now, &mut acts);
         let is_told = !is_said && !is_kept && !self.is_nothing_lost();
         if !is_kept && !is_told {
             return acts;
         }
         self.is_unkept_told = is_told;
         // One that they have not read yet is true no more, or this one says the same.
-        let is_it = |page: &Page| matches!(page, Page::Notice(Notice::NotKept));
+        let is_it = |page: &Page| matches!(page, Page::Notice(Notice::NotKept { .. }));
         let before = self.surface.page(is_it);
         let unread = before.filter(|page| !self.surface.has_up(*page));
         if let Some(page) = unread {
             self.close_page(page, FormEnd::Done, now, &mut acts);
         }
         if is_told && before == unread {
-            acts.extend(self.says_first(Notice::NotKept, now));
+            let browser = self.is_open_still();
+            acts.extend(self.says_first(Notice::NotKept { browser }, now));
         }
         acts
     }
@@ -266,10 +273,11 @@ impl Homes {
 
     /// Whether this computer knows nobody: it has no account, and no home of
     /// anybody's, which what can't be read does not say. Whoever is here may give a home
-    /// before they say who they are.
+    /// before they say who they are, but while they have an account made.
     pub(super) fn may_come_first(&self) -> bool {
         let has_none = self.sign_in.account().is_none() && !self.kept.has_others();
-        has_none && !self.owes.is_unread() && self.keys.fault().is_none()
+        let is_known = !self.owes.is_unread() && self.keys.fault().is_none();
+        has_none && is_known && self.making.is_none()
     }
 
     /// The page that asks for a home is there in the place of the sign-in's.
@@ -290,8 +298,8 @@ impl Homes {
     }
 
     /// The device has a key to go there by, where nobody is signed in.
-    fn comes_first(&mut self, now: Now) -> Result<(), prima::GateRejection> {
-        let came = self.sign_in.comes_by_a_home(&*self.draw, now.wall);
+    fn comes_first(&mut self) -> Result<(), prima::GateRejection> {
+        let came = self.sign_in.comes_by_a_home();
         self.keys.follow(&self.sign_in);
         came.map_err(|_| {
             not_added(
@@ -396,9 +404,9 @@ impl Homes {
         }
         let account = self.account_id();
         self.offered = None;
-        let given = Digest::of(pasted.trim().as_bytes());
+        let given = Text(pasted.trim().to_owned());
         if let Some(adding) = &mut self.adding
-            && (adding.page, adding.given, adding.over) == (page, given, false)
+            && (adding.page, &adding.given, adding.over) == (page, &given, false)
             && self.keys.is_unlocked()
         {
             // That home is gone to already: it is now, and is brought nothing
@@ -424,7 +432,7 @@ impl Homes {
             None => Way::parse(pasted),
         };
         let way = match way {
-            Ok(way) if self.keys.is_unlocked() => match self.comes_first(now) {
+            Ok(way) if self.keys.is_unlocked() => match self.comes_first() {
                 Ok(()) => Ok(way),
                 Err(why_not) => {
                     let shown = self.surface.finish(page, why_not, now.steady);
@@ -524,7 +532,7 @@ impl Homes {
             return;
         }
         self.offered = Some(Offered {
-            link: link.to_owned(),
+            link: Private::of(link),
             at: now.wall,
         });
         if !self.is_signed_in() && (is_busy || !self.may_come_first()) {
@@ -547,7 +555,7 @@ impl Homes {
     /// one here to which that leads, or to a new one.
     fn goes_to(
         &mut self,
-        (page, given): (u64, Digest),
+        (page, given): (u64, Text),
         sent: Sent,
         admission: Option<Admission>,
         now: Now,
@@ -692,6 +700,11 @@ impl Homes {
         self.keeps(|it| it.put(kept), acts);
     }
 
+    /// What somebody gave who is not signed in, as they say that they are new.
+    pub(super) fn given_first(&self) -> Option<Text> {
+        self.adding.as_ref().map(|it| it.given.clone())
+    }
+
     /// Nothing is being added any more, and a home that was gone to for that, and
     /// has said nothing of this device yet, goes too. It goes first: as long as it
     /// is the one that is added, no page lists it as a home that came of that.
@@ -773,14 +786,17 @@ impl Homes {
             Door::Waits(says) => {
                 let (says, code) = (said(&says), self.code());
                 // What its person's passkey came to is so until they press again.
-                let passkey = match &self.homes[at].note {
-                    Some(Note::Waits { passkey, .. }) => passkey.clone(),
-                    _ => self.passkey_waits_at(at),
+                let (passkey, removed) = match &self.homes[at].note {
+                    Some(Note::Waits {
+                        passkey, removed, ..
+                    }) => (passkey.clone(), *removed),
+                    _ => (self.passkey_waits_at(at), false),
                 };
                 let key = self.key();
                 let note = Note::Waits {
                     says,
                     code,
+                    removed,
                     passkey,
                 };
                 (self.homes[at].note, self.homes[at].silence) = (Some(note.clone()), None);
@@ -977,6 +993,19 @@ impl Homes {
         }
     }
 
+    /// Whether its person had removed this device at `home`, which that says with what
+    /// it has them sign: its row and its page say so from then on.
+    pub(super) fn is_removed_at(&mut self, home: &Home, is: bool) {
+        let note = self.at(home).and_then(|at| self.homes[at].note.as_mut());
+        let adding = self.adding.as_mut().filter(|it| it.is_of(home));
+        let told = adding.and_then(|it| it.told.as_mut());
+        for note in note.into_iter().chain(told) {
+            if let Note::Waits { removed, .. } = note {
+                *removed = is;
+            }
+        }
+    }
+
     /// The homes that are the person's: not one that is gone to for the first
     /// time, which has said nothing of this device yet.
     pub(super) fn listed(&self) -> impl Iterator<Item = (usize, &super::Enrolled)> {
@@ -1068,6 +1097,8 @@ impl Homes {
             passkey: self.sign_in.has_passkeys(),
             confirms: self.lets_in(),
             computer: self.would_add(),
+            elsewhere: self.is_asked_where(),
+            named: self.is_named,
         }
     }
 

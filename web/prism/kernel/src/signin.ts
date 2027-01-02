@@ -39,6 +39,7 @@ const FAILED: Record<Failure, string> = {
   held_up: "Your account didn’t add this computer in time. You did your part. Try again in a while.",
   not_trusted: "Your account’s record couldn’t be verified, so nobody was signed in.",
   account_newer: "Update this app to use this account here.",
+  no_such_account: "This passkey isn’t linked to an account. Use another passkey or your recovery code, or start over with “Get your @name” if you didn’t finish creating it.",
   no_key: "This computer has no keyring for this app to keep your key in, so nobody can sign in here. Use CYFR in your browser.",
   key_locked: "Your computer’s keyring is locked. Unlock it, then try again.",
   lock_unwatched: "This app can’t tell when this computer is locked, so it signs nothing here. Use CYFR in your browser.",

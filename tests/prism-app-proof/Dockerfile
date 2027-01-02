@@ -34,6 +34,7 @@ RUN apt-get update \
     socat \
     sway \
     x11-utils \
+    xclip \
     xdg-utils \
     xss-lock \
   && rm -rf /var/lib/apt/lists/*

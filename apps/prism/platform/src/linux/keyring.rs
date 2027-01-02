@@ -37,7 +37,6 @@ use prism_host::keys::{
 use prism_host::lock::{DeviceState, LockWatch as _};
 use prism_host::outside::SystemDraw;
 use prism_host::prima::b64;
-use prism_host::signin::Attempt;
 use zbus::blocking::connection::Builder;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
@@ -189,9 +188,9 @@ impl Holder for Keyring {
         (found != Err(HolderError::Absent)).then_some(key)
     }
 
-    fn create_pending(&self, _: &Attempt) -> Result<PublicKey, HolderError> {
+    fn create_pending(&self) -> Result<PublicKey, HolderError> {
         let made = visits(|ring| {
-            // What an attempt before this one left goes, and never the
+            // What one before this left goes, and never the
             // device's own.
             ring.sweeps(self.records.read(Which::Own).as_ref())?;
             let seed = Seed::drawn(&SystemDraw);

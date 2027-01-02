@@ -10,12 +10,12 @@ use prism_host::keys::HolderError;
 use prism_host::lock::DeviceState;
 
 use crate::locker::Locker;
-use crate::person::{Computer, attempt, sh, step, until};
+use crate::person::{Computer, sh, step, until};
 
 pub fn proof(computer: &Computer) {
     println!("The device's lock");
     let app = computer.starts();
-    let key = app.platform.holder.create_pending(&attempt()).unwrap();
+    let key = app.platform.holder.create_pending().unwrap();
     app.platform.holder.adopt().unwrap();
     assert_eq!(app.signs_by(&key), Ok(true));
 

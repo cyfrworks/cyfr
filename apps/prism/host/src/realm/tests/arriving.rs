@@ -178,7 +178,7 @@ fn what_came_through_a_browser_waits_for_their_word() {
     let code = shown_code(&app.holder.key().kid());
     let computer = json!({
         "account": {"id": log.account().to_string(), "name": "alice"},
-        "home": CAROL, "name": "carol.example", "origin": CAROL, "code": code,
+        "accounts": "account.example", "home": CAROL, "name": "carol.example", "origin": CAROL, "code": code,
     });
     assert_eq!(app.shown["page"]["computer"], computer);
     assert!(is_nowhere(&app) && !app.homes.is_signed_in());
@@ -342,8 +342,33 @@ fn a_link_that_is_pressed_meanwhile_waits_for_the_first() {
     assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
     assert_eq!(app.shown["page"]["offered"], LINK);
 
-    // Where nobody is away it takes the place of what stood there.
+    // And where the system's window is open for it, or had no passkey and they say where
+    // theirs is.
+    for is_asked_where in [false, true] {
+        let mut app = new(true);
+        app.adds(CAROL);
+        if is_asked_where {
+            let (ask, now) = (app.asked.take().unwrap(), app.now());
+            let acts = app.homes.given(&ask.challenge, Err(Ungiven::Nothing), now);
+            app.done(acts);
+        }
+        let before = app.shown["page"].clone();
+        app.comes_back(LINK);
+        assert_eq!(app.shown["page"], before);
+        if is_asked_where {
+            assert_eq!(before["elsewhere"], true);
+            act(&mut app, "phone");
+        }
+        let log = FakeLog::new(1);
+        app.gives(&log);
+        app.reads_log(&log);
+        assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+        assert_eq!(app.shown["page"]["offered"], LINK);
+    }
+
+    // Where they are asked nothing it takes the place of what stood there.
     let mut app = new(true);
+    app.doors.get_mut(CAROL).unwrap().is_mute = true;
     app.adds(CAROL);
     app.comes_back(LINK);
     assert_eq!(app.shown["page"]["offered"], LINK);

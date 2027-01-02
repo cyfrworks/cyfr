@@ -26,6 +26,7 @@ use std::time::Duration;
 use hyper::header::HeaderName;
 use hyper::{Method, StatusCode};
 use prism_host::by_link::TunnelKey;
+use prism_host::making::Question;
 use prism_host::oauth::{CALLBACK_PATH, Handed, Redeem};
 use prism_host::outside::Now;
 use prism_host::prima::device::login::{self, Unnamed};
@@ -309,6 +310,20 @@ impl Network {
             homes: Mutex::default(),
             turns: Mutex::default(),
         }))
+    }
+
+    /// Asks the account service, as an account is made in the app.
+    /// `Homes::answered_by_accounts` is told what came, by that `number`.
+    pub fn asks_accounts(&self, number: u64, question: Question) {
+        let shared = self.0.clone();
+        self.0.runtime.spawn(async move {
+            let came = match &shared.account {
+                Some(service) => service.answers(question).await,
+                None => registry::unasked(&question),
+            };
+            let tells = move |homes: &mut Homes, now| homes.answered_by_accounts(number, came, now);
+            shared.tell(tells).await;
+        });
     }
 
     /// Reads an account's log. `Homes::account_read` is told what came.

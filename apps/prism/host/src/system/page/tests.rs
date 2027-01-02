@@ -55,6 +55,8 @@ fn a_change_of_the_homes() {
         passkey: false,
         confirms: None,
         computer: None,
+        elsewhere: false,
+        named: false,
     };
     let written = serde_json::to_value(&page).unwrap();
     assert_eq!(
@@ -107,6 +109,8 @@ fn a_page_of_somebody_who_is_not_known_here_offers_what_they_can_do() {
         passkey: false,
         confirms: None,
         computer,
+        elsewhere: false,
+        named: false,
     };
     let computer = || {
         Some(Box::new(Computer {
@@ -114,6 +118,7 @@ fn a_page_of_somebody_who_is_not_known_here_offers_what_they_can_do() {
                 id: "per_1".to_owned(),
                 name: Some("alice".to_owned()),
             },
+            accounts: "account.example".into(),
             home: HOME.to_owned(),
             name: "Alice".to_owned(),
             origin: HOME.to_owned(),
@@ -151,20 +156,22 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
     let start = |passkey| SignInPage::Start {
         accounts: "account.example".into(),
         passkey,
+        first: false,
         offered: false,
         left: None,
+        yours: None,
     };
     let failed = |why: &str, passkey| SignInPage::Failed {
         why: why.into(),
         passkey,
         others: false,
+        yours: None,
     };
     let asks = SignInPage::Passkey {
         accounts: "account.example".into(),
     };
     let waiting = SignInPage::Waiting {
         accounts: "account.example".into(),
-        instead: true,
     };
     let back = |held_up| SignInPage::SigningIn {
         accounts: "account.example".into(),

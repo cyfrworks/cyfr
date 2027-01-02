@@ -12,7 +12,7 @@ use prism_host::app::NAME;
 use prism_host::keys::{HolderError, HolderKind};
 use prism_host::lock::DeviceState;
 
-use crate::person::{Computer, PASSWORD, Window, attempt, sh, step, until};
+use crate::person::{Computer, PASSWORD, Window, sh, step, until};
 
 /// A password for a keyring that is to be made, typed twice and sent.
 const FIRST: &str = "l o v e l a c e Tab l o v e l a c e Return";
@@ -31,7 +31,7 @@ pub fn proof(computer: &Computer) {
     assert_eq!(holder.destroy_device(), Err(HolderError::Absent));
 
     step("a pending one is the device's once it is adopted, and signs then");
-    let one = holder.create_pending(&attempt()).unwrap();
+    let one = holder.create_pending().unwrap();
     assert_eq!(holder.key(), None);
     assert_eq!(app.signs_by(&one), Err(HolderError::Absent));
     holder.adopt().unwrap();
@@ -39,7 +39,7 @@ pub fn proof(computer: &Computer) {
     assert_eq!(app.signs_by(&one), Ok(true));
 
     step("another is pending beside it, and goes without it");
-    let other = holder.create_pending(&attempt()).unwrap();
+    let other = holder.create_pending().unwrap();
     assert_ne!(other, one);
     assert_eq!(app.signs_by(&one), Ok(true));
     holder.destroy_pending().unwrap();
@@ -47,8 +47,8 @@ pub fn proof(computer: &Computer) {
     assert_eq!(app.signs_by(&one), Ok(true));
 
     step("one that is made anew takes the place of the last");
-    let last = holder.create_pending(&attempt()).unwrap();
-    let newest = holder.create_pending(&attempt()).unwrap();
+    let last = holder.create_pending().unwrap();
+    let newest = holder.create_pending().unwrap();
     assert_ne!(last, newest);
     assert_eq!(computer.kept(), 2);
     holder.adopt().unwrap();
@@ -84,7 +84,7 @@ pub fn proof(computer: &Computer) {
 
     step("and again when a key is to be made, which waits for nobody");
     computer.is_asked(|| {
-        let made = started.platform.holder.create_pending(&attempt());
+        let made = started.platform.holder.create_pending();
         assert_eq!(made, Err(HolderError::Locked));
     });
     computer.answers(Window::KEYRING, PASSWORD);
@@ -153,16 +153,16 @@ pub fn proof(computer: &Computer) {
     assert_eq!(app.signs_by(&newest), Err(HolderError::Absent));
 
     step("and so is one that its person took from the keyring themselves");
-    holder.create_pending(&attempt()).unwrap();
+    holder.create_pending().unwrap();
     holder.adopt().unwrap();
     sh(&format!("secret-tool clear application {NAME}"));
     assert_eq!(holder.destroy_device(), Err(HolderError::Absent));
     assert!(!computer.has_a_record());
 
     step("one that is let go while the keyring is locked is deleted once that is open");
-    holder.create_pending(&attempt()).unwrap();
+    holder.create_pending().unwrap();
     holder.adopt().unwrap();
-    holder.create_pending(&attempt()).unwrap();
+    holder.create_pending().unwrap();
     let another = format!("secret-tool store --label another application {NAME} key another");
     sh(&format!("printf another | {another}"));
     computer.locks_the_keyring();
@@ -186,7 +186,7 @@ pub fn proof(computer: &Computer) {
     step("where there is no keyring yet, its window makes the first");
     // The next one is started as soon as this one is gone.
     sh("rm ~/.local/share/keyrings/*; systemctl --user stop keyring");
-    let makes = || holder.create_pending(&attempt());
+    let makes = || holder.create_pending();
     until("another keeps none", || makes() == Err(HolderError::Locked));
     computer.answers(Window::KEYRING, "Escape");
     // GNOME's keyring makes nothing of one window in some three hundred, and
