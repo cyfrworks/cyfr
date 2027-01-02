@@ -54,6 +54,11 @@ impl Homes {
         if self.surface.shows(Page::is_asked_over) {
             return;
         }
+        self.asks_no_more(now, acts);
+    }
+
+    /// The system asks for no passkey any more, as though its person had closed that.
+    pub(super) fn asks_no_more(&mut self, now: Now, acts: &mut Vec<Act>) {
         if let Some(asked) = self.asks {
             self.has_unasked(acts);
             acts.extend(self.came_of(&asked, Err(Ungiven::Closed), now));

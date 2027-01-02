@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::realm::leaving::{ANSWERS_MS, READS_MS};
+use crate::system::page::Seen;
 
 impl App {
     /// The person writes `words` in a thread of the home that is shown.
@@ -68,33 +69,66 @@ fn made(acts: &[Act]) -> Option<u64> {
     })
 }
 
-/// The system may say that its person is there while it is told to ask no more.
+/// The system may say that its person is there once the host has taken their
+/// word that they quit, and before the shell has carried out what comes of it.
 #[test]
 fn nothing_is_signed_once_the_program_ends() {
-    let settles = |app: &App| {
-        let sent = app.sent["alice"].iter();
-        sent.filter(|it| it["op"] == "system.settle").count()
-    };
-    for is_signed_before in [false, true] {
-        let mut app = App::live();
-        app.card("alice", &confirmation("alice", 1));
-        app.takes_up();
-        app.verdict("sign");
-        if is_signed_before {
-            app.attends();
+    type Ends = fn(&mut Homes, Now) -> Vec<Act>;
+    // With whether what is not sent holds that back once, and what comes of it.
+    let ends: [(Ends, bool, Option<&str>); 5] = [
+        (Homes::quits, true, Some("quit")),
+        // They close the window of an app that does not go on without it.
+        (
+            |homes, now| homes.closes(false, Seen::Nowhere, now).1,
+            true,
+            Some("quit"),
+        ),
+        (
+            |homes, now| homes.gives_way(true, now),
+            true,
+            Some("give way"),
+        ),
+        (Homes::session_ends, false, Some("quit")),
+        (Homes::signs_no_more, false, None),
+    ];
+    for (ends, is_held_back, comes) in ends {
+        for nth in 0..4 {
+            let (is_unsent, is_signed_before) = (nth / 2 == 1, nth % 2 == 1);
+            let mut app = App::live();
+            if is_unsent {
+                app.writes("half a");
+            }
+            app.card("alice", &confirmation("alice", 1));
+            app.takes_up();
+            app.verdict("sign");
+            app.did();
+            if is_unsent && is_held_back {
+                let now = app.now();
+                let acts = ends(&mut app.homes, now);
+                app.done(acts);
+                assert_eq!(app.comes(), ["say \"unsent\""]);
+                app.pass(READS_MS);
+            }
+            if is_signed_before {
+                app.attends();
+            }
+            let now = app.now();
+            let acts = ends(&mut app.homes, now);
+            if !is_signed_before {
+                app.attends();
+            }
+            app.done(acts);
+            let did = app.did();
+            if comes.is_some() {
+                assert_eq!(did.last().map(String::as_str), comes);
+            }
+            assert_eq!(did.iter().any(|it| it == "end prompt"), !is_signed_before);
+            let settles = app.sent["alice"]
+                .iter()
+                .filter(|it| it["op"] == "system.settle");
+            let signed = settles.filter(|it| it["args"]["signed"].is_string());
+            assert_eq!(signed.count(), usize::from(is_signed_before));
         }
-        app.did();
-        let now = app.now();
-        let acts = app.homes.signs_no_more(now);
-        app.done(acts);
-        if is_signed_before {
-            assert!(app.did().is_empty());
-        } else {
-            assert_eq!(app.did(), ["end prompt", "say \"not_answered\""]);
-            app.attends();
-            assert!(app.did().is_empty());
-        }
-        assert_eq!(settles(&app), usize::from(is_signed_before));
     }
 }
 
@@ -439,7 +473,7 @@ fn it_is_said_beside_a_card_that_is_being_signed() {
     assert_eq!(app.quits(), ["say \"unsent\""]);
     assert_eq!(app.shown["card"]["title"], "Store this credential");
     app.pass(READS_MS);
-    assert_eq!(app.quits(), ["quit"]);
+    assert_eq!(app.quits(), ["end prompt", "say \"not_answered\"", "quit"]);
 }
 
 /// Whoever closes the page's own window was told, whatever that showed them,

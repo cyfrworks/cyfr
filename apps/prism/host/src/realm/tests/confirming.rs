@@ -1082,6 +1082,34 @@ fn a_notice_waits_behind_what_the_system_asks_for() {
     }
 }
 
+/// The system's window goes as the program ends, and what is given there by then lets
+/// this device in nowhere.
+#[test]
+fn no_passkey_is_asked_for_once_the_program_ends() {
+    for ends in [Homes::quits, Homes::session_ends, Homes::signs_no_more] {
+        let mut app = App::is_asked_for_carol();
+        let now = app.now();
+        let acts = ends(&mut app.homes, now);
+        app.is_signed_by(&FakeLog::new(1));
+        app.done(acts);
+        assert!(!app.asks() && app.homes.asks.is_none());
+        assert!(!app.keeps().contains(&("carol.example".to_owned(), true)));
+
+        // Nor one that could not be asked yet.
+        let mut app = App::waits_with_passkeys();
+        app.carol().is_mute = true;
+        app.presses_confirm();
+        app.homes.stands = DeviceState::Locked;
+        app.has_them_sign("carol", 1);
+        let now = app.now();
+        let acts = ends(&mut app.homes, now);
+        app.homes.stands = DeviceState::Unlocked;
+        app.done(acts);
+        app.lists();
+        assert!(app.homes.unasked.is_none() && !app.asks());
+    }
+}
+
 /// What its person does themselves goes before it. The system's window ends then,
 /// and the page that they find afterwards says of nothing that it is asked for.
 #[test]
