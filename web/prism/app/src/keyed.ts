@@ -7,7 +7,7 @@
 
 import type { Brain } from "./gen/crew.ts";
 import type { Offered } from "./gen/share.ts";
-import { SERVICES, type Service } from "../../shared/src/services.ts";
+import { SERVICES, type Service } from "./known.ts";
 import { Refused } from "./kernel.ts";
 import type { Ground } from "./parts.ts";
 import { SOUL } from "./settings/aqua.ts";

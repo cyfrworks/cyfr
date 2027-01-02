@@ -10,8 +10,7 @@
 import { el } from "../dom.ts";
 import type { Brain } from "../gen/crew.ts";
 import type { Program } from "../gen/program.ts";
-import { calledOf } from "../known.ts";
-import { type Service, SERVICES } from "../../../shared/src/services.ts";
+import { type Service, SERVICES, calledOf } from "../known.ts";
 import type { Control, Ground } from "../parts.ts";
 import type { Models } from "../standing.ts";
 import { reagentAt } from "../starting.ts";

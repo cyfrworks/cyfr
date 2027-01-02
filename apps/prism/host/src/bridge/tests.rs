@@ -141,19 +141,6 @@ fn each_message_is_taken() {
         msg["arg"] = arg;
         msg
     };
-    // A secret's page is for a credential by its ID, or for a key of a service by the one name that is known of it.
-    let entry = "ent_01a09fee-045b-770b-b745-a62792bb8798";
-    for (arg, of) in [
-        (entry, Of::Entry(EntryId::parse(entry).unwrap())),
-        ("openai", Of::Service(Service::Openai)),
-        ("openrouter", Of::Service(Service::Openrouter)),
-    ] {
-        assert_eq!(
-            act(with("secret_form", arg.into())),
-            HostAct::Form(Form::Secret, Some(of))
-        );
-        assert_eq!(serde_json::to_value(of).unwrap()[if arg == entry { "entry" } else { "service" }], arg);
-    }
     let link = "https://example.com/a";
     assert_eq!(
         act(with("open_link", link.into())),
@@ -224,9 +211,6 @@ fn what_is_no_message_is_malformed() {
         host(1, "copy"),
         act("homes", "x".into()),
         act("secret_form", Json::Null),
-        act("secret_form", "anthropic".into()),
-        act("secret_form", "OpenAI".into()),
-        act("secret_form", "api.openai.com".into()),
         act("open_link", "javascript:alert(1)".into()),
         act("open_link", "http://example.com".into()),
         act("open_link", "https://a:b@example.com".into()),

@@ -8,7 +8,6 @@
 // message is refused for what is wrong with it, and does nothing.
 
 import { utf8 } from "../bytes.ts";
-import { serviceOf } from "../../../shared/src/services.ts";
 import { type Rejection, refused, uuidv7 } from "./rejection.ts";
 
 /** The most there is of each: of a message, in bytes of its JSON, and of what one holds. */
@@ -118,7 +117,7 @@ const only = (held: Held, ...names: string[]) => Object.keys(held).every((name) 
 const is = (kind: RegExp) => (value: unknown): value is string => typeof value === "string" && kind.test(value);
 
 const isThread = is(new RegExp(`^(?:thr|sth)_${uuidv7}$`));
-export const isEntry = is(new RegExp(`^ent_${uuidv7}$`));
+const isEntry = is(new RegExp(`^ent_${uuidv7}$`));
 const isMessage = is(new RegExp(`^msg_${uuidv7}$`));
 const isBlob = is(/^sha256:[0-9a-f]{64}$/);
 /** A call's key as the home takes one: visible ASCII with no space, no longer than a key is. */
@@ -213,11 +212,11 @@ function isToHost(m: Held): boolean {
   }
 }
 
-/** Whether `arg` is what `act` takes: nothing, for one of the host's own pages, but for the credential a secret is typed for, or the service a key is, by the name the host knows it by. */
+/** Whether `arg` is what `act` takes: nothing, for one of the host's own pages, but for the credential a secret is typed for. */
 function isAct(act: unknown, arg: unknown): boolean {
   switch (act) {
     case "secret_form":
-      return arg === undefined || isEntry(arg) || serviceOf(arg) !== undefined;
+      return arg === undefined || isEntry(arg);
     case "pair_form":
     case "share_form":
     case "security":

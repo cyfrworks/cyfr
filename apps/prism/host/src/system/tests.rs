@@ -1974,7 +1974,7 @@ fn security() -> Page {
     Page::Form(Box::new(form::Shown {
         form: Form::Security,
         accounts: "account.example".into(),
-        of: None,
+        entry: None,
         done: None,
     }))
 }

@@ -6,8 +6,7 @@
 // the window they left. An install goes on though the page is loaded anew, the
 // program's own sign-in has the keyboard, and then one press adds the first of
 // their crew, who is their Aqua by that. Another is added, and the role goes
-// to them and back in one press each. One who adds a key is asked for it alone,
-// and is then at what is left to do. One whose sign-in ran out is signed in
+// to them and back in one press each. One whose sign-in ran out is signed in
 // to again from Today, with nothing to open on the way, and a turn that fails
 // for its program has the page of the programs say what the thread said.
 //
@@ -21,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { click, proof, says, until } from "./browser.mjs";
 import { ENGINE, engine } from "./engines.mjs";
-import { APP, CARD, FORM, person, say, send, shut } from "./person.mjs";
+import { APP, CARD, FORM, person, say } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 const pictures = process.argv[2];
@@ -361,72 +360,6 @@ await proof(async (keep) => {
     }
     step("with a program ready and nobody as the Aqua, Today says what is left to do, and leads to the second step with its form in view and the keyboard in it");
   }
-
-  // ── a key from its row: the form knows the service, and the first step folds ──
-  for (const [width, height] of [[1280, 900], [900, 800], [390, 844]]) {
-    const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), bare: true, unused: true }));
-    const someone = person(page, KERNEL);
-    await page.resize(1280, 900);
-    await page.goto(`${home.origin}/login`);
-    await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
-    await page.call(KERNEL, click, "button", "Sign in");
-    await someone.sign();
-    await page.waitFor(APP, "the walkthrough", () => [...document.querySelectorAll(".walkthrough-box button")].some((one) => one.textContent === "Skip"));
-    await page.call(APP, () => [...document.querySelectorAll(".walkthrough-box button")].find((one) => one.textContent === "Skip").click());
-    await page.resize(width, height);
-    await page.waitFor(APP, "today's thread", () => [...document.querySelectorAll(".first button")].some((one) => one.textContent === "Set up your Aqua" && one.checkVisibility()));
-    await press(".first button", "Set up your Aqua");
-    await page.waitFor(APP, "the first step with all there is to connect", () => document.getElementById("aqua-connect")?.dataset.stands === "now" && document.querySelector("#aqua-connect .connects")?.checkVisibility() && [...document.querySelectorAll("#aqua-connect button")].some((one) => one.getAttribute("aria-label") === "Add a key for OpenAI"));
-    if (pictures) await writeFile(join(pictures, `key-1-before-${width}.png`), await page.screenshot());
-    await page.call(APP, () => [...document.querySelectorAll("#aqua-connect button")].find((one) => one.getAttribute("aria-label") === "Add a key for OpenAI").click());
-    // The kernel's form says what it knows of the service by itself, and the keyboard is where the key is pasted.
-    await page.waitFor(KERNEL, "the form for a key", says, FORM, "Add a credential");
-    await page.waitFor(KERNEL, "the keyboard in the secret", () => document.activeElement?.getAttribute("type") === "password");
-    assert.deepEqual(await page.call(KERNEL, () => {
-      const [name, , hosts] = document.querySelectorAll("dialog.form input");
-      return [name.value, document.querySelector("dialog.form select").value, hosts.value, hosts.closest("label").querySelector("span").textContent, document.querySelector("dialog.form").scrollWidth <= innerWidth];
-    }), ["OpenAI", "api_key", "api.openai.com", "Hosts it may be sent to", true], `${width} by ${height}`);
-    if (pictures) await writeFile(join(pictures, `key-2-form-${width}.png`), await page.screenshot());
-    await page.call(KERNEL, () => {
-      const typed = document.querySelector("dialog.form input[type=password]");
-      typed.value = "sk-proof-0123456789";
-      typed.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await page.call(KERNEL, send);
-    await page.waitFor(KERNEL, "the card for it", says, CARD, "Store this credential");
-    assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("dialog.system dt")].slice(0, 3).map((one) => [one.textContent, one.nextElementSibling.textContent])), [["Name", "OpenAI"], ["Kind", "API key"], ["CYFR sends it only to", "api.openai.com"]]);
-    await page.call(KERNEL, () => {
-      const made = document.querySelector("dialog.system");
-      made.scrollTop = made.scrollHeight;
-    });
-    await page.waitFor(KERNEL, "the card read to its end", () => !document.querySelector("dialog.system").hasAttribute("data-unread"));
-    await someone.pressOnceFree("dialog.system button", "Sign");
-    // What is signed for is what the form showed.
-    await someone.sign();
-    await page.waitFor(KERNEL, "the stored notice", says, FORM, "Stored");
-    await page.call(KERNEL, shut);
-    // Back on the page, the first step is its ticked line, and the second stands in view with the keyboard in its name.
-    await page.waitFor(APP, "the first step folded", () => document.getElementById("aqua-connect")?.dataset.stands === "done" && document.querySelector("#aqua-connect .connects")?.checkVisibility() === false);
-    await page.waitFor(APP, "the keyboard in the second step's form", () => document.activeElement?.closest("#aqua-crew") && document.activeElement.closest("label")?.querySelector("span")?.textContent === "Name");
-    const stands = () => {
-      const inView = (one) => {
-        const { left, right, top, bottom } = one.getBoundingClientRect();
-        const at = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
-        return top >= 0 && bottom <= innerHeight && (at === one || one.contains(at));
-      };
-      const [first, second] = [document.getElementById("aqua-connect"), document.getElementById("aqua-crew")];
-      const opens = first.querySelector("button[aria-expanded]");
-      return [first.querySelector(".step-mark").textContent, inView(first.querySelector("h2")), opens.textContent, opens.getAttribute("aria-expanded"), document.activeElement.value, second.dataset.stands, inView(second.querySelector("h2")), inView(document.activeElement), inView(second.querySelector("button.send")), document.documentElement.scrollWidth <= innerWidth];
-    };
-    assert.deepEqual(await page.call(APP, stands), ["✓", true, "Show", "false", "OpenAI", "now", true, true, true, true], `${width} by ${height}`);
-    if (pictures) await writeFile(join(pictures, `key-3-after-${width}.png`), await page.screenshot());
-    // A press shows what there is to connect again, with the key that was added, and another folds it.
-    await page.call(APP, () => document.querySelector("#aqua-connect button[aria-expanded]").click());
-    assert.deepEqual(await page.call(APP, () => [document.querySelector("#aqua-connect .connects").checkVisibility(), document.querySelector("#aqua-connect button[aria-expanded]").textContent, [...document.querySelectorAll("#aqua-keys .row")].map((row) => [row.querySelector("strong").textContent, row.querySelector(".pill")?.textContent ?? ""])]), [true, "Hide", [["OpenAI key", "Key added"], ["OpenRouter key", ""]]], `${width} by ${height}`);
-    await page.call(APP, () => document.querySelector("#aqua-connect button[aria-expanded]").click());
-    assert.equal(await page.call(APP, () => document.querySelector("#aqua-connect .connects").checkVisibility()), false);
-  }
-  step("a key added from its row is asked for in a form that names the service and where its key goes, and then the first step is its ticked line, with the second in view and the keyboard in its name, on a wide window, a narrow one and a phone");
 
   // ── the role goes elsewhere: in a program's window, and as another window of theirs sees it ──
   {

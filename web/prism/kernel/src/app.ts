@@ -16,7 +16,7 @@ import { showOwn } from "./own.ts";
 import type { Browser } from "./shell.ts";
 import { type Outcome, copied, unreadable } from "./outcome.ts";
 import type { Seq, Sync } from "./sync.ts";
-import { type Fault, type FromHost, LIMITS, type Place, type Saved, type ToApp, type ToHost, count, fault, isEntry, isObject, isWithinAPick, readToHost } from "./wire/port.ts";
+import { type Fault, type FromHost, LIMITS, type Place, type Saved, type ToApp, type ToHost, count, fault, isObject, isWithinAPick, readToHost } from "./wire/port.ts";
 import { type Rejection, refused } from "./wire/rejection.ts";
 
 /** What a bridge stands between. */
@@ -262,7 +262,7 @@ export class Bridge {
       case "security":
         return { ok: await showOwn(forms, () => !this.#busy(), called) };
       case "secret_form":
-        return { ok: await forms.secret(called, message.arg === undefined ? {} : isEntry(message.arg) ? { entry: message.arg } : { service: message.arg }) };
+        return { ok: await forms.secret(called, message.arg) };
       case "homes":
         // A browser's page is of one, and another is at its own address.
         return { ok: await forms.ask("This CYFR", `${calls.origin}. Another of yours is at its own address.`, [], undefined, { called }) };

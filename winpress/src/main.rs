@@ -1,14 +1,18 @@
 // A window with one button and nothing of CYFR's. Another program presses it by UI
 // Automation, as the first that ever asks that page for what it has.
 use std::process::Command;
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use tao::dpi::LogicalSize;
 use tao::event::Event;
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::platform::windows::WindowExtWindows;
 use tao::window::{Window, WindowBuilder};
 use wry::{WebContext, WebView, WebViewBuilder};
+
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 enum Word {
     Make(usize),
@@ -58,7 +62,11 @@ fn main() {
     std::thread::spawn(move || {
         let acts = || {
             let done = Command::new(&hand)
-                .args(["acts", &std::process::id().to_string(), "Allow once"])
+                .args([
+                    "acts",
+                    &WINDOW.load(Ordering::SeqCst).to_string(),
+                    "Allow once",
+                ])
                 .output()
                 .unwrap();
             (
@@ -83,13 +91,28 @@ fn main() {
                 std::thread::sleep(Duration::from_millis(50));
             }
             if way == 1 {
-                let _ = Command::new(&hand)
-                    .args(["reads", &std::process::id().to_string()])
-                    .output();
+                let began = Instant::now();
+                let done = Command::new(&hand)
+                    .args([
+                        "finds",
+                        &WINDOW.load(Ordering::SeqCst).to_string(),
+                        "Allow once",
+                    ])
+                    .output()
+                    .unwrap();
+                let took = began.elapsed().as_millis();
+                if !done.status.success() || took > 3000 {
+                    println!(
+                        "== finds {nth}: {:?} after {took} ms: {}",
+                        done.status.code(),
+                        String::from_utf8_lossy(&done.stderr)
+                    );
+                }
                 std::thread::sleep(Duration::from_millis(1000));
             }
             let (is_found, words) = acts();
             if !is_found {
+                println!("== {nth}, {}: no key at the first look: {words}", WAYS[way]);
                 let _ = asks.send_event(Word::Close);
                 std::thread::sleep(Duration::from_millis(300));
                 while heard.try_recv().is_ok() {}
@@ -128,6 +151,7 @@ fn main() {
                     .with_inner_size(LogicalSize::new(520.0, 420.0))
                     .build(target)
                     .unwrap();
+                WINDOW.store(window.hwnd() as isize, Ordering::SeqCst);
                 // A browser of its own each time, as a card's window has.
                 let at =
                     std::env::temp_dir().join(format!("winpress-{}-{nth}", std::process::id()));

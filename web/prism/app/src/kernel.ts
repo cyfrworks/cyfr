@@ -200,11 +200,6 @@ export class Kernel {
     return open;
   }
 
-  /** Asks the kernel for its form for a key of the service it knows as `service`: it fills in what it knows of that one itself. */
-  keyOf(service: string): Promise<Filled> {
-    return this.#ask({ t: "host", act: "secret_form", arg: service }) as Promise<Filled>;
-  }
-
   /** Asks the kernel for its form for what the credential `entry` holds instead. */
   replace(entry: string): Promise<Filled> {
     return this.#ask({ t: "host", act: "secret_form", arg: entry }) as Promise<Filled>;

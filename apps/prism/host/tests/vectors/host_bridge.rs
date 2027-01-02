@@ -30,7 +30,7 @@ use prism_host::routes::Places;
 use prism_host::saving::{name_of, weighs};
 use prism_host::sync::State;
 use prism_host::system::GUARD_MS;
-use prism_host::system::form::{Form, Of};
+use prism_host::system::form::Form;
 use prism_host::testkit::{
     CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeHome, FakeLockWatch, FakePresence,
     at_the_doors, following, wait_for,
@@ -97,18 +97,14 @@ fn asked(asker: Asker) -> [u64; 2] {
 
 fn act_json(act: &HostAct) -> (&'static str, Option<Json>) {
     match act {
-        HostAct::Form(form, of) => {
+        HostAct::Form(form, entry) => {
             let name = match form {
                 Form::Secret => "secret_form",
                 Form::Pair => "pair_form",
                 Form::Share => "share_form",
                 Form::Security => "security",
             };
-            let arg = of.map(|of| match of {
-                Of::Entry(entry) => entry.to_string().into(),
-                Of::Service(service) => service.name().into(),
-            });
-            (name, arg)
+            (name, entry.map(|it| it.to_string().into()))
         }
         HostAct::Homes => ("homes", None),
         HostAct::Cards => ("cards", None),

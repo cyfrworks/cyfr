@@ -15,7 +15,7 @@ jobs:
         with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
   wall:
     needs: documents
-    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], part: [bare1, bare2, bare3, bare4], exclude: [] } }
+    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], part: [bare1, bare2, bare3, one], exclude: [] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -46,5 +46,12 @@ jobs:
           B=$(jq -r 'select(.target.name? == "wall") | .executable // empty' json | tr '\\' / | tail -1); echo "$B"
           cd apps/prism/shell; HAND=$(HANDONLY=1 "$B" 2>/dev/null | tr '\\' / | grep hand.exe | tail -1); cd ../../..; echo "== $HAND"; P=${{ matrix.part }}
           A="what CYFR asks goes from the front for another program alone, and for no screen reader"
-          case $P in bare*) (cd winpress && cargo build --release 2>&1 | grep -E '^error|Finished' -A12 | sed 's/^/== b: /' | head -40);; esac
-          end=$((SECONDS+840)); while [ $SECONDS -lt $end ]; do timeout 500 winpress/target/release/winpress "$HAND" 80 20 2>err | grep -a '^==' || head -5 err | sed 's/^/== e: /'; done
+          if [ $P = one ]; then
+            export PRISM_WALL_TRY="$A" ALONE=1; B=$(cygpath -u "$B"); cd apps/prism/shell
+            for p in none hangs; do s=$SECONDS; PLANT=$p timeout 120 "$B" >out 2>&1; c=$?; echo "== planted $p: status $c after $((SECONDS-s)) s, hands left: $(tasklist | grep -ci '^hand.exe')"; grep -a -E '^==|panicked' -A2 out | head -12 | sed 's/^/== | /'; done
+            ok=0; bad=0; end=$((SECONDS+780)); while [ $SECONDS -lt $end ]; do if timeout 120 "$B" >out 2>&1; then ok=$((ok+1)); else bad=$((bad+1)); echo "== RED"; tail -20 out | sed 's/^/== | /'; fi; grep -a 'the reading' out >>read; done
+            echo "== the try: $ok green, $bad red, hands left: $(tasklist | grep -ci '^hand.exe')"; grep -o 'after [0-9]*' read | cut -d' ' -f2 | sort -n | sed -n '1p;$p' | sed 's/^/== the reading took, least and most: /'
+            exit 0
+          fi
+          (cd winpress && cargo build --release 2>&1 | grep -E '^error|Finished' -A12 | sed 's/^/== b: /' | head -40)
+          end=$((SECONDS+780)); while [ $SECONDS -lt $end ]; do timeout 500 winpress/target/release/winpress "$HAND" 80 20 2>err | grep -a '^==' || head -5 err | sed 's/^/== e: /'; done

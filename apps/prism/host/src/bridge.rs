@@ -30,7 +30,7 @@ use crate::links::Page;
 use crate::refusals::Fault;
 use crate::sync::frame::Answer;
 use crate::sync::{Call, REFUSED, Reading, SESSION, State};
-use crate::system::form::{Form, Of, Service};
+use crate::system::form::Form;
 use crate::wire::{Fields, Raw, Text, Unfit, text, written};
 
 /// The most bytes of one message as JSON, and how deep it goes.
@@ -140,8 +140,9 @@ impl Whereabouts {
 /// What the application asks of the host itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostAct {
-    /// A form of CYFR's own, and what a secret is entered for.
-    Form(Form, Option<Of>),
+    /// A form of CYFR's own, and the credential a secret is entered for in the
+    /// place of what it holds.
+    Form(Form, Option<EntryId>),
     /// The homes, to show another or to add one.
     Homes,
     /// To ask again the cards that were set aside.
@@ -896,13 +897,9 @@ impl HostAct {
         let unfit = Unfit("arg");
         let form = match act {
             "secret_form" => {
-                // A credential by its ID, or a service by the one name of it that is known here: nothing else says what the page is for.
-                let of = |it: &str| {
-                    let entry = EntryId::parse(it).ok().map(Of::Entry);
-                    entry.or_else(|| Service::named(it).map(Of::Service))
-                };
-                let of = arg.map(|it| it.as_text().and_then(of).ok_or(unfit));
-                return Ok(Self::Form(Form::Secret, of.transpose()?));
+                let entry = arg.map(|it| it.as_text().and_then(|it| EntryId::parse(it).ok()));
+                let entry = entry.map(|it| it.ok_or(unfit)).transpose()?;
+                return Ok(Self::Form(Form::Secret, entry));
             }
             "pair_form" => Some(Form::Pair),
             "share_form" => Some(Form::Share),
