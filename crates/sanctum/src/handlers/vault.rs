@@ -420,7 +420,7 @@ pub(crate) const SERVES: &str = "serves";
 /// What a confirmation calls the digest of what a secret is bound to, and what
 /// its person is told that is.
 pub(crate) const BINDING: &str = "binding";
-pub(crate) const BOUND: &str = "Fingerprint of what this secret is limited to";
+pub(crate) const BOUND: &str = "Fingerprint of what this credential is limited to";
 
 /// A call's arguments as its operation has them.
 pub(crate) fn read<Args: DeserializeOwned>(asked: Arguments<'_>) -> Result<Args, Refusal> {
@@ -466,7 +466,11 @@ pub(crate) fn shown_too(
     let bound = bound.map_err(|why| why.at(Stage::Fresh))?;
     let digest = bound.digest();
     let digest = digest.map_err(|_| crate::cards::unshowable(&Unconfirmable::PreviewMismatch))?;
-    let mut shown = vec![Also::says("read_by", "Who can read it", read_by(&bound))];
+    let mut shown = vec![Also::says(
+        "disclosable",
+        "Who can read it",
+        read_by(&bound),
+    )];
     if bound.kind == CredentialKind::OauthClient {
         let everyone = "Everyone on this CYFR, to connect their accounts at this provider.";
         shown.push(Also::says(SERVES, "Who uses it", everyone));

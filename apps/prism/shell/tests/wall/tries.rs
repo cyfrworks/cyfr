@@ -1694,9 +1694,19 @@ fn goes_for_another_alone(app: &AppHandle) {
         let is_there = prism_platform::is_in_front(window);
         went.set(went.get() + u32::from(!is_there));
     };
+    // A screen reader reads what comes before its person presses. On a page that none has
+    // read, WebView2 loses the first press now and then: it gives the key the focus and
+    // presses nothing, and Windows says that it was pressed.
+    let of = (window.0 as isize).to_string();
+    let finds = Command::new(HAND)
+        .args(["finds", &of, "Allow once"])
+        .spawn();
+    let ended = ends(finds.expect("it was made"), COMES);
+    assert_eq!(ended, Some(0), "a screen reader finds the key");
+    sleep(NEVER / 2);
     for nth in 1..=5 {
         let mut presses = Command::new(HAND)
-            .args(["acts", &id().to_string(), "Allow once"])
+            .args(["acts", &of, "Allow once"])
             .spawn()
             .expect("it was made");
         while presses.try_wait().expect("it is this one's").is_none() {

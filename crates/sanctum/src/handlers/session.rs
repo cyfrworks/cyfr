@@ -59,7 +59,7 @@ const NOWHERE_ELSE: Refusal = Refusal::new(
 const UNSAID: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("answer_unwritable"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 /// The arguments of a call as the device's own protocol reads them.

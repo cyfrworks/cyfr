@@ -6,7 +6,8 @@
 // of it.
 
 import assert from "node:assert/strict";
-import type { Follower, Kernel, PickedFile, Saved } from "../src/kernel.ts";
+import type { Follower, Kernel, PickedFile } from "../src/kernel.ts";
+import type { Class, Saved } from "../../shared/src/port.ts";
 import { Refused } from "../src/kernel.ts";
 import { zone } from "../src/starting.ts";
 import { checkedCall } from "../../test/checked-calls.ts";
@@ -22,7 +23,10 @@ export function given(op: string, args: Json): Json {
   return rest;
 }
 
-export const refusal = (reason: string, message: string, cls = "conflict") => new Refused({ class: cls, reason, message, stage: "handler" });
+export const refusal = (reason: string, message: string, cls: Class = "conflict") => {
+  const said = { reason, message, stage: "handler" } as const;
+  return new Refused(cls === "confirmation_required" ? { ...said, class: cls, card: "card_01a09fee-045b-770b-b745-a62792bb8703" } : { ...said, class: cls });
+};
 
 export class FakeKernel {
   readonly calls: [op: string, args: Json][] = [];

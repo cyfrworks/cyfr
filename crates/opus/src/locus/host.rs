@@ -522,7 +522,7 @@ async fn call(
                     match callback {
                         // What was asked for the runner is let go of, and the
                         // call writes down what is to be known of that.
-                        Callback::AttachedFetch | Callback::ToolCall => drop(answered.await),
+                        Callback::AttachedFetch => drop(answered.await),
                         _ => drop(timeout(LEFT_WITHIN, answered).await),
                     }
                     return Err(Untold);
@@ -604,7 +604,10 @@ async fn frames(
                     Ok(None) => break,
                     // A response that stalls is ended here, and said so.
                     Err(_) => {
-                        last = error("timeout", "The other side took too long.");
+                        last = error(
+                            "timeout",
+                            "The server stopped answering. Check what happened before you try again.",
+                        );
                         break;
                     }
                 };

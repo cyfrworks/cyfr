@@ -322,7 +322,6 @@ services:
       - TS_STATE_DIR=/var/lib/tailscale
       - TS_AUTH_ONCE=true
       - TS_ACCEPT_DNS=false
-      - TS_SOCKS5_SERVER=:1055
       - TS_SOCKET=/var/run/tailscale/tailscaled.sock
       # What Serve forwards: nothing, until `cyfr` has seen that this machine
       # is the one .env names, and then CYFR's socket.

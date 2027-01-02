@@ -87,43 +87,24 @@ The `aqua` → `canvas` edge exists for two things: Aqua implements the `OwnThre
 pub struct Canvas { /* Sanctum, Store, Blobs, Arc<dyn Files>, Arc<dyn OwnThreads>, Presence */ }
 
 impl Canvas {
-    pub fn new(sanctum: Arc<Sanctum>, files: Arc<dyn Files>, threads: Arc<dyn OwnThreads>) -> Self;
-
-    pub async fn read(&self, op: Admitted<ops::CanvasRead>) -> Result<ops::CanvasReadAnswer, Refusal>;
-    pub async fn apply(&self, op: Admitted<ops::CanvasApply>) -> Result<ops::CanvasApplyAnswer, Refusal>;
-    pub async fn asset(&self, op: Admitted<ops::CanvasAsset>) -> Result<ops::CanvasAssetAnswer, Refusal>;
-    pub async fn act(&self, op: Admitted<ops::CanvasAct>) -> Result<ops::CanvasActAnswer, Refusal>;
-    pub async fn tell(&self, op: Admitted<ops::CanvasTell>) -> Result<ops::CanvasTellAnswer, Refusal>;
-
-    /// A call made again under its key (§4.5). It opens no transaction that writes.
-    pub async fn apply_repeat(&self, op: Repeat<ops::CanvasApply>) -> Result<ops::CanvasApplyAnswer, Refusal>;
-    pub async fn act_repeat(&self, op: Repeat<ops::CanvasAct>) -> Result<ops::CanvasActAnswer, Refusal>;
+    pub fn new(sanctum: Arc<Sanctum>, files: Arc<dyn Files>, threads: Arc<dyn OwnThreads>, quota: Arc<dyn Quota>) -> Self;
 
     /// For `aqua.wake`, in the transaction that passes its record: what was done, once. Its row goes with it.
     pub fn take_told(&self, rows: &AthanorTx, thread: ThreadId, revision: Revision) -> Result<Option<Told>, Refusal>;
 }
-
-/// A batch that passed every rule needing no row. Nothing else reaches a transaction.
-pub struct Checked { /* private */ }
-
-pub enum Writer<'a> {
-    Person(&'a Admitted<ops::CanvasApply>),  // refuses a call that a run or turn made
-    Flow(&'a sanctum::Said),                 // its read_scopes, its caller, and the batch's digest
-}
 ```
+
+`Canvas` implements `CanvasHandlers`, which the generator writes from the family: a method for each operation, and one for a call made again under its key (§4.5), which opens no transaction that writes.
 
 Inside the crate, `scene` is pure: it checks a batch, applies it, inverts it, lays it out, says what it discloses, and resolves a pointing. It has no clock, no I/O, and no SQLite. The committing functions take what `scene` produced and a witness:
 
 ```rust
 /// The one door to a canvas's rows (§4.5). Every handler enters by it, or by its twin over a `ReadTx`.
-fn open<'t, 'x, O: Operation>(call: &Admitted<O>, tx: &'t WriteTx<'x>, thread: ThreadRef) -> Result<Opened<'t, 'x>, Refusal>;
-enum Opened<'t, 'x> { Own(AthanorTx<'t, 'x>, ThreadId), Shared(SharedTx<'t, 'x>) }
+fn open<'t, 'x, O: Operation>(call: &Admitted<O>, tx: &'t WriteTx<'x>, threads: &dyn OwnThreads, thread: ThreadRef) -> Result<Opened<'t, 'x>, Refusal>;
 
-/// The same door for a repeat. What it gives is where the kept answer is: the caller's own athanor.
-fn reopen<'t, 'x, O: Operation>(call: &Repeat<O>, tx: &'t ReadTx<'x>, thread: ThreadRef) -> Result<AthanorRead<'t, 'x>, Refusal>;
-
-fn commit_own(tx: &AthanorTx, thread: ThreadId, by: Writer<'_>, batch: &Checked) -> Result<Wrote, Refusal>;
-fn commit_shared<'x>(tx: &SharedTx<'_, 'x>, pass: Passage<'x>, batch: &Checked) -> Result<Wrote, Refusal>;
+/// What was drawn, and the revision it is at once it is written.
+fn commit_own(tx: &AthanorTx, thread: ThreadId, drawn: Drawn) -> Result<Revision, Refusal>;
+fn commit_shared<'x>(tx: &SharedTx<'_, 'x>, pass: Passage<'x>, drawn: Drawn) -> Result<Revision, Refusal>;
 enum Passage<'x> { Hand(ByHand), Cleared(sanctum::Cleared<'x>) }   // no third way into a shared canvas
 ```
 
@@ -215,7 +196,7 @@ Both take `{thread}`, on the `external` plane, with `caller: person` and `scope:
 
 | Port | Direction | Purpose |
 |---|---|---|
-| `canvas::OwnThreads` | Canvas declares, `aqua::ports::Threads` implements | What kind of own thread this is, and whether it is archived |
+| `canvas::OwnThreads` | Canvas declares, `aqua::ports::Threads` implements | Whether this is a thread of this person's own, and whether it is archived |
 | `arca::Consumer` with its `ConsumerSpec` | Canvas implements | `canvas.purge` and its cursor |
 
 ```rust
@@ -223,7 +204,7 @@ Both take `{thread}`, on the `external` plane, with `caller: person` and `scope:
 pub trait OwnThreads: Send + Sync {
     fn thread(&self, rows: &AthanorRead<'_, '_>, thread: ThreadId) -> Result<Option<OwnThread>, Refusal>;
 }
-pub struct OwnThread { pub kind: OwnThreadKind, pub archived: bool }
+pub struct OwnThread { pub archived: bool }
 ```
 
 **Canvas declares two stateless ports: `canvas::OwnThreads` and `canvas::Files`.** Compendium declares none: it draws no thread. `cyfrd` passes `aqua::ports::Threads` and an adapter over `opus::Files::at` to `Canvas::new`, where a missing port fails compilation. Both ports read through the `AthanorRead` of the caller's own transaction, which Arca opens for a read and a write alike (`Tx::read_athanor`), so a thread archived a moment ago refuses the write that is committing, and Canvas never takes a Cargo dependency on `opus`. An archived own thread's canvas can be read and takes no write. A shared thread needs no `OwnThreads` check: its `SeatCheck` already proves it is open.
@@ -244,7 +225,7 @@ Canvas registers its tables with `arca::domain!` under the `canvas_` prefix, `af
 
 | Table | Scope | Holds |
 |---|---|---|
-| `canvas_scenes` | `Either` | `thread_id` → revision, and running totals of every bound in §4.4 |
+| `canvas_scenes` | `Either` | `thread_id` → revision |
 | `canvas_nodes` | `Either` | `(thread_id, node)`: kind, container, order, properties as canonical JSON, the revision and writer of each property, the `made` of each keyed entry, the revision up to which what was taken out is remembered no more (§4.4), `geometry`, laid-out rectangle, `made`, `changed` and its writer, `source_scopes` |
 | `canvas_gone` | `Either` | `(thread_id, node, made)`: the revision that removed it last and, where that was an undo, the one it went by (§4.7). `made` is 0 where it is not known which of its ID it was: it is the one that this revision removed. Kept while that revision is among the newest 1,000, as what undoes one is, and at most the newest 20,000. Read only of the nodes a batch names, an undo is about, or a follower missed |
 | `canvas_log` | `Either` | `(thread_id, revision)`: writer, time, and the IDs touched. The newest 500, always |
@@ -543,7 +524,7 @@ A shared canvas has no owner. Every seated person draws on it, and each person's
 
 This binds only what widens. A batch that everyone seated could have been told already, or that a standing `aloud` answer covers, raises no card and has the bounds of §4.4 alone.
 
-**One decision covers one thing.** The batch's digest is over the thread, `base`, every operation, each brought file's hash, size, media, and facts, and the disclosure itself. The question a card asks is that digest, the caller, the sources, and the audience as it stood. If any of them is another, a yes is no answer to it: a changed batch, a changed file, another member seated meanwhile, or another turn asks again. A file that changed since is caught twice, by its hash in the digest and by its revision in the commit.
+**One decision covers one thing.** The batch's digest is over the thread, `base`, every operation, each brought file's hash, size, media, and facts, and the disclosure itself. The question a card asks is that digest, the caller, the sources, and the audience as it stood. A yes is no answer to another question: a changed batch, a source beyond those it showed, a changed file, another member seated meanwhile, or another turn asks again. A file that changed since is caught twice, by its hash in the digest and by its revision in the commit.
 
 **Every value remembers where it came from.** The rule is one union, and it only grows:
 

@@ -134,7 +134,7 @@ await proof(async (keep) => {
   await press(".window button", "Install");
   await page.waitFor(KERNEL, "the card", says, CARD, "Add this program");
   const card = await page.call(KERNEL, () => document.querySelector("dialog.system").textContent);
-  for (const fact of ["claude-code", "cyfr-claude-code claude", "Every public host", "Kept, up to 5120 megabytes"]) assert.ok(card.includes(fact), fact);
+  for (const fact of ["claude-code", "cyfr-claude-code claude", "Every public host", "Kept, up to 5,120 megabytes"]) assert.ok(card.includes(fact), fact);
   await page.call(KERNEL, () => {
     const made = document.querySelector("dialog.system");
     made.scrollTop = made.scrollHeight;
@@ -415,7 +415,8 @@ await proof(async (keep) => {
     });
     await page.waitFor(KERNEL, "the card read to its end", () => !document.querySelector("dialog.system").hasAttribute("data-unread"));
     await someone.pressOnceFree("dialog.system button", "Sign");
-    // What is signed for is what the form showed.
+    // What is signed for is what the form showed. At one of the widths the home is a slow one from here on: its application speaks while the kernel still says that the change is being made, and has the keyboard once that is gone all the same.
+    if (width === 900) home.late = 600;
     await someone.sign();
     // That it is stored has no page of its own: what was signed for is done, and nothing of the kernel's stands there.
     await rests(page, KERNEL);

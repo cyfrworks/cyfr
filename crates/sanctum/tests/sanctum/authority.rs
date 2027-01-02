@@ -181,6 +181,7 @@ fn declared(name: &'static str, effect: Effect, scope: ScopeClass) -> OpDecl {
         fresh: None,
         replay: Replay::Safe,
         reduces_authority: Reduces::No,
+        gives_room: false,
         recorded: true,
         resource: None,
         labels: &[],
@@ -1063,6 +1064,7 @@ fn a_card_of_nothing_but_control_characters_fits_a_frame() {
         prima::json::Document::parse(&format!(r#"{{"a":"{filled}"}}"#)).unwrap()
     };
     let fact = || Fact {
+        aside: Some(true),
         label: text(80),
         untrusted: true,
         value: text(512),

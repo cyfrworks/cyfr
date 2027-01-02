@@ -473,7 +473,7 @@ func (c *Conn) update(id string, cancel <-chan struct{}) *Event {
 		return c.upkeep(id, "installer", "", exec.Command("/bin/sh", "-c", p.Install), cancel)
 	}
 	if stands == Blocked {
-		return refuse(Blocked, "", " is in its folder and cannot be run. Reset its folder, then install it again.")
+		return refuse(Blocked, "", " is in its folder and cannot be run. "+emptyFirst)
 	}
 	stop, done := Within(c.versionWait(), cancel)
 	defer done()
@@ -511,7 +511,7 @@ func (c *Conn) upkeep(id, what, before string, cmd *exec.Cmd, cancel <-chan stru
 		case Missing:
 			next = "Install it again."
 		case Blocked:
-			next = "Reset its folder, then install it again."
+			next = emptyFirst
 		}
 		return NewEvent("refused").Set("id", id).Set("reason", fmt.Sprintf("%s's %s %s. %s", c.program.Title, what, how, next)).Set("program", program).SetOptional("version", after)
 	}
@@ -542,7 +542,11 @@ func (c *Conn) upkeep(id, what, before string, cmd *exec.Cmd, cancel <-chan stru
 
 // tryAgain is the next step where a program that is there was not updated.
 // Its terminal is no way: it runs the program itself, no shell.
-const tryAgain = "Try Update again. If it fails again, reset its folder, then install it again."
+const tryAgain = "Try Update again. If it fails again, empty its folder, then install it again."
+
+// emptyFirst is the next step where a program is there and cannot be run: its page
+// has the button Empty its folder, which says what goes with it.
+const emptyFirst = "Empty its folder, then install it again."
 
 func (c *Conn) updateWait() time.Duration {
 	if c.UpdateWait > 0 {

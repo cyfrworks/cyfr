@@ -283,7 +283,7 @@ pub(crate) fn pack(bytes: &[u8]) -> Result<Vec<u8>, Refusal> {
     const UNWRITTEN: Refusal = Refusal::new(
         Class::Internal,
         Reason::new("archive_unwritten"),
-        "Something went wrong.",
+        prima::FAULT,
     );
     let mut packed = GzEncoder::new(Vec::new(), Compression::default());
     packed.write_all(bytes).map_err(|_| UNWRITTEN)?;

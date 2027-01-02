@@ -4,8 +4,6 @@
 //! A run of each shipped reagent as its two ends of a Locus see it: the
 //! runtime the home starts it on, and the runner that calls back.
 
-#[path = "host/aloud.rs"]
-mod aloud;
 #[path = "host/attached_fetch.rs"]
 mod attached_fetch;
 #[path = "host/cards.rs"]

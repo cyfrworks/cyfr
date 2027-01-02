@@ -93,6 +93,7 @@ impl Depot {
     }
 
     /// How many bytes were charged and are still to be written.
+    #[cfg(all(test, feature = "testkit"))]
     pub(crate) fn unwritten(&self) -> u64 {
         lock(&self.owed).unwritten
     }
@@ -324,13 +325,14 @@ pub struct BlobRef {
 const UNCHARGED: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("storage_not_charged"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 pub(crate) const OVER_QUOTA: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("storage_quota_reached"),
-    "This person's storage is full. Delete what isn't needed, then try again.",
+    "Your storage here is full. Delete files you don't need, or ask an administrator for more \
+     room. Then try again.",
 );
 
 const NOT_THERE: Refusal = Refusal::new(
@@ -488,7 +490,6 @@ fn stage(
     let object = (scope, blob.digest);
     let put = depot.objects.put(&object, staging.file(), bytes);
     drop(drawn);
-    store.ask_now(false, Engine::unhold)?;
     put.map_err(|_| StoreError::Unavailable)?;
     // Where the home is kept in object storage as well they are there too,
     // before any transaction can publish them.

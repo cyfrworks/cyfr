@@ -17,6 +17,7 @@ use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::json::{self, Integer, Value, object};
 use prima::locus::envelope::AUTH_HEADER;
+use prima::locus::worker::MAX_LIBRARIES;
 use prima::mac::{Key, is_value};
 use prima::{EntryRef, HomeId, b64};
 use tokio::io::{AsyncReadExt, BufReader};
@@ -41,7 +42,6 @@ use crate::{LocusClient, LocusEndpoint};
 
 const CONTENT_TYPE: &str = "application/x-ndjson";
 pub(crate) const MAX_SOURCE_FILES: usize = 512;
-const MAX_LIBRARIES: usize = 2;
 pub(crate) const MAX_LIBRARY_WIT_FILES: usize = 64;
 
 /// The HTTP status a refusal is answered at when the build never began.
@@ -205,7 +205,7 @@ fn order(home: HomeId, body: &[u8]) -> Result<Ordered, Unread> {
     if let Some(named) = named {
         let named = named.as_list().filter(|it| !it.is_empty());
         let named = named.ok_or(Unread::InvalidField)?;
-        if named.len() > MAX_LIBRARIES {
+        if named.len() as u64 > MAX_LIBRARIES {
             return Err(Unread::TooMany);
         }
         for value in named {

@@ -204,8 +204,8 @@ func TestTwoHomesThatNameEverythingAlikeAreNothingToEachOther(t *testing.T) {
 	}
 }
 
-// A home whose file goes has every session of its ended with no grace, one whose
-// grace runs among them, whoever waits of it answered, and nothing taken for it;
+// A home whose file goes has every session of its ended with no grace, which is
+// asked of one that is ending already too, whoever waits of it answered, and nothing taken for it;
 // the other goes on, and is renewed.
 func TestAHomeThatIsKnownNoMoreEndsAlone(t *testing.T) {
 	a, b := twoHomes(t)

@@ -21,10 +21,11 @@ import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
 import { AT_WORK, NOT_CONFIRMED, type Outcome, copied } from "./outcome.ts";
 import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
-import { account } from "../../shared/src/names.ts";
+import { AGAIN_MS, SOON_MS, account } from "../../shared/src/names.ts";
 import { RUNS } from "../../shared/src/runs.ts";
 import { addedBy } from "../../shared/src/setups.ts";
-import { type Fault, type FromHost, type Place, type Refused, isObject, isPlace } from "./wire/port.ts";
+import type { Handed, Whereabouts } from "../../shared/src/port.ts";
+import { type Fault, type FromHost, isObject, isPlace } from "./wire/port.ts";
 
 /** What a door answered, with its status and its headers. */
 type Answered = Posted & { status: number; headers: { get(name: string): string | null } };
@@ -97,9 +98,6 @@ const FOCUS_PX = 6;
 const UNSAID = "This CYFR didn’t say who is signed in.";
 /** What is said beside an account whose name the home has not read at its registry yet. */
 const UNNAMED = ", name not known yet";
-/** How soon who is signed in is asked again while the home has not said it whole, and how often after the last of these. */
-const SOON_MS = [2_000, 10_000, 60_000];
-const AGAIN_MS = 5 * 60_000;
 /** What is said while the application is closed for having taken the keyboard from what the kernel asks. */
 const TAKEN = "The page behind this took the keyboard, so it was closed. It opens again when you’re done here.";
 /** Where the tab keeps which page of the application its person is on, over a visit to the account's pages too. */
@@ -170,10 +168,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /** The application's frame was taken down while its person is asked something, and what it asked for is still open. */
   let taken = false;
   /** Where in the application its person is, as the application last said it: the application that is loaded next opens there. */
-  let place = ((): Place | undefined => {
+  let place = ((): Whereabouts | undefined => {
     try {
       const held: unknown = JSON.parse(browser.store.getItem(PAGE) ?? "null");
-      return isObject(held) && isPlace(held) ? (held as Place) : undefined;
+      return isObject(held) && isPlace(held) ? (held as Whereabouts) : undefined;
     } catch {
       return undefined;
     }
@@ -197,7 +195,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /** Which session this is, from 1. What a session began is not finished in the next, nor after it. */
   let session = 1;
   /** A call of an application's that was signed for and then refused by the home, until that application has heard of it: `to` is the frame that was told, which may be gone before it heard. */
-  let handed: { from: string; refused: Refused; to?: Bridge } | undefined;
+  let handed: { from: string; refused: Handed; to?: Bridge } | undefined;
   /** The account that stands on the kernel's line, and how often the home was asked for it. */
   let stands: string | undefined;
   /** What the line says of them now: nothing before it was written first. */
@@ -581,15 +579,20 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
    * frame may hold no document of its own yet, and a browser that draws a
    * frame in a process of its own does not always pass on to the document
    * that comes what the frame was given before. The page then says that the
-   * frame has the focus, and what is typed goes to nobody.
+   * frame has the focus, and what is typed goes to nobody. Nothing has the
+   * focus either where a dialog of the kernel's that is closed is still named
+   * as having it.
    */
   function gives(): void {
     forms.frees();
-    if (!asking.dialog && shown?.spoke() && (document.activeElement ?? document.body) === document.body) shown.focus();
+    const at = document.activeElement;
+    // A dialog that closed has the keyboard for nobody: one browser names it for a moment more, and gives the keyboard to nothing after that.
+    const isFree = !at || at === document.body || [layer.dialog, forms.dialog].some((dialog) => !dialog.open && dialog.contains(at));
+    if (!asking.dialog && shown?.spoke() && isFree) shown.focus();
   }
 
   /** Holds where its person is, in the tab too: it is where they come back to from the account's pages. */
-  function keep(said: Place): void {
+  function keep(said: Whereabouts): void {
     [place, published] = [said, undefined];
     try {
       browser.store.setItem(PAGE, JSON.stringify(said));

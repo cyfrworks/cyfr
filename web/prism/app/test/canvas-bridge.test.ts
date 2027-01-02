@@ -8,7 +8,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DRAFT_BYTES, type Home, HostBridge, type Transport, portTransport } from "../src/bridge.ts";
+import { HostBridge, type Transport, portTransport } from "../src/bridge.ts";
+import { DRAFT_BYTES, type Home } from "../../shared/src/port.ts";
 import { type Native, native } from "../../shared/src/native.ts";
 import { carried, nativeTransport } from "../src/host/tauri.ts";
 import { Kernel, Refused } from "../src/kernel.ts";

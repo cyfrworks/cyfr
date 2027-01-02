@@ -163,11 +163,7 @@ pub(crate) const UNAVAILABLE: Refusal = Refusal::new(
     Reason::new("locus_unavailable"),
     "Nothing can run right now. Try again in a moment.",
 );
-const NO_ENTROPY: Refusal = Refusal::new(
-    Class::Internal,
-    Reason::new("no_entropy"),
-    "Something went wrong.",
-);
+const NO_ENTROPY: Refusal = Refusal::new(Class::Internal, Reason::new("no_entropy"), prima::FAULT);
 
 /// What a worker service answers a kill of a run that no runner of its boot
 /// holds or held, and the status it answers it at.
