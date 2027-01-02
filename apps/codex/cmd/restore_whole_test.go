@@ -620,12 +620,15 @@ func TestAnArchiveNoRestoreWritesIsRefusedWithoutANameInIt(t *testing.T) {
 		entries []*tar.Header
 		says    string
 	}{
-		"outside":                {[]*tar.Header{file("./a/../../" + secret)}, "holds an entry outside of them"},
-		"from the root":          {[]*tar.Header{file("/" + secret)}, "holds an entry outside of them"},
-		"through a link":         {[]*tar.Header{{Name: "./" + secret, Typeflag: tar.TypeSymlink, Linkname: "/etc"}, file("./" + secret + "/x")}, "holds an entry in what is no folder"},
-		"in a file":              {[]*tar.Header{file("./" + secret), file("./" + secret + "/x")}, "holds an entry in what is no folder"},
-		"a name of no file":      {[]*tar.Header{dir("./a/"), {Name: "./a/" + secret, Typeflag: tar.TypeLink, Linkname: "./a/gone"}}, "holds a second name of a file that is not in it"},
-		"a name of a folder":     {[]*tar.Header{dir("./a/"), {Name: "./" + secret, Typeflag: tar.TypeLink, Linkname: "./a"}}, "holds a second name of a file that is not in it"},
+		"outside":            {[]*tar.Header{file("./a/../../" + secret)}, "holds an entry outside of them"},
+		"from the root":      {[]*tar.Header{file("/" + secret)}, "holds an entry outside of them"},
+		"through a link":     {[]*tar.Header{{Name: "./" + secret, Typeflag: tar.TypeSymlink, Linkname: "/etc"}, file("./" + secret + "/x")}, "holds an entry in what is no folder"},
+		"in a file":          {[]*tar.Header{file("./" + secret), file("./" + secret + "/x")}, "holds an entry in what is no folder"},
+		"a name of no file":  {[]*tar.Header{dir("./a/"), {Name: "./a/" + secret, Typeflag: tar.TypeLink, Linkname: "./a/gone"}}, "holds a second name of a file that is not in it"},
+		"a name of a folder": {[]*tar.Header{dir("./a/"), {Name: "./" + secret, Typeflag: tar.TypeLink, Linkname: "./a"}}, "holds a second name of a file that is not in it"},
+		// tar looks for it at ./f, and not where the name leads.
+		"a name by a way back":   {[]*tar.Header{dir("./a/"), file("./a/f"), {Name: "./a/" + secret, Typeflag: tar.TypeLink, Linkname: "./a/b/../f"}}, "holds a second name of a file that is not in it"},
+		"a name of a long way":   {[]*tar.Header{file("./f"), {Name: "./" + secret, Typeflag: tar.TypeLink, Linkname: strings.Repeat("./", keptNameMax/2) + "./f"}}, "holds a path too long to be written back"},
 		"a device":               {[]*tar.Header{{Name: "./" + secret, Typeflag: tar.TypeChar, Devmajor: 1, Devminor: 3}}, "holds a device, or a kind of entry no restore writes"},
 		"a name longer than any": {[]*tar.Header{file("./" + secret + "/" + strings.Repeat("n/", keptNameMax/2) + "n")}, "holds a path too long to be written back"},
 	} {
