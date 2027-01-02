@@ -18,6 +18,7 @@ use prima::{Class, OpDecl, Operation, PersonId, Reason, Refusal, ScopeId, Seq, S
 
 use crate::called::quoted;
 use crate::cards::{Also, Arguments, Called, Says};
+use crate::deck;
 use crate::devices::{begins, locks, proves};
 use crate::gate::malformed;
 use crate::ops::session::{Device, DeviceState as State, Others, Session, SessionChangesSubject};
@@ -29,7 +30,7 @@ use crate::ops::{
 };
 use crate::people::{SESSIONS, Sessions, end_session, end_sessions_where};
 use crate::projection::{Picture, Telling, projects};
-use crate::rows::{DeviceState, Kept, SessionRow};
+use crate::rows::{DeviceState, Kept, SessionRow, Through};
 use crate::tables::Rows;
 use crate::{Admitted, Event, Grant, Repeat, Sanctum, Source};
 
@@ -242,7 +243,12 @@ impl SessionHandlers for Sanctum {
             let at = (call.session().map(|it| it.id()), &*core.sessions);
             let session = call.args().session;
             let row = there(&core.rows(tx), call.person(), at, session)?;
+            let there = row.through();
             end_session(&core, tx, row)?;
+            // What was allowed once there and nobody did yet is asked about again. Whoever
+            // signs out there themselves leaves it as it is.
+            let (rows, athanor) = (core.rows_mut(tx), call.found().athanor);
+            deck::lapse_at(&rows, athanor, there)?;
             Ok(SessionRevokeAnswer::Revoked { session })
         }))
     }
@@ -274,6 +280,13 @@ impl SessionHandlers for Sanctum {
             // Also one whose time has come, so that no clock opens it again.
             let here = call.session().map(|it| it.id());
             end_sessions_where(&core, tx, call.person(), |row| Some(row.id) != here)?;
+            let (rows, found) = (core.rows_mut(tx), call.found());
+            // Nobody is signed out of a chat by it.
+            deck::lapse_where(&rows, found.athanor, |card| {
+                let at = card.allowed_once_at();
+                let at = at.filter(|at| !matches!(at, Through::Chat(_)));
+                Ok(at.is_some() && at != found.through)
+            })?;
             Ok(SessionRevokeOthersAnswer::RevokedOthers {})
         }))
     }

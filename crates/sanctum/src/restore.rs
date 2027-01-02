@@ -83,7 +83,7 @@ fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
         for card in rows.cards_waiting(athanor.id)? {
             deck::withdrawn(rows, card, tx.now().0)?;
         }
-        deck::lapse_all(rows, athanor.id)?;
+        deck::lapse_where(rows, athanor.id, |_| Ok(true))?;
         let mut groups = suspended(rows, person, &athanor)?;
         // Whoever left after the snapshot was taken is let in again, and
         // nobody but an administrator can see to that.

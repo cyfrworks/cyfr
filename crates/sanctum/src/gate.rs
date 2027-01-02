@@ -641,6 +641,14 @@ pub(crate) struct Found {
     pub(crate) standing: StandingRev,
 }
 
+impl Found {
+    /// Where the person who answers a card by this call is: in the chat it came by, or
+    /// where they call from themselves.
+    pub(crate) fn answers_at(&self) -> Option<Through> {
+        self.via.map(Through::Chat).or(self.through)
+    }
+}
+
 /// A decision's own row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct RecordId(pub(crate) u64);
