@@ -140,8 +140,8 @@ impl Core {
     /// and before anybody is let in, whoever changed it and whatever came between.
     /// Nobody waits to hear of it yet.
     ///
-    /// Those whose time is over end too: by a clock that is put back they would go
-    /// on. A device stays let in, and opens its next session where it comes to.
+    /// Those whose time is over end too, at whichever address: by a clock that is put
+    /// back they would go on. A device stays let in, and opens its next session where it comes to.
     pub(crate) async fn leaves_addresses(
         self: &Arc<Self>,
         home_key: HomeKey,
@@ -156,6 +156,7 @@ impl Core {
                     rows.end_sessions_at(&at)?;
                 }
             }
+            rows.end_sessions_over(tx.now().0)?;
             Ok::<_, Refusal>(())
         });
         left.await

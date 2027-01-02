@@ -2411,7 +2411,7 @@ test("what one person said of the computer counts for nobody after them: it goes
   const next = async (store: FakeStore, at: { page?: string; fragment?: string } = {}) => {
     const kernel = await document_({ store, ...at });
     if (!at.page) nobody(kernel);
-    const checked = Boolean(box(kernel).checked);
+    const checked = Boolean(box(kernel)?.checked);
     kernel.signIn.click();
     await settle();
     kernel.end();
@@ -2428,13 +2428,14 @@ test("what one person said of the computer counts for nobody after them: it goes
   assert.deepEqual([Boolean(box(leaves).checked), out.getItem("cyfr.borrowed")], [false, null]);
   leaves.end();
   assert.deepEqual(await next(out), [false, {}]);
-  // Somebody else's invitation, in the tab where the first went away.
-  const left = new FakeStore();
-  await says(left);
-  assert.deepEqual(await next(left), [true, { borrowed: true }]);
-  const invite = links.find(({ page }) => page === "/invite") as (typeof links)[number];
-  assert.deepEqual(await next(left, { page: invite.page, fragment: invite.word }), [false, {}]);
-  assert.deepEqual(await next(left), [false, {}]);
+  // Somebody else's invitation, or a setup link, in the tab where the first went away.
+  for (const { page, word } of links) {
+    const left = new FakeStore();
+    await says(left);
+    assert.deepEqual(await next(left), [true, { borrowed: true }]);
+    assert.deepEqual(await next(left, { page, fragment: word }), [false, {}], page);
+    assert.deepEqual(await next(left), [false, {}], page);
+  }
   // It is of the very session that it was said for, and of no other that the tab has after it.
   const other = new FakeStore();
   other.setItem("cyfr.borrowed", "ses_of_before");

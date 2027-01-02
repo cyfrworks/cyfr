@@ -441,12 +441,12 @@ Arca maintains a preallocated reserve file on each filesystem root so authority 
 | State | Entry condition | Gate admits |
 |---|---|---|
 | `Ok` | Every root has at least `mark_bytes` free and the reserve file is intact | All operations |
-| `Depleted` | Any root drops below `mark_bytes`, a statfs reading fails, or the reserve file is missing | Reads and operations that only reduce authority |
+| `Depleted` | Any root drops below `mark_bytes`, a statfs reading fails, or the reserve file is missing | Reads, operations that only reduce authority, and the session of a device that is let in |
 
 - **Trip before release.** The depletion latch flips to `Depleted` before the reserve file is deleted so the reclaimed disk space is available strictly for revocation commits and their WAL growth.
 - **Hysteresis against flapping.** Returning to `Ok` requires `mark_bytes` **plus** the reserve size so reclaimed space never falsely looks like healthy headroom.
 - **In-memory latch.** The latch is computed at startup and refreshed every 5 s in memory. `storage_reserve` stores thresholds and staged byte promises, never the latch itself, because the exact moment the latch flips is when database writes may begin failing.
-- **Exempt operations.** Lease renewals and whatever is written in the `Control` lane (revocations, shutdown writes, and declared restore transitions, which only reduce authority, and what an operator does about a parked record, §4.4) bypass the depletion latch. `Normal` and `Audit` do not. Each transaction asks as it begins and again before it commits, so what waited while the disk filled up is not written.
+- **Exempt operations.** Lease renewals and whatever is written in the `Control` lane (revocations, shutdown writes, and declared restore transitions, which only reduce authority, what an operator does about a parked record, §4.4, and the coming in of whoever the home knows, at a browser and by a device, who may take away what fills it) bypass the depletion latch. `Normal` and `Audit` do not. Each transaction asks as it begins and again before it commits, so what waited while the disk filled up is not written.
 - **Card settlement rules.** `system.settle` is judged by verdict and card: *deny* and *cancel* are always admitted, *allow* is rejected while depleted, and a confirmation signature is admitted only if the underlying operation itself has `reduces_authority: true`.
 - **No false revocations.** If a revocation still fails to commit despite the reserve, CYFR returns an error; it never reports a right as revoked unless the revocation committed durably.
 

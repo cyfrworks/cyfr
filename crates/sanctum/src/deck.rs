@@ -850,6 +850,24 @@ pub(crate) fn lapse_all(rows: &RowsMut<'_, '_>, athanor: AthanorId) -> Kept<()> 
     Ok(())
 }
 
+/// The same of what a passkey signed for that `is_gone` from its person's account. What a
+/// device signed goes as the device does.
+pub(crate) fn lapse_signed_by(
+    rows: &RowsMut<'_, '_>,
+    athanor: AthanorId,
+    is_gone: impl Fn(&Digest) -> bool,
+) -> Kept<()> {
+    for mut row in rows.cards_allowed(athanor)? {
+        if let Some(signer) = row.signed_by
+            && rows.device(&signer)?.is_none()
+            && is_gone(&signer)
+        {
+            lapse(rows, &mut row)?;
+        }
+    }
+    Ok(())
+}
+
 /// What a card of a line that a run asked names its asker by.
 const RUN: &str = "run:";
 /// The same of a line that a turn asked.
