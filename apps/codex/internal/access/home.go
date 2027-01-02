@@ -797,14 +797,16 @@ var saysWhy = []struct {
 
 // EndedSaying is the service that ended since this engine's last start began, and
 // why by its own log: the reason of a start that failed, which sees no more of it
-// than a container that does not run. Docker may have started it again since. Both
-// are "" where none ended, or none said why. No line of a service that runs on is
-// a reason, however it reads.
+// than a container that does not run. Docker may have started it again since, and
+// then no longer says how it ended: one that is known to have failed is the reason
+// before it, and one that ended well never is. Both are "" where none ended so, or
+// none said why. No line of a service that runs on is a reason, however it reads.
 func (e *Engine) EndedSaying(ctx context.Context) (service, why string) {
 	cs, err := e.observe(ctx)
 	if err != nil {
 		return "", ""
 	}
+	var likely struct{ service, why string }
 	for _, of := range saysWhy {
 		name, ok := containerOf(cs, of.service)
 		if !ok {
@@ -817,12 +819,32 @@ func (e *Engine) EndedSaying(ctx context.Context) (service, why string) {
 		if ended, err := time.Parse(time.RFC3339Nano, st.FinishedAt); err != nil || ended.Before(e.began) {
 			continue
 		}
+		failed := st.Status != "running" && st.ExitCode != 0
+		if !failed && st.Status != "running" && !e.startedAgain(ctx, name) {
+			continue
+		}
 		when := []string{"--since", e.began.UTC().Format(time.RFC3339Nano), "--until", st.FinishedAt}
-		if why := e.lastSaid(ctx, name, when, of.fault); why != "" {
-			return of.service, e.redactor().text(strings.TrimPrefix(why, refusing))
+		why := e.lastSaid(ctx, name, when, of.fault)
+		if why == "" {
+			continue
+		}
+		why = e.redactor().text(strings.TrimPrefix(why, refusing))
+		if failed {
+			return of.service, why
+		}
+		if likely.why == "" {
+			likely.service, likely.why = of.service, why
 		}
 	}
-	return "", ""
+	return likely.service, likely.why
+}
+
+// startedAgain is whether the container name ended by itself since somebody started
+// it, and Docker started it again.
+func (e *Engine) startedAgain(ctx context.Context, name string) bool {
+	res, err := e.docker.Run(ctx, Call{Args: []string{"inspect", "--format", "{{.RestartCount}}", name}, Deadline: probeDeadline})
+	times, unread := strconv.Atoi(strings.TrimSpace(string(res.Stdout)))
+	return err == nil && unread == nil && times > 0
 }
 
 // lastSaid is the last of the lines the container name logged within when that
