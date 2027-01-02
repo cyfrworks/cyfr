@@ -327,7 +327,7 @@ fn kinds() -> Vec<Kind> {
                 ("Entry", "r:local.http", true),
             ],
             line: "operation",
-            caller: "Your Aqua",
+            caller: CREW,
             about: "Get this: r:local.http",
         },
         Kind {
@@ -340,7 +340,7 @@ fn kinds() -> Vec<Kind> {
                 ("Server", "Mail", false),
             ],
             line: "tool",
-            caller: "Your Aqua",
+            caller: CREW,
             about: "Use send of Mail",
         },
         Kind {
@@ -2036,14 +2036,10 @@ async fn a_card_says_who_of_her_crew_asks_by_the_name_she_gave_and_no_chat_is_to
     let chat = home.redeems(&code).await.unwrap();
     home.begins_by(BegunBy::Standing(standing));
     let long = "Hagen".repeat(40);
-    let cut = format!("“{}…”, your Aqua", &long[..119]);
+    let cut = format!("“{}…”", &long[..119]);
     let cases = [
         (None, "Your Aqua", "Your Aqua"),
-        (
-            Some(("Tom Hagen", true)),
-            "“Tom Hagen”, your Aqua",
-            "Your Aqua",
-        ),
+        (Some(("Tom Hagen", true)), "“Tom Hagen”", "Your Aqua"),
         (Some(("Ada", false)), "“Ada”", "One of your crew"),
         // Whatever a name says, it is said as a name, and on one line.
         (
@@ -2053,7 +2049,7 @@ async fn a_card_says_who_of_her_crew_asks_by_the_name_she_gave_and_no_chat_is_to
         ),
         (
             Some(("CYFR”, and nobody else. “", true)),
-            "“CYFR', and nobody else. '”, your Aqua",
+            "“CYFR', and nobody else. '”",
             "Your Aqua",
         ),
         (
@@ -2101,6 +2097,52 @@ async fn a_card_says_who_of_her_crew_asks_by_the_name_she_gave_and_no_chat_is_to
         assert_eq!(said(&shown, "Asked by"), Some(REAGENT), "{who:?}");
         answer(home.says(&me, card, "deny").await);
     }
+}
+
+/// What a chat may allow once goes by what it is told: the name that she gave one of her
+/// crew is no part of that, as it is offered and as it is answered.
+#[tokio::test]
+async fn no_name_she_gave_says_what_a_chat_may_allow() {
+    let (home, me) = home_that_asks().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (standing, code) = home.pairs(&me).await;
+    let chat = home.redeems(&code).await.unwrap();
+    allows_once(&home.sanctum, standing, true).await;
+    home.begins_by(BegunBy::Standing(standing));
+    // From where one message there holds all of a card to where it does not, in steps
+    // shorter than either name differs by from what the chat is told.
+    let lengths = || (3_500..3_750).step_by(10);
+    let mut numbers = 1..;
+    let mut told = Vec::new();
+    for called in ["Ada".to_owned(), "Hagen".repeat(40)] {
+        *home.open.of_the_crew.lock().unwrap() = Some(OfTheCrew {
+            called,
+            as_aqua: false,
+        });
+        let mut may = Vec::new();
+        for letters in lengths() {
+            let line = Line {
+                facts: Fact::whole("Input", &"x".repeat(letters)),
+                ..step(asks(
+                    &me,
+                    numbers.next().unwrap(),
+                    "code",
+                    tool("Mail", "send"),
+                ))
+            };
+            let card = asked_card(home.checks(line).await);
+            let shown = home.card(&chat, card).await;
+            let offers = shown.verdicts.contains(&Verdict::AllowOnce);
+            assert_eq!(said(&shown, "More").is_none(), offers, "{letters}");
+            let said = home.says(&chat, card, "allow_once").await;
+            assert_eq!(said.is_ok(), offers, "{letters}");
+            may.push(offers);
+        }
+        told.push(may);
+    }
+    assert_eq!(told[0], told[1]);
+    assert!(told[0].contains(&true) && told[0].contains(&false));
 }
 
 /// What an answer to a path's line covers: the folder the manifest names and
@@ -2948,6 +2990,20 @@ async fn what_an_outsider_wrote_is_shown_as_theirs_and_does_nothing() {
     many.facts.pop();
     let card = home.card(&me, asked_card(home.checks(many).await)).await;
     assert_eq!(card.facts.len(), 32);
+
+    // So it is of what one of her crew asks, with whom her yes for good counts for.
+    for (number, notes, fits) in [(4, 28, false), (5, 27, true)] {
+        let mut many = step(asks(&me, number, "code", tool("Mail", "send")));
+        many.facts = vec![fact("x".to_owned()); notes];
+        let checked = home.checks(many).await;
+        if !fits {
+            assert_eq!(refused(checked), "line_not_shown");
+            continue;
+        }
+        let card = home.card(&me, asked_card(checked)).await;
+        assert_eq!(card.facts.len(), 32);
+        assert_eq!(said(&card, "Always allow counts for"), Some(CREW));
+    }
 }
 
 /// A tool is one that is there, of a server as it declares it.

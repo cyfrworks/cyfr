@@ -426,7 +426,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   function end(card: string, state: string, verdict?: string): void {
     const held = cards.get(card);
     if (!held || held.state !== "open") return;
-    if (verdict === "allow_always") allowed.push({ answer: id("ans"), line: "http", caller: "Your Aqua", about: held.title, may_be_for_any: false });
+    if (verdict === "allow_always") allowed.push({ answer: id("ans"), line: "http", caller: "Your Aqua and everyone in your crew", about: held.title, may_be_for_any: false });
     showCard({ ...held, state, ...(verdict ? { verdict } : {}) });
   }
 

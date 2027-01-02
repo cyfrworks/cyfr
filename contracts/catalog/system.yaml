@@ -330,9 +330,9 @@ $defs:
     properties:
       answer: { $ref: "#/$defs/AnswerId" }
       line: { type: string, enum: [http, credential, storage, secret, ask, tool, operation, aloud] }
-      # Who asks: a reagent by its reference, whichever version of it, your Aqua, or
-      # any reagent. Where versions of the reagent from two makers were chosen,
-      # whose it is stands behind it.
+      # Whom it counts for: a reagent by its reference, whichever version of it, your
+      # Aqua and everyone in your crew, or any reagent. Where versions of the reagent
+      # from two makers were chosen, whose it is stands behind it.
       caller: { type: string, minLength: 1, maxLength: 600 }
       # What it is an answer about, in one line.
       about: { type: string, minLength: 1, maxLength: 3700 }
