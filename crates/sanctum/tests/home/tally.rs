@@ -516,6 +516,10 @@ async fn a_key_is_kept_with_what_was_taken_under_it() {
             "flood" => home.flooded(first).await,
             _ => first.await,
         };
+        let place = first.as_ref().unwrap().place;
+        assert!(place.is_some(), "{how}");
+        let again = home.turns_away(&me, key, &device).await.unwrap();
+        assert!(again.is_repeat && again.place == place, "{how}");
         let first = answer(first);
         assert_eq!(first, json!({ "refused": { "device": device } }), "{how}");
         assert_eq!(answer(home.turns_away(&me, key, &device).await), first);

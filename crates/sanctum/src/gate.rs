@@ -1656,7 +1656,7 @@ impl Gate {
             Ok(answer) => Ok(Answered {
                 answer,
                 read,
-                place: working.as_ref().map(|it| Seq(it.record.0)),
+                place: record.map(|it| Seq(it.0)),
                 is_repeat: false,
             }),
             Err(why) => Err(GateRejection::from(why).told_from(read)),
