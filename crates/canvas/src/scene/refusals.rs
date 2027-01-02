@@ -6,8 +6,8 @@
 //! asset has a name already, that one is of another kind than it is to be
 //! shown as, and that a revision is somebody else's. Of the asset a turn is
 //! told with its sources. What depends on a node that is stored is an answer
-//! (`changed`), and never one of these, but for a bound that is passed and for
-//! a row that is new to its table.
+//! (`changed`), and never one of these, but for a bound that is passed, for a
+//! row that is new to its table, and for a change that says nothing.
 
 use prima::{Class, Reason, Refusal};
 
@@ -58,6 +58,14 @@ pub(crate) const ROW: Refusal = no(
     "row_without_cells",
     "A row of a table needs \"cells\": one text for each column, in the columns' order, such as \
      {\"key\": \"tea\", \"cells\": [\"Tea\", \"18\"]}.",
+);
+/// It would be called done, and whoever wrote it believes that what they meant
+/// is there: a program may leave out what it was given under another name.
+pub(crate) const NOTHING: Refusal = no(
+    "set_changes_nothing",
+    "This \"set\" changes nothing. What the item is to have goes in \"to\", under its kind, such as \
+     {\"set\": {\"node\": \"n\", \"to\": {\"note\": {\"text\": \"Tea\"}}}}. Beside it, \"set\" takes name, rect, \
+     align_to, locked, hidden and without, which takes something out.",
 );
 pub(crate) const INCONSISTENT: Refusal = no(
     "node_inconsistent",
