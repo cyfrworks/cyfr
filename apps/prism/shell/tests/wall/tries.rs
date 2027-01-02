@@ -731,6 +731,15 @@ fn typed_into_beside(app: &AppHandle) {
     stands_aside(app, true);
     let [x, y] = place_in(app, MAIN, 340.0);
     println!("{x} {y}");
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines() {
+            let [x, y] = [x, y].map(|it| it.round().to_string());
+            let mut hand = Command::new(HAND).args(["press", &x, &y, line.expect("it can be read").trim()]).stdout(Stdio::piped()).spawn().expect("it was made");
+            println!("{}", first_line(&mut hand));
+            let _ = hand.wait();
+            println!("pressed");
+        }
+    });
     until("the key", || heard(app, MAIN).contains("keydown"));
 }
 
@@ -770,24 +779,31 @@ fn typed_into(app: &AppHandle) {
 /// It takes the engine a while to make a window, and the shell hears of nothing
 /// meanwhile. They have what was asked as they come back.
 fn gone_while_it_is_made(app: &AppHandle) {
-    let goes_after: &[u64] = &[0, 40, 80, 120, 160, 200, 250, 300];
+    let goes_after: &[u64] = &[0, 60, 120, 180, 240, 300];
     for after in goes_after {
-        let (another, [x, y]) = side_by_side(app);
+        open(app, MAIN);
+        stands_aside(app, false);
+        let mut another = Command::new(std::env::current_exe().expect("this program")).env(TRY, BESIDE).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("it starts");
+        let mut says = BufReader::new(another.stdout.take().expect("it says so")).lines();
+        let _ = says.next();
         is_at(app);
-        let [x, y] = [x, y].map(|it| it.round().to_string());
-        let mut hand = Command::new(HAND).args(["press", &x, &y, &after.to_string()]).stdout(Stdio::piped()).spawn().expect("it was made");
-        first_line(&mut hand);
-        eprintln!("TRACE the hand is there: {after}");
+        sleep(Duration::from_millis(300));
+        if std::env::var_os("DROP").is_some() { hand(&["drops", "1"]); }
+        {
+            use std::io::Write as _;
+            writeln!(another.stdin.as_mut().expect("it hears"), "{after}").expect("it hears");
+        }
+        let _ = says.next();
         let began = Instant::now();
         windows::then(app, move |turn| {
-            eprintln!("TRACE make begins {:?}", began.elapsed());
             windows::make(turn, SYSTEM, u64::from(id()), Made).expect("it is made");
             eprintln!("TRACE make ended {:?}", began.elapsed());
             windows::arrange(turn);
         });
-        let _ = hand.wait();
+        let _ = says.next();
         eprintln!("TRACE pressed {:?}", began.elapsed());
-        sleep(NEVER);
+        sleep(NEVER / 2);
+        tells_all(app, "K1 after the press");
         self::hand(&["key", "enter"]);
         let ended = ends(another, COMES / 4);
         eprintln!("TRACE K1 after {after}: {}", if ended == Some(0) { "ok" } else { "TAKEN" });
@@ -1346,9 +1362,12 @@ fn puts_away(app: &AppHandle) {
 /// What CYFR asks has the keyboard, and takes the next press.
 fn asks_in_front(app: &AppHandle) {
     let asking = app.get_webview_window(SYSTEM).expect("it is open");
-    until("the keyboard at what asks", || {
-        asking.is_focused().unwrap_or(false)
-    });
+    if !comes(|| asking.is_focused().unwrap_or(false)) {
+        tells_all(app, "step THE KEYBOARD DID NOT COME");
+        let [x, y] = place_in(app, MAIN, 60.0);
+        eprintln!("TRACE step what main heard {:?} at {x} {y}, and its place {:?}", asks(app, MAIN, "globalThis.heard"), asks(app, SYSTEM, "document.hasFocus()"));
+        panic!("it did not come: the keyboard at what asks");
+    }
     // An engine drops a press on a page that is not drawn yet.
     sleep(NEVER / 2);
     press(app, SYSTEM);
@@ -2115,6 +2134,10 @@ fn hand(does: &[&str]) -> String {
 }
 
 fn step(app: &AppHandle, what: &str) {
+    if std::env::var_os("LIGHT").is_some() { eprintln!("TRACE step {what}"); return; }
+    tells_all(app, what);
+}
+fn tells_all(app: &AppHandle, what: &str) {
     let its = [MAIN, SYSTEM].map(|label| app.get_webview_window(label).map(|it| (it.is_visible().ok(), it.is_focused().ok(), it.is_minimized().ok())));
     #[cfg(windows)]
     let front = hand(&["order"]);
