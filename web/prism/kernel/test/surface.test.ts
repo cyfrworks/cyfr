@@ -1089,7 +1089,7 @@ test("what a browser brought for an account that is not here waits for its perso
 
 test("where the system had no passkey to give, the page asks where it is, in both its places: two ways in the app, two in the browser, and the way back", async () => {
   const places = ["one where the system had no passkey to give, and its person says where theirs is", "the one that asks for a home first, where the system had no passkey to give for it"];
-  const labels = ["It’s on my phone", "I’m new here", "It’s in my browser", "I lost it", "Back"];
+  const labels = ["It’s on my phone", "Get your @name", "It’s in my browser", "I lost it", "Back"];
   for (const why of places) {
     const { page, taken } = vectors.pages.find((it: Json) => it.why === why);
     // Each key sends what the host takes of it there, in the order they stand, and Escape what Back does.
@@ -1389,6 +1389,31 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
     assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act }, token }, label);
     // One thing is begun at a time: another page stands between two presses.
     shows({ t: "page", page: waits.page }, null);
+  }
+  // So it is before they used any and whatever came of one, since the system may offer somebody else's.
+  for (const [why, says] of [
+    ["the same before they used any", ""],
+    ["the same where they did not in time", "That took too long\\. Try again\\."],
+    ["the same where no passkey that their account lists signed it", "Your account doesn’t list that passkey\\. Try another\\."],
+    ["the same where the system's window went wrong, of somebody who is not known here", "Your Mac’s passkey window didn’t open\\. Your passkey may still be there; try again\\."],
+  ] as const) {
+    token = shows({ t: "page", page: vectors.pages.find((it: Json) => it.why === why).page }, null);
+    assert.match(form().textContent, new RegExp(`^carol\\.example asks for your passkey${says}CE.*55d8.*Let this computer inGet your @nameIs your passkey`), why);
+    assert.deepEqual(labels(), ["Let this computer in", "Get your @name", "Sign in there", "Back"], why);
+    wait(GUARD_MS);
+    button("Get your @name").click();
+    await settle();
+    assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act: { new: {} } }, token }, why);
+  }
+  // While something is under way nobody is offered that, nor where their browser is the way.
+  for (const [why, keys] of [
+    ["the same while the home is to say what they sign", ["Cancel"]],
+    ["the same while what they signed is looked at", ["Cancel"]],
+    ["the same while their account's page is open for it", ["Open the page again", "Cancel"]],
+    ["the same where the system has no window for a passkey", ["Let this computer in", "Back"]],
+  ] as const) {
+    shows({ t: "page", page: vectors.pages.find((it: Json) => it.why === why).page }, null);
+    assert.deepEqual(labels(), keys, why);
   }
   // With CYFRs in the list, a page that goes to one leads back to them.
   const { page: list } = vectors.pages.find(({ page }: Json) => page.page === "homes") as { page: Extract<HostPage, { page: "homes" }> };

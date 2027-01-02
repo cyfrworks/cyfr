@@ -836,6 +836,38 @@ fn a_passkey_of_an_account_that_was_given_up_says_so() {
     assert!(new.page()["confirms"].is_object(), "{}", new.page());
 }
 
+/// The system offers somebody else's passkey, or one of nobody, at the home that they gave.
+/// Whatever comes of that they have an account made from there, and are at that home by it.
+#[test]
+fn whoever_is_new_says_so_at_the_home_they_gave() {
+    for why in [Ungiven::Closed, Ungiven::Failed] {
+        let mut new = Newcomer::arrives();
+        new.app
+            .submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+        new.app.adds(CAROL);
+        let is_new = json!({"page": "homes", "act": {"new": {}}});
+        // While the system asks nothing else is pressed.
+        new.app.submits(&is_new);
+        assert!(new.page()["confirms"].is_object(), "{}", new.page());
+        let (ask, now) = (new.app.asked.take().unwrap(), new.app.now());
+        let acts = new.app.homes.given(&ask.challenge, Err(why), now);
+        new.app.done(acts);
+        assert_eq!(new.page()["adding"]["home"], CAROL);
+        new.app.submits(&is_new);
+        new.answers();
+        new.goes();
+        new.answers();
+        assert!(new.app.homes.is_signed_in());
+        assert_eq!(new.page()["confirms"]["home"], CAROL);
+        new.touches();
+        let kept = new.app.kept.as_ref().unwrap();
+        let mut homes = kept.homes_of(&new.accounts.names["ada"]);
+        assert!(homes.any(|it| it.home.as_str() == CAROL && it.client.is_some()));
+        assert_eq!(new.app.homes.shown(), Some(&origin("carol")));
+        assert!(new.app.pages.is_empty(), "no browser is opened for it");
+    }
+}
+
 /// A computer that can keep no key signs nobody in, so no account is made there that its
 /// person could not use. Where the system makes no passkey the browser is the way.
 #[test]

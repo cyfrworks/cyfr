@@ -262,7 +262,7 @@ export function elsewhere(form: FormDialog, way: (label: string, is: "phone" | "
     made.setAttribute("aria-label", `${label}, opens your browser`);
     return made;
   };
-  void form.ask("Where’s your passkey?", "", [way("It’s on my phone", "phone", "quiet wide"), way("I’m new here", "new", "quiet wide"), out("It’s in my browser", "browser"), out("I lost it", "lost"), el("p", { class: "quiet-line" }, way("Back", "back", "plain"))], undefined, { face: "signin", callsOff: true, above: [medal("lock")] });
+  void form.ask("Where’s your passkey?", "", [way("It’s on my phone", "phone", "quiet wide"), way("Get your @name", "new", "quiet wide"), out("It’s in my browser", "browser"), out("I lost it", "lost"), el("p", { class: "quiet-line" }, way("Back", "back", "plain"))], undefined, { face: "signin", callsOff: true, above: [medal("lock")] });
 }
 
 /** A round mark over a page's title, of what the page is about. */
@@ -394,16 +394,17 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     // While it asks there is one key, and a quiet way back under it. While the CYFR is to answer, or their account's page is open, what lets go of it is a key: nobody is left at a CYFR that is away.
     const cancel = key("Cancel", { stop: {} }, "quiet wide");
     const back = el("p", { class: "quiet-line" }, key("Back", { stop: {} }, "plain"));
-    // Whose passkey is of no account has none, and gets one here where the system has a window for passkeys and nobody is signed in: the host goes on to this CYFR once they have their name.
+    // Whoever is not signed in may have no account yet, and gets one here where the system has a window for passkeys, before they used one and whatever came of it: the one that it offers may be somebody else's. The host goes on to this CYFR once they have their name.
+    const newcomer = page.first && page.passkey;
     const waits = "waits" in (going.note as Note) ? (going.note as Extract<Note, { waits: unknown }>).waits : undefined;
-    const hasNone = page.first && page.passkey && waits?.passkey !== undefined && "failed" in waits.passkey && waits.passkey.failed.why === "no_such_account";
-    const confirm = came === "pressed" || came === "signed" ? [cancel] : came === "opened" ? [key("Open the page again", browser, "quiet wide"), cancel] : [key("Let this computer in", { confirm: { home } }, "approve wide"), ...(hasNone ? [key("Get your @name", { new: {} }, "quiet wide")] : []), ...(page.passkey ? [there(browser, page.first ? "Sign in there" : "Confirm there")] : []), back];
+    const isOfNone = waits?.passkey !== undefined && "failed" in waits.passkey && waits.passkey.failed.why === "no_such_account";
+    const confirm = came === "pressed" || came === "signed" ? [cancel] : came === "opened" ? [key("Open the page again", browser, "quiet wide"), cancel] : [key("Let this computer in", { confirm: { home } }, "approve wide"), ...(newcomer ? [key("Get your @name", { new: {} }, "quiet wide")] : []), ...(page.passkey ? [there(browser, page.first ? "Sign in there" : "Confirm there")] : []), back];
     // What came of their passkey is the page's line. Before anything did, it says that this computer was let in there before, where the CYFR says so, and else nothing: why the CYFR asks is in its own words, under Details.
     const said = passkeyOf(going.note as Note, waits?.removed ? NO_LONGER : "");
     const chip = el("div", { class: "chip", role: "status" }, ...named(name, origin, byLink), ...(came === "pressed" || came === "signed" ? [spin("Waiting")] : []));
     // Leaving the page lets go of that CYFR too. Where nobody is signed in the foot has nothing to say and takes no room: the page has one key more then, and stands whole in the window.
     mine.no = { t: "submit", submit: does({ stop: {} }) };
-    void form.ask(`${name} asks for your passkey`, hasNone ? NO_ACCOUNT.orNew : said.says, [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), ...(said.tries ? [goesOn()] : []), ...(said.more ? [more(said.more)] : []), ...confirm], undefined, { face: "waits", callsOff: true, below: signedIn ? foot : [] });
+    void form.ask(`${name} asks for your passkey`, newcomer && isOfNone ? NO_ACCOUNT.orNew : said.says, [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), ...(said.tries ? [goesOn()] : []), ...(said.more ? [more(said.more)] : []), ...confirm], undefined, { face: "waits", callsOff: true, below: signedIn ? foot : [] });
     return;
   }
 

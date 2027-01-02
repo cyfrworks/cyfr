@@ -34,6 +34,8 @@ const steps = exchanges.flatMap(({ steps }) => steps);
 const signed = () => ({ ...steps.find(({ card }) => card?.kind === "fresh_confirmation").card, deadline: Date.now() + 5 * 60_000, sentence: "It is kept sealed, and used only where you say.", facts: [{ label: "Name", value: "OpenAI", untrusted: false }, { label: "Sent to", value: "api.openai.com", untrusted: false }] });
 const UNANSWERED = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer from you, so nothing was signed. Press Sign to be asked again.", stage: "surface" };
 const PAGE = /^http:\/\/127\.0\.0\.1:\d+\/system\.html$/;
+/** The address of a CYFR that takes two lines of a title by itself. */
+const LONG = "cyfr-of-the-whole-house-at-the-lake.example";
 /** The size of the app's window for it (`apps/prism/shell/src/windows.rs`). */
 const WINDOW = { width: 520, height: 640 };
 /** The most of the window's foot that the keys of a page under the system's window take up: a quiet line of two rows and the key under it. */
@@ -244,6 +246,9 @@ async function run(keep, pictures) {
     "homes-nobody-yet-asks": of("what the system asks their passkey for there"),
     // A CYFR calls itself what it likes, in as many letters as a name may have: what is signed for stands above the system's window all the same.
     "homes-nobody-yet-asks-longest": ((asks) => ({ ...asks, confirms: { ...asks.confirms, name: "W".repeat(limits.name_chars) } }))(of("what the system asks their passkey for there")),
+    "homes-nobody-yet-waits": of("the same before they used any"),
+    // As long as it gets: an address of three lines in the title, and two lines of what came of their passkey.
+    "homes-nobody-yet-waits-longest": ((waits) => ({ ...waits, adding: { ...waits.adding, name: LONG, home: `https://${LONG}` } }))(of("the same where the system's window went wrong, of somebody who is not known here")),
     "homes-elsewhere": of("the one that asks for a home first, where the system had no passkey to give for it"),
     "homes-named": of("the one that adds a home, for whoever has their @name since just now"),
     "homes-computer": of("whose passkey signed it in a browser, and for which CYFR: nothing is done by that before they have said that it is theirs"),
@@ -254,6 +259,14 @@ async function run(keep, pictures) {
     await arms(name);
     await picture(name);
     let token = name;
+    // Whoever has no account yet sees all that they can press there, without scrolling for it.
+    if (name.startsWith("homes-nobody-yet-waits")) {
+      const stands = await call(() => {
+        const dialog = document.querySelector("dialog[open]");
+        return { whole: dialog.scrollHeight <= dialog.clientHeight, keys: [...dialog.querySelectorAll("button")].filter((made) => made.checkVisibility()).map((made) => made.textContent) };
+      });
+      assert.deepEqual(stands, { whole: true, keys: ["Let this computer in", "Get your @name", "Sign in there", "Back"] }, name);
+    }
     if (page === first.page) {
       // Whoever pastes a link and goes on by Tab comes to what sends the address, and to nothing that signs out: no key of the page only closes it.
       await call(() => document.querySelector("dialog[open] input").focus());
