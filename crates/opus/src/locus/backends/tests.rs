@@ -13,13 +13,12 @@ use prima::testkit::{self, hex, integer, text, vectors};
 use serde_json::{Value as Json, json};
 
 use super::answer::{
-    Answer, Closed, DiskAnswer, EndedBy, Greeting, HomeAnswer, KeptHomes, Opened, PacksHeld,
-    PacksTaken, ReadBy, Reading, Refused, Released, Renewal, Reported, Statuses, Synced, Written,
+    Answer, Closed, DiskAnswer, Disks, EndedBy, Greeting, Opened, PacksHeld, PacksTaken, ReadBy,
+    Reading, Refused, Released, Renewal, Reported, RetiredHome, Statuses, Synced, Written,
     read_answer,
 };
 use super::message::{
-    Close, Control, Environment, Folder, Mode, Program, Say, Session, Size, Why, health_body,
-    read_health,
+    Close, Control, Environment, Folder, Mode, Program, Say, Session, Size, Why, read_health,
 };
 use super::*;
 use crate::testkit::locus::backends::answers::Told;
@@ -35,11 +34,10 @@ fn every_section_has_its_reader() {
         "capacity_held",
         "close",
         "control_key_hex",
+        "disks",
         "domain",
         "ended_by",
         "hello",
-        "home",
-        "homes",
         "input",
         "invalid_closes",
         "invalid_fields",
@@ -67,6 +65,7 @@ fn every_section_has_its_reader() {
         "renew",
         "reserved_env_prefixes",
         "resize",
+        "retire_home",
         "routes",
         "recipient",
         "seal",
@@ -160,7 +159,6 @@ fn every_bound_is_the_vectors() {
         ("max_chunk_bytes", MAX_CHUNK_BYTES as u64),
         ("max_command_bytes", MAX_COMMAND_BYTES as u64),
         ("max_control_bytes", MAX_CONTROL_BYTES as u64),
-        ("max_crashes", bounds::MAX_CRASHES as u64),
         ("max_idle_ms", MAX_IDLE_MS),
         ("max_key_bytes", MAX_KEY_BYTES as u64),
         ("max_lease_ms", MAX_LEASE_MS),
@@ -366,11 +364,12 @@ fn every_control_message_is_signed_read_and_written_as_the_vectors_say() {
                         .is_some_and(|it| it.vm.checkpoint == 3)
                 );
             }
-            Operation::Home => drop(answers::<HomeAnswer>(answer)),
-            Operation::Homes => {
-                let KeptHomes(homes) = answers(answer);
-                assert_eq!(homes.len(), 2);
-                unread::<KeptHomes>(&case["invalid_answers"]);
+            Operation::RetireHome => drop(answers::<RetiredHome>(answer)),
+            Operation::Disks => {
+                let Disks(disks) = answers(answer);
+                let homes: Vec<usize> = disks.iter().map(|it| it.home_ids.len()).collect();
+                assert_eq!(homes, [2, 0]);
+                unread::<Disks>(&case["invalid_answers"]);
             }
             _ => drop(answers::<DiskAnswer>(answer)),
         }
@@ -737,8 +736,8 @@ fn a_lifetime_is_of_the_one_start_it_was_minted_for() {
 
 #[test]
 fn whoever_asks_if_the_service_is_there_says_its_version_alone() {
-    assert_eq!(health_body(), format!(r#"{{"version":{VERSION}}}"#));
-    assert_eq!(read_health(health_body().as_bytes()), Ok(()));
+    let asks = format!(r#"{{"version":{VERSION}}}"#);
+    assert_eq!(read_health(asks.as_bytes()), Ok(()));
     let more = format!(r#"{{"key":1,"version":{VERSION}}}"#);
     assert!(read_health(more.as_bytes()).is_err());
 }

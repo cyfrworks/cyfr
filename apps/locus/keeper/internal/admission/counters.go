@@ -12,8 +12,8 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
-// The counters' numbers, each Prima.LocusPool's (its counters), which
-// contracts/vectors/locus_pool.json carries to this package's test.
+// The counters' numbers, which this package's test holds to
+// contracts/vectors/locus_pool.json.
 const (
 	// MaxCounters is the most counters the keeper holds at once, of every home
 	// together. At the most a new one takes the place of one of the home that has

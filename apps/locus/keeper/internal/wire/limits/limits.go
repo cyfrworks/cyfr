@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package limits is Prima.Limits in Go, as a worker service reads it: the
-// six limits of one node of an attempt's authority, and the duration
-// grammar they are written in. Prima's module is the one definition, and
-// contracts/vectors/authority_wire.json holds this package to it.
+// Package limits is a node's limits (prima::locus::authority::Limits) as a
+// worker service reads them: the six limits of one node of an attempt's
+// authority, and the duration grammar they are written in.
+// contracts/vectors/authority_wire.json holds this package and the home's
+// reader to one reading.
 package limits
 
 import (
@@ -20,7 +21,7 @@ import (
 // exactly: the most a count of a node's limits is.
 const Horizon = wirejson.MaxSafeInteger
 
-// ErrRefused is limits Prima.Limits.new/1 refuses.
+// ErrRefused is limits that do not read.
 var ErrRefused = errors.New("invalid_limit")
 
 // Limits are a node's limits.
@@ -39,16 +40,15 @@ type RateLimit struct {
 	Window   string
 }
 
-// CeilingTimeout is the platform's hard ceiling on a run's timeout
-// (Prima.Limits.Ceiling's timeout): no run's timeout passes it.
+// CeilingTimeout is the platform's hard ceiling on a run's timeout: no run's
+// timeout passes it.
 const CeilingTimeout = "30m"
 
 // AtCardsMs is how long a run may wait for its person beside its timeout, all
 // of its waits together: no subtree is over later than its timeout and this.
 const AtCardsMs = 1_800_000
 
-// Zero is the limits of an unbound authority (Prima.Authority's zero
-// limits).
+// Zero is the limits of an unbound authority.
 func Zero() Limits { return zero }
 
 var zero = Limits{
@@ -64,12 +64,11 @@ var units = []struct {
 	unit   uint64
 }{{"ms", 1}, {"s", 1000}, {"m", 60_000}, {"h", 3_600_000}}
 
-// grammar reads text as Prima.Limits.parse_duration/1 reads it: an
-// integer followed by one of ms, s, m or h, the suffixes tried in that
-// order and exactly one taken off, or a bare integer of seconds; an
-// integer is an optional sign and ASCII digits, of any size. It answers
-// the sign, the digits without leading zeros ("" for zero) and the unit's
-// milliseconds, and false for text that is no duration.
+// grammar reads text as a duration: an integer followed by one of ms, s, m or
+// h, the suffixes tried in that order and exactly one taken off, or a bare
+// integer of seconds; an integer is an optional sign and ASCII digits, of any
+// size. It answers the sign, the digits without leading zeros ("" for zero)
+// and the unit's milliseconds, and false for text that is no duration.
 func grammar(text string) (negative bool, digits string, unit uint64, ok bool) {
 	number, unit := text, uint64(1000)
 	for _, u := range units {
@@ -92,11 +91,10 @@ func grammar(text string) (negative bool, digits string, unit uint64, ok bool) {
 	return negative, strings.TrimLeft(number, "0"), unit, true
 }
 
-// Duration is the milliseconds text spells, as
-// Prima.Limits.parse_duration/1 answers them, and false for text that is
-// no duration. Prima answers an integer of any size; Go holds an int64,
-// -2^63 to 2^63 - 1, so a duration outside that range is false here: the
-// one difference, authority_wire.json's seven durations marked go.
+// Duration is the milliseconds text spells, and false for text that is no
+// duration. Prima answers an integer of any size; Go holds an int64, -2^63 to
+// 2^63 - 1, so a duration outside that range is false here: the one
+// difference, authority_wire.json's seven durations marked go.
 func Duration(text string) (int64, bool) {
 	negative, digits, unit, ok := grammar(text)
 	if !ok {
@@ -132,10 +130,10 @@ func Duration(text string) (int64, bool) {
 var members = []string{"timeout", "max_memory_bytes", "max_request_size",
 	"max_response_size", "max_concurrent_tasks", "rate_limit"}
 
-// Read reads a node's limits as Prima.Limits.new/1 reads a JSON object of
-// them: exactly the six members; each count an integer from 0 to 2^53 −
-// 1; each duration one Duration reads, not below zero; and a rate limit of
-// exactly its requests, a count, and its window, a duration above zero.
+// Read reads a node's limits as the home reads a JSON object of them: exactly
+// the six members; each count an integer from 0 to 2^53 − 1; each duration one
+// Duration reads, not below zero; and a rate limit of exactly its requests, a
+// count, and its window, a duration above zero.
 func Read(v any) (Limits, error) {
 	o, ok := v.(map[string]any)
 	if !ok || len(o) != len(members) {

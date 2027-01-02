@@ -11,8 +11,9 @@ import (
 )
 
 // The kept folders and athanors CYFR sends name their CYFR
-// (Prima.Instance.Wire): each kept folder is an id ValidID takes, one past
-// its bound is not, and the same local athanor of two CYFRs is two disks.
+// (crates/prima/src/locus/instance.rs): each kept folder is an id ValidID
+// takes, one past its bound is not, and the same local athanor of two CYFRs is
+// two disks.
 type instanceWireVectors struct {
 	Encode []struct {
 		Instance string `json:"instance"`

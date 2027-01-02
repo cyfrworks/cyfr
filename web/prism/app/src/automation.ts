@@ -6,7 +6,7 @@
 
 import { type View, button, el } from "./dom.ts";
 import type { CameTo, Feed, Value } from "./gen/feed.ts";
-import type { Reagent, Starts } from "./gen/schedule.ts";
+import type { Reagent, Schedule, Starts } from "./gen/schedule.ts";
 import type { WebhookCreateArgs } from "./gen/webhook.ts";
 import { words } from "./catalog.ts";
 import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, facts, fillsIn, metadata, part, pill, row, security, statePill, suspended, unleft, when } from "./parts.ts";
@@ -31,6 +31,14 @@ const BROUGHT_NOTHING: Record<Exclude<CameTo, "running" | "kept">, string> = {
   unstarted: "its last run couldn’t start",
   gone: "its last run is no longer kept",
 };
+/** How a schedule stands: one whose last time came to nothing says why as a feed does, also where it goes on no more. */
+function fires({ state, last }: Schedule): [stands: HTMLElement, why?: string] {
+  if (!last || last.came_to === "running" || last.came_to === "done" || last.came_to === "gone") return [statePill(state)];
+  const lapsed = last.came_to === "lapsed";
+  const why = lapsed && state === "over" ? "its last run asked you something and ended there" : BROUGHT_NOTHING[last.came_to];
+  return [state !== "active" ? statePill(state) : lapsed ? pill("Asked you last time", "wait") : pill("Not working", "bad"), `${why[0]?.toUpperCase()}${why.slice(1)}.`];
+}
+
 /** How a feed stands: one that goes on and brings nothing new says since when, and why. */
 function brings({ state, last, kept_at }: Feed): [stands: HTMLElement, why?: string] {
   if (state !== "active" || !last || last.came_to === "running" || last.came_to === "kept") return [statePill(state)];
@@ -109,7 +117,9 @@ export function automation(ground: Ground): View {
       const { schedules } = await kernel.call("schedule.list", after ? { after } : {});
       return { items: schedules.schedules, next: schedules.next };
     },
-    ({ schedule, revision, state, starts: what, when: at, next, last }, again, called) => {
+    (is, again, called) => {
+      const { schedule, revision, state, starts: what, when: at, next, last } = is;
+      const [stands, why] = fires(is);
       const change = async () => {
         const { shows, says } = changing.chooses(schedule);
         const is = await page.does(() => whole(kernel.call("schedule.inspect", { schedule }).then(({ schedule }) => schedule)), undefined, says);
@@ -120,7 +130,7 @@ export function automation(ground: Ground): View {
       };
       return row(
         called,
-        metadata(statePill(state), starts(what), often(at), next !== undefined && `Next ${when(next)}`, last && `Last ${when(last.at)}`),
+        metadata(stands, starts(what), often(at), next !== undefined && `Next ${when(next)}`, last && `Last ${when(last.at)}`, why !== undefined && el("div", { class: "metadata-detail" }, why)),
         last?.run !== undefined && button("Last run", () => go({ page: "automation", run: last.run as string })),
         button("Change", change),
         state === "active" && page.act("schedule.pause", { schedule, seen: revision }, again, "Pause"),

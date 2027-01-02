@@ -55,6 +55,15 @@ pub(super) async fn puts_by(
     standing: Option<StandingId>,
     (thread, tiles, read): (impl Into<Named>, Value, ScopeSet),
 ) -> Result<Vec<(TileId, String, u64)>, String> {
+    puts_told(home, standing, (thread, tiles, read)).await.0
+}
+
+/// The same, and what the turn that is told of it has read by that.
+async fn puts_told(
+    home: &Home,
+    standing: Option<StandingId>,
+    (thread, tiles, read): (impl Into<Named>, Value, ScopeSet),
+) -> (Result<Vec<(TileId, String, u64)>, String>, ScopeSet) {
     let (thread, args) = (thread.into().0, json!({ "tiles": tiles }).to_string());
     let by = (me(), TurnId::mint(1, [3; 10]), standing);
     let put = home
@@ -490,9 +499,8 @@ async fn whoever_lists_tiles_has_read_what_they_were_written_from() {
     let (thread, shared) = (home.say("k1", "Hi").await, people().thread);
     let from = ScopeSet::from_iter([lent]);
     let tiles = json!([{ "tile_kind": "note", "title": "A" }]);
-    puts_from(&home, thread, tiles.clone(), from.clone())
-        .await
-        .unwrap();
+    let own = puts_from(&home, thread, tiles.clone(), from.clone());
+    let own = own.await.unwrap()[0].0;
     puts_from(&home, shared, tiles, from).await.unwrap();
     for (of, reads) in [
         (
@@ -503,6 +511,10 @@ async fn whoever_lists_tiles_has_read_what_they_were_written_from() {
             json!({ "thread": shared }),
             vec![lent, ScopeId::Shared(shared)],
         ),
+        // Of one that it goes by it is told that it is there, and of a thread
+        // that no such tile is in it.
+        (json!({ "thread": thread, "inside": own }), vec![lent]),
+        (json!({ "thread": thread, "after": own }), vec![lent]),
     ] {
         let caller = person(me());
         let answered = home.sanctum.gate().answer::<TileList>(
@@ -518,6 +530,113 @@ async fn whoever_lists_tiles_has_read_what_they_were_written_from() {
         for scope in reads {
             assert!(read.contains(&scope), "{of}: {read:?}");
         }
+    }
+    let none = json!({ "thread": shared, "inside": own });
+    let caller = person(me());
+    let refused = home.sanctum.gate().answer::<TileList>(
+        &caller,
+        super::turns::raw(&none, "n"),
+        |call| {
+            let aqua = home.aqua.clone();
+            Box::pin(async move { TileHandlers::list(&*aqua, call).await })
+        },
+        |_| unreachable!("a list is no keyed call"),
+    );
+    let refused = refused.await.map(drop).unwrap_err();
+    assert!(refused.read().contains(&ScopeId::Shared(shared)));
+}
+
+/// Whatever putting tiles comes to says something of the thread, and of each tile
+/// that was named or that one is inside of: whoever is told has read what those
+/// were written from, whether it was done, refused or stale.
+#[tokio::test]
+async fn whoever_puts_tiles_has_read_what_those_it_names_were_written_from() {
+    let lent = ScopeId::Athanor(athanor_of(people().seated[1]));
+    let own = ScopeId::Athanor(athanor_of(me()));
+    let home = home(Scripted::default());
+    let (thread, shared) = (home.say("k1", "Hi").await, people().thread);
+    let note = json!([{ "tile_kind": "note", "title": "A" }]);
+    let from = || ScopeSet::from_iter([lent]);
+    let a = puts_from(&home, thread, note.clone(), from())
+        .await
+        .unwrap()[0]
+        .0;
+    let puts = async |thread: ThreadRef, tiles: Value| {
+        puts_told(&home, None, (thread, tiles, ScopeSet::new())).await
+    };
+    let new = |named: &str, inside: Value| json!({ "as": named, "tile_kind": "note", "title": "New", "inside": inside });
+    let here = ThreadRef::Own(thread);
+    let both = ScopeSet::from_iter([own, lent]);
+    let (put, read) = puts(here, note.clone()).await;
+    assert!(put.is_ok());
+    assert_eq!(read, ScopeSet::from_iter([own]));
+    for (tiles, came) in [
+        (
+            json!([{ "tile": a, "base": 7, "title": "Z" }]),
+            Err("0: stale at 1"),
+        ),
+        (json!([{ "tile": a, "base": 1, "title": "Z" }]), Ok(())),
+        (json!([new("x", json!(a))]), Ok(())),
+        (
+            json!([{ "tile": a, "base": 2, "inside": a }]),
+            Err("0: tile_loops"),
+        ),
+    ] {
+        let (put, read) = puts(here, tiles.clone()).await;
+        assert_eq!(put.map(drop), came.map_err(ToOwned::to_owned), "{tiles}");
+        assert_eq!(read, both, "{tiles}");
+    }
+    // One that is new is between them.
+    let gone = json!([dismissal(&home, thread, a).await]);
+    revisions(acts(&home, me(), thread, gone).await);
+    let chain = json!([new("x", json!("y")), new("y", json!(a))]);
+    let (put, read) = puts(here, chain).await;
+    assert_eq!(put.unwrap_err(), "0: tile_dismissed");
+    assert_eq!(read, both);
+
+    // In a shared thread, that there is no such tile is said of that.
+    let unknown = json!([{ "tile": a, "base": 1, "title": "Z" }]);
+    let (put, read) = puts(ThreadRef::Shared(shared), unknown).await;
+    assert_eq!(put.unwrap_err(), "0: tile_not_found");
+    assert_eq!(read, ScopeSet::from_iter([ScopeId::Shared(shared)]));
+}
+
+/// A page says that there is more: whoever is told that has read what the next
+/// tile was written from.
+#[tokio::test]
+async fn whoever_is_told_that_there_are_more_tiles_has_read_what_the_next_is_from() {
+    let lent = ScopeId::Athanor(athanor_of(people().seated[1]));
+    let home = home(Scripted::default());
+    let thread = home.say("k1", "Hi").await;
+    let long = json!({ "tile_kind": "note", "title": "A", "text": "x".repeat(4_000) });
+    let own = vec![long.clone(); 7];
+    puts(&home, thread, json!(own)).await.unwrap();
+    let list = async |key: &str| {
+        let caller = person(me());
+        let args = super::turns::raw(&json!({ "thread": thread }), key);
+        let answered = home.sanctum.gate().answer::<TileList>(
+            &caller,
+            args,
+            |call| {
+                let aqua = home.aqua.clone();
+                Box::pin(async move { TileHandlers::list(&*aqua, call).await })
+            },
+            |_| unreachable!("a list is no keyed call"),
+        );
+        let answered = answered.await.unwrap();
+        let answer: Value = serde_json::from_str(answered.answer.get()).unwrap();
+        (answer["tiles"]["next"].is_string(), answered.read)
+    };
+    // As many as one page has are from nowhere, and the one behind them is not.
+    let (mut more, mut read) = list("a").await;
+    assert!(!read.contains(&lent));
+    if !more {
+        let one = json!([long]);
+        puts_from(&home, thread, one, ScopeSet::from_iter([lent]))
+            .await
+            .unwrap();
+        (more, read) = list("b").await;
+        assert!(more && read.contains(&lent), "{read:?}");
     }
 }
 
@@ -647,7 +766,11 @@ async fn told_page(home: &Home, args: &Value) -> (Vec<Tile>, Option<TileId>) {
         panic!("{told:?}")
     };
     let told = write(told.value());
-    assert!(told.len() <= aqua_core::MAX_RESULT_BYTES, "{}", told.len());
+    assert!(
+        told.len() <= prima::answer::MAX_RESULT_BYTES,
+        "{}",
+        told.len()
+    );
     // One that was cut as text would be no such answer.
     let TileListAnswer::Tiles { tiles, next } = serde_json::from_str(&told).unwrap();
     (tiles, next)
@@ -707,7 +830,7 @@ async fn a_tile_too_long_to_tell_is_cut_and_the_next_one_is_reached() {
         assert!(text.starts_with(&first.text) && !first.text.is_empty());
         assert!(words.is_none_or(|it| it.starts_with(told) && !told.is_empty()));
         let whole = serde_json::to_string(first).unwrap().len();
-        assert!(whole > aqua_core::MAX_RESULT_BYTES - 1_100, "{whole}");
+        assert!(whole > prima::answer::MAX_RESULT_BYTES - 1_100, "{whole}");
 
         args["after"] = json!(next);
         let (tiles, next) = told_page(&home, &args).await;

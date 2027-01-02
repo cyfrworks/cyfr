@@ -278,7 +278,7 @@ async fn a_program_s_folder_is_removed_once_the_program_is() {
         home.opens(name).await.unwrap();
     }
     let speaks = home.speaks();
-    home.backends.loses(Operation::Home);
+    home.backends.loses(Operation::RetireHome);
     home.deletes("shell").await.unwrap();
     // The program that is left keeps its own.
     let [(_, start)] = <[_; 1]>::try_from(home.backends.until_running(1).await).unwrap();

@@ -355,6 +355,43 @@ async fn whoever_the_home_does_not_follow_is_not_told_to_the_registry_and_keeps_
     assert_eq!(home.name_of(&me, away).await.as_deref(), Some("one"));
 }
 
+/// Each of what the home follows an account for has it read, and its name with it,
+/// and nothing else has either.
+#[tokio::test(start_paused = true)]
+async fn whoever_is_followed_for_any_reason_is_asked_of_by_name() {
+    let home = home_in_a_file();
+    let (folder, _) = home.file.as_ref().unwrap();
+    let late = i64::MAX;
+    let reasons = [
+        "UPDATE sanctum_people SET paused = 1 WHERE person_id = :p".to_owned(),
+        format!("INSERT INTO sanctum_sessions (session_id, token_hash, person_id, address, signing_kid, ingress, opened_at, expires_at, ended) VALUES ('s', 's', :p, 'a', 'k', 'loopback', 1, {late}, 0)"),
+        "INSERT INTO sanctum_devices (device_kid, person_id, name, state, at) VALUES ('d', :p, 'n', 'admitted', 1)".to_owned(),
+        "INSERT INTO sanctum_standings (standing_id, athanor_id, kind, state, security_rev, made_at) VALUES ('st', :a, 'feed', 'active', 1, 1)".to_owned(),
+        "INSERT INTO sanctum_shares (share_id, athanor_id, entry_id, audience_kind, state, made_at) VALUES ('sh', :a, 'e', 'everyone', 'live', 1)".to_owned(),
+        format!("INSERT INTO sanctum_door (door_id, kind, expires_at, by_person, at) VALUES ('i', 'invitation', {late}, :p, 1)"),
+        "UPDATE sanctum_people SET administrator = 1 WHERE person_id = :p; INSERT INTO sanctum_vault_entries (entry_id, athanor_id, name, kind, destination, disclosable, preferred, state, revision, entered) VALUES ('v', :a, 'c', 'oauth_client', '{}', 0, 0, 'live', 1, 1)".to_owned(),
+        // Nobody follows an administrator for that alone.
+        "UPDATE sanctum_people SET administrator = 1 WHERE person_id = :p".to_owned(),
+    ];
+    let mut followed = Vec::new();
+    for (number, reason) in (1..).zip(&reasons) {
+        let person = neighbour(&home.sanctum, number).await;
+        let athanor = testing::athanor_of(person);
+        let sql = reason
+            .replace(":p", &format!("'{person}'"))
+            .replace(":a", &format!("'{athanor}'"));
+        arca::testkit::by_hand(&folder.0, &sql);
+        let account = format!("neighbour-{number}.dir.test");
+        followed.push(account);
+    }
+    followed.pop();
+    reads_names(&home.sanctum).await;
+    let mut asked = home.directory.named();
+    asked.sort();
+    assert_eq!(asked, followed);
+    assert_eq!(testing::followed(&home.sanctum).await, followed);
+}
+
 #[tokio::test(start_paused = true)]
 async fn nobody_who_left_while_another_was_asked_of_is_told_to_the_registry() {
     let home = home();

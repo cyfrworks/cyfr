@@ -37,7 +37,7 @@ requests signed as CYFR signs them (harness.py):
   its one uid: what one keeps the other neither reads, lists nor writes.
 - A home past its row's `home_max_bytes` has its sessions ended within the
   measuring period, is reported over its cap, and refuses an open
-  `home_over_cap` until a reset, which leaves it empty under its uid.
+  `home_over_cap`; once it is retired it opens anew, empty, under its uid.
 - Retiring a home (its program row deleted) ends that program's sessions,
   a detached process of theirs included, and removes its folder, while the
   person's other program runs on, with its home, /work and the uid.
@@ -316,7 +316,7 @@ def main():
                "another program's home is on the person's disk, under its uid", [a["uid"], capped["uid"]])
         # The keeper measures every MEASURE_S and ends an over-cap home's sessions, so the write past the cap either
         # answers first or, on a slower machine, has its session ended at the cap while it writes. Either way what
-        # follows holds: the home is over its cap, its sessions are ended, opens are refused until a reset.
+        # follows holds: the home is over its cap, its sessions are ended, opens are refused.
         writer = c.mcp(OWNER, "capped", home_id=CAPPED)
         status, wrote = writer.call("run", {"argv": ["/bin/sh", "-c",
                                                      f'head -c {CAP * 4} /dev/zero > "$HOME/big"; sync; echo written']})
@@ -340,14 +340,13 @@ def main():
         status, answer = c.open(OWNER, "capped", key="other", home_id=CAPPED)
         expect((status, answer) == refusal("home_over_cap"), "and refuses it for every key", answer)
 
-        status, reset, _ = c.home(OWNER["athanor"], CAPPED, "reset")
-        expect((status, reset) == (200, {"version": VERSION, "home_id": CAPPED, "state": "empty"}),
-               "a reset answers the home empty", reset)
-        expect(not c.program(OWNER, "capped")["over_cap"], "a reset home is no longer over its cap")
+        status, retired, _ = c.retire_home(OWNER["athanor"], CAPPED)
+        expect((status, retired) == (200, {"version": VERSION, "home_id": CAPPED}), "a retirement answers the home", retired)
+        expect(not c.program(OWNER, "capped")["over_cap"], "a home that is gone is no longer over its cap")
         after = whoami(c, OWNER, "capped", home_id=CAPPED)
         listing = sh(c, OWNER, 'ls -A "$HOME"', program="capped", home_id=CAPPED)
         expect(after["uid"] == capped["uid"] and listing["status"] == 0 and "big" not in listing["stdout"].split(),
-               "after a reset the home opens again, empty of what it held, under the same uid", [after, listing])
+               "once retired the home opens anew, empty of what it held, under the same uid", [after, listing])
 
         # ————— a sign-in on a pseudo-terminal —————
         status, opened = c.open(OWNER, "signin", key="person", mode="terminal", argv=SIGN_IN_ARGV, rows=24, cols=80,
@@ -382,9 +381,8 @@ def main():
            home_id=RETIRED)
         expect(any("sleep 100000" in p["cmd"] for p in stack.under_uid(a["uid"])), "the row's detached process runs")
         client = c.mcp(OWNER, "probe", key="r", home_id=RETIRED)
-        status, retired, _ = c.home(OWNER["athanor"], RETIRED, "retire")
-        expect((status, retired) == (200, {"version": VERSION, "home_id": RETIRED, "state": "absent"}),
-               "a retire answers the home absent", retired)
+        status, retired, _ = c.retire_home(OWNER["athanor"], RETIRED)
+        expect((status, retired) == (200, {"version": VERSION, "home_id": RETIRED}), "a retirement answers the home", retired)
         eventually(lambda: not any("sleep 100000" in p["cmd"] for p in stack.processes()),
                    "the retired program's processes to end, a detached one included")
         expect(not stack.present(stack.home_of(OWNER, RETIRED)), "the retired home's folder is gone")
@@ -400,12 +398,15 @@ def main():
 
         # ————— a disk with no row keeps /work and its uid through the sweeps and a restart —————
         for row in [SHARED, OWN, APART, NAMESAKES, CAPPED, SIGNED]:
-            status, retired, _ = c.home(OWNER["athanor"], row, "retire")
-            expect((status, retired["state"]) == (200, "absent"), f"{row}'s home is retired", retired)
+            status, retired, _ = c.retire_home(OWNER["athanor"], row)
+            expect(status == 200, f"{row}'s home is retired", retired)
         eventually(lambda: not stack.under_uid(a["uid"]), f"no process of uid {a['uid']} once every row is retired")
         expect(stack.observe(f"test -d {stack.disk_of(OWNER)}/work && n=$(find {stack.disk_of(OWNER)}/programs -mindepth 1 "
                              f"-maxdepth 1 -exec printf x \\;) && echo ${{#n}}").stdout
                == "0\n", "the disk holds no home and keeps its work folder")
+        status, answer, _ = c.disks()
+        expect(status == 200 and {"athanor": OWNER["athanor"], "home_ids": []} in answer["disks"],
+               "and is among the disks still, with no home", answer)
         # The service's sweep runs every second and the keeper's sweeper with it: a few of them pass.
         time.sleep(3)  # sleep-ok: the sweeps tick each second, and nothing observable says one has passed
         run("docker", "restart", stack.container)

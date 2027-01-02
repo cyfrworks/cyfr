@@ -32,13 +32,7 @@ import (
 // (question.go).
 const settleOwnServer = true
 
-// defaultStub is CYFR's MCP server in the image.
-const defaultStub = "/opt/cyfr/bin/cyfr-stub"
-
 const (
-	// answerWait bounds each answer of a start's, and of a one-off
-	// program's: a first start may fetch the program.
-	answerWait = 150 * time.Second
 	// listWait bounds the stub's listing of the tools once the session
 	// answered.
 	listWait = 30 * time.Second
@@ -143,8 +137,9 @@ type driver struct {
 	// socketName is the tool socket's name, stub CYFR's MCP server, and
 	// server the name it takes in this start's session (serverName).
 	socketName, stub, server string
-	// answerWait, listWait, offerWait, effortsWait and doneWait are the
-	// driver's bounds (the constants), and modelsWait the wire's of a listing.
+	// answerWait bounds each answer of a start's, and of a one-off program's;
+	// listWait, offerWait, effortsWait and doneWait are the constants', and
+	// modelsWait the wire's of a listing.
 	answerWait, listWait, offerWait, effortsWait, doneWait, modelsWait time.Duration
 
 	inbox chan func() error
@@ -206,8 +201,8 @@ type driver struct {
 
 func newDriver(p *profile, command []string, c *brainwire.Conn) *driver {
 	c.Env = p.env
-	return &driver{p: p, harnessCommand: command, c: c, socketName: toolsock.Name, stub: defaultStub,
-		answerWait: answerWait, listWait: listWait, offerWait: offerWait, effortsWait: effortsWait, doneWait: doneWait,
+	return &driver{p: p, harnessCommand: command, c: c, socketName: toolsock.Name, stub: brainwire.StubPath,
+		answerWait: brainwire.AnswerWait, listWait: listWait, offerWait: offerWait, effortsWait: effortsWait, doneWait: doneWait,
 		modelsWait: brainwire.ModelsWait,
 		inbox:      make(chan func() error), prompts: map[string]*prompt{}, own: map[string]*ownCall{}}
 }
@@ -296,39 +291,40 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 	if d.stopApart != nil {
 		return brainwire.Fail(2, brainwire.WhyBroken, "a command before the last was answered")
 	}
-	str := func(name string) string { return brainwire.Str(members, name) }
+	id := brainwire.Str(members, "id")
 	switch t {
 	case "start":
-		return d.start(members, str)
+		return d.start(brainwire.ReadStart(members))
 	case "work":
 		if !d.running() {
-			return d.c.Refuse(str("id"), "No harness runs: a work follows a start.")
+			return d.c.Refuse(id, "No harness runs: a work follows a start.")
 		}
-		return d.c.Accept(str("id"))
+		return d.c.Accept(id)
 	case "post":
-		return d.post(str("id"), str("work"), members)
+		return d.post(brainwire.ReadPost(members))
 	case "reply":
 		return d.reply(brainwire.ReadReply(members))
 	case "answer":
-		var isError bool
-		_ = json.Unmarshal(members["is_error"], &isError)
-		held, written := false, false
-		if d.sock != nil {
-			held, written = d.sock.Answer(str("ask"), str("content"), isError)
-		}
-		switch {
-		case !held:
-			return d.c.Refuse(str("id"), "The harness holds no ask of that id.")
-		case !written:
-			return d.c.Refuse(str("id"), d.p.title+" no longer waits on that call.")
-		}
-		return d.c.Accept(str("id"))
+		return d.answerCall(brainwire.ReadAnswer(members))
 	case "models":
-		return d.models(str("id"))
-	case "forget":
-		return d.forget(str("id"), str("session"))
+		return d.models(id)
 	}
 	return brainwire.Fail(2, brainwire.WhyBroken, "a command of no kind")
+}
+
+// answerCall returns CYFR's answer to the call held as its ask.
+func (d *driver) answerCall(a brainwire.Answer) error {
+	held, written := false, false
+	if d.sock != nil {
+		held, written = d.sock.Answer(a.Ask, a.Content, a.IsError)
+	}
+	switch {
+	case !held:
+		return d.c.Refuse(a.ID, "The harness holds no ask of that id.")
+	case !written:
+		return d.c.Refuse(a.ID, d.p.title+" no longer waits on that call.")
+	}
+	return d.c.Accept(a.ID)
 }
 
 // unlistedAccess ends the driver on a start naming an access it does not
@@ -343,29 +339,24 @@ func (d *driver) unlistedAccess() string {
 // ends the driver: an access the driver does not list, tools at a version
 // that cannot keep them apart from the person's, and a model, effort or mode
 // the program refuses.
-func (d *driver) start(members map[string]json.RawMessage, str func(string) string) error {
+func (d *driver) start(asked brainwire.Start) error {
 	if d.h != nil {
 		return brainwire.Fail(2, brainwire.WhyBroken, "a start while the harness runs")
 	}
-	d.config, d.tools = brainwire.Config{}, nil
-	_ = json.Unmarshal(members["config"], &d.config)
-	if raw, ok := members["tools"]; ok {
-		_ = json.Unmarshal(raw, &d.tools)
-	}
+	d.config, d.tools = asked.Config, asked.Tools
 	access, listed := brainwire.Choose(d.p.access, d.config.Access)
 	if !listed {
 		return brainwire.Fail(2, brainwire.WhyUnfit, d.unlistedAccess())
 	}
 	d.access = access.Native
-	session := str("session")
-	s := &starting{resume: session != "", session: session, system: str("system")}
+	s := &starting{resume: asked.Session != "", session: asked.Session, system: asked.System}
 	switch {
 	case len(d.tools) == 0:
 		return d.begin(s, "")
 	case d.before(d.p.binds):
 		return brainwire.Fail(1, brainwire.WhyOutdated, fmt.Sprintf("%s %s may hide one MCP server behind another of its name; CYFR's tools need %d.%d.%d or later", d.p.title, d.c.Version(), d.p.binds[0], d.p.binds[1], d.p.binds[2]))
 	}
-	return d.begin(s, serverName(session))
+	return d.begin(s, serverName(asked.Session))
 }
 
 // serverName is the name CYFR's server takes in `session`, or in one that has
@@ -452,22 +443,17 @@ func (d *driver) instruct(s *starting) {
 // post writes the post as a prompt, or, while a prompt runs, as the second
 // that steers it where the program takes one. A turn the program began by itself
 // takes it as its prompt.
-func (d *driver) post(id, work string, members map[string]json.RawMessage) error {
+func (d *driver) post(p brainwire.Post) error {
+	id := p.ID
 	if !d.running() {
 		return d.c.Refuse(id, "No harness runs: a post follows a start.")
 	}
 	if d.signedOut {
 		return d.c.RefuseSignedOut(id, d.p.signedOutSentence)
 	}
-	if work != d.c.Work() {
+	if p.Work != d.c.Work() {
 		return d.c.Refuse(id, "That post is of another work than the one the harness was given.")
 	}
-	var content, context []brainwire.Block
-	_ = json.Unmarshal(members["content"], &content)
-	if raw, ok := members["context"]; ok {
-		_ = json.Unmarshal(raw, &context)
-	}
-	blocks := append(context, content...)
 	steers := d.turn != nil && len(d.turn.open) > 0
 	// A held ask's answer, or a question's reply, comes after the post's
 	// (main.go).
@@ -475,15 +461,15 @@ func (d *driver) post(id, work string, members map[string]json.RawMessage) error
 		return d.c.Later(id)
 	}
 	if steers {
-		p, err := d.writePrompt(id, blocks)
+		prompt, err := d.writePrompt(id, p.Blocks)
 		if err != nil {
 			return err
 		}
-		d.steer = &steering{post: id, prompt: p}
+		d.steer = &steering{post: id, prompt: prompt}
 		return nil
 	}
 	d.begun()
-	if _, err := d.writePrompt(id, blocks); err != nil {
+	if _, err := d.writePrompt(id, p.Blocks); err != nil {
 		return err
 	}
 	return d.c.Accept(id)
@@ -677,10 +663,36 @@ func (d *driver) startStep(s *starting, m rpc) error {
 	return nil
 }
 
+// word is what the program's refusal to go on with a session says of it.
+type word int
+
+const (
+	// unsaid is a refusal that says nothing of it by its types: the program's
+	// whole listing does.
+	unsaid word = iota
+	lacksIt
+	somethingElse
+)
+
+// says reads what a refusal to go on with `session` says of it: that the
+// program lacks it, by ACP's typed word naming this very one; something else,
+// by that word of another or the program's own typed one (profile.saysElse),
+// after which no listing says it is gone; or nothing.
+func (p *profile) says(e *rpcError, session string) word {
+	missing, named := e.notFound()
+	switch {
+	case missing && named == session:
+		return lacksIt
+	case missing && named != "", p.saysElse != nil && p.saysElse(e):
+		return somethingElse
+	}
+	return unsaid
+}
+
 // notGiven is a session the program did not give. Of one to go on with, its
 // typed word that it lacks it is `gone`, and of anything else is uncertain;
 // a resume it refused with neither is tried as a load, and after that its
-// whole listing is read (session.go's says).
+// whole listing is read (says).
 func (d *driver) notGiven(s *starting, e *rpcError) error {
 	said := d.p.says(e, s.session)
 	switch {
@@ -696,7 +708,7 @@ func (d *driver) notGiven(s *starting, e *rpcError) error {
 		return d.askSession(s, stageLoad)
 	case offered(d.caps.Session.List):
 		s.cursors = map[string]bool{}
-		return d.ask(s, stageList, "session/list", listParams("", ""))
+		return d.ask(s, stageList, "session/list", listParams(""))
 	}
 	return d.uncertain()
 }
@@ -716,7 +728,7 @@ func (d *driver) lookedFor(s *starting, m rpc) error {
 		return d.gone()
 	}
 	s.cursors[next] = true
-	return d.ask(s, stageList, "session/list", listParams("", next))
+	return d.ask(s, stageList, "session/list", listParams(next))
 }
 
 func (d *driver) gone() error {
@@ -961,9 +973,9 @@ func (d *driver) chunk(id, text string) error {
 }
 
 // said says the message under way whole. A message whose whole text is
-// blank is said of nothing, so no empty line of the turn's is stored: what
-// streamed of it lands no row, and the holder withdraws it at the native
-// turn's end (Aqua.Harness.Program).
+// blank is said of nothing: the holder puts its answer together of what is
+// said and passes over what streamed (Hearing, crates/aqua/src/brain.rs), so
+// that no empty line comes into it.
 func (d *driver) said() error {
 	if d.message == "" {
 		return nil
@@ -979,12 +991,12 @@ func (d *driver) said() error {
 }
 
 // saidBeforeCall says the message under way whole before a call of CYFR's
-// is asked, since what the call does is stored at once: the words said
-// before the call are stored before it. The message's words after the call
-// are a message of their own, said under a new id, of the driver's naming
-// where the program named none, since a message's row settles what
-// streamed under its id (Aqua.Loop.Stream). Words that are only blank are
-// said of nothing: they stay with the message under way.
+// is asked, since the holder takes what was said until then for what came
+// before the call (Hearing, crates/aqua/src/brain.rs). The message's words
+// after the call are a message of their own, said under a new id, of the
+// driver's naming where the program named none, so that none is said twice.
+// Words that are only blank are said of nothing: they stay with the message
+// under way.
 func (d *driver) saidBeforeCall() error {
 	id := d.message
 	if id == "" || strings.TrimSpace(d.text.String()) == "" {

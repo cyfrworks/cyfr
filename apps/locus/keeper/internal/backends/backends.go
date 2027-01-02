@@ -4,9 +4,9 @@
 // Package backends is the backends role's service: the programs CYFR
 // registers, one owner per athanor and server row, each program's sessions
 // a process the keeper runs in the pool backends, their kept homes on
-// their person's disk, and that disk's removal. The wire is Prima's
-// (package locusbackends holds its text, its codec and its pure
-// functions); this package owns what waits and what ends.
+// their person's disk, and that disk's removal. The wire is
+// package locusbackends', its codec and its pure functions; this package owns
+// what waits and what ends.
 //
 // It serves every home the keeper knows, each in a part of its own (parts.go):
 // what one home says, holds or ends is nothing to another, and what a home has

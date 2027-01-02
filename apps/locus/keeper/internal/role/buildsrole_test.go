@@ -58,7 +58,7 @@ func TestTheBuildsRoleServesHealthOnThePortItTookAndEndsAtItsChannelsLoss(t *tes
 	if !ok || address == "" || address == "0" {
 		t.Fatalf("the ready line is %q", role.ready)
 	}
-	resp, err := homesClient(t, "builds", folder).Post("https://127.0.0.1:"+address+builderprotocol.HealthRoute, "application/json", bytes.NewReader([]byte(`{"version":4}`)))
+	resp, err := homesClient(t, "builds", folder).Post("https://127.0.0.1:"+address+builderprotocol.HealthRoute, "application/json", bytes.NewReader([]byte(`{"version":5}`)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func buildAnswer(t *testing.T, folder locushomes.Folder, address, home, secret s
 	if !ok {
 		t.Fatal("the home's secret is no key")
 	}
-	body := []byte(`{"version":4,"athanor_id":"ath_a","language":"rust","target_type":"reagent","resolve":false,"deadline":1,` +
+	body := []byte(`{"version":5,"athanor_id":"ath_a","language":"rust","target_type":"reagent","deadline":1,` +
 		`"sources":[{"path":"src/lib.rs","base64":""}]}`)
 	e := macenvelope.Envelope{Prefix: builderprotocol.Label, Kind: "request", Fields: []macenvelope.Field{
 		{Name: "home", Type: macenvelope.String}, {Name: "ts", Type: macenvelope.Integer}, {Name: "nonce", Type: macenvelope.String}}}

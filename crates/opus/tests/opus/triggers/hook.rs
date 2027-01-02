@@ -14,7 +14,6 @@ interface api {
     push: func(webhook: webhook-request, branch: string) -> string;
     pushes: func(webhook: string) -> string;
     holds: func(webhook: webhook-request) -> held;
-    at-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long: func(webhook: webhook-request) -> string;
 }
 
 world hook {

@@ -118,11 +118,13 @@ func (c *Client) Admit(spawnID, whose, reach string, hosts []Host, netns, udp, t
 	return r, err
 }
 
-// Machine is an admitted machine's route: its connection, and the guest's
-// address and gateway, a /30's two hosts.
+// Machine is an admitted machine's route: its connection, the guest's address
+// and gateway, a /30's two hosts, and the private hosts the operator named, each
+// an IPv4 address or a CIDR.
 type Machine struct {
 	Route
 	Inner, Gateway netip.Addr
+	PrivateHosts   []string
 }
 
 // AdmitMachine asks the guard for the route of whose VM (control.go): the
@@ -130,7 +132,7 @@ type Machine struct {
 // sessions together (ReachNone, ReachIsland, or ReachHosts with exactly
 // hosts), and the VMM's space's namespace, two name sockets, bound to
 // MachineNames:53, and route netlink socket. It answers as Admit does,
-// with the guest's two addresses.
+// with the guest's two addresses and the private hosts.
 func (c *Client) AdmitMachine(spawnID, whose string, uid int, reach string, hosts []Host, netns, udp, tcp, nl *os.File) (Machine, error) {
 	m := Message{Type: TypeAdmit, SpawnID: spawnID, Whose: whose, Reach: reach, Hosts: hosts, MachineUID: &uid}
 	if err := checkReach(m); err != nil {
@@ -146,7 +148,7 @@ func (c *Client) AdmitMachine(spawnID, whose string, uid int, reach string, host
 	if ierr != nil || gerr != nil {
 		return Machine{Route: r}, fmt.Errorf("the guard admitted machine %s without its addresses", spawnID)
 	}
-	return Machine{Route: r, Inner: inner, Gateway: gateway}, nil
+	return Machine{Route: r, Inner: inner, Gateway: gateway, PrivateHosts: reply.PrivateHosts}, nil
 }
 
 // ErrRouteWithdrawn is a change the guard refused with its route withdrawn,

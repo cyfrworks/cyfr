@@ -28,7 +28,7 @@ use super::{LocusClient, Way, now_ms, random};
 use crate::ports::{LocusRole, RoleBytes};
 
 /// The version every body and every line carries.
-pub(crate) const VERSION: u64 = 4;
+pub(crate) const VERSION: u64 = 5;
 /// What its requests are signed as.
 const LABEL: &str = "cyfr-locus/v1/builds";
 /// A request's header, which names the home it is of.
@@ -345,7 +345,6 @@ pub(crate) fn order(athanor: &str, order: &BuildOrder, deadline: u64) -> Option<
         ("athanor_id".to_owned(), athanor.into()),
         ("deadline".to_owned(), deadline.into()),
         ("language".to_owned(), language.into()),
-        ("resolve".to_owned(), Value::Bool(false)),
         ("sources".to_owned(), files(order.files.iter())),
         ("target_type".to_owned(), named.into()),
         ("version".to_owned(), VERSION.into()),
@@ -1011,7 +1010,6 @@ pub(crate) mod tests {
     fn an_order_is_written_as_the_role_reads_it() {
         let request = wire().section("request");
         let fields = &request["fields"];
-        assert_eq!(fields["resolve"], false);
         let mut files = Vec::new();
         for path in fields["sources"].as_object().unwrap().keys() {
             files.push((path.clone(), case_bytes(&fields["sources"], path)));
@@ -1131,7 +1129,7 @@ pub(crate) mod tests {
         classes.dedup();
         assert_eq!(classes.len(), 9);
         // A build that went well and made nothing did not exit wrongly.
-        let nothing = r#"{"class":"failed","reason":{"status":0},"type":"refusal","version":4}"#;
+        let nothing = r#"{"class":"failed","reason":{"status":0},"type":"refusal","version":5}"#;
         let Ok(Line::Refused(_, Some(ended))) = line(nothing.as_bytes()) else {
             panic!("a refusal")
         };
@@ -1230,7 +1228,7 @@ pub(crate) mod tests {
                 ("unknown_home", true)
             ]
         );
-        let other = r#"{"class":"unauthorized","reason":"no_home","type":"refusal","version":4}"#;
+        let other = r#"{"class":"unauthorized","reason":"no_home","type":"refusal","version":5}"#;
         assert_eq!(line(other.as_bytes()).map(drop), Err(Unread::InvalidField));
     }
 

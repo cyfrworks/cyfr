@@ -11,7 +11,8 @@
 
 use prima::dest::{HostPattern, Method};
 use prima::digest::Digest;
-use prima::entry::EntryKind;
+use prima::entry::{EntryKind, is_function_name};
+use prima::file::{is_file, is_folder};
 use prima::json::{self, Members, Value};
 use prima::locus::authority::{Egress, Limits, parse_duration};
 use prima::placement::Placement;
@@ -36,8 +37,6 @@ const MAX_NEEDS: usize = 16;
 const MAX_ASKS: usize = 16;
 const MAX_TEXT_BYTES: usize = 2_048;
 const MAX_NAME_BYTES: usize = 64;
-/// A function's canonical name.
-const MAX_FUNCTION_BYTES: usize = 512;
 
 /// What says how something runs, which no scroll does by itself: what a pack
 /// is given is said nowhere in it.
@@ -252,8 +251,8 @@ fn egress(value: &Value) -> Result<Egress, Refusal> {
     known.then_some(egress).ok_or(INVALID)
 }
 
-/// Folders and files below a root the storage gives a run, each spelt as
-/// the storage reaches it.
+/// Folders and files of the person's, each spelt as a run reaches it, or `*`
+/// for all there are.
 fn storage(value: &Value) -> Result<Storage, Refusal> {
     let mut reading = Reading::of(value)?;
     let mut list = |name| match reading.may(name) {
@@ -265,9 +264,7 @@ fn storage(value: &Value) -> Result<Storage, Refusal> {
         actions: list("actions")?,
     };
     reading.done()?;
-    let path = |path: &String| {
-        path == "*" || crate::bundle::is_path(path.strip_suffix('/').unwrap_or(path))
-    };
+    let path = |path: &String| path == "*" || is_file(path) || is_folder(path);
     let known =
         storage.paths.iter().all(path) && storage.actions.iter().all(|it| STORAGE.contains(&&**it));
     known.then_some(storage).ok_or(INVALID)
@@ -304,7 +301,7 @@ fn asks(kind: EntryKind, value: &Value) -> Result<Vec<String>, Refusal> {
 fn examples(value: &Value) -> Result<(), Refusal> {
     let functions = value.as_object().filter(|it| it.len() <= MAX_LIST);
     for (function, calls) in functions.ok_or(INVALID)?.iter() {
-        if !(1..=MAX_FUNCTION_BYTES).contains(&function.len()) {
+        if !is_function_name(function) {
             return Err(INVALID);
         }
         let calls = calls.as_list().filter(|calls| calls.len() <= MAX_LIST);
@@ -578,6 +575,8 @@ impl Manifest {
 
 #[cfg(test)]
 mod tests {
+    use prima::json::object;
+
     use super::*;
 
     fn entry(text: &str) -> EntryRef {
@@ -606,6 +605,43 @@ mod tests {
         // Bound to no node's limits, it is held to the least.
         assert_eq!(one.limits, Limits::default());
         assert!(one.egress.domains.is_empty());
+    }
+
+    /// What a manifest names is what a run can reach by it.
+    #[test]
+    fn a_manifest_names_only_files_and_folders_there_can_be() {
+        let of = |path: &str| {
+            let caps = object([(
+                "storage",
+                object([("paths", Value::List(vec![path.into()]))]),
+            )]);
+            let manifest = format!(r#"{SMALL},"caps":{}}}"#, json::write(&caps));
+            read("r:local.a:1.0.0", &manifest).is_ok()
+        };
+        for there in ["*", "data/", "data/notes/", "data/a.md", "data/100%/a..b"] {
+            assert!(of(there), "{there}");
+        }
+        for none in [
+            "notes/",
+            "data",
+            "/data/",
+            "data/../a",
+            "data//",
+            "data/\u{202e}a",
+            "",
+        ] {
+            assert!(!of(none), "{none}");
+        }
+    }
+
+    #[test]
+    fn an_example_is_of_a_function_that_can_be_called() {
+        let of = |letters: usize| {
+            let function = "a".repeat(letters);
+            let manifest = format!(r#"{SMALL},"examples":{{"{function}":[]}}}}"#);
+            read("r:local.a:1.0.0", &manifest).is_ok()
+        };
+        assert_eq!([0, 1, 200, 201].map(of), [false, true, true, false]);
     }
 
     #[test]

@@ -13,6 +13,7 @@ use prima::confirm::{Detail, MAX_ITEMS, Preview, Record, Reference};
 use prima::dest::{self, Destination, Method, Scheme, Target};
 use prima::digest::Digest;
 use prima::entry::EntryKind;
+use prima::file::MAX_PATH_BYTES;
 use prima::identity::grammar::{self, Address, Home};
 use prima::identity::sign_in::{LIFETIME_MS, Purpose, Request, fragment};
 use prima::json::{self, Value};
@@ -35,10 +36,9 @@ use crate::authority::{self, LineName, StandingKind};
 use crate::called::{self, quoted};
 use crate::cards::{
     Allowed, Also, Arguments, Attachable, Checked, Confirmed, Content, Defined, Defining,
-    Definition, Disclosure, EntryField, Fact, FactKind, Lent, Line, LineKind, MAX_PATH_BYTES,
-    Program, ProgramKey, StorageAction, ToolServer, ToolVersion, WRITE_NOT_SHOWN, Withdrawal,
-    credential_sent, credential_shown, is_of, one_of_several, pieces, preview, spelled,
-    spelled_but, unshowable,
+    Definition, Disclosure, EntryField, Fact, FactKind, Lent, Line, LineKind, Program, ProgramKey,
+    StorageAction, ToolServer, ToolVersion, WRITE_NOT_SHOWN, Withdrawal, credential_sent,
+    credential_shown, is_of, one_of_several, pieces, preview, spelled, spelled_but, unshowable,
 };
 use crate::channels;
 use crate::custody::Reader;
@@ -2090,6 +2090,28 @@ fn standing_answers(catalog: &Catalog, row: &CardRow, now: u64) -> Result<Vec<An
     answers.collect()
 }
 
+/// Whether the credential that `answers` are for, if they are for one, is as it
+/// was when they were asked about.
+fn stands_as_shown(rows: &Rows<'_, '_>, answers: &[AnswerRow]) -> Result<bool, Refusal> {
+    for answer in answers {
+        let entry = match answer.share {
+            Some(share) => rows.share(share)?.map(|share| share.entry),
+            None => answer.entry,
+        };
+        if let (Some(entry), Some(bound)) = (entry, answer.bound) {
+            match grants::as_bound(rows, entry, bound) {
+                Ok(_) => {}
+                Err(why) if [Class::NotFound, Class::Stale].contains(&why.class) => {
+                    return Ok(false);
+                }
+                // Trouble of the home's own says nothing of it.
+                Err(why) => return Err(why),
+            }
+        }
+    }
+    Ok(true)
+}
+
 /// The id of a standing answer that is given at `now`: in the order they
 /// were given, and none like another.
 fn answer_id(now: u64) -> Result<String, Refusal> {
@@ -2829,7 +2851,7 @@ pub(crate) fn answers(
     now: u64,
 ) -> Result<(Vec<system::Answer>, bool), Refusal> {
     const PAGE: usize = 50;
-    let mut page = rows.answers_after(athanor, after, now)?;
+    let mut page = rows.answers_after(athanor, after, now, PAGE + 1)?;
     let more = page.len() > PAGE;
     page.truncate(PAGE);
     let read = |row: AnswerRow| {
@@ -3976,14 +3998,16 @@ pub(crate) fn settle(
             if answers.is_empty() {
                 return Ok(Err(NOT_HERE));
             }
-            // What is shared with its person no more leaves none. Whoever
-            // asked is told that there is no such credential as it asks again.
+            // What is shared with its person no more leaves none, and nor does a
+            // credential that stands otherwise than the card showed: no answer
+            // would let it out. Whoever asked is told of what there is as it
+            // asks again.
             let share = answers.iter().find_map(|answer| answer.share);
             let stands = match share {
                 Some(share) => shares::stands(core, tx, found.person, share)?.is_some(),
                 None => true,
             };
-            if stands {
+            if stands && stands_as_shown(&rows, &answers)? {
                 for answer in &answers {
                     rows.put_answer(answer)?;
                 }
@@ -4712,7 +4736,7 @@ fn asks_instead(program: &Program, answer: AnswerRow, held: &EntryRow, now: &Ent
 /// Gives `now` to each tool server and program that had `held`, the credential
 /// whose place it takes, and that it is of use to: its person signed for that
 /// with a card that named each. One that it is of no use to is given nothing, and its
-/// yes ends.
+/// yes ends, as every other that was for `held` does (`ends_before`).
 pub(crate) fn gives_instead(
     by: (&Core, &AthanorRead<'_, '_>),
     rows: &RowsMut<'_, '_>,
@@ -4732,7 +4756,14 @@ pub(crate) fn gives_instead(
             ..it.answer
         })?;
     }
-    Ok(())
+    ends_before(rows, now)
+}
+
+/// Ends what is always allowed with a credential as it stood before it was `now`,
+/// by whoever it was given: none of it lets anything out any more, and its
+/// person is told of nothing that doesn't.
+pub(crate) fn ends_before(rows: &RowsMut<'_, '_>, now: &EntryRow) -> Result<(), Refusal> {
+    Ok(rows.drop_answers_before(now.id, &bound(now)?)?)
 }
 
 /// Leave for one request to `server`, with the credential its person gave it

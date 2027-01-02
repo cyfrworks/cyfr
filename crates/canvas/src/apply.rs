@@ -434,7 +434,22 @@ fn drawn<'x>(
         let from = named.flat_map(|it| it.sources.iter());
         from.for_each(|it| call.drew_on(*it));
     }
-    let outcome = batch::apply(doc, batch, writing, assets.clone(), kept)?;
+    // And why it is refused, from the nodes it names, or from all there is where
+    // a bound is passed, a revision is not reached or something is undone.
+    let found_in = is_turn.then(|| {
+        let named = batch::names_nodes(batch);
+        (sources::of(&doc, &named), sources::all(&doc))
+    });
+    let is_undone = matches!(batch.ops(), [Op::Undo(_)]);
+    let outcome = batch::apply(doc, batch, writing, assets.clone(), kept);
+    let outcome = outcome.inspect_err(|why| {
+        let of = found_in.iter().map(|(named, all)| {
+            let is_of_all = is_undone || refusals::is_of_all(why);
+            if is_of_all { all } else { named }
+        });
+        let from = of.flat_map(ScopeSet::iter);
+        from.for_each(|scope| call.drew_on(*scope));
+    })?;
     let done = match outcome {
         Outcome::Changed {
             doc,

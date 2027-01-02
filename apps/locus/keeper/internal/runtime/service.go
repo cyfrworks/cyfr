@@ -23,7 +23,7 @@ import (
 // The service's own figures, which no wire carries.
 const (
 	// claimWindow is the furthest off a start's deadline is, whatever its
-	// assignment's claim_by (Prima.Assignment.claim_window_ms/0).
+	// assignment's claim_by.
 	claimWindow = 30 * time.Second
 	// startAnswerRoom is how long past the claim window a start's caller
 	// waits for the service's answer: a handle answers an assign by the
@@ -55,11 +55,9 @@ type ServiceOptions struct {
 	// Log is the service's log.
 	Log Logger
 
-	// The tests' own: what shapes the pool's options and the homes, and the
-	// forwarder's wait (flushWait when 0).
-	pool        func(*PoolOptions)
-	homes       func(*Homes)
-	forwardWait time.Duration
+	// The tests' own: what shapes the pool's options and the homes.
+	pool  func(*PoolOptions)
+	homes func(*Homes)
 }
 
 // Service is the worker service: it takes each assignment a home dispatches,
@@ -252,7 +250,6 @@ func StartService(ctx context.Context, o ServiceOptions) (*Service, error) {
 	po := PoolOptions{
 		ServiceID: o.ServiceID, Boot: o.Boot, Keeper: o.Keeper, Command: o.Command,
 		Owner:         func(e PoolEvent) { s.box.Put(serviceMsg{pool: &e}) },
-		Events:        (*Opening).forward,
 		WatchdogGrace: o.WatchdogGrace, IdleTTL: o.IdleTTL, Log: o.Log, Shared: s.shared,
 	}
 	if o.pool != nil {
@@ -275,18 +272,6 @@ func StartService(ctx context.Context, o ServiceOptions) (*Service, error) {
 // NewBoot is a fresh boot id, which a service welcomes every home with and
 // which every assignment it takes names.
 func NewBoot() string { return newID("boot") }
-
-// begins starts what an opening has of the service's own: the forwarder of
-// its runners' events, which ends with it.
-func (s *Service) begins(o *Opening) {
-	wait := s.o.forwardWait
-	if wait == 0 {
-		wait = flushWait
-	}
-	o.events = startForwarder(o.ctx, func(ctx context.Context, events []runnerwire.Event) (reported, string) {
-		return o.reportEvents(ctx, events, s.o.Log)
-	}, wait, s.o.Log)
-}
 
 // Pool is the service's pool.
 func (s *Service) Pool() *Pool { return s.pool }
@@ -957,9 +942,9 @@ func (st *serviceState) report(h *holding, open []string, refusal string, memory
 			s.o.Log.Warn("the exit of runner %s (%s) leaves %d attempts out of its report, past the %d one report can name; they lapse on their own leases",
 				runner, execution, leftOut, workerwire.MaxReportAttempts)
 		}
-		outcome, why := h.opening.runnerExited(h.opening.ctx, runner, attempts, refusal, memory, s.o.Log)
-		if outcome != reportedOK && !h.opening.Ended() {
-			s.o.Log.Error("the exit of runner %s (%s) was not reported: %s", runner, execution, why)
+		err := h.opening.runnerExited(h.opening.ctx, runner, attempts, refusal, memory, s.o.Log)
+		if err != nil && !h.opening.Ended() {
+			s.o.Log.Error("the exit of runner %s (%s) was not reported: %v", runner, execution, err)
 		}
 	}()
 }

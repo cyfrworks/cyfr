@@ -129,7 +129,7 @@ func answerWithin(t *testing.T, done <-chan backendstest.Answer, what string) ba
 
 type holdingKeeper struct {
 	Keeper
-	kind             string // the ask held: drop, release, home_list, packs_hold or attest
+	kind             string // the ask held: drop, release, disk_list, packs_hold or attest
 	entered, proceed chan struct{}
 }
 
@@ -169,7 +169,7 @@ func (k *holdingKeeper) Ask(ctx context.Context, req protocol.Request) (any, err
 		k.hold()
 	}
 	reply, err := k.Keeper.Ask(ctx, req)
-	if k.kind == "home_list" && req.Type == protocol.TypeHomeList {
+	if k.kind == "disk_list" && req.Type == protocol.TypeDiskList {
 		k.hold() // answered, the answer held on its way back
 	}
 	return reply, err
@@ -400,7 +400,7 @@ func TestTheSweepMeasuresNoHomeRetiredSinceItListedIt(t *testing.T) {
 	go func() { defer close(swept); r.table(t).sweep() }()
 	<-k.entered
 	r.process(t, "end", process{Session: id, Released: true})
-	if a := r.c.Control(t, "home", map[string]any{"op": "retire", "athanor": o.Athanor, "home_id": "home_two"}); a.Body["state"] != "absent" {
+	if a := r.c.Control(t, "retire_home", map[string]any{"athanor": o.Athanor, "home_id": "home_two"}); a.Body["home_id"] != "home_two" {
 		t.Fatal(a.Raw)
 	}
 	close(k.proceed)
@@ -480,7 +480,7 @@ func TestTheSweepEndsOnlySessionsThatRanWhenItAskedForTheList(t *testing.T) {
 	o := r.c.Owner("ath_a", "mcp_a", 1)
 	r.sync(t, o, 600_000, program("kept", nil))
 	r.open(t, o, 1, map[string]any{"home_id": "vlt_one"})
-	k := holding(r.rig, "home_list")
+	k := holding(r.rig, "disk_list")
 	swept := make(chan struct{})
 	go func() { r.table(t).sweep(); close(swept) }()
 	<-k.entered
@@ -494,23 +494,6 @@ func TestTheSweepEndsOnlySessionsThatRanWhenItAskedForTheList(t *testing.T) {
 		if s.id == second && s.cause != causeNone {
 			t.Fatalf("the session of a home made after the list was asked was ended (cause %d)", s.cause)
 		}
-	}
-}
-
-// A session's place is asked for under the athanor's ceiling as the table
-// held it: a sync at the same version, applied while the place is asked,
-// is no race. The test learns that the place is asked by time alone, since
-// learning it through a lock would order the two for the race detector.
-func TestAPlaceIsAskedUnderTheCeilingTheTableHeld(t *testing.T) {
-	r := newOwnerRig(t, given{Keeper: keeperGiven{"places": json.RawMessage(`["held"]`)}})
-	o := r.c.Owner("ath_a", "mcp_a", 1)
-	r.sync(t, o, 600_000, program("scratch", nil))
-	opened := r.async(func() backendstest.Answer { return r.openOf(t, o, 1, nil) })
-	time.Sleep(100 * time.Millisecond) // sleep-ok: the place is asked by then; a lock here would hide the race this test is for
-	r.sync(t, o, 600_000, program("scratch", nil))
-	r.keeper.answerHeld("places", "placed")
-	if a := answerWithin(t, opened, "the open"); a.Status != 200 {
-		t.Fatalf("open: %s", a.Raw)
 	}
 }
 
@@ -609,30 +592,21 @@ func TestAPacksRequestWhoseCallerLeftStopsWaiting(t *testing.T) {
 	}
 }
 
-// A home's change asks the keeper the change alone, for its athanor and
-// under the ceiling its message names, and makes nothing first: a reset the keeper answers home_retired, of a home
-// no disk holds, is empty with nothing made; a change the keeper refuses
-// as another athanor's is conflict, its entry forgotten, so the athanor
-// whose disk holds the home may name it next.
-func TestAHomeChangeAsksTheKeeperForItsAthanorAndMakesNothingFirst(t *testing.T) {
-	r := newOwnerRig(t, given{Keeper: keeperGiven{"home_reset": json.RawMessage(`["retired", "bad_request", "made"]`)}})
-	for _, m := range []struct {
-		athanor, state, code string
-		ceiling              uint64
-	}{{"ath_a", "empty", "", 0}, {"ath_a", "", "conflict", 0}, {"ath_b", "empty", "", 1 << 30}} {
-		message := map[string]any{"op": "reset", "athanor": m.athanor, "home_id": "vlt_one"}
-		if m.ceiling > 0 {
-			message["athanor_memory_bytes"] = m.ceiling
-		}
-		a := r.c.Control(t, "home", message)
-		if m.code != "" && a.Code() != m.code || m.code == "" && (a.Status != 200 || a.Body["state"] != m.state) {
-			t.Fatalf("a reset of %s answered %s", m.athanor, a.Raw)
+// A home's retirement asks the keeper that alone, for its athanor, and makes
+// nothing first; one the keeper refuses as another athanor's is conflict, its entry
+// forgotten, so the athanor whose disk holds the home may name it next.
+func TestARetirementAsksTheKeeperForItsAthanorAndMakesNothingFirst(t *testing.T) {
+	r := newOwnerRig(t, given{Keeper: keeperGiven{"home_retire": json.RawMessage(`["retired", "bad_request", "retired"]`)}})
+	for _, m := range []struct{ athanor, code string }{{"ath_a", ""}, {"ath_a", "conflict"}, {"ath_b", ""}} {
+		a := r.c.Control(t, "retire_home", map[string]any{"athanor": m.athanor, "home_id": "vlt_one"})
+		if a.Code() != m.code || m.code == "" && (a.Status != 200 || a.Body["home_id"] != "vlt_one") {
+			t.Fatalf("a retirement of %s answered %s", m.athanor, a.Raw)
 		}
 	}
 	r.keeper.mu.Lock()
 	asks := strings.Join(r.keeper.homeAsks, ", ")
 	r.keeper.mu.Unlock()
-	if want := strings.ReplaceAll("home_reset vlt_one @/ath_a, home_reset vlt_one @/ath_a, home_reset vlt_one @/ath_b 1073741824", "@", vectorHome); asks != want {
+	if want := strings.ReplaceAll("home_retire vlt_one @/ath_a, home_retire vlt_one @/ath_a, home_retire vlt_one @/ath_b", "@", vectorHome); asks != want {
 		t.Fatalf("the keeper was asked %q, not %q", asks, want)
 	}
 }

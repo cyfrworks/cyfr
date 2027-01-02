@@ -35,8 +35,8 @@ const PROGRAMS: Way = ["Open Programs", { page: "settings", section: "programs" 
 const SET_UP: Way = ["Set up your Aqua", { page: "settings", section: "aqua", sets: true }];
 
 const UNANSWERED: Record<Unanswered, Told> = {
-  nobody: { says: () => "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.", way: SET_UP },
-  not_begun: { says: (who) => `${who} can’t start right now. Your message is kept and will be answered as soon as possible.` },
+  nobody: { says: () => "Your Aqua isn’t set up yet. Set it up under Settings → Your Aqua. Your message is kept, and is answered then.", way: SET_UP },
+  not_begun: { says: () => "This isn’t answered yet: something it needs to start couldn’t be read. Your message is kept. Ask in another thread for now, and if that doesn’t help, tell an administrator of this CYFR." },
   key_missing: { says: (who) => `${KEPT(who)} Connect a program or a key, then ask again.`, guest: (who) => `${KEPT(who)} Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.`, way: SET_UP },
   key_elsewhere: { says: "No key fits the address you set for this model. If someone shared a key with you, they may have stopped. Add a key for that address, or undo the change on the reagent’s page under Entries.", way: ["Add a credential", "credential"] },
   key_refused: { says: "The model’s provider didn’t accept the key. Check it under Settings → Credentials, or ask the person who shared it with you to check it. Then ask again.", way: ["Open Credentials", { page: "settings", section: "credentials" }] },
@@ -49,6 +49,7 @@ const UNANSWERED: Record<Unanswered, Told> = {
   nothing_said: { says: "The model gave no answer that could be read. Ask again, or choose another model under Settings → Your Aqua.", way: THE_CREW },
   reagent_missing: { says: "The reagent that asks the model isn’t on this CYFR. Get it under Entries, or choose another.", way: ["Open Entries", { page: "entries" }] },
   reagent_off: { says: "The reagent that asks the model is switched off. Choose a version of it under Entries, then ask again.", way: ["Open Entries", { page: "entries" }] },
+  reagent_unusable: { says: "This CYFR can’t use the chosen version of the reagent that asks the model any more. Choose another version of it under Entries, then ask again.", way: ["Open Entries", { page: "entries" }] },
   program_missing: { says: "There is no program with the chosen name. Add it under Settings → Programs, or choose another under Settings → Your Aqua.", way: PROGRAMS },
   program_not_ready: { says: "The program isn’t installed, doesn’t start, or is too old. Install or update it under Settings → Programs, or choose a model or another program under Settings → Your Aqua until then.", way: PROGRAMS, ofProgram: true },
   program_installing: { says: (_who, program) => `Your message is in the thread. ${named(program)} is being installed or updated. Write again once that’s done.`, way: PROGRAMS, ofProgram: true },

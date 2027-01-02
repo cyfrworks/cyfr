@@ -304,9 +304,9 @@ func TestWorkReachesAQuietVMOnceItIsWhole(t *testing.T) {
 			k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: "p-2", Kind: "program", Athanor: "ath_a", Subject: "mcp_2"})
 			k.s.handleSpawn(k.c, k.spawnReq("2", "p-2", "vlt_ath_a1", nil))
 		}, func(req map[string]any) bool { return req["type"] == protocol.TypePlace }},
-		{"a folder's reset", func(k *vmKeeper, _ net.Conn) {
-			k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r", Home: "vlt_ath_a2", Athanor: "ath_a"})
-		}, func(req map[string]any) bool { return req["type"] == protocol.TypeHomeReset }},
+		{"a folder's retirement", func(k *vmKeeper, _ net.Conn) {
+			k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeRetire, ID: "r", Home: "vlt_ath_a2", Athanor: "ath_a"})
+		}, func(req map[string]any) bool { return req["type"] == protocol.TypeHomeRetire }},
 		{"a folder's measure", func(k *vmKeeper, _ net.Conn) {
 			k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMeasure, ID: "h", Home: "vlt_ath_a1", Athanor: "ath_a"})
 		}, func(req map[string]any) bool { return req["type"] == protocol.TypeHomeMake }},
@@ -843,7 +843,7 @@ func TestAVMThatIsWholeTooLateEnds(t *testing.T) {
 // by its balloon as any.
 func TestASmallVMGivesBackByItsBalloon(t *testing.T) {
 	k := newVMKeeper(t)
-	k.most = 1600 * mib
+	k.s.rest = 1600 * mib
 	f, _ := k.resting(t, "ath_a")
 	if f.boot.BootMiB != f.boot.MemoryMiB {
 		t.Fatalf("a VM of %d MiB boots with %d", f.boot.MemoryMiB, f.boot.BootMiB)

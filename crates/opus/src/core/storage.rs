@@ -4,6 +4,7 @@
 //! What a manifest says of the files a run may try to reach.
 
 use compendium::Storage;
+use prima::file::ROOT;
 
 use crate::core::files::Path;
 
@@ -75,9 +76,6 @@ impl Act {
         }
     }
 }
-
-/// Where a person's files are. Nothing else of their athanor is a file.
-const ROOT: &str = "data/";
 
 /// `path` as `act` reaches it, or none where it names nothing `act` can be
 /// done to: a file's of the person's, or a folder's, which ends in a slash. A

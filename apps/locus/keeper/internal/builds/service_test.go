@@ -262,7 +262,7 @@ func buildBody(athanor, language, target string, deadline time.Duration, files .
 	}
 	b, _ := json.Marshal(map[string]any{
 		"version": builderprotocol.Version, "athanor_id": athanor, "language": language, "target_type": target,
-		"resolve": false, "deadline": time.Now().Add(deadline).UnixMilli(), "sources": sources,
+		"deadline": time.Now().Add(deadline).UnixMilli(), "sources": sources,
 	})
 	return b
 }
@@ -395,7 +395,7 @@ func (r *serviceRig) slotsHeld(n int) {
 // A client that closes mid-stream ends its request's context at once: its
 // build is released with no grace within a second of the close, its slot
 // is held until the keeper says the build is released, and goes back then
-// with its count (plan 17.4).
+// with its count.
 func TestAClientThatLeavesMidStreamIsSeenAtOnceAndItsSlotGoesBackAtReleased(t *testing.T) {
 	r := startService(t, nil, nil)
 	c, sp := r.running("ath_a", time.Minute)

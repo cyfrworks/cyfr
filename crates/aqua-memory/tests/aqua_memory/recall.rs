@@ -149,6 +149,23 @@ async fn words_are_found_as_people_write_them() {
     }
 }
 
+/// Writing that puts nothing between its words is one word from one mark to the
+/// next: it is found by all of that or by how it begins, and by no word within.
+#[tokio::test]
+async fn what_is_written_without_spaces_is_found_from_where_it_begins() {
+    const SAID: &str = "覚えて、明日は歯医者に行く";
+    let home = Home::new().await;
+    let source = FakeCaptureSource::default();
+    let source = source.message(own(), message_of(1, SAID, ScopeSet::new()));
+    let memory = home.memory(source);
+    home.says(own(), [message_id(1)]).await;
+    memory.catches_up().await.unwrap();
+    for about in ["覚えて", "明日は歯医者に行く", "明日は歯医者"] {
+        assert_eq!(home.texts(&memory, me(), about).await, [SAID], "{about}");
+    }
+    assert!(home.texts(&memory, me(), "歯医者").await.is_empty());
+}
+
 /// Where a person does not have their Aqua listen, nothing that was said there
 /// is found for it, by its words or by what it means. The thread's Memory is
 /// everyone's who sits there: it is kept whoever listens, somebody else's Aqua
@@ -260,6 +277,35 @@ async fn nothing_a_person_types_breaks_the_search() {
     }
     assert_eq!(home.texts(&memory, me(), "MILK?!").await.len(), 4);
     assert!(home.texts(&memory, me(), "?!").await.is_empty());
+}
+
+/// As many as a page has are one page, and long ones are as many pages as
+/// they need for each to be sent.
+#[tokio::test]
+async fn the_last_page_says_that_it_is_and_long_ones_are_on_more() {
+    let word = "說".repeat(1_990);
+    for (long, sizes) in [("", vec![50, 50]), (word.as_str(), vec![40, 40, 20])] {
+        let home = Home::new().await;
+        let mut source = FakeCaptureSource::default();
+        for number in 1..=100 {
+            let text = format!("{number:>3} {long}");
+            source = source.message(own(), message_of(number, &text, drawn_from(None)));
+        }
+        let memory = home.memory(source);
+        home.says(own(), (1..=100).map(message_id)).await;
+        memory.catches_up().await.unwrap();
+        let (mut listed, mut args) = (Vec::new(), json!({}));
+        loop {
+            let (page, next) = home.lists(&memory, me(), args).await.unwrap();
+            assert!(prima::answer::bytes(&page) <= prima::answer::TO_A_PERSON);
+            listed.push(page.len());
+            match next {
+                Some(next) => args = json!({ "before": next }),
+                None => break,
+            }
+        }
+        assert_eq!((listed.iter().sum::<usize>(), listed), (100, sizes));
+    }
 }
 
 #[tokio::test]

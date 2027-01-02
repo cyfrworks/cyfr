@@ -1086,7 +1086,7 @@ async fn a_brain_that_rests_as_its_home_closes_was_not_heard_out() {
 }
 
 /// Whatever a program was started with that changed since is another start:
-/// its person's scrolls, whom it is signed in as, and its own session.
+/// its person's scrolls, and whom it is signed in as.
 #[tokio::test]
 async fn a_brain_at_rest_is_gone_on_with_only_as_it_began() {
     let home = Home::open().await;
@@ -1105,8 +1105,6 @@ async fn a_brain_at_rest_is_gone_on_with_only_as_it_began() {
         ("terminal before", false, 1),
         // It began while somebody was there, who left it since.
         ("nothing", false, 1),
-        ("nothing", true, 0),
-        ("session", true, 1),
         ("nothing", true, 0),
     ]
     .into_iter()
@@ -1129,11 +1127,6 @@ async fn a_brain_at_rest_is_gone_on_with_only_as_it_began() {
             "terminal" => {
                 let terminal = home.opens("thinker").await.unwrap();
                 home.closes("thinker", terminal).await.unwrap();
-            }
-            "session" => {
-                let (by, programs) = (home.asking().await, home.opus.programs());
-                let forgot = programs.forgets(&by, "thinker", "session-1").await;
-                assert_eq!(forgot, Ok(BrainAnswer::Answered(())));
             }
             _ => {}
         }
@@ -1160,14 +1153,12 @@ async fn a_brain_at_rest_is_gone_on_with_only_as_it_began() {
 async fn a_brain_whose_program_changed_while_it_worked_does_not_rest() {
     let (home, program) = Home::with_brain().await;
     let _speaks = home.speaks();
-    let (by, programs) = (home.asking().await, home.opus.programs());
     // Somebody is at its terminal all along.
     let terminal = home.opens("thinker").await.unwrap();
     let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
     for (at, (changes, rests, starts)) in [
         ("nothing", true, 0),
         ("typing", false, 1),
-        ("forgetting", false, 1),
         ("nothing", true, 0),
         // What was typed before it began can do its work only now.
         ("showing", false, 1),
@@ -1179,10 +1170,6 @@ async fn a_brain_whose_program_changed_while_it_worked_does_not_rest() {
     {
         let changed = async {
             match changes {
-                "forgetting" => {
-                    let forgot = programs.forgets(&by, "thinker", "session-1").await;
-                    assert_eq!(forgot, Ok(BrainAnswer::Answered(())));
-                }
                 "showing" => {
                     let mut shown = home.watches("thinker", terminal, None).await.unwrap();
                     assert!(shows(&mut shown).await.contains("hello"));
@@ -1216,8 +1203,8 @@ async fn a_brain_whose_program_changed_while_it_worked_does_not_rest() {
 // --- What a program is asked once ---
 
 #[tokio::test]
-async fn a_program_is_asked_its_models_its_status_and_to_forget() {
-    let (home, program) = Home::with_brain().await;
+async fn a_program_is_asked_its_models_and_its_status() {
+    let (home, _) = Home::with_brain().await;
     let _speaks = home.speaks();
     let (op, programs) = (home.asking().await, home.opus.programs());
     let BrainAnswer::Answered(models) = programs.models(&op, "thinker").await.unwrap() else {
@@ -1231,9 +1218,6 @@ async fn a_program_is_asked_its_models_its_status_and_to_forget() {
     // Neither prints anything of what the program said.
     let printed = format!("{models:?} {status:?}");
     assert_eq!(printed, "BrainModels BrainStatus");
-    let forgot = programs.forgets(&op, "thinker", "session-1").await;
-    assert_eq!(forgot, Ok(BrainAnswer::Answered(())));
-    assert_eq!(program.heard("forget")[0]["session"], "session-1");
     // Each was a process of its own, and is gone.
     home.backends.until_running(0).await;
     let no = programs.models(&op, "none").await.unwrap_err();
@@ -1403,8 +1387,8 @@ async fn a_program_that_is_not_installed_says_why() {
     assert_eq!(says, "Failed to fetch package information");
 }
 
-/// An update or a removal nobody heard the end of may have been done, and a
-/// question never was.
+/// An update nobody heard the end of may have been done, and a question never
+/// was.
 #[tokio::test(start_paused = true)]
 async fn a_program_that_does_not_answer_is_asked_nothing_again() {
     let (home, program) = Home::thinking(|_| Some(Vec::new())).await;
@@ -1415,9 +1399,5 @@ async fn a_program_that_does_not_answer_is_asked_nothing_again() {
     assert_eq!(no.class, Class::Timeout);
     let no = programs.updates(&op, "thinker", 1).await.unwrap_err();
     assert_eq!(no.class, Class::Uncertain);
-    // It said nothing twice, which holds the next start back.
-    home.clock.advance_ms(2_000);
-    let no = programs.forgets(&op, "thinker", "session-1").await;
-    assert_eq!(no.unwrap_err().class, Class::Uncertain);
-    assert_eq!(program.told().len(), 3);
+    assert_eq!(program.told().len(), 2);
 }

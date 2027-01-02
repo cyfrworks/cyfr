@@ -124,6 +124,20 @@ for (const [name, code] of [
   test(`app/ builds no more with: ${code}`, () => assert.rejects(planted("app/src/main.ts", code), new RegExp(`app/ reaches a network by ${name.replace(".", "\\.")}`)));
 }
 
+for (const [name, code] of [
+  ["localStorage", 'localStorage.setItem("a", "b");'],
+  ["localStorage", 'globalThis["localStorage"].a = "b";'],
+  ["sessionStorage", 'const kept = window.sessionStorage; kept.clear();'],
+  ["indexedDB", 'indexedDB.open("a");'],
+  ["caches", 'void caches.open("a");'],
+  ["cookieStore", 'void (self as any).cookieStore.get("a");'],
+  ["openDatabase", '(window as any).openDatabase("a");'],
+  ["document.cookie", 'document.cookie = "a=b";'],
+  ["navigator.storage", "void navigator.storage.persist();"],
+] as const) {
+  test(`app/ builds no more with: ${code}`, () => assert.rejects(planted("app/src/main.ts", code), new RegExp(`app/ keeps something in the browser by ${name.replace(".", "\\.")}`)));
+}
+
 test("a package the application bundles reaches no network either", () =>
   assert.rejects(planted("app/src/main.ts", 'import { loud } from "loud-dep"; (globalThis as any).said = loud;'), /app\/ reaches a network by fetch/));
 

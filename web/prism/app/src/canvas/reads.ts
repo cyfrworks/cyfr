@@ -11,6 +11,7 @@
 // where it names another or leaves one out.
 
 import type { Asset, Batch, BoardView, By, Change, Gone, Here, InScene, ModelFacts, NodeView, Placed, Point, Pose, Present, Rect, SceneView, Turn, Vector, Where } from "./types.ts";
+import { EDGE } from "./preflight.ts";
 import { KINDS } from "./types.ts";
 
 type Held = Record<string, unknown>;
@@ -25,7 +26,7 @@ const micrometres = within(-10_000_000_000, 10_000_000_000);
 const millidegrees = within(-360_000, 360_000);
 const count = within(0, 1_000_000);
 /** The edge of a picture, in pixels. */
-const edge = within(1, 4096);
+const edge = within(1, EDGE);
 const words = (value: unknown): boolean => typeof value === "string";
 /** A name its writer chose for a node or an asset: lower-case letters, digits, `_` and `-`, up to 64. */
 const named = (value: unknown): boolean => typeof value === "string" && /^[a-z0-9_-]{1,64}$/.test(value);

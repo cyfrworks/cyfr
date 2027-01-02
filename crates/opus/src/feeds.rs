@@ -607,7 +607,6 @@ impl Feeds<'_> {
             let found: Vec<Feed> = triggers::after(&rows, FEEDS, after)?;
             // That there is more says that the next one is there too.
             found.iter().for_each(|it| has_read(&op, &it.drew_on));
-            let (found, more) = triggers::page(found);
             let shown = |it: Feed| {
                 let stands = triggers::stands(&opus, tx, &rows, it.id)?;
                 let last = it.ran(&rows)?.map(|(last, read)| {
@@ -632,6 +631,7 @@ impl Feeds<'_> {
                 .into_iter()
                 .map(shown)
                 .collect::<Result<_, Refusal>>()?;
+            let (feeds, more) = triggers::page(feeds, &op);
             let next = feeds.last().filter(|_| more).map(|it| it.name.clone());
             Ok(FeedListAnswer::Feeds { feeds, next })
         });

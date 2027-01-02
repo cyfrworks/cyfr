@@ -24,10 +24,11 @@ use crate::asking::{Acted, about, has_read};
 use crate::bundle::{self, Files};
 use crate::defaults::{Elsewhere, Moved, Others, STILL, Sends};
 use crate::events::{ENTRY_REMOVED, EntryRemoved, owe};
+use crate::handlers::FOUND;
 use crate::manifest::{MANIFEST, Manifest, Need, Storage};
 use crate::ops::{EntryActivate, EntryDeactivate, EntryFork, EntryPublish, EntryPull, EntryRemove};
 use crate::registry::{Published, Pulled};
-use crate::rows::{self, Activated, CORRUPT, Changes, Held, Listed, NOT_FOUND, number};
+use crate::rows::{self, Activated, CORRUPT, Changes, Held, Listed, NOT_FOUND, UNUSABLE, number};
 use crate::scroll::{self, ActiveScroll, Runs, SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, TREE_BOUNDS, Tree};
 use crate::tables::{DROP_ACTIVATION, DROP_CHANGES, DROP_CHOSEN, DROP_ENTRY, DROP_VERSIONS, FORKS};
@@ -350,8 +351,12 @@ impl Entries {
                 Some(before) => {
                     let ran = format!("{}:{}", entry.unversioned(), before.active.version);
                     let ran = EntryRef::parse(&ran).map_err(|_| CORRUPT)?;
-                    let ran = core.held(&rows, &ran)?.manifest;
-                    ran.sends(text(&before.changes).as_deref())?
+                    match core.held(&rows, &ran) {
+                        Ok(ran) => ran.manifest.sends(text(&before.changes).as_deref())?,
+                        // It sends nothing now: all that the next one does is new.
+                        Err(why) if why == UNUSABLE => Sends::default(),
+                        Err(why) => return Err(why),
+                    }
                 }
                 None => Sends::default(),
             };
@@ -409,7 +414,7 @@ impl Entries {
         let (op, core) = (op.clone(), self.core.clone());
         let blob = self.core.store().read(move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            Ok::<_, Refusal>(core.held(&rows, &op.args().entry)?.blob(&rows))
+            Ok::<_, Refusal>(core.held_for(&op, &rows, &op.args().entry)?.blob(&rows))
         });
         let blob = blob.await?;
         let runs = self.core.opens(&blob, |archive| {
@@ -1033,7 +1038,6 @@ pub(crate) fn search(
     kind: Option<EntryKind>,
     after: Option<&EntryRef>,
 ) -> Result<(Vec<rows::Found>, Option<rows::Found>), Refusal> {
-    const PAGE: usize = 50;
     let words = text.unwrap_or_default().to_lowercase();
     let words: Vec<&str> = words.split_whitespace().collect();
     let matches = |found: &rows::Found| {
@@ -1044,12 +1048,12 @@ pub(crate) fn search(
     let mut at = after.map(EntryRef::to_string).unwrap_or_default();
     let mut found = Vec::new();
     loop {
-        let page = rows::entries(rows, &at, number(PAGE as u64)?)?;
-        let last = page.len() < PAGE;
+        let page = rows::entries(rows, &at, number(FOUND as u64)?)?;
+        let last = page.len() < FOUND;
         for entry in page {
             at = entry.entry.to_string();
             if matches(&entry) {
-                if found.len() == PAGE {
+                if found.len() == FOUND {
                     return Ok((found, Some(entry)));
                 }
                 found.push(entry);

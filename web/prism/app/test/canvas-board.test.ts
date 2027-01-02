@@ -1387,7 +1387,7 @@ test("a box that shows a tile of the thread is read where it stands, says who pu
   const shown = node("ask").classed("tile-view")[0] as Page;
   assert.deepEqual([home.asked("tile.list")[0], node("ask").tagged("h3").map((title) => title.textContent)], [{ thread: THREAD, tile: fixtureId("til", 1) }, ["Hosting", "Where should it run?"]]);
   // Ben drew the node, and Ana's Aqua put the tile it shows: each is said.
-  assert.deepEqual([words(node("ask"), "cv-by"), words(shown, "by")], [["Drawn by Ben"], ["Ana’s Aqua"]]);
+  assert.deepEqual([words(node("ask"), "cv-by"), words(shown, "by")], [["Drawn by Ben"], ["Created by Ana’s Aqua"]]);
   // What a node leaves room for may be less than the tile says: nothing is pressed there, and the way to all of it stands in the strip, which nothing cuts.
   const strip = node("ask").classed("cv-strip")[0] as Page;
   assert.deepEqual([shown.tagged("input").length, shown.tagged("button").length, (node("ask").classed("cv-content")[0] as Page).all.includes(strip.button("Open in full")), strip.classList.contains("cv-told")], [0, 0, false, true]);
@@ -1399,7 +1399,7 @@ test("a box that shows a tile of the thread is read where it stands, says who pu
   NAMES.per_ana = "Anna";
   made.named();
   NAMES.per_ana = "Ana";
-  assert.deepEqual([words(shown, "by"), words(whole, "by"), (whole.tagged("input")[1] as Page).checked], [["Anna’s Aqua"], ["Anna’s Aqua"], true]);
+  assert.deepEqual([words(shown, "by"), words(whole, "by"), (whole.tagged("input")[1] as Page).checked], [["Created by Anna’s Aqua"], ["Created by Anna’s Aqua"], true]);
   whole.button("Answer").click();
   await settle(8);
   assert.deepEqual(home.asked("tile.act"), [{ thread: THREAD, acts: [{ answer: { tile: fixtureId("til", 1), question: "3f9a0c1d2e4b5a69", picked: [1] } }] }]);

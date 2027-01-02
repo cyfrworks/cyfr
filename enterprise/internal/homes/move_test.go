@@ -5,7 +5,9 @@ package homes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -451,4 +453,20 @@ func TestWhatOpensAHomeStaysUntilAnotherNodeHasIt(t *testing.T) {
 			t.Errorf("its operator has it removed: %v", err)
 		}
 	})
+}
+
+// What is carried from one teller to another is taken as far as a teller may seal.
+func TestABundleIsTakenAsFarAsATellerSeals(t *testing.T) {
+	text, err := os.ReadFile("../../../contracts/vectors/teller_transfer.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		Limits struct {
+			Bundle int `json:"bundle_bytes"`
+		}
+	}
+	if err := json.Unmarshal(text, &vectors); err != nil || vectors.Limits.Bundle != mostBundle {
+		t.Errorf("a bundle is %d bytes at the most and %d are taken: %v", vectors.Limits.Bundle, mostBundle, err)
+	}
 }

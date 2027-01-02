@@ -65,9 +65,9 @@ var (
 	// WhyUncertain: the program did not give the session the start names
 	// and did not say it is gone, so nothing ran and the session stays.
 	WhyUncertain = Why{"uncertain"}
-	// WhyAsked: the program asked the person something in a turn. The wire
-	// carries no question, and no driver answers one for the person: the
-	// native turn was stopped and nothing was answered.
+	// WhyAsked: the program asked the person something the wire cannot
+	// carry, and no driver answers for the person: the native turn was
+	// stopped and nothing was answered.
 	WhyAsked = Why{"asked"}
 	// WhyServersUnlisted: the program did not list its MCP servers, so no
 	// name for CYFR's could be chosen beside the person's own.
@@ -546,7 +546,6 @@ func (c *Conn) checked(d Driver, t string, members map[string]json.RawMessage) e
 		}
 		return c.refuseStanding(Str(members, "id"), refusal.words, refusal.program, refusal.version)
 	}
-	// A driver says itself what a forget of a program not there leaves.
 	if t == "models" {
 		switch p := c.program; c.stands {
 		case Missing:

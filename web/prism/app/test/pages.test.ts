@@ -1368,6 +1368,27 @@ test("a schedule, a webhook and a feed are asked for as they were filled in, and
   assert.equal(kernel.reading.size, 0);
 });
 
+test("a schedule whose last time came to nothing says so in its row and why, in a feed's words, and one that said its note is active", async () => {
+  const schedule = { schedule: STD, revision: 7, state: "active", title: "Morning", starts: { reagent: { entry: "r:local.http:2.0.4" } }, when: { at: 1 } };
+  const says = async (last: Json, more: Json = {}) => {
+    const row = rowOf((await automated({ schedule: { ...schedule, ...more, last } })).made, "Morning");
+    return [row.classed("pill")[0]?.textContent, row.classed("metadata-detail")[0]?.textContent];
+  };
+  for (const came_to of ["running", "done", "gone"]) assert.deepEqual(await says({ at: 2_000, run: RUN, came_to }), ["Active", undefined]);
+  for (const [came_to, pill, why] of [
+    ["lapsed", "Asked you last time", "Its last run asked you something, and Always allow lets the next one through."],
+    ["failed", "Not working", "Its last run failed."],
+    ["stopped", "Not working", "Its last run was stopped."],
+    ["uncertain", "Not working", "It’s not known how its last run ended."],
+    ["unstarted", "Not working", "Its last run couldn’t start."],
+  ] as const) assert.deepEqual(await says({ at: 2_000, came_to }), [pill, why]);
+  // One that goes on no more is that, and says what its last time came to beside it.
+  assert.deepEqual(await says({ at: 2_000, came_to: "unstarted" }, { state: "paused" }), ["Paused", "Its last run couldn’t start."]);
+  assert.deepEqual(await says({ at: 2_000, came_to: "failed" }, { state: "over" }), ["Ended", "Its last run failed."]);
+  assert.deepEqual(await says({ at: 2_000, came_to: "lapsed" }, { state: "over" }), ["Ended", "Its last run asked you something and ended there."]);
+  assert.deepEqual(await says({ at: 2_000, run: RUN, came_to: "done" }, { state: "over" }), ["Ended", undefined]);
+});
+
 /** The page of automation over the one schedule and the one feed there are. */
 async function automated(is: { schedule?: Json; feed?: Json }) {
   const list = ({ starts, ...one }: Json) => ({ ...one, starts: "reagent" in starts ? { reagent: starts.reagent.entry } : { thread: starts.thread.thread } });
@@ -2279,7 +2300,7 @@ test("a run whose effect nobody knows says how much of it that is, in words, and
 test("Refresh reads the schedules with the runs, so that Last run opens the last one", async () => {
   let last = fixtureId("exec", 6);
   const { ground: on, kernel, gone } = await ground({
-    "schedule.list": () => ({ schedules: { schedules: [{ schedule: STD, title: "Morning", state: "active", starts: { reagent: "r:local.http" }, when: { at: 1 }, last: { at: 1, run: last } }] } }),
+    "schedule.list": () => ({ schedules: { schedules: [{ schedule: STD, title: "Morning", state: "active", starts: { reagent: "r:local.http" }, when: { at: 1 }, last: { at: 1, run: last, came_to: "done" } }] } }),
   });
   const view = automation(on);
   const made = await shown(view);
@@ -5243,8 +5264,8 @@ test("a thread is said in, its tiles read and dismissed where they were put, its
   kernel.says(SHARED, { tile: { id: fixtureId("til", 1), tile_kind: "note", title: "Moved", at: 1, author: { aqua: ME } } }, 3);
   await settle();
   const items = () => (made.classed("said")[0] as Page).children as Page[];
-  assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["peer", "@bob**hello** from bob"], ["theirs", "@bob’s Aquahi"], ["tile", "Your AquaNote · T1MovedDismiss"]]);
-  assert.equal(items()[2]?.classed("by")[0]?.textContent, "Your Aqua");
+  assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["peer", "@bob**hello** from bob"], ["theirs", "@bob’s Aquahi"], ["tile", "Created by your AquaNote · T1MovedDismiss"]]);
+  assert.equal(items()[2]?.classed("by")[0]?.textContent, "Created by your Aqua");
   const first = items()[0];
   // The tile is the home's: read where it was put, and dismissed there as the one that was read, for everyone who sits here.
   const placed = items()[2] as Page;
@@ -5367,7 +5388,7 @@ test("a name that comes late is said where the other was: in the lines drawn, th
   manage.dispatch("toggle");
   for (let turn = 0; turn < 3; turn++) await settle();
   const seats = () => manage.classed("row").map((row) => row.textContent);
-  assert.deepEqual([first?.textContent, put(), heading.textContent, seats()], [`${nameless}hello`, `${nameless}’s Aqua`, nameless, ["You", nameless]]);
+  assert.deepEqual([first?.textContent, put(), heading.textContent, seats()], [`${nameless}hello`, `Created by ${nameless}’s Aqua`, nameless, ["You", nameless]]);
   const body = made.tagged("textarea")[0] as Page;
   body.value = "half a thought";
 
@@ -5375,7 +5396,7 @@ test("a name that comes late is said where the other was: in the lines drawn, th
   await on.people.refresh();
   // The same line, said anew: nothing was drawn again.
   assert.deepEqual([items()[0], items()[1]], [first, tile]);
-  assert.deepEqual([first?.textContent, put(), heading.textContent, seats(), body.value], ["@bobhello", "@bob’s Aqua", "@bob", ["You", "@bob"], "half a thought"]);
+  assert.deepEqual([first?.textContent, put(), heading.textContent, seats(), body.value], ["@bobhello", "Created by @bob’s Aqua", "@bob", ["You", "@bob"], "half a thought"]);
 
   // It stays between the two: nobody is added to it, and nothing offers to.
   assert.equal(manage.classed("acts").find(({ textContent }) => textContent === "Add someone"), undefined);
@@ -6163,14 +6184,12 @@ test("what the home says in an Aqua's place, since no turn can begin, is said in
   kernel.says(THREAD, { message: { id: "m1", at: 1, author: { person: ME }, body: "What is due?" } }, 1);
   // The home's own words are for where nothing else has any: here the reason is said as every other is.
   kernel.says(THREAD, { message: { id: "m2", at: 2, author: { aqua: ME }, body: "Nobody answers yet.", waits: "nobody" } }, 2);
-  assert.deepEqual(lines()[1], ["home waits", "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.Set up your Aqua"]);
+  assert.deepEqual(lines()[1], ["home waits", "Your Aqua isn’t set up yet. Set it up under Settings → Your Aqua. Your message is kept, and is answered then.Set up your Aqua"]);
   made.button("Set up your Aqua").click();
   assert.deepEqual(gone.at(-1), { page: "settings", section: "aqua", sets: true });
-  // Whoever is the Aqua and cannot begin is named, and nothing is theirs to put right. The home says of nobody that they wait: it is who answers here, by what they are called once that is read.
+  // Where something doesn't read, nothing tries again by itself: they are told what to do, and nothing here puts it right.
   kernel.says(THREAD, { message: { id: "m3", at: 3, author: { aqua: ME }, body: "Not now.", waits: "not_begun" } }, 3);
-  assert.deepEqual(lines()[2], ["home waits", "Your Aqua can’t start right now. Your message is kept and will be answered as soon as possible."]);
-  crewOfTwo();
-  assert.deepEqual(lines()[2], ["home waits", "Tom Hagen can’t start right now. Your message is kept and will be answered as soon as possible."]);
+  assert.deepEqual(lines()[2], ["home waits", "This isn’t answered yet: something it needs to start couldn’t be read. Your message is kept. Ask in another thread for now, and if that doesn’t help, tell an administrator of this CYFR."]);
   view.end?.();
 });
 

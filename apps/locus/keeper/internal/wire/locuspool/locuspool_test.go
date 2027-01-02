@@ -209,10 +209,10 @@ func TestEveryKindIsTheVectors(t *testing.T) {
 	}
 }
 
-// Every header reads by the pool kind's grammar, or is refused, in the
-// order Prima.LocusPool.verify_header/4 refuses: unknown_version,
-// malformed, outside_window (the window inclusive), bad_mac.
-func TestEveryHeaderVerifiesOrIsRefusedAsPrimaAnswers(t *testing.T) {
+// Every header reads by the pool kind's grammar, or is refused, in this
+// order: unknown_version, malformed, outside_window (the window inclusive),
+// bad_mac.
+func TestEveryHeaderVerifiesOrIsRefusedForItsReason(t *testing.T) {
 	w := load(t)
 	pool := poolKey(t, w)
 	cases := append(append(append([]headerCase{}, w.Headers.Accepted...), w.Headers.Refused...), w.Verify...)
@@ -247,7 +247,7 @@ func TestEveryBodyIsHeldToItsHash(t *testing.T) {
 
 // Every request body reads to its rev, or is refused: another version, or
 // none, before anything else of it is read.
-func TestEveryRequestBodyReadsAsPrimaReadsIt(t *testing.T) {
+func TestEveryRequestBodyReadsToItsRevOrIsRefused(t *testing.T) {
 	w := load(t)
 	if len(w.RequestBodies) < 25 {
 		t.Fatalf("%d bodies", len(w.RequestBodies))
@@ -270,10 +270,10 @@ func TestEveryRequestBodyReadsAsPrimaReadsIt(t *testing.T) {
 }
 
 // Every report reads strictly or is refused, and a read one is answered
-// as Prima writes the answer, byte for byte: next only where more follow,
+// byte for byte as the vectors have it: next only where more follow,
 // a counter's athanor and subject only where it has them, at most 256
 // counters.
-func TestEveryReportReadsAndIsAnsweredAsPrimaDoes(t *testing.T) {
+func TestEveryReportReadsAndIsAnsweredByteForByte(t *testing.T) {
 	w := load(t)
 	if len(w.Reports) < 30 {
 		t.Fatalf("%d reports", len(w.Reports))
@@ -287,7 +287,7 @@ func TestEveryReportReadsAndIsAnsweredAsPrimaDoes(t *testing.T) {
 		r, err := ReadReport(decoded)
 		if c.Answer == nil {
 			if err == nil {
-				t.Errorf("%s: read; Prima refuses it", c.Why)
+				t.Errorf("%s: read, and is no report", c.Why)
 			}
 			continue
 		}
@@ -302,9 +302,9 @@ func TestEveryReportReadsAndIsAnsweredAsPrimaDoes(t *testing.T) {
 	}
 }
 
-// Answer writes no report Prima would refuse to read: each change below,
+// Answer writes no report that would not be read: each change below,
 // to a report the vectors read, is ErrMalformed, as is the zero Report.
-func TestNoAnswerCarriesAReportPrimaRefuses(t *testing.T) {
+func TestNoAnswerCarriesAReportThatDoesNotRead(t *testing.T) {
 	w := load(t)
 	answer, _ := wirejson.Read([]byte(w.Answer))
 	base, err := ReadReport(answer.(map[string]any)["report"])

@@ -410,12 +410,16 @@ arca::statements! { OpusTables;
     // as it is kept.
     SCHEDULE = query "SELECT s.standing_id, s.title, s.due, s.starts, s.defined, s.last_at,
             (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = s.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
-                WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, s.source_scopes, d.due_at
+                WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, s.last_run IS NOT NULL AS has_begun,
+            (SELECT coalesce(o.refused, '') FROM own_opus_schedule_occurrences o WHERE o.standing_id = s.standing_id
+                AND o.fired_at = s.last_at ORDER BY o.due_at DESC LIMIT 1) AS noted, s.source_scopes, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         WHERE s.standing_id = :standing_id";
     SCHEDULES = query "SELECT s.standing_id, s.title, s.due, s.starts, s.defined, s.last_at,
             (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = s.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
-                WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, s.source_scopes, d.due_at
+                WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, s.last_run IS NOT NULL AS has_begun,
+            (SELECT coalesce(o.refused, '') FROM own_opus_schedule_occurrences o WHERE o.standing_id = s.standing_id
+                AND o.fired_at = s.last_at ORDER BY o.due_at DESC LIMIT 1) AS noted, s.source_scopes, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         WHERE s.standing_id > :after ORDER BY s.standing_id LIMIT :most";
     SCHEDULE_CALLED = query "SELECT s.standing_id FROM own_opus_schedules s WHERE s.call_key = :call_key";
@@ -423,7 +427,9 @@ arca::statements! { OpusTables;
     // (`triggers::has_room`).
     STANDINGS = query "SELECT s.standing_id, s.title, s.due, s.starts, s.defined, s.last_at,
             (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = s.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
-                WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run,
+                WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, s.last_run IS NOT NULL AS has_begun,
+            (SELECT coalesce(o.refused, '') FROM own_opus_schedule_occurrences o WHERE o.standing_id = s.standing_id
+                AND o.fired_at = s.last_at ORDER BY o.due_at DESC LIMIT 1) AS noted,
             s.run_count, s.error_count, s.revision, s.source_scopes, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         ORDER BY s.standing_id";
@@ -446,11 +452,14 @@ arca::statements! { OpusTables;
             error_count = error_count + :failed, revision = max(revision + 1, :now)"
         where "standing_id = :standing_id";
     ADD_OCCURRENCE = insert opus_schedule_occurrences (standing_id, due_at, fired_at, run_id, refused);
-    // All but the last so many of them.
+    // All but the last so many of them, and the last of each schedule, which says
+    // how that went.
     PAST_OCCURRENCES = delete opus_schedule_occurrences
         where "(fired_at, standing_id, due_at) <= (SELECT o.fired_at, o.standing_id, o.due_at
             FROM own_opus_schedule_occurrences o
-            ORDER BY o.fired_at DESC, o.standing_id DESC, o.due_at DESC LIMIT 1 OFFSET :most)";
+            ORDER BY o.fired_at DESC, o.standing_id DESC, o.due_at DESC LIMIT 1 OFFSET :most)
+            AND (standing_id, fired_at) NOT IN (SELECT s.standing_id, s.last_at
+                FROM own_opus_schedules s WHERE s.last_at IS NOT NULL)";
     DROP_OCCURRENCES = delete opus_schedule_occurrences where "standing_id = :standing_id";
     OCCURRENCES = query "SELECT o.standing_id, o.due_at, o.fired_at, o.run_id, o.refused, r.ended_at,
             coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal

@@ -651,8 +651,8 @@ async fn a_tool_that_a_reagent_may_always_use_is_asked_about_as_another_starts_i
     let (home, who, _) = Home::with_get(&worker.runtime).await;
     home.has_shipped().await;
     let http = Shipped::all(&seed()).unwrap().into_iter();
-    let http = http.map(|it| it.entry().to_string());
-    let http = http.filter(|it| it.starts_with(HTTP)).next_back().unwrap();
+    let mut http = http.map(|it| it.entry().to_string());
+    let http = http.rfind(|it| it.starts_with(HTTP)).unwrap();
     let starter = shipped(
         "starter",
         "1.0.0",

@@ -305,11 +305,6 @@ impl Made {
         self
     }
 
-    /// Leaves out what is not so.
-    pub(super) fn flag(self, name: &str, is: bool) -> Self {
-        self.with(name, &is.then_some(true))
-    }
-
     pub(super) fn value(self) -> Value {
         Value::Object(self.0)
     }

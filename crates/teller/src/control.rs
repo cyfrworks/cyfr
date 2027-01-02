@@ -353,9 +353,11 @@ mod tests {
     /// follows waits for no second line.
     #[test]
     fn a_teller_that_does_not_end_its_answer_is_not_waited_for() {
-        let within = Duration::from_millis(300);
         for follow in [false, true] {
             for says in [&b""[..], b"x", b"x\n"] {
+                // The one that is given up on before its bound has a long one.
+                let early = follow && says == b"x\n";
+                let within = Duration::from_millis(if early { 60_000 } else { 300 });
                 let began = std::time::Instant::now();
                 let came = asks(follow, within, |mut stream| {
                     // Until whoever asked is gone.
@@ -370,8 +372,8 @@ mod tests {
                 });
                 assert_eq!(came, (Ok(false), Vec::new()));
                 let took = began.elapsed();
-                assert_eq!(took < within, follow && says == b"x\n", "{took:?}");
-                assert!(took < 10 * within, "{took:?}");
+                assert_eq!(took < within, early, "{took:?}");
+                assert!(took < Duration::from_secs(30), "{took:?}");
             }
         }
         // Nor is one that takes no more connections.

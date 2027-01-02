@@ -38,7 +38,7 @@ const (
 	CheckUsageE = 64
 )
 
-// The check's machine: two processors and the guest memory P12 measured.
+// The check's machine: its processors and its guest's memory.
 const (
 	checkVCPUs     = 2
 	checkMemoryMiB = 2560
@@ -158,7 +158,7 @@ type Mount struct {
 // has the guest's keeper make one space and end it, ends the machine, and
 // reports. With --beside it first boots a second machine beside the first,
 // says hello to it and ends it: the first's space then shows that ending
-// one machine leaves another running. It is the boot check the keeper reads (plan V3) and the image
+// one machine leaves another running. It is the boot check the keeper reads and the image
 // case's entry (tests/locus-backends-image/vm.py).
 func CheckMain(args []string) int {
 	fs := flag.NewFlagSet("guest-check", flag.ContinueOnError)

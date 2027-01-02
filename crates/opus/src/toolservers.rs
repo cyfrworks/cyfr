@@ -31,6 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use arca::{AthanorGrant, Lane, ScopedRead, StoreError, WriteTx};
+use prima::answer;
 use prima::json;
 use prima::placement::Placement;
 use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
@@ -711,16 +712,16 @@ impl ToolServers<'_> {
             });
         }
         let after = args.after.as_deref().unwrap_or_default();
-        let mut tools = rows::tools_after(rows, &server, after, AT_ONCE + 1)?;
-        let more = tools.len() as u64 > AT_ONCE;
-        tools.truncate(AT_ONCE as usize);
-        let next = tools.last().filter(|_| more).map(|last| last.tool.clone());
+        let tools = rows::tools_after(rows, &server, after, AT_ONCE + 1)?;
         let tools = tools.into_iter().map(|tool| toolserver::Offered {
             tool: tool.tool,
             description: tool.description.map(|it| tools::line(&it, MAX_LINE_CHARS)),
         });
+        let room = answer::room(op.execution().is_some());
+        let (tools, more) = answer::page(tools.collect(), AT_ONCE as usize, room);
+        let next = tools.last().filter(|_| more).map(|last| last.tool.clone());
         Ok(ToolserverListAnswer::Tools {
-            tools: tools.collect(),
+            tools,
             next,
             count: server.tools,
             of: server.offers.map(|digest| digest.to_string()),

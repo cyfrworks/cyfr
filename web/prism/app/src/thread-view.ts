@@ -1054,15 +1054,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** What waits for an Aqua that cannot begin is said in this page's words, as a turn's failing is, with the way to put it right for as long as it is the last that stands there. */
   function drawWaits(why: Unanswered): Omit<Shown, "item"> {
-    const runs = people.me?.administrator === true;
-    const words = el("span", {});
-    const { way } = unanswered(why, runs, "");
-    const element = el("li", { class: "home waits" }, words, way && leads(way));
-    // The home says of nobody that they wait: who would answer is who answers here, by what they are called now.
-    const named = () => void (words.textContent = unanswered(why, runs, answering() ?? "Your Aqua").says);
-    named();
-    crewSays(element, named);
-    return { element, named, dated() {} };
+    const { says, way } = unanswered(why, people.me?.administrator === true, "");
+    return { element: el("li", { class: "home waits" }, el("span", {}, says), way && leads(way)), named() {}, dated() {} };
   }
 
   function drawSaid(message: Said, item: Item): Omit<Shown, "item"> {

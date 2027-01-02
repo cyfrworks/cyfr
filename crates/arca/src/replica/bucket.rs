@@ -323,3 +323,24 @@ impl Write for Timed<'_> {
         Ok(())
     }
 }
+
+/// `replica_wire.json`, `bounds`: whoever relays is held to the same.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bounds_are_those_of_whoever_relays() {
+        let wire = include_str!("../../../../contracts/vectors/replica_wire.json");
+        let wire: serde_json::Value = serde_json::from_str(wire).unwrap();
+        let bounds = &wire["bounds"];
+        let ms = |within: Duration| u64::try_from(within.as_millis()).unwrap();
+        let each =
+            BODY_WITHIN + Duration::from_millis(bounds["body_ms_each_mib"].as_u64().unwrap());
+        assert_eq!(bounds["head_bytes"], MAX_HEAD);
+        assert_eq!(bounds["list_bytes"], MAX_LIST);
+        assert_eq!(bounds["small_ms"], ms(within(CLAIM, 1 << 20)));
+        assert_eq!(bounds["body_ms"], ms(within(LOG, (1 << 20) - 1)));
+        assert_eq!(within(LOG, 1 << 20), each);
+    }
+}

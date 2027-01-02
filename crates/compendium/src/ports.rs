@@ -22,8 +22,12 @@ impl EntryFacts for Facts {
         rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<Code>, Refusal> {
-        let held = rows::find(rows, &entry.unversioned())?;
-        Ok(held.map(|held| held.code()))
+        match rows::find(rows, &entry.unversioned()) {
+            Ok(held) => Ok(held.map(|held| held.code())),
+            // No code of it runs, and its person can still be rid of it.
+            Err(why) if why == rows::UNUSABLE => Ok(None),
+            Err(why) => Err(why),
+        }
     }
 
     fn makers(

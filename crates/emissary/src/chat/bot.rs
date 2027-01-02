@@ -12,13 +12,13 @@ use prima::chat::{BridgeCx, BridgeError, Inbound, Press, Said, Sink, Transport};
 use prima::digest::Digest;
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Canceller, Token};
-use prima::{CardId, Class, EntryId, OpName, Refusal, Seq, StandingId, ThreadRef};
+use prima::{CardId, Class, EntryId, OpName, Refusal, Seq, Stage, StandingId, ThreadRef};
 use sanctum::{Answered, Caller, Channels, Paired, Posted, RawCall, Writer, Written};
 use serde::{Deserialize, Serialize};
 use tokio::time::{Instant, sleep};
 
 use super::voice::Voice;
-use super::{Backoff, HEALTHY, card, lock, may_pass, read};
+use super::{Backoff, HEALTHY, REPEATS_FOR_MS, card, lock, may_pass, read};
 use crate::tables::{self, Told};
 
 /// How often a chat nobody paired is answered, and how many such chats are
@@ -258,6 +258,18 @@ impl Bot {
         answered
     }
 
+    /// The key of what `message` asks there, made of the platform's own id of it:
+    /// delivered twice, it is done once, also where the chat was paired again
+    /// meanwhile. An id is as long as its platform likes and of any characters, and
+    /// a key is not: it has the hash of it.
+    fn once(&self, chat: &str, message: &str) -> String {
+        let platform = self.voice.bridge.platform().name();
+        let bot = self.bot.to_string();
+        let parts = [platform, &bot, chat, message].map(|it| format!("{}:{it}", it.len()));
+        let said = Digest::of(parts.concat().as_bytes()).hex();
+        format!("chat:{said}")
+    }
+
     /// Calls `name` as whoever is spoken to there.
     async fn calls(
         &self,
@@ -279,10 +291,6 @@ impl Bot {
     /// something for their Aqua.
     async fn own(&self, paired: Paired, message: &str, body: &str) -> Result<(), BridgeError> {
         #[derive(Serialize)]
-        struct Stop {
-            thread: ThreadRef,
-        }
-        #[derive(Serialize)]
         struct Send<'a> {
             body: &'a str,
         }
@@ -290,8 +298,6 @@ impl Bot {
         #[serde(rename_all = "snake_case")]
         enum Answer {
             Sent { thread: ThreadRef, seq: u64 },
-            Stopped {},
-            Idle {},
         }
 
         let Paired {
@@ -305,22 +311,16 @@ impl Bot {
             voice.replies(chat, IN_CYFR);
             return Ok(());
         }
-        let answer = if body.trim() == "/stop" {
-            let told = tables::told(store, channel).await;
-            let Some(told) = told.map_err(|_| BridgeError::Unavailable)? else {
-                voice.replies(chat, NOTHING_TO_STOP);
-                return Ok(());
-            };
-            let stop = Stop {
-                thread: told.thread,
-            };
-            self.calls(&caller, "thread.stop", None, &stop).await
-        } else {
-            let idem = Some(once(channel, message));
-            self.calls(&caller, "message.send", idem, &Send { body })
-                .await
-        };
-        match answer.map(|it| (read(&it.answer), it.place.map(|at| (at, it.is_repeat)))) {
+        let idem = self.once(&chat, message);
+        if body.trim() == "/stop" {
+            return self.stops(&voice, (channel, chat), &caller, idem).await;
+        }
+        let send = Send { body };
+        let answer = self.calls(&caller, "message.send", Some(idem), &send);
+        match answer
+            .await
+            .map(|it| (read(&it.answer), it.place.map(|at| (at, it.is_repeat))))
+        {
             Ok((Some(Answer::Sent { thread, seq }), Some(said))) => {
                 let on = Told {
                     thread,
@@ -329,18 +329,74 @@ impl Bot {
                 let follows = tables::follows(store, channel, on, said).await;
                 follows.map_err(|_| BridgeError::Unavailable)
             }
-            Ok((Some(Answer::Idle {}), _)) => {
-                voice.replies(chat, NOTHING_TO_STOP);
-                Ok(())
-            }
-            // The thread itself says so.
-            Ok((Some(Answer::Stopped {}), _)) => Ok(()),
             // Whatever was sent is written down.
             Ok((Some(Answer::Sent { .. }) | None, _)) => {
                 voice.replies(chat, NOT_KNOWN);
                 Ok(())
             }
             Err(why) => not_done(&voice, chat, why),
+        }
+    }
+
+    /// Stops what goes on in the thread the chat is in, as the message with the key
+    /// `message` asks. It is that once, whatever it came to, and a message that
+    /// comes again says nothing: what it stops now would be something that began
+    /// since. A stop that was answered is the Gate's to know again. One that was
+    /// refused, or came before the chat had a thread, is noted here.
+    async fn stops(
+        &self,
+        voice: &Voice,
+        (channel, chat): (StandingId, String),
+        caller: &Caller,
+        message: String,
+    ) -> Result<(), BridgeError> {
+        #[derive(Serialize)]
+        struct Stop {
+            thread: ThreadRef,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Answer {
+            Stopped {},
+            Idle {},
+        }
+
+        let store = self.voice.home.sanctum.store();
+        let away = |_| BridgeError::Unavailable;
+        let came = tables::stopped_nothing(store, message.clone()).await;
+        if came.map_err(away)? {
+            return Ok(());
+        }
+        let refused = match tables::told(store, channel).await.map_err(away)? {
+            Some(Told { thread, .. }) => {
+                let (idem, stop) = (Some(message.clone()), Stop { thread });
+                match self.calls(caller, "thread.stop", idem, &stop).await {
+                    Ok(it) => {
+                        match read(&it.answer) {
+                            _ if it.is_repeat => {}
+                            // The thread itself says so.
+                            Some(Answer::Stopped {}) => {}
+                            Some(Answer::Idle {}) => voice.replies(chat, NOTHING_TO_STOP),
+                            None => voice.replies(chat, NOT_KNOWN),
+                        }
+                        return Ok(());
+                    }
+                    Err(why) if may_pass(why.class) => return Err(BridgeError::Unavailable),
+                    // It came before, when the chat was in another thread.
+                    Err(why) if why.stage == Stage::Once => return Ok(()),
+                    Err(why) => Some(why),
+                }
+            }
+            None => None,
+        };
+        let noted = tables::stops_nothing(store, message, REPEATS_FOR_MS).await;
+        noted.map_err(away)?;
+        match refused {
+            Some(why) => not_done(voice, chat, why),
+            None => {
+                voice.replies(chat, NOTHING_TO_STOP);
+                Ok(())
+            }
         }
     }
 
@@ -383,7 +439,7 @@ impl Bot {
             revision,
             verdict: verdict.word(),
         };
-        let idem = Some(once(channel, message));
+        let idem = Some(self.once(&chat, message));
         match self.calls(&caller, "system.settle", idem, &settle).await {
             Ok(_) => {
                 voice.replies(chat, card::done(verdict));
@@ -392,15 +448,6 @@ impl Bot {
             Err(why) => not_done(&voice, chat, why),
         }
     }
-}
-
-/// The key of what `message` asks of `channel`'s person, made of the
-/// platform's own id of it: delivered twice, it is done once. An id is as
-/// long as its platform likes and of any characters, and a key is not: it
-/// has the hash of it.
-fn once(channel: StandingId, message: &str) -> String {
-    let message = Digest::of(message.as_bytes()).hex();
-    format!("chat:{channel}:{message}")
 }
 
 /// What becomes of a message whose call was refused.

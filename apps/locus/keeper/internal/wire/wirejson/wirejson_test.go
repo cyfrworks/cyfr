@@ -46,9 +46,8 @@ type writeCase struct {
 	Go        string `json:"go" wire:"optional"`
 }
 
-// wireVectors is contracts/vectors/wire_json.json, which Prima's test holds
-// Jason and Elixir's Base to; its base64 sections are package
-// macenvelope's.
+// wireVectors is contracts/vectors/wire_json.json, which Prima's reader and
+// writer are held to too; its base64 sections are package macenvelope's.
 type wireVectors struct {
 	Version         int           `json:"version"`
 	MaxIntegerChars int           `json:"max_integer_chars"`
@@ -72,13 +71,12 @@ func vectors(t *testing.T) wireVectors {
 }
 
 // same is whether a and b are one value as Prima compares what it read: an
-// integer equal to an integer, a float to a float, each member and item
-// alike.
-// float is the number a float's text is as Jason reads it: the text
-// parsed whole, but for a zero with an exponent and no fraction, which
-// Jason reads as 0.0 whatever its sign ("-0e5" is 0.0, where "-0.0e5" and
-// "-1e-400" are -0.0). No wire of the protocol reads a float: the vectors
-// compare the floats Prima reads.
+// integer equal to an integer, a float to a float, each member and item alike.
+// float is the number a float's text is as Prima reads it: the text parsed
+// whole, but for a zero with an exponent and no fraction, which reads as 0.0
+// whatever its sign ("-0e5" is 0.0, where "-0.0e5" and "-1e-400" are -0.0). No
+// wire of the protocol reads a float: the vectors compare the floats Prima
+// reads.
 func float(n Number) (float64, bool) {
 	text := string(n)
 	mantissa, _, exponent := strings.Cut(strings.ToLower(text), "e")

@@ -249,12 +249,16 @@ impl Home {
     /// The home in `folder`, made there if there is none, whose service is at
     /// `at`. It decides as a home does.
     async fn within(folder: &Path, backends: FakeBackends, at: String) -> Self {
-        let home = Self::of((backends, at), None, |parts| {
+        Self::opened(folder, backends, at).signed_in().await
+    }
+
+    /// The same, which nobody signs in to.
+    fn opened(folder: &Path, backends: FakeBackends, at: String) -> Self {
+        Self::of((backends, at), None, |parts| {
             let opening = opening_in(folder, None, &parts.domains(), &parts.clock).unwrap();
             let base = Foundation::new(opening.store, opening.cap);
             (base.open(parts.ports()), Some(opening.lease))
-        });
-        home.signed_in().await
+        })
     }
 
     async fn signed_in(self) -> Self {

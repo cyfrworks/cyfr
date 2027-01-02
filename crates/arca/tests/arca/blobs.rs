@@ -1121,6 +1121,35 @@ async fn the_collector_goes_through_all_there_is_a_little_at_a_time() {
     }
 }
 
+/// More than the collector looks at in one go is let go of by one of two that
+/// hold it. None of that is deleted, and it does not end there.
+#[tokio::test]
+async fn what_others_still_hold_keeps_the_collector_from_nothing() {
+    const SHARED: i64 = 70;
+    const ALONE: i64 = 70;
+    let placed = Placed::new().await;
+    let store = placed.store();
+    let blobs = unlimited(store);
+    for number in 0..SHARED {
+        let bytes = number.to_le_bytes();
+        for holder in [number, 1_000 + number] {
+            keep(&blobs, store, holder, &bytes).await.unwrap();
+        }
+    }
+    for number in 0..ALONE {
+        let bytes = (2_000 + number).to_le_bytes();
+        keep(&blobs, store, 2_000 + number, &bytes).await.unwrap();
+    }
+    let all = mine(store, |rows| {
+        let alone = 2_000..2_000 + ALONE;
+        (0..SHARED).chain(alone).try_for_each(|it| detach(rows, it))
+    });
+    all.await.unwrap();
+    assert_eq!(store.collect().await, Ok(ALONE as u64));
+    assert_eq!(placed.files().len(), SHARED as usize);
+    assert_eq!(store.collect().await, Ok(0));
+}
+
 #[tokio::test]
 async fn a_purge_lets_go_of_a_scopes_blobs_and_of_no_others() {
     let placed = Placed::new().await;
