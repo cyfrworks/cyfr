@@ -342,6 +342,39 @@ async fn a_passkey_that_is_taken_off_lets_nothing_in_before_or_after() {
     }
 }
 
+/// What was asked is good for five minutes, though the home's clock is put back: nobody
+/// answers it for longer than was said, and what was over once is over for good. That is
+/// so for a browser as for a device.
+#[tokio::test]
+async fn what_was_asked_is_open_no_longer_by_a_clock_that_is_put_back() {
+    let home = home();
+    home.alice().await;
+    home.clock.advance_ms(180 * MINUTE_MS);
+    let alice = alice();
+    let waits = home.waits(&alice).await;
+    let people = home.sanctum.people();
+    let signs_in = |asked: &str| sanctum::SignInAnswer {
+        signed: alice.passkey_signs(asked),
+        origin: ORIGIN.to_owned(),
+        ingress: Ingress::Loopback,
+    };
+    let over = Some("let_in_over".to_owned());
+
+    let signed = alice.passkey_answers(&home.asked(&waits).await);
+    let browser = people.challenge(ORIGIN).await.unwrap();
+    home.clock.set_back_ms(60 * MINUTE_MS);
+    home.clock.advance_ms(50 * MINUTE_MS);
+    assert_eq!(home.refused(&waits, signed).await, over);
+    assert!(people.sign_in(signs_in(&browser.request)).await.is_err());
+
+    let signed = alice.passkey_answers(&home.asked(&waits).await);
+    home.clock.advance_ms(LIFETIME_MS);
+    assert_eq!(home.refused(&waits, signed.clone()).await, over);
+    home.clock.set_back_ms(2 * MINUTE_MS);
+    assert_eq!(home.refused(&waits, signed).await, over);
+    drop(home.confirms(&waits, &alice).await.unwrap());
+}
+
 /// Said twice at once, an answer lets in once.
 #[tokio::test]
 async fn an_answer_that_is_said_twice_at_once_lets_in_once() {

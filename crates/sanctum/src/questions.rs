@@ -14,8 +14,10 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use prima::digest::Digest;
-use prima::identity::sign_in::{CHALLENGE_BYTES, Purpose, Request};
+use prima::identity::sign_in::{CHALLENGE_BYTES, LIFETIME_MS, Purpose, Request};
 use prima::secret::eq_ct;
+
+use crate::clock::holds;
 
 /// The most that wait at once. The oldest gives way to the next.
 const MOST: usize = 1_024;
@@ -36,6 +38,12 @@ struct Open {
 pub(crate) struct Question {
     nth: u64,
     pub(crate) request: Request,
+}
+
+impl Question {
+    fn is_open(&self, now: u64) -> bool {
+        holds(now, self.request.expires_at, LIFETIME_MS)
+    }
 }
 
 /// What the home learned is gone.
@@ -61,9 +69,8 @@ impl Questions {
         };
         let device = of(&request);
         let mut open = self.open();
-        open.asked.retain(|it| {
-            now < it.request.expires_at && (device.is_none() || of(&it.request) != device)
-        });
+        open.asked
+            .retain(|it| it.is_open(now) && (device.is_none() || of(&it.request) != device));
         if open.asked.len() >= MOST {
             open.asked.remove(0);
         }
@@ -75,14 +82,16 @@ impl Questions {
         open.asked.push(Question { nth, request });
     }
 
-    /// What `challenge` answers at `now`, which waits on until it is taken.
+    /// What `challenge` answers at `now`, which waits on until it is taken. What is over by
+    /// then is so for good, though the clock is put back.
     pub(crate) fn asked(&self, challenge: &[u8; CHALLENGE_BYTES], now: u64) -> Option<Question> {
-        let open = self.open();
+        let mut open = self.open();
+        open.asked.retain(|it| it.is_open(now));
         // Every one is compared, so that how long it takes says nothing of
         // which one it was.
         let mut found = None;
         for it in &open.asked {
-            if eq_ct(challenge, &it.request.challenge) && now < it.request.expires_at {
+            if eq_ct(challenge, &it.request.challenge) {
                 found = Some(it.clone());
             }
         }

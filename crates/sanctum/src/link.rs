@@ -32,6 +32,7 @@ use prima::{Class, PersonId, Reason, Refusal, Stage};
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 
+use crate::clock::holds;
 use crate::people::everyone;
 use crate::rows::{DeviceState, Kept, LinkPeerRow, PersonRow};
 use crate::tables::Rows;
@@ -114,10 +115,8 @@ pub(crate) struct Expected {
 }
 
 impl Expected {
-    /// Whether it is so at `now`. Where the clock was put back meanwhile, nobody
-    /// is expected for longer than was said.
     fn holds(&self, now: u64) -> bool {
-        now < self.until && self.until - now <= EXPECTS_MS
+        holds(now, self.until, EXPECTS_MS)
     }
 }
 

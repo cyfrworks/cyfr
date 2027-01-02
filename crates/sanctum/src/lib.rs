@@ -23,6 +23,7 @@ pub mod authority;
 mod called;
 pub mod cards;
 mod channels;
+mod clock;
 mod consumers;
 mod custody;
 mod deck;
