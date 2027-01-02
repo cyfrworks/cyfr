@@ -26,9 +26,7 @@
 //! done. One that CYFR began and could not finish, such as a read of bytes
 //! that are gone, is `failed`, and so is one whose answer does not read. A
 //! call whose answer was lost is `uncertain`, since a write may be at the
-//! path. Each call is a `storage.call` event.
-
-use std::time::Instant;
+//! path.
 
 use prima::b64;
 use prima::digest::Digest;
@@ -40,7 +38,6 @@ use wasmtime::component::{Accessor, HasSelf};
 use super::bindings::cyfr::host::storage;
 use super::{Error, Guest, Opening, Run, Ticket, args, guarded, refused, run_of};
 use crate::budget;
-use crate::control::{Event, Meta};
 use crate::host::{Outcome, Reading};
 use crate::wire::Json;
 use crate::words;
@@ -233,36 +230,16 @@ async fn operate<T>(
     brought: Option<Brought>,
     typed: impl FnOnce(&Stored) -> Result<T, Error>,
 ) -> wasmtime::Result<Result<T, Error>> {
-    let started = Instant::now();
     let ask_no = run.ask_no();
-    // The ticket goes last: what is answered is counted until the guest has
-    // it, however long the event waits for the channel.
-    let (answer, _ticket) = match first_poll(run, action, ask_no, path, brought) {
-        Err(refusal) => (Ok(Err(refusal)), None),
+    match first_poll(run, action, ask_no, path, brought) {
+        Err(refusal) => Ok(Err(refusal)),
+        // The ticket goes last: what is answered is counted until the guest
+        // has it.
         Ok((call, ticket)) => {
-            let answer = asked(run, action, call, ask_no, &ticket).await;
-            (answer, Some(ticket))
+            let stored = asked(run, action, call, ask_no, &ticket).await?;
+            Ok(stored.and_then(|stored| typed(&stored)))
         }
-    };
-    // The event's status is the guest's answer's, its typed value made.
-    let answer = answer.map(|stored| stored.and_then(|stored| typed(&stored)));
-    let status = if matches!(answer, Ok(Ok(_))) {
-        "ok"
-    } else {
-        "error"
-    };
-    run.host
-        .event(Event {
-            name: "storage.call",
-            measurements: vec![("duration_ms", elapsed_ms(started))],
-            metadata: vec![
-                ("entry_ref", Meta::text(&run.entry_ref)),
-                ("action", Meta::text(action)),
-                ("status", Meta::text(status)),
-            ],
-        })
-        .await;
-    answer
+    }
 }
 
 /// What the import does before its first await: the call's args read
@@ -374,9 +351,4 @@ fn unsuccessful(outcome: Outcome) -> Error {
 
 fn not_current() -> Error {
     super::failed(words::STORAGE_KIND, words::STORAGE_NOT_CURRENT)
-}
-
-/// Milliseconds since `started`.
-pub fn elapsed_ms(started: Instant) -> u64 {
-    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }

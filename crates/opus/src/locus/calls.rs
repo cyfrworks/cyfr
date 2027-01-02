@@ -14,8 +14,6 @@ use crate::core::storage::Act;
 
 /// The most characters of a name a guest asks something by.
 const MAX_NAME_BYTES: usize = 256;
-/// The most operator events one report has.
-const MAX_REPORT_EVENTS: usize = 64;
 
 /// Exactly these members.
 fn only<const N: usize>(args: &Members, names: [&str; N]) -> Option<()> {
@@ -203,106 +201,6 @@ pub(crate) fn read_tool_call(args: &Members) -> Option<Tool> {
     })
 }
 
-/// What a member of an operator event is.
-enum Member {
-    Count,
-    Text,
-    /// One of these words.
-    Word(&'static [&'static str]),
-    /// One of these words, or an HTTP status.
-    Status(&'static [&'static str]),
-}
-
-/// An operator event there is: its name, what it measures and what it says.
-type Told = (
-    &'static str,
-    &'static [(&'static str, Member)],
-    &'static [(&'static str, Member)],
-);
-
-/// Every operator event there is (`runner_control.json`).
-const ROSTER: [Told; 5] = [
-    (
-        "engine.authority_entered",
-        &[],
-        &[("execution_id", Member::Text), ("reference", Member::Text)],
-    ),
-    (
-        "http.request",
-        &[
-            ("duration_ms", Member::Count),
-            ("system_time", Member::Count),
-        ],
-        &[
-            ("entry_ref", Member::Text),
-            ("method", Member::Text),
-            ("hostname", Member::Text),
-            (
-                "status",
-                Member::Status(&["response_too_large", "timeout", "error"]),
-            ),
-        ],
-    ),
-    (
-        "storage.call",
-        &[("duration_ms", Member::Count)],
-        &[
-            ("entry_ref", Member::Text),
-            ("action", Member::Text),
-            ("status", Member::Word(&["ok", "error"])),
-        ],
-    ),
-    (
-        "invoke.run",
-        &[("duration_ms", Member::Count)],
-        &[("parent_execution_id", Member::Text)],
-    ),
-    (
-        "invoke.tool",
-        &[("duration_ms", Member::Count)],
-        &[("parent_execution_id", Member::Text)],
-    ),
-];
-
-impl Member {
-    fn is(&self, value: &Value) -> bool {
-        let one_of = |words: &[&str]| value.as_text().is_some_and(|it| words.contains(&it));
-        match self {
-            Self::Count => value.as_integer().is_some(),
-            Self::Text => value.as_text().is_some_and(|it| it.len() <= MAX_NAME_BYTES),
-            Self::Word(words) => one_of(words),
-            Self::Status(words) => {
-                let status = value.as_integer();
-                one_of(words) || status.is_some_and(|it| (100..600).contains(&it))
-            }
-        }
-    }
-}
-
-/// `report_events`: how many operator events a worker service hands on, each
-/// one there is. A batch with any other is none.
-pub(crate) fn read_report_events(args: &Members) -> Option<usize> {
-    only(args, ["events"])?;
-    let events = args.get("events")?.as_list()?;
-    let whole = |members: &Value, declared: &[(&str, Member)]| {
-        let members = members.as_object().filter(|it| it.len() == declared.len());
-        members.is_some_and(|members| {
-            let mut declared = declared.iter();
-            declared.all(|(name, kind)| members.get(name).is_some_and(|value| kind.is(value)))
-        })
-    };
-    let known = |event: &Value| {
-        let event = event.as_object()?;
-        only(event, ["measurements", "metadata", "name"])?;
-        let named = text(event, "name")?;
-        let (_, measures, says) = ROSTER.iter().find(|(name, ..)| *name == named)?;
-        let read = whole(event.get("measurements")?, measures);
-        (read && whole(event.get("metadata")?, says)).then_some(())
-    };
-    let all = events.len() <= MAX_REPORT_EVENTS && events.iter().all(|it| known(it).is_some());
-    all.then_some(events.len())
-}
-
 #[cfg(test)]
 mod tests {
     use prima::json;
@@ -401,68 +299,5 @@ mod tests {
         assert!(of(without).is_none());
         let empty = format!(r#"{{"action":"replace","ask_no":1,"path":"data/a","was":"{was}"}}"#);
         assert!(of(&empty).is_none());
-    }
-
-    #[test]
-    fn a_report_is_of_the_events_there_are() {
-        let vectors = vectors("host_api");
-        assert_eq!(vectors.section("max_report_events"), MAX_REPORT_EVENTS);
-        let report = vectors.section("events_report");
-        let events = |body: &serde_json::Value| {
-            read_call(Callback::ReportEvents, said(body).as_bytes()).unwrap()
-        };
-        let batch = events(&report["body"]);
-        assert_eq!(read_report_events(&batch), Some(ROSTER.len()));
-        let off = &report["off_roster"];
-        assert_eq!(off["error"], "malformed");
-        assert_eq!(read_report_events(&events(&off["body"])), None);
-        // A body is read as what it was asked as alone.
-        let body = said(&report["body"]).as_bytes();
-        assert!(read_call(Callback::RunnerExited, body).is_err());
-
-        let one = |event: &str, times: usize| {
-            let events = vec![event; times].join(",");
-            args(&format!(r#"{{"events":[{events}]}}"#))
-        };
-        let tool = r#"{"measurements":{"duration_ms":1},"metadata":{"parent_execution_id":"e"},"name":"invoke.tool"}"#;
-        assert_eq!(read_report_events(&one(tool, 64)), Some(64));
-        assert_eq!(read_report_events(&one(tool, 65)), None);
-        for other in [
-            tool.replace("invoke.tool", "invoke.other"),
-            tool.replace(r#""duration_ms":1"#, r#""duration_ms":-1"#),
-            tool.replace(r#""duration_ms":1"#, r#""duration_ms":"1""#),
-            tool.replace(r#""duration_ms":1"#, ""),
-            tool.replace(r#":"e""#, &format!(":\"{}\"", "e".repeat(257))),
-        ] {
-            assert_eq!(read_report_events(&one(&other, 1)), None, "{other}");
-        }
-    }
-
-    /// The events are the ones the runner's own channel has.
-    #[test]
-    fn the_events_there_are_are_the_runner_s() {
-        let events = vectors("runner_control").section("events");
-        let named: Vec<_> = events["roster"].as_array().unwrap().iter().collect();
-        assert_eq!(named.len(), ROSTER.len());
-        for (declared, (name, measures, says)) in named.iter().zip(&ROSTER) {
-            assert_eq!(declared["name"], *name);
-            for (members, own) in [("measurements", measures), ("metadata", says)] {
-                let members = declared[members].as_object().unwrap();
-                assert_eq!(members.len(), own.len(), "{name}");
-                for (member, kind) in *own {
-                    let declared = &members[*member];
-                    let words = |words: &[&str]| declared["one_of"] == serde_json::json!(words);
-                    assert!(
-                        match kind {
-                            Member::Count => declared["type"] == "integer",
-                            Member::Text => declared["type"] == "string",
-                            Member::Word(of) => words(of) && declared.get("or").is_none(),
-                            Member::Status(of) => words(of) && declared["or"] == "http_status",
-                        },
-                        "{name} {member}"
-                    );
-                }
-            }
-        }
     }
 }

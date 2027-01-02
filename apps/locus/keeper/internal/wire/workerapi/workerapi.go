@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package workerapi is Prima.WorkerAPI in Go, the worker service's side:
-// what CYFR asks of a worker service (start, kill, status), how long CYFR
-// waits for each and what it may do when an answer is lost, the status a
-// worker service answers, and the words it holds for its keeper's
-// refusals. Prima's module is the one definition and
-// contracts/vectors/worker_api.json holds this package to it.
+// Package workerapi is what a home asks of the worker service
+// (prima::locus::worker), the service's side: what CYFR asks of a worker
+// service (start, kill, status), how long CYFR waits for each and what it may
+// do when an answer is lost, the status a worker service answers, and the
+// words it holds for its keeper's refusals. contracts/vectors/worker_api.json
+// holds this package and the home's end to one wire.
 package workerapi
 
 import (
@@ -15,8 +15,8 @@ import (
 	"unicode/utf8"
 )
 
-// Callbacks are the WorkerAPI's callbacks, the one list of them
-// (Prima.WorkerAPI.callbacks/0); every call answers a list of its own.
+// Callbacks are the WorkerAPI's callbacks, the one list of them; every call
+// answers a list of its own.
 func Callbacks() []string { return []string{"start", "kill", "status"} }
 
 // Retry is what CYFR may do when a callback's answer is lost: kill and
@@ -54,8 +54,8 @@ type Refusal struct {
 	Held    map[string]any
 }
 
-// Fields is the refusal as a status and a start refused for it carry it,
-// its reason and its message (Prima.WorkerAPI.refusal_to_wire/1).
+// Fields is the refusal as a status and a start refused for it carry it, its
+// reason and its message.
 func (r Refusal) Fields() map[string]any {
 	return map[string]any{"reason": r.Reason, "message": r.Message}
 }
@@ -84,15 +84,14 @@ func ValidRefusalMessage(message string) bool {
 	return true
 }
 
-// ErrInvalid is a status Prima.WorkerAPI.status_to_wire/1 refuses.
+// ErrInvalid is a status that no home reads.
 var ErrInvalid = errors.New("invalid_status")
 
-// Wire is the status as its JSON answer spells it, which CYFR reads
-// (Prima.WorkerAPI.read_status/1): a plain map, which Prima writes with
-// its members by name. A status Prima would not write is ErrInvalid: a
-// count for other runner states than the four, a memory bound past
-// 2^53 − 1, or a refusal whose reason is no code, whose sentence is not
-// one a refusal carries, or that carries held.
+// Wire is the status as its JSON answer spells it, which CYFR reads: a plain
+// map, which Prima writes with its members by name. A status Prima would not
+// write is ErrInvalid: a count for other runner states than the four, a memory
+// bound past 2^53 − 1, or a refusal whose reason is no code, whose sentence is
+// not one a refusal carries, or that carries held.
 func (s Status) Wire() (map[string]any, error) {
 	if len(s.Runners) != len(RunnerStates()) || s.MemoryBytes > MaxMemoryBytes {
 		return nil, ErrInvalid
@@ -126,8 +125,8 @@ func (s Status) Wire() (map[string]any, error) {
 }
 
 // ReportRefusals are the codes of a keeper's refusal a worker service's
-// report carries (Prima.WorkerAPI.runner_refusal/1 names a sentence of
-// CYFR's for each); it carries no other. A fresh list each call.
+// report carries, each of which CYFR has a sentence for
+// (prima::locus::host_api::RunnerRefusal); it carries no other. A fresh list each call.
 func ReportRefusals() []string {
 	return []string{"capacity", "memory_unavailable", "exec_failed", "guard_unavailable", "hosts_unresolved"}
 }
@@ -149,11 +148,10 @@ const memoryUnavailable = "cyfr-locus cannot bound a runner's memory and CPU in 
 	"option writable-cgroups=true (Docker Engine 28 or later on a cgroup v2 " +
 	"host whose memory and cpu controllers reach the container)"
 
-// KeeperRefusal is the refusal a worker service holds for its keeper's
-// refusal of a runner's spawn with code (Prima.WorkerAPI.keeper_refusal/1):
-// memory_unavailable names what the deployment lacks; no_memory keeps the
-// keeper's held beside it; any other code of a code's shape is named as it
-// was sent, and anything else is refused.
+// KeeperRefusal is the refusal a worker service holds for its keeper's refusal
+// of a runner's spawn with code: memory_unavailable names what the deployment
+// lacks; no_memory keeps the keeper's held beside it; any other code of a
+// code's shape is named as it was sent, and anything else is refused.
 func KeeperRefusal(c string, held map[string]any) Refusal {
 	if c == "memory_unavailable" {
 		return Refusal{Reason: c, Message: memoryUnavailable}

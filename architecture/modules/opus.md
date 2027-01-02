@@ -216,7 +216,7 @@ Every import in `wit/host.wit` arrives as a host call on an open attempt, over t
 | `http.send` with `connection` | `attached_fetch` | Same as above, then the attempt, the credential, and any share it was allowed by, read again in the transaction that records it as sent, then `Custody::send` | `Line`: credential at its address |
 | `storage.*` | `storage` | Manifest paths and actions (`replace` needs both `read` and `write`); bytes routed through Arca | `Line`: path and act (`replace` is a write) |
 | `secrets.get`, `secrets.token` | `secret_get`, `oauth_token` | Need or provider is declared and disclosable | `Line`: secret, per call |
-| `events.emit` | `push_deltas`, `report_events` | Payload size, emit budget, masking, and sequence numbering | None |
+| `events.emit` | `push_deltas` | Payload size, emit budget, masking, and sequence numbering | None |
 | `ask.ask` | `question_ask`, `question_wait` | Action is listed in the manifest's `asks` | `Ask`, always |
 | `invoke.run` | `admit_child`, `release_child` | Declared dependency, depth cap, and budget; spawns child as its own run. A child that names a credential is refused | The child's own |
 | `invoke.tool` | `tool_call` | Tool declared; admitted on the `run` plane | The tool's own |
@@ -343,7 +343,7 @@ Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `wa
 
 | Role | Connection | Vectors |
 |---|---|---|
-| Runtime | The home's stream, `cyfr-locus/6` | `locus_stream.json`, `worker_api.json`, `worker_auth.json`, `wire_json.json`, `instance_wire.json`, `authority_wire.json`, `locus_pool.json`, `locus_roles.json`, `host_api.json`, `guest_error.json` |
+| Runtime | The home's stream, `cyfr-locus/7` | `locus_stream.json`, `worker_api.json`, `worker_auth.json`, `wire_json.json`, `instance_wire.json`, `authority_wire.json`, `locus_pool.json`, `locus_roles.json`, `host_api.json`, `guest_error.json` |
 | Builds | Client, over TLS | `locus_builds.json` |
 | Backends | Client, over TLS | `locus_backends.json` |
 
@@ -355,7 +355,7 @@ A home running without Locus starts normally and refuses `run`, `build`, and `pr
 
 **The stream.** Opus speaks TLS to nobody: `ports::LocusDial`, which `cyfrd` implements ([cyfr-host.md](cyfr-host.md) §4.10), makes the connection and hands over its bytes and the 32 bytes TLS exports for it alone. `locus::keep` says hello under the home's runtime key and those bytes, and `locus::stream` carries the stream on:
 
-- **Both ways at once.** The home asks `start`, `kill`, and `pool`; the runtime asks each host call and reports `runner_exited` and `report_events`. Each is an exchange of its own, and an answer reaches only who asked. What one sends goes out in turn with the others.
+- **Both ways at once.** The home asks `start`, `kill`, and `pool`; the runtime asks each host call and reports `runner_exited`. Each is an exchange of its own, and an answer reaches only who asked. What one sends goes out in turn with the others.
 - **Nothing here outgrows its credit.** Either end holds at most 4 MiB that nobody has read. Each of the exchanges that may be open (512 of either end's) has 2 KiB of that to itself, so one that nobody reads holds up no other however many stand still; one that is read on is lent more, up to 256 KiB, out of what is left. Credit is given back as bytes are read. No more is answered at once than may be open, a frame is heard whole within 10 seconds, and an end that takes nothing of what it is sent for 15 seconds, or for which 1 MiB of answers and questions waits, loses the stream.
 - **Silence and return.** The home pings every 5 s, gives up a stream it hears nothing on for 10 s, and dials again after 100 ms to 5 s with jitter. A kill waits for a dial that is under way, and is refused at once where the last one failed. A start waits up to 10 s for the home to be on its Locus, whatever the last dial came to, and its runner has its time to claim it from when it is given out. A stop of the run ends that wait, and nobody waits where nobody dials, as in a home that closes: what a page or a turn asked for is over at once, and a request over HTTP that is under way then is waited for first, 10 s at most.
 - **What is lost with it.** Every open exchange. A start whose answer is lost ends its run as uncertain; one that was never sent, as unavailable. A runner that waits for no answer, or whose stream is over, has its call let go of (`Call::gone`).

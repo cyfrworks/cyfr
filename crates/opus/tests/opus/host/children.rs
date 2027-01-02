@@ -163,7 +163,7 @@ async fn a_child_is_a_run_of_its_own_under_the_one_that_asked() {
     let forged = child
         .call_as(Callback::TakeRate, RATE, fields, |_| {})
         .await;
-    let plain = Reply::Plain(401, r#"{"v":5,"error":"bad_mac"}"#.to_owned());
+    let plain = Reply::Plain(401, r#"{"v":6,"error":"bad_mac"}"#.to_owned());
     assert_eq!(forged, plain);
 }
 
