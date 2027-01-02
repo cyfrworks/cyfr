@@ -21,7 +21,7 @@ const WORD = "a".repeat(64);
 
 /** A cell whose home refuses for `refuses.reason` whoever signed, while there is one, and what it was asked. */
 async function cell(t, refuses) {
-  const folder = mkdtempSync(join(tmpdir(), "cyfr-fixture-test-"));
+  const folder = mkdtempSync(join(tmpdir(), `${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-fixture-test-`));
   const asked = [];
   const home = createServer(async (request, response) => {
     let body = "";

@@ -8,7 +8,7 @@
 // machine on it, since Locus as a checkout builds it listens to its own
 // machine alone.
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { X509Certificate, createHash, createHmac, randomBytes } from "node:crypto";
 import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,7 +19,9 @@ import { inventory, written } from "../../crates/teller/tests/custody-proof/scan
 import { until } from "../../web/prism/test/browser.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
-export const IMAGE = "node:22-slim";
+let pinned;
+/** The image that each part runs in. It is asked for where a container is started alone: a system that has none reads this file too. */
+export const image = () => (pinned ??= execFileSync(join(ROOT, "scripts/lib/image-pin.sh"), ["Dockerfile", "node"], { encoding: "utf8" }).trim());
 export const USERS = { cyfrd: 10001, teller: 10002, locus: 10003, world: 10004 };
 /** Where a credential may go: the model, and what each chat app is reached at. */
 const KEYED = ["api.openai.com", "api.telegram.org", "discord.com", "gateway.discord.gg", "gateway-slice.discord.gg", "graph.facebook.com"];
@@ -160,9 +162,9 @@ function endsOf(name) {
 /** Builds and starts it all, and resolves once the home says it is ready. What did not start is removed, unless it is to be `kept`. The home is at the name `host`, by the id `id`, and asks the account directory at the name `directory`: the world's, or one that whoever asks for another starts beside. Of two, the second takes the first one's `authority`. */
 export async function stack({ kept = false, host = "home.test", id = HOME, directory = "dir.test", authority } = {}) {
   const built = await build();
-  const name = `cyfr-slice-${process.pid}-${host.split(".")[0]}`;
+  const name = `${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-slice-${process.pid}-${host.split(".")[0]}`;
   const label = ["--label", `cyfr-slice=${name}`];
-  const scratch = await mkdtemp("/var/tmp/cyfr-slice-");
+  const scratch = await mkdtemp(join(process.env.TMPDIR || "/var/tmp", `${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-slice-`));
 
   /** Removes all there is of it, whatever of that fails, and fails with what did. */
   async function remove() {
@@ -237,18 +239,18 @@ export async function stack({ kept = false, host = "home.test", id = HOME, direc
       chown -R ${teller}:${teller} /v/teller && chmod 0700 /v/teller
       chown -R ${cyfrd}:${cyfrd} /v/home /v/run-home && chmod 0700 /v/home && chmod 0750 /v/run-home
       chown ${teller}:${cyfrd} /v/run-teller && chmod 2770 /v/run-teller`;
-    await run("docker", ["run", "--rm", "-i", ...volumes, IMAGE, "sh", "-ec", script], { input: JSON.stringify({ policy, description, known }) });
+    await run("docker", ["run", "--rm", "-i", ...volumes, image(), "sh", "-ec", script], { input: JSON.stringify({ policy, description, known }) });
 
     // The link that sets the home up, which its operator is given once: as the
     // home's own user, while nobody serves it. What it says is not said again.
     const operator = ["run", "--rm", ...label, "--network", "none", "--user", `${cyfrd}:${cyfrd}`, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only"];
     const reads = [...given("built"), ...volume("home", "/home/cyfr"), ...volume("run-home", "/run/home")];
-    const setup = await text(docker(...operator, ...reads, IMAGE, "/built/cyfrd", "admin", "setup-link", "--description", "/run/home/description.json"));
+    const setup = await text(docker(...operator, ...reads, image(), "/built/cyfrd", "admin", "setup-link", "--description", "/run/home/description.json"));
     if (!setup.startsWith(`https://${host}/setup#`) || !/#[0-9a-f]{64}$/.test(setup)) throw new Error("cyfrd admin setup-link answered with what is no link of the home's");
 
     /** Starts one part, which holds no right and writes in no place but its own. */
     const start = (role, user, options, ...command) =>
-      docker("run", "-d", "--name", `${name}-${role}`, ...label, "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", ...options, IMAGE, ...command);
+      docker("run", "-d", "--name", `${name}-${role}`, ...label, "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", ...options, image(), ...command);
     const low = ["--sysctl", "net.ipv4.ip_unprivileged_port_start=0"];
     // Its standard input is its keeper's, and stays open. It is given its
     // own settings and nothing of this container's.
@@ -287,7 +289,7 @@ export async function stack({ kept = false, host = "home.test", id = HOME, direc
         }
       };
       try {
-        return await run("docker", ["run", "--rm", "-i", "--network", "none", ...options, IMAGE, "sh", "-c", `echo ready >&2; ${reads} && echo read >&2`], { hears });
+        return await run("docker", ["run", "--rm", "-i", "--network", "none", ...options, image(), "sh", "-c", `echo ready >&2; ${reads} && echo read >&2`], { hears });
       } finally {
         if (stands) await docker("unpause", part);
       }

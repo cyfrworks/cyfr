@@ -341,7 +341,7 @@ def time_command(args):
         return
     root = subprocess.run(["bash", "-c", ". scripts/lib/run-names.sh && run_names_root"], cwd=ROOT, check=True,
                           capture_output=True, text=True).stdout.strip()
-    folder = Path(tempfile.mkdtemp(prefix="cyfr-measure.", dir=root))
+    folder = Path(tempfile.mkdtemp(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-measure.", dir=root))
     args.worktree = folder / "tree"
     git = ["git", "-C", str(ROOT), "worktree"]
     found = []

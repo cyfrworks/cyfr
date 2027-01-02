@@ -427,14 +427,16 @@ fn stays_shared(was: &EntryRow, now: &EntryRow) -> bool {
         && now.destination.is_within(&was.destination)
 }
 
-/// Whether anything is shared of a credential that `replaced` would end.
-pub(crate) fn end_with(
+/// Whether what is shared of a credential goes on as `replaced` has it, or ends.
+/// None where nothing of it is.
+pub(crate) fn go_on_with(
     rows: &Rows<'_, '_>,
     was: &EntryRow,
     now: &EntryRow,
-) -> Result<bool, Refusal> {
+) -> Result<Option<bool>, Refusal> {
     let of = |share: &ShareRow| share.live && share.entry == now.id;
-    Ok(!stays_shared(was, now) && rows.shares_of(now.athanor)?.iter().any(of))
+    let is_shared = rows.shares_of(now.athanor)?.iter().any(of);
+    Ok(is_shared.then(|| stays_shared(was, now)))
 }
 
 /// Ends what is shared of a credential that was stored again as `now`, unless
@@ -499,7 +501,7 @@ mod tests {
         rows.put_answer(&AnswerRow {
             id: format!("ans_{number}"),
             athanor: athanor_of(person),
-            caller: Some(Digest::of(&[number])),
+            caller: Some(crate::rows::Grantee::one(Digest::of(&[number]))),
             line: format!("credential:{}", share(of)),
             kind: "credential".to_owned(),
             entry: Some(entry(of)),

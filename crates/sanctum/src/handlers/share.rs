@@ -160,7 +160,7 @@ impl Lending<'_> {
         if self.caps.is_none() {
             said.push(Also::says("caps", "Uses a day", &*limits));
         }
-        if is_group {
+        if is_group || matches!(self.audience, Audience::Everyone) {
             said.push(Also::says("joins", "People who join later", JOINS));
         }
         said.extend(goes(&row.destination));

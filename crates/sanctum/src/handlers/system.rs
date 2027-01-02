@@ -211,7 +211,7 @@ impl Deck {
 const NO_ATHANOR: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("cards_without_athanor"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 impl Items<Event<Card>> for Deck {

@@ -54,7 +54,7 @@ pub use engine::Watch;
 pub use error::{StoreError, ran_over};
 pub use event::{
     Consumer, ConsumerSpec, Delivered, Delivery, Head, MAX_FAILURES, OutboxRecord, RECORDS_KEPT,
-    Reaction, RecordKind, Told, unheard,
+    Reaction, RecordKind, Told, backoff, unheard,
 };
 pub use parked::{Became, LOG_KEPT, Parked, SeenTo, Unseen};
 pub use replica::{CopyStatus, Replica, Upkeep};

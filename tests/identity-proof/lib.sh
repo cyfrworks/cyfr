@@ -24,6 +24,9 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../release-boot/release.sh
 source "$ROOT/tests/browser/harness.sh"
 OUT="${PROOF_OUT:-$WORK/out}"
 PROOF_PID=""
+# What cyfr.run keeps its rows in, where a proof runs its code:
+# postgres:16-alpine.
+REGISTRY_DATABASE_IMAGE="postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93"
 # The container that stands for the world outside, if the proof has one.
 WORLD=""
 

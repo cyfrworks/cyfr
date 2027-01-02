@@ -265,7 +265,7 @@ class PlacesClient(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        marks = tempfile.mkdtemp(prefix="cyfr-marks-")
+        marks = tempfile.mkdtemp(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-marks-")
         parent, child = socket.socketpair()
         script = namespace.places_client(namespace.RUNNER_ENV, marks=marks, client_marks=marks)
         process = subprocess.Popen(["/bin/sh", "-c", f"exec 3<&{child.fileno()}\n{script}"], pass_fds=(child.fileno(),),

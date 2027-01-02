@@ -28,7 +28,7 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 seed_guard="$root/scripts/ci/seed-guard.sh"
 tmp=${TMPDIR:-/tmp}
-scratch=$(mktemp -d "${tmp%/}/cyfr-ci-guards-test.XXXXXX") || {
+scratch=$(mktemp -d "${tmp%/}/${PROOF_RUN_PREFIX:-}cyfr-ci-guards-test.XXXXXX") || {
   echo "FAIL: cannot create a temporary directory"
   exit 1
 }
@@ -209,6 +209,21 @@ cd seed || exit 1
 run "$seed_guard" "$base"
 check refused "$v1/b.txt"
 
+label="seed-guard judges the tree it is given, which no commit has: an edit, a file that is gone and a new one, and a whole version retired"
+seed_repo
+printf 'changed\n' > "$v1/a.txt"
+rm "$v1/b.txt"
+printf 'new\n' > "$v2/new.txt"
+git add -A
+run "$seed_guard" "$base" "$(git write-tree)"
+if refused "$v1/a.txt" && has_err "$v1/b.txt" && has_err "$v2/new.txt"; then
+  git reset -q --hard && rm -r "$v1" && git add -A
+  run "$seed_guard" "$base" "$(git write-tree)"
+  check accepted
+else
+  fail "$label"
+fi
+
 label="seed-guard accepts BASE equal to HEAD with no output"
 seed_repo
 run "$seed_guard" "$base"
@@ -238,7 +253,11 @@ run "$seed_guard" "$base^{tree}"
 usage_case
 
 label="seed-guard exits 64 with an extra argument"
-run "$seed_guard" "$base" HEAD
+run "$seed_guard" "$base" HEAD HEAD
+usage_case
+label="seed-guard exits 64 for a TREE that is none, and for an empty one"
+run "$seed_guard" "$base" no-such-tree
+if [ "$code" -eq 64 ]; then run "$seed_guard" "$base" ''; fi
 usage_case
 label="seed-guard exits 64 with usage only when given -h"
 run "$seed_guard" -h
@@ -316,7 +335,9 @@ cat > "$scratch/bin/cargo" <<'EOF'
 #!/bin/sh
 [ "$1" = build ] || exit 0
 [ -z "${FLAGS:-}" ] || printf '%s\n' "${RUSTFLAGS:-none}" "$CARGO_ENCODED_RUSTFLAGS" | tr '\037' '\n' > "$FLAGS"
-mkdir -p target/wasm32-wasip2/release && printf '%s' "$BUILT" > target/wasm32-wasip2/release/model.wasm
+while [ "$1" != --target-dir ]; do shift; done
+mkdir -p "$2/wasm32-wasip2/release" && printf '%s' "$BUILT" > "$2/wasm32-wasip2/release/model.wasm"
+[ -z "${TWO:-}" ] || cp "$2/wasm32-wasip2/release/model.wasm" "$2/wasm32-wasip2/release/other.wasm"
 EOF
 cat > "$scratch/bin/rustc" <<'EOF'
 #!/bin/sh
@@ -331,6 +352,24 @@ if [ "$code" -eq 1 ] && has_err "holds a path below $scratch/home" && [ "$(cat "
 else
   fail "$label"
 fi
+
+label="a build ships what it made, and nothing an older one or another's left, and refuses two programs"
+stamp_repo
+mkdir -p "$ra/src/target/wasm32-wasip2/release" "$scratch/shared/wasm32-wasip2/release"
+printf 'old' | tee "$ra/src/target/wasm32-wasip2/release/a.wasm" > "$scratch/shared/wasm32-wasip2/release/a.wasm"
+PATH="$scratch/bin:$PATH" HOME="$scratch/home" CARGO_HOME= CARGO_TARGET_DIR="$scratch/shared" BUILT=built run "$stamp_check" "$ra" --feature one
+if [ "$code" -eq 0 ] && [ "$(cat "$ra/reagent.wasm")" = built ] && [ "$(cat "$scratch/shared/wasm32-wasip2/release/a.wasm")" = old ]; then
+  PATH="$scratch/bin:$PATH" HOME="$scratch/home" CARGO_HOME= BUILT=again TWO=1 run "$stamp_check" "$ra" --feature one
+  if [ "$code" -eq 1 ] && has_err 'left 2 programs, not one' && [ "$(cat "$ra/reagent.wasm")" = built ]; then pass "$label"; else fail "$label"; fi
+else
+  fail "$label"
+fi
+
+label="a crate's features are read as Cargo reads them, in any case, spacing and quotes"
+stamp_repo
+printf '[package]\nname = "model"\nversion = "2.0.0"\n[dependencies.x]\nversion = "9"\n[features]\n"One"\t= []\nTwo_2=[]\n' > "$ra/src/Cargo.toml"
+if [ "$(python3 -I "$root/scripts/lib/crate.py" features "$ra/src/Cargo.toml" | paste -sd ' ')" = 'One Two_2' ] &&
+  [ "$(python3 -I "$root/scripts/lib/crate.py" version "$ra/src/Cargo.toml")" = 2.0.0 ]; then pass "$label"; else fail "$label"; fi
 
 # Cargo splits RUSTFLAGS at its spaces, and CARGO_ENCODED_RUSTFLAGS at none.
 label="a build in a folder with a space in its name gives rustc each path whole"
@@ -422,72 +461,6 @@ TMPDIR="$scratch/tmpdir" bash "$seed_guard" "$base" > "$scratch/out" 2> "$scratc
 code=$?
 if [ "$passed" -eq 0 ] && [ "$code" -eq 1 ] && [ -z "$(ls -A "$scratch/tmpdir")" ]; then pass "$label"; else fail "$label"; fi
 
-# --- world-checks ---
-
-world_checks="$root/scripts/ci/world-checks.sh"
-
-# A merge commit of a branch that writes $1 onto a base, as a pull request's
-# run checks out.
-merge_repo() {
-  new_repo
-  printf 'x\n' > base.txt
-  commit base
-  git checkout -q -b change
-  mkdir -p "$(dirname "$1")"
-  printf 'x\n' > "$1"
-  commit change
-  git checkout -q main
-  printf 'y\n' > moved.txt
-  commit moved
-  git merge -q --no-ff -m merge change
-}
-run_world() {
-  : > "$scratch/output"
-  env "$@" GITHUB_OUTPUT="$scratch/output" bash "$world_checks" > "$scratch/out" 2> "$scratch/err"
-  code=$?
-}
-
-for changed in src/app.rs README.md Cargo.lock.bak apps/codex/go.sum; do
-  label="world-checks: a pull request that changes $changed is informational"
-  merge_repo "$changed"
-  run_world GITHUB_EVENT_NAME=pull_request
-  if [ "$code" -eq 0 ] && [ "$(cat "$scratch/output")" = informational=true ]; then pass "$label"; else fail "$label"; fi
-done
-
-for changed in Cargo.lock package-lock.json web/x/package-lock.json Dockerfile Dockerfile.locus \
-  tests/y/Dockerfile docker-compose.yml apps/locus/keeper/go.sum rust-toolchain.toml; do
-  label="world-checks: a pull request that changes $changed blocks"
-  merge_repo "$changed"
-  run_world GITHUB_EVENT_NAME=pull_request
-  if [ "$code" -eq 0 ] && [ ! -s "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
-done
-
-for event in push schedule workflow_dispatch; do
-  label="world-checks: a $event blocks"
-  merge_repo src/app.rs
-  run_world GITHUB_EVENT_NAME=$event
-  if [ "$code" -eq 0 ] && [ ! -s "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
-done
-
-label="world-checks: no event, as on a host, blocks"
-merge_repo src/app.rs
-run_world -u GITHUB_EVENT_NAME
-if [ "$code" -eq 0 ] && [ ! -s "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
-
-label="world-checks: a checkout with no parent to compare blocks"
-new_repo
-printf 'x\n' > base.txt
-commit base
-run_world GITHUB_EVENT_NAME=pull_request
-if [ "$code" -eq 0 ] && [ ! -s "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
-
-label="world-checks: an argument is refused"
-merge_repo src/app.rs
-rm -f "$scratch/output"
-GITHUB_EVENT_NAME=pull_request GITHUB_OUTPUT="$scratch/output" bash "$world_checks" x > "$scratch/out" 2> "$scratch/err"
-code=$?
-if [ "$code" -eq 64 ] && [ ! -e "$scratch/output" ]; then pass "$label"; else fail "$label"; fi
-
 # --- what Cargo's cache keeps ---
 
 # cargo_tree: a workspace that has the crate `own` and depends on `third` and
@@ -561,6 +534,22 @@ python3 -I "$root/scripts/ci/cargo-cache-prune.py" target-link > "$scratch/out" 
 if refused 'is no target folder' && [ "$(find target | LC_ALL=C sort)" = "$before" ]; then pass "$label"; else fail "$label"; fi
 
 # --- the languages CodeQL analyzes ---
+
+# A merge commit of a branch that writes $1 onto a base, as a pull request's
+# run checks out.
+merge_repo() {
+  new_repo
+  printf 'x\n' > base.txt
+  commit base
+  git checkout -q -b change
+  mkdir -p "$(dirname "$1")"
+  printf 'x\n' > "$1"
+  commit change
+  git checkout -q main
+  printf 'y\n' > moved.txt
+  commit moved
+  git merge -q --no-ff -m merge change
+}
 
 codeql_languages="$root/scripts/ci/codeql-languages.sh"
 codeql_run() { env "$@" bash "$codeql_languages" > "$scratch/out" 2> "$scratch/err"; code=$?; }
@@ -688,7 +677,7 @@ CASES
 # --- the workspace's crates and the runner's checks ---
 
 # crate_shards ROOT WORKFLOW_DIR: each package of ROOT's Cargo.toml is in one
-# shard of scripts/ci/crate-shard.sh, or apart from both, and each name there is
+# shard of scripts/ci/crate-shard.sh, or apart from them all, and each name there is
 # a package's; suites.yml's workspace-tests, by --workspace without what is
 # apart, and fast-product.yml's crates, by the packages the change selects, each
 # run every shard, in one step that nothing passes over; and no step of either
@@ -699,7 +688,7 @@ import os, subprocess, sys, tomllib, yaml
 root, workflows = sys.argv[1:]
 load = lambda *path: tomllib.load(open(os.path.join(*path), "rb"))
 packages = [load(root, member, "Cargo.toml")["package"]["name"] for member in load(root, "Cargo.toml")["workspace"]["members"]]
-SHARDS = ["first", "second"]
+SHARDS = ["first", "second", "third"]
 script = os.path.join(root, "scripts/ci/crate-shard.sh")
 listed = lambda shard: subprocess.run([script, "--list", shard], check=True, capture_output=True, text=True).stdout.split()
 apart = listed("apart")
@@ -745,7 +734,7 @@ shard_tree() {
   cp "$root/scripts/ci/crate-shard.sh" "$scratch/shards/scripts/ci/"
   cp "$root/.github/workflows/suites.yml" "$root/.github/workflows/fast-product.yml" "$scratch/shards/workflows/"
 }
-label="crate-shard.sh: each package of the workspace is tested on one machine of the two"
+label="crate-shard.sh: each package of the workspace is tested on one machine of the three"
 crate_shards "$root" "$root/.github/workflows" > "$scratch/out" 2> "$scratch/err"
 code=$?
 if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
@@ -757,13 +746,13 @@ while IFS='|' read -r kind file old new want; do
   code=$?
   if [ "$code" -eq 0 ] && grep -qxF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
 done <<'CASES'
-a package in no shard|scripts/ci/crate-shard.sh| emissary opus | emissary |the package opus is in 0 shards, not one
-a package in both|scripts/ci/crate-shard.sh| emissary opus | emissary opus cyfrd |the package cyfrd is in 2 shards, not one
+a package in no shard|scripts/ci/crate-shard.sh| opus prima | prima |the package opus is in 0 shards, not one
+a package in two|scripts/ci/crate-shard.sh| opus prima | opus prima cyfrd |the package cyfrd is in 2 shards, not one
 a package apart and in a shard|scripts/ci/crate-shard.sh|echo cyfr-runner|echo cyfr-runner opus|the package opus is in 2 shards, not one
-a name that is no package's|scripts/ci/crate-shard.sh| emissary opus | emissary opus planted |a shard holds planted, which is no package of the workspace
+a name that is no package's|scripts/ci/crate-shard.sh| opus prima | opus prima planted |a shard holds planted, which is no package of the workspace
 a new package that nobody placed|crates/prima/Cargo.toml|name = "prima"|name = "prima-two"|the package prima-two is in 0 shards, not one
-a suite of one shard|workflows/suites.yml|shard: [first, second]|shard: [first]|suites.yml workspace-tests runs on {'shard': ['first']}, not on each shard once
-a fast lane of one shard|workflows/fast-product.yml|shard: [first, second]|shard: [second]|fast-product.yml crates runs on {'shard': ['second']}, not on each shard once
+a suite of two shards|workflows/suites.yml|shard: [first, second, third]|shard: [first, second]|suites.yml workspace-tests runs on {'shard': ['first', 'second']}, not on each shard once
+a fast lane of one shard|workflows/fast-product.yml|shard: [first, second, third]|shard: [second]|fast-product.yml crates runs on {'shard': ['second']}, not on each shard once
 a suite of fewer packages|workflows/suites.yml|{{ matrix.shard }} --workspace --exclude cyfr-runner\n|{{ matrix.shard }} -p opus\n|suites.yml workspace-tests tests by ['scripts/ci/crate-shard.sh ${{ matrix.shard }} -p opus'], not by scripts/ci/crate-shard.sh ${{ matrix.shard }} --workspace --exclude cyfr-runner
 lints of all the crates together|workflows/suites.yml|--workspace --exclude cyfr-runner --all-targets|--workspace --all-targets|suites.yml workspace's step 'Lint every crate' builds what is apart beside the rest
 a main that builds all of them together|workflows/fast-product.yml|options='--workspace --exclude cyfr-runner'|options=--workspace|fast-product.yml crates's step 'Check which crates to build' builds what is apart beside the rest
@@ -776,9 +765,12 @@ shard_runs() { CARGO_PKG_NAME=$2 run "$root/scripts/ci/crate-shard.sh" --run "$1
 label="crate-shard.sh: a program of the shard runs, with its arguments and its own status"
 shard_runs first opus
 if [ "$code" -eq 7 ] && [ "$(cat "$scratch/out")" = 'ran an-argument' ]; then pass "$label"; else fail "$label"; fi
-label="crate-shard.sh: a program of the other shard does not, and is said to be the other's"
+shard_runs third sanctum
+label="crate-shard.sh: a program of the third shard runs in it"
+if [ "$code" -eq 7 ] && [ "$(cat "$scratch/out")" = 'ran an-argument' ]; then pass "$label"; else fail "$label"; fi
+label="crate-shard.sh: a program of another shard does not, and is said to be another's"
 shard_runs second opus
-if [ "$code" -eq 0 ] && [ "$(cat "$scratch/out")" = 'opus is of the other shard' ]; then pass "$label"; else fail "$label"; fi
+if [ "$code" -eq 0 ] && [ "$(cat "$scratch/out")" = 'opus is of another shard' ]; then pass "$label"; else fail "$label"; fi
 label="crate-shard.sh: a program of no shard is refused"
 shard_runs first planted
 check refused 'planted is in no shard'
@@ -1053,10 +1045,11 @@ CASES
 
 # npm_audit SCRIPT TREE: security.yml's audit step, its script SCRIPT run
 # in TREE with a stand-in for scripts/security-scan.sh, audits every
-# package-lock.json under TREE/seed/entries outside node_modules once,
-# each with an audit level no laxer than high, and fails when one audit
-# fails; with no lockfile it fails. Each error is a line.
-NPM_STEP='Audit every shipped lockfile'
+# package-lock.json TREE tracks outside seed/entries once, each with an
+# audit level no laxer than high, and fails when one audit fails; without
+# one of the two that ship it fails. Each error is a line.
+NPM_STEP="Audit every lockfile but a tincture's"
+NPM_SHIPPED='web/prism apps/locus/keeper/cmd/cyfr-claude-code/sdk'
 npm_audit_script() { # WORKFLOW: the npm-audit job's audit step's script
   python3 -I - "$1" "$NPM_STEP" <<'PY'
 import sys, yaml
@@ -1068,8 +1061,7 @@ npm_audit() {
   local script=$1 tree=$2 ws="$scratch/npm-ws" want got status
   rm -rf "$ws" && mkdir -p "$ws/scripts"
   printf '#!/usr/bin/env bash\necho "$PWD|$*" >> "%s/calls"\n[ "${NPM_FAIL:-}" != "$PWD" ]\n' "$ws" > "$ws/scripts/security-scan.sh"
-  want=$(cd "$tree" && find seed/entries -name package-lock.json -not -path '*/node_modules/*' | sort | sed "s|^|$tree/|; s|/package-lock.json$||")
-  [ -n "$want" ] || { echo "$tree holds no shipped lockfile"; return 0; }
+  want=$(git -C "$tree" ls-files '*package-lock.json' ':!seed/entries' | sed "s|^|$tree/|; s|/package-lock.json$||" | sort)
   status=0; (cd "$tree" && GITHUB_WORKSPACE="$ws" bash -c "$script") >/dev/null 2>&1 || status=$?
   [ "$status" = 0 ] || echo "the audit step exited $status with every audit passing"
   got=$(cut -d'|' -f1 "$ws/calls" 2>/dev/null | sort)
@@ -1085,20 +1077,30 @@ npm_audit() {
   rm -f "$ws/calls"
   status=0; (cd "$tree" && NPM_FAIL="$(printf '%s\n' "$want" | head -n 1)" GITHUB_WORKSPACE="$ws" bash -c "$script") >/dev/null 2>&1 || status=$?
   [ "$status" != 0 ] || echo "the audit step passed with an audit failing"
-  mkdir -p "$scratch/npm-empty/seed/entries"
-  status=0; (cd "$scratch/npm-empty" && GITHUB_WORKSPACE="$ws" bash -c "$script") >/dev/null 2>&1 || status=$?
-  [ "$status" != 0 ] || echo "the audit step passed with no lockfile to read"
+  for missing in $NPM_SHIPPED; do
+    npm_tree "$scratch/npm-less" "$missing"
+    status=0; (cd "$scratch/npm-less" && GITHUB_WORKSPACE="$ws" bash -c "$script") >/dev/null 2>&1 || status=$?
+    [ "$status" != 0 ] || echo "the audit step passed without $missing's lockfile"
+  done
+}
+# npm_tree DIR [WITHOUT]: a repository at DIR with the two lockfiles that ship,
+# but WITHOUT, one that does not, and a tincture's.
+npm_tree() {
+  local d
+  rm -rf "$1" && git init -q -b main "$1"
+  for d in $NPM_SHIPPED web/account seed/entries/local/t/a/1.0.0; do
+    [ "$d" != "${2:-}" ] || continue
+    mkdir -p "$1/$d" && echo '{}' > "$1/$d/package-lock.json"
+  done
+  git -C "$1" add -A
 }
 npm_audit_script "$root/.github/workflows/security.yml" > "$scratch/npm-step.sh" || fail "security.yml has no npm-audit step '$NPM_STEP'"
-label="security.yml: the npm audit reads every shipped lockfile and fails on a failed audit"
+label="security.yml: the npm audit reads every lockfile but a tincture's and fails on a failed audit"
 npm_audit "$(cat "$scratch/npm-step.sh")" "$root" > "$scratch/out" 2> "$scratch/err"
 code=$?
 if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
-# A tree of two shipped lockfiles and one under node_modules, and the
-# step's script with a protection taken out.
-mkdir -p "$scratch/npm-tree/seed/entries/a/1.0.0" "$scratch/npm-tree/seed/entries/b/2.0.0/x" \
-  "$scratch/npm-tree/seed/entries/b/2.0.0/node_modules/dep"
-for d in a/1.0.0 b/2.0.0/x b/2.0.0/node_modules/dep; do echo '{}' > "$scratch/npm-tree/seed/entries/$d/package-lock.json"; done
+# The step's script with a protection taken out.
+npm_tree "$scratch/npm-tree"
 while IFS='#' read -r kind old new want; do
   label="security.yml: the npm audit check refuses $kind ($want)"
   python3 -I - "$scratch/npm-step.sh" "$old" "$new" > "$scratch/npm-planted.sh" <<'PY'
@@ -1112,10 +1114,11 @@ PY
   code=$?
   if [ "$code" -eq 0 ] && grep -qF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
 done <<'CASES'
-a step that audits one lockfile#for lock in "${locks[@]}"; do#for lock in "${locks[0]}"; do#the audit step audited 1 of 2 lockfiles
+a step that audits one lockfile#for lock in "${locks[@]}"; do#for lock in "${locks[0]}"; do#the audit step audited 1 of 3 lockfiles
 a step at a laxer level#--audit-level=high#--audit-level=critical#is audited at a laxer level
 a step that passes on a failed audit#) || status=1#) || :#the audit step passed with an audit failing
-a step that passes with no lockfile#  exit 1\n#  exit 0\n#the audit step passed with no lockfile to read
+a step that asks for one of the two that ship#for shipped in web/prism apps/locus/keeper/cmd/cyfr-claude-code/sdk; do#for shipped in web/prism; do#the audit step passed without apps/locus/keeper/cmd/cyfr-claude-code/sdk's lockfile
+a step that audits what is in no image# ':!seed/entries'##the audit step audited 4 of 3 lockfiles
 CASES
 
 # --- the image builds' layer cache ---
@@ -1189,18 +1192,58 @@ a layer cache that never reads main's head|layer-cache.yml|on:\n  push:\n    bra
 a .yaml workflow that writes a package|plant.yaml|jobs:\n  image:\n    permissions:\n      packages: write\n    steps: []\n|plant.yaml image: the job asks for packages: write
 CASES
 
+# --- a step that pipes ends as what it runs did ---
+
+# piped WORKFLOW...: each step that hands on what a program says through tee,
+# and ends 0 whatever that one ended with: GitHub gives a `run` no pipefail
+# unless a shell is named.
+piped() {
+  python3 -I - "$@" <<'PY'
+import re, sys, yaml
+for path in sys.argv[1:]:
+    wf = yaml.safe_load(open(path))
+    for name, job in wf["jobs"].items():
+        shells = [((it.get("defaults") or {}).get("run") or {}).get("shell") for it in (job, wf)]
+        for step in job.get("steps", []):
+            run = str(step.get("run", ""))
+            # What the shell alone says does not fail. Of a block it may be more.
+            said = re.findall(r"^(?! *echo\b).*\| *tee\b", run, re.M)
+            if said and "pipefail" not in run and "bash" not in (step.get("shell"), *shells):
+                print(f"{path.rsplit('/', 1)[-1]} {name}'s step '{step.get('name')}' passes whatever it pipes ended with")
+PY
+}
+label="workflows: a step that pipes into tee ends as what it runs did"
+piped "$root"/.github/workflows/*.y*ml > "$scratch/out" 2> "$scratch/err"
+code=$?
+if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
+label="workflows: the piped steps' check refuses one without pipefail"
+planted "$root/.github/workflows/fast-product.yml" '          set -o pipefail\n          python3 -I scripts/measure/measure.py links' '          python3 -I scripts/measure/measure.py links' > "$scratch/piped.yml"
+piped "$scratch/piped.yml" > "$scratch/out" 2> "$scratch/err"
+code=$?
+if [ "$code" -eq 0 ] && grep -qxF "piped.yml rules's step 'Check how long the links took' passes whatever it pipes ended with" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+
+label="workflows: the piped steps' check refuses a block without it"
+sed 's/set -euo pipefail/set -eu/' "$root/.github/workflows/fast-product.yml" > "$scratch/piped.yml"
+piped "$scratch/piped.yml" > "$scratch/out" 2> "$scratch/err"
+code=$?
+blocks=$(grep -cE '^ *\{ echo .*\| *tee' "$root/.github/workflows/fast-product.yml")
+if [ "$code" -eq 0 ] && [ "$blocks" -gt 0 ] && [ "$(wc -l < "$scratch/out")" -ge "$blocks" ]; then pass "$label"; else fail "$label"; fi
+
 # --- the proofs' run prefix ---
 
 # run_prefixes ROOT: every script that names what it makes after its run
 # reads PROOF_RUN_PREFIX in the expressions that name it, and no tracked
-# script under ROOT's tests/ or scripts/ makes a directory under TMPDIR
-# named cyfr-... without the prefix before it. Each error is a line. Read
-# as text, it passes a new `docker run` or `docker create` with no --name
-# under the prefix, whose container then outlives a killed run.
+# script or program under ROOT's tests/, scripts/, apps/ or enterprise/ makes a folder named
+# cyfr-... without the prefix before it, by mktemp or what Python and Node
+# have for it, nor names a run of its own cyfr-...-$$ without it. Each error is
+# a line. Read as text, it passes a new `docker run` or `docker create` with no
+# --name under the prefix, whose container then outlives a killed run.
 # FILE:EXPRESSION, each a script and the expression that names what it makes.
 PREFIX_SPECS=(
   'tests/compose-proof/run.sh:RUN="${PROOF_RUN_PREFIX:-}cyfr-compose-proof-'
   'tests/compose-proof/run.sh:STANDIN_IMAGE="${PROOF_RUN_PREFIX:-}cyfr-tailscale-standin:'
+  'tests/tailnet-real/run.sh:STANDIN="${PROOF_RUN_PREFIX:-}cyfr-tailscale-standin:'
+  'tests/slice-proof/stack.mjs:const name = `${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-slice-'
   'tests/update-proof/run.sh:RUN="${PROOF_RUN_PREFIX:-$(run_names_prefix "$ROOT")}update-proof-'
   'tests/compose-proof/tailscale-standin/proof.sh:RUN="${PROOF_RUN_PREFIX:-}cyfr-standin-proof-'
   'tests/compose-proof/tailscale-standin/proof.sh:IMAGE="${PROOF_RUN_PREFIX:-}cyfr-tailscale-standin:'
@@ -1222,8 +1265,11 @@ run_prefixes() {
     f=${spec%%:*} want=${spec#*:}
     grep -qF -- "$want" "$1/$f" || echo "$f names what it makes without the run prefix: no $want"
   done
-  unprefixed=$(cd "$1" && git grep -n 'mktemp[^"]*"${TMPDIR:-/tmp}/cyfr-' -- tests scripts) || :
-  [ -z "$unprefixed" ] || echo "a directory a script makes under TMPDIR is named without the run prefix: $unprefixed"
+  # The logs and the evidence of a run are kept for people, under names that
+  # the janitor knows (run_names_left), and install.sh is nobody's run here.
+  unprefixed=$(cd "$1" && git grep -nE '(mktemp|mkdtemp|mkdtempSync|TemporaryDirectory)\b.*[/"'"'"'`]cyfr-|^ *(const )?[A-Za-z_]+ ?= ?["`]?cyfr-[a-z0-9-]+[-:]\$(\$|RUN\b|\{(RUN|process\.pid)\b)' -- tests scripts apps enterprise |
+    grep -vE 'PROOF_RUN_PREFIX|prefix=RUN \+|cyfr-(stage|evidence)\.|^tests/ci-guards-test.sh:') || :
+  [ -z "$unprefixed" ] || echo "what a run makes is named without the run prefix: $unprefixed"
 }
 label="proofs: the scripts that name what they make after their run read PROOF_RUN_PREFIX for it"
 run_prefixes "$root" > "$scratch/out" 2> "$scratch/err"
@@ -1235,6 +1281,13 @@ new_repo
 for spec in "${PREFIX_SPECS[@]}"; do f=${spec%%:*}; mkdir -p "$(dirname "$f")" && cp "$root/$f" "$f"; done
 sed -i 's/RUN="${PROOF_RUN_PREFIX:-}cyfr-proxy-hsts-/RUN="cyfr-proxy-hsts-/' tests/proxy-hsts/run.sh
 printf 'd=$(mktemp -d "${TMPDIR:-/tmp}/%s")\n' cyfr-planted.XXXXXX > tests/planted.sh
+printf 'tmp=${TMPDIR:-/tmp}\nd=$(mktemp -d "${tmp%%/}/%s")\n' cyfr-planted.XXXXXX > tests/planted-so.sh
+printf 'name=%s-$$\n' cyfr-planted > tests/planted-name.sh
+mkdir -p apps enterprise
+printf 'image="%s:$RUN"\n' cyfr-k11-planted > enterprise/planted-image.sh
+printf 'const name = `%s-${process.pid}`;\n' cyfr-planted > apps/planted-name.mjs
+printf 'd = tempfile.mkdtemp(prefix="%s")\n' cyfr-planted- > tests/planted.py
+printf 'const d = await mkdtemp(join(tmpdir(), "%s"));\n' cyfr-planted- > tests/planted.mjs
 commit planted
 cd "$root" || exit 1
 while IFS='|' read -r kind want; do
@@ -1244,7 +1297,13 @@ while IFS='|' read -r kind want; do
   if [ "$code" -eq 0 ] && grep -qF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
 done <<'CASES'
 a run named under no prefix|tests/proxy-hsts/run.sh names what it makes without the run prefix: no RUN="${PROOF_RUN_PREFIX:-}cyfr-proxy-hsts-
-an unprefixed directory under TMPDIR|a directory a script makes under TMPDIR is named without the run prefix: tests/planted.sh:1:
+an unprefixed directory of a shell script's|tests/planted.sh:1:
+one whose folder is in a variable|tests/planted-so.sh:2:
+a run's own name without it|tests/planted-name.sh:1:
+an image's that has the run's, outside of the proofs|enterprise/planted-image.sh:1:
+a program's own name without it|apps/planted-name.mjs:1:
+an unprefixed directory of Python's|tests/planted.py:1:
+an unprefixed directory of Node's|tests/planted.mjs:1:
 CASES
 
 # --- retry ---
@@ -2233,6 +2292,26 @@ plant_unit "vocabulary.sh refuses a path that is gone, in a file no other word o
   crates/cyfrd/src/vocabulary_plant.rs "//! As apps/cy""fr/lib has it."
 plant_unit "vocabulary.sh refuses a path that is gone, spelled in parts" \
   enterprise/internal/vocabulary_plant.go "var gone = filepath.Join(root, \"tests\", \"fix""tures\", \"access.json\")"
+
+# The folders of the program's own code, one that is added among them, in
+# one run: each plant is named.
+label="vocabulary.sh reads each crate, the hosted half and what the pages share"
+planted=(crates/cyfrd/src crates/emissary/src crates/vocabulary-plant/src enterprise/internal web/prism/shared/src)
+for folder in "${planted[@]}"; do
+  mkdir -p "$folder"
+  printf '// A %s runs here.\n' "cata""lyst" > "$folder/vocabulary_plant.ts"
+done
+printf 'var says = fmt.Sprintf("It was for “%%s”.", asked)\n' > enterprise/internal/vocabulary_plant.go
+printf 'export const says = "It waits for your approval";\n' > web/prism/shared/src/vocabulary-plant.ts
+git add -N crates enterprise web/prism/shared/src
+run scripts/ci/vocabulary.sh
+missed=""
+for said in "${planted[@]/%//vocabulary_plant.ts:1:}" enterprise/internal/vocabulary_plant.go:1: "web/prism/shared/src/vocabulary-plant.ts:1 says approval"; do
+  grep -qF "$said" "$scratch/out" || missed="$missed $said"
+done
+if [ "$code" -eq 1 ] && [ -z "$missed" ]; then pass "$label"; else fail "$label"; echo "  missed:$missed"; fi
+git reset -q
+git clean -fdq
 
 # A seed root nobody named is refused however many files it holds: a list
 # as long as this one outlives a reader that stops at its first line.

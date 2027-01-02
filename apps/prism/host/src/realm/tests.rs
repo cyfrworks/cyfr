@@ -404,8 +404,8 @@ impl App {
                         None => continue,
                     }
                 }
-                Act::Open(Text(address)) => {
-                    self.pages.push(address);
+                Act::Open(Text(ref address)) => {
+                    self.pages.push(address.clone());
                     "open".to_owned()
                 }
                 Act::Ask(ask) => {
@@ -469,8 +469,8 @@ impl App {
         for (home, net) in self.net.taken() {
             let name = home.host().split('.').next().unwrap().to_owned();
             match net {
-                Net::Send(_, Text(text)) => {
-                    let frame = serde_json::from_str(&text).unwrap();
+                Net::Send(_, Text(ref text)) => {
+                    let frame = serde_json::from_str(text).unwrap();
                     self.sent.get_mut(&*name).unwrap().push_back(frame);
                 }
                 Net::Post(post) => self.posts.push_back((home, post)),

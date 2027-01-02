@@ -144,7 +144,7 @@ fn known(row: &EntryRow) -> [Was; 13] {
             none: "Not sent in any request",
             ..Was::of(
                 "was_placement",
-                "Until now: sent as, with {} for the secret",
+                "Until now: sent as, with {} for the credential",
                 &row.placement,
             )
         },
@@ -152,7 +152,7 @@ fn known(row: &EntryRow) -> [Was; 13] {
         Was::of(
             "was_seen",
             "Until now: reagents and programs could read it",
-            [if row.disclosable { "yes" } else { "no" }],
+            [if row.disclosable { "Yes" } else { "No" }],
         ),
     ]
 }
@@ -361,9 +361,12 @@ fn instead(
         let no_more = "It is the default now, and no longer is once this is done.";
         was.push(Was::of("was_first", "Default", [no_more]));
     }
-    if shares::end_with(rows, held, now)? {
-        let end = "All of them end once this is done.";
-        was.push(Was::of("was_shared", "Your shares of it", [end]));
+    if let Some(go_on) = shares::go_on_with(rows, held, now)? {
+        let then = match go_on {
+            true => "They stay. The people you share it with can use the new one too.",
+            false => "All of them end once this is done.",
+        };
+        was.push(Was::of("was_shared", "Your shares of it", [then]));
     }
     let (had, whose) = had_by(by, rows, held, now)?;
     was.extend(had);

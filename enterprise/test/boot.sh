@@ -52,7 +52,7 @@ done
 
 repository=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 image=ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c
-built=$(mktemp -d "${TMPDIR:-/tmp}/cyfr-hostd-boot.XXXXXX")
+built=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-hostd-boot.XXXXXX")
 project=''
 ends() {
   if [ -n "$project" ]; then
@@ -92,7 +92,7 @@ if [ -n "$locus" ]; then
   # The folders are cyfr-hostd's to make, before the Locus is there.
   docker run --rm --volume "$built/shared:/shared" "$image" sh -c \
     'umask 0 && mkdir -m 711 /shared/locus && cd /shared/locus && mkdir -m 700 homes identity private && mkdir -m 755 public && mkdir -m 1773 private/kept'
-  project=cyfr-hostd-boot-$$
+  project=${PROOF_RUN_PREFIX:-}cyfr-hostd-boot-$$
   of_locus() {
     docker compose --project-name "$project" --project-directory "$repository" --file "$repository/docker-compose.yml" \
       --file "$repository/enterprise/locus.compose.yml" --profile locus "$@"

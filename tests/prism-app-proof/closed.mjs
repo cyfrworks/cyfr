@@ -64,7 +64,7 @@ export async function closed(desk, home, held, said) {
   await desk.picture("it-keeps-running");
   if (desk.isThere) {
     await home.release();
-    await desk.sees(SAYS.asks);
+    await app.saysThatACardIsOpen();
   }
   await app.takesIt();
   await outOfSight();

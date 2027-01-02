@@ -43,6 +43,7 @@ use std::sync::Arc;
 use arca::{AthanorTx, Blobs, Quota, Store};
 use prima::task::BoxFuture;
 use prima::{Refusal, Revision, Seq, ThreadId};
+use sanctum::fair::Fair;
 use sanctum::{Admitted, Event, Grant, Repeat, Sanctum, Source};
 
 use asset::Line;
@@ -54,7 +55,7 @@ use ops::{
 };
 use presence::Presence;
 
-pub use ports::{FileAt, Files, OwnThread, OwnThreadKind, OwnThreads};
+pub use ports::{FileAt, Files, OwnThread, OwnThreads};
 pub use scene::act::{Answer, Said};
 pub use told::{ACTED, Acted, Told};
 
@@ -76,7 +77,7 @@ struct Parts {
     files: Arc<dyn Files>,
     threads: Arc<dyn OwnThreads>,
     blobs: Blobs,
-    computing: apply::Slots,
+    computing: Fair,
     line: Arc<Line>,
     presence: Arc<Presence>,
 }
@@ -103,7 +104,7 @@ impl Canvas {
                 files,
                 threads,
                 blobs,
-                computing: apply::Slots::default(),
+                computing: apply::places(),
                 line: Arc::default(),
                 presence: Arc::default(),
             }),

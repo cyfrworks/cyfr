@@ -37,6 +37,10 @@ pub(crate) const ARCA_MIGRATIONS: &[Migration] = &[
         name: "0005_given_up",
         sql: include_str!("schema/0005_given_up.sql"),
     },
+    Migration {
+        name: "0006_room_in_memory",
+        sql: include_str!("schema/0006_room_in_memory.sql"),
+    },
 ];
 /// The tables they make.
 pub(crate) const ARCA_TABLES: &[&str] = &[
@@ -47,7 +51,6 @@ pub(crate) const ARCA_TABLES: &[&str] = &[
     "outbox_again",
     "outbox_log",
     "server_meta",
-    "storage_reserve",
 ];
 
 /// The release that writes a row.

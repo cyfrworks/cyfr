@@ -36,7 +36,7 @@ use prima::{
     Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, StandingId, Stream, StreamDecl,
     StreamName, ThreadRef, TurnId,
 };
-use sanctum::cards::{Checked, Code, Fact, FactKind, Line, LineKind};
+use sanctum::cards::{Chain, Checked, Code, Fact, FactKind, Line, LineKind, Link};
 use sanctum::ops::{
     AthanorGet, ChannelCreate, ChannelHandlers, ChannelList, ChannelPair, ChannelRevoke,
     ChannelUpdate, DecisionList, DoorList, InvitationCreate, InvitationHandlers, PairingHandlers,
@@ -178,6 +178,7 @@ const fn declared(name: OpName, scope: ScopeClass, replay: Replay) -> OpDecl {
         fresh: None,
         replay,
         reduces_authority: Reduces::No,
+        gives_room: false,
         recorded: true,
         resource: None,
         labels: &[],
@@ -1110,8 +1111,13 @@ impl House {
             by,
             fence: Generation::FIRST,
             number: 1,
-            code: Code::whole(Digest::of(b"whoever asks")),
-            entry,
+            chain: Chain::of(
+                Vec::new(),
+                Link {
+                    code: Code::whole(Digest::of(b"whoever asks")),
+                    entry,
+                },
+            ),
             digest: Digest::of(b"what is asked"),
             kind,
             facts,

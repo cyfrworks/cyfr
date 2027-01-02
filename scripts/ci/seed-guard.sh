@@ -2,22 +2,25 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Refuse changes inside a seed entry version that already ships: scripts/ci/seed-guard.sh BASE
+# Refuse changes inside a seed entry version that already ships: scripts/ci/seed-guard.sh BASE [TREE]
 #
 # A shipped version directory (the first six segments of a path under
 # seed/entries: seed/entries/<publisher>/<kind>/<name>/<version>) is
-# immutable between BASE and HEAD. A file in it that is modified (M) or
-# changes type (T, such as a file replaced by a symlink) is refused; so is a file deleted from a version that HEAD still
-# has, and a file added to a version that BASE already had. A whole new
+# immutable between BASE and TREE, which is HEAD's unless it is named: a
+# handoff names the tree of its working files (scripts/stage.sh), which no
+# commit has yet. A file in it that is modified (M) or changes type (T, such
+# as a file replaced by a symlink) is refused; so is a file deleted from a
+# version that TREE still has, and a file added to a version that BASE already had. A whole new
 # version passes, and so does retiring a whole version.
 #
 # Exit 0 when clean, 1 with each offending path on stderr, 64 on a usage
-# error (no BASE, a BASE that is not a commit, extra arguments).
+# error (no BASE, a BASE that is not a commit, a TREE that is none, extra
+# arguments).
 set -euo pipefail
 
-usage() { echo "usage: $0 BASE" >&2; }
+usage() { echo "usage: $0 BASE [TREE]" >&2; }
 
-[ "$#" -eq 1 ] || { usage; exit 64; }
+[ "$#" -eq 1 ] || [ "$#" -eq 2 ] || { usage; exit 64; }
 case $1 in -h | --help) usage; exit 64 ;; esac
 
 # Pathspecs and tree lookups are relative to the root, so a run from a
@@ -33,9 +36,14 @@ base=$(git rev-parse --verify --quiet --end-of-options "$1^{commit}") || {
   usage
   exit 64
 }
+tree=$(git rev-parse --verify --quiet --end-of-options "${2-HEAD}^{tree}") || {
+  echo "seed-guard: ${2-HEAD} is not a tree" >&2
+  usage
+  exit 64
+}
 
 # A diff of a tree that is not there is empty; refuse it.
-if [ -z "$(git ls-tree -r --name-only HEAD -- seed/entries | head -n 1)" ]; then
+if [ -z "$(git ls-tree -r --name-only "$tree" -- seed/entries | head -n 1)" ]; then
   echo "::error::seed/entries holds no tracked file — the check would compare nothing" >&2
   exit 1
 fi
@@ -70,7 +78,7 @@ classify() {
       # A deletion inside a version directory that still ships is a
       # mutation too; retiring the WHOLE directory is a release decision.
       D)
-        if [ "$(git cat-file -t "HEAD:$vdir" 2>/dev/null)" = tree ]; then
+        if [ "$(git cat-file -t "$tree:$vdir" 2>/dev/null)" = tree ]; then
           printf '%s\n' "$path"
         fi
         ;;
@@ -93,8 +101,8 @@ classify() {
 # paired with a deletion elsewhere would read as R and escape the M rule.
 # -z keeps a name git would otherwise quote (any byte outside ASCII) from
 # reaching the version-directory lookups in its quoted form.
-bad=$(git -c core.quotePath=false diff --no-renames --name-status -z "$base" HEAD -- 'seed/entries/**' | classify) || {
-  echo "seed-guard: git diff $base HEAD failed" >&2
+bad=$(git -c core.quotePath=false diff --no-renames --name-status -z "$base" "$tree" -- 'seed/entries/**' | classify) || {
+  echo "seed-guard: git diff $base $tree failed" >&2
   exit 1
 }
 

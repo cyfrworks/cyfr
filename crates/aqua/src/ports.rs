@@ -12,9 +12,7 @@ use sanctum::{BegunBy, OfTheCrew, Place};
 
 use crate::engine::TURN_MS;
 use crate::messages;
-use crate::tables::{
-    Author, FenceRow, LIVE_TURN, OPEN_FENCE, STEP_OF_RUN, StepRow, TURN, ThreadKind, TurnRow,
-};
+use crate::tables::{Author, FenceRow, LIVE_TURN, OPEN_FENCE, STEP_OF_RUN, StepRow, TURN, TurnRow};
 use crate::tiles::dated;
 
 /// The threads people have of their own, for what is drawn on one.
@@ -28,11 +26,6 @@ impl canvas::OwnThreads for Threads {
     ) -> Result<Option<canvas::OwnThread>, Refusal> {
         let row = crate::threads::find(rows, thread)?;
         Ok(row.map(|row| canvas::OwnThread {
-            kind: match row.kind {
-                ThreadKind::Daily => canvas::OwnThreadKind::Daily,
-                ThreadKind::Workspace => canvas::OwnThreadKind::Workspace,
-                ThreadKind::Crew => canvas::OwnThreadKind::Crew,
-            },
             archived: row.archived,
         }))
     }

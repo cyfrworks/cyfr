@@ -67,6 +67,8 @@ pub const TILES_READ_BEFORE: &str = "card.list";
 /// puts in a thread was called a tile.
 pub const BEFORE_TILES: &str = "
     PRAGMA ignore_check_constraints = ON;
+    UPDATE aqua_turns SET state = replace(state, ',\"beside\":',
+        ',\"thread_kind\":\"workspace\",\"beside\":');
     DROP INDEX aqua_crew_is_aqua;
     ALTER TABLE aqua_crew DROP COLUMN is_aqua;
     DROP INDEX aqua_turns_answered;
@@ -164,7 +166,7 @@ struct PictureRow(Option<aqua_core::Picture>);
 
 impl Record for PictureRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let picture = crate::tables::unless_null(row, "picture", || {
+        let picture = row.unless_null("picture", || {
             serde_json::from_str(row.text("picture")?).map_err(|_| StoreError::Internal)
         });
         picture.map(Self)

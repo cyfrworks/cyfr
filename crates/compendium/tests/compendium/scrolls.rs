@@ -10,12 +10,13 @@ use compendium::ops::{
     BuildCompile, BuildCompileAnswer, BuildCompileArgs, BuildHandlers, BuildValidate,
     BuildValidateAnswer, BuildValidateArgs, EntryFork, EntryForkAnswer, EntryForkArgs,
     EntryHandlers, EntryInspect, EntryInspectAnswer, EntryInspectArgs, EntryRemove,
-    EntryRemoveArgs,
+    EntryRemoveArgs, SourceWriteAnswer,
 };
-use compendium::{ActiveScroll, Shipped};
+use compendium::{ActiveScroll, Provenance, Shipped};
 use prima::digest::Digest;
 use prima::{Class, Refusal};
 use sanctum::testing::athanor_of;
+use serde_json::json;
 
 use crate::seed::scroll;
 use crate::support::{Home, entry, me};
@@ -449,4 +450,56 @@ async fn a_scroll_there_is_no_room_for_is_not_used() {
     home.deactivate("s:local.n1").await.unwrap();
     home.activate("s:local.brought:1.0.0").await.unwrap();
     assert_eq!(home.scrolls().await.len(), 16);
+}
+
+/// Whoever forked a scroll of somebody else's builds the next version from its source:
+/// that has their code too, and every card and every list of it says so.
+#[tokio::test]
+async fn what_is_built_from_a_forked_source_keeps_whose_code_it_has() {
+    let home = Home::new();
+    let from = Provenance::Pulled {
+        registry: "https://registry.example".to_owned(),
+        repository: "local/s/theirs".to_owned(),
+        digest: Digest::of(b"an image"),
+        signature: None,
+        signer: None,
+    };
+    let theirs = shipped("s:local.theirs:1.0.0", &PACK);
+    let kept = compendium::testkit::keeps(&home.compendium, athanor_of(me()), theirs, from);
+    kept.await.unwrap();
+    let forked = fork(&home, "s:local.theirs:1.0.0", "s:local.yours")
+        .await
+        .unwrap();
+    let EntryForkAnswer::Forked { source, .. } = forked else {
+        panic!("a fork")
+    };
+    let mut at = source.unwrap();
+    for version in ["1.1.0", "1.2.0"] {
+        let manifest =
+            json!({ "name": "yours", "publisher": "local", "version": version, "scroll": {} });
+        let manifest = manifest.to_string();
+        let next = [("cyfr-manifest.json", &*manifest), ("a.md", version)];
+        let written = home.write("s:local.yours", at, &next).await.unwrap();
+        let SourceWriteAnswer::Written { revision } = written else {
+            panic!("it is written")
+        };
+        at = revision;
+        compile(&home, "s:local.yours").await.unwrap();
+    }
+    for version in ["1.0.0", "1.1.0", "1.2.0"] {
+        let of = entry(&format!("s:local.yours:{version}"));
+        let read = home.read(athanor_of(me()), move |compendium, rows| {
+            compendium.entries().inspect(rows, &of)
+        });
+        let others = match read.await.unwrap().provenance {
+            Provenance::Built { others, .. } | Provenance::Forked { others, .. } => others,
+            other => panic!("{other:?}"),
+        };
+        let others: Vec<_> = others.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            others,
+            ["https://registry.example, signature not checked"],
+            "{version}"
+        );
+    }
 }

@@ -5,13 +5,12 @@
 # dependency tree has no place in cyfrd's lockfile or layer check. One edge
 # leads out of it, prism-host's path to prima.
 #
-# A command that names no package is of `default-members` alone, so the host
-# builds and is tested where no WebView library is installed. The shell is
-# built by its name (`-p prism`), under the same lockfile.
+# A command that names no package is of `default-members` alone: what builds and
+# is tested where no WebView library is installed. The shell is built by its name (`-p prism`), under the same lockfile.
 [workspace]
 resolver = "3"
 members = ["host", "net", "platform", "shell"]
-default-members = ["host"]
+default-members = ["host", "net", "platform"]
 
 # `edition`, `rust-version`, `license` and the lints equal the home
 # workspace's.
@@ -48,7 +47,7 @@ rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"
 # TLS, which is by whatever library the process provides (`prism_net::provide`):
 # the updater's own feature for that brings a second one.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
-rustix = { version = "1.1.7", default-features = false, features = ["process", "std"] }
+rustix = { version = "1.1.7", default-features = false, features = ["fs", "process", "std"] }
 rustls = { version = "0.23.49", default-features = false, features = ["prefer-post-quantum", "std", "tls12"] }
 rustls-platform-verifier = { version = "0.7.1", default-features = false }
 semver = { version = "1.0.28", default-features = false, features = ["std"] }

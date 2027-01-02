@@ -59,7 +59,7 @@ export const operations = {
         "entry": "Entry",
         "libraries": "Libraries"
       },
-      "sentence": "The new version is stored. It isn't used until you choose it.",
+      "sentence": "The new version is stored. It isn't used until you choose it, unless something asks for this exact version.",
       "title": "Build this"
     }
   },

@@ -26,7 +26,6 @@ use prima::{
 use sanctum::{
     Admitted, CARD_SETTLED, CardAnswer, CardSettled, Entered, Execution, Repeat, Sanctum,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::core::run::{Closed, Event};
@@ -42,13 +41,8 @@ pub const RUN_EVENTS: Head = Head::new("opus.run.events");
 /// Rises when a run ends.
 pub const RUN_ENDED: Head = Head::of(RUN_ENDS);
 /// Owed when a run ends, in its athanor's scope.
-pub const RUN_ENDS: RecordKind = RecordKind::new("opus.run.ended");
-
-/// What an `opus.run.ended` record says.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RunEnded {
-    pub run: RunId,
-}
+pub const RUN_ENDS: RecordKind = sanctum::RUN_ENDED;
+pub use sanctum::RunEnded;
 
 /// How long a worker service has to claim an attempt it was given.
 pub(crate) const CLAIM_MS: u64 = 30_000;
@@ -910,7 +904,7 @@ impl Opus {
             &rows::Admits {
                 id,
                 entry: &runnable.entry,
-                manifest: runnable.code.manifest,
+                manifest: runnable.manifest,
                 artifact: runnable.artifact.digest,
                 most_output: runnable.limits.max_response_size,
                 changes: runnable.changes.as_deref(),
@@ -975,7 +969,7 @@ impl Opus {
         };
         let line = authority::Line {
             chain: given.chain,
-            manifest: &runnable.code.manifest.to_string(),
+            manifest: &runnable.manifest.to_string(),
             // What a tree takes is counted against its root.
             budget: &format!("bgt_{}", given.root),
         };

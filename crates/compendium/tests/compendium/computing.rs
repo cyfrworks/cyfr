@@ -209,17 +209,22 @@ async fn an_entry_is_gone_through_beside_everything_else() {
     home.activate("s:local.mine:1.1.0").await.unwrap();
 }
 
-/// What a registry sends of a version is held for four pulls at once, and is
-/// checked where it is gone through. One more takes nothing of the kind before
-/// one of them is done.
+/// What a registry sends of a version is held for two pulls of one person at once, and
+/// is checked where it is gone through. One more of theirs takes nothing of the kind
+/// before one of them is done, and keeps nobody else from theirs.
 #[tokio::test]
-async fn what_registries_send_is_held_for_few_at_a_time() {
+async fn what_registries_send_is_held_for_few_at_a_time_and_for_each_person() {
     const NAMED: &str = "r:alice.weather:1.0.0";
     let (mut shelf, _) = published().await;
     let parts = shelf.parts("1.0.0");
     let mut custody = FakeCustody::default();
-    for _ in 0..5 {
-        custody = shelf.pull(custody, "1.0.0", &parts);
+    // Two of them wait for their layers until the first two are done.
+    let (manifest, layers) = parts.split_at(1);
+    for sent in [&parts[..], &parts, manifest, manifest, &parts] {
+        custody = shelf.pull(custody, "1.0.0", sent);
+    }
+    for _ in 0..2 {
+        custody = shelf.sends(custody, layers);
     }
     let held = Arc::new(Held::default());
     let home = held.home(Parts {
@@ -238,13 +243,14 @@ async fn what_registries_send_is_held_for_few_at_a_time() {
     let pulls =
         |who| -> Asked<'_> { Box::pin(async move { pull_as(home, who, NAMED).await.map(drop) }) };
     let mut asked = Vec::new();
-    // Each asks for its tag, its image, its manifest and its three layers.
+    // Each asks for its tag, its image, its manifest and its three layers, and one
+    // that has to wait for none of the last.
     for (who, sent) in [
         (&home.me, 6),
         (&home.me, 12),
+        (&home.me, 15),
         (&home.me, 18),
-        (&home.me, 24),
-        (other, 27),
+        (other, 24),
     ] {
         asked.push(pulls(who));
         held.reaches(&mut asked, || custody.asked().len() >= sent)

@@ -41,13 +41,15 @@ pub struct EntryActivated {
     /// Its manifest.
     pub manifest: Digest,
     /// The manifest of the version that was active until here. None for an
-    /// entry's first, which the record says: one without it is not read.
+    /// entry's first, and for one whose version is no longer stored, which the
+    /// record says: one without it is not read.
     #[serde(deserialize_with = "Option::deserialize")]
     pub replaced: Option<Digest>,
 }
 
 /// What a `RUN_ENDED` record says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RunEnded {
     pub run: RunId,
 }
@@ -72,6 +74,7 @@ pub struct ProgramVersion {
 
 /// What a `TURN_ENDED` record says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TurnEnded {
     pub turn: TurnId,
 }

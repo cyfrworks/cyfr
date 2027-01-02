@@ -14,7 +14,7 @@ use crate::Shell;
 use crate::shell::told_of;
 
 pub(crate) fn copy(shell: &Shell, asker: Asker, text: &Text) {
-    let Text(text) = text.clone();
+    let text = text.clone();
     let app = shell.app().clone();
     // The clipboard is the thread's that has the windows.
     let _ = shell.app().run_on_main_thread(move || {

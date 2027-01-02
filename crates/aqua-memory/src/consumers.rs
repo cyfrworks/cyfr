@@ -8,28 +8,21 @@
 
 use std::sync::Arc;
 
+use aqua_core::MessagePosted;
 use arca::{
     AthanorGrant, AthanorTx, Consumer, ConsumerSpec, Delivered, Head, Purged, Reaction, RecordKind,
     WriteTx,
 };
 use opus::{Opus, RUN_ENDS, RunEnded, RunView};
-use prima::{MessageId, Refusal, RunId};
+use prima::{Refusal, RunId};
 use sanctum::{ATHANOR_PURGING, Entered, SHARED_THREAD_PURGING, Sanctum, TURN_ENDED, TurnEnded};
-use serde::Deserialize;
 
 use crate::learned::Learned;
 use crate::tables::{AquaMemoryTables, CURSORS, GIVEN_UP};
 use crate::{CaptureScope, CaptureSource};
 
-/// Owed when a message is committed, in the scope it was said in. Aqua names
-/// it, and nothing here names Aqua.
-pub const MESSAGE_POSTED: RecordKind = RecordKind::new("aqua.message.posted");
-
-/// What of a `MESSAGE_POSTED` record is read here.
-#[derive(Deserialize)]
-struct MessagePosted {
-    message: MessageId,
-}
+/// Owed when a message is committed, in the scope it was said in.
+pub const MESSAGE_POSTED: RecordKind = RecordKind::new(aqua_core::MESSAGE_POSTED);
 
 /// Rises with each record that Memory is past: what it wrote down of it is
 /// there to publish.
@@ -88,7 +81,7 @@ impl Capture {
         if !record.is(MESSAGE_POSTED) {
             return Ok(None);
         }
-        let MessagePosted { message } = record.read()?;
+        let MessagePosted { message, .. } = record.read()?;
         Ok(self.source.message(tx, scope, message)?.map(Learned::from))
     }
 }

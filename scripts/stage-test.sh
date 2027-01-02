@@ -63,7 +63,7 @@ begin 'a part of its own is tested by its own row, and what a merge or a home is
 [ "$(planned scripts/measure/hosting/hostd/main.go)" = "$every hostd scripts-test" ] || fail "hostd: $(cat "$S/out")"
 [ "$(planned tests/lib/home.mjs)" = "$every harness" ] || fail "the harness: $(cat "$S/out")"
 [ "$(planned scripts/stack-files)" = "$every scripts-test" ] || fail "the stack: $(cat "$S/out")"
-[ "$(planned scripts/ci/world-checks.sh)" = "$every scripts-test" ] || fail "what blocks a scan: $(cat "$S/out")"
+[ "$(planned scripts/ci/world-checks.sh)" = "format $every clippy tests scripts-test" ] || fail "what blocks a scan: $(cat "$S/out")"
 
 begin 'a file at the root, which a row names with no slash, selects that row'
 [ "$(planned docker-compose.yml)" = "$every scripts-test tailnet-guard" ] || fail "the stack's services: $(cat "$S/out")"
@@ -110,7 +110,7 @@ case $1 in
   build)
     mkdir -p target/debug
     printf '#!/usr/bin/env bash\necho "contracts-gen $*" >>"$CALLS"\n' >target/debug/contracts-gen
-    printf '#!/usr/bin/env bash\necho "workspace-check $*" >>"$CALLS"\nprintf "changed=aqua\\npackages=aqua cyfrd\\nsuites=\\n"\n' >target/debug/workspace-check
+    printf '#!/usr/bin/env bash\necho "workspace-check $*" >>"$CALLS"\nprintf "changed=aqua\\npackages=aqua cyfrd\\nsuites=\\n"\n[ -z "${FAKE_LATE:-}" ] || [ "$1" != affected ] || echo late >>crates/aqua/lib.rs\n' >target/debug/workspace-check
     chmod +x target/debug/* ;;
   "${FAKE_RED:-}") echo 'the red one'; exit 7 ;;
   "${FAKE_EDITS:-}") echo more >>crates/aqua/lib.rs ;;
@@ -173,6 +173,13 @@ grep -q 'handoff failed' "$S/err" || fail "$(cat "$S/err")"
 begin 'a file that changes while a handoff runs fails it'
 FAKE_EDITS=test stage 1 handoff
 grep -q 'moved: the files changed while it ran' "$S/err" || fail "$(cat "$S/err")"
+
+begin 'a file that changes while the change is read fails it too, and a row is told the tree'
+FAKE_LATE=1 stage 1 handoff
+grep -q 'moved: the files changed while it ran' "$S/err" || fail "$(cat "$S/err")"
+printf 'handoff\ttold\t-\t60\talways\techo "told $STAGE_TREE" >>"$CALLS"\n' >>"$repo/scripts/stages.tsv"
+stage 0 handoff
+grep -q "handoff passed, .* tree $(sed -n 's/^told //p' "$CALLS")," "$S/err" || fail "told $(grep told "$CALLS"), and $(cat "$S/err")"
 
 begin 'save runs its own rows for the changed crates alone'
 stage 0 save
