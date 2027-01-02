@@ -15,6 +15,12 @@ import { until } from "./waits.mjs";
 /** How long a press by a hand counts (`COUNTS` in `shell/src/presses.rs`), and a while more: one by none counts after that. */
 const SEEN_MS = 11_000;
 
+/**
+ * Whether what the app `shows` says that it is at the home at `host`: that it is connected there, or, under a card or a
+ * page of CYFR's own, by its window's title. The page under one takes nothing and says nothing but that something is open.
+ */
+export const isAt = (shows, host) => shows.includes(SAYS.live(host)) || (shows.includes(`frame: ${host} · `) && (shows.includes(SAYS.asks) || shows.includes(SAYS.stands)));
+
 /** What a page or a card says by which it is known. */
 export const SAYS = {
   /** The window's title at the home at `host`, as long as nothing there is new to its person. */
@@ -36,8 +42,8 @@ export const SAYS = {
   adds: "Add this computer",
   /** The code of this computer's key, which the account's page says too. */
   code: /[0-9a-f]{4}(?: [0-9a-f]{4}){3}/,
-  /** Whose account it is: by its name, and by the end of what it is known by. */
-  signedIn: (name) => new RegExp(`Signed in as @${name} \\(…[0-9a-f]{8}\\)`),
+  /** Whose account it is: by its name, which is all that a foot says of one that has a name. */
+  signedIn: (name) => new RegExp(`Signed in as @${name}`),
   first: "Add a CYFR",
   /** A line of the menu at the name of the home that is shown, which it has whatever homes there are. */
   another: "Add a CYFR…",
@@ -71,10 +77,13 @@ export const SAYS = {
   // The app that goes on once its window is closed, and how it ends.
   keepsRunning: "CYFR keeps running",
   keeps: "Keep running when the window is closed",
-  quits: "Quit CYFR?",
-  newer: "Start the new version of CYFR?",
+  // What asks whoever leaves with something not sent, by the line that says when it is lost: the title says only that it is not sent.
+  quits: "It’ll be lost when CYFR quits.",
+  newer: "It’ll be lost when the new version starts.",
   // What its application says while the host asks something, and the host of a way back that leads to nothing.
   asks: "A card from this CYFR is open.",
+  /** The same of something of CYFR's own that is no card of this home. */
+  stands: "CYFR has something open. Close it to continue here.",
   notFinished: "Account not connected",
   // Notices of what CYFR asks or says itself, which say no more than this.
   word: "CYFR has something to tell you.",
@@ -151,7 +160,17 @@ export function pages(desk) {
       await desk.sees(SAYS.all);
       assert.ok(!(await desk.shows()).includes(SAYS.another), "a menu came for a press that nobody saw");
       await desk.picture("all-homes");
-      await presses("Close");
+      // No key of the list only closes it. They leave it by Escape, which does what the window's own button does.
+      await app.leaves();
+      await until("the list's end", async () => !(await desk.shows()).includes(SAYS.all));
+    },
+    /** Comes to the list of them all by the menu at the name of the home that is shown, at `host`, and leaves it by the row of that very home, which says Back: the way back for whoever came there by mistake. */
+    async goesBackByRow(host) {
+      await app.looksAtHomes();
+      await desk.presses("menu item", "Your CYFRs…");
+      await desk.sees(SAYS.all);
+      const row = new RegExp(`^button: (.*${host.replaceAll(".", "\\.")}.*\\bBack\\b.*)$`, "m");
+      await presses(await until("the row of the home that is open", async () => row.exec(await desk.shows())?.[1]));
       await until("the list's end", async () => !(await desk.shows()).includes(SAYS.all));
     },
     /** Is shown around at a home they are new at, step by step as far as the one of the home's name, and leaves it there. */
@@ -259,8 +278,10 @@ export function pages(desk) {
       await desk.presses("menu", SAYS.elsewhere);
       await desk.presses("menu item", "1 card waiting");
     },
-    /** Puts away what the app only tells them. */
+    /** Puts away what a CYFR's form only tells them, by the key that says so. */
     closes: () => presses("Close"),
+    /** Leaves a page of the app's own, which has no key that only closes it: by Escape, which does what the window's own button does. */
+    leaves: () => desk.keys("Escape"),
 
     /** Has read that the app keeps running once its window is closed. */
     takesIt: () => presses("OK"),
@@ -272,7 +293,7 @@ export function pages(desk) {
     /** Reads that the app is of `version` now, which it says once, and puts that away. */
     async isUpdated(version) {
       await desk.sees(SAYS.updated(version));
-      await app.closes();
+      await app.takesIt();
     },
   };
   return app;

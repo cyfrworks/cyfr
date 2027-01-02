@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 
 import { until } from "./waits.mjs";
 import { run } from "../slice-proof/stack.mjs";
-import { pages, SAYS } from "./pages.mjs";
+import { isAt, pages, SAYS } from "./pages.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const NAMES = JSON.parse(await readFile(join(ROOT, "contracts/vectors/app_packages.json"), "utf8"));
@@ -78,7 +78,7 @@ export async function update(desk, { packaged, older }, hosts, said) {
     await does();
     await asksFor(LIST, before);
   }
-  const isHome = () => until("a home of its person's", async () => hosts.some((host) => shown.includes(SAYS.live(host))) || ((shown = await desk.shows()), false));
+  const isHome = () => until("a home of its person's", async () => hosts.some((host) => isAt(shown, host)) || ((shown = await desk.shows()), false));
   let shown = "";
 
   await desk.removes?.();

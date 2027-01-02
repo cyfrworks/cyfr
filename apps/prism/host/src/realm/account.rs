@@ -98,6 +98,7 @@ impl Homes {
         }
         let is_read = kept.is_ok();
         self.kept = kept.unwrap_or_default();
+        self.owes.begins(&self.kept);
         self.sign_in.clears_keys();
         let mut acts = Vec::new();
         self.does_what_is_owed(now, &mut acts);
@@ -147,7 +148,7 @@ impl Homes {
                 self.left = Some(Left::SignedOut);
                 let done = self.sign_in.sign_out();
                 self.signed(done, now, acts);
-                self.keeps(|kept| kept.owed = None, acts);
+                self.owes_no_sign_out(acts);
             }
             Some(Owed::Removal) => {
                 let done = self.sign_in.removed();
@@ -165,7 +166,8 @@ impl Homes {
     /// after that is tried again (`channel`).
     pub(super) fn tries_key(&mut self, now: Now, acts: &mut Vec<Act>) {
         self.trial.again = None;
-        if self.trial.is_over || !self.sign_in.is_by_key() {
+        let waits = self.trial.is_over || self.owes.is_unsettled();
+        if waits || !self.sign_in.is_by_key() {
             return;
         }
         match self.keys.opens() {
@@ -176,8 +178,12 @@ impl Homes {
             Some(false) => {
                 self.trial.again = self.trial.tries.again(now.steady);
                 if self.trial.again.is_none() {
-                    let done = self.sign_in.shut();
+                    let mut done = self.sign_in.shut();
                     if !done.is_empty() {
+                        // Whoever asked to be out is, also where it opens one day.
+                        if self.kept.owed == Some(Owed::SignOut) {
+                            done.extend(self.sign_in.sign_out());
+                        }
                         acts.extend(self.signed_out(done, now));
                     }
                 }
@@ -285,6 +291,10 @@ impl Homes {
     }
 
     fn present_step(&mut self, now: Now, acts: &mut Vec<Act>) {
+        // What they pressed there last waits for the disk.
+        if self.owes.is_unsettled() {
+            return;
+        }
         let Some(number) = self.sign_in_page else {
             return self.ask_to_sign_in(now, acts);
         };
@@ -294,10 +304,12 @@ impl Homes {
         self.surfaced(shown, now, acts);
     }
 
-    /// What the person sent from the sign-in's page.
-    pub(super) fn signs_in(&mut self, act: SignInAct, now: Now, acts: &mut Vec<Act>) {
-        // Whoever goes on here has read how they left.
-        (self.left, self.removing) = (None, None);
+    /// What the person sent from the sign-in's page, which is this one.
+    pub(super) fn signs_in(&mut self, page: u64, act: SignInAct, now: Now, acts: &mut Vec<Act>) {
+        if self.owes.is_unsettled() && !matches!(act, SignInAct::Remove) {
+            return self.says_that_it_stands(page, now, acts);
+        }
+        self.says_no_more_how();
         // On a computer that knows nobody their home is asked for first: what their
         // passkey signs for that says who they are too.
         // Whoever has none has said so before a try that failed.
@@ -326,10 +338,7 @@ impl Homes {
             _ if begins && self.keys.fault().is_some() => Vec::new(),
             SignInAct::Start => self.sign_in.start(&*self.draw, now.wall),
             SignInAct::Browse => self.sign_in.browse(&*self.draw, now.wall),
-            SignInAct::Remove => {
-                let page = self.sign_in_page;
-                return page.map_or((), |page| self.removes(page, acts));
-            }
+            SignInAct::Remove => return self.removes(page, acts),
             SignInAct::Cancel => {
                 self.offered = None;
                 self.sign_in.cancel()
@@ -493,7 +502,7 @@ impl Homes {
     /// draft is dropped, no home is shown, and nothing is signed until they
     /// have signed in again.
     pub fn sign_out(&mut self, now: Now) -> Vec<Act> {
-        self.left = Some(Left::SignedOut);
+        self.says_they_are_out();
         let done = self.sign_in.sign_out();
         self.signed_out(done, now)
     }
@@ -512,8 +521,8 @@ impl Homes {
         self.signed(done, now, &mut acts);
         if self.sign_in.account().is_none() {
             self.empties(&mut acts);
-        } else if self.kept.owed == Some(Owed::SignOut) {
-            self.keeps(|kept| kept.owed = None, &mut acts);
+        } else {
+            self.owes_no_sign_out(&mut acts);
         }
         self.ask_to_sign_in(now, &mut acts);
         // Nobody is signed in whose homes a list would be of, or who would lose

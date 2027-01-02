@@ -12,7 +12,7 @@ use serde_json::{Value as Json, json};
 
 use super::*;
 use crate::by_link::ByLink;
-use crate::kept::{Kept, Unread};
+use crate::kept::{Kept, Unread, Written};
 use crate::keys::{Holder as _, HolderError, Presence as _};
 use crate::links::{AttemptId, SCHEME};
 use crate::oauth::Handed;
@@ -124,13 +124,18 @@ struct App {
     /// What was last to be kept, and whether the disk has no room for more.
     kept: Option<Kept>,
     is_full: bool,
+    /// Whether nothing there can be set aside either.
+    is_stuck: bool,
     /// After how many more writes it has none.
     is_full_after: Option<usize>,
     /// What was there before and after each write, with what the device's key was.
     cuts: Vec<(Kept, Holds)>,
-    /// Whether the host does not hear of a write for now, and of how many it did not.
+    /// The same with all that the host's own pages said, one after another.
+    life: Vec<owed::Life>,
+    /// Whether the host does not hear of a write for now, and what came of those that it
+    /// did not.
     holds_writes: bool,
-    unheard_writes: usize,
+    unheard_writes: VecDeque<Written>,
     /// What else there was to do, each in a word.
     did: Vec<String>,
     /// The words of what the surface was last told is refused.
@@ -211,10 +216,12 @@ impl App {
             heard: Vec::new(),
             kept: None,
             is_full: false,
+            is_stuck: false,
             is_full_after: None,
             cuts: Vec::new(),
+            life: Vec::new(),
             holds_writes: false,
-            unheard_writes: 0,
+            unheard_writes: VecDeque::new(),
             did: Vec::new(),
             said: String::new(),
             copies: None,
@@ -356,13 +363,17 @@ impl App {
                         let rows = told["page"]["homes"].as_array().into_iter().flatten();
                         let homes = rows.filter_map(|it| it["home"].as_str());
                         self.listed.extend(homes.map(str::to_owned));
+                        self.life.push(owed::Life::Shows(told["page"].clone()));
                         (self.shown, self.arm) = (told, 0);
                     } else if told["t"] == "arm" {
                         self.arm = told["nth"].as_u64().unwrap();
                     } else if told["t"] == "close" && told["why"] != "replaced" {
                         self.seen.push("closed".to_owned());
+                        self.life.push(owed::Life::Closes);
                     } else if told["t"] == "say" {
                         self.did.push(format!("say {}", told["refusal"]["reason"]));
+                        let reason = told["refusal"]["reason"].as_str().unwrap();
+                        self.life.push(owed::Life::Says(reason.to_owned()));
                         self.said = told["refusal"]["message"].as_str().unwrap().to_owned();
                     } else if told["t"] == "ret" || told["t"] == "changes" {
                         assert_eq!(told["token"], self.shown["showing"]["token"]);
@@ -388,6 +399,7 @@ impl App {
                 // The platform says so.
                 Act::DestroySystem { instance } => {
                     self.windows[1] += 1;
+                    self.life.push(owed::Life::Closes);
                     let now = self.now();
                     let acts = self.homes.system_gone(instance, now);
                     self.done(acts);
@@ -405,17 +417,25 @@ impl App {
                         Some(left) => *left -= 1,
                         None => {}
                     }
-                    self.cuts.push((before.clone(), self.holder.holds()));
-                    if !self.is_full {
-                        self.kept = Some((*kept).clone());
+                    self.may_end_with(before.clone());
+                    // As the shell's store does it (`shell/src/store.rs`).
+                    let came = match (self.is_full, before.is_called_off_by(&kept)) {
+                        (false, _) => Written::Done,
+                        (true, true) if !self.is_stuck => Written::Aside,
+                        (true, _) => Written::Not,
+                    };
+                    match came {
+                        Written::Done => self.kept = Some((*kept).clone()),
+                        Written::Aside => self.kept = Some(before.clone().aside()),
+                        Written::Not => {}
                     }
                     let is = self.kept.clone().unwrap_or_default();
-                    self.cuts.push((is, self.holder.holds()));
+                    self.may_end_with(is);
                     if self.holds_writes {
-                        self.unheard_writes += 1;
+                        self.unheard_writes.push_back(came);
                     } else {
                         let now = self.now();
-                        next.extend(self.homes.was_kept(!self.is_full, now));
+                        next.extend(self.homes.was_kept(came, now));
                     }
                     match of_the_account(&before, &kept) {
                         Some(word) => word,
@@ -512,6 +532,13 @@ impl App {
         if !next.is_empty() {
             self.done(next);
         }
+    }
+
+    /// The program could end now, and the next start find `kept`.
+    fn may_end_with(&mut self, kept: Kept) {
+        self.cuts.push((kept.clone(), self.holder.holds()));
+        let holder = self.holder.as_it_is();
+        self.life.push(owed::Life::Finds(Box::new(kept), holder));
     }
 
     /// The network is told by which way a home is reached.
@@ -4365,6 +4392,7 @@ mod carried;
 mod confirming;
 mod leaving;
 mod news;
+mod owed;
 mod sight;
 mod ways;
 fn version(text: &str) -> Version {
@@ -4516,6 +4544,17 @@ fn an_update_says_what_is_not_sent_before_it_goes() {
     app.begins_update();
     assert_eq!(app.did(), ["update 2.2.0"]);
     assert!(installs(&mut app), "they agreed to it");
+
+    // And wrote more since, while it is fetched: that was of less.
+    let mut app = App::live();
+    writes(&mut app);
+    app.hears_of("2.2.0");
+    app.begins_update();
+    app.writes("half a loaf");
+    assert!(!installs(&mut app));
+    assert_eq!(app.update()["unsent"], json!(["alice"]));
+    app.begins_update();
+    assert!(installs(&mut app));
 
     // Written while the page stands, which did not say so yet.
     let mut app = App::live();

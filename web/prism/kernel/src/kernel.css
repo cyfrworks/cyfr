@@ -184,6 +184,9 @@ details.more summary::-webkit-details-marker { display: none; }
 details.more summary::before { content: ""; width: 6px; height: 6px; border-right: 1.8px solid currentColor; border-bottom: 1.8px solid currentColor; transform: rotate(-45deg); }
 details.more[open] summary::before { transform: rotate(45deg); }
 details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
+/* All else of a form that asks for one thing, folded under its one quiet key. */
+form > details.more { margin-block: 4px 12px; }
+form > details.more[open] > summary { margin-block-end: 12px; }
 /* What went wrong, in one shape wherever it is said. */
 .trouble { padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); }
 .trouble .head { display: flex; align-items: center; gap: 10px; }
@@ -255,7 +258,7 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 /* Whose account a page signs in with: its first letter in a round mark, as the key under it names it. */
 .tile.who { width: 36px; height: 36px; border-radius: 50%; background: var(--action-bg); color: var(--action-ink); font-size: 15px; }
 /* Where the one answer only says that a page was read, it looks as what goes on does. */
-[data-face="stays"] button.safe { border-color: var(--action-bg); background: var(--action-bg); color: var(--action-ink); }
+[data-face="stays"] button.safe, [data-face="notice"] button.safe { border-color: var(--action-bg); background: var(--action-bg); color: var(--action-ink); }
 /* The sign-in's pages stand closer, key under key. */
 [data-face="signin"] form { gap: 10px; }
 [data-face="signin"] .chip { margin-bottom: 8px; }
@@ -297,7 +300,6 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .cyfr .meta strong { white-space: normal; overflow-wrap: anywhere; }
 .cyfrs { overflow-x: hidden; }
 .cyfr .does { flex: none; padding: 6px 15px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface-raised); font-size: 0.9rem; font-weight: var(--weight-semibold); white-space: nowrap; }
-.cyfr .now { flex: none; padding: 0 6px; color: var(--ink-muted); font-size: 0.87rem; font-weight: var(--weight-medium); white-space: nowrap; }
 .cyfr .stands { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; padding-left: 52px; color: var(--ink-secondary); font-size: 0.9rem; }
 /* What it says shares its line with its mark and wraps in itself, by words: what else stands there goes under it where there is no room. */
 .cyfr .stands > :not([class]) { flex: 0 1 auto; max-width: calc(100% - 16px); }

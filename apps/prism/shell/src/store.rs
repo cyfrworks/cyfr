@@ -4,23 +4,26 @@
 //! The one file of what the device keeps (`prism_host::kept`), for the
 //! person who runs the program alone. It is read as the program starts, and
 //! written whole or not at all: a program that ends in the middle leaves the
-//! one that was there.
+//! one that was there. Where it can't be written, one whose person wants no more
+//! what it has is set aside by another name, which needs no room.
 
 use std::fs;
 use std::io::{self, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use prism_host::kept::{Kept, Unread};
+use prism_host::kept::{Kept, Unread, Written};
 use prism_platform::own;
 
 const FILE: &str = "kept.json";
 /// Written beside it, and then put in its place.
 const NEXT: &str = "kept.json.next";
+/// What it is called once it is set aside. It counts where there is no other.
+const ASIDE: &str = "kept.json.aside";
 
 pub(crate) struct Store {
     folder: PathBuf,
-    /// What is in the file.
+    /// What the next start finds.
     written: Mutex<Kept>,
 }
 
@@ -29,9 +32,8 @@ impl Store {
     /// that does not read nothing is taken, and it stands until the next is
     /// written.
     pub(crate) fn open(folder: PathBuf) -> (Self, Result<Kept, Unread>) {
-        let read = match fs::read(folder.join(FILE)) {
-            Ok(bytes) => Kept::read(&bytes),
-            Err(why) if why.kind() == ErrorKind::NotFound => Ok(Kept::default()),
+        let read = match found(&folder) {
+            Ok(read) => read,
             Err(why) => {
                 eprintln!("what this app keeps could not be read: {why}");
                 Err(Unread)
@@ -41,28 +43,44 @@ impl Store {
         (Self { folder, written }, read)
     }
 
-    /// Keeps `kept` in the place of all before, and answers whether it could
-    /// be written. Where it could not, the next start goes by what was there
-    /// before, but never by one that would sign somebody in who has signed
-    /// out: it is taken away then, which needs no room.
-    pub(crate) fn keep(&self, kept: Kept) -> bool {
+    /// Keeps `kept` in the place of all before, and answers what came of it. Where
+    /// it could not be written, the next start goes by what was there before, but
+    /// never by one that would sign somebody in who has signed out, or remove what
+    /// is to stay: that one is set aside.
+    pub(crate) fn keep(&self, kept: Kept) -> Written {
         // It is held while the file is written: what is written last is what
         // was kept last.
         let written = &self.written;
         let mut written = written.lock().unwrap_or_else(PoisonError::into_inner);
         let Err(why) = put(&self.folder, kept.write().as_bytes()) else {
             *written = kept;
-            return true;
+            return Written::Done;
         };
         eprintln!("what this app keeps could not be written: {why}");
-        if kept.signs_out(&written) {
-            match gone(&self.folder.join(FILE)) {
-                Ok(()) => *written = Kept::default(),
-                Err(why) => eprintln!("nor could what was there be taken away: {why}"),
-            }
+        if !written.is_called_off_by(&kept) {
+            return Written::Not;
         }
-        false
+        if let Err(why) = named(&self.folder, FILE, ASIDE) {
+            eprintln!("nor could what was there be set aside: {why}");
+            return Written::Not;
+        }
+        *written = std::mem::take(&mut *written).aside();
+        Written::Aside
     }
+}
+
+/// What the folder has, whichever of its names it is under.
+fn found(folder: &Path) -> io::Result<Result<Kept, Unread>> {
+    let read = |name| match fs::read(folder.join(name)) {
+        Ok(bytes) => Ok(Some(Kept::read(&bytes))),
+        Err(why) if why.kind() == ErrorKind::NotFound => Ok(None),
+        Err(why) => Err(why),
+    };
+    if let Some(kept) = read(FILE)? {
+        return Ok(kept);
+    }
+    let aside = read(ASIDE)?;
+    Ok(aside.map_or_else(|| Ok(Kept::default()), |it| it.map(Kept::aside)))
 }
 
 /// Puts `bytes` in the file's place, once all of them are on the disk.
@@ -75,7 +93,14 @@ fn put(folder: &Path, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(&next, folder.join(FILE))?;
+    named(folder, NEXT, FILE)?;
+    // It counts no more.
+    gone(&folder.join(ASIDE))
+}
+
+/// Has the file `of` go by the name `by` from now on, in the place of one that did.
+fn named(folder: &Path, of: &str, by: &str) -> io::Result<()> {
+    fs::rename(folder.join(of), folder.join(by))?;
     // That it has a new name has to be on the disk too. Windows opens no
     // folder to have that said, and does it by itself.
     #[cfg(unix)]
@@ -94,6 +119,7 @@ fn gone(at: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use prism_host::kept::Owed;
     use prism_host::prima::json;
     use prism_host::signin::Account;
 
@@ -195,13 +221,42 @@ mod tests {
         let (store, _) = folder.open();
         store.keep(account(true, 1));
         folder.stuck();
-        assert!(!store.keep(account(true, 2)));
+        assert_eq!(store.keep(account(true, 2)), Written::Not);
         assert_eq!(folder.open().1, Ok(account(true, 1)), "as it was");
-        assert!(!store.keep(account(false, 2)));
-        assert_eq!(folder.open().1, Ok(Kept::default()));
-        // It is tried again, and is there once it can be.
+        assert_eq!(store.keep(account(false, 2)), Written::Aside);
+        let aside = account(true, 1).aside();
+        assert_eq!(folder.open().1, Ok(aside.clone()));
+        // Nor does whoever came in again since, and nothing is lost of anybody.
+        assert_eq!(store.keep(account(true, 3)), Written::Not);
+        assert_eq!(folder.open().1, Ok(aside));
+        // It is tried again, and is there once it can be. What was set aside is not.
         fs::remove_dir(folder.0.join(NEXT)).unwrap();
-        assert!(store.keep(account(false, 2)));
+        assert_eq!(store.keep(account(false, 2)), Written::Done);
         assert_eq!(folder.open().1, Ok(account(false, 2)));
+        assert_eq!(folder.names(), [FILE]);
+        // The program may end between the two: what was written last counts.
+        fs::write(folder.0.join(ASIDE), account(true, 1).write()).unwrap();
+        assert_eq!(folder.open().1, Ok(account(false, 2)));
+    }
+
+    /// What is set aside removes nothing either, and where nothing can be set aside that
+    /// is said.
+    #[test]
+    fn where_nothing_can_be_written_nothing_is_removed_that_is_to_stay() {
+        let folder = Folder::new("stays");
+        let mut removes = account(true, 1);
+        removes.owed = Some(Owed::Removal);
+        let (store, _) = folder.open();
+        store.keep(removes.clone());
+        folder.stuck();
+        fs::create_dir(folder.0.join(ASIDE)).unwrap();
+        assert_eq!(store.keep(account(true, 1)), Written::Not);
+        assert_eq!(folder.open().1, Ok(removes.clone()));
+        fs::remove_dir(folder.0.join(ASIDE)).unwrap();
+        // That everything is gone is what it was to do.
+        assert_eq!(store.keep(Kept::default()), Written::Not);
+        assert_eq!(folder.open().1, Ok(removes));
+        assert_eq!(store.keep(account(true, 1)), Written::Aside);
+        assert_eq!(folder.open().1, Ok(account(true, 1).aside()));
     }
 }

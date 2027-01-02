@@ -581,8 +581,8 @@ impl Shell {
             Act::CopyCommand { page, command } => copy::command(self, page, &command),
             Act::Redeem(code) => self.network.hand_in(code),
             Act::Keep(kept) => {
-                let is_kept = self.store.keep(*kept);
-                self.with(|homes, now| homes.was_kept(is_kept, now));
+                let came = self.store.keep(*kept);
+                self.with(|homes, now| homes.was_kept(came, now));
             }
             Act::Open(address) => open::address(self, &address.0),
             Act::Ask(ask) => self.asks(ask),

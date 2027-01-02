@@ -130,11 +130,21 @@ impl App {
 
     /// The same until their account's log is read.
     pub(super) fn has_signed(&mut self, log: &FakeLog) {
+        self.begins();
+        self.comes_back_signed(log);
+    }
+
+    /// They press *Sign in*, and have no CYFR yet where they are asked for one.
+    pub(super) fn begins(&mut self) {
         self.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
         if self.shown["page"]["page"] == "homes" {
-            // They have no CYFR yet.
             self.submits(&json!({"page": "homes", "act": {"sign_in": {}}}));
         }
+    }
+
+    /// Their browser leads them back from the account's pages, where the passkey of `log`
+    /// signed.
+    pub(super) fn comes_back_signed(&mut self, log: &FakeLog) {
         let id = self.homes.sign_in.attempt().unwrap();
         let (link, now) = (link_of(&id, log), self.now());
         assert!(self.homes.awaits(&link, now));
@@ -143,7 +153,7 @@ impl App {
     }
 
     /// The directory answers with `log`.
-    fn reads(&mut self, log: &FakeLog, handle: &str) -> Vec<Act> {
+    pub(super) fn reads(&mut self, log: &FakeLog, handle: &str) -> Vec<Act> {
         let directory = Directory::Answered {
             log: log.values(),
             handle: Called::Held(handle.to_owned()),
@@ -177,6 +187,15 @@ impl App {
         let list = serde_json::to_value(self.homes.switcher()).unwrap();
         let mut rows = list["homes"].as_array().unwrap().iter();
         rows.find(|it| it["origin"] == origin).unwrap().clone()
+    }
+
+    /// Something changes that the disk has no room for.
+    pub(super) fn loses_a_change(&mut self) {
+        self.is_full = true;
+        let mut acts = Vec::new();
+        self.homes
+            .keeps(|kept| kept.hushed = !kept.hushed, &mut acts);
+        self.done(acts);
     }
 
     /// The process ends, and another starts with what was kept.
@@ -1217,16 +1236,11 @@ fn a_home_that_is_removed_is_named_nowhere_any_more() {
 #[test]
 fn what_could_not_be_written_is_told_before_the_page_that_stands_there() {
     let notice = json!({"page": "notice", "notice": "not_kept"});
-    let fails = |app: &mut App| {
-        let now = app.now();
-        let acts = app.homes.was_kept(false, now);
-        app.done(acts);
-    };
     let mut app = after_two();
     let mut list = App::asks_to_add(Lets::In);
     for app in [&mut app, &mut list] {
         let page = app.shown["page"].clone();
-        fails(app);
+        app.loses_a_change();
         assert_eq!(app.shown["page"], notice);
         app.closes();
         assert_eq!(app.shown["page"], page, "it is there again");
@@ -1234,7 +1248,7 @@ fn what_could_not_be_written_is_told_before_the_page_that_stands_there() {
     // What is asked of a person is not taken from before them.
     let mut app = App::live();
     app.card("alice", &line(1));
-    fails(&mut app);
+    app.loses_a_change();
     assert_ne!(app.shown["page"], notice);
 }
 
@@ -1242,9 +1256,7 @@ fn what_could_not_be_written_is_told_before_the_page_that_stands_there() {
 fn what_could_not_be_written_is_told_once_and_tried_again() {
     let mut app = App::live();
     let keeps = |acts: &[Act]| acts.iter().any(|act| matches!(act, Act::Keep(_)));
-    let now = app.now();
-    let acts = app.homes.was_kept(false, now);
-    app.done(acts);
+    app.loses_a_change();
     let says = json!({"page": "notice", "notice": "not_kept"});
     assert_eq!(app.shown["page"], says);
     app.closes();
@@ -1255,13 +1267,15 @@ fn what_could_not_be_written_is_told_once_and_tried_again() {
         app.clock.pass(1_000);
         assert!(keeps(&app.homes.tick(app.now())));
         assert!(!keeps(&app.homes.tick(app.now())), "each time once");
-        assert!(app.homes.was_kept(false, app.now()).is_empty());
+        assert!(app.homes.was_kept(Written::Not, app.now()).is_empty());
     }
     // It could be, and the next that cannot is told again.
-    assert!(app.homes.was_kept(true, app.now()).is_empty());
+    app.is_full = false;
+    app.pass(30_000);
     app.clock.pass(60_000);
     assert!(!keeps(&app.homes.tick(app.now())));
-    assert!(!app.homes.was_kept(false, app.now()).is_empty());
+    app.loses_a_change();
+    assert_eq!(app.shown["page"], says);
 }
 
 #[test]

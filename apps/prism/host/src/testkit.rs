@@ -230,7 +230,7 @@ impl LockWatch for FakeLockWatch {
 }
 
 /// What a holder has: the device's own seed, and one that is pending.
-#[derive(Default)]
+#[derive(Debug, Default, Clone)]
 struct Seeds {
     own: Option<[u8; 32]>,
     pending: Option<[u8; 32]>,
@@ -305,6 +305,21 @@ impl FakeHolder {
         held(&self.seeds).is_shut = is_shut;
     }
 
+    /// Another that holds what this one does now, as a start of the program finds it.
+    pub fn as_it_is(&self) -> Self {
+        let other = Self::empty(self.watch.clone());
+        *held(&other.seeds) = held(&self.seeds).clone();
+        other.lock(self.is_locked());
+        other.is_away.store(self.is_away(), Ordering::Release);
+        other
+    }
+
+    /// The same in a word, by which two are told apart.
+    pub fn as_a_word(&self) -> String {
+        let (is_locked, is_away) = (&self.is_locked, &self.is_away);
+        format!("{:?} {is_locked:?} {is_away:?}", held(&self.seeds))
+    }
+
     /// How often its person was asked to open what keeps the keys.
     pub fn asked(&self) -> usize {
         self.asked.load(Ordering::Acquire)
@@ -319,6 +334,19 @@ impl FakeHolder {
     /// known all the same.
     pub fn goes_away(&self) {
         self.is_away.store(true, Ordering::Release);
+    }
+
+    pub fn is_away(&self) -> bool {
+        self.is_away.load(Ordering::Acquire)
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.is_locked.load(Ordering::Acquire)
+    }
+
+    /// It answers again.
+    pub fn comes_back(&self) {
+        self.is_away.store(false, Ordering::Release);
     }
 
     fn open(&self) -> Result<MutexGuard<'_, Seeds>, HolderError> {

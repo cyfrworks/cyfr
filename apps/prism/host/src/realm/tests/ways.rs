@@ -270,9 +270,9 @@ fn a_home_hears_of_its_ways_by_the_write_that_has_them_and_by_none_before() {
         let acts = told(&mut app, at_ms);
         assert_eq!(writes(&acts), 1);
     }
-    let after_the_first = app.homes.was_kept(true, now);
+    let after_the_first = app.homes.was_kept(Written::Done, now);
     assert_eq!(says(&mut app, after_the_first), None);
-    let after_the_second = app.homes.was_kept(true, now);
+    let after_the_second = app.homes.was_kept(Written::Done, now);
     let said = says(&mut app, after_the_second);
     assert_eq!(said, Some(second.to_string()));
 }

@@ -24,7 +24,7 @@ import { Choices, type Ground, Page as Lists, picker, when } from "../src/parts.
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import type { PickedFile } from "../src/kernel.ts";
-import { SERVICES, need } from "../src/known.ts";
+import { need } from "../src/known.ts";
 import { FREE_WAY, UNSET } from "../src/welcome.ts";
 import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
@@ -39,6 +39,7 @@ import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
 import { BACK_ON_LINUX } from "../../test/pressed.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
+import { SERVICES } from "../../shared/src/services.ts";
 import { KNOWN } from "../../shared/src/setups.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
@@ -4081,7 +4082,8 @@ test("whoever says not now to a program is at what adds the first of the crew, w
   const add = form(made, "Add a crew member");
   assert.deepEqual([windowOn(made), rowOf(made, "Claude Code").tagged("button").length, add.open, add.tagged("input")[0]?.value, offeredTo(add), chosenOf(add)], [undefined, 0, true, "Claude Code", ["Claude Code", "Your own reagent"], "Claude Code"]);
   const at = document.activeElement as unknown as Page;
-  assert.deepEqual([at.tagName, add.contains(at)], ["summary", true]);
+  // The first step is done, and folded: the keyboard is in the first field of what is left.
+  assert.deepEqual([at.tagName, add.contains(at)], ["input", true]);
   view.end?.();
 });
 
@@ -4103,7 +4105,8 @@ test("a key that goes where a service is asked connects it, a shared one too, an
   other.made.tagged("button").find((one) => one.getAttribute("aria-label") === "Add a key for OpenRouter")?.click();
   other.held.keys = [stored(3, "router", { hosts: ["openrouter.ai"] })];
   await turnsOf();
-  assert.deepEqual(other.kernel.hosted.map(([act]) => act), ["secret_form"]);
+  // The kernel is asked for its form by the service's name alone: what it fills in is its own to know.
+  assert.deepEqual(other.kernel.hosted, [["secret_form", "openrouter"]]);
   assert.match(rowOf(other.made, "OpenRouter key").textContent, /Key added/);
   assert.deepEqual([other.ready(), filled(other.made)], ["Not set up", [true, "OpenRouter", ["OpenRouter key", "Your own reagent"], "OpenRouter key", "openai/gpt-5.2"]]);
   await fill(other.made, "Add a crew member", {});
@@ -6192,16 +6195,82 @@ test("whoever uses a program or a key is found by that alone: the Aqua stays, th
   assert.equal(madeAqua("Luca"), "Luca is your Aqua from your next message.");
 });
 
+test("once something is connected the first step is its one ticked line, which a press opens again, and the keyboard is in the first field of the second", async () => {
+  const nameOf = (made: Page) => form(made, "Add a crew member").tagged("input")[0] as Page;
+  /** The first step: whether what there is to connect is in sight, and the key that shows or hides it, as it is told. */
+  const firstOf = ({ part }: Awaited<ReturnType<typeof aquaPage>>) => {
+    const step = part("aqua-connect");
+    const opens = step.tagged("button").find((one) => one.hasAttribute("aria-expanded")) as Page;
+    return { opens, stands: [step.getAttribute("data-stands"), step.classed("connects")[0]?.hidden, opens.hidden, opens.textContent, opens.getAttribute("aria-expanded"), opens.getAttribute("aria-label")] };
+  };
+  // With nothing connected all of it is there, and nothing folds it.
+  const bare = await aquaPage();
+  assert.deepEqual(firstOf(bare).stands.slice(0, 3), ["now", false, true]);
+  // A key is added from its row: the step folds, and its person is where the first of the crew is named.
+  const add = bare.made.tagged("button").find((one) => one.getAttribute("aria-label") === "Add a key for OpenAI") as Page;
+  add.focus();
+  add.click();
+  bare.held.keys = [stored(2, "openai", { hosts: ["api.openai.com"] })];
+  await turnsOf();
+  assert.deepEqual(firstOf(bare).stands, ["done", true, false, "Show", "false", "Show what you can connect"]);
+  assert.deepEqual([bare.part("aqua-crew").getAttribute("data-stands"), document.activeElement === (nameOf(bare.made) as unknown)], ["now", true]);
+  // A press opens it again, and another folds it.
+  firstOf(bare).opens.click();
+  assert.deepEqual(firstOf(bare).stands, ["done", false, false, "Hide", "true", "Hide what you can connect"]);
+  assert.match(rowOf(bare.made, "OpenAI key").textContent, /Key added/);
+  firstOf(bare).opens.click();
+  assert.equal(firstOf(bare).stands[1], true);
+  bare.view.end?.();
+  // Whoever finds something connected as they come, with the keyboard nowhere, is there too.
+  Object.assign(document, { activeElement: document.body });
+  const come = await aquaPage({ programs: [knownOne()] });
+  assert.deepEqual([firstOf(come).stands.slice(0, 2), document.activeElement === (nameOf(come.made) as unknown)], [["done", true], true]);
+  come.view.end?.();
+  // A key's form ends as its person goes to sign, and the page hears of the key once that is done. Whoever came for a key, with the step open for them, is at what is left all the same.
+  const signs = await aquaPage({ to: "keys" });
+  await turnsOf();
+  signs.kernel.comes = { state: "signing" };
+  (document.activeElement as unknown as Page).click();
+  await turnsOf();
+  assert.deepEqual([signs.kernel.hosted, firstOf(signs).stands.slice(0, 2)], [[["secret_form", "openai"]], ["now", false]]);
+  Object.assign(document, { activeElement: document.body });
+  signs.held.keys = [stored(2, "openai", { hosts: ["api.openai.com"] })];
+  comesToFront(false);
+  comesToFront(true);
+  await turnsOf();
+  assert.deepEqual([firstOf(signs).stands.slice(0, 3), document.activeElement === (nameOf(signs.made) as unknown)], [["done", true, false], true]);
+  // So is whoever adds a second one from the step they opened again.
+  firstOf(signs).opens.click();
+  signs.made.tagged("button").find((one) => one.getAttribute("aria-label") === "Add a key for OpenRouter")?.click();
+  await turnsOf();
+  Object.assign(document, { activeElement: document.body });
+  signs.held.keys = [...signs.held.keys, stored(3, "router", { hosts: ["openrouter.ai"] })];
+  comesToFront(false);
+  comesToFront(true);
+  await turnsOf();
+  assert.deepEqual([firstOf(signs).stands.slice(0, 2), document.activeElement === (nameOf(signs.made) as unknown)], [["done", true], true]);
+  signs.view.end?.();
+  // Nobody is taken from what they are at. Whoever is at something of the first step as a key comes from elsewhere keeps the step open, and whoever is elsewhere on the page stays there as it folds.
+  for (const [where, folded] of [["step", false], ["form", true]] as const) {
+    const at = await aquaPage();
+    const held = (where === "step" ? at.made.tagged("button").find((one) => one.getAttribute("aria-label") === "Add a key for OpenAI") : form(at.made, "Add a crew member").tagged("summary")[0]) as Page;
+    held.focus();
+    at.held.keys = [stored(3, "router", { hosts: ["openrouter.ai"] })];
+    comesToFront(false);
+    comesToFront(true);
+    await turnsOf();
+    const now = document.activeElement as unknown as Page;
+    assert.deepEqual([firstOf(at).stands.slice(0, 2), where === "step" ? now.getAttribute("aria-label") : now.tagName], [["done", folded], where === "step" ? "Add a key for OpenAI" : "summary"], where);
+    at.view.end?.();
+  }
+});
+
 test("whoever comes to set their Aqua up with something connected is at the second step, with the keyboard in its form, and nobody else is", async () => {
   const nameOf = (made: Page) => form(made, "Add a crew member").tagged("input")[0] as Page;
   // A program is ready and nobody is the Aqua: what is left is adding the first of the crew.
   const come = await aquaPage({ to: "crew", programs: [knownOne()] });
   assert.deepEqual([come.ready(), come.part("aqua-crew").getAttribute("data-stands"), document.activeElement === (nameOf(come.made) as unknown)], ["Not set up", "now", true]);
   come.view.end?.();
-  // Whoever opens the page by its name in Settings keeps the keyboard where it was.
-  const opened = await aquaPage({ programs: [knownOne()] });
-  assert.equal(document.activeElement === (nameOf(opened.made) as unknown), false);
-  opened.view.end?.();
   // With nothing connected the first step is what is next, and the form takes nothing.
   const bare = await aquaPage({ to: "crew" });
   assert.deepEqual([bare.part("aqua-crew").getAttribute("data-stands"), document.activeElement === (nameOf(bare.made) as unknown)], ["later", false]);

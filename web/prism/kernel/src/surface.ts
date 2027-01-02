@@ -282,9 +282,11 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
 
   /** Says what is over. It is only read, and its one key says that its person has. */
   function says(form: FormDialog, notice: Notice): void {
-    if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, [], undefined, { face: "notice", above: [aqua()] });
-    if (notice.notice === "not_confirmed") return void form.ask(...NOT_CONFIRMED, [], undefined, { face: "notice", above: [aqua()] });
-    if (notice.notice === "updated") return void form.ask(`CYFR is now ${notice.version}`, "The update is done.", [], undefined, { face: "update", above: [medal("update")] });
+    // What went wrong is read, and its one key says so: it stays until then.
+    if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, [], undefined, { face: "notice", closes: "OK", callsOff: false, above: [aqua()] });
+    if (notice.notice === "not_confirmed") return void form.ask(...NOT_CONFIRMED, [], undefined, { face: "notice", closes: "OK", callsOff: false, above: [aqua()] });
+    // That the app is a newer one is read too, and its one key says so.
+    if (notice.notice === "updated") return void form.ask(`CYFR is now ${notice.version}`, "The update is done.", [], undefined, { face: "notice", closes: "OK", callsOff: false, above: [medal("update")] });
     if (notice.notice === "not_kept") return void form.ask(NOT_KEPT.title, "", [trouble({ says: NOT_KEPT.says, tries: true, more: NOT_KEPT.more })]);
     if (notice.notice === "unasked") {
       const { title, says, more: rest } = unasked(notice.accounts);
@@ -306,11 +308,12 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
 
   /** Whoever signs out says whether everything of theirs goes from this computer too. */
   function signsOut(mine: Presented, form: FormDialog, { unsent, others, deadline }: Extract<HostPage, { page: "sign_out" }>): void {
-    const left = el("p", {});
+    const left = el("p", { class: "lead" });
     if (deadline !== undefined) {
       mine.passes = () => {
         const seconds = secondsTo(deadline);
-        const says = seconds > 0 ? `You are signed out in ${seconds} second${seconds === 1 ? "" : "s"}.` : "You are being signed out.";
+        // What is about to happen, and not what is done: nothing is signed out before that.
+        const says = seconds > 0 ? `Signing out in ${seconds} second${seconds === 1 ? "" : "s"}.` : "Signing out…";
         if (left.textContent !== says) left.textContent = says;
       };
       mine.passes();
@@ -402,7 +405,7 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
     return forms;
   }
 
-  function shownForm(mine: Presented, forms: Forms, { form, entry, done }: Extract<HostPage, { page: "form" }>): void {
+  function shownForm(mine: Presented, forms: Forms, { form, entry, service, done }: Extract<HostPage, { page: "form" }>): void {
     if (done) {
       const { op, args, title, ...came } = done;
       forms.done({ op, args, idem: "" }, came, title);
@@ -412,7 +415,7 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
     }
     void forms.ask(READING[form], "", [goesOn("Reading…")], undefined, { closes: "Cancel" });
     const reading = forms.open;
-    const opened = { secret: () => forms.secret(undefined, entry), pair: () => forms.pair(), share: () => forms.share(), security: () => showOwn(forms, () => forms.open === reading) }[form]();
+    const opened = { secret: () => forms.secret(undefined, { ...(entry !== undefined && { entry }), ...(service !== undefined && { service }) }), pair: () => forms.pair(), share: () => forms.share(), security: () => showOwn(forms, () => forms.open === reading) }[form]();
     void opened.then(() => {
       // It opened nothing, since not all of what it asks from was there to be read.
       if (mine === now && reading !== undefined && forms.open === reading) void forms.ask(READING[form], "Couldn’t read this CYFR. Close this and try again.", []);

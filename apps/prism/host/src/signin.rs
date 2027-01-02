@@ -903,8 +903,12 @@ impl SignIn {
 
     /// Destroys the device's key, for a person who has everything of theirs
     /// removed here. Where it stays the account does too, to be removed again, and
-    /// where it is locked away this press has its person asked to open that.
+    /// where it is locked away this press has its person asked to open that. One that does
+    /// not open is of use to nobody, and keeps nothing here.
     pub fn drops_key(&self) -> Result<(), HolderError> {
+        if self.is_shut {
+            return Ok(());
+        }
         match self.holder.destroy_device() {
             Ok(()) | Err(HolderError::Absent) => Ok(()),
             Err(why) => {
