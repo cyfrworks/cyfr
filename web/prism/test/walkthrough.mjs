@@ -71,6 +71,16 @@ const WAYS = [
     ends: "settings",
     kept: [1, 3, 5, 6],
   },
+  {
+    // A program is ready and nobody is their Aqua: adding the first of the crew is what is left, and the last step rings where that is done.
+    name: "ready",
+    home: { bare: true, unused: true, programs: [{ program: "claude-code", command: "cyfr-claude-code claude", is: "available", version: "2.1.358", account: { is: "signed_in", plan: "Max" } }] },
+    first: "Your assistant. You write to it here once it is set up. The last step shows you where.",
+    steps: [FIRST, THREADS, PAGES, SECURITY, ["Set up your Aqua", ["#aqua-crew"]]],
+    last: "Add your first crew member here. It becomes your Aqua.",
+    ends: "settings",
+    kept: [1, 3, 5, 6],
+  },
 ];
 const SIZES = [["desk", 1280, 800], ["phone", 390, 844]];
 

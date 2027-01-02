@@ -31,7 +31,7 @@ import { nothingYet } from "./nothing.ts";
 import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, byOf, hasMessage, isShared, why } from "./thread.ts";
 import { messageSendHasWords } from "./gen/message.ts";
 import { TODAY, first } from "./first.ts";
-import { aquaCalled, calledAs, crewSays, face } from "./faces.ts";
+import { aquaCalled, calledAs, crewSays, dressed, face, isTheAqua } from "./faces.ts";
 import { help } from "./help.ts";
 import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
 import { SOUL } from "./settings/aqua.ts";
@@ -234,6 +234,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const turnWords = el("div");
   /** The turn for which its row was read again. */
   let relisted: string | undefined;
+  /** The turn for which the crew was read again. */
+  let recrewed: string | undefined;
   /** Where its person goes to have their Aqua answer again. */
   const turnWay = el("div");
   const turn = el("div", { class: "turn", role: "status", hidden: "" }, at, turnWords, turnWay);
@@ -965,6 +967,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (is.listed?.member !== undefined && last?.state === "working" && last.id !== relisted && (last.by?.as_aqua !== false) !== (is.listed.retired === true)) {
       relisted = last.id;
       kept.stale?.();
+    }
+    // The role moved, or somebody was called another, where this page did not hear of it: in another window. The home says who a turn is by, and a turn by somebody else as the Aqua than the page takes for it, or by another name, has the crew read again, once.
+    if (last?.by && last.id !== recrewed && ((last.by.as_aqua && !isTheAqua(last.by.name)) || calledAs(last.by.name) !== last.by.title)) {
+      recrewed = last.id;
+      void dressed(kernel).catch(() => undefined);
     }
     const instead = isKnown() && is.listed?.retired === true && `${calledAs(is.listed.member ?? "")} is retired. Your Aqua answers here instead.`;
     const notice = [asked && says(asked), instead, does].filter(Boolean).join(" ");

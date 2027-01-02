@@ -105,7 +105,7 @@ const using = (ground: Ground, offers: Offers, brain: Brain | undefined, made: (
   },
 });
 
-export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false): () => void {
+export function aqua(ground: Ground, page: Page, _viewer?: unknown, to?: "keys" | "crew"): () => void {
   const { kernel } = ground;
   /** What each of the crew is called, by what they are known by, as the list said last. */
   let called = new Map<string, string>();
@@ -359,7 +359,7 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
   const makes = async (name: string, again: () => unknown) => {
     const answer = await page.does(() => kernel.call("crew.make_aqua", { name, ...(role?.is !== undefined && { was: role.is }) }));
     if (!answer) return;
-    if ("made" in answer) page.feedback(`${who(name)} is your Aqua from your next message.`);
+    if ("made" in answer) page.feedback(madeAqua(who(name)));
     else page.say("Your Aqua was changed elsewhere just now, so nothing was done.");
     void connected.again();
     again();
@@ -454,7 +454,7 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
   about.addEventListener("change", () => void memory.again());
   const adds = el("div", { class: "adds" }, add);
   const members = part("Crew", el("p", { class: "quiet" }, "Each member has a program or a key, and a model. One of them is your Aqua and answers in Today."), crew.element, changing);
-  const connected = connects(ground, page, { crew: members, adds, offers, changed: () => crew.again(), keys });
+  const connected = connects(ground, page, { crew: members, adds, offers, changed: () => crew.again(), to });
   page.also(() => connected.again());
   // While nobody is in the crew, what adds the first one stands open and filled in: called as what is connected first, which it uses.
   const named = add.querySelector("input");
@@ -488,17 +488,35 @@ async function freeName({ kernel }: Pick<Ground, "kernel">, title: string, taken
   }
 }
 
+/** What is said of whoever was given the role: *Make Aqua* says it, and so does every press that finds or adds who uses something. */
+export const madeAqua = (title: string): string => `${title} is your Aqua from your next message.`;
+
+/** Whether two of the crew use the same thing: the same program, or a key for the same reagent, whichever model, effort or access each has of their own. */
+const usesSame = (one: Brain, other: Brain): boolean => {
+  const reagent = (of: string) => of.split(":").slice(0, 2).join(":");
+  if ("program" in one) return "program" in other && one.program.name === other.program.name;
+  return "model" in other && reagent(one.model.reagent) === reagent(other.model.reagent);
+};
+
+/** Who is the Aqua after a press for what they use, by what they are called, and whether that press gave them the role. */
+export interface Given {
+  title: string;
+  isNew: boolean;
+}
+
 /**
- * Has whoever of the crew uses `brain` be the person's Aqua, in one press: one that uses it already is made it, and else
- * one is added, called `called`, who has the role by themselves where they are the first. Resolves to whether it is so.
+ * Has whoever of the crew uses the program or the key of `brain` be the person's Aqua, in one press. Where the one who is
+ * the Aqua uses it, nothing changes. Else the first of the crew who does is made the Aqua, as they are, with a model of
+ * their own if they have one. Only where nobody does is one added, called `called`, who has the role by themselves where
+ * they are the first. Resolves to who it is, or to `false` where the role went elsewhere meanwhile.
  */
-export async function uses({ kernel }: Pick<Ground, "kernel">, brain: Brain, called: string): Promise<boolean> {
+export async function uses({ kernel }: Pick<Ground, "kernel">, brain: Brain, called: string): Promise<Given | false> {
   const is = await gives(kernel, brain, called);
   // Every page says who answers by what the crew is now: a thread that stands open names them at once.
   if (is) await dressed(kernel).catch(() => undefined);
   return is;
 }
-async function gives(kernel: Ground["kernel"], brain: Brain, called: string): Promise<boolean> {
+async function gives(kernel: Ground["kernel"], brain: Brain, called: string): Promise<Given | false> {
   const { aqua, ...first } = (await kernel.call("crew.list", {})).crew;
   // Whoever uses it may stand on any page of the crew.
   const members = [...first.members];
@@ -508,13 +526,14 @@ async function gives(kernel: Ground["kernel"], brain: Brain, called: string): Pr
     after = crew.next;
   }
   const makes = async (name: string) => "made" in (await kernel.call("crew.make_aqua", { name, ...(aqua.is !== undefined && { was: aqua.is }) }));
-  const there = members.find((one) => !one.retired && JSON.stringify(one.brain) === JSON.stringify(brain));
-  if (there) return there.name === aqua.is || makes(there.name);
+  const using = members.filter((one) => !one.retired && usesSame(one.brain, brain));
+  const there = using.find(({ name }) => name === aqua.is) ?? using[0];
+  if (there) return there.name === aqua.is ? { title: there.title, isNew: false } : (await makes(there.name)) && { title: there.title, isNew: true };
   // Where somebody took the name meanwhile, the next is tried, and nobody is told.
   for (const taken = members.map(({ name }) => name); ; ) {
     const name = await freeName({ kernel }, called, taken);
     const answer = await kernel.call("crew.set", { name, title: called, seen: 0, text: "", brain });
-    if ("set" in answer) return aqua.is === undefined || makes(name);
+    if ("set" in answer) return (aqua.is === undefined || (await makes(name))) && { title: called, isNew: true };
     if (taken.length > members.length + 8) return false;
     taken.push(name);
   }

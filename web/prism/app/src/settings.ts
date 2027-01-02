@@ -61,7 +61,7 @@ const GROUPS: readonly [title: string, areas: readonly Section[]][] = [
 ];
 
 /** What each section shows, and what ends with it. Its person is the `viewer`, as the home says by now: what they may do can change while Prism is open. */
-const SHOWS: Record<Section, (ground: Ground, page: Page, viewer: Viewer, keys: boolean) => void | (() => void)> = {
+const SHOWS: Record<Section, (ground: Ground, page: Page, viewer: Viewer, to?: "keys" | "crew") => void | (() => void)> = {
   appearance,
   credentials,
   shares,
@@ -76,8 +76,8 @@ const SHOWS: Record<Section, (ground: Ground, page: Page, viewer: Viewer, keys: 
   home,
 };
 
-/** `keys` brings the way to add a key into view, on the page of the Aqua. */
-export function settings(ground: Ground, section: Section, keys = false): View {
+/** On the page of the Aqua, `to` brings the way to add a key into view, or what is left of setting it up: adding the first of the crew. */
+export function settings(ground: Ground, section: Section, to?: "keys" | "crew"): View {
   const [title, subtitle, helps] = AREAS[section];
   const page = new Page(ground, title, subtitle, typeof helps === "function" ? helps(ground) : helps);
   const viewer = new Viewer(ground.people);
@@ -121,6 +121,6 @@ export function settings(ground: Ground, section: Section, keys = false): View {
     expand(false);
     focuses(toggle);
   });
-  const end = SHOWS[section](ground, page, viewer, keys);
+  const end = SHOWS[section](ground, page, viewer, to);
   return { element: el("div", { class: "settings" }, navigation, page.element), handed: () => page.handed(), added: (program) => page.added?.(program), anew: () => page.anew(), ...(end ? { end } : {}) };
 }
