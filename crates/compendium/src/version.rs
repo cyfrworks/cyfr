@@ -6,6 +6,9 @@
 //! Every version comes through here, whoever it is from: what shipped, what
 //! was pulled and what was built at home are all a stranger's bytes.
 
+use std::cmp::Ordering;
+use std::collections::BTreeSet;
+
 use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::json::{self, Value};
@@ -165,6 +168,9 @@ pub enum Provenance {
         /// What was built into it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         libraries: Vec<Embedded>,
+        /// Whose code those brought.
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        others: BTreeSet<Maker>,
     },
     /// It came from a registry.
     Pulled {
@@ -180,7 +186,47 @@ pub enum Provenance {
         signer: Option<Digest>,
     },
     /// It is another version under a name of its person's own.
-    Forked { from: EntryRef, manifest: Digest },
+    Forked {
+        from: EntryRef,
+        manifest: Digest,
+        /// Whose code that is.
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        others: BTreeSet<Maker>,
+    },
+}
+
+/// Whoever made what neither ships with CYFR nor was made in this athanor: whoever
+/// holds the key that a namespace at a registry was held to, or that registry alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Maker {
+    pub registry: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer: Option<Digest>,
+}
+
+/// Some of them are always named in one order.
+impl Ord for Maker {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let of = |it: &Self| (it.registry.clone(), it.signer.map(|key| *key.as_bytes()));
+        of(self).cmp(&of(other))
+    }
+}
+
+impl PartialOrd for Maker {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl std::fmt::Display for Maker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let registry = &self.registry;
+        match &self.signer {
+            None => write!(f, "{registry}, signature not checked"),
+            Some(key) => write!(f, "{registry}, signed by the key {}", &key.hex()[..16]),
+        }
+    }
 }
 
 /// A reagent built into another.
@@ -202,23 +248,38 @@ impl Provenance {
         }
     }
 
+    /// Whoever else's code is in a version that is from here: of one from a registry
+    /// its maker, and of one that was made in this athanor whoever made what was built
+    /// into it or what it was forked from.
+    pub(crate) fn others(&self) -> BTreeSet<Maker> {
+        match self {
+            Self::Seed {} => BTreeSet::new(),
+            Self::Built { others, .. } | Self::Forked { others, .. } => others.clone(),
+            Self::Pulled {
+                registry, signer, ..
+            } => BTreeSet::from([Maker {
+                registry: registry.clone(),
+                signer: *signer,
+            }]),
+        }
+    }
+
     /// Which tool a version of `entry` that is from here is, by which what its
     /// person always allows it is known. Every version of the entry that is
     /// from the same hands is that tool: a release's, those made in this
     /// athanor, or those of one registry that are signed by the same key, or by
-    /// none. A version from any other hands is another tool of the same name.
+    /// none. One that was made here with the code of others is from their hands too.
+    /// A version from any other hands is another tool of the same name.
     pub(crate) fn tool(&self, entry: &EntryRef) -> Digest {
-        let from = match self {
+        let mut from = match self {
             Self::Seed {} => vec!["release".to_owned()],
             Self::Built { .. } | Self::Forked { .. } => vec!["athanor".to_owned()],
-            Self::Pulled {
-                registry, signer, ..
-            } => {
-                let signer = signer.iter().map(ToString::to_string);
-                let at = ["registry".to_owned(), registry.clone()];
-                at.into_iter().chain(signer).collect()
-            }
+            Self::Pulled { .. } => Vec::new(),
         };
+        for Maker { registry, signer } in self.others() {
+            from.extend(["registry".to_owned(), registry]);
+            from.extend(signer.iter().map(ToString::to_string));
+        }
         let named = (entry.unversioned().to_string(), from);
         let named = serde_json::json!(named).to_string();
         Digest::of(named.as_bytes())
@@ -228,8 +289,13 @@ impl Provenance {
     pub(crate) fn maker(&self) -> String {
         match self {
             Self::Seed {} => "CYFR's own release".to_owned(),
-            Self::Built { .. } | Self::Forked { .. } => {
-                "This CYFR: you or your Aqua made it".to_owned()
+            Self::Built { others, .. } | Self::Forked { others, .. } => {
+                let others: Vec<_> = others.iter().map(Maker::to_string).collect();
+                let with = match others.is_empty() {
+                    true => String::new(),
+                    false => format!(", with code from {}", others.join("; and from ")),
+                };
+                format!("This CYFR: you or your Aqua made it{with}")
             }
             Self::Pulled {
                 registry,
@@ -237,10 +303,13 @@ impl Provenance {
                 signer,
                 ..
             } => match signer {
-                None => format!("{registry}, signature not checked"),
                 // It was let in before anybody wrote down by which.
                 Some(key) if key == digest => format!("{registry}, signed by an unknown key"),
-                Some(key) => format!("{registry}, signed by the key {}", &key.hex()[..16]),
+                _ => Maker {
+                    registry: registry.clone(),
+                    signer: *signer,
+                }
+                .to_string(),
             },
         }
     }
@@ -392,22 +461,37 @@ mod tests {
             signature: key.map(|_| "a bundle".to_owned()),
             signer: key.map(Digest::of),
         };
-        let built = |run: u8| Provenance::Built {
+        let built = |run: u8, others: &BTreeSet<Maker>| Provenance::Built {
             build: RunId::mint(1, [run; 10]),
             source_revision: u64::from(run),
             toolchain: "rust".to_owned(),
             toolchain_digest: None,
             libraries: Vec::new(),
+            others: others.clone(),
         };
         let forked = Provenance::Forked {
             from: at("r:bob.a:1.0.0"),
             manifest: Digest::of(b"bob's"),
+            others: BTreeSet::new(),
         };
         let here = "https://registry.example";
+        // What was made here with the code of others is theirs too, in whichever way it
+        // came to be in it.
+        let none = BTreeSet::new();
+        let [open, held] = [None, Some(&b"k"[..])].map(|key| release(b"1", here, key).others());
+        let both: BTreeSet<_> = open.union(&held).cloned().collect();
+        let with = |others: &BTreeSet<Maker>| Provenance::Forked {
+            from: at("r:bob.a:1.0.0"),
+            manifest: Digest::of(b"bob's"),
+            others: others.clone(),
+        };
         // From each of these hands, two versions that are one tool.
         let hands = [
             [Provenance::Seed {}, Provenance::Seed {}],
-            [forked, built(2)],
+            [forked, built(2, &none)],
+            [with(&open), built(2, &open)],
+            [with(&held), built(3, &held)],
+            [with(&both), built(4, &both)],
             [release(b"1", here, None), release(b"2", here, None)],
             [
                 release(b"1", here, Some(b"k")),
@@ -442,6 +526,11 @@ mod tests {
         };
         let said = "https://registry.example, signed by an unknown key";
         assert_eq!(unknown.maker(), said);
+        let said = "This CYFR: you or your Aqua made it, with code from https://registry.example, \
+                    signature not checked";
+        assert_eq!(with(&open).maker(), said);
+        assert_eq!(built(1, &both).others(), both);
+        assert_eq!(Provenance::Seed {}.others(), none);
     }
 
     #[test]
@@ -459,6 +548,10 @@ mod tests {
                     entry: entry.clone(),
                     digest,
                 }],
+                others: BTreeSet::from([Maker {
+                    registry: "https://registry.example".to_owned(),
+                    signer: Some(digest),
+                }]),
             },
             Provenance::Pulled {
                 registry: "https://registry.example".to_owned(),
@@ -470,6 +563,7 @@ mod tests {
             Provenance::Forked {
                 from: entry,
                 manifest: digest,
+                others: BTreeSet::new(),
             },
         ] {
             let text = serde_json::to_string(&provenance).unwrap();

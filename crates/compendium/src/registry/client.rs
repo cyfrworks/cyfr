@@ -832,7 +832,7 @@ pub(crate) async fn pull(
     let manifest = Manifest::read(&entry, &config)?;
     // Given back once what comes was gone through, though whoever asked may be
     // gone before.
-    let taken = core.takes().await?;
+    let taken = core.takes(op.person()).await?;
     let version = match image.reagent {
         None if entry.kind == EntryKind::Scroll => {
             let most = SCROLL_BOUNDS.archive();

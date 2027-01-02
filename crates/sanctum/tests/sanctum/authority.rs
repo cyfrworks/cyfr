@@ -917,7 +917,7 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
             "person athanor write external kernel by_arguments",
         ),
         ("decision.list", "person athanor read external"),
-        ("door.allow", "person home write external"),
+        ("door.allow", "person home write external kernel"),
         ("door.demote", "person home write external reduces"),
         ("door.deny", "person home write external reduces"),
         ("door.expect", "person home write external kernel"),

@@ -14,11 +14,11 @@ use super::*;
 use crate::authority::StandingKind;
 use crate::ops::system::Verdict;
 use crate::rows::{
-    AnswerRow, AskedGrant, AthanorRow, Audience, Bridged, CardEvent, CardKind, CardRow, CardState,
-    Carried, ChannelRow, DeviceRow, DeviceState, DisclosureRow, Door, DoorRow, EntryRow,
-    EntryState, Kept, LinkPeerRow, PendingCode, PendingGrant, PersonRow, SeatRow, SessionRow,
-    SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow, StandingRow, ThreadKind,
-    ThreadState,
+    AnswerRow, AskedGrant, Asking, AthanorRow, Audience, Bridged, CardEvent, CardKind, CardRow,
+    CardState, Carried, ChannelRow, DeviceRow, DeviceState, DisclosureRow, Door, DoorRow, EntryRow,
+    EntryState, Grantee, Kept, LinkPeerRow, PendingCode, PendingGrant, PersonRow, SeatRow,
+    SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow, StandingRow,
+    ThreadKind, ThreadState,
 };
 use crate::tables::RowsMut;
 
@@ -141,8 +141,10 @@ fn new_card(at: u8, athanor: AthanorId, state: CardState) -> CardRow {
         asker: format!("run:{at}"),
         number: Some(1),
         digest: digest("what is asked"),
-        manifest: Some(digest("a manifest")),
-        tool: Some(digest("a tool")),
+        code: vec![Asking {
+            manifest: digest("a manifest"),
+            tool: Some(digest("a tool")),
+        }],
         line: Some("http:example.com".to_owned()),
         entry: None,
         stood: None,
@@ -438,7 +440,7 @@ fn things(
         rows.put_answer(&AnswerRow {
             id: format!("ans_{at}"),
             athanor,
-            caller: (at != 2).then(|| digest("a tool")),
+            caller: (at != 2).then(|| Grantee::one(digest("a tool"))),
             line: format!("http:{at}.example.com"),
             kind: "http".to_owned(),
             entry: None,

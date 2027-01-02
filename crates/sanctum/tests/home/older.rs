@@ -4,6 +4,8 @@
 //! A home that was made before one of its migrations, opened as it is now:
 //! what that migration takes away is gone, and all else is as it was.
 
+use std::collections::HashMap;
+
 use arca::testkit::{by_hand, clock, read_by_hand};
 use arca::{Table, TableScope};
 
@@ -327,15 +329,14 @@ async fn a_home_from_when_each_version_was_allowed_for_itself_asks_again() {
     opens(&folder, &clock, sanctum::DOMAIN).await;
     let answers = named(&folder, "answer_id", "sanctum_answers");
     assert_eq!(answers, ["of-any", "of-aqua", "signed"]);
-    let cards =
-        "card_id || ' ' || state || ' ' || revision || ' ' || seq || ' ' || coalesce(tool, '')";
+    let cards = "card_id || ' ' || state || ' ' || revision || ' ' || seq || ' ' || code";
     assert_eq!(
         named(&folder, cards, "sanctum_cards"),
         [
-            "goes-on open 0 7 ",
-            "left-a withdrawn 2 10 ",
-            "left-b withdrawn 2 11 ",
-            "of-turn left 1 6 sha256:2",
+            "goes-on open 0 7 sha256:1/",
+            "left-a withdrawn 2 10 sha256:1/",
+            "left-b withdrawn 2 11 sha256:1/",
+            "of-turn left 1 6 sha256:2/sha256:2",
         ]
     );
     let told = "card_id || ' ' || state || ' ' || revision || ' ' || seq";
@@ -411,8 +412,7 @@ async fn an_account_that_a_device_said_was_not_read_says_so_itself() {
     assert_eq!(people, ["a 1", "b 0", "c 0"]);
 }
 
-/// Sanctum's tables in the home that is open and in the one beside it, each
-/// with its columns as both have them.
+/// Sanctum's tables in the home of `folder`, each with its columns.
 fn alike(folder: &Folder) -> Vec<(String, String)> {
     let names =
         "SELECT m.name, group_concat(c.name) FROM sqlite_schema m, pragma_table_info(m.name) c
@@ -449,6 +449,7 @@ async fn a_call_made_again_across_an_update_is_known_by_its_row() {
         "PRAGMA foreign_keys = OFF; ATTACH '{}' AS now;",
         beside.display()
     );
+    let there: HashMap<_, _> = alike(&now).into_iter().collect();
     // No device comes along, and none is here.
     let devices = ["sanctum_devices", "sanctum_link_peers"];
     let tables = alike(&was).into_iter();
@@ -465,6 +466,10 @@ async fn a_call_made_again_across_an_update_is_known_by_its_row() {
                     FROM now.{table};"
             )
         } else {
+            // What only the version before has of a row is left as it makes one.
+            let has: Vec<_> = there[&table].split(',').collect();
+            let columns: Vec<_> = columns.split(',').filter(|it| has.contains(it)).collect();
+            let columns = columns.join(",");
             format!("INSERT INTO main.{table} ({columns}) SELECT {columns} FROM now.{table};")
         };
     }

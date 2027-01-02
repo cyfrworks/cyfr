@@ -73,6 +73,7 @@ impl Form {
                 "athanor.get",
                 "channel.list",
                 "channel.update",
+                "door.allow",
                 "door.expect",
                 "door.list",
                 "feed.list",

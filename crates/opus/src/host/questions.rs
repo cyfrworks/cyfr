@@ -87,18 +87,16 @@ impl Opus {
                 stands: None,
                 moved: None,
             };
-            Ok(
-                match asks(tx, &at.asker(tx, &live, &runnable, looked)?, guarded)? {
-                    Verdict::Allowed(_) => said("allowed"),
-                    Verdict::Asked(_) if live.run.origin.is_watched() => pending(),
-                    // Nobody is there: the run ended, and its question stays.
-                    Verdict::Asked(_) => by_number("asked", ask_no),
-                    Verdict::Refused(why) if why.reason == UNANSWERED => none("unavailable"),
-                    // It cannot be shown to anyone as it is written.
-                    Verdict::Refused(why) if why.class == Class::InvalidArgument => none("invalid"),
-                    Verdict::Refused(_) => said("denied"),
-                },
-            )
+            Ok(match asks(tx, &at.asker(tx, &live, looked)?, guarded)? {
+                Verdict::Allowed(_) => said("allowed"),
+                Verdict::Asked(_) if live.run.origin.is_watched() => pending(),
+                // Nobody is there: the run ended, and its question stays.
+                Verdict::Asked(_) => by_number("asked", ask_no),
+                Verdict::Refused(why) if why.reason == UNANSWERED => none("unavailable"),
+                // It cannot be shown to anyone as it is written.
+                Verdict::Refused(why) if why.class == Class::InvalidArgument => none("invalid"),
+                Verdict::Refused(_) => said("denied"),
+            })
         });
         match answered.await {
             Ok(answer) | Err(Stopped::Answered(answer)) => answer,

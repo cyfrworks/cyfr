@@ -329,7 +329,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     }), "No chat is connected.", [!chats && "Your chats"])),
     area(({ schedules, feeds, webhooks }) => ({ schedules: paused(schedules, "schedule"), feeds: paused(feeds, "feed"), webhooks: paused(webhooks, "webhook") }), ({ schedules, feeds, webhooks }) => part("Paused or suspended schedules, feeds and webhooks", [...rests("schedule", schedules), ...rests("feed", feeds), ...rests("webhook", webhooks)], "None.", [!schedules && "Your schedules", !feeds && "Your feeds", !webhooks && "Your webhooks"])),
     area(({ credentials }) => credentials?.filter(({ state }) => state === "suspended").map(({ entry, name }) => ({ entry, name })), (credentials) => part("Credentials suspended by a restore", (credentials ?? []).map(({ entry, name }) => row(entry, quoted(String(name)), " suspended", [["Use again", "system.reenable", { item: entry }]])), "None.", [!credentials && "Your credentials"])),
-    area((all) => ({ isAdministrator: all.isAdministrator, isLinked: told(all)?.app }), ({ isAdministrator, isLinked }) => (isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite()), ...(isLinked ? [gives("Let someone add a computer", () => forms.expects())] : [])] : [])),
+    area((all) => ({ isAdministrator: all.isAdministrator, isLinked: told(all)?.app }), ({ isAdministrator, isLinked }) => (isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite()), gives("Allow someone again", () => void forms.allowsAgain()), ...(isLinked ? [gives("Let someone add a computer", () => forms.expects())] : [])] : [])),
   ], undefined, { called });
   if (isMissing(all)) forms.status.textContent = NOT_ALL;
   return filled.finally(() => {

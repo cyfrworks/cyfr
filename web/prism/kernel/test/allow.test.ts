@@ -38,6 +38,7 @@ test("the application may name exactly what the catalog does not keep to the ker
       "channel.create",
       "channel.pair",
       "channel.update",
+      "door.allow",
       "door.expect",
       "invitation.create",
       "pairing.expect",

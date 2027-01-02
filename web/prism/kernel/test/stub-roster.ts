@@ -102,6 +102,8 @@ export function reads(op: string, args: Json): Json | undefined {
       return { nobody: {} };
     case "pairing.expect":
       return args.open ? { expected: { links: { app: PLAIN_LINK }, expires_at: Date.now() + 600_000 } } : { called_off: {} };
+    case "door.allow":
+      return { allowed: { account: args.account } };
     case "door.expect":
       return args.open ? { expected: { account: args.account, links: { app: PLAIN_LINK }, expires_at: Date.now() + 600_000 } } : { called_off: { account: args.account } };
     case "session.whose":
