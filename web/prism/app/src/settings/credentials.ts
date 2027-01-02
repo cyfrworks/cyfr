@@ -9,6 +9,7 @@ import { button, el } from "../dom.ts";
 import type { Entry, EntryKind, EntryState, Listed } from "../gen/vault.ts";
 import { Choices, type Ground, type Listing, Missing, type Page, asks, fills, part, row } from "../parts.ts";
 import { nothingYet } from "../nothing.ts";
+import { CREDENTIALS, isPlaced } from "../../../shared/src/called.ts";
 import { type Choice, lendable, quoted } from "../../../shared/src/names.ts";
 import { misdirected } from "../../../shared/src/destinations.ts";
 import { byLines, byWords } from "../../../shared/src/lists.ts";
@@ -22,19 +23,14 @@ const isPicked = ({ kind, provider }: { kind: string; provider?: string | undefi
 /** What gives a credential of `kind` something else to hold, and another place in a request, is called. */
 const replaces = (kind: string) => (kind === "oauth" ? "Connect again" : "Replace");
 
-/** What each kind of credential is called. */
-const KINDS = { api_key: "API key", oauth: "Account you sign in to", oauth_client: "Client at a provider", bundle: "Bundle of secrets", registry: "Registry login", chat: "Chat bot token", signing: "Signing secret" } as const satisfies Record<EntryKind, string>;
 /** How a credential that is not in use stands, in words. */
 const STATES = { suspended: "Suspended", revoked: "Deleted" } as const satisfies Record<Exclude<EntryState, "live">, string>;
-
-/** The kinds that go in requests, each in the one place it says. */
-const PLACED = ["api_key", "oauth", "registry", "chat"];
 
 /** Where a credential goes, in a few words, or nothing for one that was ended or is of a kind that is sent nowhere. One that has to say a place in a request and says none goes with none, until its person gives it again. */
 function goes({ kind, hosts, placement, state }: { kind: string; hosts: readonly string[]; placement?: string | undefined; state: string }): string | false {
   if (state === "revoked") return false;
-  if (PLACED.includes(kind) && !placement) return `not sent until you ${kind === "oauth" ? "connect it again" : "replace it"}`;
-  return (PLACED.includes(kind) || kind === "oauth_client") && `may be sent to ${hosts.join(", ")}`;
+  if (isPlaced(kind) && !placement) return `not sent until you ${kind === "oauth" ? "connect it again" : "replace it"}`;
+  return (isPlaced(kind) || kind === "oauth_client") && `may be sent to ${hosts.join(", ")}`;
 }
 
 /** Every credential a person stored, as their list says it. */
@@ -221,7 +217,7 @@ export function credentials(ground: Ground, page: Page): void {
     ({ entry, kind, hosts, placement, state, default: first, disclosable, provider }, again, called) =>
       row(
         called,
-        [KINDS[kind], provider, state !== "live" && STATES[state], goes({ kind, hosts, placement, state }), first && isPicked({ kind, provider }) && `default ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && "reagents and programs can read it"].filter(Boolean).join(" · "),
+        [CREDENTIALS[kind], provider, state !== "live" && STATES[state], goes({ kind, hosts, placement, state }), first && isPicked({ kind, provider }) && `default ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && "reagents and programs can read it"].filter(Boolean).join(" · "),
         state !== "revoked" && button("Change", () => change(entry, called, again)),
         state !== "revoked" && button(replaces(kind), () => fills(page, () => kernel.replace(entry), again)),
         state !== "revoked" && page.act("vault.revoke", { entry }, () => (details.ended(entry), again())),
