@@ -711,9 +711,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   // It names the session this page is of, and is asked once for each press: the browser may have another's cookie by then.
   signOut.addEventListener("click", async () => {
     leaves = true;
-    if ((await browser.post("/api/v2/call/session.end", JSON.stringify({ session: own })))?.ok) return;
+    const answer = await browser.post("/api/v2/call/session.end", JSON.stringify({ session: own }));
+    if (answer?.ok) return;
     leaves = false;
-    status.textContent = "You are still signed in. This CYFR couldn’t be reached.";
+    // One that answered and did not do it was reached.
+    status.textContent = `You are still signed in. ${answer ? "Try again in a moment." : "This CYFR couldn’t be reached."}`;
   });
 
   // What waited for a form to close is loaded once it has.

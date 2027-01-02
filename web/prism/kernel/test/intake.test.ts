@@ -547,7 +547,14 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   // A code that is there says how long it works.
   const until = new Date(2027, 0, 1, 14, 32).getTime();
   forms.done({ op: "channel.pair", args: {}, idem: "k" }, { ok: { unpaired: { channel: "std_1", code: "PAIR-4729", expires_at: until } } });
-  assert.match(dialog.textContent, /Send this code to your bot.*PAIR-4729.*It works for ten minutes, until 14:32\./);
+  // The time is by its reader's own clock, and the code stands by itself with the key that copies it.
+  const by = new Date(until).toLocaleTimeString(undefined, { timeStyle: "short" });
+  assert.ok(dialog.textContent.includes(`Send this code to your botPAIR-4729It works for ten minutes, until ${by}.`), dialog.textContent);
+  assert.deepEqual([(dialog.querySelectorAll("p") as FakeElement[]).filter((one) => one.getAttribute("class") === "link").map((one) => one.textContent), dialog.querySelectorAll("button").map((made) => made.textContent)], [["PAIR-4729"], ["Close", "Copy"]]);
+  // An app that is given two things first is told of the ten minutes all the same, and each of the two is marked whole by a press.
+  forms.done({ op: "channel.pair", args: { platform: "whatsapp" }, idem: "k" }, { ok: { unpaired: { channel: "std_1", code: "PAIR-4729", expires_at: until, verify_token: "verify-0123" } } });
+  assert.ok(dialog.textContent.includes(`PAIR-4729It works for ten minutes, until ${by}.First give the chat app these two.`), dialog.textContent);
+  assert.deepEqual((dialog.querySelectorAll("dd") as FakeElement[]).map((one) => [one.getAttribute("class"), one.textContent]).at(-1), ["link", "verify-0123"]);
   // Nor is an account's sign-in.
   forms.done({ op: "vault.authorize", args: { revision: 1 }, idem: "k" }, lost);
   dialog.querySelectorAll("button")[1]?.click();
@@ -750,7 +757,7 @@ test("a form sends nothing before the kernel's line says who is signed in, and i
   assert.deepEqual([sent, await closed], [1, { state: "closed" }]);
 });
 
-test("the token of a script is copied by a key, and a pairing's code has none", async () => {
+test("the token of a script is copied by a key, and so is a pairing's code", async () => {
   const { forms, dialog, clipboard, button } = forms_();
   const token = "t".repeat(43);
   forms.done({ op: "channel.create", args: { label: "Backup script" }, idem: "k" }, { ok: { created: { channel: "std_1", token } } });
@@ -760,7 +767,10 @@ test("the token of a script is copied by a key, and a pairing's code has none", 
   assert.deepEqual([clipboard.copied, dialog.querySelectorAll("p").at(-1)?.textContent, dialog.open], [[token], "Copied.", true]);
   forms.end();
   forms.done({ op: "channel.pair", args: { platform: "telegram" }, idem: "k" }, { ok: { unpaired: { channel: "std_1", code: "PAIR-4729", expires_at: 1 } } });
-  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close"]);
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close", "Copy"]);
+  button("Copy").click();
+  await settle();
+  assert.deepEqual(clipboard.copied, [token, "PAIR-4729"]);
 });
 
 test("an invitation's link is shown once with what limits it, is copied by a key, and says so where nobody else can open it", async () => {

@@ -486,7 +486,7 @@ test("a form says that it reads, is called off meanwhile, and says so where its 
   await reading.press("Cancel");
   assert.deepEqual([reading.answered.at(-1), reading.form().open], [{ t: "closed", token: reading.token }, true]);
   const none = await opened("pair", { answers: { "vault.list": () => refused("unavailable") } });
-  assert.match(none.form().textContent, /Couldn’t read this CYFR\. Close this and try again\./);
+  assert.match(none.form().textContent, /Your credentials couldn’t be read\. Close this and try again\./);
 });
 
 test("what a form began is asked under its own token, and of nobody once it is gone", async () => {

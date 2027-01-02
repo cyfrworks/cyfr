@@ -75,6 +75,7 @@ function becomes(of: keyof typeof KINDS, seen: boolean, at: string | undefined |
 /** What the form for a new credential is called, and what it says of every secret. */
 const ADD = "Add a credential";
 const SEALED = "It is encrypted before it leaves this page.";
+const PAIR = "Connect a chat";
 const REST_STAYS = "For OpenAI, OpenRouter, and most other model providers, the rest can stay as it is.";
 /** What every key begins with that the page of an account service made to publish with. */
 const PUBLISHING = "cyfr_pt_";
@@ -280,10 +281,10 @@ export class Forms extends FormDialog {
     void readWays(this.home).then((ways) => says(ways?.browser ?? ways?.network));
   }
 
-  /** What a script or a chat app is given, each by its name: a word, or what is made of the home's address. */
+  /** What a script or a chat app is given, each by its name: a word, or what is made of the home's address. Each is marked whole by one press, to be copied as it is. */
   #given(rows: readonly (readonly [name: string, value: string | ((at: string) => string)])[]): HTMLElement[] {
     const [list, none] = [el("dl"), el("p", { class: "warning", hidden: "" }, NO_ADDRESS)];
-    const draws = (at?: string) => list.replaceChildren(...rows.flatMap(([name, value]) => (typeof value === "string" ? [el("dt", {}, name), el("dd", {}, value)] : at ? [el("dt", {}, name), el("dd", {}, value(at))] : [])));
+    const draws = (at?: string) => list.replaceChildren(...rows.flatMap(([name, value]) => (typeof value === "string" ? [el("dt", {}, name), el("dd", { class: "link" }, value)] : at ? [el("dt", {}, name), el("dd", { class: "link" }, value(at))] : [])));
     draws();
     this.#address((at) => {
       draws(at);
@@ -669,7 +670,8 @@ export class Forms extends FormDialog {
     const before = this.open;
     const entries = await readList(this.home, "vault.list", "entries", "entry");
     // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
-    if (!entries || called?.aborted || this.asked() || this.open !== before) return { state: "closed" };
+    if (called?.aborted || this.asked() || this.open !== before) return { state: "closed" };
+    if (!entries) return this.ask(PAIR, "Your credentials couldn’t be read. Close this and try again.", [], undefined, { called });
     const live = (of: Credential["kind"]) => choice(entries.filter(({ kind, state }) => kind === of && state === "live").map(({ entry, name }) => [String(entry), String(name)]));
     const platform = choice([...Object.entries(CHATS).map(([app, [name]]): [string, string] => [app, name]), [OWN, "A script or app of your own"]]);
     const [bot, name, needs] = [live("chat"), el("input", { required: "", maxlength: "80", autocomplete: "off" }), el("div")];
@@ -687,7 +689,7 @@ export class Forms extends FormDialog {
     platform.addEventListener("change", chosen);
     chosen();
     return this.ask(
-      "Connect a chat",
+      PAIR,
       "Anyone who sends the code to your bot, or has your script’s token, can talk to your Aqua as you.",
       [field("Chat app", platform), needs],
       async (live) => {
@@ -741,8 +743,12 @@ export class Forms extends FormDialog {
     const [title, what] = said[asked?.op ?? ""] ?? [signed, asked?.op === "toolserver.create" ? SERVED : BECAME[became ?? ""]];
     // An app that posts what is written to it asks where to, and for a word that is said here and never again.
     const { channel, verify_token: word, token, expires_at: until } = given;
+    const isCode = asked?.op === "channel.pair";
+    // A code is good for ten minutes, whichever app it is for: one that is given two things first has the least time left.
+    const lasts = isCode && Number.isSafeInteger(until) ? [el("p", {}, `It works for ten minutes, until ${new Date(until as number).toLocaleTimeString(undefined, { timeStyle: "short" })}.`)] : [];
     const posts = word
       ? [
+          ...lasts,
           el("p", {}, "First give the chat app these two. They are shown once."),
           ...this.#given([["Address", (at) => `${at}/chat/${asked?.args.platform}/${channel}`], ["Verify token", String(word)]]),
         ]
@@ -752,9 +758,9 @@ export class Forms extends FormDialog {
             el("p", {}, "What it writes, and your Aqua’s reply, appear in today’s thread. CYFR’s README has an example under “A script of yours”."),
             ...this.#given([["Send to", (at) => `${at}/api/v2/call/message.send`], ["Listen at", (at) => `${at.replace("http", "ws")}/sync`]]),
           ]
-        : asked?.op === "channel.pair" && Number.isSafeInteger(until)
-          ? [el("p", {}, `It works for ten minutes, until ${new Date(until as number).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.`)]
-          : [];
+        : lasts;
+    // A code goes into another app as it is: it stands by itself, marked whole by one press, with the key that copies it.
+    if (title && what && isCode) return void this.ask(title, "", [el("p", { class: "link" }, String(what)), ...posts], undefined, { next: this.#copies(String(what)) });
     if (title && what) void this.ask(title, String(what), posts, undefined, { next: token ? this.#copies(String(token)) : undefined });
   }
 
