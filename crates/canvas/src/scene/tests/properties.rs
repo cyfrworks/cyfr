@@ -871,51 +871,33 @@ proptest! {
     }
 
     /// Whoever is asked has every operation before them, word for word, ahead
-    /// of whatever follows from it. Each is told of what stands there once those
-    /// before it are done, and whatever is gone is told as that, whoever has its name.
+    /// of whatever follows from it, and knows by that all it comes to. So they
+    /// do of what undoes it.
     #[test]
     fn what_a_card_shows_is_the_batch(batches in batches()) {
         let mut board = begun();
-        for (_, _, ops) in batches {
-            let ops = named(&board, &json!(ops));
+        for (is_whole, _, ops) in batches {
+            // Some are good only as a whole, and more without what is not.
+            let ops = match is_whole {
+                true => named(&board, &json!(ops)),
+                false => going(&board, board.revision(), &ops),
+            };
+            if ops == json!([]) {
+                continue;
+            }
             let Some(shown) = disclosure::shown(&board, &ops) else {
                 continue;
             };
-            let tries = |ops: &[Json]| match board.tries(By::aqua(person(1)), board.revision(), &json!(ops)) {
-                Ok(Outcome::Done(done)) => Some(done.doc),
-                _ => None,
-            };
-            let called = |doc: &Doc, node: &str| doc.get(&id(node)).map(|it| {
-                let name = it.props().get("name").map(|name| format!(" {name}"));
-                format!("{node} ({}{})", kinds::word(it.kind), name.unwrap_or_default())
-            });
-            let ops = ops.as_array().unwrap();
-            prop_assert!(shown.len() >= ops.len());
-            let mut removed = BTreeSet::new();
-            for (nth, (op, line)) in ops.iter().zip(&shown).enumerate() {
+            for (op, line) in ops.as_array().unwrap().iter().zip(&shown) {
                 prop_assert_eq!(&disclosure::read_back(line), op, "{}", line);
-                let of = ["set", "place"].iter().find_map(|verb| op[verb]["node"].as_str());
-                let Some(node) = of.or(op["remove"].as_str()) else { continue };
-                let is_new = ops[..nth].iter().any(|op| op["add"]["node"] == node);
-                if op.get("remove").is_some() && !is_new {
-                    removed.insert(node);
-                }
-                // What goes before it may be good only with what comes after.
-                let by_then = if nth == 0 { Some(board.doc.clone()) } else { tries(&ops[..nth]) };
-                let Some(by_then) = by_then else { continue };
-                let called = called(&by_then, node).unwrap();
-                let (_, told) = line.split_once(' ').unwrap();
-                prop_assert!(told.starts_with(&called), "{} is not of {}", line, called);
             }
-            let after = tries(ops).unwrap();
-            for was in board.doc.nodes() {
-                let is_there = after.get(&was.id).is_some_and(|now| now.made == was.made);
-                if !is_there && !removed.contains(was.id.as_str()) {
-                    let gone = format!("also remove {}", called(&board.doc, was.id.as_str()).unwrap());
-                    prop_assert!(shown[ops.len()..].contains(&gone), "{} of {:?}", gone, shown);
-                }
+            disclosure::is_told(&board, &ops, &shown);
+            let at = board.revision();
+            board.does(By::aqua(person(1)), at, ops).applied();
+            let undo = json!([{ "undo": at + 1 }]);
+            if let Some(shown) = disclosure::shown(&board, &undo) {
+                disclosure::is_told(&board, &undo, &shown);
             }
-            board.hand(json!(ops));
         }
     }
 

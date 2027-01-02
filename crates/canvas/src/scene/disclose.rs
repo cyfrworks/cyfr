@@ -30,61 +30,58 @@ const LABEL: &str = "On the canvas";
 /// it, in that order. `brought` are the files it brings in, in its order.
 pub(crate) fn lines(batch: &Checked, done: &Done, brought: &[Asset]) -> Vec<String> {
     let before = done.doc.before();
-    let stood_first = |id: &str| -> Option<Stands> {
+    let stood = |id: &str| -> Option<Said> {
         let id = NodeId::parse(id).ok()?;
         let was = before.get(&id).copied();
-        was.unwrap_or_else(|| done.doc.get(&id)).map(Stands::of)
+        was.unwrap_or_else(|| done.doc.get(&id)).map(Said::of)
     };
-    // What the operations so far have put under a name, or called what stood there.
-    let mut since: BTreeMap<&str, Stands> = BTreeMap::new();
+    // What the card says so far of whatever it has named.
+    let mut says: BTreeMap<&str, Option<Said>> = BTreeMap::new();
     // What stood under these names before the batch is taken away by an operation.
     let mut removed: BTreeSet<&str> = BTreeSet::new();
     let mut brought = brought.iter();
     let mut lines = Vec::new();
-    let mut said: BTreeSet<(String, String)> = BTreeSet::new();
     for op in batch.ops() {
         let whole = serde_json::to_value(op).unwrap_or_default();
-        let stood = |id: &str| since.get(id).cloned().or_else(|| stood_first(id));
         lines.push(match op {
             Op::Add(add) => {
                 let whole = &whole["add"];
                 let (kind, own) = of_kind(&whole["is"]);
                 let gives = gives(kind, own, whole);
-                let stands = Stands {
+                let mut said = Said {
                     kind: kind.to_owned(),
                     is_new: true,
-                    name: whole.get("name").cloned(),
+                    props: BTreeMap::new(),
                 };
-                since.insert(&add.node, stands);
+                said.is_given(own, whole);
+                says.insert(&add.node, Some(said));
                 format!("add {} ({}){gives}", add.node, in_words(kind))
             }
             Op::Set(set) => {
                 let whole = &whole["set"];
-                let says = written(&set.node, whole);
                 let (kind, own) = of_kind(&whole["to"]);
                 let gives = gives(kind, own, whole);
-                let stood = stood(&set.node);
-                let line = format!("change {}{gives}", called(&set.node, stood.as_ref()));
-                if let Some(stands) = stood
-                    && says.contains(&(set.node.clone(), "name".to_owned()))
-                {
-                    let name = whole.get("name").cloned();
-                    since.insert(&set.node, Stands { name, ..stands });
+                let said = says.entry(&set.node).or_insert_with(|| stood(&set.node));
+                let line = format!("change {}{gives}", called(&set.node, said.as_ref()));
+                if let Some(said) = said {
+                    said.is_given(own, whole);
                 }
-                said.extend(says);
                 line
             }
             Op::Place(place) => {
                 let gives = gives("", None, &whole["place"]);
-                let stood = stood(&place.node);
-                format!("move {}{gives}", called(&place.node, stood.as_ref()))
+                let said = says
+                    .entry(&place.node)
+                    .or_insert_with(|| stood(&place.node));
+                format!("move {}{gives}", called(&place.node, said.as_ref()))
             }
             Op::Remove(id) => {
+                let said = says.entry(id).or_insert_with(|| stood(id));
                 // Whatever has the name of one that fell with another was added since.
-                if since.get(id.as_str()).is_none_or(|it| !it.is_new) {
+                if said.as_ref().is_none_or(|it| !it.is_new) {
                     removed.insert(id);
                 }
-                format!("remove {}", called(id, stood(id).as_ref()))
+                format!("remove {}", called(id, said.as_ref()))
             }
             Op::Bring(bring) => brings(bring, brought.next()),
             Op::Undo(undone) => format!("undo what was done at revision {undone}"),
@@ -92,43 +89,53 @@ pub(crate) fn lines(batch: &Checked, done: &Done, brought: &[Asset]) -> Vec<Stri
     }
     let is_undo = matches!(batch.ops(), [Op::Undo(_)]);
     for (id, was) in &before {
-        let now = done.doc.get(id);
-        if let (Some(was), Some(now)) = (was, now)
-            && was.made == now.made
-        {
-            if is_undo && was.inside != now.inside {
-                let inside = now.inside.as_ref().map_or("the canvas", NodeId::as_str);
-                lines.push(format!("put {id} back into {inside}"));
-            }
-            let is_said = |what: &str| said.contains(&(id.as_str().to_owned(), what.to_owned()));
-            lines.extend(others(was, now, is_said));
-            continue;
-        }
+        let (id, now) = (id.as_str(), done.doc.get(id));
+        let stays = was.zip(now).is_some_and(|(was, now)| was.made == now.made);
+        let was = was.map(|was| (was, Said::of(was)));
         // What stood there is gone, also where another has its name now.
-        if let Some(was) = was
-            && !removed.contains(id.as_str())
+        if let Some((_, was)) = &was
+            && !stays
+            && !removed.contains(id)
         {
-            let named = called(id.as_str(), Some(&Stands::of(was)));
-            lines.push(format!("also remove {named}"));
+            lines.push(format!("also remove {}", called(id, Some(was))));
         }
-        if let Some(now) = now
-            && is_undo
-        {
+        let Some(now) = now else {
+            continue;
+        };
+        if is_undo && !stays {
             let inside = now.inside.as_ref().map(|it| format!(" inside {it}"));
             let inside = inside.unwrap_or_default();
-            let named = called(id.as_str(), Some(&Stands::of(now)));
+            let named = called(id, Some(&Said::of(now)));
             let gives = gives(kinds::word(now.kind), Some(now.props()), &Json::Null);
             lines.push(format!("bring back {named}{inside}{gives}"));
+            continue;
+        }
+        if let Some((was, said)) = &was
+            && is_undo
+        {
+            if was.inside != now.inside {
+                let inside = now.inside.as_ref().map_or("the canvas", NodeId::as_str);
+                lines.push(format!("put {id} back into {inside}"));
+            } else if was.mark("place") != now.mark("place") {
+                let named = called(id, Some(said));
+                lines.push(format!("move {named} back to where it was"));
+            }
+        }
+        let said = says.remove(id).flatten();
+        if let Some(said) = said.or(was.map(|(_, said)| said)) {
+            lines.extend(others(&said, now));
         }
     }
     lines
 }
 
-/// What of `now` is another than it `was` and no operation said itself.
-fn others(was: &Node, now: &Node, is_said: impl Fn(&str) -> bool) -> Vec<String> {
+/// What of `now` is otherwise than the card has `said` so far: what a later
+/// operation took away again or changed with something else, as much as what no
+/// operation named.
+fn others(said: &Said, now: &Node) -> Vec<String> {
     let mut lines = Vec::new();
     for (what, value) in kinds::each(now.props()) {
-        if was.value(&what) != Some(value) && !is_said(&what) {
+        if said.props.get(&what) != Some(value) {
             let value = worded(&place(kinds::word(now.kind), name_of(&what)), value);
             lines.push(format!(
                 "also change {}: {}: {value}",
@@ -137,63 +144,79 @@ fn others(was: &Node, now: &Node, is_said: impl Fn(&str) -> bool) -> Vec<String>
             ));
         }
     }
-    for (what, _) in kinds::each(was.props()) {
-        if now.value(&what).is_none() && !is_said(&what) {
-            lines.push(format!("also clear {} of {}", property(&what), now.id));
+    for what in said.props.keys() {
+        if now.value(what).is_none() {
+            lines.push(format!("also clear {} of {}", property(what), now.id));
         }
     }
     lines
 }
 
-/// Each property of `node` that the `set` operation `whole` says itself.
-fn written(node: &str, whole: &Json) -> BTreeSet<(String, String)> {
-    let mut said = BTreeSet::new();
-    let mut adds = |what: &str| {
-        said.insert((node.to_owned(), what.to_owned()));
-    };
-    for name in kinds::COMMON {
-        if whole.get(name).is_some() {
-            adds(name);
-        }
-    }
-    let to = whole.get("to").and_then(Json::as_object);
-    for own in to.into_iter().flat_map(|it| it.values()) {
-        if let Some(own) = own.as_object() {
-            kinds::each(own).for_each(|(what, _)| adds(&what));
-        }
-    }
-    let without = whole.get("without").and_then(Json::as_array);
-    let without = without.into_iter().flatten().filter_map(Json::as_str);
-    without.for_each(adds);
-    said
-}
-
-/// What stands under a name, as the card calls it.
-#[derive(Clone)]
-struct Stands {
+/// What the card says so far of what stands under a name.
+struct Said {
     kind: String,
-    name: Option<Json>,
     /// It was added by the batch itself.
     is_new: bool,
+    /// Each property and each entry of a keyed list (`kinds::each`).
+    props: BTreeMap<String, Json>,
 }
 
-impl Stands {
+impl Said {
     /// `node`, which no operation of the batch added.
     fn of(node: &Node) -> Self {
+        let props = kinds::each(node.props());
         Self {
             kind: kinds::word(node.kind).to_owned(),
-            name: node.props().get("name").cloned(),
             is_new: false,
+            props: props.map(|(what, value)| (what, value.clone())).collect(),
+        }
+    }
+
+    /// It is given what an operation says: its `own`, and what of `whole` any
+    /// node has. It is without whatever that takes out.
+    fn is_given(&mut self, own: Option<&Map<String, Json>>, whole: &Json) {
+        for name in kinds::COMMON {
+            match whole.get(name) {
+                None => {}
+                // Only one that is locked or hidden has a word of it.
+                Some(Json::Bool(false)) => _ = self.props.remove(name),
+                Some(given) => self.has(name, given),
+            }
+        }
+        for (what, given) in own.into_iter().flat_map(kinds::each) {
+            self.has(&what, given);
+        }
+        let without = whole.get("without").and_then(Json::as_array);
+        for what in without.into_iter().flatten().filter_map(Json::as_str) {
+            if kinds::is_keyed(what) {
+                self.props
+                    .retain(|it, _| it.split_once('.').is_none_or(|(list, _)| list != what));
+            } else {
+                self.props.remove(what);
+            }
+        }
+    }
+
+    /// It has `given` as its `what`. Of a rectangle and of an entry of a keyed
+    /// list, whatever `given` leaves out stays.
+    fn has(&mut self, what: &str, given: &Json) {
+        match (self.props.get_mut(what), given) {
+            (Some(Json::Object(there)), Json::Object(given))
+                if what == "rect" || what.contains('.') =>
+            {
+                there.extend(given.clone());
+            }
+            _ => _ = self.props.insert(what.to_owned(), given.clone()),
         }
     }
 }
 
 /// `bracket (model "Bracket")`.
-fn called(id: &str, stands: Option<&Stands>) -> String {
-    let Some(Stands { kind, name, .. }) = stands else {
+fn called(id: &str, said: Option<&Said>) -> String {
+    let Some(Said { kind, props, .. }) = said else {
         return id.to_owned();
     };
-    let name = name.as_ref().map(|name| format!(" {name}"));
+    let name = props.get("name").map(|name| format!(" {name}"));
     format!("{id} ({}{})", in_words(kind), name.unwrap_or_default())
 }
 

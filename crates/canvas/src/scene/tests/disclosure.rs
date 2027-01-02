@@ -6,7 +6,8 @@
 use serde_json::{Map, json};
 
 use super::*;
-use crate::scene::disclose;
+use crate::scene::doc::Node;
+use crate::scene::{disclose, kinds};
 
 /// What a card shows of `ops`, if they come to anything.
 pub(super) fn shown(board: &Board, ops: &Json) -> Option<Vec<String>> {
@@ -82,6 +83,239 @@ pub(super) fn read_back(line: &str) -> Json {
     json!({ match verb { "change" => "set", "move" => "place", add => add }: whole })
 }
 
+/// What somebody knows who saw the canvas before and then reads the card, and
+/// nothing else.
+struct Reader {
+    nodes: BTreeMap<String, Seen>,
+    /// What had its name taken by another before the card said that it goes.
+    owed: BTreeMap<String, String>,
+}
+
+#[derive(Clone)]
+struct Seen {
+    kind: String,
+    is_new: bool,
+    inside: Option<String>,
+    props: BTreeMap<String, Json>,
+}
+
+impl Seen {
+    fn of(node: &Node) -> Self {
+        let props = kinds::each(node.props());
+        Self {
+            kind: kinds::word(node.kind).to_owned(),
+            is_new: false,
+            inside: node.inside.as_ref().map(ToString::to_string),
+            props: props.map(|(what, it)| (what, it.clone())).collect(),
+        }
+    }
+
+    fn called(&self, node: &str) -> String {
+        let name = self.props.get("name").map(|it| format!(" {it}"));
+        format!("{node} ({}{})", self.kind, name.unwrap_or_default())
+    }
+
+    /// Each thing that `op`, an `add` or a `set`, says of it.
+    fn hears(&mut self, op: &Json) {
+        let held = ["is", "to"].iter().find_map(|it| op[*it].as_object());
+        let own = held.into_iter().flat_map(Map::values);
+        let own = own.flat_map(|it| it.as_object().unwrap().clone());
+        let common = ["align_to", "hidden", "locked", "name", "rect"];
+        let common = common
+            .iter()
+            .filter_map(|it| Some(((*it).to_owned(), op.get(*it)?.clone())));
+        for (what, given) in kinds::each(&own.chain(common).collect()) {
+            let there = self.props.remove(&what);
+            let whole = match (there, given) {
+                (_, Json::Bool(false)) if ["hidden", "locked"].contains(&&*what) => continue,
+                // These are given in part, and keep the rest.
+                (Some(Json::Object(mut there)), Json::Object(given))
+                    if what == "rect" || what.contains('.') =>
+                {
+                    there.extend(given.clone());
+                    Json::Object(there)
+                }
+                (_, given) => given.clone(),
+            };
+            self.props.insert(what, whole);
+        }
+        for what in op["without"].as_array().into_iter().flatten() {
+            let what = what.as_str().unwrap();
+            let entries = format!("{what}.");
+            self.props
+                .retain(|it, _| it != what && !it.starts_with(&entries));
+        }
+    }
+}
+
+impl Reader {
+    /// Reads the line of an operation, which calls what it is of as it stands by
+    /// then.
+    fn reads(&mut self, line: &str) {
+        let op = read_back(line);
+        if let Some(add) = op.get("add") {
+            let node = add["node"].as_str().unwrap();
+            let mut new = Seen {
+                kind: add["is"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .next()
+                    .unwrap()
+                    .clone(),
+                is_new: true,
+                inside: None,
+                props: BTreeMap::new(),
+            };
+            new.hears(add);
+            if let Some(was) = self.nodes.insert(node.to_owned(), new)
+                && !was.is_new
+            {
+                self.owed.insert(node.to_owned(), was.kind);
+            }
+            return;
+        }
+        let of = ["set", "place"]
+            .iter()
+            .find_map(|it| op[*it]["node"].as_str());
+        let Some(node) = of.or(op["remove"].as_str()) else {
+            return;
+        };
+        let seen = self.nodes.get_mut(node).expect("it is there");
+        let (_, told) = line.split_once(' ').unwrap();
+        let called = seen.called(node);
+        assert!(told.starts_with(&called), "{line} is not of {called}");
+        if let Some(set) = op.get("set") {
+            seen.hears(set);
+        }
+        if op.get("remove").is_some() {
+            self.nodes.remove(node);
+        }
+    }
+
+    /// Reads a line of what follows from the operations, on a canvas that was
+    /// `before`: it says something that nobody knew who read those above it.
+    fn follows(&mut self, before: &Doc, line: &str) -> Option<String> {
+        let called = |node: &str| Seen::of(before.get(&id(node)).unwrap()).called(node);
+        let mut read = Read(line);
+        if read.has("also remove ") {
+            let node = Read(read.0).until(&[' ']);
+            assert_eq!(read.0, called(node));
+            if self.owed.remove(node).is_none() {
+                self.nodes.remove(node).expect("it was there");
+            }
+        } else if read.has("bring back ") {
+            let node = read.until(&[' ']);
+            assert!(read.has(" ("));
+            let kind = read.until(&[' ', ')']).to_owned();
+            let name = read.has(" ").then(|| read.value(""));
+            assert!(read.has(")"));
+            let inside = read.has(" inside ").then(|| read.until(&[':']).to_owned());
+            let place = |name: &str| match ["align_to", "hidden", "locked", "name", "rect"]
+                .contains(&name)
+            {
+                true => name.to_owned(),
+                false => format!("{kind}.{name}"),
+            };
+            let all = if read.has(": ") {
+                read.members(&place)
+            } else {
+                Map::new()
+            };
+            assert_eq!(all.get("name"), name.as_ref());
+            let props = kinds::each(&all)
+                .map(|(what, it)| (what, it.clone()))
+                .collect();
+            let seen = Seen {
+                kind,
+                is_new: false,
+                inside,
+                props,
+            };
+            assert!(self.nodes.insert(node.to_owned(), seen).is_none());
+        } else if read.has("put ") {
+            let node = read.until(&[' ']);
+            assert!(read.has(" back into "));
+            let inside = (read.0 != "the canvas").then(|| read.0.to_owned());
+            let was = std::mem::replace(&mut self.nodes.get_mut(node).unwrap().inside, inside);
+            assert_ne!(was, self.nodes[node].inside, "{line}");
+            return Some(node.to_owned());
+        } else if read.has("move ") {
+            let node = Read(read.0).until(&[' ']);
+            assert_eq!(read.0, format!("{} back to where it was", called(node)));
+            return Some(node.to_owned());
+        } else if read.has("also change ") {
+            let seen = self.nodes.get_mut(read.until(&[':'])).unwrap();
+            assert!(read.has(": "));
+            let what = read.property();
+            assert!(read.has(": "));
+            let value = read.value(&format!("{}.{}", seen.kind, kinds::list_of(&what)));
+            let was = seen.props.insert(what, value.clone());
+            assert_ne!(was, Some(value), "{line}");
+        } else {
+            assert!(read.has("also clear "), "{line}");
+            let (what, node) = read.0.rsplit_once(" of ").unwrap();
+            let what = Read(what).property();
+            let seen = self.nodes.get_mut(node).unwrap();
+            assert!(seen.props.remove(&what).is_some(), "{line}");
+        }
+        None
+    }
+}
+
+/// Whoever reads the card knows all that comes of `ops`: what is there, what it
+/// is and what it is called, every property of it, and what is gone.
+pub(super) fn is_told(board: &Board, ops: &Json, lines: &[String]) {
+    let Ok(Outcome::Done(done)) = board.tries(By::aqua(person(1)), board.revision(), ops) else {
+        panic!("it is done");
+    };
+    let (before, after) = (&board.doc, &done.doc);
+    let nodes = before.nodes().map(|it| (it.id.to_string(), Seen::of(it)));
+    let mut reader = Reader {
+        nodes: nodes.collect(),
+        owed: BTreeMap::new(),
+    };
+    let (said, follow) = lines.split_at(ops.as_array().unwrap().len());
+    said.iter().for_each(|line| reader.reads(line));
+    let moved: Vec<String> = follow
+        .iter()
+        .filter_map(|line| reader.follows(before, line))
+        .collect();
+    assert!(reader.owed.is_empty(), "{:?} {lines:#?}", reader.owed);
+    for now in after.nodes() {
+        let seen = reader.nodes.remove(now.id.as_str());
+        let seen = seen.unwrap_or_else(|| panic!("{} {lines:#?}", now.id));
+        let now = (&now.id, Seen::of(now));
+        assert_eq!(
+            (&seen.kind, &seen.props),
+            (&now.1.kind, &now.1.props),
+            "{} {lines:#?}",
+            now.0
+        );
+        // Where an operation puts something is in its own line.
+        if ops[0].get("undo").is_some() {
+            assert_eq!(seen.inside, now.1.inside, "{} {lines:#?}", now.0);
+        }
+    }
+    // What the batch adds and loses again is the one thing it may keep to itself.
+    assert!(reader.nodes.values().all(|it| it.is_new), "{lines:#?}");
+    if ops[0].get("undo").is_none() {
+        return;
+    }
+    // Whatever nobody was told is moved stands among the others as it did.
+    let stays = |doc: &Doc, other: &Doc, inside: Option<&NodeId>| -> Vec<NodeId> {
+        let there = doc.within(inside).filter(|it| {
+            let other = other.get(&it.id).filter(|other| other.made == it.made);
+            other.is_some() && !moved.contains(&it.id.to_string())
+        });
+        there.map(|it| it.id.clone()).collect()
+    };
+    for inside in after.nodes().map(|it| Some(&it.id)).chain([None]) {
+        let (was, now) = (stays(before, after, inside), stays(after, before, inside));
+        assert_eq!(was, now, "inside {inside:?} {lines:#?}");
+    }
+}
+
 /// What is left to read of a line.
 struct Read<'a>(&'a str);
 
@@ -96,6 +330,17 @@ impl<'a> Read<'a> {
         let (read, rest) = self.0.split_at(self.0.find(ends).unwrap_or(self.0.len()));
         self.0 = rest;
         read
+    }
+
+    /// The name of a property, with which entry of a list it is.
+    fn property(&mut self) -> String {
+        let name = self.until(&[':', '"']);
+        if !self.0.starts_with('"') {
+            return name.replace(' ', "_");
+        }
+        let entry = self.value("");
+        let list = name.trim_end().replace(' ', "_");
+        format!("{list}.{}", entry.as_str().unwrap())
     }
 
     /// Every `name: value` up to the end of what holds them, each of which stands
@@ -316,6 +561,77 @@ fn what_falls_is_told_though_another_has_its_name() {
     );
     let back = r#"bring back n4 (slider "Width"): label: "s", "#;
     assert!(undone.iter().any(|it| it.starts_with(back)), "{undone:?}");
+}
+
+/// What one step sets, a later one may take away again with something else: that
+/// is told of what was there before, of what never was but for that step, and of
+/// what the batch adds.
+#[test]
+fn what_is_set_and_lost_again_is_told_as_lost() {
+    let mut board = Board::default();
+    board.has_model("data/1.glb", &[(0, Some("lid")), (1, None)]);
+    board.has_model("data/2.glb", &[(0, Some("foot"))]);
+    let align = |node: &str, to: &str| json!({ "set": { "node": node, "align_to": { "node": to, "side": "below" } } });
+    let row = |row: Json| json!({ "set": { "node": "t", "to": { "table": { "rows": [row] } } } });
+    let hides = |at: u64| json!({ "set": { "node": "m", "to": { "model": { "parts": [{ "node_index": at, "hidden": true }] } } } });
+    board
+        .hand(json!([
+            { "bring": { "asset": "one", "file": "data/1.glb", "seen": 1 } },
+            { "bring": { "asset": "two", "file": "data/2.glb", "seen": 1 } },
+            note("a"), note("b"), note("c"), note("d"), align("a", "c"), scene("s"),
+            { "add": { "node": "t", "is": { "table": { "columns": [{ "key": "k" }], "rows": [{ "key": "r", "about": { "node": "c" } }] } } } },
+            inside("s", json!({ "add": { "node": "m", "is": { "model": { "asset": "one" } } } })), hides(1),
+        ]))
+        .applied();
+    let follows = |ops: Json| {
+        let lines = lines(&board, &ops);
+        is_told(&board, &ops, &lines);
+        lines[ops.as_array().unwrap().len()..].to_vec()
+    };
+    let gone = json!({ "remove": "b" });
+    for node in ["a", "d"] {
+        let told = follows(json!([align(node, "b"), gone]));
+        assert_eq!(told, [format!("also clear align to of {node}")]);
+    }
+    let new = json!({ "add": { "node": "n", "align_to": { "node": "b", "side": "below" }, "is": { "note": { "text": "n" } } } });
+    assert_eq!(follows(json!([new, gone])), ["also clear align to of n"]);
+    let about = json!({ "key": "r", "about": { "node": "b" } });
+    let told = [r#"also change t: rows "r": (key: "r")"#];
+    assert_eq!(follows(json!([row(about), gone])), told);
+    // A step that says something else of the row says nothing of what that is about.
+    let cells = json!({ "key": "r", "cells": ["one"] });
+    let told = [r#"also change t: rows "r": (cells: ("one"), key: "r")"#];
+    assert_eq!(follows(json!([row(cells), { "remove": "c" }]))[1..], told);
+    let other = json!({ "set": { "node": "m", "to": { "model": { "asset": "two" } } } });
+    let told = [
+        r#"also clear parts "0" of m"#,
+        r#"also clear parts "1" of m"#,
+    ];
+    assert_eq!(follows(json!([hides(0), hides(1), other])), told);
+    // What a later step says itself is told by that alone.
+    assert!(follows(json!([align("a", "b"), align("a", "d"), gone])).is_empty());
+}
+
+/// What is put elsewhere among the same others is told as moved by an undo too.
+#[test]
+fn an_undo_of_a_move_says_what_it_moves() {
+    let mut board = Board::default();
+    let named = json!({ "set": { "node": "a", "name": "Tea" } });
+    board
+        .hand(json!([note("a"), named, note("b"), note("c")]))
+        .applied();
+    let moves = json!([{ "place": { "node": "a", "at": { "after": "c" } } }]);
+    board.does(By::aqua(person(1)), 1, moves).applied();
+    let undo = json!([{ "undo": 2 }]);
+    let lines = lines(&board, &undo);
+    assert_eq!(
+        lines,
+        [
+            "undo what was done at revision 2",
+            r#"move a (note "Tea") back to where it was"#
+        ]
+    );
+    is_told(&board, &undo, &lines);
 }
 
 #[test]
