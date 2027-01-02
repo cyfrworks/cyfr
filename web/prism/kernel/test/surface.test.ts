@@ -590,7 +590,7 @@ test("whoever is asked to sign in again is told what became of their account and
     const all = labels();
     assert.deepEqual(all, ["Remove everything from this computer", "Close", "Sign in"]);
     button(all[0] as string).click();
-    assert.match(form().textContent, /^Remove everything from this computer\?This app removes its CYFRs and its key\. Nothing in the CYFRs changes\./);
+    assert.match(form().textContent, nth === 0 ? /^Remove everything from this computer\?This app removes its key and its CYFRs\. Nothing in the CYFRs changes\./ : /its key and its CYFRs, those of other accounts too\. Nothing/);
     button("Keep").click();
     await settle();
     assert.deepEqual([labels(), answered.length, form().textContent.startsWith(reads)], [all, 0, true]);
@@ -608,6 +608,21 @@ test("whoever is asked to sign in again is told what became of their account and
     await settle();
     assert.deepEqual(answered.map((it) => it.submit), [taken.get("remove")]);
   }
+});
+
+test("where this computer's key does not open, everything can be removed there, with the CYFRs of other accounts", async () => {
+  const { shows, button, form, answered, labels, wait } = surfaced();
+  const { page, taken } = vectors.pages.find(({ page }: Json) => page.why === "key_unopened");
+  const token = shows({ t: "page", page }, null);
+  const all = "Remove everything from this computer";
+  assert.deepEqual(labels(), [all, "Close", "Try again"]);
+  button(all).click();
+  assert.match(form().textContent, /its key and its CYFRs, those of other accounts too\./);
+  wait(GUARD_MS);
+  button("Remove").click();
+  await settle();
+  const { submit } = taken.find(({ submit }: Json) => "remove" in submit.act);
+  assert.deepEqual(answered, [{ t: "submit", submit, token }]);
 });
 
 test("a CYFR that waits for a computer's new key says so, and one that is silent by its link says what that can be and who can help", () => {

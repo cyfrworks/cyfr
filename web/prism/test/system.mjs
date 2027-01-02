@@ -726,10 +726,10 @@ async function run(keep, pictures) {
     const token = `sign-in-${nth}`;
     await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
-    await picture(`sign-in-${signIn.step}${signIn.touch ? `-${signIn.touch}` : ""}${signIn.passkey ? "-here" : ""}${signIn.instead ? "-instead" : ""}${signIn.offered ? "-offered" : ""}${signIn.left ? `-${signIn.left}` : ""}${signIn.taken ? `-${signIn.taken.how}` : ""}`);
+    await picture(`sign-in-${signIn.step}${signIn.touch ? `-${signIn.touch}` : ""}${signIn.passkey ? "-here" : ""}${signIn.instead ? "-instead" : ""}${signIn.offered ? "-offered" : ""}${signIn.left ? `-${signIn.left}` : ""}${signIn.taken ? `-${signIn.taken.how}` : ""}${signIn.why ? `-${signIn.why}` : ""}`);
     if (signIn.step === "passkey") await saidAbove(token);
-    // Whoever's account lists this computer no more has everything removed there, and may think better of it.
-    if (signIn.taken) {
+    // Whoever did not sign out themselves has everything removed there, and may think better of it.
+    if (signIn.taken || signIn.why === "key_unopened") {
       await press("Remove everything from this computer");
       await ready();
       await press("Keep");

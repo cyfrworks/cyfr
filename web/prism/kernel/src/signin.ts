@@ -34,7 +34,6 @@ const FAILED: Record<Failure, string> = {
   held_up: "Your account didn’t add this computer in time. You did your part. Try again in a while.",
   not_trusted: "Your account’s record couldn’t be verified, so nobody was signed in.",
   account_newer: "Update this app to use this account here.",
-  unreachable: "Your account’s record couldn’t be read. This app keeps trying.",
   no_key: "This computer has no keyring for this app to keep your key in, so nobody can sign in here. Use CYFR in your browser.",
   key_locked: "Your computer’s keyring is locked. Unlock it, then try again.",
   lock_unwatched: "This app can’t tell when this computer is locked, so it signs nothing here. Use CYFR in your browser.",
@@ -88,8 +87,8 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
   // Whoever leaves a sign-in that is under way calls it off.
   if (page.step === "passkey" || page.step === "waiting" || page.step === "signing_in") mine.no = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } } };
   const again = () => signIn(by, mine, form, page);
-  /** What has everything of theirs removed here, for whoever's account lists this computer no more. */
-  const removes = () => guard.button("Remove everything from this computer", () => aside(mine, form, again, "Remove everything from this computer?", "This app removes its CYFRs and its key. Nothing in the CYFRs changes.", [], () => ({ page: "sign_in", act: { remove: {} } }), "Remove", "Keep"));
+  /** What has everything that is kept here removed, for whoever did not sign out and was not asked then: with the CYFRs of other accounts, where there are `others`. */
+  const removes = (others: true | undefined) => guard.button("Remove everything from this computer", () => aside(mine, form, again, "Remove everything from this computer?", `This app removes its key and its CYFRs${others ? ", those of other accounts too" : ""}. Nothing in the CYFRs changes.`, [], () => ({ page: "sign_in", act: { remove: {} } }), "Remove", "Keep"));
   /** The other way, where the system asks for the passkey itself. */
   const browser = () => goes(mine, form, "Use your browser instead", { page: "sign_in", act: { browse: {} } });
   switch (page.step) {
@@ -100,10 +99,10 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
         ? ["Sign in again", `${TAKEN[page.taken.how]} ${when(page.taken.at)}. Sign in again on this computer.`, [NOT_YOU[page.taken.how](page.accounts)]] as const
         : ["Sign in to CYFR", begins, page.offered ? [newcomer] : [newcomer, LINK_LATER]] as const;
       const says = [...(page.left ? [LEFT[page.left]] : []), ...tells, ...(page.offered ? [LINK_KEPT] : [])].map((says) => el("p", {}, says));
-      return void form.ask(title, sentence, [...says, ...(page.passkey ? [browser()] : []), ...(page.taken ? [removes()] : [])], () => act({ start: {} }), { sends: "Sign in", closes: "Close", onward: true });
+      return void form.ask(title, sentence, [...says, ...(page.passkey ? [browser()] : []), ...(page.taken ? [removes(page.others)] : [])], () => act({ start: {} }), { sends: "Sign in", closes: "Close", onward: true });
     }
     case "failed":
-      return void form.ask("You aren’t signed in", FAILED[page.why], page.passkey ? [browser()] : [], () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
+      return void form.ask("You aren’t signed in", FAILED[page.why], [...(page.passkey ? [browser()] : []), ...(page.why === "key_unopened" ? [removes(page.others)] : [])], () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
     case "passkey":
       return void form.ask(...TOUCHES[page.touch](page.accounts), [browser()], undefined, { closes: "Cancel", under: true });
     case "waiting":
