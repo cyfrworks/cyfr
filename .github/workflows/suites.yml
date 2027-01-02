@@ -874,6 +874,8 @@ jobs:
           bash tests/image-test.sh
           bash tests/apt-key-test.sh
           bash tests/containerd-image-store-test.sh
+          # It mounts a folder, to see that none is emptied.
+          sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
           bash tests/janitor-test.sh
 
   codex:

@@ -365,11 +365,12 @@ begin 'nothing goes of an old entry that a folder is mounted in, neither of that
 # entry, for this user to write in; a namespace nested in it runs the
 # janitor as this user again, without the namespace's root. Where unshare is
 # refused (Ubuntu's AppArmor restricts unprivileged user namespaces) the case
-# is skipped and says so.
+# is skipped and says so, but in CI, whose machine is told to allow it.
 if ! unshare -U -r -m true 2>/dev/null; then
+  [ -z "${CI:-}" ] || fail 'unshare refuses an unprivileged user and mount namespace here'
   echo "    skipped: unshare refuses an unprivileged user and mount namespace here"
 else
-  mounted="$S/tmp/TestMounted1234"
+  mounted="$S/tmp/TestMounted3274239642"
   mkdir -p "$mounted/m"; echo beside >"$mounted/beside"; age 8 "$mounted/beside" "$mounted/m" "$mounted"
   status=0
   # shellcheck disable=SC2016
