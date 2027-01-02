@@ -27,8 +27,8 @@ const DESCRIBE: &str = "model:chat/chat@1.0.0#describe";
 const MODELS: &str = "model:chat/chat@1.0.0#models";
 
 /// A shipped build's version folder.
-const OPENAI: &str = "seed/entries/local/r/openai/2.1.0";
-const OPENROUTER: &str = "seed/entries/local/r/openrouter/2.1.0";
+const OPENAI: &str = "seed/entries/local/r/openai/2.1.1";
+const OPENROUTER: &str = "seed/entries/local/r/openrouter/2.1.1";
 
 /// The model the stand-in listing names first, with its limits.
 const LISTED: &str = "gpt-5.2";
