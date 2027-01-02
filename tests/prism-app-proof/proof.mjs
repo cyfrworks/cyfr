@@ -208,6 +208,9 @@ async function slice() {
   await app.isShownAround();
   said("whoever is new at a home is shown around, one thing after another with a ring round it, as far as the name that leads to their other homes, and leaves it");
 
+  await app.looksAtSettings();
+  await app.asksToStore("A try", KEY);
+  await desk.newsOver();
   if (!desk.isThere) {
     await app.begins(THREAD);
     await sendsPicture(desk, said);
