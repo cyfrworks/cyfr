@@ -345,7 +345,9 @@ func looks(file *os.File, beside []string, asks func(*sql.DB) error) error {
 type Owners struct {
 	// Ours are this node's own, which nothing but a step of this node makes another's.
 	Ours []string
-	// Theirs are another node's: here by its word, or with this node standing by.
+	// Theirs are another node's, whether or not anything of them is here: this node stands by
+	// for it or awaits it, its programs are here by that node's word, or it went from here and
+	// has not come back.
 	Theirs []string
 	// Open are those with a row here that may be another node's by now, each with why.
 	Open map[string]string
@@ -389,7 +391,12 @@ func OwnersIn(path, node string) (is Owners, err error) {
 			return ErrBefore
 		}
 		rows, err := db.Query("SELECT id, state, "+theirs+`, EXISTS (SELECT 1 FROM standbys WHERE home_id = homes.id AND standbys.state NOT IN ('taken', 'cleared')) FROM homes
-			UNION ALL SELECT home_id, '', 1, 0 FROM credentials WHERE node_id = ? AND home_id NOT IN (SELECT id FROM homes)`, node)
+			UNION SELECT home_id, '', 1, 0 FROM credentials WHERE node_id = ?1 AND home_id NOT IN (SELECT id FROM homes)
+			UNION SELECT home_id, '', 1, 0 FROM (SELECT home_id, had, max(started_at) FROM (
+				SELECT home_id, from_node AS had, started_at FROM transfers WHERE state = 'done'
+				UNION ALL SELECT home_id, primary_node, started_at FROM standbys WHERE state = 'taken') GROUP BY home_id)
+				WHERE had = ?1 AND home_id NOT IN (SELECT id FROM homes)
+			ORDER BY 1`, node)
 		if err != nil {
 			return err
 		}

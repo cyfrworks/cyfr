@@ -783,6 +783,15 @@ func TestWhoseAHomeIsByTheFile(t *testing.T) {
 		fmt.Sprintf(stands, 11, home(11).ID, there, here, "taking", "1"),
 		// By the word of another node here, by this one's there, and of one that is this node's own by now.
 		fmt.Sprintf(placed, home(20).ID, here, there), fmt.Sprintf(placed, home(21).ID, there, here), fmt.Sprintf(placed, home(1).ID, here, there))
+	// Homes that have no row: one went from here, one did and came back, one went and came and went,
+	// one was taken over, and one did not go.
+	moves := "INSERT INTO transfers (id, home_id, host, from_node, to_node, state, started_at) VALUES ('%s', '%s', 'a.example', '%s', '%s', '%s', %d)"
+	does(t, db,
+		fmt.Sprintf(moves, "30", home(30).ID, here, there, "done", 1),
+		fmt.Sprintf(moves, "31a", home(31).ID, here, there, "done", 1), fmt.Sprintf(moves, "31b", home(31).ID, there, here, "done", 2),
+		fmt.Sprintf(moves, "32a", home(32).ID, here, there, "done", 1), fmt.Sprintf(moves, "32b", home(32).ID, there, here, "done", 2), fmt.Sprintf(moves, "32c", home(32).ID, here, there, "done", 3),
+		fmt.Sprintf(stands, 33, home(33).ID, here, there, "taken", ""),
+		fmt.Sprintf(moves, "34", home(34).ID, here, there, "abandoned", 1))
 	must(t, db.Close())
 
 	before := folder(t, path)
@@ -791,7 +800,7 @@ func TestWhoseAHomeIsByTheFile(t *testing.T) {
 	if want := []string{home(1).ID, home(2).ID, home(3).ID, home(4).ID}; !slices.Equal(is.Ours, want) {
 		t.Errorf("this node's own are %q, and not %q", is.Ours, want)
 	}
-	if want := []string{home(8).ID, home(9).ID, home(20).ID}; !slices.Equal(is.Theirs, want) {
+	if want := []string{home(8).ID, home(9).ID, home(20).ID, home(30).ID, home(32).ID, home(33).ID}; !slices.Equal(is.Theirs, want) {
 		t.Errorf("another node's are %q, and not %q", is.Theirs, want)
 	}
 	if want := []string{home(5).ID, home(6).ID, home(7).ID, home(10).ID, home(11).ID}; !slices.Equal(slices.Sorted(maps.Keys(is.Open)), want) {
