@@ -79,7 +79,7 @@ impl Devices {
                 removed,
             },
         };
-        self.core.questions.asks(request.clone(), now);
+        self.core.questions.asks(request.clone(), false, now);
         Ok(request)
     }
 

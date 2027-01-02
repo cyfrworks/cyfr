@@ -250,6 +250,7 @@ mod tests {
             device: None,
             opened_at: 1,
             expires_at: 10,
+            at_latest: None,
             ended: false,
         };
         held(

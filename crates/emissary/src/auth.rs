@@ -11,6 +11,8 @@
 //! unlocks it at the home and hands the browser one ticket to redeem.
 //! Sanctum decides each admission, and a cookie no script reads holds the session.
 
+use std::time::Duration;
+
 use hyper::header::{CACHE_CONTROL, SET_COOKIE};
 use hyper::{Request, StatusCode};
 use prima::device::unlock::COMPLETE_FORM;
@@ -49,11 +51,14 @@ const NO_QUESTION: Refusal = surface(
     "This request doesn't ask which CYFR this is.",
 );
 
-/// What a door is asked: for what to sign, or with what was signed and what
-/// its account brings beside it.
+/// What a door is asked: for what to sign, and whether the computer is the asker's,
+/// or with what was signed and what its account brings beside it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Asked {
+    /// Said as what to sign is asked for: the computer isn't whoever's who asks.
+    #[serde(default, deserialize_with = "prima::op::present")]
+    borrowed: Option<bool>,
     #[serde(default, deserialize_with = "prima::op::present")]
     signed: Option<String>,
     /// The home's setup token.
@@ -74,9 +79,13 @@ fn people(home: &Home, arrived: Arrived) -> People {
     home.sanctum.people().at(arrived.client)
 }
 
-/// The answer that has the page at `origin` keep the session it was given.
-fn opened(session: &NewSession, origin: &str) -> Result<Answer, GateRejection> {
-    let cookie = site::keeps(&session.token, origin).ok_or(ANOTHER_ORIGIN)?;
+/// The answer that has the browser at `origin` keep the session it was given: for what is
+/// left of that, or until it is closed for one that is passing.
+fn opened(home: &Home, session: &NewSession, origin: &str) -> Result<Answer, GateRejection> {
+    let now = home.sanctum.store().now().0;
+    let left = session.expires_at.0.saturating_sub(now);
+    let lasts = (!session.is_passing).then(|| Duration::from_millis(left));
+    let cookie = site::keeps(&session.token, lasts, origin).ok_or(ANOTHER_ORIGIN)?;
     let mut answer = said(&Nothing {});
     answer.headers_mut().insert(SET_COOKIE, cookie);
     Ok(answer)
@@ -111,6 +120,7 @@ pub(crate) async fn door(
 ) -> Result<Answer, GateRejection> {
     let body = body(request, MAX_DOOR_BYTES).await?;
     let Asked {
+        borrowed,
         signed,
         token,
         code,
@@ -121,9 +131,14 @@ pub(crate) async fn door(
         if token.is_some() || code.is_some() {
             return Err(NOT_JSON.into());
         }
+        let people = people.borrowing(borrowed.unwrap_or_default());
         let request = people.challenge(&origin).await?.request;
         return Ok(said(&ToSign { request }));
     };
+    // The home knows that of what it asked.
+    if borrowed.is_some() {
+        return Err(NOT_JSON.into());
+    }
     let answer = SignInAnswer {
         signed,
         origin: origin.clone(),
@@ -140,7 +155,7 @@ pub(crate) async fn door(
         }
         _ => return Err(NOT_JSON.into()),
     };
-    opened(&session, &origin)
+    opened(home, &session, &origin)
 }
 
 /// The ticket a form holds: the one field of that name, as it was typed.
@@ -178,7 +193,7 @@ pub(crate) async fn unlock(
     let ticket = ticket_of(&form).ok_or(NOT_A_FORM)?;
     let devices = home.sanctum.devices().at(arrived.client);
     let session = devices.redeem(&ticket, &origin, arrived.ingress).await?;
-    opened(&session, &origin)
+    opened(home, &session, &origin)
 }
 
 /// What a person came back from their provider's page with, as the home's

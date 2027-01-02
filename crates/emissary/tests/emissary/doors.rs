@@ -15,7 +15,7 @@ use prima::{AdmissionEntry, Ingress, OriginRule};
 use sanctum::testing::{Account, alice, carol};
 use serde_json::{Value, json};
 
-use crate::support::{Ask, House, Kernel, LINK_SECRET, ORIGIN, Reply, THREAD};
+use crate::support::{Ask, House, KEPT_FOR, Kernel, LINK_SECRET, ORIGIN, Reply, THREAD};
 
 const ELSEWHERE: &str = "http://evil.example";
 
@@ -41,8 +41,12 @@ impl House {
         }
         assert_eq!(answer.json(), json!({}));
         let cookie = answer.header("set-cookie").unwrap();
-        assert!(cookie.ends_with("; HttpOnly; SameSite=Strict; Path=/"));
-        Ok(cookie.split(';').next().unwrap().to_owned())
+        let (cookie, more) = cookie.split_once(';').unwrap();
+        assert_eq!(
+            more,
+            format!(" HttpOnly; SameSite=Strict; Path=/{KEPT_FOR}")
+        );
+        Ok(cookie.to_owned())
     }
 
     /// Whether `cookie` is somebody's here.
@@ -176,7 +180,7 @@ async fn whoever_signs_out_keeps_the_sessions_cookie_no_more() {
     let signed = alice().passkey_signs(&asked);
     let opened = hosted(Ask::post("/auth/sign-in", &json!({ "signed": signed }))).await;
     let kept = opened.header("set-cookie").unwrap().to_owned();
-    assert!(kept.starts_with("__Host-cyfr_session=") && kept.ends_with("; Secure"));
+    assert!(kept.starts_with("__Host-cyfr_session=") && kept.contains("; Secure; "));
     let cookie = kept.split(';').next().unwrap();
     let token = prima::Secret::new(cookie.split_once('=').unwrap().1.to_owned());
     let people = house.sanctum.people();

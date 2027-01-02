@@ -289,6 +289,10 @@ impl Socket {
                 Err(why) => return ended(why),
             };
             self.unanswered.store(0, Ordering::Relaxed);
+            // What could not be written is tried again by its next word.
+            if let Some(session) = caller.session() {
+                let _ = self.home.sanctum.people().is_open(session).await;
+            }
             let heard = match said {
                 Incoming::Text(text) => self.heard(&caller, &text).await,
                 Incoming::Ping(ping) => {
