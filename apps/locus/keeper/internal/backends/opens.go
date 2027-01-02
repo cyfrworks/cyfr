@@ -372,7 +372,7 @@ func (t *table) goOnLocked(s *session, fx *later) bool {
 // close made it over, and nothing held. A place made that no spawn took is
 // dropped first: until the keeper's drop is done the session holds it,
 // its key and its lifetime, and every waiter (a close, even one that comes
-// meanwhile, a held open, a removal, a home's change) waits.
+// meanwhile, a held open, a removal, a home's retirement) waits.
 func (t *table) refuseLocked(s *session, code string, held *protocol.Held, fx *later) {
 	s.refusal, s.held = code, held
 	close(s.started)
