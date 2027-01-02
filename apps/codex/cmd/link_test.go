@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -48,18 +47,7 @@ func serverLink(t *testing.T) link.Link {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return linkOf(t, minted)
-}
-
-// shutLink is a link that nobody ever gets in by (link.IsShut).
-func shutLink(t *testing.T) link.Link {
-	return linkOf(t, "privkey:e83b208c1facde41ee059849857febbf3440473641017dc8cb52480a25d29d59,psk:"+strings.Repeat("7", 64))
-}
-
-// linkOf is the link of a server whose tunnel key is keyText's.
-func linkOf(t *testing.T, keyText string) link.Link {
-	t.Helper()
-	private, psk, err := link.ParseKey(keyText)
+	private, psk, err := link.ParseKey(minted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -606,42 +594,6 @@ func TestAccessLinkShow(t *testing.T) {
 	}
 	if holder := s.engine.held(); holder != "" {
 		t.Errorf("the lock is still held, by %s", holder)
-	}
-}
-
-// A link that nobody ever gets in by is handed out nowhere: each place that would
-// print it says so, and what gives the CYFR another.
-func TestALinkNobodyGetsInByIsNotHandedOut(t *testing.T) {
-	const says = "CYFR's private link does not work and never will: nobody can connect by the key it has. Run `cyfr access link rotate` for a new link"
-	dead := shutLink(t)
-	for name, c := range map[string]struct {
-		answers string
-		run     func(out io.Writer) error
-		fails   bool
-	}{
-		"show": {linkText(dead), func(out io.Writer) error { return runLink(context.Background(), "show", false, "", out) }, true},
-		"expect": {expectMarker + `{"whose":"Alice","link":"` + dead.String() + `","page":"https://cyfr.run/open#1","until":"2100-01-01T00:00:00Z"}` + "\n",
-			func(out io.Writer) error { return runLinkExpect(context.Background(), "", out) }, true},
-		"up": {linkText(dead), func(out io.Writer) error { return runUp(context.Background(), out, false) }, false},
-		"a setup link": {linkText(dead), func(out io.Writer) error {
-			l, err := link.Link{}, errShut
-			fmt.Fprint(out, setupInApp(l, err, firstPerson).says)
-			return nil
-		}, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := linkScenario(t, "")
-			s.answer("rpc.out", c.answers)
-			var out bytes.Buffer
-			err := c.run(&out)
-			said := out.String()
-			if err != nil {
-				said += err.Error()
-			}
-			if (err != nil) != c.fails || !strings.Contains(said, says) || strings.Contains(said, "cyfr://") || strings.Contains(said, "not ready yet") {
-				t.Errorf("it answered %v:\n%s", err, said)
-			}
-		})
 	}
 }
 

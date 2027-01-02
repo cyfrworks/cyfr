@@ -19,11 +19,7 @@ import (
 // the row says so, and its error does not quote the text.
 func TestLinkVectors(t *testing.T) {
 	v := readVectors(t)
-	shut := 0
 	for _, row := range v.Links {
-		if row.Shut {
-			shut++
-		}
 		l, err := ParseLink(row.Text)
 		if err != nil {
 			t.Errorf("%s: refused: %v", row.Why, err)
@@ -32,9 +28,6 @@ func TestLinkVectors(t *testing.T) {
 		if l.Port != row.Port || string(l.Tailcat) != row.Tailcat || string(l.Role) != row.Role || l.Secret != row.Secret ||
 			l.Home.String() != row.HomeKey || l.Home.Address(l.Port) != row.Home {
 			t.Errorf("%s: read as %+v", row.Why, l)
-		}
-		if l.IsShut() != row.Shut {
-			t.Errorf("%s: nobody gets in by it: %v", row.Why, !row.Shut)
 		}
 		ci, err := tailcat.ParseAddr(l.Tailcat)
 		if err != nil {
@@ -46,9 +39,6 @@ func TestLinkVectors(t *testing.T) {
 		if got := l.String(); got != row.Text {
 			t.Errorf("%s: written back as %s", row.Why, got)
 		}
-	}
-	if shut == 0 {
-		t.Error("no link is one that nobody gets in by")
 	}
 	for _, row := range v.LinkRefusals {
 		_, err := ParseLink(row.Text)

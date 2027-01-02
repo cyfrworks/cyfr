@@ -5,7 +5,6 @@ package cmd
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -60,9 +59,6 @@ func setupWays(head access.Head, app appWay, browser string) string {
 // ends by itself, and is said to be a key. It ends on what that link goes
 // through (relaySaid).
 func setupInApp(l link.Link, err error, to string) appWay {
-	if errors.Is(err, errShut) {
-		return appWay{says: fmt.Sprintf("%v, then `cyfr setup-link` for a setup link for the CYFR app.\n", err) + relaySaid()}
-	}
 	if err != nil {
 		return appWay{says: fmt.Sprintf("CYFR's private link is not ready yet (%v), so there is no setup link for the CYFR app. Once `cyfr access link show` prints the link, `cyfr setup-link` makes one.\n", err) + relaySaid()}
 	}

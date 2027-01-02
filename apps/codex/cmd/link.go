@@ -281,9 +281,6 @@ func runLinkShow(ctx context.Context, out io.Writer) error {
 		return errors.New("CYFR's private link is off. `cyfr access link on` turns it on.")
 	}
 	l, err := readyLink(ctx, e, head, 0, io.Discard)
-	if errors.Is(err, errShut) {
-		return err
-	}
 	if err != nil {
 		return fmt.Errorf("CYFR's private link is not ready yet (%v). Run `cyfr access link show` again in a minute. `cyfr up` starts CYFR if it is stopped, and `cyfr access link off` turns the link off.", err)
 	}
@@ -360,11 +357,7 @@ func runLinkExpect(ctx context.Context, named string, out io.Writer) error {
 	if named != "" {
 		again = append(again, named)
 	}
-	l, err := link.ParseLink(is.Link)
-	if err == nil && l.IsShut() {
-		return errShut
-	}
-	if err != nil || is.Page == "" {
+	if _, err := link.ParseLink(is.Link); err != nil || is.Page == "" {
 		return fmt.Errorf("CYFR's private link is not ready yet. Run `%s` again in a minute. %s.", commandSaid(again), can)
 	}
 	if !time.Now().Before(until) {
@@ -833,11 +826,8 @@ type lasting struct{ error }
 
 func (l lasting) Unwrap() error { return l.error }
 
-// errShut is a private link that nobody ever gets in by (link.IsShut).
-var errShut error = lasting{errors.New("CYFR's private link does not work and never will: nobody can connect by the key it has. Run `cyfr access link rotate` for a new link")}
-
 // readyLink is the link the endpoint of the CYFR at head holds
-// (endpointLink), errShut for one that nobody gets in by, read under e's lock, so from the stack the command
+// (endpointLink), read under e's lock, so from the stack the command
 // started. It looks again every linkPoll until wait has passed or ctx
 // ends, once with no wait, and its error says why there is no link yet, the
 // link service's own last words among it (linkSays).
@@ -850,9 +840,6 @@ func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.D
 	said := ""
 	for {
 		l, err := endpointLink(ctx, e, head)
-		if err == nil && l.IsShut() {
-			err = errShut
-		}
 		if err == nil {
 			if said != "" && drawsAtTerminal() {
 				fmt.Fprint(out, erased(out, said))
@@ -984,13 +971,8 @@ func composeRead(ctx context.Context, e stackEngine, head access.Head, args ...s
 // says no browser opens it and what gives an address one does, at a terminal
 // its QR code (drawsAtTerminal), which no one scans from anywhere else, then the
 // link on a line of its own. With err it says the link is not ready yet, why,
-// that it connects by itself, where it is printed later and what turns it off, or
-// that it never will be (errShut).
+// that it connects by itself, where it is printed later and what turns it off.
 func sayLink(out io.Writer, l link.Link, err error) {
-	if errors.Is(err, errShut) {
-		fmt.Fprintf(out, "%v.\n", err)
-		return
-	}
 	if err != nil {
 		fmt.Fprintf(out, "CYFR's private link is not ready yet (%v). It keeps trying by itself. `cyfr access link show` prints it once it is ready, and `cyfr access link off` turns it off.\n", err)
 		return
