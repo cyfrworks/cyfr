@@ -5,7 +5,7 @@
 
 import { words } from "../catalog.ts";
 import { button, el, focuses, sure } from "../dom.ts";
-import { crewed, face, wears } from "../faces.ts";
+import { crewed, dressed, face, wears } from "../faces.ts";
 import { aquaFace } from "../../../shared/src/aqua.ts";
 import type { Aqua, Brain, Member, Whole } from "../gen/crew.ts";
 import type { Program } from "../gen/program.ts";
@@ -491,6 +491,12 @@ async function freeName({ kernel }: Pick<Ground, "kernel">, title: string, taken
  * one is added, called `called`, who has the role by themselves where they are the first. Resolves to whether it is so.
  */
 export async function uses({ kernel }: Pick<Ground, "kernel">, brain: Brain, called: string): Promise<boolean> {
+  const is = await gives(kernel, brain, called);
+  // Every page says who answers by what the crew is now: a thread that stands open names them at once.
+  if (is) await dressed(kernel).catch(() => undefined);
+  return is;
+}
+async function gives(kernel: Ground["kernel"], brain: Brain, called: string): Promise<boolean> {
   const { aqua, ...first } = (await kernel.call("crew.list", {})).crew;
   // Whoever uses it may stand on any page of the crew.
   const members = [...first.members];

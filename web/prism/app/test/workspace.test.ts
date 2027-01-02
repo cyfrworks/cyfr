@@ -781,6 +781,8 @@ test("whoever was given a key that goes to a service has their Aqua use it in on
   assert.deepEqual(at.asked("crew.set"), [{ name: "openai", title: "OpenAI", seen: 0, text: "", brain: OPENAI }]);
   // They are the first of the crew, and so its Aqua: nothing more is asked for that.
   assert.deepEqual([at.asked("crew.make_aqua"), says(), acts()], [[], "Your Aqua is ready. Write below.", ["Open Your Aqua"]]);
+  // The line they write into names who answers from that press on, with no page opened or loaded anew.
+  assert.equal(at.body.classed("composer")[0]?.tagged("textarea")[0]?.getAttribute("placeholder"), "Say something to OpenAI");
   // A key that goes to no service is none that one press uses: they are told where one for a model is set up, and whoever shares one is asked for none.
   const elsewhere = await first(["models.studio.test"]);
   assert.deepEqual([elsewhere.says(), elsewhere.acts()], ["@bob shares a key with you. If it’s for a model, set it up under Your Aqua.", ["Set up your Aqua"]]);
