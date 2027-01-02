@@ -15,15 +15,18 @@ use std::fmt;
 use super::grammar::Address;
 use super::registry::Refused;
 use super::{Entry, Identifier};
+use crate::digest::Digest;
+use crate::jcs;
 use crate::json::{self, Value};
 
 /// The most bytes one page of a log spans, and an answer of one name.
 pub const MAX_PAGE_BYTES: usize = 256 * 1024;
 pub const MAX_NAME_BYTES: usize = 4 * 1024;
 
-/// The most pages a log is read by, and the most entries it has.
-pub const MAX_PAGES: usize = 64;
-pub const MAX_ENTRIES: usize = 4_096;
+/// What one account's log comes to at most, by the directory's own `limits`:
+/// the pages it is read by, and its entries.
+const MAX_PAGES: usize = 64;
+const MAX_ENTRIES: u64 = 2_000;
 
 /// The longest a name is.
 const MAX_LETTERS: usize = 39;
@@ -50,38 +53,82 @@ pub fn append_path(account: &str) -> String {
     format!("/directory/v1/{account}/append")
 }
 
-/// One page of an account's log.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Page {
-    pub entries: Vec<Value>,
-    /// Where the next page begins. None for the last.
-    pub next: Option<u64>,
+/// An account's log on its way from the directory, page after page. Whoever
+/// reads one asks for the page that begins with the entry `from`, and has
+/// `take` read what came.
+#[derive(Debug)]
+pub struct Pages<'a> {
+    account: &'a str,
+    from: u64,
+    taken: usize,
+    entries: Vec<Value>,
 }
 
-impl Page {
-    /// The page `bytes` are, of `account`'s log from its entry `from`. One
-    /// that is not the last names its own last entry.
-    pub fn read(bytes: &[u8], account: &str, from: u64) -> Option<Self> {
-        let value = json::read(bytes).ok()?;
-        let named = value.get("identifier")?.as_text()? == account;
-        let begins = value.get("from")?.as_integer()? == from;
-        let entries = value.get("entries")?.as_list()?.to_vec();
-        let last = value.get("next")?;
-        let next = if *last == Value::Null {
-            None
-        } else {
-            Some(last.as_integer().filter(|last| *last >= from)? + 1)
-        };
-        (named && begins).then_some(Self { entries, next })
+/// How far a log is read.
+#[derive(Debug)]
+pub enum Came<'a> {
+    /// There is another page.
+    Part(Pages<'a>),
+    /// Every entry, from the one that was asked for first.
+    Whole(Vec<Value>),
+}
+
+impl<'a> Pages<'a> {
+    /// `account`'s log from its entry `from`.
+    pub const fn new(account: &'a str, from: u64) -> Self {
+        Self {
+            account,
+            from,
+            taken: 0,
+            entries: Vec::new(),
+        }
+    }
+
+    /// The entry that the next page begins with.
+    pub const fn from(&self) -> u64 {
+        self.from
+    }
+
+    /// What `bytes`, the next page, make of it. None where they are no page of
+    /// this log from there, or the log goes on for longer than one does. A page
+    /// that is not the last has entries and names its own last one. The last one
+    /// has the log's head, by its length and by the hash of its last entry: a log
+    /// that was cut says otherwise.
+    pub fn take(mut self, bytes: &[u8]) -> Option<Came<'a>> {
+        let page = json::read(bytes).ok()?;
+        let is_asked = page.get("identifier")?.as_text()? == self.account
+            && page.get("from")?.as_integer()? == self.from;
+        let entries = page.get("entries")?.as_list()?;
+        let end = self.from + u64::try_from(entries.len()).ok()?;
+        if !is_asked || end > MAX_ENTRIES {
+            return None;
+        }
+        self.entries.extend_from_slice(entries);
+        self.taken += 1;
+        let last = page.get("next")?;
+        if *last == Value::Null {
+            let is_whole = page.get("length")?.as_integer()? == end
+                && self.entries.last().is_none_or(|last| {
+                    let hash = jcs::canonical(last).map(|it| Digest::of(it.as_bytes()).to_string());
+                    hash.is_ok_and(|hash| page.get("head").and_then(Value::as_text) == Some(&hash))
+                });
+            return is_whole.then_some(Came::Whole(self.entries));
+        }
+        let goes_on = end > self.from && last.as_integer()? == end - 1 && self.taken < MAX_PAGES;
+        self.from = end;
+        goes_on.then_some(Came::Part(self))
     }
 }
 
 /// Whether `said`, an answer that a page is gone, is the directory's own that
 /// the account is closed. What is before it may say as much of any page.
 pub fn is_closed(said: &[u8]) -> bool {
-    let said = json::read(said).ok();
-    let error = said.as_ref().and_then(|said| said.get("error"));
-    error.and_then(Value::as_text) == Some("gone")
+    Unwritten::read(410, said) == Some(Unwritten::Gone)
+}
+
+/// The same of an answer that a page is not found: that it has no such account.
+pub fn is_unknown(said: &[u8]) -> bool {
+    Unwritten::read(404, said) == Some(Unwritten::NotFound)
 }
 
 /// Where a registry has the name that `account` holds, at its host.
@@ -191,7 +238,10 @@ pub enum Unwritten {
     /// It is none that may come next.
     Unverified,
     WrongDirectory,
-    /// Nothing more goes into the log, or into the directory.
+    /// The log takes nothing more that this key signs. A recovery key's goes in
+    /// where a passkey's no longer does.
+    LogFull,
+    /// Nothing more goes into the directory.
     Full,
     TooOften,
 }
@@ -206,6 +256,7 @@ impl Unwritten {
             Self::Invalid => "invalid",
             Self::Unverified => "unverified",
             Self::WrongDirectory => "wrong_directory",
+            Self::LogFull => "log_full",
             Self::Full => "full",
             Self::TooOften => "rate_limited",
         }
@@ -232,6 +283,7 @@ impl Unwritten {
             "invalid" => Self::Invalid,
             "unverified" => Self::Unverified,
             "wrong_directory" => Self::WrongDirectory,
+            "log_full" => Self::LogFull,
             "rate_limited" => Self::TooOften,
             // An account has so many changes in a day.
             "capacity" if said("exhausted") == Some("writes") => Self::TooOften,
@@ -254,28 +306,81 @@ mod tests {
         assert_eq!(page_path("per_1", 0), "/directory/v1/per_1?after=-1");
         assert_eq!(page_path("per_1", 1), "/directory/v1/per_1?after=0");
         assert_eq!(page_path("per_1", 64), "/directory/v1/per_1?after=63");
-        let page = |from: u64, next: serde_json::Value| {
-            let entries = json!([{"seq": from}, {"seq": from + 1}]);
-            json!({"identifier": ALICE, "from": from, "entries": entries, "next": next})
+        let page = |from: u64, entries: u64, next: serde_json::Value| {
+            let entries: Vec<_> = (from..from + entries)
+                .map(|seq| json!({"seq": seq}))
+                .collect();
+            let head = entries.last().map(|last| {
+                let last = json::read(last.to_string().as_bytes()).unwrap();
+                Digest::of(jcs::canonical(&last).unwrap().as_bytes()).to_string()
+            });
+            json!({
+                "identifier": ALICE, "from": from, "next": next,
+                "length": from + entries.len() as u64, "head": head, "entries": entries,
+            })
         };
-        let read = |page: &serde_json::Value, from| {
-            let page = Page::read(page.to_string().as_bytes(), ALICE, from)?;
-            Some((page.entries.len(), page.next))
+        // How many entries came, and where the log goes on.
+        let take = |page: &serde_json::Value, from| {
+            let pages = Pages::new(ALICE, from);
+            Some(match pages.take(page.to_string().as_bytes())? {
+                Came::Whole(all) => (all.len(), None),
+                Came::Part(part) => (part.entries.len(), Some(part.from())),
+            })
         };
-        assert_eq!(read(&page(0, json!(null)), 0), Some((2, None)));
-        assert_eq!(read(&page(2, json!(3)), 2), Some((2, Some(4))));
-        // One from elsewhere, one that goes back, and one that says less.
-        assert_eq!(read(&page(1, json!(null)), 0), None);
-        assert_eq!(read(&page(2, json!(1)), 2), None);
-        let mut others = page(0, json!(null));
-        others["identifier"] = "per_1".into();
-        assert_eq!(read(&others, 0), None);
-        for member in ["identifier", "from", "entries", "next"] {
-            let mut less = page(0, json!(null));
-            less.as_object_mut().unwrap().remove(member);
-            assert_eq!(read(&less, 0), None, "{member}");
+        for from in [0, 7] {
+            assert_eq!(take(&page(from, 2, json!(null)), from), Some((2, None)));
+            assert_eq!(take(&page(from, 0, json!(null)), from), Some((0, None)));
+            let goes_on = Some((2, Some(from + 2)));
+            assert_eq!(take(&page(from, 2, json!(from + 1)), from), goes_on);
+            // One that ends before its last entry, or after it, or at none.
+            for wrong in [json!(from), json!(from + 2), json!("1"), json!(-1)] {
+                assert_eq!(take(&page(from, 2, wrong), from), None);
+            }
+            assert_eq!(take(&page(from, 0, json!(from)), from), None);
         }
-        assert_eq!(Page::read(b"<html>", ALICE, 0), None);
+        // One from elsewhere, and one that says less.
+        assert_eq!(take(&page(1, 2, json!(null)), 0), None);
+        let mut others = page(0, 2, json!(null));
+        others["identifier"] = "per_1".into();
+        assert_eq!(take(&others, 0), None);
+        for member in ["identifier", "from", "entries", "next", "head", "length"] {
+            let mut less = page(0, 2, json!(null));
+            less.as_object_mut().unwrap().remove(member);
+            assert_eq!(take(&less, 0), None, "{member}");
+        }
+        assert!(Pages::new(ALICE, 0).take(b"<html>").is_none());
+        // One that was cut: it has more entries, or its head is another.
+        for (member, other) in [
+            ("length", json!(1)),
+            ("length", json!(3)),
+            ("head", json!(format!("sha256:{}", "9".repeat(64)))),
+        ] {
+            let mut cut = page(0, 2, json!(null));
+            cut[member] = other;
+            assert_eq!(take(&cut, 0), None, "{member}");
+        }
+
+        // No further than a log goes, in entries and in pages.
+        let limits = vectors("directory_wire");
+        let limits = limits.section("limits");
+        assert_eq!(integer(&limits["pages"]), MAX_PAGES as u64);
+        assert_eq!(integer(&limits["entries"]), MAX_ENTRIES);
+        assert_eq!(
+            take(&page(MAX_ENTRIES - 1, 2, json!(null)), MAX_ENTRIES - 1),
+            None
+        );
+        let mut pages = Pages::new(ALICE, 0);
+        for from in 0..integer(&limits["pages"]) - 1 {
+            assert_eq!(pages.from(), from);
+            let Some(Came::Part(part)) =
+                pages.take(page(from, 1, json!(from)).to_string().as_bytes())
+            else {
+                panic!("page {from}")
+            };
+            pages = part;
+        }
+        let one_more = page(63, 1, json!(63)).to_string();
+        assert!(pages.take(one_more.as_bytes()).is_none());
     }
 
     #[test]
@@ -283,6 +388,10 @@ mod tests {
         assert!(is_closed(br#"{"error":"gone"}"#));
         for other in [&b"<html>"[..], b"", b"{}", br#"{"error":"not_found"}"#] {
             assert!(!is_closed(other));
+        }
+        assert!(is_unknown(br#"{"error":"not_found"}"#));
+        for other in [&b"<html>"[..], b"", b"{}", br#"{"error":"gone"}"#] {
+            assert!(!is_unknown(other));
         }
         let refuses = |code: &str, more: serde_json::Value| {
             let mut first = json!({"code": code});
@@ -415,7 +524,7 @@ mod tests {
         // No entry there is sent to an account that is not.
         let none = Unwritten::read(404, br#"{"error":"not_found"}"#);
         assert_eq!(none, Some(Unwritten::NotFound));
-        assert_eq!(came.len(), 8, "{came:?}");
+        assert_eq!(came.len(), 9, "{came:?}");
         let writes = br#"{"error":"capacity","exhausted":"writes"}"#;
         assert_eq!(Unwritten::read(503, writes), Some(Unwritten::TooOften));
     }

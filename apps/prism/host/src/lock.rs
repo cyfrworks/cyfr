@@ -296,7 +296,7 @@ mod tests {
             Some(PublicKey([7; 32]))
         }
 
-        fn create_pending(&self, _: &crate::signin::Attempt) -> Result<PublicKey, HolderError> {
+        fn create_pending(&self) -> Result<PublicKey, HolderError> {
             Ok(self.opens(20, &|seed| seed.key()))
         }
 

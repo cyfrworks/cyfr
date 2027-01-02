@@ -6,11 +6,10 @@
 //!
 //! `CYFR-` and 112 symbols in 14 groups of 8 spell 70 bytes in Crockford's
 //! base32: the hash the account's identifier is, the recovery secret, and a
-//! check of both. The secret is the seed of the account's recovery key, and
-//! nothing of it is left behind once a code is read or written
-//! (`secret::leaving_nothing`).
+//! check of both. The secret is the seed of the account's recovery key. What
+//! the stack held of it as a code was read or written is zeroed
+//! (`secret::leaving_nothing`), and what is handed back is the caller's.
 
-use crate::b64;
 use crate::digest::{Digest, encode_hex};
 use crate::identity::Identifier;
 use crate::secret::{Secret, eq_ct, from_wire, leaving_nothing};
@@ -142,8 +141,10 @@ pub fn compose(identifier: &Identifier, secret: &[u8; SECRET_BYTES]) -> Secret<S
 
 fn spells(identifier: &Identifier, secret: &[u8; SECRET_BYTES]) -> Secret<String> {
     let mut bytes = [0_u8; BYTES];
-    let hash = b64::decode_url(&identifier.user_id()).unwrap_or_default();
-    for (byte, given) in bytes.iter_mut().zip(hash.iter().chain(secret)) {
+    for (byte, given) in bytes
+        .iter_mut()
+        .zip(identifier.bytes().iter().chain(secret))
+    {
         *byte = *given;
     }
     let checked = check(&bytes[..HASH_BYTES + SECRET_BYTES]);
@@ -167,6 +168,7 @@ fn spells(identifier: &Identifier, secret: &[u8; SECRET_BYTES]) -> Secret<String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::b64;
     use crate::testkit::{text, vectors};
 
     type Json = serde_json::Value;

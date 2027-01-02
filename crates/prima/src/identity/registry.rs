@@ -198,6 +198,10 @@ impl Request {
         }
     }
 
+    pub const fn operation(&self) -> &Operation {
+        &self.operation
+    }
+
     /// Where the registry takes it, at its host.
     pub const fn path(&self) -> &'static str {
         self.operation.path()
@@ -469,7 +473,7 @@ mod tests {
             signature: None,
         };
         first.signature = Some(signs(first.signing_bytes()));
-        let account = Identifier(first.hash());
+        let account = Identifier::of(&first);
         assert_eq!(account.to_string(), text(vectors.section("identifier")));
         assert_eq!(account.user_id(), text(vectors.section("user_id")));
 
@@ -482,9 +486,7 @@ mod tests {
             attestation,
             client_data: part(&asked["client_data"]),
         };
-        let made = made.verify(&bytes(&asked["challenge"]), &home, |point| {
-            p256::PublicKey::from_sec1_bytes(point).is_ok()
-        });
+        let made = made.verify(&bytes(&asked["challenge"]), &home, &Curves);
         let made = made.unwrap();
         let point = made.key.point;
         let mut second = Entry {

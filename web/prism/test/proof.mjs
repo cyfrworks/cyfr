@@ -68,9 +68,9 @@ async function slice() {
 
   // Nobody is in any more: to somebody who is, the page of a link is the home.
   await page.call(KERNEL, click, "button", "Sign out");
-  await page.waitFor(KERNEL, "sign-in, once signed out", () => [...document.querySelectorAll("header button")].some((made) => made.textContent === "Sign in" && !made.hidden));
+  await page.waitFor(KERNEL, "sign-in, once signed out", () => [...document.querySelectorAll("main .outside button")].some((made) => made.textContent === "Sign in" && !made.hidden));
   await page.goto(`${home.origin}/invite#${home.invite()}`);
-  const joins = () => [...document.querySelectorAll("header button")].some((made) => made.textContent === "Join this CYFR" && !made.hidden);
+  const joins = () => [...document.querySelectorAll("main .outside button")].some((made) => made.textContent === "Join this CYFR" && !made.hidden);
   const invited = /^http:\/\/127\.0\.0\.1:\d+\/invite$/;
   await page.waitFor(invited, "the invitation's button", joins);
   await page.call(invited, () => void setTimeout(() => location.reload()));
@@ -83,9 +83,13 @@ async function slice() {
     // A long name of the account's pages wraps where the page is narrow: nothing of it is cut off at the side.
     const wraps = [...outside.querySelectorAll("p")].every((made) => getComputedStyle(made).overflowWrap === "anywhere");
     const main = document.querySelector("main");
-    return [[...outside.children].map((made) => made.textContent), top >= 0 && bottom <= innerHeight, wraps && main.scrollWidth <= main.clientWidth && document.documentElement.scrollWidth <= innerWidth];
+    // It is the column of the app's own first page, in the middle: as far from the left as from the right, with Aqua over a title that stands in its middle. No key of the bar signs in: the way on is there once.
+    const [column, title] = [outside.getBoundingClientRect(), outside.querySelector("h2").getBoundingClientRect()];
+    const middle = Math.abs(column.left - (innerWidth - column.right)) <= 1 && Math.abs(title.left + title.width / 2 - innerWidth / 2) <= 1 && column.width <= 392;
+    const once = [...document.querySelectorAll("header button")].filter((made) => made.checkVisibility()).length === 0 && outside.querySelectorAll("button").length === 1;
+    return [[...outside.children].map((made) => made.textContent), top >= 0 && bottom <= innerHeight, wraps && main.scrollWidth <= main.clientWidth && document.documentElement.scrollWidth <= innerWidth, middle, once, outside.querySelector(".mark svg") !== null];
   });
-  assert.deepEqual(said, [["Join this CYFR", "This link lets one person into this CYFR: the first to sign in with it. Whether it still works is checked once you are signed in.", "Whoever runs the computer this CYFR is on could read what you keep here.", `You sign in with your account at ${new URL(home.accounts).host} and come back here.`, "Join this CYFR"], true, true]);
+  assert.deepEqual(said, [["", "You’re invited", "This link lets one person in: the first to sign in with it.", "Whoever runs the computer this CYFR is on could read what you keep here.", `You sign in with your account at ${new URL(home.accounts).host} and come back here.`, "This isn’t my computer", "Join this CYFR"], true, true, true, true, true]);
   await page.call(invited, click, "main .outside button", "Join this CYFR");
   await sign();
   assert.deepEqual(await back(), ["reload", ""]);
@@ -567,12 +571,21 @@ async function slice() {
   await page.waitFor(KERNEL, "a card over the form", says, CARD, "Send your OpenAI key?");
   home.signOut();
   await page.waitFor(KERNEL, "sign-in", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
+  // A line passes over the page that says what became of them: under the kernel's line and over Aqua, in sight. It comes in over a moment, and is measured once it is there whole.
+  await page.waitFor(KERNEL, "the line that says they were signed out", () => {
+    const line = document.querySelector("main .outside > .passing");
+    return line?.textContent === "You were signed out." && getComputedStyle(line).opacity === "1";
+  });
+  assert.deepEqual(await page.call(KERNEL, () => {
+    const [line, bar, mark] = ["main .outside > .passing", "header", "main .outside .mark"].map((one) => document.querySelector(one).getBoundingClientRect());
+    return [line.top >= bar.bottom, line.bottom <= mark.top, line.left >= 0 && line.right <= innerWidth, Number(getComputedStyle(document.querySelector("main .outside > .passing")).opacity) > 0];
+  }), [true, true, true, true]);
   const left = () => [document.querySelectorAll("iframe").length, document.querySelectorAll("dialog[open]").length, document.querySelectorAll("dialog.form input").length, document.querySelector("header p").textContent];
   assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open this CYFR."]);
   await sleep(600);
   assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open this CYFR."]);
-  // The page says in its middle what became of it, and not what somebody does who has no place here.
-  assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("main .outside > :is(h2, p)")].map((made) => made.textContent).slice(0, 2)), ["You were signed out", "Sign in again to continue. This happens after 14 days, when the passkey is removed from your account, or when you sign this browser out on another device."]);
+  // The page is the first page, and says no reasons: those stand behind the quiet question under its key.
+  assert.deepEqual(await page.call(KERNEL, () => [[...document.querySelectorAll("main .outside > :is(h2, p:not(.passing))")].map((made) => made.textContent), document.querySelector("main .outside details").open, document.querySelector("main .outside summary").textContent]), [["Welcome to this CYFR", `You sign in with your account at ${new URL(home.accounts).host} and come back here.`], false, "Signed out, not a member, or just installed it?"]);
   step("a revoke ends the session at once: no frame, no card, no form nor what was typed in it, and nothing is opened again");
 
   await page.call(KERNEL, click, "button", "Sign in");

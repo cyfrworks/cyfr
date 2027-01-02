@@ -1,6 +1,15 @@
 {
-  "comment": "Apache-2.0. Copyright 2026 CYFR Works Inc. Directory HTTP conformance (cyfr-directory/v2), consumed by CYFR and cyfr.run. Each scenario uses a fresh directory, rate windows and settings; omitted settings use production defaults. Requests are literal JSON objects, serialized compactly with UTF-8; null body means no body. The optional source is presented through a trusted proxy, default 198.51.100.1. Query values are strings. A step {\"tombstone\": identifier} is the operator's tombstone, made through each side's own administrator path (cyfr.run's admin action, the stand-in's control), not over this wire. Expect body fields are a top-level subset with exact nested values; omitted fields are unconstrained, null must be present. Only retry_after uses {min,max}, an inclusive integer range, and a header {body_field:retry_after} must equal that returned integer in decimal. Only listed response headers are constrained: names are case-insensitive, values exact. Content-Type is unconstrained; the response body must still decode as JSON except on a 413. A 413 constrains only status because the endpoint owns its error representation. Entry objects in response entries must also appear as canonical JCS bytes on the wire. keys carries unpadded base64url Ed25519 seeds and public keys, and for alg es256 the P-256 private scalar, uncompressed point and credential id; entries carries pre-signed canonical JCS strings (cyfr-identity/v2), a passkey's made at https://dir.test with relying party dir.test. A write answers 200 with identifier, seq, entry_hash and result (created, exists or accepted), and exists also names the current head; an entry already the one after its prev is exists, a prev that is not the head is stale_head. A malformed entry, a non-genesis at register and a genesis at append are invalid; any other refusal of the chain is unverified with its reason, but duplicate_key, which is 409. An entry is taken where the log with it is good, as identity.json says. Entries signed by a recovery key may spend the recovery reserve; a genesis and an entry a listed key signs may not. Scenarios intentionally omit the daily write window, which the account service's own tests hold. The handles section is the handle registry's name routes, with a comment of its own.",
+  "comment": "Apache-2.0. Copyright 2026 CYFR Works Inc. Directory HTTP conformance (cyfr-directory/v2), consumed by CYFR and cyfr.run. Each scenario uses a fresh directory, rate windows and settings; omitted settings use production defaults. Requests are literal JSON objects, serialized compactly with UTF-8; null body means no body. The optional source is presented through a trusted proxy, default 198.51.100.1. Query values are strings. A step {\"tombstone\": identifier} is the operator's tombstone, made through each side's own administrator path (cyfr.run's admin action, the stand-in's control), not over this wire. Expect body fields are a top-level subset with exact nested values; omitted fields are unconstrained, null must be present. Only retry_after uses {min,max}, an inclusive integer range, and a header {body_field:retry_after} must equal that returned integer in decimal. Only listed response headers are constrained: names are case-insensitive, values exact. Content-Type is unconstrained; the response body must still decode as JSON except on a 413. A 413 constrains only status because the endpoint owns its error representation. Entry objects in response entries must also appear as canonical JCS bytes on the wire. keys carries unpadded base64url Ed25519 seeds and public keys, and for alg es256 the P-256 private scalar, uncompressed point and credential id; entries carries pre-signed canonical JCS strings (cyfr-identity/v2), a passkey's made at https://dir.test with relying party dir.test. A write answers 200 with identifier, seq, entry_hash and result (created, exists or accepted), and exists also names the current head; an entry already the one after its prev is exists, a prev that is not the head is stale_head. A malformed entry, a non-genesis at register and a genesis at append are invalid; any other refusal of the chain is unverified with its reason, but duplicate_key, which is 409. An entry is taken where the log with it is good, as identity.json says. Entries signed by a recovery key may spend the recovery reserve; a genesis and an entry a listed key signs may not. limits is what one account's log comes to: at most `entries`, of `bytes` together, and an entry that a listed key signs is taken only while the log has at most by_passkey's with it; one past either is log_full, which no waiting mends. What lies between the two is the recovery key's alone, since whoever has one passkey, stolen ones among them, could fill a log else until nothing takes that passkey off. A page's entries are of the log from `from` on, next is its last one's position, or null on the last page, which alone has the head: its length is the whole log's, and head is the hash of its last entry. A reader takes no page that says otherwise, so none takes a log that was cut. Every log within the limits is read in at most `pages` pages, of 100 entries and 64 KiB each, and no reader goes further. A scenario's settings may name other limits, whole. Scenarios intentionally omit the daily write window, which the account service's own tests hold. The handles section is the handle registry's name routes, with a comment of its own.",
   "directory": "https://dir.test",
+  "limits": {
+    "pages": 64,
+    "entries": 2000,
+    "bytes": 2097152,
+    "by_passkey": {
+      "entries": 1000,
+      "bytes": 1048576
+    }
+  },
   "keys": {
     "alice-recovery": {
       "seed": "Vq73PvVjJC1L2bKHhtDZTNSg-drscOFOozZDbAuBdU8",
@@ -391,7 +400,10 @@
     "page-entry-5": "{\"at\":1790000005000,\"keys\":[{\"alg\":\"es256\",\"credential_id\":\"AA\",\"kid\":\"sha256:7706bd2234c2ed2c4cd12b9cbb86b78cd349d5632cb6b39fbbbe506e6ddc31b6\",\"kind\":\"passkey\",\"pub\":\"BER3MR0xuuP_O6rwO1AqqsKzu3PDFiA2mx6t1Sh9GHET2V5_9IPqLdrmqFKZS-7splfc4uVX1LpFYFi2Tk8G4uU\"},{\"alg\":\"es256\",\"credential_id\":\"AQ\",\"kid\":\"sha256:6544503618be24e7b11ade542ae45ddf93f1463ccdbffbab59b024b8feccbde3\",\"kind\":\"passkey\",\"pub\":\"BHHHdTvaJVVVavxUEq33hYE6YN9PTMC7kpaqTmSgBBltpjB01bQApwKtRgDWMKmBw8dDWkKqZVdumZUzhIj_z8c\"},{\"alg\":\"es256\",\"credential_id\":\"Ag\",\"kid\":\"sha256:6950b70f3aabfff124b7ac88fefde0decfbeb5b333b66c32d93dc39c3d7b3579\",\"kind\":\"passkey\",\"pub\":\"BNgcJoUnhwBJnCbPbGDq1xOn3ccqr49goF3sCkEYAA-uaiNxVZaURAXrrDjUFPo_klsTkmiJnI22JAzF6JIlcQA\"},{\"alg\":\"es256\",\"credential_id\":\"Aw\",\"kid\":\"sha256:b8c35a9c23e5f2e9cf19509295682818befbacedfe01409bb7aa1a1966ace1f4\",\"kind\":\"passkey\",\"pub\":\"BDCFZBKXFVCMWSHK8Pd3erQjSVKg8zkSTW8-mYbPfD1WkNtHG1Yrc1lR__eMROo7soA0nbXTaCPJz3Os0QQ7K7U\"},{\"alg\":\"es256\",\"credential_id\":\"BA\",\"kid\":\"sha256:59ec30147457c3531ec09a295f8da05e91318173c4912eb6e569f8289ec848cb\",\"kind\":\"passkey\",\"pub\":\"BJrUyGEpeIsVdHGlpM8qqwvO0D5-JQ8q_D71ZWat8LnoDvyCmbHxCJzapos239Iw6dTm6qWl_P2kaKpWCsQfGRU\"},{\"alg\":\"es256\",\"credential_id\":\"BQ\",\"kid\":\"sha256:3784c061d5874b310c14bf59891e6cd6aba71425934944a44676380d397c3d6e\",\"kind\":\"passkey\",\"pub\":\"BF6_pvWULYOAb0CEuqoEyLwoKj81kKXyEcbxwnSv5in_KPlySQsr0CALfpxCPsfRBq2TCWqQcCqM7XIaJxrZZVw\"},{\"alg\":\"es256\",\"credential_id\":\"Bg\",\"kid\":\"sha256:57b1593f10f2bf3be43c71577d52e3f9dc945544ef5b587eb6622a31ff66cf40\",\"kind\":\"passkey\",\"pub\":\"BB3NdaAtWyF3dzceSPWkMOebeQPnQfRf-EcgF0YmSH6SVLBJm-mQOdL5aLRkqeO18uzypdfrHsm48HtRbILGKJs\"},{\"alg\":\"es256\",\"credential_id\":\"Bw\",\"kid\":\"sha256:29ed2e8c3481b3936f102d237a7e5e0c09bbcf4040ef9cddc3bc47e2ec3f4a1f\",\"kind\":\"passkey\",\"pub\":\"BFR8yYZ6v2IwcVy6cOFBfktirLYQZPVrZcn26YJe62EzOlgbf2sDGh1MON1HFMmuGgsKx6rkY4zU43-Umnl4sAo\"},{\"alg\":\"es256\",\"credential_id\":\"CA\",\"kid\":\"sha256:2cb6d152a26cd7605afd3a13c9fa791fb119ed6351198afa6956577a636b7ffe\",\"kind\":\"passkey\",\"pub\":\"BNrsDd5txM2Hlc1RaDEIw1BAj47YGPY4BUb92Qt3WZH2-WRcbmoPJBP2z7DwemyKDR164mdVy8X_EtAG2hTUkRQ\"},{\"alg\":\"es256\",\"credential_id\":\"CQ\",\"kid\":\"sha256:3345a3127b73c2fc8b01b552c08052f77bbe3ea8f15ed87ad0f19706ffd88293\",\"kind\":\"passkey\",\"pub\":\"BP9YjPVqb9Ht73QAOB9oD3GDyxd9lK9puB6OTQinjRhywaRH4Y7kX7RRcWr_qKarCBk_WY03LTXpLGx8UfxdBT0\"},{\"alg\":\"es256\",\"credential_id\":\"Cg\",\"kid\":\"sha256:0a8f15c1131faf5a606a22496a4d11605fdc78a3accd435b554a304c45f4fd53\",\"kind\":\"passkey\",\"pub\":\"BGWzo_f40w1QkSmP1ivURmZg_Ons9o6R2Lux-FXFy9c43xp07BpxnHOe2L1QActequYiww7wJR5f0R9eFlX2SuM\"},{\"alg\":\"es256\",\"credential_id\":\"Cw\",\"kid\":\"sha256:1d01300f13914c7fb3d7156486e09ad7b7d74f92ca807e85b859469385ec7999\",\"kind\":\"passkey\",\"pub\":\"BGv5bmJc2TteC_QvKxLE2Apv-XYDGmH-f_fcdAWl3b21qY-0skIDA7LcjPUMSStNT3YwE2Go770UXmwMbBagM9g\"},{\"alg\":\"es256\",\"credential_id\":\"DA\",\"kid\":\"sha256:972eebdb2c88ed39396282f249a92bbfcfa7225212ea0d55e9b67442b283d2ca\",\"kind\":\"passkey\",\"pub\":\"BPpCSCFJy8C_JWds5w3DCkmBtlXs5ghGzOLCHL7Q6SDrQgo-ZZj1brlqQoCbsT3a3vLf2tywnOLMHmg-JwnWdTM\"},{\"alg\":\"es256\",\"credential_id\":\"DQ\",\"kid\":\"sha256:7658ae9e3e057dfe3e00c77c802a0ce5eb7efaac19ae9a8f3f8f43178eae321a\",\"kind\":\"passkey\",\"pub\":\"BPezaFPWDf0JGzl68McreZR6rVba9aACZxxUj_JoLNQbI3aYhON98MqD__a25MPbg4aQmG1-I8CuS2EJuAV5q3w\"},{\"alg\":\"es256\",\"credential_id\":\"Dg\",\"kid\":\"sha256:60a37c8a6049be742fb5f89799ce64abba94408faef2eb346471b64e7091641f\",\"kind\":\"passkey\",\"pub\":\"BPGFqRMczz0XR8TS39v4skvm_L1JO-CSPTINnRig8HCOM22o8pYGM-V39tBuoSy2TISuzhRXOfzDMM9_bs7gnKE\"},{\"alg\":\"es256\",\"credential_id\":\"Dw\",\"kid\":\"sha256:53cbfac730602b2a425053c6bb80525eb2b408cc7cc137cdf20127c5ee3a79f9\",\"kind\":\"passkey\",\"pub\":\"BBto04ECnhRdmYi9LpkLye6hhY5fqlZpKIrw-_HB8AMojvbE9C3rURLj_Z5knKPAITMpbd7LeL-6_TahgV6ZzA0\"},{\"alg\":\"es256\",\"credential_id\":\"EA\",\"kid\":\"sha256:8a8a9f7ca1e4cdea98fbb07eb7bb3fa77a3c108f6188ff8c948a065bdd112b1b\",\"kind\":\"passkey\",\"pub\":\"BLjPjLV4A7pe-Q_XL_-w8vcLR_-bSAtGGkJAlfHiIj97-KX2NvtZvP8cDp2S2uNzgigXQoWjvbawwunMmdPTKdQ\"},{\"alg\":\"es256\",\"credential_id\":\"EQ\",\"kid\":\"sha256:144eee1f1e7b8261360837ffe273b2b1ba2a3c7d4971efc6b79d6b3107734c61\",\"kind\":\"passkey\",\"pub\":\"BGlB7HBMGdDxowXcVy6rCZK4SIah9WkbqWiwAP2Ikmi4sLOrfn1LvIc_eZALwPUDsVp1ziyhsmJiYkj7yeJoNkg\"},{\"alg\":\"es256\",\"credential_id\":\"Eg\",\"kid\":\"sha256:0abf63c9447ff06922f57e850ccc05d7812d02a5a329c59bf94d8eb40125556c\",\"kind\":\"passkey\",\"pub\":\"BHecO4oXUW0VAHNyUlBPcXsbDUdqj3y1ljLAOFI69eSFfGyTTWdYawHK1HW_pvqvA2nMzVPflWb1lp5Pg92h6PM\"},{\"alg\":\"es256\",\"credential_id\":\"Ew\",\"kid\":\"sha256:051f65fb8ddbf9a61b316d340bd0c1dfc0c1ed00ea93e19b6bbde380a556eeee\",\"kind\":\"passkey\",\"pub\":\"BF1xzUuYhO9ev25Jl9O85HVEF4EojnZd8_EhegE1WTDt64Om9S4VYvQicUe5DFC4z8EX7pzsk0AaB3FB4DIPwTs\"},{\"alg\":\"es256\",\"credential_id\":\"FA\",\"kid\":\"sha256:e12d9e33d849838c7ed46239f6680fd70a49d5231ba757706abd7813903f39bf\",\"kind\":\"passkey\",\"pub\":\"BARqMrwbTTuKoOXecdK9NZvSYJgK-1KI5sVCkRZxZxEvjDjNoSH_XEDy6GnycjxhgwgtxmgAK0_JkjkYS2ec1YQ\"},{\"alg\":\"es256\",\"credential_id\":\"FQ\",\"kid\":\"sha256:1a66c3f2a86a1ffc282f283dae6ff7b689fb5b435fe0b94e2e7b2eb51f218dd6\",\"kind\":\"passkey\",\"pub\":\"BBsY4iIDIto2hniTpEy3MSdNWMrKMa9IrqmIrmaGeCghQ7-N9HuyTeCiQDX4x9UDRJhfAa7j418XR1mB5EoovHk\"},{\"alg\":\"es256\",\"credential_id\":\"Fg\",\"kid\":\"sha256:6b4832f123e47841a30577aa3c3c942b1538e81977ba141317bd22574674b4ec\",\"kind\":\"passkey\",\"pub\":\"BIjrNAtSsiByBBZZb_aNarm2Pbjvzmeb4OJUKkDYb2ukep3CRWclnq7W0JAS9xpt7XG8jOkBqAVR30b1fRerQjg\"},{\"alg\":\"es256\",\"credential_id\":\"Fw\",\"kid\":\"sha256:62d3913a13a9fcccda25086a7210ee19939f6560331c006584f95d60bf943c35\",\"kind\":\"passkey\",\"pub\":\"BFwo08oPpOxetedNko04KbsQBgdygdxvKweuQ4hhwbUbyUgNz12CIHDbqB0BDxI4yrjCS5d5AHvx0a6oseGkvWE\"},{\"alg\":\"es256\",\"credential_id\":\"GA\",\"kid\":\"sha256:46700dab9545c2a6378468a3d78c0d904c9d2a295dd0f9f095baed98f8ddff77\",\"kind\":\"passkey\",\"pub\":\"BIyDISDaGdDawyyMykxLIMIStu_OSKjtUdI7FtARkrxbHhiU5hqAfHW8Tdaa8maGbjFBTFvDgT8B5n0oo5TqKxE\"},{\"alg\":\"es256\",\"credential_id\":\"GQ\",\"kid\":\"sha256:cfa4f9587061bcd5e0c138327931ddf1a3f99cf5b44c2f4d62f9e2ae5d01d643\",\"kind\":\"passkey\",\"pub\":\"BIL7NA0C5LYszuwQ2VGl_N1pABeD2vzvRTnNXA8tMmrSqqNcSs2n_g9ZunShua2wUeMtlkuwmHmKx8t79_uN1xc\"},{\"alg\":\"es256\",\"credential_id\":\"Gg\",\"kid\":\"sha256:8e907e8ef70fd776d64c23b97229c50088e80789fd8c20d6473e887f7530b832\",\"kind\":\"passkey\",\"pub\":\"BNFPIEE-G2E9TOACh6De4hghrWWDw2ZH8p54j0_-mSv8NIumTKnF8NecvdS6y3DLNW72gHm-xY6ixvJRKNtjUjw\"},{\"alg\":\"es256\",\"credential_id\":\"Gw\",\"kid\":\"sha256:9d8f76d848b2a47761e58e133e0a1313e333edce8e82fdd7cb5ae187e29d8a47\",\"kind\":\"passkey\",\"pub\":\"BBQuV3LINoCJtO5Ve6g7rtwMdxCK2k6xByPZDJgFLxVc4vhOtYB8dt47xhPTktbVaGw2vi2FroQPmnIv_tg3WA4\"},{\"alg\":\"es256\",\"credential_id\":\"HA\",\"kid\":\"sha256:5bfbd04f5bffe3c18918f47a07e23ed4b34f956709b202a5f5478848806cbb85\",\"kind\":\"passkey\",\"pub\":\"BMk2D75uvd1o_xr2_abx7UkMkCBSV8twy403mZbwcSU9ydr8d8a_VRBU_yyqXnoaQ9F0__I1791rbLzvntbvH54\"},{\"alg\":\"es256\",\"credential_id\":\"HQ\",\"kid\":\"sha256:3d72521452c389a6df83ebcde5587a33c48f4a5aaff340ce392229aa9a5a73f8\",\"kind\":\"passkey\",\"pub\":\"BG54KbJP2u84IjNKXloy1dvHyK5uLnA_GYZGDrmvKLlw_ii3zZYrWc4wTKWeRnu6yILAgtrBmLTidwiPpv1nVXw\"},{\"alg\":\"es256\",\"credential_id\":\"Hg\",\"kid\":\"sha256:92ef1022fb1f44e9b67b44c07ed480648e1355cbc3c262dfda34dbd811dda040\",\"kind\":\"passkey\",\"pub\":\"BBYAokgotwCZh8rxDfejPZZ7U-UZQtIVMJNQ1PC7CF70NVkLC-WmbVdvkM0qdXIojlOVQ6CT1p2mmwNpVdz0UB4\"},{\"alg\":\"es256\",\"credential_id\":\"Hw\",\"kid\":\"sha256:745d17eb5391821641c66ff5e5c2e55f059fddba51f60875a787564eef6f48c7\",\"kind\":\"passkey\",\"pub\":\"BA4nP07-RYPl-CMPng8wwC1dbyN3o4WIKuJD6hYnp9p9uc1zjVAbdd3ITe7sMiLTmhM777yHMwEUYeK9xtYMjiQ\"},{\"alg\":\"es256\",\"credential_id\":\"IA\",\"kid\":\"sha256:954ea847d721c2ca221557016b5618620a464201d45a5acdc7c631477be203c0\",\"kind\":\"passkey\",\"pub\":\"BGVDNg8ec-fv92W7fWNDu6C5HLxw8iXRx_Y7i5GnmG2AMvt4VyHUskb7cdtNU-ZhCyWge6LbTwyFrNljY7btn0A\"},{\"alg\":\"es256\",\"credential_id\":\"IQ\",\"kid\":\"sha256:9414d29e05e752827abb9433fed10991ceb36a232394fcf5c695019e7fc7bc3a\",\"kind\":\"passkey\",\"pub\":\"BFFtt_2MoizdRjTqi5uwKUYX3rE-kdps3t6wcy_xXPdQa3I3pTz1ds_lcOpLoR075xnQC2kqsjzpO3gk3Qgzoqo\"},{\"alg\":\"es256\",\"credential_id\":\"Ig\",\"kid\":\"sha256:00f03ae73f0e42428369855d7fd39c35a06c605971594924d6cde5a11c5d0ecf\",\"kind\":\"passkey\",\"pub\":\"BASnpbGAETHY6VcYO7hMH-_2b4yfAcBdarbcIFUMoCwgd5dlQZBNNoj_Sa5jzkFAYXm-5nyIxksqkyll_6YEHxo\"},{\"alg\":\"es256\",\"credential_id\":\"Iw\",\"kid\":\"sha256:77cf4e5ec9b7acb239aa129faf6dac4adb246f0a0f3e3a322c5b3b61b39dabab\",\"kind\":\"passkey\",\"pub\":\"BAO0AlBt6FVsT0TtryGggY8Mo8dMrje2LS81eTjUIUTnNEonMJI12Al4NoCSJhHQfJgeSMRiTYMRPHsg3Da_kYs\"},{\"alg\":\"es256\",\"credential_id\":\"JA\",\"kid\":\"sha256:fe972fe15a0e07aa56051c5bed1b949955bb898ee0c63e58a15362f1c2db577d\",\"kind\":\"passkey\",\"pub\":\"BLXAPcxdPS94IgpNnGB-jQps6p8a7ORzm0AOrVuV2ax-1OPSNQLjiHlIyk8W_SyZGKtZgAxvMxqotFXwbQfVjQs\"},{\"alg\":\"es256\",\"credential_id\":\"JQ\",\"kid\":\"sha256:714240c5e8149e1db52d509ad3bda5a6dcc426b002792d12bab7b03ca8fc69f9\",\"kind\":\"passkey\",\"pub\":\"BO1Z8p46NCMisH25WljkyTt4O6qJi7IPHf6hp3i9SBBSYOPZdSCVL8JphyZ7EZTss6MmerPcI4YXkOCS1ymj18M\"},{\"alg\":\"es256\",\"credential_id\":\"Jg\",\"kid\":\"sha256:8723c478bf30e91350d07e7f282a7fa5410ac1b964d87e5802f28a34c09daffc\",\"kind\":\"passkey\",\"pub\":\"BEQL1lx-J9HvVjR7kSPcmPZUzj0m-TZVs15gyi8BWCj-ooID-LeM0BXWSRddrcKizNt9uLh63WvN9Pta85zZ8yA\"},{\"alg\":\"es256\",\"credential_id\":\"Jw\",\"kid\":\"sha256:c37ac881d5254948137abfd65643acad818cbef4c834ba80324fa7af32fd2611\",\"kind\":\"passkey\",\"pub\":\"BHUyHjv0-LfXDqx8sOrefQ6f3XCE6E6MXTtxyMyK1bZOPShdcIBaB8SPlHn5ZD1I1MzTKe1Q0Ia3fuIStRMkjOs\"},{\"alg\":\"es256\",\"credential_id\":\"KA\",\"kid\":\"sha256:6bda55aae8a118c6714612cdc82e2d5e7e4f83ff837a1a152eae5dc65614f54c\",\"kind\":\"passkey\",\"pub\":\"BIET7xykX7fYCSvF4-8C84ON3yxp606xix_FxblSzffiRiKMUs16ChejbAbCE9leEmjCSB_lvN2vx4gVdQlUee0\"},{\"alg\":\"es256\",\"credential_id\":\"KQ\",\"kid\":\"sha256:7f71555d65f69698ad39a94af12123ff371112f15585ab4d3f8a3cd628ab9aec\",\"kind\":\"passkey\",\"pub\":\"BC23DWZBCz3H3ZNn_9hrRw_Z59Zb4tnO47j0VAxrHeQrA3zVQFnhXXE6IMchrKMD4GyQN9rzPBQ76S_emztRevs\"},{\"alg\":\"es256\",\"credential_id\":\"Kg\",\"kid\":\"sha256:a8b9a8ae56ad11a17fc57c93ecec36e62601de5697bc6826ed53ab647a5a5ee9\",\"kind\":\"passkey\",\"pub\":\"BDe8vSvVfjjNaHiCR5qwiVv6WjLrQpAQfe2feNGAh3GIMy2XPdnoZcLkDO7kkovrz0i4bpoe9BOMnmekqDn3Jjs\"},{\"alg\":\"es256\",\"credential_id\":\"Kw\",\"kid\":\"sha256:219d5c3d431f0b3c5daee57b2d341e7f29d18d1bfb6effab085449791bd6c3c1\",\"kind\":\"passkey\",\"pub\":\"BIvl_APdo6EtvVoZ2acIRNpevEJvqOwXHTUgkroOrF-758V4umw83wnRLSEzr-tqlExJgqJHNqd9PY9YIuXBooo\"},{\"alg\":\"es256\",\"credential_id\":\"LA\",\"kid\":\"sha256:b5ad0416d399653a4e5e8b900985777255e4e2019c8631ff2b4a85f134678b57\",\"kind\":\"passkey\",\"pub\":\"BPcO4Sv_pjWSyOoJXqJohaH4z6Krdk1r5cGIeFyDsntqIA2gQczMnNvmP1Kn52VHRTRHpH6MrDQtyXeDnwq5GKY\"},{\"alg\":\"es256\",\"credential_id\":\"LQ\",\"kid\":\"sha256:4c1e0b3babe8eee2023a4fa3a580d94312e9b4edb2771e5b345914eda111485f\",\"kind\":\"passkey\",\"pub\":\"BC_hMSVUv__D7tpzyu9i3_QkYg3W1jRr4PN22E5LQaodRlc2BzolrhX-imQydK7CJS3tgmjlmjmwyeQuFBrFJI8\"},{\"alg\":\"es256\",\"credential_id\":\"Lg\",\"kid\":\"sha256:083c6f5ad1d51f8352014863c0f9fd16a6840dcd0f3ee8a7d3e171788a703a90\",\"kind\":\"passkey\",\"pub\":\"BO_RCbv-DOTcERpMtRDJWC_5faWpPDqZn_hkg8-sijyFSLn96wXl7dQ8IE2DwcbeZQ1IKc7C7Fdf8_qc6KlweIo\"},{\"alg\":\"es256\",\"credential_id\":\"Lw\",\"kid\":\"sha256:6b60f335a333e22575a64c1b6f8e2f7cdaf803db997aeb24639267776a7e8724\",\"kind\":\"passkey\",\"pub\":\"BJ4sccLhAr26eeF34zgjq6tJ5GKfAPI0pLJn3aljzR_F7cRTc-OW8SOvmB-xC_zVoHzT-gl1XO8pKPYTjTBaGL4\"}],\"kind\":\"recover\",\"prev\":\"sha256:674c0b4cc4cf59e20563bcc05c10920e665200b73791f8998bee9920f7768b54\",\"protocol\":\"cyfr-identity/v2\",\"recovery\":[\"KxaMJSywtp2wDCSml67wE8QzLTZul1r1-dJJPbrV-i4\"],\"seq\":5,\"sig\":\"ZA4sGBvb15zVfl9n7NwT6TSAd5xTlBobrVFPBu7ACXr2QmAHQXimebLBvVa-SWwofGIy8FSrjWLUjO9saAQiDg\",\"signer\":\"recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc\"}",
     "page-entry-6": "{\"at\":1790000006000,\"keys\":[{\"alg\":\"es256\",\"credential_id\":\"AA\",\"kid\":\"sha256:7706bd2234c2ed2c4cd12b9cbb86b78cd349d5632cb6b39fbbbe506e6ddc31b6\",\"kind\":\"passkey\",\"pub\":\"BER3MR0xuuP_O6rwO1AqqsKzu3PDFiA2mx6t1Sh9GHET2V5_9IPqLdrmqFKZS-7splfc4uVX1LpFYFi2Tk8G4uU\"},{\"alg\":\"es256\",\"credential_id\":\"AQ\",\"kid\":\"sha256:6544503618be24e7b11ade542ae45ddf93f1463ccdbffbab59b024b8feccbde3\",\"kind\":\"passkey\",\"pub\":\"BHHHdTvaJVVVavxUEq33hYE6YN9PTMC7kpaqTmSgBBltpjB01bQApwKtRgDWMKmBw8dDWkKqZVdumZUzhIj_z8c\"},{\"alg\":\"es256\",\"credential_id\":\"Ag\",\"kid\":\"sha256:6950b70f3aabfff124b7ac88fefde0decfbeb5b333b66c32d93dc39c3d7b3579\",\"kind\":\"passkey\",\"pub\":\"BNgcJoUnhwBJnCbPbGDq1xOn3ccqr49goF3sCkEYAA-uaiNxVZaURAXrrDjUFPo_klsTkmiJnI22JAzF6JIlcQA\"},{\"alg\":\"es256\",\"credential_id\":\"Aw\",\"kid\":\"sha256:b8c35a9c23e5f2e9cf19509295682818befbacedfe01409bb7aa1a1966ace1f4\",\"kind\":\"passkey\",\"pub\":\"BDCFZBKXFVCMWSHK8Pd3erQjSVKg8zkSTW8-mYbPfD1WkNtHG1Yrc1lR__eMROo7soA0nbXTaCPJz3Os0QQ7K7U\"},{\"alg\":\"es256\",\"credential_id\":\"BA\",\"kid\":\"sha256:59ec30147457c3531ec09a295f8da05e91318173c4912eb6e569f8289ec848cb\",\"kind\":\"passkey\",\"pub\":\"BJrUyGEpeIsVdHGlpM8qqwvO0D5-JQ8q_D71ZWat8LnoDvyCmbHxCJzapos239Iw6dTm6qWl_P2kaKpWCsQfGRU\"},{\"alg\":\"es256\",\"credential_id\":\"BQ\",\"kid\":\"sha256:3784c061d5874b310c14bf59891e6cd6aba71425934944a44676380d397c3d6e\",\"kind\":\"passkey\",\"pub\":\"BF6_pvWULYOAb0CEuqoEyLwoKj81kKXyEcbxwnSv5in_KPlySQsr0CALfpxCPsfRBq2TCWqQcCqM7XIaJxrZZVw\"},{\"alg\":\"es256\",\"credential_id\":\"Bg\",\"kid\":\"sha256:57b1593f10f2bf3be43c71577d52e3f9dc945544ef5b587eb6622a31ff66cf40\",\"kind\":\"passkey\",\"pub\":\"BB3NdaAtWyF3dzceSPWkMOebeQPnQfRf-EcgF0YmSH6SVLBJm-mQOdL5aLRkqeO18uzypdfrHsm48HtRbILGKJs\"},{\"alg\":\"es256\",\"credential_id\":\"Bw\",\"kid\":\"sha256:29ed2e8c3481b3936f102d237a7e5e0c09bbcf4040ef9cddc3bc47e2ec3f4a1f\",\"kind\":\"passkey\",\"pub\":\"BFR8yYZ6v2IwcVy6cOFBfktirLYQZPVrZcn26YJe62EzOlgbf2sDGh1MON1HFMmuGgsKx6rkY4zU43-Umnl4sAo\"},{\"alg\":\"es256\",\"credential_id\":\"CA\",\"kid\":\"sha256:2cb6d152a26cd7605afd3a13c9fa791fb119ed6351198afa6956577a636b7ffe\",\"kind\":\"passkey\",\"pub\":\"BNrsDd5txM2Hlc1RaDEIw1BAj47YGPY4BUb92Qt3WZH2-WRcbmoPJBP2z7DwemyKDR164mdVy8X_EtAG2hTUkRQ\"},{\"alg\":\"es256\",\"credential_id\":\"CQ\",\"kid\":\"sha256:3345a3127b73c2fc8b01b552c08052f77bbe3ea8f15ed87ad0f19706ffd88293\",\"kind\":\"passkey\",\"pub\":\"BP9YjPVqb9Ht73QAOB9oD3GDyxd9lK9puB6OTQinjRhywaRH4Y7kX7RRcWr_qKarCBk_WY03LTXpLGx8UfxdBT0\"},{\"alg\":\"es256\",\"credential_id\":\"Cg\",\"kid\":\"sha256:0a8f15c1131faf5a606a22496a4d11605fdc78a3accd435b554a304c45f4fd53\",\"kind\":\"passkey\",\"pub\":\"BGWzo_f40w1QkSmP1ivURmZg_Ons9o6R2Lux-FXFy9c43xp07BpxnHOe2L1QActequYiww7wJR5f0R9eFlX2SuM\"},{\"alg\":\"es256\",\"credential_id\":\"Cw\",\"kid\":\"sha256:1d01300f13914c7fb3d7156486e09ad7b7d74f92ca807e85b859469385ec7999\",\"kind\":\"passkey\",\"pub\":\"BGv5bmJc2TteC_QvKxLE2Apv-XYDGmH-f_fcdAWl3b21qY-0skIDA7LcjPUMSStNT3YwE2Go770UXmwMbBagM9g\"},{\"alg\":\"es256\",\"credential_id\":\"DA\",\"kid\":\"sha256:972eebdb2c88ed39396282f249a92bbfcfa7225212ea0d55e9b67442b283d2ca\",\"kind\":\"passkey\",\"pub\":\"BPpCSCFJy8C_JWds5w3DCkmBtlXs5ghGzOLCHL7Q6SDrQgo-ZZj1brlqQoCbsT3a3vLf2tywnOLMHmg-JwnWdTM\"},{\"alg\":\"es256\",\"credential_id\":\"DQ\",\"kid\":\"sha256:7658ae9e3e057dfe3e00c77c802a0ce5eb7efaac19ae9a8f3f8f43178eae321a\",\"kind\":\"passkey\",\"pub\":\"BPezaFPWDf0JGzl68McreZR6rVba9aACZxxUj_JoLNQbI3aYhON98MqD__a25MPbg4aQmG1-I8CuS2EJuAV5q3w\"},{\"alg\":\"es256\",\"credential_id\":\"Dg\",\"kid\":\"sha256:60a37c8a6049be742fb5f89799ce64abba94408faef2eb346471b64e7091641f\",\"kind\":\"passkey\",\"pub\":\"BPGFqRMczz0XR8TS39v4skvm_L1JO-CSPTINnRig8HCOM22o8pYGM-V39tBuoSy2TISuzhRXOfzDMM9_bs7gnKE\"},{\"alg\":\"es256\",\"credential_id\":\"Dw\",\"kid\":\"sha256:53cbfac730602b2a425053c6bb80525eb2b408cc7cc137cdf20127c5ee3a79f9\",\"kind\":\"passkey\",\"pub\":\"BBto04ECnhRdmYi9LpkLye6hhY5fqlZpKIrw-_HB8AMojvbE9C3rURLj_Z5knKPAITMpbd7LeL-6_TahgV6ZzA0\"},{\"alg\":\"es256\",\"credential_id\":\"EA\",\"kid\":\"sha256:8a8a9f7ca1e4cdea98fbb07eb7bb3fa77a3c108f6188ff8c948a065bdd112b1b\",\"kind\":\"passkey\",\"pub\":\"BLjPjLV4A7pe-Q_XL_-w8vcLR_-bSAtGGkJAlfHiIj97-KX2NvtZvP8cDp2S2uNzgigXQoWjvbawwunMmdPTKdQ\"},{\"alg\":\"es256\",\"credential_id\":\"EQ\",\"kid\":\"sha256:144eee1f1e7b8261360837ffe273b2b1ba2a3c7d4971efc6b79d6b3107734c61\",\"kind\":\"passkey\",\"pub\":\"BGlB7HBMGdDxowXcVy6rCZK4SIah9WkbqWiwAP2Ikmi4sLOrfn1LvIc_eZALwPUDsVp1ziyhsmJiYkj7yeJoNkg\"},{\"alg\":\"es256\",\"credential_id\":\"Eg\",\"kid\":\"sha256:0abf63c9447ff06922f57e850ccc05d7812d02a5a329c59bf94d8eb40125556c\",\"kind\":\"passkey\",\"pub\":\"BHecO4oXUW0VAHNyUlBPcXsbDUdqj3y1ljLAOFI69eSFfGyTTWdYawHK1HW_pvqvA2nMzVPflWb1lp5Pg92h6PM\"},{\"alg\":\"es256\",\"credential_id\":\"Ew\",\"kid\":\"sha256:051f65fb8ddbf9a61b316d340bd0c1dfc0c1ed00ea93e19b6bbde380a556eeee\",\"kind\":\"passkey\",\"pub\":\"BF1xzUuYhO9ev25Jl9O85HVEF4EojnZd8_EhegE1WTDt64Om9S4VYvQicUe5DFC4z8EX7pzsk0AaB3FB4DIPwTs\"},{\"alg\":\"es256\",\"credential_id\":\"FA\",\"kid\":\"sha256:e12d9e33d849838c7ed46239f6680fd70a49d5231ba757706abd7813903f39bf\",\"kind\":\"passkey\",\"pub\":\"BARqMrwbTTuKoOXecdK9NZvSYJgK-1KI5sVCkRZxZxEvjDjNoSH_XEDy6GnycjxhgwgtxmgAK0_JkjkYS2ec1YQ\"},{\"alg\":\"es256\",\"credential_id\":\"FQ\",\"kid\":\"sha256:1a66c3f2a86a1ffc282f283dae6ff7b689fb5b435fe0b94e2e7b2eb51f218dd6\",\"kind\":\"passkey\",\"pub\":\"BBsY4iIDIto2hniTpEy3MSdNWMrKMa9IrqmIrmaGeCghQ7-N9HuyTeCiQDX4x9UDRJhfAa7j418XR1mB5EoovHk\"},{\"alg\":\"es256\",\"credential_id\":\"Fg\",\"kid\":\"sha256:6b4832f123e47841a30577aa3c3c942b1538e81977ba141317bd22574674b4ec\",\"kind\":\"passkey\",\"pub\":\"BIjrNAtSsiByBBZZb_aNarm2Pbjvzmeb4OJUKkDYb2ukep3CRWclnq7W0JAS9xpt7XG8jOkBqAVR30b1fRerQjg\"},{\"alg\":\"es256\",\"credential_id\":\"Fw\",\"kid\":\"sha256:62d3913a13a9fcccda25086a7210ee19939f6560331c006584f95d60bf943c35\",\"kind\":\"passkey\",\"pub\":\"BFwo08oPpOxetedNko04KbsQBgdygdxvKweuQ4hhwbUbyUgNz12CIHDbqB0BDxI4yrjCS5d5AHvx0a6oseGkvWE\"},{\"alg\":\"es256\",\"credential_id\":\"GA\",\"kid\":\"sha256:46700dab9545c2a6378468a3d78c0d904c9d2a295dd0f9f095baed98f8ddff77\",\"kind\":\"passkey\",\"pub\":\"BIyDISDaGdDawyyMykxLIMIStu_OSKjtUdI7FtARkrxbHhiU5hqAfHW8Tdaa8maGbjFBTFvDgT8B5n0oo5TqKxE\"},{\"alg\":\"es256\",\"credential_id\":\"GQ\",\"kid\":\"sha256:cfa4f9587061bcd5e0c138327931ddf1a3f99cf5b44c2f4d62f9e2ae5d01d643\",\"kind\":\"passkey\",\"pub\":\"BIL7NA0C5LYszuwQ2VGl_N1pABeD2vzvRTnNXA8tMmrSqqNcSs2n_g9ZunShua2wUeMtlkuwmHmKx8t79_uN1xc\"},{\"alg\":\"es256\",\"credential_id\":\"Gg\",\"kid\":\"sha256:8e907e8ef70fd776d64c23b97229c50088e80789fd8c20d6473e887f7530b832\",\"kind\":\"passkey\",\"pub\":\"BNFPIEE-G2E9TOACh6De4hghrWWDw2ZH8p54j0_-mSv8NIumTKnF8NecvdS6y3DLNW72gHm-xY6ixvJRKNtjUjw\"},{\"alg\":\"es256\",\"credential_id\":\"Gw\",\"kid\":\"sha256:9d8f76d848b2a47761e58e133e0a1313e333edce8e82fdd7cb5ae187e29d8a47\",\"kind\":\"passkey\",\"pub\":\"BBQuV3LINoCJtO5Ve6g7rtwMdxCK2k6xByPZDJgFLxVc4vhOtYB8dt47xhPTktbVaGw2vi2FroQPmnIv_tg3WA4\"},{\"alg\":\"es256\",\"credential_id\":\"HA\",\"kid\":\"sha256:5bfbd04f5bffe3c18918f47a07e23ed4b34f956709b202a5f5478848806cbb85\",\"kind\":\"passkey\",\"pub\":\"BMk2D75uvd1o_xr2_abx7UkMkCBSV8twy403mZbwcSU9ydr8d8a_VRBU_yyqXnoaQ9F0__I1791rbLzvntbvH54\"},{\"alg\":\"es256\",\"credential_id\":\"HQ\",\"kid\":\"sha256:3d72521452c389a6df83ebcde5587a33c48f4a5aaff340ce392229aa9a5a73f8\",\"kind\":\"passkey\",\"pub\":\"BG54KbJP2u84IjNKXloy1dvHyK5uLnA_GYZGDrmvKLlw_ii3zZYrWc4wTKWeRnu6yILAgtrBmLTidwiPpv1nVXw\"},{\"alg\":\"es256\",\"credential_id\":\"Hg\",\"kid\":\"sha256:92ef1022fb1f44e9b67b44c07ed480648e1355cbc3c262dfda34dbd811dda040\",\"kind\":\"passkey\",\"pub\":\"BBYAokgotwCZh8rxDfejPZZ7U-UZQtIVMJNQ1PC7CF70NVkLC-WmbVdvkM0qdXIojlOVQ6CT1p2mmwNpVdz0UB4\"},{\"alg\":\"es256\",\"credential_id\":\"Hw\",\"kid\":\"sha256:745d17eb5391821641c66ff5e5c2e55f059fddba51f60875a787564eef6f48c7\",\"kind\":\"passkey\",\"pub\":\"BA4nP07-RYPl-CMPng8wwC1dbyN3o4WIKuJD6hYnp9p9uc1zjVAbdd3ITe7sMiLTmhM777yHMwEUYeK9xtYMjiQ\"},{\"alg\":\"es256\",\"credential_id\":\"IA\",\"kid\":\"sha256:954ea847d721c2ca221557016b5618620a464201d45a5acdc7c631477be203c0\",\"kind\":\"passkey\",\"pub\":\"BGVDNg8ec-fv92W7fWNDu6C5HLxw8iXRx_Y7i5GnmG2AMvt4VyHUskb7cdtNU-ZhCyWge6LbTwyFrNljY7btn0A\"},{\"alg\":\"es256\",\"credential_id\":\"IQ\",\"kid\":\"sha256:9414d29e05e752827abb9433fed10991ceb36a232394fcf5c695019e7fc7bc3a\",\"kind\":\"passkey\",\"pub\":\"BFFtt_2MoizdRjTqi5uwKUYX3rE-kdps3t6wcy_xXPdQa3I3pTz1ds_lcOpLoR075xnQC2kqsjzpO3gk3Qgzoqo\"},{\"alg\":\"es256\",\"credential_id\":\"Ig\",\"kid\":\"sha256:00f03ae73f0e42428369855d7fd39c35a06c605971594924d6cde5a11c5d0ecf\",\"kind\":\"passkey\",\"pub\":\"BASnpbGAETHY6VcYO7hMH-_2b4yfAcBdarbcIFUMoCwgd5dlQZBNNoj_Sa5jzkFAYXm-5nyIxksqkyll_6YEHxo\"},{\"alg\":\"es256\",\"credential_id\":\"Iw\",\"kid\":\"sha256:77cf4e5ec9b7acb239aa129faf6dac4adb246f0a0f3e3a322c5b3b61b39dabab\",\"kind\":\"passkey\",\"pub\":\"BAO0AlBt6FVsT0TtryGggY8Mo8dMrje2LS81eTjUIUTnNEonMJI12Al4NoCSJhHQfJgeSMRiTYMRPHsg3Da_kYs\"},{\"alg\":\"es256\",\"credential_id\":\"JA\",\"kid\":\"sha256:fe972fe15a0e07aa56051c5bed1b949955bb898ee0c63e58a15362f1c2db577d\",\"kind\":\"passkey\",\"pub\":\"BLXAPcxdPS94IgpNnGB-jQps6p8a7ORzm0AOrVuV2ax-1OPSNQLjiHlIyk8W_SyZGKtZgAxvMxqotFXwbQfVjQs\"},{\"alg\":\"es256\",\"credential_id\":\"JQ\",\"kid\":\"sha256:714240c5e8149e1db52d509ad3bda5a6dcc426b002792d12bab7b03ca8fc69f9\",\"kind\":\"passkey\",\"pub\":\"BO1Z8p46NCMisH25WljkyTt4O6qJi7IPHf6hp3i9SBBSYOPZdSCVL8JphyZ7EZTss6MmerPcI4YXkOCS1ymj18M\"},{\"alg\":\"es256\",\"credential_id\":\"Jg\",\"kid\":\"sha256:8723c478bf30e91350d07e7f282a7fa5410ac1b964d87e5802f28a34c09daffc\",\"kind\":\"passkey\",\"pub\":\"BEQL1lx-J9HvVjR7kSPcmPZUzj0m-TZVs15gyi8BWCj-ooID-LeM0BXWSRddrcKizNt9uLh63WvN9Pta85zZ8yA\"},{\"alg\":\"es256\",\"credential_id\":\"Jw\",\"kid\":\"sha256:c37ac881d5254948137abfd65643acad818cbef4c834ba80324fa7af32fd2611\",\"kind\":\"passkey\",\"pub\":\"BHUyHjv0-LfXDqx8sOrefQ6f3XCE6E6MXTtxyMyK1bZOPShdcIBaB8SPlHn5ZD1I1MzTKe1Q0Ia3fuIStRMkjOs\"},{\"alg\":\"es256\",\"credential_id\":\"KA\",\"kid\":\"sha256:6bda55aae8a118c6714612cdc82e2d5e7e4f83ff837a1a152eae5dc65614f54c\",\"kind\":\"passkey\",\"pub\":\"BIET7xykX7fYCSvF4-8C84ON3yxp606xix_FxblSzffiRiKMUs16ChejbAbCE9leEmjCSB_lvN2vx4gVdQlUee0\"},{\"alg\":\"es256\",\"credential_id\":\"KQ\",\"kid\":\"sha256:7f71555d65f69698ad39a94af12123ff371112f15585ab4d3f8a3cd628ab9aec\",\"kind\":\"passkey\",\"pub\":\"BC23DWZBCz3H3ZNn_9hrRw_Z59Zb4tnO47j0VAxrHeQrA3zVQFnhXXE6IMchrKMD4GyQN9rzPBQ76S_emztRevs\"},{\"alg\":\"es256\",\"credential_id\":\"Kg\",\"kid\":\"sha256:a8b9a8ae56ad11a17fc57c93ecec36e62601de5697bc6826ed53ab647a5a5ee9\",\"kind\":\"passkey\",\"pub\":\"BDe8vSvVfjjNaHiCR5qwiVv6WjLrQpAQfe2feNGAh3GIMy2XPdnoZcLkDO7kkovrz0i4bpoe9BOMnmekqDn3Jjs\"},{\"alg\":\"es256\",\"credential_id\":\"Kw\",\"kid\":\"sha256:219d5c3d431f0b3c5daee57b2d341e7f29d18d1bfb6effab085449791bd6c3c1\",\"kind\":\"passkey\",\"pub\":\"BIvl_APdo6EtvVoZ2acIRNpevEJvqOwXHTUgkroOrF-758V4umw83wnRLSEzr-tqlExJgqJHNqd9PY9YIuXBooo\"},{\"alg\":\"es256\",\"credential_id\":\"LA\",\"kid\":\"sha256:b5ad0416d399653a4e5e8b900985777255e4e2019c8631ff2b4a85f134678b57\",\"kind\":\"passkey\",\"pub\":\"BPcO4Sv_pjWSyOoJXqJohaH4z6Krdk1r5cGIeFyDsntqIA2gQczMnNvmP1Kn52VHRTRHpH6MrDQtyXeDnwq5GKY\"},{\"alg\":\"es256\",\"credential_id\":\"LQ\",\"kid\":\"sha256:4c1e0b3babe8eee2023a4fa3a580d94312e9b4edb2771e5b345914eda111485f\",\"kind\":\"passkey\",\"pub\":\"BC_hMSVUv__D7tpzyu9i3_QkYg3W1jRr4PN22E5LQaodRlc2BzolrhX-imQydK7CJS3tgmjlmjmwyeQuFBrFJI8\"},{\"alg\":\"es256\",\"credential_id\":\"Lg\",\"kid\":\"sha256:083c6f5ad1d51f8352014863c0f9fd16a6840dcd0f3ee8a7d3e171788a703a90\",\"kind\":\"passkey\",\"pub\":\"BO_RCbv-DOTcERpMtRDJWC_5faWpPDqZn_hkg8-sijyFSLn96wXl7dQ8IE2DwcbeZQ1IKc7C7Fdf8_qc6KlweIo\"},{\"alg\":\"es256\",\"credential_id\":\"Lw\",\"kid\":\"sha256:6b60f335a333e22575a64c1b6f8e2f7cdaf803db997aeb24639267776a7e8724\",\"kind\":\"passkey\",\"pub\":\"BJ4sccLhAr26eeF34zgjq6tJ5GKfAPI0pLJn3aljzR_F7cRTc-OW8SOvmB-xC_zVoHzT-gl1XO8pKPYTjTBaGL4\"}],\"kind\":\"recover\",\"prev\":\"sha256:3382eab7b4ed73638586027e180a1a23bcf17214f31cecca7dd4cefea1261c0a\",\"protocol\":\"cyfr-identity/v2\",\"recovery\":[\"KxaMJSywtp2wDCSml67wE8QzLTZul1r1-dJJPbrV-i4\"],\"seq\":6,\"sig\":\"YZzWtlqOpWuhFkSJJj5w1_EhN8hBJ4oJ-IkAlssLZ5SyrHK0KbnexUmZZ-nODI8h8czhdCOFnc-u92BtcraDCw\",\"signer\":\"recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc\"}",
     "page-entry-7": "{\"at\":1790000007000,\"keys\":[{\"alg\":\"es256\",\"credential_id\":\"AA\",\"kid\":\"sha256:7706bd2234c2ed2c4cd12b9cbb86b78cd349d5632cb6b39fbbbe506e6ddc31b6\",\"kind\":\"passkey\",\"pub\":\"BER3MR0xuuP_O6rwO1AqqsKzu3PDFiA2mx6t1Sh9GHET2V5_9IPqLdrmqFKZS-7splfc4uVX1LpFYFi2Tk8G4uU\"},{\"alg\":\"es256\",\"credential_id\":\"AQ\",\"kid\":\"sha256:6544503618be24e7b11ade542ae45ddf93f1463ccdbffbab59b024b8feccbde3\",\"kind\":\"passkey\",\"pub\":\"BHHHdTvaJVVVavxUEq33hYE6YN9PTMC7kpaqTmSgBBltpjB01bQApwKtRgDWMKmBw8dDWkKqZVdumZUzhIj_z8c\"},{\"alg\":\"es256\",\"credential_id\":\"Ag\",\"kid\":\"sha256:6950b70f3aabfff124b7ac88fefde0decfbeb5b333b66c32d93dc39c3d7b3579\",\"kind\":\"passkey\",\"pub\":\"BNgcJoUnhwBJnCbPbGDq1xOn3ccqr49goF3sCkEYAA-uaiNxVZaURAXrrDjUFPo_klsTkmiJnI22JAzF6JIlcQA\"},{\"alg\":\"es256\",\"credential_id\":\"Aw\",\"kid\":\"sha256:b8c35a9c23e5f2e9cf19509295682818befbacedfe01409bb7aa1a1966ace1f4\",\"kind\":\"passkey\",\"pub\":\"BDCFZBKXFVCMWSHK8Pd3erQjSVKg8zkSTW8-mYbPfD1WkNtHG1Yrc1lR__eMROo7soA0nbXTaCPJz3Os0QQ7K7U\"},{\"alg\":\"es256\",\"credential_id\":\"BA\",\"kid\":\"sha256:59ec30147457c3531ec09a295f8da05e91318173c4912eb6e569f8289ec848cb\",\"kind\":\"passkey\",\"pub\":\"BJrUyGEpeIsVdHGlpM8qqwvO0D5-JQ8q_D71ZWat8LnoDvyCmbHxCJzapos239Iw6dTm6qWl_P2kaKpWCsQfGRU\"},{\"alg\":\"es256\",\"credential_id\":\"BQ\",\"kid\":\"sha256:3784c061d5874b310c14bf59891e6cd6aba71425934944a44676380d397c3d6e\",\"kind\":\"passkey\",\"pub\":\"BF6_pvWULYOAb0CEuqoEyLwoKj81kKXyEcbxwnSv5in_KPlySQsr0CALfpxCPsfRBq2TCWqQcCqM7XIaJxrZZVw\"},{\"alg\":\"es256\",\"credential_id\":\"Bg\",\"kid\":\"sha256:57b1593f10f2bf3be43c71577d52e3f9dc945544ef5b587eb6622a31ff66cf40\",\"kind\":\"passkey\",\"pub\":\"BB3NdaAtWyF3dzceSPWkMOebeQPnQfRf-EcgF0YmSH6SVLBJm-mQOdL5aLRkqeO18uzypdfrHsm48HtRbILGKJs\"},{\"alg\":\"es256\",\"credential_id\":\"Bw\",\"kid\":\"sha256:29ed2e8c3481b3936f102d237a7e5e0c09bbcf4040ef9cddc3bc47e2ec3f4a1f\",\"kind\":\"passkey\",\"pub\":\"BFR8yYZ6v2IwcVy6cOFBfktirLYQZPVrZcn26YJe62EzOlgbf2sDGh1MON1HFMmuGgsKx6rkY4zU43-Umnl4sAo\"},{\"alg\":\"es256\",\"credential_id\":\"CA\",\"kid\":\"sha256:2cb6d152a26cd7605afd3a13c9fa791fb119ed6351198afa6956577a636b7ffe\",\"kind\":\"passkey\",\"pub\":\"BNrsDd5txM2Hlc1RaDEIw1BAj47YGPY4BUb92Qt3WZH2-WRcbmoPJBP2z7DwemyKDR164mdVy8X_EtAG2hTUkRQ\"},{\"alg\":\"es256\",\"credential_id\":\"CQ\",\"kid\":\"sha256:3345a3127b73c2fc8b01b552c08052f77bbe3ea8f15ed87ad0f19706ffd88293\",\"kind\":\"passkey\",\"pub\":\"BP9YjPVqb9Ht73QAOB9oD3GDyxd9lK9puB6OTQinjRhywaRH4Y7kX7RRcWr_qKarCBk_WY03LTXpLGx8UfxdBT0\"},{\"alg\":\"es256\",\"credential_id\":\"Cg\",\"kid\":\"sha256:0a8f15c1131faf5a606a22496a4d11605fdc78a3accd435b554a304c45f4fd53\",\"kind\":\"passkey\",\"pub\":\"BGWzo_f40w1QkSmP1ivURmZg_Ons9o6R2Lux-FXFy9c43xp07BpxnHOe2L1QActequYiww7wJR5f0R9eFlX2SuM\"},{\"alg\":\"es256\",\"credential_id\":\"Cw\",\"kid\":\"sha256:1d01300f13914c7fb3d7156486e09ad7b7d74f92ca807e85b859469385ec7999\",\"kind\":\"passkey\",\"pub\":\"BGv5bmJc2TteC_QvKxLE2Apv-XYDGmH-f_fcdAWl3b21qY-0skIDA7LcjPUMSStNT3YwE2Go770UXmwMbBagM9g\"},{\"alg\":\"es256\",\"credential_id\":\"DA\",\"kid\":\"sha256:972eebdb2c88ed39396282f249a92bbfcfa7225212ea0d55e9b67442b283d2ca\",\"kind\":\"passkey\",\"pub\":\"BPpCSCFJy8C_JWds5w3DCkmBtlXs5ghGzOLCHL7Q6SDrQgo-ZZj1brlqQoCbsT3a3vLf2tywnOLMHmg-JwnWdTM\"},{\"alg\":\"es256\",\"credential_id\":\"DQ\",\"kid\":\"sha256:7658ae9e3e057dfe3e00c77c802a0ce5eb7efaac19ae9a8f3f8f43178eae321a\",\"kind\":\"passkey\",\"pub\":\"BPezaFPWDf0JGzl68McreZR6rVba9aACZxxUj_JoLNQbI3aYhON98MqD__a25MPbg4aQmG1-I8CuS2EJuAV5q3w\"},{\"alg\":\"es256\",\"credential_id\":\"Dg\",\"kid\":\"sha256:60a37c8a6049be742fb5f89799ce64abba94408faef2eb346471b64e7091641f\",\"kind\":\"passkey\",\"pub\":\"BPGFqRMczz0XR8TS39v4skvm_L1JO-CSPTINnRig8HCOM22o8pYGM-V39tBuoSy2TISuzhRXOfzDMM9_bs7gnKE\"},{\"alg\":\"es256\",\"credential_id\":\"Dw\",\"kid\":\"sha256:53cbfac730602b2a425053c6bb80525eb2b408cc7cc137cdf20127c5ee3a79f9\",\"kind\":\"passkey\",\"pub\":\"BBto04ECnhRdmYi9LpkLye6hhY5fqlZpKIrw-_HB8AMojvbE9C3rURLj_Z5knKPAITMpbd7LeL-6_TahgV6ZzA0\"},{\"alg\":\"es256\",\"credential_id\":\"EA\",\"kid\":\"sha256:8a8a9f7ca1e4cdea98fbb07eb7bb3fa77a3c108f6188ff8c948a065bdd112b1b\",\"kind\":\"passkey\",\"pub\":\"BLjPjLV4A7pe-Q_XL_-w8vcLR_-bSAtGGkJAlfHiIj97-KX2NvtZvP8cDp2S2uNzgigXQoWjvbawwunMmdPTKdQ\"},{\"alg\":\"es256\",\"credential_id\":\"EQ\",\"kid\":\"sha256:144eee1f1e7b8261360837ffe273b2b1ba2a3c7d4971efc6b79d6b3107734c61\",\"kind\":\"passkey\",\"pub\":\"BGlB7HBMGdDxowXcVy6rCZK4SIah9WkbqWiwAP2Ikmi4sLOrfn1LvIc_eZALwPUDsVp1ziyhsmJiYkj7yeJoNkg\"},{\"alg\":\"es256\",\"credential_id\":\"Eg\",\"kid\":\"sha256:0abf63c9447ff06922f57e850ccc05d7812d02a5a329c59bf94d8eb40125556c\",\"kind\":\"passkey\",\"pub\":\"BHecO4oXUW0VAHNyUlBPcXsbDUdqj3y1ljLAOFI69eSFfGyTTWdYawHK1HW_pvqvA2nMzVPflWb1lp5Pg92h6PM\"},{\"alg\":\"es256\",\"credential_id\":\"Ew\",\"kid\":\"sha256:051f65fb8ddbf9a61b316d340bd0c1dfc0c1ed00ea93e19b6bbde380a556eeee\",\"kind\":\"passkey\",\"pub\":\"BF1xzUuYhO9ev25Jl9O85HVEF4EojnZd8_EhegE1WTDt64Om9S4VYvQicUe5DFC4z8EX7pzsk0AaB3FB4DIPwTs\"},{\"alg\":\"es256\",\"credential_id\":\"FA\",\"kid\":\"sha256:e12d9e33d849838c7ed46239f6680fd70a49d5231ba757706abd7813903f39bf\",\"kind\":\"passkey\",\"pub\":\"BARqMrwbTTuKoOXecdK9NZvSYJgK-1KI5sVCkRZxZxEvjDjNoSH_XEDy6GnycjxhgwgtxmgAK0_JkjkYS2ec1YQ\"},{\"alg\":\"es256\",\"credential_id\":\"FQ\",\"kid\":\"sha256:1a66c3f2a86a1ffc282f283dae6ff7b689fb5b435fe0b94e2e7b2eb51f218dd6\",\"kind\":\"passkey\",\"pub\":\"BBsY4iIDIto2hniTpEy3MSdNWMrKMa9IrqmIrmaGeCghQ7-N9HuyTeCiQDX4x9UDRJhfAa7j418XR1mB5EoovHk\"},{\"alg\":\"es256\",\"credential_id\":\"Fg\",\"kid\":\"sha256:6b4832f123e47841a30577aa3c3c942b1538e81977ba141317bd22574674b4ec\",\"kind\":\"passkey\",\"pub\":\"BIjrNAtSsiByBBZZb_aNarm2Pbjvzmeb4OJUKkDYb2ukep3CRWclnq7W0JAS9xpt7XG8jOkBqAVR30b1fRerQjg\"},{\"alg\":\"es256\",\"credential_id\":\"Fw\",\"kid\":\"sha256:62d3913a13a9fcccda25086a7210ee19939f6560331c006584f95d60bf943c35\",\"kind\":\"passkey\",\"pub\":\"BFwo08oPpOxetedNko04KbsQBgdygdxvKweuQ4hhwbUbyUgNz12CIHDbqB0BDxI4yrjCS5d5AHvx0a6oseGkvWE\"},{\"alg\":\"es256\",\"credential_id\":\"GA\",\"kid\":\"sha256:46700dab9545c2a6378468a3d78c0d904c9d2a295dd0f9f095baed98f8ddff77\",\"kind\":\"passkey\",\"pub\":\"BIyDISDaGdDawyyMykxLIMIStu_OSKjtUdI7FtARkrxbHhiU5hqAfHW8Tdaa8maGbjFBTFvDgT8B5n0oo5TqKxE\"},{\"alg\":\"es256\",\"credential_id\":\"GQ\",\"kid\":\"sha256:cfa4f9587061bcd5e0c138327931ddf1a3f99cf5b44c2f4d62f9e2ae5d01d643\",\"kind\":\"passkey\",\"pub\":\"BIL7NA0C5LYszuwQ2VGl_N1pABeD2vzvRTnNXA8tMmrSqqNcSs2n_g9ZunShua2wUeMtlkuwmHmKx8t79_uN1xc\"},{\"alg\":\"es256\",\"credential_id\":\"Gg\",\"kid\":\"sha256:8e907e8ef70fd776d64c23b97229c50088e80789fd8c20d6473e887f7530b832\",\"kind\":\"passkey\",\"pub\":\"BNFPIEE-G2E9TOACh6De4hghrWWDw2ZH8p54j0_-mSv8NIumTKnF8NecvdS6y3DLNW72gHm-xY6ixvJRKNtjUjw\"},{\"alg\":\"es256\",\"credential_id\":\"Gw\",\"kid\":\"sha256:9d8f76d848b2a47761e58e133e0a1313e333edce8e82fdd7cb5ae187e29d8a47\",\"kind\":\"passkey\",\"pub\":\"BBQuV3LINoCJtO5Ve6g7rtwMdxCK2k6xByPZDJgFLxVc4vhOtYB8dt47xhPTktbVaGw2vi2FroQPmnIv_tg3WA4\"},{\"alg\":\"es256\",\"credential_id\":\"HA\",\"kid\":\"sha256:5bfbd04f5bffe3c18918f47a07e23ed4b34f956709b202a5f5478848806cbb85\",\"kind\":\"passkey\",\"pub\":\"BMk2D75uvd1o_xr2_abx7UkMkCBSV8twy403mZbwcSU9ydr8d8a_VRBU_yyqXnoaQ9F0__I1791rbLzvntbvH54\"},{\"alg\":\"es256\",\"credential_id\":\"HQ\",\"kid\":\"sha256:3d72521452c389a6df83ebcde5587a33c48f4a5aaff340ce392229aa9a5a73f8\",\"kind\":\"passkey\",\"pub\":\"BG54KbJP2u84IjNKXloy1dvHyK5uLnA_GYZGDrmvKLlw_ii3zZYrWc4wTKWeRnu6yILAgtrBmLTidwiPpv1nVXw\"},{\"alg\":\"es256\",\"credential_id\":\"Hg\",\"kid\":\"sha256:92ef1022fb1f44e9b67b44c07ed480648e1355cbc3c262dfda34dbd811dda040\",\"kind\":\"passkey\",\"pub\":\"BBYAokgotwCZh8rxDfejPZZ7U-UZQtIVMJNQ1PC7CF70NVkLC-WmbVdvkM0qdXIojlOVQ6CT1p2mmwNpVdz0UB4\"},{\"alg\":\"es256\",\"credential_id\":\"Hw\",\"kid\":\"sha256:745d17eb5391821641c66ff5e5c2e55f059fddba51f60875a787564eef6f48c7\",\"kind\":\"passkey\",\"pub\":\"BA4nP07-RYPl-CMPng8wwC1dbyN3o4WIKuJD6hYnp9p9uc1zjVAbdd3ITe7sMiLTmhM777yHMwEUYeK9xtYMjiQ\"},{\"alg\":\"es256\",\"credential_id\":\"IA\",\"kid\":\"sha256:954ea847d721c2ca221557016b5618620a464201d45a5acdc7c631477be203c0\",\"kind\":\"passkey\",\"pub\":\"BGVDNg8ec-fv92W7fWNDu6C5HLxw8iXRx_Y7i5GnmG2AMvt4VyHUskb7cdtNU-ZhCyWge6LbTwyFrNljY7btn0A\"},{\"alg\":\"es256\",\"credential_id\":\"IQ\",\"kid\":\"sha256:9414d29e05e752827abb9433fed10991ceb36a232394fcf5c695019e7fc7bc3a\",\"kind\":\"passkey\",\"pub\":\"BFFtt_2MoizdRjTqi5uwKUYX3rE-kdps3t6wcy_xXPdQa3I3pTz1ds_lcOpLoR075xnQC2kqsjzpO3gk3Qgzoqo\"},{\"alg\":\"es256\",\"credential_id\":\"Ig\",\"kid\":\"sha256:00f03ae73f0e42428369855d7fd39c35a06c605971594924d6cde5a11c5d0ecf\",\"kind\":\"passkey\",\"pub\":\"BASnpbGAETHY6VcYO7hMH-_2b4yfAcBdarbcIFUMoCwgd5dlQZBNNoj_Sa5jzkFAYXm-5nyIxksqkyll_6YEHxo\"},{\"alg\":\"es256\",\"credential_id\":\"Iw\",\"kid\":\"sha256:77cf4e5ec9b7acb239aa129faf6dac4adb246f0a0f3e3a322c5b3b61b39dabab\",\"kind\":\"passkey\",\"pub\":\"BAO0AlBt6FVsT0TtryGggY8Mo8dMrje2LS81eTjUIUTnNEonMJI12Al4NoCSJhHQfJgeSMRiTYMRPHsg3Da_kYs\"},{\"alg\":\"es256\",\"credential_id\":\"JA\",\"kid\":\"sha256:fe972fe15a0e07aa56051c5bed1b949955bb898ee0c63e58a15362f1c2db577d\",\"kind\":\"passkey\",\"pub\":\"BLXAPcxdPS94IgpNnGB-jQps6p8a7ORzm0AOrVuV2ax-1OPSNQLjiHlIyk8W_SyZGKtZgAxvMxqotFXwbQfVjQs\"},{\"alg\":\"es256\",\"credential_id\":\"JQ\",\"kid\":\"sha256:714240c5e8149e1db52d509ad3bda5a6dcc426b002792d12bab7b03ca8fc69f9\",\"kind\":\"passkey\",\"pub\":\"BO1Z8p46NCMisH25WljkyTt4O6qJi7IPHf6hp3i9SBBSYOPZdSCVL8JphyZ7EZTss6MmerPcI4YXkOCS1ymj18M\"},{\"alg\":\"es256\",\"credential_id\":\"Jg\",\"kid\":\"sha256:8723c478bf30e91350d07e7f282a7fa5410ac1b964d87e5802f28a34c09daffc\",\"kind\":\"passkey\",\"pub\":\"BEQL1lx-J9HvVjR7kSPcmPZUzj0m-TZVs15gyi8BWCj-ooID-LeM0BXWSRddrcKizNt9uLh63WvN9Pta85zZ8yA\"},{\"alg\":\"es256\",\"credential_id\":\"Jw\",\"kid\":\"sha256:c37ac881d5254948137abfd65643acad818cbef4c834ba80324fa7af32fd2611\",\"kind\":\"passkey\",\"pub\":\"BHUyHjv0-LfXDqx8sOrefQ6f3XCE6E6MXTtxyMyK1bZOPShdcIBaB8SPlHn5ZD1I1MzTKe1Q0Ia3fuIStRMkjOs\"},{\"alg\":\"es256\",\"credential_id\":\"KA\",\"kid\":\"sha256:6bda55aae8a118c6714612cdc82e2d5e7e4f83ff837a1a152eae5dc65614f54c\",\"kind\":\"passkey\",\"pub\":\"BIET7xykX7fYCSvF4-8C84ON3yxp606xix_FxblSzffiRiKMUs16ChejbAbCE9leEmjCSB_lvN2vx4gVdQlUee0\"},{\"alg\":\"es256\",\"credential_id\":\"KQ\",\"kid\":\"sha256:7f71555d65f69698ad39a94af12123ff371112f15585ab4d3f8a3cd628ab9aec\",\"kind\":\"passkey\",\"pub\":\"BC23DWZBCz3H3ZNn_9hrRw_Z59Zb4tnO47j0VAxrHeQrA3zVQFnhXXE6IMchrKMD4GyQN9rzPBQ76S_emztRevs\"},{\"alg\":\"es256\",\"credential_id\":\"Kg\",\"kid\":\"sha256:a8b9a8ae56ad11a17fc57c93ecec36e62601de5697bc6826ed53ab647a5a5ee9\",\"kind\":\"passkey\",\"pub\":\"BDe8vSvVfjjNaHiCR5qwiVv6WjLrQpAQfe2feNGAh3GIMy2XPdnoZcLkDO7kkovrz0i4bpoe9BOMnmekqDn3Jjs\"},{\"alg\":\"es256\",\"credential_id\":\"Kw\",\"kid\":\"sha256:219d5c3d431f0b3c5daee57b2d341e7f29d18d1bfb6effab085449791bd6c3c1\",\"kind\":\"passkey\",\"pub\":\"BIvl_APdo6EtvVoZ2acIRNpevEJvqOwXHTUgkroOrF-758V4umw83wnRLSEzr-tqlExJgqJHNqd9PY9YIuXBooo\"},{\"alg\":\"es256\",\"credential_id\":\"LA\",\"kid\":\"sha256:b5ad0416d399653a4e5e8b900985777255e4e2019c8631ff2b4a85f134678b57\",\"kind\":\"passkey\",\"pub\":\"BPcO4Sv_pjWSyOoJXqJohaH4z6Krdk1r5cGIeFyDsntqIA2gQczMnNvmP1Kn52VHRTRHpH6MrDQtyXeDnwq5GKY\"},{\"alg\":\"es256\",\"credential_id\":\"LQ\",\"kid\":\"sha256:4c1e0b3babe8eee2023a4fa3a580d94312e9b4edb2771e5b345914eda111485f\",\"kind\":\"passkey\",\"pub\":\"BC_hMSVUv__D7tpzyu9i3_QkYg3W1jRr4PN22E5LQaodRlc2BzolrhX-imQydK7CJS3tgmjlmjmwyeQuFBrFJI8\"},{\"alg\":\"es256\",\"credential_id\":\"Lg\",\"kid\":\"sha256:083c6f5ad1d51f8352014863c0f9fd16a6840dcd0f3ee8a7d3e171788a703a90\",\"kind\":\"passkey\",\"pub\":\"BO_RCbv-DOTcERpMtRDJWC_5faWpPDqZn_hkg8-sijyFSLn96wXl7dQ8IE2DwcbeZQ1IKc7C7Fdf8_qc6KlweIo\"},{\"alg\":\"es256\",\"credential_id\":\"Lw\",\"kid\":\"sha256:6b60f335a333e22575a64c1b6f8e2f7cdaf803db997aeb24639267776a7e8724\",\"kind\":\"passkey\",\"pub\":\"BJ4sccLhAr26eeF34zgjq6tJ5GKfAPI0pLJn3aljzR_F7cRTc-OW8SOvmB-xC_zVoHzT-gl1XO8pKPYTjTBaGL4\"}],\"kind\":\"recover\",\"prev\":\"sha256:4308a4bee957455163092901d0adb64f58ea6c182cccb1d858b31d06634f5571\",\"protocol\":\"cyfr-identity/v2\",\"recovery\":[\"KxaMJSywtp2wDCSml67wE8QzLTZul1r1-dJJPbrV-i4\"],\"seq\":7,\"sig\":\"svDourEbPtxMJQUlUbgYDhQFmPYdwt224KC0rwPoI9L7W_p7m1m1-yiCRIB_Q_ekGd-DD5qZKwV8lifzucyFAg\",\"signer\":\"recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc\"}",
-    "page-entry-8": "{\"at\":1790000008000,\"keys\":[{\"alg\":\"es256\",\"credential_id\":\"AA\",\"kid\":\"sha256:7706bd2234c2ed2c4cd12b9cbb86b78cd349d5632cb6b39fbbbe506e6ddc31b6\",\"kind\":\"passkey\",\"pub\":\"BER3MR0xuuP_O6rwO1AqqsKzu3PDFiA2mx6t1Sh9GHET2V5_9IPqLdrmqFKZS-7splfc4uVX1LpFYFi2Tk8G4uU\"},{\"alg\":\"es256\",\"credential_id\":\"AQ\",\"kid\":\"sha256:6544503618be24e7b11ade542ae45ddf93f1463ccdbffbab59b024b8feccbde3\",\"kind\":\"passkey\",\"pub\":\"BHHHdTvaJVVVavxUEq33hYE6YN9PTMC7kpaqTmSgBBltpjB01bQApwKtRgDWMKmBw8dDWkKqZVdumZUzhIj_z8c\"},{\"alg\":\"es256\",\"credential_id\":\"Ag\",\"kid\":\"sha256:6950b70f3aabfff124b7ac88fefde0decfbeb5b333b66c32d93dc39c3d7b3579\",\"kind\":\"passkey\",\"pub\":\"BNgcJoUnhwBJnCbPbGDq1xOn3ccqr49goF3sCkEYAA-uaiNxVZaURAXrrDjUFPo_klsTkmiJnI22JAzF6JIlcQA\"},{\"alg\":\"es256\",\"credential_id\":\"Aw\",\"kid\":\"sha256:b8c35a9c23e5f2e9cf19509295682818befbacedfe01409bb7aa1a1966ace1f4\",\"kind\":\"passkey\",\"pub\":\"BDCFZBKXFVCMWSHK8Pd3erQjSVKg8zkSTW8-mYbPfD1WkNtHG1Yrc1lR__eMROo7soA0nbXTaCPJz3Os0QQ7K7U\"},{\"alg\":\"es256\",\"credential_id\":\"BA\",\"kid\":\"sha256:59ec30147457c3531ec09a295f8da05e91318173c4912eb6e569f8289ec848cb\",\"kind\":\"passkey\",\"pub\":\"BJrUyGEpeIsVdHGlpM8qqwvO0D5-JQ8q_D71ZWat8LnoDvyCmbHxCJzapos239Iw6dTm6qWl_P2kaKpWCsQfGRU\"},{\"alg\":\"es256\",\"credential_id\":\"BQ\",\"kid\":\"sha256:3784c061d5874b310c14bf59891e6cd6aba71425934944a44676380d397c3d6e\",\"kind\":\"passkey\",\"pub\":\"BF6_pvWULYOAb0CEuqoEyLwoKj81kKXyEcbxwnSv5in_KPlySQsr0CALfpxCPsfRBq2TCWqQcCqM7XIaJxrZZVw\"},{\"alg\":\"es256\",\"credential_id\":\"Bg\",\"kid\":\"sha256:57b1593f10f2bf3be43c71577d52e3f9dc945544ef5b587eb6622a31ff66cf40\",\"kind\":\"passkey\",\"pub\":\"BB3NdaAtWyF3dzceSPWkMOebeQPnQfRf-EcgF0YmSH6SVLBJm-mQOdL5aLRkqeO18uzypdfrHsm48HtRbILGKJs\"},{\"alg\":\"es256\",\"credential_id\":\"Bw\",\"kid\":\"sha256:29ed2e8c3481b3936f102d237a7e5e0c09bbcf4040ef9cddc3bc47e2ec3f4a1f\",\"kind\":\"passkey\",\"pub\":\"BFR8yYZ6v2IwcVy6cOFBfktirLYQZPVrZcn26YJe62EzOlgbf2sDGh1MON1HFMmuGgsKx6rkY4zU43-Umnl4sAo\"},{\"alg\":\"es256\",\"credential_id\":\"CA\",\"kid\":\"sha256:2cb6d152a26cd7605afd3a13c9fa791fb119ed6351198afa6956577a636b7ffe\",\"kind\":\"passkey\",\"pub\":\"BNrsDd5txM2Hlc1RaDEIw1BAj47YGPY4BUb92Qt3WZH2-WRcbmoPJBP2z7DwemyKDR164mdVy8X_EtAG2hTUkRQ\"},{\"alg\":\"es256\",\"credential_id\":\"CQ\",\"kid\":\"sha256:3345a3127b73c2fc8b01b552c08052f77bbe3ea8f15ed87ad0f19706ffd88293\",\"kind\":\"passkey\",\"pub\":\"BP9YjPVqb9Ht73QAOB9oD3GDyxd9lK9puB6OTQinjRhywaRH4Y7kX7RRcWr_qKarCBk_WY03LTXpLGx8UfxdBT0\"},{\"alg\":\"es256\",\"credential_id\":\"Cg\",\"kid\":\"sha256:0a8f15c1131faf5a606a22496a4d11605fdc78a3accd435b554a304c45f4fd53\",\"kind\":\"passkey\",\"pub\":\"BGWzo_f40w1QkSmP1ivURmZg_Ons9o6R2Lux-FXFy9c43xp07BpxnHOe2L1QActequYiww7wJR5f0R9eFlX2SuM\"},{\"alg\":\"es256\",\"credential_id\":\"Cw\",\"kid\":\"sha256:1d01300f13914c7fb3d7156486e09ad7b7d74f92ca807e85b859469385ec7999\",\"kind\":\"passkey\",\"pub\":\"BGv5bmJc2TteC_QvKxLE2Apv-XYDGmH-f_fcdAWl3b21qY-0skIDA7LcjPUMSStNT3YwE2Go770UXmwMbBagM9g\"},{\"alg\":\"es256\",\"credential_id\":\"DA\",\"kid\":\"sha256:972eebdb2c88ed39396282f249a92bbfcfa7225212ea0d55e9b67442b283d2ca\",\"kind\":\"passkey\",\"pub\":\"BPpCSCFJy8C_JWds5w3DCkmBtlXs5ghGzOLCHL7Q6SDrQgo-ZZj1brlqQoCbsT3a3vLf2tywnOLMHmg-JwnWdTM\"},{\"alg\":\"es256\",\"credential_id\":\"DQ\",\"kid\":\"sha256:7658ae9e3e057dfe3e00c77c802a0ce5eb7efaac19ae9a8f3f8f43178eae321a\",\"kind\":\"passkey\",\"pub\":\"BPezaFPWDf0JGzl68McreZR6rVba9aACZxxUj_JoLNQbI3aYhON98MqD__a25MPbg4aQmG1-I8CuS2EJuAV5q3w\"},{\"alg\":\"es256\",\"credential_id\":\"Dg\",\"kid\":\"sha256:60a37c8a6049be742fb5f89799ce64abba94408faef2eb346471b64e7091641f\",\"kind\":\"passkey\",\"pub\":\"BPGFqRMczz0XR8TS39v4skvm_L1JO-CSPTINnRig8HCOM22o8pYGM-V39tBuoSy2TISuzhRXOfzDMM9_bs7gnKE\"},{\"alg\":\"es256\",\"credential_id\":\"Dw\",\"kid\":\"sha256:53cbfac730602b2a425053c6bb80525eb2b408cc7cc137cdf20127c5ee3a79f9\",\"kind\":\"passkey\",\"pub\":\"BBto04ECnhRdmYi9LpkLye6hhY5fqlZpKIrw-_HB8AMojvbE9C3rURLj_Z5knKPAITMpbd7LeL-6_TahgV6ZzA0\"},{\"alg\":\"es256\",\"credential_id\":\"EA\",\"kid\":\"sha256:8a8a9f7ca1e4cdea98fbb07eb7bb3fa77a3c108f6188ff8c948a065bdd112b1b\",\"kind\":\"passkey\",\"pub\":\"BLjPjLV4A7pe-Q_XL_-w8vcLR_-bSAtGGkJAlfHiIj97-KX2NvtZvP8cDp2S2uNzgigXQoWjvbawwunMmdPTKdQ\"},{\"alg\":\"es256\",\"credential_id\":\"EQ\",\"kid\":\"sha256:144eee1f1e7b8261360837ffe273b2b1ba2a3c7d4971efc6b79d6b3107734c61\",\"kind\":\"passkey\",\"pub\":\"BGlB7HBMGdDxowXcVy6rCZK4SIah9WkbqWiwAP2Ikmi4sLOrfn1LvIc_eZALwPUDsVp1ziyhsmJiYkj7yeJoNkg\"},{\"alg\":\"es256\",\"credential_id\":\"Eg\",\"kid\":\"sha256:0abf63c9447ff06922f57e850ccc05d7812d02a5a329c59bf94d8eb40125556c\",\"kind\":\"passkey\",\"pub\":\"BHecO4oXUW0VAHNyUlBPcXsbDUdqj3y1ljLAOFI69eSFfGyTTWdYawHK1HW_pvqvA2nMzVPflWb1lp5Pg92h6PM\"},{\"alg\":\"es256\",\"credential_id\":\"Ew\",\"kid\":\"sha256:051f65fb8ddbf9a61b316d340bd0c1dfc0c1ed00ea93e19b6bbde380a556eeee\",\"kind\":\"passkey\",\"pub\":\"BF1xzUuYhO9ev25Jl9O85HVEF4EojnZd8_EhegE1WTDt64Om9S4VYvQicUe5DFC4z8EX7pzsk0AaB3FB4DIPwTs\"},{\"alg\":\"es256\",\"credential_id\":\"FA\",\"kid\":\"sha256:e12d9e33d849838c7ed46239f6680fd70a49d5231ba757706abd7813903f39bf\",\"kind\":\"passkey\",\"pub\":\"BARqMrwbTTuKoOXecdK9NZvSYJgK-1KI5sVCkRZxZxEvjDjNoSH_XEDy6GnycjxhgwgtxmgAK0_JkjkYS2ec1YQ\"},{\"alg\":\"es256\",\"credential_id\":\"FQ\",\"kid\":\"sha256:1a66c3f2a86a1ffc282f283dae6ff7b689fb5b435fe0b94e2e7b2eb51f218dd6\",\"kind\":\"passkey\",\"pub\":\"BBsY4iIDIto2hniTpEy3MSdNWMrKMa9IrqmIrmaGeCghQ7-N9HuyTeCiQDX4x9UDRJhfAa7j418XR1mB5EoovHk\"},{\"alg\":\"es256\",\"credential_id\":\"Fg\",\"kid\":\"sha256:6b4832f123e47841a30577aa3c3c942b1538e81977ba141317bd22574674b4ec\",\"kind\":\"passkey\",\"pub\":\"BIjrNAtSsiByBBZZb_aNarm2Pbjvzmeb4OJUKkDYb2ukep3CRWclnq7W0JAS9xpt7XG8jOkBqAVR30b1fRerQjg\"},{\"alg\":\"es256\",\"credential_id\":\"Fw\",\"kid\":\"sha256:62d3913a13a9fcccda25086a7210ee19939f6560331c006584f95d60bf943c35\",\"kind\":\"passkey\",\"pub\":\"BFwo08oPpOxetedNko04KbsQBgdygdxvKweuQ4hhwbUbyUgNz12CIHDbqB0BDxI4yrjCS5d5AHvx0a6oseGkvWE\"},{\"alg\":\"es256\",\"credential_id\":\"GA\",\"kid\":\"sha256:46700dab9545c2a6378468a3d78c0d904c9d2a295dd0f9f095baed98f8ddff77\",\"kind\":\"passkey\",\"pub\":\"BIyDISDaGdDawyyMykxLIMIStu_OSKjtUdI7FtARkrxbHhiU5hqAfHW8Tdaa8maGbjFBTFvDgT8B5n0oo5TqKxE\"},{\"alg\":\"es256\",\"credential_id\":\"GQ\",\"kid\":\"sha256:cfa4f9587061bcd5e0c138327931ddf1a3f99cf5b44c2f4d62f9e2ae5d01d643\",\"kind\":\"passkey\",\"pub\":\"BIL7NA0C5LYszuwQ2VGl_N1pABeD2vzvRTnNXA8tMmrSqqNcSs2n_g9ZunShua2wUeMtlkuwmHmKx8t79_uN1xc\"},{\"alg\":\"es256\",\"credential_id\":\"Gg\",\"kid\":\"sha256:8e907e8ef70fd776d64c23b97229c50088e80789fd8c20d6473e887f7530b832\",\"kind\":\"passkey\",\"pub\":\"BNFPIEE-G2E9TOACh6De4hghrWWDw2ZH8p54j0_-mSv8NIumTKnF8NecvdS6y3DLNW72gHm-xY6ixvJRKNtjUjw\"},{\"alg\":\"es256\",\"credential_id\":\"Gw\",\"kid\":\"sha256:9d8f76d848b2a47761e58e133e0a1313e333edce8e82fdd7cb5ae187e29d8a47\",\"kind\":\"passkey\",\"pub\":\"BBQuV3LINoCJtO5Ve6g7rtwMdxCK2k6xByPZDJgFLxVc4vhOtYB8dt47xhPTktbVaGw2vi2FroQPmnIv_tg3WA4\"},{\"alg\":\"es256\",\"credential_id\":\"HA\",\"kid\":\"sha256:5bfbd04f5bffe3c18918f47a07e23ed4b34f956709b202a5f5478848806cbb85\",\"kind\":\"passkey\",\"pub\":\"BMk2D75uvd1o_xr2_abx7UkMkCBSV8twy403mZbwcSU9ydr8d8a_VRBU_yyqXnoaQ9F0__I1791rbLzvntbvH54\"},{\"alg\":\"es256\",\"credential_id\":\"HQ\",\"kid\":\"sha256:3d72521452c389a6df83ebcde5587a33c48f4a5aaff340ce392229aa9a5a73f8\",\"kind\":\"passkey\",\"pub\":\"BG54KbJP2u84IjNKXloy1dvHyK5uLnA_GYZGDrmvKLlw_ii3zZYrWc4wTKWeRnu6yILAgtrBmLTidwiPpv1nVXw\"},{\"alg\":\"es256\",\"credential_id\":\"Hg\",\"kid\":\"sha256:92ef1022fb1f44e9b67b44c07ed480648e1355cbc3c262dfda34dbd811dda040\",\"kind\":\"passkey\",\"pub\":\"BBYAokgotwCZh8rxDfejPZZ7U-UZQtIVMJNQ1PC7CF70NVkLC-WmbVdvkM0qdXIojlOVQ6CT1p2mmwNpVdz0UB4\"},{\"alg\":\"es256\",\"credential_id\":\"Hw\",\"kid\":\"sha256:745d17eb5391821641c66ff5e5c2e55f059fddba51f60875a787564eef6f48c7\",\"kind\":\"passkey\",\"pub\":\"BA4nP07-RYPl-CMPng8wwC1dbyN3o4WIKuJD6hYnp9p9uc1zjVAbdd3ITe7sMiLTmhM777yHMwEUYeK9xtYMjiQ\"},{\"alg\":\"es256\",\"credential_id\":\"IA\",\"kid\":\"sha256:954ea847d721c2ca221557016b5618620a464201d45a5acdc7c631477be203c0\",\"kind\":\"passkey\",\"pub\":\"BGVDNg8ec-fv92W7fWNDu6C5HLxw8iXRx_Y7i5GnmG2AMvt4VyHUskb7cdtNU-ZhCyWge6LbTwyFrNljY7btn0A\"},{\"alg\":\"es256\",\"credential_id\":\"IQ\",\"kid\":\"sha256:9414d29e05e752827abb9433fed10991ceb36a232394fcf5c695019e7fc7bc3a\",\"kind\":\"passkey\",\"pub\":\"BFFtt_2MoizdRjTqi5uwKUYX3rE-kdps3t6wcy_xXPdQa3I3pTz1ds_lcOpLoR075xnQC2kqsjzpO3gk3Qgzoqo\"},{\"alg\":\"es256\",\"credential_id\":\"Ig\",\"kid\":\"sha256:00f03ae73f0e42428369855d7fd39c35a06c605971594924d6cde5a11c5d0ecf\",\"kind\":\"passkey\",\"pub\":\"BASnpbGAETHY6VcYO7hMH-_2b4yfAcBdarbcIFUMoCwgd5dlQZBNNoj_Sa5jzkFAYXm-5nyIxksqkyll_6YEHxo\"},{\"alg\":\"es256\",\"credential_id\":\"Iw\",\"kid\":\"sha256:77cf4e5ec9b7acb239aa129faf6dac4adb246f0a0f3e3a322c5b3b61b39dabab\",\"kind\":\"passkey\",\"pub\":\"BAO0AlBt6FVsT0TtryGggY8Mo8dMrje2LS81eTjUIUTnNEonMJI12Al4NoCSJhHQfJgeSMRiTYMRPHsg3Da_kYs\"},{\"alg\":\"es256\",\"credential_id\":\"JA\",\"kid\":\"sha256:fe972fe15a0e07aa56051c5bed1b949955bb898ee0c63e58a15362f1c2db577d\",\"kind\":\"passkey\",\"pub\":\"BLXAPcxdPS94IgpNnGB-jQps6p8a7ORzm0AOrVuV2ax-1OPSNQLjiHlIyk8W_SyZGKtZgAxvMxqotFXwbQfVjQs\"},{\"alg\":\"es256\",\"credential_id\":\"JQ\",\"kid\":\"sha256:714240c5e8149e1db52d509ad3bda5a6dcc426b002792d12bab7b03ca8fc69f9\",\"kind\":\"passkey\",\"pub\":\"BO1Z8p46NCMisH25WljkyTt4O6qJi7IPHf6hp3i9SBBSYOPZdSCVL8JphyZ7EZTss6MmerPcI4YXkOCS1ymj18M\"},{\"alg\":\"es256\",\"credential_id\":\"Jg\",\"kid\":\"sha256:8723c478bf30e91350d07e7f282a7fa5410ac1b964d87e5802f28a34c09daffc\",\"kind\":\"passkey\",\"pub\":\"BEQL1lx-J9HvVjR7kSPcmPZUzj0m-TZVs15gyi8BWCj-ooID-LeM0BXWSRddrcKizNt9uLh63WvN9Pta85zZ8yA\"},{\"alg\":\"es256\",\"credential_id\":\"Jw\",\"kid\":\"sha256:c37ac881d5254948137abfd65643acad818cbef4c834ba80324fa7af32fd2611\",\"kind\":\"passkey\",\"pub\":\"BHUyHjv0-LfXDqx8sOrefQ6f3XCE6E6MXTtxyMyK1bZOPShdcIBaB8SPlHn5ZD1I1MzTKe1Q0Ia3fuIStRMkjOs\"},{\"alg\":\"es256\",\"credential_id\":\"KA\",\"kid\":\"sha256:6bda55aae8a118c6714612cdc82e2d5e7e4f83ff837a1a152eae5dc65614f54c\",\"kind\":\"passkey\",\"pub\":\"BIET7xykX7fYCSvF4-8C84ON3yxp606xix_FxblSzffiRiKMUs16ChejbAbCE9leEmjCSB_lvN2vx4gVdQlUee0\"},{\"alg\":\"es256\",\"credential_id\":\"KQ\",\"kid\":\"sha256:7f71555d65f69698ad39a94af12123ff371112f15585ab4d3f8a3cd628ab9aec\",\"kind\":\"passkey\",\"pub\":\"BC23DWZBCz3H3ZNn_9hrRw_Z59Zb4tnO47j0VAxrHeQrA3zVQFnhXXE6IMchrKMD4GyQN9rzPBQ76S_emztRevs\"},{\"alg\":\"es256\",\"credential_id\":\"Kg\",\"kid\":\"sha256:a8b9a8ae56ad11a17fc57c93ecec36e62601de5697bc6826ed53ab647a5a5ee9\",\"kind\":\"passkey\",\"pub\":\"BDe8vSvVfjjNaHiCR5qwiVv6WjLrQpAQfe2feNGAh3GIMy2XPdnoZcLkDO7kkovrz0i4bpoe9BOMnmekqDn3Jjs\"},{\"alg\":\"es256\",\"credential_id\":\"Kw\",\"kid\":\"sha256:219d5c3d431f0b3c5daee57b2d341e7f29d18d1bfb6effab085449791bd6c3c1\",\"kind\":\"passkey\",\"pub\":\"BIvl_APdo6EtvVoZ2acIRNpevEJvqOwXHTUgkroOrF-758V4umw83wnRLSEzr-tqlExJgqJHNqd9PY9YIuXBooo\"},{\"alg\":\"es256\",\"credential_id\":\"LA\",\"kid\":\"sha256:b5ad0416d399653a4e5e8b900985777255e4e2019c8631ff2b4a85f134678b57\",\"kind\":\"passkey\",\"pub\":\"BPcO4Sv_pjWSyOoJXqJohaH4z6Krdk1r5cGIeFyDsntqIA2gQczMnNvmP1Kn52VHRTRHpH6MrDQtyXeDnwq5GKY\"},{\"alg\":\"es256\",\"credential_id\":\"LQ\",\"kid\":\"sha256:4c1e0b3babe8eee2023a4fa3a580d94312e9b4edb2771e5b345914eda111485f\",\"kind\":\"passkey\",\"pub\":\"BC_hMSVUv__D7tpzyu9i3_QkYg3W1jRr4PN22E5LQaodRlc2BzolrhX-imQydK7CJS3tgmjlmjmwyeQuFBrFJI8\"},{\"alg\":\"es256\",\"credential_id\":\"Lg\",\"kid\":\"sha256:083c6f5ad1d51f8352014863c0f9fd16a6840dcd0f3ee8a7d3e171788a703a90\",\"kind\":\"passkey\",\"pub\":\"BO_RCbv-DOTcERpMtRDJWC_5faWpPDqZn_hkg8-sijyFSLn96wXl7dQ8IE2DwcbeZQ1IKc7C7Fdf8_qc6KlweIo\"},{\"alg\":\"es256\",\"credential_id\":\"Lw\",\"kid\":\"sha256:6b60f335a333e22575a64c1b6f8e2f7cdaf803db997aeb24639267776a7e8724\",\"kind\":\"passkey\",\"pub\":\"BJ4sccLhAr26eeF34zgjq6tJ5GKfAPI0pLJn3aljzR_F7cRTc-OW8SOvmB-xC_zVoHzT-gl1XO8pKPYTjTBaGL4\"}],\"kind\":\"recover\",\"prev\":\"sha256:e038e719cc1cac8047578110687b43d3fad616e80927bc400ee61e7119bce9f6\",\"protocol\":\"cyfr-identity/v2\",\"recovery\":[\"KxaMJSywtp2wDCSml67wE8QzLTZul1r1-dJJPbrV-i4\"],\"seq\":8,\"sig\":\"1lmMwz_cVIqqyEzVMps4167ia-AN880Mx3LjrpAVGD1bccOVDxVmZa1wu7XjAUKj3yPXZfreNsyk0ceitxixAw\",\"signer\":\"recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc\"}"
+    "page-entry-8": "{\"at\":1790000008000,\"keys\":[{\"alg\":\"es256\",\"credential_id\":\"AA\",\"kid\":\"sha256:7706bd2234c2ed2c4cd12b9cbb86b78cd349d5632cb6b39fbbbe506e6ddc31b6\",\"kind\":\"passkey\",\"pub\":\"BER3MR0xuuP_O6rwO1AqqsKzu3PDFiA2mx6t1Sh9GHET2V5_9IPqLdrmqFKZS-7splfc4uVX1LpFYFi2Tk8G4uU\"},{\"alg\":\"es256\",\"credential_id\":\"AQ\",\"kid\":\"sha256:6544503618be24e7b11ade542ae45ddf93f1463ccdbffbab59b024b8feccbde3\",\"kind\":\"passkey\",\"pub\":\"BHHHdTvaJVVVavxUEq33hYE6YN9PTMC7kpaqTmSgBBltpjB01bQApwKtRgDWMKmBw8dDWkKqZVdumZUzhIj_z8c\"},{\"alg\":\"es256\",\"credential_id\":\"Ag\",\"kid\":\"sha256:6950b70f3aabfff124b7ac88fefde0decfbeb5b333b66c32d93dc39c3d7b3579\",\"kind\":\"passkey\",\"pub\":\"BNgcJoUnhwBJnCbPbGDq1xOn3ccqr49goF3sCkEYAA-uaiNxVZaURAXrrDjUFPo_klsTkmiJnI22JAzF6JIlcQA\"},{\"alg\":\"es256\",\"credential_id\":\"Aw\",\"kid\":\"sha256:b8c35a9c23e5f2e9cf19509295682818befbacedfe01409bb7aa1a1966ace1f4\",\"kind\":\"passkey\",\"pub\":\"BDCFZBKXFVCMWSHK8Pd3erQjSVKg8zkSTW8-mYbPfD1WkNtHG1Yrc1lR__eMROo7soA0nbXTaCPJz3Os0QQ7K7U\"},{\"alg\":\"es256\",\"credential_id\":\"BA\",\"kid\":\"sha256:59ec30147457c3531ec09a295f8da05e91318173c4912eb6e569f8289ec848cb\",\"kind\":\"passkey\",\"pub\":\"BJrUyGEpeIsVdHGlpM8qqwvO0D5-JQ8q_D71ZWat8LnoDvyCmbHxCJzapos239Iw6dTm6qWl_P2kaKpWCsQfGRU\"},{\"alg\":\"es256\",\"credential_id\":\"BQ\",\"kid\":\"sha256:3784c061d5874b310c14bf59891e6cd6aba71425934944a44676380d397c3d6e\",\"kind\":\"passkey\",\"pub\":\"BF6_pvWULYOAb0CEuqoEyLwoKj81kKXyEcbxwnSv5in_KPlySQsr0CALfpxCPsfRBq2TCWqQcCqM7XIaJxrZZVw\"},{\"alg\":\"es256\",\"credential_id\":\"Bg\",\"kid\":\"sha256:57b1593f10f2bf3be43c71577d52e3f9dc945544ef5b587eb6622a31ff66cf40\",\"kind\":\"passkey\",\"pub\":\"BB3NdaAtWyF3dzceSPWkMOebeQPnQfRf-EcgF0YmSH6SVLBJm-mQOdL5aLRkqeO18uzypdfrHsm48HtRbILGKJs\"},{\"alg\":\"es256\",\"credential_id\":\"Bw\",\"kid\":\"sha256:29ed2e8c3481b3936f102d237a7e5e0c09bbcf4040ef9cddc3bc47e2ec3f4a1f\",\"kind\":\"passkey\",\"pub\":\"BFR8yYZ6v2IwcVy6cOFBfktirLYQZPVrZcn26YJe62EzOlgbf2sDGh1MON1HFMmuGgsKx6rkY4zU43-Umnl4sAo\"},{\"alg\":\"es256\",\"credential_id\":\"CA\",\"kid\":\"sha256:2cb6d152a26cd7605afd3a13c9fa791fb119ed6351198afa6956577a636b7ffe\",\"kind\":\"passkey\",\"pub\":\"BNrsDd5txM2Hlc1RaDEIw1BAj47YGPY4BUb92Qt3WZH2-WRcbmoPJBP2z7DwemyKDR164mdVy8X_EtAG2hTUkRQ\"},{\"alg\":\"es256\",\"credential_id\":\"CQ\",\"kid\":\"sha256:3345a3127b73c2fc8b01b552c08052f77bbe3ea8f15ed87ad0f19706ffd88293\",\"kind\":\"passkey\",\"pub\":\"BP9YjPVqb9Ht73QAOB9oD3GDyxd9lK9puB6OTQinjRhywaRH4Y7kX7RRcWr_qKarCBk_WY03LTXpLGx8UfxdBT0\"},{\"alg\":\"es256\",\"credential_id\":\"Cg\",\"kid\":\"sha256:0a8f15c1131faf5a606a22496a4d11605fdc78a3accd435b554a304c45f4fd53\",\"kind\":\"passkey\",\"pub\":\"BGWzo_f40w1QkSmP1ivURmZg_Ons9o6R2Lux-FXFy9c43xp07BpxnHOe2L1QActequYiww7wJR5f0R9eFlX2SuM\"},{\"alg\":\"es256\",\"credential_id\":\"Cw\",\"kid\":\"sha256:1d01300f13914c7fb3d7156486e09ad7b7d74f92ca807e85b859469385ec7999\",\"kind\":\"passkey\",\"pub\":\"BGv5bmJc2TteC_QvKxLE2Apv-XYDGmH-f_fcdAWl3b21qY-0skIDA7LcjPUMSStNT3YwE2Go770UXmwMbBagM9g\"},{\"alg\":\"es256\",\"credential_id\":\"DA\",\"kid\":\"sha256:972eebdb2c88ed39396282f249a92bbfcfa7225212ea0d55e9b67442b283d2ca\",\"kind\":\"passkey\",\"pub\":\"BPpCSCFJy8C_JWds5w3DCkmBtlXs5ghGzOLCHL7Q6SDrQgo-ZZj1brlqQoCbsT3a3vLf2tywnOLMHmg-JwnWdTM\"},{\"alg\":\"es256\",\"credential_id\":\"DQ\",\"kid\":\"sha256:7658ae9e3e057dfe3e00c77c802a0ce5eb7efaac19ae9a8f3f8f43178eae321a\",\"kind\":\"passkey\",\"pub\":\"BPezaFPWDf0JGzl68McreZR6rVba9aACZxxUj_JoLNQbI3aYhON98MqD__a25MPbg4aQmG1-I8CuS2EJuAV5q3w\"},{\"alg\":\"es256\",\"credential_id\":\"Dg\",\"kid\":\"sha256:60a37c8a6049be742fb5f89799ce64abba94408faef2eb346471b64e7091641f\",\"kind\":\"passkey\",\"pub\":\"BPGFqRMczz0XR8TS39v4skvm_L1JO-CSPTINnRig8HCOM22o8pYGM-V39tBuoSy2TISuzhRXOfzDMM9_bs7gnKE\"},{\"alg\":\"es256\",\"credential_id\":\"Dw\",\"kid\":\"sha256:53cbfac730602b2a425053c6bb80525eb2b408cc7cc137cdf20127c5ee3a79f9\",\"kind\":\"passkey\",\"pub\":\"BBto04ECnhRdmYi9LpkLye6hhY5fqlZpKIrw-_HB8AMojvbE9C3rURLj_Z5knKPAITMpbd7LeL-6_TahgV6ZzA0\"},{\"alg\":\"es256\",\"credential_id\":\"EA\",\"kid\":\"sha256:8a8a9f7ca1e4cdea98fbb07eb7bb3fa77a3c108f6188ff8c948a065bdd112b1b\",\"kind\":\"passkey\",\"pub\":\"BLjPjLV4A7pe-Q_XL_-w8vcLR_-bSAtGGkJAlfHiIj97-KX2NvtZvP8cDp2S2uNzgigXQoWjvbawwunMmdPTKdQ\"},{\"alg\":\"es256\",\"credential_id\":\"EQ\",\"kid\":\"sha256:144eee1f1e7b8261360837ffe273b2b1ba2a3c7d4971efc6b79d6b3107734c61\",\"kind\":\"passkey\",\"pub\":\"BGlB7HBMGdDxowXcVy6rCZK4SIah9WkbqWiwAP2Ikmi4sLOrfn1LvIc_eZALwPUDsVp1ziyhsmJiYkj7yeJoNkg\"},{\"alg\":\"es256\",\"credential_id\":\"Eg\",\"kid\":\"sha256:0abf63c9447ff06922f57e850ccc05d7812d02a5a329c59bf94d8eb40125556c\",\"kind\":\"passkey\",\"pub\":\"BHecO4oXUW0VAHNyUlBPcXsbDUdqj3y1ljLAOFI69eSFfGyTTWdYawHK1HW_pvqvA2nMzVPflWb1lp5Pg92h6PM\"},{\"alg\":\"es256\",\"credential_id\":\"Ew\",\"kid\":\"sha256:051f65fb8ddbf9a61b316d340bd0c1dfc0c1ed00ea93e19b6bbde380a556eeee\",\"kind\":\"passkey\",\"pub\":\"BF1xzUuYhO9ev25Jl9O85HVEF4EojnZd8_EhegE1WTDt64Om9S4VYvQicUe5DFC4z8EX7pzsk0AaB3FB4DIPwTs\"},{\"alg\":\"es256\",\"credential_id\":\"FA\",\"kid\":\"sha256:e12d9e33d849838c7ed46239f6680fd70a49d5231ba757706abd7813903f39bf\",\"kind\":\"passkey\",\"pub\":\"BARqMrwbTTuKoOXecdK9NZvSYJgK-1KI5sVCkRZxZxEvjDjNoSH_XEDy6GnycjxhgwgtxmgAK0_JkjkYS2ec1YQ\"},{\"alg\":\"es256\",\"credential_id\":\"FQ\",\"kid\":\"sha256:1a66c3f2a86a1ffc282f283dae6ff7b689fb5b435fe0b94e2e7b2eb51f218dd6\",\"kind\":\"passkey\",\"pub\":\"BBsY4iIDIto2hniTpEy3MSdNWMrKMa9IrqmIrmaGeCghQ7-N9HuyTeCiQDX4x9UDRJhfAa7j418XR1mB5EoovHk\"},{\"alg\":\"es256\",\"credential_id\":\"Fg\",\"kid\":\"sha256:6b4832f123e47841a30577aa3c3c942b1538e81977ba141317bd22574674b4ec\",\"kind\":\"passkey\",\"pub\":\"BIjrNAtSsiByBBZZb_aNarm2Pbjvzmeb4OJUKkDYb2ukep3CRWclnq7W0JAS9xpt7XG8jOkBqAVR30b1fRerQjg\"},{\"alg\":\"es256\",\"credential_id\":\"Fw\",\"kid\":\"sha256:62d3913a13a9fcccda25086a7210ee19939f6560331c006584f95d60bf943c35\",\"kind\":\"passkey\",\"pub\":\"BFwo08oPpOxetedNko04KbsQBgdygdxvKweuQ4hhwbUbyUgNz12CIHDbqB0BDxI4yrjCS5d5AHvx0a6oseGkvWE\"},{\"alg\":\"es256\",\"credential_id\":\"GA\",\"kid\":\"sha256:46700dab9545c2a6378468a3d78c0d904c9d2a295dd0f9f095baed98f8ddff77\",\"kind\":\"passkey\",\"pub\":\"BIyDISDaGdDawyyMykxLIMIStu_OSKjtUdI7FtARkrxbHhiU5hqAfHW8Tdaa8maGbjFBTFvDgT8B5n0oo5TqKxE\"},{\"alg\":\"es256\",\"credential_id\":\"GQ\",\"kid\":\"sha256:cfa4f9587061bcd5e0c138327931ddf1a3f99cf5b44c2f4d62f9e2ae5d01d643\",\"kind\":\"passkey\",\"pub\":\"BIL7NA0C5LYszuwQ2VGl_N1pABeD2vzvRTnNXA8tMmrSqqNcSs2n_g9ZunShua2wUeMtlkuwmHmKx8t79_uN1xc\"},{\"alg\":\"es256\",\"credential_id\":\"Gg\",\"kid\":\"sha256:8e907e8ef70fd776d64c23b97229c50088e80789fd8c20d6473e887f7530b832\",\"kind\":\"passkey\",\"pub\":\"BNFPIEE-G2E9TOACh6De4hghrWWDw2ZH8p54j0_-mSv8NIumTKnF8NecvdS6y3DLNW72gHm-xY6ixvJRKNtjUjw\"},{\"alg\":\"es256\",\"credential_id\":\"Gw\",\"kid\":\"sha256:9d8f76d848b2a47761e58e133e0a1313e333edce8e82fdd7cb5ae187e29d8a47\",\"kind\":\"passkey\",\"pub\":\"BBQuV3LINoCJtO5Ve6g7rtwMdxCK2k6xByPZDJgFLxVc4vhOtYB8dt47xhPTktbVaGw2vi2FroQPmnIv_tg3WA4\"},{\"alg\":\"es256\",\"credential_id\":\"HA\",\"kid\":\"sha256:5bfbd04f5bffe3c18918f47a07e23ed4b34f956709b202a5f5478848806cbb85\",\"kind\":\"passkey\",\"pub\":\"BMk2D75uvd1o_xr2_abx7UkMkCBSV8twy403mZbwcSU9ydr8d8a_VRBU_yyqXnoaQ9F0__I1791rbLzvntbvH54\"},{\"alg\":\"es256\",\"credential_id\":\"HQ\",\"kid\":\"sha256:3d72521452c389a6df83ebcde5587a33c48f4a5aaff340ce392229aa9a5a73f8\",\"kind\":\"passkey\",\"pub\":\"BG54KbJP2u84IjNKXloy1dvHyK5uLnA_GYZGDrmvKLlw_ii3zZYrWc4wTKWeRnu6yILAgtrBmLTidwiPpv1nVXw\"},{\"alg\":\"es256\",\"credential_id\":\"Hg\",\"kid\":\"sha256:92ef1022fb1f44e9b67b44c07ed480648e1355cbc3c262dfda34dbd811dda040\",\"kind\":\"passkey\",\"pub\":\"BBYAokgotwCZh8rxDfejPZZ7U-UZQtIVMJNQ1PC7CF70NVkLC-WmbVdvkM0qdXIojlOVQ6CT1p2mmwNpVdz0UB4\"},{\"alg\":\"es256\",\"credential_id\":\"Hw\",\"kid\":\"sha256:745d17eb5391821641c66ff5e5c2e55f059fddba51f60875a787564eef6f48c7\",\"kind\":\"passkey\",\"pub\":\"BA4nP07-RYPl-CMPng8wwC1dbyN3o4WIKuJD6hYnp9p9uc1zjVAbdd3ITe7sMiLTmhM777yHMwEUYeK9xtYMjiQ\"},{\"alg\":\"es256\",\"credential_id\":\"IA\",\"kid\":\"sha256:954ea847d721c2ca221557016b5618620a464201d45a5acdc7c631477be203c0\",\"kind\":\"passkey\",\"pub\":\"BGVDNg8ec-fv92W7fWNDu6C5HLxw8iXRx_Y7i5GnmG2AMvt4VyHUskb7cdtNU-ZhCyWge6LbTwyFrNljY7btn0A\"},{\"alg\":\"es256\",\"credential_id\":\"IQ\",\"kid\":\"sha256:9414d29e05e752827abb9433fed10991ceb36a232394fcf5c695019e7fc7bc3a\",\"kind\":\"passkey\",\"pub\":\"BFFtt_2MoizdRjTqi5uwKUYX3rE-kdps3t6wcy_xXPdQa3I3pTz1ds_lcOpLoR075xnQC2kqsjzpO3gk3Qgzoqo\"},{\"alg\":\"es256\",\"credential_id\":\"Ig\",\"kid\":\"sha256:00f03ae73f0e42428369855d7fd39c35a06c605971594924d6cde5a11c5d0ecf\",\"kind\":\"passkey\",\"pub\":\"BASnpbGAETHY6VcYO7hMH-_2b4yfAcBdarbcIFUMoCwgd5dlQZBNNoj_Sa5jzkFAYXm-5nyIxksqkyll_6YEHxo\"},{\"alg\":\"es256\",\"credential_id\":\"Iw\",\"kid\":\"sha256:77cf4e5ec9b7acb239aa129faf6dac4adb246f0a0f3e3a322c5b3b61b39dabab\",\"kind\":\"passkey\",\"pub\":\"BAO0AlBt6FVsT0TtryGggY8Mo8dMrje2LS81eTjUIUTnNEonMJI12Al4NoCSJhHQfJgeSMRiTYMRPHsg3Da_kYs\"},{\"alg\":\"es256\",\"credential_id\":\"JA\",\"kid\":\"sha256:fe972fe15a0e07aa56051c5bed1b949955bb898ee0c63e58a15362f1c2db577d\",\"kind\":\"passkey\",\"pub\":\"BLXAPcxdPS94IgpNnGB-jQps6p8a7ORzm0AOrVuV2ax-1OPSNQLjiHlIyk8W_SyZGKtZgAxvMxqotFXwbQfVjQs\"},{\"alg\":\"es256\",\"credential_id\":\"JQ\",\"kid\":\"sha256:714240c5e8149e1db52d509ad3bda5a6dcc426b002792d12bab7b03ca8fc69f9\",\"kind\":\"passkey\",\"pub\":\"BO1Z8p46NCMisH25WljkyTt4O6qJi7IPHf6hp3i9SBBSYOPZdSCVL8JphyZ7EZTss6MmerPcI4YXkOCS1ymj18M\"},{\"alg\":\"es256\",\"credential_id\":\"Jg\",\"kid\":\"sha256:8723c478bf30e91350d07e7f282a7fa5410ac1b964d87e5802f28a34c09daffc\",\"kind\":\"passkey\",\"pub\":\"BEQL1lx-J9HvVjR7kSPcmPZUzj0m-TZVs15gyi8BWCj-ooID-LeM0BXWSRddrcKizNt9uLh63WvN9Pta85zZ8yA\"},{\"alg\":\"es256\",\"credential_id\":\"Jw\",\"kid\":\"sha256:c37ac881d5254948137abfd65643acad818cbef4c834ba80324fa7af32fd2611\",\"kind\":\"passkey\",\"pub\":\"BHUyHjv0-LfXDqx8sOrefQ6f3XCE6E6MXTtxyMyK1bZOPShdcIBaB8SPlHn5ZD1I1MzTKe1Q0Ia3fuIStRMkjOs\"},{\"alg\":\"es256\",\"credential_id\":\"KA\",\"kid\":\"sha256:6bda55aae8a118c6714612cdc82e2d5e7e4f83ff837a1a152eae5dc65614f54c\",\"kind\":\"passkey\",\"pub\":\"BIET7xykX7fYCSvF4-8C84ON3yxp606xix_FxblSzffiRiKMUs16ChejbAbCE9leEmjCSB_lvN2vx4gVdQlUee0\"},{\"alg\":\"es256\",\"credential_id\":\"KQ\",\"kid\":\"sha256:7f71555d65f69698ad39a94af12123ff371112f15585ab4d3f8a3cd628ab9aec\",\"kind\":\"passkey\",\"pub\":\"BC23DWZBCz3H3ZNn_9hrRw_Z59Zb4tnO47j0VAxrHeQrA3zVQFnhXXE6IMchrKMD4GyQN9rzPBQ76S_emztRevs\"},{\"alg\":\"es256\",\"credential_id\":\"Kg\",\"kid\":\"sha256:a8b9a8ae56ad11a17fc57c93ecec36e62601de5697bc6826ed53ab647a5a5ee9\",\"kind\":\"passkey\",\"pub\":\"BDe8vSvVfjjNaHiCR5qwiVv6WjLrQpAQfe2feNGAh3GIMy2XPdnoZcLkDO7kkovrz0i4bpoe9BOMnmekqDn3Jjs\"},{\"alg\":\"es256\",\"credential_id\":\"Kw\",\"kid\":\"sha256:219d5c3d431f0b3c5daee57b2d341e7f29d18d1bfb6effab085449791bd6c3c1\",\"kind\":\"passkey\",\"pub\":\"BIvl_APdo6EtvVoZ2acIRNpevEJvqOwXHTUgkroOrF-758V4umw83wnRLSEzr-tqlExJgqJHNqd9PY9YIuXBooo\"},{\"alg\":\"es256\",\"credential_id\":\"LA\",\"kid\":\"sha256:b5ad0416d399653a4e5e8b900985777255e4e2019c8631ff2b4a85f134678b57\",\"kind\":\"passkey\",\"pub\":\"BPcO4Sv_pjWSyOoJXqJohaH4z6Krdk1r5cGIeFyDsntqIA2gQczMnNvmP1Kn52VHRTRHpH6MrDQtyXeDnwq5GKY\"},{\"alg\":\"es256\",\"credential_id\":\"LQ\",\"kid\":\"sha256:4c1e0b3babe8eee2023a4fa3a580d94312e9b4edb2771e5b345914eda111485f\",\"kind\":\"passkey\",\"pub\":\"BC_hMSVUv__D7tpzyu9i3_QkYg3W1jRr4PN22E5LQaodRlc2BzolrhX-imQydK7CJS3tgmjlmjmwyeQuFBrFJI8\"},{\"alg\":\"es256\",\"credential_id\":\"Lg\",\"kid\":\"sha256:083c6f5ad1d51f8352014863c0f9fd16a6840dcd0f3ee8a7d3e171788a703a90\",\"kind\":\"passkey\",\"pub\":\"BO_RCbv-DOTcERpMtRDJWC_5faWpPDqZn_hkg8-sijyFSLn96wXl7dQ8IE2DwcbeZQ1IKc7C7Fdf8_qc6KlweIo\"},{\"alg\":\"es256\",\"credential_id\":\"Lw\",\"kid\":\"sha256:6b60f335a333e22575a64c1b6f8e2f7cdaf803db997aeb24639267776a7e8724\",\"kind\":\"passkey\",\"pub\":\"BJ4sccLhAr26eeF34zgjq6tJ5GKfAPI0pLJn3aljzR_F7cRTc-OW8SOvmB-xC_zVoHzT-gl1XO8pKPYTjTBaGL4\"}],\"kind\":\"recover\",\"prev\":\"sha256:e038e719cc1cac8047578110687b43d3fad616e80927bc400ee61e7119bce9f6\",\"protocol\":\"cyfr-identity/v2\",\"recovery\":[\"KxaMJSywtp2wDCSml67wE8QzLTZul1r1-dJJPbrV-i4\"],\"seq\":8,\"sig\":\"1lmMwz_cVIqqyEzVMps4167ia-AN880Mx3LjrpAVGD1bccOVDxVmZa1wu7XjAUKj3yPXZfreNsyk0ceitxixAw\",\"signer\":\"recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc\"}",
+    "passkey-adds-a-third": "{\"at\":1790000003000,\"key\":{\"alg\":\"es256\",\"credential_id\":\"P4-GoUx6ascQULsCduIXDg\",\"kid\":\"sha256:c0339dcd734437ca2a97c4cb561b60141d461bca03fb6b09e3b691c1778282cb\",\"kind\":\"passkey\",\"pub\":\"BJvtiTViAsR2CsjGYoDziF7ORoCfOO_viqfTyX9WpyKMc8DVC6163V1p16YFFGIm0TOOeGOgOmJjQcJ79ne3_dc\"},\"kind\":\"add_key\",\"prev\":\"sha256:33ef282045c4bdede8843950930e04e9b0453af0f2a250b9d19ce374be450687\",\"protocol\":\"cyfr-identity/v2\",\"seq\":3,\"sig\":{\"authenticator_data\":\"EtNeXsHpvpmdyYLE6VcJ0X_0sC7OIKGCmXl8USbX8rsFAAAABw\",\"client_data\":\"eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicjhReW53YWdmQlc5S1dEMWVxYUdRcmVrZGFheHhEYXB0bExtWUVoa21FOCIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9\",\"signature\":\"MEUCIQDxvSHUjDsSNfuKDr6erERFwXh4HZ_abAuB3L9B9oCzagIgJL1WZg0JVFTvXwxqPwDv2Jn69f0V5YkPG-ugq7oYF5s\"},\"signer\":\"sha256:fa71a065f35edd504c43a09f812cf9df3f6e2b4ee5b27ba53766ce320abc36e4\"}",
+    "recover-after-passkeys": "{\"at\":1790000003000,\"keys\":[{\"alg\":\"es256\",\"credential_id\":\"rGNE2Dv_4723O5klV-Cn6A\",\"kid\":\"sha256:4a8415a962b63519bc69a8153a291e797f19ed99eadeb1a17461b022a37a13d4\",\"kind\":\"passkey\",\"pub\":\"BAtUlnbfvx5LIzQ8qSZQd69N_hdb-wUzu-Z_BjWZyUEJBnxpveuISV_RdrOcORLUoTJwfpmIQmNjan6n5vQjnWU\"}],\"kind\":\"recover\",\"prev\":\"sha256:33ef282045c4bdede8843950930e04e9b0453af0f2a250b9d19ce374be450687\",\"protocol\":\"cyfr-identity/v2\",\"recovery\":[\"eT4ixwa6DZLmnMXLci20v04QyWNz9_whzykrdik1Wys\"],\"seq\":3,\"sig\":\"FeSX8rzp7xQS0dvXRM3oNCcGMGQ1uKYd0v-Z8c5UxNCI4kiSUjSOJTJ5ZJuu0xT82QrgfunYhqm3iLEch3pMAw\",\"signer\":\"recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc\"}",
+    "add-recovery-at-the-end": "{\"at\":1790000004000,\"kind\":\"add_recovery\",\"prev\":\"sha256:97a99613f471c95fd007f12cd434f533a0896d97d63c6c60f47d4b7f20af5cfa\",\"protocol\":\"cyfr-identity/v2\",\"recovery\":[\"eT4ixwa6DZLmnMXLci20v04QyWNz9_whzykrdik1Wys\",\"5NGTXJQ4-LHez-IJkwyetRYE1OUkAJkDAYfgTosolZg\"],\"seq\":4,\"sig\":\"4gxL7VdXufTpveywgydhAM4Aplhdp8iG6wNa0D-b--YOweE2sU3Z-bWyyC6uB-Yifk79j7gaN31cpaBk0S-kDg\",\"signer\":\"recovery:sha256:eb8e314f7566cd4d3883757ec40524536e044231ca089272f60e3fb50fa7ccec\"}"
   },
   "scenarios": [
     {
@@ -1537,216 +1549,6 @@
                   "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
                 }
               ]
-            },
-            "headers": {}
-          }
-        }
-      ]
-    },
-    {
-      "name": "a log read after a hash",
-      "steps": [
-        {
-          "request": {
-            "method": "POST",
-            "path": "/directory/v1/register",
-            "body": {
-              "at": 1790000000000,
-              "directory": "https://dir.test",
-              "kind": "genesis",
-              "protocol": "cyfr-identity/v2",
-              "recovery": [
-                "KxaMJSywtp2wDCSml67wE8QzLTZul1r1-dJJPbrV-i4"
-              ],
-              "seq": 0,
-              "sig": "3nwGkF9R96QX2qEv8WkucJq6yvxiuQZob6XKXy5vMmO-QHvTbNNiGu_Qoz7KKRTmU92bF7nggGPxtcvVK9urDQ",
-              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
-            }
-          },
-          "expect": {
-            "status": 200,
-            "body": {
-              "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
-              "seq": 0,
-              "entry_hash": "sha256:55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
-              "result": "created"
-            },
-            "headers": {}
-          }
-        },
-        {
-          "request": {
-            "method": "POST",
-            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
-            "body": {
-              "at": 1790000001000,
-              "key": {
-                "alg": "es256",
-                "credential_id": "JsuFk9n_F2-aC1nKAgkHow",
-                "kid": "sha256:fa71a065f35edd504c43a09f812cf9df3f6e2b4ee5b27ba53766ce320abc36e4",
-                "kind": "passkey",
-                "pub": "BDWbTxYIongx9sF8Yuflk0-VX_wFXmtaiPPcwtBEJKuz5Z2mnzZTh0LLmptlP18EYY811u4vCReKfWNGbW3I3mg"
-              },
-              "kind": "add_key",
-              "prev": "sha256:55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
-              "protocol": "cyfr-identity/v2",
-              "seq": 1,
-              "sig": "IuJwUnrB0of2qtOzzx5pAEICjjDkpCNXk4PPUAyAgYlKfxQu9EJREMb1RvhM_I40eYjdTEkWoff7iT0KuKBrDQ",
-              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
-            }
-          },
-          "expect": {
-            "status": 200,
-            "body": {
-              "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
-              "seq": 1,
-              "entry_hash": "sha256:241bb375606e2b5f9046d409e50dce72b7e6b9aa737628988feabc3bdc88aa92",
-              "result": "accepted"
-            },
-            "headers": {}
-          }
-        },
-        {
-          "request": {
-            "method": "POST",
-            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
-            "body": {
-              "at": 1790000002000,
-              "key": {
-                "alg": "es256",
-                "credential_id": "rGNE2Dv_4723O5klV-Cn6A",
-                "kid": "sha256:4a8415a962b63519bc69a8153a291e797f19ed99eadeb1a17461b022a37a13d4",
-                "kind": "passkey",
-                "pub": "BAtUlnbfvx5LIzQ8qSZQd69N_hdb-wUzu-Z_BjWZyUEJBnxpveuISV_RdrOcORLUoTJwfpmIQmNjan6n5vQjnWU"
-              },
-              "kind": "add_key",
-              "prev": "sha256:241bb375606e2b5f9046d409e50dce72b7e6b9aa737628988feabc3bdc88aa92",
-              "protocol": "cyfr-identity/v2",
-              "seq": 2,
-              "sig": "vUTb7PulIENOIV8YWuJJLfo9Gg5xe4cko8xsLjD8AR1-n7NAcV-lfL9ijvH8a2QDc0tJ-auO2CQjnvQz2MUuDg",
-              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
-            }
-          },
-          "expect": {
-            "status": 200,
-            "body": {
-              "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
-              "seq": 2,
-              "entry_hash": "sha256:275aa937834e17dc6a3d725eff7d2573e0b9d7ac8886a4a1c37b4585362e1418",
-              "result": "accepted"
-            },
-            "headers": {}
-          }
-        },
-        {
-          "request": {
-            "method": "GET",
-            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/from/sha256:55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
-            "body": null
-          },
-          "expect": {
-            "status": 200,
-            "body": {
-              "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
-              "from": 1,
-              "next": null,
-              "head": "sha256:275aa937834e17dc6a3d725eff7d2573e0b9d7ac8886a4a1c37b4585362e1418",
-              "length": 3,
-              "entries": [
-                {
-                  "at": 1790000001000,
-                  "key": {
-                    "alg": "es256",
-                    "credential_id": "JsuFk9n_F2-aC1nKAgkHow",
-                    "kid": "sha256:fa71a065f35edd504c43a09f812cf9df3f6e2b4ee5b27ba53766ce320abc36e4",
-                    "kind": "passkey",
-                    "pub": "BDWbTxYIongx9sF8Yuflk0-VX_wFXmtaiPPcwtBEJKuz5Z2mnzZTh0LLmptlP18EYY811u4vCReKfWNGbW3I3mg"
-                  },
-                  "kind": "add_key",
-                  "prev": "sha256:55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
-                  "protocol": "cyfr-identity/v2",
-                  "seq": 1,
-                  "sig": "IuJwUnrB0of2qtOzzx5pAEICjjDkpCNXk4PPUAyAgYlKfxQu9EJREMb1RvhM_I40eYjdTEkWoff7iT0KuKBrDQ",
-                  "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
-                },
-                {
-                  "at": 1790000002000,
-                  "key": {
-                    "alg": "es256",
-                    "credential_id": "rGNE2Dv_4723O5klV-Cn6A",
-                    "kid": "sha256:4a8415a962b63519bc69a8153a291e797f19ed99eadeb1a17461b022a37a13d4",
-                    "kind": "passkey",
-                    "pub": "BAtUlnbfvx5LIzQ8qSZQd69N_hdb-wUzu-Z_BjWZyUEJBnxpveuISV_RdrOcORLUoTJwfpmIQmNjan6n5vQjnWU"
-                  },
-                  "kind": "add_key",
-                  "prev": "sha256:241bb375606e2b5f9046d409e50dce72b7e6b9aa737628988feabc3bdc88aa92",
-                  "protocol": "cyfr-identity/v2",
-                  "seq": 2,
-                  "sig": "vUTb7PulIENOIV8YWuJJLfo9Gg5xe4cko8xsLjD8AR1-n7NAcV-lfL9ijvH8a2QDc0tJ-auO2CQjnvQz2MUuDg",
-                  "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
-                }
-              ]
-            },
-            "headers": {}
-          }
-        },
-        {
-          "request": {
-            "method": "GET",
-            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/from/sha256:275aa937834e17dc6a3d725eff7d2573e0b9d7ac8886a4a1c37b4585362e1418",
-            "body": null
-          },
-          "expect": {
-            "status": 200,
-            "body": {
-              "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
-              "from": 3,
-              "next": null,
-              "head": "sha256:275aa937834e17dc6a3d725eff7d2573e0b9d7ac8886a4a1c37b4585362e1418",
-              "length": 3,
-              "entries": []
-            },
-            "headers": {}
-          }
-        },
-        {
-          "request": {
-            "method": "GET",
-            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/from/sha256:d253cff746e0b24615ebc366326a5de49558958e5ba0ce0618a0f718356bab77",
-            "body": null
-          },
-          "expect": {
-            "status": 404,
-            "body": {
-              "error": "not_found"
-            },
-            "headers": {}
-          }
-        },
-        {
-          "request": {
-            "method": "GET",
-            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/from/not-a-hash",
-            "body": null
-          },
-          "expect": {
-            "status": 404,
-            "body": {
-              "error": "not_found"
-            },
-            "headers": {}
-          }
-        },
-        {
-          "request": {
-            "method": "GET",
-            "path": "/directory/v1/per_d253cff746e0b24615ebc366326a5de49558958e5ba0ce0618a0f718356bab77/from/sha256:55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
-            "body": null
-          },
-          "expect": {
-            "status": 404,
-            "body": {
-              "error": "not_found"
             },
             "headers": {}
           }
@@ -8233,1076 +8035,6 @@
         {
           "request": {
             "method": "GET",
-            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/from/sha256:3382eab7b4ed73638586027e180a1a23bcf17214f31cecca7dd4cefea1261c0a",
-            "body": null
-          },
-          "expect": {
-            "status": 200,
-            "body": {
-              "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
-              "from": 6,
-              "next": null,
-              "head": "sha256:5ded3a12d7afb447b428402656f674acb42a71dd711dd16a8b78fb1035168b81",
-              "length": 9,
-              "entries": [
-                {
-                  "at": 1790000006000,
-                  "keys": [
-                    {
-                      "alg": "es256",
-                      "credential_id": "AA",
-                      "kid": "sha256:7706bd2234c2ed2c4cd12b9cbb86b78cd349d5632cb6b39fbbbe506e6ddc31b6",
-                      "kind": "passkey",
-                      "pub": "BER3MR0xuuP_O6rwO1AqqsKzu3PDFiA2mx6t1Sh9GHET2V5_9IPqLdrmqFKZS-7splfc4uVX1LpFYFi2Tk8G4uU"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "AQ",
-                      "kid": "sha256:6544503618be24e7b11ade542ae45ddf93f1463ccdbffbab59b024b8feccbde3",
-                      "kind": "passkey",
-                      "pub": "BHHHdTvaJVVVavxUEq33hYE6YN9PTMC7kpaqTmSgBBltpjB01bQApwKtRgDWMKmBw8dDWkKqZVdumZUzhIj_z8c"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Ag",
-                      "kid": "sha256:6950b70f3aabfff124b7ac88fefde0decfbeb5b333b66c32d93dc39c3d7b3579",
-                      "kind": "passkey",
-                      "pub": "BNgcJoUnhwBJnCbPbGDq1xOn3ccqr49goF3sCkEYAA-uaiNxVZaURAXrrDjUFPo_klsTkmiJnI22JAzF6JIlcQA"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Aw",
-                      "kid": "sha256:b8c35a9c23e5f2e9cf19509295682818befbacedfe01409bb7aa1a1966ace1f4",
-                      "kind": "passkey",
-                      "pub": "BDCFZBKXFVCMWSHK8Pd3erQjSVKg8zkSTW8-mYbPfD1WkNtHG1Yrc1lR__eMROo7soA0nbXTaCPJz3Os0QQ7K7U"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "BA",
-                      "kid": "sha256:59ec30147457c3531ec09a295f8da05e91318173c4912eb6e569f8289ec848cb",
-                      "kind": "passkey",
-                      "pub": "BJrUyGEpeIsVdHGlpM8qqwvO0D5-JQ8q_D71ZWat8LnoDvyCmbHxCJzapos239Iw6dTm6qWl_P2kaKpWCsQfGRU"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "BQ",
-                      "kid": "sha256:3784c061d5874b310c14bf59891e6cd6aba71425934944a44676380d397c3d6e",
-                      "kind": "passkey",
-                      "pub": "BF6_pvWULYOAb0CEuqoEyLwoKj81kKXyEcbxwnSv5in_KPlySQsr0CALfpxCPsfRBq2TCWqQcCqM7XIaJxrZZVw"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Bg",
-                      "kid": "sha256:57b1593f10f2bf3be43c71577d52e3f9dc945544ef5b587eb6622a31ff66cf40",
-                      "kind": "passkey",
-                      "pub": "BB3NdaAtWyF3dzceSPWkMOebeQPnQfRf-EcgF0YmSH6SVLBJm-mQOdL5aLRkqeO18uzypdfrHsm48HtRbILGKJs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Bw",
-                      "kid": "sha256:29ed2e8c3481b3936f102d237a7e5e0c09bbcf4040ef9cddc3bc47e2ec3f4a1f",
-                      "kind": "passkey",
-                      "pub": "BFR8yYZ6v2IwcVy6cOFBfktirLYQZPVrZcn26YJe62EzOlgbf2sDGh1MON1HFMmuGgsKx6rkY4zU43-Umnl4sAo"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "CA",
-                      "kid": "sha256:2cb6d152a26cd7605afd3a13c9fa791fb119ed6351198afa6956577a636b7ffe",
-                      "kind": "passkey",
-                      "pub": "BNrsDd5txM2Hlc1RaDEIw1BAj47YGPY4BUb92Qt3WZH2-WRcbmoPJBP2z7DwemyKDR164mdVy8X_EtAG2hTUkRQ"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "CQ",
-                      "kid": "sha256:3345a3127b73c2fc8b01b552c08052f77bbe3ea8f15ed87ad0f19706ffd88293",
-                      "kind": "passkey",
-                      "pub": "BP9YjPVqb9Ht73QAOB9oD3GDyxd9lK9puB6OTQinjRhywaRH4Y7kX7RRcWr_qKarCBk_WY03LTXpLGx8UfxdBT0"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Cg",
-                      "kid": "sha256:0a8f15c1131faf5a606a22496a4d11605fdc78a3accd435b554a304c45f4fd53",
-                      "kind": "passkey",
-                      "pub": "BGWzo_f40w1QkSmP1ivURmZg_Ons9o6R2Lux-FXFy9c43xp07BpxnHOe2L1QActequYiww7wJR5f0R9eFlX2SuM"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Cw",
-                      "kid": "sha256:1d01300f13914c7fb3d7156486e09ad7b7d74f92ca807e85b859469385ec7999",
-                      "kind": "passkey",
-                      "pub": "BGv5bmJc2TteC_QvKxLE2Apv-XYDGmH-f_fcdAWl3b21qY-0skIDA7LcjPUMSStNT3YwE2Go770UXmwMbBagM9g"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "DA",
-                      "kid": "sha256:972eebdb2c88ed39396282f249a92bbfcfa7225212ea0d55e9b67442b283d2ca",
-                      "kind": "passkey",
-                      "pub": "BPpCSCFJy8C_JWds5w3DCkmBtlXs5ghGzOLCHL7Q6SDrQgo-ZZj1brlqQoCbsT3a3vLf2tywnOLMHmg-JwnWdTM"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "DQ",
-                      "kid": "sha256:7658ae9e3e057dfe3e00c77c802a0ce5eb7efaac19ae9a8f3f8f43178eae321a",
-                      "kind": "passkey",
-                      "pub": "BPezaFPWDf0JGzl68McreZR6rVba9aACZxxUj_JoLNQbI3aYhON98MqD__a25MPbg4aQmG1-I8CuS2EJuAV5q3w"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Dg",
-                      "kid": "sha256:60a37c8a6049be742fb5f89799ce64abba94408faef2eb346471b64e7091641f",
-                      "kind": "passkey",
-                      "pub": "BPGFqRMczz0XR8TS39v4skvm_L1JO-CSPTINnRig8HCOM22o8pYGM-V39tBuoSy2TISuzhRXOfzDMM9_bs7gnKE"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Dw",
-                      "kid": "sha256:53cbfac730602b2a425053c6bb80525eb2b408cc7cc137cdf20127c5ee3a79f9",
-                      "kind": "passkey",
-                      "pub": "BBto04ECnhRdmYi9LpkLye6hhY5fqlZpKIrw-_HB8AMojvbE9C3rURLj_Z5knKPAITMpbd7LeL-6_TahgV6ZzA0"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "EA",
-                      "kid": "sha256:8a8a9f7ca1e4cdea98fbb07eb7bb3fa77a3c108f6188ff8c948a065bdd112b1b",
-                      "kind": "passkey",
-                      "pub": "BLjPjLV4A7pe-Q_XL_-w8vcLR_-bSAtGGkJAlfHiIj97-KX2NvtZvP8cDp2S2uNzgigXQoWjvbawwunMmdPTKdQ"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "EQ",
-                      "kid": "sha256:144eee1f1e7b8261360837ffe273b2b1ba2a3c7d4971efc6b79d6b3107734c61",
-                      "kind": "passkey",
-                      "pub": "BGlB7HBMGdDxowXcVy6rCZK4SIah9WkbqWiwAP2Ikmi4sLOrfn1LvIc_eZALwPUDsVp1ziyhsmJiYkj7yeJoNkg"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Eg",
-                      "kid": "sha256:0abf63c9447ff06922f57e850ccc05d7812d02a5a329c59bf94d8eb40125556c",
-                      "kind": "passkey",
-                      "pub": "BHecO4oXUW0VAHNyUlBPcXsbDUdqj3y1ljLAOFI69eSFfGyTTWdYawHK1HW_pvqvA2nMzVPflWb1lp5Pg92h6PM"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Ew",
-                      "kid": "sha256:051f65fb8ddbf9a61b316d340bd0c1dfc0c1ed00ea93e19b6bbde380a556eeee",
-                      "kind": "passkey",
-                      "pub": "BF1xzUuYhO9ev25Jl9O85HVEF4EojnZd8_EhegE1WTDt64Om9S4VYvQicUe5DFC4z8EX7pzsk0AaB3FB4DIPwTs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "FA",
-                      "kid": "sha256:e12d9e33d849838c7ed46239f6680fd70a49d5231ba757706abd7813903f39bf",
-                      "kind": "passkey",
-                      "pub": "BARqMrwbTTuKoOXecdK9NZvSYJgK-1KI5sVCkRZxZxEvjDjNoSH_XEDy6GnycjxhgwgtxmgAK0_JkjkYS2ec1YQ"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "FQ",
-                      "kid": "sha256:1a66c3f2a86a1ffc282f283dae6ff7b689fb5b435fe0b94e2e7b2eb51f218dd6",
-                      "kind": "passkey",
-                      "pub": "BBsY4iIDIto2hniTpEy3MSdNWMrKMa9IrqmIrmaGeCghQ7-N9HuyTeCiQDX4x9UDRJhfAa7j418XR1mB5EoovHk"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Fg",
-                      "kid": "sha256:6b4832f123e47841a30577aa3c3c942b1538e81977ba141317bd22574674b4ec",
-                      "kind": "passkey",
-                      "pub": "BIjrNAtSsiByBBZZb_aNarm2Pbjvzmeb4OJUKkDYb2ukep3CRWclnq7W0JAS9xpt7XG8jOkBqAVR30b1fRerQjg"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Fw",
-                      "kid": "sha256:62d3913a13a9fcccda25086a7210ee19939f6560331c006584f95d60bf943c35",
-                      "kind": "passkey",
-                      "pub": "BFwo08oPpOxetedNko04KbsQBgdygdxvKweuQ4hhwbUbyUgNz12CIHDbqB0BDxI4yrjCS5d5AHvx0a6oseGkvWE"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "GA",
-                      "kid": "sha256:46700dab9545c2a6378468a3d78c0d904c9d2a295dd0f9f095baed98f8ddff77",
-                      "kind": "passkey",
-                      "pub": "BIyDISDaGdDawyyMykxLIMIStu_OSKjtUdI7FtARkrxbHhiU5hqAfHW8Tdaa8maGbjFBTFvDgT8B5n0oo5TqKxE"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "GQ",
-                      "kid": "sha256:cfa4f9587061bcd5e0c138327931ddf1a3f99cf5b44c2f4d62f9e2ae5d01d643",
-                      "kind": "passkey",
-                      "pub": "BIL7NA0C5LYszuwQ2VGl_N1pABeD2vzvRTnNXA8tMmrSqqNcSs2n_g9ZunShua2wUeMtlkuwmHmKx8t79_uN1xc"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Gg",
-                      "kid": "sha256:8e907e8ef70fd776d64c23b97229c50088e80789fd8c20d6473e887f7530b832",
-                      "kind": "passkey",
-                      "pub": "BNFPIEE-G2E9TOACh6De4hghrWWDw2ZH8p54j0_-mSv8NIumTKnF8NecvdS6y3DLNW72gHm-xY6ixvJRKNtjUjw"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Gw",
-                      "kid": "sha256:9d8f76d848b2a47761e58e133e0a1313e333edce8e82fdd7cb5ae187e29d8a47",
-                      "kind": "passkey",
-                      "pub": "BBQuV3LINoCJtO5Ve6g7rtwMdxCK2k6xByPZDJgFLxVc4vhOtYB8dt47xhPTktbVaGw2vi2FroQPmnIv_tg3WA4"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "HA",
-                      "kid": "sha256:5bfbd04f5bffe3c18918f47a07e23ed4b34f956709b202a5f5478848806cbb85",
-                      "kind": "passkey",
-                      "pub": "BMk2D75uvd1o_xr2_abx7UkMkCBSV8twy403mZbwcSU9ydr8d8a_VRBU_yyqXnoaQ9F0__I1791rbLzvntbvH54"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "HQ",
-                      "kid": "sha256:3d72521452c389a6df83ebcde5587a33c48f4a5aaff340ce392229aa9a5a73f8",
-                      "kind": "passkey",
-                      "pub": "BG54KbJP2u84IjNKXloy1dvHyK5uLnA_GYZGDrmvKLlw_ii3zZYrWc4wTKWeRnu6yILAgtrBmLTidwiPpv1nVXw"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Hg",
-                      "kid": "sha256:92ef1022fb1f44e9b67b44c07ed480648e1355cbc3c262dfda34dbd811dda040",
-                      "kind": "passkey",
-                      "pub": "BBYAokgotwCZh8rxDfejPZZ7U-UZQtIVMJNQ1PC7CF70NVkLC-WmbVdvkM0qdXIojlOVQ6CT1p2mmwNpVdz0UB4"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Hw",
-                      "kid": "sha256:745d17eb5391821641c66ff5e5c2e55f059fddba51f60875a787564eef6f48c7",
-                      "kind": "passkey",
-                      "pub": "BA4nP07-RYPl-CMPng8wwC1dbyN3o4WIKuJD6hYnp9p9uc1zjVAbdd3ITe7sMiLTmhM777yHMwEUYeK9xtYMjiQ"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "IA",
-                      "kid": "sha256:954ea847d721c2ca221557016b5618620a464201d45a5acdc7c631477be203c0",
-                      "kind": "passkey",
-                      "pub": "BGVDNg8ec-fv92W7fWNDu6C5HLxw8iXRx_Y7i5GnmG2AMvt4VyHUskb7cdtNU-ZhCyWge6LbTwyFrNljY7btn0A"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "IQ",
-                      "kid": "sha256:9414d29e05e752827abb9433fed10991ceb36a232394fcf5c695019e7fc7bc3a",
-                      "kind": "passkey",
-                      "pub": "BFFtt_2MoizdRjTqi5uwKUYX3rE-kdps3t6wcy_xXPdQa3I3pTz1ds_lcOpLoR075xnQC2kqsjzpO3gk3Qgzoqo"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Ig",
-                      "kid": "sha256:00f03ae73f0e42428369855d7fd39c35a06c605971594924d6cde5a11c5d0ecf",
-                      "kind": "passkey",
-                      "pub": "BASnpbGAETHY6VcYO7hMH-_2b4yfAcBdarbcIFUMoCwgd5dlQZBNNoj_Sa5jzkFAYXm-5nyIxksqkyll_6YEHxo"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Iw",
-                      "kid": "sha256:77cf4e5ec9b7acb239aa129faf6dac4adb246f0a0f3e3a322c5b3b61b39dabab",
-                      "kind": "passkey",
-                      "pub": "BAO0AlBt6FVsT0TtryGggY8Mo8dMrje2LS81eTjUIUTnNEonMJI12Al4NoCSJhHQfJgeSMRiTYMRPHsg3Da_kYs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "JA",
-                      "kid": "sha256:fe972fe15a0e07aa56051c5bed1b949955bb898ee0c63e58a15362f1c2db577d",
-                      "kind": "passkey",
-                      "pub": "BLXAPcxdPS94IgpNnGB-jQps6p8a7ORzm0AOrVuV2ax-1OPSNQLjiHlIyk8W_SyZGKtZgAxvMxqotFXwbQfVjQs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "JQ",
-                      "kid": "sha256:714240c5e8149e1db52d509ad3bda5a6dcc426b002792d12bab7b03ca8fc69f9",
-                      "kind": "passkey",
-                      "pub": "BO1Z8p46NCMisH25WljkyTt4O6qJi7IPHf6hp3i9SBBSYOPZdSCVL8JphyZ7EZTss6MmerPcI4YXkOCS1ymj18M"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Jg",
-                      "kid": "sha256:8723c478bf30e91350d07e7f282a7fa5410ac1b964d87e5802f28a34c09daffc",
-                      "kind": "passkey",
-                      "pub": "BEQL1lx-J9HvVjR7kSPcmPZUzj0m-TZVs15gyi8BWCj-ooID-LeM0BXWSRddrcKizNt9uLh63WvN9Pta85zZ8yA"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Jw",
-                      "kid": "sha256:c37ac881d5254948137abfd65643acad818cbef4c834ba80324fa7af32fd2611",
-                      "kind": "passkey",
-                      "pub": "BHUyHjv0-LfXDqx8sOrefQ6f3XCE6E6MXTtxyMyK1bZOPShdcIBaB8SPlHn5ZD1I1MzTKe1Q0Ia3fuIStRMkjOs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "KA",
-                      "kid": "sha256:6bda55aae8a118c6714612cdc82e2d5e7e4f83ff837a1a152eae5dc65614f54c",
-                      "kind": "passkey",
-                      "pub": "BIET7xykX7fYCSvF4-8C84ON3yxp606xix_FxblSzffiRiKMUs16ChejbAbCE9leEmjCSB_lvN2vx4gVdQlUee0"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "KQ",
-                      "kid": "sha256:7f71555d65f69698ad39a94af12123ff371112f15585ab4d3f8a3cd628ab9aec",
-                      "kind": "passkey",
-                      "pub": "BC23DWZBCz3H3ZNn_9hrRw_Z59Zb4tnO47j0VAxrHeQrA3zVQFnhXXE6IMchrKMD4GyQN9rzPBQ76S_emztRevs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Kg",
-                      "kid": "sha256:a8b9a8ae56ad11a17fc57c93ecec36e62601de5697bc6826ed53ab647a5a5ee9",
-                      "kind": "passkey",
-                      "pub": "BDe8vSvVfjjNaHiCR5qwiVv6WjLrQpAQfe2feNGAh3GIMy2XPdnoZcLkDO7kkovrz0i4bpoe9BOMnmekqDn3Jjs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Kw",
-                      "kid": "sha256:219d5c3d431f0b3c5daee57b2d341e7f29d18d1bfb6effab085449791bd6c3c1",
-                      "kind": "passkey",
-                      "pub": "BIvl_APdo6EtvVoZ2acIRNpevEJvqOwXHTUgkroOrF-758V4umw83wnRLSEzr-tqlExJgqJHNqd9PY9YIuXBooo"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "LA",
-                      "kid": "sha256:b5ad0416d399653a4e5e8b900985777255e4e2019c8631ff2b4a85f134678b57",
-                      "kind": "passkey",
-                      "pub": "BPcO4Sv_pjWSyOoJXqJohaH4z6Krdk1r5cGIeFyDsntqIA2gQczMnNvmP1Kn52VHRTRHpH6MrDQtyXeDnwq5GKY"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "LQ",
-                      "kid": "sha256:4c1e0b3babe8eee2023a4fa3a580d94312e9b4edb2771e5b345914eda111485f",
-                      "kind": "passkey",
-                      "pub": "BC_hMSVUv__D7tpzyu9i3_QkYg3W1jRr4PN22E5LQaodRlc2BzolrhX-imQydK7CJS3tgmjlmjmwyeQuFBrFJI8"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Lg",
-                      "kid": "sha256:083c6f5ad1d51f8352014863c0f9fd16a6840dcd0f3ee8a7d3e171788a703a90",
-                      "kind": "passkey",
-                      "pub": "BO_RCbv-DOTcERpMtRDJWC_5faWpPDqZn_hkg8-sijyFSLn96wXl7dQ8IE2DwcbeZQ1IKc7C7Fdf8_qc6KlweIo"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Lw",
-                      "kid": "sha256:6b60f335a333e22575a64c1b6f8e2f7cdaf803db997aeb24639267776a7e8724",
-                      "kind": "passkey",
-                      "pub": "BJ4sccLhAr26eeF34zgjq6tJ5GKfAPI0pLJn3aljzR_F7cRTc-OW8SOvmB-xC_zVoHzT-gl1XO8pKPYTjTBaGL4"
-                    }
-                  ],
-                  "kind": "recover",
-                  "prev": "sha256:3382eab7b4ed73638586027e180a1a23bcf17214f31cecca7dd4cefea1261c0a",
-                  "protocol": "cyfr-identity/v2",
-                  "recovery": [
-                    "KxaMJSywtp2wDCSml67wE8QzLTZul1r1-dJJPbrV-i4"
-                  ],
-                  "seq": 6,
-                  "sig": "YZzWtlqOpWuhFkSJJj5w1_EhN8hBJ4oJ-IkAlssLZ5SyrHK0KbnexUmZZ-nODI8h8czhdCOFnc-u92BtcraDCw",
-                  "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
-                },
-                {
-                  "at": 1790000007000,
-                  "keys": [
-                    {
-                      "alg": "es256",
-                      "credential_id": "AA",
-                      "kid": "sha256:7706bd2234c2ed2c4cd12b9cbb86b78cd349d5632cb6b39fbbbe506e6ddc31b6",
-                      "kind": "passkey",
-                      "pub": "BER3MR0xuuP_O6rwO1AqqsKzu3PDFiA2mx6t1Sh9GHET2V5_9IPqLdrmqFKZS-7splfc4uVX1LpFYFi2Tk8G4uU"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "AQ",
-                      "kid": "sha256:6544503618be24e7b11ade542ae45ddf93f1463ccdbffbab59b024b8feccbde3",
-                      "kind": "passkey",
-                      "pub": "BHHHdTvaJVVVavxUEq33hYE6YN9PTMC7kpaqTmSgBBltpjB01bQApwKtRgDWMKmBw8dDWkKqZVdumZUzhIj_z8c"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Ag",
-                      "kid": "sha256:6950b70f3aabfff124b7ac88fefde0decfbeb5b333b66c32d93dc39c3d7b3579",
-                      "kind": "passkey",
-                      "pub": "BNgcJoUnhwBJnCbPbGDq1xOn3ccqr49goF3sCkEYAA-uaiNxVZaURAXrrDjUFPo_klsTkmiJnI22JAzF6JIlcQA"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Aw",
-                      "kid": "sha256:b8c35a9c23e5f2e9cf19509295682818befbacedfe01409bb7aa1a1966ace1f4",
-                      "kind": "passkey",
-                      "pub": "BDCFZBKXFVCMWSHK8Pd3erQjSVKg8zkSTW8-mYbPfD1WkNtHG1Yrc1lR__eMROo7soA0nbXTaCPJz3Os0QQ7K7U"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "BA",
-                      "kid": "sha256:59ec30147457c3531ec09a295f8da05e91318173c4912eb6e569f8289ec848cb",
-                      "kind": "passkey",
-                      "pub": "BJrUyGEpeIsVdHGlpM8qqwvO0D5-JQ8q_D71ZWat8LnoDvyCmbHxCJzapos239Iw6dTm6qWl_P2kaKpWCsQfGRU"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "BQ",
-                      "kid": "sha256:3784c061d5874b310c14bf59891e6cd6aba71425934944a44676380d397c3d6e",
-                      "kind": "passkey",
-                      "pub": "BF6_pvWULYOAb0CEuqoEyLwoKj81kKXyEcbxwnSv5in_KPlySQsr0CALfpxCPsfRBq2TCWqQcCqM7XIaJxrZZVw"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Bg",
-                      "kid": "sha256:57b1593f10f2bf3be43c71577d52e3f9dc945544ef5b587eb6622a31ff66cf40",
-                      "kind": "passkey",
-                      "pub": "BB3NdaAtWyF3dzceSPWkMOebeQPnQfRf-EcgF0YmSH6SVLBJm-mQOdL5aLRkqeO18uzypdfrHsm48HtRbILGKJs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Bw",
-                      "kid": "sha256:29ed2e8c3481b3936f102d237a7e5e0c09bbcf4040ef9cddc3bc47e2ec3f4a1f",
-                      "kind": "passkey",
-                      "pub": "BFR8yYZ6v2IwcVy6cOFBfktirLYQZPVrZcn26YJe62EzOlgbf2sDGh1MON1HFMmuGgsKx6rkY4zU43-Umnl4sAo"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "CA",
-                      "kid": "sha256:2cb6d152a26cd7605afd3a13c9fa791fb119ed6351198afa6956577a636b7ffe",
-                      "kind": "passkey",
-                      "pub": "BNrsDd5txM2Hlc1RaDEIw1BAj47YGPY4BUb92Qt3WZH2-WRcbmoPJBP2z7DwemyKDR164mdVy8X_EtAG2hTUkRQ"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "CQ",
-                      "kid": "sha256:3345a3127b73c2fc8b01b552c08052f77bbe3ea8f15ed87ad0f19706ffd88293",
-                      "kind": "passkey",
-                      "pub": "BP9YjPVqb9Ht73QAOB9oD3GDyxd9lK9puB6OTQinjRhywaRH4Y7kX7RRcWr_qKarCBk_WY03LTXpLGx8UfxdBT0"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Cg",
-                      "kid": "sha256:0a8f15c1131faf5a606a22496a4d11605fdc78a3accd435b554a304c45f4fd53",
-                      "kind": "passkey",
-                      "pub": "BGWzo_f40w1QkSmP1ivURmZg_Ons9o6R2Lux-FXFy9c43xp07BpxnHOe2L1QActequYiww7wJR5f0R9eFlX2SuM"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Cw",
-                      "kid": "sha256:1d01300f13914c7fb3d7156486e09ad7b7d74f92ca807e85b859469385ec7999",
-                      "kind": "passkey",
-                      "pub": "BGv5bmJc2TteC_QvKxLE2Apv-XYDGmH-f_fcdAWl3b21qY-0skIDA7LcjPUMSStNT3YwE2Go770UXmwMbBagM9g"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "DA",
-                      "kid": "sha256:972eebdb2c88ed39396282f249a92bbfcfa7225212ea0d55e9b67442b283d2ca",
-                      "kind": "passkey",
-                      "pub": "BPpCSCFJy8C_JWds5w3DCkmBtlXs5ghGzOLCHL7Q6SDrQgo-ZZj1brlqQoCbsT3a3vLf2tywnOLMHmg-JwnWdTM"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "DQ",
-                      "kid": "sha256:7658ae9e3e057dfe3e00c77c802a0ce5eb7efaac19ae9a8f3f8f43178eae321a",
-                      "kind": "passkey",
-                      "pub": "BPezaFPWDf0JGzl68McreZR6rVba9aACZxxUj_JoLNQbI3aYhON98MqD__a25MPbg4aQmG1-I8CuS2EJuAV5q3w"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Dg",
-                      "kid": "sha256:60a37c8a6049be742fb5f89799ce64abba94408faef2eb346471b64e7091641f",
-                      "kind": "passkey",
-                      "pub": "BPGFqRMczz0XR8TS39v4skvm_L1JO-CSPTINnRig8HCOM22o8pYGM-V39tBuoSy2TISuzhRXOfzDMM9_bs7gnKE"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Dw",
-                      "kid": "sha256:53cbfac730602b2a425053c6bb80525eb2b408cc7cc137cdf20127c5ee3a79f9",
-                      "kind": "passkey",
-                      "pub": "BBto04ECnhRdmYi9LpkLye6hhY5fqlZpKIrw-_HB8AMojvbE9C3rURLj_Z5knKPAITMpbd7LeL-6_TahgV6ZzA0"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "EA",
-                      "kid": "sha256:8a8a9f7ca1e4cdea98fbb07eb7bb3fa77a3c108f6188ff8c948a065bdd112b1b",
-                      "kind": "passkey",
-                      "pub": "BLjPjLV4A7pe-Q_XL_-w8vcLR_-bSAtGGkJAlfHiIj97-KX2NvtZvP8cDp2S2uNzgigXQoWjvbawwunMmdPTKdQ"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "EQ",
-                      "kid": "sha256:144eee1f1e7b8261360837ffe273b2b1ba2a3c7d4971efc6b79d6b3107734c61",
-                      "kind": "passkey",
-                      "pub": "BGlB7HBMGdDxowXcVy6rCZK4SIah9WkbqWiwAP2Ikmi4sLOrfn1LvIc_eZALwPUDsVp1ziyhsmJiYkj7yeJoNkg"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Eg",
-                      "kid": "sha256:0abf63c9447ff06922f57e850ccc05d7812d02a5a329c59bf94d8eb40125556c",
-                      "kind": "passkey",
-                      "pub": "BHecO4oXUW0VAHNyUlBPcXsbDUdqj3y1ljLAOFI69eSFfGyTTWdYawHK1HW_pvqvA2nMzVPflWb1lp5Pg92h6PM"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Ew",
-                      "kid": "sha256:051f65fb8ddbf9a61b316d340bd0c1dfc0c1ed00ea93e19b6bbde380a556eeee",
-                      "kind": "passkey",
-                      "pub": "BF1xzUuYhO9ev25Jl9O85HVEF4EojnZd8_EhegE1WTDt64Om9S4VYvQicUe5DFC4z8EX7pzsk0AaB3FB4DIPwTs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "FA",
-                      "kid": "sha256:e12d9e33d849838c7ed46239f6680fd70a49d5231ba757706abd7813903f39bf",
-                      "kind": "passkey",
-                      "pub": "BARqMrwbTTuKoOXecdK9NZvSYJgK-1KI5sVCkRZxZxEvjDjNoSH_XEDy6GnycjxhgwgtxmgAK0_JkjkYS2ec1YQ"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "FQ",
-                      "kid": "sha256:1a66c3f2a86a1ffc282f283dae6ff7b689fb5b435fe0b94e2e7b2eb51f218dd6",
-                      "kind": "passkey",
-                      "pub": "BBsY4iIDIto2hniTpEy3MSdNWMrKMa9IrqmIrmaGeCghQ7-N9HuyTeCiQDX4x9UDRJhfAa7j418XR1mB5EoovHk"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Fg",
-                      "kid": "sha256:6b4832f123e47841a30577aa3c3c942b1538e81977ba141317bd22574674b4ec",
-                      "kind": "passkey",
-                      "pub": "BIjrNAtSsiByBBZZb_aNarm2Pbjvzmeb4OJUKkDYb2ukep3CRWclnq7W0JAS9xpt7XG8jOkBqAVR30b1fRerQjg"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Fw",
-                      "kid": "sha256:62d3913a13a9fcccda25086a7210ee19939f6560331c006584f95d60bf943c35",
-                      "kind": "passkey",
-                      "pub": "BFwo08oPpOxetedNko04KbsQBgdygdxvKweuQ4hhwbUbyUgNz12CIHDbqB0BDxI4yrjCS5d5AHvx0a6oseGkvWE"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "GA",
-                      "kid": "sha256:46700dab9545c2a6378468a3d78c0d904c9d2a295dd0f9f095baed98f8ddff77",
-                      "kind": "passkey",
-                      "pub": "BIyDISDaGdDawyyMykxLIMIStu_OSKjtUdI7FtARkrxbHhiU5hqAfHW8Tdaa8maGbjFBTFvDgT8B5n0oo5TqKxE"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "GQ",
-                      "kid": "sha256:cfa4f9587061bcd5e0c138327931ddf1a3f99cf5b44c2f4d62f9e2ae5d01d643",
-                      "kind": "passkey",
-                      "pub": "BIL7NA0C5LYszuwQ2VGl_N1pABeD2vzvRTnNXA8tMmrSqqNcSs2n_g9ZunShua2wUeMtlkuwmHmKx8t79_uN1xc"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Gg",
-                      "kid": "sha256:8e907e8ef70fd776d64c23b97229c50088e80789fd8c20d6473e887f7530b832",
-                      "kind": "passkey",
-                      "pub": "BNFPIEE-G2E9TOACh6De4hghrWWDw2ZH8p54j0_-mSv8NIumTKnF8NecvdS6y3DLNW72gHm-xY6ixvJRKNtjUjw"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Gw",
-                      "kid": "sha256:9d8f76d848b2a47761e58e133e0a1313e333edce8e82fdd7cb5ae187e29d8a47",
-                      "kind": "passkey",
-                      "pub": "BBQuV3LINoCJtO5Ve6g7rtwMdxCK2k6xByPZDJgFLxVc4vhOtYB8dt47xhPTktbVaGw2vi2FroQPmnIv_tg3WA4"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "HA",
-                      "kid": "sha256:5bfbd04f5bffe3c18918f47a07e23ed4b34f956709b202a5f5478848806cbb85",
-                      "kind": "passkey",
-                      "pub": "BMk2D75uvd1o_xr2_abx7UkMkCBSV8twy403mZbwcSU9ydr8d8a_VRBU_yyqXnoaQ9F0__I1791rbLzvntbvH54"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "HQ",
-                      "kid": "sha256:3d72521452c389a6df83ebcde5587a33c48f4a5aaff340ce392229aa9a5a73f8",
-                      "kind": "passkey",
-                      "pub": "BG54KbJP2u84IjNKXloy1dvHyK5uLnA_GYZGDrmvKLlw_ii3zZYrWc4wTKWeRnu6yILAgtrBmLTidwiPpv1nVXw"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Hg",
-                      "kid": "sha256:92ef1022fb1f44e9b67b44c07ed480648e1355cbc3c262dfda34dbd811dda040",
-                      "kind": "passkey",
-                      "pub": "BBYAokgotwCZh8rxDfejPZZ7U-UZQtIVMJNQ1PC7CF70NVkLC-WmbVdvkM0qdXIojlOVQ6CT1p2mmwNpVdz0UB4"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Hw",
-                      "kid": "sha256:745d17eb5391821641c66ff5e5c2e55f059fddba51f60875a787564eef6f48c7",
-                      "kind": "passkey",
-                      "pub": "BA4nP07-RYPl-CMPng8wwC1dbyN3o4WIKuJD6hYnp9p9uc1zjVAbdd3ITe7sMiLTmhM777yHMwEUYeK9xtYMjiQ"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "IA",
-                      "kid": "sha256:954ea847d721c2ca221557016b5618620a464201d45a5acdc7c631477be203c0",
-                      "kind": "passkey",
-                      "pub": "BGVDNg8ec-fv92W7fWNDu6C5HLxw8iXRx_Y7i5GnmG2AMvt4VyHUskb7cdtNU-ZhCyWge6LbTwyFrNljY7btn0A"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "IQ",
-                      "kid": "sha256:9414d29e05e752827abb9433fed10991ceb36a232394fcf5c695019e7fc7bc3a",
-                      "kind": "passkey",
-                      "pub": "BFFtt_2MoizdRjTqi5uwKUYX3rE-kdps3t6wcy_xXPdQa3I3pTz1ds_lcOpLoR075xnQC2kqsjzpO3gk3Qgzoqo"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Ig",
-                      "kid": "sha256:00f03ae73f0e42428369855d7fd39c35a06c605971594924d6cde5a11c5d0ecf",
-                      "kind": "passkey",
-                      "pub": "BASnpbGAETHY6VcYO7hMH-_2b4yfAcBdarbcIFUMoCwgd5dlQZBNNoj_Sa5jzkFAYXm-5nyIxksqkyll_6YEHxo"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Iw",
-                      "kid": "sha256:77cf4e5ec9b7acb239aa129faf6dac4adb246f0a0f3e3a322c5b3b61b39dabab",
-                      "kind": "passkey",
-                      "pub": "BAO0AlBt6FVsT0TtryGggY8Mo8dMrje2LS81eTjUIUTnNEonMJI12Al4NoCSJhHQfJgeSMRiTYMRPHsg3Da_kYs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "JA",
-                      "kid": "sha256:fe972fe15a0e07aa56051c5bed1b949955bb898ee0c63e58a15362f1c2db577d",
-                      "kind": "passkey",
-                      "pub": "BLXAPcxdPS94IgpNnGB-jQps6p8a7ORzm0AOrVuV2ax-1OPSNQLjiHlIyk8W_SyZGKtZgAxvMxqotFXwbQfVjQs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "JQ",
-                      "kid": "sha256:714240c5e8149e1db52d509ad3bda5a6dcc426b002792d12bab7b03ca8fc69f9",
-                      "kind": "passkey",
-                      "pub": "BO1Z8p46NCMisH25WljkyTt4O6qJi7IPHf6hp3i9SBBSYOPZdSCVL8JphyZ7EZTss6MmerPcI4YXkOCS1ymj18M"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Jg",
-                      "kid": "sha256:8723c478bf30e91350d07e7f282a7fa5410ac1b964d87e5802f28a34c09daffc",
-                      "kind": "passkey",
-                      "pub": "BEQL1lx-J9HvVjR7kSPcmPZUzj0m-TZVs15gyi8BWCj-ooID-LeM0BXWSRddrcKizNt9uLh63WvN9Pta85zZ8yA"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Jw",
-                      "kid": "sha256:c37ac881d5254948137abfd65643acad818cbef4c834ba80324fa7af32fd2611",
-                      "kind": "passkey",
-                      "pub": "BHUyHjv0-LfXDqx8sOrefQ6f3XCE6E6MXTtxyMyK1bZOPShdcIBaB8SPlHn5ZD1I1MzTKe1Q0Ia3fuIStRMkjOs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "KA",
-                      "kid": "sha256:6bda55aae8a118c6714612cdc82e2d5e7e4f83ff837a1a152eae5dc65614f54c",
-                      "kind": "passkey",
-                      "pub": "BIET7xykX7fYCSvF4-8C84ON3yxp606xix_FxblSzffiRiKMUs16ChejbAbCE9leEmjCSB_lvN2vx4gVdQlUee0"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "KQ",
-                      "kid": "sha256:7f71555d65f69698ad39a94af12123ff371112f15585ab4d3f8a3cd628ab9aec",
-                      "kind": "passkey",
-                      "pub": "BC23DWZBCz3H3ZNn_9hrRw_Z59Zb4tnO47j0VAxrHeQrA3zVQFnhXXE6IMchrKMD4GyQN9rzPBQ76S_emztRevs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Kg",
-                      "kid": "sha256:a8b9a8ae56ad11a17fc57c93ecec36e62601de5697bc6826ed53ab647a5a5ee9",
-                      "kind": "passkey",
-                      "pub": "BDe8vSvVfjjNaHiCR5qwiVv6WjLrQpAQfe2feNGAh3GIMy2XPdnoZcLkDO7kkovrz0i4bpoe9BOMnmekqDn3Jjs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Kw",
-                      "kid": "sha256:219d5c3d431f0b3c5daee57b2d341e7f29d18d1bfb6effab085449791bd6c3c1",
-                      "kind": "passkey",
-                      "pub": "BIvl_APdo6EtvVoZ2acIRNpevEJvqOwXHTUgkroOrF-758V4umw83wnRLSEzr-tqlExJgqJHNqd9PY9YIuXBooo"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "LA",
-                      "kid": "sha256:b5ad0416d399653a4e5e8b900985777255e4e2019c8631ff2b4a85f134678b57",
-                      "kind": "passkey",
-                      "pub": "BPcO4Sv_pjWSyOoJXqJohaH4z6Krdk1r5cGIeFyDsntqIA2gQczMnNvmP1Kn52VHRTRHpH6MrDQtyXeDnwq5GKY"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "LQ",
-                      "kid": "sha256:4c1e0b3babe8eee2023a4fa3a580d94312e9b4edb2771e5b345914eda111485f",
-                      "kind": "passkey",
-                      "pub": "BC_hMSVUv__D7tpzyu9i3_QkYg3W1jRr4PN22E5LQaodRlc2BzolrhX-imQydK7CJS3tgmjlmjmwyeQuFBrFJI8"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Lg",
-                      "kid": "sha256:083c6f5ad1d51f8352014863c0f9fd16a6840dcd0f3ee8a7d3e171788a703a90",
-                      "kind": "passkey",
-                      "pub": "BO_RCbv-DOTcERpMtRDJWC_5faWpPDqZn_hkg8-sijyFSLn96wXl7dQ8IE2DwcbeZQ1IKc7C7Fdf8_qc6KlweIo"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Lw",
-                      "kid": "sha256:6b60f335a333e22575a64c1b6f8e2f7cdaf803db997aeb24639267776a7e8724",
-                      "kind": "passkey",
-                      "pub": "BJ4sccLhAr26eeF34zgjq6tJ5GKfAPI0pLJn3aljzR_F7cRTc-OW8SOvmB-xC_zVoHzT-gl1XO8pKPYTjTBaGL4"
-                    }
-                  ],
-                  "kind": "recover",
-                  "prev": "sha256:4308a4bee957455163092901d0adb64f58ea6c182cccb1d858b31d06634f5571",
-                  "protocol": "cyfr-identity/v2",
-                  "recovery": [
-                    "KxaMJSywtp2wDCSml67wE8QzLTZul1r1-dJJPbrV-i4"
-                  ],
-                  "seq": 7,
-                  "sig": "svDourEbPtxMJQUlUbgYDhQFmPYdwt224KC0rwPoI9L7W_p7m1m1-yiCRIB_Q_ekGd-DD5qZKwV8lifzucyFAg",
-                  "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
-                },
-                {
-                  "at": 1790000008000,
-                  "keys": [
-                    {
-                      "alg": "es256",
-                      "credential_id": "AA",
-                      "kid": "sha256:7706bd2234c2ed2c4cd12b9cbb86b78cd349d5632cb6b39fbbbe506e6ddc31b6",
-                      "kind": "passkey",
-                      "pub": "BER3MR0xuuP_O6rwO1AqqsKzu3PDFiA2mx6t1Sh9GHET2V5_9IPqLdrmqFKZS-7splfc4uVX1LpFYFi2Tk8G4uU"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "AQ",
-                      "kid": "sha256:6544503618be24e7b11ade542ae45ddf93f1463ccdbffbab59b024b8feccbde3",
-                      "kind": "passkey",
-                      "pub": "BHHHdTvaJVVVavxUEq33hYE6YN9PTMC7kpaqTmSgBBltpjB01bQApwKtRgDWMKmBw8dDWkKqZVdumZUzhIj_z8c"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Ag",
-                      "kid": "sha256:6950b70f3aabfff124b7ac88fefde0decfbeb5b333b66c32d93dc39c3d7b3579",
-                      "kind": "passkey",
-                      "pub": "BNgcJoUnhwBJnCbPbGDq1xOn3ccqr49goF3sCkEYAA-uaiNxVZaURAXrrDjUFPo_klsTkmiJnI22JAzF6JIlcQA"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Aw",
-                      "kid": "sha256:b8c35a9c23e5f2e9cf19509295682818befbacedfe01409bb7aa1a1966ace1f4",
-                      "kind": "passkey",
-                      "pub": "BDCFZBKXFVCMWSHK8Pd3erQjSVKg8zkSTW8-mYbPfD1WkNtHG1Yrc1lR__eMROo7soA0nbXTaCPJz3Os0QQ7K7U"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "BA",
-                      "kid": "sha256:59ec30147457c3531ec09a295f8da05e91318173c4912eb6e569f8289ec848cb",
-                      "kind": "passkey",
-                      "pub": "BJrUyGEpeIsVdHGlpM8qqwvO0D5-JQ8q_D71ZWat8LnoDvyCmbHxCJzapos239Iw6dTm6qWl_P2kaKpWCsQfGRU"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "BQ",
-                      "kid": "sha256:3784c061d5874b310c14bf59891e6cd6aba71425934944a44676380d397c3d6e",
-                      "kind": "passkey",
-                      "pub": "BF6_pvWULYOAb0CEuqoEyLwoKj81kKXyEcbxwnSv5in_KPlySQsr0CALfpxCPsfRBq2TCWqQcCqM7XIaJxrZZVw"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Bg",
-                      "kid": "sha256:57b1593f10f2bf3be43c71577d52e3f9dc945544ef5b587eb6622a31ff66cf40",
-                      "kind": "passkey",
-                      "pub": "BB3NdaAtWyF3dzceSPWkMOebeQPnQfRf-EcgF0YmSH6SVLBJm-mQOdL5aLRkqeO18uzypdfrHsm48HtRbILGKJs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Bw",
-                      "kid": "sha256:29ed2e8c3481b3936f102d237a7e5e0c09bbcf4040ef9cddc3bc47e2ec3f4a1f",
-                      "kind": "passkey",
-                      "pub": "BFR8yYZ6v2IwcVy6cOFBfktirLYQZPVrZcn26YJe62EzOlgbf2sDGh1MON1HFMmuGgsKx6rkY4zU43-Umnl4sAo"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "CA",
-                      "kid": "sha256:2cb6d152a26cd7605afd3a13c9fa791fb119ed6351198afa6956577a636b7ffe",
-                      "kind": "passkey",
-                      "pub": "BNrsDd5txM2Hlc1RaDEIw1BAj47YGPY4BUb92Qt3WZH2-WRcbmoPJBP2z7DwemyKDR164mdVy8X_EtAG2hTUkRQ"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "CQ",
-                      "kid": "sha256:3345a3127b73c2fc8b01b552c08052f77bbe3ea8f15ed87ad0f19706ffd88293",
-                      "kind": "passkey",
-                      "pub": "BP9YjPVqb9Ht73QAOB9oD3GDyxd9lK9puB6OTQinjRhywaRH4Y7kX7RRcWr_qKarCBk_WY03LTXpLGx8UfxdBT0"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Cg",
-                      "kid": "sha256:0a8f15c1131faf5a606a22496a4d11605fdc78a3accd435b554a304c45f4fd53",
-                      "kind": "passkey",
-                      "pub": "BGWzo_f40w1QkSmP1ivURmZg_Ons9o6R2Lux-FXFy9c43xp07BpxnHOe2L1QActequYiww7wJR5f0R9eFlX2SuM"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Cw",
-                      "kid": "sha256:1d01300f13914c7fb3d7156486e09ad7b7d74f92ca807e85b859469385ec7999",
-                      "kind": "passkey",
-                      "pub": "BGv5bmJc2TteC_QvKxLE2Apv-XYDGmH-f_fcdAWl3b21qY-0skIDA7LcjPUMSStNT3YwE2Go770UXmwMbBagM9g"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "DA",
-                      "kid": "sha256:972eebdb2c88ed39396282f249a92bbfcfa7225212ea0d55e9b67442b283d2ca",
-                      "kind": "passkey",
-                      "pub": "BPpCSCFJy8C_JWds5w3DCkmBtlXs5ghGzOLCHL7Q6SDrQgo-ZZj1brlqQoCbsT3a3vLf2tywnOLMHmg-JwnWdTM"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "DQ",
-                      "kid": "sha256:7658ae9e3e057dfe3e00c77c802a0ce5eb7efaac19ae9a8f3f8f43178eae321a",
-                      "kind": "passkey",
-                      "pub": "BPezaFPWDf0JGzl68McreZR6rVba9aACZxxUj_JoLNQbI3aYhON98MqD__a25MPbg4aQmG1-I8CuS2EJuAV5q3w"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Dg",
-                      "kid": "sha256:60a37c8a6049be742fb5f89799ce64abba94408faef2eb346471b64e7091641f",
-                      "kind": "passkey",
-                      "pub": "BPGFqRMczz0XR8TS39v4skvm_L1JO-CSPTINnRig8HCOM22o8pYGM-V39tBuoSy2TISuzhRXOfzDMM9_bs7gnKE"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Dw",
-                      "kid": "sha256:53cbfac730602b2a425053c6bb80525eb2b408cc7cc137cdf20127c5ee3a79f9",
-                      "kind": "passkey",
-                      "pub": "BBto04ECnhRdmYi9LpkLye6hhY5fqlZpKIrw-_HB8AMojvbE9C3rURLj_Z5knKPAITMpbd7LeL-6_TahgV6ZzA0"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "EA",
-                      "kid": "sha256:8a8a9f7ca1e4cdea98fbb07eb7bb3fa77a3c108f6188ff8c948a065bdd112b1b",
-                      "kind": "passkey",
-                      "pub": "BLjPjLV4A7pe-Q_XL_-w8vcLR_-bSAtGGkJAlfHiIj97-KX2NvtZvP8cDp2S2uNzgigXQoWjvbawwunMmdPTKdQ"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "EQ",
-                      "kid": "sha256:144eee1f1e7b8261360837ffe273b2b1ba2a3c7d4971efc6b79d6b3107734c61",
-                      "kind": "passkey",
-                      "pub": "BGlB7HBMGdDxowXcVy6rCZK4SIah9WkbqWiwAP2Ikmi4sLOrfn1LvIc_eZALwPUDsVp1ziyhsmJiYkj7yeJoNkg"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Eg",
-                      "kid": "sha256:0abf63c9447ff06922f57e850ccc05d7812d02a5a329c59bf94d8eb40125556c",
-                      "kind": "passkey",
-                      "pub": "BHecO4oXUW0VAHNyUlBPcXsbDUdqj3y1ljLAOFI69eSFfGyTTWdYawHK1HW_pvqvA2nMzVPflWb1lp5Pg92h6PM"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Ew",
-                      "kid": "sha256:051f65fb8ddbf9a61b316d340bd0c1dfc0c1ed00ea93e19b6bbde380a556eeee",
-                      "kind": "passkey",
-                      "pub": "BF1xzUuYhO9ev25Jl9O85HVEF4EojnZd8_EhegE1WTDt64Om9S4VYvQicUe5DFC4z8EX7pzsk0AaB3FB4DIPwTs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "FA",
-                      "kid": "sha256:e12d9e33d849838c7ed46239f6680fd70a49d5231ba757706abd7813903f39bf",
-                      "kind": "passkey",
-                      "pub": "BARqMrwbTTuKoOXecdK9NZvSYJgK-1KI5sVCkRZxZxEvjDjNoSH_XEDy6GnycjxhgwgtxmgAK0_JkjkYS2ec1YQ"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "FQ",
-                      "kid": "sha256:1a66c3f2a86a1ffc282f283dae6ff7b689fb5b435fe0b94e2e7b2eb51f218dd6",
-                      "kind": "passkey",
-                      "pub": "BBsY4iIDIto2hniTpEy3MSdNWMrKMa9IrqmIrmaGeCghQ7-N9HuyTeCiQDX4x9UDRJhfAa7j418XR1mB5EoovHk"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Fg",
-                      "kid": "sha256:6b4832f123e47841a30577aa3c3c942b1538e81977ba141317bd22574674b4ec",
-                      "kind": "passkey",
-                      "pub": "BIjrNAtSsiByBBZZb_aNarm2Pbjvzmeb4OJUKkDYb2ukep3CRWclnq7W0JAS9xpt7XG8jOkBqAVR30b1fRerQjg"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Fw",
-                      "kid": "sha256:62d3913a13a9fcccda25086a7210ee19939f6560331c006584f95d60bf943c35",
-                      "kind": "passkey",
-                      "pub": "BFwo08oPpOxetedNko04KbsQBgdygdxvKweuQ4hhwbUbyUgNz12CIHDbqB0BDxI4yrjCS5d5AHvx0a6oseGkvWE"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "GA",
-                      "kid": "sha256:46700dab9545c2a6378468a3d78c0d904c9d2a295dd0f9f095baed98f8ddff77",
-                      "kind": "passkey",
-                      "pub": "BIyDISDaGdDawyyMykxLIMIStu_OSKjtUdI7FtARkrxbHhiU5hqAfHW8Tdaa8maGbjFBTFvDgT8B5n0oo5TqKxE"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "GQ",
-                      "kid": "sha256:cfa4f9587061bcd5e0c138327931ddf1a3f99cf5b44c2f4d62f9e2ae5d01d643",
-                      "kind": "passkey",
-                      "pub": "BIL7NA0C5LYszuwQ2VGl_N1pABeD2vzvRTnNXA8tMmrSqqNcSs2n_g9ZunShua2wUeMtlkuwmHmKx8t79_uN1xc"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Gg",
-                      "kid": "sha256:8e907e8ef70fd776d64c23b97229c50088e80789fd8c20d6473e887f7530b832",
-                      "kind": "passkey",
-                      "pub": "BNFPIEE-G2E9TOACh6De4hghrWWDw2ZH8p54j0_-mSv8NIumTKnF8NecvdS6y3DLNW72gHm-xY6ixvJRKNtjUjw"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Gw",
-                      "kid": "sha256:9d8f76d848b2a47761e58e133e0a1313e333edce8e82fdd7cb5ae187e29d8a47",
-                      "kind": "passkey",
-                      "pub": "BBQuV3LINoCJtO5Ve6g7rtwMdxCK2k6xByPZDJgFLxVc4vhOtYB8dt47xhPTktbVaGw2vi2FroQPmnIv_tg3WA4"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "HA",
-                      "kid": "sha256:5bfbd04f5bffe3c18918f47a07e23ed4b34f956709b202a5f5478848806cbb85",
-                      "kind": "passkey",
-                      "pub": "BMk2D75uvd1o_xr2_abx7UkMkCBSV8twy403mZbwcSU9ydr8d8a_VRBU_yyqXnoaQ9F0__I1791rbLzvntbvH54"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "HQ",
-                      "kid": "sha256:3d72521452c389a6df83ebcde5587a33c48f4a5aaff340ce392229aa9a5a73f8",
-                      "kind": "passkey",
-                      "pub": "BG54KbJP2u84IjNKXloy1dvHyK5uLnA_GYZGDrmvKLlw_ii3zZYrWc4wTKWeRnu6yILAgtrBmLTidwiPpv1nVXw"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Hg",
-                      "kid": "sha256:92ef1022fb1f44e9b67b44c07ed480648e1355cbc3c262dfda34dbd811dda040",
-                      "kind": "passkey",
-                      "pub": "BBYAokgotwCZh8rxDfejPZZ7U-UZQtIVMJNQ1PC7CF70NVkLC-WmbVdvkM0qdXIojlOVQ6CT1p2mmwNpVdz0UB4"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Hw",
-                      "kid": "sha256:745d17eb5391821641c66ff5e5c2e55f059fddba51f60875a787564eef6f48c7",
-                      "kind": "passkey",
-                      "pub": "BA4nP07-RYPl-CMPng8wwC1dbyN3o4WIKuJD6hYnp9p9uc1zjVAbdd3ITe7sMiLTmhM777yHMwEUYeK9xtYMjiQ"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "IA",
-                      "kid": "sha256:954ea847d721c2ca221557016b5618620a464201d45a5acdc7c631477be203c0",
-                      "kind": "passkey",
-                      "pub": "BGVDNg8ec-fv92W7fWNDu6C5HLxw8iXRx_Y7i5GnmG2AMvt4VyHUskb7cdtNU-ZhCyWge6LbTwyFrNljY7btn0A"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "IQ",
-                      "kid": "sha256:9414d29e05e752827abb9433fed10991ceb36a232394fcf5c695019e7fc7bc3a",
-                      "kind": "passkey",
-                      "pub": "BFFtt_2MoizdRjTqi5uwKUYX3rE-kdps3t6wcy_xXPdQa3I3pTz1ds_lcOpLoR075xnQC2kqsjzpO3gk3Qgzoqo"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Ig",
-                      "kid": "sha256:00f03ae73f0e42428369855d7fd39c35a06c605971594924d6cde5a11c5d0ecf",
-                      "kind": "passkey",
-                      "pub": "BASnpbGAETHY6VcYO7hMH-_2b4yfAcBdarbcIFUMoCwgd5dlQZBNNoj_Sa5jzkFAYXm-5nyIxksqkyll_6YEHxo"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Iw",
-                      "kid": "sha256:77cf4e5ec9b7acb239aa129faf6dac4adb246f0a0f3e3a322c5b3b61b39dabab",
-                      "kind": "passkey",
-                      "pub": "BAO0AlBt6FVsT0TtryGggY8Mo8dMrje2LS81eTjUIUTnNEonMJI12Al4NoCSJhHQfJgeSMRiTYMRPHsg3Da_kYs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "JA",
-                      "kid": "sha256:fe972fe15a0e07aa56051c5bed1b949955bb898ee0c63e58a15362f1c2db577d",
-                      "kind": "passkey",
-                      "pub": "BLXAPcxdPS94IgpNnGB-jQps6p8a7ORzm0AOrVuV2ax-1OPSNQLjiHlIyk8W_SyZGKtZgAxvMxqotFXwbQfVjQs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "JQ",
-                      "kid": "sha256:714240c5e8149e1db52d509ad3bda5a6dcc426b002792d12bab7b03ca8fc69f9",
-                      "kind": "passkey",
-                      "pub": "BO1Z8p46NCMisH25WljkyTt4O6qJi7IPHf6hp3i9SBBSYOPZdSCVL8JphyZ7EZTss6MmerPcI4YXkOCS1ymj18M"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Jg",
-                      "kid": "sha256:8723c478bf30e91350d07e7f282a7fa5410ac1b964d87e5802f28a34c09daffc",
-                      "kind": "passkey",
-                      "pub": "BEQL1lx-J9HvVjR7kSPcmPZUzj0m-TZVs15gyi8BWCj-ooID-LeM0BXWSRddrcKizNt9uLh63WvN9Pta85zZ8yA"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Jw",
-                      "kid": "sha256:c37ac881d5254948137abfd65643acad818cbef4c834ba80324fa7af32fd2611",
-                      "kind": "passkey",
-                      "pub": "BHUyHjv0-LfXDqx8sOrefQ6f3XCE6E6MXTtxyMyK1bZOPShdcIBaB8SPlHn5ZD1I1MzTKe1Q0Ia3fuIStRMkjOs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "KA",
-                      "kid": "sha256:6bda55aae8a118c6714612cdc82e2d5e7e4f83ff837a1a152eae5dc65614f54c",
-                      "kind": "passkey",
-                      "pub": "BIET7xykX7fYCSvF4-8C84ON3yxp606xix_FxblSzffiRiKMUs16ChejbAbCE9leEmjCSB_lvN2vx4gVdQlUee0"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "KQ",
-                      "kid": "sha256:7f71555d65f69698ad39a94af12123ff371112f15585ab4d3f8a3cd628ab9aec",
-                      "kind": "passkey",
-                      "pub": "BC23DWZBCz3H3ZNn_9hrRw_Z59Zb4tnO47j0VAxrHeQrA3zVQFnhXXE6IMchrKMD4GyQN9rzPBQ76S_emztRevs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Kg",
-                      "kid": "sha256:a8b9a8ae56ad11a17fc57c93ecec36e62601de5697bc6826ed53ab647a5a5ee9",
-                      "kind": "passkey",
-                      "pub": "BDe8vSvVfjjNaHiCR5qwiVv6WjLrQpAQfe2feNGAh3GIMy2XPdnoZcLkDO7kkovrz0i4bpoe9BOMnmekqDn3Jjs"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Kw",
-                      "kid": "sha256:219d5c3d431f0b3c5daee57b2d341e7f29d18d1bfb6effab085449791bd6c3c1",
-                      "kind": "passkey",
-                      "pub": "BIvl_APdo6EtvVoZ2acIRNpevEJvqOwXHTUgkroOrF-758V4umw83wnRLSEzr-tqlExJgqJHNqd9PY9YIuXBooo"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "LA",
-                      "kid": "sha256:b5ad0416d399653a4e5e8b900985777255e4e2019c8631ff2b4a85f134678b57",
-                      "kind": "passkey",
-                      "pub": "BPcO4Sv_pjWSyOoJXqJohaH4z6Krdk1r5cGIeFyDsntqIA2gQczMnNvmP1Kn52VHRTRHpH6MrDQtyXeDnwq5GKY"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "LQ",
-                      "kid": "sha256:4c1e0b3babe8eee2023a4fa3a580d94312e9b4edb2771e5b345914eda111485f",
-                      "kind": "passkey",
-                      "pub": "BC_hMSVUv__D7tpzyu9i3_QkYg3W1jRr4PN22E5LQaodRlc2BzolrhX-imQydK7CJS3tgmjlmjmwyeQuFBrFJI8"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Lg",
-                      "kid": "sha256:083c6f5ad1d51f8352014863c0f9fd16a6840dcd0f3ee8a7d3e171788a703a90",
-                      "kind": "passkey",
-                      "pub": "BO_RCbv-DOTcERpMtRDJWC_5faWpPDqZn_hkg8-sijyFSLn96wXl7dQ8IE2DwcbeZQ1IKc7C7Fdf8_qc6KlweIo"
-                    },
-                    {
-                      "alg": "es256",
-                      "credential_id": "Lw",
-                      "kid": "sha256:6b60f335a333e22575a64c1b6f8e2f7cdaf803db997aeb24639267776a7e8724",
-                      "kind": "passkey",
-                      "pub": "BJ4sccLhAr26eeF34zgjq6tJ5GKfAPI0pLJn3aljzR_F7cRTc-OW8SOvmB-xC_zVoHzT-gl1XO8pKPYTjTBaGL4"
-                    }
-                  ],
-                  "kind": "recover",
-                  "prev": "sha256:e038e719cc1cac8047578110687b43d3fad616e80927bc400ee61e7119bce9f6",
-                  "protocol": "cyfr-identity/v2",
-                  "recovery": [
-                    "KxaMJSywtp2wDCSml67wE8QzLTZul1r1-dJJPbrV-i4"
-                  ],
-                  "seq": 8,
-                  "sig": "1lmMwz_cVIqqyEzVMps4167ia-AN880Mx3LjrpAVGD1bccOVDxVmZa1wu7XjAUKj3yPXZfreNsyk0ceitxixAw",
-                  "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
-                }
-              ]
-            },
-            "headers": {}
-          }
-        },
-        {
-          "request": {
-            "method": "GET",
             "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
             "body": null,
             "query": {
@@ -9989,6 +8721,424 @@
       }
     },
     {
+      "name": "a log that is full of entries",
+      "settings": {
+        "limits": {
+          "pages": 64,
+          "entries": 4,
+          "bytes": 2097152,
+          "by_passkey": {
+            "entries": 3,
+            "bytes": 1048576
+          }
+        }
+      },
+      "steps": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/directory/v1/register",
+            "body": {
+              "at": 1790000000000,
+              "directory": "https://dir.test",
+              "kind": "genesis",
+              "protocol": "cyfr-identity/v2",
+              "recovery": [
+                "KxaMJSywtp2wDCSml67wE8QzLTZul1r1-dJJPbrV-i4"
+              ],
+              "seq": 0,
+              "sig": "3nwGkF9R96QX2qEv8WkucJq6yvxiuQZob6XKXy5vMmO-QHvTbNNiGu_Qoz7KKRTmU92bF7nggGPxtcvVK9urDQ",
+              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
+              "seq": 0,
+              "entry_hash": "sha256:55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
+              "result": "created"
+            },
+            "headers": {}
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
+            "body": {
+              "at": 1790000001000,
+              "key": {
+                "alg": "es256",
+                "credential_id": "JsuFk9n_F2-aC1nKAgkHow",
+                "kid": "sha256:fa71a065f35edd504c43a09f812cf9df3f6e2b4ee5b27ba53766ce320abc36e4",
+                "kind": "passkey",
+                "pub": "BDWbTxYIongx9sF8Yuflk0-VX_wFXmtaiPPcwtBEJKuz5Z2mnzZTh0LLmptlP18EYY811u4vCReKfWNGbW3I3mg"
+              },
+              "kind": "add_key",
+              "prev": "sha256:55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
+              "protocol": "cyfr-identity/v2",
+              "seq": 1,
+              "sig": "IuJwUnrB0of2qtOzzx5pAEICjjDkpCNXk4PPUAyAgYlKfxQu9EJREMb1RvhM_I40eYjdTEkWoff7iT0KuKBrDQ",
+              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
+              "seq": 1,
+              "entry_hash": "sha256:241bb375606e2b5f9046d409e50dce72b7e6b9aa737628988feabc3bdc88aa92",
+              "result": "accepted"
+            },
+            "headers": {}
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
+            "body": {
+              "at": 1790000002000,
+              "key": {
+                "alg": "es256",
+                "credential_id": "rGNE2Dv_4723O5klV-Cn6A",
+                "kid": "sha256:4a8415a962b63519bc69a8153a291e797f19ed99eadeb1a17461b022a37a13d4",
+                "kind": "passkey",
+                "pub": "BAtUlnbfvx5LIzQ8qSZQd69N_hdb-wUzu-Z_BjWZyUEJBnxpveuISV_RdrOcORLUoTJwfpmIQmNjan6n5vQjnWU"
+              },
+              "kind": "add_key",
+              "prev": "sha256:241bb375606e2b5f9046d409e50dce72b7e6b9aa737628988feabc3bdc88aa92",
+              "protocol": "cyfr-identity/v2",
+              "seq": 2,
+              "sig": {
+                "authenticator_data": "EtNeXsHpvpmdyYLE6VcJ0X_0sC7OIKGCmXl8USbX8rsFAAAABw",
+                "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiNXZxSHdTdUhuZVVGQVRNYU1wcTRSam5vRDdZZ1ZvdlZpZXVEbThIeUF3USIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+                "signature": "MEUCIQDI6OrJxxhl4eLhHCTDQPV4UxkQo5nJM0IvFFarzZDMhAIgDFwvODrToxMHEaD7_xyrUsA9OVwfOPYh3DavPNTZpcw"
+              },
+              "signer": "sha256:fa71a065f35edd504c43a09f812cf9df3f6e2b4ee5b27ba53766ce320abc36e4"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
+              "seq": 2,
+              "entry_hash": "sha256:33ef282045c4bdede8843950930e04e9b0453af0f2a250b9d19ce374be450687",
+              "result": "accepted"
+            },
+            "headers": {}
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
+            "body": {
+              "protocol": "cyfr-identity/v2",
+              "kind": "add_key",
+              "seq": 3,
+              "prev": "sha256:33ef282045c4bdede8843950930e04e9b0453af0f2a250b9d19ce374be450687",
+              "at": 1790000003000,
+              "key": {
+                "alg": "es256",
+                "credential_id": "P4-GoUx6ascQULsCduIXDg",
+                "kid": "sha256:c0339dcd734437ca2a97c4cb561b60141d461bca03fb6b09e3b691c1778282cb",
+                "kind": "passkey",
+                "pub": "BJvtiTViAsR2CsjGYoDziF7ORoCfOO_viqfTyX9WpyKMc8DVC6163V1p16YFFGIm0TOOeGOgOmJjQcJ79ne3_dc"
+              },
+              "signer": "sha256:fa71a065f35edd504c43a09f812cf9df3f6e2b4ee5b27ba53766ce320abc36e4",
+              "sig": {
+                "authenticator_data": "EtNeXsHpvpmdyYLE6VcJ0X_0sC7OIKGCmXl8USbX8rsFAAAABw",
+                "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoicjhReW53YWdmQlc5S1dEMWVxYUdRcmVrZGFheHhEYXB0bExtWUVoa21FOCIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+                "signature": "MEUCIQDxvSHUjDsSNfuKDr6erERFwXh4HZ_abAuB3L9B9oCzagIgJL1WZg0JVFTvXwxqPwDv2Jn69f0V5YkPG-ugq7oYF5s"
+              }
+            }
+          },
+          "expect": {
+            "status": 409,
+            "body": {
+              "error": "log_full"
+            },
+            "headers": {}
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
+            "body": {
+              "protocol": "cyfr-identity/v2",
+              "kind": "recover",
+              "seq": 3,
+              "prev": "sha256:33ef282045c4bdede8843950930e04e9b0453af0f2a250b9d19ce374be450687",
+              "at": 1790000003000,
+              "keys": [
+                {
+                  "alg": "es256",
+                  "credential_id": "rGNE2Dv_4723O5klV-Cn6A",
+                  "kid": "sha256:4a8415a962b63519bc69a8153a291e797f19ed99eadeb1a17461b022a37a13d4",
+                  "kind": "passkey",
+                  "pub": "BAtUlnbfvx5LIzQ8qSZQd69N_hdb-wUzu-Z_BjWZyUEJBnxpveuISV_RdrOcORLUoTJwfpmIQmNjan6n5vQjnWU"
+                }
+              ],
+              "recovery": [
+                "eT4ixwa6DZLmnMXLci20v04QyWNz9_whzykrdik1Wys"
+              ],
+              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc",
+              "sig": "FeSX8rzp7xQS0dvXRM3oNCcGMGQ1uKYd0v-Z8c5UxNCI4kiSUjSOJTJ5ZJuu0xT82QrgfunYhqm3iLEch3pMAw"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
+              "seq": 3,
+              "entry_hash": "sha256:97a99613f471c95fd007f12cd434f533a0896d97d63c6c60f47d4b7f20af5cfa",
+              "result": "accepted"
+            },
+            "headers": {}
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
+            "body": {
+              "protocol": "cyfr-identity/v2",
+              "kind": "add_recovery",
+              "seq": 4,
+              "prev": "sha256:97a99613f471c95fd007f12cd434f533a0896d97d63c6c60f47d4b7f20af5cfa",
+              "at": 1790000004000,
+              "recovery": [
+                "eT4ixwa6DZLmnMXLci20v04QyWNz9_whzykrdik1Wys",
+                "5NGTXJQ4-LHez-IJkwyetRYE1OUkAJkDAYfgTosolZg"
+              ],
+              "signer": "recovery:sha256:eb8e314f7566cd4d3883757ec40524536e044231ca089272f60e3fb50fa7ccec",
+              "sig": "4gxL7VdXufTpveywgydhAM4Aplhdp8iG6wNa0D-b--YOweE2sU3Z-bWyyC6uB-Yifk79j7gaN31cpaBk0S-kDg"
+            }
+          },
+          "expect": {
+            "status": 409,
+            "body": {
+              "error": "log_full"
+            },
+            "headers": {}
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
+            "body": {
+              "protocol": "cyfr-identity/v2",
+              "kind": "recover",
+              "seq": 3,
+              "prev": "sha256:33ef282045c4bdede8843950930e04e9b0453af0f2a250b9d19ce374be450687",
+              "at": 1790000003000,
+              "keys": [
+                {
+                  "alg": "es256",
+                  "credential_id": "rGNE2Dv_4723O5klV-Cn6A",
+                  "kid": "sha256:4a8415a962b63519bc69a8153a291e797f19ed99eadeb1a17461b022a37a13d4",
+                  "kind": "passkey",
+                  "pub": "BAtUlnbfvx5LIzQ8qSZQd69N_hdb-wUzu-Z_BjWZyUEJBnxpveuISV_RdrOcORLUoTJwfpmIQmNjan6n5vQjnWU"
+                }
+              ],
+              "recovery": [
+                "eT4ixwa6DZLmnMXLci20v04QyWNz9_whzykrdik1Wys"
+              ],
+              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc",
+              "sig": "FeSX8rzp7xQS0dvXRM3oNCcGMGQ1uKYd0v-Z8c5UxNCI4kiSUjSOJTJ5ZJuu0xT82QrgfunYhqm3iLEch3pMAw"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
+              "seq": 3,
+              "entry_hash": "sha256:97a99613f471c95fd007f12cd434f533a0896d97d63c6c60f47d4b7f20af5cfa",
+              "result": "exists",
+              "head": "sha256:97a99613f471c95fd007f12cd434f533a0896d97d63c6c60f47d4b7f20af5cfa"
+            },
+            "headers": {}
+          }
+        }
+      ]
+    },
+    {
+      "name": "a log that is full of bytes",
+      "settings": {
+        "limits": {
+          "pages": 64,
+          "entries": 2000,
+          "bytes": 1612,
+          "by_passkey": {
+            "entries": 1000,
+            "bytes": 1826
+          }
+        }
+      },
+      "steps": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/directory/v1/register",
+            "body": {
+              "at": 1790000000000,
+              "directory": "https://dir.test",
+              "kind": "genesis",
+              "protocol": "cyfr-identity/v2",
+              "recovery": [
+                "KxaMJSywtp2wDCSml67wE8QzLTZul1r1-dJJPbrV-i4"
+              ],
+              "seq": 0,
+              "sig": "3nwGkF9R96QX2qEv8WkucJq6yvxiuQZob6XKXy5vMmO-QHvTbNNiGu_Qoz7KKRTmU92bF7nggGPxtcvVK9urDQ",
+              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
+              "seq": 0,
+              "entry_hash": "sha256:55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
+              "result": "created"
+            },
+            "headers": {}
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
+            "body": {
+              "at": 1790000001000,
+              "key": {
+                "alg": "es256",
+                "credential_id": "JsuFk9n_F2-aC1nKAgkHow",
+                "kid": "sha256:fa71a065f35edd504c43a09f812cf9df3f6e2b4ee5b27ba53766ce320abc36e4",
+                "kind": "passkey",
+                "pub": "BDWbTxYIongx9sF8Yuflk0-VX_wFXmtaiPPcwtBEJKuz5Z2mnzZTh0LLmptlP18EYY811u4vCReKfWNGbW3I3mg"
+              },
+              "kind": "add_key",
+              "prev": "sha256:55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
+              "protocol": "cyfr-identity/v2",
+              "seq": 1,
+              "sig": "IuJwUnrB0of2qtOzzx5pAEICjjDkpCNXk4PPUAyAgYlKfxQu9EJREMb1RvhM_I40eYjdTEkWoff7iT0KuKBrDQ",
+              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
+              "seq": 1,
+              "entry_hash": "sha256:241bb375606e2b5f9046d409e50dce72b7e6b9aa737628988feabc3bdc88aa92",
+              "result": "accepted"
+            },
+            "headers": {}
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
+            "body": {
+              "at": 1790000002000,
+              "key": {
+                "alg": "es256",
+                "credential_id": "rGNE2Dv_4723O5klV-Cn6A",
+                "kid": "sha256:4a8415a962b63519bc69a8153a291e797f19ed99eadeb1a17461b022a37a13d4",
+                "kind": "passkey",
+                "pub": "BAtUlnbfvx5LIzQ8qSZQd69N_hdb-wUzu-Z_BjWZyUEJBnxpveuISV_RdrOcORLUoTJwfpmIQmNjan6n5vQjnWU"
+              },
+              "kind": "add_key",
+              "prev": "sha256:241bb375606e2b5f9046d409e50dce72b7e6b9aa737628988feabc3bdc88aa92",
+              "protocol": "cyfr-identity/v2",
+              "seq": 2,
+              "sig": {
+                "authenticator_data": "EtNeXsHpvpmdyYLE6VcJ0X_0sC7OIKGCmXl8USbX8rsFAAAABw",
+                "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiNXZxSHdTdUhuZVVGQVRNYU1wcTRSam5vRDdZZ1ZvdlZpZXVEbThIeUF3USIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+                "signature": "MEUCIQDI6OrJxxhl4eLhHCTDQPV4UxkQo5nJM0IvFFarzZDMhAIgDFwvODrToxMHEaD7_xyrUsA9OVwfOPYh3DavPNTZpcw"
+              },
+              "signer": "sha256:fa71a065f35edd504c43a09f812cf9df3f6e2b4ee5b27ba53766ce320abc36e4"
+            }
+          },
+          "expect": {
+            "status": 409,
+            "body": {
+              "error": "log_full"
+            },
+            "headers": {}
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
+            "body": {
+              "at": 1790000002000,
+              "keys": [
+                {
+                  "alg": "es256",
+                  "credential_id": "rGNE2Dv_4723O5klV-Cn6A",
+                  "kid": "sha256:4a8415a962b63519bc69a8153a291e797f19ed99eadeb1a17461b022a37a13d4",
+                  "kind": "passkey",
+                  "pub": "BAtUlnbfvx5LIzQ8qSZQd69N_hdb-wUzu-Z_BjWZyUEJBnxpveuISV_RdrOcORLUoTJwfpmIQmNjan6n5vQjnWU"
+                }
+              ],
+              "kind": "recover",
+              "prev": "sha256:241bb375606e2b5f9046d409e50dce72b7e6b9aa737628988feabc3bdc88aa92",
+              "protocol": "cyfr-identity/v2",
+              "recovery": [
+                "eT4ixwa6DZLmnMXLci20v04QyWNz9_whzykrdik1Wys"
+              ],
+              "seq": 2,
+              "sig": "LoCH0s88yJFDQ4vVEs1t-EAIG06wSw5AwXCK1UpQMFJbnKShYWN-3LUppoXecTlQbOoZSYSIiiGHiVXXFynQAA",
+              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "body": {
+              "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
+              "seq": 2,
+              "entry_hash": "sha256:a31cfbaf7d62369945a8b18e395375c4d7d8dd08b2c927a780b146382c514369",
+              "result": "accepted"
+            },
+            "headers": {}
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
+            "body": {
+              "at": 1790000003000,
+              "kind": "add_recovery",
+              "prev": "sha256:a31cfbaf7d62369945a8b18e395375c4d7d8dd08b2c927a780b146382c514369",
+              "protocol": "cyfr-identity/v2",
+              "recovery": [
+                "eT4ixwa6DZLmnMXLci20v04QyWNz9_whzykrdik1Wys",
+                "UZ1813oLS-WUMd71keb-6ssGc6dAbtpKWGtHw7TPzi0"
+              ],
+              "seq": 3,
+              "sig": "NDBmpb4jyB1XzPfMv1DPlIKSbkHrPFpuJuugznJPuSJV43QbCq2f50g0jEV8ObQ_QIIeJc2e0uPY8K3v-2KkAQ",
+              "signer": "recovery:sha256:eb8e314f7566cd4d3883757ec40524536e044231ca089272f60e3fb50fa7ccec"
+            }
+          },
+          "expect": {
+            "status": 409,
+            "body": {
+              "error": "log_full"
+            },
+            "headers": {}
+          }
+        }
+      ]
+    },
+    {
       "name": "a tombstone",
       "steps": [
         {
@@ -10058,20 +9208,6 @@
           "request": {
             "method": "GET",
             "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
-            "body": null
-          },
-          "expect": {
-            "status": 410,
-            "body": {
-              "error": "gone"
-            },
-            "headers": {}
-          }
-        },
-        {
-          "request": {
-            "method": "GET",
-            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/from/sha256:55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
             "body": null
           },
           "expect": {

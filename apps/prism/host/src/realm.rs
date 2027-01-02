@@ -51,9 +51,10 @@ use crate::kept::Kept;
 use crate::keys::{Attended, CardFace, PresenceError};
 use crate::links::{GrantState, Page as Address};
 use crate::lock::{DeviceState, Keys};
+use crate::making::Question;
 use crate::oauth::{self, Grants, Redeem};
 use crate::outside::{Draw, Millis, Now, Retry, Steady, Tries, Wall};
-use crate::passkeys::Ask;
+use crate::passkeys::{Ask, Make};
 use crate::refusals::{Fault, refused};
 use crate::routes::{Places, Route, Routes};
 use crate::saving::Saving;
@@ -67,7 +68,7 @@ use crate::system::page::{Fact, HomesAct, Left, MAX_LISTED, Note, Notice, Page, 
 use crate::system::port::{Asks, HomeFace, ToSystem};
 use crate::system::{self, Asked, Busy, Next, Place, Settle, Surface, Waits};
 use crate::transport::{Errand, Line, Net, Post};
-use crate::wire::{Raw, Text};
+use crate::wire::{Private, Raw, Text};
 use news::{CHANGES_OWNER, EVENTS, LAST_OWNER, News};
 use update::Newer;
 
@@ -146,6 +147,20 @@ pub enum Act {
     /// Opens the account pages, in the window the system has for a sign-in or
     /// else in its browser.
     Open(Text),
+    /// Has the system make a passkey. `Homes::made` is told what came of it.
+    Make(Make),
+    /// Asks the account service, as an account is made here.
+    /// `Homes::answered_by_accounts` is told what came, by that number.
+    Asks {
+        number: u64,
+        question: Question,
+    },
+    /// Puts what is theirs alone on the clipboard, for the page of this number.
+    /// `Homes::code_copied` is told whether it is there.
+    CopySecret {
+        page: u64,
+        text: Private,
+    },
     /// Has the system ask for a passkey, in the place of whatever a sign-in has
     /// open. `Homes::given` is told what came.
     Ask(Ask),
@@ -655,7 +670,7 @@ impl Open {
 
 /// A link to a home that was pressed elsewhere, and since when by the wall.
 struct Offered {
-    link: String,
+    link: Private,
     at: Wall,
 }
 
@@ -672,7 +687,7 @@ pub struct Homes {
     stands: DeviceState,
     /// What the system is asked for a passkey once that can be read
     /// (`has_asked`).
-    unasked: Option<Ask>,
+    unasked: Option<asking::Window>,
     /// What it asks now.
     asks: Option<Digest>,
     sign_in: SignIn,
@@ -702,6 +717,16 @@ pub struct Homes {
     step: Step,
     /// How its person just left, for the page that is there then.
     left: Option<Left>,
+    /// The account that is made here for somebody new, on that page (`making`).
+    making: Option<making::Makes>,
+    /// The number of the last question that was asked for one.
+    last_asked: u64,
+    /// The name of an account that was made here, whose person is to sign in: the page
+    /// says that it is theirs.
+    yours: Option<String>,
+    /// Whether whoever is signed in got their name just now, until the list that says so
+    /// is closed.
+    is_named: bool,
     /// Whether the page that asks for a home stands for somebody who is not signed in,
     /// and says by it who they are (`adding`).
     is_first: bool,
@@ -809,6 +834,10 @@ impl Homes {
             asks: None,
             keys,
             sign_in,
+            making: None,
+            last_asked: 0,
+            yours: None,
+            is_named: false,
             sign_in_page: None,
             kept: Kept::default(),
             writes: (0, 0),
@@ -2109,6 +2138,7 @@ impl Homes {
         self.stays_by(number, acts);
         self.outlasts_page(number);
         let opened = self.opened.remove(&number)?;
+        self.is_named &= !matches!(opened, Opened::Homes);
         if let Opened::Form(open) = &opened
             && let Some(at) = self.at(&open.home)
         {
@@ -2199,6 +2229,7 @@ impl Homes {
                 system::Act::Call { asked, op, args } => {
                     self.called(asked, (&op, args), now, acts);
                 }
+                system::Act::Looks { asked, name } => self.looks_for_a_name(asked, &name, acts),
                 system::Act::Copy { asked, text } => {
                     let asker = Asker::Form(asked);
                     acts.push(Act::Copy { asker, text });
@@ -2366,12 +2397,21 @@ impl Homes {
                 self.close_page(number, FormEnd::Done, now, acts);
             }
             Submit::Homes(HomesAct::AddComputer) => self.adds_computer(now, acts),
+            Submit::Homes(HomesAct::Phone) => self.signs_elsewhere(now, acts),
+            Submit::Homes(HomesAct::Lost) => self.recovers(now, acts),
+            Submit::Homes(HomesAct::New) => {
+                let gave = self.given_first();
+                self.comes_first_no_more(now, acts);
+                self.makes_account(gave, now, acts);
+                self.close_page(number, FormEnd::Done, now, acts);
+            }
             Submit::Homes(HomesAct::SignOut) => {
                 // The list is there again where they stay.
                 self.show_rows(now, acts);
                 acts.extend(self.asks_to_sign_out(now));
             }
             Submit::SignIn(act) => self.signs_in(number, act, now, acts),
+            Submit::Making(act) => self.made_by(number, act, now, acts),
             Submit::Update => self.update_begins(number, now, acts),
             Submit::LetGo => self.lets_go(number, now, acts),
             Submit::Leave { leaving } => self.leaves(Leaves::Ends(leaving), now, acts),
@@ -2575,6 +2615,9 @@ impl Homes {
             self.tries_key_anew(now, &mut acts);
             acts.extend(self.wake(now));
         } else {
+            if self.locks_making() {
+                self.follow_step(now, &mut acts);
+            }
             // A prompt goes for that, and not for a home that is left for it.
             acts.extend(self.on_surface(now, |surface| surface.undecided(now.steady)));
             // Nobody presses at a device that is locked or asleep, for which the
@@ -3371,6 +3414,7 @@ impl Homes {
             .chain(self.owes.reads_at())
             .chain(self.silence_is_due())
             .chain(self.confirming_is_due(now))
+            .chain(self.making_is_due())
             .min()
     }
 
@@ -3391,6 +3435,7 @@ impl Homes {
         }
         self.confirming_is_over(now, &mut acts);
         self.reads_again(now, &mut acts);
+        self.tick_making(now, &mut acts);
         self.leaves_unanswered(now, &mut acts);
         self.offer_is_over(now, &mut acts);
         for home in self.origins() {
@@ -3544,6 +3589,7 @@ mod choosing;
 mod confirming;
 mod door;
 mod leaving;
+mod making;
 mod news;
 mod owed;
 pub mod sight;

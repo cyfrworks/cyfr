@@ -6,7 +6,7 @@
 // what is pressed is what is read. Where there is more or other than the plain
 // letters of an address up to the next blank, none of it is one.
 
-import { address, untrailed } from "./markdown.ts";
+import { address, untrailed } from "../../shared/src/markdown.ts";
 import type { Piece, Row } from "./screen.ts";
 
 /** What closes a sentence that an address ends. What an address may end in itself, as a code of its maker's does, is no such thing. */

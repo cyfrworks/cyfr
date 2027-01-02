@@ -17,7 +17,7 @@ use prism_host::assets::DESK_CACHE_BYTES;
 use prism_host::by_link::{ByLink, Unled};
 use prism_host::catalog::Catalog;
 use prism_host::channel::{Known, STEP_MS};
-use prism_host::kept::{Kept, Written};
+use prism_host::kept::{Kept, There};
 use prism_host::keys::PublicKey;
 use prism_host::links::GrantState;
 use prism_host::lock::DeviceState;
@@ -435,8 +435,8 @@ impl Program for App {
             match act {
                 Act::Net { home, net } => net.carry(&home, self.network.get().unwrap()),
                 Act::Keep(kept) => {
+                    acts.extend(homes.was_kept(There::is((*kept).clone()), now));
                     *held(&self.kept) = *kept;
-                    acts.extend(homes.was_kept(Written::Done, now));
                 }
                 Act::CreateSystem { instance } => {
                     acts.extend(homes.system_listen(instance, now));
@@ -1996,13 +1996,15 @@ async fn an_accounts_log_is_read_whole_with_its_name() {
     };
     let log = FakeLog::new(1);
     let (account, entries) = (log.account(), log.values());
+    let last = prism_host::prima::identity::Entry::read(entries.last().unwrap()).unwrap();
+    let (head, length) = (last.hash().to_string(), entries.len());
     let page = |from: u64, entries: &[json::Value], next: Json| {
         let entries: Vec<Json> = entries
             .iter()
             .map(|it| serde_json::from_str(&json::write(it)).unwrap())
             .collect();
         let page = json!({"identifier": account.to_string(), "from": from,
-            "entries": entries, "next": next});
+            "entries": entries, "next": next, "head": head, "length": length});
         ("200 OK", page.to_string())
     };
     let named = json!({"protocol": "cyfr-handle/v1", "registry": "localhost",
@@ -2023,7 +2025,7 @@ async fn an_accounts_log_is_read_whole_with_its_name() {
             vec![whole.clone(), ("404 Not Found", nameless.to_string())],
             read(Called::Nothing),
         ),
-        // Nobody's word that there is no such account ends anything.
+        // A page that somebody else says is not there is no word of the directory's.
         (vec![("404 Not Found", "{}".to_owned())], None),
         // What is no registry's word is none of its name, and the log is there.
         (
@@ -2034,6 +2036,8 @@ async fn an_accounts_log_is_read_whole_with_its_name() {
             vec![whole.clone(), ("503 Service Unavailable", String::new())],
             read(Called::Unread),
         ),
+        // A log that was cut: it says that there is more of it.
+        (vec![page(0, &entries[..1], Json::Null)], None),
         // A page of another place, and one after it that is lost.
         (vec![page(1, &entries, Json::Null)], None),
         (
@@ -2046,13 +2050,16 @@ async fn an_accounts_log_is_read_whole_with_its_name() {
         serves(&house, &answers).await;
         let read = match service.reads(&account).await {
             Directory::Answered { log, handle } => Some((log, handle)),
-            Directory::Closed | Directory::Unreachable => None,
+            Directory::Closed | Directory::Unknown | Directory::Unreachable => None,
         };
         assert_eq!(read, came, "{answers:?}");
         assert!(held(&house.says).is_empty());
     }
     serves(&house, &[("410 Gone", gone)]).await;
     assert!(matches!(service.reads(&account).await, Directory::Closed));
+    let none = r#"{"error":"not_found"}"#.to_owned();
+    serves(&house, &[("404 Not Found", none)]).await;
+    assert!(matches!(service.reads(&account).await, Directory::Unknown));
     // Each was asked where it is, by nobody that says who they are.
     let asked = house.asked();
     let at = format!("GET /accounts/directory/v1/{account}?after=");

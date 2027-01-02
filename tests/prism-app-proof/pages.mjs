@@ -37,9 +37,11 @@ export const SAYS = {
   removes: "Sign out and remove everything from this computer",
   browser: "Continue in your browser",
   /** The page that asks whoever is new here for their CYFR, by the way on for who has none yet. */
-  noneYet: "I don’t have one yet",
+  noneYet: "Sign in without one",
   /** What is asked of whoever is new here once they come back from their browser, over whose passkey it was and for which CYFR. */
-  adds: "Add this computer",
+  adds: "Let this computer in",
+  /** What the page of a CYFR that asks calls the code of this computer's key. */
+  itsCode: "This computer’s code",
   /** The code of this computer's key, which the account's page says too. */
   code: /[0-9a-f]{4}(?: [0-9a-f]{4}){3}/,
   /** Whose account it is: by its name, which is all that a foot says of one that has a name. */
@@ -192,7 +194,11 @@ export function pages(desk) {
     async givesFirst(link) {
       await presses("Sign in");
       await desk.sees(SAYS.noneYet);
-      return gives(link);
+      // The key that sends it there signs in: the page asks for their CYFR, and what their passkey signs for it says who they are.
+      await desk.types("entry", "Link", link);
+      await presses("Sign in");
+      await desk.sees(SAYS.itsCode);
+      return SAYS.code.exec(await desk.shows())[0];
     },
     /** Says that what came back from their browser is theirs: who it is, by `name`, and for the home at `host`. */
     async addsComputer(name, host, code) {

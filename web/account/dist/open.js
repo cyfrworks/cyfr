@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 3cab811716ce5676
+// Built from web/account/src by web/account/build.mjs: 9b7c42c0bdbc2a38
 (() => {
   // build_mark.js
-  var BUILD = "3cab811716ce5676";
+  var BUILD = "9b7c42c0bdbc2a38";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -66,6 +66,17 @@
 
   // attempts.js
   var LIFETIME_MS = 24 * 60 * 60 * 1e3;
+
+  // identity.js
+  var SMALL_ORDER = [
+    "00".repeat(32),
+    "01" + "00".repeat(31),
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+    "ec" + "ff".repeat(30) + "7f",
+    "ed" + "ff".repeat(30) + "7f",
+    "ee" + "ff".repeat(30) + "7f"
+  ];
 
   // network.js
   var ANSWER_MS = 15 * 1e3;

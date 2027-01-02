@@ -34,7 +34,7 @@ const HOST = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:
 const DIGEST = /^sha256:[0-9a-f]{64}$/
 const IDENTIFIER = /^per_[0-9a-f]{64}$/
 const PATH = /^(?:\/[A-Za-z0-9._~!$&'()*+,;=:@%-]+)*$/
-const ORIGIN = /^(https?):\/\/([^/:?#@]+)(?::(0|[1-9][0-9]{0,4}))?/
+const ORIGIN = /^(https?):\/\/([^/:?#@]+)(?::([1-9][0-9]{0,4}))?/
 const MAX_URL_BYTES = 2048
 const MAX_HOME_BYTES = 300
 

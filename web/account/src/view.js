@@ -40,6 +40,8 @@ const WORDS = {
   other_code: "That recovery code is for another account.",
   codes_full: "Your account has 8 recovery codes, the most it can have. To start again with one, press Replace everything.",
   stale_head: "Your account changed meanwhile. Start again.",
+  log_full: "Your passkeys can't change this account any more. Use your recovery code.",
+  log_ended: "This account has been changed as often as it can be.",
   duplicate_key: "That is already on your account.",
   cancelled: "The passkey was not used. Try again.",
   none_yet: "No passkey was used. If you are new to CYFR, get your @name first. If you already have an @name, try again, or use your recovery code.",

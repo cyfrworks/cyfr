@@ -39,6 +39,7 @@ use crate::keys::{Holder, HolderError, PublicKey, leaving_no_seed};
 use crate::links::{AttemptId, Page, Return};
 use crate::outside::{Draw, Millis, Wall};
 use crate::passkeys::{Ask, Given, Ungiven};
+use crate::system::page::{KEY_UNOPENED, UNREAD};
 use crate::wire::{Fields, Text, Unfit};
 
 /// How long an attempt can be returned to.
@@ -62,8 +63,15 @@ pub fn is_in_time(expires_at: Wall, now: Wall) -> bool {
 /// For how long after its end an attempt is known for the app's own.
 pub const KEPT_MS: Millis = 24 * 3_600_000;
 
-const FIRST_RETRY_MS: Millis = 250;
+/// How long until an account's log is read again that could not be read, and the
+/// longest between two tries.
+pub(crate) const FIRST_RETRY_MS: Millis = 250;
 const LAST_RETRY_MS: Millis = 8_000;
+
+/// How long until the try after the one that waited for `wait`.
+pub(crate) fn next_retry(wait: Millis) -> Millis {
+    (wait * 2).min(LAST_RETRY_MS)
+}
 
 const VERSION: u64 = 3;
 const PROTOCOL: &str = "cyfr-native-sign-in/v3";
@@ -73,6 +81,9 @@ const MAX_BEGUN: usize = 16;
 
 /// Where the account pages take a request.
 const APP_PATH: &str = "/account/app";
+
+/// The one on which a recovery code makes a new passkey, which answers the app then.
+const LOST_PATH: &str = "/account/recover";
 
 /// One opening of the account pages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +181,8 @@ pub enum Directory {
     },
     /// The account is closed. Nobody signs that, and it may be open again.
     Closed,
+    /// It has no such account.
+    Unknown,
     Unreachable,
 }
 
@@ -184,19 +197,30 @@ pub enum Unverified {
     NotTrusted,
     /// The log has a kind of entry that this release knows none of.
     Newer,
+    /// The directory has no such account.
+    Unknown,
     Unreachable,
+}
+
+/// An account by its log in its directory, which the host followed.
+#[derive(Debug)]
+pub struct Verified<'a> {
+    pub state: State,
+    pub log: &'a [Value],
+    pub called: &'a Called,
 }
 
 /// `account` as its log in `directory` leaves it. `seen` is the log's head as the
 /// host last saw it, which the log still has.
-pub fn verified(
-    directory: &Directory,
+pub fn verified<'a>(
+    directory: &'a Directory,
     account: &Identifier,
     seen: Option<(u64, Digest)>,
-) -> Result<State, Unverified> {
-    let log = match directory {
-        Directory::Answered { log, .. } => log,
+) -> Result<Verified<'a>, Unverified> {
+    let (log, called) = match directory {
+        Directory::Answered { log, handle } => (log, handle),
         Directory::Closed => return Err(Unverified::Closed),
+        Directory::Unknown => return Err(Unverified::Unknown),
         Directory::Unreachable => return Err(Unverified::Unreachable),
     };
     let state = State::walk(log, &Curves).map_err(|Broken { why, .. }| match why {
@@ -209,7 +233,7 @@ pub fn verified(
         entry.is_some_and(|it| Entry::read(it).is_ok_and(|it| it.hash() == head))
     });
     if state.identifier == *account && goes_on {
-        Ok(state)
+        Ok(Verified { state, log, called })
     } else {
         Err(Unverified::NotTrusted)
     }
@@ -224,6 +248,27 @@ pub(crate) fn is_signed_by(state: &State, answer: &PasskeyAnswer, asked: &Digest
             let made = answer.assertion.verify(&key.point, asked, &at, &Curves);
             made.is_ok()
         })
+}
+
+/// Whoever made `answer` over `asked`, by the log of the account that it names. Else why
+/// it is nobody's word, or nothing where that log is to be read again.
+pub(crate) fn vouched<'a>(
+    directory: &'a Directory,
+    answer: &PasskeyAnswer,
+    asked: &Digest,
+    seen: Option<(u64, Digest)>,
+) -> Result<Verified<'a>, Option<Failure>> {
+    let account = verified(directory, &answer.identifier, seen).map_err(|why| match why {
+        Unverified::Closed | Unverified::Unreachable => None,
+        Unverified::NotTrusted => Some(Failure::NotTrusted),
+        Unverified::Newer => Some(Failure::AccountNewer),
+        Unverified::Unknown => Some(Failure::NoSuchAccount),
+    })?;
+    if is_signed_by(&account.state, answer, asked) {
+        Ok(account)
+    } else {
+        Err(Some(Failure::UnknownPasskey))
+    }
 }
 
 /// Why an attempt did not sign the app in.
@@ -242,6 +287,9 @@ pub enum Failure {
     NotTrusted,
     /// The account's record is of a later release than this app.
     AccountNewer,
+    /// The passkey is of no account that there is, as of one that its person made and
+    /// did not finish.
+    NoSuchAccount,
     /// The device could not make a key, or keep one.
     NoKey,
     /// The key this app signed in with does not open here.
@@ -256,6 +304,27 @@ pub enum Failure {
     LockUnwatched,
     /// The system opened no browser for the account pages.
     NoBrowser,
+}
+
+impl Failure {
+    /// By what name a page says it, which has the words.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::NotAnswered => "not_answered",
+            Self::Expired => "expired",
+            Self::HeldUp => "held_up",
+            Self::UnknownPasskey => "unknown_passkey",
+            Self::NotTrusted => "not_trusted",
+            Self::AccountNewer => "account_newer",
+            Self::NoSuchAccount => "no_such_account",
+            Self::NoKey => "no_key",
+            Self::KeyUnopened => KEY_UNOPENED,
+            Self::Unread => UNREAD,
+            Self::KeyLocked => "key_locked",
+            Self::LockUnwatched => "lock_unwatched",
+            Self::NoBrowser => "no_browser",
+        }
+    }
 }
 
 impl From<HolderError> for Failure {
@@ -278,11 +347,10 @@ pub enum Step {
     Start,
     /// The system asks for the person's passkey.
     Passkey,
-    /// The account pages are open. `instead` of the system's own window, which
-    /// had no passkey to give.
-    Waiting {
-        instead: bool,
-    },
+    /// It had none to give, and they say where theirs is.
+    Elsewhere,
+    /// The account pages are open.
+    Waiting,
     /// The person is back, and has nothing left to do: their account's log is
     /// read, and read again where it `is_held_up`.
     SigningIn {
@@ -320,8 +388,21 @@ enum By {
     /// On the account pages, which are open where that was done since the app
     /// started.
     Pages(Option<Text>),
-    /// In the system's own window.
-    Passkey(Text),
+    /// In the system's own window, where that asks for one that is `elsewhere` than on
+    /// this device or not. The page is the other way.
+    Passkey { page: Text, elsewhere: bool },
+}
+
+/// The way that a person begins by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// The system asks for a passkey that is here, or `elsewhere`.
+    Passkey {
+        elsewhere: bool,
+    },
+    Browser,
+    /// The browser too, by their recovery code.
+    Lost,
 }
 
 enum Phase {
@@ -498,20 +579,20 @@ impl SignIn {
         self.ends(Step::Start)
     }
 
+    /// A new key, which is nobody's until it is adopted.
+    fn makes_a_key(&self) -> Result<PublicKey, HolderError> {
+        leaving_no_seed(|| self.holder.create_pending())
+    }
+
     // ----- Whoever comes by a home first.
 
     /// Somebody whom this computer does not know gives a home before they say who
     /// they are. The device says hello there by a key of nobody's, made for that.
-    pub(crate) fn comes_by_a_home(
-        &mut self,
-        draw: &dyn Draw,
-        now: Wall,
-    ) -> Result<(), HolderError> {
+    pub(crate) fn comes_by_a_home(&mut self) -> Result<(), HolderError> {
         if self.account.is_some() || self.is_arriving() {
             return Ok(());
         }
-        let attempt = Attempt::of(draw, now);
-        let made = leaving_no_seed(|| self.holder.create_pending(&attempt))?;
+        let made = self.makes_a_key()?;
         self.holder.adopt()?;
         (self.arriving, self.is_shut) = (Some(made.kid()), false);
         Ok(())
@@ -538,37 +619,86 @@ impl SignIn {
         is_in.into_iter().collect()
     }
 
+    // ----- Whoever had an account made here (`making`).
+
+    /// Whether the device can have a key for them: one that could not would sign nobody
+    /// in.
+    pub(crate) fn can_have_a_key(&self) -> Result<(), HolderError> {
+        self.makes_a_key().map(drop)
+    }
+
+    /// Nobody is to have one after all: the one that was made for it goes.
+    pub(crate) fn needs_no_key(&self) {
+        let _ = self.holder.destroy_pending();
+    }
+
+    /// They have their account, which is `state`, and its `name`: the device has a key of
+    /// theirs, and they are signed in. This process made it for them, or they have shown
+    /// by its passkey who they are. Mostly that key is there, as it was made before their
+    /// account was.
+    pub(crate) fn has_made(
+        &mut self,
+        state: &State,
+        name: String,
+    ) -> Result<Vec<Act>, HolderError> {
+        match self.holder.adopt() {
+            Err(HolderError::Absent) => {
+                self.makes_a_key()?;
+                self.holder.adopt()?;
+            }
+            adopted => adopted?,
+        }
+        let key = self.holder.key().ok_or(HolderError::Absent)?;
+        self.is_shut = false;
+        let is_in = self.is_in(state, &Called::Held(name), key.kid());
+        Ok(vec![is_in, Act::SignedIn(state.identifier)])
+    }
+
     // ----- A sign-in.
 
     /// The person begins.
     pub fn start(&mut self, draw: &dyn Draw, now: Wall) -> Vec<Act> {
-        self.starts(self.has_passkeys, draw, now)
+        let way = if self.has_passkeys {
+            Way::Passkey { elsewhere: false }
+        } else {
+            Way::Browser
+        };
+        self.starts(way, draw, now)
+    }
+
+    /// The same with a passkey that is on a phone or a tablet of theirs.
+    pub fn start_elsewhere(&mut self, draw: &dyn Draw, now: Wall) -> Vec<Act> {
+        self.starts(Way::Passkey { elsewhere: true }, draw, now)
+    }
+
+    /// The same for whoever lost theirs, and has their recovery code.
+    pub fn recover(&mut self, draw: &dyn Draw, now: Wall) -> Vec<Act> {
+        self.starts(Way::Lost, draw, now)
     }
 
     /// The person begins in their browser, or goes on there with the attempt
     /// that the system's window is open for.
     pub fn browse(&mut self, draw: &dyn Draw, now: Wall) -> Vec<Act> {
         match &self.phase {
-            Phase::Waiting(_, By::Passkey(..)) => self.opens_pages(false),
-            _ => self.starts(false, draw, now),
+            Phase::Waiting(_, By::Passkey { .. }) => self.opens_pages(),
+            _ => self.starts(Way::Browser, draw, now),
         }
     }
 
-    fn starts(&mut self, here: bool, draw: &dyn Draw, now: Wall) -> Vec<Act> {
+    fn starts(&mut self, way: Way, draw: &dyn Draw, now: Wall) -> Vec<Act> {
         if self.is_signed_in() || self.is_under_way() {
             return Vec::new();
         }
-        self.begins(here, draw, now)
+        self.begins(way, draw, now)
     }
 
-    /// Asks for a passkey, in the system's own window for one where that is done
-    /// `here`, and else on the account pages. A key is made before anybody is
+    /// Asks for a passkey, in the system's own window for one or on the account pages. A key is made before anybody is
     /// asked, for where the device has none of theirs: one that could not be made
     /// would be no answer to who has signed.
-    fn begins(&mut self, here: bool, draw: &dyn Draw, now: Wall) -> Vec<Act> {
+    fn begins(&mut self, way: Way, draw: &dyn Draw, now: Wall) -> Vec<Act> {
         self.comes_no_more();
         let attempt = Attempt::of(draw, now);
-        if let Err(error) = leaving_no_seed(|| self.holder.create_pending(&attempt)) {
+        if let Err(error) = self.makes_a_key() {
             return vec![Act::Show(Step::Failed(error.into()))];
         }
         let request = Members::from([
@@ -578,7 +708,10 @@ impl SignIn {
         ]);
         let request = fragment(&Value::Object(request));
         let pages = self.directory.home();
-        let pages = Text(format!("{}{APP_PATH}#{request}", pages.as_str()));
+        let page = Text(match way {
+            Way::Lost => format!("{}{LOST_PATH}#app={request}", pages.as_str()),
+            Way::Passkey { .. } | Way::Browser => format!("{}{APP_PATH}#{request}", pages.as_str()),
+        });
         // A page hands nothing over once its attempt has ended, and whoever
         // left it open may press there later all the same.
         self.begun.retain(|it| it.is_of_late(now));
@@ -593,45 +726,38 @@ impl SignIn {
             acts.push(Act::Remember(account.clone()));
         }
         acts.push(Act::Keep(attempt));
-        if here {
+        if let Way::Passkey { elsewhere } = way {
             let ask = Ask {
                 site: self.directory.home().host().to_owned(),
                 challenge: attempt.asks(),
                 by: None,
+                elsewhere,
             };
-            self.phase = Phase::Waiting(attempt, By::Passkey(pages));
+            self.phase = Phase::Waiting(attempt, By::Passkey { page, elsewhere });
             acts.extend([Act::Show(Step::Passkey), Act::Ask(ask)]);
         } else {
-            self.phase = Phase::Waiting(attempt, By::Pages(Some(pages.clone())));
-            acts.extend([
-                Act::Show(Step::Waiting { instead: false }),
-                Act::Open(pages),
-            ]);
+            self.phase = Phase::Waiting(attempt, By::Pages(Some(page.clone())));
+            acts.extend([Act::Show(Step::Waiting), Act::Open(page)]);
         }
         acts
     }
 
-    /// The attempt that the system's window is open for goes on in the browser:
-    /// by itself, `instead`, or because its person asks for that.
-    fn opens_pages(&mut self, instead: bool) -> Vec<Act> {
+    /// The attempt that the system's window is open for goes on in the browser.
+    fn opens_pages(&mut self) -> Vec<Act> {
         let Phase::Waiting(_, by) = &mut self.phase else {
             return Vec::new();
         };
-        let By::Passkey(pages) = by else {
+        let By::Passkey { page, .. } = by else {
             return Vec::new();
         };
-        let pages = pages.clone();
-        *by = By::Pages(Some(pages.clone()));
-        vec![
-            Act::Unask,
-            Act::Show(Step::Waiting { instead }),
-            Act::Open(pages),
-        ]
+        let page = page.clone();
+        *by = By::Pages(Some(page.clone()));
+        vec![Act::Unask, Act::Show(Step::Waiting), Act::Open(page)]
     }
 
     /// Whether the system is to ask for a passkey over `challenge`.
     pub fn is_asking_for(&self, challenge: &Digest) -> bool {
-        matches!(&self.phase, Phase::Waiting(attempt, By::Passkey(_))
+        matches!(&self.phase, Phase::Waiting(attempt, By::Passkey { .. })
             if attempt.asks() == *challenge)
     }
 
@@ -643,7 +769,7 @@ impl SignIn {
         came: Result<Given, Ungiven>,
         now: Wall,
     ) -> Vec<Act> {
-        let Phase::Waiting(attempt, By::Passkey(_)) = self.phase else {
+        let Phase::Waiting(attempt, By::Passkey { elsewhere, .. }) = self.phase else {
             return Vec::new();
         };
         if !self.is_asking_for(challenge) || is_over(attempt.expires_at, now) {
@@ -651,8 +777,9 @@ impl SignIn {
         }
         let given = match came {
             Ok(given) => given,
-            Err(Ungiven::Closed) => return self.ends(Step::Start),
-            Err(Ungiven::Nothing) => return self.opens_pages(true),
+            // Back to where they pressed for it.
+            Err(Ungiven::Closed) if !elsewhere => return self.ends(Step::Start),
+            Err(Ungiven::Closed | Ungiven::Nothing) => return self.ends(Step::Elsewhere),
         };
         match given.answers(*attempt.id.bytes()) {
             Some(answer) => self.reads(attempt, answer),
@@ -735,7 +862,7 @@ impl SignIn {
 
     /// What the system asks is over, where it asks.
     fn asks_no_more(&self) -> Vec<Act> {
-        let asks = matches!(self.phase, Phase::Waiting(_, By::Passkey(_)));
+        let asks = matches!(self.phase, Phase::Waiting(_, By::Passkey { .. }));
         asks.then_some(Act::Unask).into_iter().collect()
     }
 
@@ -796,17 +923,15 @@ impl SignIn {
         if is_over(attempt.expires_at, now) {
             return self.ends(Step::Failed(Failure::HeldUp));
         }
-        let state = match verified(directory, account, self.seen_of(account)) {
-            Ok(state) => state,
-            Err(Unverified::Unreachable | Unverified::Closed) => return self.waits(now),
-            Err(Unverified::NotTrusted) => return self.ends(Step::Failed(Failure::NotTrusted)),
-            Err(Unverified::Newer) => return self.ends(Step::Failed(Failure::AccountNewer)),
+        let seen = self.seen_of(account);
+        let Verified { state, called, .. } = match vouched(directory, answer, &attempt.asks(), seen)
+        {
+            Ok(account) => account,
+            Err(None) => return self.waits(now),
+            Err(Some(why)) => return self.ends(Step::Failed(why)),
         };
-        if !is_signed_by(&state, answer, &attempt.asks()) {
-            return self.ends(Step::Failed(Failure::UnknownPasskey));
-        }
         // It has the key it had, where that is theirs and opens.
-        let had = self.known().filter(|_| self.seen_of(account).is_some());
+        let had = self.known().filter(|_| seen.is_some());
         let key = if let Some(key) = had {
             let _ = self.holder.destroy_pending();
             Ok(key)
@@ -819,11 +944,8 @@ impl SignIn {
             Ok(key) => key.kid(),
             Err(error) => return self.ends(Step::Failed(error.into())),
         };
-        let Directory::Answered { handle, .. } = directory else {
-            return Vec::new();
-        };
         let is_in = Act::SignedIn(*account);
-        vec![Act::Forget, self.is_in(&state, handle, key), is_in]
+        vec![Act::Forget, self.is_in(&state, called, key), is_in]
     }
 
     /// The head of `account`'s log as it was seen last, where this app is of it.
@@ -878,7 +1000,7 @@ impl SignIn {
             return Vec::new();
         };
         *again = Some(now.saturating_add(*wait));
-        *wait = (*wait * 2).min(LAST_RETRY_MS);
+        *wait = next_retry(*wait);
         let is_held_up = true;
         let is_news = !std::mem::replace(are_told, true);
         let shown = is_news.then_some(Act::Show(Step::SigningIn { is_held_up }));

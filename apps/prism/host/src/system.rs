@@ -92,6 +92,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use prima::identity::grammar::Home;
+use prima::json::Value;
 use prima::link::is_private_host;
 use prima::secret::eq_ct;
 use prima::{CardId, Class, GateRejection, b64};
@@ -106,7 +107,7 @@ use crate::sync::frame::Answer;
 use crate::wire::{Raw, Text};
 use card::{Card, CardState, Verdict};
 use form::{Form, MAX_FORM_CALLS};
-use page::{Fact, Notice, Over, Page, Submit};
+use page::{Fact, MAX_TYPED_CHARS, NAME_CALL, Notice, Over, Page, Submit};
 use port::{Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 
 /// How long a presentation stands unchanged before a press on it counts.
@@ -170,6 +171,12 @@ pub enum Act {
         asked: Asked,
         op: String,
         args: Raw,
+    },
+    /// The page that chooses a name for an account asks whether `name` is free.
+    /// `Surface::came` is told.
+    Looks {
+        asked: Asked,
+        name: String,
     },
     /// A form puts text on the clipboard.
     Copy {
@@ -498,11 +505,52 @@ impl Shown {
         }
     }
 
+    /// The one thing that the page which chooses a name for an account calls for while
+    /// it stands: whether one is free. They type meanwhile, and nothing is done by it.
+    fn looks(&mut self, said: &FromSystem) -> Option<Act> {
+        let Subject::Page {
+            number: page,
+            page: of,
+        } = &self.item.subject
+        else {
+            return None;
+        };
+        let (page, showing) = (*page, self.seq);
+        let FromSystem::Call { id, op, args, .. } = said else {
+            return None;
+        };
+        if !of.asks_for_a_name() {
+            return None;
+        }
+        let args = args.value();
+        let name = args.get("name").and_then(Value::as_text);
+        let name = name.filter(|it| op == NAME_CALL && it.chars().count() <= MAX_TYPED_CHARS);
+        let taken = match name {
+            Some(_) => self.takes(*id, false),
+            None => Err(Fault::KernelOnly.rejection()),
+        };
+        let asked = Asked {
+            page,
+            showing,
+            id: *id,
+        };
+        Some(match (taken, name) {
+            (Ok(()), Some(name)) => Act::Looks {
+                asked,
+                name: name.to_owned(),
+            },
+            (Err(refusal), _) => Act::Tell(self.ret(*id, Err(refusal))),
+            (Ok(()), None) => return None,
+        })
+    }
+
     /// What a form asks for while it stands, each answered under its number.
-    /// Of a page that is no form it is dropped, and a call is held to the
-    /// form's own row.
+    /// Of a page that is no form it is dropped, but for the one that looks for a name,
+    /// and a call is held to the form's own row.
     fn asks(&mut self, said: FromSystem, is_armed: bool) -> Option<Act> {
-        let (page, form) = self.form()?;
+        let Some((page, form)) = self.form() else {
+            return self.looks(&said);
+        };
         let showing = self.seq;
         let asked = |id| Asked { page, showing, id };
         let (id, taken, act) = match said {

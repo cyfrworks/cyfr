@@ -13,8 +13,8 @@
 #     origin as its directory and registry, and its host in its name
 #     answers;
 #   - the account pages, served with --pages from the tree's built bundle
-#     (web/account/dist): each of the eight names answers its file's bytes
-#     with its type, the pages' three headers and its ETag, and a
+#     (web/account/dist): each name answers its file's bytes
+#     with its type, the pages' headers and its ETag, and a
 #     revalidation naming the ETag, weakly, strongly or as *, answers 304; any
 #     other /account/ name answers 404 with the headers; without --pages a page
 #     name answers 404 as any unowned route;
@@ -26,7 +26,7 @@
 #     and the next TLS client is answered; one started with --also-tls
 #     answers at both its addresses, of one state;
 #   - the directory: every scenario of contracts/vectors/directory_wire.json but
-#     the three of production limits, each step but those whose expected
+#     those of a rate, a quota or a log's limits, each step but those whose expected
 #     answer is `unverified` for a signature (the stand-in checks none, and
 #     a step refused that way changes nothing at a directory), a tombstone
 #     step made through the stand-in's own operator route;
@@ -34,10 +34,9 @@
 #     a claim signed by nothing (the stand-in checks no signature) after its
 #     identifier accepts the policy;
 #   - the account log's grammar: every chain of contracts/vectors/identity.json
-#     with an entry naming a passkey's maker (`aaguid`), and every one that adds
-#     or removes a passkey or is refused for its key, is posted entry by
-#     entry, and its last entry is accepted, or refused with the field the
-#     chain names; none of them turns on a signature;
+#     whose last entry adds, removes or replaces passkeys, and that no signature
+#     decides (`decided`), is posted entry by entry, and its last entry is
+#     accepted, or refused as the chain says;
 #   - a route the stand-in does not own: a GET answers 404 and any other
 #     method 405;
 #   - a stop on SIGTERM, a restart from the state file, and a refusal to
@@ -64,7 +63,9 @@ REGISTRY = json.load(open(os.path.join(ROOT, "contracts", "vectors", "registry_w
 DIRECTORY = json.load(open(os.path.join(ROOT, "contracts", "vectors", "directory_wire.json"), encoding="utf-8"))
 PAGES = os.path.join(ROOT, "web", "account", "dist")
 IDENTITY = json.load(open(os.path.join(ROOT, "contracts", "vectors", "identity.json"), encoding="utf-8"))
-LIMITS = {"sixth genesis from one source", "identity capacity", "log capacity and recovery reserve"}
+# What cyfr.run counts and the stand-in does not: a rate, and every scenario with
+# settings of its own, which are quotas and the limits of a log.
+RATE = "sixth genesis from one source"
 
 failures = []
 checks = 0
@@ -288,7 +289,9 @@ PAGE_NAMES = [
 PAGE_HEADERS = {
     "referrer-policy": "no-referrer",
     "cache-control": "public, max-age=0, must-revalidate",
-    "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://dir.test",
+    "cross-origin-opener-policy": "same-origin",
+    "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://dir.test; "
+                               "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 }
 
 
@@ -330,6 +333,33 @@ def token_checks():
         if refused["error"] == "request_malformed" and isinstance(operation, str) and operation.startswith("tokens."):
             status, text, _ = own.request("POST", "/v1/tokens/" + operation.split(".")[1], refused["request"])
             check(status == 400 and code_of(text) == "REQUEST_MALFORMED", "refused as malformed: " + refused["name"], (status, text))
+    own.stop()
+    replacing_checks()
+
+
+def replacing_checks():
+    """Everything replaced, an account's keys for publishing end, and no other's."""
+    own = StandIn("tokens-replaced", "--directory", DIRECTORY["directory"])
+    entry = lambda name: json.loads(DIRECTORY["entries"][name])
+    account = lambda whose: "per_" + hashlib.sha256(DIRECTORY["entries"]["genesis-" + whose].encode("utf-8")).hexdigest()
+    version = json.loads(own.request("GET", "/v1/legal/version")[1])["policy_version"]
+    as_ = lambda whose, name, **body: dict(request_of(name, **body), identifier=account(whose))
+    listed = lambda whose: [t["label"] for t in json.loads(own.request("POST", "/v1/tokens/list", as_(whose, "tokens_list"))[1])["tokens"]]
+    for whose in ("alice", "bob"):
+        own.request("POST", "/directory/v1/register", entry("genesis-" + whose))
+        own.request("POST", "/v1/legal/accept", as_(whose, "policy_accept", policy_version=version))
+        own.request("POST", "/v1/namespaces/personal/claim", as_(whose, "handle_claim", handle=whose))
+        own.request("POST", "/v1/tokens/mint", as_(whose, "tokens_mint", namespace=whose, label="before"))
+    append = lambda name: own.request("POST", "/directory/v1/%s/append" % account("alice"), entry(name))
+    append("add-passkey")
+    check((listed("alice"), listed("bob")) == (["before"], ["before"]), "a passkey more ends no key for publishing")
+    append("recover-alice")
+    check((listed("alice"), listed("bob")) == ([], ["before"]), "everything replaced, its account's keys for publishing end, and no other's")
+    own.request("POST", "/v1/tokens/mint", as_("alice", "tokens_mint", namespace="alice", label="after"))
+    status, text, _ = append("recover-alice")
+    check(json.loads(text).get("result") == "exists" and listed("alice") == ["after"], "the same entry sent again ends none", (status, text))
+    append("add-recovery-after-recover")
+    check(listed("alice") == ["after"], "and a recovery code more ends none")
     own.stop()
 
 
@@ -391,7 +421,7 @@ def page_checks():
 
 def directory_checks():
     for scenario in DIRECTORY["scenarios"]:
-        if scenario["name"] in LIMITS:
+        if scenario["name"] == RATE or "settings" in scenario:
             continue
         name = scenario["name"]
         standin = StandIn("directory-%d" % DIRECTORY["scenarios"].index(scenario), "--directory", DIRECTORY["directory"])
@@ -544,14 +574,23 @@ def unsigned(registry, operation, identifier, body):
 
 def identity_checks():
     entries = IDENTITY["entries"]
-    makers = [c for c in IDENTITY["chains"] if any("aaguid" in entries[n]["entry"] for n in c["entries"])]
-    check(len(makers) >= 4, "identity.json holds the chains of a passkey's maker", [c["name"] for c in makers])
-    # An account lists passkeys, and a key of any other kind or shape is none of it.
-    keys = [c for c in IDENTITY["chains"] if c not in makers and (
-        c["name"] in ("a passkey added by the recovery key", "a passkey added by another passkey", "a passkey removed by another passkey",
-                      "a recovery that lists 64 keys") or c.get("error", {}).get("field") in ("key", "keys"))]
-    check(len(keys) == 15, "identity.json holds the chains of the keys an account lists", [c["name"] for c in keys])
-    chains = makers + keys
+
+    def decided(chain):
+        """Whether the stand-in decides the chain by what its last entry says: one
+        that changes the passkeys, and is taken, or refused for a key that is none,
+        for its maker, or as listed already. Left out is what turns on a signature or
+        on who may sign (wrong_signer), on the log's order (the directory's own
+        scenarios have it), and a removal of a key that is not listed."""
+        last, error = entries[chain["entries"][-1]]["entry"], chain.get("error")
+        if last.get("kind") not in ("add_key", "remove_key", "recover"):
+            return False
+        return error is None or error["index"] == len(chain["entries"]) - 1 and (
+            error["reason"] == "duplicate_key" or error.get("field") in ("key", "keys", "aaguid"))
+
+    chains = [c for c in IDENTITY["chains"] if decided(c)]
+    kinds = lambda taken: {entries[c["entries"][-1]]["entry"]["kind"] for c in chains if ("error" not in c) == taken}
+    check(kinds(True) == {"add_key", "remove_key", "recover"} == kinds(False),
+          "identity.json holds chains that add, remove and replace the passkeys of an account, and some that are refused", [c["name"] for c in chains])
     for number, chain in enumerate(chains):
         standin = StandIn("identity-%d" % number, "--directory", IDENTITY["directory"])
         genesis, *rest = [entries[n]["entry"] for n in chain["entries"]]
@@ -564,8 +603,9 @@ def identity_checks():
         if error is None:
             held = held and last_status == 200 and json.loads(last_text).get("result") == "accepted"
         else:
-            want = {"error": "invalid", "reason": error["reason"], "field": error["field"]}
-            held = held and last_status == 422 and json.loads(last_text) == want
+            twice = error["reason"] == "duplicate_key"
+            want = {"error": "duplicate_key"} if twice else {"error": "invalid", "reason": error["reason"], "field": error["field"]}
+            held = held and last_status == (409 if twice else 422) and json.loads(last_text) == want
         check(held, "identity: " + chain["name"], (status, text, answers))
         standin.stop()
 

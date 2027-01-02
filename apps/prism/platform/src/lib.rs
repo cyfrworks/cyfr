@@ -155,6 +155,14 @@ pub fn copy(text: &str) -> io::Result<()> {
     system::copy(text)
 }
 
+/// The same with text that is a secret: it stays on this computer, and out of what
+/// the system and other programs keep of a clipboard, as far as they go by what each
+/// system has for that. It is there so, or not at all.
+#[cfg(not(target_os = "linux"))]
+pub fn copy_secret(text: &str) -> io::Result<()> {
+    system::copy_secret(text)
+}
+
 /// Marks the file at `path` as one that came from elsewhere, so that the
 /// system asks its person before it is run. Linux has no such mark.
 #[cfg(not(target_os = "linux"))]
@@ -194,10 +202,9 @@ mod tests {
 
     use std::process::Command;
 
-    /// Read back by the system's own program, as the next one to paste has it.
-    #[test]
-    #[ignore = "it takes the place of what is on this computer's clipboard"]
-    fn what_is_copied_is_there_for_the_next_program() {
+    /// What the system's own program reads of the clipboard, as the next one to paste
+    /// does.
+    fn pasted() -> String {
         let (program, args): (&str, &[&str]) = if cfg!(windows) {
             let script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; \
                           [Console]::Write((Get-Clipboard -Raw))";
@@ -205,14 +212,61 @@ mod tests {
         } else {
             ("/usr/bin/pbpaste", &[])
         };
+        let mut paste = Command::new(program);
+        paste.args(args).env("LC_ALL", "en_US.UTF-8");
+        let pasted = paste.output().unwrap().stdout;
+        String::from_utf8(pasted).unwrap().replace("\r\n", "\n")
+    }
+
+    /// What is there beside the text to say that it is a secret, each with its bytes, as
+    /// another program reads it: on a Mac they have none.
+    fn marks() -> Vec<String> {
+        let (program, args): (&str, &[&str]) = if cfg!(windows) {
+            let script = "Add-Type -AssemblyName System.Windows.Forms; \
+                          $there = [Windows.Forms.Clipboard]::GetDataObject(); \
+                          foreach ($name in $there.GetFormats($false) -match 'Clipboard') { \
+                          \"$name $($there.GetData($name).ToArray())\" }";
+            ("powershell", &["-NoProfile", "-Command", script])
+        } else {
+            let script = "ObjC.import('AppKit'); \
+                          const there = $.NSPasteboard.generalPasteboard; \
+                          const names = there.types.js.map((it) => it.js); \
+                          names.filter((it) => it.startsWith('org.nspasteboard.')) \
+                          .map((it) => `${it} ${there.dataForType(it).length}`).join('\\n')";
+            ("/usr/bin/osascript", &["-l", "JavaScript", "-e", script])
+        };
+        let read = Command::new(program).args(args).output().unwrap();
+        let said = String::from_utf8(read.stdout).unwrap();
+        let mut marks: Vec<_> = said.lines().map(|it| it.trim().to_owned()).collect();
+        marks.retain(|it| !it.is_empty());
+        marks.sort();
+        marks
+    }
+
+    #[test]
+    #[ignore = "it takes the place of what is on this computer's clipboard"]
+    fn what_is_copied_is_there_for_the_next_program_and_a_secret_says_that_it_is_one() {
+        let kept_out: &[&str] = if cfg!(windows) {
+            &[
+                "CanIncludeInClipboardHistory 0 0 0 0",
+                "CanUploadToCloudClipboard 0 0 0 0",
+                "ExcludeClipboardContentFromMonitorProcessing 1 0 0 0",
+            ]
+        } else {
+            &[
+                "org.nspasteboard.ConcealedType 0",
+                "org.nspasteboard.TransientType 0",
+            ]
+        };
         let long = "é".repeat(65_536);
         for text in ["one", "zwei \"Zeilen\"\nund 三 👩‍🚀 $HOME %PATH%\n", &long] {
+            super::copy_secret(text).unwrap();
+            assert_eq!(pasted(), text);
+            assert_eq!(marks(), kept_out);
+            // What comes after it is none.
             super::copy(text).unwrap();
-            let mut paste = Command::new(program);
-            paste.args(args).env("LC_ALL", "en_US.UTF-8");
-            let pasted = paste.output().unwrap().stdout;
-            let pasted = String::from_utf8(pasted).unwrap().replace("\r\n", "\n");
-            assert_eq!(pasted, text);
+            assert_eq!(pasted(), text);
+            assert_eq!(marks(), Vec::<String>::new());
         }
     }
 }

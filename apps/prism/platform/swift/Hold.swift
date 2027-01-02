@@ -70,11 +70,12 @@ private let pressed: NSEvent.EventTypeMask = [
 @MainActor private var asks: UInt = 0
 
 /// The window that a window of the system's belongs to: the one that asks, and
-/// where none does the one in front. It is no sheet, which goes with what it asks.
-@MainActor func askingWindow() -> NSWindow {
+/// where none does the one in front, or any that is to be seen. It is no sheet, which
+/// goes with what it asks.
+@MainActor func askingWindow() -> NSWindow? {
   let all = NSApplication.shared.windows
   return all.first { address($0) == asks } ?? NSApplication.shared.keyWindow.map(under)
-    ?? all.first { $0.isVisible } ?? NSWindow()
+    ?? all.first { $0.isVisible }
 }
 
 /// When the window that asks was last pressed for a menu, as events tell the time.

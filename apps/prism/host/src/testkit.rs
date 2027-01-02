@@ -3,7 +3,8 @@
 
 //! Stand-ins for the machine and the network, for tests.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -24,6 +25,7 @@ use prima::task::BoxFuture;
 use prima::{AthanorId, CardId, PersonId};
 
 use crate::by_link::TunnelKey;
+use crate::kept::Kept;
 use crate::keys::{
     Attended, CardFace, ConfirmRecord, Holder, HolderError, HolderKind, Presence, PresenceError,
     PresenceKind, PublicKey, Seed, Signature, Standing, Unattended,
@@ -31,16 +33,19 @@ use crate::keys::{
 use crate::links::AttemptId;
 use crate::lock::{DeviceState, Keys, LockWatch, WatchError};
 use crate::outside::{Clock, Draw, Millis, Now, Wall};
-use crate::passkeys::Given;
+use crate::passkeys::{Given, Made, Make};
 use crate::realm::Homes;
 use crate::routes::Route;
-use crate::signin::{Account, Attempt, SignIn};
+use crate::signin::{Account, SignIn};
+use crate::store::{Folder, Store};
 use crate::system::page::{Note, Page};
 use crate::transport::{Errand, Net, Post, Socket, Transport};
 use crate::wire::Text;
 
+mod accounts;
 mod home;
 
+pub use accounts::FakeAccounts;
 #[cfg(test)]
 pub(crate) use home::drawn;
 pub use home::{
@@ -229,6 +234,148 @@ impl LockWatch for FakeLockWatch {
     }
 }
 
+/// What goes wrong in a `FakeFolder`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fails {
+    /// So many steps go well yet that change something.
+    pub after: usize,
+    /// The first after them is done all the same, and says that it was not.
+    pub is_done: bool,
+    /// Only what needs room fails.
+    pub is_full: bool,
+    /// Nothing can be read either from there on.
+    pub is_blind: bool,
+}
+
+impl Fails {
+    /// There is no room from now on.
+    pub const FULL: Self = Self {
+        after: 0,
+        is_done: false,
+        is_full: true,
+        is_blind: false,
+    };
+    /// Nothing can be changed from now on.
+    pub const STUCK: Self = Self {
+        is_full: false,
+        ..Self::FULL
+    };
+    /// The steps that change something as one record is written: itself, its name, and
+    /// what was set aside before.
+    pub const STEPS: usize = 3;
+}
+
+#[derive(Default)]
+struct Files {
+    by_name: BTreeMap<String, Vec<u8>>,
+    fails: Option<Fails>,
+    /// The files that can't be read. One that takes the place of such a one can be.
+    shut: BTreeSet<String>,
+}
+
+/// A folder in memory, each step of which may fail.
+#[derive(Default)]
+pub struct FakeFolder(Mutex<Files>);
+
+impl FakeFolder {
+    /// One where a start finds `kept`.
+    pub fn of(kept: &Kept) -> Arc<Self> {
+        let folder = Arc::<Self>::default();
+        Store::open(folder.clone()).0.keep(kept);
+        folder
+    }
+
+    /// What a start finds, whatever fails here now.
+    pub fn finds(&self) -> Kept {
+        let by_name = held(&self.0).by_name.clone();
+        let files = Files {
+            by_name,
+            ..Files::default()
+        };
+        let read = Store::open(Arc::new(Self(Mutex::new(files)))).1;
+        read.unwrap_or_default()
+    }
+
+    pub fn fails(&self, fails: Option<Fails>) {
+        held(&self.0).fails = fails;
+    }
+
+    /// What is there by now can't be read, or can be again.
+    pub fn shuts(&self, is_shut: bool) {
+        let mut files = held(&self.0);
+        let all = files.by_name.keys().filter(|_| is_shut).cloned().collect();
+        files.shut = all;
+    }
+
+    /// The names of the files that are there.
+    pub fn names(&self) -> Vec<String> {
+        held(&self.0).by_name.keys().cloned().collect()
+    }
+
+    /// Does one step, as it goes wrong or does not.
+    fn changes(
+        &self,
+        needs_room: bool,
+        does: impl FnOnce(&mut BTreeMap<String, Vec<u8>>),
+    ) -> io::Result<()> {
+        let mut files = held(&self.0);
+        let fails = match &mut files.fails {
+            Some(Fails { after, .. }) if *after > 0 => {
+                *after -= 1;
+                None
+            }
+            Some(fails) if needs_room || !fails.is_full => Some(std::mem::take(&mut fails.is_done)),
+            _ => None,
+        };
+        if fails != Some(false) {
+            does(&mut files.by_name);
+        }
+        fails.map_or(Ok(()), |_| Err(io::ErrorKind::StorageFull.into()))
+    }
+}
+
+impl Folder for Arc<FakeFolder> {
+    fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
+        let files = held(&self.0);
+        let is_blind = files.fails.is_some_and(|it| it.after == 0 && it.is_blind);
+        if is_blind || files.shut.contains(name) {
+            return Err(io::ErrorKind::Other.into());
+        }
+        Ok(files.by_name.get(name).cloned())
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        let all = self.changes(true, |files| {
+            files.insert(name.to_owned(), bytes.to_vec());
+        });
+        // Some of it is there by then.
+        let half = bytes.get(..bytes.len() / 2).unwrap_or_default().to_vec();
+        all.inspect_err(|_| {
+            held(&self.0).by_name.entry(name.to_owned()).or_insert(half);
+        })
+    }
+
+    fn rename(&self, of: &str, by: &str) -> io::Result<()> {
+        if !held(&self.0).by_name.contains_key(of) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let is_there = |files: &Self| held(&files.0).by_name.get(of).cloned();
+        let file = is_there(self);
+        let done = self.changes(false, |files| {
+            let file = files.remove(of);
+            files.extend(file.map(|file| (by.to_owned(), file)));
+        });
+        if file.is_some() && is_there(self).is_none() {
+            held(&self.0).shut.remove(by);
+        }
+        done
+    }
+
+    fn remove(&self, name: &str) -> io::Result<()> {
+        self.changes(false, |files| drop(files.remove(name)))
+    }
+}
+
 /// What a holder has: the device's own seed, and one that is pending.
 #[derive(Debug, Default, Clone)]
 struct Seeds {
@@ -261,6 +408,10 @@ pub struct FakeHolder {
     is_locked: AtomicBool,
     /// How often its person was asked to open it.
     asked: AtomicUsize,
+    /// How many keys were made here: each is another.
+    made: AtomicU64,
+    /// Whether there is room for no other.
+    is_full: AtomicBool,
 }
 
 fn opened(seed: &[u8; 32]) -> Seed {
@@ -290,6 +441,8 @@ impl FakeHolder {
             seeds: Mutex::default(),
             is_locked: AtomicBool::new(false),
             asked: AtomicUsize::new(0),
+            made: AtomicU64::new(0),
+            is_full: AtomicBool::new(false),
         }
     }
 
@@ -311,6 +464,8 @@ impl FakeHolder {
         *held(&other.seeds) = held(&self.seeds).clone();
         other.lock(self.is_locked());
         other.is_away.store(self.is_away(), Ordering::Release);
+        let made = self.made.load(Ordering::Relaxed);
+        other.made.store(made, Ordering::Relaxed);
         other
     }
 
@@ -323,6 +478,11 @@ impl FakeHolder {
     /// How often its person was asked to open what keeps the keys.
     pub fn asked(&self) -> usize {
         self.asked.load(Ordering::Acquire)
+    }
+
+    /// There is room for no other key from now on.
+    pub fn takes_no_more(&self) {
+        self.is_full.store(true, Ordering::Release);
     }
 
     /// Locks what keeps the keys, or opens it.
@@ -409,9 +569,13 @@ impl Holder for FakeHolder {
         held(&self.seeds).own.as_ref().map(public)
     }
 
-    fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError> {
-        let seed = *Digest::of(attempt.id.encoded().as_bytes()).as_bytes();
+    fn create_pending(&self) -> Result<PublicKey, HolderError> {
         let mut seeds = self.open()?;
+        if self.is_full.load(Ordering::Acquire) {
+            return Err(HolderError::Unavailable);
+        }
+        let made = self.made.fetch_add(1, Ordering::Relaxed);
+        let seed = *Digest::of(format!("key {made}").as_bytes()).as_bytes();
         seeds.pending = Some(seed);
         seeds.left.clear();
         Ok(public(&seed))
@@ -595,16 +759,104 @@ pub fn directory() -> Address {
     Address::parse("https://account.example").expect("an address")
 }
 
-/// An account's log, kept by its recovery key. It lists one passkey from the
-/// beginning.
-pub struct FakeLog {
-    recovery: SigningKey,
-    passkey: p256::ecdsa::SigningKey,
-    entries: Vec<Entry>,
+/// A passkey of somebody's, in whatever keeps theirs.
+#[derive(Clone)]
+pub struct FakePasskey {
+    key: p256::ecdsa::SigningKey,
+    id: [u8; 16],
 }
 
-/// The name an authenticator has for the passkey of a `FakeLog`.
-const CREDENTIAL: [u8; 16] = [7; 16];
+impl FakePasskey {
+    /// The one of this number.
+    pub fn new(nth: u8) -> Self {
+        let key = p256::ecdsa::SigningKey::from_slice(&[nth; 32]).expect("a scalar");
+        // The name an authenticator has for it.
+        Self { key, id: [7; 16] }
+    }
+
+    pub fn id(&self) -> &[u8] {
+        &self.id
+    }
+
+    fn point(&self) -> [u8; 65] {
+        let point = self.key.verifying_key().to_sec1_point(false);
+        point.as_bytes().try_into().expect("an uncompressed point")
+    }
+
+    /// What a browser or a system says of what it was asked for at the account's pages.
+    fn said(what: &str, challenge: &Digest) -> String {
+        let asked = prima::b64::encode_url(challenge.as_bytes());
+        let origin = directory().home();
+        format!(
+            r#"{{"type":"{what}","challenge":"{asked}","origin":"{}","crossOrigin":false}}"#,
+            origin.as_str()
+        )
+    }
+
+    /// That its person is there and is who they are, with what else there `is`.
+    fn data(is: u8) -> Vec<u8> {
+        let site = Digest::of(directory().home().host().as_bytes());
+        let mut data = site.as_bytes().to_vec();
+        data.extend([0x05 | is, 0, 0, 0, 1]);
+        data
+    }
+
+    /// What it answers `challenge` with, at the account's pages.
+    fn asserts(&self, challenge: &Digest) -> Assertion {
+        use p256::ecdsa::signature::Signer as _;
+        let client_data = Self::said("webauthn.get", challenge);
+        let data = Self::data(0);
+        let of = Digest::of(client_data.as_bytes());
+        let message = [data.as_slice(), of.as_bytes()].concat();
+        let signature: p256::ecdsa::Signature = self.key.sign(&message);
+        Assertion {
+            authenticator_data: data,
+            client_data: client_data.into_bytes(),
+            signature: signature.to_der().as_bytes().to_vec(),
+        }
+    }
+
+    /// What a system that has it hands on of it, for the account of `user_id`.
+    pub fn gives(&self, user_id: &[u8; 32], challenge: &Digest) -> Given {
+        Given {
+            credential_id: self.id.to_vec(),
+            user_id: user_id.to_vec(),
+            assertion: self.asserts(challenge),
+        }
+    }
+
+    /// What a system hands on that has just made it.
+    pub fn made(&self, make: &Make) -> Made {
+        let challenge = Digest::from_bytes(make.challenge);
+        let point = self.point();
+        // It has a key with it, of a maker that says nothing of itself.
+        let mut data = Self::data(0x40);
+        data.extend([0; 16]);
+        data.extend([0, 16]);
+        data.extend(self.id);
+        data.extend(b"\xa5\x01\x02\x03\x26\x20\x01\x21\x58\x20");
+        data.extend(&point[1..33]);
+        data.extend(b"\x22\x58\x20");
+        data.extend(&point[33..]);
+        let mut attestation = b"\xa3\x63fmt\x64none\x67attStmt\xa0\x68authData\x58".to_vec();
+        attestation.push(u8::try_from(data.len()).expect("it is short"));
+        attestation.extend(data);
+        Made {
+            credential_id: self.id.to_vec(),
+            attestation,
+            client_data: Self::said("webauthn.create", &challenge).into_bytes(),
+        }
+    }
+}
+
+/// An account's log, kept by its recovery key. It lists one passkey from the
+/// beginning.
+#[derive(Clone)]
+pub struct FakeLog {
+    recovery: SigningKey,
+    passkey: FakePasskey,
+    entries: Vec<Entry>,
+}
 
 impl FakeLog {
     pub fn new(seed: u8) -> Self {
@@ -613,14 +865,14 @@ impl FakeLog {
         let directory = directory();
         let mut log = Self {
             recovery,
-            passkey: p256::ecdsa::SigningKey::from_slice(&[seed; 32]).expect("a scalar"),
+            passkey: FakePasskey::new(seed),
             entries: Vec::new(),
         };
         log.append(Change::Genesis {
             directory,
             recovery: vec![public],
         });
-        log.lists(log.point(), CREDENTIAL);
+        log.lists(log.passkey.point(), log.passkey.id);
         log
     }
 
@@ -649,8 +901,7 @@ impl FakeLog {
     }
 
     pub fn account(&self) -> Identifier {
-        let genesis = self.entries[0].hash().hex();
-        Identifier::parse(&format!("per_{genesis}")).expect("a genesis names its account")
+        Identifier::of(&self.entries[0])
     }
 
     /// The last entry's number and hash.
@@ -661,13 +912,12 @@ impl FakeLog {
 
     /// It lists one more passkey, the `nth`, which nobody here has.
     pub fn goes_on(&mut self, nth: u8) {
-        let other = p256::ecdsa::SigningKey::from_slice(&[nth; 32]).expect("a scalar");
-        self.lists(point_of(&other), [nth; 16]);
+        self.lists(FakePasskey::new(nth).point(), [nth; 16]);
     }
 
     /// The passkey that signs here comes off.
     pub fn loses_passkey(&mut self) {
-        let kid = Digest::of(&self.point());
+        let kid = Digest::of(&self.passkey.point());
         self.append(Change::RemoveKey { kid });
     }
 
@@ -675,48 +925,17 @@ impl FakeLog {
         self.entries.iter().map(Entry::to_json).collect()
     }
 
-    fn point(&self) -> [u8; 65] {
-        point_of(&self.passkey)
-    }
-
-    /// What the passkey answers `challenge` with, at the account's pages.
-    fn asserts(&self, challenge: &Digest) -> Assertion {
-        use p256::ecdsa::signature::Signer as _;
-        let home = directory().home();
-        let asked = prima::b64::encode_url(challenge.as_bytes());
-        let client_data = format!(
-            r#"{{"type":"webauthn.get","challenge":"{asked}","origin":"{}","crossOrigin":false}}"#,
-            home.as_str()
-        );
-        // Its person is there, and is who they are.
-        let mut data = Digest::of(home.host().as_bytes()).as_bytes().to_vec();
-        data.extend([0x05, 0, 0, 0, 1]);
-        let of = Digest::of(client_data.as_bytes());
-        let message = [data.as_slice(), of.as_bytes()].concat();
-        let signature: p256::ecdsa::Signature = self.passkey.sign(&message);
-        Assertion {
-            authenticator_data: data,
-            client_data: client_data.into_bytes(),
-            signature: signature.to_der().as_bytes().to_vec(),
-        }
-    }
-
     /// What a system that has the passkey hands on of it.
     pub fn gives(&self, challenge: &Digest) -> Given {
-        let user_id = prima::b64::decode_url(&self.account().user_id());
-        Given {
-            credential_id: CREDENTIAL.to_vec(),
-            user_id: user_id.expect("it is encoded"),
-            assertion: self.asserts(challenge),
-        }
+        self.passkey.gives(self.account().bytes(), challenge)
     }
 
     fn answers(&self, challenge: [u8; 32], asked: &Digest) -> PasskeyAnswer {
         PasskeyAnswer {
             challenge,
             identifier: self.account(),
-            credential_id: CREDENTIAL.to_vec(),
-            assertion: self.asserts(asked),
+            credential_id: self.passkey.id.to_vec(),
+            assertion: self.passkey.asserts(asked),
         }
     }
 
@@ -731,9 +950,4 @@ impl FakeLog {
     pub fn lets_in(&self, request: &Request) -> PasskeyAnswer {
         self.answers(request.challenge, &request.digest())
     }
-}
-
-fn point_of(passkey: &p256::ecdsa::SigningKey) -> [u8; 65] {
-    let point = passkey.verifying_key().to_sec1_point(false);
-    point.as_bytes().try_into().expect("an uncompressed point")
 }

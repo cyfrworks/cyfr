@@ -31,6 +31,10 @@ impl Verifier for Curves {
         let key = p256::ecdsa::VerifyingKey::from_sec1_bytes(key);
         matches!((key, signature), (Ok(key), Ok(signature)) if key.verify(message, &signature).is_ok())
     }
+
+    fn is_point(&self, point: &[u8; 65]) -> bool {
+        p256::PublicKey::from_sec1_bytes(point).is_ok()
+    }
 }
 
 fn value(json: &Json) -> Value {
@@ -249,6 +253,7 @@ fn sign_in_requests() {
             "fragments",
             "verify",
             "apart",
+            "shown",
         ],
         &[],
     );
@@ -461,5 +466,184 @@ fn sign_in_verify() {
             "{}",
             case["name"]
         );
+    }
+}
+
+/// An account whose passkey somebody has who writes as much by it as the
+/// directory takes, each entry as long as one may be, and whose recovery code
+/// then writes as much as is left: what the directory serves of it is read
+/// whole, and the code opens it.
+#[test]
+fn a_log_as_long_as_one_goes_is_read_and_recovered() {
+    use p256::ecdsa::signature::Signer as _;
+    use serde_json::json;
+
+    let wire = vectors("directory_wire");
+    let (keys, limits) = (wire.section("keys"), wire.section("limits"));
+    let entry = |name: &str| -> Json {
+        serde_json::from_str(text(&wire.section("entries")[name])).unwrap()
+    };
+    let (genesis, added) = (entry("genesis-alice"), entry("add-passkey"));
+    let secret = |whose: &str, part: &str| -> [u8; 32] {
+        let bytes = b64::decode_url(text(&keys[whose][part])).unwrap();
+        bytes.try_into().unwrap()
+    };
+    let passkey = secret("alice-passkey", "private").into();
+    let passkey = p256::ecdsa::SigningKey::from_bytes(&passkey).unwrap();
+    let recovery = ed25519_dalek::SigningKey::from_bytes(&secret("alice-recovery", "seed"));
+    let origin = Home::parse("https://dir.test").unwrap();
+
+    let canonical = |entry: &Json| crate::jcs::canonical(&value(entry)).unwrap();
+    let digest = |entry: &Json| Digest::of(canonical(entry).as_bytes());
+    let asserts = |entry: &Json, padding: usize| {
+        let client = json!({
+            "type": "webauthn.get",
+            "challenge": b64::encode_url(digest(entry).as_bytes()),
+            "origin": origin.as_str(),
+            "other": "x".repeat(padding),
+        });
+        let client = client.to_string();
+        let mut data = Digest::of(origin.host().as_bytes()).as_bytes().to_vec();
+        data.extend([5, 0, 0, 0, 7]);
+        let over = [data.as_slice(), Digest::of(client.as_bytes()).as_bytes()].concat();
+        let signature: p256::ecdsa::Signature = passkey.sign(&over);
+        let mut signed = entry.clone();
+        signed["sig"] = json!({
+            "authenticator_data": b64::encode_url(&data),
+            "client_data": b64::encode_url(client.as_bytes()),
+            "signature": b64::encode_url(signature.to_der().as_bytes()),
+        });
+        signed
+    };
+    let recovers = |entry: &Json, padding: usize| {
+        let mut signed = entry.clone();
+        for key in signed["keys"].as_array_mut().unwrap().iter_mut().take(4) {
+            key["credential_id"] = b64::encode_url(&vec![0; 1 + padding / 4]).into();
+        }
+        let signature = recovery.sign(canonical(&signed).as_bytes());
+        signed["sig"] = b64::encode_url(&signature.to_bytes()).into();
+        signed
+    };
+
+    let mut log = vec![genesis.clone(), added.clone()];
+    let mut size: usize = log.iter().map(|it| canonical(it).len()).sum();
+    // Puts entries of one signer's after the log until `most` takes no more.
+    let fill = |log: &mut Vec<Json>,
+                size: &mut usize,
+                most: &Json,
+                signs: &dyn Fn(&Json, usize) -> Json,
+                made: &dyn Fn(usize) -> Json| {
+        loop {
+            let (mut entry, seq) = (made(log.len()), log.len());
+            entry["protocol"] = PROTOCOL.into();
+            entry["seq"] = seq.into();
+            entry["at"] = (1_790_000_000_000_u64 + seq as u64).into();
+            entry["prev"] = digest(log.last().unwrap()).to_string().into();
+            let room = MAX_ENTRY_BYTES - canonical(&signs(&entry, 0)).len();
+            let entry = signs(&entry, (room * 3 / 4).saturating_sub(8));
+            let bytes = canonical(&entry).len();
+            assert!(
+                (MAX_ENTRY_BYTES - 64..=MAX_ENTRY_BYTES).contains(&bytes),
+                "{bytes}"
+            );
+            if (*size + bytes) as u64 > integer(&most["bytes"]) {
+                return;
+            }
+            *size += bytes;
+            log.push(entry);
+        }
+    };
+    let (own, other) = (&added["key"], &keys["alice-passkey-2"]);
+    let kid = |key: &Json| Digest::of(&b64::decode_url(text(&key["public"])).unwrap()).to_string();
+    let listed = |key: &Json| {
+        json!({
+            "alg": "es256", "kind": "passkey", "kid": kid(key),
+            "pub": key["public"], "credential_id": key["credential_id"],
+        })
+    };
+    fill(
+        &mut log,
+        &mut size,
+        &limits["by_passkey"],
+        &asserts,
+        &|seq| match seq % 2 {
+            0 => json!({"kind": "add_key", "signer": own["kid"], "key": listed(other)}),
+            _ => json!({"kind": "remove_key", "signer": own["kid"], "kid": kid(other)}),
+        },
+    );
+    let by_passkey = log.len();
+    let many: Vec<_> = (0..48)
+        .map(|n| listed(&keys[format!("page-key-{n:02}")]))
+        .collect();
+    fill(&mut log, &mut size, limits, &recovers, &|_| {
+        json!({
+            "kind": "recover", "signer": genesis["signer"],
+            "recovery": genesis["recovery"], "keys": many,
+        })
+    });
+    assert!(
+        by_passkey > 60 && log.len() > by_passkey + 60,
+        "{}",
+        log.len()
+    );
+
+    // As the directory serves it: in pages of 100 entries and 64 KiB.
+    let account = digest(&genesis).to_string().replace("sha256:", "per_");
+    let (mut pages, mut asked) = (super::directory::Pages::new(&account, 0), 0);
+    let read = loop {
+        asked += 1;
+        let from = usize::try_from(pages.from()).unwrap();
+        let (mut to, mut used) = (from, 0);
+        while to < log.len() && to - from < 100 {
+            used += canonical(&log[to]).len() + 1;
+            if to > from && used > 64 * 1024 - 1024 {
+                break;
+            }
+            to += 1;
+        }
+        let next = if to < log.len() {
+            json!(to - 1)
+        } else {
+            Json::Null
+        };
+        let page = json!({
+            "identifier": account, "from": from, "entries": log[from..to], "next": next,
+            "head": digest(log.last().unwrap()).to_string(), "length": log.len(),
+        });
+        match pages.take(page.to_string().as_bytes()).expect("a page") {
+            super::directory::Came::Part(part) => pages = part,
+            super::directory::Came::Whole(all) => break all,
+        }
+    };
+    assert!((33..=64).contains(&asked), "{asked} pages");
+    let state = State::walk(&read, &Curves).unwrap();
+    assert_eq!(
+        (state.seq as usize, state.keys.len()),
+        (log.len() - 1, many.len())
+    );
+    let filled = State::walk(&read[..by_passkey], &Curves).unwrap();
+    assert!(
+        filled
+            .recovery
+            .contains(&recovery.verifying_key().to_bytes())
+    );
+}
+
+/// Each encoding that is refused is one of a point of small order, as the
+/// curve's own library says, and it knows of no other.
+#[test]
+fn a_point_of_small_order_is_no_key_of_an_account() {
+    use ed25519_dalek::VerifyingKey;
+    for point in SMALL_ORDER {
+        for sign in [0x00, 0x80] {
+            let mut key = point;
+            key[31] |= sign;
+            assert!(is_small_order(&key));
+            assert!(VerifyingKey::from_bytes(&key).is_ok_and(|key| key.is_weak()));
+        }
+    }
+    for seed in 0..32 {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]).verifying_key();
+        assert!(!is_small_order(key.as_bytes()) && !key.is_weak());
     }
 }

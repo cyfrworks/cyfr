@@ -7,7 +7,7 @@ import {describe, test} from "node:test"
 
 import {jcs, sha256, unb64} from "../src/encoding.js"
 import {ed25519Key} from "../src/identity.js"
-import {REFUSALS, compose, handleAnswer, refusal, sent, signWith, signingBytes, tokensAnswer} from "../src/registry.js"
+import {REFUSALS, compose, handleAnswer, isDone, refusal, sent, signWith, signingBytes, tokensAnswer} from "../src/registry.js"
 import {verifyAssertion} from "../src/webauthn.js"
 
 const vectors = JSON.parse(readFileSync(new URL("../../../contracts/vectors/registry_wire.json", import.meta.url), "utf8"))
@@ -49,6 +49,11 @@ describe("registry_wire.json", () => {
     for (const {name, bytes, handle, registry, result, error} of vectors.answers) {
       assert.deepEqual(handleAnswer(bytes, handle, registry), result ? {answer: result} : {error}, name)
     }
+  })
+
+  test("takes as done only what says so of the very request that was sent", () => {
+    assert.ok(vectors.done.length > 10)
+    for (const {name, request, bytes, error} of vectors.done) assert.equal(isDone(bytes, vectors.requests[request].request), error === undefined, name)
   })
 
   test("reads each answer about tokens for its operation, or its refusal", () => {

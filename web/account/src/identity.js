@@ -163,8 +163,7 @@ async function extend(state, map) {
   const entry = await read(map)
   if (entry.kind === "genesis") refuse("unexpected_genesis")
   if (map.prev !== state.head || map.seq !== state.seq + 1) refuse("broken_link")
-  await authorized(map, state)
-  await signed(entry, await signerKey(map.signer, state), state.directory)
+  await signed(entry, await authorized(map, state), state.directory)
   const after = await applied(map, state)
   return {...after, head: await hash(map), seq: map.seq}
 }
@@ -184,13 +183,15 @@ async function begin(map) {
   }
 }
 
-// A code alone recovers or adds a code, and a passkey never removes itself.
+// What signs `map`, where it may: a code alone recovers or adds a code, and a passkey never removes itself.
 async function authorized(map, state) {
   const {kind, signer} = map
   if (signer.startsWith("recovery:")) {
-    if (await listedRecovery(state.recovery, signer)) return
+    const pub = await listedRecovery(state.recovery, signer)
+    if (pub) return {recovery: pub}
   } else if (kind === "add_key" || (kind === "remove_key" && signer !== map.kid)) {
-    if (listed(state, signer)) return
+    const key = listed(state, signer)
+    if (key) return {key}
   }
   refuse("wrong_signer")
 }
@@ -198,17 +199,11 @@ async function authorized(map, state) {
 const listed = (state, kidValue) => state.keys.find((key) => key.kid === kidValue)
 
 async function listedRecovery(recovery, signer) {
-  for (const pub of recovery) if ((await recoverySigner(unb64(pub, KEY_BYTES))) === signer) return unb64(pub, KEY_BYTES)
-  return null
-}
-
-async function signerKey(signer, state) {
-  if (signer.startsWith("recovery:")) {
-    const pub = await listedRecovery(state.recovery, signer)
-    return pub && {recovery: pub}
+  for (const text of recovery) {
+    const pub = unb64(text, KEY_BYTES)
+    if ((await recoverySigner(pub)) === signer) return pub
   }
-  const key = listed(state, signer)
-  return key && {key}
+  return null
 }
 
 async function signed(entry, signer, directory) {
@@ -223,6 +218,7 @@ async function signed(entry, signer, directory) {
 }
 
 async function ed25519(map, sig, pub) {
+  if (isSmallOrder(sig.subarray(0, KEY_BYTES))) return false
   try {
     const key = await crypto.subtle.importKey("raw", pub, {name: "Ed25519"}, false, ["verify"])
     return await crypto.subtle.verify("Ed25519", key, sig, signingBytes(map))
@@ -284,10 +280,28 @@ async function read(map) {
   return {map, kind, sig: signature(map.sig)}
 }
 
+// Each encoding of an Ed25519 point of small order, its highest bit cleared.
+// Verifiers differ about what such a key or signature is good for.
+const SMALL_ORDER = [
+  "00".repeat(32),
+  "01" + "00".repeat(31),
+  "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+  "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+  "ec" + "ff".repeat(30) + "7f",
+  "ed" + "ff".repeat(30) + "7f",
+  "ee" + "ff".repeat(30) + "7f"
+]
+
+function isSmallOrder(point) {
+  const cleared = Uint8Array.from(point)
+  cleared[31] &= 0x7f
+  return SMALL_ORDER.includes(hex(cleared))
+}
+
 function recovery(map) {
   const list = map.recovery
   if (!Array.isArray(list) || list.length === 0 || list.length > MAX_RECOVERY) invalid("recovery")
-  if (list.some((pub) => !unb64(pub, KEY_BYTES)) || new Set(list).size !== list.length) invalid("recovery")
+  if (list.some((pub) => isSmallOrder(unb64(pub, KEY_BYTES) ?? invalid("recovery"))) || new Set(list).size !== list.length) invalid("recovery")
 }
 
 async function keys(map) {
