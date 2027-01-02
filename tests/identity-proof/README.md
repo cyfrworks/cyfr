@@ -17,7 +17,7 @@ for all of them.
 |---|---|---|
 | the home | `https://a.test` | `cyfrd` and `cyfr-teller` as they are released, each under a user of its own (`tests/release-boot/release.sh`). Nobody was put in it: its operator has a setup link |
 | the account service | `https://dir.test`, at a port of the run's own | the stand-in for cyfr.run (`tests/registry-stand-in/`), serving this tree's account pages (`web/account/dist`) |
-| the person | | three browser contexts of Chromium, each with passkeys of its own: the laptop, the phone and a new device |
+| the person | | three browser contexts of Chromium, each with passkeys of its own: the laptop, the phone and a new computer |
 
 The home reads an account every 5 seconds (`account_poll_ms`) and believes what
 it read for 15 (`account_freshness_ms`). Both are far shorter than what a home
@@ -36,9 +36,10 @@ not.
 |---|---|
 | `account` | `@identity-a` is made at `/account/new`. The account's log has its genesis and the passkey's `add_key`, and one recovery key. The account service answers the name with the account's identifier. The passkey is of `dir.test`, and its user handle is the hash the identifier is. Neither the recovery code nor its secret is in the page's storage, its address or any request the proxy saw |
 | `sign_in` | the sign page asks "Sign in to https://a.test", and the setup link and the account set the home up. The home names one person, its administrator, of that account, in one session at `https://a.test`. The link opens nothing a second time (`setup_closed`) |
+| `app` | at `/account/app`, which the app opens with a number of its own, the passkey is used once. Its answer over that number, with the account's identifier, goes back by the app's own link, and the account's log is as it was |
 | `refused_passkey` | a browser with no passkey of the account's is offered an `@name` and the recovery code, before a passkey is asked for and again once it was refused. The way to each carries the home's own request |
 | `second_code` | the recovery page, opened with the first code, adds another (`add_recovery`), which opens the page as the first does |
-| `remove_key` | the phone adds a passkey with the second code and signs in as the same person. The laptop removes that passkey at the devices page: the phone's open socket is told that its session is over, and its next call is refused (`not_signed_in`). The laptop's session is the one that is left |
+| `remove_key` | the phone adds a passkey with the second code and signs in as the same person. The laptop removes that passkey at the passkeys page: the phone's open socket is told that its session is over, and its next call is refused (`not_signed_in`). The laptop's session is the one that is left |
 | `recover` | "Replace everything" leaves the account no key and one recovery code, and ends the laptop's session. The first code and the old passkey open nothing. A passkey added with the new code signs in as the same person, with the same athanor |
 | `directory_down` | with the account service down, whoever is here goes on, and a sign-in that was signed before is let in by the keys the home read last. Once they are too old to believe, and not before, the person is paused and another such sign-in is refused, both `directory_unread`. Once the service answers again the same session goes on |
 | `gone` | the account service closes the account, and its log answers `410 gone`. The person's session ends, which their open socket is told, though nobody signs in. With the service down right after, a sign-in signed before is refused (`directory_unread`), though the home read the account's keys less than its freshness ago. With the service up, nobody signs in by the account (`account_unknown`) |
