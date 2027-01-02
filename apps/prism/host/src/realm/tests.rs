@@ -137,6 +137,8 @@ struct App {
     /// And each time the document was told that nothing stands there any
     /// more, by `closed`: what takes another's place does so without that.
     seen: Vec<String>,
+    /// Each home that a list there was had a row of.
+    listed: BTreeSet<String>,
     /// What the person was called for.
     called: Vec<Option<Calls>>,
     /// The notices that stand, each by its place with its two lines, and how
@@ -205,6 +207,7 @@ impl App {
             menu: Vec::new(),
             windows: [0; 2],
             seen: Vec::new(),
+            listed: BTreeSet::new(),
             called: Vec::new(),
             notices: BTreeMap::new(),
             given: 0,
@@ -310,6 +313,9 @@ impl App {
                     if told.get("showing").is_some() {
                         let page = told["page"]["page"].as_str().or(told["t"].as_str());
                         self.seen.extend(page.map(str::to_owned));
+                        let rows = told["page"]["homes"].as_array().into_iter().flatten();
+                        let homes = rows.filter_map(|it| it["home"].as_str());
+                        self.listed.extend(homes.map(str::to_owned));
                         self.shown = told;
                     } else if told["t"] == "close" && told["why"] != "replaced" {
                         self.seen.push("closed".to_owned());
@@ -1634,7 +1640,7 @@ fn a_device_is_removed_from_the_card_that_tells_of_it() {
     let mut app = App::live();
     let device = json!({"device": "sha256:x"});
     let news = json!({"card": card_id(7).to_string(), "revision": 0, "kind": "news",
-        "state": "open", "title": "Another device, not this one, was let in with your passkey", "facts": [],
+        "state": "open", "title": "A device was let in with your passkey", "facts": [],
         "verdicts": ["dismiss"], "device": {"key": "sha256:x", "name": "edda-pc"}});
     app.card("alice", &news);
     app.responds(Command::SystemCall, json!({"t": "removes"}));

@@ -76,7 +76,7 @@ operations:
     comes_to: { removed: done }
     words:
       title: Remove this device
-      sentence: It is signed out of this CYFR, along with every browser it opened, and can't confirm anything for you until you let it back in, on that device, with your passkey.
+      sentence: It is signed out of this CYFR, along with every browser it opened, and can't confirm anything for you until you let it back in there with your passkey. If you press Replace everything afterwards, an administrator may have to help you back in.
       labels: { device: Device }
 
   # A device that asks to be let in signed with a key its person's account lists,

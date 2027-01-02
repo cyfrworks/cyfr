@@ -463,7 +463,7 @@ fn member(row: &CrewRow) -> Result<Member, Refusal> {
 
 impl Crew {
     /// A person's Aqua as it answers before anything was written of it.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testkit"))]
     pub(crate) fn unwritten() -> Crewed {
         let aqua = unwritten();
         Crewed {

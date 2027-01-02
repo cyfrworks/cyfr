@@ -38,8 +38,9 @@ enum Desktop {
 enum Event {
     /// They press *Quit CYFR* at the picture or in the Dock.
     Quits,
-    /// They press *Sign out* or another line that leads to CYFR's own window, in a
-    /// Mac's menu bar.
+    /// They press *Sign out* in a Mac's menu bar, which goes by itself after a while.
+    SignsOut,
+    /// They press another line there, which leads to CYFR's own window.
     Chooses,
     /// They press on the picture, in the Dock or on a notice.
     Opens,
@@ -51,18 +52,22 @@ enum Event {
     Leaves,
     /// A card comes.
     Card,
+    /// The same, and they go to another program while the engine makes its window.
+    CardAsTheyGo,
     /// The page of the application ends, and another window is made for it.
     PageEnds,
 }
 
-const EVENTS: [Event; 8] = [
+const EVENTS: [Event; 10] = [
     Event::Quits,
+    Event::SignsOut,
     Event::Chooses,
     Event::Opens,
     Event::Closes,
     Event::PutsAway,
     Event::Leaves,
     Event::Card,
+    Event::CardAsTheyGo,
     Event::PageEnds,
 ];
 
@@ -74,6 +79,13 @@ enum Start {
     AppPutAway,
     AppClosed,
 }
+
+/// As long as it takes to read what is before them, and they may yet be on their way.
+const SHORT: Duration = Duration::from_millis(1_500);
+/// Whoever is not here by then did not come.
+const LONG: Duration = Duration::from_secs(5);
+/// As long as a sign-out waits for them once they saw it, by the host's rule.
+const GOES: Duration = Duration::from_secs(60);
 
 /// What is done in a turn.
 #[derive(Debug, Clone, Copy)]
@@ -98,9 +110,16 @@ enum Does {
 /// Why the host has a window of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
-    Unsent,
+    /// As they leave by that.
+    Unsent(Leaves),
     Chosen,
     Card,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leaves {
+    Quit,
+    SignOut,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -121,6 +140,8 @@ struct World {
     has_ended: bool,
     /// Who has the keyboard in truth. None where that is another program.
     front: Option<&'static str>,
+    /// Whether they go while the next window for what is asked is made.
+    goes_within: bool,
     /// How often they pressed anywhere, and when they went to another program last.
     presses: usize,
     went: usize,
@@ -133,11 +154,11 @@ struct World {
     page: Option<Page>,
     /// Whether it stood there long enough to be read, by the host's clock.
     is_read: bool,
-    /// Whether they are at the host's own window, were since it says what is not sent,
-    /// and went before that.
+    /// Whether they are at the host's own window, and were since it says what is not
+    /// sent. A sign-out goes by itself a while after that.
     is_at_surface: bool,
     was_seen: bool,
-    is_unseen: bool,
+    goes_at: Option<Instant>,
     cards: usize,
     // ── the shell
     /// Each with whether they were here, or on their way, as it came about.
@@ -174,6 +195,7 @@ impl World {
             made: 0,
             has_ended: false,
             front: Some(MAIN),
+            goes_within: false,
             presses: 1,
             went: 0,
             is_awaited: false,
@@ -183,7 +205,7 @@ impl World {
             is_read: false,
             is_at_surface: false,
             was_seen: false,
-            is_unseen: false,
+            goes_at: None,
             cards: 0,
             line: Line::new(),
             keyboard: Keyboard::In(MAIN),
@@ -205,10 +227,10 @@ impl World {
             Start::AppPutAway => world.happens(Event::PutsAway),
             Start::AppClosed => world.happens(Event::Closes),
         }
-        world.settles();
+        world.passes(LONG);
         if has_card {
             world.happens(Event::Card);
-            world.settles();
+            world.passes(LONG);
         }
         world
     }
@@ -264,7 +286,7 @@ impl World {
     fn sees(&mut self) {
         if self.is_before_them(SYSTEM) {
             self.unseen &= self.page != Some(Page::Card);
-            self.saw_unsent |= self.page == Some(Page::Unsent);
+            self.saw_unsent |= self.is_page_unsent();
         }
     }
 
@@ -272,7 +294,22 @@ impl World {
     /// or by having it already. A desktop may give it to every window that is `new`,
     /// also where they went a moment after what it is for.
     fn asks_for_the_front(&mut self, label: &'static str, press: usize, is_new: bool) {
+        if let Keyboard::In(was_at) = self.keyboard
+            && self.front.is_none()
+            && self.says_who()
+        {
+            let nth = self.of(was_at).map_or(0, |it| it.nth);
+            self.does(Does::Told((was_at, nth), false));
+            self.keyboard = Keyboard::Coming(self.now);
+            return self.settles_who();
+        }
         let is_theirs = self.front.is_some() || press > self.went;
+        // A system gives it to a program that has not heard yet that they went. A Mac,
+        // which is not asked, may do so.
+        let is_unheard = matches!(self.keyboard, Keyboard::In(_)) && self.front.is_none();
+        if is_unheard && self.says_who() {
+            self.wrongs.push("it takes the front from where they went");
+        }
         if is_theirs || (is_new && self.has_front()) {
             if !is_theirs && !self.were_here {
                 self.wrongs.push("it stands over another program");
@@ -310,10 +347,14 @@ impl World {
     fn asks(&mut self, page: Page, acts: &mut Vec<Does>) {
         let is_there = self.page.replace(page).is_some();
         self.is_read = false;
+        self.unheard = true;
+        acts.push(Does::Calls);
         if !is_there {
             let press = if page == Page::Card { 0 } else { self.presses };
             acts.push(Does::Makes(SYSTEM, press));
         }
+        // A document that is there has it at once.
+        self.sees();
     }
 
     fn reopens(&mut self, acts: &mut Vec<Does>) {
@@ -325,30 +366,48 @@ impl World {
         }
     }
 
-    /// What of them leaves the app holds that back once, and goes the next time.
-    fn quits(&mut self, acts: &mut Vec<Does>) -> bool {
-        if self.is_unsent && self.page != Some(Page::Unsent) {
+    fn is_page_unsent(&self) -> bool {
+        matches!(self.page, Some(Page::Unsent(_)))
+    }
+
+    /// What of them leaves the app, or signs them out, holds that back once. It goes the
+    /// next time, once that was before them and they had the time to read it.
+    fn leaves(&mut self, by: Leaves, acts: &mut Vec<Does>) -> bool {
+        if self.is_unsent && self.page != Some(Page::Unsent(by)) {
             self.reopens(acts);
-            self.asks(Page::Unsent, acts);
-            (self.was_seen, self.is_unseen) = (self.is_at_surface, false);
+            self.asks(Page::Unsent(by), acts);
+            (self.was_seen, self.goes_at) = (false, None);
+            self.is_told();
             return true;
         }
-        if self.is_unsent && (std::mem::take(&mut self.is_unseen) || !self.is_read) {
-            self.is_read = false;
+        if self.is_unsent && !(self.was_seen && self.is_read) {
             return true;
         }
+        self.is_gone_for_good();
+        false
+    }
+
+    fn is_gone_for_good(&mut self) {
         if self.is_unsent && !self.saw_unsent {
             self.wrongs.push("what was not sent is dropped unseen");
         }
         self.is_over = true;
-        false
+    }
+
+    /// The host hears that its own window has the keyboard, with what it says there.
+    fn is_told(&mut self) {
+        let is_up = self.asking.is_some() && self.is_page_unsent();
+        if self.is_at_surface && is_up && !self.was_seen {
+            (self.was_seen, self.is_read) = (true, false);
+            let goes = self.page == Some(Page::Unsent(Leaves::SignOut));
+            self.goes_at = goes.then(|| self.now + GOES);
+        }
     }
 
     /// The host hears that its person is here no more.
     fn went(&mut self) {
         self.is_awaited = false;
         self.is_at_surface = false;
-        self.is_unseen = self.page == Some(Page::Unsent) && !self.was_seen;
     }
 
     fn presses(&mut self, then: impl FnOnce(&mut Self, &mut Vec<Does>) -> bool) {
@@ -370,7 +429,8 @@ impl World {
         }
         let is_there = self.main.is_some_and(|it| it.is_seen && !it.is_away);
         match event {
-            Event::Quits => self.presses(Self::quits),
+            Event::Quits => self.presses(|world, acts| world.leaves(Leaves::Quit, acts)),
+            Event::SignsOut => self.presses(|world, acts| world.leaves(Leaves::SignOut, acts)),
             Event::Chooses => self.presses(|world, acts| {
                 world.reopens(acts);
                 if world.page.is_none() {
@@ -413,6 +473,16 @@ impl World {
                 }
                 acts.into_iter().for_each(|it| self.comes(it));
             }
+            Event::CardAsTheyGo => {
+                // On Wayland a window has the front as it begins, before they go. A Mac
+                // may have it take the front from where they went.
+                let is_made = self.page.is_none() && !self.is_out && self.says_who();
+                self.happens(Event::Card);
+                match is_made {
+                    true => self.goes_within = true,
+                    false => self.happens(Event::Leaves),
+                }
+            }
             // The next has no page to end before its window is made.
             Event::PageEnds if !std::mem::replace(&mut self.has_ended, true) => {
                 self.comes(Does::Goes(MAIN));
@@ -426,6 +496,11 @@ impl World {
 
     fn has_front(&self) -> bool {
         self.desktop == Desktop::NewInFront
+    }
+
+    /// Whether the system says whose window is in front as one is to have it.
+    fn says_who(&self) -> bool {
+        matches!(self.desktop, Desktop::IsAsked | Desktop::TellsLate)
     }
 
     /// Whether the window of `label` is put away, as far as the shell is told.
@@ -561,8 +636,7 @@ impl World {
                 self.unheard &= !has;
                 if has {
                     self.is_at_surface = label == SYSTEM;
-                    self.was_seen |= self.is_at_surface;
-                    self.is_unseen &= !self.is_at_surface;
+                    self.is_told();
                 }
                 if has && label == MAIN && self.asking.is_some() {
                     self.shows();
@@ -603,6 +677,9 @@ impl World {
                     MAIN => self.waits,
                     _ => stands == Stands::Unseen,
                 };
+                if label == SYSTEM && std::mem::take(&mut self.goes_within) {
+                    self.happens(Event::Leaves);
+                }
                 self.stand(label, stands, true);
                 if sees.calls.is_some() {
                     self.unheard = false;
@@ -657,18 +734,21 @@ impl World {
         }
     }
 
-    /// A while goes by: what is before them was read, and whoever did not come is
-    /// called.
-    fn settles(&mut self) {
+    /// A while goes by: what is before them was read, whoever did not come by then is
+    /// called, and what goes by itself does.
+    fn passes(&mut self, a_while: Duration) {
         self.goes_on();
         assert!(
             self.line.is_done(),
             "something waits for a word that never comes"
         );
         self.is_read = self.page.is_some();
-        self.now += Duration::from_secs(5);
+        self.now += a_while;
         self.comes(Does::Passes);
         self.goes_on();
+        if !self.is_over && self.goes_at.is_some_and(|at| at <= self.now) {
+            self.is_gone_for_good();
+        }
     }
 
     /// What holds whenever all is done.
@@ -687,8 +767,9 @@ impl World {
         if is_at != self.front {
             return Err("another has the keyboard");
         }
-        if self.unseen && self.unheard {
-            return Err("a card waits, and nobody was called for it");
+        let is_unseen = self.unseen || (self.is_page_unsent() && !self.was_seen);
+        if is_unseen && self.unheard {
+            return Err("something waits, and nobody was called for it");
         }
         if self.front == Some(MAIN) && self.asking.is_some() {
             return Err("the application is before what asks");
@@ -713,8 +794,12 @@ fn nothing_is_lost_or_unheard_in_any_order() {
     let mut tried = 0;
     let mut wrongs = Vec::new();
     for order in [2, 3].into_iter().flat_map(orders) {
-        // After which of them the thread of the windows has the time to do it all.
-        for pauses in 0..1_u32 << order.len() {
+        // What goes by after each of them: nothing, so that the thread of the windows
+        // had no time for it yet, or a while.
+        for pauses in 0..3_usize.pow(u32::try_from(order.len()).unwrap()) {
+            let pauses: Vec<Option<Duration>> = (0..order.len())
+                .map(|nth| [None, Some(SHORT), Some(LONG)][pauses / [1, 3, 9][nth] % 3])
+                .collect();
             for start in [
                 Start::AtTheApp,
                 Start::Elsewhere,
@@ -729,16 +814,18 @@ fn nothing_is_lost_or_unheard_in_any_order() {
                         Desktop::NewInFront,
                     ] {
                         let mut world = World::new(desktop, is_unsent, start, has_card);
-                        for (nth, event) in order.iter().enumerate() {
+                        for (event, pause) in order.iter().zip(&pauses) {
                             world.happens(*event);
-                            if pauses >> nth & 1 == 1 {
-                                world.settles();
+                            if let Some(pause) = pause {
+                                world.passes(*pause);
                             }
                         }
-                        world.settles();
-                        if let Err(why) = world.holds() {
+                        world.passes(LONG);
+                        let held = world.holds();
+                        world.passes(GOES);
+                        if let Err(why) = held.and_then(|()| world.holds()) {
                             wrongs.push(format!(
-                                "{why}: {order:?}, pauses {pauses:b}, {start:?}, not sent: \
+                                "{why}: {order:?}, pauses {pauses:?}, {start:?}, not sent: \
                                  {is_unsent}, a card: {has_card}, {desktop:?}"
                             ));
                         }
@@ -754,5 +841,5 @@ fn nothing_is_lost_or_unheard_in_any_order() {
         wrongs.len(),
         wrongs.join("\n")
     );
-    assert_eq!(tried, (64 * 4 + 512 * 8) * 4 * 3 * 4);
+    assert_eq!(tried, (100 * 9 + 1_000 * 27) * 4 * 3 * 4);
 }

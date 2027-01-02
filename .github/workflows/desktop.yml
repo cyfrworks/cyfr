@@ -254,6 +254,12 @@ jobs:
 
         tar -xf unsigned/CYFR.app.tar -C app
 
+        # An update is looked at whether it is whole, which takes a seal: one of nobody''s.
+
+        codesign --force --deep --sign - app/CYFR.app
+
+        codesign --verify --deep --strict app/CYFR.app
+
         hdiutil create -quiet -volname CYFR -srcfolder app -format UDZO package/ours.dmg
 
         tar --no-mac-metadata --no-xattrs -czf package/ours.app.tar.gz -C app CYFR.app

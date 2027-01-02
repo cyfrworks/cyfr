@@ -42,7 +42,6 @@ type Keys struct {
 // bounds, each zero for no bound.
 type Tools struct {
 	MaxDescription int `json:"max_description"`
-	MaxBytes       int `json:"max_bytes"`
 }
 
 var all = read()

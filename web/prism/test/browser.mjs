@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CallArgumentsError } from "./call-arguments.ts";
+import { beginsAtNoon, clock } from "./noon.mjs";
 import { UntoldError, untold } from "./untold.mjs";
 
 const CHROME = process.env.CHROME ?? "google-chrome";
@@ -49,9 +50,10 @@ export function within(waited, what, most = WAIT_MS) {
  * Runs a proof: `run(keep)` to its end, to what it throws, to `deadline` ms or
  * to a signal, whichever comes first. Then everything it gave to `keep` is
  * closed, last first, and the process exits saying how it went. A browser that
- * is still open then is gone with the process.
+ * is still open then is gone with the process. It is noon as it begins.
  */
 export async function proof(run, deadline = 180_000) {
+  beginsAtNoon();
   const kept = [];
   let ending;
   const end = (status) =>
@@ -177,7 +179,7 @@ async function driven(address, isOurs, finds, ends) {
       socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
 
-  /** What each page was asked as it was attached to, by its session. It is asked once: it tells of a context it has once, and never again. */
+  /** What each page was asked as it was attached to, by its session. It is asked once: it tells of a context it has once, and never again. A frame's page waits for that before any script of its own runs. */
   const heard = new Map();
   function attached(sessionId) {
     if (!heard.has(sessionId)) {
@@ -186,7 +188,9 @@ async function driven(address, isOurs, finds, ends) {
         send("Runtime.enable", {}, sessionId),
         send("Log.enable", {}, sessionId),
         send("Network.enable", {}, sessionId),
-        send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId),
+        send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId),
+        ...(clock ? [send("Page.enable", {}, sessionId), send("Page.addScriptToEvaluateOnNewDocument", { source: clock }, sessionId)] : []),
+        send("Runtime.runIfWaitingForDebugger", {}, sessionId),
       ];
       heard.set(sessionId, Promise.all(asks).catch(() => {}));
     }
@@ -323,7 +327,8 @@ async function driven(address, isOurs, finds, ends) {
       const [, held, key] = /^(Control\+|Shift\+)?(.+)$/.exec(name);
       const code = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39 }[key] ?? key.toUpperCase().charCodeAt(0);
       const pressed = { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, windowsVirtualKeyCode: code, modifiers: { "Control+": 2, "Shift+": 8 }[held] ?? 0 };
-      await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...pressed }, page);
+      // Enter is a letter too: by that it presses a button.
+      await send("Input.dispatchKeyEvent", { ...(key === "Enter" ? { type: "keyDown", text: "\r" } : { type: "rawKeyDown" }), ...pressed }, page);
       await send("Input.dispatchKeyEvent", { type: "keyUp", ...pressed }, page);
       await sleep(40);
     },

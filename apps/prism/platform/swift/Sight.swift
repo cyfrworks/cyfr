@@ -58,13 +58,18 @@ func windowHideNoMore() {
   hears(NSWindow.willCloseNotification) { inDock[$0] = nil }
 }()
 
+/// Hears from now how each of them stands with it. It is called on the main thread,
+/// before there is a window.
+@_cdecl("prism_program_hears_of_the_dock")
+func programHearsOfTheDock() {
+  MainActor.assumeIsolated { hearsOfTheDock }
+}
+
 /// Whether the program's window at the address `window` is in the Dock or goes there,
-/// which is 1, or is on its way back, which is 2. It is called on the main thread, and
-/// before the first window.
+/// which is 1, or is on its way back, which is 2. It is called on the main thread.
 @_cdecl("prism_window_in_dock")
 func windowInDock(_ window: UInt) -> UInt8 {
   MainActor.assumeIsolated {
-    _ = hearsOfTheDock
     guard let isThere = inDock[window] else { return 0 }
     let its = NSApplication.shared.windows.first { address($0) == window }
     return isThere && its?.isMiniaturized == false ? 2 : 1

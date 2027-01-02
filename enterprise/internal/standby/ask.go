@@ -113,6 +113,10 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 				return nil // That node does once it has heard why.
 			}
 			if has(appoint) {
+				// This node may have taken it all away since, as it heard that it is over.
+				if asks, err := e.unended(row, there); err != nil || !asks {
+					return err
+				}
 				return e.refuses(e.ctx, row)
 			}
 		}
