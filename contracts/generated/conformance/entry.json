@@ -528,6 +528,19 @@
                     {
                       "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "origin": "forked",
+                      "others": {
+                        "$repeat": [
+                          [
+                            {
+                              "$repeat": [
+                                "a",
+                                400
+                              ]
+                            }
+                          ],
+                          64
+                        ]
+                      },
                       "pulled": {
                         "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                         "signed": true

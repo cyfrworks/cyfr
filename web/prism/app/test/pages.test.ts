@@ -947,6 +947,15 @@ test("a run says what its person had changed of the reagent's defaults as it beg
   assert.equal(await said(plain), undefined);
 });
 
+test("a version that was made here with the code of others says whose that is, and no other does", async () => {
+  const from = ["https://registry.example, signature not checked", "https://other.example, signed by the key 0123456789abcdef"];
+  const version = (version: string, more: Json) => ({ version, digest: fixtureDigest(1), stored_at: 1, ...more });
+  const { ground: on } = await ground({ "entry.inspect": { entry: { entry: "r:local.made", active: "1.1.0", origin: "built", versions: [version("1.1.0", { origin: "built", others: from }), version("1.0.0", { origin: "built" })] } } });
+  const made = await shown(entry(on, "r:local.made"));
+  const told = made.classed("metadata-detail").map(({ textContent }) => textContent).filter((said) => said.startsWith("Has code from"));
+  assert.deepEqual(told, from.map((one) => `Has code from ${one}.`));
+});
+
 test("an entry says which of the changed defaults its version does not use", async () => {
   const of = (unused?: Json[]) => ({ entry: { entry: "r:local.asks", active: "1.0.0", changes: { at: "https://gw.example", weeks: 1 }, ...(unused && { unused }), versions: [] } });
   const said = async (unused?: Json[]) => {
@@ -964,29 +973,24 @@ test("an entry says which of the changed defaults its version does not use", asy
   assert.ok((await shown(entry(on, "r:local.asks"))).tagged("dt").some(({ textContent }) => textContent === "base_url"));
 });
 
-test("beside the only administrator nothing is offered that the home refuses, and the way to invite somebody is a key on the page", async () => {
+test("beside the only administrator nothing is offered that the home refuses", async () => {
   const one = (nth: number, administrator: boolean, admitted = true) => ({ account: `a${nth}`, administrator, admitted, bytes: 5, person: fixtureId("usr", nth), name: `p${nth}`, state: admitted ? "live" : "archived", erasable: false });
   const [deny = "", demote = "", promote = ""] = ["door.deny", "door.demote", "door.promote"].map((op) => words(op as Parameters<typeof words>[0]).title);
   const offered = async (people: Json[], pages = false) => {
-    const asked: HTMLElement[] = [];
     const { ground: on } = await ground({ "door.list": ({ show, after }: Json) => ({ [show]: show !== "people" ? { more: false, [show]: [] } : pages ? { more: after === undefined, people: after === undefined ? people.slice(0, 1) : people.slice(1) } : { more: false, people } }) });
-    const made = await shown(settings({ ...on, secures: (way) => void asked.push(way) }, "people"));
-    return { made, asked, rows: () => made.classed("row").filter((row) => /^@p/.test(row.tagged("strong")[0]?.textContent ?? "")).map((row) => [row.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), row.classed("quiet").filter(({ hidden }) => !hidden).some(({ textContent }) => textContent === "A CYFR keeps at least one administrator.")]) };
+    const made = await shown(settings(on, "people"));
+    return { made, rows: () => made.classed("row").filter((row) => /^@p/.test(row.tagged("strong")[0]?.textContent ?? "")).map((row) => [row.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), row.classed("quiet").filter(({ hidden }) => !hidden).some(({ textContent }) => textContent === "A CYFR keeps at least one administrator.")]) };
   };
   // One administrator among everybody: neither key stands beside them, and a line says why. A removed administrator counts for nothing.
   const alone = await offered([one(1, true), one(2, false), one(3, true, false)]);
-  assert.deepEqual(alone.rows(), [[[], true], [[promote, deny], false], [["Allow again"], false]]);
+  assert.deepEqual(alone.rows(), [[[], true], [[promote, deny], false], [[], false]]);
   // Two of them: each may be made a member or removed.
   assert.deepEqual((await offered([one(1, true), one(2, true)])).rows(), [[[demote, deny], false], [[demote, deny], false]]);
   // A list that is not read whole says nothing of how many there are.
   assert.deepEqual((await offered([one(1, true), one(2, false)], true)).rows(), [[[demote, deny], false]]);
-  // Security is opened from where its person looks for the invitation.
-  const opens = alone.made.button("Open Security");
-  opens.click();
-  assert.deepEqual(alone.asked, [opens]);
 });
 
-test("whoever is let in may be made an administrator or removed, whoever is not is let back in, and what they left is erased while it is there", async () => {
+test("whoever is let in may be made an administrator or removed, and what whoever is not left is erased while it is there", async () => {
   // Whoever is let in again has nothing here until they sign in: what they had may be erased by then.
   // From when on it can be erased is the home's to say: this one's time has come by the browser's clock, and by the home's it has not.
   const later = Date.now() - 3 * 86_400_000;
@@ -998,11 +1002,11 @@ test("whoever is let in may be made an administrator or removed, whoever is not 
   const [deny = "", erase = "", promote] = ["door.deny", "athanor.erase", "door.promote"].map((op) => words(op as Parameters<typeof words>[0]).title);
   assert.deepEqual(offered, [
     ["@live-true", [], [promote, deny]],
-    ["@archived-false", ["Removed"], ["Allow again", erase]],
+    ["@archived-false", ["Removed"], [erase]],
     // What cannot be erased yet says from when it can be, and has no button that is refused.
-    ["@just-out", ["Removed"], ["Allow again"]],
+    ["@just-out", ["Removed"], []],
     ["@purging-false", ["Removed", "Being erased"], []],
-    ["@erased-false", ["Removed", "Erased"], ["Allow again"]],
+    ["@erased-false", ["Removed", "Erased"], []],
     ["@erased-true", ["Not signed in yet"], [promote, deny]],
   ]);
   assert.deepEqual(made.classed("row").map(({ textContent }) => textContent.includes("Can be erased from")), [false, false, true, false, false, false]);
@@ -1021,9 +1025,7 @@ test("whoever is let in may be made an administrator or removed, whoever is not 
   const only = (nth: number, sentence: RegExp, found: string[]) => found.forEach((said, at) => (at === nth ? assert.match(said, sentence) : assert.equal(said, "")));
   assert.ok(says().every((said) => said === ""));
   only(0, /One-to-one threads with them close, for you too\. What they kept here stays, and nobody can open it\.$/, await presses(0, deny));
-  only(1, /^They get back their threads, files, memory and credentials, and what is shared with everyone here\. What others shared with them by name doesn’t come back, nor does what they shared, and their schedules stay paused.* Either of the two can start a one-to-one thread again once both are here, with what was said in it if that is still kept\.$/, await presses(1, "Allow again"));
   only(1, /deleted for good/, await presses(1, erase));
-  only(4, /^What they had here was erased, .* Either of the two can start a one-to-one thread again once both are here, with what was said in it if that is still kept\.$/, await presses(4, "Allow again"));
   // Of somebody who left nothing here, nothing is said to stay.
   only(5, /^They can no longer sign in\. Nothing of theirs is kept here but what they said in shared threads\.$/, await presses(5, deny));
 });
@@ -1038,15 +1040,14 @@ async function withBob() {
   const made = await ground({
     "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? [alice, bob()] : show === "rules" ? [{ account, person: OTHER_PERSON, rule: isIn ? "allow" : "deny" }] : [] } }),
     "door.deny": () => (([isIn, revision] = [false, revision + 1]), { denied: { account, person: OTHER_PERSON } }),
-    "door.allow": ({ seen }: Json) => (seen !== revision ? { changed: { revision } } : (([isIn, revision] = [true, revision + 1]), { allowed: { account, person: OTHER_PERSON } })),
     // A home names nobody to everyone whom it lets in no more.
     "shared_thread.everyone": () => ({ everyone: { more: false, people: [{ person: ME, name: "alice" }, ...(isIn ? [{ person: OTHER_PERSON, name: "bob" }] : [])] } }),
   });
-  return { ...made, asked: (op: string) => made.kernel.calls.filter(([called]) => called === op).length };
+  return { ...made, back: () => void ([isIn, revision] = [true, revision + 1]) };
 }
 
-test("whoever was removed is let back in where they stand, by the name they had, and by no single press", async () => {
-  const { ground: on, asked } = await withBob();
+test("whoever was removed is said to be where they stand, by the name they had, and is allowed again on the host's own page alone", async () => {
+  const { ground: on, kernel, back } = await withBob();
   const made = await shown(settings(on, "people"));
   const row = () => made.classed("row")[1] as Page;
   const stands = () => [row().tagged("strong")[0]?.textContent, row().classed("pill").map(({ textContent }) => textContent), row().tagged("button").map(({ textContent }) => textContent)];
@@ -1060,17 +1061,21 @@ test("whoever was removed is let back in where they stand, by the name they had,
   await twice(row(), remove);
   for (let turn = 0; turn < 5; turn++) await settle();
   // The page says how he stands by now, and nobody chooses him any more.
-  assert.deepEqual(stands(), ["@bob", ["Removed"], ["Allow again"]]);
+  assert.deepEqual(stands(), ["@bob", ["Removed"], []]);
   // It is said in his row, and not above the list: that would push somebody else's button under the pointer.
   const came = () => (made.classed("feedback")[0]?.textContent ? "above the list" : row().classed("row-says")[0]?.textContent);
   assert.equal(came(), "@bob was removed. What they had here stays locked until you allow them again.");
   assert.deepEqual((await on.people.others())(), []);
-  row().button("Allow again").click();
-  await settle();
-  assert.equal(asked("door.allow"), 0);
-  row().button("Allow again: press again").click();
+  // The page opens the host's, lets nobody in itself, and reads how they stand again once that is closed.
+  const opened: string[] = [];
+  kernel.form = async (act) => {
+    opened.push(act);
+    back();
+    return { state: "closed" };
+  };
+  made.button("Open Security").click();
   for (let turn = 0; turn < 6; turn++) await settle();
-  assert.deepEqual([asked("door.allow"), stands(), came()], [1, isIn, "@bob is allowed again. They get back what they had here."]);
+  assert.deepEqual([opened, stands(), kernel.asked("door.allow")], [["security"], isIn, []]);
   assert.deepEqual((await on.people.others())(), [[OTHER_PERSON, "@bob"]]);
   // There is no other way in on the page than an invitation.
   assert.equal(made.classed("body")[0]?.tagged("details").length, 0);
@@ -1157,17 +1162,17 @@ test("whoever takes their own administration away is shown how they stand, and n
 test("a home that refuses the people, or does not say who asks, leaves nobody's name on the page", async () => {
   let says: "administers" | "stands" | "nothing" = "administers";
   const nowhere = () => refusal("not_found", "There is nothing here.", "not_found");
-  const removed = { account: "per_0000beef", revision: 2, administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
+  const removed = { account: "per_0000beef", revision: 2, administrator: false, admitted: false, bytes: 1, erasable: true, person: fixtureId("usr", 1), name: "rook", state: "archived" };
   const first = { more: true, people: [{ ...removed, account: "alice", administrator: true, admitted: true, person: ME, name: "alice", state: "live" }, removed] };
   const { ground: on, gone } = await ground({
     "athanor.get": () => (says === "nothing" ? refusal("busy", "Try again in a moment.") : athanor(says === "administers")),
     "door.list": ({ show }: Json) => (says !== "administers" ? nowhere() : { [show]: show === "people" ? first : { more: false, [show]: [] } }),
-    "door.allow": () => (says === "administers" ? { allowed: { account: removed.account } } : nowhere()),
+    "athanor.erase": () => (says === "administers" ? { erasing: { account: removed.account } } : nowhere()),
   });
   const names = (made: Page) => made.classed("row").map((row) => row.tagged("strong")[0]?.textContent);
   const troubles = (made: Page) => made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean);
   // An action is refused, as is a further piece of the list: each is by whoever administers it no more.
-  for (const does of [async (made: Page) => twice(made.classed("row")[1] as Page, "Allow again"), async (made: Page) => made.button("More").click()]) {
+  for (const does of [async (made: Page) => twice(made.classed("row")[1] as Page, words("athanor.erase").title), async (made: Page) => made.button("More").click()]) {
     says = "administers";
     gone.length = 0;
     const made = await shown(settings(on, "people"));
@@ -1181,7 +1186,7 @@ test("a home that refuses the people, or does not say who asks, leaves nobody's 
   says = "administers";
   const made = await shown(settings(on, "people"));
   says = "nothing";
-  await twice(made.classed("row")[1] as Page, "Allow again");
+  await twice(made.classed("row")[1] as Page, words("athanor.erase").title);
   for (let turn = 0; turn < 4; turn++) await settle();
   assert.deepEqual([names(made), troubles(made)], [[], ["Try again in a moment."]]);
   assert.deepEqual(names(await shown(settings(on, "people"))), []);
@@ -1201,7 +1206,6 @@ test("what came of it is said as the home says it, in a row of a later piece of 
   const { ground: on, kernel } = await ground({
     "door.list": ({ show, after }: Json) => (show !== "people" ? { [show]: { more: false, [show]: [] } } : { people: after ? { more: false, people: [member(100), rook()] } : { more: true, people: [member(1), member(2)] } }),
     "door.deny": () => (([isIn, state, revision] = [false, "archived", revision + 1]), { denied: { account: rook().account } }),
-    "door.allow": ({ seen }: Json) => (seen !== revision ? { changed: { revision } } : (([isIn, revision] = [true, revision + 1]), { allowed: { account: rook().account } })),
   });
   const made = await shown(settings(on, "people"));
   made.button("More").click();
@@ -1213,80 +1217,20 @@ test("what came of it is said as the home says it, in a row of a later piece of 
     return [made.classed("row").length, row().classed("row-says")[0]?.textContent, made.classed("feedback")[0]?.textContent];
   };
   assert.deepEqual(await does(words("door.deny").title), [4, "@rook was removed. What they had here stays locked until you allow them again.", ""]);
-  row().button("Allow again").click();
-  assert.match(row().classed("asks")[0]?.textContent ?? "", /^Allow again: press againThey get back their threads/);
-  [state, revision] = ["erased", 4];
-  row().button("Allow again: press again").click();
-  for (let turn = 0; turn < 6; turn++) await settle();
-  // What was promised is not so any more: the home is told what that was, lets nobody in by it, and they are asked anew.
-  assert.deepEqual([kernel.asked("door.allow"), isIn], [[{ account: rook().account, seen: 2 }], false]);
-  assert.equal(row().classed("row-says")[0]?.textContent, "They aren’t allowed again yet: what they had here was erased.");
-  assert.deepEqual(await does("Allow again"), [4, "@rook is allowed again. What they had here was erased, and they start again.", ""]);
-  assert.deepEqual(await does(words("door.deny").title), [4, "@rook was removed. What they had here stays locked until you allow them again.", ""]);
   assert.ok(kernel.calls.filter(([op, { after }]) => op === "door.list" && after).length > 0);
 });
 
-test("a second press that changes nothing says so by how the home says they stand by then", async () => {
-  const rook = { account: "per_0000beef", revision: 2, administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
-  const by: [string, Json[], string, string][] = [
-    ["let in by another", [{ ...rook, admitted: true, state: "live" }], "They are allowed again already. They get back what they had here.", ""],
-    ["erased and let in by another", [{ ...rook, admitted: true, state: "erased" }], "They are allowed again already. What they had here was erased, and they start again.", ""],
-    ["being erased", [{ ...rook, state: "purging" }], "They aren’t allowed again yet: what they had here is being erased. Try once that is done.", ""],
-    ["on a piece of the list that isn’t read", [], "", "Nothing was changed. Look for @rook in the list again."],
-  ];
-  for (const [how, now, inRow, beneath] of by) {
-    let people: Json[] = [rook];
-    const { ground: on, kernel } = await ground({ "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }), "door.allow": { changed: { revision: 5 } } });
-    const made = await shown(settings(on, "people"));
-    made.button("Allow again").click();
-    people = now;
-    made.button("Allow again: press again").click();
-    for (let turn = 0; turn < 6; turn++) await settle();
-    const everyone = made.classed("part")[0] as Page;
-    assert.deepEqual([everyone.classed("row-says").map(({ textContent }) => textContent).join(), everyone.classed("feedback")[0]?.textContent], [inRow, beneath], how);
-    assert.deepEqual(kernel.asked("door.allow"), [{ account: rook.account, seen: 2 }], how);
-  }
-});
-
-test("an account nobody had come in by is let in as that, and whoever came and went since is asked about anew", async () => {
-  const [account, person] = ["per_0000cafe", fixtureId("usr", 1)];
-  const carol = { account, revision: 3, administrator: false, admitted: false, bytes: 1, erasable: false, person, name: "carol", state: "archived" };
-  for (const isNew of [true, false]) {
-    let [came, rule] = [false, "deny"];
-    const { ground: on, kernel } = await ground({
-      "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? (came ? [carol] : []) : show === "rules" ? [{ account, rule, ...(came ? { person } : {}) }] : [] } }),
-      "door.allow": ({ seen }: Json) => (seen === (came ? 3 : 0) ? ((rule = "allow"), { allowed: { account } }) : { changed: { revision: 3 } }),
-    });
-    const made = await shown(settings(on, "people"));
-    const outside = () => made.classed("part").find((part) => part.textContent.startsWith("Not here yet")) as Page;
-    outside().button("Allow").click();
-    came = !isNew;
-    outside().button("Allow: press again").click();
-    for (let turn = 0; turn < 6; turn++) await settle();
-    assert.deepEqual(kernel.asked("door.allow"), [{ account, seen: 0 }]);
-    if (isNew) {
-      assert.ok(outside().textContent.includes("Allowed"));
-      continue;
-    }
-    // She came, kept something and was removed: that is what they are asked about now.
-    const row = made.classed("row")[0] as Page;
-    assert.deepEqual([rule, row.classed("row-says")[0]?.textContent], ["deny", "They aren’t allowed again yet."]);
-    row.button("Allow again").click();
-    assert.match(row.classed("asks")[0]?.textContent ?? "", /press againThey get back their threads/);
-  }
-});
-
 test("what came of a change goes with the people it names", async () => {
-  // Whoever let Rook in is an administrator as that is done and as the page is read again, and is refused the people by then.
+  // Whoever removed Rook is an administrator as that is done and as the page is read again, and is refused the people by then.
   let isRefused = false;
-  const rook = { account: "per_0000beef", revision: 2, administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
+  const rook = { account: "per_0000beef", revision: 2, administrator: false, admitted: true, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "live" };
   const { ground: on } = await ground({
     "athanor.get": () => athanor(true),
     "door.list": ({ show }: Json) => (isRefused ? refusal("not_found", "There is nothing here.", "not_found") : { [show]: { more: false, [show]: show === "people" ? [rook] : [] } }),
-    "door.allow": () => ((isRefused = true), { allowed: { account: rook.account } }),
+    "door.deny": () => ((isRefused = true), { denied: { account: rook.account } }),
   });
   const made = await shown(settings(on, "people"));
-  await twice(made.classed("row")[0] as Page, "Allow again");
+  await twice(made.classed("row")[0] as Page, words("door.deny").title);
   for (let turn = 0; turn < 8; turn++) await settle();
   assert.deepEqual([made.classed("row").length, made.textContent.includes("rook")], [0, false]);
   made.button("Try again");
@@ -1313,9 +1257,8 @@ test("rules for accounts nobody has come in by are found behind those of people 
   const { ground: on, kernel } = await ground({ "door.list": ({ show, after }: Json) => (show === "rules" ? { rules: pages[after ? 1 : 0] } : reads("door.list", { show })), "door.deny": { denied: { account: "per_0000beef" } } });
   const made = await shown(settings(on, "people"));
   const outside = made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Not here yet") as Page;
-  assert.deepEqual([outside.hidden, outside.classed("row").map(({ textContent }) => textContent)], [false, ["Someone (…00beef)AllowedBlock", "Someone (…10beef)BlockedAllow"]]);
+  assert.deepEqual([outside.hidden, outside.classed("row").map(({ textContent }) => textContent)], [false, ["Someone (…00beef)AllowedBlock", "Someone (…10beef)Blocked"]]);
   assert.deepEqual(kernel.calls.filter(([, { show }]) => show === "rules").map(([, { after }]) => after), [undefined, "a2"]);
-  // Let in or kept out, it is asked once more first, and says what that is.
   await twice(outside, "Block");
   assert.deepEqual(kernel.calls.filter(([op]) => op === "door.deny"), [["door.deny", { account: "per_0000beef" }]]);
 });

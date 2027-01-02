@@ -633,7 +633,9 @@ pub async fn gives_to(sanctum: &Sanctum, entry: EntryId, many: usize, about: &st
             rows.put_answer(&crate::rows::AnswerRow {
                 id: format!("ans_{nth:044x}"),
                 athanor: row.athanor,
-                caller: Some(Digest::of(format!("s{nth}").as_bytes())),
+                caller: Some(crate::rows::Grantee::one(Digest::of(
+                    format!("s{nth}").as_bytes(),
+                ))),
                 line: format!("{kind}:{entry}:{nth}"),
                 kind: kind.to_owned(),
                 entry: Some(entry),

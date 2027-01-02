@@ -102,7 +102,7 @@ impl Wanted {
             stands: None,
             moved: None,
         };
-        let allowed = once(tx, of, &live, &runnable, looked, guarded)?;
+        let allowed = once(tx, of, &live, looked, guarded)?;
         rows::holds_credential(&live.rows, of.run, of.fence)?;
         rows::posted(&live.rows, of.run, &of.post(self.callback), Known::Sent)?;
         Ok(allowed)

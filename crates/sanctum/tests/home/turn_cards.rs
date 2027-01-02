@@ -639,8 +639,7 @@ async fn what_asks_nobody_raises_no_card() {
         },
         fence: Generation::FIRST,
         number: 1,
-        code: Code::whole(Digest::of(b"aqua")),
-        entry: None,
+        chain: Chain::whole(Digest::of(b"aqua")),
         digest: Digest::of(b"it"),
         kind: LineKind::Operation {
             operation: OpName::parse(operation).unwrap(),
