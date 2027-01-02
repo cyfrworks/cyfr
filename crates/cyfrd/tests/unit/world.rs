@@ -317,16 +317,16 @@ impl Page<'_> {
         answer
     }
 
-    /// Has its person's Aqua think with a program of theirs.
+    /// Adds one to its person's crew who thinks with a program of theirs: the first
+    /// one there, and so their Aqua.
     pub(super) async fn thinks(&self) {
         let thinker = json!({
             "program": "thinker", "way": "brain", "command": COMMAND,
             "folder": { "kept": { "megabytes": 64 } },
         });
         self.signs("program.create", thinker).await;
-        let aqua = self.does("crew.inspect", json!({ "name": "aqua" })).await;
         let with = json!({
-            "name": "aqua", "seen": aqua["crew"]["crew"]["revision"],
+            "name": "thinker", "title": "Thinker", "seen": 0,
             "brain": { "program": { "name": "thinker" } },
         });
         assert!(self.does("crew.set", with).await["set"].is_object());

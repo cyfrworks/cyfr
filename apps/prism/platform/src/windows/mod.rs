@@ -30,7 +30,7 @@ mod still;
 mod tie;
 mod zone;
 
-pub use active::active_in_vain;
+pub use active::{changes_front, is_another_in_front, is_in_front, page_hears};
 pub(crate) use alone::alone;
 pub use clipboard::copy;
 pub use drawn::drawn;
