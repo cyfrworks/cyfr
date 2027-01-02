@@ -109,13 +109,13 @@ export async function update(desk, { packaged, older }, hosts, said) {
   await comesBack(() => desk.opens());
   await desk.sees(SAYS.updateTo(newer));
   await desk.picture("asks-to-update");
-  for (const [what, [its, signature]] of Object.entries(REFUSED)) {
+  for (const [nth, [what, [its, signature]]] of Object.entries(REFUSED).entries()) {
     await releases(newer, its, signature);
     const before = await times("/latest.json");
-    await app.updates();
+    await app.updates(nth > 0);
     await asksFor("/latest.json", before);
     await desk.sees(SAYS.notTaken);
-    await desk.sees(SAYS.updateTo(newer));
+    await desk.sees(SAYS.notUpdated);
     assert.equal(await desk.version(), own, `it became what is ${what}`);
   }
   await desk.picture("refuses-the-update");
@@ -123,7 +123,7 @@ export async function update(desk, { packaged, older }, hosts, said) {
 
   await releases(newer, bytes, signed(ours, bytes, file, newer));
   await comesBack(async () => {
-    await app.updates();
+    await app.updates(true);
     await desk.updates?.();
     await until("the newer version in its place", async () => (await desk.version()) === newer, 120_000);
   });

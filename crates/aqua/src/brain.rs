@@ -80,7 +80,7 @@ const TOO_LONG: Refusal = Refusal::new(
 const UNWRITABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("question_unwritable"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 fn model_input(

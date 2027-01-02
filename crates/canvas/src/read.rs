@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use arca::{ScopedRead, Value};
+use prima::answer;
 use prima::canvas::{NodeId, Pointing};
 use prima::digest::Digest;
 use prima::{Class, PersonId, Reason, Refusal};
@@ -23,10 +24,6 @@ use crate::scene::doc::{Doc, Node};
 use crate::scene::{pointing, view};
 use crate::tables::{ACTS_AFTER, ActRow, integer};
 
-/// The most bytes of one answer: inside one frame of a person's socket, and
-/// inside what a turn keeps of a result.
-pub(crate) const TO_A_PERSON: usize = 240 * 1024;
-const TO_A_TURN: usize = 31 * 1024;
 /// What an answer is beside what is listed in it.
 const AROUND: usize = 256;
 
@@ -47,7 +44,7 @@ const NO_SUCH_PLACE: Refusal = Refusal::new(
 const UNREADABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("canvas_unreadable"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 pub(crate) async fn read(
@@ -116,11 +113,7 @@ pub(crate) fn answers(
 ) -> Result<CanvasReadAnswer, Refusal> {
     let args = call.args();
     let after = args.after.as_deref();
-    let most = if call.execution().is_some() {
-        TO_A_TURN
-    } else {
-        TO_A_PERSON
-    };
+    let most = answer::room(call.execution().is_some());
     match &args.of {
         None => canvas(call, doc, doc.after(after), most),
         Some(Look::Nodes(nodes)) => {
@@ -306,6 +299,15 @@ fn parts(
     most: usize,
 ) -> Result<CanvasReadAnswer, Refusal> {
     let digest = Digest::parse(blob).map_err(|_| crate::scene::refusals::DIGEST)?;
+    // Every movement comes before any part.
+    let after = call.args().after.as_deref();
+    let (is_of_plays, place) = match after.map(|it| (it.strip_prefix(OF_PLAYS), it)) {
+        None => (true, None),
+        Some((Some(it), _)) => (true, Some(it)),
+        Some((None, it)) => (false, Some(it)),
+    };
+    let place = place.map(|it| it.parse::<u64>().map_err(|_| NO_SUCH_PLACE));
+    let place = place.transpose()?;
     let held: Vec<_> = doc.assets.values().filter(|it| it.blob == digest).collect();
     let Some(asset) = held.first() else {
         return Ok(CanvasReadAnswer::Parts {
@@ -315,24 +317,18 @@ fn parts(
             plays: Vec::new(),
         });
     };
-    let named = &asset.names().plays;
-    // Every movement comes before any part.
-    let place = |it: &str| it.parse::<u64>().map_err(|_| NO_SUCH_PLACE);
-    let (plays, after) = match call.args().after.as_deref() {
-        None => (&named[..], None),
-        Some(it) => match it.strip_prefix(OF_PLAYS) {
-            None => (&[][..], Some(place(it)?)),
-            Some(it) => {
-                let told = usize::try_from(place(it)?).ok();
-                let left = told.and_then(|told| named.get(told..));
-                (left.unwrap_or_default(), None)
-            }
-        },
-    };
     if call.execution().is_some() {
         let from = held.iter().flat_map(|it| it.sources.iter());
         from.for_each(|scope| call.drew_on(*scope));
     }
+    let named = &asset.names().plays;
+    let (plays, after) = if is_of_plays {
+        let told = usize::try_from(place.unwrap_or(0)).ok();
+        let left = told.and_then(|told| named.get(told..));
+        (left.unwrap_or_default(), None)
+    } else {
+        (&[][..], place)
+    };
     let mut bytes = AROUND;
     let mut told = Vec::new();
     for name in plays {

@@ -267,7 +267,7 @@ async fn a_turns_person_is_asked_in_the_operations_own_words() {
         ("Entry", "r:local.http"),
         ("Version", "2.0.4"),
         ("Always allow covers", "Get this: r:local.http"),
-        ("Always allow counts for", CREW),
+        ("Always allow counts for", CREW_TOO),
     ];
     assert_eq!(facts(&shown), expected);
     assert_eq!(
@@ -639,8 +639,7 @@ async fn what_asks_nobody_raises_no_card() {
         },
         fence: Generation::FIRST,
         number: 1,
-        code: Code::whole(Digest::of(b"aqua")),
-        entry: None,
+        chain: Chain::whole(Digest::of(b"aqua")),
         digest: Digest::of(b"it"),
         kind: LineKind::Operation {
             operation: OpName::parse(operation).unwrap(),
@@ -699,13 +698,13 @@ async fn a_turn_asks_a_registry_only_with_what_its_person_allowed() {
         ("Asked by", "Your Aqua"),
         ("Entry", "r:acme.http"),
         ("Registry", AT),
-        ("Version", "2.0.4"),
         ("Credential", "ghcr"),
+        ("Version", "2.0.4"),
         (
             "Always allow covers",
             "Get this with the credential “ghcr”: r:acme.http at https://registry.example",
         ),
-        ("Always allow counts for", CREW),
+        ("Always allow counts for", CREW_TOO),
     ];
     assert_eq!(facts(&shown), expected);
     // Asked, it goes nowhere, and allowed not before it is done.
@@ -860,7 +859,7 @@ async fn a_move_is_allowed_where_both_its_places_are() {
             "Always allow covers",
             "Write anything in data/b/ and its subfolders",
         ),
-        ("Always allow counts for", CREW),
+        ("Always allow counts for", CREW_TOO),
     ];
     assert_eq!(facts(&shown), expected);
     answer(home.says(&me, card, "allow_always").await);

@@ -30,6 +30,13 @@ fn seed_folder() -> PathBuf {
     compendium::testkit::seed_folder()
 }
 
+/// What this checkout ships of Aqua.
+pub(super) fn shipped() -> Shipped {
+    let root = seed_folder();
+    let entries = compendium::Shipped::all(&root).unwrap();
+    Shipped::read(&root, &entries).unwrap()
+}
+
 /// A seed folder of a test's own.
 pub(super) struct Release(PathBuf);
 
@@ -56,7 +63,7 @@ impl Release {
     }
 
     fn read(&self) -> Result<Shipped, Refusal> {
-        Shipped::read(&self.0)
+        Shipped::read(&self.0, &[])
     }
 }
 
@@ -101,7 +108,7 @@ fn as_shipped(revision: u64, text: &str) -> Stands {
 
 #[test]
 fn the_release_s_soul_and_rules_are_read() {
-    let shipped = Shipped::read(&seed_folder()).unwrap();
+    let shipped = shipped();
     // What the soul says, and none of the settings that stand before it.
     assert!(
         shipped
@@ -169,6 +176,21 @@ fn nothing_outside_of_the_release_is_read() {
     }
 }
 
+/// The set is the one of the scroll the home loaded, whatever else lies in the
+/// release's folder. A release without that scroll has none.
+#[test]
+fn the_faces_are_those_of_the_scroll_that_was_loaded() {
+    let root = seed_folder();
+    let mut entries = compendium::Shipped::all(&root).unwrap();
+    let has = |entries: &[compendium::Shipped]| {
+        let shipped = Shipped::read(&root, entries).unwrap();
+        shipped.faces().has_part("hat", "rune-halo")
+    };
+    assert!(has(&entries));
+    entries.retain(|it| it.entry().name() != "cyfr");
+    assert!(!has(&entries));
+}
+
 /// A face is chosen of what the release ships, and judged by the home as it
 /// is written: a name or a colour that is none of the set's is refused, and
 /// so is a slot that is filled twice. It is the member's whole face from
@@ -178,7 +200,7 @@ fn nothing_outside_of_the_release_is_read() {
 #[tokio::test]
 async fn a_face_is_chosen_of_what_the_release_ships_and_judged_as_it_is_written() {
     use aqua::ops::{CrewHandlers, CrewInspect, CrewList, CrewSet};
-    let shipped = Shipped::read(&seed_folder()).unwrap();
+    let shipped = shipped();
     let faces = shipped.faces();
     assert!(faces.has_palette("chestnut") && faces.has_part("hat", "rune-halo"));
     assert!(faces.has_glow("sky") && faces.has_swatch("wine"));
@@ -313,7 +335,7 @@ async fn a_face_is_chosen_of_what_the_release_ships_and_judged_as_it_is_written(
 
 #[tokio::test]
 async fn a_new_athanor_is_given_what_the_release_ships_of_aqua() {
-    let shipped = Shipped::read(&seed_folder()).unwrap();
+    let shipped = shipped();
     let open = |parts| AllowGate::default().sanctum(parts);
     let given = Some(shipped.clone());
     let home = home_seeded(Scripted::default(), Parts::default(), open, given);

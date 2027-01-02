@@ -37,6 +37,7 @@ use crate::db::{Db, Site};
 use crate::disk;
 use crate::engine::{Engine, read_lease};
 use crate::guard::Names;
+use crate::log::Log;
 use crate::objects::{Object, Objects};
 use crate::open::Terms;
 use crate::replica::bucket::{
@@ -231,14 +232,14 @@ impl Copier {
             || "no copy has succeeded".to_owned(),
             |at| format!("last successful copy at Unix millisecond {}", at.0),
         );
-        eprintln!(
+        Log::stderr().says(format!(
             "arca: replication copy failed for home {}. The claim is {} bytes. A claim over {} bytes \
              needs a successful copy before the home can serve. {}.",
             self.shared.record().home.as_str(),
             status.claim_bytes,
             status.serving_limit_bytes,
             last,
-        );
+        ));
     }
 
     pub(crate) fn run(&self) {

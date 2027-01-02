@@ -14,6 +14,7 @@ use prima::identity::directory::Name;
 use prima::words::{self, MOST_QUOTED_CHARS, between_marks, time, titled};
 use prima::{PersonId, SharedThreadId};
 
+use crate::people::AT_ONCE;
 use crate::rows::{EntryRow, Kept, ThreadKind, ThreadState};
 use crate::shares::shareable;
 use crate::tables::Rows;
@@ -168,7 +169,7 @@ impl Everybody {
         let (mut named, mut holding) = (BTreeMap::new(), BTreeMap::<_, Vec<_>>::new());
         let mut after = None;
         loop {
-            let page = rows.named_after(after)?;
+            let page = rows.named_after(after, AT_ONCE)?;
             let Some(last) = page.last() else {
                 return Ok(Self { named, holding });
             };

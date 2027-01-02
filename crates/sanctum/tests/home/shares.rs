@@ -527,8 +527,9 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
         assert_eq!(says("Shared until now with"), Some(before));
         let limits = "No limit";
         assert_eq!(says("Uses a day").as_deref(), Some(limits));
-        let joins = (now == group).then(|| "Can use it too, and see the same about it".to_owned());
-        assert_eq!(says("People who join later"), joins);
+        // A group takes more people in, and so does the home.
+        let joins = "Can use it too, and see the same about it";
+        assert_eq!(says("People who join later").as_deref(), Some(joins));
         // A title is what somebody wrote, and nothing else here is.
         for fact in &shown.facts {
             assert_eq!(fact.untrusted, fact.value == group, "{}", fact.label);

@@ -14,6 +14,7 @@
 compile_error!("prima's `testkit` feature is for tests: a release build must not enable it");
 
 pub mod actor;
+pub mod answer;
 pub mod b64;
 pub mod canvas;
 pub mod chat;
@@ -22,8 +23,8 @@ pub mod dest;
 pub mod device;
 pub mod digest;
 pub mod entry;
+pub mod file;
 pub mod flow;
-pub mod form;
 pub mod id;
 pub mod identity;
 pub mod ingress;
@@ -37,6 +38,8 @@ pub mod mask;
 pub mod model;
 pub mod net;
 pub mod op;
+pub mod picture;
+pub mod piece;
 pub mod placement;
 pub mod refusal;
 pub mod seal;
@@ -58,5 +61,5 @@ pub use id::{
 };
 pub use ingress::{AcceptedIngress, AdmissionEntry, Ingress, OriginRule, Peer};
 pub use op::{Catalog, OpDecl, OpName, Operation, Plane, Stream, StreamDecl, StreamName};
-pub use refusal::{Class, GateRejection, GuestCase, Reason, Refusal, Stage};
+pub use refusal::{Class, FAULT, GateRejection, GuestCase, Reason, Refusal, Stage};
 pub use secret::Secret;

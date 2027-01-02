@@ -37,8 +37,8 @@ Arca encapsulates SQLite and object storage behind domain-safe types:
 | Layer | Layer 1 |
 | Language | Rust |
 | Linked into | `cyfrd` |
-| Allowed dependencies | `prima`, `rusqlite` (bundled SQLite with `hooks`, `backup`, and `blob` features), `rustix`, `serde_json` (outbox payloads), `tokio` (sync primitives only) |
-| Forbidden dependencies | Any other workspace crate, `serde_json` outside outbox payloads, any HTTP server |
+| Allowed dependencies | `prima`, `rusqlite` (bundled SQLite with the `cache`, `functions`, and `hooks` features), `rustix`, `serde`, `serde_json` (outbox payloads, and the columns that hold JSON), `tokio` (sync primitives only) |
+| Forbidden dependencies | Any other workspace crate, any HTTP server |
 | Unsafe code | `#![forbid(unsafe_code)]` |
 | Exclusive dependencies | `rusqlite` may appear in no other crate's manifest, and `object_store` in none (workspace check) |
 
@@ -242,7 +242,7 @@ Valid table scopes are `Athanor`, `Shared`, `Either`, `Home`, and `Security`; en
 
 ### 3.3 Tables
 
-Arca owns eight `STRICT` SQLite tables, none of which are readable by domain statements:
+Arca owns these `STRICT` SQLite tables, none of which are readable by domain statements:
 
 | Table | Contents |
 |---|---|
@@ -251,7 +251,6 @@ Arca owns eight `STRICT` SQLite tables, none of which are readable by domain sta
 | `outbox_again` | `(consumer, seq)`: records that a consumer is owed though its cursor is past them, since whoever looks after the home had them tried again |
 | `outbox_log` | What became of each record that a consumer gave up on: `consumer`, `seq`, `kind`, `scope_id`, `what` (`parked`, `retried`, `passed`, `dismissed`), `reason`, `at`. Nothing the record carries. Kept 30 days, and for as long as the record is parked |
 | `blobs` | One row per **holder** of stored bytes: `(scope_id, digest, held_by)` primary key, `charged_to` (an athanor), `size`, `pieces` (the SHA-256 of each 128 KiB piece, in order), `state` (`staged`, `live`, `dropping`), `staged_by` (activation), `at`; underlying bytes are one object per `(scope_id, digest)` |
-| `storage_reserve` | One row per filesystem root written by the home: `root`, `mark_bytes`, `reserve_bytes`, `held_bytes` (bytes promised to staged blobs) |
 | `server_meta` | Home-level metadata: `home_id`, `created_at`, `authority_rev`, `restore_marker`, `last_restore_id`, `last_close` |
 | `migrations` | `(domain, number)` primary key, `digest`, `release`, `at` |
 
@@ -297,7 +296,7 @@ Lease acquisition, renewal, clean release, and terminal loss follow a one-way fa
 One dedicated OS thread owns the sole SQLite write connection and executes closures queued by callers:
 
 1. **The lease comes first.** Its renewal waits in a slot of its own, which the writer takes before anything else. What the shipping thread asks of a home kept in object storage (§4.10) has the next slot, before every lane. Each asks for one thing at a time, so at most one waits in each, and no number of queued changes delays them.
-2. **Strict lane priority.** Queues drain strictly in order: `Control`, then `Normal`, then `Audit`. `Audit` has a bounded queue; when full, the record is refused and its owner decides what becomes of it. Sanctum refuses the operation, or counts what it was a record of. It records what takes authority away in `Control`, with the change itself, so a full `Audit` lane holds none of that up ([sanctum.md](sanctum.md) §4.1).
+2. **Strict lane priority.** Queues drain strictly in order: `Control`, then `Normal` with `Room` among it, then `Audit`. `Audit` has a bounded queue; when full, the record is refused and its owner decides what becomes of it. Sanctum refuses the operation, or counts what it was a record of. It records what takes authority away in `Control`, with the change itself, so a full `Audit` lane holds none of that up ([sanctum.md](sanctum.md) §4.1).
 3. **Synchronous closures.** Every write closure is `FnOnce` and synchronous. Because it cannot `.await`, it cannot be canceled mid-transaction, hold a lock across an async point, or perform network I/O.
 4. **Bounded deadlines.** A transaction has two times. Each statement has 250 ms from when it begins, or the higher budget a call declared (2 s at most): SQLite's progress handler stops one that still runs then, and looks once in 1,000 steps of a statement, counted over all its runs. The transaction has 2 s from when it begins, whatever was declared: no statement's time goes past that, one that is not at its end by then begins no further statement, and the writer checks the total elapsed time, the closure's own Rust execution included, before committing. A transaction that was stopped either way is rolled back, its post-commit signals are suppressed, and it returns `Timeout` regardless of whether the closure returned `Ok` or `Err`. One that comes to its end within the 2 s is committed as one of a few milliseconds is, though its many short statements took longer than a quarter second together: a home does for the first time what it does faster ever after, a slow one is slow at every statement, and undoing finished work gives the writer back none of the time it took. What it read is still so as it commits, late or not: whether the home is this opening's is asked there, by the lease the transaction began under and by the claim (§4.1). The home's log says each transaction that took longer than a statement has, its commit or its undoing included, once and after that: what it was, how long it took of that time, the last statement of its own that it began, and what came of it (`arca: a write (Write, Normal) took 312 ms of 250 ms, at aqua_ADD_TURN: written`), with nothing of a row in it; also of one that lost the home meanwhile, and of one that panicked. A thread of the log's own writes the line, so a log that nobody reads, or that cannot be written, changes no answer and holds up nobody: 64 lines wait at most, and one that finds no room is lost. A lease renewal therefore waits for at most the closure that is running, 2 s as for the longest budget there is (and for the shipping thread's while it waits for the storage), and for that one's commit: safely inside the 5 s renewal period of a 15 s lease that its holder takes for lost 1 s before it ends, unless the disk holds the commit. A commit is the disk's and has no time of Arca's: a home whose commit outlasts its lease gives itself up (§4.1).
 5. **Drop-safe callers.** Awaiting a write only awaits its result; dropping the caller's future never cancels the queued closure.
@@ -359,9 +358,9 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 | Crash behavior | Never lost | Always lost, safely: the reader queries current rows when it reconnects |
 | Consumer requirement | Named consumer with its own durable cursor | None |
 
-**Closed build-time registry.** A record kind with no registered consumer fails to build, and a consumer subscribing to an unemitted kind fails to build. `cyfrd` validates both sides from each domain's `ConsumerSpec`.
+**A closed registry.** Each record kind is heard by exactly the consumers that are to hear it, and each consumer hears only kinds that somebody emits. A test of `cyfrd` holds every domain's `DomainSpec` to one list, both ways (`crates/cyfrd/tests/unit/opening.rs`).
 
-**Durable outbox records.** The table below is the complete catalog of all 19 durable outbox record kinds. Each domain spec describes its internal handler; this table pins who must react:
+**Durable outbox records.** The table below is the complete catalog of the durable outbox record kinds. Each domain spec describes its internal handler; this table pins who must react:
 
 | Kind | Committed when | Consumers and required actions |
 |---|---|---|
@@ -386,11 +385,9 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 | `aqua.turn.ended` | A turn reaches a terminal state | `sanctum.run` withdraws its open cards · `aqua.next` begins the turn its thread holds next · `aqua.memory` captures it · `aqua.memory.publish` publishes it |
 | `sanctum.authority.reduced` | A commit removes or narrows authority | `sanctum.witness` tells the home's witness how far the home has come, and passes the record once the witness has it (§4.9) |
 
-**Build-time outbox completeness.** `cyfrd` enforces the complete closed outbox graph at build time against every domain's `ConsumerSpec`: every emitted record kind must have its registered consumers, and every consumer subscription must match an emitted kind. Any unconsumed record or unemitted subscription fails the build.
+**In-memory signals.** Streams, UI pages, and chat bridges watch head counters. Every outbox record kind listed above has one of its name. Each other is a `Head` that its owner declares, such as `sanctum.card.raised`, `opus.run.events`, `canvas.changed`, or `aqua.tile.changed`. `Head::within(scope)` is the same signal for one scope alone: it is raised by itself, beside the other or in its place, and wakes nobody who watches another scope. `Store::watch` watches any number of heads, of a scope or of none, by one counter. Taking a head up, letting it go, and raising it are done under one lock, so a watch misses nothing that rises after it began, and a head is held for as long as somebody watches it and no longer.
 
-**In-memory signals.** Streams, UI pages, and chat bridges watch 14 dedicated head counters—`sanctum.athanor.changed`, `sanctum.session.changed`, `sanctum.shared_thread.changed`, `sanctum.share.changed`, `sanctum.vault.changed`, `sanctum.card.raised`, `compendium.entry.published`, `opus.run.started`, `opus.run.events`, `opus.offer.changed`, `opus.schedule.changed`, `canvas.changed`, `aqua.card.changed`, and `aqua.thread.listed`—plus the head counter for every outbox record kind listed above. `Head::within(scope)` is the same signal for one scope alone: it is raised by itself, beside the other or in its place, and wakes nobody who watches another scope. `Store::watch` watches any number of heads, of a scope or of none, by one counter. Taking a head up, letting it go, and raising it are done under one lock, so a watch misses nothing that rises after it began, and a head is held for as long as somebody watches it and no longer.
-
-**Synchronous same-transaction effects.** Effects that must occur atomically with their cause execute directly in the same transaction via a call to the lower-layer owner rather than through the outbox or signals: removing an entry ends its shares, and ending a turn stops its runs.
+**Synchronous same-transaction effects.** Effects that must occur atomically with their cause execute directly in the same transaction via a call to the lower-layer owner rather than through the outbox or signals: ending a turn stops its runs.
 
 **Emissary offsets.** Emissary owns rows (chat-platform offsets keyed by a channel standing, holding no content) and consumes no outbox records; it deletes stale offset rows whenever it observes that their standing is gone.
 
@@ -421,7 +418,7 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 - **Independent billing per holder.** Two participants offering identical files in a shared thread create two holder rows—`(thread, digest, offer A)` charged to the first member and `(thread, digest, offer B)` charged to the second. Settling offer A releases only A's row and charge while leaving B's offer intact; the underlying object is deleted only when the final holder row is released.
 - **Transactional lifecycle.** `publish_blob` transitions a holder row to `live` inside the transaction storing the domain reference, and `release_blob` drops it inside the transaction removing that reference.
 - **Schema-driven garbage collection.** The collector deletes objects with no remaining `blobs` rows and rows whose declaring domain column no longer references them, deriving holder columns strictly from `domain!` declarations.
-- **Up-front space reservation.** `stage` reserves bytes in `storage_reserve.held_bytes` first so two concurrent large uploads cannot both pass space checks for space that fits only one.
+- **Up-front space reservation.** `charge` holds the bytes back from what the disk has free before any is written, and gives them back once they are written or let go of. So two uploads at once never both pass for space that fits only one. Only the process that holds the home writes there, so this is known in memory alone.
 - **Object storage.** Blobs are read from local disk alone. For a home that is kept in object storage as well, `stage` also stores the bytes there before it answers (§4.10).
 - **Scope vs. payer.** The scope governs who can read the bytes; the payer (`charged_to`) is the owning athanor for personal scopes, or the contributing member's athanor for shared threads. An offered file snapshot lives in the shared thread's scope and charges the sender; the accepted copy lives in the recipient's athanor and charges the recipient.
 - **Quota accounting.** The writer reads the payer's ceiling from Sanctum's quota policy in the transaction that charges the bytes. The displayed total and the quota each sum declared row bytes, live blob charges, and held stagings. An abandoned staging stops counting in both as soon as its last holder drops it. The writer also counts outstanding blob reservations when admitting growth. Callers that temporarily hold two copies reserve both upfront and receive a single `Charge` token so the second write can spend what it reserved. An absent ceiling means unlimited. A zero ceiling refuses new blob reservations and ordinary charged row writes.
@@ -441,12 +438,12 @@ Arca maintains a preallocated reserve file on each filesystem root so authority 
 | State | Entry condition | Gate admits |
 |---|---|---|
 | `Ok` | Every root has at least `mark_bytes` free and the reserve file is intact | All operations |
-| `Depleted` | Any root drops below `mark_bytes`, a statfs reading fails, or the reserve file is missing | Reads and operations that only reduce authority |
+| `Depleted` | Any root drops below `mark_bytes`, a statfs reading fails, or the reserve file is missing | Reads, operations that only reduce authority, and those that give room back (`gives_room`) while more than `Marks::kept` is free |
 
 - **Trip before release.** The depletion latch flips to `Depleted` before the reserve file is deleted so the reclaimed disk space is available strictly for revocation commits and their WAL growth.
 - **Hysteresis against flapping.** Returning to `Ok` requires `mark_bytes` **plus** the reserve size so reclaimed space never falsely looks like healthy headroom.
-- **In-memory latch.** The latch is computed at startup and refreshed every 5 s in memory. `storage_reserve` stores thresholds and staged byte promises, never the latch itself, because the exact moment the latch flips is when database writes may begin failing.
-- **Exempt operations.** Lease renewals and whatever is written in the `Control` lane (revocations, shutdown writes, and declared restore transitions, which only reduce authority, and what an operator does about a parked record, §4.4) bypass the depletion latch. `Normal` and `Audit` do not. Each transaction asks as it begins and again before it commits, so what waited while the disk filled up is not written.
+- **In-memory latch.** The latch is computed at startup and refreshed every 5 s in memory. No row says it: the exact moment the latch flips is when database writes may begin failing.
+- **Exempt operations.** Lease renewals and whatever is written in the `Control` lane (revocations, shutdown writes, and declared restore transitions, which only reduce authority, what an operator does about a parked record, §4.4, and how far a bot's queue was read, without which a no from a chat would come again) bypass the depletion latch. `Normal` and `Audit` do not. What is written in the `Room` lane deletes what its person keeps and takes no authority away. It waits among what is `Normal`, and is done while the latch is turned as long as more is free than half of the reserve (`Marks::kept`, 32 MiB) and the most one write takes after a look at the disk (`Marks::write`, 16 MiB). It looks as it begins, every hundred steps of a statement, and before it commits; what would go past that is stopped and undone. So what is kept for taking authority away is never touched: what is deleted is written to the journal first, and a file may give its bytes back only when it is collected. Each transaction asks as it begins and again before it commits, so what waited while the disk filled up is not written.
 - **Card settlement rules.** `system.settle` is judged by verdict and card: *deny* and *cancel* are always admitted, *allow* is rejected while depleted, and a confirmation signature is admitted only if the underlying operation itself has `reduces_authority: true`.
 - **No false revocations.** If a revocation still fails to commit despite the reserve, CYFR returns an error; it never reports a right as revoked unless the revocation committed durably.
 
