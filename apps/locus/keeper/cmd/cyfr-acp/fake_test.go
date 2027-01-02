@@ -90,7 +90,9 @@ import (
 //	          `$HOME/fake-question.json` as it is read, before any later
 //	          line is. `form` asks by a form instead (fakeForm), `urlform`
 //	          by a form of ACP's address mode, `deepform` by a form with a
-//	          field no schema type of ACP's has; `withdraw` withdraws the
+//	          field no schema type of ACP's has, `bareform` by one with no
+//	          schema, `longform` by one of a message past the wire's bound;
+//	          `withdraw` withdraws the
 //	          question by ACP's `$/cancel_request`, and `giveup` ends the
 //	          turn while it waits; `many` offers seventeen options; `by id`
 //	          names the call by its id alone; `twenty` asks twenty at once;
@@ -499,6 +501,11 @@ func fakeACP() int {
 				// advertise forms: it asks in its words instead.
 				reply("Which database? Say it in your reply.")
 				return
+			case strings.Contains(words, "bareform"):
+				method, params = "elicitation/create", map[string]any{"sessionId": state.session, "mode": "form", "message": "Which database?"}
+			case strings.Contains(words, "longform"):
+				method, params = "elicitation/create", map[string]any{"sessionId": state.session, "mode": "form", "message": strings.Repeat("words ", 2000),
+					"requestedSchema": json.RawMessage(fakeForm)}
 			case strings.Contains(words, "form"):
 				method, params = "elicitation/create", map[string]any{"sessionId": state.session, "mode": "form", "message": "Which database?",
 					"toolCallId": "call_write", "requestedSchema": json.RawMessage(fakeForm)}

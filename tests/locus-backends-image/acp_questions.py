@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""What the ACP drivers' image proofs share: the program's own questions in a turn, carried to the person and back.
+"""What the ACP drivers' image proofs share: the program's own questions in a turn, carried to the holder and back.
 
 brain_antigravity.py and brain_opencode.py each call it with their own program's fixtures.
 """
@@ -11,16 +11,16 @@ import json
 from harness import eventually, expect
 
 
-def questions(d, gen, work, run, ended, permission, form, filled, mine):
+def questions(d, gen, work, run, ended, permission, form):
     """The program's own questions in a turn of `d`, a session at `gen`: a
-    permission and a form, each carried in the program's words and options
-    and answered by the person alone; a form declined; a question the
-    program withdraws; and one a Stop cancels. Each answer the program read
+    permission, carried in the program's words and options and answered by
+    the holder alone; a form, carried by its words and declined, the turn going
+    on; a question the program withdraws; and one a Stop cancels. Each answer the program read
     is the last line of its `~/answers.jsonl`, which `run(key, script)`
     prints as a probe in the program's kept home; `ended()` says the
     program has ended. `work` is the work the session is bound to; the
-    fixtures are the program's own: `permission` and `form` the questions it
-    asks, `filled` a form that fits and `mine` a value of it."""
+    fixtures are the program's own: `permission` the question it asks
+    and `form` the words above its form."""
     def last_answer():
         return json.loads(run("answers", 'tail -n 1 "$HOME/answers.jsonl"'))
 
@@ -50,20 +50,12 @@ def questions(d, gen, work, run, ended, permission, form, filled, mine):
     expect(reply(q, "stp_r_again", outcome="chosen", choice=deny)["t"] == "refused", "a second reply is refused")
 
     q = asked("stp_q_form", "form")
-    expect(q == {"t": "question", "gen": gen, "work": work, "question": q["question"], **form},
-           "a form goes out in the program's words, a field per property in its order, with its decline", q)
-    expect(reply(q, "stp_r_form", outcome="submitted", form=filled) == {"t": "accepted", "id": "stp_r_form"},
-           "a form that fits is accepted")
+    expect(q == {"t": "question", "gen": gen, "work": work, "question": q["question"], "kind": "form", "text": form, "decline": True},
+           "a form goes out in the program's words, with its decline and nothing of what it asks for", q)
+    expect(reply(q, "stp_r_form", outcome="declined") == {"t": "accepted", "id": "stp_r_form"}, "a decline is accepted")
     said = [e["text"] for e in d.until("idle") if e["t"] == "said"]
-    expect(last_answer() == {"result": {"action": "accept", "content": filled}} and said == [f"The person accept: {json.dumps(filled, separators=(',', ':'))}"],
-           "the program has the form as filled, and its turn goes on", (last_answer(), said))
-    expect(not [line for line in d.lines if mine in line and json.loads(line)["t"] not in ("text", "said")],
-           "no line of the driver's carries a value of the form, but the program's own words")
-
-    q = asked("stp_q_decline", "form")
-    expect(reply(q, "stp_r_decline", outcome="declined") == {"t": "accepted", "id": "stp_r_decline"}, "a decline is accepted")
-    d.until("idle")
-    expect(last_answer() == {"result": {"action": "decline"}}, "the program has the person's decline", last_answer())
+    expect(last_answer() == {"result": {"action": "decline"}} and said == ["The person decline: null"],
+           "the program is told no its own way, and its turn goes on", (last_answer(), said))
 
     d.send({"t": "post", "id": "stp_q_withdraw", "work": work, "content": [{"type": "text", "text": "withdraw"}]})
     got = d.until("idle")

@@ -31,7 +31,7 @@ exactly its members.
   ask, whose answer reaches Claude Code through `cyfr-stub`.
 - What Claude Code asks the person is carried to them as a question and
   waits: a tool of its own, allowed once and run, or rejected and Claude going
-  on; its questions as one form, answered; a server's form, declined; one
+  on; its questions as one form and a server's form, each declined; one
   Claude Code stops waiting on, unasked; and one the session is closed on,
   answered by nobody, with no process left.
 - A resume holds the session under its own instructions, and `held` names the
@@ -371,12 +371,12 @@ def main():
         expect(said == ["Bash said: CYFR does not grant permission in a turn."] and folder(c, "test -e rejected.txt || echo none") == "none",
                "rejected, it does not run and Claude goes on", said)
         question = asked("stp_questions", "questions")
-        expect(question["kind"] == "form" and [f["type"] for f in question["form"]["fields"]] == ["enum", "enums"],
-               "its own questions are one form", question)
-        said = replied(question, "questions", outcome="submitted", form={"q1": "Teal", "q2": ["S", "L"]})
-        expect(said == ['The questions: answered {"Which colour?":"Teal","Which sizes?":"S, L"}'], "answered by the person's words", said)
+        expect(question == {"t": "question", "gen": 4, "work": WORK, "question": question["question"], "kind": "form", "decline": True},
+               "its own questions are one form, which says nothing of what it asks for", question)
+        said = replied(question, "questions", outcome="declined")
+        expect(said == ["The questions: CYFR does not grant permission in a turn."], "declined, Claude goes on", said)
         question = asked("stp_form", "form")
-        expect(question["kind"] == "form" and question["decline"] is True, "a server's form can be declined", question)
+        expect(question["kind"] == "form" and question["text"] == "Tell me about you" and question["decline"] is True, "a server's form can be declined", question)
         said = replied(question, "form", outcome="declined")
         expect(said == ['The form: {"action":"decline"}'], "declined, the server is told so", said)
         d.post("stp_settle", "settle")
@@ -384,12 +384,12 @@ def main():
         question = [e for e in settled if e["t"] == "question"]
         expect(len(question) == 1 and {"t": "unasked", "gen": 4, "work": WORK, "question": question[0]["question"]} in settled,
                "one Claude Code stops waiting on is unasked", settled)
-        expect(folder(c, "cat answered") == "allow\nallow\ndeny\nallow\ndecline", "each answered once, by the person alone")
+        expect(folder(c, "cat answered") == "allow\nallow\ndeny\ndeny\ndecline", "each answered once, by the person alone")
         asked("stp_closed", "run closed.txt")
         seen += d.lines
         d.close()
         eventually(lambda: not programs(stack), "a session closed on a question to end, all it started with it")
-        expect(folder(c, "cat answered; test -e closed.txt || echo none") == "allow\nallow\ndeny\nallow\ndecline\nnone",
+        expect(folder(c, "cat answered; test -e closed.txt || echo none") == "allow\nallow\ndeny\ndeny\ndecline\nnone",
                "and the question is answered by nobody")
 
         # ————— the person's packs, loaded by the program as its own —————

@@ -43,11 +43,10 @@ use crate::locus::backends::Code;
 
 pub use brain::{
     Brain, BrainAccount, BrainAnswer, BrainAsks, BrainBegan, BrainBlock, BrainCall, BrainChoice,
-    BrainCounts, BrainFailure, BrainField, BrainFormat, BrainLeft, BrainModel, BrainModels,
-    BrainNo, BrainOption, BrainOver, BrainPost, BrainPosted, BrainProgram, BrainQuestion,
-    BrainRefused, BrainReplied, BrainReply, BrainRun, BrainSaid, BrainSession, BrainStart,
-    BrainStatus, BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated, BrainUse,
-    PROGRAM_PERMISSION_DENIED,
+    BrainCounts, BrainFailure, BrainLeft, BrainModel, BrainModels, BrainNo, BrainOption, BrainOver,
+    BrainPost, BrainPosted, BrainProgram, BrainQuestion, BrainRefused, BrainReplied, BrainReply,
+    BrainRun, BrainSaid, BrainSession, BrainStart, BrainStatus, BrainStop, BrainTool,
+    BrainToolKind, BrainUpdated, BrainUse, PROGRAM_PERMISSION_DENIED,
 };
 pub(crate) use held::Held;
 pub use sessions::{PROGRAMS_CHANGED, SESSION_ENDED, SESSION_ENDS};

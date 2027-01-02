@@ -46,7 +46,7 @@ func (d *holding) Command(t string, members map[string]json.RawMessage) error {
 	switch t {
 	case "models":
 		return d.c.Emit(NewEvent("models").Set("id", Str(members, "id")).Set("models", []Model{}).Set("access", []Choice{}))
-	case "forget":
+	case "answer":
 		<-d.busy
 		return d.c.Refuse(Str(members, "id"), "no")
 	}
@@ -155,7 +155,7 @@ func TestARequestGoesByTheWireBesideWhateverTheDriverIsAt(t *testing.T) {
 	k.tells(`{"t":"models","id":"m","keys":["anthropic"]}`)
 	key := (<-k.keys)[0]
 	k.hears("models")
-	k.tells(`{"t":"forget","id":"f","session":"s"}`)
+	k.tells(`{"t":"answer","id":"f","ask":"a","content":"","is_error":false}`)
 	body := strings.Repeat("é", MaxDataBytes)
 	done := post(key.At()+"/v1/messages?beta=true", body)
 	asked := k.hears("request")

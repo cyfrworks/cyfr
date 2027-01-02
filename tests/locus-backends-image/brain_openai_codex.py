@@ -383,8 +383,8 @@ def main():
         expect(turn[0] == {"t": "accepted", "id": "rpl_1"} and said == [{"decision": "accept"}],
                "the choice reaches Codex as its answer", turn)
         asked = question("stp_post_8", "form")
-        expect(asked["kind"] == "form" and asked["decline"] is True and [f["name"] for f in asked["form"]["fields"]] == ["colour", "name"],
-               "a server's form is the person's form", asked)
+        expect(asked["kind"] == "form" and asked["decline"] is True and asked["text"] == "Which colour shall the label be?" and "form" not in asked,
+               "a server's form goes out by its words alone", asked)
         d.send({"t": "reply", "id": "rpl_2", "question": asked["question"], "outcome": "declined"})
         turn = d.until("idle")
         said = [json.loads(e["text"][len("answered "):]) for e in turn if e["t"] == "said" and e["text"].startswith("answered ")]

@@ -22,7 +22,7 @@ import (
 // `session/prompt`, `session/close` and `session/delete`, each optional one
 // only where the program advertises it, and the `session/cancel`
 // notification. What the program asks the person (asksPerson) it carries to
-// the person and back (question.go), and it answers any other request of the
+// the holder and back (question.go), and it answers any other request of the
 // program's with method-not-found (-32601). It reads `session/update` notifications, and
 // drops each kind it does not use.
 
@@ -56,7 +56,7 @@ func refuseLine(id json.RawMessage, method string) []byte {
 
 // asksPerson says a request of the program's is a question to the person: a
 // permission or a form (ACP's `session/request_permission` and
-// `elicitation/create`), carried to the person in a turn (question.go).
+// `elicitation/create`), carried to the holder in a turn (question.go).
 func asksPerson(method string) bool {
 	return method == "session/request_permission" || method == "elicitation/create"
 }
@@ -71,8 +71,8 @@ func cancelledLine(m rpc) []byte {
 }
 
 // initializeParams advertise no file system and no terminal, since the
-// program uses its own tools in its own folder, and forms, the elicitation
-// mode the person answers in the thread; never one that opens an address.
+// program uses its own tools in its own folder, and forms, the one elicitation
+// mode the driver carries; never one that opens an address.
 func initializeParams() map[string]any {
 	return map[string]any{
 		"protocolVersion": protocolVersion,

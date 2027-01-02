@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::command::{Command, Forget, Query};
 use super::event::{Ending, Event, Hello, Idle, Native, Phase, Refusal, Refused, Started, Stop};
-use super::question::{Question, Unfit};
+use super::question::Question;
 use super::value::Id;
 use super::{Unread, VERSION};
 
@@ -86,7 +86,7 @@ pub(crate) enum NotWritten {
     /// The program was given this post, or may have been.
     Twice,
     /// The question does not take this answer.
-    Unfit(Unfit),
+    Unfit,
     /// A `Session` writes no command of an `Exchange`'s, and an `Exchange`
     /// none of a `Session`'s.
     Elsewhere,
@@ -408,7 +408,9 @@ impl Session {
             Command::Reply(reply) => {
                 let question = self.questions.get(&reply.question);
                 let question = question.ok_or(NotWritten::NotThisWork)?;
-                question.takes(&reply.outcome).map_err(NotWritten::Unfit)?;
+                if !question.takes(&reply.outcome) {
+                    return Err(NotWritten::Unfit);
+                }
                 Ok(Out::Reply {
                     id: reply.id.clone(),
                     question: question.id.clone(),
@@ -816,7 +818,6 @@ fn answers(event: &Event, command: &Command) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use prima::json::Members;
     use serde_json::{Value, json};
 
     use super::super::command::{Answer, Block, Config, Post, Reply, Start, Work};
@@ -1044,7 +1045,7 @@ mod tests {
         };
         let asks = |at: usize| json!({"t": "ask", "ask": format!("k{at}"), "name": "files", "arguments": {}});
         let questions = |at: usize| {
-            let mut form = form();
+            let mut form = form(true);
             form["question"] = format!("q{at}").into();
             form
         };
@@ -1183,57 +1184,50 @@ mod tests {
         }
     }
 
-    fn form() -> Value {
-        json!({"t": "question", "question": "q", "kind": "form", "decline": false, "form": {
-            "fields": [
-                {"name": "n", "title": "How many?", "type": "integer", "required": true,
-                 "minimum": 1, "maximum": 3},
-                {"name": "color", "title": "Which?", "type": "enum",
-                 "options": [{"value": "red", "label": "Red"}]},
-            ],
-        }})
+    fn form(declines: bool) -> Value {
+        json!({"t": "question", "question": "q", "kind": "form", "decline": declines})
     }
 
-    fn values(line: Value) -> Outcome {
-        let read = prima::json::read(line.to_string().as_bytes()).unwrap();
-        Outcome::Submitted(read.as_object().unwrap().clone())
+    fn permission() -> Value {
+        json!({"t": "question", "question": "q", "kind": "permission", "text": "Run it?",
+            "decline": false, "options": [{"id": "no", "label": "No", "is": "reject_once"}]})
     }
 
     #[test]
     fn a_question_is_replied_to_once_with_an_answer_it_takes() {
-        let mut held = Held::at_work();
-        held.posts("p");
-        held.native(form());
-        for (outcome, unfit) in [
-            (Outcome::Declined, Unfit::NotOffered),
-            (Outcome::Chosen(id("red")), Unfit::NotOffered),
-            (values(json!({"n": 4})), Unfit::Field(id("n"))),
-            (
-                values(json!({"n": 1, "color": "blue"})),
-                Unfit::Field(id("color")),
-            ),
-            (values(json!({"color": "red"})), Unfit::Field(id("n"))),
-            (values(json!({"n": 1, "size": "s"})), Unfit::NotOffered),
-        ] {
-            assert_eq!(held.refuses(&reply("q", outcome)), NotWritten::Unfit(unfit));
-        }
-        let fits = reply("q", values(json!({"n": 3, "color": "red"})));
-        held.writes(&fits);
-        assert_eq!(held.session.left().reply, Some(id("q")));
-        held.says(json!({"t": "accepted", "id": "r"}));
-        assert_eq!(held.refuses(&fits), NotWritten::NotThisWork);
-        // One the program no longer waits on takes none, and neither does
-        // one whose turn is over.
-        for ends in [
-            json!({"t": "unasked", "question": "q"}),
-            json!({"t": "idle", "answered": [], "stop": "cancelled"}),
+        let chosen = |option: &str| reply("q", Outcome::Chosen(id(option)));
+        let declined = || reply("q", Outcome::Declined);
+        for (question, unfit, fits) in [
+            (permission(), vec![declined(), chosen("yes")], chosen("no")),
+            (form(true), vec![chosen("no")], declined()),
         ] {
             let mut held = Held::at_work();
-            held.native(form());
-            assert_eq!(held.session.left().questions, ids(&["q"]));
-            held.native(ends);
+            held.posts("p");
+            held.native(question.clone());
+            for reply in unfit {
+                assert_eq!(held.refuses(&reply), NotWritten::Unfit, "{question}");
+            }
+            held.writes(&fits);
+            assert_eq!(held.session.left().reply, Some(id("q")));
+            held.says(json!({"t": "accepted", "id": "r"}));
             assert_eq!(held.refuses(&fits), NotWritten::NotThisWork);
+            // One the program no longer waits on takes none, and neither does
+            // one whose turn is over.
+            for ends in [
+                json!({"t": "unasked", "question": "q"}),
+                json!({"t": "idle", "answered": [], "stop": "cancelled"}),
+            ] {
+                let mut held = Held::at_work();
+                held.native(question.clone());
+                assert_eq!(held.session.left().questions, ids(&["q"]));
+                held.native(ends);
+                assert_eq!(held.refuses(&fits), NotWritten::NotThisWork);
+            }
         }
+        // A form that cannot be declined takes no answer at all.
+        let mut held = Held::at_work();
+        held.native(form(false));
+        assert_eq!(held.refuses(&declined()), NotWritten::Unfit);
     }
 
     #[test]
@@ -1302,11 +1296,8 @@ mod tests {
 
         let mut held = Held::at_work();
         held.native(json!({"t": "ask", "ask": "k", "name": "files", "arguments": {}}));
-        held.native(form());
-        for (command, name) in [
-            (answer("k"), "k"),
-            (reply("q", values(json!({"n": 1}))), "q"),
-        ] {
+        held.native(form(true));
+        for (command, name) in [(answer("k"), "k"), (reply("q", Outcome::Declined), "q")] {
             held.writes(&command);
             held.session.unsent();
             let left = held.session.left();
@@ -1438,7 +1429,7 @@ mod tests {
         held.posts("p");
         held.native(json!({"t": "ask", "ask": "k", "name": "files", "arguments": {}}));
         assert_eq!(held.session.overdue_at(&WAITS), None);
-        held.native(form());
+        held.native(form(true));
         assert_eq!(
             held.session.overdue_at(&WAITS),
             Some(held.now + WAITS.silence_ms)
@@ -1506,13 +1497,5 @@ mod tests {
         let hello = json!({"t": "hello", "v": 1, "driver": "d", "boot": "b"}).to_string();
         assert_eq!(old.read(hello.as_bytes()), Err(End::OldDriver));
         assert_eq!(old.read(hello.as_bytes()), Ok(None));
-    }
-
-    /// The reply's values are the person's, and one can be a secret.
-    #[test]
-    fn no_reply_prints_what_it_says() {
-        let secret = [("token".to_owned(), prima::json::Value::from("SAMPLE-ONLY"))];
-        let reply = reply("q", Outcome::Submitted(Members::from(secret)));
-        assert_eq!(format!("{reply:?}"), "the command reply");
     }
 }

@@ -46,9 +46,10 @@ exactly its members.
 - A second run session of the same home at once binds a socket of its
   own: each session's ask is answered in its own session.
 - Each question of OpenCode's in a turn, leave to read a file and its
-  question tool's questions as an ACP form, goes out as one `question` in
-  its words and options, and its person's `reply` is its answer, once: a
-  choice, a form filled, a decline. A question it withdraws is `unasked`,
+  question tool's questions as an ACP form, goes out as one `question`,
+  the first in its words and options and the form by its words alone, and the
+  holder's `reply` is its answer, once: a choice, and the form declined. A
+  question it withdraws is `unasked`,
   and a Stop cancels a waiting one with the turn.
 - A new process, started resuming the session, holds it: the session's
   history, the start's tools and instructions, and `held` naming none.
@@ -334,11 +335,7 @@ def main():
                    "options": [{"id": "once", "label": "Allow once", "is": "allow_once"}, {"id": "always", "label": "Always allow", "is": "allow_always"},
                                {"id": "reject", "label": "Reject", "is": "reject_once"}],
                    "about": {"name": "read", "kind": "read", "detail": where}},
-                  {"kind": "form", "text": "Questions", "decline": True, "form": {"fields": [
-                      {"name": "q0", "title": "PM", "description": "Which package manager?", "type": "enum",
-                       "options": [{"value": "Bun", "label": "Bun"}, {"value": "npm", "label": "npm"}]},
-                      {"name": "q0_custom", "title": "PM (other)", "description": "Type your own answer", "type": "string"}]}},
-                  {"q0": "npm", "q0_custom": "FORM-VALUE-MINE"}, "FORM-VALUE-MINE")
+                  "Questions")
         seen += d.lines
 
         # ————— a new process resumes the session —————
