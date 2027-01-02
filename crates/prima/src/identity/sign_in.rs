@@ -61,12 +61,16 @@ pub enum Purpose {
         /// What the pages call it. A record always has one.
         title: Option<String>,
     },
-    /// That the device of this key is let in, which waits for its person at the
-    /// home. A passkey alone signs it: no device lets itself in, nor another.
-    /// Nothing else is said of the device or the home, so no home has words of
-    /// its own on the account's pages.
+    /// That the device of this key is let in, which the home has not let in yet,
+    /// or no more. A passkey alone signs it, and the device is its person's from
+    /// then on: no log of an account says anything of a device, and none lets
+    /// itself in, nor another. Nothing else is said of the device or the home, so
+    /// no home has words of its own on the account's pages.
     LetIn {
         kid: Digest,
+        /// Drawn by the device's own app, which knows by it that the answer is to
+        /// what it asked for.
+        attempt: [u8; CHALLENGE_BYTES],
         /// Whether its person removed it there, or it ended there: they let it
         /// back in, and the pages ask them that.
         removed: bool,
@@ -104,7 +108,7 @@ impl Request {
         let (own, optional): (&[&'static str], &[&'static str]) = match purpose {
             Some("sign_in") => (&["return"], &[]),
             Some("confirm") => (&["return", "subject"], &["record", "title"]),
-            Some("let_in") => (&["kid"], &["removed"]),
+            Some("let_in") => (&["kid", "attempt"], &["removed"]),
             // A signature for a registry is no home's to ask for: the
             // account's own pages alone do.
             _ => return Err(Invalid::field("purpose")),
@@ -123,6 +127,7 @@ impl Request {
                 return_to: None,
                 purpose: Purpose::LetIn {
                     kid: fields.need("kid", digest)?,
+                    attempt: fields.need("attempt", bytes)?,
                     // Said where it is so, and nowhere else.
                     removed: fields
                         .may("removed", |value| value.as_bool().filter(|is| *is))?
@@ -189,8 +194,13 @@ impl Request {
                     members.insert("record".to_owned(), record.to_json());
                 }
             }
-            Purpose::LetIn { kid, removed } => {
+            Purpose::LetIn {
+                kid,
+                attempt,
+                removed,
+            } => {
                 says("kid", &kid.to_string());
+                members.insert("attempt".to_owned(), encoded(attempt));
                 if *removed {
                     members.insert("removed".to_owned(), Value::Bool(true));
                 }
@@ -316,9 +326,7 @@ impl PasskeyAnswer {
     }
 
     /// The passkey of `account` that signed `request`, which this home
-    /// minted and holds. Where that lets a device in, `account` is the one that
-    /// the device said hello as, and never one that the answer names: it lists
-    /// the device, and a passkey of anybody else's lets in none of theirs.
+    /// minted and holds.
     pub fn verify<'a>(
         &self,
         request: &Request,
@@ -330,11 +338,6 @@ impl PasskeyAnswer {
         request.is_open(&self.challenge, home, now)?;
         if self.identifier != account.identifier {
             return Err(Unanswered::WrongIdentifier);
-        }
-        if let Purpose::LetIn { kid, .. } = &request.purpose
-            && !matches!(account.key(kid), Some(Key::Device { .. }))
-        {
-            return Err(Unanswered::UnknownKey);
         }
         let (key, point) = account
             .passkey(&self.credential_id)
@@ -384,39 +387,40 @@ impl DeviceAnswer {
         ])
     }
 
-    /// The device of `account` that signed `request`, which this home
-    /// minted and holds.
-    pub fn verify<'a>(
+    /// Whether the device whose public key is `key` signed `request`, which this
+    /// home minted and holds. The home has the key of the device itself: of its
+    /// hello, and of its row once it is let in.
+    pub fn verify(
         &self,
         request: &Request,
-        account: &'a State,
+        key: &[u8; 32],
         home: &Home,
         now: u64,
         verifier: &dyn Verifier,
-    ) -> Result<&'a Key, Unanswered> {
+    ) -> Result<(), Unanswered> {
         let signed = request.digest();
-        self.verify_over(signed.as_bytes(), request, (account, home), now, verifier)
+        self.verify_over(signed.as_bytes(), request, (key, home), now, verifier)
     }
 
     /// The same of one that signed `signed` for it.
-    pub(crate) fn verify_over<'a>(
+    pub(crate) fn verify_over(
         &self,
         signed: &[u8],
         request: &Request,
-        (account, home): (&'a State, &Home),
+        (key, home): (&[u8; 32], &Home),
         now: u64,
         verifier: &dyn Verifier,
-    ) -> Result<&'a Key, Unanswered> {
+    ) -> Result<(), Unanswered> {
         request.is_open(&self.challenge, home, now)?;
         // No device lets itself in, nor another.
         if matches!(request.purpose, Purpose::LetIn { .. }) {
             return Err(Unanswered::PasskeyAlone);
         }
-        let Some(key @ Key::Device { public }) = account.key(&self.kid) else {
+        if self.kid != Digest::of(key) {
             return Err(Unanswered::UnknownKey);
-        };
-        if verifier.ed25519(public, signed, &self.signature) {
-            Ok(key)
+        }
+        if verifier.ed25519(key, signed, &self.signature) {
+            Ok(())
         } else {
             Err(Unanswered::BadSignature)
         }

@@ -4,23 +4,23 @@
   "statement_protocol": "cyfr-home-key/v1",
   "path": "/auth/whose",
   "nonce_bytes": 32,
-  "reads": 1,
-  "least": 1,
+  "reads": 2,
+  "least": 2,
   "statement_most_ms": 86400000,
   "furthest_ms": 172800000,
   "tolerance_ms": 300000,
   "spoken": [
     {
-      "reads": 1,
-      "least": 1,
-      "theirs": 1,
-      "speaks": 1
+      "reads": 2,
+      "least": 2,
+      "theirs": 2,
+      "speaks": 2
     },
     {
-      "reads": 1,
-      "least": 1,
+      "reads": 2,
+      "least": 2,
       "theirs": 4,
-      "speaks": 1
+      "speaks": 2
     },
     {
       "reads": 4,

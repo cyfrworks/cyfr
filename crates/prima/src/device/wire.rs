@@ -8,23 +8,22 @@
 //! `FromDevice` and writes `FromHome`. A message holds exactly its type's
 //! fields.
 //!
-//! A device the home does not know yet opens with `Hello`, is answered
-//! `SignInRequest`, answers that (`hello`), and is `Admitted` with its first
-//! certificate and the home's key, or `Refused`. One whose person has to let
-//! it in `Waits` before either, and asks what a passkey of theirs signs for that
-//! (`LetIn`, `LetInRequest`, `LetInAnswer`). One that has a certificate opens
-//! with `Connect` and proves its key. Whatever it opens with says how far it reads, and it signs
-//! that too: a home that speaks nothing any more that it reads closes the
-//! channel (`Close::TooOld`).
+//! A device without a certificate opens with `Hello`, is answered
+//! `SignInRequest`, and proves its key by its answer (`hello`). One that the
+//! home has let in is `Admitted` with a certificate and the home's key. Any
+//! other `Waits`, whoever's it is, and asks what a passkey signs to let it in
+//! (`LetIn`, `LetInRequest`, `LetInAnswer`): then it is `Admitted`, or `Refused`.
+//! One that has a certificate opens with `Connect` and proves its key. Whatever
+//! it opens with says how far it reads, and it signs that too: a home that
+//! speaks nothing any more that it reads closes the channel (`Close::TooOld`).
 //!
 //! Once it stands it is told the `Ways` to the home first of all, and again
 //! whenever they change, and says that it `HasWays` once it took them. It says by
 //! which `Tunnel` it would come by the home's link, where it came another way.
 
 use crate::digest::Digest;
-use crate::identity::Identifier;
-use crate::identity::grammar::{Home, Invalid};
-use crate::identity::sign_in::{DeviceAnswer, PasskeyAnswer, Purpose, Request};
+use crate::identity::grammar::{Home, Invalid, bytes, encoded};
+use crate::identity::sign_in::{CHALLENGE_BYTES, DeviceAnswer, PasskeyAnswer, Purpose, Request};
 use crate::json::{self, Members, Value, object};
 use crate::link::{PeerKey, PlainLink};
 use crate::net::{Leads, leads};
@@ -33,9 +32,7 @@ use crate::{Class, OpName, StreamName, b64};
 
 use super::came::{TooOld, reads};
 use super::cert::Certificate;
-use super::fields::{
-    Fields, Id, digest, home, id, identifier, invalid, is_line, line, number, text, time,
-};
+use super::fields::{Fields, Id, home, id, invalid, is_line, line, number, text, time};
 use super::proof::{Challenge, Proof};
 use super::whose::HomeKey;
 
@@ -285,17 +282,24 @@ pub fn is_name(text: &str) -> bool {
     is_line(text, MAX_DISPLAY_NAME_BYTES)
 }
 
-/// A device's first word to a home it has no certificate of.
+/// A device's first word to a home it has no certificate of. It says nothing of
+/// whose the device is, which nobody has shown yet.
 #[derive(Debug)]
 pub struct Hello {
-    /// Its key, as its account's log names it.
-    pub kid: Digest,
-    pub identifier: Identifier,
+    /// Its public key, which it proves by its answer to what it is asked.
+    pub key: [u8; 32],
     pub holder: Holder,
     pub display_name: String,
     pub admission: Option<Admission>,
     /// How far it reads (`came::READS`), here and as it connects and renews.
     pub reads: u64,
+}
+
+impl Hello {
+    /// The name of its key.
+    pub fn kid(&self) -> Digest {
+        Digest::of(&self.key)
+    }
 }
 
 /// One operation a device calls.
@@ -319,7 +323,10 @@ pub enum FromDevice {
     /// before is good no more, whichever connection that was made on. So a
     /// device asks once its person does, and never by itself as it comes again:
     /// that would end the request they are signing.
-    LetIn,
+    LetIn {
+        /// What the device drew for it, which the request names again.
+        attempt: [u8; CHALLENGE_BYTES],
+    },
     /// What they signed, with a passkey: their account's pages handed it to the
     /// app on this computer. It is answered `Admitted`, or refused as an answer
     /// to a hello is.
@@ -465,9 +472,9 @@ impl Ways {
 #[derive(Debug, Clone, PartialEq)]
 pub enum FromHome {
     SignInRequest(Box<Request>),
-    /// What the device's person signs to let it in. The device opens their
-    /// account's pages with it once it has held it to what it knows: the address
-    /// it went to and its own key.
+    /// What the device's person signs to let it in. The device has them asked
+    /// once it has held it to what it knows: the address it went to, its own key
+    /// and the attempt it named.
     LetInRequest(Box<Request>),
     Admitted {
         client_id: Id,
@@ -481,8 +488,8 @@ pub enum FromHome {
     /// is another device's is not, and stays that one's: the device draws itself
     /// another and says that.
     Listed(bool),
-    /// The device proved its key and waits for its person, who lets it in there
-    /// by a passkey (`FromDevice::LetIn`). The message is what it shows them
+    /// The device proved its key and is not let in: a passkey of whoever's it is
+    /// lets it in, there (`FromDevice::LetIn`). The message is what it shows them
     /// meanwhile: why it is not in, and what lets it in.
     Waits(String),
     /// Why a hello or its answer let nobody in. The channel closes on it.
@@ -619,11 +626,10 @@ impl FromDevice {
                 Self::HasWays(fields.need("at", time)?)
             }
             "hello" => {
-                let own = ["kid", "identifier", "holder_kind", "display_name", "reads"];
+                let own = ["key", "holder_kind", "display_name", "reads"];
                 holds(fields, &own, &["admission"])?;
                 Self::Hello(Box::new(Hello {
-                    kid: fields.need("kid", digest)?,
-                    identifier: fields.need("identifier", identifier)?,
+                    key: fields.need("key", bytes)?,
                     holder: fields.need("holder_kind", Holder::read)?,
                     display_name: fields.need("display_name", |value| {
                         let name = value.as_text().filter(|name| is_name(name))?;
@@ -654,8 +660,10 @@ impl FromDevice {
                 }))
             }
             "let_in" => {
-                holds(fields, &[], &[])?;
-                Self::LetIn
+                holds(fields, &["attempt"], &[])?;
+                Self::LetIn {
+                    attempt: fields.need("attempt", bytes)?,
+                }
             }
             "let_in_answer" => {
                 holds(fields, &["answer"], &[])?;
@@ -693,7 +701,7 @@ impl FromDevice {
         match self {
             Self::Hello(_) => "hello",
             Self::SignInAnswer(_) => "sign_in_answer",
-            Self::LetIn => "let_in",
+            Self::LetIn { .. } => "let_in",
             Self::LetInAnswer(_) => "let_in_answer",
             Self::Connect { .. } => "connect",
             Self::Renew { .. } => "renew",
@@ -712,8 +720,7 @@ impl FromDevice {
                 let mut members = message(
                     kind,
                     [
-                        ("kid", text(hello.kid)),
-                        ("identifier", text(hello.identifier)),
+                        ("key", encoded(&hello.key)),
                         ("holder_kind", hello.holder.name().into()),
                         ("display_name", hello.display_name.as_str().into()),
                         ("reads", number(hello.reads)),
@@ -725,7 +732,7 @@ impl FromDevice {
                 members
             }
             Self::SignInAnswer(answer) => message(kind, [("answer", answer.to_json())]),
-            Self::LetIn => message(kind, []),
+            Self::LetIn { attempt } => message(kind, [("attempt", encoded(attempt))]),
             Self::LetInAnswer(answer) => message(kind, [("answer", answer.to_json())]),
             Self::Tunnel(key) => message(kind, [("key", text(key))]),
             Self::HasWays(at) => message(kind, [("at", number(*at))]),

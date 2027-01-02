@@ -4,7 +4,6 @@
 //! `device_cert.json`'s certificates.
 
 use crate::digest::Digest;
-use crate::identity::Key;
 use crate::json::Value;
 use crate::testkit::{integer, text, vectors};
 
@@ -50,8 +49,8 @@ fn a_certificate_is_the_one_its_home_signed() {
         let json = value(&case["certificate"]);
         let read = Certificate::read(&json).unwrap();
         assert_eq!(read.to_json(), json, "{name}");
-        let public = bytes(&keys["device_1"]["public"]);
-        assert_eq!(read.terms().kid, Key::Device { public }.kid(), "{name}");
+        let public: [u8; 32] = bytes(&keys["device_1"]["public"]);
+        assert_eq!(read.terms().kid, Digest::of(&public), "{name}");
         assert_eq!(
             read.terms().not_before,
             integer(vectors.section("issued_at"))

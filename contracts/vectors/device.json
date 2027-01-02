@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors pinning Prima.Device, the device protocol: every side reads each message as its sender sent it and writes it back to the same map, and refuses each refusal with the named reason. A refusal that names a field carries it as field, as each side's typed result does; an unknown type and a type the other side sends name the message's type. Certificates, challenges and proofs are contracts/vectors/device_cert.json's, and sign-in requests and device answers contracts/vectors/sign_in.json's. A device's first connection is hello, sign_in_request, sign_in_answer and admitted: the hello names device_1's kid and the certificate's account, the request is sign_in.json's sign_in request, the answer is device_1's Ed25519 signature over the bytes that signed of hellos shows, with that request's digest in them, which every side re-signs from keys.device_1's seed, and admitted carries the certificate issued for that kid, the standing message's fields and home_key, the public half of the key the home is known by, at every address and for life (home_proof.json): where the device knew it already, it is that. Before its first word on a channel, as on every connection, a device asks whose the home is. hello, connect and renew say reads, how far the device reads, and what the device signs to be let in names that again and how it came, which the home holds to what it sees itself: in the challenge to connect and to renew (device_cert.json), and as it says hello in signed of hellos, the JCS bytes of protocol (cyfr-device-hello/v1), request, the digest of the request it was asked to sign (sign_in.json), device_reads and, at a link's address and nowhere else, peer, its tunnel public key. So what is signed on one connection lets nobody in on another, though whoever passes it on has the home's own word to show. A device signs no request whose audience is another address than the one it went to. Each hello is made anew by device_1 of sign_in.json, and each of hello_cases is held to the request of asked, the peer and the reads that the home has of it, and the account there. A home that speaks nothing any more that a device reads closes with too_old. A device that stands is told ways first of all, and again whenever they change: at, when they last did; up to four addresses, each https and each once, the one to take first at the front; and the home's plain link where that is on (link.json). They say where to look and prove nothing. No address leads to the device's own computer, to a cloud's own machine or to what its cable alone leads to, in any spelling; one in a private network may be told, and a device goes there only where its person's own first way was one. A device takes no ways older than the ones it has, no others of the same time, none from more than a day ahead of its clock, and none whose link names another key than the home's. Once it took them it says has_ways with their at, also where they are the very same again, and says nothing of any it passes over: a home counts who has its new link by that alone. It goes to another way once it has lost the one it uses, and no sooner for being told. A device that stands and came another way than by the home's link says tunnel, the one tunnel public key it would come by, and is answered listed: the home lists that as the device's, in the place of its own before, unless it is another device's, removed or not, and then the device draws itself another. tunnel_cases have what is listed before and then, by key the device it is of. ways_cases pin Ways::next_at, by which a home gives a change its time, Ways::is_news, to a device that knows the home by key, and Ways::open_to. A hello's admission is {\"setup\": the setup token, 64 lowercase hexadecimal characters}, or {\"invitation\": an invitation's code, 32 bytes of unpadded base64url in its one spelling}, never both, or absent; its holder_kind is chip or software, and its display_name non-empty UTF-8 of at most 64 bytes with no control character. A hello, a sign_in_answer or a let_in_answer the home refuses is answered refused right before the close: its error is exactly class and message, the refusal's class and its sentence (Prima.Refusal), as an answer's error carries one; the vectors are a hello refused for a setup token that is not this CYFR's, and a let_in_answer refused for what the home asked before the last time. A device that is new to a person's home, was removed there or was put out by a restore hears waits after its sign_in_answer, and admitted or the close later: its message is what the device shows meanwhile, which says why it is not in and what lets it in, and is never empty. It is said again where that is another. Its person lets it in on that device, with a passkey, and by nothing else: the device says let_in, is answered let_in_request, whose request is a let_in of sign_in.json, holds that to the address it went to and its own kid, and opens the account's pages with it. What was signed comes back to it by the link that only its app opens, and it says it in let_in_answer. The home holds it to the one request it made last for that key, which is good once and for lifetime_ms of sign_in.json, and answers admitted, or refused as it does a hello: the device says hello again then, and waits again. The request is the key's and not the channel's: a device that lost its connection while its person was in the browser says hello again and then its answer, and asks for no other by itself, which would end the one they are signing. What is signed is heard from that key alone, on a channel where it has signed a hello, so whoever reads it on the way or passes it on has nothing by it. let_in on a channel where no device waits is out of order, as any message before its turn. Which devices wait and which are refused is the home's to say, and nothing else of this hangs on it. An intent is one discrete operation; one carrying a stream, frames, chunks, samples or a continuous field is refused by its shape. The too_large case is the valid intent with args {\"blob\": args_filler_length 'a' characters}. close_codes are every WebSocket close code the home closes the channel with (Prima.Device.close_code/1), each by its name and what the glass does after it: refused (its proof or frame refused), revoked (its pairing ended), renew (it renews its certificate), retry_later (it tries again later, after the retry_after_s the close reason names when it names one), connect_again (its CYFR's opening closed: it connects again as after a broken connection, and that CYFR's gate admits or refuses it) or too_old (the home speaks nothing any more that it reads: it tells its person that the CYFR has to be updated); a glass reads any other close as retry_later. Prima's device test reads them as its table, and the channel's test (crates/emissary) closes with closing's code on its opening's close. codes are how people compare a device's key on two screens: code is the first 16 digits of its kid, and shown the same in groups of four.",
+  "comment": "The vectors pinning Prima.Device, the device protocol: every side reads each message as its sender sent it and writes it back to the same map, and refuses each refusal with the named reason. A refusal that names a field carries it as field, as each side's typed result does; an unknown type and a type the other side sends name the message's type. Certificates, challenges and proofs are contracts/vectors/device_cert.json's, and sign-in requests and device answers contracts/vectors/sign_in.json's. A device's first connection is hello, sign_in_request, sign_in_answer and admitted: the hello names device_1's public key, key, and no account, since nobody has shown yet whose the device is, the request is sign_in.json's sign_in request, the answer is device_1's Ed25519 signature over the bytes that signed of hellos shows, with that request's digest in them, which every side re-signs from keys.device_1's seed, and admitted carries the certificate issued for that kid, the standing message's fields and home_key, the public half of the key the home is known by, at every address and for life (home_proof.json): where the device knew it already, it is that. Before its first word on a channel, as on every connection, a device asks whose the home is. hello, connect and renew say reads, how far the device reads, and what the device signs to be let in names that again and how it came, which the home holds to what it sees itself: in the challenge to connect and to renew (device_cert.json), and as it says hello in signed of hellos, the JCS bytes of protocol (cyfr-device-hello/v1), request, the digest of the request it was asked to sign (sign_in.json), device_reads and, at a link's address and nowhere else, peer, its tunnel public key. So what is signed on one connection lets nobody in on another, though whoever passes it on has the home's own word to show. A device signs no request whose audience is another address than the one it went to. Each hello is made anew by device_1 of sign_in.json, and each of hello_cases is held to the request of asked, the peer and the reads that the home has of it, and the public key of key, a name in sign_in.json, which its hello said. A home that speaks nothing any more that a device reads closes with too_old. A device that stands is told ways first of all, and again whenever they change: at, when they last did; up to four addresses, each https and each once, the one to take first at the front; and the home's plain link where that is on (link.json). They say where to look and prove nothing. No address leads to the device's own computer, to a cloud's own machine or to what its cable alone leads to, in any spelling; one in a private network may be told, and a device goes there only where its person's own first way was one. A device takes no ways older than the ones it has, no others of the same time, none from more than a day ahead of its clock, and none whose link names another key than the home's. Once it took them it says has_ways with their at, also where they are the very same again, and says nothing of any it passes over: a home counts who has its new link by that alone. It goes to another way once it has lost the one it uses, and no sooner for being told. A device that stands and came another way than by the home's link says tunnel, the one tunnel public key it would come by, and is answered listed: the home lists that as the device's, in the place of its own before, unless it is another device's, removed or not, and then the device draws itself another. tunnel_cases have what is listed before and then, by key the device it is of. ways_cases pin Ways::next_at, by which a home gives a change its time, Ways::is_news, to a device that knows the home by key, and Ways::open_to. A hello's admission is {\"setup\": the setup token, 64 lowercase hexadecimal characters}, or {\"invitation\": an invitation's code, 32 bytes of unpadded base64url in its one spelling}, never both, or absent; its holder_kind is chip or software, and its display_name non-empty UTF-8 of at most 64 bytes with no control character. A hello, a sign_in_answer or a let_in_answer the home refuses is answered refused right before the close: its error is exactly class and message, the refusal's class and its sentence (Prima.Refusal), as an answer's error carries one; the vectors are a hello refused for a setup token that is not this CYFR's, and a let_in_answer refused for what the home asked before the last time. A device that the home has not let in, which is new to it, was removed there or was put out by a restore, hears waits after its sign_in_answer, and admitted or the close later: its message is what the device shows meanwhile, which says why it is not in and what lets it in, and is never empty. It is said again where that is another. Its person lets it in on that device, with a passkey, and by nothing else, whether or not the home has met them: the device says let_in with attempt, 32 random bytes of its own, is answered let_in_request, whose request is a let_in of sign_in.json, holds that to the address it went to, its own kid and that attempt, and opens the account's pages with it. What was signed comes back to it by the link that only its app opens, and it says it in let_in_answer. The home holds it to the one request it made last for that key, which is good once and for lifetime_ms of sign_in.json, and answers admitted, or refused as it does a hello: the device says hello again then, and waits again. The request is the key's and not the channel's: a device that lost its connection while its person was in the browser says hello again and then its answer, and asks for no other by itself, which would end the one they are signing. What is signed is heard from that key alone, on a channel where it has signed a hello, so whoever reads it on the way or passes it on has nothing by it. let_in on a channel where no device waits is out of order, as any message before its turn. What a hello brought, as admission, counts as its person's answer comes, and before that the home has written nothing down. An intent is one discrete operation; one carrying a stream, frames, chunks, samples or a continuous field is refused by its shape. The too_large case is the valid intent with args {\"blob\": args_filler_length 'a' characters}. close_codes are every WebSocket close code the home closes the channel with (Prima.Device.close_code/1), each by its name and what the glass does after it: refused (its proof or frame refused), revoked (its pairing ended), renew (it renews its certificate), retry_later (it tries again later, after the retry_after_s the close reason names when it names one), connect_again (its CYFR's opening closed: it connects again as after a broken connection, and that CYFR's gate admits or refuses it) or too_old (the home speaks nothing any more that it reads: it tells its person that the CYFR has to be updated); a glass reads any other close as retry_later. Prima's device test reads them as its table, and the channel's test (crates/emissary) closes with closing's code on its opening's close. codes are how people compare a device's key on two screens: code is the first 16 digits of its kid, and shown the same in groups of four.",
   "close_codes": [
     {
       "name": "malformed",
@@ -368,10 +368,9 @@
         },
         "display_name": "CYFR screen",
         "holder_kind": "chip",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "a first hello under the setup token",
@@ -384,10 +383,9 @@
         },
         "display_name": "laptop",
         "holder_kind": "software",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "a first hello under an invitation's code, which a device given an invitation's link brings",
@@ -397,10 +395,9 @@
       "message": {
         "display_name": "laptop",
         "holder_kind": "software",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "a first hello bringing no admission, which the door decides",
@@ -427,7 +424,7 @@
         "answer": {
           "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
           "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
-          "sig": "slezQzzfeo_CLIY-sNuLGYeBmOa7qRjnQvYzV3NJwwJpjqi5CdCT_Z_ZfX0I4hjPJupYOQbAV83bkbXfUZv7DQ"
+          "sig": "FuyNMBRmHie_MUtgP4CJCsSMe8X3mH_z401XFpjxN4naWTkwETC3gz5p5ci9rM2Off0Hr3Tqft2z5rRorFEwBw"
         },
         "protocol": "cyfr-device/v1",
         "type": "sign_in_answer"
@@ -594,6 +591,7 @@
       "name": "a device that waits asks for what its person signs",
       "sender": "glass",
       "message": {
+        "attempt": "yOkxHzRGrpg9NbQ7j9rvA0bIIDD_5K3fWeFDRHCLewc",
         "protocol": "cyfr-device/v1",
         "type": "let_in"
       }
@@ -605,6 +603,7 @@
         "protocol": "cyfr-device/v1",
         "type": "let_in_request",
         "request": {
+          "attempt": "yOkxHzRGrpg9NbQ7j9rvA0bIIDD_5K3fWeFDRHCLewc",
           "audience": "https://alice.example",
           "challenge": "DRga-x9GARJ9eMn7cm4GqwCaeCQEDNZojiW8dunnLJ4",
           "expires_at": 1790000300000,
@@ -623,10 +622,10 @@
         "answer": {
           "authenticator_data": "cr0BRLycqhPLv6JGRP8PRvJ0j-V-YG4yP73noXLM-kcFAAAABw",
           "challenge": "DRga-x9GARJ9eMn7cm4GqwCaeCQEDNZojiW8dunnLJ4",
-          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiV0xHc0VGZWhXMWVfaW8tNVZUeXJnaFUxZkRzcG9ZZE42em1CaXYzVy1IYyIsIm9yaWdpbiI6Imh0dHBzOi8vY3lmci5ydW4iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiVVc2NkhremNlUTVTQ0JOdHdqcDFfejh4djVIWmZEVVgwTlRGMUhNM2FFayIsIm9yaWdpbiI6Imh0dHBzOi8vY3lmci5ydW4iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
           "credential_id": "j89I16RLpc_eG-4YqTI4Lw",
           "identifier": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690",
-          "signature": "MEUCIBp2ufdJGXBW2rWgT-hRXXpDlpjBI6K9za9gAB8cz4qVAiEAkjOuG-zKer9gzEJ0yUyyJeE_i48AStCuLba6DkW5A-A"
+          "signature": "MEYCIQDA3u9dK3f1sB28J7Cs8EyNpQml3E3PLX5EMDiGyPD6UQIhALTATXzrMxoLvaC4Ks7_qOw-TCbUMt-T5O-wfzuZfc5f"
         }
       }
     }
@@ -955,10 +954,9 @@
         },
         "display_name": "CYFR screen",
         "holder_kind": "chip",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "a hello sent by a home",
@@ -973,11 +971,10 @@
         },
         "display_name": "CYFR screen",
         "holder_kind": "chip",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "name": "laptop",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "a hello with a field it does not carry",
@@ -991,11 +988,10 @@
           "setup": "cecbed951b80a5b68527d15648e29589d35b499fa5e03874774b848fa44c5f47"
         },
         "holder_kind": "chip",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "name": "laptop",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "a hello with a field it does not carry and without one it does",
@@ -1009,10 +1005,9 @@
           "setup": "cecbed951b80a5b68527d15648e29589d35b499fa5e03874774b848fa44c5f47"
         },
         "holder_kind": "chip",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "a hello naming no display name",
@@ -1020,6 +1015,39 @@
     },
     {
       "error": "missing_field",
+      "field": "key",
+      "message": {
+        "admission": {
+          "setup": "cecbed951b80a5b68527d15648e29589d35b499fa5e03874774b848fa44c5f47"
+        },
+        "display_name": "CYFR screen",
+        "holder_kind": "chip",
+        "protocol": "cyfr-device/v1",
+        "reads": 2,
+        "type": "hello"
+      },
+      "name": "a hello naming no key",
+      "sender": "glass"
+    },
+    {
+      "error": "invalid_field",
+      "field": "key",
+      "message": {
+        "admission": {
+          "setup": "cecbed951b80a5b68527d15648e29589d35b499fa5e03874774b848fa44c5f47"
+        },
+        "display_name": "CYFR screen",
+        "holder_kind": "chip",
+        "key": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "protocol": "cyfr-device/v1",
+        "reads": 2,
+        "type": "hello"
+      },
+      "name": "a hello whose key is its name",
+      "sender": "glass"
+    },
+    {
+      "error": "unknown_field",
       "field": "identifier",
       "message": {
         "admission": {
@@ -1027,48 +1055,13 @@
         },
         "display_name": "CYFR screen",
         "holder_kind": "chip",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "identifier": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
-      "name": "a hello naming no account",
-      "sender": "glass"
-    },
-    {
-      "error": "invalid_field",
-      "field": "kid",
-      "message": {
-        "admission": {
-          "setup": "cecbed951b80a5b68527d15648e29589d35b499fa5e03874774b848fa44c5f47"
-        },
-        "display_name": "CYFR screen",
-        "holder_kind": "chip",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
-        "protocol": "cyfr-device/v1",
-        "reads": 1,
-        "type": "hello"
-      },
-      "name": "a hello whose kid is the raw key",
-      "sender": "glass"
-    },
-    {
-      "error": "invalid_field",
-      "field": "identifier",
-      "message": {
-        "admission": {
-          "setup": "cecbed951b80a5b68527d15648e29589d35b499fa5e03874774b848fa44c5f47"
-        },
-        "display_name": "CYFR screen",
-        "holder_kind": "chip",
-        "identifier": "usr_01a09fee-045b-770b-b745-a62792bb8798",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
-        "protocol": "cyfr-device/v1",
-        "reads": 1,
-        "type": "hello"
-      },
-      "name": "a hello naming a local person id",
+      "name": "a hello that says whose the device is",
       "sender": "glass"
     },
     {
@@ -1080,10 +1073,9 @@
         },
         "display_name": "CYFR screen",
         "holder_kind": "platform",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "a hello whose key a passkey's platform holds",
@@ -1098,10 +1090,9 @@
         },
         "display_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "holder_kind": "chip",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "a display name of 65 bytes",
@@ -1116,10 +1107,9 @@
         },
         "display_name": "laptop\n",
         "holder_kind": "chip",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "a display name with a control character",
@@ -1134,10 +1124,9 @@
         },
         "display_name": "",
         "holder_kind": "chip",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "an empty display name",
@@ -1153,10 +1142,9 @@
         },
         "display_name": "CYFR screen",
         "holder_kind": "chip",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "an admission naming the setup token and another capability",
@@ -1171,10 +1159,9 @@
         },
         "display_name": "CYFR screen",
         "holder_kind": "chip",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "an admission naming the open door",
@@ -1187,10 +1174,9 @@
         "admission": {},
         "display_name": "CYFR screen",
         "holder_kind": "chip",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "an empty admission",
@@ -1203,10 +1189,9 @@
         "admission": "cecbed951b80a5b68527d15648e29589d35b499fa5e03874774b848fa44c5f47",
         "display_name": "CYFR screen",
         "holder_kind": "chip",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "a bare setup token for an admission",
@@ -1221,10 +1206,9 @@
         },
         "display_name": "CYFR screen",
         "holder_kind": "chip",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "a setup token in capitals",
@@ -1239,10 +1223,9 @@
         },
         "display_name": "laptop",
         "holder_kind": "software",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "an invitation's code of 31 bytes",
@@ -1257,10 +1240,9 @@
         },
         "display_name": "laptop",
         "holder_kind": "software",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "an invitation's code with its padding",
@@ -1275,10 +1257,9 @@
         },
         "display_name": "laptop",
         "holder_kind": "software",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "an invitation's code in another spelling of the same bytes",
@@ -1293,10 +1274,9 @@
         },
         "display_name": "laptop",
         "holder_kind": "software",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
-        "reads": 1,
+        "reads": 2,
         "type": "hello"
       },
       "name": "an invitation's code in base64 with + and /",
@@ -1594,8 +1574,7 @@
         },
         "display_name": "CYFR screen",
         "holder_kind": "chip",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
         "type": "hello"
       },
@@ -1611,8 +1590,7 @@
         },
         "display_name": "CYFR screen",
         "holder_kind": "chip",
-        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
-        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
         "reads": 0,
         "type": "hello"
@@ -2173,9 +2151,10 @@
       "error": "unknown_field",
       "field": "identifier",
       "message": {
+        "attempt": "yOkxHzRGrpg9NbQ7j9rvA0bIIDD_5K3fWeFDRHCLewc",
+        "identifier": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690",
         "protocol": "cyfr-device/v1",
-        "type": "let_in",
-        "identifier": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690"
+        "type": "let_in"
       },
       "name": "a device that asks to be let in and says whose it is",
       "sender": "glass"
@@ -2186,6 +2165,7 @@
         "protocol": "cyfr-device/v1",
         "type": "let_in_request",
         "request": {
+          "attempt": "yOkxHzRGrpg9NbQ7j9rvA0bIIDD_5K3fWeFDRHCLewc",
           "audience": "https://alice.example",
           "challenge": "DRga-x9GARJ9eMn7cm4GqwCaeCQEDNZojiW8dunnLJ4",
           "expires_at": 1790000300000,
@@ -2222,6 +2202,7 @@
       "message": {
         "protocol": "cyfr-device/v1",
         "request": {
+          "attempt": "yOkxHzRGrpg9NbQ7j9rvA0bIIDD_5K3fWeFDRHCLewc",
           "audience": "https://alice.example",
           "challenge": "DRga-x9GARJ9eMn7cm4GqwCaeCQEDNZojiW8dunnLJ4",
           "expires_at": 1790000300000,
@@ -2233,6 +2214,27 @@
       },
       "name": "a sign_in_request that has a device let in",
       "sender": "home"
+    },
+    {
+      "error": "missing_field",
+      "field": "attempt",
+      "name": "a device that asks to be let in and names no attempt",
+      "sender": "glass",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "let_in"
+      }
+    },
+    {
+      "error": "invalid_field",
+      "field": "attempt",
+      "name": "one whose attempt is 31 bytes",
+      "sender": "glass",
+      "message": {
+        "attempt": "yOkxHzRGrpg9NbQ7j9rvA0bIIDD_5K3fWeFDRHCLew",
+        "protocol": "cyfr-device/v1",
+        "type": "let_in"
+      }
     }
   ],
   "types": {
@@ -2276,12 +2278,12 @@
         "purpose": "sign_in",
         "return": "https://alice.example/sign-in/return"
       },
-      "reads": 1,
-      "signed": "{\"device_reads\":1,\"protocol\":\"cyfr-device-hello/v1\",\"request\":\"sha256:b839d6b930bde304e5c5eece3085e66f3bddecfb25da12c6431792b5a65ed372\"}",
+      "reads": 2,
+      "signed": "{\"device_reads\":2,\"protocol\":\"cyfr-device-hello/v1\",\"request\":\"sha256:b839d6b930bde304e5c5eece3085e66f3bddecfb25da12c6431792b5a65ed372\"}",
       "answer": {
         "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
         "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
-        "sig": "zajc6p7WjiryxyneTHl7rKQPM5MUDzo9zC_Sjls0xguxFOpfIsGyX5s88MWNuqO0hWM5mAw_hZjsoR69CjjoBw"
+        "sig": "VJIk0auJ3bKN5sT7eHj8toJEmPba8v4ZsuByYh91Kjqd4_9I0cCWxIT17xGIAPcvP8vHvV7veKf1pwhpfB_XDA"
       }
     },
     "link": {
@@ -2294,12 +2296,12 @@
         "return": "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000/login"
       },
       "peer": "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a",
-      "reads": 1,
-      "signed": "{\"device_reads\":1,\"peer\":\"a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a\",\"protocol\":\"cyfr-device-hello/v1\",\"request\":\"sha256:c67f10a4eb7553824daf64b3404307d46f4717ffd148c6ec4b71d40c0ac25e67\"}",
+      "reads": 2,
+      "signed": "{\"device_reads\":2,\"peer\":\"a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a\",\"protocol\":\"cyfr-device-hello/v1\",\"request\":\"sha256:c67f10a4eb7553824daf64b3404307d46f4717ffd148c6ec4b71d40c0ac25e67\"}",
       "answer": {
         "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
         "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
-        "sig": "O48CtpnOXyxd9q7wY8Cly8Aac43fD-q2NwPl4R_Q2s0bbjRP5zKOYGIpgocF-uJ05sQN-ZewFR5dscCYVpobDw"
+        "sig": "3q6rsZz1kuy_QuPzbpgEtBU8Cyc0Wo1v2QfnQiXVsa9kM2mS74iQ6fGQT7QThnp21amxwxrqGOaJQSrqSWmIAA"
       }
     },
     "a_later_device": {
@@ -2328,7 +2330,7 @@
         "purpose": "sign_in",
         "return": "https://alice.example/sign-in/return"
       },
-      "reads": 1,
+      "reads": 2,
       "answer": {
         "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
         "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
@@ -2341,18 +2343,20 @@
       "name": "a device at a domain",
       "hello": "domain",
       "asked": "domain",
-      "reads": 1,
+      "reads": 2,
       "now_ms": 1790000299999,
-      "result": "ok"
+      "result": "ok",
+      "key": "device_1"
     },
     {
       "name": "a device at a link's address, by the tunnel key the home sees",
       "hello": "link",
       "asked": "link",
       "peer": "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a",
-      "reads": 1,
+      "reads": 2,
       "now_ms": 1790000299999,
-      "result": "ok"
+      "result": "ok",
+      "key": "device_1"
     },
     {
       "name": "a device that reads more than the home",
@@ -2360,40 +2364,54 @@
       "asked": "a_later_device",
       "reads": 3,
       "now_ms": 1790000299999,
-      "result": "ok"
+      "result": "ok",
+      "key": "device_1"
     },
     {
       "name": "an answer that somebody passes on by a tunnel key of their own",
       "hello": "link",
       "asked": "link",
       "peer": "bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934",
-      "reads": 1,
+      "reads": 2,
       "now_ms": 1790000299999,
-      "error": "bad_signature"
+      "error": "bad_signature",
+      "key": "device_1"
     },
     {
       "name": "an answer of a device that reads another number than it said",
       "hello": "a_later_device",
       "asked": "a_later_device",
-      "reads": 1,
+      "reads": 2,
       "now_ms": 1790000299999,
-      "error": "bad_signature"
+      "error": "bad_signature",
+      "key": "device_1"
     },
     {
       "name": "the request alone, as a person signs it in a browser",
       "hello": "as_a_browser_signs",
       "asked": "domain",
-      "reads": 1,
+      "reads": 2,
       "now_ms": 1790000299999,
-      "error": "bad_signature"
+      "error": "bad_signature",
+      "key": "device_1"
     },
     {
       "name": "an answer that comes too late",
       "hello": "domain",
       "asked": "domain",
-      "reads": 1,
+      "reads": 2,
       "now_ms": 1790000300000,
-      "error": "expired"
+      "error": "expired",
+      "key": "device_1"
+    },
+    {
+      "name": "an answer by another key than the hello said",
+      "hello": "domain",
+      "asked": "domain",
+      "reads": 2,
+      "now_ms": 1790000299999,
+      "key": "stranger",
+      "error": "unknown_key"
     }
   ],
   "ways_cases": {

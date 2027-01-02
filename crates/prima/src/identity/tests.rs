@@ -266,7 +266,6 @@ fn sign_in_requests() {
         "let_in",
         "let_in_back",
         "let_in_by_link",
-        "let_in_unlisted",
         "sign_in",
     ];
     assert_eq!(names, all);
@@ -412,9 +411,11 @@ fn sign_in_verify() {
         let given = &vectors.section("answers")[text(&case["answer"])];
         let checked =
             match answer(&given["kind"], &given["answer"]).unwrap() {
-                Answer::Device(answer) => answer
-                    .verify(request, &account, &home, now, &Curves)
-                    .map(|key| assert_eq!(key.kid(), answer.kid)),
+                Answer::Device(answer) => {
+                    let key = &vectors.section("keys")[text(&case["key"])]["public"];
+                    let key = bytes(&value(key)).unwrap();
+                    answer.verify(request, &key, &home, now, &Curves)
+                }
                 Answer::Passkey(answer) => answer
                     .verify(request, &account, &home, now, &Curves)
                     .map(|key| {

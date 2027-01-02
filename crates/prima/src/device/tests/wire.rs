@@ -7,7 +7,6 @@ use std::collections::BTreeSet;
 
 use crate::Secret;
 use crate::digest::Digest;
-use crate::identity::Key;
 use crate::identity::sign_in::{DeviceAnswer, Purpose};
 use crate::json::Value;
 use crate::testkit::{integer, text, vectors};
@@ -140,7 +139,7 @@ fn a_message_reads_and_writes_back_to_itself() {
 fn what_is_no_message_of_its_sender_is_refused() {
     let vectors = vectors("device");
     let cases = vectors.cases("refusals");
-    assert_eq!(cases.len(), 100);
+    assert_eq!(cases.len(), 102);
     let mut filled = 0;
     for case in cases {
         let (sender, message) = match case.get("args_filler_length") {
@@ -236,7 +235,7 @@ fn a_first_connection_is_one_devices() {
     assert_eq!(vectors.section("keys").as_object().unwrap().len(), 1);
     let device = key(&vectors.section("keys")["device_1"]);
     let public = device.verifying_key().to_bytes();
-    let kid = Key::Device { public }.kid();
+    let kid = Digest::of(&public);
 
     let Ok(FromDevice::Hello(said)) = FromDevice::read(&first("hello")) else {
         panic!("a hello");
@@ -247,7 +246,7 @@ fn a_first_connection_is_one_devices() {
     let Ok(FromDevice::SignInAnswer(answer)) = FromDevice::read(&first("sign_in_answer")) else {
         panic!("an answer");
     };
-    assert_eq!(said.kid, kid);
+    assert_eq!((said.key, said.kid()), (public, kid));
     assert_eq!(request.purpose, Purpose::SignIn);
     // The request is sign_in.json's own.
     let requests = crate::testkit::vectors("sign_in").section("requests");
@@ -280,7 +279,7 @@ fn a_first_connection_is_one_devices() {
         value(&issued["issued"]["certificate"])
     );
     let terms = certificate.terms();
-    assert_eq!((terms.kid, terms.identifier), (kid, said.identifier));
+    assert_eq!(terms.kid, kid);
     assert_eq!(client_id, terms.client_id);
     assert_eq!(standing.client_id, terms.client_id);
     assert_eq!(standing.athanor, terms.athanor);
