@@ -113,7 +113,7 @@ await proof(async (keep) => {
   const [{ thread }] = home.heard.map((text) => JSON.parse(text)).filter(({ op, args }) => op === "message.send" && args.body.startsWith("Read the three")).map(({ args }) => args);
   // A turn's ID says when it was begun.
   const now = Date.now().toString(16).padStart(12, "0");
-  const turn = (state) => home.say({ turn: { id: `trn_${now.slice(0, 8)}-${now.slice(8)}-7000-8000-000000000001`, state, member: "Scout" } }, thread);
+  const turn = (state) => home.say({ turn: { id: `trn_${now.slice(0, 8)}-${now.slice(8)}-7000-8000-000000000001`, state, by: { name: "Scout", title: "Scout", as_aqua: false } } }, thread);
   turn("working");
   await page.waitFor(APP, "who is at work", () => document.querySelector(".turn")?.textContent === "Scout is working…" && document.querySelector(".turn .bubbles").checkVisibility());
   await areFine(".turn", [its.Scout]);
@@ -137,8 +137,9 @@ await proof(async (keep) => {
   await press("Your Aqua", ".sections button");
   await page.waitFor(APP, "the crew", areDrawn, ".row", CREW.length);
   const listed = await page.call(APP, faces, ".row");
-  assert.deepEqual(listed.map(({ of, drawn, clear, retired }) => [of === "aqua", drawn, clear, retired]), [[true, true, true, false], ...CREW.map((_, nth) => [false, true, true, nth === CREW.length - 1])]);
-  assert.equal(new Set(listed.map(({ of }) => of)).size, CREW.length + 1);
+  // Whoever is the Aqua is listed by their own face: the role has none among the crew.
+  assert.deepEqual(listed.map(({ of, drawn, clear, retired }) => [of === "aqua", drawn, clear, retired]), CREW.map((_, nth) => [false, true, true, nth === CREW.length - 1]));
+  assert.equal(new Set(listed.map(({ of }) => of)).size, CREW.length);
   await shoot("crew");
   step("the crew is listed by face and name, and whoever is retired is without their colours");
 });

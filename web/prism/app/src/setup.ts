@@ -13,7 +13,7 @@ import { addsKnown, isAquas, thereOf, titleOf } from "./known.ts";
 import { type Ground, type Page, turns } from "./parts.ts";
 import { type Watched, closes as closesSession, watched } from "./session.ts";
 import { uses } from "./settings/aqua.ts";
-import { isReady, nextOf, says } from "./standing.ts";
+import { isReady, isThere as installed, nextOf, says } from "./standing.ts";
 import { AWAY } from "./standing-view.ts";
 import { standingsOf } from "./standings.ts";
 import { sizeIn } from "./terminal.ts";
@@ -94,9 +94,6 @@ export function setups(ground: Ground, page: Page, on: Opener): Setups {
     },
   };
 }
-
-/** How a program stands that is not there to sign in to, or may not be. */
-const NOT_THERE = ["asking", "installing", "missing", "blocked", "outdated", "no_folder", "no_answer", "unversioned"];
 
 function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesTo }: Opener, begins: Begins | undefined): Open {
   const { kernel } = ground;
@@ -226,7 +223,7 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
     const { program: name } = program;
     doing = "using";
     draws();
-    const isDone = await page.does(() => uses(ground, { program: { name } }), undefined, say);
+    const isDone = await page.does(() => uses(ground, { program: { name } }, title), undefined, say);
     doing = undefined;
     if (isDone === false) say("Your Aqua was changed elsewhere just now. Press Use it again.");
     if (isDone) void changed();
@@ -256,7 +253,7 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
     const is = program && standings.of(program);
     const { state, came, isAsked = false } = is ?? {};
     const next = is && program ? nextOf(is, program, false) : undefined;
-    const isThere = state !== undefined && !NOT_THERE.includes(state);
+    const isThere = state !== undefined && installed(state);
     const isDone = isThere && program !== undefined && isReady(is, program);
 
     const word = doing === "adding" ? "Waiting for you to confirm it" : !is ? "" : isThere ? (is.version ? `Version ${is.version}` : "Installed") : says(is, program as Program).word;
@@ -280,7 +277,7 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
 
     // It is offered to the Aqua once it can answer, or nobody can tell but by asking.
     const isUsed = aqua !== undefined && "program" in aqua && aqua.program === program?.program;
-    const isWell = aqua !== undefined && !isUsed && ("program" in aqua ? false : aqua.fits);
+    const isWell = aqua !== undefined && !isUsed && ("program" in aqua || "nobody" in aqua ? false : aqua.fits);
     offer.hidden = !(isThere && (isDone || state === "unknown") && isAquaRead);
     question.textContent = isUsed ? `Your Aqua uses ${title}.` : `Use ${title} for your Aqua?`;
     takes.hidden = notNow.hidden = isUsed;
@@ -291,7 +288,8 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
 
     const isAtTerminal = at !== undefined;
     name.textContent = at?.isToSignIn ? `Sign in to ${title}` : isAtTerminal ? `${title}’s own terminal` : `Set up ${title}`;
-    about.textContent = at?.isToSignIn ? "Sign in here. Close this when you are finished." : isAtTerminal ? "It keeps running when you close this. You find it under Programs." : "You can close this and come back.";
+    // What its sign-in asks first is said where nothing there says which answer is whose.
+    about.textContent = at?.isToSignIn ? ["Sign in here. Close this when you are finished.", known?.signIn].filter(Boolean).join(" ") : isAtTerminal ? "It keeps running when you close this. You find it under Programs." : "You can close this and come back.";
     steps.hidden = isAtTerminal;
     terminal.hidden = !isAtTerminal;
     others.hidden = isAtTerminal;
