@@ -34,7 +34,8 @@
 # bind mount with no source.
 #
 # The hash is the SHA-256 of: for each input path in byte order (the
-# Dockerfile, .dockerignore when the tree has one, and every resolved
+# Dockerfile, the ignore file Docker reads beside it (<Dockerfile>.dockerignore,
+# else .dockerignore) when the tree has one, and every resolved
 # source) the path and a newline, then its mode, a space, its blob id and
 # a newline; then the Docker daemon's platform (os/arch) and a newline;
 # then each build argument as NAME=value and a newline, sorted by name.
@@ -43,7 +44,7 @@
 # day (CI passes the archive's key, which scripts/apt-key.sh reads), or 0
 # with --undated, as a build that is given none has it. The home's image has
 # nothing of the archive's, so no day makes it another.
-# .dockerignore's exclusions are not applied to the hash: a spare build is
+# The ignore file's exclusions are not applied to the hash: a spare build is
 # the cheaper error than a hash that misses a file the build reads.
 #
 # The build's context is a tar written from exactly those files' blobs,
@@ -255,8 +256,9 @@ def resolve(line, source):
 
 
 inputs = {dockerfile}
-if ".dockerignore" in listing:
-    inputs.add(".dockerignore")
+ignore = next((name for name in (dockerfile + ".dockerignore", ".dockerignore") if name in listing), None)
+if ignore:
+    inputs.add(ignore)
 for line, content in logical:
     words = content.split()
     instruction = words[0].upper()

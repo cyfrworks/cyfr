@@ -91,6 +91,20 @@ begin "a day is an input of Locus's image alone, which alone is upgraded from an
 [ "$(tag_of "$repo" --undated app)" = "$base_app" ] || fail "the app's tag is of a day"
 [ "$(tag_of "$repo" --undated locus)" != "$base_locus" ] || fail "Locus's tag is of no day"
 
+begin 'the ignore file that Docker reads beside a Dockerfile is an input of its image alone, and .dockerignore of one without'
+cp "$repo/.dockerignore" "$S/dockerignore.orig"
+printf '# edited\n' >>"$repo/.dockerignore"
+[ "$(tag_of "$repo" app)" != "$base_app" ] || fail 'an edited .dockerignore kept the tag of an image with no other'
+printf '**/target/\n' >"$repo/Dockerfile.dockerignore"
+own_app=$(tag_of "$repo" app)
+cp "$S/dockerignore.orig" "$repo/.dockerignore"
+[ "$(tag_of "$repo" app)" = "$own_app" ] || fail '.dockerignore is an input of an image with its own ignore file'
+[ "$(tag_of "$repo" locus)" = "$base_locus" ] || fail "the home's ignore file is an input of Locus's image"
+printf '# edited\n' >>"$repo/Dockerfile.dockerignore"
+[ "$(tag_of "$repo" app)" != "$own_app" ] || fail 'its edited ignore file kept the tag of the image'
+rm "$repo/Dockerfile.dockerignore"
+[ "$(tag_of "$repo" app)" = "$base_app" ] || fail 'the restored tree did not give its tag back'
+
 begin 'an edit under a COPY source gives a new tag'
 printf '# edited\n' >>"$repo/wit/world.wit"
 [ "$(tag_of "$repo" locus)" != "$base_locus" ] || fail 'an edited wit/world.wit kept the tag'
