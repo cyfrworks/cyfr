@@ -1286,10 +1286,15 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
    * once they are pressed, it would be lost. A click by a hand counts itself, and one that a key made counts nothing: whoever
    * came to a switch by the keyboard stays there, and goes on by Tab. Some browsers give a switch the keyboard only once the
    * click is over, so the message takes it after that.
+   *
+   * A finger on Stop is the one that hands nothing back: whoever stops an answer on a phone wants to read it, and the
+   * keyboard on the screen, which comes up with the message box, would cover it. It stays as it was, down if it was down.
    */
+  let isStopTouched = false;
+  stop.addEventListener("pointerdown", (event) => void (isStopTouched = event.pointerType === "touch"));
   for (const pressed of [asides, send, stop]) {
     pressed.addEventListener("click", (event) => {
-      if ((event as MouseEvent).detail > 0) setTimeout(() => focuses(body, { preventScroll: true }));
+      if ((event as MouseEvent).detail > 0 && !(pressed === stop && isStopTouched)) setTimeout(() => focuses(body, { preventScroll: true }));
     });
   }
   body.addEventListener("input", () => write({ text: body.value }));

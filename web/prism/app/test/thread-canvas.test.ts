@@ -142,6 +142,23 @@ test("a click on the tick of a shared thread leaves the keyboard in the message,
   }
 });
 
+test("Stop hands the keyboard to the message after a click by a mouse, and leaves it as it was after a finger or a key", async () => {
+  const { ground: on, kernel } = await ground([], "desk", { "thread.stop": { stopped: { turn: "t" } } });
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  const [words, stop] = [made.tagged("textarea")[0] as Page, made.tagged("button").find(({ textContent }) => textContent === "Stop") as Page];
+  const over = () => new Promise((resolve) => setTimeout(resolve, 5));
+  // Whoever stops an answer on a phone wants to read it: the keyboard on the screen would come up with the message box, and cover it.
+  for (const [by, detail, takes] of [["mouse", 1, true], ["touch", 1, false], ["pen", 1, true], ["mouse", 0, false]] as const) {
+    stop.focus();
+    stop.dispatch("pointerdown", { pointerType: by });
+    stop.dispatch("click", { detail });
+    await over();
+    assert.equal(document.activeElement === (words as unknown), takes, `${by}, ${detail}`);
+    if (!takes) assert.equal(document.activeElement, stop, `${by}, ${detail}`);
+  }
+  assert.equal(kernel.asked("thread.stop").length, 4);
+});
+
 test("the canvas has the whole of the room while its messages are hidden, and the way back to them stands in its bar and tells what they say", async () => {
   const { ground: on, kernel } = await ground([approve]);
   const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
