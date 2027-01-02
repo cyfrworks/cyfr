@@ -118,6 +118,15 @@ record "$d5" '' "$HEAVY_CHECK_LOCK.quarter3.holder"
 # A stale record, its group and watchdog gone, for a pid that still lives.
 record "$l2" "group=$(dead_pid) watchdog=$(dead_pid)" "$HEAVY_CHECK_LOCK.quarter4.holder"
 plant_container other-project-db
+# What somebody named after a commit, a pull request and an hour: each has the
+# form of a run's name, and its number is no process's.
+commit=$(git -C "$S/repo" rev-parse HEAD); named=("cyfr-${commit:0:10}-$d1-review" "cyfr-2026122512-$d1-backup")
+for own in "${named[@]}"; do
+  plant_container "$own"
+  touch "$DOCKER_STUB/networks/$own" "$DOCKER_STUB/volumes/$own"
+  plant_image "$own:kept" '' "$OLD"
+  mkdir -p "$S/tmp/$own" "$S/tmp/$own-install-screen.Ab12Cd"; age 8 "$S/tmp/$own" "$S/tmp/$own-install-screen.Ab12Cd"
+done
 # Rule 1: the install-screen proof's scratch directories, one of a finished
 # run and one of a live run, beside another directory named under the
 # finished run's prefix, which that run may keep, and one under no prefix.
@@ -143,14 +152,9 @@ plant_image "$t3" "${t3##*:in-}" "$OLD"
 plant_container uses-t3 "$t3"
 plant_image "$t4" "${t4##*:in-}" "$NOW"
 plant_image "$t5" 'another-label' "$OLD"
-plant_image cyfr-locus:c2c6 '' "$OLD"
-# Tags made by hand: one a container uses, one made today, and another
-# project's, beside the old unused cyfr-locus:c2c6.
-plant_image cyfr:hand-used '' "$OLD"
-plant_container uses-hand cyfr:hand-used
-plant_image cyfr:hand-young '' "$NOW"
-# Six and a half days old: inside the week by half a day.
-plant_image cyfr:hand-sixdays '' "$(date -u -d '156 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+# Tags that somebody made by hand, and another project's, all old and unused.
+by_hand=(cyfr:fable3-53288 cyfr:licences-proof cyfr:compose-proof cyfr-locus:keep-r-dev cyfr-locus:c2c6)
+for tag in "${by_hand[@]}"; do plant_image "$tag" '' "$OLD"; done
 plant_image other-project:old '' "$OLD"
 # A worktree whose tag could be read before, and no longer can.
 printf '# wt3\n' >>"$S/wt3/deny.toml"
@@ -250,7 +254,6 @@ has dry "would remove image $tq"
 has dry "would remove directory $S/tmp/cyfr-evidence.install-screen.Kl56Mn"
 has dry "would remove base-image $S/cache/$sum3"
 has dry "would remove directory $scratch_done"
-has dry "would remove image cyfr-locus:c2c6"
 has dry "would remove file $S/tmp/arca-3123475-1"
 
 lock_inode=$(inode "$STATE/$h6.lock")
@@ -288,6 +291,13 @@ there "$scratch_live"; has main "kept directory $scratch_live: its pid $l1 is al
 there "$S/tmp/cyfr-$seed-$d1-cyfr-browser-Ij56Kl"; lacks main cyfr-browser-Ij56Kl
 there "$S/tmp/cyfr-install-screen.Mn78Op"; lacks main cyfr-install-screen.Mn78Op
 
+begin "rules 1 and 4: what somebody named after a commit or an hour is not a run's"
+for own in "${named[@]}"; do
+  for kind in containers networks volumes; do there "$DOCKER_STUB/$kind/$own"; done
+  there "$(image_file "$own:kept")"; there "$S/tmp/$own"; there "$S/tmp/$own-install-screen.Ab12Cd"
+  lacks main "$own"
+done
+
 begin 'rule 2: an old image no worktree produces, no live use names and no container uses goes; each reason alone keeps one'
 gone "$(image_file "$t0")"; has main "removed image $t0"
 has main "kept image $base: a worktree produces it"
@@ -297,12 +307,8 @@ has main "kept image $t4: it is younger than 24 hours"
 for t in "$base" "$t2" "$t3" "$t4" "$t5"; do there "$(image_file "$t")"; done
 lacks main "$t5"
 
-begin "rule 2: a tag made by hand of cyfr or cyfr-locus goes once a week old and unused; another project's is not touched"
-gone "$(image_file cyfr-locus:c2c6)"; has main 'removed image cyfr-locus:c2c6'
-grep -qxF 'image rm cyfr-locus:c2c6' "$DOCKER_STUB/calls" || fail 'the hand tag went other than by image rm without force'
-has main 'kept image cyfr:hand-used: a container uses it'; there "$(image_file cyfr:hand-used)"
-has main 'kept image cyfr:hand-young: it is younger than seven days'; there "$(image_file cyfr:hand-young)"
-has main 'kept image cyfr:hand-sixdays: it is younger than seven days'; there "$(image_file cyfr:hand-sixdays)"
+begin "rule 2: a tag that somebody made by hand stays, however old and unused, and so does another project's"
+for tag in "${by_hand[@]}"; do there "$(image_file "$tag")"; lacks main "$tag"; done
 there "$(image_file other-project:old)"; lacks main other-project
 grep -qxF "image rm $t0" "$DOCKER_STUB/calls" || fail 'the old image went other than by image rm without force'
 grep -qxF 'image prune -f --filter label=works.cyfr.image-inputs' "$DOCKER_STUB/calls" || fail 'no labelled dangling prune'
@@ -382,18 +388,16 @@ else
 fi
 
 begin 'rule 2: a tag whose containers cannot be listed is kept, and the run says so and fails'
-for unlisted in cyfr:hand-unlisted cyfr:in-99999999999999999999; do
-  label=${unlisted##*:in-}; [ "$label" != "$unlisted" ] || label=
-  plant_image "$unlisted" "$label" "$OLD"
-  echo "ancestor=$unlisted" >"$DOCKER_STUB/ps-fail"
-  status=0; janitor unlisted || status=$?
-  rm -f "$DOCKER_STUB/ps-fail"
-  [ "$status" != 0 ] || fail 'a failed listing left the run green'
-  has unlisted "failed image $unlisted: its containers could not be listed: stub: the listing failed"
-  there "$(image_file "$unlisted")"
-  ! grep -qxF "image rm $unlisted" "$DOCKER_STUB/calls" || fail 'a tag whose containers could not be listed was removed'
-  rm -f "$(image_file "$unlisted")"
-done
+unlisted=cyfr:in-99999999999999999999
+plant_image "$unlisted" "${unlisted##*:in-}" "$OLD"
+echo "ancestor=$unlisted" >"$DOCKER_STUB/ps-fail"
+status=0; janitor unlisted || status=$?
+rm -f "$DOCKER_STUB/ps-fail"
+[ "$status" != 0 ] || fail 'a failed listing left the run green'
+has unlisted "failed image $unlisted: its containers could not be listed: stub: the listing failed"
+there "$(image_file "$unlisted")"
+! grep -qxF "image rm $unlisted" "$DOCKER_STUB/calls" || fail 'a tag whose containers could not be listed was removed'
+rm -f "$(image_file "$unlisted")"
 
 begin 'rule 6: a base-image set no worktree pins goes once a day old; pinned, young and other entries stay'
 has main "kept base-image $S/cache/$sum0: a worktree pins it"; there "$S/cache/$sum0/ubuntu-26.04-server-cloudimg-amd64.img"

@@ -8,8 +8,8 @@
 # Its rules, in the order it applies them. This header is their one
 # statement.
 #   1. What a killed run left. Docker containers, networks, volumes and
-#      image tags whose names match RUN_NAMES_PATTERN
-#      (scripts/lib/run-names.sh), and the install-screen proof's scratch
+#      image tags whose names a run made (run_names_made,
+#      scripts/lib/run-names.sh), and the install-screen proof's scratch
 #      directories of this user, $JANITOR_TMP/<run prefix>install-screen.*
 #      (tests/install-screen-proof/run.sh), which hold a guest's SSH key
 #      and password, go once the run their pid names is finished. Each of
@@ -36,18 +36,15 @@
 #      or that has none, keeps no proof image), no live pid in <h>.uses
 #      names it, no container in any state uses it, and it was created
 #      more than 24 hours ago. `docker image rm` runs without force, still under the
-#      lock. Then dangling images carrying the label are pruned. Then every
-#      other tag of the cyfr and cyfr-locus repositories, one made by hand
-#      (cyfr-locus:ci-test), goes when no container in any state uses it
-#      and it was created more than seven days ago, with `docker image rm`
-#      without force; no other repository's tag is touched.
+#      lock. Then dangling images carrying the label are pruned. A tag
+#      that somebody made by hand (cyfr:keep-this) stays, however old.
 #   3. Old build cache. `docker builder prune -f --filter until=168h`
 #      removes BuildKit cache unused for seven days, for every project on
 #      this Docker daemon, since the cache cannot be attributed to one.
 #      --keep-build-cache strikes this rule.
 #   4. Old logs and scratch. An entry of this user's directly in
 #      $JANITOR_TMP, a file or a directory, whose name a run or what it
-#      started gives (RUN_NAMES_PATTERN and run_names_left,
+#      started gives (run_names_made and run_names_left,
 #      scripts/lib/run-names.sh), and in which nothing changed for seven
 #      days: neither it nor anything below it. One whose inside cannot all
 #      be read stays. People keep their own things in that folder too, and
@@ -88,8 +85,8 @@
 # every candidate it keeps, and `worktree <path>: no tag (<exit>)`, `no
 # proof tag (<exit>)` or `no base-image pin` for a worktree whose tag or
 # pin it could not read. It never names or touches anything
-# else: not a tag scripts/image.sh did not make, not another project's
-# objects. The per-image lock and the run-finished test,
+# else: not an image's tag that no run and no script of rule 2 made, not another
+# project's objects. The per-image lock and the run-finished test,
 # not the queue, protect an image between its choice and its
 # container's start and a run until its end, so it takes one quarter
 # (scripts/heavy-check.sh) beside any other check.
@@ -269,7 +266,7 @@ sweep_run_objects() {
   local kind=$1 name pid reason
   listed "$kind" "${kind}s" list_objects "$kind" || { listed_all=false; return 0; }
   while IFS= read -r name; do
-    [[ $name =~ $RUN_NAMES_PATTERN ]] || continue
+    run_names_made "$name" "$root" || continue
     pid=${BASH_REMATCH[2]}
     kept_for "$pid"
     if [ -n "$reason" ]; then kept "$kind" "$name" "$reason"; continue; fi
@@ -295,7 +292,7 @@ scratch_pattern=${RUN_NAMES_PATTERN}'install-screen\.[^/]+$'
 listed scratch 'install-screen scratch directories' \
   find "$TMP_ROOT" -mindepth 1 -maxdepth 1 -name 'cyfr-*-install-screen.*' -type d -print0
 while IFS= read -r -d '' dir; do
-  [[ ${dir##*/} =~ $scratch_pattern ]] || continue
+  run_names_made "${dir##*/}" "$root" && [[ ${dir##*/} =~ $scratch_pattern ]] || continue
   [ -O "$dir" ] || continue
   directory_free "$dir" "${BASH_REMATCH[2]}" || continue
   remove_tree directory "$dir"
@@ -350,8 +347,8 @@ live_uses() {
 }
 
 now=$(date +%s)
-# drop_image TAG SECONDS WORDS: TAG gone, without force, when no container in
-# any state uses it and it was created more than SECONDS ago, which WORDS say.
+# drop_image TAG: TAG gone, without force, when no container in any state uses
+# it and it was created more than 24 hours ago.
 # A lookup that fails says nothing of its containers: it stays, and the run fails.
 drop_image() {
   local created used out
@@ -361,8 +358,8 @@ drop_image() {
     failure image "$1" "its containers could not be listed: $used"
   elif [ -n "$used" ]; then
     kept image "$1" 'a container uses it'
-  elif [ -z "$created" ] || [ $((now - created)) -le "$2" ]; then
-    kept image "$1" "it is younger than $3"
+  elif [ -z "$created" ] || [ $((now - created)) -le 86400 ]; then
+    kept image "$1" 'it is younger than 24 hours'
   elif $dry || out=$(docker image rm "$1" 2>&1); then
     removed image "$1"
   else
@@ -382,7 +379,7 @@ while IFS= read -r tag; do
   if ! take_lock "$h"; then kept image "$tag" 'its lock stayed held for two hours'; continue; fi
   uses=$(live_uses "$h" | tr '\n' ' ')
   if [ -n "$uses" ]; then kept image "$tag" "a live use names it (pid ${uses% })"
-  else drop_image "$tag" 86400 '24 hours'
+  else drop_image "$tag"
   fi
   release_lock
 done <"$lists/images"
@@ -393,13 +390,6 @@ elif out=$(docker image prune -f --filter label=works.cyfr.image-inputs 2>&1); t
 else
   failure images dangling "$out"
 fi
-# The tags made by hand: the cyfr and cyfr-locus repositories' others.
-listed tags 'image tags' docker image ls --format '{{.Repository}}:{{.Tag}}' || :
-while IFS= read -r tag; do
-  [[ $tag =~ ^(cyfr|cyfr-locus):[^:]+$ ]] || continue
-  [[ ! $tag =~ ^(cyfr-locus|cyfr):in-[0-9a-f]{20}$ ]] && [ "${tag#*:}" != '<none>' ] || continue
-  drop_image "$tag" 604800 'seven days'
-done <"$lists/tags"
 
 # Rule 3.
 if $keep_cache; then
@@ -417,7 +407,7 @@ listed logs 'old logs and scratch' \
   find "$TMP_ROOT" -mindepth 1 -maxdepth 1 -user "$(id -u)" -mmin +10080 \
     ! -name 'cyfr-*-install-screen.*' -print0
 while IFS= read -r -d '' entry; do
-  [[ ${entry##*/} =~ $RUN_NAMES_PATTERN ]] || run_names_left "${entry##*/}" || continue
+  run_names_made "${entry##*/}" "$root" || run_names_left "${entry##*/}" || continue
   [ -O "$entry" ] || continue
   kind=file
   if [ -d "$entry" ] && [ ! -L "$entry" ]; then

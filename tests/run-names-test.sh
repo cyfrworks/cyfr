@@ -167,6 +167,15 @@ for name in "cyfr-proof-4242-boot-x" "cyfr-${seed:0:9}-4242-x" "cyfr-${seed}x-42
   if [[ $name =~ $RUN_NAMES_PATTERN ]]; then fail "the pattern matches $name"; fi
 done
 
+begin 'what somebody named after a commit or an hour is no run'"'"'s, and the seed and the pid of a run are told'
+commit=$(git -C "$S/repo" rev-parse HEAD)
+run_names_made cyfr-aaaaaaaaaa-4242-compose-proof "$S/repo" || fail 'a name made from a prefix is not known'
+[ "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}" = 'aaaaaaaaaa 4242' ] || fail "it was told as ${BASH_REMATCH[*]}"
+for name in "cyfr-${commit:0:10}-2226-review" "cyfr-${commit:0:10}-53598-notes.md" cyfr-2026122512-1-backup cyfr-1234567890-4242-x cyfr-notes-4242-x; do
+  if run_names_made "$name" "$S/repo"; then fail "$name is taken for what a run made"; fi
+done
+if run_names_made cyfr-aaaaaaaaaa-4242-x "$S/outside" 2>/dev/null; then fail 'a name is taken for a run'"'"'s where no repository can say that it is no commit'; fi
+
 begin 'what a program that knows no prefix left is known by its whole name, and what a person named is theirs'
 for name in arca-3123475-2 arca-b-1443575 arca-replica-3123475-0 cyfrd-2767466-3 cyfrd-kills-2767466-11 opus-home-3123475-4 opus-home-3123475-4.told \
   cyfr-runner-3123475-1 cyfr-seed-3123475-second-fixed cyfr-seed-3123475-1.0.0-kept cyfr-opus-3123475-only-first go-build1002845377 hostd.1003409326 \

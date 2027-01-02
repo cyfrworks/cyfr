@@ -159,7 +159,7 @@ Some proofs need a machine of our own, and no workflow runs them but `update-pro
 
 | Row | What it does |
 |---|---|
-| `janitor` | Removes what earlier runs left, and images no checkout uses |
+| `janitor` | Removes what earlier runs left, and images no checkout uses. Started by hand, `scripts/janitor.sh` clears Docker's build cache too, what was unused for a week, of every project on that computer; `--keep-build-cache` leaves it |
 | `install-server-proof` | Installs CYFR on a fresh Ubuntu server, as a person does |
 | `handle-proof` | Proves accounts and names against the real account service's code. It needs a checkout of [cyfr.run](https://github.com/cyfrworks/cyfr.run), which `CYFR_RUN_DIR` names |
 | `publish-proof` | Has a person publish under their name at the real registry's code, signed and unsigned, and another CYFR get it. It needs the same checkout |

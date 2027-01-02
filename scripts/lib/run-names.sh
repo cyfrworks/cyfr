@@ -25,8 +25,14 @@
 #       another user's: a folder planted there is never written into.
 #   RUN_NAMES_PATTERN
 #       The extended regular expression a name made from a prefix matches,
-#       capturing the seed and the pid. It is the one definition a cleanup
-#       matches.
+#       capturing the seed and the pid. What removes by it asks run_names_made.
+#   run_names_made NAME [DIR]
+#       Returns 0 when NAME was made from a prefix, leaving the seed and the
+#       pid in BASH_REMATCH, and 1 of any other. Somebody names a thing of
+#       theirs after a commit, by the ten digits Git shortens one to, or
+#       after an hour, and then it has that form too: ten digits that are all
+#       decimal, and ten that are or may be a commit of the repository that
+#       holds DIR (default: the working directory), are no run's.
 #   run_names_left NAME
 #       Returns 0 when NAME, of an entry in run_names_root's folder, is one
 #       that a program which knows no prefix gave what it left there, and 1
@@ -108,6 +114,14 @@ run_names_prefix() {
   local seed
   seed=$(run_names_seed "${1:-.}") || return
   printf 'cyfr-%s-%s-\n' "$seed" "$$"
+}
+
+run_names_made() {
+  [[ $1 =~ $RUN_NAMES_PATTERN ]] || return 1
+  local commit="${BASH_REMATCH[1]}^{commit}"
+  case ${BASH_REMATCH[1]} in *[a-f]*) ;; *) return 1 ;; esac
+  # Only Git's own word that there is no such commit counts.
+  [ "$(git -C "${2:-.}" cat-file --batch-check <<<"$commit" 2>/dev/null)" = "$commit missing" ]
 }
 
 run_names_left() {
