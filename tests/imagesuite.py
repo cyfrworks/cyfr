@@ -577,9 +577,12 @@ def redact_diagnostics(text, masked=()):
     """What tests/browser/lib.mjs's `redact` prints of a text, where no suite has Node: both are held to
     tests/lib/redaction.json."""
     out = str(text)
-    for item in masked:
-        if item:
-            out = out.replace(item, MARKER)
+    for item in sorted(filter(None, masked), key=len, reverse=True):
+        out = out.replace(item, MARKER)
+        for n in range(len(item) - 1, 3, -1):
+            if out.endswith(item[:n]):
+                out = out[:-n] + MARKER
+                break
     out = re.sub(r"(/(?:setup|invite|open|device)#)[^\s\"'\\]+", rf"\1{MARKER}", out)
     out = re.sub(r"(cyfr://)[^\s\"'\\]+", rf"\1{MARKER}", out)
     out = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", rf"\1 {MARKER}", out)

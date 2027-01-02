@@ -10,6 +10,5 @@ import { readFileSync } from "node:fs";
 
 import { redact } from "./lib.mjs";
 
-// Longest first, so a value that holds another goes whole.
-const known = [...new Set((process.env.REDACT_SECRETS ?? "").split("\n"))].filter((value) => value.length >= 4).sort((a, b) => b.length - a.length);
+const known = (process.env.REDACT_SECRETS ?? "").split("\n").filter((value) => value.length >= 4);
 process.stdout.write(redact(readFileSync(0, "utf8"), known));

@@ -2,6 +2,8 @@
   "comment": "What the proofs take out of a text before they print it: each text, the values known to be secret, and what is printed. tests/browser/lib.mjs's redact and tests/imagesuite.py's redact_diagnostics are held to it.",
   "cases": [
     {"why": "a value that is known", "text": "at a-known-value, and again a-known-value", "secrets": ["a-known-value"], "printed": "at [secret], and again [secret]"},
+    {"why": "a value that another holds", "text": "at a-known-value-and-more", "secrets": ["a-known-value", "a-known-value-and-more"], "printed": "at [secret]"},
+    {"why": "a value that the text ends within", "text": "at a-known-v", "secrets": ["a-known-value"], "printed": "at [secret]"},
     {"why": "a bearer's credential", "text": "Authorization: Bearer abc.def", "secrets": [], "printed": "Authorization: Bearer [secret]"},
     {"why": "a member that holds one", "text": "{\"token\":\"abc\",\"session\": \"abc\",\"proof\":\"abc\",\"cookie\":\"abc\",\"setup_token\":\"abc\",\"kept\":\"abc\"}", "secrets": [], "printed": "{\"token\":\"[secret]\",\"session\": \"[secret]\",\"proof\":\"[secret]\",\"cookie\":\"[secret]\",\"setup_token\":\"[secret]\",\"kept\":\"abc\"}"},
     {"why": "what stands behind a link's #", "text": "open http://localhost:4000/setup#0123abcd, https://a.example/invite#xyz or \"https://cyfr.run/open#cyfr://link/1\"", "secrets": [], "printed": "open http://localhost:4000/setup#[secret] https://a.example/invite#[secret] or \"https://cyfr.run/open#[secret]\""},

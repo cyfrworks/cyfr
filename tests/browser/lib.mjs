@@ -674,8 +674,8 @@ const TAIL = 4;
 // escape, so JSON text stays JSON. Applied again, it changes nothing.
 export function redact(text, secrets = []) {
   let out = String(text);
-  for (const secret of secrets) {
-    if (!secret) continue;
+  // Longest first, so a value that holds another goes whole.
+  for (const secret of secrets.filter(Boolean).sort((a, b) => b.length - a.length)) {
     out = out.split(secret).join(MARKER);
     for (let n = secret.length - 1; n >= TAIL; n--) {
       if (out.endsWith(secret.slice(0, n))) {

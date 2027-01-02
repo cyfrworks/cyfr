@@ -207,6 +207,14 @@ test("an idle askHome reset leaves its completed answer intact", { timeout: 10_0
   assert.equal((await askHome(home, "/")).body, "complete");
 });
 
+test("a shell's text is redacted as one of Node's is", () => {
+  const { cases } = JSON.parse(readFileSync(new URL("../lib/redaction.json", import.meta.url), "utf8"));
+  for (const { why, text, secrets, printed } of cases) {
+    const said = execFileSync(process.execPath, [new URL("redact.mjs", import.meta.url).pathname], { input: text, encoding: "utf8", env: { REDACT_SECRETS: ["", "abc", ...secrets].join("\n") } });
+    assert.equal(said, printed, why);
+  }
+});
+
 test("a known secret, a named one and a bearer's are masked, and JSON stays JSON", () => {
   const secret = "a-session-of-somebodys";
   assert.equal(redact(`at ${secret}, cut short at ${secret.slice(0, 9)}`, [secret]), `at ${MARKER}, cut short at ${MARKER}`);
