@@ -71,7 +71,7 @@ func (e *Standbys) settles(ctx context.Context, t *under, row store.Stand, word 
 		}
 		opening, err := e.keyed(ctx, row)
 		if err == nil {
-			err = e.says(ctx, next, dismiss, said{Generation: opening})
+			err = e.says(ctx, t, dismiss, said{Generation: opening})
 		}
 		if err != nil {
 			e.Log.Warn("the other node is told later that it does not stand by any more", "standby", row.ID, "why", err)

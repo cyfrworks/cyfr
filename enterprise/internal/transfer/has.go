@@ -488,10 +488,10 @@ func (e *Transfers) parts(ctx context.Context, t *under, row store.Transfer, sig
 	if err := e.Homes.Depart(ctx, row.Home, !stays, homes.Had{Node: row.To, Opening: row.Predecessor + 1}); err != nil {
 		return err
 	}
+	row.State = store.TransferDone
 	if err := e.forgets(ctx, t, row); err != nil {
 		return err
 	}
-	row.State = store.TransferDone
 	return e.is(t, row, e.Rows.MoveTransfer)
 }
 
@@ -593,7 +593,8 @@ func (e *Transfers) removes(ctx context.Context, t *under, at *string, late bool
 
 // forgets takes away what the two nodes said of the transfer, and what this one asked.
 func (e *Transfers) forgets(ctx context.Context, t *under, row store.Transfer) error {
-	return errors.Join(e.unasks(ctx, t), e.box.Delete(ctx, row.ID, kinds...))
+	_, err := e.clear(ctx, row)
+	return errors.Join(e.unasks(ctx, t), err)
 }
 
 // unasks takes away what this process asked of the home, and what was said to that.
@@ -606,7 +607,7 @@ func (e *Transfers) unask(ctx context.Context, asked *question) error {
 	if id == "" {
 		return nil
 	}
-	if err := e.box.Delete(ctx, id, kinds...); err != nil {
+	if err := e.box.Delete(ctx, id, answers...); err != nil {
 		return err
 	}
 	e.mu.Lock()
@@ -703,7 +704,7 @@ func (e *Transfers) opened(ctx context.Context, t *under, row store.Transfer) er
 	if err := e.is(t, next, e.Rows.MoveTransfer); err != nil {
 		return err
 	}
-	return errors.Join(e.unasks(ctx, t), e.says(ctx, row, abandon, e.has(ctx, row)))
+	return errors.Join(e.unasks(ctx, t), e.says(ctx, t, abandon, e.has(ctx, row)))
 }
 
 // regains has a home stay that was handed over, or be this node's again, by its operator's word:

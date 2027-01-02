@@ -81,21 +81,29 @@ func (n *Node) Custody(ctx context.Context, id string) (is store.Custody, err er
 // Keys fails unless the teller of the home has here what opens it. It is ErrAwake for one that is
 // neither open nor asleep now, and no home is closed for it, also one that somebody opens at this moment.
 func (n *Node) Keys(ctx context.Context, id string) error {
-	has := func(ctx context.Context, home *Home) error {
-		_, err := n.opens(ctx, home.told())
+	_, err := n.keeps(ctx, id)
+	return err
+}
+
+// keeps is Keys, and what that is.
+func (n *Node) keeps(ctx context.Context, id string) (is store.Custody, err error) {
+	has := func(ctx context.Context, home *Home) (err error) {
+		is, err = n.opens(ctx, home.told())
 		return err
 	}
 	home, err := n.home(id)
 	if err != nil {
-		return err
+		return is, err
 	}
 	home.mu.Lock()
 	state, declared := home.state, home.declared
 	home.mu.Unlock()
 	if state == store.Moving || state == store.Barred || state == store.Removed || state == store.Closed && declared {
-		return home.atRest(ctx, []store.State{state}, func(ctx context.Context) error { return has(ctx, home) })
+		err = home.atRest(ctx, []store.State{state}, func(ctx context.Context) error { return has(ctx, home) })
+		return is, err
 	}
-	return n.asks(ctx, id, func(ctx context.Context, home *Home, _ bool) error { return has(ctx, home) })
+	err = n.asks(ctx, id, func(ctx context.Context, home *Home, _ bool) error { return has(ctx, home) })
+	return is, err
 }
 
 // Seal is what the teller of a home keeps, open or closed, sealed to the key of the

@@ -4,9 +4,15 @@
 package transfer
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -322,6 +328,422 @@ func stays(t *testing.T, a, b *side, home, id string) {
 	b.comes(id, store.TransferAbandoned)
 	a.is(host)
 	b.gone(home)
+}
+
+// A node looks at what the two have said, and by the time that it goes on by that the transfer is over and
+// all of it was taken away. Nobody asks it anything then, and it says nothing more of that.
+func TestWhatWasTakenAwayWhileItWasListedIsNotAnswered(t *testing.T) {
+	t.Parallel()
+	type does = func(method, key string, text []byte) bool
+	tellsItsKey := func(*replicatest.Bucket) does { return puts(importKey) }
+	// What begins a transfer goes first, and whoever fails at that has all of it stay.
+	isTakenAway := func(bucket *replicatest.Bucket) does {
+		return func(method, key string, _ []byte) bool {
+			return method == http.MethodDelete && strings.HasSuffix(key, "/"+prepare) && bucket.Get("group/"+key) != nil
+		}
+	}
+	begins := func(a, b *side, id string) {
+		a.comes(id, store.TransferPreparing)
+		b.comes(id, store.TransferPreparing)
+	}
+	leaves := func(a, b *side, id string) {
+		b.comes(id, store.TransferDone)
+		eventually(a.T, "the home is gone where it was", func() bool {
+			all, err := a.rows.Homes()
+			return err == nil && len(all) == 0
+		}, a, b)
+	}
+	for name, test := range map[string]struct {
+		// waits is what the storage does not do until the look has listed a message of the kind, and comes
+		// how far the transfer comes before that.
+		waits  func(*replicatest.Bucket) does
+		sender bool
+		comes  func(a, b *side, id string)
+		kind   string
+		// ends has the transfer be over, beside what waited.
+		ends func(a, b *side, id string) error
+	}{
+		"no by the other node, which the sender gave up": {tellsItsKey, false, begins, prepare, func(a, _ *side, id string) error { return a.givesUp(a.Context(), id) }},
+		"no by the other node, which said so already":    {tellsItsKey, false, begins, prepare, func(_, b *side, id string) error { return b.givesUp(b.Context(), id) }},
+		"that nothing comes of it, by the sender":        {tellsItsKey, true, begins, prepare, func(a, _ *side, id string) error { return a.givesUp(a.Context(), id) }},
+		"that it is open, by the other node":             {isTakenAway, false, leaves, handedOff, func(_, _ *side, _ string) error { return nil }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			looks, other := b, a
+			if test.sender {
+				looks, other = a, b
+			}
+			free := holds(bucket, test.waits(bucket))
+			id, err := a.Begin(t.Context(), home, b.key.ID(), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			test.comes(a, b, id)
+			came, passes := looks.lists(test.kind)
+			<-came
+			if err := test.ends(a, b, id); err != nil {
+				t.Fatal(err)
+			}
+			free()
+			eventually(t, "nothing is left of what was said", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
+			other.stops() // It would take away what is said again.
+			looked := looks.looked.Load()
+			passes()
+			eventually(t, "that node has looked, and looked again", func() bool { return looks.looked.Load() >= looked+2 }, looks)
+			if left := lettersIn(bucket); len(left) > 0 {
+				t.Errorf("there is %v", left)
+			}
+		})
+	}
+}
+
+// homesRead has something be done each time that a node reads which homes it has.
+type homesRead struct {
+	Rows
+	before func()
+}
+
+func (r homesRead) Homes() ([]store.Home, error) {
+	r.before()
+	return r.Rows.Homes()
+}
+
+// What a node is asked is taken back while it finds out what to say. It answers what is asked still, and else
+// says nothing: of a home that another node asks whether it has, and of a transfer that it began itself and
+// knows nothing of any more, since hostd.db was put back.
+func TestAQuestionThatWasTakenBackIsNotAnswered(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	// Each does here what a test has it do alone.
+	a.Transfers.Stop()
+	b.Transfers.Stop()
+	asks, began := still(b.Transfers.Config), still(a.Transfers.Config)
+	defer asks.Stop()
+	defer began.Stop()
+	for name, test := range map[string]struct {
+		by           *Transfers
+		to           *side
+		kind, answer string
+		body         said
+	}{
+		"it has the home":       {asks, a, confirm, routed, said{Generation: 1}},
+		"it has not":            {asks, a, confirm, refused, said{Generation: 1000}},
+		"nothing comes of that": {began, b, prepare, abandon, said{Bytes: 1}},
+	} {
+		for _, back := range []bool{false, true} {
+			id, read := newID(), false
+			test.body.Home, test.body.Host = home, host
+			if err := test.by.box.Say(t.Context(), test.to.key.ID(), id, test.kind, test.body); err != nil {
+				t.Fatal(err)
+			}
+			config := a.Transfers.Config
+			config.Rows = homesRead{config.Rows, func() {
+				read = true
+				if back {
+					if err := test.by.box.Kept.Delete(t.Context(), id, kinds...); err != nil {
+						t.Error(err)
+					}
+				}
+			}}
+			answers := still(config)
+			defer answers.Stop()
+			if err := answers.begins(id, []string{test.kind}); err != nil || !read {
+				t.Fatalf("%s: it finds out: %t, %v", name, read, err)
+			}
+			if said := bucket.Get("group/transfers/"+id+"/"+test.answer) != nil; said == back {
+				t.Errorf("%s: taken back: %t, and there is %v", name, back, lettersIn(bucket))
+			}
+		}
+	}
+}
+
+// The other node said no, and is away. The node that the home stays at knows nothing of that transfer any more,
+// since hostd.db was put back, or said itself at that moment that nothing comes of it. It takes all away that
+// was said, which that other node has no use for. But where it had sent what opens the home, that one learns
+// by what is there who has the home, before the key to that goes: then all stays until it is back.
+func TestWhatWasRefusedIsTakenAwayByTheNodeThatIsThere(t *testing.T) {
+	t.Parallel()
+	// Each also where that nothing comes of it cannot be written the first time.
+	for name, test := range map[string]struct{ isKnown, isSent, isCutOff bool }{
+		"put back":                                     {false, false, false},
+		"put back, and it was sent":                    {false, true, false},
+		"put back, and cut off":                        {false, false, true},
+		"put back, and cut off, and it was sent":       {false, true, true},
+		"at that moment":                               {true, false, false},
+		"at that moment, and it was sent":              {true, true, false},
+		"at that moment, and cut off":                  {true, false, true},
+		"at that moment, and cut off, and it was sent": {true, true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			a.Transfers.Stop()
+			b.Transfers.Stop()
+			stays, other := still(a.Transfers.Config), still(b.Transfers.Config)
+			defer stays.Stop()
+			defer other.Stop()
+			row := store.Transfer{ID: newID(), Home: home, Host: host, From: a.key.ID(), To: b.key.ID()}
+			of := &under{Transfer: row}
+			says := func(by *Transfers, kind string, body said) {
+				if err := by.says(t.Context(), of, kind, body); err != nil {
+					t.Fatal(err)
+				}
+			}
+			says(stays, prepare, said{Bytes: 1})
+			if test.isSent {
+				none := int64(0)
+				says(stays, bundle, said{KID: "a key", Bundle: []byte("sealed"), Generation: 1, AuthorityRev: &none})
+			}
+			err := other.ended(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			says(other, refused, said{Why: "there is no room"})
+			free := func() {}
+			if test.isCutOff {
+				free = holds(bucket, puts(abandon))
+			}
+			if test.isKnown {
+				if err := stays.ended(row); err != nil {
+					t.Fatal(err)
+				}
+				err = stays.says(t.Context(), of, abandon, said{})
+			} else {
+				err = stays.looks()
+			}
+			if (err != nil) != test.isCutOff {
+				t.Fatalf("that nothing comes of it is said: %v", err)
+			}
+			free()
+			for range 3 {
+				if err := stays.looks(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			left := lettersIn(bucket)
+			if test.isSent != slices.Contains(left, "group/transfers/"+row.ID+"/"+bundle) || !test.isSent && len(left) > 0 {
+				t.Errorf("while the other node is away there is %v", left)
+			}
+			if test.isSent && !slices.Contains(left, "group/transfers/"+row.ID+"/"+abandon) {
+				t.Errorf("the other node is not told: there is %v", left)
+			}
+			a.is(host)
+			// It is back.
+			if err := other.looks(); err != nil {
+				t.Fatal(err)
+			}
+			if left := lettersIn(bucket); len(left) > 0 {
+				t.Errorf("once it is back there is %v", left)
+			}
+		})
+	}
+}
+
+// tellers is a node of which it is said what its teller has of a home: the key that something was sealed to, and
+// what opens the home, by that opening, or nothing.
+type tellers struct {
+	Homes
+	key  bool
+	own  int64
+	busy bool
+}
+
+func (h *tellers) Spent(_ context.Context, _ string, had homes.Had) (bool, error) {
+	if h.busy {
+		return false, homes.ErrAwake
+	}
+	return had.Unsent || !h.key || h.own >= had.Opening || had.Said >= had.Opening, nil
+}
+
+// This goes through every end of a transfer that is over, whatever each node knows by then, and has the storage
+// stop at each request in turn. What opens the home and was sent goes only once the node that has the key to it
+// has no use of it, or the home was open there, and by no list from before. All else goes with it, or stays.
+func TestWhatOpensAHomeIsTakenAwayByOneRule(t *testing.T) {
+	t.Parallel()
+	for name, by := range map[string]end{
+		"by the node that sent it":             {isSender: true, state: store.TransferAbandoned},
+		"by the node that sent it, and is rid": {isSender: true, state: store.TransferDone},
+		"by the one it was sent to":            {state: store.TransferAbandoned},
+		"by that one, which knows nothing":     {isNew: true, state: store.TransferAbandoned},
+	} {
+		for _, isListedBefore := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, listed before: %t", name, isListedBefore), func(t *testing.T) {
+				t.Parallel()
+				by.goesThrough(t, isListedBefore)
+			})
+		}
+	}
+}
+
+// end is who takes away what was said of a transfer that is over, and in which state that has it, or that it
+// has no row of it.
+type end struct {
+	isSender, isNew bool
+	state           store.TransferState
+}
+
+func (by end) goesThrough(t *testing.T, isListedBefore bool) {
+	const opening = 5
+	bucket, a, b, home := two(t)
+	a.Transfers.Stop()
+	b.Transfers.Stop()
+	teller := &tellers{Homes: b.Node}
+	config := b.Transfers.Config
+	config.Homes = teller
+	sender, receiver := still(a.Transfers.Config), still(config)
+	defer sender.Stop()
+	defer receiver.Stop()
+	var requests, last atomic.Int64
+	bucket.Breaks(func(r *http.Request) int {
+		if requests.Add(1) > last.Load() {
+			return http.StatusServiceUnavailable
+		}
+		return 0
+	})
+	type knows struct {
+		isRefused, isSent, isBusy bool
+		// word is by which opening the sender says that it has the home, and own what opens it where it was sent
+		// to: less than none is where it says nothing, and where the key is gone there.
+		word, own int64
+	}
+	var all []knows
+	for bits := range 8 {
+		for _, word := range []int64{-1, 0, opening - 1, opening} {
+			for _, own := range []int64{-1, 0, opening - 1, opening} {
+				is := knows{bits&1 > 0, bits&2 > 0, bits&4 > 0, word, own}
+				if by.isSender && (own != 0 || is.isBusy) || by.isNew && word < 0 || isListedBefore && !is.isSent {
+					continue // There is no such thing.
+				}
+				all = append(all, is)
+			}
+		}
+	}
+	for _, is := range all {
+		goes := !is.isSent || by.state == store.TransferDone || !by.isSender && (is.own < 0 || is.own >= opening || is.word >= opening)
+		for stop, isStopped := int64(0), true; isStopped; stop++ {
+			what := fmt.Sprintf("%+v, stopped after %d", is, stop)
+			row := store.Transfer{ID: newID(), Home: home, Host: host, From: a.key.ID(), To: b.key.ID(), State: by.state}
+			last.Store(math.MaxInt64)
+			says := func(by *Transfers, kind string, body said) {
+				if err := by.says(t.Context(), &under{Transfer: row}, kind, body); err != nil {
+					t.Fatal(err)
+				}
+			}
+			list := func() []string {
+				all, err := sender.box.List(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return all[row.ID]
+			}
+			looks := func(there []string) error {
+				if by.isSender {
+					return sender.clears(row, there)
+				} else if by.isNew && b.transfer(row.ID).ID == "" {
+					return receiver.begins(row.ID, there)
+				}
+				return receiver.clears(row, there)
+			}
+			says(sender, prepare, said{Bytes: 1})
+			if is.isRefused {
+				says(receiver, refused, said{Why: "it is full"})
+			}
+			if is.word >= 0 {
+				says(sender, abandon, said{Generation: is.word})
+			}
+			there := list()
+			if is.isSent {
+				none := int64(0)
+				says(sender, bundle, said{KID: "k", Bundle: []byte("sealed"), Generation: opening, AuthorityRev: &none})
+			}
+			if !isListedBefore {
+				there = list()
+			}
+			teller.key, teller.own, teller.busy = is.own >= 0, is.own, is.isBusy
+			requests.Store(0)
+			last.Store(stop)
+			failed := looks(there)
+			isStopped = requests.Load() > stop
+			last.Store(math.MaxInt64)
+			isThere := func() bool { return bucket.Get("group/transfers/"+row.ID+"/"+bundle) != nil }
+			if is.isSent && is.isBusy && is.own >= 0 && !isThere() {
+				t.Fatalf("%s: what opens the home is gone, and it is not known what is here", what)
+			}
+			teller.busy = false
+			for range 3 {
+				if there := list(); there != nil {
+					if err := looks(there); err != nil {
+						t.Fatalf("%s: %v", what, err)
+					}
+				}
+			}
+			left := list()
+			// Where it was stopped after the refusal went, that is as if none had been there.
+			isOver := by.state == store.TransferDone || !by.isSender && is.word >= 0 || by.isSender && is.isRefused && failed == nil
+			switch {
+			case !goes && !isThere():
+				t.Fatalf("%s: what opens the home is gone, and there is %v", what, left)
+			case goes && isOver && left != nil:
+				t.Fatalf("%s: there is %v", what, left)
+			case by.isSender && left != nil && !slices.Contains(left, abandon):
+				t.Fatalf("%s: the other node is not told, and there is %v", what, left)
+			}
+			if err := sender.box.Kept.Delete(t.Context(), row.ID, kinds...); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// The node that sent what opens the home lost it since, and the other one has its key still, and is barred. What
+// was sent stays until somebody has the home: that is said there, and it goes once its operator removes the home.
+func TestWhatWasSentStaysWhereTheSenderLostItsOwn(t *testing.T) {
+	t.Parallel()
+	for name, isLost := range map[string]bool{"it has lost it": true, "it has it": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			a.is(host)
+			free := holds(bucket, offers)
+			id := begins(t, a, b, home, false)
+			at := "group/transfers/" + id + "/"
+			eventually(t, "it was sent", func() bool { return bucket.Get(at+bundle) != nil && b.transfer(id).KID != "" }, a, b)
+			a.stops()
+			if told, err := b.Abandon(t.Context(), id, false); err != nil || b.state(home) != store.Barred {
+				t.Fatalf("it is told %q, %v, and it is %s", told, err, b.state(home))
+			}
+			if isLost {
+				teller := filepath.Join(a.root, "homes", home, "teller")
+				files, err := os.ReadDir(teller)
+				for _, one := range files {
+					err = errors.Join(err, os.RemoveAll(filepath.Join(teller, one.Name())))
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			free()
+			a.starts()
+			a.comes(id, store.TransferAbandoned)
+			if !isLost {
+				quiet(t, bucket, a, b)
+				return
+			}
+			b.says(id, "may be the last that opens the home", "`cyfr-hostd home remove "+home+"`")
+			looked := b.looked.Load()
+			eventually(t, "it has looked, and looked again", func() bool { return b.looked.Load() >= looked+3 }, b)
+			if bucket.Get(at+bundle) == nil {
+				t.Errorf("what was sent is gone: there is %v", lettersIn(bucket))
+			}
+			if err := b.Node.Remove(t.Context(), home); err != nil {
+				t.Fatal(err)
+			}
+			quiet(t, bucket, a, b)
+			eventually(t, "it says nothing more of that", func() bool { return !strings.Contains(b.why(id), "may be the last") }, b)
+		})
+	}
 }
 
 // The other node said no and did not hear that this arrived. It is no all the same:

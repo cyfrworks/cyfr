@@ -92,18 +92,26 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 	if row.State == store.StandbyCleared {
 		if row.Primary == e.self && has(dismiss) {
 			// The other node takes it away once nothing is left there that it is of.
-			return e.reads(row, there)
+			_, err := e.reads(row, there)
+			return err
 		}
-		if row.Primary == e.self && !has(refused) {
-			if asks, err := e.unended(row, there); err != nil || !asks {
+		if row.Primary == e.self && has(refused) {
+			if gone, err := e.clear(e.ctx, row); err != nil || gone {
 				return err
 			}
+		}
+		if row.Primary == e.self {
 			// Of a home that is this node's no more there is nothing to say but that.
 			opening, err := e.keyed(e.ctx, row)
 			if err != nil {
-				return errors.Join(err, e.reads(row, there))
+				more, unread := e.reads(row, there)
+				if unread == nil && !more {
+					return nil // Nobody waits for that any more.
+				}
+				return errors.Join(err, unread)
 			}
-			return e.says(e.ctx, row, dismiss, said{Generation: opening})
+			_, err = e.answers(e.ctx, row, dismiss, said{Generation: opening}, dismiss, there...)
+			return err
 		}
 		if as := e.Homes.As(row.Home); row.Node == e.self && has(dismiss) && (as == store.Barred || as == store.Moving) {
 			return e.retains(e.ctx, row) // Also while the home's own node is asked for it.
@@ -113,55 +121,48 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 				return nil // That node does once it has heard why.
 			}
 			if has(appoint) {
-				// This node may have taken it all away since, as it heard that it is over.
-				if asks, err := e.unended(row, there); err != nil || !asks {
-					return err
-				}
-				return e.refuses(e.ctx, row)
+				return e.refuses(row)
 			}
 		}
 	}
-	return e.box.Delete(e.ctx, row.ID, kinds...)
-}
-
-// unended is whether something of what was listed asks still, and nobody has said that it is over. A
-// list is of no one moment, and may have some of what is taken away meanwhile. But that it is over is
-// taken away last (kinds): where it is not there, and another is that is looked at after, it was not said.
-func (e *Standbys) unended(row store.Stand, there []string) (bool, error) {
-	if over, err := e.box.Kept.Read(e.ctx, row.ID, dismiss); err != nil || over != nil {
-		return false, err
-	}
-	for _, kind := range there {
-		if text, err := e.box.Kept.Read(e.ctx, row.ID, kind); err != nil || text != nil {
-			return err == nil, err
-		}
-	}
-	return false, nil
+	_, err := e.clear(e.ctx, row)
+	return err
 }
 
 // reads has it be known what the other node has yet of a home that it stands by for no more, by what
 // is there of the standby. One that is trusted here no more is no node of this one's: it is said of that
-// as the standby is cleared, and not for ever, as of a machine that is gone for good.
-func (e *Standbys) reads(row store.Stand, there []string) error {
+// as the standby is cleared, and not for ever, as of a machine that is gone for good. more is whether
+// anything of it is there still.
+func (e *Standbys) reads(row store.Stand, there []string) (more bool, err error) {
 	yet := ""
-	_, err := e.Rows.Trusted(row.Node)
-	if err == nil {
+	if _, err = e.Rows.Trusted(row.Node); err == nil {
 		yet, err = e.left(e.ctx, row, there)
+		more = yet != ""
+	} else if errors.Is(err, store.ErrUntrusted) {
+		more, err = true, nil
 	}
-	if err != nil && !errors.Is(err, store.ErrUntrusted) {
-		return err
+	if err != nil {
+		return false, err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.yet[row.ID] = yet
-	return nil
+	return more, nil
 }
 
 // left is what the operator of the home's own node is told of what the other node has yet of the home,
 // which stands by for it no more, and what is to be typed there. As long as anything is there of the
-// standby that node has not done with it: it takes that away last.
+// standby that node has not done with it: it takes that away last. What was listed may be gone since, and
+// then that node has nothing of the home, and nothing is said.
 func (e *Standbys) left(ctx context.Context, row store.Stand, there []string) (string, error) {
-	if !slices.Contains(there, dismiss) {
+	told, err := e.box.Kept.Read(ctx, row.ID, dismiss)
+	if err != nil {
+		return "", err
+	}
+	if told == nil {
+		if is, err := e.box.Asks(ctx, row.ID, "", there...); err != nil || !is {
+			return "", err
+		}
 		return fmt.Sprintf("the node %s is not told yet that it stands by no more, and has its copy still, what opens the home too: whether that is here is not known, since the home's teller could not be asked. It is asked again, and that node told, by itself", row.Node), nil
 	}
 	yet := fmt.Sprintf("the node %s has not deleted its copy yet, which may have what opens the home. It does so by itself once it hears of this, if it can. ", row.Node)
@@ -196,6 +197,9 @@ func (e *Standbys) gone(ctx context.Context, row store.Stand) string {
 				return ""
 			}
 			yet, err = e.left(ctx, row, there[row.ID])
+			if err == nil && yet == "" {
+				return ""
+			}
 		}
 		if err != nil {
 			yet = fmt.Sprintf("whether the node %s has deleted its copy is not known: %s", row.Node, letters.Printed(err.Error()))
@@ -223,7 +227,8 @@ func (e *Standbys) retains(ctx context.Context, row store.Stand) error {
 	if told {
 		return nil
 	}
-	if err := e.says(ctx, row, refused, said{Why: fmt.Sprintf("the home is barred there, and nothing of it is deleted. `cyfr-hostd home remove %s`, typed there, takes it away", row.Home)}); err != nil {
+	said, err := e.answers(ctx, row, refused, said{Why: fmt.Sprintf("the home is barred there, and nothing of it is deleted. `cyfr-hostd home remove %s`, typed there, takes it away", row.Home)}, "", dismiss)
+	if err != nil || !said {
 		return err
 	}
 	e.mu.Lock()
@@ -250,7 +255,8 @@ func (e *Standbys) begins(id string, there []string) error {
 		if err := e.Rows.AddStand(row); err != nil {
 			return err
 		}
-		return e.box.Delete(e.ctx, id, kinds...)
+		_, err = e.clear(e.ctx, row)
+		return err
 	}
 	if !slices.Contains(there, appoint) || slices.Contains(there, refused) {
 		return nil
@@ -319,21 +325,22 @@ func (e *Standbys) declines(row store.Stand, why error) error {
 		e.mu.Unlock()
 		return err
 	}
-	return e.refuses(e.ctx, row)
+	return e.refuses(row)
 }
 
 // before is why a node does not stand by where that is not known any more.
 const before = "it was so before that node was started last: why is in its log"
 
-// refuses tells the other node that this one does not stand by, and why.
-func (e *Standbys) refuses(ctx context.Context, row store.Stand) error {
+// refuses tells the other node, which asks this one to stand by, that it does not, and why.
+func (e *Standbys) refuses(row store.Stand) error {
 	e.mu.Lock()
 	why := e.lately[row.ID]
 	e.mu.Unlock()
 	if why == "" {
 		why = before
 	}
-	return e.says(ctx, row, refused, said{Why: why})
+	_, err := e.answers(e.ctx, row, refused, said{Why: why}, dismiss, appoint)
+	return err
 }
 
 // ErrNone is of a home that no node stands by for, as far as this one knows.

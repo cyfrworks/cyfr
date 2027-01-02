@@ -81,6 +81,8 @@ type side struct {
 	stands time.Duration
 	// looked is how often it has begun to look at what the nodes say.
 	looked atomic.Int64
+	// held has one look of it be late with what it listed, or is nil.
+	held atomic.Pointer[heldLook]
 	// waits has no transfer go on while hostd.db holds something for a restore, as is so of
 	// cyfr-hostd.
 	waits bool
@@ -109,13 +111,41 @@ func groupOf(t *testing.T, bucket *replicatest.Bucket, node string, log *slog.Lo
 type looking struct {
 	replica.Storage
 	began *atomic.Int64
+	held  *atomic.Pointer[heldLook]
+}
+
+// heldLook is a look that has a page of its list, with a message of the kind, and goes on with that once it
+// passes.
+type heldLook struct {
+	kind         string
+	came, passes chan struct{}
+}
+
+// lists has the node's next look that lists a message of the kind be late: came is closed once it has that,
+// and it goes on by passes.
+func (s *side) lists(kind string) (came <-chan struct{}, passes func()) {
+	one := &heldLook{kind, make(chan struct{}), make(chan struct{})}
+	passes = sync.OnceFunc(func() { close(one.passes) })
+	s.Cleanup(passes)
+	s.held.Store(one)
+	return one.came, passes
 }
 
 func (l looking) List(ctx context.Context, under, after string) (replica.Is, []replica.Listed, bool) {
-	if under == "group/"+replica.Transfers && after == "" {
+	if under != "group/"+replica.Transfers {
+		return l.Storage.List(ctx, under, after)
+	}
+	if after == "" {
 		l.began.Add(1)
 	}
-	return l.Storage.List(ctx, under, after)
+	is, page, more := l.Storage.List(ctx, under, after)
+	one := l.held.Load()
+	has := func(listed replica.Listed) bool { return strings.HasSuffix(listed.Key, "/"+one.kind) }
+	if one != nil && slices.ContainsFunc(page, has) && l.held.CompareAndSwap(one, nil) {
+		close(one.came)
+		<-one.passes
+	}
+	return is, page, more
 }
 
 // at is a node of the bucket's with the hosting root, which runs.
@@ -140,7 +170,7 @@ func at(t *testing.T, bucket *replicatest.Bucket, root string, change func(*home
 		Group: groupOf(t, bucket, key.ID(), log), Node: key.ID(),
 	}
 	group := s.host.Group.(*replica.Group)
-	group.Storage = looking{group.Storage, &s.looked}
+	group.Storage = looking{group.Storage, &s.looked, &s.held}
 	s.starts()
 	t.Cleanup(s.stops)
 	return s

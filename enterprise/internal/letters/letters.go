@@ -41,7 +41,10 @@ type Box struct {
 	// one of another box is none of this one.
 	Kept replica.Letters
 	Of   string
-	Log  *slog.Logger
+	// Sealed is the kind that has what opens a home, for the one node that has the key to it. It may be the
+	// last there is of that, and goes by Clear alone.
+	Sealed string
+	Log    *slog.Logger
 
 	mu sync.Mutex
 	// doubted are the kinds of what is there about each and is not heeded, so that
@@ -177,9 +180,55 @@ func (b *Box) List(ctx context.Context) (map[string][]string, error) {
 	return there, nil
 }
 
+// Asks is whether what was listed about it is there still: one of the kinds is, and over is not, which says
+// that all of it is over, or is nothing where none does. A list is of no one moment, and all that it has may
+// have been taken away since. But over is taken away last: where it is not there, and another is that is
+// looked at after, it was not said.
+func (b *Box) Asks(ctx context.Context, about, over string, kinds ...string) (bool, error) {
+	if over != "" {
+		if text, err := b.Kept.Read(ctx, about, over); err != nil || text != nil {
+			return false, err
+		}
+	}
+	for _, kind := range kinds {
+		if text, err := b.Kept.Read(ctx, about, kind); err != nil || text != nil {
+			return err == nil, err
+		}
+	}
+	return false, nil
+}
+
+// Answer is Say of what answers another node, and of what was listed: it is said only where that is asked
+// still (Asks), and else nothing is, which is no error. Else it would stay, for nobody.
+func (b *Box) Answer(ctx context.Context, to, about, kind string, body Body, over string, asks ...string) (said bool, err error) {
+	if is, err := b.Asks(ctx, about, over, asks...); err != nil || !is {
+		return false, err
+	}
+	return true, b.Say(ctx, to, about, kind, body)
+}
+
 // Delete takes what is there about it away, of those kinds in their order.
 func (b *Box) Delete(ctx context.Context, about string, kinds ...string) error {
+	if slices.Contains(kinds, b.Sealed) {
+		return fmt.Errorf("a message %q is not deleted so", b.Sealed)
+	}
 	return b.Kept.Delete(ctx, about, kinds...)
+}
+
+// Clear takes away all that is there about it, of those kinds in their order, and answers whether it did.
+// Where something sealed is there, by a look just then, all stays unless spent says that nobody needs it.
+func (b *Box) Clear(ctx context.Context, about string, kinds []string, spent func() (bool, error)) (gone bool, err error) {
+	sealed, err := b.Kept.Read(ctx, about, b.Sealed)
+	if err != nil {
+		return false, err
+	}
+	if sealed != nil {
+		if is, err := spent(); err != nil || !is {
+			return false, err
+		}
+	}
+	err = b.Kept.Delete(ctx, about, kinds...)
+	return err == nil, err
 }
 
 // Same is whether the two bodies say the same: of one that has what its kind has

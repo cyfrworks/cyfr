@@ -267,7 +267,7 @@ func (e *Transfers) comes(ctx context.Context, t *under, row store.Transfer, is 
 			why += "nothing there opens it"
 		}
 		e.since(row, why)
-		if err := errors.Join(e.refuses(ctx, row), e.lacks(ctx, row.Home, row.From)); err != nil {
+		if err := errors.Join(e.says(ctx, t, refused, e.no(row.ID)), e.lacks(ctx, row.Home, row.From)); err != nil {
 			return "", err
 		}
 		if opens {
@@ -539,13 +539,13 @@ func (e *Transfers) confirms(id, from string, asked *said, there []string) error
 		if slices.Contains(there, routed) {
 			return nil
 		}
-		return e.says(e.ctx, row, routed, said{Generation: yes})
+		return e.answers(row, routed, said{Generation: yes}, "", confirm)
 	}
 	if slices.Contains(there, refused) {
 		return nil
 	}
 	e.since(row, why)
-	return e.refuses(e.ctx, row)
+	return e.answers(row, refused, e.no(row.ID), "", confirm)
 }
 
 // here is the state that a home is in on this node, or empty where there is no more of it than
@@ -586,7 +586,7 @@ func (e *Transfers) ends(ctx context.Context, t *under, row store.Transfer, here
 	if err := e.is(t, row, e.Rows.MoveTransfer); err != nil {
 		return "", err
 	}
-	if err := e.says(ctx, was, abandon, e.has(ctx, was)); err != nil {
+	if err := e.says(ctx, t, abandon, e.has(ctx, was)); err != nil {
 		e.Log.Warn("the other node is told later that a home does not come", "transfer", row.ID, "why", err)
 	}
 	if as == homes.Barred {
@@ -634,7 +634,7 @@ func (e *Transfers) becomes(ctx context.Context, t *under, row, next store.Trans
 		return err
 	}
 	if over.State == store.TransferAbandoned {
-		if err := e.says(ctx, over, abandon, e.has(ctx, over)); err != nil {
+		if err := e.says(ctx, t, abandon, e.has(ctx, over)); err != nil {
 			e.Log.Warn("the other node is told later that a home does not come", "transfer", over.ID, "why", err)
 		}
 	}
@@ -706,7 +706,7 @@ func (e *Transfers) lost(about, to string, asked *said) error {
 		if err := e.ended(row); err != nil {
 			return err
 		}
-		return e.says(e.ctx, row, abandon, e.has(e.ctx, row))
+		return e.answers(row, abandon, e.has(e.ctx, row), abandon, prepare)
 	}
 	resumes := func(from store.State) error { return e.Rows.Resume(row, from, store.Moving) }
 	if here == "" {

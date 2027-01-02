@@ -73,6 +73,8 @@ type Homes interface {
 	Withdraw(ctx context.Context, id string, had homes.Had) error
 	// Keys fails unless what opens the home is here.
 	Keys(ctx context.Context, id string) error
+	// Spent is whether what was sealed for the home to a key of this node is of no use any more.
+	Spent(ctx context.Context, id string, had homes.Had) (bool, error)
 	Reclaim(ctx context.Context, id string, as homes.Stays, written func(from, to store.State) error) error
 }
 
@@ -220,7 +222,7 @@ func Start(config Config) (*Standbys, error) {
 // still is a node of which no standby goes on yet.
 func still(config Config) *Standbys {
 	e := &Standbys{Config: config, self: config.Key.ID(), under: map[string]*under{}, lately: map[string]string{}, yet: map[string]string{}, kept: map[string]bool{}}
-	e.box = &letters.Box{Key: e.Key, Trusted: e.Rows.Trusted, Kept: e.Group.Letters(replica.Standbys), Of: "standby", Log: e.Log}
+	e.box = &letters.Box{Key: e.Key, Trusted: e.Rows.Trusted, Kept: e.Group.Letters(replica.Standbys), Of: "standby", Sealed: bundle, Log: e.Log}
 	if e.Looks == 0 {
 		e.Looks = looksEach
 	}
@@ -413,7 +415,7 @@ func (e *Standbys) tells(ctx context.Context, t *under, kind string, body said) 
 	if was, told := t.told[kind]; told && letters.Same(was, body) {
 		return nil
 	}
-	if err := e.says(ctx, e.row(t), kind, body); err != nil {
+	if err := e.says(ctx, t, kind, body); err != nil {
 		return err
 	}
 	t.told[kind] = body
@@ -469,7 +471,8 @@ func (e *Standbys) has(ctx context.Context, t *under, row store.Stand) error {
 			return err
 		}
 		e.Log.Warn("a home was taken over by the node that stood by for it, and does not open here any more", "standby", row.ID, "home", row.Home, "node", row.Node)
-		return e.box.Delete(ctx, row.ID, kinds...)
+		_, err := e.clear(ctx, row)
+		return err
 	}
 	if _, err := e.Rows.Trusted(row.Node); errors.Is(err, store.ErrUntrusted) && row.State != store.StandbyClearing {
 		// It was, or it would not stand by. Its operator said otherwise while a restore was under
@@ -511,6 +514,13 @@ func (e *Standbys) has(ctx context.Context, t *under, row store.Stand) error {
 		if err == nil && told == nil {
 			no, err = e.hears(ctx, row, refused)
 		}
+		if err == nil && no != nil {
+			// One that was sent what opens the home has to hear who has that before its own key goes (had).
+			var sent []byte
+			if sent, err = e.box.Kept.Read(ctx, row.ID, bundle); sent != nil {
+				no = nil
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -526,7 +536,7 @@ func (e *Standbys) has(ctx context.Context, t *under, row store.Stand) error {
 			if err != nil {
 				// It holds up nothing here. It is asked again, and that node told then (clears).
 				e.Log.Warn("the other node is told later that it stands by no more", "standby", row.ID, "why", err)
-			} else if err := e.says(ctx, row, dismiss, said{Generation: opening}); err != nil {
+			} else if err := e.says(ctx, t, dismiss, said{Generation: opening}); err != nil {
 				return err
 			}
 		}
@@ -534,7 +544,8 @@ func (e *Standbys) has(ctx context.Context, t *under, row store.Stand) error {
 		if err := e.is(t, next); err != nil || no == nil {
 			return err
 		}
-		return e.box.Delete(ctx, row.ID, kinds...)
+		_, err = e.clear(ctx, next)
+		return err
 	}
 	if !own {
 		return replica.ErrElsewhere
@@ -599,7 +610,7 @@ func (e *Standbys) sends(ctx context.Context, t *under, row store.Stand) error {
 		return nil
 	}
 	body := said{KID: key.Key.KID, Bundle: sealed.Bundle, Generation: sealed.Generation, Revision: sealed.Revision}
-	if err := e.says(ctx, row, bundle, body); err != nil {
+	if err := e.says(ctx, t, bundle, body); err != nil {
 		return err
 	}
 	body.Bundle = nil
@@ -659,7 +670,7 @@ func (e *Standbys) attests(ctx context.Context, t *under, row store.Stand, key *
 		return row, err
 	}
 	body := said{Generation: mark.Generation, AuthorityRev: &mark.AuthorityRev, Seq: next.WitnessSeq}
-	if err := e.says(ctx, next, witness, body); err != nil {
+	if err := e.says(ctx, t, witness, body); err != nil {
 		return next, err
 	}
 	t.told[witness] = body
@@ -846,7 +857,8 @@ func (e *Standbys) stands(ctx context.Context, t *under, row store.Stand) error 
 			if err := e.leaves(ctx, t, row, ""); err != nil {
 				return err
 			}
-			return e.box.Delete(ctx, row.ID, kinds...)
+			_, err = e.clear(ctx, row)
+			return err
 		}
 	}
 	if err := e.named(row, claim); err != nil {
@@ -1153,7 +1165,7 @@ func (e *Standbys) opens(ctx context.Context, t *under, row store.Stand, version
 	if err := e.ends(t, row, "this node took the home over"); err != nil {
 		return err
 	}
-	if err := e.box.Delete(ctx, row.ID, kinds...); err != nil {
+	if _, err := e.clear(ctx, row); err != nil {
 		e.Log.Warn("what two nodes said of a home is taken away later", "standby", row.ID, "why", err)
 	}
 	return nil

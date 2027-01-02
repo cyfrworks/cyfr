@@ -5,6 +5,7 @@ package standby
 
 import (
 	"context"
+	"errors"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
@@ -103,10 +104,18 @@ func (s said) Has(kind string) bool {
 	return is && letters.Same(s, only)
 }
 
-// says has the other of the two nodes be told.
-func (e *Standbys) says(ctx context.Context, b store.Stand, kind string, body said) error {
+// says has the other of the two nodes be told, by whoever is at the standby. Who looks at what is said is at
+// none, and has but answers.
+func (e *Standbys) says(ctx context.Context, t *under, kind string, body said) error {
+	b := e.row(t)
 	body.Home, body.Host = b.Home, b.Host
 	return e.box.Say(ctx, e.other(b), b.ID, kind, body)
+}
+
+// answers has the other of the two nodes be told where it asks still (letters.Box.Answer).
+func (e *Standbys) answers(ctx context.Context, b store.Stand, kind string, body said, over string, asks ...string) (said bool, err error) {
+	body.Home, body.Host = b.Home, b.Host
+	return e.box.Answer(ctx, e.other(b), b.ID, kind, body, over, asks...)
 }
 
 // other is the other of the two nodes.
@@ -115,6 +124,31 @@ func (e *Standbys) other(b store.Stand) string {
 		return b.Node
 	}
 	return b.Primary
+}
+
+// clear takes away all that was said of a standby that is over, and answers whether it did. Where something is
+// there that opens the home, the node that stood by, to which it was sealed, has it stay for as long as it may
+// be the last (homes.Node.Spent). The home's own node leaves that to the other.
+func (e *Standbys) clear(ctx context.Context, row store.Stand) (gone bool, err error) {
+	gone, err = e.box.Clear(ctx, row.ID, kinds, func() (bool, error) {
+		if row.Primary == e.self || row.State == store.StandbyTaken {
+			return row.Primary != e.self, nil // The one that took the home over has it open.
+		}
+		had, err := e.had(ctx, row)
+		if err != nil {
+			return false, err
+		}
+		if over, err := e.hears(ctx, row, dismiss); err != nil {
+			return false, err
+		} else if over != nil && row.Restored == 0 {
+			had.Said = over.Generation
+		}
+		return e.Homes.Spent(ctx, row.Home, had)
+	})
+	if errors.Is(err, homes.ErrAwake) {
+		err = nil // It is looked at again.
+	}
+	return gone, err
 }
 
 // hears is what the other of the two nodes said of that kind, or nil where it has

@@ -1941,8 +1941,9 @@ func (s *side) sticks() (is *atomic.Bool) {
 }
 
 // A home is not to come to the node, by its operator's word, and nothing of what is there of it can go
-// yet. It goes once it can, by a node that was started anew too, and whatever became of what the other
-// node said to that.
+// yet. It goes once it can, by a node that was started anew too, and also where nothing is left of what was
+// said. What the other node had sent stays until this one has heard that it has the home, however long that
+// cannot be written.
 func TestAHomeThatIsNotToComeGoesOnceItCan(t *testing.T) {
 	t.Parallel()
 	owns := func(b *side) func(method, key string, text []byte) bool {
@@ -1970,9 +1971,17 @@ func TestAHomeThatIsNotToComeGoesOnceItCan(t *testing.T) {
 				t.Fatalf("it is told %v", err)
 			}
 			a.comes(id, store.TransferAbandoned)
-			eventually(t, "nothing that was said of it is left", func() bool {
-				return !slices.ContainsFunc(lettersIn(bucket), func(key string) bool { return strings.Contains(key, "/"+id+"/") })
-			}, a, b)
+			if state == store.TransferHandedOff {
+				looked := a.looked.Load()
+				eventually(t, "the other node has looked, and looked again", func() bool { return a.looked.Load() >= looked+3 }, a, b)
+				if bucket.Get("group/transfers/"+id+"/"+bundle) == nil {
+					t.Errorf("what was sent is gone: there is %v", lettersIn(bucket))
+				}
+			} else {
+				eventually(t, "nothing that was said of it is left", func() bool {
+					return !slices.ContainsFunc(lettersIn(bucket), func(key string) bool { return strings.Contains(key, "/"+id+"/") })
+				}, a, b)
+			}
 			free()
 			is.Store(false)
 			b.again() // It would try again later and later.

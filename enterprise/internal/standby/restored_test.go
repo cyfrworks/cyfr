@@ -529,7 +529,7 @@ func TestAStandbyThatIsTakenAwayWhileItIsListedIsNotRefused(t *testing.T) {
 			<-there
 			pages.Add(1)
 		} else if torn.CompareAndSwap(0, 1) {
-			if err := b.box.Delete(t.Context(), id, kinds...); err != nil {
+			if err := b.box.Kept.Delete(t.Context(), id, kinds...); err != nil {
 				t.Error(err)
 			}
 		}
@@ -548,6 +548,103 @@ func TestAStandbyThatIsTakenAwayWhileItIsListedIsNotRefused(t *testing.T) {
 	eventually(t, "that node has listed it, and looked again", func() bool { return torn.Load() > 0 && pages.Load() >= 3 }, b)
 	if left := lettersIn(bucket); len(left) > 0 {
 		t.Errorf("there is %v", left)
+	}
+}
+
+// barred is a node on which every home is barred.
+type barred struct{ Homes }
+
+func (barred) As(string) store.State { return store.Barred }
+
+// A home is barred at the node that stood by for it, which says so to the one that had it stand by no more,
+// for as long as that waits for it. Once nothing is there of that, it says nothing.
+func TestABarredCopyIsToldOfWhileItIsAskedFor(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	// Each does here what a test has it do alone.
+	a.Standbys.Stop()
+	b.Standbys.Stop()
+	waits := still(a.Standbys.Config)
+	defer waits.Stop()
+	config := b.Standbys.Config
+	config.Homes = barred{config.Homes}
+	stood := still(config)
+	defer stood.Stop()
+	id := strings.Repeat("a", 32)
+	row := store.Stand{ID: id, Home: home, Host: host, Primary: a.key.ID(), Node: b.key.ID(), State: store.StandbyCleared}
+	// What is not said where nobody waits is said once somebody does.
+	for _, is := range []bool{false, true} {
+		if is {
+			if err := waits.says(t.Context(), of(row), dismiss, said{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := stood.clears(row, []string{dismiss}); err != nil {
+			t.Fatal(err)
+		}
+		if said := bucket.Get(saidAt+id+"/"+refused) != nil; said != is {
+			t.Errorf("waited for: %t, and there is %v", is, lettersIn(bucket))
+		}
+	}
+}
+
+// busy is a node of which it is not known at the moment whether what opens a home is there.
+type busy struct{ Homes }
+
+func (busy) Keys(context.Context, string) error { return homes.ErrAwake }
+
+// The operator is told that the other node has its copy still where that is so, and not by a list from before
+// that one took it away.
+func TestACopyThatIsGoneIsNotSaidToBeThere(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	if err := a.clear(home); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "nothing that they said is left", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
+	row := a.stand(home)
+	// Each does here what a test has it do alone.
+	a.Standbys.Stop()
+	b.Standbys.Stop()
+	config := a.Standbys.Config
+	config.Homes = busy{config.Homes}
+	says := func(e *Standbys) string {
+		all, err := e.List()
+		if err != nil || len(all) != 1 {
+			t.Fatalf("there is %+v, %v", all, err)
+		}
+		return all[0].Why
+	}
+	for _, listed := range []string{appoint, dismiss} {
+		looks := still(config)
+		defer looks.Stop()
+		if err := looks.clears(row, []string{listed}); err != nil || says(looks) != "" {
+			t.Errorf("by %s, which is gone: %v, and it says %q", listed, err, says(looks))
+		}
+		if err := looks.says(t.Context(), of(row), listed, said{}); err != nil {
+			t.Fatal(err)
+		}
+		err := looks.clears(row, []string{listed})
+		if want := listed == appoint; errors.Is(err, homes.ErrAwake) != want || !strings.Contains(says(looks), map[bool]string{true: "has its copy still", false: "has not deleted its copy yet"}[want]) {
+			t.Errorf("by %s, which is there: %v, and it says %q", listed, err, says(looks))
+		}
+		// Whoever had it cleared waits no longer, and it goes as they are to be told how far it is.
+		looks.Answers = -1
+		takesAway := sync.OnceFunc(func() {
+			if err := looks.box.Kept.Delete(t.Context(), row.ID, kinds...); err != nil {
+				t.Error(err)
+			}
+		})
+		bucket.Breaks(func(r *http.Request) int {
+			if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/"+dismiss) {
+				takesAway()
+			}
+			return 0
+		})
+		if told := looks.gone(t.Context(), row); told != "" || len(lettersIn(bucket)) > 0 {
+			t.Errorf("by %s, which goes: it is told %q, and there is %v", listed, told, lettersIn(bucket))
+		}
+		bucket.Breaks(nil)
 	}
 }
 

@@ -7,6 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
@@ -526,6 +529,35 @@ func (n *Node) mayGo(ctx context.Context, home *Home, had Had) error {
 		return &Unanswered{Why: "no other node is heard here", Final: true}
 	}
 	return n.Has(ctx, home.here(), had)
+}
+
+// Spent is whether what another node sealed for the home to a key of this one, by the opening in had, is of no
+// use any more: that key is not here, or the teller here has what opens the home by that opening, or a later
+// one, or the other node said in its own letter that it has. It is for what was sent what mayGo is for the key:
+// neither goes while it may be the last. Nobody is asked for it. It is ErrAwake as Keys is.
+func (n *Node) Spent(ctx context.Context, id string, had Had) (bool, error) {
+	if had.Unsent || had.Said >= max(had.Opening, 1) {
+		return true, nil
+	}
+	keeps := n.keeps
+	if n.As(id) == store.Standby {
+		keeps = n.Holds
+	}
+	is, err := keeps(ctx, id)
+	switch {
+	case errors.Is(err, ErrNoID):
+		// It is not known here since hostd.db was put back, or is gone.
+		_, err := os.Lstat(filepath.Join(n.Root, "homes", id, "teller"))
+		if errors.Is(err, fs.ErrNotExist) {
+			return true, nil
+		}
+		return false, err
+	case errors.Is(err, errNothing):
+		return true, nil
+	case errors.Is(err, ErrKeyless):
+		return false, nil
+	}
+	return err == nil && is.Generation >= had.Opening, err
 }
 
 // opens is what the teller of a home has here that opens it. Every question for that is this one, so that an
