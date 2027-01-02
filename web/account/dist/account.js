@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 9b7c42c0bdbc2a38
+// Built from web/account/src by web/account/build.mjs: 4acbac0953089d66
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "9b7c42c0bdbc2a38";
+  var BUILD = "4acbac0953089d66";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -1115,7 +1115,7 @@
     no_such_account: "This passkey isn't linked to an account. Use another passkey or your recovery code, or start over with \u201CGet your @name\u201D if you didn't finish creating it.",
     code_of_none: "No account was found for this recovery code. If you already pressed \u201CI saved it\u201D while getting your @name, go back to \u201CGet your @name\u201D in that browser to finish; otherwise start again.",
     no_account: "That passkey does not belong to an account here.",
-    unverified: "This account cannot be used here: its list of keys does not check out.",
+    unverified: "This account can't be used here: it couldn't be verified.",
     unknown_passkey: "That passkey was removed. Use another one, or your recovery code.",
     not_proven: "That passkey could not be checked. Try again.",
     name_taken: "That name is taken. Choose another.",
@@ -1255,7 +1255,7 @@
     element2.tabIndex = -1;
     element2.focus();
   }
-  function keyRow(doc, { kid: kid2, label, current: current2 }, remove, says = { press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every computer it let in. On those of your own, sign in again with another passkey.` }) {
+  function keyRow(doc, { kid: kid2, label, current: current2 }, remove, says = { press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes, and signs out every browser and computer it let in. On your own, sign in again with another passkey.` }) {
     const made = (word, press) => {
       const button = doc.createElement("button");
       button.type = "button";
@@ -2157,7 +2157,7 @@
     const create = $(doc, "create");
     const ready = () => {
       const accepted = accept.checked || !policy;
-      const missing = !nameInput.value.trim() ? "Type your @name to go on." : accepted ? "" : "Accept the terms to go on.";
+      const missing = !nameInput.value.trim() ? "Type your @name to continue." : accepted ? "" : "Accept the terms to continue.";
       say(doc, "create-waits", missing);
       create.disabled = missing !== "";
     };
@@ -2763,7 +2763,7 @@
       say(doc, "removed-note", kind === "remove_key" ? "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account: press Replace everything." : "");
       const since = recovery2.passkeysSinceReplaced();
       const added = since === 1 ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works.";
-      const replaced = "Everything is replaced. Your old recovery code opens nothing any more: throw it away.";
+      const replaced = "Everything is replaced. Your old recovery code no longer works: throw it away.";
       const says = { add_key: added, recover: replaced }[kind] ?? "";
       say(doc, "added-note", since === 0 ? `${says} Now add a passkey.`.trim() : says);
       asksToReplace(false);

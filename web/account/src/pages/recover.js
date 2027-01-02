@@ -236,7 +236,7 @@ export async function run(doc, env) {
     say(doc, "removed-note", kind === "remove_key" ? "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account: press Replace everything." : "")
     const since = recovery.passkeysSinceReplaced()
     const added = since === 1 ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works."
-    const replaced = "Everything is replaced. Your old recovery code opens nothing any more: throw it away."
+    const replaced = "Everything is replaced. Your old recovery code no longer works: throw it away."
     const says = {add_key: added, recover: replaced}[kind] ?? ""
     say(doc, "added-note", since === 0 ? `${says} Now add a passkey.`.trim() : says)
     asksToReplace(false)

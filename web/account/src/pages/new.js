@@ -332,7 +332,7 @@ export async function run(doc, env) {
   const create = $(doc, "create")
   const ready = () => {
     const accepted = accept.checked || !policy
-    const missing = !nameInput.value.trim() ? "Type your @name to go on." : accepted ? "" : "Accept the terms to go on."
+    const missing = !nameInput.value.trim() ? "Type your @name to continue." : accepted ? "" : "Accept the terms to continue."
     say(doc, "create-waits", missing)
     create.disabled = missing !== ""
   }

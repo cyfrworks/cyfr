@@ -942,10 +942,10 @@ describe("/account/app and /account/passkeys", () => {
   test("who alone is to go on is said over what they press, whoever is there", async () => {
     const html = readFileSync(new URL("../src/app.html", import.meta.url), "utf8")
     const [, section] = html.match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)
-    const care = "This tells the CYFR app who you are. Go on only if you are signing in to it <strong>on this computer</strong> and it brought you here. If anything or anyone else did, close this page."
+    const care = "This tells the CYFR app who you are. Continue only if you are signing in to it <strong>on this computer</strong> and it brought you here. If anything or anyone else did, close this page."
     assert.ok(section.includes(care) && section.indexOf(care) < section.search(/<(button|a)\b/))
     const letsIn = readFileSync(new URL("../src/sign.html", import.meta.url), "utf8").match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)[1]
-    const same = "Go on only if you are doing this in the CYFR app <strong>on this computer</strong> and it brought you here. If anything or anyone else did, close this page."
+    const same = "Continue only if you are doing this in the CYFR app <strong>on this computer</strong> and it brought you here. If anything or anyone else did, close this page."
     assert.ok(letsIn.includes(same) && letsIn.indexOf(same) < letsIn.search(/<(button|a)\b/))
     for (const id of ["name", "code"]) assert.ok(!section.includes(`id="${id}"`), "whoever wrote the link would have written it")
   })
@@ -1111,7 +1111,7 @@ describe("/account/app and /account/passkeys", () => {
         const doc = documentFor(page)
         await run(doc, {...env, location: {hash}, leaving: () => {}})
         await doc.getElementById(press).click()
-        assert.equal(doc.getElementById("ask-error").textContent, "This account cannot be used here: its list of keys does not check out.", page)
+        assert.equal(doc.getElementById("ask-error").textContent, "This account can't be used here: it couldn't be verified.", page)
       }
     }
   })
@@ -1192,7 +1192,7 @@ describe("/account/app and /account/passkeys", () => {
     await removing(env, place, session, other)()
     assert.deepEqual((await walk(net.logs.get(identifier))).state.keys.map(({kid}) => kid), [used])
     const html = readFileSync(new URL("../src/passkeys.html", import.meta.url), "utf8")
-    assert.match(html, /<h2>Computers<\/h2>\n<p class="hint">They are not on your account\. Each CYFR shows those it let in under Settings, Security\. Remove a lost one there\.<\/p>/)
+    assert.match(html, /<h2>Computers<\/h2>\n<p class="hint">Your account lists no computers\. Each CYFR lists those it let in, under Settings → Security\. Remove a lost one there\.<\/p>/)
   })
 })
 
@@ -1916,7 +1916,7 @@ describe("/account/recover", () => {
     const short = [identity.keys.passkey_2.kid, third.kid].map((kid) => kid.slice(7, 23).match(/.{4}/g).join(" "))
     assert.deepEqual(alike.map((label) => label.match(/^Passkey, added .* \(([0-9a-f ]{19})\)$/)?.[1]), short)
     rows[1].children[1].click()
-    assert.equal(rows[1].children[1].textContent, `Remove ${alike[0]}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every computer it let in. On those of your own, sign in again with another passkey.`)
+    assert.equal(rows[1].children[1].textContent, `Remove ${alike[0]}? It stops working at every CYFR, usually within five minutes, and signs out every browser and computer it let in. On your own, sign in again with another passkey.`)
   })
 
   test("an answer the page cannot read keeps the entry, and Try again finds it landed", async () => {
@@ -2221,7 +2221,7 @@ describe("the way back after a loss", () => {
     page.at("saved").click()
     await until(() => page.entries() > before && !page.at("saved")["aria-disabled"])
     assert.deepEqual([stands(), page.at("no-keys").hidden], [[true, false, false], false])
-    assert.equal(page.at("added-note").textContent, "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey.")
+    assert.equal(page.at("added-note").textContent, "Everything is replaced. Your old recovery code no longer works: throw it away. Now add a passkey.")
     await presses(page.at, "add-passkey")
     await until(() => page.at("added-note").textContent.startsWith("Your passkey is added."))
     assert.equal(page.at("added-note").textContent, "Your passkey is added. Now use it to sign in again at each CYFR, in each browser and on each computer of yours.")
@@ -3587,7 +3587,7 @@ describe("/account/new terms", () => {
   })
 
   test("says which of the two That's me waits for, and speaks of no terms where there are none to accept", async () => {
-    const NAME = "Type your @name to go on."
+    const NAME = "Type your @name to continue."
     const opened = async (policy, hash) => {
       const doc = documentFor("new")
       await createdRun(doc, servingTerms({...environment(null, world({policy})), location: {hash}}, termsAnswer))
@@ -3599,7 +3599,7 @@ describe("/account/new terms", () => {
       }
     }
     const page = await opened(undefined, "#name=alice")
-    assert.deepEqual(page.shown(), [true, "Accept the terms to go on."])
+    assert.deepEqual(page.shown(), [true, "Accept the terms to continue."])
     page.accept(true)
     assert.deepEqual(page.shown(), [false, ""])
     page.type(" ")
@@ -3607,7 +3607,7 @@ describe("/account/new terms", () => {
     page.accept(false)
     assert.deepEqual(page.shown(), [true, NAME])
     page.type("alice")
-    assert.deepEqual(page.shown(), [true, "Accept the terms to go on."])
+    assert.deepEqual(page.shown(), [true, "Accept the terms to continue."])
     const without = await opened(null, "")
     assert.deepEqual(without.shown(), [true, NAME])
     without.type("alice")
@@ -4315,7 +4315,7 @@ describe("ways on", () => {
     const row = doc.getElementById("keys").children[0]
     const [label, ask] = row.children
     ask.click()
-    assert.deepEqual(row.children.map((child) => child.textContent), [label.textContent, `Remove ${label.textContent}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every computer it let in. On those of your own, sign in again with another passkey.`, "Remove", "Keep"])
+    assert.deepEqual(row.children.map((child) => child.textContent), [label.textContent, `Remove ${label.textContent}? It stops working at every CYFR, usually within five minutes, and signs out every browser and computer it let in. On your own, sign in again with another passkey.`, "Remove", "Keep"])
     row.children[3].click()
     assert.deepEqual(row.children, [label, ask])
     assert.equal(net.logs.get(account.identifier).length, 2)
@@ -4645,7 +4645,7 @@ describe("ways on", () => {
     const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8")
     const bound = read("../../../crates/sanctum/src/people.rs").match(/POLL_MS: RangeInclusive<u64> = [\d_]+\.\.=(\d+) \* 60 \* 1_000;/)[1]
     assert.equal(Number(bound), 5, "the five minutes that the question names")
-    assert.match(read("../src/view.js"), /It stops working at every CYFR, usually within five minutes\./)
+    assert.match(read("../src/view.js"), /It stops working at every CYFR, usually within five minutes, and signs out every browser and computer it let in\./)
   })
 
   test("a person who comes from a CYFR has a way with an @name and one without, alike and neither smaller", () => {

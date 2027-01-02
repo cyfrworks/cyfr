@@ -25,7 +25,7 @@ const WORDS = {
   no_such_account: "This passkey isn't linked to an account. Use another passkey or your recovery code, or start over with “Get your @name” if you didn't finish creating it.",
   code_of_none: "No account was found for this recovery code. If you already pressed “I saved it” while getting your @name, go back to “Get your @name” in that browser to finish; otherwise start again.",
   no_account: "That passkey does not belong to an account here.",
-  unverified: "This account cannot be used here: its list of keys does not check out.",
+  unverified: "This account can't be used here: it couldn't be verified.",
   unknown_passkey: "That passkey was removed. Use another one, or your recovery code.",
   not_proven: "That passkey could not be checked. Try again.",
   name_taken: "That name is taken. Choose another.",
@@ -246,7 +246,7 @@ export function focusOn(element) {
  * read, and with Keep back to the button that asked. `says` has the button's word and the question
  * for a key of another kind.
  */
-export function keyRow(doc, {kid, label, current}, remove, says = {press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every computer it let in. On those of your own, sign in again with another passkey.`}) {
+export function keyRow(doc, {kid, label, current}, remove, says = {press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes, and signs out every browser and computer it let in. On your own, sign in again with another passkey.`}) {
   const made = (word, press) => {
     const button = doc.createElement("button")
     button.type = "button"
