@@ -559,7 +559,7 @@ impl Engine {
     ) -> Result<Option<(Crewed, Vec<Tool>)>, Refusal> {
         let (of, offered) = (open.clone(), request.tools.clone());
         let read = self.read(turn, move |engine, rows| {
-            let who = Crew::at(rows, of.member.as_deref(), of.crew)?;
+            let who = Crew::at(rows, of.by.as_ref(), of.crew)?;
             let catalog = engine.sanctum.gate().catalog();
             Ok((who, brain::told(catalog, &offered, of.beside.is_some())))
         });

@@ -364,3 +364,27 @@ test("the crew is asked by a look that counts alone, and nobody is asked anythin
   assert.equal(await standings.models(named("a")), undefined);
   assert.deepEqual([of("crew.list"), of("status"), of("models")], [1, 3, 0]);
 });
+
+test("a turn that failed for its program has that program asked anew, once for each turn, and at once where a page looks", async () => {
+  const { standings, asked, last, stands, leaves } = home();
+  standings.asks([named("a")]);
+  await last().says(status("a"));
+  assert.deepEqual([asked(), stands(named("a"))], [["status a"], ["signed_in", false, undefined]]);
+  // Its thread says that it is not signed in: what it said before is of before, whatever that was and however lately.
+  standings.failed("a", "turn-1");
+  assert.deepEqual([asked(), stands(named("a"))], [["status a", "status a"], ["signed_in", true, undefined]]);
+  // The same turn, drawn again or in another thread's page, says nothing new.
+  standings.failed("a", "turn-1");
+  await last().says(status("a", "signed_out"));
+  assert.deepEqual([asked().length, stands(named("a"))], [2, ["signed_out", false, undefined]]);
+  // With no page that looks, it is asked as soon as one does.
+  leaves();
+  standings.failed("a", "turn-2");
+  assert.equal(asked().length, 2);
+  standings.watch(() => {});
+  standings.asks([named("a")]);
+  assert.deepEqual([asked().length, stands(named("a"))], [3, ["signed_out", true, undefined]]);
+  // Of a program that no page has had, nothing is known to be of before.
+  standings.failed("b", "turn-3");
+  assert.equal(standings.of(named("b"))?.state, "asking");
+});

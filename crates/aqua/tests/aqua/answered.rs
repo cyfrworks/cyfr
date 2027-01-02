@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use aqua::ops::thread::Unanswered;
 use aqua::ops::{CrewHandlers, CrewList, CrewListAnswer, CrewSet, CrewSetAnswer};
+use aqua::testkit::FIRST;
 use opus::ops::{
     ProgramCreate, ProgramDelete, ProgramEmpty, ProgramFolder, ProgramHandlers, ProgramInput,
     ProgramInspect, ProgramSession, ProgramUpdate,
@@ -52,7 +53,7 @@ pub(super) async fn answered(home: &Home, name: &str) -> Option<u64> {
 
 /// `name` of `me`'s crew is as `with` says from here on.
 async fn sets(home: &Home, name: &str, seen: u64, with: Value) -> u64 {
-    let mut args = json!({ "name": name, "seen": seen });
+    let mut args = json!({ "name": name, "title": format!("{name}, of the crew"), "seen": seen });
     args.as_object_mut()
         .unwrap()
         .extend(with.as_object().unwrap().clone());
@@ -102,21 +103,21 @@ async fn one_of_the_crew_answered_with_the_program_that_thinks_for_it_now() {
         ada
     })
     .await;
-    assert_eq!(answered(&home, "aqua").await, None);
+    assert_eq!(answered(&home, FIRST).await, None);
 
     asks(&home).await;
     let at = Some(home.sanctum.store().now().0);
-    assert_eq!(answered(&home, "aqua").await, at);
+    assert_eq!(answered(&home, FIRST).await, at);
     assert_eq!(answered(&home, "ada").await, None);
 
     for (seen, with, is) in [
-        (1, by("second", None), None),
-        (2, by("thinker", Some("mini")), at),
-        (3, by("nobody", None), None),
-        (4, by("thinker", None), at),
+        (2, by("second", None), None),
+        (3, by("thinker", Some("mini")), at),
+        (4, by("nobody", None), None),
+        (5, by("thinker", None), at),
     ] {
-        assert_eq!(sets(&home, "aqua", seen, with.clone()).await, seen + 1);
-        assert_eq!(answered(&home, "aqua").await, is, "{with}");
+        assert_eq!(sets(&home, FIRST, seen, with.clone()).await, seen + 1);
+        assert_eq!(answered(&home, FIRST).await, is, "{with}");
     }
 }
 
@@ -134,7 +135,7 @@ async fn what_a_program_answered_counts_until_it_may_be_signed_in_as_another() {
     asks(&home).await;
     for what in ["emptied", "changed", "made anew"] {
         assert!(
-            answered(&home, "aqua").await.is_some(),
+            answered(&home, FIRST).await.is_some(),
             "before it is {what}"
         );
         let named = json!({ "program": "thinker" });
@@ -152,17 +153,17 @@ async fn what_a_program_answered_counts_until_it_may_be_signed_in_as_another() {
                 program!(home, ProgramCreate, create, thinker("thinker"));
             }
         }
-        assert_eq!(answered(&home, "aqua").await, None, "{what}");
+        assert_eq!(answered(&home, FIRST).await, None, "{what}");
         asks(&home).await;
     }
-    assert!(answered(&home, "aqua").await.is_some());
+    assert!(answered(&home, FIRST).await.is_some());
 
     // One that was asked before, and answers after, is not known to have answered as
     // it is now.
     home.say(&key(), "Hello.").await;
     empties(&home).await;
     home.carry().await;
-    assert_eq!(answered(&home, "aqua").await, None);
+    assert_eq!(answered(&home, FIRST).await, None);
 }
 
 /// While somebody is at its terminal they may sign out there at any moment, which
@@ -172,20 +173,20 @@ async fn what_a_program_answered_counts_until_it_may_be_signed_in_as_another() {
 async fn nothing_is_said_of_a_program_while_somebody_is_at_its_terminal() {
     let (home, _program, _service) = thinking(|_| None).await;
     asks(&home).await;
-    assert!(answered(&home, "aqua").await.is_some());
+    assert!(answered(&home, FIRST).await.is_some());
     let open = json!({ "open": { "columns": 80, "rows": 24 } });
     let terminal = acts(&home, open).await["opened"]["session"].clone();
-    assert_eq!(answered(&home, "aqua").await, None, "it is open");
+    assert_eq!(answered(&home, FIRST).await, None, "it is open");
     asks(&home).await;
-    assert_eq!(answered(&home, "aqua").await, None, "it answers meanwhile");
+    assert_eq!(answered(&home, FIRST).await, None, "it answers meanwhile");
     let typed = json!({ "program": "thinker", "session": terminal,
         "input": { "base64": "L2xvZ291dA0=" } });
     program!(home, ProgramInput, input, typed);
-    assert_eq!(answered(&home, "aqua").await, None, "/logout is typed");
+    assert_eq!(answered(&home, FIRST).await, None, "/logout is typed");
     acts(&home, json!({ "close": { "session": terminal } })).await;
-    assert_eq!(answered(&home, "aqua").await, None, "they left");
+    assert_eq!(answered(&home, FIRST).await, None, "they left");
     asks(&home).await;
-    assert!(answered(&home, "aqua").await.is_some());
+    assert!(answered(&home, FIRST).await.is_some());
 }
 
 /// A program that says itself that nobody is signed in is believed: what it answered
@@ -207,16 +208,16 @@ async fn a_program_that_says_it_is_signed_out_has_not_answered_as_it_is() {
         };
         let (home, _program, _service) = thinking(script).await;
         asks(&home).await;
-        let at = answered(&home, "aqua").await;
+        let at = answered(&home, FIRST).await;
         assert!(at.is_some());
         let thread = home.say(&key(), "Hello again.").await;
         home.carry().await;
         let failed = Some(Unanswered::ProgramSignedOut);
         assert_eq!(unanswered(&home, thread).await == failed, is_signed_out);
         let stands = if is_signed_out { None } else { at };
-        assert_eq!(answered(&home, "aqua").await, stands, "{is_signed_out}");
+        assert_eq!(answered(&home, FIRST).await, stands, "{is_signed_out}");
         asks(&home).await;
-        assert!(answered(&home, "aqua").await.is_some());
+        assert!(answered(&home, FIRST).await.is_some());
     }
 }
 
@@ -230,7 +231,7 @@ async fn a_program_that_refused_has_not_answered() {
     };
     let (home, _program, _service) = thinking(refuses).await;
     asks(&home).await;
-    assert_eq!(answered(&home, "aqua").await, None);
+    assert_eq!(answered(&home, FIRST).await, None);
 }
 
 /// A model is the same by its name and by the reagent that asks it, whatever else of
@@ -240,19 +241,19 @@ async fn one_of_the_crew_answered_with_the_model_it_thinks_with_now() {
     let home = home(Scripted::default().then(ended(&says("Ahoy."))));
     let by = |reagent: &str, model: &str| json!({ "brain": { "model": { "reagent": reagent, "model": model } } });
     let is = by("r:local.openrouter", "m-1");
-    let mut seen = sets(&home, "aqua", 0, is.clone()).await;
-    assert_eq!(answered(&home, "aqua").await, None);
+    let mut seen = sets(&home, FIRST, 1, is.clone()).await;
+    assert_eq!(answered(&home, FIRST).await, None);
     asks(&home).await;
-    let at = answered(&home, "aqua").await;
+    let at = answered(&home, FIRST).await;
     assert!(at.is_some());
     let mut told = is;
-    told["text"] = "You are Aqua. You are brief.".into();
+    told["text"] = "You are brief.".into();
     for (with, is) in [
         (by("r:local.openrouter", "m-2"), None),
         (by("r:local.openai", "m-1"), None),
         (told, at),
     ] {
-        seen = sets(&home, "aqua", seen, with.clone()).await;
-        assert_eq!(answered(&home, "aqua").await, is, "{with}");
+        seen = sets(&home, FIRST, seen, with.clone()).await;
+        assert_eq!(answered(&home, FIRST).await, is, "{with}");
     }
 }

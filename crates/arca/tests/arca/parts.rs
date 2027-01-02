@@ -425,7 +425,8 @@ use ends::{ALL, Ends, LOOKS, PUT, SPIN};
 enum How {
     /// By SQLite, at a statement that failed.
     Undone,
-    /// For its time: at a write, at a read, and between two statements.
+    /// For its time: at a write, at a read, and between two statements, by
+    /// when none may go on.
     Writes,
     Reads,
     Waits,
@@ -449,7 +450,7 @@ impl How {
             Self::Writes => rows.run(SPIN, one).map(drop),
             Self::Reads => rows.many::<Num>(LOOKS, ()).map(drop),
             Self::Waits => {
-                std::thread::sleep(Duration::from_millis(60));
+                std::thread::sleep(Duration::from_millis(2_050));
                 Ok(())
             }
         }
@@ -483,17 +484,15 @@ async fn a_transaction_that_ended_in_a_part_comes_to_nothing() {
                     let ended = how.ends(tx);
                     if says_well { Ok(()) } else { ended }
                 });
-                if how != How::Waits {
-                    assert_eq!(part, Err(how.why()), "{how:?} {says_well}");
-                    // Nothing more is done in it, by itself or as a part.
-                    assert_eq!(put(tx, 2), Err(how.why()));
-                    let mut begun = false;
-                    let more = tx.apart(|| {
-                        begun = true;
-                        Ok::<_, StoreError>(())
-                    });
-                    assert_eq!((more, begun), (Err(how.why()), false));
-                }
+                assert_eq!(part, Err(how.why()), "{how:?} {says_well}");
+                // Nothing more is done in it, by itself or as a part.
+                assert_eq!(put(tx, 2), Err(how.why()));
+                let mut begun = false;
+                let more = tx.apart(|| {
+                    begun = true;
+                    Ok::<_, StoreError>(())
+                });
+                assert_eq!((more, begun), (Err(how.why()), false));
                 Ok::<_, StoreError>(())
             });
             assert_eq!(done.await, Err(how.why()), "{how:?} {says_well}");

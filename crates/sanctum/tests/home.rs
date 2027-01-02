@@ -49,9 +49,9 @@ use sanctum::testing::{
 };
 use sanctum::{
     Admitted, Attach, BegunBy, Caller, Credentials, Definitions, Dispatch, EntryFacts, Event,
-    Execution, ExecutionFences, Foundation, Freshness, Gate, Handlers, Outcome, Paired, Place,
-    RawCall, RawSubject, Repeat, RunClaim, Sanctum, Session, SessionToken, SignInAnswer, Source,
-    Subscribe, Subscription, ToolFacts, ToolProxy, TurnClaim, Writer, Written,
+    Execution, ExecutionFences, Foundation, Freshness, Gate, Handlers, OfTheCrew, Outcome, Paired,
+    Place, RawCall, RawSubject, Repeat, RunClaim, Sanctum, Session, SessionToken, SignInAnswer,
+    Source, Subscribe, Subscription, ToolFacts, ToolProxy, TurnClaim, Writer, Written,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -126,6 +126,8 @@ const REAGENT: &str = "r:local.http:2.0.4";
 const TOOL: &str = "r:local.http";
 /// What a card says beside what is always allowed to it.
 const VERSIONS: &str = "Every version of r:local.http you use from the same maker";
+/// What is allowed for good to one of a crew is allowed to all of them.
+const CREW: &str = "Your Aqua and everyone in your crew";
 /// What a test's teller seals a secret into.
 const SEALED: &str = "sealed-by-the-teller";
 
@@ -355,6 +357,8 @@ struct Open {
     places: Arc<Mutex<BTreeMap<TurnId, Place>>>,
     /// What began whatever asks from here on, where a test says.
     begun_by: Arc<Mutex<Option<BegunBy>>>,
+    /// Who of their crew makes each turn that asks from here on, where a test says.
+    of_the_crew: Arc<Mutex<Option<OfTheCrew>>>,
     /// Each program that a test has its person sign for, by what it is known as.
     signed: Arc<Mutex<BTreeMap<(bool, String), Definition>>>,
     /// What each schedule, webhook and feed that a test names is called.
@@ -391,6 +395,15 @@ impl ExecutionFences for Open {
         _execution: Execution,
     ) -> Result<Option<BegunBy>, Refusal> {
         Ok(*self.begun_by.lock().unwrap())
+    }
+
+    fn of_the_crew(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<OfTheCrew>, Refusal> {
+        let who = self.of_the_crew.lock().unwrap().clone();
+        Ok(who.filter(|_| matches!(execution, Execution::Turn { .. })))
     }
 }
 
