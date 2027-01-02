@@ -205,9 +205,9 @@ fn a_dead_key_that_is_locked_away_goes_as_that_is_opened() {
     }
 }
 
-/// So it is with a key that was offered, and that its person gave the sign-in up for:
-/// also one that was sent to their account, which is asked after. Locked away it keeps
-/// nothing here from being removed.
+/// So it is with a key that was offered, and that its person gave the sign-in up for,
+/// also one that was sent to their account. Locked away it keeps nothing here from
+/// being removed.
 #[test]
 fn a_key_that_was_offered_and_stays_keeps_no_account_here() {
     for was_sent in [false, true] {
@@ -217,14 +217,11 @@ fn a_key_that_was_offered_and_stays_keeps_no_account_here() {
         app.is_told_of(&log);
         if was_sent {
             app.sends_its_key(&mut log);
-            app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
-            assert_eq!(app.holder.holds(), Holds::Pending, "it is asked after");
-            app.holder.lock(true);
         } else {
             app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
-            app.holder.lock(true);
-            app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
         }
+        app.holder.lock(true);
+        app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
         app.did();
         app.submits(&json!({"page": "sign_in", "act": {"remove": {}}}));
         assert_eq!((app.kept_by(LINKED), app.keeps()), (None, Vec::new()));

@@ -272,7 +272,8 @@ pub enum SignInPage {
     /// its person is signed in. `left` is what they have just done here, which the
     /// page says for a while. `taken` is how their account came to list this
     /// device no more, until somebody has signed in again: it stands, since they
-    /// did not do that here, and everything can be removed there.
+    /// did not do that here, and everything can be removed there, which takes what
+    /// is kept of `others` too.
     /// Nobody is named: whoever signs in says by their passkey who they are.
     Start {
         accounts: String,
@@ -280,6 +281,8 @@ pub enum SignInPage {
         passkey: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         taken: Option<TakenFace>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        others: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         offered: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -304,11 +307,30 @@ pub enum SignInPage {
         #[serde(skip_serializing_if = "Option::is_none")]
         waits: Option<String>,
     },
+    /// Where the device's key does not open (`KEY_UNOPENED`) everything can be
+    /// removed there, which takes what is kept of `others` too.
     Failed {
         why: String,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         passkey: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        others: bool,
     },
+}
+
+/// Why nobody is signed in who was, and did not sign out.
+pub const KEY_UNOPENED: &str = "key_unopened";
+
+impl SignInPage {
+    /// Whether everything that is kept here can be removed there: its person did not
+    /// sign out, and was not asked then.
+    fn removes(&self) -> bool {
+        match self {
+            Self::Start { taken, .. } => taken.is_some(),
+            Self::Failed { why, .. } => why == KEY_UNOPENED,
+            Self::Passkey { .. } | Self::Waiting { .. } | Self::SigningIn { .. } => false,
+        }
+    }
 }
 
 /// How its person left the app's account, by their own word.
@@ -824,7 +846,6 @@ fn homes_act(
 fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
     let (act, held) = case(value)?;
     let begins = matches!(step, SignInPage::Start { .. } | SignInPage::Failed { .. });
-    let was_taken = matches!(step, SignInPage::Start { taken: Some(_), .. });
     let has_other_way = matches!(
         step,
         SignInPage::Start { passkey: true, .. }
@@ -834,7 +855,7 @@ fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
     Some(match act {
         "start" if begins && is_nothing(held) => SignInAct::Start,
         "browse" if has_other_way && is_nothing(held) => SignInAct::Browse,
-        "remove" if was_taken && is_nothing(held) => SignInAct::Remove,
+        "remove" if step.removes() && is_nothing(held) => SignInAct::Remove,
         "cancel" if !begins && is_nothing(held) => SignInAct::Cancel,
         _ => return None,
     })

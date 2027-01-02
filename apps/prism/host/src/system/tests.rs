@@ -1206,6 +1206,7 @@ fn a_surface_is_made_only_once_the_last_is_gone() {
             taken: None,
             accounts: "account.example".into(),
             passkey: false,
+            others: false,
             offered: false,
             left: None,
         })
@@ -1395,6 +1396,7 @@ fn a_window_its_person_closes_is_a_way_out() {
             taken: None,
             accounts: "account.example".into(),
             passkey: false,
+            others: false,
             offered: false,
             left: None,
         })
@@ -1431,6 +1433,7 @@ fn a_page_that_is_closed_is_over() {
         taken: None,
         accounts: "account.example".into(),
         passkey: false,
+        others: false,
         offered: false,
         left: None,
     }));
@@ -1887,6 +1890,7 @@ fn a_page_that_says_something_else_is_presented_anew() {
         taken: None,
         accounts: "account.example".into(),
         passkey: false,
+        others: false,
         offered: false,
         left: None,
     }));
@@ -2052,6 +2056,7 @@ fn a_request_that_is_given_up_takes_its_page_away() {
         taken: None,
         accounts: "account.example".into(),
         passkey: false,
+        others: false,
         offered: false,
         left: None,
     }));
@@ -2103,6 +2108,7 @@ fn a_surface_that_was_there_first_is_made_again() {
         taken: None,
         accounts: "account.example".into(),
         passkey: false,
+        others: false,
         offered: false,
         left: None,
     }));

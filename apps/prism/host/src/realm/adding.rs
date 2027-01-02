@@ -201,13 +201,16 @@ impl Homes {
         let is_known = self.unkept.is_some();
         self.unkept = (!is_kept).then(|| now.steady + KEEP_AGAIN_MS);
         self.writes.1 = self.writes.0.min(self.writes.1 + 1);
+        let mut acts = Vec::new();
         if is_kept {
-            return self.says_what_it_has();
+            acts.extend(self.says_what_it_has());
         }
-        if is_known {
-            return Vec::new();
+        // That a removal was not written is said where they pressed for it.
+        if self.goes_on_removing(now, &mut acts) || is_kept || is_known {
+            return acts;
         }
-        self.says_first(Notice::NotKept, now)
+        acts.extend(self.says_first(Notice::NotKept, now));
+        acts
     }
 
     /// Has what could not be written tried again once it is time.
