@@ -164,13 +164,6 @@ impl Operation {
             Self::Claim { name } => ("handle", name.to_string().as_str().into()),
         }
     }
-
-    /// Whether `answer`, one that something was done, is of this: it says again
-    /// what was asked for.
-    pub fn is_done(&self, answer: &[u8]) -> bool {
-        let (name, said) = self.said();
-        json::read(answer).is_ok_and(|answer| answer.get(name) == Some(&said))
-    }
 }
 
 /// What is asked of a registry, to be signed.
@@ -203,6 +196,11 @@ impl Request {
             nonce,
             expires_at: now.saturating_add(LIFETIME_MS),
         }
+    }
+
+    /// Where the registry takes it, at its host.
+    pub const fn path(&self) -> &'static str {
+        self.operation.path()
     }
 
     /// When it is good no more.
@@ -242,33 +240,52 @@ impl Request {
         members.insert("sig".to_owned(), signature.to_json());
         let bytes = written(&Value::Object(members));
         (bytes.len() <= MAX_BYTES).then_some(Signed {
-            operation: self.operation,
+            request: self,
             bytes,
         })
+    }
+
+    /// Whether `answer`, one that something was done, is that this was: it says
+    /// again which version is accepted, or which name whose account has.
+    pub fn is_done(&self, answer: &[u8]) -> bool {
+        let Ok(answer) = json::read(answer) else {
+            return false;
+        };
+        let says = |name, said: &Value| answer.get(name) == Some(said);
+        let (name, said) = self.operation.said();
+        let is_ours = match self.operation {
+            // Whose acceptance it is, it does not say.
+            Operation::Accept { .. } => true,
+            Operation::Claim { .. } => {
+                says("identifier", &self.identifier.to_string().as_str().into())
+            }
+        };
+        says(name, &said) && is_ours
     }
 }
 
 /// A request as it is sent, once.
 pub struct Signed {
-    operation: Operation,
+    request: Request,
     bytes: String,
 }
 
 impl fmt::Debug for Signed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "a signed {}", self.operation.name())
+        write!(f, "a signed {}", self.request.operation.name())
     }
 }
 
 impl Signed {
-    /// What it asks for, and the bytes that are sent there.
-    pub fn into_parts(self) -> (Operation, String) {
-        (self.operation, self.bytes)
+    /// What was asked, and the bytes that are sent there.
+    pub fn into_parts(self) -> (Request, String) {
+        (self.request, self.bytes)
     }
 }
 
 /// Why a registry does not do what it was asked, as it says itself: of its
-/// refusals those that the two requests and a look-up of a name have.
+/// refusals those that the two requests and a look-up of a name have. That it
+/// cannot tell for now (`DIRECTORY_UNAVAILABLE`, as any 5xx) is none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
     Malformed,
@@ -279,7 +296,6 @@ pub enum Refused {
     ExpiryTooFar,
     /// The directory has no such account.
     UnknownIdentity,
-    DirectoryUnavailable,
     WrongDirectory,
     BadSignature,
     /// Its number was taken before.
@@ -302,7 +318,7 @@ pub enum Refused {
 
 impl Refused {
     /// Each with the registry's code for it and its name.
-    pub const ALL: [(Self, &str, &str); 19] = [
+    pub const ALL: [(Self, &str, &str); 18] = [
         (Self::Malformed, "REQUEST_MALFORMED", "request_malformed"),
         (Self::WrongProtocol, "WRONG_PROTOCOL", "wrong_protocol"),
         (Self::WrongRegistry, "WRONG_REGISTRY", "wrong_registry"),
@@ -317,11 +333,6 @@ impl Refused {
             Self::UnknownIdentity,
             "UNKNOWN_IDENTITY",
             "unknown_identity",
-        ),
-        (
-            Self::DirectoryUnavailable,
-            "DIRECTORY_UNAVAILABLE",
-            "directory_unavailable",
         ),
         (Self::WrongDirectory, "WRONG_DIRECTORY", "wrong_directory"),
         (Self::BadSignature, "BAD_SIGNATURE", "bad_signature"),
@@ -468,7 +479,10 @@ mod tests {
             attestation,
             client_data: part(&asked["client_data"]),
         };
-        let made = made.verify(&bytes(&asked["challenge"]), &home).unwrap();
+        let made = made.verify(&bytes(&asked["challenge"]), &home, |point| {
+            p256::PublicKey::from_sec1_bytes(point).is_ok()
+        });
+        let made = made.unwrap();
         let point = made.key.point;
         let mut second = Entry {
             prev: Some(first.hash()),
@@ -497,13 +511,13 @@ mod tests {
         assert_eq!(requests.len(), 2);
         for (case, said) in requests.iter().zip(said) {
             let operation = operation(text(&case["operation"]), text(said));
-            assert_eq!(operation.path(), text(&case["path"]));
             let (nonce, now) = (bytes(&case["nonce"]), integer(&case["now"]));
-            let request = Request::new(&home, operation.clone(), account, signer, nonce, now);
+            let request = Request::new(&home, operation, account, signer, nonce, now);
+            assert_eq!(request.path(), text(&case["path"]));
             assert_eq!(request.expires_at(), now + LIFETIME_MS);
             let signature = signs(request.signing_bytes());
-            let (of, sent) = request.signed(&signature).unwrap().into_parts();
-            assert_eq!((of, sent.as_str()), (operation, text(&case["bytes"])));
+            let (of, sent) = request.clone().signed(&signature).unwrap().into_parts();
+            assert_eq!((of, sent.as_str()), (request, text(&case["bytes"])));
         }
         // Whoever comes back later signs by the passkey.
         let again = vectors.cases("by_passkey");
@@ -521,6 +535,19 @@ mod tests {
         }
     }
 
+    /// The request that `whole` is, signed by whomever it says.
+    fn request(whole: &Json) -> Request {
+        let said = whole["body"].as_object().unwrap().values().next().unwrap();
+        Request::new(
+            &Home::parse(&format!("https://{}", text(&whole["registry"]))).unwrap(),
+            operation(text(&whole["operation"]), text(said)),
+            Identifier::parse(text(&whole["identifier"])).unwrap(),
+            Signer::parse(text(&whole["signer"])).unwrap(),
+            bytes(&whole["nonce"]),
+            integer(&whole["expires_at"]) - LIFETIME_MS,
+        )
+    }
+
     /// The registry's own vectors of these two operations, by each kind of key
     /// that may sign one.
     #[test]
@@ -536,16 +563,7 @@ mod tests {
         ];
         for name in named {
             let whole = &requests[name]["request"];
-            let (body, sig) = (whole["body"].as_object().unwrap(), &whole["sig"]);
-            let said = text(body.values().next().unwrap());
-            let request = Request::new(
-                &Home::parse(&format!("https://{}", text(&whole["registry"]))).unwrap(),
-                operation(text(&whole["operation"]), said),
-                Identifier::parse(text(&whole["identifier"])).unwrap(),
-                Signer::parse(text(&whole["signer"])).unwrap(),
-                bytes(&whole["nonce"]),
-                integer(&whole["expires_at"]) - LIFETIME_MS,
-            );
+            let (request, sig) = (request(whole), &whole["sig"]);
             let signature = match sig.as_str() {
                 Some(_) => Signature::Ed25519(bytes(sig)),
                 None => Signature::Passkey(assertion(sig)),
@@ -615,22 +633,18 @@ mod tests {
     }
 
     #[test]
-    fn what_was_done_says_what_was_asked_for() {
-        let accepts = Operation::accept("v1").unwrap();
-        let claims = operation("handle.claim", "ada");
-        assert!(
-            accepts.is_done(br#"{"accepted_at":"2027-01-02T00:00:00Z","policy_version":"v1"}"#)
-        );
-        assert!(claims.is_done(br#"{"handle":"ada","identifier":"per_1"}"#));
-        for other in [
-            &b"<html>"[..],
-            b"{}",
-            br#"{"policy_version":"v2"}"#,
-            br#"{"handle":"bob"}"#,
-            br#"["v1","ada"]"#,
-        ] {
-            assert!(!accepts.is_done(other) && !claims.is_done(other));
+    fn what_was_done_says_what_was_asked_for_and_whose() {
+        let vectors = vectors("registry_wire");
+        let requests = vectors.section("requests");
+        let answers = vectors.cases("done");
+        let mut done = 0;
+        for case in answers {
+            let asked = request(&requests[text(&case["request"])]["request"]);
+            let is_done = asked.is_done(text(&case["bytes"]).as_bytes());
+            assert_eq!(is_done, case.get("result").is_some(), "{}", case["name"]);
+            done += usize::from(is_done);
         }
+        assert_eq!((answers.len(), done), (13, 4));
     }
 
     #[test]

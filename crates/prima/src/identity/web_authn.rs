@@ -210,8 +210,6 @@ impl std::fmt::Debug for Registration {
 /// A passkey that was just made, as an account lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registered {
-    /// That its point is one of the curve is the caller's to ask, with its own
-    /// curves.
     pub key: Key,
     /// Which maker's authenticator it is in, where that says so.
     pub aaguid: Option<String>,
@@ -228,6 +226,9 @@ pub enum Unregistered {
     OtherCredential,
     /// Its key is none of ES256 in the form authenticators write.
     WrongKey,
+    /// Its key is a point that is not on the curve, by which nobody could ever
+    /// sign.
+    OffCurve,
 }
 
 impl Unregistered {
@@ -237,6 +238,7 @@ impl Unregistered {
             Self::NoCredential => "no_credential",
             Self::OtherCredential => "other_credential",
             Self::WrongKey => "wrong_key",
+            Self::OffCurve => "off_curve",
         }
     }
 }
@@ -329,8 +331,14 @@ fn maker(aaguid: &[u8; AAGUID_BYTES]) -> Option<String> {
 impl Registration {
     /// The passkey this says was made at `origin`, over `challenge`, with its
     /// person present and verified. Nothing is signed by it: that the platform
-    /// handed it over is all that stands for it.
-    pub fn verify(&self, challenge: &[u8; 32], origin: &Home) -> Result<Registered, Unregistered> {
+    /// handed it over is all that stands for it. `is_point` says whether an
+    /// uncompressed point is one of P-256, by the caller's curve.
+    pub fn verify(
+        &self,
+        challenge: &[u8; 32],
+        origin: &Home,
+        is_point: impl FnOnce(&[u8; 65]) -> bool,
+    ) -> Result<Registered, Unregistered> {
         let parts = [&self.attestation, &self.client_data];
         if parts.iter().any(|part| part.len() > MAX_PART_BYTES) {
             return Err(Unasserted::Malformed.into());
@@ -360,6 +368,9 @@ impl Registration {
         };
         if after != Some(&[]) {
             return Err(Unasserted::Malformed.into());
+        }
+        if !is_point(&point) {
+            return Err(Unregistered::OffCurve);
         }
         Ok(Registered {
             key: Key {
@@ -395,6 +406,10 @@ mod tests {
         b64::decode_url(text(json)).unwrap()
     }
 
+    fn is_point(point: &[u8; 65]) -> bool {
+        p256::PublicKey::from_sec1_bytes(point).is_ok()
+    }
+
     fn registration(case: &Json) -> Registration {
         Registration {
             credential_id: bytes(&case["credential_id"]),
@@ -412,7 +427,7 @@ mod tests {
         let taken = vectors.cases("registrations");
         assert_eq!(taken.len(), 5);
         for case in taken.iter().chain([asked]) {
-            let made = registration(case).verify(&challenge, &origin);
+            let made = registration(case).verify(&challenge, &origin, is_point);
             let made = made.unwrap_or_else(|why| panic!("{}: {why:?}", case["name"]));
             let result = &case["result"];
             assert_eq!(made.key.point.to_vec(), bytes(&result["pub"]));
@@ -420,9 +435,9 @@ mod tests {
             assert_eq!(made.aaguid.as_deref(), result["aaguid"].as_str());
         }
         let refused = vectors.cases("refused");
-        assert_eq!(refused.len(), 32);
+        assert_eq!(refused.len(), 33);
         for case in refused {
-            let why = registration(case).verify(&challenge, &origin);
+            let why = registration(case).verify(&challenge, &origin, is_point);
             let why = why.map_err(Unregistered::name);
             assert_eq!(why, Err(text(&case["error"])), "{}", case["name"]);
         }
@@ -431,13 +446,13 @@ mod tests {
         let mut large = whole.clone();
         large.attestation.resize(MAX_PART_BYTES + 1, 0);
         let malformed = Err(Unregistered::Asked(Unasserted::Malformed));
-        assert_eq!(large.verify(&challenge, &origin), malformed);
+        assert_eq!(large.verify(&challenge, &origin, is_point), malformed);
         let wrong = Err(Unregistered::Asked(Unasserted::WrongChallenge));
-        assert_eq!(whole.verify(&[0; 32], &origin), wrong);
+        assert_eq!(whole.verify(&[0; 32], &origin, is_point), wrong);
     }
 
-    /// Cut anywhere, or with any one byte changed, it is none or the same but
-    /// for what nobody judges; and it is never more than an answer.
+    /// Cut anywhere, or with any one bit changed, it is none, or the same but for
+    /// what nobody judges.
     #[test]
     fn a_registration_that_is_cut_or_changed_is_no_other_key() {
         let vectors = own_vectors("sign_up");
@@ -445,21 +460,21 @@ mod tests {
         let challenge = bytes(&asked["challenge"]).try_into().unwrap();
         let origin = Home::parse(text(vectors.section("directory"))).unwrap();
         let whole = registration(asked);
-        let made = whole.verify(&challenge, &origin).unwrap();
+        let made = whole.verify(&challenge, &origin, is_point).unwrap();
         for at in 0..whole.attestation.len() {
             let mut cut = whole.clone();
             cut.attestation.truncate(at);
-            assert!(cut.verify(&challenge, &origin).is_err(), "cut at {at}");
+            assert!(
+                cut.verify(&challenge, &origin, is_point).is_err(),
+                "cut at {at}"
+            );
             for bit in 0..8 {
                 let mut changed = whole.clone();
                 changed.attestation[at] ^= 1 << bit;
-                let Ok(other) = changed.verify(&challenge, &origin) else {
+                let Ok(other) = changed.verify(&challenge, &origin, is_point) else {
                     continue;
                 };
-                assert_eq!(other.key.credential_id, made.key.credential_id, "{at}");
-                // The point is the host's to ask, and the last 64 bytes but three.
-                let ends = whole.attestation.len() - 67;
-                assert!(other.key.point == made.key.point || at >= ends, "{at}");
+                assert_eq!(other.key, made.key, "{at}");
             }
         }
     }

@@ -74,12 +74,21 @@ impl Service {
         Err(Unread::Unreachable)
     }
 
-    /// Has the directory take `first`, which an account begins with. One that it
+    /// Has the directory take `first`, which `account` begins with. One that it
     /// has already it takes alike, so after an answer that was lost the same is
     /// sent again.
+    ///
+    /// Whoever makes an account by it owes its person this, or there is one that
+    /// nobody can open: they say that they saved their recovery code before the
+    /// first entry is sent; both entries are kept, to be sent again as they are;
+    /// and it is made once the log, read at the end, is these two.
     #[cfg_attr(not(test), expect(dead_code, reason = "the host makes no account yet"))]
-    pub(crate) async fn registers(&self, first: &Entry) -> Result<(), Undone<Unwritten>> {
-        self.writes(REGISTER_PATH, first).await
+    pub(crate) async fn registers(
+        &self,
+        account: &Identifier,
+        first: &Entry,
+    ) -> Result<(), Undone<Unwritten>> {
+        self.writes(REGISTER_PATH, account, first).await
     }
 
     /// Has the directory take `entry` as the next of `account`'s log, as it does
@@ -89,24 +98,31 @@ impl Service {
         account: &Identifier,
         entry: &Entry,
     ) -> Result<(), Undone<Unwritten>> {
-        self.writes(&append_path(&account.to_string()), entry).await
+        let path = append_path(&account.to_string());
+        self.writes(&path, account, entry).await
     }
 
-    async fn writes(&self, path: &str, entry: &Entry) -> Result<(), Undone<Unwritten>> {
-        let entry = jcs::canonical(&entry.to_json()).map_err(|_| Undone::Nothing)?;
+    async fn writes(
+        &self,
+        path: &str,
+        account: &Identifier,
+        entry: &Entry,
+    ) -> Result<(), Undone<Unwritten>> {
+        let sent = jcs::canonical(&entry.to_json()).map_err(|_| Undone::Nothing)?;
         let to = format!("{}{path}", self.below());
         let to = (to.as_str(), As::Nobody);
-        let answer = self.way.posts(to, (JSON, entry), Vec::new(), WORD).await;
+        let answer = self.way.posts(to, (JSON, sent), Vec::new(), WORD).await;
         let answer = answer.ok_or(Undone::Nothing)?;
-        if answer.status == StatusCode::OK && is_written(&answer.body) {
+        if answer.status == StatusCode::OK && is_written(&answer.body, account, entry) {
             return Ok(());
         }
-        let refuses = answer.status.is_client_error() || answer.status.is_server_error();
-        Err(match Unwritten::read(&answer.body).filter(|_| refuses) {
-            Some(Unwritten::TooOften) => Undone::TooOften(wait(&answer.headers)),
-            Some(why) => Undone::Refused(why),
-            None => Undone::Nothing,
-        })
+        Err(
+            match Unwritten::read(answer.status.as_u16(), &answer.body) {
+                Some(Unwritten::TooOften) => Undone::TooOften(wait(&answer.headers)),
+                Some(why) => Undone::Refused(why),
+                None => Undone::Nothing,
+            },
+        )
     }
 
     /// What of the directory's address is below its host.

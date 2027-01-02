@@ -12,9 +12,9 @@
 
 use std::fmt;
 
-use super::Identifier;
 use super::grammar::Address;
 use super::registry::Refused;
+use super::{Entry, Identifier};
 use crate::json::{self, Value};
 
 /// The most bytes one page of a log spans, and an answer of one name.
@@ -107,8 +107,8 @@ impl Name {
     /// The name `answer` says `account` holds, where it is the answer of
     /// `registry`, the one that was asked, for that account and no other.
     pub fn read(answer: &[u8], account: &str, registry: &str) -> Option<Self> {
-        let (name, holder) = held(answer, registry)?;
-        (holder.to_string() == account).then_some(name)
+        let held = held(answer, registry)?;
+        (held.holder.to_string() == account).then_some(held.name)
     }
 
     pub fn into_text(self) -> String {
@@ -122,16 +122,25 @@ impl fmt::Display for Name {
     }
 }
 
+/// Which name is whose, and where that account's log is.
+struct Held {
+    name: Name,
+    holder: Identifier,
+    directory: Address,
+}
+
 /// What `answer` of `registry`'s says is whose.
-fn held(answer: &[u8], registry: &str) -> Option<(Name, Identifier)> {
+fn held(answer: &[u8], registry: &str) -> Option<Held> {
     let value = json::read(answer).ok()?;
     let fields = value.as_object()?;
     let said = |field| fields.get(field).and_then(Value::as_text);
-    let directory = said("directory").and_then(Address::parse);
     let its_own = said("protocol") == Some(PROTOCOL) && said("registry") == Some(registry);
-    let whole = fields.len() == 5 && its_own && directory.is_some();
-    let name = said("handle").filter(|_| whole).and_then(Name::parse)?;
-    Some((name, Identifier::parse(said("identifier")?)?))
+    (fields.len() == 5 && its_own).then_some(())?;
+    Some(Held {
+        name: Name::parse(said("handle")?)?,
+        holder: Identifier::parse(said("identifier")?)?,
+        directory: Address::parse(said("directory")?)?,
+    })
 }
 
 /// Where a registry says whose `name` is, at its host.
@@ -139,11 +148,12 @@ pub fn holder_path(name: &Name) -> String {
     format!("/v1/handles/{name}")
 }
 
-/// Whose `name` is by `answer`, where it is the answer of `registry`, the one
-/// that was asked, for that name and no other.
-pub fn holder(answer: &[u8], name: &Name, registry: &str) -> Option<Identifier> {
-    let (named, holder) = held(answer, registry)?;
-    (named == *name).then_some(holder)
+/// Whose `name` is by `answer`, where it is the answer of the registry beside
+/// `directory`, the one that was asked, for that name and no other, and the
+/// account is of that directory.
+pub fn holder(answer: &[u8], name: &Name, directory: &Address) -> Option<Identifier> {
+    let held = held(answer, directory.home().host())?;
+    (held.name == *name && held.directory == *directory).then_some(held.holder)
 }
 
 /// Whether `said`, an answer that a name is not found, is the registry's own
@@ -153,12 +163,17 @@ pub fn is_nameless(said: &[u8]) -> bool {
     Refused::read(said) == Some(Refused::NotFound)
 }
 
-/// Whether `answer`, one that an entry was taken, is the directory's own: the
-/// entry is in the log, now or since it was sent before.
-pub fn is_written(answer: &[u8]) -> bool {
+/// Whether `answer`, one that an entry was taken, is the directory's own that
+/// `entry` is in `account`'s log where it says it is, now or since it was sent
+/// before. An answer of another entry says nothing of this one.
+pub fn is_written(answer: &[u8], account: &Identifier, entry: &Entry) -> bool {
     let answer = json::read(answer).ok();
-    let result = answer.as_ref().and_then(|it| it.get("result")?.as_text());
-    result.is_some_and(|it| ["created", "accepted", "exists"].contains(&it))
+    let said = |name| answer.as_ref()?.get(name);
+    let text = |name| said(name)?.as_text();
+    text("result").is_some_and(|it| ["created", "accepted", "exists"].contains(&it))
+        && text("identifier") == Some(&account.to_string())
+        && said("seq").and_then(Value::as_integer) == Some(entry.seq)
+        && text("entry_hash") == Some(&entry.hash().to_string())
 }
 
 /// Why a directory does not take an entry, as it says itself.
@@ -196,12 +211,20 @@ impl Unwritten {
         }
     }
 
-    /// The refusal `answer` is. That the directory cannot answer for now, by its
-    /// own word or another's, is none: the entry may be in the log.
-    pub fn read(answer: &[u8]) -> Option<Self> {
+    /// The refusal `answer` of this HTTP `status` is. Any of 500 and above is
+    /// none, whatever it says: the entry may be in the log. One is, all the same:
+    /// that there is no room, which the directory says with 503 before it writes.
+    pub fn read(status: u16, answer: &[u8]) -> Option<Self> {
         let answer = json::read(answer).ok()?;
         let said = |name| answer.get(name).and_then(Value::as_text);
-        Some(match said("error")? {
+        let error = said("error")?;
+        let is_certain = match status {
+            400..500 => error != "capacity",
+            503 => error == "capacity",
+            _ => false,
+        };
+        Some(match error {
+            _ if !is_certain => return None,
             "not_found" => Self::NotFound,
             "gone" => Self::Gone,
             "stale_head" => Self::StaleHead,
@@ -221,7 +244,7 @@ impl Unwritten {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testkit::{own_vectors, text, vectors};
+    use crate::testkit::{integer, own_vectors, text, vectors};
     use serde_json::json;
 
     const ALICE: &str = "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690";
@@ -328,13 +351,17 @@ mod tests {
                 assert!(vector.get("error").is_some());
                 continue;
             };
-            let holder = holder(bytes.as_bytes(), &name, registry);
-            let expected = vector.get("result").map(|it| text(&it["identifier"]));
+            let ours = Address::parse(&format!("https://{registry}")).unwrap();
+            let holder = holder(bytes.as_bytes(), &name, &ours);
+            // One of another directory is an answer, and no account of ours.
+            let result = vector.get("result");
+            let result = result.filter(|it| it["directory"] == ours.as_str());
+            let expected = result.map(|it| text(&it["identifier"]));
             let said = holder.map(|it| it.to_string());
             assert_eq!(said.as_deref(), expected, "{}", vector["name"]);
             theirs += usize::from(holder.is_some());
         }
-        assert_eq!(theirs, 2);
+        assert_eq!(theirs, 1);
         let ada = Name::parse("ada").unwrap();
         assert_eq!(holder_path(&ada), "/v1/handles/ada");
     }
@@ -343,38 +370,74 @@ mod tests {
     #[test]
     fn an_entry_is_taken_or_refused_by_the_directorys_own_word() {
         let vectors = vectors("directory_wire");
-        let mut came = std::collections::BTreeSet::new();
+        let (mut came, mut taken) = (std::collections::BTreeSet::new(), 0);
         for scenario in vectors.cases("scenarios") {
             let steps = scenario["steps"].as_array().unwrap();
             for step in steps.iter().filter(|it| it["request"]["method"] == "POST") {
                 let (status, body) = (&step["expect"]["status"], &step["expect"]["body"]);
+                let status = u16::try_from(integer(status)).unwrap();
                 let answer = body.to_string();
-                assert_eq!(is_written(answer.as_bytes()), status == 200, "{answer}");
-                let named = Unwritten::read(answer.as_bytes()).map(Unwritten::name);
+                let named = Unwritten::read(status, answer.as_bytes()).map(Unwritten::name);
                 let expected = match body["error"].as_str() {
                     Some("capacity") => Some("full"),
                     other => other,
                 };
                 assert_eq!(named, expected, "{answer}");
                 came.extend(named);
+                if status != 200 {
+                    continue;
+                }
+                taken += 1;
+                let entry = step["request"]["body"].to_string();
+                let entry = Entry::read(&json::read(entry.as_bytes()).unwrap()).unwrap();
+                let account = Identifier::parse(text(&body["identifier"])).unwrap();
+                let is_ours = |answer: &serde_json::Value| {
+                    is_written(answer.to_string().as_bytes(), &account, &entry)
+                };
+                assert!(is_ours(body), "{answer}");
+                // Of another account, place or entry, or of none.
+                for (name, other) in [
+                    ("identifier", json!(format!("per_{}", "0".repeat(64)))),
+                    ("seq", json!(entry.seq + 1)),
+                    ("entry_hash", json!(format!("sha256:{}", "0".repeat(64)))),
+                    ("result", json!("gone")),
+                ] {
+                    let mut changed = body.clone();
+                    changed[name] = other;
+                    assert!(!is_ours(&changed), "{name}");
+                    changed.as_object_mut().unwrap().remove(name);
+                    assert!(!is_ours(&changed), "{name}");
+                }
+                assert!(!is_written(b"<html>", &account, &entry));
             }
         }
+        assert!(taken > 10, "{taken}");
         // No entry there is sent to an account that is not.
-        let none = Unwritten::read(br#"{"error":"not_found"}"#);
+        let none = Unwritten::read(404, br#"{"error":"not_found"}"#);
         assert_eq!(none, Some(Unwritten::NotFound));
         assert_eq!(came.len(), 8, "{came:?}");
         let writes = br#"{"error":"capacity","exhausted":"writes"}"#;
-        assert_eq!(Unwritten::read(writes), Some(Unwritten::TooOften));
-        // It may have been taken all the same.
-        for other in [
-            &b"<html>"[..],
-            b"{}",
-            br#"{"error":"unavailable"}"#,
-            br#"{"error":"corrupt"}"#,
-            br#"{"result":"gone"}"#,
+        assert_eq!(Unwritten::read(503, writes), Some(Unwritten::TooOften));
+    }
+
+    /// It may have been taken all the same.
+    #[test]
+    fn what_cannot_be_certain_is_no_refusal() {
+        for (status, answer) in [
+            (404, &b"<html>"[..]),
+            (422, b"{}"),
+            (422, br#"{"result":"gone"}"#),
+            (503, br#"{"error":"unavailable"}"#),
+            (500, br#"{"error":"corrupt"}"#),
+            (502, br#"{"error":"not_found"}"#),
+            (500, br#"{"error":"gone"}"#),
+            (503, br#"{"error":"invalid"}"#),
+            (500, br#"{"error":"capacity","exhausted":"identities"}"#),
+            (404, br#"{"error":"capacity","exhausted":"identities"}"#),
+            (200, br#"{"error":"gone"}"#),
+            (302, br#"{"error":"gone"}"#),
         ] {
-            assert_eq!(Unwritten::read(other), None);
-            assert!(!is_written(other));
+            assert_eq!(Unwritten::read(status, answer), None, "{status}");
         }
     }
 }

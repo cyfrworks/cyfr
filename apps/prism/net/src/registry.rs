@@ -35,9 +35,10 @@ pub(crate) fn wait(headers: &HeaderMap) -> Option<u64> {
     (1..=MAX_WAIT_S).contains(&seconds).then_some(seconds)
 }
 
-/// Why `answer` of a registry's is none that something was done.
+/// Why `answer` of a registry's is none that something was done. One of 500 and
+/// above is never certain, whatever it says.
 fn undone(answer: &Answer) -> Undone<Refused> {
-    let refuses = answer.status.is_client_error() || answer.status.is_server_error();
+    let refuses = answer.status.is_client_error();
     match Refused::read(&answer.body).filter(|_| refuses) {
         Some(Refused::TooOften) => Undone::TooOften(wait(&answer.headers)),
         Some(why) => Undone::Refused(why),
@@ -76,7 +77,7 @@ impl Service {
         let answer = answer.ok_or(Undone::Nothing)?;
         match answer.status {
             StatusCode::OK => {
-                let holder = holder(&answer.body, name, &self.way.place.host);
+                let holder = holder(&answer.body, name, &self.directory);
                 holder.map(Some).ok_or(Undone::Nothing)
             }
             StatusCode::NOT_FOUND if is_nameless(&answer.body) => Ok(None),
@@ -86,12 +87,12 @@ impl Service {
 
     /// Has the registry do what was `signed`.
     pub(crate) async fn does(&self, signed: Signed) -> Result<(), Undone<Refused>> {
-        let (operation, bytes) = signed.into_parts();
-        let to = (operation.path(), As::Nobody);
+        let (request, bytes) = signed.into_parts();
+        let to = (request.path(), As::Nobody);
         let answer = self.way.posts(to, (JSON, bytes), Vec::new(), WORD).await;
         let answer = answer.ok_or(Undone::Nothing)?;
         if answer.status.is_success() {
-            return operation
+            return request
                 .is_done(&answer.body)
                 .then_some(())
                 .ok_or(Undone::Nothing);
@@ -256,7 +257,9 @@ mod tests {
             says(200, "<html>"),
             says(200, refusal),
             says(302, refusal),
-            says(502, r#"{"result":"created"}"#),
+            says(502, refusal),
+            says(503, refusal),
+            says(500, r#"{"error":"capacity","exhausted":"identities"}"#),
             says(200, " ".repeat(large)),
             says(502, "Bad Gateway"),
             says(404, "<html>"),
@@ -332,11 +335,21 @@ mod tests {
                 ),
             )
         };
+        // An account of another directory is nobody here.
+        let elsewhere = held("ada", "localhost").map(|(status, more, body)| {
+            let named = format!(r#""directory":"{home}""#);
+            (
+                status,
+                more,
+                body.replace(&named, r#""directory":"https://evil.example""#),
+            )
+        });
         for (answer, came) in [
             (held("ada", "localhost"), Ok(Some(account))),
             (refuses(404, "", "HANDLE_NOT_FOUND"), Ok(None)),
             (held("bob", "localhost"), Err(Undone::Nothing)),
             (held("ada", "evil.example"), Err(Undone::Nothing)),
+            (elsewhere, Err(Undone::Nothing)),
             (
                 refuses(429, "retry-after: 60\r\n", "RATE_LIMITED"),
                 Err(Undone::TooOften(Some(60))),
@@ -386,7 +399,7 @@ mod tests {
             (
                 &vectors["requests"][1],
                 Operation::Claim { name: name.clone() },
-                r#"{"handle":"ada","identifier":"per_1"}"#.to_owned(),
+                format!(r#"{{"handle":"ada","identifier":"{}"}}"#, account(&vectors)),
             ),
         ] {
             let path = format!("POST {}", text(&case["path"]));
@@ -406,7 +419,7 @@ mod tests {
                 ),
                 (
                     refuses(503, "retry-after: 30\r\n", "DIRECTORY_UNAVAILABLE"),
-                    Err(Undone::Refused(Refused::DirectoryUnavailable)),
+                    Err(Undone::Nothing),
                 ),
                 (
                     refuses(429, "retry-after: 12\r\n", "RATE_LIMITED"),
@@ -423,6 +436,18 @@ mod tests {
                     .into_iter()
                     .map(|it| (it, Err(Undone::Nothing))),
             );
+            // What was done for somebody else, or is of something else.
+            let others = format!(
+                r#"{{"handle":"ada","identifier":"per_{}"}}"#,
+                "0".repeat(64)
+            );
+            for other in [
+                &*others,
+                r#"{"handle":"ada"}"#,
+                r#"{"policy_version":"v0"}"#,
+            ] {
+                cases.push((says(200, other), Err(Undone::Nothing)));
+            }
             for (answer, came) in cases {
                 fake.says([free(), answer.clone()]);
                 assert_eq!(service.holder(&name).await, Ok(None));
@@ -447,39 +472,60 @@ mod tests {
         let account = account(&vectors);
         let sent = [0, 1].map(|at| text(&vectors["entries"][at]));
         let [first, second] = sent.map(entry);
+        let wrote = |entry: &Entry, result: &str| {
+            let (seq, hash) = (entry.seq, entry.hash());
+            says(
+                200,
+                format!(
+                    r#"{{"identifier":"{account}","seq":{seq},"entry_hash":"{hash}","result":"{result}"}}"#
+                ),
+            )
+        };
+        let both = |answer: Says| [answer.clone(), answer];
+        let of = |result: &str| [wrote(&first, result), wrote(&second, result)];
         let mut cases = vec![
-            (says(200, r#"{"result":"created"}"#), Ok(())),
-            (says(200, r#"{"result":"accepted"}"#), Ok(())),
+            (of("created"), Ok(())),
+            (of("accepted"), Ok(())),
             // It was lost before, and the same is sent again.
-            (says(200, r#"{"result":"exists"}"#), Ok(())),
+            (of("exists"), Ok(())),
+            (of("gone"), Err(Undone::Nothing)),
+            // Each is answered with what was done of the other.
             (
-                says(409, r#"{"error":"stale_head","head":"sha256:0"}"#),
+                [wrote(&second, "exists"), wrote(&first, "exists")],
+                Err(Undone::Nothing),
+            ),
+            (
+                both(says(409, r#"{"error":"stale_head","head":"sha256:0"}"#)),
                 Err(Undone::Refused(Unwritten::StaleHead)),
             ),
             (
-                says(503, r#"{"error":"capacity","exhausted":"identities"}"#),
+                both(says(
+                    503,
+                    r#"{"error":"capacity","exhausted":"identities"}"#,
+                )),
                 Err(Undone::Refused(Unwritten::Full)),
             ),
             (
-                Some((
+                both(Some((
                     429,
                     "retry-after: 3\r\n",
                     r#"{"error":"rate_limited","retry_after":3}"#.to_owned(),
-                )),
+                ))),
                 Err(Undone::TooOften(Some(3))),
             ),
-            (says(200, r#"{"error":"gone"}"#), Err(Undone::Nothing)),
         ];
         let large = WORD.bytes + 1;
         cases.extend(
             nothing(large)
                 .into_iter()
-                .map(|it| (it, Err(Undone::Nothing))),
+                .map(|it| (both(it), Err(Undone::Nothing))),
         );
-        for (answer, came) in cases {
-            fake.says([answer.clone(), answer.clone()]);
-            assert_eq!(service.registers(&first).await, came, "{answer:?}");
-            assert_eq!(service.appends(&account, &second).await, came, "{answer:?}");
+        for (answers, came) in cases {
+            fake.says(answers.clone());
+            let registers = service.registers(&account, &first).await;
+            assert_eq!(registers, came, "{answers:?}");
+            let appends = service.appends(&account, &second).await;
+            assert_eq!(appends, came, "{answers:?}");
             let paths = ["register".to_owned(), format!("{account}/append")];
             let posts = paths.iter().zip(sent).map(|(path, entry)| {
                 let line = format!("POST /directory/v1/{path}");
