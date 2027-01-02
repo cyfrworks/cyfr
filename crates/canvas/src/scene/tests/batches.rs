@@ -604,6 +604,30 @@ fn a_set_that_sets_nothing_is_refused_and_says_what_it_takes() {
     ] {
         assert!(why.message.contains(member), "{member}: {why:?}");
     }
+    // A part is there by its file, and its name only says which it is.
+    board.has_model("data/1.glb", &[(0, Some("base")), (1, Some("lid"))]);
+    board
+        .hand(json!([
+            { "bring": { "asset": "one", "file": "data/1.glb", "seen": 1 } }, scene("yard"),
+            inside("yard", json!({ "add": { "node": "m", "is": { "model": { "asset": "one" } } } })),
+        ]))
+        .applied();
+    let parts = |part: Json| sets("m", json!({ "to": { "model": { "parts": [part] } } }));
+    for part in [
+        json!({ "node_index": 1 }),
+        json!({ "node_index": 1, "part_name": "lid" }),
+    ] {
+        let why = board.hand(json!([parts(part.clone())])).refused();
+        assert_eq!(why, "set_changes_nothing", "{part}");
+    }
+    for part in [
+        json!({ "node_index": 1, "hidden": true }),
+        json!({ "node_index": 0, "material": { "color": "#ffffff" } }),
+        // What was hidden is shown again by saying so.
+        json!({ "node_index": 1, "hidden": false }),
+    ] {
+        board.hand(json!([parts(part)])).applied();
+    }
     // What says something is done, also where it is so already.
     for says in [
         json!({ "locked": false }),

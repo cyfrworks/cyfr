@@ -317,11 +317,16 @@ const TRIES: usize = 256;
 
 /// Whether `set`, which gives `node` the properties `to`, says anything of it,
 /// though that may be so already. A list of nothing says nothing, and so does an
-/// entry that gives no more than the key of one that is there.
+/// entry that gives no more than the key of one that is there, or of a model's
+/// part which one it is.
 fn says_something(node: &Node, set: &Set, to: &Map<String, Json>) -> bool {
     let is_given = |value: &Json| value.as_object().is_some_and(|it| !it.is_empty());
     let rect = set.rect.as_ref().and_then(|rect| untyped(rect).ok());
     let mut own = kinds::each(to).map(|(what, value)| {
+        if kinds::list_of(&what) == "parts" {
+            // It is there by its file, and its name only says which it is.
+            return value.get("material").is_some() || value.get("hidden").is_some();
+        }
         let is_entry = kinds::list_of(&what) != what;
         let members = value.as_object().map_or(0, Map::len);
         !is_entry || members > 1 || node.value(&what).is_none()
