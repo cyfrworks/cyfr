@@ -36,6 +36,11 @@
 #   GET  /v1/identities/{id}/handle    the same for the one name {id} holds,
 #                                      or HANDLE_NOT_FOUND
 #   GET  /v1/legal/version             {"policy_version", "policies"}
+#   GET  /v1/legal/terms/{version}     the terms as cyfr.run serves them,
+#                                      {"name", "title", "content_markdown",
+#                                      "policy_version"}, at the address the
+#                                      configuration names; 404 for any other
+#                                      version
 #   POST /v1/legal/accept              a signed policy.accept, 201
 #                                      {"accepted_at", "policy_version"}, or 200
 #                                      for a version accepted before
@@ -156,6 +161,12 @@ MAX_CREDENTIAL_ID = 1_023
 PAGE_BYTES = 65_536 - 1_024
 MAX_POSITION = 2_147_483_647
 POLICY_VERSION = "stand-in-1"
+TERMS = {
+    "name": "terms",
+    "title": "Terms of the stand-in",
+    "content_markdown": "These are no terms of anybody's.\n\n## What they are for\n\n- A page that **shows terms** has a text to show.\n- Accepting them binds nobody.\n",
+    "policy_version": POLICY_VERSION,
+}
 # The one name the stand-in holds reserved, as cyfr.run holds its own:
 # never claimed, and so never found.
 RESERVED_NAME = "admin"
@@ -291,7 +302,7 @@ class StandIn:
         return 200, jcs({
             "directory": self.directory,
             "registry": self.origin,
-            "policy": {"version": POLICY_VERSION, "url": self.origin + "/v1/legal/version"},
+            "policy": {"version": POLICY_VERSION, "url": self.origin + "/v1/legal/terms/" + POLICY_VERSION},
         })
 
     def discovery(self):
@@ -644,6 +655,7 @@ class StandIn:
             ("account", "config.json"): ("GET", self.config),
             (".well-known", "cyfr-registry.json"): ("GET", self.discovery),
             ("v1", "legal", "version"): ("GET", lambda: (200, jcs({"policies": [], "policy_version": POLICY_VERSION}))),
+            ("v1", "legal", "terms", POLICY_VERSION): ("GET", lambda: (200, jcs(TERMS))),
             ("v1", "legal", "accept"): ("POST", lambda: self.accept(read_body())),
             ("v1", "namespaces", "personal", "claim"): ("POST", lambda: self.claim(read_body())),
             ("v1", "tokens", "mint"): ("POST", lambda: self.mint(read_body())),

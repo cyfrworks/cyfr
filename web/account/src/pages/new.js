@@ -60,8 +60,9 @@ import {$, attempt, copiesCode, drawCode, focusOn, LONGEST_HOLD_S, holdFor, only
 const STEPS = ["register", "append", "name", "done"]
 
 // What the registry refuses a name for, as the page says it: the account
-// stands, and its person chooses another name for it.
-const NAME_REFUSED = {handle_taken: "name_taken", handle_reserved: "name_reserved", handle_invalid: "name_invalid"}
+// stands, and its person chooses another name for it. A name is reserved by one
+// of two words: one of the registry's own, and one that was somebody's and is held.
+const NAME_REFUSED = {handle_taken: "name_taken", handle_reserved: "name_reserved", namespace_reserved: "name_reserved", handle_invalid: "name_invalid"}
 const isNameRefused = (error) => error instanceof Refusal && Object.values(NAME_REFUSED).includes(error.reason)
 
 // The two places the page asks for the terms: when the account is made,

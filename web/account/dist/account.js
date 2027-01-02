@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 2975ec07ef0b0192
+// Built from web/account/src by web/account/build.mjs: 3cab811716ce5676
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "2975ec07ef0b0192";
+  var BUILD = "3cab811716ce5676";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -1645,7 +1645,7 @@
     return end ? `${end}, by private link` : audience;
   };
   function showLetIn(doc, id, request) {
-    $(doc, id).textContent = request.removed ? "Let this removed computer back in?" : "Let this computer in?";
+    $(doc, id).textContent = request.removed ? "Let this computer back in?" : "Let this computer in?";
     $(doc, `${id}-facts`).replaceChildren(...[["CYFR", [calledHome(request.audience)]], ["Code", [shortCode(request.kid)]]].flatMap((fact) => factRow(doc, fact)));
     $(doc, `${id}-by`).textContent = "The CYFR app shows the same code. This computer can then read and do everything as you there, until you remove it.";
   }
@@ -1878,7 +1878,7 @@
 
   // pages/new.js
   var STEPS = ["register", "append", "name", "done"];
-  var NAME_REFUSED = { handle_taken: "name_taken", handle_reserved: "name_reserved", handle_invalid: "name_invalid" };
+  var NAME_REFUSED = { handle_taken: "name_taken", handle_reserved: "name_reserved", namespace_reserved: "name_reserved", handle_invalid: "name_invalid" };
   var isNameRefused = (error) => error instanceof Refusal && Object.values(NAME_REFUSED).includes(error.reason);
   var TERMS = { box: "terms", link: "policy-link", version: "policy-version" };
   var TERMS_AGAIN = { box: "terms-again", link: "policy-again-link", version: "policy-again-version" };
