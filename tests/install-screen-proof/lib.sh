@@ -675,7 +675,7 @@ account_service() {
     python3 -I -c '
 import json, sys
 o = sys.argv[2]
-want = {"directory": o, "registry": o, "policy": {"version": "stand-in-1", "url": o + "/v1/legal/version"}}
+want = {"directory": o, "registry": o, "policy": {"version": "stand-in-1", "url": o + "/v1/legal/terms/stand-in-1"}}
 sys.exit(0 if json.load(open(sys.argv[1])) == want else 1)' \
     "$GUEST_DIR/account-config-guest-$1.json" "$ACCOUNT_SERVICE"
 }
