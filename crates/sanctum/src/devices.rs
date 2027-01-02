@@ -453,12 +453,7 @@ fn end(core: &Arc<Core>, tx: &WriteTx<'_>, mut device: DeviceRow) -> Result<(), 
     core.connections.end(tx, kid);
     core.unlocking.end(tx, kid, |_, _| true);
     if let Some(athanor) = rows.athanor_of(device.person)? {
-        let there = Some(Through::Device(kid));
-        deck::lapse_where(
-            &rows,
-            athanor.id,
-            |card| Ok(card.allowed_once_at() == there),
-        )?;
+        deck::lapse_at(&rows, athanor.id, Through::Device(kid))?;
         tells_no_more(&rows, &athanor, kid, tx.now().0)?;
     }
     core.link.changed(tx);

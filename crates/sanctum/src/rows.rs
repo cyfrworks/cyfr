@@ -234,19 +234,21 @@ pub(crate) struct SessionRow {
     pub(crate) ended: bool,
 }
 
-/// What a person calls by: a device of theirs, whichever session it is in, or
-/// one session of a browser's that no device unlocked.
+/// Where a person is: on a device of theirs, whichever session it is in, in one session
+/// of a browser's that no device unlocked, or in a chat, by its standing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Through {
     Device(Digest),
     Session(SessionId),
+    Chat(StandingId),
 }
 
 impl Through {
     pub(crate) fn parse(kept: &str) -> Option<Self> {
         let session = || SessionId::parse(kept).ok().map(Self::Session);
+        let chat = || StandingId::parse(kept).ok().map(Self::Chat);
         let device = Digest::parse(kept).ok().map(Self::Device);
-        device.or_else(session)
+        device.or_else(session).or_else(chat)
     }
 }
 
@@ -255,6 +257,7 @@ impl fmt::Display for Through {
         match self {
             Self::Device(kid) => kid.fmt(f),
             Self::Session(id) => id.fmt(f),
+            Self::Chat(id) => id.fmt(f),
         }
     }
 }
@@ -662,7 +665,7 @@ pub(crate) struct CardRow {
     pub(crate) put_away: Vec<Through>,
     /// Where its person answered it.
     pub(crate) answered_on: Option<AnsweredOn>,
-    /// The device or the session that answered it. None where a chat did.
+    /// The device, the session or the chat that answered it.
     pub(crate) answered_through: Option<Through>,
     /// The key that signed it: a passkey of theirs, or a device's.
     pub(crate) signed_by: Option<Digest>,

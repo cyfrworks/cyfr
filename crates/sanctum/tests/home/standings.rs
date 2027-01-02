@@ -176,7 +176,7 @@ impl Home {
         listed["channels"]["channels"].as_array().unwrap().clone()
     }
 
-    async fn updates(&self, caller: &Caller, args: Value) -> Outcome {
+    pub(super) async fn updates(&self, caller: &Caller, args: Value) -> Outcome {
         call!(
             self,
             caller,
@@ -186,7 +186,7 @@ impl Home {
         )
     }
 
-    async fn lets_go(&self, caller: &Caller, channel: StandingId) -> Outcome {
+    pub(super) async fn lets_go(&self, caller: &Caller, channel: StandingId) -> Outcome {
         let args = json!({ "channel": channel });
         call!(
             self,
