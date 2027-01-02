@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 3cab811716ce5676
+// Built from web/account/src by web/account/build.mjs: ffa1271e4a28d62a
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "3cab811716ce5676";
+  var BUILD = "ffa1271e4a28d62a";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -2604,8 +2604,9 @@
       await this.reread();
       if (this.state.keys.some((key) => key.kid === kid2)) await this.submit(await this.sign("remove_key", { kid: kid2 }));
     }
-    /** A new code and its key: the code is shown and saved before `addCode` or `replace` is given the key. */
+    /** A new code and its key: the code is shown and saved before `addCode` or `replace` is given the key. Of what landed before nothing is said from here on: a code it left is the one that works until this one does. */
     async drawCode() {
+      this.landed = null;
       const { secret, key } = await drawRecovery(this.env.random);
       const code = await codeFor(this.identifier, secret);
       secret.fill(0);
@@ -2701,8 +2702,10 @@
       const { kind } = recovery2.landed ?? {};
       say(doc, "removed-note", kind === "remove_key" ? "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account: press Replace everything." : "");
       const since = recovery2.passkeysSinceReplaced();
-      const says = since === 1 ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works.";
-      say(doc, "added-note", since === 0 ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : kind === "add_key" ? says : "");
+      const added = since === 1 ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works.";
+      const replaced = "Everything is replaced. Your old recovery code opens nothing any more: throw it away.";
+      const says = { add_key: added, recover: replaced }[kind] ?? "";
+      say(doc, "added-note", since === 0 ? `${says} Now add a passkey.`.trim() : says);
       asksToReplace(false);
       only(doc, "account");
     };

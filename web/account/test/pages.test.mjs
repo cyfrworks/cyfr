@@ -2224,7 +2224,7 @@ describe("the way back after a loss", () => {
       return (id) => doc.getElementById(id)
     }
     const at = await again()
-    assert.equal(at("added-note").textContent, page.at("added-note").textContent)
+    assert.equal(at("added-note").textContent, "Now add a passkey.")
     await at("add-passkey").click()
     assert.match(at("added-note").textContent, /^Your passkey is added\. Now use it to sign in again at each CYFR/)
     assert.equal((await again())("added-note").hidden, true)
@@ -3284,6 +3284,40 @@ describe("a server asked too often", () => {
     await at("retry").click()
     assert.deepEqual([await opens(code), await opens(saved)], ["code_replaced", true])
     assert.deepEqual([at("code-note").hidden, tellsToThrow()], [true, ["added-note"]])
+  })
+
+  test("a second change of the codes before there is a passkey says nothing of the first, whose code is the one that works until it is done", async () => {
+    for (const then of ["replace", "add-code"]) {
+      const net = world()
+      const {at, opens, append, line, doc} = await recovering(net)
+      const tellsToThrow = () => ["throw", "Throw"].flatMap((word) => doc.written(word))
+      const saves = async () => {
+        const code = codeOn(at)
+        at("saved").click()
+        await until(() => !at("saved")["aria-disabled"])
+        return code
+      }
+      await at("enter-code").click()
+      await presses(at, "replace")
+      const first = await saves()
+      assert.deepEqual(tellsToThrow(), ["added-note"], then)
+
+      const {fetch} = line
+      await presses(at, then)
+      line.fetch = async () => Promise.reject(new TypeError("network"))
+      const lost = await saves()
+      line.fetch = fetch
+      assert.deepEqual([tellsToThrow(), at("added-note").textContent, at("code-note").textContent], [[], "Now add a passkey.", MAY], `${then}: not answered for`)
+      assert.deepEqual([await opens(first), await opens(lost)], [true, "code_replaced"])
+      await at("retry").click()
+      assert.deepEqual([tellsToThrow(), await opens(first), await opens(lost)], then === "replace" ? [["added-note"], "code_replaced", true] : [[], true, true], `${then}: done`)
+
+      await presses(at, then)
+      net.answerOnce(append, 503, {error: "capacity", exhausted: "log_bytes"})
+      const refused = await saves()
+      assert.deepEqual([tellsToThrow(), at("added-note").textContent, at("code-note").textContent], [[], "Now add a passkey.", "Your new recovery code does not work. Make another."], `${then}: refused`)
+      assert.deepEqual([await opens(lost), await opens(refused)], [true, "code_replaced"])
+    }
   })
 
   test("a new recovery code whose change is refused for good, or was not answered for, is said to be so", async () => {
