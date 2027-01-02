@@ -614,6 +614,9 @@ fn each_press_counts(app: &AppHandle) {
         }
         closes_the_menu(app, &before);
     };
+    press(app, MAIN);
+    sleep(NEVER / 2);
+    eprintln!("NOTE begins at {}", hand(&["front"]).trim_end());
     says(app, MAIN, "named.blur()");
     hand(&["down", "enter"]);
     // WebKit takes the next key for one that its page is done with, where CYFR's
