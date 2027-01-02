@@ -33,9 +33,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"regexp"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 	_ "unsafe" // for netmonNew
@@ -453,7 +451,7 @@ func relaysOf(l link.Link) ([]relay, error) {
 	var relays []relay
 	for _, node := range ci.Region[0].Nodes {
 		isNamed := node.CertName == "" || node.CertName == node.HostName
-		if node.InsecureForTests || !isNamed || !hostName.MatchString(node.HostName) || strings.HasSuffix(node.HostName, ".localhost") {
+		if node.InsecureForTests || !isNamed || !link.IsRelayHost(node.HostName) {
 			return nil, ErrRelay
 		}
 		// None says 443, and of STUN 3478, or by -1 that there is none.
@@ -486,9 +484,6 @@ func relaysOf(l link.Link) ([]relay, error) {
 	}
 	return relays, nil
 }
-
-// hostName is a name of the DNS as a certificate has it, in lowercase.
-var hostName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 
 // find is where r is. Of a name it is the public addresses the name has, or what
 // this computer's network has stand for them (link.MayName): a name that leads to this

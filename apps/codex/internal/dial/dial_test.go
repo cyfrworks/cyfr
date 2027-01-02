@@ -924,6 +924,7 @@ func TestWhichRelaysTheAppGoesTo(t *testing.T) {
 		"checked by another name":        {func(n *node) { n.CertName = "other.example" }, false},
 		"checked by a certificate alone": {func(n *node) { n.CertName = "sha256-raw:" + strings.Repeat("ab", 32) }, false},
 		"called this computer":           {func(n *node) { n.HostName = "localhost" }, false},
+		"called more than the DNS has":   {func(n *node) { n.HostName = strings.Repeat("a.", 126) + "run" }, false},
 		"called one of this computer's":  {func(n *node) { n.HostName = "relay.localhost" }, false},
 		"called by no name":              {func(n *node) { n.HostName = "re lay.example" }, false},
 		"at this computer":               {func(n *node) { n.IPv4 = "127.0.0.1" }, false},
