@@ -600,14 +600,17 @@ if ((Sums) -ne $old -or (Lies)) { throw "the older one took something of the new
 $ended = @{}
 foreach ($pair in ($Installer, $Installer), ($Older, $Installer), ($Installer, $Older)) {
   foreach ($nth in 0..9) {
+    # Never in the same instant: two of NSIS's own, with nothing of CYFR's in them, then end
+    # with 2 on Arm as they unpack, a few times in a hundred, and from 20 ms on never.
+    $apart = 35 + 70 * $nth
     IsOlder
     $one = Start-Process $pair[0] "/S /UPDATE" -PassThru
-    Start-Sleep -Milliseconds (70 * $nth)
+    Start-Sleep -Milliseconds $apart
     $two = Start-Process $pair[1] "/S /UPDATE" -PassThru
     foreach ($run in $one, $two) { if (-not $run.WaitForExit(60000)) { $run.Kill(); throw "an installer did not end beside another" } }
     $codes = "$($one.ExitCode) and $($two.ExitCode)"
-    if (($pair[0] -eq $Installer -and $one.ExitCode) -or ($pair[1] -eq $Installer -and $two.ExitCode)) { throw "the newer one was not installed beside another: $codes" }
-    if ((Sums) -ne $new -or (Lies)) { throw "two at once, $(70 * $nth) ms apart, ended with ${codes}: it is not the newer one, or there is $(Lies)" }
+    if (($pair[0] -eq $Installer -and $one.ExitCode) -or ($pair[1] -eq $Installer -and $two.ExitCode)) { throw "the newer one was not installed beside another, $apart ms apart: $codes" }
+    if ((Sums) -ne $new -or (Lies)) { throw "two at once, $apart ms apart, ended with ${codes}: it is not the newer one, or there is $(Lies)" }
     $ended[$codes]++
   }
 }
