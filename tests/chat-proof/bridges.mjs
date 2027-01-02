@@ -158,7 +158,8 @@ function whatsapp({ hosts, key, second, record }) {
   return async ({ channel, id, user, group, text, press, inactive }) => {
     const sent = press ? { type: "interactive", interactive: { type: "button_reply", button_reply: { id: press } } }
       : { type: "text", text: { body: text } };
-    const message = { ...sent, id: "wamid." + id, from: "1202555" + user, ...(group && { group_id: "friends" }) };
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const message = { ...sent, id: "wamid." + id, from: "1202555" + user, timestamp, ...(group && { group_id: "friends" }) };
     const value = { metadata: { phone_number_id: number }, messages: [message] };
     const body = JSON.stringify({ object: "whatsapp_business_account", entry: [{ changes: [{ field: "messages", value }] }] });
     const signature = createHmac("sha256", second).update(body).digest("hex");
