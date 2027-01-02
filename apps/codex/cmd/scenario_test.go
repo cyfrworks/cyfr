@@ -383,7 +383,7 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 	fetchManifest = func(ctx context.Context, v string) (*release.Manifest, error) {
 		return &release.Manifest{Version: v, Images: testImages, SchemaFingerprint: schemaRelease}, nil
 	}
-	fetchScaffold = func(v string) (scaffoldRelease, error) {
+	fetchScaffold = func(_ context.Context, v string) (scaffoldRelease, error) {
 		s.scaffold++
 		s.logLine("SCAFFOLD FETCH " + v)
 		return fakeScaffold{s, v}, nil

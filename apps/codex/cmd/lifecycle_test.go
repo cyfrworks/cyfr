@@ -335,13 +335,13 @@ func TestUpForceLaysTheReleasesFilesDown(t *testing.T) {
 	s.lose(caddyfile)
 	s.edit(".env.example", "mine\n")
 	env := read(t, ".env")
-	fetchScaffold = func(string) (scaffoldRelease, error) { return ships, nil }
+	fetchScaffold = func(context.Context, string) (scaffoldRelease, error) { return ships, nil }
 	s.edit(composeName, string(s.compose)+"# mine\n")
 	if err := os.Chmod(composeName, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	version.Version = "dev"
-	if err := forceDeployFiles(func([]byte) error { return errors.New("a development build has no images to pull") }); err != nil || read(t, scaffold.KeeperProfile) != "older\n" {
+	if err := forceDeployFiles(t.Context(), func([]byte) error { return errors.New("a development build has no images to pull") }); err != nil || read(t, scaffold.KeeperProfile) != "older\n" {
 		t.Errorf("a dev build answered %v, and left %q", err, read(t, scaffold.KeeperProfile))
 	}
 	version.Version = testVersion
@@ -435,8 +435,8 @@ func TestInitRefusesAlteredScaffold(t *testing.T) {
 	})
 	t.Chdir(t.TempDir())
 
-	_, downloadErr := scaffold.Fetch(checksums.Version)
-	if downloadErr == nil || !strings.Contains(downloadErr.Error(), "checksum mismatch") {
+	_, downloadErr := scaffold.Fetch(t.Context(), checksums.Version)
+	if downloadErr == nil || !strings.Contains(downloadErr.Error(), "does not match the release's signed checksums.txt") {
 		t.Fatalf("expected the checksum mismatch, got %v", downloadErr)
 	}
 	if stop := scaffoldDownloadFailure(checksums.Version, downloadErr, "cyfr up"); !errors.Is(stop, release.ErrUnverified) {

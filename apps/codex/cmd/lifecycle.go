@@ -304,14 +304,14 @@ var deployFiles = append([]string{composeName, caddyfile}, scaffold.SeccompProfi
 // is changed; and where one cannot be put in place the ones before it are put back. So
 // whatever fails, the files a running CYFR was started from are there, and its images
 // with them. A development build has none to lay down.
-func forceDeployFiles(pull func(compose []byte) error) (err error) {
+func forceDeployFiles(ctx context.Context, pull func(compose []byte) error) (err error) {
 	if version.Version == "dev" || version.Version == "" {
 		return nil
 	}
 	failed := func(err error) error {
 		return fmt.Errorf("cyfr up --force could not put the release's files in place (%w), so nothing was started. Fix the cause and run 'cyfr up --force' again", err)
 	}
-	rel, err := fetchScaffold(version.Version)
+	rel, err := fetchScaffold(ctx, version.Version)
 	if err != nil {
 		return scaffoldDownloadFailure(version.Version, err, "cyfr up --force")
 	}
@@ -513,7 +513,7 @@ func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) erro
 	if err != nil {
 		return err
 	}
-	rel, err := fetchScaffold(version.Version)
+	rel, err := fetchScaffold(ctx, version.Version)
 	if err != nil {
 		return scaffoldDownloadFailure(version.Version, err, "cyfr up")
 	}
@@ -1099,7 +1099,7 @@ func makeReady(ctx context.Context, e stackEngine, o initOptions, out io.Writer)
 				return err
 			}
 		}
-		err := forceDeployFiles(func(compose []byte) error {
+		err := forceDeployFiles(ctx, func(compose []byte) error {
 			if o.noPull {
 				return nil
 			}

@@ -102,8 +102,8 @@ const (
 
 // fetchVerifiedScaffold is the release's scaffold verified against its
 // signed checksums.txt (scaffold.Fetch).
-func fetchVerifiedScaffold(version string) (scaffoldRelease, error) {
-	r, err := scaffold.Fetch(version)
+func fetchVerifiedScaffold(ctx context.Context, version string) (scaffoldRelease, error) {
+	r, err := scaffold.Fetch(ctx, version)
 	if err != nil {
 		return nil, err
 	}
@@ -927,7 +927,7 @@ func (u *updater) fileEdits() (string, error) {
 		}
 		return said, nil
 	}
-	left, err := fetchScaffold(u.leaving)
+	left, err := fetchScaffold(u.ctx, u.leaving)
 	if err != nil {
 		return "", fmt.Errorf("cyfr update could not download the files of release %s, which show what you changed in docker-compose.yml (%v); %s", u.leaving, err, u.unchanged(nothingWasStopped))
 	}
@@ -1900,7 +1900,7 @@ func (u *updater) fetchScaffold() error {
 	r := u.scaffold
 	if r == nil {
 		var err error
-		r, err = fetchScaffold(u.version)
+		r, err = fetchScaffold(u.ctx, u.version)
 		if err != nil {
 			return fmt.Errorf("The release's files could not be downloaded (%v); CYFR was not stopped, and %s", err, u.composeAsRead())
 		}
@@ -2139,7 +2139,7 @@ func (u *updater) planEnvEdits(from string, text []byte) error {
 	shipped := u.left
 	if from != u.leaving || shipped == nil {
 		var err error
-		if shipped, err = fetchScaffold(from); err != nil {
+		if shipped, err = fetchScaffold(u.ctx, from); err != nil {
 			return fmt.Errorf("cyfr update could not download the files of release %s, which say what its .env.example set (%v)", from, err)
 		}
 	}

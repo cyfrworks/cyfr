@@ -100,13 +100,13 @@ func TestTwoFirstRunsMakeOneCYFR(t *testing.T) {
 	askWith(t, false, strings.NewReader(""))
 	original := fetchScaffold
 	var first string
-	fetchScaffold = func(version string) (scaffoldRelease, error) {
+	fetchScaffold = func(ctx context.Context, version string) (scaffoldRelease, error) {
 		fetchScaffold = original
 		if err := initProject(t.Context(), initOptions{noPull: true}, io.Discard, io.Discard); err != nil {
 			t.Fatal(err)
 		}
 		first = read(t, ".env")
-		return original(version)
+		return original(ctx, version)
 	}
 	if err := initProject(t.Context(), initOptions{noPull: true}, io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
@@ -124,8 +124,8 @@ func TestAFirstRunThatFailsInTheFolderItMadeTakesItAway(t *testing.T) {
 	t.Setenv(folderVar, folder)
 	t.Chdir(t.TempDir())
 	ships := fetchScaffold
-	fetchScaffold = func(v string) (scaffoldRelease, error) {
-		r, err := ships(v)
+	fetchScaffold = func(ctx context.Context, v string) (scaffoldRelease, error) {
+		r, err := ships(ctx, v)
 		return noWrite{r}, err
 	}
 	if _, err := firstUp(t, false); err == nil || !strings.Contains(err.Error(), "no room") || fileExists(folder) {

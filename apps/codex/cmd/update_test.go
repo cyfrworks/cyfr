@@ -2294,8 +2294,8 @@ func TestUpdatePutsTheScaffoldBackWhenTheSwitchFails(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.scaffoldFail = "wit/cyfr/added.wit"
 	saved := fetchScaffold
-	fetchScaffold = func(v string) (scaffoldRelease, error) {
-		r, err := saved(v)
+	fetchScaffold = func(ctx context.Context, v string) (scaffoldRelease, error) {
+		r, err := saved(ctx, v)
 		return unreadableSnapshot{r, s}, err
 	}
 	out, err := s.run(context.Background())

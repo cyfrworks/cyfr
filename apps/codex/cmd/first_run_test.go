@@ -97,7 +97,7 @@ func newFirstRunScenario(t *testing.T) *updateScenario {
 		}
 	}
 	template, compose := readShippedTemplate(t), shippedCompose(t)
-	fetchScaffold = func(string) (scaffoldRelease, error) {
+	fetchScaffold = func(context.Context, string) (scaffoldRelease, error) {
 		return releaseFiles{"docker-compose.yml": compose, ".env.example": []byte(template), scaffold.KeeperProfile: []byte("{}")}, nil
 	}
 	stubLauncher(t, true, nil)
@@ -367,7 +367,7 @@ func TestAFirstRunWhoseFilesCannotBeHadStartsNothingAndLeavesNoFolder(t *testing
 			t.Chdir(t.TempDir())
 			saved := fetchScaffold
 			t.Cleanup(func() { fetchScaffold = saved })
-			fetchScaffold = func(string) (scaffoldRelease, error) { return nil, c.err }
+			fetchScaffold = func(context.Context, string) (scaffoldRelease, error) { return nil, c.err }
 			askTerminal = func() bool { return false }
 			out, err := runCommand(t, t.Context(), "up", "--no-pull")
 			if err == nil || ExitStatus(err) != exitFailure || !strings.Contains(err.Error(), c.says) {
@@ -668,7 +668,7 @@ func TestAnUnfinishedSetupIsNamedOnceAndCyfrUpGoesOnFromIt(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newFirstRunScenario(t)
-			if rel, err := fetchScaffold("0.0.0"); err != nil || rel.Write(false) != nil {
+			if rel, err := fetchScaffold(t.Context(), "0.0.0"); err != nil || rel.Write(false) != nil {
 				t.Fatal(err)
 			}
 			if c.env {
