@@ -583,11 +583,18 @@ fn no_window_is_touched_beside_its_turn() {
 fn nobody_quits_past_the_host() {
     let mut found = Vec::new();
     for (name, source) in sources() {
-        let ends = source.lines().filter(|it| it.contains(".quit("));
+        let is_one = |line: &&str| {
+            [".quit(", "::quit(", ".exit("]
+                .iter()
+                .any(|it| line.contains(it))
+        };
+        let ends = source.lines().filter(is_one);
         found.extend(ends.map(|it| format!("{name}: {}", it.trim())));
     }
     let all = [
         "sandbox.rs: page.state::<Shell>().quit(1);",
+        // What all of them come to.
+        "shell.rs: app.exit(code);",
         // For the one that is in its place now.
         "shell.rs: self.quit(0);",
         "shell.rs: dialog::says(&self.app, &why, |shell| shell.quit(1));",

@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::realm::leaving::{ANSWERS_MS, READS_MS};
+use crate::system::page::Seen;
 
 impl App {
     /// The person writes `words` in a thread of the home that is shown.
@@ -74,8 +75,14 @@ fn made(acts: &[Act]) -> Option<u64> {
 fn nothing_is_signed_once_the_program_ends() {
     type Ends = fn(&mut Homes, Now) -> Vec<Act>;
     // With whether what is not sent holds that back once, and what comes of it.
-    let ends: [(Ends, bool, Option<&str>); 4] = [
+    let ends: [(Ends, bool, Option<&str>); 5] = [
         (Homes::quits, true, Some("quit")),
+        // They close the window of an app that does not go on without it.
+        (
+            |homes, now| homes.closes(false, Seen::Nowhere, now).1,
+            true,
+            Some("quit"),
+        ),
         (
             |homes, now| homes.gives_way(true, now),
             true,
