@@ -65,7 +65,7 @@ const TEND_EVERY: Duration = Duration::from_secs(1);
 /// commit.
 const WRITTEN_AT_ONCE: usize = 64;
 /// How often a change that a run begins with is made at most, where each time
-/// before ran past the time a transaction has, and how long after that.
+/// before was refused for its time, and how long after that.
 const TIMES: u32 = 5;
 const AGAIN_AFTER: Duration = Duration::from_millis(100);
 /// How long a close that is asked again is answered as it was.

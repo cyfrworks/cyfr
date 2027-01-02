@@ -495,7 +495,8 @@ impl Engine {
             }
             keep
         };
-        let (kept, took) = self.guarded(budget, worked);
+        let began = Instant::now();
+        let kept = self.guarded(budget, worked);
         let last = self.faults.at.get();
         let kept = kept.and_then(|keep| {
             if keep {
@@ -504,7 +505,8 @@ impl Engine {
             Ok(keep)
         });
         self.rollback();
-        self.tells((took, budget), last, || {
+        // With its commit: one that a slow disk held is said as well.
+        self.tells((began.elapsed(), budget), last, || {
             let came = match &kept {
                 Ok(true) => "written".to_owned(),
                 Ok(false) => "undone, as it answered".to_owned(),
@@ -539,9 +541,10 @@ impl Engine {
     /// Runs `work` on one snapshot.
     fn read(&self, work: &mut dyn FnMut(&ReadTx<'_>)) -> Result<(), StoreError> {
         self.begin("BEGIN DEFERRED")?;
-        let (read, took) = self.guarded(self.budget, || work(&ReadTx::begin(self)));
+        let began = Instant::now();
+        let read = self.guarded(self.budget, || work(&ReadTx::begin(self)));
         self.rollback();
-        self.tells((took, self.budget), self.faults.at.get(), || {
+        self.tells((began.elapsed(), self.budget), self.faults.at.get(), || {
             let came = match &read {
                 Ok(()) => "answered".to_owned(),
                 Err(why) => format!("not answered, {why}"),
@@ -552,9 +555,9 @@ impl Engine {
     }
 
     /// Says in the home's log what came of a transaction that took longer
-    /// than it had, once that is so: after its commit, or after it was undone.
-    /// The line goes through a thread of the log's own (`Log`), so nothing
-    /// that becomes of it holds up the writer or changes an answer.
+    /// than a statement has, its commit or its undoing included, once that
+    /// is so. The line goes through a thread of the log's own (`Log`), so
+    /// nothing that becomes of it holds up the writer or changes an answer.
     fn tells(
         &self,
         (took, budget): (Duration, Option<Duration>),
@@ -568,15 +571,13 @@ impl Engine {
         }
     }
 
-    /// Runs what a domain wrote, for as long as a transaction may, and says
-    /// how long it took. One that panicked or was stopped comes to nothing,
-    /// whatever it says.
+    /// Runs what a domain wrote, for as long as a transaction may. One that
+    /// panicked or was stopped comes to nothing, whatever it says.
     fn guarded<T>(
         &self,
         budget: Option<Duration>,
         work: impl FnOnce() -> T,
-    ) -> (Result<T, StoreError>, Duration) {
-        let began = Instant::now();
+    ) -> Result<T, StoreError> {
         self.db.limit(budget);
         self.faults.at.set(At::default());
         // What a panic left half done is rolled back, and nothing it had is
@@ -584,14 +585,13 @@ impl Engine {
         let done = catch_unwind(AssertUnwindSafe(work));
         self.db.limit(None);
         self.faults.now.set(done.is_err());
-        let took = began.elapsed();
         // Whatever it comes to is not this opening's to say any more.
-        let came_to = self.owns().and_then(|()| match (done, self.broken.take()) {
+        self.owns()?;
+        match (done, self.broken.take()) {
             (Err(_), _) => Err(StoreError::Internal),
             (Ok(_), Some(why)) => Err(why),
             (Ok(done), None) => Ok(done),
-        });
-        (came_to, took)
+        }
     }
 
     /// Opens a transaction in which the home is this opening's. What it
