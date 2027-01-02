@@ -2,10 +2,10 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a batch would put in front of others, written out for the one card
-//! its person is asked on: each operation in words, with the node, the kind and
-//! the name it is of, every property it gives, and everything that follows from
-//! it. Nothing of it is counted in place of being shown, or left out of it: the
-//! operation can be read back from its line.
+//! its person is asked on: each operation in words, with the node, and the kind
+//! and the name of what stands there by then, every property it gives, and
+//! everything that follows from it. Nothing of it is counted in place of being
+//! shown, or left out of it: the operation can be read back from its line.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -30,41 +30,62 @@ const LABEL: &str = "On the canvas";
 /// it, in that order. `brought` are the files it brings in, in its order.
 pub(crate) fn lines(batch: &Checked, done: &Done, brought: &[Asset]) -> Vec<String> {
     let before = done.doc.before();
-    let stood = |id: &str| -> Option<&Node> {
+    let stood_first = |id: &str| -> Option<Stands> {
         let id = NodeId::parse(id).ok()?;
-        match before.get(&id) {
-            Some(was) => was.or_else(|| done.doc.get(&id)),
-            None => done.doc.get(&id),
-        }
+        let was = before.get(&id).copied();
+        was.unwrap_or_else(|| done.doc.get(&id)).map(Stands::of)
     };
+    // What the operations so far have put under a name, or called what stood there.
+    let mut since: BTreeMap<&str, Stands> = BTreeMap::new();
+    // What stood under these names before the batch is taken away by an operation.
+    let mut removed: BTreeSet<&str> = BTreeSet::new();
     let mut brought = brought.iter();
     let mut lines = Vec::new();
     let mut said: BTreeSet<(String, String)> = BTreeSet::new();
     for op in batch.ops() {
         let whole = serde_json::to_value(op).unwrap_or_default();
+        let stood = |id: &str| since.get(id).cloned().or_else(|| stood_first(id));
         lines.push(match op {
             Op::Add(add) => {
-                said.insert((add.node.clone(), String::new()));
-                let (kind, own) = of_kind(&whole["add"]["is"]);
-                let gives = gives(kind, own, &whole["add"]);
+                let whole = &whole["add"];
+                let (kind, own) = of_kind(&whole["is"]);
+                let gives = gives(kind, own, whole);
+                let stands = Stands {
+                    kind: kind.to_owned(),
+                    is_new: true,
+                    name: whole.get("name").cloned(),
+                };
+                since.insert(&add.node, stands);
                 format!("add {} ({}){gives}", add.node, in_words(kind))
             }
             Op::Set(set) => {
-                said.extend(written(&set.node, &whole["set"]));
-                let (kind, own) = of_kind(&whole["set"]["to"]);
-                let gives = gives(kind, own, &whole["set"]);
-                // One that the same batch takes away again is known by this alone.
-                let named = match stood(&set.node) {
-                    None if !kind.is_empty() => format!("{} ({})", set.node, in_words(kind)),
-                    node => called(&set.node, node),
-                };
-                format!("change {named}{gives}")
+                let whole = &whole["set"];
+                let says = written(&set.node, whole);
+                let (kind, own) = of_kind(&whole["to"]);
+                let gives = gives(kind, own, whole);
+                let stood = stood(&set.node);
+                let line = format!("change {}{gives}", called(&set.node, stood.as_ref()));
+                if let Some(stands) = stood
+                    && says.contains(&(set.node.clone(), "name".to_owned()))
+                {
+                    let name = whole.get("name").cloned();
+                    since.insert(&set.node, Stands { name, ..stands });
+                }
+                said.extend(says);
+                line
             }
             Op::Place(place) => {
                 let gives = gives("", None, &whole["place"]);
-                format!("move {}{gives}", called(&place.node, stood(&place.node)))
+                let stood = stood(&place.node);
+                format!("move {}{gives}", called(&place.node, stood.as_ref()))
             }
-            Op::Remove(id) => format!("remove {}", called(id, stood(id))),
+            Op::Remove(id) => {
+                // Whatever has the name of one that fell with another was added since.
+                if since.get(id.as_str()).is_none_or(|it| !it.is_new) {
+                    removed.insert(id);
+                }
+                format!("remove {}", called(id, stood(id).as_ref()))
+            }
             Op::Bring(bring) => brings(bring, brought.next()),
             Op::Undo(undone) => format!("undo what was done at revision {undone}"),
         });
@@ -72,35 +93,32 @@ pub(crate) fn lines(batch: &Checked, done: &Done, brought: &[Asset]) -> Vec<Stri
     let is_undo = matches!(batch.ops(), [Op::Undo(_)]);
     for (id, was) in &before {
         let now = done.doc.get(id);
-        let is_said = |what: &str| {
-            let of = |what: &str| (id.as_str().to_owned(), what.to_owned());
-            said.contains(&of("")) || said.contains(&of(what))
-        };
-        match (was, now) {
-            (Some(was), None) => {
-                let named = batch
-                    .ops()
-                    .iter()
-                    .any(|op| matches!(op, Op::Remove(removed) if removed == id.as_str()));
-                if !named {
-                    lines.push(format!("also remove {}", called(id.as_str(), Some(was))));
-                }
+        if let (Some(was), Some(now)) = (was, now)
+            && was.made == now.made
+        {
+            if is_undo && was.inside != now.inside {
+                let inside = now.inside.as_ref().map_or("the canvas", NodeId::as_str);
+                lines.push(format!("put {id} back into {inside}"));
             }
-            (None, Some(now)) if is_undo => {
-                let inside = now.inside.as_ref().map(|it| format!(" inside {it}"));
-                let inside = inside.unwrap_or_default();
-                let named = called(id.as_str(), Some(now));
-                let gives = gives(kinds::word(now.kind), Some(now.props()), &Json::Null);
-                lines.push(format!("bring back {named}{inside}{gives}"));
-            }
-            (Some(was), Some(now)) => {
-                if is_undo && was.inside != now.inside {
-                    let inside = now.inside.as_ref().map_or("the canvas", NodeId::as_str);
-                    lines.push(format!("put {id} back into {inside}"));
-                }
-                lines.extend(others(was, now, is_said));
-            }
-            (None, _) => {}
+            let is_said = |what: &str| said.contains(&(id.as_str().to_owned(), what.to_owned()));
+            lines.extend(others(was, now, is_said));
+            continue;
+        }
+        // What stood there is gone, also where another has its name now.
+        if let Some(was) = was
+            && !removed.contains(id.as_str())
+        {
+            let named = called(id.as_str(), Some(&Stands::of(was)));
+            lines.push(format!("also remove {named}"));
+        }
+        if let Some(now) = now
+            && is_undo
+        {
+            let inside = now.inside.as_ref().map(|it| format!(" inside {it}"));
+            let inside = inside.unwrap_or_default();
+            let named = called(id.as_str(), Some(&Stands::of(now)));
+            let gives = gives(kinds::word(now.kind), Some(now.props()), &Json::Null);
+            lines.push(format!("bring back {named}{inside}{gives}"));
         }
     }
     lines
@@ -150,14 +168,33 @@ fn written(node: &str, whole: &Json) -> BTreeSet<(String, String)> {
     said
 }
 
+/// What stands under a name, as the card calls it.
+#[derive(Clone)]
+struct Stands {
+    kind: String,
+    name: Option<Json>,
+    /// It was added by the batch itself.
+    is_new: bool,
+}
+
+impl Stands {
+    /// `node`, which no operation of the batch added.
+    fn of(node: &Node) -> Self {
+        Self {
+            kind: kinds::word(node.kind).to_owned(),
+            name: node.props().get("name").cloned(),
+            is_new: false,
+        }
+    }
+}
+
 /// `bracket (model "Bracket")`.
-fn called(id: &str, node: Option<&Node>) -> String {
-    let Some(node) = node else {
+fn called(id: &str, stands: Option<&Stands>) -> String {
+    let Some(Stands { kind, name, .. }) = stands else {
         return id.to_owned();
     };
-    let name = node.props().get("name");
-    let name = name.map(|name| format!(" {name}")).unwrap_or_default();
-    format!("{id} ({}{name})", kinds::word(node.kind))
+    let name = name.as_ref().map(|name| format!(" {name}"));
+    format!("{id} ({}{})", in_words(kind), name.unwrap_or_default())
 }
 
 /// The kind of an item that is `is` something, and what that holds.

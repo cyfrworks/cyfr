@@ -249,6 +249,75 @@ fn what_follows_from_a_batch_is_shown_with_it() {
     );
 }
 
+/// Each step is told of what stands under its name once those before it are done:
+/// another may have that name by then, or the same be called something else.
+#[test]
+fn each_step_is_told_of_what_stands_there_by_then() {
+    let mut board = Board::default();
+    let called = |node: &str, name: &str| json!({ "set": { "node": node, "name": name } });
+    board
+        .hand(json!([note("a"), called("a", "Old"), note("g")]))
+        .applied();
+    let table = json!({ "add": { "node": "a", "name": "Prices", "is": { "table": { "columns": [{ "key": "c" }] } } } });
+    let rows = json!({ "set": { "node": "a", "to": { "table": { "rows": [{ "key": "p" }] } } } });
+    let to_front = |node: &str| json!({ "place": { "node": node, "at": { "after": "g" } } });
+    let plain = json!({ "set": { "node": "a", "without": ["name"] } });
+    let ops = json!([
+        called("a", "New"), to_front("a"), { "remove": "a" }, table, rows, to_front("a"), plain, { "remove": "a" },
+    ]);
+    assert_eq!(
+        lines(&board, &ops),
+        [
+            r#"change a (note "Old"): name: "New""#,
+            r#"move a (note "New"): at: (after: "g")"#,
+            r#"remove a (note "New")"#,
+            r#"add a (table): columns: ((key: "c")), name: "Prices""#,
+            r#"change a (table "Prices"): rows: ((key: "p"))"#,
+            r#"move a (table "Prices"): at: (after: "g")"#,
+            r#"change a (table "Prices"): without: (name)"#,
+            "remove a (table)",
+        ]
+    );
+}
+
+/// What falls with something else is told as gone, also where the batch gives its
+/// name to another, and whatever becomes of that one.
+#[test]
+fn what_falls_is_told_though_another_has_its_name() {
+    let mut board = Board::default();
+    board.has_model("data/1.glb", &[(0, Some("lid"))]);
+    board
+        .hand(json!([
+            { "bring": { "asset": "one", "file": "data/1.glb", "seen": 1 } }, scene("s"),
+            inside("s", json!({ "add": { "node": "b", "is": { "model": { "asset": "one", "params": [{ "key": "p", "value": 1 }] } } } })),
+            { "add": { "node": "n4", "name": "Width", "is": { "slider": { "label": "s", "moves": { "node": "b", "param": "p" } } } } },
+        ]))
+        .applied();
+    let falls = json!({ "set": { "node": "b", "without": ["params.p"] } });
+    let table = json!({ "add": { "node": "n4", "is": { "table": { "columns": [{ "key": "c" }], "rows": [{ "key": "z" }] } } } });
+    let rows = json!({ "set": { "node": "n4", "to": { "table": { "rows": [{ "key": "p" }] } } } });
+    let told = [
+        r#"change b (model): without: (params "p")"#,
+        r#"add n4 (table): columns: ((key: "c")), rows: ((key: "z"))"#,
+        r#"change n4 (table): rows: ((key: "p"))"#,
+        r#"also remove n4 (slider "Width")"#,
+    ];
+    let ops = json!([falls, table, rows]);
+    assert_eq!(lines(&board, &ops), told);
+    let gone = lines(&board, &json!([falls, table, { "remove": "n4" }]));
+    assert_eq!(gone, [told[0], told[1], "remove n4 (table)", told[3]]);
+
+    // And its undo: the one goes, and the other is shown whole as it comes back.
+    board.does(By::aqua(person(1)), 1, ops).applied();
+    let undone = lines(&board, &json!([{ "undo": 2 }]));
+    assert!(
+        undone.contains(&"also remove n4 (table)".to_owned()),
+        "{undone:?}"
+    );
+    let back = r#"bring back n4 (slider "Width"): label: "s", "#;
+    assert!(undone.iter().any(|it| it.starts_with(back)), "{undone:?}");
+}
+
 #[test]
 fn a_card_holds_each_line_whole_and_nothing_nobody_would_see() {
     let short = vec!["remove".to_owned(); 40];
