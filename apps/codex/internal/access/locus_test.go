@@ -32,6 +32,7 @@ const (
 func TestAFailedStartsReasonIsOfAPartThatEnded(t *testing.T) {
 	const teller = "home-teller-1"
 	const guard = "home-locus-guard-1"
+	failed := map[string]string{teller: "78\n", cyfrName: "78\n", guard: "1\n", locusName: "1\n"}
 	const warns = "cyfrd: a proxy brought a request, and none is trusted\n"
 	for name, c := range map[string]struct {
 		// ended are the containers that ended, each how long after the start
@@ -39,22 +40,23 @@ func TestAFailedStartsReasonIsOfAPartThatEnded(t *testing.T) {
 		ended        map[string]time.Duration
 		logged       map[string]string
 		service, why string
-		// stands is how one stands that Docker has not started again, as it does
-		// at once: its exit code, and how often Docker had started it before.
-		stands map[string][2]int
+		// stands is the exit code of one that Docker has not started again, as it
+		// does at once, and died what Docker has of each end since the start began.
+		stands map[string]int
+		died   map[string]string
 	}{
-		"nothing ended":                       {nil, map[string]string{cyfrName: warns}, "", "", nil},
-		"one runs on beside it":               {map[string]time.Duration{guard: time.Second}, map[string]string{cyfrName: warns, guard: "[cyfr-guard] error: no tun device\n"}, "locus-guard", "no tun device", nil},
-		"it says nothing":                     {map[string]time.Duration{teller: time.Second}, map[string]string{cyfrName: warns, teller: "killed\n"}, "", "", nil},
-		"it ended before the start":           {map[string]time.Duration{cyfrName: -time.Second}, map[string]string{cyfrName: "cyfrd: the home is held by another\n"}, "", "", nil},
-		"its last":                            {map[string]time.Duration{cyfrName: time.Second}, map[string]string{cyfrName: warns + "cyfrd: the home is held by another\na line of no program's\n"}, CyfrService, "the home is held by another", nil},
-		"what ended the other":                {map[string]time.Duration{cyfrName: time.Second, teller: time.Second}, map[string]string{cyfrName: "cyfrd: no teller answers\n", teller: "cyfr-teller: the keyring is older than its floor\n"}, "teller", "the keyring is older than its floor", nil},
-		"Locus's keeper":                      {map[string]time.Duration{locusName: time.Second}, map[string]string{locusName: aRefusal + "\n"}, "locus", refusalSaid + ".", nil},
-		"a role of Locus's":                   {map[string]time.Duration{locusName: time.Second}, map[string]string{locusName: "[Locus] FATAL: no port\n"}, "locus", "no port", nil},
-		"one ended well, and another did not": {map[string]time.Duration{cyfrName: time.Second, guard: time.Second}, map[string]string{cyfrName: warns, guard: "[cyfr-guard] error: no tun device\n"}, "locus-guard", "no tun device", map[string][2]int{cyfrName: {0, 0}, guard: {2, 0}}},
-		"one ended well":                      {map[string]time.Duration{cyfrName: time.Second}, map[string]string{cyfrName: warns}, "", "", map[string][2]int{cyfrName: {0, 0}}},
-		"one failed, and how the first ended is not known": {map[string]time.Duration{cyfrName: time.Second, guard: time.Second}, map[string]string{cyfrName: warns, guard: "[cyfr-guard] error: no tun device\n"}, "locus-guard", "no tun device", map[string][2]int{guard: {2, 0}}},
-		"it was stopped as it began again":                 {map[string]time.Duration{cyfrName: time.Second}, map[string]string{cyfrName: "cyfrd: the home is held by another\n"}, CyfrService, "the home is held by another", map[string][2]int{cyfrName: {0, 1}}},
+		"nothing ended":                              {nil, map[string]string{cyfrName: warns}, "", "", nil, failed},
+		"one runs on beside it":                      {map[string]time.Duration{guard: time.Second}, map[string]string{cyfrName: warns, guard: "[cyfr-guard] error: no tun device\n"}, "locus-guard", "no tun device", nil, failed},
+		"it says nothing":                            {map[string]time.Duration{teller: time.Second}, map[string]string{cyfrName: warns, teller: "killed\n"}, "", "", nil, failed},
+		"it ended before the start":                  {map[string]time.Duration{cyfrName: -time.Second}, map[string]string{cyfrName: "cyfrd: the home is held by another\n"}, "", "", nil, failed},
+		"its last":                                   {map[string]time.Duration{cyfrName: time.Second}, map[string]string{cyfrName: warns + "cyfrd: the home is held by another\na line of no program's\n"}, CyfrService, "the home is held by another", nil, failed},
+		"what ended the other":                       {map[string]time.Duration{cyfrName: time.Second, teller: time.Second}, map[string]string{cyfrName: "cyfrd: no teller answers\n", teller: "cyfr-teller: the keyring is older than its floor\n"}, "teller", "the keyring is older than its floor", nil, failed},
+		"Locus's keeper":                             {map[string]time.Duration{locusName: time.Second}, map[string]string{locusName: aRefusal + "\n"}, "locus", refusalSaid + ".", nil, failed},
+		"a role of Locus's":                          {map[string]time.Duration{locusName: time.Second}, map[string]string{locusName: "[Locus] FATAL: no port\n"}, "locus", "no port", nil, failed},
+		"one ended well, and another did not":        {map[string]time.Duration{cyfrName: time.Second, guard: time.Second}, map[string]string{cyfrName: warns, guard: "[cyfr-guard] error: no tun device\n"}, "locus-guard", "no tun device", map[string]int{cyfrName: 0, guard: 2}, map[string]string{cyfrName: "0\n", guard: "2\n"}},
+		"one ended well, and the other says nothing": {map[string]time.Duration{cyfrName: time.Second, guard: time.Second}, map[string]string{cyfrName: warns}, "", "", map[string]int{guard: 2}, map[string]string{cyfrName: "0\n", guard: "2\n"}},
+		"it was stopped as it began again":           {map[string]time.Duration{cyfrName: time.Second}, map[string]string{cyfrName: "cyfrd: the home is held by another\n"}, CyfrService, "the home is held by another", map[string]int{cyfrName: 0}, map[string]string{cyfrName: "78\n0\n"}},
+		"it is not known how it ended":               {map[string]time.Duration{cyfrName: time.Second}, map[string]string{cyfrName: warns}, "", "", nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHome(t)
@@ -66,12 +68,8 @@ func TestAFailedStartsReasonIsOfAPartThatEnded(t *testing.T) {
 				at := began.Add(after).UTC().Format(time.RFC3339Nano)
 				switch call.Args[0] {
 				case "inspect":
-					stands, stopped := c.stands[of]
-					if slices.Contains(call.Args, "{{.RestartCount}}") {
-						return &fakeAnswer{Stdout: fmt.Sprintf("%d\n", stands[1])}
-					}
-					if stopped {
-						return &fakeAnswer{Stdout: fmt.Sprintf(`{"Status":"exited","ExitCode":%d,"StartedAt":"before","FinishedAt":"%s"}`, stands[0], at)}
+					if status, stopped := c.stands[of]; stopped {
+						return &fakeAnswer{Stdout: fmt.Sprintf(`{"Status":"exited","ExitCode":%d,"StartedAt":"before","FinishedAt":"%s"}`, status, at)}
 					}
 					// Docker has started it again, as it does at once.
 					st := `{"Status":"running","StartedAt":"later","FinishedAt":"0001-01-01T00:00:00Z"}`
@@ -79,6 +77,12 @@ func TestAFailedStartsReasonIsOfAPartThatEnded(t *testing.T) {
 						st = `{"Status":"running","StartedAt":"later","FinishedAt":"` + at + `"}`
 					}
 					return &fakeAnswer{Stdout: st}
+				case "events":
+					i := slices.IndexFunc(call.Args, func(arg string) bool { return strings.HasPrefix(arg, "container=") })
+					if slices.Index(call.Args, began.UTC().Format(time.RFC3339Nano)) != 2 || !slices.Contains(call.Args, "--until") {
+						t.Errorf("what happened is asked by %q, and not of this start", call.Args)
+					}
+					return &fakeAnswer{Stdout: c.died[strings.TrimPrefix(call.Args[i], "container=")]}
 				case "logs":
 					want := []string{"logs", "--since", began.UTC().Format(time.RFC3339Nano), "--until", at, "--tail", "20", of}
 					if !ended || !slices.Equal(call.Args, want) {
