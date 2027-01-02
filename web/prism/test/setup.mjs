@@ -379,14 +379,28 @@ await proof(async (keep) => {
     await page.waitFor(APP, "the first step with all there is to connect", () => document.getElementById("aqua-connect")?.dataset.stands === "now" && document.querySelector("#aqua-connect .connects")?.checkVisibility() && [...document.querySelectorAll("#aqua-connect button")].some((one) => one.getAttribute("aria-label") === "Add a key for OpenAI"));
     if (pictures) await writeFile(join(pictures, `key-1-before-${width}.png`), await page.screenshot());
     await page.call(APP, () => [...document.querySelectorAll("#aqua-connect button")].find((one) => one.getAttribute("aria-label") === "Add a key for OpenAI").click());
-    // The kernel's form says what it knows of the service by itself, and the keyboard is where the key is pasted.
-    await page.waitFor(KERNEL, "the form for a key", says, FORM, "Add a credential");
-    await page.waitFor(KERNEL, "the keyboard in the secret", () => document.activeElement?.getAttribute("type") === "password");
-    assert.deepEqual(await page.call(KERNEL, () => {
-      const [name, , hosts] = document.querySelectorAll("dialog.form input");
-      return [name.value, document.querySelector("dialog.form select").value, hosts.value, hosts.closest("label").querySelector("span").textContent, document.querySelector("dialog.form").scrollWidth <= innerWidth];
-    }), ["OpenAI", "api_key", "api.openai.com", "Hosts it may be sent to", true], `${width} by ${height}`);
+    // The kernel's form asks for the key alone, in its name, and says where it goes. All else stands filled in under one fold.
+    await page.waitFor(KERNEL, "the form for a key", says, FORM, "Add your OpenAI key");
+    await page.waitFor(KERNEL, "the keyboard in the key", () => document.activeElement?.getAttribute("type") === "password");
+    const asked = () => {
+      const form = document.querySelector("dialog.form[open]");
+      const fold = form.querySelector("details");
+      const seen = [...form.querySelectorAll("input, select, textarea, button, summary")].filter((one) => one.checkVisibility({ visibilityProperty: true }) && (!fold.contains(one) || fold.open || one.tagName === "SUMMARY"));
+      const inView = (one) => one.getBoundingClientRect().top >= 0 && one.getBoundingClientRect().bottom <= innerHeight;
+      const [, name, hosts] = form.querySelectorAll("input");
+      return { seen: seen.map((one) => one.textContent || one.closest("label")?.querySelector("span")?.textContent), says: document.getElementById(document.activeElement.getAttribute("aria-describedby"))?.textContent, open: fold.open, filled: [name.value, form.querySelector("select").value, hosts.value], fits: form.scrollWidth <= innerWidth && seen.every(inView) };
+    };
+    assert.deepEqual(await page.call(KERNEL, asked), { seen: ["API key", "More options", "Cancel", "Continue"], says: "CYFR sends it only to api.openai.com. It is encrypted before it leaves this page.", open: false, filled: ["OpenAI", "api_key", "api.openai.com"], fits: true }, `${width} by ${height}`);
     if (pictures) await writeFile(join(pictures, `key-2-form-${width}.png`), await page.screenshot());
+    // What has to be filled in under the fold and is not opens it, and nothing is sent.
+    await page.call(KERNEL, () => void (document.querySelector("dialog.form details input").value = ""));
+    await page.call(KERNEL, send);
+    await page.waitFor(KERNEL, "the fold, open by what is missing in it", () => document.querySelector("dialog.form details").open && document.querySelector("dialog.form[open] h2").textContent === "Add your OpenAI key");
+    if (pictures) await writeFile(join(pictures, `key-2-form-more-options-${width}.png`), await page.screenshot());
+    await page.call(KERNEL, () => {
+      document.querySelector("dialog.form details input").value = "OpenAI";
+      document.querySelector("dialog.form details summary").click();
+    });
     await page.call(KERNEL, () => {
       const typed = document.querySelector("dialog.form input[type=password]");
       typed.value = "sk-proof-0123456789";
