@@ -376,12 +376,12 @@ func (r *redactor) texts(s []string) []string {
 
 // fixedKeys are the payload keys of code whose values select its
 // sentence, which are kept: those a variant of an engine row fixes, a
-// join's id, and the names and modes a boot refusal's sentence reads.
+// join's id, and the names and browser addresses a boot refusal's sentence reads.
 func fixedKeys(code string) map[string]bool {
 	fixed := map[string]bool{"join_id": true}
 	row, ok := refusalRows[code]
 	if !ok {
-		fixed["key"], fixed["mode"], fixed["needs"] = true, true, true
+		fixed["key"], fixed["browser"], fixed["needs"] = true, true, true
 	}
 	for _, v := range row.Variants {
 		for k := range v.Fixed {
