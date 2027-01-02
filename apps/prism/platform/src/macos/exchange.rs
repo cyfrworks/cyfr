@@ -232,13 +232,23 @@ mod tests {
 
         let (image, disk) = (folder.join("it.dmg"), folder.join("disk"));
         fs::create_dir(&disk).unwrap();
+        // Something else on the Mac may hold an image or its disk for a moment.
+        const BUSY: Option<i32> = Some(16);
         let hdiutil = |args: &[&str], at: &Path| {
-            let ran = Command::new("hdiutil").args(args).arg(at).output().unwrap();
-            assert!(ran.status.success(), "{ran:?}");
+            let runs = || Command::new("hdiutil").args(args).arg(at).output().unwrap();
+            let mut ran = runs();
+            for _ in 0..40 {
+                if ran.status.code() != BUSY {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                ran = runs();
+            }
+            assert!(ran.status.success(), "{args:?}: {ran:?}");
         };
         hdiutil(
             &[
-                "create", "-quiet", "-size", "8m", "-fs", "HFS+", "-volname", "older",
+                "create", "-quiet", "-ov", "-size", "8m", "-fs", "HFS+", "-volname", "older",
             ],
             &image,
         );

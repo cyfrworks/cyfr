@@ -21,7 +21,7 @@ use prima::{
 
 use crate::aside::{self, Holder};
 use crate::domain::{DomainSpec, Statements, TableScope};
-use crate::engine::Machine;
+use crate::engine::{Machine, is_only_slow};
 use crate::error::StoreError;
 use crate::event::{Consumer, ConsumerSpec, Delivered, Delivery, OutboxRecord, Reaction};
 use crate::log::Log;
@@ -325,6 +325,18 @@ pub fn says_to(store: &Store, sink: impl std::io::Write + Send + 'static) {
     };
     let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
     held.as_mut().expect("the home is open").engine.log = Log::to(sink);
+}
+
+/// What a program `said` but that a transaction of its store was slow: it took
+/// longer than it had and did all it was to, as on a disk that is busy. It is
+/// for a test that holds a program to what it says, or to saying nothing. Each
+/// line that is left out is in the test's own output.
+pub fn besides_slowness(said: &str) -> String {
+    let lines = said.split_inclusive('\n');
+    let (slow, others): (Vec<_>, Vec<_>) =
+        lines.partition(|line| is_only_slow(line.trim_end_matches('\n')));
+    slow.iter().for_each(|line| eprint!("{line}"));
+    others.concat()
 }
 
 /// Which transaction of a store runs past its time: the one after so many
