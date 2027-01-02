@@ -40,7 +40,7 @@ use prima::{
     Operation, Plane, Refusal, Revision, RunId, ScopeId, ScopeSet, Stage, StandingId, StreamName,
     ThreadRef, TurnId,
 };
-use sanctum::cards::{Allowed, Checked, Code, Confirmed, Line, LineKind, StorageAction, To};
+use sanctum::cards::{Allowed, Chain, Checked, Confirmed, Line, LineKind, StorageAction, To};
 use sanctum::ops::{
     ChannelPair, ChannelPairAnswer, ChannelPairArgs, ShareAudience, ShareCreate, SystemCards,
     SystemSettle, VaultPut, VaultPutAnswer,
@@ -790,8 +790,7 @@ fn line(number: u64, kind: LineKind) -> Line {
         by: Actor::Person(people().seated[0]),
         fence: Generation::FIRST,
         number,
-        code: Code::whole(Digest::of(b"manifest")),
-        entry: None,
+        chain: Chain::whole(Digest::of(b"manifest")),
         digest: Digest::of(b"what is about to be done"),
         kind,
         facts: Vec::new(),

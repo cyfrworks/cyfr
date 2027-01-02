@@ -31,6 +31,7 @@ mod devices;
 mod door;
 mod entropy;
 mod events;
+pub mod fair;
 mod flow;
 mod follow;
 mod gate;

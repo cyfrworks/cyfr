@@ -87,8 +87,8 @@ function hands([command, ...args]) {
       return did;
     });
     done = comes.catch(() => {});
-    // It gives up by itself, unless the system never answers it.
-    return noted(byHand(does), HAND_MS, within(comes, `an end of ${byHand(does)}`, 3 * HAND_MS));
+    // It gives up by itself, unless the system never answers it. A Windows that is locked for the first time has taken 42 s.
+    return noted(byHand(does), HAND_MS, within(comes, `an end of ${byHand(does)}`, 6 * HAND_MS));
   }
   return { hand, rests: () => child.stdin.end() };
 }

@@ -80,6 +80,11 @@ impl Shelf {
         let mut script = custody.answers(Ok(head(200, &[("Docker-Content-Digest", &image)])));
         let held = &self.held[&image];
         script = script.answers_with(Ok(head(200, &[])), vec![held.clone()]);
+        self.sends(script, more)
+    }
+
+    /// What it answers to whoever asks for each of `more`, in that order.
+    pub fn sends(&self, mut script: FakeCustody, more: &[Digest]) -> FakeCustody {
         for digest in more {
             // In two pieces, as a socket brings them.
             let (one, two) = self.held[digest].split_at(self.held[digest].len() / 2);

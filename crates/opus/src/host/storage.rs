@@ -530,7 +530,7 @@ impl Opus {
                 None => guarded,
             };
             // Its permission carries nothing, and is used here.
-            drop(once(tx, &at, &live, &runnable, looked, guarded)?);
+            drop(once(tx, &at, &live, looked, guarded)?);
             let puts = puts.lock().unwrap_or_else(PoisonError::into_inner).take();
             let puts = puts.ok_or(NOTHING_BROUGHT).map_err(Halt::Undone)?;
             puts(&live.rows, &read).map_err(Halt::Undone)
@@ -559,7 +559,7 @@ impl Opus {
                 rows::decide(&live.rows, at.run, ask_no, &Line { digest, state })?;
                 return Ok(false);
             }
-            drop(once(tx, &at, &live, &runnable, looked, guarded)?);
+            drop(once(tx, &at, &live, looked, guarded)?);
             let gone = tree.delete(&live.rows, &path).map_err(Halt::Undone);
             let (was, drew_on) = gone?;
             rows::reads(&live.rows, &live.run, &drew_on)?;
@@ -582,7 +582,7 @@ impl Opus {
             let live = at.live(tx, false)?;
             let runnable = live.runnable(&at)?;
             let (path, guarded) = Self::question(&live, &runnable, &asked, &*its)?;
-            drop(once(tx, &at, &live, &runnable, looked, guarded)?);
+            drop(once(tx, &at, &live, looked, guarded)?);
             let most = runnable.limits.max_response_size.min(carried(&path));
             Ok((path, most))
         };

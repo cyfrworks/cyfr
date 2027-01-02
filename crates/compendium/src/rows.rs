@@ -27,7 +27,7 @@ use crate::tables::{
     DROP_CHOSEN_VERSION, ENTRIES, ENTRY, MANIFESTS, SEEDED, SET_ACTIVATION, SET_ASIDE, SET_CHANGES,
     SETS_ASIDE, SHIPPED, TOUCH_ENTRY, VERSION, VERSIONS,
 };
-use crate::version::{Origin, Provenance, Version};
+use crate::version::{Maker, Origin, Provenance, Version};
 
 /// What an entry that is another athanor's and one that never was are said
 /// to be, alike.
@@ -243,6 +243,8 @@ pub(crate) struct Listed {
     pub(crate) stands: ToolVersion,
     /// Whose it is, as a person reads it.
     pub(crate) maker: String,
+    /// Whoever else's code is in it (`Provenance::others`).
+    pub(crate) others: BTreeSet<Maker>,
     pub(crate) origin: Origin,
     /// As its provenance has it (`Provenance::pulled`).
     pub(crate) pulled: Option<(Digest, bool)>,
@@ -260,6 +262,7 @@ impl Record for Listed {
             manifest,
             stands: tool_version(&entry, manifest, (&from, chosen(row)?)),
             maker: from.maker(),
+            others: from.others(),
             origin: from.origin(),
             pulled: from.pulled(),
             stored_at: row.count("stored_at")?,
@@ -274,6 +277,18 @@ pub(crate) fn versions(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Vec<L
     let mut listed: Vec<Listed> = rows.many(VERSIONS, [("entry", Value::Text(&name))])?;
     listed.sort_by(|a, b| compare_versions(&b.version, &a.version));
     Ok(listed)
+}
+
+/// Whose code the source of `entry` is from where it was forked: of each version it
+/// began with so. That stays stored for as long as the entry is there, and whatever is
+/// built by its name from then on has their code too, however much of it was changed.
+pub(crate) fn forked_from(
+    rows: &impl ScopedRead,
+    entry: &EntryRef,
+) -> Result<BTreeSet<Maker>, Refusal> {
+    let versions = versions(rows, entry)?.into_iter();
+    let forked = versions.filter(|it| it.origin == Origin::Forked);
+    Ok(forked.flat_map(|it| it.others).collect())
 }
 
 /// Every version of `entry`, as Sanctum is told of them.
