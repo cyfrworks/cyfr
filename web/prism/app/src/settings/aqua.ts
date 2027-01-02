@@ -509,6 +509,9 @@ export const madeAqua = (title: string, { hasOwn = false, isAdded = false }: { h
     isAdded && "You can change that name under Settings → Your Aqua.",
   ].filter(Boolean).join(" ");
 
+/** What is said where a press for what somebody uses did not give them the role: it went to another meanwhile, on another screen. */
+export const WENT_ELSEWHERE = "Your Aqua was changed elsewhere just now. Check who it is before you write to it.";
+
 /** Whether two of the crew use the same thing: the same program, or a key for the same reagent, whichever model, effort or access each has of their own. */
 const usesSame = (one: Brain, other: Brain): boolean => {
   const reagent = (of: string) => of.split(":").slice(0, 2).join(":");

@@ -12,7 +12,7 @@ import { calledOf, isAquas } from "./known.ts";
 import { type Ground, turns } from "./parts.ts";
 import { SOON_MS } from "./people.ts";
 import { aquaStands, says } from "./standing.ts";
-import { uses } from "./settings/aqua.ts";
+import { WENT_ELSEWHERE, uses } from "./settings/aqua.ts";
 import { AWAY } from "./standing-view.ts";
 import { type Standings, standingsOf } from "./standings.ts";
 import { why } from "./thread.ts";
@@ -146,7 +146,9 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     // It is pressed once: what comes of it is read, which may take a moment in a place that is new.
     takes.disabled = true;
     const { reagent, model, title } = shared.service;
-    await uses(ground, { model: { reagent, model } }, title).catch((error) => void ([trouble.textContent, takes.disabled] = [why(error, "That couldn’t be done."), false]));
+    const given = await uses(ground, { model: { reagent, model } }, title).catch((error) => void ([trouble.textContent, takes.disabled] = [why(error, "That couldn’t be done."), false]));
+    // The role went to another meanwhile, on another screen: that is said, and the page shows who has it.
+    if (given === false) trouble.textContent = WENT_ELSEWHERE;
     again();
   }, { class: "primary", hidden: "" });
   let by: string | undefined;

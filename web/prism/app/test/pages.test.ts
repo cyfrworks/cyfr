@@ -871,8 +871,11 @@ test("the page says what goes once somebody is over their storage limit, also be
   for (const caps of [{ athanor_bytes: 1000 }, {}]) {
     const { ground: on } = await ground({ "settings.get": () => ({ settings: { caps, revision: 1 } }) });
     const made = await shown(settings(on, "home"));
-    const said = made.classed("quiet").find((line) => line.textContent === "If someone is over their storage limit, CYFR deletes their oldest finished runs to make room.") as Page;
-    assert.equal(said.hidden, false);
+    // It stands at the storage where that is read, and at the field where it is set, above what sends it.
+    const OVER = "If someone is over their storage limit, CYFR deletes their oldest finished runs to make room.";
+    const storage = made.classed("row").find((row) => row.tagged("strong")[0]?.textContent === "Storage for each person, in GB") as Page;
+    const field = form(made, words("settings.update").title).tagged("label").find((label) => label.tagged("span")[0]?.textContent === "Storage for each person, in GB") as Page;
+    assert.deepEqual([storage.textContent.endsWith(OVER), field.tagged("small")[0]?.textContent], [true, OVER]);
   }
 });
 
@@ -881,7 +884,7 @@ test("what a person may keep is read and typed in gigabytes, and goes back to th
     const { ground: on, kernel } = await ground({ "settings.get": () => ({ settings: { caps: { athanor_bytes: bytes, seats_per_thread: 5 }, revision: 1 } }), "settings.update": { updated: { revision: 2 } } });
     const made = await shown(settings(on, "home"));
     const label = "Storage for each person, in GB";
-    assert.equal(made.classed("row").find((row) => row.textContent.startsWith(label))?.textContent, `${label}${said}`);
+    assert.equal(made.classed("row").find((row) => row.textContent.startsWith(label))?.textContent, `${label}${said}If someone is over their storage limit, CYFR deletes their oldest finished runs to make room.`);
     const title = words("settings.update").title;
     await fill(made, title, { "People in one shared thread": "6" });
     await fill(made, title, { [label]: "2.5" });

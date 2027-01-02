@@ -46,8 +46,8 @@ function bytesOf(typed: string): number {
 
 /** What a CYFR holds everyone to, which its home tells and lets change only whoever administers it. */
 function limits({ kernel }: Ground, page: Page): HTMLElement {
-  // Said whether or not there is a limit: whoever sets the first one reads what it does before they do.
-  const over = el("p", { class: "quiet" }, "If someone is over their storage limit, CYFR deletes their oldest finished runs to make room.");
+  // Said at the storage itself, whether or not there is a limit: where it is read, and at the field where it is set, so that whoever sets the first one reads what it does before they do.
+  const OVER = "If someone is over their storage limit, CYFR deletes their oldest finished runs to make room.";
   const loading = el("p", { class: "loading", role: "status" }, "Loading limits…");
   const caps = el("div", {}, loading);
   const names = { athanor_bytes: "Storage for each person, in GB", pairs_per_person: "One-to-one threads for each person", seats_per_thread: "People in one shared thread", shared_threads_made: "Shared threads each person may start" };
@@ -59,10 +59,13 @@ function limits({ kernel }: Ground, page: Page): HTMLElement {
     const shown = { ...held, ...(most === undefined ? {} : { athanor_bytes: gigabytes(most) }) };
     const limits = Object.entries(names).map(([name, label]) => ({ name, label, value: shown[name as keyof typeof names] }));
     const digits = new Intl.NumberFormat(undefined, { maximumFractionDigits: DIGITS });
-    const said = limits.map(({ label, value }) => row(label, value === undefined ? "No limit" : digits.format(value as `${number}`)));
+    const said = limits.map(({ name, label, value }) => {
+      const is = value === undefined ? "No limit" : digits.format(value as `${number}`);
+      return row(label, name === "athanor_bytes" ? el("div", {}, is, el("div", {}, OVER)) : is);
+    });
     const change = page.form(
       "settings.update",
-      limits.map(({ name, label, value }) => ({ name, label, kind: "number" as const, optional: true, ...(name === "athanor_bytes" ? { exact: true } : {}), ...(value === undefined ? {} : { value }) })),
+      limits.map(({ name, label, value }) => ({ name, label, kind: "number" as const, optional: true, ...(name === "athanor_bytes" ? { exact: true, about: OVER } : {}), ...(value === undefined ? {} : { value }) })),
       ({ athanor_bytes: typed, ...others }) => ({
         caps: { ...others, ...(typed === undefined ? {} : { athanor_bytes: bytesOf(typed) }) },
         revision,
@@ -72,7 +75,7 @@ function limits({ kernel }: Ground, page: Page): HTMLElement {
     caps.replaceChildren(el("div", { class: "rows" }, ...said), change);
   };
   void read();
-  return part("Limits", caps, over);
+  return part("Limits", caps);
 }
 
 /** Which ways lead to a CYFR, as its home tells whoever administers it. They are read here, and changed on the server alone: whoever got hold of an administrator's session could otherwise open the CYFR to the world. */

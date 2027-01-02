@@ -353,7 +353,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
   }
 
   /** Does something with the tile, or with the question `of` that it asks, and says beside it what came of that. */
-  async function does(run: () => Promise<string | undefined>, done: string, busy: HTMLButtonElement, of?: string): Promise<void> {
+  async function does(run: () => Promise<string | undefined>, done: string, busy: HTMLButtonElement, of?: string): Promise<boolean> {
     hush();
     busy.disabled = true;
     const refused = await run();
@@ -361,7 +361,17 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
     if (refused === undefined) tell(said, done, of);
     // That the tile is another now is said beside what it is now.
     else tell(trouble, refused, refused === CHANGED ? undefined : of);
+    return refused === undefined;
   }
+
+  /** Says under the tile that `words` were written for a question that is open no more, and sent to nobody. */
+  function unsent(words: string): void {
+    hush();
+    word = { at: trouble, of: undefined };
+    trouble.textContent = `This question is no longer open. Your answer wasn’t sent: ${words}`;
+  }
+  /** Whether an answer of this page's own is on its way: the question goes by that, and nothing of it is unsent. */
+  let isAnswering = false;
 
   /** The form of what a tile asks: its choices, and words beside or in place of them. */
   function question(tile: Tile): void {
@@ -372,11 +382,15 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
     });
     const picks = choices.length > 0;
     const words = (field = el("textarea", { rows: "2", maxlength: "4096", "aria-label": picks ? "Words with your answer" : "Your answer", placeholder: picks ? "Add a few words, if you like" : "Write your answer" }));
-    const send: HTMLButtonElement = button("Answer", () => {
+    const send: HTMLButtonElement = button("Answer", async () => {
       const picked = choices.flatMap(({ input }, at) => (input.checked ? [at] : []));
       const written = words.value.trim();
       if (picked.length === 0 && written === "") return tell(trouble, picks ? "Pick an answer, or write one." : "Write an answer first.", tile.question);
-      return does(() => tiles.answer(tile, picked, written), "Told your Aqua.", send, tile.question);
+      isAnswering = true;
+      const isTold = await does(() => tiles.answer(tile, picked, written), "Told your Aqua.", send, tile.question);
+      isAnswering = false;
+      // It was refused, and the question is another by now or none: what was written for it is in no field any more.
+      if (!isTold && written !== "" && shown?.question !== tile.question) unsent(written);
     }, { class: "send" });
     shows(
       form,
@@ -396,8 +410,8 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
     const asking = !brief && waits ? tile : undefined;
     asks?.(asking !== undefined);
     if (asking?.question !== asked) {
-      // What was written for a question that is another now, or none, was sent to nobody: it is said so, with the words, which are in no field any more.
-      const unsent = asked === undefined ? "" : (field?.value.trim() ?? "");
+      // What was written for a question that is another now, or none, was sent to nobody: it is said so, with the words, which are in no field any more. While an answer of one's own is on its way the question goes by that, and how it ended is said then.
+      const written = asked === undefined || isAnswering ? "" : (field?.value.trim() ?? "");
       asked = asking?.question;
       form.hidden = asking === undefined;
       if (asking) question(asking);
@@ -406,11 +420,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
         form.replaceChildren();
         if (!brief) acts.append(dismiss);
       }
-      if (unsent !== "") {
-        hush();
-        word = { at: trouble, of: undefined };
-        trouble.textContent = `This question has changed. Your answer wasn’t sent: ${unsent}`;
-      }
+      if (written !== "") unsent(written);
     }
     // The tile is another than the one a first press was of, and may ask another question than what is said under it is of.
     unpress();

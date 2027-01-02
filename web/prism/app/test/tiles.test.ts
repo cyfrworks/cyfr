@@ -507,7 +507,7 @@ test("an answer to a question that is another by now says that the tile changed,
   made.button("Answer").click();
   for (let turn = 0; turn < 3; turn++) await settle();
   // What was written for the question that was is in no field any more, and is said with the words.
-  assert.deepEqual([made.tagged("h3")[0]?.textContent, said(made), (made.tagged("textarea")[0] as Page).value], ["Where should all of it run?", ["", "This question has changed. Your answer wasn’t sent: Our own box"], ""]);
+  assert.deepEqual([made.tagged("h3")[0]?.textContent, said(made), (made.tagged("textarea")[0] as Page).value], ["Where should all of it run?", ["", "This question is no longer open. Your answer wasn’t sent: Our own box"], ""]);
 });
 
 test("what was written for a question that is answered elsewhere, or is another by now, is said under the tile with its words, and nothing where nothing was written", async () => {
@@ -525,8 +525,25 @@ test("what was written for a question that is answered elsewhere, or is another 
     held.set(fixtureId("til", 1), where(now));
     changed(kernel, OWN);
     for (let turn = 0; turn < 3; turn++) await settle();
-    assert.deepEqual([said(made), kernel.asked("tile.act")], [["", written === "" ? "" : "This question has changed. Your answer wasn’t sent: Our own box"], []], what);
+    assert.deepEqual([said(made), kernel.asked("tile.act")], [["", written === "" ? "" : "This question is no longer open. Your answer wasn’t sent: Our own box"], []], what);
   }
+});
+
+test("an answer of one's own that is on its way is not said to be unsent, whatever is read of the tile meanwhile", async () => {
+  let acknowledge = (_: unknown) => {};
+  const { kernel, held } = home([where()], new Promise((resolve) => (acknowledge = resolve)));
+  const made = await drawn(new Tiles(kernel.as, OWN), fixtureId("til", 1));
+  (made.tagged("textarea")[0] as Page).value = "Our own box";
+  made.button("Answer").click();
+  await settle();
+  // The home has the answer before its word of it came, and the tile is read so.
+  held.set(fixtureId("til", 1), where({ revision: 2, waits: false, answer: { picked: [], words: "Our own box", at: 1_800_000_000_000 } }));
+  changed(kernel, OWN);
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual(said(made), ["", ""]);
+  acknowledge({ acted: { tiles: [{ tile: fixtureId("til", 1), revision: 2 }] } });
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual(said(made), ["Told your Aqua.", ""]);
 });
 
 test("a dismissal in a shared thread says whom it is for before the second press", async () => {

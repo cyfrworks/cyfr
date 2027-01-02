@@ -21,7 +21,7 @@ import { standingsOf } from "../standings.ts";
 import { quoted } from "../../../shared/src/names.ts";
 import { type Service, SERVICES } from "../../../shared/src/services.ts";
 import { KNOWN, knownOf } from "../../../shared/src/setups.ts";
-import { madeAqua, uses } from "./aqua.ts";
+import { WENT_ELSEWHERE, madeAqua, uses } from "./aqua.ts";
 import type { Offer, Offering } from "./chooser.ts";
 
 /** How a key is used that is shared for an address of its own. */
@@ -123,7 +123,8 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
     shared.replaceChildren(...(lent ? [row(`${lent.title} key`, metadata(pill("Shared with you", "good"), by === undefined ? false : `${people.name(by) ?? "Someone"} shares it with you`), button("Use the key shared with you", async () => {
       const given = await page.does(() => uses(ground, { model: { reagent: lent.reagent, model: lent.model } }, lent.title));
       if (given === undefined) return;
-      // Where the role went to another meanwhile, the crew is read as it is now, which shows who has it.
+      // Where the role went to another meanwhile, that is said, and the crew is read as it is now, which shows who has it.
+      if (given === false) page.say(WENT_ELSEWHERE);
       if (given && given.isNew) page.feedback(madeAqua(given.title, given));
       changed();
       await reads();
