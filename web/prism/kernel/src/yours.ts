@@ -93,6 +93,8 @@ const NO_RELAY = "This computer can’t reach the service that link goes through
 const NO_PLACE = `That CYFR may not be running, or it doesn’t know this computer. ${OWN_LINK}`;
 /** What the page of a CYFR that asks says where that CYFR had let this computer in before: it was removed there, or everything of its person's account was replaced, and the CYFR tells the two apart for nobody. */
 const NO_LONGER = "This computer no longer has access there.";
+/** A passkey of no account, as of one that its person began and did not finish. Where the page has the key for whoever has no account, the sentence names that way too, and no way that the page lacks. */
+export const NO_ACCOUNT = { alone: "That account doesn’t exist. Try another passkey.", orNew: "That account doesn’t exist. Try another passkey, or get your @name." } as const;
 /** The system's window for a passkey went wrong: that says nothing of whether theirs is there, so nobody is told that it is gone. Only a Mac says it. */
 export const WINDOW_FAILED = "Your Mac’s window didn’t open. Your passkey may well be there";
 /** Why what a passkey signed was not told to its CYFR: it does not hold by its account's record, or the system's window went wrong. */
@@ -100,8 +102,7 @@ const UNHELD: Record<Unheld, string> = {
   unknown_passkey: "Your account doesn’t list that passkey. Try another.",
   not_trusted: "Your account’s record couldn’t be verified, so nothing was sent.",
   account_newer: "Update this app to use this account here.",
-  // Only whoever is not signed in is told so, and the first page has the key for it.
-  no_such_account: "That account doesn’t exist. Go back and press Get your @name.",
+  no_such_account: NO_ACCOUNT.alone,
   window_failed: `${WINDOW_FAILED}; try again.`,
 };
 const NOT_IN = "It answered, but this computer didn’t get in this time.";
@@ -391,13 +392,16 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     // While it asks there is one key, and a quiet way back under it. While the CYFR is to answer, or their account's page is open, what lets go of it is a key: nobody is left at a CYFR that is away.
     const cancel = key("Cancel", { stop: {} }, "quiet wide");
     const back = el("p", { class: "quiet-line" }, key("Back", { stop: {} }, "plain"));
-    const confirm = came === "pressed" || came === "signed" ? [cancel] : came === "opened" ? [key("Open the page again", browser, "quiet wide"), cancel] : [key("Let this computer in", { confirm: { home } }, "approve wide"), ...(page.passkey ? [there(browser)] : []), back];
+    // Whose passkey is of no account has none, and gets one here where the system has a window for passkeys and nobody is signed in: the host goes on to this CYFR once they have their name.
+    const waits = "waits" in (going.note as Note) ? (going.note as Extract<Note, { waits: unknown }>).waits : undefined;
+    const hasNone = page.first && page.passkey && waits?.passkey !== undefined && "failed" in waits.passkey && waits.passkey.failed.why === "no_such_account";
+    const confirm = came === "pressed" || came === "signed" ? [cancel] : came === "opened" ? [key("Open the page again", browser, "quiet wide"), cancel] : [key("Let this computer in", { confirm: { home } }, "approve wide"), ...(hasNone ? [key("Get your @name", { new: {} }, "quiet wide")] : []), ...(page.passkey ? [there(browser, page.first ? "Sign in there" : "Confirm there")] : []), back];
     // What came of their passkey is the page's line. Before anything did, it says that this computer was let in there before, where the CYFR says so, and else nothing: why the CYFR asks is in its own words, under Details.
-    const said = passkeyOf(going.note as Note, "waits" in (going.note as Note) && (going.note as Extract<Note, { waits: unknown }>).waits.removed ? NO_LONGER : "");
+    const said = passkeyOf(going.note as Note, waits?.removed ? NO_LONGER : "");
     const chip = el("div", { class: "chip", role: "status" }, ...named(name, origin, byLink), ...(came === "pressed" || came === "signed" ? [spin("Waiting")] : []));
-    // Leaving the page lets go of that CYFR too.
+    // Leaving the page lets go of that CYFR too. Where nobody is signed in the foot has nothing to say and takes no room: the page has one key more then, and stands whole in the window.
     mine.no = { t: "submit", submit: does({ stop: {} }) };
-    void form.ask(`${name} asks for your passkey`, said.says, [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), ...(said.tries ? [goesOn()] : []), ...(said.more ? [more(said.more)] : []), ...confirm], undefined, { face: "waits", callsOff: true, below: foot });
+    void form.ask(`${name} asks for your passkey`, hasNone ? NO_ACCOUNT.orNew : said.says, [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), ...(said.tries ? [goesOn()] : []), ...(said.more ? [more(said.more)] : []), ...confirm], undefined, { face: "waits", callsOff: true, below: signedIn ? foot : [] });
     return;
   }
 

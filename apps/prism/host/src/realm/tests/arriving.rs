@@ -174,6 +174,7 @@ fn what_came_through_a_browser_waits_for_their_word() {
     app.adds(CAROL);
     let request = app.page_opened();
     let log = FakeLog::new(1);
+    app.goes_to_browser();
     app.signs_as(&log, &request);
     let code = shown_code(&app.holder.key().kid());
     let computer = json!({
@@ -182,16 +183,27 @@ fn what_came_through_a_browser_waits_for_their_word() {
     });
     assert_eq!(app.shown["page"]["computer"], computer);
     assert!(is_nowhere(&app) && !app.homes.is_signed_in());
-    assert_eq!(
-        app.called.last(),
-        Some(&Some(Calls::Word)),
-        "they are called"
-    );
+    assert_eq!(app.called, [Some(Calls::Word)], "they may be there yet");
     act(&mut app, "add_computer");
     assert!(app.homes.is_signed_in());
     assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
     assert!(!app.homes.surface.is_open());
     assert_eq!(app.homes.shown(), Some(&origin("carol")));
+}
+
+/// Whoever signs in through their browser to no home hears so too where that came to
+/// nothing: they may be at the browser yet.
+#[test]
+fn whoever_fails_to_sign_in_through_their_browser_is_called() {
+    let mut app = App::known();
+    app.begins();
+    let attempt = app.homes.sign_in.attempt().unwrap();
+    let log = FakeLog::new(1);
+    app.goes_to_browser();
+    app.comes_back(&super::adding::link_of(&attempt, &log));
+    app.is_answered(&Directory::Unknown);
+    assert_eq!(app.shown["page"]["why"], "no_such_account");
+    assert_eq!(app.called, [Some(Calls::Word)]);
 }
 
 /// Whoever it was not says so, and no home hears of it. They may begin again at once.
@@ -433,6 +445,38 @@ fn a_home_that_does_not_take_it_leaves_them_signed_in() {
     assert!(is_nowhere(&app) && !app.homes.is_signed_in());
     let note = &app.shown["page"]["adding"]["note"]["waits"]["passkey"];
     assert_eq!(*note, json!({"failed": {"why": "unknown_passkey"}}));
+}
+
+/// The system's window goes wrong, here or for their phone. Nobody is asked where their
+/// passkey is, which may be here, and no browser opens: they are told at the home that they
+/// gave, and press once more.
+#[test]
+fn a_window_that_went_wrong_leaves_them_at_the_first_home() {
+    for on_their_phone in [false, true] {
+        let mut app = new(true);
+        app.adds(CAROL);
+        let comes_to = |app: &mut App, why| {
+            let (ask, now) = (app.asked.take().unwrap(), app.now());
+            let acts = app.homes.given(&ask.challenge, Err(why), now);
+            app.done(acts);
+        };
+        if on_their_phone {
+            comes_to(&mut app, Ungiven::Nothing);
+            act(&mut app, "phone");
+        }
+        comes_to(&mut app, Ungiven::Failed);
+        assert!(is_nowhere(&app) && app.pages.is_empty());
+        let page = &app.shown["page"];
+        assert_eq!(page.get("elsewhere"), None);
+        let note = &page["adding"]["note"]["waits"]["passkey"];
+        assert_eq!(*note, json!({"failed": {"why": "window_failed"}}));
+        let again = json!({"confirm": {"home": CAROL}});
+        app.submits(&json!({"page": "homes", "act": again}));
+        let log = FakeLog::new(1);
+        app.gives(&log);
+        app.reads_log(&log);
+        assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+    }
 }
 
 /// The program ends before they said who they are: nothing of it is there at the next

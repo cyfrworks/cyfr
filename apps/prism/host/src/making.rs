@@ -594,7 +594,7 @@ impl Making {
                 self.stage = Stage::Name(Some(drawn.name));
                 return match why {
                     Ungiven::Closed => vec![Act::Show],
-                    Ungiven::Nothing => self.fails(Unmade::NoWindow),
+                    Ungiven::Nothing | Ungiven::Failed => self.fails(Unmade::NoWindow),
                 };
             }
         };
@@ -968,6 +968,7 @@ impl Making {
             },
             Err(Ungiven::Closed) => None,
             Err(Ungiven::Nothing) => Some(Unfinished::NoPasskey),
+            Err(Ungiven::Failed) => Some(Unfinished::WindowFailed),
         };
         going.stops(why);
         vec![Act::Show]

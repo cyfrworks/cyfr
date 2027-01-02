@@ -624,6 +624,33 @@ fn whoever_lost_its_passkey_starts_again_with_the_same_name() {
     assert!(new.unfinished().is_empty());
 }
 
+/// That the system's window went wrong says nothing of its passkey: they go on once more,
+/// and whoever starts again has let go of nothing.
+#[test]
+fn a_window_that_went_wrong_is_no_passkey_that_is_gone() {
+    for goes_on in [true, false] {
+        let mut new = Newcomer::begins();
+        new.goes();
+        new.restarts();
+        new.answers();
+        new.app.submits(&act("go_on", &json!({})));
+        let (ask, now) = (new.app.asked.take().unwrap(), new.app.now());
+        let failed = Err(Ungiven::Failed);
+        let acts = new.app.homes.given(&ask.challenge, failed, now);
+        new.app.done(acts);
+        assert_eq!(new.page()["why"], "window_failed");
+        if !goes_on {
+            new.app.submits(&act("another", &json!({})));
+            assert_eq!(new.unfinished(), ["ada"]);
+            new.restarts();
+            new.answers();
+        }
+        new.finishes();
+        assert_eq!(new.page()["account"]["name"], "ada");
+        assert!(new.unfinished().is_empty());
+    }
+}
+
 /// The name is theirs, and the app ended before it heard so. They hear it at the next
 /// start, and never that somebody has the name: that is them.
 #[test]
@@ -798,6 +825,15 @@ fn a_passkey_of_an_account_that_was_given_up_says_so() {
         json!({"failed": {"why": "no_such_account"}})
     );
     assert!(!new.app.homes.is_signed_in());
+    // They have another made from there, and are at that home by it.
+    new.app.did();
+    new.app
+        .submits(&json!({"page": "homes", "act": {"new": {}}}));
+    new.answers();
+    new.passkey = FakePasskey::new(3);
+    new.goes();
+    new.answers();
+    assert!(new.page()["confirms"].is_object(), "{}", new.page());
 }
 
 /// A computer that can keep no key signs nobody in, so no account is made there that its

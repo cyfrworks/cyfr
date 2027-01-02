@@ -106,10 +106,11 @@ fn passkey(json: &Json) -> Passkey {
                 "not_trusted",
                 "account_newer",
                 "no_such_account",
+                "window_failed",
             ]
             .into_iter()
             .find(|it| of["why"] == *it)
-            .expect("what is signed does not hold for one of these"),
+            .expect("the home was told nothing for one of these"),
         },
         "refused" => Passkey::Refused {
             says: string(&of["says"]),
@@ -220,6 +221,7 @@ fn making_step(json: &Json) -> MakingStep {
                 let all = [
                     Unfinished::UnknownPasskey,
                     Unfinished::NoPasskey,
+                    Unfinished::WindowFailed,
                     Unfinished::Unreached,
                     Unfinished::TooOften,
                 ];

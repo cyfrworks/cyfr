@@ -304,6 +304,8 @@ pub enum Failure {
     LockUnwatched,
     /// The system opened no browser for the account pages.
     NoBrowser,
+    /// Its window for a passkey went wrong, so nobody knows whether theirs is here.
+    WindowFailed,
 }
 
 impl Failure {
@@ -323,6 +325,7 @@ impl Failure {
             Self::KeyLocked => "key_locked",
             Self::LockUnwatched => "lock_unwatched",
             Self::NoBrowser => "no_browser",
+            Self::WindowFailed => "window_failed",
         }
     }
 }
@@ -780,6 +783,7 @@ impl SignIn {
             // Back to where they pressed for it.
             Err(Ungiven::Closed) if !elsewhere => return self.ends(Step::Start),
             Err(Ungiven::Closed | Ungiven::Nothing) => return self.ends(Step::Elsewhere),
+            Err(Ungiven::Failed) => return self.ends(Step::Failed(Failure::WindowFailed)),
         };
         match given.answers(*attempt.id.bytes()) {
             Some(answer) => self.reads(attempt, answer),

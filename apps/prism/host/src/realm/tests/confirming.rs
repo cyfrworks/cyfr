@@ -47,6 +47,13 @@ impl App {
         self.submits(&json!({"page": "homes", "act": {"confirm": {"home": CAROL}}}));
     }
 
+    /// They were at the app, and are at their browser now.
+    pub(super) fn goes_to_browser(&mut self) {
+        self.attended(true);
+        self.attended(false);
+        self.called.clear();
+    }
+
     /// What the account's page was opened with last.
     pub(super) fn page_opened(&mut self) -> Request {
         self.page_opened_at().1
@@ -296,11 +303,13 @@ fn what_does_not_hold_by_the_account_is_brought_to_no_home() {
             }
             let heard = app.carol().texts.len();
             let handle = Called::Unread;
+            app.goes_to_browser();
             app.is_answered(&Directory::Answered {
                 log: values,
                 handle,
             });
             assert_eq!(app.passkey(), json!({"failed": {"why": why}}));
+            assert_eq!(app.called, [Some(Calls::Word)], "they may be there yet");
             assert_eq!(app.carol().texts.len(), heard, "{why}");
             assert!(app.homes.is_signed_in());
             app.presses_confirm();
@@ -1109,14 +1118,15 @@ fn a_press_for_another_home_takes_the_systems_window_from_the_first() {
 }
 
 /// The browser is the other way, and takes the request on as it is: by itself
-/// where the system has none to give, and as its person asks for it.
+/// where the system has none to give or its window went wrong, and as its person asks
+/// for it.
 #[test]
 fn what_the_system_asks_for_a_home_goes_on_in_the_browser() {
-    for by_itself in [true, false] {
+    for by_itself in [Some(Ungiven::Nothing), Some(Ungiven::Failed), None] {
         let mut app = App::is_asked_for_carol();
         let asked = app.asked.clone().unwrap();
-        if by_itself {
-            app.is_given(Err(Ungiven::Nothing));
+        if let Some(why) = by_itself {
+            app.is_given(Err(why));
         } else {
             let act = json!({"confirm": {"home": CAROL, "in_browser": true}});
             app.submits(&json!({"page": "homes", "act": act}));
@@ -1125,7 +1135,7 @@ fn what_the_system_asks_for_a_home_goes_on_in_the_browser() {
             assert!(of("unask") < of("open"), "{:?}", app.did);
             assert!(!app.asks());
         }
-        let opened = if by_itself {
+        let opened = if by_itself.is_some() {
             json!({"opened": {"instead": true}})
         } else {
             json!({"opened": {}})

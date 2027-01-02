@@ -54,7 +54,7 @@ use crate::links::{AttemptId, Return};
 use crate::outside::{Millis, Now, Steady};
 use crate::passkeys::{Ask, Given, Ungiven};
 use crate::signin::{
-    Called, Directory, FIRST_RETRY_MS, Verified, is_in_time, is_over, next_retry, vouched,
+    Called, Directory, FIRST_RETRY_MS, Failure, Verified, is_in_time, is_over, next_retry, vouched,
 };
 use crate::system::page::{Computer, LetsIn, Note, Page, Passkey};
 use crate::system::port::AccountFace;
@@ -570,7 +570,7 @@ impl Homes {
                 None => Some(Passkey::OtherAccount {}),
             },
             Err(Ungiven::Closed) if !elsewhere => None,
-            Err(Ungiven::Nothing) if is_known => {
+            Err(Ungiven::Nothing | Ungiven::Failed) if is_known => {
                 return self.opens_page((home, SIGN), request, true, until, now, acts);
             }
             // Or they are back where they pressed for it.
@@ -578,6 +578,9 @@ impl Homes {
                 let waits = Waits::Elsewhere(request);
                 return self.waits_for(home, waits, until, now, acts);
             }
+            Err(Ungiven::Failed) => Some(Passkey::Failed {
+                why: Failure::WindowFailed.name(),
+            }),
         };
         self.ends_waiting(|it, _| it == home, came, now, acts);
     }
@@ -636,7 +639,7 @@ impl Homes {
         if self.account_id().is_some_and(|it| it != whose) {
             let other = Some(Passkey::OtherAccount {});
             self.ends_waiting(|it, _| *it == home, other, now, acts);
-            return;
+            return self.calls_back(now, acts);
         }
         let waits = Waits::Signed {
             request,
@@ -710,7 +713,7 @@ impl Homes {
                 Err(Some(why)) => {
                     let why = Some(Passkey::Failed { why: why.name() });
                     self.ends_waiting(|it, _| *it == home, why, now, acts);
-                    return;
+                    return self.calls_back(now, acts);
                 }
             };
         if !self.is_signed_in() && on_page {
@@ -722,7 +725,8 @@ impl Homes {
             };
             self.waits_for(&home, waits, until, now, acts);
             // Its page may have been closed while they were away.
-            return self.asks_for_a_home_again(now, acts);
+            self.asks_for_a_home_again(now, acts);
+            return self.calls_back(now, acts);
         }
         self.brings(
             &home,

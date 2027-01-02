@@ -15,7 +15,7 @@ import type { FormDialog } from "./form.ts";
 import type { Guard } from "./guard.ts";
 import type { Outcome } from "./outcome.ts";
 import type { Failure, FromSurface, HostPage, Submission } from "./wire/surface.ts";
-import { WINDOW_FAILED, aqua, elsewhere, moving, trouble } from "./yours.ts";
+import { NO_ACCOUNT, WINDOW_FAILED, aqua, elsewhere, moving, trouble } from "./yours.ts";
 
 /** What the surface draws a page of its own with, for the presentation `Mine` that the page is of. */
 export interface Draws<Mine> {
@@ -40,8 +40,7 @@ const FAILED: Record<Exclude<Failure, "unread">, string> = {
   held_up: "Your account’s record couldn’t be read in time. You did your part. Try again in a while.",
   not_trusted: "Your account’s record couldn’t be verified, so nobody was signed in.",
   account_newer: "Update this app to use this account here.",
-  // It names the ways that the page has: the key that tries again, and the one for whoever has no account.
-  no_such_account: "That account doesn’t exist. Try another passkey, or get your @name.",
+  no_such_account: NO_ACCOUNT.alone,
   // The key under it says to try again.
   window_failed: `${WINDOW_FAILED}.`,
   no_key: "This computer has no keyring for this app to keep your key in, so nobody can sign in here. Use CYFR in your browser.",
@@ -116,7 +115,9 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
       if (page.why === "unread") return void form.ask(...UNREAD, [removes(page.others, "approve wide"), key("Try again", { start: {} }, "quiet wide")], undefined, { face: FACE, callsOff: true, above });
       // Whoever has no account gets one here as on the first page, where the system has a window for passkeys: whose passkey is of no account, and whoever has none, as where the system's window went wrong and nobody knows.
       const newcomer = page.passkey && page.yours === undefined ? [key("Get your @name", { new: {} }, "quiet wide")] : [];
-      return void form.ask("You aren’t signed in", FAILED[page.why], [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Try again", closes: "Close", onward: true, above, below: [...(page.yours === undefined ? [] : [quiet(YOURS(page.yours))]), ...newcomer, ...(page.passkey ? [browser()] : []), ...(page.why === "key_unopened" ? [quiet(removes(page.others, "plain"))] : [])] });
+      // What a passkey of no account is told names the ways that the page has.
+      const says = page.why === "no_such_account" && newcomer.length > 0 ? NO_ACCOUNT.orNew : FAILED[page.why];
+      return void form.ask("You aren’t signed in", says, [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Try again", closes: "Close", onward: true, above, below: [...(page.yours === undefined ? [] : [quiet(YOURS(page.yours))]), ...newcomer, ...(page.passkey ? [browser()] : []), ...(page.why === "key_unopened" ? [quiet(removes(page.others, "plain"))] : [])] });
     }
     // The system's own window lies over this page, and asks for a signature: it has no face, and stands at the top, where it is seen.
     case "passkey":

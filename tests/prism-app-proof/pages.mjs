@@ -47,6 +47,18 @@ export const SAYS = {
   /** Whose account it is: by its name, which is all that a foot says of one that has a name. */
   signedIn: (name) => new RegExp(`Signed in as @${name}`),
   first: "Add a CYFR",
+  // An account that is made in the app, and what its person is asked over the system's window for a passkey.
+  signingIn: (host) => `Signing in to ${host}`,
+  letsIn: "Let this computer in?",
+  where: "Where’s your passkey?",
+  making: "Making your passkey",
+  saved: "Did you save it?",
+  getting: (name) => `Getting @${name}`,
+  accepts: "Accepting the terms",
+  forName: "One touch of your passkey makes it yours.",
+  unreached: (accounts) => `Couldn’t reach ${accounts}`,
+  finish: (name) => `Finish getting @${name}`,
+  twoTouches: "Two touches of your passkey finish it: one for the terms, one for your name.",
   /** A line of the menu at the name of the home that is shown, which it has whatever homes there are. */
   another: "Add a CYFR…",
   /** The page that lists them all. */
@@ -108,7 +120,7 @@ export function pages(desk) {
   async function gives(link) {
     await desk.types("entry", "Link", link);
     await presses("Add");
-    await desk.sees(SAYS.browser);
+    await desk.sees(SAYS.itsCode);
     return SAYS.code.exec(await desk.shows())[0];
   }
   /** Leaves what shows them around, at whichever step of it they are. */
@@ -191,13 +203,17 @@ export function pages(desk) {
       await desk.sees(SAYS.around);
       await skips();
     },
-    /** Gives their first home, for which the app asks before they have said who they are. */
-    async givesFirst(link) {
+    /** Gives the link of their first home, for which the app asks before they have said who they are. */
+    async givesLink(link) {
       await presses("Sign in");
       await desk.sees(SAYS.noneYet);
       // The key that sends it there signs in: the page asks for their CYFR, and what their passkey signs for it says who they are.
       await desk.types("entry", "Link", link);
       await presses("Sign in");
+    },
+    /** The same where their browser opens for that, and the code of this computer that the page says then. */
+    async givesFirst(link) {
+      await app.givesLink(link);
       await desk.sees(SAYS.itsCode);
       return SAYS.code.exec(await desk.shows())[0];
     },
@@ -209,6 +225,34 @@ export function pages(desk) {
       await desk.picture("whose-it-is");
       await presses(SAYS.adds);
     },
+    /** Says, where the system has no passkey of theirs, that they have none yet. */
+    isNew: () => presses("I’m new here"),
+    /** The same on the first page. */
+    getsTheirName: () => presses("Get your @name"),
+    /** Chooses `name`, which the page says is free, and accepts the terms. */
+    async isCalled(name) {
+      await desk.types("entry", "Your @name", name);
+      await desk.sees(`@${name} is free.`);
+      await desk.presses("check box", "I accept the terms");
+      await desk.picture(`is-called-${name}`);
+      await presses("That’s me");
+    },
+    /** Reads the recovery code, as a screen reader says it, and has it copied. */
+    async readsCode() {
+      await desk.sees("Your recovery code");
+      await presses("Copy");
+      await desk.sees("Copied.");
+      const shown = await desk.shows();
+      return shown.slice(shown.indexOf("CYFR-")).match(/CYFR-|\b[0-9A-Z]{8}-?(?=$|\s)/gm).join("");
+    },
+    /** Says that they saved it, and once more as they are asked. */
+    async savesCode() {
+      await presses("I saved it");
+      await desk.sees(SAYS.saved);
+      await presses("Yes");
+    },
+    /** Goes on with the account that they began before. */
+    goesOn: () => presses("Continue"),
     /** Gives another, by the menu. */
     async gives(link) {
       await app.looksAtHomes();

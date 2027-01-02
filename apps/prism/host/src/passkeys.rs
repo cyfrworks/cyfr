@@ -79,9 +79,11 @@ pub struct Made {
 pub enum Ungiven {
     /// Its person closed the window.
     Closed,
-    /// No window was there: the system has none that it gives this app, or does
-    /// not give it those of the site.
+    /// The system says that it has none to give, or none to make one with.
     Nothing,
+    /// It went wrong, as where the system can't yet tell whether the site names this
+    /// app. Whether one is there nobody knows, and the next try may find it.
+    Failed,
 }
 
 /// The system, where it has such a window for this app.

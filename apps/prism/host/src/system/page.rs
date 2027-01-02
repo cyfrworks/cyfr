@@ -16,6 +16,7 @@ use serde::Serialize;
 use super::card::{AnsweredOn, Verdict};
 use super::form;
 use crate::outside::Wall;
+use crate::signin::Failure;
 use crate::sync::State;
 use crate::system::port::{AccountFace, Why};
 use crate::wire::{Fields, Text, Unfit, case, is_nothing, text};
@@ -71,8 +72,9 @@ pub enum Passkey {
     /// They used a passkey of another account than this app's, which the home was
     /// told nothing of.
     OtherAccount {},
-    /// What they signed does not hold by their account's log, and the home was told
-    /// nothing of it: `why` as a sign-in that failed says it.
+    /// What they signed does not hold by their account's log, or the system's window
+    /// went wrong, and the home was told nothing of it: `why` as a sign-in that failed
+    /// says it.
     Failed { why: &'static str },
     /// The home did not take what they signed, and says why.
     Refused { says: String },
@@ -241,6 +243,18 @@ pub struct Going {
     pub invited: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
+}
+
+impl Going {
+    /// Whether their passkey is of no account that there is.
+    fn is_of_nobody(&self) -> bool {
+        let passkey = match &self.note {
+            Some(Note::Waits { passkey, .. }) => passkey.as_ref(),
+            _ => None,
+        };
+        let none = Failure::NoSuchAccount.name();
+        passkey.is_some_and(|it| matches!(it, Passkey::Failed { why } if *why == none))
+    }
 }
 
 /// What came through a browser to let this device in at a home, by the passkey of
@@ -415,6 +429,8 @@ pub enum Unfinished {
     UnknownPasskey,
     /// The system has that one no more.
     NoPasskey,
+    /// Its window went wrong, so that one may be there all the same.
+    WindowFailed,
     /// Nothing came of what they signed.
     Unreached,
     TooOften,
@@ -426,7 +442,8 @@ pub enum Unfinished {
 pub enum Unmade {
     /// The device can't keep a key of its own, without which nobody is signed in.
     NoKey,
-    /// The system has no window for a new passkey that it gives this app.
+    /// The system made no passkey for this app: it has no window for one, or that went
+    /// wrong.
     NoWindow,
     /// What was made is no passkey that an account takes.
     Unfit,
@@ -950,6 +967,8 @@ impl Submit {
                         || homes.iter().any(HomeRow::is_pressed),
                     computer: computer.is_some(),
                     elsewhere: *elsewhere,
+                    makes: *elsewhere
+                        || *first && *passkey && adding.as_deref().is_some_and(Going::is_of_nobody),
                     going: adding.as_deref(),
                 };
                 Ok(Self::Homes(homes_act(act, homes, &offers)?))
@@ -1024,6 +1043,9 @@ struct Offers<'a> {
     computer: bool,
     /// They say where their passkey is.
     elsewhere: bool,
+    /// Whoever is not known here may have an account made: they say where their passkey
+    /// is, or the one that they used is of none.
+    makes: bool,
     /// The home that it goes to, which no row has before it is kept.
     going: Option<&'a Going>,
 }
@@ -1130,7 +1152,7 @@ fn homes_act(
             own(&[])?;
             HomesAct::Phone
         }
-        "new" if offers.elsewhere => {
+        "new" if offers.makes => {
             own(&[])?;
             HomesAct::New
         }
@@ -1208,7 +1230,10 @@ fn making_act((act, held): (&str, &Value), step: &MakingStep) -> Result<MakingAc
         ("show", MakingStep::Code { code: None, .. }) => MakingAct::Show,
         ("show", MakingStep::Saved { .. }) => MakingAct::Show,
         ("yes", MakingStep::Saved { .. }) => MakingAct::Yes,
-        ("go_on", MakingStep::Finish { .. }) => MakingAct::GoOn,
+        // No touch finishes it by a passkey that is not there.
+        ("go_on", MakingStep::Finish { why, .. }) if *why != Some(Unfinished::NoPasskey) => {
+            MakingAct::GoOn
+        }
         ("another", MakingStep::Finish { .. }) => MakingAct::Another,
         ("again", MakingStep::Failed { .. }) => MakingAct::Again,
         (
