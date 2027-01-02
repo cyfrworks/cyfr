@@ -1,0 +1,19 @@
+name: Proofs of a join
+on:
+  push:
+    branches: ["try/proofs-*"]
+permissions:
+  contents: read
+jobs:
+  suites:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - { name: whole, suites: slice }
+    uses: ./.github/workflows/suites.yml
+    with:
+      suites: ${{ matrix.suites }}
+      runner: ubuntu-latest
