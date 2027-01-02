@@ -270,7 +270,7 @@ func TestAStatusIsMadeOnceThereIsRoomForIt(t *testing.T) {
 		t.Fatal(got.Raw)
 	}
 	r.setRoom(lb.MaxStatusAnswerBytes)
-	if got := answerWithin(t, status, "the status"); got.Raw != `{"owners":[],"version":14}` {
+	if got := answerWithin(t, status, "the status"); got.Raw != `{"owners":[],"version":15}` {
 		t.Fatalf("a status given room once its owner was released answered %s", got.Raw)
 	}
 }
@@ -546,14 +546,14 @@ func TestTheKeptHomesATableKnowsOfAreBounded(t *testing.T) {
 	tab := a.svc.partOf(homeA).t
 	tab.mu.Lock()
 	in, most := tab.homes["vlt_one"], 0
-	changes := tab.homeOfLocked("changes", "ath_a")
-	changes.change = true
+	leaves := tab.homeOfLocked("leaves", "ath_a")
+	leaves.retiring = true
 	for i := range 3 * maxHomes {
 		tab.homeOfLocked(fmt.Sprint("home_", i), "ath_a")
 		most = max(most, len(tab.homes))
 	}
-	stay, sessions := tab.homes["vlt_one"] == in && tab.homes["changes"] == changes, in.sessions
-	changes.change = false
+	stay, sessions := tab.homes["vlt_one"] == in && tab.homes["leaves"] == leaves, in.sessions
+	leaves.retiring = false
 	tab.mu.Unlock()
 	if most != maxHomes || !stay || sessions != 1 {
 		t.Fatalf("the table knew of %d kept homes; those in use stayed: %v, one with %d sessions", most, stay, sessions)
@@ -571,7 +571,7 @@ func TestTheKeptHomesATableKnowsOfAreBounded(t *testing.T) {
 func TestWhatAnOwnerRecordsIsBounded(t *testing.T) {
 	ps := &programState{homes: map[string]bool{}}
 	in := &session{open: lb.Open{HomeID: "in"}}
-	own := &owner{sessions: []*session{in}, progs: map[string]*programState{"p": ps}, crashes: map[gateKey]*crashRecord{}}
+	own := &owner{sessions: []*session{in}, progs: map[string]*programState{"p": ps}, crashes: map[gateKey][]time.Time{}}
 	own.ranIn(ps, "in")
 	for i := range 10 * maxProgramHomes {
 		own.ranIn(ps, fmt.Sprint("home_", i))
@@ -587,15 +587,15 @@ func TestWhatAnOwnerRecordsIsBounded(t *testing.T) {
 	}
 	crash("past")
 	clock.Advance(ms(lb.CrashWindowMs))
-	for range lb.MaxCrashes {
-		crash("failed")
+	for range lb.RestartBackoffMs {
+		crash("often")
 	}
 	for i := range maxCrashKeys - 2 {
 		crash(fmt.Sprint("key_", i))
 	}
 	crash("one more")
-	if len(own.crashes) != maxCrashKeys || own.crashes[gateKey{key: "past"}] != nil || !own.crashes[gateKey{key: "failed"}].failed {
-		t.Fatalf("%d keys have crashes, one of which passed among them, or the failed one is gone", len(own.crashes))
+	if len(own.crashes) != maxCrashKeys || own.crashes[gateKey{key: "past"}] != nil || len(own.crashes[gateKey{key: "often"}]) != len(lb.RestartBackoffMs) {
+		t.Fatalf("%d keys have crashes, one of which passed among them, or one that crashed often was forgotten", len(own.crashes))
 	}
 	for i := range 10 * maxCrashKeys {
 		crash(fmt.Sprint("another_", i))

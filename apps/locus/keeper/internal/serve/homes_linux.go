@@ -151,9 +151,9 @@ func (s *server) isKnownBy(made, here macenvelope.Key) bool {
 // what else names a place, or a spawn, is of the home that one was made for.
 func asksFor(req *protocol.Request) (home string, before bool) {
 	switch req.Type {
-	case protocol.TypeHomeList, protocol.TypeReport:
+	case protocol.TypeDiskList, protocol.TypeReport:
 		return req.HomeID, true
-	case protocol.TypeHomeMake, protocol.TypeHomeMeasure, protocol.TypeHomeReset, protocol.TypeHomeRetire,
+	case protocol.TypeHomeMake, protocol.TypeHomeMeasure, protocol.TypeHomeRetire,
 		protocol.TypeDiskRemove, protocol.TypePacksHold, protocol.TypePacksPut:
 		return homeOf(req.Athanor), true
 	}

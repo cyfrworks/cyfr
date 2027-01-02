@@ -58,7 +58,7 @@ import (
 
 const (
 	// Version is the protocol every body and answer carries.
-	Version = 14
+	Version = 15
 	// Service is the service's name within the MAC domain.
 	Service = "backends"
 	// Label is the label every key derives over and every signature's
@@ -103,7 +103,6 @@ const (
 	StderrTailSlackBytes = 4_096
 	StderrEndBytes       = 8_192
 	CrashWindowMs        = 600_000
-	MaxCrashes           = 5
 	MaxLeaseMs           = 60_000
 	MaxIdleMs            = 86_400_000
 	MaxEnvNames          = protocol.MaxEnv - 1
@@ -135,7 +134,6 @@ var statuses = map[string]int{
 	"unknown_program":   409,
 	"unknown_session":   409,
 	"lifetime_over":     409,
-	"program_failed":    409,
 	"home_over_cap":     409,
 	"hosts_unresolved":  409,
 	"packs_refused":     409,

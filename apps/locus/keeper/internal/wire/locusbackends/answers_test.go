@@ -48,8 +48,8 @@ func TestEveryControlAnswerIsWrittenAsItsBytes(t *testing.T) {
 	writesAs(t, v.Status.Answer, WriteStatus)
 	writesAs(t, v.Status.AnswerKept, WriteStatus)
 	writesAs(t, v.Status.AnswerVM, WriteStatus)
-	writesAs(t, v.Home.Answer, WriteHome)
-	writesAs(t, v.Homes.Answer, WriteHomes)
+	writesAs(t, v.RetireHome.Answer, WriteRetireHome)
+	writesAs(t, v.Disks.Answer, WriteDisks)
 	writesAs(t, v.RemoveDisk.Answer, WriteRemoveDisk)
 }
 
@@ -196,8 +196,8 @@ func TestACapacityForRoomCarriesWhatHoldsThePool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(none) != `{"error":"capacity","held":{"free":1,"mine":[{"bytes":1,"kind":"program"}],"need":2,"others_bytes":0},"version":14}` ||
-		string(empty) != `{"error":"capacity","held":{"free":1,"mine":[],"need":2,"others_bytes":3},"version":14}` {
+	if string(none) != `{"error":"capacity","held":{"free":1,"mine":[{"bytes":1,"kind":"program"}],"need":2,"others_bytes":0},"version":15}` ||
+		string(empty) != `{"error":"capacity","held":{"free":1,"mine":[],"need":2,"others_bytes":3},"version":15}` {
 		t.Errorf("written as %s and %s", none, empty)
 	}
 }
@@ -322,16 +322,14 @@ func TestEachWriterRefusesWhatPrimasReaderRefusesWhereItRefusesIt(t *testing.T) 
 		{"a renewed owner of no state", func() ([]byte, error) {
 			return WriteRenew(RenewAnswer{Renewed: []RenewedOwner{{Athanor: "a", Server: "s", E: 1}}})
 		}, ReadError{Kind: "invalid_field", Name: "renewed[0].state"}},
-		{"a home of no state", func() ([]byte, error) { return WriteHome(HomeAnswer{HomeID: "h", State: "made"}) },
-			ReadError{Kind: "invalid_field", Name: "state"}},
 		{"a home id that is a path", func() ([]byte, error) {
-			return WriteHomes(HomesAnswer{Homes: []KeptHome{{Athanor: "a", HomeID: "h"}, {Athanor: "a", HomeID: "../x"}}})
-		}, ReadError{Kind: "invalid_field", Name: "homes[1].home_id"}},
-		{"a home of no athanor", func() ([]byte, error) { return WriteHomes(HomesAnswer{Homes: []KeptHome{{HomeID: "h"}}}) },
-			ReadError{Kind: "invalid_field", Name: "homes[0].athanor"}},
-		{"a home of an athanor with a space", func() ([]byte, error) {
-			return WriteHomes(HomesAnswer{Homes: []KeptHome{{Athanor: "ath a", HomeID: "h"}}})
-		}, ReadError{Kind: "invalid_field", Name: "homes[0].athanor"}},
+			return WriteDisks(DisksAnswer{Disks: []Disk{{Athanor: "a"}, {Athanor: "b", HomeIDs: []string{"h", "../x"}}}})
+		}, ReadError{Kind: "invalid_field", Name: "disks[1].home_ids[1]"}},
+		{"a disk of no athanor", func() ([]byte, error) { return WriteDisks(DisksAnswer{Disks: []Disk{{}}}) },
+			ReadError{Kind: "invalid_field", Name: "disks[0].athanor"}},
+		{"a disk of an athanor with a space", func() ([]byte, error) {
+			return WriteDisks(DisksAnswer{Disks: []Disk{{Athanor: "ath a"}}})
+		}, ReadError{Kind: "invalid_field", Name: "disks[0].athanor"}},
 		{"a disk of no state", func() ([]byte, error) { return WriteRemoveDisk(RemoveDiskAnswer{Athanor: "a", State: "gone"}) },
 			ReadError{Kind: "invalid_field", Name: "state"}},
 		{"a VM of a disk of another form", func() ([]byte, error) {

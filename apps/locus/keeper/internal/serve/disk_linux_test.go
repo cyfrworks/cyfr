@@ -42,11 +42,11 @@ func (k *keeper) homeAnswer(t *testing.T, id string, ended ...string) map[string
 	}
 }
 
-// retireOf sends a home_reset or home_retire of the kept home id, of its
-// athanor, and answers its reply.
-func (k *keeper) retireOf(t *testing.T, typ, reqID, id string, ended ...string) map[string]any {
+// retireOf sends a home_retire of the kept home id, of its athanor, and answers
+// its reply.
+func (k *keeper) retireOf(t *testing.T, reqID, id string, ended ...string) map[string]any {
 	t.Helper()
-	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: typ, ID: reqID, Home: id, Athanor: k.athanorOf(id)})
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeRetire, ID: reqID, Home: id, Athanor: k.athanorOf(id)})
 	return k.homeAnswer(t, reqID, ended...)
 }
 
@@ -233,12 +233,12 @@ func TestAHomeOnOneDiskIsRefusedToAnother(t *testing.T) {
 		if got := reads(); !reflect.DeepEqual(got, []string{path}) {
 			t.Fatalf("the home's own measure read %v, want its home once", got)
 		}
-		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeList, ID: "list"})
+		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeDiskList, ID: "list"})
 		return measured, k.reply(t)
 	}
 	measured, listed := owned()
 	if measured["type"] != protocol.TypeHomeMeasured || measured["bytes"].(float64) < 1<<16 ||
-		!reflect.DeepEqual(listed["homes"], []any{map[string]any{"home": made.Home, "athanor": made.Athanor}}) {
+		!reflect.DeepEqual(listed["disks"], []any{map[string]any{"athanor": made.Athanor, "homes": []any{made.Home}}}) {
 		t.Fatalf("the home's own measure %v and the list %v", measured, listed)
 	}
 	before := k.keptState(t)
@@ -663,7 +663,7 @@ func TestRetiringOneHomeLeavesThePersonsOthers(t *testing.T) {
 		t.Fatalf("the second program saw\n%s", out)
 	}
 
-	if retired := k.retireOf(t, protocol.TypeHomeRetire, "r1", "vlt_one", a); retired["type"] != protocol.TypeHomeRetired {
+	if retired := k.retireOf(t, "r1", "vlt_one", a); retired["type"] != protocol.TypeHomeRetired {
 		t.Fatalf("home_retire: %v", retired)
 	}
 	if _, err := os.Lstat(one); !errors.Is(err, fs.ErrNotExist) {
@@ -689,14 +689,11 @@ func TestRetiringOneHomeLeavesThePersonsOthers(t *testing.T) {
 		t.Fatalf("the record after the retirement: %+v %v", disks, err)
 	}
 
-	if reset := k.retireOf(t, protocol.TypeHomeReset, "r2", "vlt_two", b); reset["type"] != protocol.TypeHomeMade || reset["uid"] != float64(uid) {
-		t.Fatalf("home_reset: %v", reset)
-	}
-	if entries, err := os.ReadDir(two); err != nil || len(entries) != 1 || entries[0].Name() != "tmp" {
-		t.Fatalf("the reset home holds %v, %v", entries, err)
+	if retired := k.retireOf(t, "r2", "vlt_two", b); retired["type"] != protocol.TypeHomeRetired {
+		t.Fatalf("home_retire of the last home: %v", retired)
 	}
 	if _, err := os.Stat(filepath.Join(disk, home.WorkDir, ".local", "bin", "their-tool")); err != nil {
-		t.Fatalf("the work folder after a reset: %v", err)
+		t.Fatalf("the work folder after the last home's retirement: %v", err)
 	}
 }
 
@@ -1023,9 +1020,9 @@ func TestAKeeperKilledBetweenRecordAndFolderLeavesAHomeItSettles(t *testing.T) {
 		t.Fatal(err)
 	}
 	restart()
-	list := k.homeRequest(t, protocol.TypeHomeList, "l", "", 0)
-	if homes, _ := json.Marshal(list["homes"]); string(homes) != `[{"athanor":"ath_vlt_gone","home":"vlt_gone"},{"athanor":"ath_killed","home":"vlt_made"}]` {
-		t.Fatalf("home_list after the keeper's death: %v", list)
+	list := k.homeRequest(t, protocol.TypeDiskList, "l", "", 0)
+	if disks, _ := json.Marshal(list["disks"]); string(disks) != `[{"athanor":"ath_killed","homes":["vlt_made"]},{"athanor":"ath_vlt_gone","homes":["vlt_gone"]}]` {
+		t.Fatalf("disk_list after the keeper's death: %v", list)
 	}
 	if fresh := k.homeRequest(t, protocol.TypeHomeMake, "fresh", k.keptPath("vlt_fresh"), testKeptFirst+2); fresh["type"] != protocol.TypeHomeMade {
 		t.Fatalf("a new person's disk beside a recorded uid with no folder: %v", fresh)
@@ -1037,7 +1034,7 @@ func TestAKeeperKilledBetweenRecordAndFolderLeavesAHomeItSettles(t *testing.T) {
 	if err := home.CheckKeptHome(k.keptPath("vlt_made"), testKeptFirst); err != nil {
 		t.Fatalf("the home its record listed: %v", err)
 	}
-	if retired := k.retireOf(t, protocol.TypeHomeRetire, "r", "vlt_gone"); retired["type"] != protocol.TypeHomeRetired {
+	if retired := k.retireOf(t, "r", "vlt_gone"); retired["type"] != protocol.TypeHomeRetired {
 		t.Fatalf("the retirement again: %v", retired)
 	}
 	disks, _, err := kept.LoadDisks()

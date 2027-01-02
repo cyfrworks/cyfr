@@ -94,7 +94,7 @@ type Program struct {
 }
 
 // ControlMessage is a control message read: a *Hello, *Reconcile, *Sync,
-// *Renew, *Release, *StatusMessage, *Home, *Homes or *RemoveDisk.
+// *Renew, *Release, *StatusMessage, *RetireHome, *Disks or *RemoveDisk.
 type ControlMessage interface {
 	// Type is the message's type as its body names it.
 	Type() string
@@ -107,21 +107,19 @@ type Hello struct {
 	CyfrBoot string
 }
 
-// Reconcile names the owner versions CYFR keeps.
-type Reconcile struct{ Keep []OwnerEpoch }
+// Reconcile releases every owner of the home: what an earlier opening of it ran.
+type Reconcile struct{}
 
-// Sync defines one owner's programs. AthanorMemoryBytes is 0 when absent:
-// no ceiling but the pool's. Its environment is Sealed, by the home's teller to
+// Sync defines one owner's programs. Its environment is Sealed, by the home's teller to
 // this start of the service, or, where nobody's secret is in it, Environment, a
 // JSON object of texts as it was written: one of the two, and the other nil.
 type Sync struct {
-	Owner              OwnerRef
-	AthanorMemoryBytes uint64
-	E                  uint64
-	LeaseMs, IdleMs    uint64
-	Programs           []Program
-	Sealed             *recipient.Sealed
-	Environment        []byte
+	Owner           OwnerRef
+	E               uint64
+	LeaseMs, IdleMs uint64
+	Programs        []Program
+	Sealed          *recipient.Sealed
+	Environment     []byte
 }
 
 // Renew renews the leases of owner versions.
@@ -140,15 +138,11 @@ type StatusMessage struct {
 	Nonce  string
 }
 
-// Home resets or retires one kept home: Op is "reset" or "retire".
-// AthanorMemoryBytes is as Sync's.
-type Home struct {
-	Op, Athanor, HomeID string
-	AthanorMemoryBytes  uint64
-}
+// RetireHome takes one kept home away.
+type RetireHome struct{ Athanor, HomeID string }
 
-// Homes asks for every kept home's id.
-type Homes struct{}
+// Disks asks for every disk of the home's people, with the kept homes on each.
+type Disks struct{}
 
 // RemoveDisk removes an athanor's disk.
 type RemoveDisk struct{ Athanor string }
@@ -159,8 +153,8 @@ func (*Sync) Type() string          { return "sync" }
 func (*Renew) Type() string         { return "renew" }
 func (*Release) Type() string       { return "release" }
 func (*StatusMessage) Type() string { return "status" }
-func (*Home) Type() string          { return "home" }
-func (*Homes) Type() string         { return "homes" }
+func (*RetireHome) Type() string    { return "retire_home" }
+func (*Disks) Type() string         { return "disks" }
 func (*RemoveDisk) Type() string    { return "remove_disk" }
 
 func (*Hello) control()         {}
@@ -169,8 +163,8 @@ func (*Sync) control()          {}
 func (*Renew) control()         {}
 func (*Release) control()       {}
 func (*StatusMessage) control() {}
-func (*Home) control()          {}
-func (*Homes) control()         {}
+func (*RetireHome) control()    {}
+func (*Disks) control()         {}
 func (*RemoveDisk) control()    {}
 
 // SessionMessage is a session message read: an *Open, *Send, *Recv,
@@ -289,21 +283,21 @@ type Close struct {
 // ————— the shapes —————
 
 var (
-	controlTypes = []string{"hello", "reconcile", "sync", "renew", "release", "status", "home", "homes", "remove_disk"}
+	controlTypes = []string{"hello", "reconcile", "sync", "renew", "release", "status", "retire_home", "disks", "remove_disk"}
 	sessionTypes = []string{"open", "send", "recv", "input", "output", "resize", "packs_hold", "packs_put"}
 
 	controlFields = map[string][]string{
 		"hello":       {"version", "type", "g", "cyfr_boot"},
-		"reconcile":   {"version", "type", "keep"},
+		"reconcile":   {"version", "type"},
 		"sync":        {"version", "type", "owner", "e", "lease_ms", "idle_ms", "programs"},
 		"renew":       {"version", "type", "lease_ms", "owners"},
 		"release":     {"version", "type", "owners"},
 		"status":      {"version", "type", "owners", "nonce"},
-		"home":        {"version", "type", "op", "athanor", "home_id"},
-		"homes":       {"version", "type"},
+		"retire_home": {"version", "type", "athanor", "home_id"},
+		"disks":       {"version", "type"},
 		"remove_disk": {"version", "type", "athanor"},
 	}
-	controlOptional = map[string][]string{"sync": {"athanor_memory_bytes", "environment", "sealed"}, "home": {"athanor_memory_bytes"}}
+	controlOptional = map[string][]string{"sync": {"environment", "sealed"}}
 
 	sessionFields = map[string][]string{
 		"open":       {"version", "type", "owner", "e", "program", "key", "mode", "lifetime", "argv", "nonce"},
@@ -328,10 +322,9 @@ var (
 	programOptional = []string{"home_max_bytes", "hosts", "packs", "shared"}
 
 	ownerStates     = []string{"running", "draining"}
-	programStatuses = []string{"idle", "running", "failed"}
+	programStatuses = []string{"idle", "running"}
 	homeModes       = []string{"scratch", "kept"}
 	modes           = []string{"run", "terminal"}
-	homeOps         = []string{"reset", "retire"}
 
 	programName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 	homeIDText  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
@@ -370,9 +363,9 @@ func ReadControl(body []byte) (ControlMessage, *ReadError) {
 		g := c.positive(wire, "g", "")
 		m = &Hello{G: g, CyfrBoot: c.text(wire, "cyfr_boot", "")}
 	case "reconcile":
-		m = &Reconcile{Keep: c.ownerEpochs(wire, "keep")}
+		m = &Reconcile{}
 	case "sync":
-		s := &Sync{Owner: c.owner(wire["owner"], "owner"), AthanorMemoryBytes: c.athanorMemory(wire)}
+		s := &Sync{Owner: c.owner(wire["owner"], "owner")}
 		s.E = c.positive(wire, "e", "")
 		s.LeaseMs = c.period(wire, "lease_ms", MaxLeaseMs)
 		s.IdleMs = c.period(wire, "idle_ms", MaxIdleMs)
@@ -386,12 +379,11 @@ func ReadControl(body []byte) (ControlMessage, *ReadError) {
 		m = &Release{Owners: c.ownerEpochs(wire, "owners")}
 	case "status":
 		m = &StatusMessage{Owners: c.ownerRefs(wire, "owners", MaxStatusOwners), Nonce: c.nonce(wire)}
-	case "home":
-		op := c.roster(wire, "op", homeOps, "")
+	case "retire_home":
 		athanor := c.text(wire, "athanor", "")
-		m = &Home{Op: op, Athanor: athanor, HomeID: c.homeID(wire["home_id"], "home_id"), AthanorMemoryBytes: c.athanorMemory(wire)}
-	case "homes":
-		m = &Homes{}
+		m = &RetireHome{Athanor: athanor, HomeID: c.homeID(wire["home_id"], "home_id")}
+	case "disks":
+		m = &Disks{}
 	case "remove_disk":
 		m = &RemoveDisk{Athanor: c.text(wire, "athanor", "")}
 	}
@@ -399,15 +391,6 @@ func ReadControl(body []byte) (ControlMessage, *ReadError) {
 		return nil, c.err
 	}
 	return m, nil
-}
-
-// athanorMemory is a message's ceiling of its athanor, 0 where it names none.
-func (c *checker) athanorMemory(wire map[string]any) uint64 {
-	v, present := wire["athanor_memory_bytes"]
-	if !present {
-		return 0
-	}
-	return c.positiveValue(v, "athanor_memory_bytes")
 }
 
 // ReadSession reads a session message's body strictly, as Prima's
@@ -511,7 +494,7 @@ func ReadClose(body []byte) (Close, *ReadError) {
 }
 
 // ReadHealth reads a health probe's body strictly, as Prima's
-// read_health/1: exactly {"version": 14}. Its size is its caller's bound.
+// read_health/1: exactly {"version": 15}. Its size is its caller's bound.
 func ReadHealth(body []byte) *ReadError {
 	wire, err := readObject(body)
 	if err != nil {

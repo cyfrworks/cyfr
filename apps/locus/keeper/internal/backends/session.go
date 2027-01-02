@@ -182,24 +182,13 @@ func (s *session) prepare() bool {
 }
 
 // placeRequestLocked is the session's place: of kind program, or terminal
-// for a terminal, of its owner's athanor and row, named by its id, under
-// its athanor's ceiling where the sync named one, as the table holds it.
+// for a terminal, of its owner's athanor and row, named by its id.
 func (s *session) placeRequestLocked() protocol.Request {
 	kind := protocol.KindProgram
 	if s.open.Mode == "terminal" {
 		kind = protocol.KindTerminal
 	}
-	return protocol.Request{ID: s.id, Kind: kind, Athanor: s.owner.athanor, Subject: s.owner.server, AthanorMax: athanorMax(s.owner.ceiling)}
-}
-
-// athanorMax is a message's ceiling of its athanor as a keeper's request
-// names it, nil for none.
-func athanorMax(ceiling uint64) *uint64 {
-	if ceiling == 0 {
-		return nil
-	}
-	c := min(ceiling, uint64(protocol.MaxAthanorBytes))
-	return &c
+	return protocol.Request{ID: s.id, Kind: kind, Athanor: s.owner.athanor, Subject: s.owner.server}
 }
 
 // handle is one of the spawn's events.

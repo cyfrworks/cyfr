@@ -3,7 +3,7 @@
 
 // Package protocol defines the messages between `cyfr-locus serve` and its
 // clients, one role process each, over each one's inherited socket (fd 3):
-// one JSON object per line, each carrying `"v": 21` and a `type`.
+// one JSON object per line, each carrying `"v": 22` and a `type`.
 //
 // Each role's channel is its own. A request names only what is its role's:
 // a pool another role draws from is unknown (CodeUnknownPool), a spawn
@@ -15,56 +15,55 @@
 //
 // Client to keeper:
 //
-//	{"v":21,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
-//	{"v":21,"type":"drop","place":…}
-//	{"v":21,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
-//	{"v":21,"type":"rest","place":…,"rests":…}
-//	{"v":21,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"apart":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
-//	{"v":21,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
-//	{"v":21,"type":"resize","spawn_id":…,"rows":…,"cols":…}
-//	{"v":21,"type":"release","spawn_id":…,"grace_ms":…}
-//	{"v":21,"type":"measure","id":…,"place":…,"rests":…}
-//	{"v":21,"type":"pool","id":…,"pool":…}
-//	{"v":21,"type":"home_make","id":…,"home":…,"athanor":…}
-//	{"v":21,"type":"home_measure","id":…,"home":…,"athanor":…}
-//	{"v":21,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":21,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":21,"type":"home_list","id":…,"after":…,"home_id":…}
-//	{"v":21,"type":"disk_remove","id":…,"athanor":…}
-//	{"v":21,"type":"report","id":…,"after":…,"home_id":…}
-//	{"v":21,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
-//	{"v":21,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
-//	{"v":21,"type":"identity","id":…}
-//	{"v":21,"type":"home_key","id":…,"home_id":…,"service":…}
-//	{"v":21,"type":"vouch","id":…,"boot":…,"public_key":…}
-//	{"v":21,"type":"certify","id":…,"public_key":…}
-//	{"v":21,"type":"attest","id":…,"place":…,"boot":…,"generation":…,"nonce":…,"wakes":…}
+//	{"v":22,"type":"place","id":…,"kind":…,"athanor":…,"subject":…}
+//	{"v":22,"type":"drop","place":…}
+//	{"v":22,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
+//	{"v":22,"type":"rest","place":…,"rests":…}
+//	{"v":22,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"apart":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
+//	{"v":22,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
+//	{"v":22,"type":"resize","spawn_id":…,"rows":…,"cols":…}
+//	{"v":22,"type":"release","spawn_id":…,"grace_ms":…}
+//	{"v":22,"type":"measure","id":…,"place":…,"rests":…}
+//	{"v":22,"type":"pool","id":…,"pool":…}
+//	{"v":22,"type":"home_make","id":…,"home":…,"athanor":…}
+//	{"v":22,"type":"home_measure","id":…,"home":…,"athanor":…}
+//	{"v":22,"type":"home_retire","id":…,"home":…,"athanor":…}
+//	{"v":22,"type":"disk_list","id":…,"after":{"athanor":…,"home":…},"home_id":…}
+//	{"v":22,"type":"disk_remove","id":…,"athanor":…}
+//	{"v":22,"type":"report","id":…,"after":…,"home_id":…}
+//	{"v":22,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
+//	{"v":22,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
+//	{"v":22,"type":"identity","id":…}
+//	{"v":22,"type":"home_key","id":…,"home_id":…,"service":…}
+//	{"v":22,"type":"vouch","id":…,"boot":…,"public_key":…}
+//	{"v":22,"type":"certify","id":…,"public_key":…}
+//	{"v":22,"type":"attest","id":…,"place":…,"boot":…,"generation":…,"nonce":…,"wakes":…}
 //
 // Keeper to client:
 //
-//	{"v":21,"type":"placed","id":…,"memory_bytes":…}
-//	{"v":21,"type":"assigned","id":…}
-//	{"v":21,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
-//	{"v":21,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
-//	{"v":21,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
-//	{"v":21,"type":"give_way","place":…}
-//	{"v":21,"type":"host_refused","spawn_id":…,"host":…,"reason":"not_named" | "no_ipv4"}
-//	{"v":21,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either","retired":…}
-//	{"v":21,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
-//	{"v":21,"type":"released","spawn_id":…}
-//	{"v":21,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
-//	{"v":21,"type":"home_made","id":…,"uid":…}
-//	{"v":21,"type":"home_measured","id":…,"bytes":…}
-//	{"v":21,"type":"home_retired","id":…}
-//	{"v":21,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
-//	{"v":21,"type":"disk","id":…,"state":"removed" | "removing"}
-//	{"v":21,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
-//	{"v":21,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
-//	{"v":21,"type":"identified","id":…,"name":…,"tls_seed":…}
-//	{"v":21,"type":"home_keyed","id":…,"key":…}
-//	{"v":21,"type":"vouched","id":…,"name":…,"signature":…}
-//	{"v":21,"type":"certified","id":…,"certificate":…}
-//	{"v":21,"type":"attested","id":…,"vm":{"disk_incarnation":…,"checkpoint_seq":…,"vm_id":…,"signature":…}}
+//	{"v":22,"type":"placed","id":…,"memory_bytes":…}
+//	{"v":22,"type":"assigned","id":…}
+//	{"v":22,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
+//	{"v":22,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
+//	{"v":22,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
+//	{"v":22,"type":"give_way","place":…}
+//	{"v":22,"type":"host_refused","spawn_id":…,"host":…,"reason":"not_named" | "no_ipv4"}
+//	{"v":22,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either","retired":…}
+//	{"v":22,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
+//	{"v":22,"type":"released","spawn_id":…}
+//	{"v":22,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
+//	{"v":22,"type":"home_made","id":…,"uid":…}
+//	{"v":22,"type":"home_measured","id":…,"bytes":…}
+//	{"v":22,"type":"home_retired","id":…}
+//	{"v":22,"type":"disks","id":…,"disks":[{"athanor":…,"homes":[…]}],"more":true}
+//	{"v":22,"type":"disk","id":…,"state":"removed" | "removing"}
+//	{"v":22,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
+//	{"v":22,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
+//	{"v":22,"type":"identified","id":…,"name":…,"tls_seed":…}
+//	{"v":22,"type":"home_keyed","id":…,"key":…}
+//	{"v":22,"type":"vouched","id":…,"name":…,"signature":…}
+//	{"v":22,"type":"certified","id":…,"certificate":…}
+//	{"v":22,"type":"attested","id":…,"vm":{"disk_incarnation":…,"checkpoint_seq":…,"vm_id":…,"signature":…}}
 //
 // A place follows one piece of work from before its preparation to its
 // release. The client names it with an `id` of its own minted before any
@@ -137,10 +136,6 @@
 // no room within RoomWait, or that no pool of W could hold, is refused
 // CodeNoMemory with `held`: what it needs, what is free, the charges of its own athanor's places (the
 // subject only of places of the asking role) and the sum of all others'.
-// A session's place may carry `athanor_max_bytes`, the ceiling of its
-// athanor's sessions here, which it is admitted within; where each person's
-// sessions run in a VM of their own, a VM made for it grows to it at most,
-// as does one made for a `home_reset` or a `home_retire` that carries it.
 //
 // A spawn names no bound: the keeper sets each one's by its place's kind
 // (admission.LimitsOf), a build's memory fixed, a runner's and a session's
@@ -238,7 +233,7 @@
 // `shared` nor `packs`: such a spawn sees its home and no work folder. A
 // spawn's `pty` asks for a pseudo-terminal of its `rows` and `cols`,
 // exactly those two members, each 1..MaxPtySize; absent, the spawn has
-// none. The `home_make`, `home_measure`, `home_reset` and `home_retire`
+// none. The `home_make`, `home_measure` and `home_retire`
 // requests name a kept home by its id, `home`, as a kept spawn does, and
 // whose it is, its `athanor`.
 //
@@ -278,16 +273,18 @@
 // cannot be read as CodeUnavailable. `home_measure` answers
 // `home_measured` with the bytes allocated under the home, an empty home's
 // zero among them, or is refused as CodeHomeAbsent for a home no disk
-// holds. `home_reset` ends every session of the home, by its group, and
-// makes the home again empty, answered `home_made` with the disk's uid;
-// `home_retire` ends them and removes the home from its disk, answered
-// `home_retired`. Neither touches the disk's other homes, its work folder
-// or its uid, and each answers `home_retired` for a home no disk holds.
-// `home_list` answers `homes`: the homes the disks hold after its `after`
-// (every home without one), in byte order of their ids, at most
-// MaxHomeListIDs of them, each its id (`home`) and the `athanor` whose disk
-// holds it, with `next`, the last id, when more follow, which the next
-// `home_list` names as its `after`.
+// holds. `home_retire` ends every session of the home, by its group, and
+// removes the home from its disk, answered `home_retired`, as it is for a home
+// no disk holds. It touches neither the disk's other homes, nor its work folder,
+// nor its uid.
+//
+// `disk_list` answers `disks`: the disks there are, in byte order of their
+// `athanor`, each with the ids of its `homes` in byte order, or with none: a
+// disk stays when its last home is retired, for its work folder. A page has at
+// most MaxDiskList entries, a disk with no home and each home of any other being
+// one, so a disk may go on in the next. `more` says that there is a next, which
+// the `disk_list` whose `after` names this one's last entry asks for: its
+// `athanor`, and its `home` where it has one.
 //
 // A `disk_remove` removes the disk of its `athanor` whole: every home on it,
 // its work folder or its image, the keeper's copy of the person's packs,
@@ -387,7 +384,7 @@
 // There an athanor is called by its home's id, a slash and what the home knows
 // it as, and every request that names one is refused as CodeUnknownHome where
 // that home is unknown, a `spawn` in a place of a home that is known no more
-// among them: the keeper ends that home's spawns. A `home_list` and a `report`
+// among them: the keeper ends that home's spawns. A `disk_list` and a `report`
 // name the home they are of by `home_id`, and hold nothing of another's.
 //
 // The client's environment carries ChannelEnv, the name /proc/self/fd/3
@@ -399,6 +396,7 @@ package protocol
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -419,7 +417,7 @@ import (
 )
 
 // Version is the protocol version every message carries as `v`.
-const Version = 21
+const Version = 22
 
 // A place's kinds: a runner at rest and one given a run, a build, and a
 // program's and a terminal's session.
@@ -484,9 +482,8 @@ const (
 	TypeMeasure      = "measure"
 	TypeHomeMake     = "home_make"
 	TypeHomeMeasure  = "home_measure"
-	TypeHomeReset    = "home_reset"
 	TypeHomeRetire   = "home_retire"
-	TypeHomeList     = "home_list"
+	TypeDiskList     = "disk_list"
 	TypeDiskRemove   = "disk_remove"
 	TypeSpawned      = "spawned"
 	TypeError        = "error"
@@ -496,7 +493,7 @@ const (
 	TypeHomeMade     = "home_made"
 	TypeHomeMeasured = "home_measured"
 	TypeHomeRetired  = "home_retired"
-	TypeHomes        = "homes"
+	TypeDisks        = "disks"
 	TypeDisk         = "disk"
 	TypeReport       = "report"
 	TypeReported     = "reported"
@@ -616,18 +613,15 @@ const (
 	// MaxHomeBytes is the most a kept home's bound may be, a number every
 	// client's JSON carries exactly.
 	MaxHomeBytes = 1 << 50
-	// MaxAthanorBytes is the most a session's athanor ceiling may be, a
-	// number every client's JSON carries exactly.
-	MaxAthanorBytes = 1 << 50
 	// MaxHosts is the most hosts a spawn may name.
 	MaxHosts = 32
 	// MaxPtySize is the most rows, and the most columns, a pseudo-terminal
 	// may have.
 	MaxPtySize = 1000
-	// MaxHomeListIDs is the most homes one `homes` reply carries: a page of
-	// the longest ids, each with the longest athanor, fits one frame's
-	// payload (frame.MaxPayload).
-	MaxHomeListIDs = 128
+	// MaxDiskList is the most entries one `disks` reply carries: a page of
+	// disks of one home of the longest id each, or of none, each with the longest
+	// athanor, fits one frame's payload (frame.MaxPayload).
+	MaxDiskList = 128
 	// MaxPackPartBytes is the most one packs_put part carries, before its
 	// base64: a part's line stays within MaxLineBytes.
 	MaxPackPartBytes = 512 << 10
@@ -853,13 +847,9 @@ type Request struct {
 	Kind    string `json:"kind,omitempty"`
 	Athanor string `json:"athanor,omitempty"`
 	Subject string `json:"subject,omitempty"`
-	// AthanorMax is the ceiling of its athanor's sessions, a session's
-	// place's and a home's reset's or retirement's, each of which may make
-	// its person's VM.
-	AthanorMax *uint64 `json:"athanor_max_bytes,omitempty"`
-	SpawnID    string  `json:"spawn_id,omitempty"`
-	Sig        string  `json:"sig,omitempty"`
-	GraceMs    *int64  `json:"grace_ms,omitempty"`
+	SpawnID string `json:"spawn_id,omitempty"`
+	Sig     string `json:"sig,omitempty"`
+	GraceMs *int64 `json:"grace_ms,omitempty"`
 	// HomeMode is HomeScratch, HomeKept or empty (HomeScratch);
 	// HomeMaxBytes is set only on a HomeKept spawn.
 	HomeMode     string  `json:"home_mode,omitempty"`
@@ -873,7 +863,7 @@ type Request struct {
 	// Home is the id of the kept home a HomeKept spawn or a home request
 	// names (home.ValidID).
 	Home string `json:"home,omitempty"`
-	// After is what a home_list's or a report's page follows.
+	// After is what a disk_list's or a report's page follows.
 	After *Cursor `json:"after,omitempty"`
 	// Pty is the size of a spawn's pseudo-terminal; nil, it has none.
 	Pty *PtySize `json:"pty,omitempty"`
@@ -891,7 +881,7 @@ type Request struct {
 	Data     *string `json:"data,omitempty"`
 	// Packs names the generation a spawn's space binds.
 	Packs *SpawnPacks `json:"packs,omitempty"`
-	// HomeID is whose key a home_key asks for, and whose a home_list and a
+	// HomeID is whose key a home_key asks for, and whose a disk_list and a
 	// report are, by the home's own id. Service is the id of the role that a
 	// home_key is for, where it has one.
 	HomeID  string `json:"home_id,omitempty"`
@@ -919,40 +909,46 @@ type Request struct {
 	present map[string]bool
 }
 
-// Cursor is a request's `after`, remembering which JSON it was: a string,
-// the kept home id a home_list's page follows, or a whole number within
-// 0..MaxRev, the rev a report's page follows. Any other value decodes, so
-// that its request is refused under its id.
+// Cursor is a request's `after`, remembering which JSON it was: an object, the
+// entry a disk_list's page follows, or a whole number within 0..MaxRev, the rev
+// a report's page follows. Any other value decodes, so that its request is
+// refused under its id.
 type Cursor struct {
 	form cursorForm
-	id   string
+	disk DiskEntry
 	rev  uint64
+}
+
+// DiskEntry is one entry of a list of disks: a home on the disk of its athanor, or
+// a disk with no home, whose Home is empty.
+type DiskEntry struct {
+	Athanor string `json:"athanor"`
+	Home    string `json:"home,omitempty"`
 }
 
 type cursorForm uint8
 
 const (
 	cursorOther cursorForm = iota
-	cursorID
+	cursorDisk
 	cursorRev
 )
 
 // revPattern is a JSON whole number: no sign, fraction or exponent.
 var revPattern = regexp.MustCompile(`^(?:0|[1-9][0-9]*)$`)
 
-// AfterID is the cursor of a home_list after the kept home id.
-func AfterID(id string) *Cursor { return &Cursor{form: cursorID, id: id} }
+// AfterDisk is the cursor of a disk_list after the entry e.
+func AfterDisk(e DiskEntry) *Cursor { return &Cursor{form: cursorDisk, disk: e} }
 
 // AfterRev is the cursor of a report after rev.
 func AfterRev(rev uint64) *Cursor { return &Cursor{form: cursorRev, rev: rev} }
 
-// MarshalJSON writes a cursor as the JSON it was: a string cursor as its
-// id, a whole-number one as its rev, and any other as null, which every
-// request refuses.
+// MarshalJSON writes a cursor as the JSON it was: an entry, a rev, and any other
+// as null, which every request refuses.
 func (c Cursor) MarshalJSON() ([]byte, error) {
 	switch c.form {
-	case cursorID:
-		return json.Marshal(c.id)
+	case cursorDisk:
+		return json.Marshal(c.disk)
 	case cursorRev:
 		return []byte(strconv.FormatUint(c.rev, 10)), nil
 	default:
@@ -960,13 +956,12 @@ func (c Cursor) MarshalJSON() ([]byte, error) {
 	}
 }
 
-// ID is the kept home id a string cursor names; "" for none and for any
-// other cursor.
-func (c *Cursor) ID() string {
-	if c == nil || c.form != cursorID {
-		return ""
+// Disk is the entry a cursor names, and whether it is one.
+func (c *Cursor) Disk() (DiskEntry, bool) {
+	if c == nil || c.form != cursorDisk {
+		return DiskEntry{}, false
 	}
-	return c.id
+	return c.disk, true
 }
 
 // Rev is the rev a whole-number cursor names, and whether it is one.
@@ -977,17 +972,19 @@ func (c *Cursor) Rev() (uint64, bool) {
 	return c.rev, true
 }
 
-// UnmarshalJSON remembers a string, or a whole number within 0..MaxRev, and
-// any other value as neither.
+// UnmarshalJSON remembers an entry of a list of disks, or a whole number within
+// 0..MaxRev, and any other value as neither.
 func (c *Cursor) UnmarshalJSON(data []byte) error {
 	*c = Cursor{}
 	switch {
-	case len(data) > 0 && data[0] == '"':
-		var id string
-		if err := json.Unmarshal(data, &id); err != nil {
+	case len(data) > 0 && data[0] == '{':
+		var members map[string]any
+		if err := json.Unmarshal(data, &members); err != nil {
 			return err
 		}
-		*c = Cursor{form: cursorID, id: id}
+		if e, ok := readDiskEntry(members); ok {
+			*c = Cursor{form: cursorDisk, disk: e}
+		}
 	case revPattern.Match(data):
 		if rev, err := strconv.ParseUint(string(data), 10, 64); err == nil && rev <= MaxRev {
 			*c = Cursor{form: cursorRev, rev: rev}
@@ -1098,21 +1095,13 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 			return nil, refuse("place must match " + idPattern.String())
 		}
 	case TypePlace:
-		if !req.only("id", "kind", "athanor", "subject", "athanor_max_bytes") {
-			return nil, refuse("place carries only id, kind, athanor, subject and athanor_max_bytes")
+		if !req.only("id", "kind", "athanor", "subject") {
+			return nil, refuse("place carries only id, kind, athanor and subject")
 		}
 		if !idPattern.MatchString(req.ID) {
 			return nil, refuse("id must match " + idPattern.String())
 		}
 		if err := validateWhose(&req); err != nil {
-			return nil, refuse(err.Error())
-		}
-		if m := req.AthanorMax; m != nil {
-			if req.Kind != KindProgram && req.Kind != KindTerminal || !req.present["athanor"] {
-				return nil, refuse("athanor_max_bytes is a session's place's, of its athanor")
-			}
-		}
-		if err := validateAthanorMax(&req); err != nil {
 			return nil, refuse(err.Error())
 		}
 	case TypeAssign:
@@ -1155,12 +1144,8 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 		if !poolPattern.MatchString(req.Pool) {
 			return nil, refuse("pool must match " + poolPattern.String())
 		}
-	case TypeHomeMake, TypeHomeMeasure, TypeHomeReset, TypeHomeRetire:
-		if req.Type == TypeHomeReset || req.Type == TypeHomeRetire {
-			if !req.only("id", "home", "athanor", "athanor_max_bytes") {
-				return nil, refuse(req.Type + " carries only id, home, athanor and athanor_max_bytes")
-			}
-		} else if !req.only("id", "home", "athanor") {
+	case TypeHomeMake, TypeHomeMeasure, TypeHomeRetire:
+		if !req.only("id", "home", "athanor") {
 			return nil, refuse(req.Type + " carries only id, home and athanor")
 		}
 		if !idPattern.MatchString(req.ID) {
@@ -1172,18 +1157,15 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 		if !athanorPattern.MatchString(req.Athanor) {
 			return nil, refuse("athanor must match " + athanorPattern.String())
 		}
-		if err := validateAthanorMax(&req); err != nil {
-			return nil, refuse(err.Error())
-		}
-	case TypeHomeList:
+	case TypeDiskList:
 		if !req.only("id", "after", "home_id") {
-			return nil, refuse("home_list carries only id, after and home_id")
+			return nil, refuse("disk_list carries only id, after and home_id")
 		}
 		if !idPattern.MatchString(req.ID) {
 			return nil, refuse("id must match " + idPattern.String())
 		}
-		if req.present["after"] && !home.ValidID(req.After.ID()) {
-			return nil, refuse("after must be a kept home's id")
+		if _, is := req.After.Disk(); req.present["after"] && !is {
+			return nil, refuse("after must name an athanor, and a kept home on its disk if any")
 		}
 		if err := validateHomeID(&req); err != nil {
 			return nil, refuse(err.Error())
@@ -1350,14 +1332,6 @@ func validateWhose(req *Request) error {
 func validateHomeID(req *Request) error {
 	if req.present["home_id"] && !locusstream.HomeID(req.HomeID) {
 		return errors.New("home_id must be a home's id")
-	}
-	return nil
-}
-
-// validateAthanorMax checks the ceiling a request names, where it names one.
-func validateAthanorMax(req *Request) error {
-	if m := req.AthanorMax; m != nil && (*m == 0 || *m > MaxAthanorBytes) {
-		return fmt.Errorf("athanor_max_bytes must be within 1..%d", uint64(MaxAthanorBytes))
 	}
 	return nil
 }
@@ -1765,7 +1739,7 @@ func NewPoolReply(id, pool string, size, free, quarantined int) PoolReply {
 	return PoolReply{V: Version, Type: TypePool, ID: id, Pool: pool, Size: size, Free: free, Quarantined: quarantined}
 }
 
-// HomeMade answers a `home_make` or a `home_reset` with the made home's uid.
+// HomeMade answers a `home_make` with the made home's uid.
 type HomeMade struct {
 	V    int    `json:"v"`
 	Type string `json:"type"`
@@ -1791,8 +1765,7 @@ func NewHomeMeasured(id string, bytes uint64) HomeMeasured {
 	return HomeMeasured{V: Version, Type: TypeHomeMeasured, ID: id, Bytes: bytes}
 }
 
-// HomeRetired acknowledges a `home_retire`, or a `home_reset` of a home not
-// made.
+// HomeRetired acknowledges a `home_retire`.
 type HomeRetired struct {
 	V    int    `json:"v"`
 	Type string `json:"type"`
@@ -1804,29 +1777,65 @@ func NewHomeRetired(id string) HomeRetired {
 	return HomeRetired{V: Version, Type: TypeHomeRetired, ID: id}
 }
 
-// Homes answers a `home_list` with one page of kept homes, and Next, the
-// last one's id, when more follow.
-type Homes struct {
-	V     int        `json:"v"`
-	Type  string     `json:"type"`
-	ID    string     `json:"id"`
-	Homes []KeptHome `json:"homes"`
-	Next  string     `json:"next,omitempty"`
+// Disks answers a `disk_list` with one page of disks, and whether more follow.
+type Disks struct {
+	V     int    `json:"v"`
+	Type  string `json:"type"`
+	ID    string `json:"id"`
+	Disks []Disk `json:"disks"`
+	More  bool   `json:"more,omitempty"`
 }
 
-// KeptHome is a kept home of a `homes` page: its id and the athanor whose
-// disk holds it.
-type KeptHome struct {
-	Home    string `json:"home"`
-	Athanor string `json:"athanor"`
+// Disk is an athanor's disk of a `disks` page, and the ids of the homes on it that
+// the page has.
+type Disk struct {
+	Athanor string   `json:"athanor"`
+	Homes   []string `json:"homes"`
 }
 
-// NewHomes builds a `homes` reply; no homes are an empty list.
-func NewHomes(id string, homes []KeptHome, next string) Homes {
-	if homes == nil {
-		homes = []KeptHome{}
+// NewDisks builds a `disks` reply of entries, which are in their order.
+func NewDisks(id string, entries []DiskEntry, more bool) Disks {
+	disks := []Disk{}
+	for _, e := range entries {
+		if n := len(disks); n == 0 || disks[n-1].Athanor != e.Athanor {
+			disks = append(disks, Disk{Athanor: e.Athanor, Homes: []string{}})
+		}
+		if last := &disks[len(disks)-1]; e.Home != "" {
+			last.Homes = append(last.Homes, e.Home)
+		}
 	}
-	return Homes{V: Version, Type: TypeHomes, ID: id, Homes: homes, Next: next}
+	return Disks{V: Version, Type: TypeDisks, ID: id, Disks: disks, More: more}
+}
+
+// Last is the cursor of the page after d, which has an entry.
+func (d Disks) Last() *Cursor {
+	last := d.Disks[len(d.Disks)-1]
+	e := DiskEntry{Athanor: last.Athanor}
+	if n := len(last.Homes); n > 0 {
+		e.Home = last.Homes[n-1]
+	}
+	return AfterDisk(e)
+}
+
+// Compare orders the entries of a list of disks: by their athanor, and a disk's by
+// its homes.
+func (e DiskEntry) Compare(other DiskEntry) int {
+	return cmp.Or(strings.Compare(e.Athanor, other.Athanor), strings.Compare(e.Home, other.Home))
+}
+
+// readDiskEntry reads an entry from exactly its members.
+func readDiskEntry(members map[string]any) (DiskEntry, bool) {
+	athanor, isAthanor := members["athanor"].(string)
+	id, isHome := members["home"].(string)
+	_, hasHome := members["home"]
+	n := 1
+	if hasHome {
+		n = 2
+	}
+	if len(members) != n || !isAthanor || !athanorPattern.MatchString(athanor) || hasHome && (!isHome || !home.ValidID(id)) {
+		return DiskEntry{}, false
+	}
+	return DiskEntry{Athanor: athanor, Home: id}, true
 }
 
 // Reported answers a `report` with the asking role's page of counters.

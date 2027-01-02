@@ -422,11 +422,11 @@ func TestAKeptHomeTakesTheLowestFreeUID(t *testing.T) {
 	if made := k.homeRequest(t, protocol.TypeHomeMake, "back", k.keptPath("vlt_back"), testKeptFirst+2); made["type"] != protocol.TypeHomeMade {
 		t.Fatalf("home_make on the disk of a retired home: %v", made)
 	}
-	list := k.homeRequest(t, protocol.TypeHomeList, "l", "", 0)
-	if homes, _ := json.Marshal(list["homes"]); list["type"] != protocol.TypeHomes || list["next"] != nil ||
-		string(homes) != `[{"athanor":"ath_vlt_n39103","home":"vlt_back"},{"athanor":"ath_vlt_n39102","home":"vlt_n39102"},`+
-			`{"athanor":"ath_vlt_n39104","home":"vlt_n39104"},{"athanor":"ath_vlt_n39103","home":"vlt_second"}]` {
-		t.Fatalf("home_list: %v", list)
+	list := k.homeRequest(t, protocol.TypeDiskList, "l", "", 0)
+	if disks, _ := json.Marshal(list["disks"]); list["type"] != protocol.TypeDisks || list["more"] != nil ||
+		string(disks) != `[{"athanor":"ath_vlt_n39102","homes":["vlt_n39102"]},{"athanor":"ath_vlt_n39103","homes":["vlt_back","vlt_second"]},`+
+			`{"athanor":"ath_vlt_n39104","homes":["vlt_n39104"]}]` {
+		t.Fatalf("disk_list: %v", list)
 	}
 	if info, err := os.Lstat(old); err != nil || info.Sys().(*syscall.Stat_t).Uid != testKeptFirst {
 		t.Fatalf("the folder of the layout before the disks: %v %v", info, err)
@@ -466,7 +466,7 @@ func TestAHomeNeverMadeLeavesNoLock(t *testing.T) {
 	kept := &home.Kept{Root: t.TempDir(), First: 15, Last: 16}
 	s, c, replies := channelServer(t, kept)
 	for i := 0; i < 100; i++ {
-		for _, typ := range []string{protocol.TypeHomeRetire, protocol.TypeHomeMeasure, protocol.TypeHomeReset} {
+		for _, typ := range []string{protocol.TypeHomeRetire, protocol.TypeHomeMeasure} {
 			s.handle(c, &protocol.Request{V: protocol.Version, Type: typ, ID: "h", Home: "vlt_" + strconv.Itoa(i), Athanor: "ath_1"})
 			if _, _, err := replies.Next(); err != nil {
 				t.Fatal(err)
@@ -501,46 +501,42 @@ func TestAHomeNeverMadeLeavesNoLock(t *testing.T) {
 	}
 }
 
-// A reset ends the home's sessions and leaves the home empty under its
-// disk's uid; a reset of a home not made leaves it absent.
-func TestAKeptHomeResetEmptiesItUnderItsUID(t *testing.T) {
+// A retirement ends the home's sessions and removes the home; one of a home not
+// made is answered alike and makes nothing.
+func TestAKeptHomesRetirementEndsItsSessionsAndRemovesIt(t *testing.T) {
 	k := keptKeeper(t)
 	uid := testKeptFirst
-	path := k.keptPath("vlt_home-reset")
+	path := k.keptPath("vlt_home-retired")
 	if made := k.homeRequest(t, protocol.TypeHomeMake, "m1", path, uid); made["type"] != protocol.TypeHomeMade {
 		t.Fatalf("home_make: %v", made)
 	}
 	spawned, rc := k.spawnKept(t, "k1", `echo kept > "$HOME/notes"; echo ready; sleep 600`, path, uid)
 	rc.readUntil(t, func() bool { return strings.Contains(string(rc.got[frame.StreamStdout]), "ready\n") })
-	// The reset's answer and its spawn's end, killed by it, come in either
+	// The retirement's answer and its spawn's end, killed by it, come in either
 	// order.
-	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "x1", Home: filepath.Base(path), Athanor: k.athanorOf(filepath.Base(path))})
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeRetire, ID: "x1", Home: filepath.Base(path), Athanor: k.athanorOf(filepath.Base(path))})
 	got := map[string]map[string]any{}
 	for len(got) < 3 {
 		m := k.reply(t)
 		got[m["type"].(string)] = m
 	}
-	if reset := got[protocol.TypeHomeMade]; reset["id"] != "x1" || reset["uid"] != float64(uid) ||
+	if retired := got[protocol.TypeHomeRetired]; retired["id"] != "x1" ||
 		got[protocol.TypeExited]["spawn_id"] != spawned || got[protocol.TypeReleased]["spawn_id"] != spawned {
-		t.Fatalf("home_reset beside its spawn's end: %v", got)
+		t.Fatalf("home_retire beside its spawn's end: %v", got)
 	}
 	if c, err := procfs.ScanUID("/proc", uid, 0); err != nil || c.Total() != 0 {
-		t.Fatalf("processes of kept uid %d after its reset: %+v %v", uid, c, err)
+		t.Fatalf("processes of kept uid %d after its home's retirement: %+v %v", uid, c, err)
 	}
-	// Empty: nothing but the tmp folder every make makes (home.Make).
-	if entries, err := os.ReadDir(path); err != nil || len(entries) != 1 || entries[0].Name() != "tmp" || home.CheckKeptHome(path, uid) != nil {
-		t.Fatalf("the home after its reset: %v %v", entries, err)
+	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the home after its retirement: %v", err)
 	}
 
 	absent := k.keptPath("vlt_home-never")
-	if reset := k.homeRequest(t, protocol.TypeHomeReset, "x2", absent, 0); reset["type"] != protocol.TypeHomeRetired {
-		t.Fatalf("home_reset of a home not made: %v", reset)
+	if retired := k.homeRequest(t, protocol.TypeHomeRetire, "x2", absent, 0); retired["type"] != protocol.TypeHomeRetired {
+		t.Fatalf("home_retire of a home not made: %v", retired)
 	}
 	if _, err := os.Lstat(absent); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("a reset made a home not made: %v", err)
-	}
-	if retired := k.homeRequest(t, protocol.TypeHomeRetire, "r1", path, uid); retired["type"] != protocol.TypeHomeRetired {
-		t.Fatalf("home_retire: %v", retired)
+		t.Fatalf("a retirement made a home not made: %v", err)
 	}
 }
 
@@ -591,7 +587,7 @@ func TestAResizeReachesAPtySpawnsTerminal(t *testing.T) {
 	spawnID := spawned["spawn_id"].(string)
 	rc := k.accept(t)
 	rc.readUntil(t, func() bool { return strings.Contains(string(rc.got[frame.StreamStdout]), "24 80") })
-	resize, rerr := protocol.ParseRequest([]byte(`{"v":21,"type":"resize","spawn_id":"` + spawnID + `","rows":50,"cols":132}`))
+	resize, rerr := protocol.ParseRequest([]byte(`{"v":22,"type":"resize","spawn_id":"` + spawnID + `","rows":50,"cols":132}`))
 	if rerr != nil {
 		t.Fatal(rerr.Detail)
 	}
@@ -956,7 +952,7 @@ func TestADiskAtItsMostHomesRefusesAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"v":21,"type":"error","id":"m","code":"capacity"}`; string(line) != want {
+	if want := `{"v":22,"type":"error","id":"m","code":"capacity"}`; string(line) != want {
 		t.Fatalf("a make past the disk's most homes answered %s", line)
 	}
 	s.mu.Lock()
@@ -967,22 +963,24 @@ func TestADiskAtItsMostHomesRefusesAnother(t *testing.T) {
 	}
 }
 
-// A home_list pages every home the disks' records hold in byte order,
-// each named with the athanor whose disk holds it; a folder under the root
-// no record holds is no home and is not listed. None needs root.
-func TestHomeListPagesTheHomesInOrder(t *testing.T) {
+// A disk_list pages every disk that has a record, in byte order of their athanors,
+// each with its homes in order: a disk that holds none is listed too, and one whose
+// homes end a page goes on in the next. A folder under the root no record holds is
+// not listed. None needs root.
+func TestDiskListPagesTheDisksInOrder(t *testing.T) {
 	me := os.Getuid()
-	kept := &home.Kept{Root: t.TempDir(), First: me, Last: me + 1}
+	kept := &home.Kept{Root: t.TempDir(), First: me, Last: me + 2}
 	if err := os.Mkdir(filepath.Join(kept.Root, home.DisksDir), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	s, c, replies := channelServer(t, kept)
-	var want []protocol.KeptHome
-	disks := [2]home.Disk{{Athanor: "ath_a", Form: home.FormDirectory, UID: me}, {Athanor: "ath_b", Form: home.FormDirectory, UID: me + 1}}
-	for i := 0; i < protocol.MaxHomeListIDs+3; i++ {
-		id := fmt.Sprintf("vlt_%04d", i)
-		want = append(want, protocol.KeptHome{Home: id, Athanor: disks[i%2].Athanor})
-		disks[i%2] = disks[i%2].With(id)
+	disks := []home.Disk{{Athanor: "ath_a", Form: home.FormDirectory, UID: me}, {Athanor: "ath_b", Form: home.FormDirectory, UID: me + 1}, {Athanor: "ath_c", Form: home.FormDirectory, UID: me + 2}}
+	for i := 0; i < protocol.MaxDiskList+1; i++ {
+		of := 0
+		if i > 1 {
+			of = 2
+		}
+		disks[of] = disks[of].With(fmt.Sprintf("vlt_%04d", i))
 	}
 	for _, d := range disks {
 		if err := s.putDisk(d); err != nil {
@@ -992,29 +990,48 @@ func TestHomeListPagesTheHomesInOrder(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(kept.Root, "vlt_old"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	list := func(after string) protocol.Homes {
+	list := func(after *protocol.Cursor) protocol.Disks {
 		t.Helper()
-		s.handle(c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeList, ID: "l", After: protocol.AfterID(after)})
+		s.handle(c, &protocol.Request{V: protocol.Version, Type: protocol.TypeDiskList, ID: "l", After: after})
 		line, _, err := replies.Next()
 		if err != nil {
 			t.Fatal(err)
 		}
-		var page protocol.Homes
-		if err := json.Unmarshal(line, &page); err != nil || page.Type != protocol.TypeHomes {
-			t.Fatalf("home_list answered %s: %v", line, err)
+		reply, err := protocol.ParseReply(line)
+		page, is := reply.(protocol.Disks)
+		if err != nil || !is {
+			t.Fatalf("disk_list answered %s: %v", line, err)
 		}
 		return page
 	}
-	first := list("")
-	if !reflect.DeepEqual(first.Homes, want[:protocol.MaxHomeListIDs]) || first.Next != want[protocol.MaxHomeListIDs-1].Home {
-		t.Fatalf("the first page: %d homes, next %q", len(first.Homes), first.Next)
+	of := func(i int, homes []string) protocol.Disk {
+		return protocol.Disk{Athanor: disks[i].Athanor, Homes: homes}
 	}
-	second := list(first.Next)
-	if !reflect.DeepEqual(second.Homes, want[protocol.MaxHomeListIDs:]) || second.Next != "" {
-		t.Fatalf("the second page: %v, next %q", second.Homes, second.Next)
+	// Two homes, the disk that holds none, and as many of the last disk's as the
+	// page has left.
+	split := protocol.MaxDiskList - 3
+	first := list(nil)
+	if want := []protocol.Disk{of(0, disks[0].Homes), of(1, []string{}), of(2, disks[2].Homes[:split])}; !first.More || !reflect.DeepEqual(first.Disks, want) {
+		t.Fatalf("the first page: %+v", first)
 	}
-	if last := list(want[len(want)-1].Home); len(last.Homes) != 0 || last.Next != "" {
+	second := list(first.Last())
+	if want := []protocol.Disk{of(2, disks[2].Homes[split:])}; second.More || !reflect.DeepEqual(second.Disks, want) {
+		t.Fatalf("the second page: %+v", second)
+	}
+	if last := list(second.Last()); len(last.Disks) != 0 || last.More {
 		t.Fatalf("the page after the last home: %+v", last)
+	}
+	// After a disk with none, what follows is the next disk, or a home made on it
+	// since.
+	after := protocol.AfterDisk(protocol.DiskEntry{Athanor: "ath_b"})
+	if next := list(after); next.Disks[0].Athanor != "ath_c" {
+		t.Fatalf("after a disk with no home: %+v", next.Disks[0])
+	}
+	if err := s.putDisk(disks[1].With("vlt_new")); err != nil {
+		t.Fatal(err)
+	}
+	if next := list(after); !reflect.DeepEqual(next.Disks[0], of(1, []string{"vlt_new"})) {
+		t.Fatalf("after a disk that has one since: %+v", next.Disks[0])
 	}
 }
 
@@ -1061,7 +1078,7 @@ func TestAnImageDiskIsRecordedAndMadeWithNoFolder(t *testing.T) {
 		return string(line)
 	}
 	s.handle(c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMake, ID: "m1", Home: "vlt_a", Athanor: "ath_1"})
-	if got, want := next(), fmt.Sprintf(`{"v":21,"type":"home_made","id":"m1","uid":%d}`, free); got != want {
+	if got, want := next(), fmt.Sprintf(`{"v":22,"type":"home_made","id":"m1","uid":%d}`, free); got != want {
 		t.Fatalf("the first make answered %s, want %s", got, want)
 	}
 	if d := recorded(); d.Form != home.FormImage || !d.Holds("vlt_a") {
@@ -1088,9 +1105,9 @@ func TestAnImageDiskIsRecordedAndMadeWithNoFolder(t *testing.T) {
 	if err != nil || !os.SameFile(img, again) || !again.ModTime().Equal(img.ModTime()) {
 		t.Fatalf("the second home made the image again: %v", err)
 	}
-	for _, typ := range []string{protocol.TypeHomeMeasure, protocol.TypeHomeReset, protocol.TypeHomeRetire} {
+	for _, typ := range []string{protocol.TypeHomeMeasure, protocol.TypeHomeRetire} {
 		s.handle(c, &protocol.Request{V: protocol.Version, Type: typ, ID: "r", Home: "vlt_a", Athanor: "ath_1"})
-		if got := next(); got != `{"v":21,"type":"error","id":"r","code":"unavailable"}` {
+		if got := next(); got != `{"v":22,"type":"error","id":"r","code":"unavailable"}` {
 			t.Errorf("a %s of an image's home with no VM answered %s", typ, got)
 		}
 	}
@@ -1151,7 +1168,7 @@ func TestAnImagesMakerIsTheKeepersOwnChild(t *testing.T) {
 	if !ours {
 		t.Fatalf("the image's maker %d is no child the keeper's reaper hands its end to", pid)
 	}
-	if want := fmt.Sprintf(`{"v":21,"type":"home_made","id":"m1","uid":%d}`, me); string(line) != want {
+	if want := fmt.Sprintf(`{"v":22,"type":"home_made","id":"m1","uid":%d}`, me); string(line) != want {
 		t.Fatalf("the make answered %s, want %s", line, want)
 	}
 	if _, err := os.Lstat(kept.ImagePath("ath_1")); err != nil {

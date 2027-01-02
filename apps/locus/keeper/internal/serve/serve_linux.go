@@ -1523,10 +1523,10 @@ func (s *server) handle(c *client, req *protocol.Request) {
 		s.handlePool(c, req)
 	case protocol.TypeMeasure:
 		s.handleMeasure(c, req)
-	case protocol.TypeHomeMake, protocol.TypeHomeMeasure, protocol.TypeHomeReset, protocol.TypeHomeRetire:
+	case protocol.TypeHomeMake, protocol.TypeHomeMeasure, protocol.TypeHomeRetire:
 		s.handleHome(c, req)
-	case protocol.TypeHomeList:
-		s.handleHomeList(c, req)
+	case protocol.TypeDiskList:
+		s.handleDiskList(c, req)
 	case protocol.TypeDiskRemove:
 		s.handleDiskRemove(c, req)
 	case protocol.TypeReport:

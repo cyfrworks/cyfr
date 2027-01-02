@@ -813,7 +813,7 @@ func TestAVMSleepsForAnothersRoomAndWakesInItsTurn(t *testing.T) {
 	if err := k.s.putDisk(d); err != nil {
 		t.Fatal(err)
 	}
-	go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r", Home: "vlt_ath_a2", Athanor: "ath_a"})
+	go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeRetire, ID: "r", Home: "vlt_ath_a2", Athanor: "ath_a"})
 	vmEventually(t, "the wake's wait", func() bool {
 		k.s.mu.Lock()
 		defer k.s.mu.Unlock()
@@ -823,7 +823,7 @@ func TestAVMSleepsForAnothersRoomAndWakesInItsTurn(t *testing.T) {
 	k.s.read()()
 	k.s.admitTick()
 	if m := k.expect(t, "error"); m["id"] != "r" || m["code"] != protocol.CodeUnavailable {
-		t.Fatalf("the reset answered %v", m)
+		t.Fatalf("the retirement answered %v", m)
 	}
 	k.said(t, "sleeps on, and the work that came to it is refused")
 	if !k.asleep("ath_a") || len(k.guest.booted()) != 2 {

@@ -252,8 +252,8 @@ func TestARemovalWhoseVMOutlivesItsBoundIsFinishedAtItsRelease(t *testing.T) {
 	if m := k.next(t); m["type"] != "error" || m["id"] != "p2" || m["code"] != protocol.CodeUnavailable {
 		t.Fatalf("a place of a person whose disk is being removed answered %v", m)
 	}
-	if m := k.homeOp(t, protocol.TypeHomeReset, "r1", "ath_a", "vlt_a1"); m["code"] != protocol.CodeUnavailable {
-		t.Fatalf("a folder's reset on a disk being removed answered %v", m)
+	if m := k.homeOp(t, protocol.TypeHomeRetire, "r1", "ath_a", "vlt_a1"); m["code"] != protocol.CodeUnavailable {
+		t.Fatalf("a folder's retirement on a disk being removed answered %v", m)
 	}
 	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMake, ID: "m1", Home: "vlt_a9", Athanor: "ath_a"})
 	if m := k.next(t); m["type"] != "error" || m["code"] != protocol.CodeUnavailable || k.recorded("ath_a", "vlt_a9") {
@@ -385,7 +385,7 @@ func TestARemovalKilledPartWayIsFinishedAtTheNextStart(t *testing.T) {
 // At every step of a removal, one of them inside its wait for the person's
 // VM's release, another person's session starts, their VM booting for it,
 // and the one who started at the step before has their session ended and
-// their folder reset: the steps hold no lock of theirs, and every other
+// their folder retired: the steps hold no lock of theirs, and every other
 // person is as they were from their start on: their VM and its route,
 // their charge in bytes, their record's bytes and their image. The
 // person's record stands through every step: it goes last.
@@ -393,8 +393,8 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1")
 	givePacks(t, k.kept, "ath_a")
-	if m := k.homeOp(t, protocol.TypeHomeReset, "r1", "ath_a", "vlt_a1"); m["type"] != protocol.TypeHomeMade {
-		t.Fatalf("the folder's reset that boots the person's VM answered %v", m)
+	if m := k.homeOp(t, protocol.TypeHomeRetire, "r1", "ath_a", "vlt_a1"); m["type"] != protocol.TypeHomeRetired {
+		t.Fatalf("the folder's retirement that boots the person's VM answered %v", m)
 	}
 	vmA := k.guest.booted()[0]
 	mA := k.machineOfAthanor("ath_a")
@@ -494,8 +494,8 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 			if m := k.expect(t, protocol.TypeReleased); m["spawn_id"] != last.id {
 				t.Errorf("at the step %s, %s's session's end answered %v", step, last.athanor, m)
 			}
-			if m := k.homeOp(t, protocol.TypeHomeReset, "r-"+step, last.athanor, last.folder); m["type"] != protocol.TypeHomeMade {
-				t.Errorf("at the step %s, %s's folder's reset answered %v", step, last.athanor, m)
+			if m := k.homeOp(t, protocol.TypeHomeRetire, "r-"+step, last.athanor, last.folder); m["type"] != protocol.TypeHomeRetired {
+				t.Errorf("at the step %s, %s's folder's retirement answered %v", step, last.athanor, m)
 			}
 			last.charge = last.charge + othersCharged() - before
 		}

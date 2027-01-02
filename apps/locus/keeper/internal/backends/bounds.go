@@ -40,8 +40,7 @@ const (
 	maxProgramHomes = 4 * lb.MaxSessions
 	// maxCrashKeys is how many session keys of one owner's have crashes counted
 	// against them at once. Past it the ones whose crashes have passed out of
-	// the window are forgotten, and with none of those all are: a key that had
-	// failed may then be tried again.
+	// the window are forgotten, and with none of those all are.
 	maxCrashKeys = 32
 )
 

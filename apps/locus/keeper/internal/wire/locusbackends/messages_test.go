@@ -33,8 +33,8 @@ type codecVectors struct {
 	Renew           codecCase      `json:"renew"`
 	Release         codecCase      `json:"release"`
 	Status          codecCase      `json:"status"`
-	Home            codecCase      `json:"home"`
-	Homes           codecCase      `json:"homes"`
+	RetireHome      codecCase      `json:"retire_home"`
+	Disks           codecCase      `json:"disks"`
 	RemoveDisk      codecCase      `json:"remove_disk"`
 	Open            codecCase      `json:"open"`
 	OpenTerminal    codecCase      `json:"open_terminal"`
@@ -123,8 +123,7 @@ func loadCodec(t *testing.T) codecVectors {
 }
 
 // messageWire is a read message as its body's members, an absent one left
-// out, as Prima's encode_control/1, encode_session/1 and encode_close/1
-// write it back: written, a read reproduces its body byte for byte.
+// out, as the home writes it: written, a read reproduces its body byte for byte.
 func messageWire(t *testing.T, m any) map[string]any {
 	t.Helper()
 	w := map[string]any{"version": Version}
@@ -149,7 +148,6 @@ func messageWire(t *testing.T, m any) map[string]any {
 	case *Hello:
 		w["g"], w["cyfr_boot"] = m.G, m.CyfrBoot
 	case *Reconcile:
-		w["keep"] = epochs(m.Keep)
 	case *Sync:
 		w["owner"], w["e"], w["lease_ms"], w["idle_ms"] = owner(m.Owner), m.E, m.LeaseMs, m.IdleMs
 		if m.Sealed != nil {
@@ -157,9 +155,6 @@ func messageWire(t *testing.T, m any) map[string]any {
 		}
 		if m.Environment != nil {
 			w["environment"] = json.RawMessage(m.Environment)
-		}
-		if m.AthanorMemoryBytes != 0 {
-			w["athanor_memory_bytes"] = m.AthanorMemoryBytes
 		}
 		programs := []any{}
 		for _, p := range m.Programs {
@@ -189,12 +184,9 @@ func messageWire(t *testing.T, m any) map[string]any {
 			owners = append(owners, owner(o))
 		}
 		w["owners"], w["nonce"] = owners, m.Nonce
-	case *Home:
-		w["op"], w["athanor"], w["home_id"] = m.Op, m.Athanor, m.HomeID
-		if m.AthanorMemoryBytes != 0 {
-			w["athanor_memory_bytes"] = m.AthanorMemoryBytes
-		}
-	case *Homes:
+	case *RetireHome:
+		w["athanor"], w["home_id"] = m.Athanor, m.HomeID
+	case *Disks:
 	case *RemoveDisk:
 		w["athanor"] = m.Athanor
 	case *Open:
@@ -258,7 +250,7 @@ func TestEveryControlBodyReadsToTheMessageItSays(t *testing.T) {
 	}{
 		{"hello", v.Hello.Body}, {"reconcile", v.Reconcile.Body}, {"sync", v.Sync.Body},
 		{"renew", v.Renew.Body}, {"release", v.Release.Body}, {"status", v.Status.Body},
-		{"home", v.Home.Body}, {"homes", v.Homes.Body}, {"remove_disk", v.RemoveDisk.Body},
+		{"retire_home", v.RetireHome.Body}, {"disks", v.Disks.Body}, {"remove_disk", v.RemoveDisk.Body},
 	} {
 		m, err := ReadControl([]byte(c.body))
 		if err != nil {
@@ -407,10 +399,10 @@ func TestTheHealthBodyIsTheVersionAloneAndAnyOtherIsRefused(t *testing.T) {
 	for body, want := range map[string]ReadError{
 		`{"version":1}`:           {Kind: "version"},
 		`{}`:                      {Kind: "version"},
-		`{"version":14.0}`:        {Kind: "version"},
-		`{"version":14,"x":1}`:    {Kind: "unknown_field", Name: "x"},
+		`{"version":15.0}`:        {Kind: "version"},
+		`{"version":15,"x":1}`:    {Kind: "unknown_field", Name: "x"},
 		`[]`:                      {Kind: "not_json"},
-		`{"version":14,"version"`: {Kind: "not_json"},
+		`{"version":15,"version"`: {Kind: "not_json"},
 	} {
 		if err := ReadHealth([]byte(body)); err == nil || *err != want {
 			t.Errorf("%s: %v, not %v", body, err, &want)
@@ -453,7 +445,7 @@ func TestABodyAtAnotherVersionIsRefusedBeforeItsTypeIsRead(t *testing.T) {
 		{`{"version":1,"type":"nope"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
 		{`{"type":"hello"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
 		{`{"version":"9","type":"hello","g":3,"cyfr_boot":"b"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
-		{`{"version":14.0,"type":"hello","g":3,"cyfr_boot":"b"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
+		{`{"version":15.0,"type":"hello","g":3,"cyfr_boot":"b"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
 		{`{"version":1,"type":"open"}`, func(b []byte) *ReadError { _, e := ReadSession(b); return e }},
 		{`{"version":1,"type":"close"}`, func(b []byte) *ReadError { _, e := ReadClose(b); return e }},
 	} {
@@ -573,16 +565,13 @@ func TestEachRefusalNamesItsMemberByItsPathInPrimasOrder(t *testing.T) {
 			ReadError{Kind: "out_of_range", Name: "lease_ms"}},
 		{"a negative idle period", control, v.Sync.Body, func(m map[string]any) { m["idle_ms"] = -1 },
 			ReadError{Kind: "invalid_field", Name: "idle_ms"}},
-		{"a ceiling past 2^53 − 1", control, v.Sync.Body,
-			func(m map[string]any) { m["athanor_memory_bytes"] = json.Number("9007199254740992") },
-			ReadError{Kind: "invalid_field", Name: "athanor_memory_bytes"}},
 		{"a status owner without a server", control, v.Status.Body,
 			func(m map[string]any) { delete(member(m, "owners", 0), "server") },
 			ReadError{Kind: "missing_field", Name: "owners[0].server"}},
 		{"a renewed owner at epoch zero", control, v.Renew.Body,
 			func(m map[string]any) { member(m, "owners", 0)["e"] = 0 },
 			ReadError{Kind: "invalid_field", Name: "owners[0].e"}},
-		{"a home id that is a path", control, v.Home.Body, func(m map[string]any) { m["home_id"] = "../x" },
+		{"a home id that is a path", control, v.RetireHome.Body, func(m map[string]any) { m["home_id"] = "../x" },
 			ReadError{Kind: "invalid_field", Name: "home_id"}},
 		{"an open's packs that are no digest, named as a digest", session, v.OpenPacks.Body,
 			func(m map[string]any) { m["packs"] = "sha256:AB" },

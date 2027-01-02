@@ -67,7 +67,7 @@ type ReleasedAnswer struct {
 }
 
 // ProgramSummary is one program as a sync's answer reports it: Status is
-// "idle", "running" or "failed".
+// "idle" or "running".
 type ProgramSummary struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
@@ -139,22 +139,21 @@ type StatusAnswer struct {
 	Owners []OwnerReport `json:"owners"`
 }
 
-// HomeAnswer answers a home: State is "empty" or "absent".
-type HomeAnswer struct {
+// RetireHomeAnswer answers a retire_home: the kept home is there no more.
+type RetireHomeAnswer struct {
 	HomeID string `json:"home_id"`
-	State  string `json:"state"`
 }
 
-// HomesAnswer answers a homes: every kept home, its id and the athanor
-// whose disk holds it.
-type HomesAnswer struct {
-	Homes []KeptHome `json:"homes"`
+// DisksAnswer answers a disks: every disk of the home's people.
+type DisksAnswer struct {
+	Disks []Disk `json:"disks"`
 }
 
-// KeptHome is one kept home of a homes answer.
-type KeptHome struct {
-	Athanor string `json:"athanor"`
-	HomeID  string `json:"home_id"`
+// Disk is one athanor's disk and the ids of the kept homes on it, of which it may
+// have none: what its person's programs share stays on it.
+type Disk struct {
+	Athanor string   `json:"athanor"`
+	HomeIDs []string `json:"home_ids"`
 }
 
 // RemoveDiskAnswer answers a remove_disk: State is "removed" or
@@ -164,10 +163,7 @@ type RemoveDiskAnswer struct {
 	State   string `json:"state"`
 }
 
-var (
-	homeStates = []string{"empty", "absent"}
-	diskStates = []string{"removed", "removing"}
-)
+var diskStates = []string{"removed", "removing"}
 
 // WriteHello writes a hello's answer.
 func WriteHello(a HelloAnswer) ([]byte, error) {
@@ -318,25 +314,28 @@ func (c *checker) programReport(r ProgramReport, p string) map[string]any {
 	return m
 }
 
-// WriteHome writes a home's answer.
-func WriteHome(a HomeAnswer) ([]byte, error) {
+// WriteRetireHome writes a retire_home's answer.
+func WriteRetireHome(a RetireHomeAnswer) ([]byte, error) {
 	c := &checker{}
 	c.homeID(a.HomeID, "home_id")
-	c.wantOneOf(a.State, homeStates, "state")
-	return c.write(map[string]any{"home_id": a.HomeID, "state": a.State}, "answer", MaxControlBytes)
+	return c.write(map[string]any{"home_id": a.HomeID}, "answer", MaxControlBytes)
 }
 
-// WriteHomes writes a homes's answer.
-func WriteHomes(a HomesAnswer) ([]byte, error) {
+// WriteDisks writes a disks's answer.
+func WriteDisks(a DisksAnswer) ([]byte, error) {
 	c := &checker{}
-	homes := make([]any, 0, len(a.Homes))
-	for i, h := range a.Homes {
-		p := at("homes", i) + "."
-		c.wantText(h.Athanor, p+"athanor")
-		c.homeID(h.HomeID, p+"home_id")
-		homes = append(homes, map[string]any{"athanor": h.Athanor, "home_id": h.HomeID})
+	disks := make([]any, 0, len(a.Disks))
+	for i, d := range a.Disks {
+		p := at("disks", i) + "."
+		c.wantText(d.Athanor, p+"athanor")
+		ids := make([]any, 0, len(d.HomeIDs))
+		for j, id := range d.HomeIDs {
+			c.homeID(id, at(p+"home_ids", j))
+			ids = append(ids, id)
+		}
+		disks = append(disks, map[string]any{"athanor": d.Athanor, "home_ids": ids})
 	}
-	return c.write(map[string]any{"homes": homes}, "answer", MaxControlBytes)
+	return c.write(map[string]any{"disks": disks}, "answer", MaxControlBytes)
 }
 
 // WriteRemoveDisk writes a remove_disk's answer.
@@ -605,7 +604,7 @@ func WriteClosed() []byte {
 }
 
 // WriteRefusal writes the body a refusal is answered with,
-// {"version": 14, "error": code}, at its status (Status). code is one of
+// {"version": 15, "error": code}, at its status (Status). code is one of
 // the wire's codes; another is a fault of its caller, which Prima's
 // code/1 refuses too.
 func WriteRefusal(code string) []byte {
@@ -636,7 +635,7 @@ func WriteCapacity(held protocol.Held) ([]byte, error) {
 	return b, nil
 }
 
-// WriteHealth writes the health probe's answer, {"version": 14}: the
+// WriteHealth writes the health probe's answer, {"version": 15}: the
 // service's answer carries nothing else.
 func WriteHealth() []byte {
 	return mustWrite(map[string]any{"version": Version})

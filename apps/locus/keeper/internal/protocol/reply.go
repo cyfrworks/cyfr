@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -42,8 +41,8 @@ const (
 	kAthanor
 	kKind
 	kBool
-	kHomeID
-	kKeptHomes
+	kTrue
+	kDisks
 	kPacksState
 	kDiskState
 	kPool
@@ -85,7 +84,7 @@ var replyMembers = map[string][]replyMember{
 	TypeHomeMade:     {{name: "id", kind: kID}, {name: "uid", kind: kCount}},
 	TypeHomeMeasured: {{name: "id", kind: kID}, {name: "bytes", kind: kMeasuredBytes}},
 	TypeHomeRetired:  {{name: "id", kind: kID}},
-	TypeHomes:        {{name: "id", kind: kID}, {name: "homes", kind: kKeptHomes}, {name: "next", kind: kHomeID, optional: true}},
+	TypeDisks:        {{name: "id", kind: kID}, {name: "disks", kind: kDisks}, {name: "more", kind: kTrue, optional: true}},
 	TypePacks:        {{name: "id", kind: kID}, {name: "state", kind: kPacksState}},
 	TypeDisk:         {{name: "id", kind: kID}, {name: "state", kind: kDiskState}},
 	TypeReported:     {{name: "id", kind: kID}, {name: "report", kind: kReport}},
@@ -123,7 +122,7 @@ var errReply = errors.New("not a reply of this protocol")
 // ParseReply reads one line the keeper sent a client into the reply its
 // type names, as a value: Spawned, ErrorReply, Placed, Assigned, GiveWay,
 // HostRefused, Exited, Measured, Released, PoolReply, HomeMade, HomeMeasured,
-// HomeRetired, Homes, Reported, PacksReply, DiskReply, Identified, HomeKeyed,
+// HomeRetired, Disks, Reported, PacksReply, DiskReply, Identified, HomeKeyed,
 // Vouched, Certified or Attested. Every line Prima's reader
 // refuses is refused, and the error names neither the line nor a value of
 // it: a reading not made (a measure without its bytes, or of none) is an
@@ -196,8 +195,6 @@ func readValue(kind valueKind, v any) (any, bool) {
 		return text, isText && codePattern.MatchString(text)
 	case kSignal:
 		return text, isText && signalPattern.MatchString(text)
-	case kHomeID:
-		return text, isText && home.ValidID(text)
 	case kMemoryEnd:
 		return text, isText && slices.Contains(memoryEnds, text)
 	case kPacksState:
@@ -209,6 +206,8 @@ func readValue(kind valueKind, v any) (any, bool) {
 	case kBool:
 		b, ok := v.(bool)
 		return b, ok
+	case kTrue:
+		return true, v == true
 	case kInteger:
 		n, isNumber := v.(wirejson.Number)
 		if !isNumber || !n.Integer() {
@@ -229,22 +228,8 @@ func readValue(kind valueKind, v any) (any, bool) {
 		// A spawn that is held uses memory, so none is no reading.
 		n, ok := wirejson.Uint(v, maxMeasuredBytes)
 		return n, ok && n > 0
-	case kKeptHomes:
-		list, isList := v.([]any)
-		if !isList {
-			return nil, false
-		}
-		homes := make([]KeptHome, 0, len(list))
-		for _, item := range list {
-			o, isObject := item.(map[string]any)
-			id, isID := o["home"].(string)
-			athanor, isAthanor := o["athanor"].(string)
-			if !isObject || len(o) != 2 || !isID || !home.ValidID(id) || !isAthanor || !athanorPattern.MatchString(athanor) {
-				return nil, false
-			}
-			homes = append(homes, KeptHome{Home: id, Athanor: athanor})
-		}
-		return homes, true
+	case kDisks:
+		return readDisks(v)
 	case kReport:
 		r, err := locuspool.ReadReport(v)
 		return r, err == nil
@@ -273,6 +258,35 @@ func readAttested(v any) (*AttestedVM, bool) {
 		return nil, false
 	}
 	return &AttestedVM{Incarnation: incarnation, Checkpoint: checkpoint, ID: id, Signature: signature}, true
+}
+
+// readDisks reads a page's disks as the entries they are of, which ascend, each
+// disk given once.
+func readDisks(v any) ([]DiskEntry, bool) {
+	list, isList := v.([]any)
+	entries := []DiskEntry{}
+	for _, item := range list {
+		o, _ := item.(map[string]any)
+		ids, hasIDs := o["homes"].([]any)
+		if len(o) != 2 || !hasIDs {
+			return nil, false
+		}
+		of, ok := readDiskEntry(map[string]any{"athanor": o["athanor"]})
+		if n := len(entries); !ok || n > 0 && entries[n-1].Athanor >= of.Athanor {
+			return nil, false
+		}
+		if len(ids) == 0 {
+			entries = append(entries, of)
+		}
+		for i, id := range ids {
+			e, ok := readDiskEntry(map[string]any{"athanor": o["athanor"], "home": id})
+			if !ok || i > 0 && entries[len(entries)-1].Home >= e.Home {
+				return nil, false
+			}
+			entries = append(entries, e)
+		}
+	}
+	return entries, isList
 }
 
 // readHeld reads a `held` as Prima.LocusPool.read_held/1 does: exactly
@@ -419,9 +433,13 @@ func reply(typ string, read map[string]any) (any, error) {
 		return NewHomeMeasured(text("id"), bytes("bytes")), nil
 	case TypeHomeRetired:
 		return NewHomeRetired(text("id")), nil
-	case TypeHomes:
-		homes, _ := read["homes"].([]KeptHome)
-		return NewHomes(text("id"), homes, text("next")), nil
+	case TypeDisks:
+		entries, _ := read["disks"].([]DiskEntry)
+		more, _ := read["more"].(bool)
+		if more && len(entries) == 0 {
+			return nil, errReply
+		}
+		return NewDisks(text("id"), entries, more), nil
 	case TypePacks:
 		return NewPacksReply(text("id"), text("state")), nil
 	case TypeDisk:

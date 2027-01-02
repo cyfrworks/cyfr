@@ -109,9 +109,6 @@ func (t *table) openLocked(w *word, inv lb.Invoke, m *lb.Open, held *listener.He
 		return openStep{answer: refuse("unavailable")}
 	}
 	gk := gateKey{own.athanor, own.server, m.Program, m.HomeID, m.Key, m.Mode}
-	if c := own.crashes[gk]; c != nil && c.failed {
-		return openStep{answer: refuse("program_failed")}
-	}
 	if !lb.LifetimeOf(m.Lifetime, t.boot) {
 		return openStep{answer: refuse("lifetime_over")}
 	}
@@ -141,7 +138,7 @@ func (t *table) openLocked(w *word, inv lb.Invoke, m *lb.Open, held *listener.He
 		if h.isFull(p) {
 			return openStep{answer: refuse("home_over_cap")}
 		}
-		if h.change {
+		if h.retiring {
 			return openStep{answer: refuse("unavailable")}
 		}
 	}
@@ -330,13 +327,12 @@ func (t *table) gateChangedLocked(gk gateKey) {
 // backoffLocked is how long a key's next spawn waits, from its last crash,
 // by the crashes it has within the window.
 func (t *table) backoffLocked(own *owner, gk gateKey) time.Duration {
-	c := own.crashes[gk]
-	if c == nil || len(c.at) == 0 {
+	crashes, steps := own.crashes[gk], lb.RestartBackoffMs
+	if len(crashes) == 0 {
 		return 0
 	}
-	steps := lb.RestartBackoffMs
-	n := min(len(c.at), len(steps))
-	return c.at[len(c.at)-1].Add(ms(steps[n-1])).Sub(t.clock.Now())
+	n := min(len(crashes), len(steps))
+	return crashes[len(crashes)-1].Add(ms(steps[n-1])).Sub(t.clock.Now())
 }
 
 // preparing marks s's preparation begun and answers its place's request,
@@ -629,8 +625,8 @@ func releasedExit(why cause, exit protocol.Exited) bool {
 	return exit.Retired || why != causeNone && why != causeStdinTimeout
 }
 
-// crashLocked counts a crash against s's key within the window: the
-// MaxCrashes-th fails it until a sync at a new version.
+// crashLocked counts a crash against s's key within the window, for which its next
+// start waits (backoffLocked); none is refused for it.
 func (t *table) crashLocked(s *session, why string) {
 	own := s.owner
 	ps := own.progs[s.program.Name]
@@ -638,22 +634,15 @@ func (t *table) crashLocked(s *session, why string) {
 	ps.lastError = why
 	now := t.clock.Now()
 	window := now.Add(-ms(lb.CrashWindowMs))
-	c := own.crashes[s.gate]
-	if c == nil {
-		if len(own.crashes) >= maxCrashKeys {
-			maps.DeleteFunc(own.crashes, func(_ gateKey, c *crashRecord) bool { return !c.failed && !c.at[len(c.at)-1].After(window) })
-		}
+	crashes, known := own.crashes[s.gate]
+	if !known && len(own.crashes) >= maxCrashKeys {
+		maps.DeleteFunc(own.crashes, func(_ gateKey, at []time.Time) bool { return !at[len(at)-1].After(window) })
 		if len(own.crashes) >= maxCrashKeys {
 			clear(own.crashes)
 		}
-		c = &crashRecord{}
-		own.crashes[s.gate] = c
 	}
-	c.at = slices.DeleteFunc(c.at, func(at time.Time) bool { return !at.After(window) })
-	c.at = append(c.at, now)
-	if len(c.at) >= lb.MaxCrashes {
-		c.failed = true
-	}
+	crashes = slices.DeleteFunc(crashes, func(at time.Time) bool { return !at.After(window) })
+	own.crashes[s.gate] = append(crashes, now)
 }
 
 // released is the keeper's released: nothing of s is held.

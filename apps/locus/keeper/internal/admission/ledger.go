@@ -18,13 +18,10 @@ type Entry struct {
 	Floor bool
 	// Kind, Athanor and Subject are whose the place is at the moment.
 	Kind, Athanor, Subject string
-	// AthanorMax is the optional ceiling of the athanor's sessions on this
-	// machine, a session's place's alone; 0 is none.
-	AthanorMax uint64
 	// Relay is what the pool is charged for the place's relay (RelayBytes) until
 	// that has ended (RelayEnded), 0 for a place whose relay is no cost of the
-	// pool. It is Locus's own process: no reading, no counter, no holding of a
-	// refusal and no athanor's ceiling has it.
+	// pool. It is Locus's own process: no reading, no counter and no holding of a
+	// refusal has it.
 	Relay uint64
 	// Ref is the keeper's own handle of the place.
 	Ref any
@@ -483,26 +480,9 @@ func (l *Ledger) need(e *Entry, in map[*Entry]bool) uint64 {
 	return e.startNeed() + e.Relay
 }
 
-// sessions is the charge of the athanor's sessions: those on the host, and
-// its VM's, which holds every one of its sessions there.
-func (l *Ledger) sessions(athanor string, now time.Time) uint64 {
-	var sum uint64
-	for _, e := range l.admitted {
-		if e.Athanor == athanor && (e.vm || e.class() == Session && e.Machine == nil) {
-			sum += l.charge(e, now)
-		}
-	}
-	return sum
-}
-
 // fitsWork says e's start fits what W leaves now.
 func (l *Ledger) fitsWork(e *Entry, in map[*Entry]bool, now time.Time) bool {
 	return e.startNeed()+e.Relay <= l.free(in, now)
-}
-
-// withinCeiling says e's start fits its athanor's own ceiling now.
-func (l *Ledger) withinCeiling(e *Entry, now time.Time) bool {
-	return e.AthanorMax == 0 || l.sessions(e.Athanor, now)+e.startNeed() <= e.AthanorMax
 }
 
 // everFits says e could fit in a pool holding nothing else, its VM's memory
@@ -512,7 +492,7 @@ func (l *Ledger) everFits(e *Entry) bool {
 		return l.work >= FloorBytes
 	}
 	need := e.startNeed() - e.owed()
-	return need+e.Relay <= sub(l.work, l.floor()) && (e.AthanorMax == 0 || need <= e.AthanorMax)
+	return need+e.Relay <= sub(l.work, l.floor())
 }
 
 // Place enters a new place at now. A refill of an empty place of the floor
@@ -931,7 +911,7 @@ func (l *Ledger) LongestQuiet(now time.Time) []*Entry {
 }
 
 // Pressed says that work has waited for room in W for PressedAfter at now: a
-// start its athanor's own ceiling allows, or a VM's ask to grow.
+// start, or a VM's ask to grow.
 func (l *Ledger) Pressed(now time.Time) bool {
 	return !l.shortSince.IsZero() && now.Sub(l.shortSince) >= PressedAfter
 }
@@ -1040,8 +1020,7 @@ func (l *Ledger) ReadSample(e *Entry, sample Sample, bytes uint64, lesser bool, 
 // given work leaves the floor and is charged by itself, and one at rest
 // again may be asked to give way again, and its bytes go at once to the
 // counter of whose it now is. An assign to another class, which would
-// dodge the room and the ceiling its place was admitted by, changes
-// nothing and answers false.
+// dodge the room its place was admitted by, changes nothing and answers false.
 func (l *Ledger) Assign(e *Entry, kind, athanor, subject string, now time.Time) bool {
 	if c, ok := Kinds[kind]; !ok || c != e.class() {
 		return false
@@ -1105,9 +1084,7 @@ func (l *Ledger) Tick(now time.Time) Events {
 func (l *Ledger) step(now time.Time, second bool) Events {
 	ev := Events{Settled: l.grow(now)}
 	// In arrival order for room in W: none passes a start that waits for W
-	// before it. A start that fits W but not its athanor's own ceiling
-	// steps aside, holding no one, and is admitted when its athanor's
-	// charges allow. A start that would fill an empty place of the floor,
+	// before it. A start that would fill an empty place of the floor,
 	// a fresh runner become the floor's, needs no room and passes all.
 	var kept []*Entry
 	blocked := false
@@ -1118,9 +1095,6 @@ func (l *Ledger) step(now time.Time, second bool) Events {
 		case e.vm && e.asleep && e.refill > 0:
 		case blocked || !l.fitsWork(e, in, now):
 			blocked = true
-			kept = append(kept, e)
-			continue
-		case !l.withinCeiling(e, now):
 			kept = append(kept, e)
 			continue
 		}
@@ -1156,8 +1130,7 @@ func (l *Ledger) step(now time.Time, second bool) Events {
 	ev.merge(Events{GiveWay: l.giveWay(in, now, second)})
 	ev.merge(Events{Settled: l.settle(now)})
 	switch {
-	case !slices.ContainsFunc(l.waiting, func(e *Entry) bool { return l.withinCeiling(e, now) }) &&
-		!slices.ContainsFunc(l.admitted, func(e *Entry) bool { return e.asks > 0 && !e.ending }):
+	case len(l.waiting) == 0 && !slices.ContainsFunc(l.admitted, func(e *Entry) bool { return e.asks > 0 && !e.ending }):
 		l.shortSince = time.Time{}
 	case l.shortSince.IsZero():
 		l.shortSince = now
@@ -1168,23 +1141,14 @@ func (l *Ledger) step(now time.Time, second bool) Events {
 // giveWay asks work at rest (Rests) to give way, longest at rest first,
 // then fresh runners above the floor: enough of it to cover what the waiting
 // starts need beyond what is free and what the VMs that wait to grow ask
-// beyond what they may be let. A start over its athanor's own ceiling asks
-// only that athanor's own programs that wait: no one else's goes for a start
-// its own limit holds, whether W is short too or not. A second with less than
+// beyond what they may be let. A second with less than
 // a program's start needs free asks as much of what holds no program: one that
 // waits goes for work that needs its place, never for room to spare.
 func (l *Ledger) giveWay(in map[*Entry]bool, now time.Time, second bool) []*Entry {
 	idle := l.idle(in)
-	var asked []*Entry
 	var need uint64
 	for _, e := range l.waiting {
-		if l.withinCeiling(e, now) {
-			need += l.need(e, in)
-			continue
-		}
-		own := slices.DeleteFunc(slices.Clone(idle), func(o *Entry) bool { return o.Athanor != e.Athanor || o.class() != Session })
-		over := l.sessions(e.Athanor, now) + e.startNeed() - e.AthanorMax
-		asked = append(asked, l.ask(own, sub(over, l.leaving(e.Athanor, now)), false, now)...)
+		need += l.need(e, in)
 	}
 	short := sub(need, l.free(in, now))
 	for _, m := range l.admitted {
@@ -1197,12 +1161,12 @@ func (l *Ledger) giveWay(in map[*Entry]bool, now time.Time, second bool) []*Entr
 			idle = append(idle, e)
 		}
 	}
-	leaving := l.leaving("", now)
-	asked = append(asked, l.ask(idle, sub(short, leaving), true, now)...)
+	leaving := l.leaving(now)
+	asked := l.ask(idle, sub(short, leaving), now)
 	const spare = sessionBytes + RelayBytes
 	if second && need < spare {
 		idle = slices.DeleteFunc(idle, func(e *Entry) bool { return e.rests || e.vm && l.sessionsIn(e) > 0 })
-		asked = append(asked, l.ask(idle, sub(spare, l.free(in, now)+leaving), true, now)...)
+		asked = append(asked, l.ask(idle, sub(spare, l.free(in, now)+leaving), now)...)
 	}
 	return asked
 }
@@ -1227,9 +1191,8 @@ func (l *Ledger) idle(in map[*Entry]bool) []*Entry {
 // then its sessions are, each of which its role ends only if it still waits;
 // one that may sleep is asked with them in it.
 // Work that has not gone GiveWayFor after it was first asked covers nothing
-// more, so the next is asked in its place. ofPool says that short is of W, to
-// which each gives its relay's room back too, and not of an athanor's ceiling.
-func (l *Ledger) ask(idle []*Entry, short uint64, ofPool bool, now time.Time) []*Entry {
+// more, so the next is asked in its place.
+func (l *Ledger) ask(idle []*Entry, short uint64, now time.Time) []*Entry {
 	var asked []*Entry
 	for _, e := range idle {
 		if short == 0 {
@@ -1245,7 +1208,7 @@ func (l *Ledger) ask(idle []*Entry, short uint64, ofPool bool, now time.Time) []
 			}
 		}
 		if e.goes(now) {
-			short = sub(short, l.yields(e, ofPool, now))
+			short = sub(short, l.yields(e, now))
 		}
 		for _, o := range of {
 			if !o.asked {
@@ -1261,30 +1224,23 @@ func (l *Ledger) ask(idle []*Entry, short uint64, ofPool bool, now time.Time) []
 func (e *Entry) goes(now time.Time) bool { return now.Sub(e.askedAt) < GiveWayFor }
 
 // yields is what e leaves behind by its end: its charge, or, for a session
-// in a VM, which is charged nothing of its own, its reading; and to the pool its
-// relay's room beside.
-func (l *Ledger) yields(e *Entry, toPool bool, now time.Time) uint64 {
-	switch {
-	case e.Machine != nil:
+// in a VM, which is charged nothing of its own, its reading; and its relay's room
+// beside.
+func (l *Ledger) yields(e *Entry, now time.Time) uint64 {
+	if e.Machine != nil {
 		return e.reading
-	case toPool:
-		return l.charge(e, now) + e.Relay
 	}
-	return l.charge(e, now)
+	return l.charge(e, now) + e.Relay
 }
 
-// leaving is what work asked to give way is still to leave behind, athanor's
-// alone where one is named: what each that ends for it yields, while it goes,
-// and what those gone held in a VM at work, until
-// its readings show it.
-func (l *Ledger) leaving(athanor string, now time.Time) uint64 {
+// leaving is what work asked to give way is still to leave behind: what each that
+// ends for it yields, while it goes, and what those gone held in a VM at work,
+// until its readings show it.
+func (l *Ledger) leaving(now time.Time) uint64 {
 	var bytes uint64
 	for _, e := range l.admitted {
-		if athanor != "" && e.Athanor != athanor {
-			continue
-		}
 		if e.asked && e.ending && e.goes(now) && (e.Machine == nil || !l.Rests(e.Machine)) {
-			bytes += l.yields(e, athanor == "", now)
+			bytes += l.yields(e, now)
 		}
 		if now.Sub(e.leftAt) < StaleAfter {
 			bytes += e.left

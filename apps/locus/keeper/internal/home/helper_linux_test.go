@@ -165,7 +165,7 @@ func TestMakeRestoresAKeptHomesModeAndPreservesItsFiles(t *testing.T) {
 func TestAHelpersSpecNamesAHomeOnADisk(t *testing.T) {
 	_, path := diskHome(t, "ath_a", "vlt_a")
 	uid := os.Getuid()
-	for _, op := range []string{OpMake, OpMeasure, OpReset, OpRemove} {
+	for _, op := range []string{OpMake, OpMeasure, OpRemove} {
 		if err := (HelperSpec{Op: op, Path: path, UID: uid}).Validate(); err != nil {
 			t.Errorf("%s of a home: %v", op, err)
 		}
@@ -183,7 +183,7 @@ func TestAHelpersSpecNamesAHomeOnADisk(t *testing.T) {
 	// Of a disk's other folders a removal alone takes one of its temporary
 	// files, never all of them.
 	shared := filepath.Join(disk, SharedDir, "0123456789abcdef0123456789abcdef")
-	for _, op := range []string{OpMake, OpMeasure, OpReset, OpRemove} {
+	for _, op := range []string{OpMake, OpMeasure, OpRemove} {
 		if err := (HelperSpec{Op: op, Path: shared, UID: uid}).Validate(); (err == nil) != (op == OpRemove) {
 			t.Errorf("%s of a folder of temporary files: %v", op, err)
 		}
@@ -198,10 +198,9 @@ func TestAHelpersSpecNamesAHomeOnADisk(t *testing.T) {
 	}
 }
 
-// A reset empties one home and a removal takes it, as the helper does
-// them: the disk's other home and its work folder keep what they hold, and
+// A removal takes one home, as the helper does it: the disk's other home and its work folder keep what they hold, and
 // a measure of a home not made is zero.
-func TestAResetOrRemovalTouchesOneHome(t *testing.T) {
+func TestARemovalTouchesOneHome(t *testing.T) {
 	root, path := diskHome(t, "ath_a", "vlt_a")
 	k := Kept{Root: root}
 	uid := os.Getuid()
@@ -217,12 +216,6 @@ func TestAResetOrRemovalTouchesOneHome(t *testing.T) {
 	tool := filepath.Join(k.WorkOf("ath_a"), "tool")
 	if err := os.WriteFile(tool, []byte("tool"), 0o700); err != nil {
 		t.Fatal(err)
-	}
-	if code := runHelper(t, HelperSpec{Op: OpReset, Path: path, UID: uid}); code != ExitDone {
-		t.Fatalf("reset exited %d", code)
-	}
-	if entries, err := os.ReadDir(path); err != nil || len(entries) != 1 || entries[0].Name() != "tmp" {
-		t.Fatalf("the reset home holds %v, %v", entries, err)
 	}
 	if code := runHelper(t, HelperSpec{Op: OpRemove, Path: path, UID: uid}); code != ExitDone {
 		t.Fatalf("remove exited %d", code)
