@@ -27,7 +27,7 @@ pub use parse::{
 /// Whose rows something is in: a person's athanor or a shared thread.
 pub use prima::ScopeId as Scope;
 pub use prima::flow::Widening;
-pub use records::{MESSAGE_POSTED, MessagePosted, TURN_ENDED, TurnEnded};
+pub use records::{MESSAGE_POSTED, MessagePosted};
 pub use tiles::{
     Asks, Inside, MAX_AFTER, MAX_CHOICES, MAX_KIND_CHARS, MAX_PARAMS_BYTES, MAX_TEXT_CHARS,
     MAX_TILES, MAX_TITLE_CHARS, Mark, Question, TileEdit, TileLink, TileOf, is_line, is_text,
@@ -35,8 +35,8 @@ pub use tiles::{
 };
 pub use turn::{
     BrainEnd, BrainRequest, CallId, Decision, Delta, EndReason, HeldWrite, MAX_MESSAGE_CHARS,
-    MAX_RESULT_BYTES, Message, NewMessage, OwnThreadKind, PendingCall, Phase, Place, ScheduleNote,
-    Settlement, StepRecord, StopReason, TilesSpec, TimerId, ToolCall, ToolList, ToolOutcome,
-    Transcript, TurnBudget, TurnEvent, TurnState, WaitFor, step,
+    MAX_RESULT_BYTES, Message, NewMessage, PendingCall, Phase, Place, ScheduleNote, Settlement,
+    StepRecord, TilesSpec, ToolCall, ToolList, ToolOutcome, Transcript, TurnBudget, TurnEvent,
+    TurnState, WaitFor, step,
 };
 pub use words::{Board, Picture, Pointed, Sight};

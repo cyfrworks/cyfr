@@ -6,7 +6,7 @@
 import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
 import { type ThreadView, forgetsCanvases, threadView } from "./thread-view.ts";
-import { type Handed, type Home, isBrowsed, type Page as PageName, type Transport } from "./bridge.ts";
+import { type Transport, isBrowsed } from "./bridge.ts";
 import { type View, button, el, focused, focuses, keepsFocus, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
@@ -19,7 +19,8 @@ import { Kernel, Refused } from "./kernel.ts";
 import { posture } from "./layout.ts";
 import { type Ground, discards, filledIn } from "./parts.ts";
 import { People } from "./people.ts";
-import { type Place, SECTIONS } from "./places.ts";
+import type { Place } from "./places.ts";
+import { type Handed, type Home, type Page as PageName, SECTIONS } from "../../shared/src/port.ts";
 import { run } from "./runs.ts";
 import { unversioned } from "./published.ts";
 import { settings } from "./settings.ts";

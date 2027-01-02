@@ -4,10 +4,11 @@
 // The application's one way out. Requests and streams go through the
 // same HostBridge on the browser and native hosts.
 
-import { HostBridge, type Bridged, type Page, type ToHost, type Transport } from "./bridge.ts";
+import { HostBridge, type Bridged, type Transport } from "./bridge.ts";
 import type { Answer, Args, Operation, Streams } from "./catalog.ts";
 import { focused, focuses } from "./dom.ts";
 import { isWithSession } from "./stopped.ts";
+import type { Page, Rejection, Saved, ToHost } from "../../shared/src/port.ts";
 
 /** An asset's bytes, whole. */
 export interface AssetBytes {
@@ -16,24 +17,15 @@ export interface AssetBytes {
   bytes: ArrayBuffer;
 }
 
-/** Why something was not done, as the home or the kernel said it. */
-export interface Refusal {
-  class: string;
-  reason: string;
-  /** A sentence for a person. */
-  message: string;
-  stage: string;
-}
-
 /** The classes of trouble of a home's own, which may pass: those `contracts/vectors/rejection.json` names so, which the home's `Class::is_trouble` is held to as well. */
-const TROUBLE = ["unauthenticated", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "internal"];
+const TROUBLE: readonly string[] = ["unauthenticated", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "internal"];
 /** Whether `refusal` says nothing of what became of the call, which can be made again as it was: trouble that met it before its owner had it, as that the same call is still being answered. What its owner refused is refused (`GateRejection::says_nothing`). */
-export const saysNothing = ({ class: kind, stage }: Refusal): boolean => TROUBLE.includes(kind) && stage !== "handler";
+export const saysNothing = ({ class: kind, stage }: Pick<Rejection, "class" | "stage">): boolean => TROUBLE.includes(kind) && stage !== "handler";
 
 export class Refused extends Error {
-  readonly refusal: Refusal;
+  readonly refusal: Rejection;
 
-  constructor(refusal: Refusal) {
+  constructor(refusal: Rejection) {
     super(refusal.message);
     this.name = "Refused";
     this.refusal = refusal;
@@ -41,11 +33,6 @@ export class Refused extends Error {
 }
 /** Whether `error` is the home refusing for that very `reason`. */
 export const isRefusedFor = (error: unknown, reason: string): error is Refused => error instanceof Refused && error.refusal.reason === reason;
-
-/** A file of a message's: the thread it is in, the message, and its place among that message's files. */
-export type FileOf = { thread: string; message: string; index: number };
-/** What a person saves: a file of their own, or one of a message's. */
-export type Saved = { kind: "file"; path: string } | ({ kind: "attachment" } & FileOf);
 
 /** What the host hands over from a file its person picked. */
 export interface PickedFile {
@@ -316,7 +303,7 @@ export class Kernel {
   #ask(message: Request, called?: AbortSignal): Promise<unknown> {
     const id = this.#next++;
     return new Promise((resolve, reject) => {
-      const cancelled = () => new Refused({ class: "cancelled", reason: "cancelled", message: "That was cancelled.", stage: "application" });
+      const cancelled = () => new Refused({ class: "cancelled", reason: "cancelled", message: "That was cancelled.", stage: "surface" });
       if (called?.aborted) return reject(cancelled());
       const off = () => {
         if (!this.#asked.delete(id)) return;

@@ -227,7 +227,7 @@ fn a_home_hears_nothing_of_ways_that_could_not_be_written() {
     let now = app.now().wall;
     let has = ["has_ways".to_owned(), now.to_string()];
     app.heard_by("alice");
-    app.is_full = true;
+    app.folder.fails(Some(Fails::FULL));
     for _ in 0..2 {
         app.is_told(now, &[ALICE], Some(&link));
         assert!(!app.heard_by("alice").contains(&has[0]));
@@ -235,7 +235,7 @@ fn a_home_hears_nothing_of_ways_that_could_not_be_written() {
     }
     // It is tried again, in vain and then not.
     for is_full in [true, false] {
-        app.is_full = is_full;
+        app.folder.fails(is_full.then_some(Fails::FULL));
         app.pass(30_000);
         assert_eq!(app.heard_by("alice").starts_with(&has), !is_full);
     }
@@ -267,13 +267,15 @@ fn a_home_hears_of_its_ways_by_the_write_that_has_them_and_by_none_before() {
         heard.skip_while(|it| it != "has_ways").nth(1)
     };
     let (first, second) = (now.wall - 1, now.wall);
-    for at_ms in [first, second] {
+    let there = [first, second].map(|at_ms| {
         let acts = told(&mut app, at_ms);
         assert_eq!(writes(&acts), 1);
-    }
-    let after_the_first = app.homes.was_kept(Written::Done, now);
+        There::is(app.homes.kept.clone())
+    });
+    let [there_first, there_second] = there;
+    let after_the_first = app.homes.was_kept(there_first, now);
     assert_eq!(says(&mut app, after_the_first), None);
-    let after_the_second = app.homes.was_kept(Written::Done, now);
+    let after_the_second = app.homes.was_kept(there_second, now);
     let said = says(&mut app, after_the_second);
     assert_eq!(said, Some(second.to_string()));
 }
@@ -370,7 +372,8 @@ fn a_home_by_its_link_has_an_address_once_it_was_met_there() {
     let mut app = App::with_two_ways();
     let (mut linked, link) = app.doors["https://bob.example"].also_by_link("tcA");
     let home = linked.home().clone();
-    app.homes.remove(&origin("bob"), app.now());
+    let acts = app.homes.remove(&origin("bob"), app.now());
+    app.done(acts);
     let told = "https://bob.example";
     linked.tells = Some(Ways {
         at: 5,
@@ -516,7 +519,8 @@ fn a_key_of_another_device_is_dialed_by_nobody() {
     let mut app = App::with_two_ways();
     let (mut linked, link) = app.doors["https://bob.example"].also_by_link("tcA");
     let home = linked.home().clone();
-    app.homes.remove(&origin("bob"), app.now());
+    let acts = app.homes.remove(&origin("bob"), app.now());
+    app.done(acts);
     let told = "https://bob.example";
     let tells = Ways {
         at: 5,

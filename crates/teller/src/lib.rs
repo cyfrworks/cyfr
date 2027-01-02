@@ -3,8 +3,8 @@
 
 //! The one process in which a stored credential is ever plain.
 //!
-//! It is asked for one job at a time over its own socket
-//! (`prima::teller`), runs as a user of its own, and decides nothing about
+//! It is asked for one job on each connection to its own socket
+//! (`prima::teller`), for many at once, runs as a user of its own, and decides nothing about
 //! people: it holds a request to what the secret was sealed for.
 //!
 //! Started, it is cold: it listens, and has read no key. The first job

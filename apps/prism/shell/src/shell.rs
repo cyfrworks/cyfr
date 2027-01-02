@@ -18,7 +18,7 @@ use prism_host::catalog::Catalog;
 use prism_host::commands::{Command, MAIN, SYSTEM};
 use prism_host::kept::{Kept, Unread};
 use prism_host::keys::Presence;
-use prism_host::links::Sessions;
+use prism_host::links::{RELEASES, Sessions};
 use prism_host::lock::Keys;
 use prism_host::outside::{Alarm, Clock, Millis, Now, SystemDraw};
 use prism_host::passkeys::{Ask, Passkeys};
@@ -28,9 +28,9 @@ use prism_host::realm::sight::Closes;
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
 use prism_host::signin::{Account, SignIn};
+use prism_host::store::Store;
 use prism_host::system::page::Seen;
 use prism_host::transport::{Program, Telling, Transport as _};
-use prism_host::update::PAGE as RELEASES;
 use prism_net::{Dial, Network};
 use prism_platform::Platform;
 use semver::Version;
@@ -41,7 +41,7 @@ use tokio::sync::Notify;
 
 use crate::links::Early;
 use crate::rest::{copy, dialog, grants, open, pick, save};
-use crate::store::Store;
+use crate::store::OnDisk;
 use crate::update::Updates;
 use crate::windows::{By, Does, Turn};
 use crate::{computer, menu, notice, windows};
@@ -148,7 +148,7 @@ pub struct Shell {
     passkeys: Option<Arc<dyn Passkeys>>,
     session: Mutex<Option<Session>>,
     network: Network,
-    store: Store,
+    store: Store<OnDisk>,
     updates: Updates,
     clock: Arc<dyn Clock>,
     homes: Mutex<Homes>,
@@ -188,7 +188,7 @@ impl Shell {
         app: AppHandle,
         clock: Arc<dyn Clock>,
         platform: Platform,
-        store: Store,
+        store: Store<OnDisk>,
         account: Option<Account>,
     ) -> Self {
         let Platform {
@@ -581,8 +581,8 @@ impl Shell {
             Act::CopyCommand { page, command } => copy::command(self, page, &command),
             Act::Redeem(code) => self.network.hand_in(code),
             Act::Keep(kept) => {
-                let came = self.store.keep(*kept);
-                self.with(|homes, now| homes.was_kept(came, now));
+                let there = self.store.keep(&kept);
+                self.with(|homes, now| homes.was_kept(there, now));
             }
             Act::Open(address) => open::address(self, &address.0),
             Act::Ask(ask) => self.asks(ask),

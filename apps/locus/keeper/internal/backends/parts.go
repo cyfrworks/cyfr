@@ -17,7 +17,8 @@ import (
 // made by the first header of its that verified: its table and its nonces. A
 // part goes by the keeper's word of what its home is known by (word), asks
 // after the home again for as long as it holds, and ends with it: every owner
-// is retired, every session released with no grace, whoever waits answered, and
+// is retired, every session released with no grace (one that is ending already
+// keeps what is left of its own), whoever waits answered, and
 // nothing is taken for the home until a header of its verifies under what the
 // keeper says anew. A home known by the same key again finds its part as it
 // was, its control mark, its nonces and its lifetimes; one known by another key
@@ -314,7 +315,7 @@ func (t *table) knows(known homekeys.Known) *word {
 
 // ends is the end of w, for why, where the table still goes by it: its home is
 // known here no more. Every owner is retired and every session ends with no
-// grace, one whose grace runs among them; whoever waits is answered (visit), and
+// grace (endGraceLocked of one that is ending already); whoever waits is answered (visit), and
 // every message is refused until the home is known again. The keys, the owners
 // and their secrets go; what is left of a session goes at its release. What the
 // table knew of the kept homes is forgotten with them: the keeper is asked again.
@@ -346,7 +347,10 @@ func (t *table) ends(w *word, why string) {
 	fx.run()
 }
 
-// endGraceLocked ends the grace of a session that is ending.
+// endGraceLocked leaves a session that is ending no grace where its release was
+// not sent yet, as while its process is made. Once it was, the process has what is
+// left of the grace it named, lb.StopGraceMs at most: a spawn is released once
+// (keeperclient.Spawn.Release).
 func (t *table) endGraceLocked(s *session, fx *later) {
 	if s.grace == 0 || s.stage >= stageEnded {
 		return

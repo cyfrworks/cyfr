@@ -178,6 +178,7 @@ const fn declared(name: OpName, scope: ScopeClass, replay: Replay) -> OpDecl {
         fresh: None,
         replay,
         reduces_authority: Reduces::No,
+        gives_room: false,
         recorded: true,
         resource: None,
         labels: &[],

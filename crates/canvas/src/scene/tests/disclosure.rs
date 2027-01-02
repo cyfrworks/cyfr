@@ -445,7 +445,7 @@ fn what_a_card_shows_read_back_is_the_batch() {
             r#"move a (note): at: (after: "b")"#.to_owned(),
             r#"remove b (note "The \"b\"")"#.to_owned(),
             format!(
-                "bring in your file \"data/1.glb\" at revision 4 as m: a 3D model (GLB) of 1000 bytes, \
+                "bring in your file \"data/1.glb\" at revision 4 as m: a 3D model (GLB) of 1,000 bytes, \
                  {hash}, 2 parts called (\"lid\"), movements called (\"walk\")"
             ),
         ]

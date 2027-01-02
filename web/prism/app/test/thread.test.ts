@@ -9,6 +9,7 @@ import { fixtureId } from "../../test/fixture-names.ts";
 import { FILE_BYTES, type State, Thread, attachment, forgets } from "../src/thread.ts";
 import { FILES } from "../src/thread-view.ts";
 import { Refused } from "../src/kernel.ts";
+import type { Plain, Stage } from "../../shared/src/port.ts";
 import { FakeKernel, refusal } from "./home.ts";
 
 const OWN = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -187,7 +188,7 @@ test("a message is said under the key its sender gives, and a refusal says with 
   // The home's own no is neither: it was not done, and why is said.
   assert.deepEqual(await refused(refusal("too_long", "That is too long.")), { why: "That is too long." });
   // Trouble of the home's own that met it before its owner had it, as that the first saying is still being answered, says nothing of it: it is asked again.
-  const met = (cls: string, reason: string, stage: string) => refused(new Refused({ class: cls, reason, message: "No.", stage }));
+  const met = (cls: Plain, reason: string, stage: Stage) => refused(new Refused({ class: cls, reason, message: "No.", stage }));
   for (const [cls, reason, stage] of [["unavailable", "closing", "room"], ["unavailable", "call_in_progress", "once"], ["rate_limited", "rate_limited", "may"], ["internal", "internal", "recorded"], ["unauthenticated", "session_changed", "surface"]] as const) {
     // One that is still being answered was begun: it may have been said by now.
     assert.deepEqual(await met(cls, reason, stage), { why: "No.", again: true, ...(reason === "call_in_progress" && { begun: true }) }, reason);

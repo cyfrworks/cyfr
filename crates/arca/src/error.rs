@@ -65,7 +65,7 @@ impl From<StoreError> for Refusal {
                 Reason::new("home_not_owned"),
                 "This CYFR was restarted. Try again.",
             ),
-            StoreError::Timeout => (Class::Timeout, RAN_OVER, "That took too long."),
+            StoreError::Timeout => (Class::Timeout, RAN_OVER, "That took too long. Try again."),
             StoreError::Unavailable => (
                 Class::Unavailable,
                 Reason::new("store_unavailable"),
@@ -74,24 +74,21 @@ impl From<StoreError> for Refusal {
             StoreError::Depleted => (
                 Class::Unavailable,
                 Reason::new("storage_depleted"),
-                "This CYFR is almost out of disk space.",
+                "This CYFR's disk is nearly full. Delete files you don't need. If that isn't enough, an \
+                 administrator has to free space on the computer it runs on.",
             ),
             StoreError::StorageQuota => return crate::blob::OVER_QUOTA,
             StoreError::Constraint { .. } => (
                 Class::Conflict,
                 Reason::new("store_conflict"),
-                "Something else changed this first.",
+                "Something else changed this first. Look at it again.",
             ),
             StoreError::Corrupt { .. } => (
                 Class::Corrupt,
                 Reason::new("store_corrupt"),
-                "What was stored couldn't be read.",
+                "What was stored couldn't be read. Tell an administrator of this CYFR.",
             ),
-            StoreError::Internal => (
-                Class::Internal,
-                Reason::new("store_failed"),
-                "Something went wrong.",
-            ),
+            StoreError::Internal => (Class::Internal, Reason::new("store_failed"), prima::FAULT),
         };
         Self::new(class, reason, message)
     }

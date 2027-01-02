@@ -8,53 +8,12 @@
 // one channel (`host/tauri.ts`). The messages are the same on both.
 
 import { isByLink } from "../../shared/src/address.ts";
-import type { Refusal, Saved } from "./kernel.ts";
-import { SECTIONS } from "./places.ts";
-
-/** This realm's home, as its host knows it. */
-export interface Home {
-  /** The home's exact origin. */
-  origin: string;
-  /** As the person named it on the host's page. */
-  name: string;
-  /** Counts this home's sessions on this host. */
-  epoch: number;
-  /** The home's activation, as its last `ready` named it. */
-  activation: string;
-  state: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out";
-}
+import { DRAFT_BYTES, type FromHost, type Home, PAGES, type Page, type Rejection, type ToApp, type ToHost } from "../../shared/src/port.ts";
 
 /** Whether a browser has a way to the home at `origin`: not to one under the name that only its private link leads to. */
 export const isBrowsed = (origin: string): boolean => origin !== "" && !isByLink(origin);
 
-export type ToHost =
-  | { t: "op"; id: number; op: string; args: object; idem: string }
-  | { t: "sub"; id: number; stream: string; args: object; cursor?: string; credit: number }
-  | { t: "unsub"; id: number }
-  | { t: "credit"; id: number; n: number }
-  | { t: "asset"; id: number; thread: string; blob: string }
-  | { t: "cancel"; id: number }
-  | { t: "draft"; draft: string }
-  | { t: "page"; page: Page }
-  | { t: "unread"; unread: boolean }
-  | { t: "host"; id: number; act: "secret_form"; arg?: string }
-  | { t: "host"; id: number; act: "pair_form" | "share_form" | "security" | "homes" }
-  | { t: "host"; id: number; act: "cards" }
-  | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
-  | { t: "host"; id: number; act: "download"; arg: Saved }
-  | { t: "host"; id: number; act: "pick"; arg: { accept: string[]; many: boolean } };
-
-export type ToApp = { t: "ret"; id: number; ok: unknown } | { t: "ret"; id: number; refusal: Refusal } | { t: "ev"; id: number; seq: string; data: unknown } | { t: "end"; id: number; reason: string };
-
 export type FromApp = { epoch: number; msg: ToHost };
-export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; bar?: true; draft?: string; page?: Page; thread?: string; led?: true; entry?: string; signed?: true; program?: string; refused?: { op: string; args: Record<string, unknown>; why?: string } } | { t: "sys_state"; open: boolean; waiting: number };
-
-/** The pages a host is told of, each by its name: which one its person is on, and nothing of what it shows. */
-export const PAGES = ["thread", "entries", "automation", "files", ...SECTIONS.map((section) => `settings.${section}` as const)] as const;
-export type Page = (typeof PAGES)[number];
-
-/** The most a draft is, as UTF-8: more than the longest message is, whatever it is written in. */
-export const DRAFT_BYTES = 192 * 1024;
 
 /** One way to a host. A rejected post may carry the host's refusal. */
 export interface Transport {
@@ -73,34 +32,28 @@ export function portTransport(port: Pick<MessagePort, "postMessage" | "start"> &
   };
 }
 
-/** A call of this application's that its person signed for and the home then refused, with what it was sent with and why, in the home's words. */
-export interface Handed {
-  op: string;
-  args: Record<string, unknown>;
-  why: string;
-}
-
 /** What the bridge tells of the home, and whom it hands the rest to. */
 export interface Bridged {
   /** The home as it changes. The first message says whether its host has a bar of its own, and may carry a draft, and the page its person was on, with the thread they had open, or the entry they signed to publish from there. A later one says the page `thread` with a thread where the host leads them there, as by a press on a notice. Any may carry a call that is handed back, once, or say that what its person signed for, or did on a page of the kernel's, is done (`signed`): what was read before may be of before that. Where that added a program for this application, it says which (`program`). A new session or activation sets `restarted`. */
-  home(home: Home, more: { bar?: boolean; draft?: string; page?: Page; thread?: string; led?: true; entry?: string; signed?: true; program?: string; refused?: Handed; restarted: boolean }): void;
+  home(home: Home, more: Omit<Extract<FromHost, { t: "home" }>, "t" | "home" | "bar"> & { bar?: boolean; restarted: boolean }): void;
   /** One message of this epoch's, or of the host's own: a kernel hears it. */
   heard(message: ToApp | { t: "sys_state"; open: boolean; waiting: number }): void;
-  closed(refusal: Refusal): void;
+  closed(refusal: Rejection): void;
 }
 
 const isHeld = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const unavailable: Refusal = { class: "unavailable", reason: "bridge_closed", message: "This page lost its connection.", stage: "surface" };
+const unavailable: Rejection = { class: "unavailable", reason: "bridge_closed", message: "This page lost its connection.", stage: "surface" };
 /** What a host says of what names a session that is over. It took nothing of it. */
-const over: Refusal = { class: "stale", reason: "epoch_over", message: "The session this was asked in is over.", stage: "surface" };
-const uncertain: Refusal = { class: "uncertain", reason: "uncertain", message: "CYFR didn’t confirm that this arrived.", stage: "surface" };
+const over: Rejection = { class: "stale", reason: "epoch_over", message: "The session this was asked in is over.", stage: "surface" };
+const uncertain: Rejection = { class: "uncertain", reason: "uncertain", message: "CYFR didn’t confirm that this arrived.", stage: "surface" };
 
-function postRefusal(error: unknown): Refusal {
+function postRefusal(error: unknown): Rejection {
   if (isHeld(error)) {
     const { class: kind, reason, message, stage } = error;
     if (typeof kind === "string" && typeof reason === "string" && typeof message === "string" && typeof stage === "string") {
-      return { class: kind, reason, message, stage };
+      // What the host refuses is as it refuses anything: this page holds it to no list.
+      return { class: kind, reason, message, stage } as Rejection;
     }
   }
   return uncertain;
@@ -161,7 +114,7 @@ export class HostBridge {
     }
   }
 
-  #failed(msg: ToHost, refusal: Refusal): void {
+  #failed(msg: ToHost, refusal: Rejection): void {
     if ("id" in msg && msg.t !== "cancel" && msg.t !== "unsub") this.#tells({ t: "ret", id: msg.id, refusal });
   }
 

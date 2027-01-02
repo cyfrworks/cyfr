@@ -50,6 +50,7 @@ pub mod athanor {
             fresh: Some(::prima::op::Fresh::DiskRemoval),
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::Yes,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "account",
@@ -158,6 +159,7 @@ pub mod athanor {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[],
