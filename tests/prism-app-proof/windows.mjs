@@ -96,6 +96,11 @@ const WINDOWS = {
     // They are past the welcome of a computer that is new, which lies over the
     // screen on arm64, and past their browser's.
     await run("taskkill", ["/f", "/im", "WWAHost.exe"], { check: false });
+    console.log(`-- ${new Date().toISOString().slice(11, 23)} there: ${(await text(run("tasklist", ["/nh"]))).split(/\r?\n/).filter((it) => /onedrive/i.test(it)).join("; ")}`);
+    if (process.env.OFF) {
+      await rules("HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive", "DisableFileSyncNGSC");
+      for (const its of ["OneDriveSetup.exe", "OneDrive.exe"]) await run("taskkill", ["/f", "/im", its], { check: false });
+    }
     await rules("HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HideFirstRunExperience");
     // GitHub's own agent asks after Windows' Linux every half a minute, which has
     // a window come up on arm64. What is started in its place is a program of
@@ -154,6 +159,11 @@ const WINDOWS = {
         for (const one of ["prism.exe", "msedge.exe"]) await run("taskkill", ["/f", "/t", "/im", one], { check: false });
         await until("the app gone", async () => !(await isRunning()));
         await wait(500);
+      },
+      async others() {
+        const { readFile } = await import("node:fs/promises"); const { tmpdir } = await import("node:os");
+        const all = (await readFile(join(tmpdir(), "prism-trace.txt"), "utf8")).split("\n");
+        return [...all.filter((it) => it.includes("HOOK: another")), (await text(run("tasklist", ["/nh"]))).split(/\r?\n/).filter((it) => /onedrive/i.test(it)).join("; ")].map((it) => `--    ${it}`).join("\n");
       },
       swaps: () => run("cmd", ["/c", "copy", "/y", process.env.TRACED, app]),
       async trail(lines) {
