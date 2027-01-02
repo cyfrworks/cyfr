@@ -307,6 +307,7 @@ impl Homes {
             site: self.sign_in.directory().home().host().to_owned(),
             challenge: request.digest(),
             by: None,
+            elsewhere: false,
         };
         // What it is for stands there before it is asked.
         self.waits_for(home, Waits::Asked(request), until, now, acts);

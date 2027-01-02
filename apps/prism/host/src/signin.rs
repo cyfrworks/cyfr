@@ -734,6 +734,7 @@ impl SignIn {
                 Signs::Use => None,
                 Signs::Entry(_, _, by) => Some(by.clone()),
             },
+            elsewhere: false,
         };
         self.phase = Phase::Waiting(pending, By::Passkey(here, signs));
         vec![Act::Show(Step::Passkey(touch)), Act::Ask(ask)]
