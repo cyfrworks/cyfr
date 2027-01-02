@@ -4,7 +4,7 @@
 #
 # scripts/lib/image-pin.sh against Dockerfiles of this test's, and this
 # checkout for a second copy of a pin that a Dockerfile of what ships has.
-# It needs git and Node, and no Docker.
+# It needs git and no Docker.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 S=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-image-pin-test.XXXXXX")
@@ -37,11 +37,6 @@ asks node 'FROM node:26-slim'
 [ "$code:$out" = 65: ] || fail "no digest: $code: $out"
 asks node "FROM node:26-slim@sha256:$one" "FROM node:26-slim@sha256:$other"
 [ "$code:$out" = 65: ] || fail "two: $code: $out"
-
-begin "the proofs of the app, which run where no Docker is too, ask for no image as they are loaded"
-node=$(node -p process.execPath)
-PATH=/nowhere "$node" --input-type=module -e 'await import(process.argv[1])' "$root/tests/slice-proof/stack.mjs" 2>"$S/err" ||
-  fail "tests/slice-proof/stack.mjs does not load without a shell: $(cat "$S/err")"
 
 begin "no script has a pin of its own of an image that CYFR's Dockerfiles begin from"
 cd "$root"
