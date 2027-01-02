@@ -180,8 +180,13 @@ def registry_checks():
     check(status == 412 and code_of(text) == "POLICY_ACCEPTANCE_REQUIRED",
           "a claim before the policy's acceptance is refused for it", (status, text))
 
-    status, text, _ = own.request("POST", "/v1/legal/accept", request_of("policy_accept", policy_version=version))
-    check(status == 201, "the vectors' policy.accept, at the current version, is accepted", (status, text))
+    pinned = [row for row in REGISTRY["done"] if row["request"] == "birth_policy_accept" and "result" in row]
+    for row in pinned:
+        status, text, _ = own.request("POST", "/v1/legal/accept", request_of("policy_accept", policy_version=version))
+        said = json.loads(text)
+        check(status == row["status"] and sorted(said) == sorted(row["result"]) and said["policy_version"] == version
+              and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", said["accepted_at"]),
+              "the vectors' policy.accept, at the current version, is answered as they have it: " + row["name"], (status, text))
 
     status, text, _ = own.request("POST", "/v1/namespaces/personal/claim", claim)
     claimed = jcs({"handle": "alice", "identifier": claim["identifier"]})

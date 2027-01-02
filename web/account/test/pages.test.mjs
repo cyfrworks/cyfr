@@ -147,12 +147,12 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     const identifier = path.split("/")[3]
     const entries = logs.get(identifier)
     const {state} = await walk(entries)
-    if (entry.seq <= state.seq && jcs(entries[entry.seq]) === jcs(entry)) return json(200, {identifier, seq: entry.seq, result: "exists", head: state.head})
+    if (entry.seq <= state.seq && jcs(entries[entry.seq]) === jcs(entry)) return json(200, {identifier, seq: entry.seq, entry_hash: await hash(entry), result: "exists", head: state.head})
     if (entry.prev !== state.head) return json(409, {error: "stale_head", head: state.head})
     const {error} = await walk([...entries, entry])
     if (error) return json(422, {error: "unverified", reason: error.reason})
     entries.push(entry)
-    return json(200, {identifier, seq: entry.seq, result: "accepted"})
+    return json(200, {identifier, seq: entry.seq, entry_hash: await hash(entry), result: "accepted"})
   }
 
   async function registryWrite(path, body) {
@@ -172,8 +172,9 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     if (path.startsWith("/v1/tokens/")) return typeof sig === "string" ? envelope(401, "BAD_SIGNATURE") : tokenWrite(request)
     if (path === "/v1/legal/accept") {
       if (request.body.policy_version !== policy.version) return envelope(412, "POLICY_ACCEPTANCE_REQUIRED")
+      const status = accepted.has(request.identifier) ? 200 : 201
       accepted.set(request.identifier, request.body.policy_version)
-      return json(200, {accepted: request.body.policy_version})
+      return json(status, {accepted_at: "2026-09-21T14:13:21Z", policy_version: request.body.policy_version})
     }
     if (policy && !accepted.has(request.identifier)) return envelope(412, "POLICY_ACCEPTANCE_REQUIRED")
     const holder = handles.get(request.body.handle)
@@ -181,7 +182,7 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     if (net.refused.has(request.body.handle)) return envelope(400, net.refused.get(request.body.handle))
     if (!holder && [...handles.values()].includes(request.identifier)) return envelope(409, "ALREADY_CLAIMED")
     handles.set(request.body.handle, request.identifier)
-    return json(200, {handle: request.body.handle})
+    return json(holder ? 200 : 201, {handle: request.body.handle, identifier: request.identifier})
   }
 
   // The refusal of a server asked too often, as the directory words it and as

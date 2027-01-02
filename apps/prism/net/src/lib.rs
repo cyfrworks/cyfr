@@ -15,6 +15,7 @@ mod dial;
 mod directory;
 mod http;
 mod link;
+mod registry;
 mod socket;
 mod whose;
 
@@ -328,7 +329,8 @@ impl Network {
             let came = match &shared.account {
                 Some(service) => {
                     if let Some(entry) = first {
-                        service.appends(&account, &entry).await;
+                        // Whether it was taken is the log's to say.
+                        let _ = service.appends(&account, &entry).await;
                     }
                     service.reads(&account).await
                 }

@@ -41,7 +41,9 @@
 #                                      "policy_version"}, at the address the
 #                                      configuration names; 404 for any other
 #                                      version
-#   POST /v1/legal/accept              a signed policy.accept
+#   POST /v1/legal/accept              a signed policy.accept, 201
+#                                      {"accepted_at", "policy_version"}, or 200
+#                                      for a version accepted before
 #   POST /v1/namespaces/personal/claim a signed handle.claim, 201 {"handle",
 #                                      "identifier"}, or 200 for a name the
 #                                      identifier already holds; a name another
@@ -413,9 +415,11 @@ class StandIn:
         if body["policy_version"] != POLICY_VERSION:
             raise registry_refusal(412, "POLICY_ACCEPTANCE_REQUIRED", "accept the policy", required_version=POLICY_VERSION)
         with self.state.lock:
+            before = self.state.data["accepted"].get(identifier)
             self.state.data["accepted"][identifier] = POLICY_VERSION
             self.state.save()
-        return 201, jcs({"identifier": identifier, "policy_version": POLICY_VERSION})
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        return (200 if before else 201), jcs({"accepted_at": now, "policy_version": POLICY_VERSION})
 
     def claim(self, raw):
         identifier, body = self.signed(raw, "handle.claim", ["handle"])
