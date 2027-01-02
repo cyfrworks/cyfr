@@ -1,31 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// What a call over `/sync` is answered when it was not done. `prima::GateRejection` is the
-// home's side, and contracts/vectors/rejection.json holds both.
+// What a call over `/sync` is answered when it was not done, as the kernel makes one and reads one.
 
-export const classes = [
-  "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale",
-  "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal",
-] as const;
-
-export const stages = ["surface", "known", "shaped", "who", "whose", "where", "may", "room", "fresh", "once", "recorded", "handler"] as const;
-
-export type Class = (typeof classes)[number];
-export type Stage = (typeof stages)[number];
-
-/**
- * Why a call was not done: a reason, a sentence for a person, and where it
- * was refused. One of `confirmation_required` did nothing yet: its person
- * signs `card`, and the call is made again naming it.
- */
-export type Rejection = { reason: string; message: string; stage: Stage } & (
-  | { class: Exclude<Class, "confirmation_required"> }
-  | { class: "confirmation_required"; card: string }
-);
+import { type Plain, type Rejection, classes, stages } from "../../../shared/src/port.ts";
 
 /** A refusal of the kernel's own, before the home was asked or in the place of an answer that did not come. */
-export const refused = (cls: Exclude<Class, "confirmation_required">, reason: string, message: string): Rejection => ({ class: cls, reason, message, stage: "surface" });
+export const refused = (cls: Plain, reason: string, message: string): Rejection => ({ class: cls, reason, message, stage: "surface" });
 
 /** One call of the kernel's, with the card its person signed where there is one. */
 export type Call = { t: "call"; id: number; op: string; args: object; idem?: string; confirmation?: string };

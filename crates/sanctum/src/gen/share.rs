@@ -52,6 +52,7 @@ pub mod share {
             fresh: Some(::prima::op::Fresh::CredentialSharing),
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "share",
@@ -65,7 +66,7 @@ pub mod share {
             args_schema: None,
             title: "Change who this is shared with",
             sentence: Some(
-                "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the secret. You can stop sharing at any time.",
+                "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the key itself. You can stop sharing at any time.",
             ),
         };
         type Args = ShareAudienceArgs;
@@ -136,6 +137,7 @@ pub mod share {
             fresh: Some(::prima::op::Fresh::CredentialSharing),
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "subject",
@@ -153,7 +155,7 @@ pub mod share {
             args_schema: None,
             title: "Share this",
             sentence: Some(
-                "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the secret. You can stop sharing at any time.",
+                "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the key itself. You can stop sharing at any time.",
             ),
         };
         type Args = ShareCreateArgs;
@@ -255,6 +257,7 @@ pub mod share {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[],
@@ -318,6 +321,7 @@ pub mod share {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "share",

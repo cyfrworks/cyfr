@@ -132,27 +132,6 @@ fn written(description: &Description, told: &Value) -> Value {
     if let Some(place) = &description.place {
         whole["place"] = place.to_str().into();
     }
-    match &description.blobs {
-        None => {}
-        Some(Blobs::Folder(path)) => whole["blobs"] = json!({ "path": path }),
-        Some(Blobs::Bucket(bucket)) => {
-            let mut s3 = json!({
-                "bucket": bucket.name, "region": bucket.region,
-                "access_key_id": bucket.access_key_id,
-                "secret_access_key": bucket.secret_access_key.expose_secret(),
-            });
-            if let Some(endpoint) = &bucket.endpoint {
-                s3["endpoint"] = endpoint.as_str().into();
-            }
-            if let Some(prefix) = &bucket.prefix {
-                s3["prefix"] = prefix.as_str().into();
-            }
-            if bucket.path_style {
-                s3["path_style"] = true.into();
-            }
-            whole["blobs"] = json!({ "s3": s3 });
-        }
-    }
     // The usual is the most there is, so one that says it outright says no
     // other than one that says nothing.
     let (held, usual) = (description.freshness, Freshness::default());
@@ -237,7 +216,6 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
     let members = [
         "account_freshness_ms",
         "account_poll_ms",
-        "blobs",
         "chat_socket_roots",
         "directory",
         "directory_roots",
@@ -276,7 +254,6 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
             &told["locus"]["builds"]["secret"],
             &told["locus"]["backends_secret"],
             &told["listeners"]["tunnel"]["secret"],
-            &told["blobs"]["s3"]["secret_access_key"],
         ] {
             let said = secret
                 .as_str()

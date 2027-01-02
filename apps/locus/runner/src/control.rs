@@ -97,8 +97,7 @@ pub enum Message {
     Event(Event),
 }
 
-/// An operator event a runner sends (`EVENTS`): its
-/// name, the suffix of `[:cyfr, :locus, :runtime, ...]` joined with dots,
+/// An operator event a runner sends (`EVENTS`): its dotted name,
 /// and its measurements and metadata, each member in the roster's order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Event {

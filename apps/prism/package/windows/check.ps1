@@ -61,7 +61,6 @@ $schemes = $called, "cyfr" | ForEach-Object { "HKCU:\Software\Classes\$_" }
 $shortcuts = @("Programs", "DesktopDirectory" | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) "CYFR.lnk" })
 
 function Signed($file) {
-  Write-Host "    signed $(Split-Path -Leaf $file)"
   $signature = Get-AuthenticodeSignature -LiteralPath $file
   if ($Signer -eq "nobody") {
     if ($signature.Status -ne "NotSigned") { throw "$file is signed, and was to be by nobody" }
@@ -73,7 +72,6 @@ function Signed($file) {
 }
 
 function Until($what, $seconds, [scriptblock]$so) {
-  Write-Host "    until not: $what"
   $end = [DateTime]::UtcNow.AddSeconds($seconds)
   while (-not (& $so)) {
     if ([DateTime]::UtcNow -gt $end) { throw "$what, not within $seconds s" }
@@ -82,11 +80,9 @@ function Until($what, $seconds, [scriptblock]$so) {
 }
 
 function Run($file, $arguments, [scriptblock]$meanwhile) {
-  Write-Host "    run $(Split-Path -Leaf $file) $arguments"
   $run = if ($arguments) { Start-Process $file -ArgumentList $arguments -PassThru } else { Start-Process $file -PassThru }
   if ($meanwhile) { & $meanwhile $run }
-  if (-not $run.WaitForExit(180000)) { $run.Kill($true); throw "$(Split-Path -Leaf $file) $arguments did not end" }
-  Write-Host "    ended $($run.ExitCode)"
+  if (-not $run.WaitForExit([Installs]::Most)) { $run.Kill($true); throw "$(Split-Path -Leaf $file) $arguments did not end" }
   $run.ExitCode
 }
 
@@ -98,7 +94,6 @@ function Shown {
 
 # A shortcut leads to the app, and the app is called by its name there.
 function Leads($one) {
-  Write-Host "    leads $(Split-Path -Leaf (Split-Path $one))"
   $item = (New-Object -ComObject Shell.Application).NameSpace((Split-Path $one)).ParseName((Split-Path -Leaf $one))
   $leads = "$($item.GetLink.Path) as $($item.ExtendedProperty("System.AppUserModel.ID"))"
   if ($leads -ne "$app as $called") { throw "$one leads to $leads" }
@@ -133,11 +128,11 @@ function Dials {
   $running
 }
 function Refuses {
-  Write-Host "    refuses"
   $running = Dials
   $running.StandardInput.WriteLine("{}")
-  $says = $running.StandardOutput.ReadLine()
-  if (-not $running.WaitForExit(10000)) { $running.Kill(); throw "cyfr-dial did not end" }
+  $line = $running.StandardOutput.ReadLineAsync()
+  if (-not $line.Wait(10000) -or -not $running.WaitForExit(10000)) { $running.Kill(); throw "cyfr-dial did not end" }
+  $says = $line.Result
   if ("$($running.ExitCode) $says" -ne '2 {"refused":"link"}') { throw "cyfr-dial ends with $($running.ExitCode) and says: $says" }
 }
 function Ended($running) {
@@ -191,7 +186,6 @@ function Reads($file) { [IO.File]::Open($file, "Open", "Read", "Read") }
 
 # It shows a page, stays for so many seconds, and ends when its window is closed.
 function Opens($file, $arguments, $stays = 10) {
-  Write-Host "    opens"
   if ($arguments) { Start-Process $file -ArgumentList $arguments } else { Start-Process $file }
   Until "no page was shown" 60 { Shown }
   Start-Sleep -Seconds $stays
@@ -205,7 +199,6 @@ function Opens($file, $arguments, $stays = 10) {
 
 # Everything of CYFR's that this person's folders and registry hold.
 function Left {
-  Write-Host "    what is left"
   $files = Get-ChildItem -LiteralPath $env:USERPROFILE -Recurse -Force -ErrorAction Ignore |
     Where-Object { $_.FullName.Substring($env:USERPROFILE.Length) -match "cyfr|prism|WebView|\\Temp\\~?ns" } |
     ForEach-Object FullName
@@ -264,13 +257,22 @@ function Lies($in = $folder) { @(Get-ChildItem -LiteralPath $in -Filter "cyfr-ne
 Add-Type -TypeDefinition @"
   using System; using System.Diagnostics; using System.IO;
   public static class Installs {
+    // How many milliseconds a program may take before it counts as one that never ends.
+    public const int Most = 180000;
+    static bool IsAtWork(Process run, Stopwatch since) {
+      if (run.HasExited) return false;
+      if (since.ElapsedMilliseconds < Most) return true;
+      run.Kill();
+      throw new TimeoutException("the installer did not end");
+    }
     // Kills it so many microseconds after a file is there, or after it is there no more,
     // and says whether it did: no such file was there before, and it was still at work.
     public static bool Cut(string installer, string arguments, string file, bool gone, long then) {
       if (File.Exists(file)) throw new IOException(file + " was there before the installer");
+      var begun = Stopwatch.StartNew();
       using (var run = Process.Start(installer, arguments)) {
-        while (!File.Exists(file)) if (run.HasExited) return false;
-        while (gone && File.Exists(file)) if (run.HasExited) return false;
+        while (!File.Exists(file)) if (!IsAtWork(run, begun)) return false;
+        while (gone && File.Exists(file)) if (!IsAtWork(run, begun)) return false;
         for (var since = Stopwatch.StartNew(); since.ElapsedTicks * 1000000 / Stopwatch.Frequency < then; ) if (run.HasExited) return false;
         try { run.Kill(); } catch (InvalidOperationException) { }
         run.WaitForExit();
@@ -280,21 +282,23 @@ Add-Type -TypeDefinition @"
     // Reads a file as soon as it is written, and for so many seconds, and lets nobody
     // write or remove it meanwhile.
     public static string Read(string installer, string file, int seconds) {
+      var begun = Stopwatch.StartNew();
       using (var run = Process.Start(installer, "/S /UPDATE")) {
         FileStream reads = null;
-        while (reads == null && !run.HasExited) {
+        while (reads == null && IsAtWork(run, begun)) {
           try { reads = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
         run.WaitForExit(seconds * 1000);
         if (reads != null) reads.Dispose();
-        run.WaitForExit();
+        while (IsAtWork(run, begun)) run.WaitForExit(50);
         return (reads == null ? "not read" : "read") + ", and it ended with " + run.ExitCode;
       }
     }
     // Looks for a file all the while.
     public static bool Keeps(string installer, string arguments, string file) {
       var keeps = true;
-      using (var run = Process.Start(installer, arguments)) while (!run.HasExited) keeps &= File.Exists(file);
+      var begun = Stopwatch.StartNew();
+      using (var run = Process.Start(installer, arguments)) while (IsAtWork(run, begun)) keeps &= File.Exists(file);
       return keeps;
     }
   }
@@ -548,7 +552,6 @@ $old, $new = (Sums $whole), (Sums)
 $newest = Join-Path $env:TEMP "newest"
 Copy-Item -LiteralPath $folder $newest -Recurse
 function IsOlder {
-  Write-Host "    is older"
   if (-not (Test-Path $entry)) { Run $Older "/S" | Out-Null }
   if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
   Copy-Item -LiteralPath $whole $folder -Recurse
@@ -585,9 +588,7 @@ Installed $Version
 foreach ($seconds in 3, 60) {
   foreach ($file in $laid) {
     IsOlder
-    Write-Host "    reads $file $seconds"
     $says = [Installs]::Read($Installer, (Join-Path $beside $file), $seconds)
-    Write-Host "    $says"
     # It gives up only for who goes on. Whoever opens a file once the installer has looked at
     # it comes too late to hold it up: then the newer one is there, and its next start makes
     # it whole and clears the rest.
@@ -618,7 +619,6 @@ foreach ($pair in ($Installer, $Installer), ($Older, $Installer), ($Installer, $
     $one = Start-Process $pair[0] "/S /UPDATE" -PassThru
     Start-Sleep -Milliseconds $apart
     $two = Start-Process $pair[1] "/S /UPDATE" -PassThru
-    Write-Host "    two at once, $apart"
     foreach ($run in $one, $two) { if (-not $run.WaitForExit(60000)) { $run.Kill(); throw "an installer did not end beside another" } }
     $codes = "$($one.ExitCode) and $($two.ExitCode)"
     if (($pair[0] -eq $Installer -and $one.ExitCode) -or ($pair[1] -eq $Installer -and $two.ExitCode)) { throw "the newer one was not installed beside another, $apart ms apart: $codes" }
@@ -667,9 +667,7 @@ $seen = @{}
 # program, with each of the others in its place or whole beside it.
 function Stopped($file, $gone, $then) {
   IsOlder
-  Write-Host "    cut $file $gone $then"
   $cut = [Installs]::Cut($Installer, "/S /UPDATE", (Join-Path $beside $file), $gone, $then)
-  Write-Host "    cut: $cut"
   $at = "stopped at ${file}, $gone, ${then}"
   $there, $lies, $was, $is = (Sums).Split(" "), (Sums $beside).Split(" "), $old.Split(" "), $new.Split(" ")
   $which = if ($there[0] -eq $was[0]) { "the older one" } elseif ($there[0] -eq $is[0]) { "the newer one" } else { throw "${at}: the program is neither" }
@@ -722,9 +720,7 @@ foreach ($one in $shortcuts) {
   foreach ($gone in $false, $true) {
     $before = $stops
     foreach ($then in 0, 50, 200, 1000, 5000) {
-      Write-Host "    cut at $one $gone $then"
       if ([Installs]::Cut($Installer, "/S", "$one.next", $gone, $then)) { $stops++ }
-      Write-Host "    cut, $stops"
       if (Test-Path -LiteralPath "$one.next") { $waits++ }
       Remove-Item -LiteralPath "$one.next" -ErrorAction Ignore
       Keeps "stopped as it wrote $one"

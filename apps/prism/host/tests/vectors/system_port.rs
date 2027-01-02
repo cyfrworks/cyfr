@@ -362,7 +362,7 @@ fn submit_json(submit: &Submit) -> Json {
         Submit::Update => json!({"page": "update"}),
         Submit::Homes(act) => json!({"page": "homes", "act": match act {
             HomesAct::Show { home } => json!({"show": {"home": home.as_str()}}),
-            HomesAct::Add { address } => json!({"add": {"address": address}}),
+            HomesAct::Add { address } => json!({"add": {"address": address.0}}),
             HomesAct::Rename { home, name } => {
                 json!({"rename": {"home": home.as_str(), "name": name}})
             }

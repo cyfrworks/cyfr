@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 
 use prima::json::{MAX_SAFE_INTEGER, Value};
+use prima::locus::host_api::is_token;
 use prima::net;
 
 use super::message::{ARGUMENT_HEADER, as_header};
@@ -150,10 +151,4 @@ fn spelled(value: &Value) -> Option<String> {
         }
         Value::Null | Value::Float(_) | Value::List(_) | Value::Object(_) => None,
     }
-}
-
-/// Whether `name` can be a header's: the characters a token is made of.
-fn is_token(name: &str) -> bool {
-    let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
-    !name.is_empty() && name.bytes().all(token)
 }

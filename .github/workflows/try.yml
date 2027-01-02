@@ -1,27 +1,67 @@
-name: Which processor these machines have, and how long the installer takes there
+name: The installer as a person takes it, tried
 on: { push: { branches: ["try/na-proof-win*"] } }
 permissions: { contents: read, actions: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
+defaults: { run: { shell: bash } }
+env: { RUN: "53311046779", FOR_RELEASE: false }
 jobs:
-  cpu:
-    strategy: { fail-fast: false, matrix: { nth: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] } }
-    runs-on: windows-11-arm
-    timeout-minutes: 10
+  takes:
+    strategy: { fail-fast: false, matrix: { architecture: [arm64], on: [windows-11-arm], nth: [1, 2, 3, 4, 5], include: [{ architecture: x64, on: windows-2025, nth: 1 }] } }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 35
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: cyfr-windows-arm64-test, path: package, run-id: "53311046779", github-token: "${{ github.token }}" }
+        with: { name: "cyfr-windows-${{ matrix.architecture }}-test", path: package, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: "beside-windows-${{ matrix.architecture }}-test", path: beside, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
       - shell: pwsh
         run: |
-          $c = Get-CimInstance Win32_Processor | Select-Object -First 1
-          $k = Get-ItemProperty "HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0"
-          "== processor $($c.Name) | $($k.ProcessorNameString) | $($k.Identifier) | midr $('{0:x}' -f $k.'CP 4000') | $($c.MaxClockSpeed) MHz x $($c.NumberOfLogicalProcessors)"
-          $i = (Get-Item package/*.exe).FullName
-          $t = foreach ($n in 1..6) { $w = [Diagnostics.Stopwatch]::StartNew(); $p = Start-Process $i "/S /NOWEBVIEW" -PassThru; $p.WaitForExit(); "{0:n1}" -f $w.Elapsed.TotalSeconds }
-          "== installs: $($t -join ' ') s"
-          $f = Get-ChildItem "$env:LOCALAPPDATA\CYFR\prism.exe"
-          $b = [IO.File]::ReadAllBytes($f); $w = [Diagnostics.Stopwatch]::StartNew(); foreach ($n in 1..5) { [IO.File]::WriteAllBytes("$env:TEMP\b", $b); $s = [IO.File]::Open("$env:TEMP\b", "Open", "ReadWrite"); $s.Flush($true); $s.Dispose() }
-          "== writes and flushes the program five times: $('{0:n2}' -f $w.Elapsed.TotalSeconds) s"
-          # The same work by a program of x86 and by one of Arm's own.
-          $src = 'using System; class P { static void Main() { var w = System.Diagnostics.Stopwatch.StartNew(); var a = new byte[1 << 22]; uint x = 1; for (int r = 0; r < 20; r++) for (int i = 1; i < a.Length; i++) { x = x * 1664525 + 1013904223; a[i] = (byte)(a[(int)(x % (uint)i)] + (byte)x); } Console.Write(w.ElapsedMilliseconds + " ms"); } }'
-          Set-Content p.cs $src
-          foreach ($m in "x86", "arm64") { $csc = if ($m -eq "x86") { "$env:SystemRoot\Microsoft.NET\Framework\v4.0.30319\csc.exe" } else { "$env:SystemRoot\Microsoft.NET\FrameworkArm64\v4.0.30319\csc.exe" }; if (Test-Path $csc) { & $csc /nologo /optimize /platform:$m /out:$m.exe p.cs | Out-Null; if (Test-Path "$m.exe") { "== the same loop by ${m}: $(& ".\$m.exe")" } else { "== no $m.exe" } } else { "== no $csc" } }
+          "== processor $((Get-CimInstance Win32_Processor | Select-Object -First 1).Name)"
+          $signer = (Get-AuthenticodeSignature (Get-Item package/*.exe)).SignerCertificate
+          Export-Certificate -Cert $signer -FilePath trial.cer | Out-Null
+          Import-Certificate trial.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+      # As an installer looks for it. The app finds it all the same. Which one a
+      # company's programs take is for the check to say, which is no administrator.
+      - name: Have this Windows be one without WebView2
+        shell: pwsh
+        run: |
+          Remove-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" pv
+          $policy = New-Item -Force "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\BrowserExecutableFolder"
+          $access = $policy.GetAccessControl()
+          $access.AddAccessRule([Security.AccessControl.RegistryAccessRule]::new([Security.Principal.SecurityIdentifier]"S-1-5-32-545", "FullControl", "Allow"))
+          Set-Acl -LiteralPath $policy.PSPath -AclObject $access
+
+      # For a CYFR that its person puts on another disk, which is nearly full.
+      - name: Give this Windows a small disk
+        shell: pwsh
+        run: |
+          Set-Content disk.txt "create vdisk file=$env:RUNNER_TEMP\small.vhd maximum=200 type=expandable", "attach vdisk", "create partition primary", "format fs=ntfs quick", "assign letter=V"
+          diskpart /s disk.txt
+          icacls V:\ /grant "*S-1-5-32-545:(OI)(CI)F" /Q
+          if (-not (Test-Path V:\)) { throw "there is no small disk" }
+
+      - name: Check it, installed, updated and removed
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+          SIGNER: "CN=A trial of the signing of CYFR"
+        run: |
+          set -euo pipefail
+          # What it installs, and the uninstaller in it, as they lie there.
+          python3 -I scripts/ci/app-name.py package/*.exe
+          version=$(scripts/release/version.sh)
+          here=apps/prism/package/windows
+          # In a file, since Windows starts nothing as another person by a line of
+          # more than 1024 characters.
+          { jq -er .identifier apps/prism/shell/tauri.conf.json; python3 -I scripts/release/app.py trusts; } >named
+          pwsh "$here/as-person.ps1" "$here/check.ps1" package/*.exe "$SIGNER" \
+            "$version" "$ARCHITECTURE" beside/older.exe named 'V:\'
+          sha256sum package/*.exe | tee -a "$GITHUB_STEP_SUMMARY"
+  endless:
+    strategy: { fail-fast: false, matrix: { on: [windows-11-arm, windows-2025] } }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - shell: pwsh
+        run: ./endless.ps1

@@ -22,7 +22,9 @@ New-Item -ItemType Directory $shared | Out-Null
 $handed = foreach ($one in $args) {
   if (Test-Path -LiteralPath $one -PathType Leaf) { (Copy-Item -LiteralPath $one $shared -PassThru).FullName } else { $one }
 }
-# What the person says goes to a file, since a console of theirs is not ours.
+# What the person says goes to a file, since a console of theirs is not ours. It is
+# passed on as it comes, each line with the second it came in: a script that is ended from
+# outside has said how far it was.
 $said = Join-Path $shared "said"
 New-Item $said | Out-Null
 icacls $shared /grant "${person}:(OI)(CI)M" /T /Q | Out-Null
@@ -37,15 +39,10 @@ $start.LoadUserProfile = $true
 $start.UseShellExecute = $false
 $start.WorkingDirectory = $shared
 $running = [Diagnostics.Process]::Start($start)
-. (Join-Path $PSScriptRoot "stuck.ps1")
-$reads = [IO.StreamReader]::new([IO.File]::Open($said, "Open", "Read", "ReadWrite, Delete"))
 $since = [Diagnostics.Stopwatch]::StartNew()
-$moved = 0; $looked = 0
+$lines = [IO.StreamReader]::new([IO.File]::Open($said, "Open", "Read", "ReadWrite, Delete"))
 do {
-  $over = $running.WaitForExit(300)
-  while ($null -ne ($line = $reads.ReadLine())) { $moved = $since.Elapsed.TotalSeconds; $looked = 0; Write-Host ("== {0,7:n1} {1}" -f $moved, $line) }
-  $still = $since.Elapsed.TotalSeconds - $moved
-  if ($still -gt 110 -and $looked -eq 0) { $looked = 1; Write-Host "== STUCK for $([int]$still) s"; Stuck "first" }
-  if ($still -gt 160 -and $looked -eq 1) { $looked = 2; Write-Host "== STUCK for $([int]$still) s"; Stuck "second"; taskkill /f /t /pid $running.Id | Out-Null; exit 1 }
-} until ($over)
+  $isOver = $running.WaitForExit(500)
+  while ($null -ne ($line = $lines.ReadLine())) { "{0,7:f1} s  {1}" -f $since.Elapsed.TotalSeconds, $line }
+} until ($isOver)
 exit $running.ExitCode

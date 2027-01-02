@@ -14,6 +14,7 @@ use std::future::Future;
 
 use arca::{Blobs, ScopedRead, WriteTx};
 use prima::digest::Digest;
+use prima::picture;
 use prima::words::counted;
 use prima::{CardId, Class, Operation, Refusal};
 use sanctum::asking::{About, Doing, Leave};
@@ -24,7 +25,6 @@ use sanctum::{Admitted, Sanctum};
 use super::tree::{self, Held, Stands, Whole};
 use super::{KEEPS_CHANGING, TRIES};
 use crate::core::files::FilePath;
-use crate::core::pictures;
 use crate::ops::{FileDelete, FileMove};
 
 /// What came of changing a person's files.
@@ -163,7 +163,7 @@ impl Brings {
 
 /// What `given` is called where it is no text.
 fn is(given: &[u8]) -> String {
-    pictures::read(given).map_or_else(
+    picture::read(given).and_then(Result::ok).map_or_else(
         || "not text".to_owned(),
         |it| format!("a picture of {} by {} pixels", it.width, it.height),
     )

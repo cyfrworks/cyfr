@@ -18,7 +18,7 @@ use crate::{Admitted, Repeat, Sanctum};
 const NO_ATHANOR: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("person_without_athanor"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 impl AthanorHandlers for Sanctum {

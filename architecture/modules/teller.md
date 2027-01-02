@@ -34,9 +34,9 @@ Teller compiles as a small, statically linked Rust binary with a dedicated depen
 
 | Property | Value |
 |---|---|
-| Path | `crates/teller`: a library (`custody`, `wire`, `mask`, `http`) and `main.rs` |
+| Path | `crates/teller`: a library and `main.rs` |
 | Binary | `cyfr-teller`, static |
-| May depend on | `prima`; `tokio` (current-thread), `hyper` (client, HTTP/1.1 and HTTP/2), `rustls` (AWS-LC provider, `tokio-rustls`, `webpki-roots` built-in roots plus operator-added roots), `aws-lc-rs` (that same provider's Ed25519, §4.10), `hpke`, `aes-gcm`, `hkdf`, `hmac`, `sha2`, `subtle`, `getrandom`, `zeroize`, `rustix`, `serde`, `serde_json` (dev-only: `rcgen`) |
+| May depend on | `prima`; `tokio` (current-thread), `hyper` (client, HTTP/1.1), `rustls` (AWS-LC provider, `tokio-rustls`, `webpki-roots` built-in roots plus operator-added roots), `aws-lc-rs` (that same provider's Ed25519, §4.10), `hpke`, `aes-gcm`, `hkdf`, `hmac`, `sha2`, `getrandom`, `zeroize`, `rustix`, `serde`, `serde_json` (dev-only: `rcgen`) |
 | Must not depend on | Any other workspace crate, any database library, DNS resolver, logging exporter, or compression crate |
 | Unsafe | `#![forbid(unsafe_code)]` |
 | Dependency list | Its own `deny.toml`; adding a crate requires a stated decision |
@@ -65,9 +65,9 @@ Across self-hosted, hosted, and local development setups, Teller always runs und
 
 Teller serves `cyfr-teller/v1` over a Unix stream socket, carrying one job per connection (pinned by `contracts/vectors/teller_wire.json`):
 
-- **Frame format:** A 4-byte big-endian length, 1-byte kind, and payload. Control frames are canonical JSON up to 64 KiB; data frames are raw bytes up to 64 KiB. Any invalid frame immediately closes the connection.
+- **Frame format:** A 4-byte big-endian length, 1-byte kind, and payload. Control frames are canonical JSON up to 64 KiB; data frames are raw bytes up to 16 KiB. Any invalid frame immediately closes the connection.
 - **Peer authentication:** Kernel peer credentials must match the home's UID (`--home-uid`). Group permissions on the socket allow the home to reach the path, while the kernel UID check enforces authentication. No other authentication layer or entry point exists.
-- **Generation check:** The first frame is always the job request carrying `generation`. Teller refuses any job below its persisted floor with `stale_generation`.
+- **Generation check:** The first frame is always the job request. Each carries `generation`, but for a `hello` that only asks. Teller refuses any job below its persisted floor with `stale_generation`.
 - **Flow-control credit:** Either side pauses sending at **32 KiB** of unacknowledged data in flight (per-side backpressure with no shared cross-session buffer pool; a stalled session holds up only itself). `send` declares its exact request body length up front in `limits.request_bytes`, and response heads fit up to a 64 KiB control frame.
 - **Concurrency & memory caps:** Teller admits up to **512** concurrent socket connections and **256** concurrent `mask`/`socket` sessions (raising its soft `RLIMIT_NOFILE` accordingly), running under a **128 MiB** no-swap container limit in Compose (`256 MiB` cgroup on hosted nodes).
 
@@ -119,13 +119,13 @@ All persistent state lives in the `teller/` directory, mode `0700`, owned by Tel
 
 | File | Holds |
 |---|---|
-| `keyring.json` | `{primary, keys: {label: 32 random bytes}, intake: {kid, since, private key, previous}, home_key}`, mode `0400`. `home_key` is the seed of the key the home is known by, left out until it is first asked for. One spelt with a JSON escape is refused, since a parser would copy it into memory that is not zeroed |
+| `keyring.json` | `{primary, keys: {label: 32 random bytes}, intake: {kid: private key}, since, previous, home_key}`. `since` is when the intake key was made, and `previous` the one before it, mode `0400`. `home_key` is the seed of the key the home is known by, left out until it is first asked for. One spelt with a JSON escape is refused, since a parser would copy it into memory that is not zeroed |
 | `floor` | The home, the highest generation served, and the highest `authority_rev` told of (left out while it is 0), and the key that was vouched for in that generation (left out until one is), written via temporary file, `fsync`, and atomic rename |
 | `policy.json` | Operator's private host allowlist and added certificate roots (read-only to Teller) |
 | `import.json` | Only while the directory waits for a home's files (§4.8): the home, the transfer, and the private half of the import key, mode `0400`. No Teller serves from a directory that holds it |
 | `control.sock` | Only while a Teller serves (§4.8): the socket this program is asked for the three files above on, mode `0600`. Never part of a snapshot |
 
-Teller owns no database tables and emits no outbox events. It logs one structured line per job containing kind, entry ID, host, outcome, sizes, and duration—never a header, URL path, or secret value.
+Teller owns no database tables and emits no outbox events. It logs one structured line per job containing kind, entry ID, host, outcome, status, sizes, and duration—never a header, URL path or query, or secret value.
 
 ## 4. Core mechanics and invariants
 
@@ -347,7 +347,7 @@ Every change to Teller must preserve seven security invariants:
 
 1. Every plaintext is wrapped in `Secret<Vec<u8>>` from the moment it is opened and zeroed on drop. Copies made inside `rustls` and `hyper` are erased by process exit, which is why the idle timeout is short.
 2. No error, log line, or response holds a secret value, a header the caller supplied, or a decrypted length.
-3. The process runs with zero capabilities, `no_new_privs`, a read-only root filesystem, swap disabled for its cgroup, and a `64 MiB` memory limit.
+3. The process runs with zero capabilities, `no_new_privs`, a read-only root filesystem, swap disabled for its cgroup, and a `128 MiB` memory limit.
 4. Teller opens files only in its own `teller/` directory: at startup, when it persists the floor or a new key of its own, and when its operator asks for what it keeps (§4.8). The one file it reads elsewhere is who the home's Locus is, for each `disclose` (§4.6).
 5. Every allocation sized from wire input is capped before the declared size is trusted.
 6. Every comparison of a tag, signature, or secret runs in constant time.
