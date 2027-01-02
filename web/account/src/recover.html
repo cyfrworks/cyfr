@@ -26,7 +26,7 @@
 <p class="care">Type it only on your own computer or phone. If this one isn't yours, use a passkey or wait until you're on your own device.</p>
 <label for="code-input">Recovery code</label>
 <textarea id="code-input" rows="3" autocomplete="off" autocapitalize="characters" spellcheck="false"></textarea>
-<p class="hint">With it you can add a passkey or remove one you lost, and it keeps working. Replace everything ends it, with every passkey, device and publishing key. If you lose the code and every passkey, nobody can bring your account back.</p>
+<p class="hint">With it you can add a passkey or remove one you lost, and it keeps working. Replace everything ends it, with every passkey and publishing key. If you lose the code and every passkey, nobody can bring your account back.</p>
 <div class="actions"><button type="button" class="primary" id="enter-code">Continue</button></div>
 <p class="error" id="enter-error" role="alert" hidden></p>
 </section>
@@ -56,34 +56,26 @@
 <section id="added-late" hidden>
 <h1>Your passkey is added</h1>
 <p>Your recovery code still works.</p>
-<p id="late-says">The sign-in timed out. Start it again with your new passkey:</p>
+<p id="late-says">This timed out. Start it again with your new passkey:</p>
 </section>
 <section id="account" hidden>
 <h1>Your account</h1>
 <p class="hint"><strong>If a computer of yours is lost or stolen</strong>, first sign it out of your Google or Apple account or password manager, or remove it there: a new passkey would reach it too.</p>
-<p id="spoiled" role="status" hidden></p>
-<div id="listed">
-<h2>Passkeys and devices</h2>
+<h2>Passkeys</h2>
 <ul class="keys" id="keys"></ul>
-<p class="hint" id="no-keys" hidden>Your account has no passkey or device.</p>
+<p class="hint" id="no-keys" hidden>Your account has no passkey.</p>
 <p id="removed-note" role="status" hidden></p>
-</div>
-<div id="adding">
 <h2>Add a passkey</h2>
 <div class="actions"><button type="button" class="primary" id="add-passkey">Add a passkey</button></div>
 <p id="added-note" role="status" hidden></p>
-</div>
-<div id="codes">
 <h2>Recovery codes</h2>
 <p class="hint">The one you have keeps working.</p>
 <div class="actions"><button type="button" id="add-code">Add another recovery code</button></div>
-</div>
-<p class="hint">Replace everything if somebody else may have your recovery code, or a computer you are unsure of. You get a new code. If you still have a computer, don't remove it first: an administrator may have to let it in again.</p>
+<p class="hint">Replace everything if somebody else may have your recovery code, or a computer you are unsure of. You get a new code.</p>
 <div class="actions"><button type="button" class="danger" id="replace">Replace everything</button></div>
 <div id="replacing" hidden>
 <div id="replacing-text">
-<p><strong>Replace everything?</strong> This ends every passkey, device, recovery code and publishing key of your account. Every browser and CYFR app of yours is signed out, usually within five minutes. Nothing ends before you have saved the new code. Then add a passkey and sign in again. Each CYFR asks for your new passkey once on each computer you haven't removed.</p>
-<p><strong>If a computer is gone for good, remove it in your CYFR too:</strong> then it stays out.</p>
+<p><strong>Replace everything?</strong> This ends every passkey, recovery code and publishing key of your account, and signs out every browser and computer of yours at every CYFR, usually within five minutes. Nothing ends before you have saved the new code. Then add a passkey and sign in again with it.</p>
 </div>
 <div class="actions">
 <button type="button" class="danger" id="replace-yes">Replace everything</button>

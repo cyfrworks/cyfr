@@ -8,14 +8,14 @@
 
 import {isOfThisBuild, showChanged} from "./build_mark.js"
 import {passkeys} from "./ceremony.js"
-import * as device from "./pages/device.js"
-import * as devices from "./pages/devices.js"
+import * as app from "./pages/app.js"
 import * as created from "./pages/new.js"
+import * as own from "./pages/passkeys.js"
 import * as publishing from "./pages/publishing.js"
 import * as recover from "./pages/recover.js"
 import * as sign from "./pages/sign.js"
 
-const PAGES = {new: created, sign, device, recover, devices, publishing}
+const PAGES = {new: created, sign, app, recover, passkeys: own, publishing}
 
 function storage() {
   try {
@@ -54,7 +54,7 @@ const env = {
 }
 
 // A page reads its address once, as it loads, and what it shows and its
-// buttons act on is that address's alone: the key that is let in above all.
+// buttons act on is that address's alone: the computer that is let in above all.
 // So when the address changes in place (another link
 // opened in this tab, or Back), the page shows nothing more, ends what it
 // was doing and loads again. Where its person is asked before it is left, it

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: b51feb155a4318fd
+// Built from web/account/src by web/account/build.mjs: 6973cea7a5d69005
 (() => {
   // build_mark.js
-  var BUILD = "b51feb155a4318fd";
+  var BUILD = "6973cea7a5d69005";
 
   // sw.js
   var CACHE = `cyfr-account-${BUILD}`;
-  var FILES = ["new", "sign", "device", "recover", "devices", "publishing", "account.js", "account.css"];
+  var FILES = ["new", "sign", "app", "recover", "passkeys", "publishing", "account.js", "account.css"];
   var NETWORK_MS = 3e3;
   var kept = (url) => url.origin === self.location.origin && FILES.some((file) => new URL(file, self.registration.scope).pathname === url.pathname);
   async function keep(cache, address, response) {

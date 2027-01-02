@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// /account/new#name=&request=&device=: an account made in this browser, by a
+// /account/new#name=&request=&app=: an account made in this browser, by a
 // person who came by themselves or, with `request=`, from a CYFR's sign-in
 // the sign page sent along. The CYFR waits a few minutes for its answer, and
 // saving a recovery code may take longer, so the request's time stops nothing
@@ -9,10 +9,11 @@
 // lasts, with the passkey just made and no other, and leads back from a late
 // one to the CYFR, which asks anew, also where it runs out while somebody only
 // looks at the page. Either way it names the CYFR first: the
-// link here may be anybody's. With `device=`, the CYFR app's request that the
-// device page sent along, the browser goes back there with it once the name is
-// the account's, or, where the app takes no answer any more, its person is led
-// back to the app to begin again.
+// link here may be anybody's. On the way to the CYFR app (`for_app.js`), from its
+// sign-in with `app=` or with a `request=` that lets a computer in, the browser goes
+// back to the page that asked, with the request, once the name is the account's,
+// or, where the app takes no answer any more, its person is led back to the app to
+// begin again.
 //
 // The order: the name is checked at the registry and the policy, when the
 // registry names one, accepted by a checkbox beside its terms, drawn in the
@@ -47,11 +48,10 @@
 import {Refusal, refuse} from "../encoding.js"
 import {genesis, identifier as identifierOf, next, passkeyAdded, signWith, userId, walk} from "../identity.js"
 import {attempts} from "../attempts.js"
-import {remembered} from "../remembered.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {compose, isHandle, signWith as signRequest} from "../registry.js"
 import {here, showAccount, untilOver} from "./common.js"
-import {goToDevice, isOver, readDevice, showWayToApp} from "./device.js"
+import {forApp, showWayToApp} from "./for_app.js"
 import {goBack, showAsked, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
 import {readConfig, readTerms} from "../network.js"
@@ -302,13 +302,12 @@ export class Creation {
 
 export async function run(doc, env) {
   const params = new URLSearchParams(env.location.hash.slice(1))
-  const device = params.get("device")
   let app = null
   let request = null
   let creation
   try {
-    if (device !== null) app = await readDevice(device, env.now())
-    if (params.get("request")) request = readRequest(parseFragment(params.get("request")))
+    app = forApp(params, env.now())
+    if (!app && params.get("request")) request = readRequest(parseFragment(params.get("request")))
     if (request && request.purpose !== "sign_in") refuse("bad_link")
     creation = await Creation.open(env)
   } catch (error) {
@@ -344,9 +343,8 @@ export async function run(doc, env) {
   // new passkey is used at, so that loaded again it makes no second account.
   const finish = () => {
     const account = {...creation.made(), called: `@${creation.attempt.name}`}
-    remembered(env.storage).keep(account)
-    if (app && !isOver(app, env.now())) return goToDevice(env, device)
-    env.readdress(request ? `sign#${params.get("request")}` : "devices")
+    if (app && env.now() < app.expiresAt) return env.navigate(app.page)
+    env.readdress(request ? `sign#${params.get("request")}` : "passkeys")
     const ends = (section) => {
       showAccount(doc, section, account)
       only(doc, section)
