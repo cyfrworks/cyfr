@@ -862,6 +862,21 @@ async fn a_device_whose_row_says_it_is_out_does_nothing_though_nobody_was_told()
     ));
 }
 
+/// A row that cannot be read says nothing of whose right has ended.
+#[tokio::test]
+async fn a_right_that_cannot_be_read_is_not_told_as_one_that_ended() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let gate = home.sanctum.gate();
+    let admitted = Arc::new(gate.admit::<Probe>(&me, raw(json!({}))).await.unwrap());
+    assert_eq!(enters(&home, &admitted).await, Ok(()));
+    let (folder, _) = home.file.as_ref().unwrap();
+    let sql = "PRAGMA ignore_check_constraints = 1; UPDATE sanctum_people SET paused = 9";
+    arca::testkit::by_hand(&folder.0, sql);
+    let why = enters(&home, &admitted).await.unwrap_err();
+    assert_eq!(why, "store_corrupt");
+}
+
 #[tokio::test]
 async fn a_change_of_a_device_is_signed_for_and_told_again_under_its_key() {
     let home = home();

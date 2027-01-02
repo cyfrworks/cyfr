@@ -20,14 +20,16 @@ use serde_json::json;
 
 use crate::core::fire::{self, Due};
 use crate::files::has_read;
-use crate::ops::schedule::{self, Cron, Note, ScheduleState, Started, StartedToday, Starts, When};
+use crate::ops::schedule::{
+    self, CameTo, Cron, Note, ScheduleState, Started, StartedToday, Starts, When,
+};
 use crate::ops::{
     ScheduleDelete, ScheduleDeleteAnswer, ScheduleInspect, ScheduleInspectAnswer, ScheduleList,
     ScheduleListAnswer, SchedulePause, SchedulePauseAnswer, ScheduleResume, ScheduleResumeAnswer,
     ScheduleSet, ScheduleSetAnswer, ScheduleSetArgs,
 };
-use crate::rows::{read_scopes, write_scopes};
-use crate::runs::{Begun, Origin, RunEnd};
+use crate::rows::{read_scopes, view, write_scopes};
+use crate::runs::{Begun, Origin, RunEnd, RunState};
 use crate::tables::{
     ADD_OCCURRENCE, ADD_SCHEDULE, FIRST_DUE, OpusTables, PAST_OCCURRENCES, SCHEDULE,
     SCHEDULE_CALLED, SCHEDULE_CAME_DUE, SCHEDULE_FAILED, SCHEDULE_MOVED, SCHEDULE_TURNED,
@@ -107,6 +109,11 @@ pub(crate) struct Schedule {
     /// that is paused (`Schedule::next`).
     pub(crate) next: Option<u64>,
     pub(crate) last: Option<Last>,
+    /// Whether it began a run then.
+    has_begun: bool,
+    /// What was noted then of why nothing began: empty where something did. None
+    /// where no note of it is kept.
+    noted: Option<String>,
     /// What it was written from: every scope that a turn which set it had
     /// read, for as long as anything of that stands.
     pub(crate) drew_on: ScopeSet,
@@ -124,12 +131,44 @@ impl Record for Schedule {
             revision: triggers::number(row, "defined")?.ok_or(triggers::CORRUPT)?,
             next: triggers::number(row, "due_at")?,
             last: triggers::last(row)?,
+            has_begun: triggers::number(row, "has_begun")? == Some(1),
+            noted: crate::rows::optional(row, "noted")?,
             drew_on: read_scopes(row.text("source_scopes")?)?,
         })
     }
 }
 
 impl Schedule {
+    /// The last time it came due and what came of that, with what the run had
+    /// read, as a feed says it (`Feed::ran`).
+    pub(crate) fn ran(
+        &self,
+        rows: &impl ScopedRead,
+    ) -> Result<Option<(schedule::Last, ScopeSet)>, arca::StoreError> {
+        let Some(Last { at, run }) = self.last else {
+            return Ok(None);
+        };
+        let ran = run.map(|run| view(rows, run)).transpose()?.flatten();
+        let read = ran.as_ref().map(|ran| ran.read_scopes.clone());
+        let came_to = match ran.map(|ran| ran.state) {
+            Some(RunState::Admitted | RunState::Running | RunState::Parked(_)) => CameTo::Running,
+            Some(RunState::Ended(RunEnd::Completed(_))) => CameTo::Done,
+            Some(RunState::Ended(RunEnd::Failed(_))) => CameTo::Failed,
+            Some(RunState::Ended(RunEnd::Stopped)) => CameTo::Stopped,
+            Some(RunState::Ended(RunEnd::Lapsed)) => CameTo::Lapsed,
+            Some(RunState::Ended(RunEnd::Uncertain)) => CameTo::Uncertain,
+            None if self.has_begun => CameTo::Gone,
+            // What it starts now may be another thing than what it did then.
+            None => match self.noted.as_deref() {
+                Some("") => CameTo::Done,
+                Some(_) => CameTo::Unstarted,
+                None => CameTo::Gone,
+            },
+        };
+        let last = schedule::Last { at, run, came_to };
+        Ok(Some((last, read.unwrap_or_default())))
+    }
+
     /// What a turn's person is asked before it is ended.
     fn ending(&self, opus: &Opus, rows: &AthanorRead<'_, '_>) -> Result<About, arca::StoreError> {
         let of = self.itself();
@@ -790,6 +829,10 @@ impl Schedules<'_> {
             let (found, more) = triggers::page(found);
             let shown = |it: Schedule| {
                 let stands = triggers::stands(&opus, tx, &rows, it.id)?;
+                let last = it.ran(&rows)?.map(|(last, read)| {
+                    has_read(&op, &read);
+                    last
+                });
                 Ok(schedule::Schedule {
                     schedule: it.id,
                     revision: it.revision,
@@ -798,7 +841,7 @@ impl Schedules<'_> {
                     title: it.title,
                     starts: started(&it.starts),
                     when: it.when,
-                    last: it.last.map(|Last { at, run }| schedule::Last { at, run }),
+                    last,
                 })
             };
             let schedules = found.into_iter().map(shown);

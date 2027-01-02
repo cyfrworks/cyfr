@@ -171,7 +171,7 @@ fn administrator(rows: &Rows<'_, '_>, person: PersonId) -> Result<bool, Refusal>
 /// What `person` calls by, if it goes on, as the rows have it: the session was
 /// not ended, and the device is let in. Whoever holds either is told only after
 /// its row has committed, and others read meanwhile.
-fn goes_on(
+pub(crate) fn goes_on(
     rows: &Rows<'_, '_>,
     person: PersonId,
     session: Option<&Session>,
@@ -731,7 +731,7 @@ impl Judge for Live {
             basis.session.as_ref(),
             basis.device.as_ref(),
         )?;
-        let now = whose(rows, found.person, found.via).map_err(|_| ENDED)?;
+        let now = self.whose(rows, found.person, found.via)?;
         if !basis.reduces {
             people::unpaused(rows, found.person, found.via)?;
         }

@@ -224,7 +224,7 @@ await proof(async (keep) => {
     lent: ["Welcome, @me.", `This is ${host}. @bob invited you.`, `${LENT} Then write below.`, ["Set up your Aqua"]],
   });
   /** What was said waits where nobody is the Aqua, and is not answered where the one who is has no key. */
-  const KEPT = "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.";
+  const KEPT = "Your Aqua isn’t set up yet. Set it up under Settings → Your Aqua. Your message is kept, and is answered then.";
   const UNANSWERED = {
     runs: [KEPT, "Set up your Aqua"],
     guest: [KEPT, "Set up your Aqua"],

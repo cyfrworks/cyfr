@@ -15,6 +15,7 @@ use prima::{Class, EntryRef, Reason, Refusal, b64};
 use sanctum::{Admitted, Repeat};
 use serde::de::DeserializeOwned;
 
+use crate::activation::Active;
 use crate::activation::Follows;
 use crate::asking::{Acted, has_read};
 use crate::builds::{self, BuildState, BuildView, Builds};
@@ -33,7 +34,7 @@ use crate::ops::{
     SourceWriteAnswer, build, entry, registry,
 };
 use crate::registry::{Changed, Published, Stands, published, would_release};
-use crate::rows::{self, CORRUPT, Held, NOT_ACTIVE, NOT_FOUND};
+use crate::rows::{self, CORRUPT, Held, NOT_ACTIVE, NOT_FOUND, UNUSABLE};
 use crate::scroll::{SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, SourceWritten, TREE_BOUNDS};
 use crate::started::{self, DELIVERY_ARGUMENT, Start, takes_delivery};
@@ -210,8 +211,13 @@ fn described(
     let source = sources::find(rows, &name)?;
     let held = match core.held(rows, asked) {
         Ok(held) => Some(held),
-        // It may be written and not built, or run at no version.
-        Err(why) if (why == NOT_FOUND || why == NOT_ACTIVE) && asked.version().is_none() => None,
+        // It may be written and not built, or run at no version or at one that can't
+        // be used.
+        Err(why)
+            if [NOT_FOUND, NOT_ACTIVE, UNUSABLE].contains(&why) && asked.version().is_none() =>
+        {
+            None
+        }
         Err(why) => return Err(why),
     };
     let versions = rows::versions(rows, &name)?;
@@ -219,7 +225,14 @@ fn described(
         return Err(NOT_FOUND);
     }
     let activated = rows::activated(rows, &name)?;
-    let active = activated.as_ref().map(|it| &it.active);
+    let manifests = rows::manifests(rows, &name)?;
+    let usable = |active: &&Active| {
+        let mut all = manifests.iter();
+        all.any(|it| it.entry.version() == Some(&*active.version))
+    };
+    // One that can't be used is not in use, and nothing here says it is.
+    let chosen = activated.as_ref().map(|it| &it.active);
+    let active = chosen.filter(usable);
     let changes = rows::last(rows, &name, activated.as_ref())?.changes;
     // Without a version, the page is of the source.
     let after = after.filter(|_| asked.version().is_some());
@@ -246,16 +259,17 @@ fn described(
     };
     let unused = match (&activated, &changes) {
         (Some(activated), Some(changes)) => {
-            let versions = rows::manifests(rows, &name)?;
             let uses = |it: &&Manifest| it.entry.version() == Some(&*activated.active.version);
-            let uses = versions.iter().find(uses).ok_or(CORRUPT)?;
-            uses.unused(&versions, &changes.text)?
+            match manifests.iter().find(uses) {
+                Some(uses) => uses.unused(&manifests, &changes.text)?,
+                None => Vec::new(),
+            }
         }
         _ => Vec::new(),
     };
     // Where the one that runs came from, or the last that was stored where
     // none does, as a list of entries has it.
-    let is = match active {
+    let is = match chosen {
         Some(active) => versions.iter().find(|it| it.version == active.version),
         None => versions.iter().max_by_key(|it| (it.stored_at, &it.version)),
     };
@@ -349,9 +363,12 @@ async fn inspect(
         let asked = &call.args().entry;
         if let Some(build) = call.args().log {
             let row = builds::build(&rows, build)?;
+            // That it is of another entry is told of it as well.
+            if let Some(row) = &row {
+                has_read(&call, &row.drew_on);
+            }
             let row = row.filter(|row| row.view.entry.unversioned() == asked.unversioned());
             let row = row.ok_or(NO_BUILD)?;
-            has_read(&call, &row.drew_on);
             return Ok(Read::Log(build, row.log));
         }
         if let Some(path) = &call.args().file {
@@ -365,8 +382,7 @@ async fn inspect(
                 let archive = held.blob(&rows);
                 return Ok(Read::Held(version.to_owned(), path.clone(), archive));
             }
-            let tree = sources::needed(&rows, asked)?;
-            has_read(&call, &tree.drew_on);
+            let tree = of.source_for(&call, &rows, asked)?;
             return Ok(Read::File(path.clone(), tree));
         }
         if call.args().functions == Some(true) {
@@ -636,9 +652,9 @@ impl BuildHandlers for Compendium {
             let (named, core) = (entry.clone(), self.core.clone());
             let read = core.store().read(move |tx| {
                 let rows = tx.athanor(&call.enter(tx)?);
-                let tree = sources::needed(&rows, &named)?;
                 // It may be told that its version is stored already.
                 has_read(&call, &entries::drew_on(&rows, &named)?);
+                let tree = sources::needed(&rows, &named)?;
                 Ok::<_, Refusal>((tree, rows::versions(&rows, &named)?))
             });
             let (tree, versions) = read.await?;

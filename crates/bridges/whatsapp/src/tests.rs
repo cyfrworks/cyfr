@@ -35,13 +35,28 @@ fn press(verdict: ChatVerdict) -> Press {
     }
 }
 
+/// When each message of the transcripts was written, in seconds.
+const TIMES: [(u32, u64); 9] = [
+    (1, 1_798_365_600),
+    (2, 1_798_365_610),
+    (3, 1_798_365_700),
+    (5, 1_798_365_710),
+    (8, 1_798_365_760),
+    (9, 1_798_365_770),
+    (10, 1_798_365_771),
+    (12, 1_798_365_772),
+    (14, 1_798_365_780),
+];
+
 fn said(whom: &str, message: u32, said: Said) -> Pushed {
-    Pushed::Said(Inbound {
+    let text = TIMES.iter().find(|(it, _)| *it == message).unwrap().1;
+    let message = Inbound {
         chat: format!("100000000000002:{whom}"),
         user: whom.to_owned(),
         message: format!("wamid.MADEUP{message:023}"),
         said,
-    })
+    };
+    Pushed::Said(message, text * 1_000)
 }
 
 fn wrote(whom: &str, message: u32, text: &str) -> Pushed {
@@ -261,8 +276,9 @@ fn a_delivery_that_is_none_of_metas_is_malformed_and_one_with_nothing_is_empty()
         {"field":"messages","value":{"metadata":{"phone_number_id":"1"},"messages":[null,
         {"from":"2","id":"w","type":"text","text":{"body":""}},
         {"from":"2","id":"w","type":"interactive","interactive":{"button_reply":{"id":"x"}}},
-        {"from":"2","id":"w","type":"text","text":{"body":"Hi"}}]}}]}]}"#;
-    let [Pushed::Said(one)] = &read(strange).unwrap()[..] else {
+        {"from":"2","id":"w","timestamp":"now","type":"text","text":{"body":"When?"}},
+        {"from":"2","id":"w","timestamp":"7","type":"text","text":{"body":"Hi"}}]}}]}]}"#;
+    let [Pushed::Said(one, 7_000)] = &read(strange).unwrap()[..] else {
         panic!("one message is one")
     };
     assert_eq!(
