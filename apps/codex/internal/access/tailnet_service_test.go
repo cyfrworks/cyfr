@@ -37,7 +37,7 @@ func TestTheTailnetServiceIsNoProxy(t *testing.T) {
 	for _, set := range tailscale.Environment {
 		name, _, _ := strings.Cut(set, "=")
 		switch name {
-		case "TS_SOCKS5_SERVER", "TS_OUTBOUND_HTTP_PROXY_LISTEN", "TS_TAILSCALED_EXTRA_ARGS", "TS_LOCAL_ADDR_PORT", "TS_HEALTHCHECK_ADDR_PORT", "TS_DEBUG_ADDR_PORT":
+		case "TS_SOCKS5_SERVER", "TS_OUTBOUND_HTTP_PROXY_LISTEN", "TS_TAILSCALED_EXTRA_ARGS", "TS_LOCAL_ADDR_PORT", "TS_HEALTHCHECK_ADDR_PORT", "TS_DEBUG_ADDR_PORT", "TS_ENABLE_HEALTH_CHECK", "TS_ENABLE_METRICS":
 			t.Errorf("tailscale listens on its container's network: %s", set)
 		}
 	}
