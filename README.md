@@ -17,7 +17,7 @@ CYFR is a workspace for working with AI, on a machine of your own. You talk ther
 
 CYFR works end to end and is tested hard, but it is still in alpha. A newer release may not be able to use your CYFR's database: you then stay on the release you have, or start over and lose everything in your CYFR, including invited members' private threads and files. Behaviour changes without a compatibility layer, and there is no support promise. Read the release notes before you update.
 
-## Prompts aren't permissions
+## Prompts are not permissions
 
 A prompt can tell a model what not to do, but you can only hope it obeys. CYFR controls what a model can reach through it: the tools it is offered, the hosts it may call, and the keys it may use. A key stays with CYFR, which attaches it to the request that uses it and never gives it to the model.
 
@@ -297,7 +297,7 @@ Open CYFR's address in a browser, or open it in the app. Your threads and the pa
 
 **Later** sets a card aside without answering it. A count says how many cards are waiting, and pressing it shows them again. The five minutes keep running. A card you sign for something you have just asked for in that tab has no Later: **Cancel** takes you back to where you asked. **Settings → Security** lists what you always allow, and you can remove it there. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you, which waits until you look. That run has ended by then, so you cannot allow it once: what you always allow there applies from the next run.
 
-**Credentials.** You type an API key, a token or a password into CYFR's own form, with the hosts it may be sent to and the one place in a request where it goes. It is sealed in your browser or the app, where you type it, and opened only by the part of CYFR that keeps the keys. Nobody can read it back. You can let a person, a thread or everyone here use an API key that no program or reagent can read. Limit it in **Settings → Credentials** to the kinds of request and the paths they need, such as `/v1`, then press **Share a credential** in **Settings → Shares**. They can use it, and see that it is yours, what you call it, what kind it is and the hosts it may be sent to, including when you change them. They never see the key itself.
+**Credentials.** You type an API key, a token or a password into CYFR's own form, with the hosts it may be sent to and the one place in a request where it goes. It is sealed in your browser or the app, where you type it, and opened only by the part of CYFR that keeps the keys. Nobody can read it back. You can let a person, a thread or everyone here use an API key that no program or reagent can read. Press **Change** beside it in **Settings → Credentials** and limit it to the paths they need, such as `/v1`. Then press **Share a credential** in **Settings → Shares**. They can use it, and see that it is yours, what you call it, what kind it is and the hosts it may be sent to, including when you change them. They never see the key itself.
 
 When the provider gives you a new key, press **Replace** beside the old one in **Settings → Credentials**. The card you sign names each tool server, program, webhook and connected chat that has the old one, and says whether it continues with the new one. For everything else you had allowed with the old one, a card asks you again.
 
