@@ -21,7 +21,10 @@ import { UntoldError, untold } from "./untold.mjs";
 const CHROME = process.env.CHROME ?? "google-chrome";
 /** What starts each browser, and ends it once whoever asked for it lets go of it or is gone. */
 const KEEPER = fileURLToPath(new URL("./keeper.mjs", import.meta.url));
-const WAIT_MS = 15_000;
+/** How long what has to come is waited for before it is said that it never did. It ends what hangs, and measures nobody: the slowest machine is far from it. */
+const WAIT_MS = 60_000;
+/** The same for a whole proof. */
+const PROOF_MS = 600_000;
 /** The most a browser takes to open, whatever of that it takes it for: the first on a cold machine reads all of its program from the disk. */
 export const OPEN_MS = 60_000;
 /** The most that is kept of what a browser writes: its last letters. */
@@ -47,12 +50,12 @@ export function within(waited, what, most = WAIT_MS) {
 }
 
 /**
- * Runs a proof: `run(keep)` to its end, to what it throws, to `deadline` ms or
- * to a signal, whichever comes first. Then everything it gave to `keep` is
+ * Runs a proof: `run(keep)` to its end, to what it throws, to `PROOF_MS` or to
+ * a signal, whichever comes first. Then everything it gave to `keep` is
  * closed, last first, and the process exits saying how it went. A browser that
  * is still open then is gone with the process. It is noon as it begins.
  */
-export async function proof(run, deadline = 180_000) {
+export async function proof(run) {
   beginsAtNoon();
   const kept = [];
   let ending;
@@ -70,9 +73,9 @@ export async function proof(run, deadline = 180_000) {
     })());
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => void end(130));
   const late = setTimeout(() => {
-    console.error(`\nFAILED: not done after ${deadline} ms`);
+    console.error(`\nFAILED: not done after ${PROOF_MS} ms`);
     void end(1);
-  }, deadline);
+  }, PROOF_MS);
   const failed = await run((held) => (kept.push(held), held)).then(
     () => false,
     (why) => (console.error(why), true),
@@ -178,7 +181,7 @@ async function driven(address, isOurs, finds, ends) {
       const id = next++;
       asked.set(id, { resolve, reject, method, sessionId });
       socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-    }), `the browser's answer to ${method}`, OPEN_MS);
+    }), `the browser's answer to ${method}`);
   /**
    * A key or a press that was on its way to a page that is gone went with it, and Chrome answers it never. One that the page that stays has is
    * answered before that page answers what it is asked after it: whatever is not by then is let go.
@@ -376,7 +379,7 @@ export function click(selector, text) {
   return new Promise((clicked, fails) => {
     const again = () => {
       if (clicks()) clicked(true);
-      else if (performance.now() - since > 10_000) fails(new Error(`never: "${text}" to click, at ${selector}`));
+      else if (performance.now() - since > 50_000) fails(new Error(`never: "${text}" to click, at ${selector}`));
       else setTimeout(again, 20);
     };
     again();

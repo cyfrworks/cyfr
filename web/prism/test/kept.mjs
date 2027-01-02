@@ -80,4 +80,4 @@ await proof(async (keep) => {
     await page.call(KERNEL, shut);
     console.log(`ok  it offers to keep nothing of a credential of the kind ${kind}, and a screen reader hears that its secret is hidden`);
   }
-}, 120_000);
+});
