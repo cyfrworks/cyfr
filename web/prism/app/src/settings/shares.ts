@@ -9,6 +9,7 @@ import { sharesOf } from "../keyed.ts";
 import { type Choice, apart, begun, quoted } from "../../../shared/src/names.ts";
 import { type Ground, type Listing, type Page, asks, empty, part, pill, row, turns } from "../parts.ts";
 import { nothingYet } from "../nothing.ts";
+import { listed } from "./credentials.ts";
 import { sharedChoices } from "../threads.ts";
 
 const usesToday = (count: number) => `${count.toLocaleString()} ${count === 1 ? "use" : "uses"} today`;
@@ -29,17 +30,7 @@ export function shares(ground: Ground, page: Page): void {
   /** What this person's credentials are called, and the threads they sit in, as they were when the list was read. */
   let names: Map<string, string> | undefined;
   let threads: (() => readonly Choice[]) | undefined;
-  const credentials = async () => {
-    const found: Choice[] = [];
-    for (let after: string | undefined, more = true; more; ) {
-      const answer = await kernel.call("vault.list", after ? { after } : {});
-      if (!("entries" in answer)) break;
-      for (const { entry, name } of answer.entries.entries) found.push([entry, name]);
-      after = answer.entries.entries.at(-1)?.entry;
-      more = answer.entries.more && after !== undefined;
-    }
-    return new Map(apart(found));
-  };
+  const credentials = async () => new Map(apart((await listed(ground)).map(({ entry, name }): Choice => [entry, name])));
   const unread = el("div", { class: "acts", hidden: "" }, el("p", { class: "quiet", role: "status" }, "Some names couldn’t be read. You can still stop each share."), button("Try again", () => void list.again()));
   const read = async () => {
     // A share is listed and can be ended whether or not what it names could be read. What an earlier reading had is not said for this one.

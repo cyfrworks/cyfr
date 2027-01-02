@@ -42,7 +42,7 @@ import { type Way, inHomesWords, isOfProgram, lent, unanswered } from "./unanswe
 /** What a window hears as its person comes back to it. */
 const SEEN = ["focus", "visibilitychange"];
 /** The most files a message carries. */
-const FILES = 2;
+export const FILES = 2;
 
 /** How long messages that were covered are before somebody's eyes until they count as seen. */
 const UNCOVERED_MS = 500;

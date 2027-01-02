@@ -3,9 +3,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import { fixtureId } from "../../test/fixture-names.ts";
 
 import { FILE_BYTES, type State, Thread, attachment, forgets } from "../src/thread.ts";
+import { FILES } from "../src/thread-view.ts";
 import { Refused } from "../src/kernel.ts";
 import { FakeKernel, refusal } from "./home.ts";
 
@@ -245,4 +247,11 @@ test("a page that opens a thread out of reach shows what the last page of it had
   kernel.reading.get(OWN)?.end("revoked");
   last.end();
   assert.deepEqual(bodies(opens(false).state), []);
+});
+
+test("how many files a message has, and how large one may be, are the numbers the home's own contract has", () => {
+  const { operations } = JSON.parse(readFileSync(new URL("../../test/generated/call-arguments.json", import.meta.url), "utf8"));
+  const { maxItems, items } = operations["message.send"].properties.attachments;
+  // A file is sent in base64, four letters for three bytes: the most letters there may be are that many bytes.
+  assert.deepEqual([FILES, FILE_BYTES], [maxItems, (items.properties.base64.maxLength / 4) * 3]);
 });
