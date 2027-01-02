@@ -218,12 +218,25 @@ impl Account {
         self.log_with([self.recovery_of_all()])
     }
 
+    /// The same account once its recovery key added another passkey, which it signs with.
+    /// Its log lists both.
+    pub fn with_another_passkey(&self) -> Self {
+        let other = Self {
+            passkey: p256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap(),
+            credential_id: b"another passkey".to_vec(),
+            ..self.clone()
+        };
+        let key = other.passkey_key();
+        let log = other.log_with([Change::AddKey { key, aaguid: None }]);
+        Self { log, ..other }
+    }
+
     /// Its passkey, as a log lists it.
     pub(super) fn passkey_key(&self) -> Key {
-        let (_, credential_id, point) = passkey();
+        let point = self.passkey.verifying_key().to_sec1_point(false);
         Key {
-            point,
-            credential_id,
+            point: point.as_bytes().try_into().unwrap(),
+            credential_id: self.credential_id.clone(),
         }
     }
 

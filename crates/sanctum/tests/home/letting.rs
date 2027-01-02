@@ -787,19 +787,69 @@ async fn what_a_device_signed_is_done_only_while_it_is_let_in() {
         }
         assert!(put.is_ok(), "{is_out}");
     }
+}
 
-    // Nor does one sign that is not let in, or is no more.
-    let home = home();
-    let me = home.alice().await;
-    let args = a_key("OpenAI", "api_key", KEY, 1);
-    let card = asked(home.put(&me, raw(args)).await);
-    for was_in in [false, true] {
-        if was_in {
+/// The key of a computer that this home never let in signs nothing here, whoever's it is:
+/// not where it said hello and waits, and not once it is out.
+#[tokio::test]
+async fn a_device_that_is_not_let_in_signs_no_card() {
+    for stands in ["never here", "waits", "removed"] {
+        let home = home();
+        let me = home.alice().await;
+        if stands == "waits" {
+            drop(home.waits(&alice()).await);
+        }
+        if stands == "removed" {
             drop(home.lets_device_in(&alice()).await);
             home.removes_device(&me, &alice()).await;
         }
+        let args = a_key("OpenAI", "api_key", KEY, 1);
+        let card = asked(home.put(&me, raw(args.clone())).await);
         let signs = home.signs_by_device(&me, &alice(), card).await;
-        assert_eq!(why(signs).1, "signature_refused");
+        assert_eq!(why(signs).1, "signature_refused", "{stands}");
+        home.seals();
+        let put = home.put(&me, with(card, args)).await;
+        assert!(put.is_err(), "{stands}: what nobody signed for is done");
+    }
+}
+
+/// A passkey that is taken off the account has confirmed nothing that is not done yet:
+/// where the home learns so while it reads the account for that very signature, and where
+/// it does after that. The session that another passkey opened goes on.
+#[tokio::test]
+async fn a_passkey_that_is_taken_off_as_it_signs_a_card_confirmed_nothing() {
+    for is_meanwhile in [true, false] {
+        let other = alice().with_another_passkey();
+        let home = home();
+        let serves = |log| home.directory.serve(&other.identifier, log);
+        serves(other.log.clone());
+        let me = home.alice().await;
+        let args = a_key("OpenAI", "api_key", KEY, 1);
+        let card = asked(home.put(&me, raw(args.clone())).await);
+        let goes = async || {
+            serves(other.without_its_passkey());
+            testing::follow_all(&home.sanctum).await;
+        };
+        if is_meanwhile {
+            let arrives = home.directory.slow();
+            home.directory.asked();
+            let learns = async {
+                while home.directory.asked().is_empty() {
+                    tokio::task::yield_now().await;
+                }
+                goes().await;
+                arrives.cancel();
+            };
+            let (signs, ()) = tokio::join!(home.signs(&me, &other, card), learns);
+            assert_eq!(why(signs).1, "signature_refused");
+        } else {
+            answer(home.signs(&me, &other, card).await);
+            goes().await;
+        }
+        assert!(home.acts(&me).await);
+        home.seals();
+        let put = home.put(&me, with(card, args)).await;
+        assert!(put.is_err(), "{is_meanwhile}: it is done all the same");
     }
 }
 
