@@ -277,7 +277,7 @@ fn nobody_is_told_of_a_thread_they_have_before_them() {
     let follows = json!({"t": "sub", "id": 1, "stream": "thread.events",
         "args": {"thread": SHARED}, "credit": 8});
     app.app(&follows);
-    app.homes.attended(true);
+    app.attended(true);
     app.is_new("alice", &[row(SHARED, 7)]);
     assert_eq!((app.icon, app.given), (1, 0));
     assert!(!app.has_asked("alice", "shared_thread.everyone"));
@@ -285,11 +285,11 @@ fn nobody_is_told_of_a_thread_they_have_before_them() {
     app.is_new("bob", &[row(THREAD, 7)]);
     assert_eq!(app.notice()[0], "bob");
     // They go to another program, and the page stands there as before.
-    app.homes.attended(false);
+    app.attended(false);
     app.is_new("alice", &[row(SHARED, 8)]);
     app.says_last("alice", 8, &message("person", MIRA));
     // They come back before its name is known: they see it.
-    app.homes.attended(true);
+    app.attended(true);
     app.says_name("alice", &json!({"person": MIRA, "name": "mira"}));
     assert_eq!(app.given, 1);
     // They turn to another page: what comes now is out of their sight.
@@ -643,8 +643,8 @@ fn what_is_asked_within_the_half_minute_is_told_after_it() {
     assert_eq!(app.called, [card]);
     // Whoever came meanwhile has it before them.
     let mut app = begins();
-    app.homes.attended(true);
-    app.homes.attended(false);
+    app.attended(true);
+    app.attended(false);
     app.waits(60_000);
     assert_eq!(app.called, []);
 }
@@ -658,10 +658,10 @@ fn whoever_came_and_went_is_called_for_the_next_at_once() {
         app.called.clear();
         app.card("bob", &line(nth));
         assert_eq!(app.called, [Some(Calls::Card)], "{nth}");
-        app.homes.attended(true);
+        app.attended(true);
         app.verdict("allow_once");
         app.answers("bob", "system.settle", &json!({"ok": {}}));
-        app.homes.attended(false);
+        app.attended(false);
         app.waits(5_000);
     }
 }
@@ -671,7 +671,7 @@ fn whoever_came_and_went_is_called_for_the_next_at_once() {
 fn whoever_did_not_come_after_all_is_called_for_what_asks() {
     let mut app = App::elsewhere();
     app.called.clear();
-    app.homes.attended(true);
+    app.attended(true);
     app.card("bob", &line(1));
     app.called.clear();
     let now = app.now();

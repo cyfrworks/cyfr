@@ -46,6 +46,7 @@
   !ifndef __UNINSTALL__
     SetOverwrite on
     !insertmacro TakesItsPlace
+    !insertmacro TakesTheShortcuts
     SetOverwrite off
   !endif
 !macroend

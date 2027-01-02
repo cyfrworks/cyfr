@@ -27,7 +27,7 @@ const PRESENCE = "Your computer is asking if it’s you. Don’t see its window?
 /** What is said once they were there: the computer asks no more, and the card is signed. */
 const SIGNED = "Signed. Waiting for this CYFR.";
 /** What is said of an answer the host did not take: something moved or came between as it was given. */
-const NOT_TAKEN = "The window moved as you pressed. Press again.";
+const NOT_TAKEN = "That press didn’t count. Press again.";
 /** What a page comes to that the host shows again as it was, and says nothing of. */
 const AS_IT_WAS = () => refused("conflict", "shown_again", "");
 /** What a call comes to whose form is gone: nobody is there to be told. */
@@ -81,8 +81,8 @@ interface Presented {
   under?: string;
   /** What a page or a question stands in. */
   form?: FormDialog;
-  /** The host has said that it takes an answer. It says so again where it held one back since. */
-  armed: boolean;
+  /** The last time that the host said it takes an answer, by its number: 0 before that. It says so again, with the next, where it held one back since. What is said brings this back, and an answer under an older one counts for nothing there. */
+  arm: number;
   /** What says that its person is done with it, where it is a page or a question. */
   no: FromSurface;
   /** An answer to its card is on its way. */
@@ -106,7 +106,7 @@ interface Presented {
 }
 
 /** The surface in this document. `tell` takes what the host says, `answers` hands something back to it, and `looks` is to be called again and again. */
-export function surface(guard: Guard, answers: (token: string, answer: FromSurface) => void): { tell(message: ToSurface): void; looks(): void } {
+export function surface(guard: Guard, answers: (under: { token: string; arm: number }, answer: FromSurface) => void): { tell(message: ToSurface): void; looks(): void } {
   let now: Presented | undefined;
   /** The number of the last call: each is higher than the one before, whichever form makes it. */
   let last = 0;
@@ -120,7 +120,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     draw?.();
     return draw !== undefined;
   };
-  const say = (from: Presented | undefined, answer: FromSurface) => void (from && from === now && answers(from.token, answer));
+  const say = (from: Presented | undefined, answer: FromSurface) => void (from && from === now && answers({ token: from.token, arm: from.arm }, answer));
   const asked = new CardDialog({
     guard,
     shown() {},
@@ -146,7 +146,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
 
   /** Says that its person is done with the form that stands there. The host takes `closed` at any time but while it is at work, and anything else only once its guard is over: so it is said again each time that is, until the form goes. */
   function refuses(): void {
-    if (now?.form?.left && (now.no.t === "closed" || now.armed)) say(now, now.no);
+    if (now?.form?.left && (now.no.t === "closed" || now.arm > 0)) say(now, now.no);
   }
   /** Its person is done with a form, unless another of the kernel's follows it at once. */
   const leaves = () => void setTimeout(refuses);
@@ -162,7 +162,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
 
   /** Something is presented from here on. The host's guard is not over before the host says so. */
   function holds({ token, rests }: Showing, its: Presented): Presented {
-    [its.token, its.armed, its.typed, its.begun] = [token, false, false, false];
+    [its.token, its.arm, its.typed, its.begun] = [token, 0, false, false];
     guard.awaits(true);
     // The document that the system was asking under may have been another: what is typed on is meant for that all the same.
     if (rests) guard.lends();
@@ -191,7 +191,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   function begins<Form extends FormDialog | undefined>(showing: Showing, form: (mine: Presented) => Form, page?: string): [mine: Presented, form: Form] {
     ends();
     const { token, home } = showing;
-    const mine = holds(showing, { token, armed: false, no: { t: "closed" }, calls: new Map(), ...(page === undefined ? {} : { page }) });
+    const mine = holds(showing, { token, arm: 0, no: { t: "closed" }, calls: new Map(), ...(page === undefined ? {} : { page }) });
     const made = form(mine);
     whose((made ?? asked).whose, home);
     if (made) {
@@ -475,17 +475,19 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       if (!now || message.token !== now.token) return;
       switch (message.t) {
         case "arm": {
-          const { armed, given } = now;
-          now.armed = true;
+          const { arm, given } = now;
+          now.arm = message.nth;
           guard.awaits(false);
           // Said again, it was held back meanwhile: an answer that was on its way was not taken, and may be given anew.
-          if (armed && given) {
+          if (arm && given) {
             delete now.given;
             asked.says(NOT_TAKEN);
           }
-          comes({ refusal: armed ? refused("conflict", "not_taken", NOT_TAKEN) : AS_IT_WAS() });
+          comes({ refusal: arm ? refused("conflict", "not_taken", NOT_TAKEN) : AS_IT_WAS() });
           return refuses();
         }
+        case "hold":
+          return guard.awaits(true);
         case "wait":
           guard.lends();
           moves(true);

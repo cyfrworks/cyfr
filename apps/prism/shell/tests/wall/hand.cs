@@ -41,6 +41,8 @@ static class Hand {
   [DllImport("user32")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32")] static extern bool AttachThreadInput(uint one, uint other, bool are);
   [DllImport("user32")] static extern IntPtr SetFocus(IntPtr window);
+  [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowEx(uint more, string kind, string title, uint how, int x, int y, int wide, int high, IntPtr over, IntPtr menu, IntPtr module, IntPtr with);
   [DllImport("kernel32")] static extern uint GetCurrentThreadId();
 
   /// The windows on the screen of the processes `of`, and what each is called. One
@@ -126,6 +128,33 @@ static class Hand {
       case "front":
         Console.WriteLine(Whose(GetForegroundWindow()));
         return 0;
+      case "acts":
+        // As Narrator presses, by no hand: the key of so many processes' windows that
+        // is called so.
+        var key_ = new AndCondition(new PropertyCondition(AutomationElement.NameProperty, said[2]), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+        foreach (var window in Windows(new[] { uint.Parse(said[1]) })) {
+          var found = AutomationElement.FromHandle(window.Key).FindFirst(TreeScope.Descendants, key_);
+          if (found == null) continue;
+          ((InvokePattern)found.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+          return 0;
+        }
+        Console.Error.WriteLine("no key is called {0}", said[2]);
+        return 1;
+      case "takes":
+        // A window of another program's takes the front for so many milliseconds,
+        // and gives it back to the one that had it.
+        var had = GetForegroundWindow();
+        var takes = CreateWindowEx(8, "STATIC", "another program", 0x90000000, 20, 20, 240, 120, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        for (var until = Environment.TickCount + 2000; GetForegroundWindow() != takes; Thread.Sleep(1)) {
+          if (Environment.TickCount > until) {
+            Console.Error.WriteLine("it was not let to the front, which is {0}", Whose(GetForegroundWindow()));
+            return 1;
+          }
+          SetForegroundWindow(takes);
+        }
+        Thread.Sleep(int.Parse(said[1]));
+        SetForegroundWindow(had);
+        return 0;
       case "drops":
         // For so many milliseconds the page in front lets go of the keyboard again
         // and again, and its window keeps it, as where a screen reader presses.
@@ -184,7 +213,7 @@ static class Hand {
           foreach (var page in Children(engine, "--type=renderer")) Process.GetProcessById((int)page).Kill();
         return 0;
       default:
-        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key, down, again or up, and a key of Keys, close PID, end PID, front, drops MS, taskbar PID or listens MS");
+        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key, down, again or up, and a key of Keys, close PID, end PID, front, acts PID NAME, takes MS, drops MS, taskbar PID or listens MS");
         return 2;
     }
   }

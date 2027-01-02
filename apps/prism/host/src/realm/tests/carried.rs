@@ -1317,7 +1317,7 @@ impl App {
     /// the guard is over, and is there for it where `attends` says so. Answers
     /// what the card is called whose signature is on its way.
     fn tries_to_sign(&mut self, attends: bool) -> Option<Json> {
-        self.pass(GUARD_MS);
+        self.arms();
         if self.is_asked() {
             let signs = json!({"t": "verdict", "verdict": "sign"});
             self.says_by(Command::SystemVerdict, signs);
@@ -1354,7 +1354,7 @@ impl App {
         heard.extend(rets.map(|it| it["msg"]["id"].clone()));
         if reads && self.is_there() && self.shown["page"]["notice"].is_string() {
             heard.push(self.shown["page"]["title"].clone());
-            self.pass(GUARD_MS);
+            self.arms();
             self.says_by(Command::SystemClosed, json!({"t": "closed"}));
         }
     }

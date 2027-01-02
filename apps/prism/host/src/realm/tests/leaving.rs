@@ -213,7 +213,7 @@ fn nothing_goes_before_it_was_before_them() {
         // Whoever saw it and went knows of it.
         let mut app = begun();
         assert!(leaves(&mut app).is_empty());
-        app.homes.attended(false);
+        app.attended(false);
         app.pass(READS_MS);
         assert!(!leaves(&mut app).is_empty());
 
@@ -233,7 +233,7 @@ fn nothing_goes_before_it_was_before_them() {
         let now = app.now();
         let instance = made(&press(&mut app.homes, now)).expect("it is asked for");
         assert!(app.homes.is_come(true, now).is_empty());
-        app.homes.attended(false);
+        app.attended(false);
         let acts = app.homes.system_listen(instance, now);
         app.done(acts);
         app.pass(2 * ANSWERS_MS);

@@ -738,8 +738,6 @@ pub struct Homes {
     calls_later: bool,
     /// Whether its person is here, or pressed their way here.
     is_attended: bool,
-    /// Whether the keyboard is with the surface's own window.
-    is_at_surface: bool,
     /// Whether the app goes on without a window (`sight.rs`).
     sight: sight::Sight,
     /// What the app's icon says.
@@ -842,7 +840,6 @@ impl Homes {
             callers: Vec::new(),
             calls_later: false,
             is_attended: false,
-            is_at_surface: false,
             sight: sight::Sight::default(),
             counted: 0,
             device: device_name(device),
@@ -1024,8 +1021,8 @@ impl Homes {
 
     /// The network, or the app, is back: what failed is tried again.
     pub fn wake(&mut self, now: Now) -> Vec<Act> {
-        self.surface.disturbed(now.steady);
-        let mut acts = self.on_surface(now, |surface| surface.wake(now.steady));
+        let mut acts = self.system_disturbed(now);
+        acts.extend(self.on_surface(now, |surface| surface.wake(now.steady)));
         if let Main::Waiting { home, .. } = &self.main
             && self.tries.wakes(now.steady)
         {
@@ -2488,7 +2485,6 @@ impl Homes {
     /// The surface of `instance` is gone: it was to be, or its person closed
     /// it, or it ended by itself, which closes nothing.
     pub fn system_gone(&mut self, instance: u64, now: Now) -> Vec<Act> {
-        self.is_at_surface = false;
         let mut acts = self.on_surface(now, |surface| surface.gone(instance, now.steady));
         self.stay_seen(now, &mut acts);
         acts
@@ -2521,9 +2517,18 @@ impl Homes {
         }
     }
 
-    /// The window gained or lost the focus, moved, was sized or covered.
-    pub fn system_disturbed(&mut self, now: Now) {
-        self.surface.disturbed(now.steady);
+    /// The window moved, was sized or covered. Which window is in front is told by
+    /// `is_come`, `is_left` and `attended`.
+    pub fn system_disturbed(&mut self, now: Now) -> Vec<Act> {
+        let told = self.surface.disturbed(now.steady);
+        self.surface_hears(told)
+    }
+
+    /// The surface's document is `told` something, where there is anything to.
+    pub(super) fn surface_hears(&self, told: Option<ToSystem>) -> Vec<Act> {
+        let mut acts = Vec::new();
+        self.tells(told, &mut acts);
+        acts
     }
 
     /// A press on the surface, from a container that sees them.
