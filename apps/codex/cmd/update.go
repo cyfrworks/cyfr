@@ -2515,7 +2515,7 @@ func (u *updater) readSchema(image string) error {
 		schema, err = markedLine(output, "CYFR_SCHEMA=")
 	}
 	if err == nil && !schemaFingerprint.MatchString(schema) {
-		err = fmt.Errorf("the answer %q names no database schema", schema)
+		err = fmt.Errorf("the answer %q is not a database schema fingerprint", schema)
 	}
 	if err != nil {
 		// What docker says passes the engine's redaction, .env's values
@@ -2526,7 +2526,7 @@ func (u *updater) readSchema(image string) error {
 			redaction = u.engine.Redactor()
 		}
 		err = redaction.Err(err)
-		return fmt.Errorf("cyfr %s could not tell whether release %s can use the database of your CYFR (%v); %s. Fix the cause and run 'cyfr %s' again", u.command, u.version, err, u.unchanged(nothingWasStopped), u.command)
+		return fmt.Errorf("cyfr %s could not tell whether release %s can use your CYFR's database (%v); %s. Fix the cause and run 'cyfr %s' again", u.command, u.version, err, u.unchanged(nothingWasStopped), u.command)
 	}
 	if u.manifest == nil {
 		if err := u.fetchManifest(); err != nil {
@@ -2543,17 +2543,15 @@ func (u *updater) readSchema(image string) error {
 		keep := "Nothing in your CYFR has changed, and it can stay " + stays + ": you do not have to do anything."
 		// Where this cyfr is its own there is nothing to put back.
 		if u.leaving != version.Version {
-			again := "To have the cyfr command of your CYFR's own release again, run '" + putBack(own) + "'"
+			again := "To switch back to your CYFR's release of the cyfr command, run '" + putBack(own) + "'"
 			if release.IsVersion(u.leaving) && release.IsVersion(named) && named != u.leaving {
 				// A start takes the release the files name, which is not the one that
 				// runs, and its own cyfr update takes their word and refuses.
 				again += ", then 'cyfr up --force', which replaces docker-compose.yml and Caddyfile with that release's. Copy any edits of yours first"
-			} else {
-				again = "It can still start, stop, back up and restore your CYFR. " + again
 			}
-			keep += " The cyfr command is of another release. " + again + "."
+			keep += " Your cyfr command is from another release. " + again + "."
 		}
-		return fmt.Errorf("Release %s cannot use the database of your CYFR, so %s.\n%s\n%s", u.version, u.unchanged(nothingWasStopped), keep, startOver(u.version))
+		return fmt.Errorf("Release %s cannot use your CYFR's database, so %s.\n%s\n%s", u.version, u.unchanged(nothingWasStopped), keep, startOver(u.version))
 	}
 	if err != nil {
 		return fmt.Errorf("cyfr %s could not read which release your CYFR runs (%v); %s. Fix the cause and run 'cyfr %s' again", u.command, err, u.unchanged(nothingWasStopped), u.command)
@@ -2567,9 +2565,9 @@ func putBack(rel string) string { return "cyfr update --version " + rel }
 // startOver is what starting over on release rel deletes, what can be kept of it
 // and how it is done.
 func startOver(rel string) string {
-	return fmt.Sprintf(`Starting over on release %[1]s deletes everything in your CYFR: what is yours, and what everyone you invited has in it, their private threads and files too. Before you start over:
+	return fmt.Sprintf(`Starting over on release %[1]s deletes everything in your CYFR, including invited members' private threads and files. Before you start over:
 - While CYFR runs, everyone can download their own files, on their Files page. Threads cannot be downloaded.
-- If you may want to go back, run 'cyfr backup', then move backups/ out of CYFR's folder: everything in that folder is deleted. A backup leads back to the release it was made on, not to release %[1]s.
+- If you might want to go back, run 'cyfr backup', then move backups/ out of CYFR's folder: everything in that folder is deleted. A backup restores the release it was made on, not a newer one.
 Then run 'cyfr uninstall' and the commands it prints for CYFR's folder and its volumes, and install release %[1]s with: %[2]s | CYFR_VERSION=%[1]s sh`, rel, installScript)
 }
 

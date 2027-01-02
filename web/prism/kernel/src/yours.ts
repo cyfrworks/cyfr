@@ -74,23 +74,29 @@ interface Said {
   code?: string;
 }
 
-const NOT_RUNNING = "Nothing answered there. That CYFR may not be running, or this computer can’t reach it.";
+const NOT_RUNNING = "That CYFR may not be running, or this computer can’t reach it.";
 /** Where a new computer of somebody who is in a CYFR already gets the link it comes by. */
 const BY_SECURITY = "open Security and press “Add another computer”. Or ask an administrator there for a link.";
 const OWN_LINK = `On a computer that already opens that CYFR, ${BY_SECURITY}`;
 /** The same before anything was tried, for whoever has no link. */
 const IN_ALREADY = `Already in a CYFR? On a computer that opens it, ${BY_SECURITY}`;
+/** What to do first about a link that no CYFR here is known by: with one wrong letter it leads nowhere, or to what it doesn’t name, and nobody can tell that from the rest. */
+const LOOK_AGAIN = "Check the link, or copy it again.";
 /** What lets one in who is new is used up with the first of them, and nobody new is answered by the link then: nor is a new computer of somebody who is in. */
-const USED_UP = "Couldn’t connect. The invitation may have been used. If you are in that CYFR already, this new computer needs a link of its own.";
-const USED_UP_MORE = `${OWN_LINK} If you are new there, ask the person who invited you for a new link, or whether that CYFR is running.`;
-const NOT_BY_LINK = "It may not be running, or its link may not be taking new computers right now.";
+const USED_UP = `Couldn’t connect. ${LOOK_AGAIN} If it’s right, the invitation may have been used.`;
+const USED_UP_MORE = `If you are in that CYFR already, this new computer needs a link of its own. ${OWN_LINK} If you are new there, ask the person who invited you for a new link, or whether that CYFR is running.`;
+/** One that was copied as it was given leads nowhere all the same once that CYFR has another, or takes nobody new by it. */
+const NOT_BY_LINK = `If the link is right, that CYFR may not be running, or the link may have expired or been replaced. ${OWN_LINK}`;
 const NO_RELAY = "This computer can’t reach the service that link goes through. Check that it is online.";
 /** Of one that only its link leads to, and that has not let this computer in by its key: what it may be, and who can help. */
-const NO_PLACE = `Nothing answered by the private link. That CYFR may not be running, or it doesn’t know this computer. ${OWN_LINK}`;
+const NO_PLACE = `That CYFR may not be running, or it doesn’t know this computer. ${OWN_LINK}`;
 const NEW_KEY = "This computer has a new key. Confirm with your passkey, on this device, to let it in.";
 const NOT_IN = "It answered, but this computer didn’t get in this time.";
 /** What stands there shows by no key that it is the CYFR that is meant. A computer whose date is days off takes the right one for it too. */
 const NOT_ITS_KEY = "It didn’t show this CYFR’s key. If this computer’s date is wrong, fix that. If the CYFR was set up again, remove it here and add it again.";
+/** The same of one that is not here yet. Its private link names its key, and has to be another where it was set up again. */
+const CHECK_DATE = "If the link is right, check this computer’s date.";
+const NOT_AS_LINKED = `${CHECK_DATE} If that CYFR was set up again, ask for its new link.`;
 const APP_OLDER = "This app is too old for that CYFR. Update the app.";
 const HOME_OLDER = "That CYFR is too old for this app. Update it.";
 const UPDATES = "Run “cyfr update” on the computer where it runs.";
@@ -152,17 +158,17 @@ function ofRow(note: Note, byLink?: true): Said | undefined {
   return found(byLink && said?.does ? { ...said, does: said.does.filter((it) => it !== "browser") } : said, code);
 }
 
-/** What the page that adds a CYFR says of the one at `host` that it goes to, which answers at `home`. */
-function ofAdding(note: Note, host: string, home: string): Said | undefined {
+/** What the page that adds a CYFR says of the one at `host` that it goes to, which answers at `home`. One that `isHere` already is known by its key. */
+function ofAdding(note: Note, host: string, home: string, isHere: boolean): Said | undefined {
   const [is, says, code] = noted(note);
   const adding: Record<string, Said> = {
     later: { says: `${host} can’t let you in right now.`, tries: true, more: own(says) },
     unreached: { says: `Couldn’t connect to ${host}. Check the link.`, tries: true, more: NOT_RUNNING },
     not_this_time: { says: `Couldn’t get in at ${host}.`, tries: true, more: NOT_IN },
-    untrusted: { says: `${host}’s certificate isn’t trusted. Nothing was sent.`, tries: true, more: "It may have expired, or be for another address." },
+    untrusted: { says: `${host}’s certificate isn’t trusted. Nothing is sent there.`, tries: true, more: "It may have expired, or be for another address." },
     elsewhere: { says: `${host} says it is at another address.`, tries: true, more: `It says that it is at ${says}, and not at ${home}, so this computer didn’t sign in there. An administrator there can fix that: its log says how.` },
     refused: { says: `${host} didn’t let this computer in.`, more: own(says) },
-    another: { says: `Something else answers at ${host}. Nothing was sent.`, tries: true, more: NOT_ITS_KEY },
+    another: isHere ? { says: `Something else answers at ${host}. Nothing is sent.`, tries: true, more: NOT_ITS_KEY } : { says: `This app couldn’t verify the CYFR at ${host}. Check the link.`, tries: true, more: CHECK_DATE },
     app_older: { says: APP_OLDER, tries: true },
     home_older: { says: HOME_OLDER, tries: true, more: UPDATES },
     no_home: { says: `No CYFR at ${host}. Check the link.` },
@@ -172,17 +178,17 @@ function ofAdding(note: Note, host: string, home: string): Said | undefined {
 }
 
 /** The same of one that a private link leads to, whose address says nothing to anybody. */
-function ofLinked(note: Note, invited?: true): Said | undefined {
+function ofLinked(note: Note, isHere: boolean, invited?: true): Said | undefined {
   const [is, says, code] = noted(note);
   const adding: Record<string, Said> = {
     later: { says: "That CYFR can’t let you in right now.", tries: true, more: own(says) },
-    unreached: invited ? { says: USED_UP, tries: true, more: USED_UP_MORE } : { says: "Couldn’t connect to that CYFR.", tries: true, more: NOT_BY_LINK },
+    unreached: invited ? { says: USED_UP, tries: true, more: USED_UP_MORE } : { says: `Couldn’t connect. ${LOOK_AGAIN} If it’s old, ask for a new one.`, tries: true, more: NOT_BY_LINK },
     unplaced: { says: "Couldn’t connect. That CYFR may not know this computer.", tries: true, more: NO_PLACE },
-    unrelayed: { says: "Couldn’t connect to that CYFR.", tries: true, more: NO_RELAY },
+    unrelayed: { says: isHere ? "Couldn’t connect to that CYFR." : "Couldn’t connect. Check the link, and that this computer is online.", tries: true, more: NO_RELAY },
     not_this_time: { says: "Couldn’t get in at that CYFR.", tries: true, more: NOT_IN },
     elsewhere: { says: "That CYFR says it is at another address.", tries: true, more: `It says that it is at ${says}, so this computer didn’t sign in there. An administrator there can fix that: its log says how.` },
     refused: { says: "That CYFR didn’t let this computer in.", more: own(says) },
-    another: { says: "Something else answers by that link. Nothing was sent.", tries: true, more: NOT_ITS_KEY },
+    another: isHere ? { says: "Something else answers by that link. Nothing is sent.", tries: true, more: NOT_ITS_KEY } : { says: `This app couldn’t verify the CYFR. ${LOOK_AGAIN}`, tries: true, more: NOT_AS_LINKED },
     app_older: { says: APP_OLDER, tries: true },
     home_older: { says: HOME_OLDER, tries: true, more: UPDATES },
     no_home: { says: "No CYFR at that link. Ask for it again." },
@@ -337,7 +343,8 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   // A CYFR is added: with none yet, as its person asks for that, by a link that was pressed elsewhere, or from the list, whose page is that CYFR's until it answers for good or its person lets go of it.
   if (going || page.adds || page.offered || page.homes.length === 0) {
     const { home = "", by_link: byLink } = going ?? {};
-    const said = going?.note && (byLink ? ofLinked(going.note, going.invited) : ofAdding(going.note, hostOf(home), home));
+    const isHere = page.homes.some((it) => it.home === home);
+    const said = going?.note && (byLink ? ofLinked(going.note, isHere, going.invited) : ofAdding(going.note, hostOf(home), home, isHere));
     const back = (going || page.adds || page.offered) && page.homes.length > 0 ? [key("Your CYFRs", { stop: {} }, "plain")] : [];
     // Nothing is known of it yet: the link stands as it was sent, and only letting go of it is pressed.
     if (going && !said) {
@@ -354,7 +361,8 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   }
 
   const row = ({ home, name, origin, by_link: byLink, state, note, waiting, new: isNew, shown }: HomeRow) => {
-    const said = note && ofRow(note, byLink);
+    // One that let this computer in no more and has not said why yet is asked again: it is opened by no press, since nothing is there.
+    const said = note ? ofRow(note, byLink) : state === "signed_out" ? { says: "Signed out.", tries: true as const } : undefined;
     const acts: Record<"again" | "browser" | "confirm" | "open" | "stop", [label: string, act: Act]> = { stop: ["Cancel", { stop: {} }], again: ["Ask again", { add: { address: home } }], browser: ["Open in browser", { browse: { home } }], confirm: ["Confirm", { confirm: { home } }], open: ["Open again", { show: { home } }] };
     const open: [label: string, act: Act] = [shown ? "Open now" : "Open", { show: { home } }];
     const opens = said?.does ? said.does.map((it) => acts[it]) : !said || (said.away && state === "lost") ? [open] : [];

@@ -211,7 +211,7 @@ await proof(async (keep) => {
   assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".cv-world-failed button")].filter((made) => made.checkVisibility()).map((made) => made.textContent)), ["Try 3D again", "Open in your browser", "Back to Studio"]);
   await page.call(APP, click, ".cv-world-failed button", "Open in your browser");
   const { host: its } = new URL(home.origin);
-  await page.waitFor(KERNEL, "the host's question", (host) => document.querySelector("header aside").textContent.includes(`Open ${host} in a new tab?`), its);
+  await page.waitFor(KERNEL, "the host's question", (host) => !document.querySelector("header aside").hidden && document.querySelector("header aside").textContent.includes(`Open ${host} in a new tab?`), its);
   await page.call(KERNEL, click, "header aside button", "Cancel");
   step("what is drawn too slowly here is opened in the person's browser from where it stands");
 

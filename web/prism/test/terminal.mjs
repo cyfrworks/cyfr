@@ -98,7 +98,8 @@ await proof(async (keep) => {
   /** The host asks about `address`, whole, and is told no: nothing opens, and the page has the keyboard again. */
   const asks = async (address) => {
     const question = `Open ${new URL(address).host} in a new tab?`;
-    await page.waitFor(KERNEL, question, (question) => document.querySelector("header aside")?.textContent.includes(question), question);
+    // The line keeps the words of its last question while it asks nothing.
+    await page.waitFor(KERNEL, question, (question) => !document.querySelector("header aside").hidden && document.querySelector("header aside").textContent.includes(question), question);
     assert.equal(await page.call(KERNEL, () => document.querySelector("header aside a").href), address);
     await page.call(KERNEL, click, "header aside button", "Cancel");
     await page.waitFor(KERNEL, "the question gone", () => document.querySelector("header aside").hidden);

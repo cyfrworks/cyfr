@@ -83,6 +83,13 @@ const OPENS: Record<keyof typeof DOORS, readonly [title: string, ...says: string
   invite: ["Join this CYFR", `This link lets one person into this CYFR: the first to sign in with it. ${CHECKED}`, RUNS],
   sign_in: ["Sign in to this CYFR", "Its administrators invite people. Not a member yet? Ask one of them to invite you.", "Just installed it? Open the setup link that cyfr up printed, or make a new one with cyfr setup-link."],
 };
+/** What it says in the place of who is let in here to somebody who was signed in on it: by their own press, or not, and then what it may have been. The home ends a sign-in without a word of why. */
+const OUT = {
+  pressed: ["You’re signed out", "Sign in again to continue."],
+  ended: ["You were signed out", "Sign in again to continue. This happens after 14 days, when the passkey is removed from your account, or when you sign this browser out on another device."],
+} as const;
+/** Where the tab keeps which of these it was. */
+const WAS = "cyfr.out";
 /** What the kernel's line says until the home has said who is signed in, and where it did not. */
 const READING = "Reading who is signed in…";
 /** How much room a field that has the focus keeps below the kernel's line, for the ring around it. */
@@ -214,6 +221,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let notice = "";
   /** What is said of it to somebody who is not signed in, and to nobody else. */
   let unsigned = "";
+  /** How whoever was signed in here came to be so no more, until somebody is again. */
+  let out: keyof typeof OUT | undefined;
+  /** Its person pressed *Sign out*. */
+  let leaves = false;
   /** Whether the account that did not sign in is one its recovery code mends. */
   let mends = false;
 
@@ -222,6 +233,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     {
       ready,
       revoke(reason, release) {
+        // As another session takes its place, or its page is opened anew, nobody was signed out.
+        if (!signedIn.hidden && reason !== "mismatch" && reason !== "session_changed") wasOut(leaves ? "pressed" : "ended");
+        leaves = false;
         // The session is over first: nothing it began may load a frame or open a form from here on.
         signedIn.hidden = true;
         unload(reason === "mismatch" ? "catalog_mismatch" : "epoch_over");
@@ -251,7 +265,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
           return browser.leave("/");
         }
         if (waiting && reason === "no_session") invited(waiting);
-        else stand(reason === "mismatch" ? older(release) : notice || unsigned || undefined);
+        else {
+          // Whoever signed in and was refused is told that, and not to do it again.
+          if (unsigned) wasOut();
+          stand(reason === "mismatch" ? older(release) : notice || unsigned || undefined);
+        }
         notice = unsigned = "";
         waiting = undefined;
         signIn.focus();
@@ -326,8 +344,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     status.textContent = said ?? (browser.pages ? "Sign in to open this CYFR." : "This CYFR has no account service to sign in with.");
     signIn.hidden = browser.pages === "";
     // A link's page says in the middle of it what the link does, and has the way on there too.
-    const opens = signIn.hidden ? undefined : OPENS[door.kind];
-    const [title = "", ...all] = opens ?? [];
+    const opens = signIn.hidden ? undefined : out && door.kind === "sign_in" ? OUT[out] : OPENS[door.kind];
+    const [title = "", ...all]: readonly string[] = opens ?? [];
     // What the home's own refusal tells already is not told twice.
     const says = all.filter((one) => !said?.includes(one));
     outside.replaceChildren(...(opens ? [el("h2", {}, title), ...says.map((one) => el("p", {}, one)), el("p", {}, `You sign in with your account at ${new URL(browser.pages).host} and come back here.`), on] : []), ...(mends ? [el("a", { href: `${new URL(browser.pages).origin}/account/recover` }, "Use your recovery code")] : []));
@@ -440,7 +458,17 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     return "";
   }
 
+  /** Keeps how whoever was signed in came to be so no more, over a reload too, or nothing of it. */
+  function wasOut(how?: keyof typeof OUT): void {
+    out = how;
+    try {
+      if (how) browser.store.setItem(WAS, how);
+      else browser.store.removeItem(WAS);
+    } catch {}
+  }
+
   function ready(told: Ready): void {
+    wasOut();
     signIn.hidden = true;
     outside.replaceChildren();
     signedIn.hidden = false;
@@ -682,7 +710,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   // Asked at a door, and not over the socket: the answer takes the session's cookie away, and the socket is told the session is over.
   // It names the session this page is of, and is asked once for each press: the browser may have another's cookie by then.
   signOut.addEventListener("click", async () => {
-    if (!(await browser.post("/api/v2/call/session.end", JSON.stringify({ session: own })))?.ok) status.textContent = "You are still signed in. This CYFR couldn’t be reached.";
+    leaves = true;
+    if ((await browser.post("/api/v2/call/session.end", JSON.stringify({ session: own })))?.ok) return;
+    leaves = false;
+    status.textContent = "You are still signed in. This CYFR couldn’t be reached.";
   });
 
   // What waited for a form to close is loaded once it has.
@@ -717,6 +748,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   new MutationObserver(() => asking.moves()).observe(header, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
   document.body.append(header, stage, forms.dialog, layer.dialog);
   const left = confirmations.returned();
+  try {
+    const was = browser.store.getItem(WAS);
+    if (was === "pressed" || was === "ended") out = was;
+  } catch {}
   const { page } = browser;
   if (page === "/setup" || page === "/invite") {
     // Each is opened by a link with one word in it, used once. Whatever this tab had left for is dropped, so the

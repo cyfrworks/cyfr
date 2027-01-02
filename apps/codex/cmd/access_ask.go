@@ -269,7 +269,7 @@ const nginxSiteFile = "nginx-site.conf"
 // line, by which cyfr knows what it wrote itself, and a note to whoever opens it.
 const (
 	siteDigest = "# CYFR's site for nginx, as cyfr wrote it: sha256:"
-	siteNote   = "# Copy it into nginx's own folder. cyfr updates this file when CYFR's address\n# changes, unless you changed it here: then it stays as you left it.\n\n"
+	siteNote   = "# Copy it into nginx's configuration folder and replace the two ssl_certificate\n# paths in the copy with your certificate and key: nginx will not start or\n# reload if any site points to a missing file. Check with 'nginx -t', then\n# reload nginx.\n#\n# cyfr updates this file when CYFR's address changes, unless you changed it here:\n# then it stays as you left it.\n\n"
 )
 
 // siteFile is the file nginxSiteFile with site.
@@ -294,8 +294,9 @@ const nginxSiteTemplate = `map $http_upgrade $connection_upgrade {
 server {
     listen @PORT@ ssl;
     server_name @NAME@;
-    ssl_certificate     /etc/ssl/certs/@NAME@.pem;
-    ssl_certificate_key /etc/ssl/private/@NAME@.key;
+    # Put the paths of your own certificate and its key here.
+    ssl_certificate     /path/to/your/certificate.pem;
+    ssl_certificate_key /path/to/your/certificate.key;
 
     location / {
         proxy_pass http://@PUBLISH@;
@@ -311,6 +312,31 @@ server {
     }
 }
 `
+
+// siteNext is what a person does with nginx's site in CYFR's folder, from which
+// they copy it.
+const siteNext = "copy it into nginx's configuration folder and replace the two ssl_certificate paths in the copy with your certificate and key, check with `nginx -t`, then reload nginx."
+
+// proxyNext is what is left to do before the browser address of the CYFR at the
+// proxy head h opens, for the end of its first start: the site was said before the
+// images were pulled, and has gone by. Of nginx it is said where CYFR's folder, the
+// working directory, has the site.
+func proxyNext(h access.Head) string {
+	next := "Your proxy still has to serve " + h.PublicURL + " and forward to " + h.Publish + "."
+	if fileExists(nginxSiteFile) {
+		next += " For nginx, the site is in " + sitePath() + ": " + siteNext
+	}
+	return next
+}
+
+// sitePath is where nginx's site is in CYFR's folder, the working directory.
+func sitePath() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return nginxSiteFile
+	}
+	return filepath.Join(dir, nginxSiteFile)
+}
 
 // nginxSite is nginx's site for the CYFR at the proxy head h.
 func nginxSite(h access.Head) string {
@@ -356,11 +382,8 @@ func settleSite(out io.Writer, h access.Head, asked bool) {
 	}
 	fmt.Fprintf(out, "\nYour proxy must serve %s and forward to %s.\n", h.PublicURL, h.Publish)
 	fmt.Fprintln(out, "It must pass on Host, X-Forwarded-For, X-Forwarded-Proto and the WebSocket upgrade. Without the Host that the browser asked for, or without X-Forwarded-Proto, CYFR refuses everyone who comes through it. README.md has the lines for HAProxy, under \"Your own proxy\".")
-	fmt.Fprintf(out, "\nIf your proxy is nginx, this site serves CYFR. Put the paths of your own certificate on the two ssl_certificate lines:\n\n%s\n", site)
-	path := nginxSiteFile
-	if dir, err := os.Getwd(); err == nil {
-		path = filepath.Join(dir, nginxSiteFile)
-	}
+	fmt.Fprintf(out, "\nIf your proxy is nginx, use this site for CYFR and put the paths to your certificate and key on the two ssl_certificate lines:\n\n%s\n", site)
+	path := sitePath()
 	next := held
 	next.data = []byte(siteFile(site))
 	switch {
@@ -368,17 +391,17 @@ func settleSite(out io.Writer, h access.Head, asked bool) {
 	case held.gone:
 		next.gone, next.mode, next.list = false, 0o644, access.ListFor(0o644)
 	case !isOwn:
-		fmt.Fprintf(out, "You changed %s, so it stays as it is. Take from above what it lacks. cyfr does not change nginx: copy the site into nginx's own folder, then reload nginx.\n", path)
+		fmt.Fprintf(out, "You changed %s, so it stays as it is. Take from above what it lacks. cyfr does not change nginx: %s\n", path, siteNext)
 		return
 	}
 	if err == nil {
 		_, err = next.replace(held)
 	}
 	if !isThere(err) {
-		fmt.Fprintf(out, "It could not be written to %s (%v), so copy it from above. cyfr does not change nginx.\n", path, err)
+		fmt.Fprintf(out, "Could not write %s (%v). Save the config above in nginx's configuration folder, replace the two ssl_certificate paths with your certificate and key, check with `nginx -t`, then reload nginx.\n", path, err)
 		return
 	}
-	fmt.Fprintf(out, "It is in %s too. cyfr does not change nginx: copy it into nginx's own folder, then reload nginx.\n", path)
+	fmt.Fprintf(out, "It is in %s too. cyfr does not change nginx: %s\n", path, siteNext)
 }
 
 // dropNginxSite is what becomes of the site in CYFR's folder once no proxy

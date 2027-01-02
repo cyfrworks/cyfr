@@ -37,6 +37,9 @@ pub const PEER_HEADER: &str = "x-cyfr-link-peer";
 /// among them.
 pub const CONNECTIONS_HEADER: &str = "x-cyfr-link-connections";
 
+/// Why a home refuses a peer that it does not list, whatever that asks.
+pub const REFUSED: &str = "link_refused";
+
 /// What every link begins with.
 pub const LINK: &str = "cyfr://link/";
 /// The page of a directory's that a home hands a link out by, for whoever may
@@ -446,6 +449,15 @@ pub fn private_address(home_key: &HomeKey, port: NonZeroU16) -> String {
     }
 }
 
+/// Whether `said`, an answer that something is forbidden, is a home's own that it
+/// does not list the peer that asked. What is before the home may forbid as well,
+/// and says nothing of that.
+pub fn is_refused(said: &[u8]) -> bool {
+    let said = json::read(said).ok();
+    let reason = said.as_ref().and_then(|said| said.get("reason"));
+    reason.and_then(Value::as_text) == Some(REFUSED)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,6 +470,22 @@ mod tests {
     fn port(case: &serde_json::Value) -> NonZeroU16 {
         let port = u16::try_from(integer(&case["port"])).unwrap();
         NonZeroU16::new(port).unwrap()
+    }
+
+    #[test]
+    fn a_peer_that_is_not_listed_is_told_so_by_the_home_alone() {
+        let refused = br#"{"class":"forbidden","reason":"link_refused","message":"No."}"#;
+        assert!(is_refused(refused));
+        for other in [
+            &b"Forbidden\n"[..],
+            b"",
+            b"{}",
+            br#"{"reason":"another_host"}"#,
+            br#"{"reason":["link_refused"]}"#,
+            br#"{"message":"link_refused"}"#,
+        ] {
+            assert!(!is_refused(other), "{}", other.escape_ascii());
+        }
     }
 
     #[test]

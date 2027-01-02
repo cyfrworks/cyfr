@@ -19,6 +19,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -217,14 +218,14 @@ func TestAWayThatFailsIsAskedAgain(t *testing.T) {
 // does with no browser, its link on unless somebody turned it off. Only the first is
 // one. Anything else that ends the command there ends it, and starts nothing.
 func TestCtrlCAtTheApprovalLeavesTailscaleOut(t *testing.T) {
-	const waits = "Waiting for the approval. Ctrl-C leaves Tailscale out: CYFR then starts without it, and `cyfr access` adds it any time later.\n"
+	const waits = "Waiting for approval. Press Ctrl-C to start CYFR without Tailscale; you can add it later with `cyfr access`.\n"
 	for name, c := range map[string]struct {
 		off, joined, ends bool
 		link, said        string
 	}{
 		"left out":                    {link: access.LinkOn},
 		"left out, the link off":      {off: true, link: access.LinkOff, said: linkIsOff},
-		"left out as it was approved": {joined: true, link: access.LinkOn, said: "This machine had joined your tailnet as cyfr.tail1234.ts.net just before.\n"},
+		"left out as it was approved": {joined: true, link: access.LinkOn, said: "This machine already joined your tailnet as cyfr.tail1234.ts.net before you cancelled.\n"},
 		"the command ended":           {ends: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -270,7 +271,7 @@ func TestCtrlCAtTheApprovalLeavesTailscaleOut(t *testing.T) {
 			if link, _ := projectEnv(t).value("CYFR_LINK"); err != nil || s.engine.starts != 1 || accessOf(t) != access.BrowserNone || link != c.link || (s.engine.cancels == 0) != c.joined {
 				t.Errorf("cyfr up answered %v, started %d times at %s with the link %q, and cancelled %d joins:\n%s", err, s.engine.starts, accessOf(t), link, s.engine.cancels, out)
 			}
-			if !strings.Contains(out, c.said) || !strings.Contains(out, "\nTailscale is left out, and CYFR starts without it. `cyfr access` adds it any time later.\n") || strings.Count(out, waysAsked) != 1 {
+			if !strings.Contains(out, c.said) || !strings.Contains(out, "\nStarting CYFR without Tailscale. Run `cyfr access` later to add it.\n") || strings.Count(out, waysAsked) != 1 {
 				t.Errorf("it said\n%s", out)
 			}
 		})
@@ -644,7 +645,7 @@ func TestTheSiteIsOfTheProxyThatIs(t *testing.T) {
 	// A person's own, for the same address or another.
 	for i, name := range []string{"first.example.com", "second.example.com", "third.example.com", "second.example.com"} {
 		// A certificate of their own, or the name alone.
-		edited := strings.Replace(own, "second.example.com.pem", "mine.pem", 1)
+		edited := strings.Replace(own, "/path/to/your/certificate.pem", "/etc/ssl/mine.pem", 1)
 		if i > 1 {
 			edited = strings.ReplaceAll(own, "second.example.com", "mine.example.org")
 		}
@@ -707,6 +708,44 @@ func TestTheReadmesNginxSiteIsTheTemplates(t *testing.T) {
 	site := nginxSite(access.Head{Host: "cyfr.example.com:8443", Publish: access.DefaultPublish})
 	if strings.Count(readme, "```nginx\n") != 1 || !strings.Contains(readme, "```nginx\n"+site+"```\n") {
 		t.Errorf("README.md's nginx block is not the template's; it must be:\n%s", site)
+	}
+}
+
+// The site names no certificate that is there, and nginx loads nothing while it does
+// not: the file says so at its top and at the two lines, whoever copies it without
+// having read the terminal. The first start, before whose pulls the site was printed,
+// ends on what is left to do, by the site's own path; one with no proxy says none of it.
+func TestTheSiteSaysWhereTheCertificateGoes(t *testing.T) {
+	const lines = "    # Put the paths of your own certificate and its key here.\n    ssl_certificate     /path/to/your/certificate.pem;\n    ssl_certificate_key /path/to/your/certificate.key;\n"
+	for name, c := range map[string]struct {
+		answers []string
+		proxy   bool
+	}{
+		"their own proxy": {[]string{"4", "cyfr.example.com:8443"}, true},
+		"a domain":        {[]string{"3", "cyfr.example.com"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newFirstRunScenario(t)
+			s.answer("rpc.out", linkText(serverLink(t)))
+			out, err := firstUp(t, true, c.answers...)
+			if err != nil {
+				t.Fatalf("cyfr up: %v\n%s", err, out)
+			}
+			if !c.proxy {
+				if strings.Contains(out, "ssl_certificate") || strings.Contains(out, "Your proxy") {
+					t.Errorf("without a proxy it says\n%s", out)
+				}
+				return
+			}
+			top, rest, _ := strings.Cut(read(t, nginxSiteFile), "map ")
+			if !strings.Contains(top, "replace the two ssl_certificate") || !strings.Contains(top, "'nginx -t'") || !strings.Contains(rest, lines) {
+				t.Errorf("the file is\n%s", read(t, nginxSiteFile))
+			}
+			want := "\n  Open in a browser:     https://cyfr.example.com:8443/\n\nYour proxy still has to serve https://cyfr.example.com:8443 and forward to " + access.DefaultPublish + ". For nginx, the site is in " + filepath.Join(s.project, nginxSiteFile) + ": " + siteNext + "\n"
+			if !strings.HasSuffix(out, want) {
+				t.Errorf("cyfr up ends\n%s\nwant\n%s", out, want)
+			}
+		})
 	}
 }
 

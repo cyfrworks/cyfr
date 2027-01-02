@@ -159,6 +159,10 @@ func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 			if where != "" {
 				want += "\n" + where
 			}
+			if head.Browser == access.BrowserProxy {
+				// No site for nginx is in this folder, so none is spoken of.
+				want += "\nYour proxy still has to serve " + head.PublicURL + " and forward to " + head.Publish + ".\n"
+			}
 			if out.String() != want {
 				t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
 			}
@@ -180,7 +184,7 @@ const madeLink = "Open https://cyfr.example.com/setup#5e5e5e5e5e5e5e5e5e5e5e5e5e
 
 // madeLinks is how cyfr setup-link says the link for a CYFR that runs: at its address,
 // and on this computer for as long as that one does not open it.
-var madeLinks = madeLink + "\nUntil your CYFR opens there, use this instead:\nOpen http://localhost:4000/setup#" + madeToken + " to become an administrator of this CYFR.\n"
+var madeLinks = madeLink + "\nUntil that address works, use this instead:\nOpen http://localhost:4000/setup#" + madeToken + " to become an administrator of this CYFR.\n"
 
 // `cyfr setup-link` stops CYFR alone, since it makes a link only while nobody
 // serves it, has it make one, starts it again, and prints the link last. It
@@ -482,7 +486,7 @@ func TestASetupLinkOverSSH(t *testing.T) {
 	for name, c := range map[string]struct{ env, state, want string }{
 		"running":                  {local, "running", tunnel + "Then open http://localhost:4000/setup#" + madeToken + " in a browser there to become an administrator of this CYFR.\n"},
 		"stopped":                  {local, "exited", tunnel + "Then open http://localhost:4000/setup#" + madeToken + " in a browser there to become an administrator of this CYFR.\nIt opens once CYFR runs. Start it with cyfr up.\n"},
-		"with a browser's address": {scenarioEnv, "running", "Starting CYFR...\n" + madeLink + "\nUntil your CYFR opens there, use this instead:\n" + tunnel + "Then open http://localhost:4000/setup#" + madeToken + " in a browser there to become an administrator of this CYFR.\n"},
+		"with a browser's address": {scenarioEnv, "running", "Starting CYFR...\n" + madeLink + "\nUntil that address works, use this instead:\n" + tunnel + "Then open http://localhost:4000/setup#" + madeToken + " in a browser there to become an administrator of this CYFR.\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := setupLinkScenario(t, c.state)
