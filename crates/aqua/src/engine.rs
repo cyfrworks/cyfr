@@ -29,13 +29,13 @@ use aqua_core::{
     BrainEnd, BrainRequest, CallId, NO_KEY, Picture, Place, Sight, StopReason, ToolCall,
     ToolOutcome, TurnEvent, heard,
 };
-use arca::{AthanorRead, AthanorTx, Blobs, Head, Lane, ScopedRead, Store, WallTime, WriteTx};
+use arca::{AthanorRead, AthanorTx, Blobs, Lane, ScopedRead, Store, WallTime, WriteTx};
 use canvas::Canvas;
 use opus::ops::{FileLook, FileLookAnswer, FileLookArgs, RunStart, RunStartAnswer};
 use opus::{
     Brain, BrainBegan, BrainBlock, BrainNo, BrainPost, BrainPosted, BrainReplied, BrainSaid,
-    BrainSession, BrainStart, BrainStop, NotAllowed, Opus, PROGRAM_PERMISSION_DENIED, RunEnd,
-    RunState,
+    BrainSession, BrainStart, BrainStop, NotAllowed, Opus, PROGRAM_PERMISSION_DENIED, RUN_ENDED,
+    RunEnd, RunState,
 };
 use prima::digest::Digest;
 use prima::json::{self, Value, object};
@@ -59,9 +59,6 @@ use crate::tables::{EVENTS, TurnRow};
 use crate::tiles::{Put, Tiles};
 use crate::turns::{self, BEING_STOPPED, Begun, Carrying, Landed, Open, SESSION_LOST, Turns, Work};
 use crate::unanswered::Unexplained;
-
-/// Rises when a run ends.
-const RUN_ENDED: Head = Head::new("opus.run.ended");
 
 /// How long a turn goes on from when it began, or was last taken up.
 pub(crate) const TURN_MS: u64 = 60 * 60 * 1_000;

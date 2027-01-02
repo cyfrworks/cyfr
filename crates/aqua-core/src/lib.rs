@@ -27,7 +27,7 @@ pub use parse::{
 /// Whose rows something is in: a person's athanor or a shared thread.
 pub use prima::ScopeId as Scope;
 pub use prima::flow::Widening;
-pub use records::{MESSAGE_POSTED, MessagePosted, TURN_ENDED, TurnEnded};
+pub use records::{MESSAGE_POSTED, MessagePosted};
 pub use tiles::{
     Asks, Inside, MAX_AFTER, MAX_CHOICES, MAX_KIND_CHARS, MAX_PARAMS_BYTES, MAX_TEXT_CHARS,
     MAX_TILES, MAX_TITLE_CHARS, Mark, Question, TileEdit, TileLink, TileOf, is_line, is_text,

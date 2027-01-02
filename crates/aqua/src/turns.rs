@@ -12,8 +12,8 @@ use std::sync::{Arc, OnceLock};
 use aqua_core::{
     Board, BrainEnd, BrainRequest, CallId, Decision, Delta, EndReason, Inside, Message, NewMessage,
     OwnThreadKind, Phase, Picture, Place, Pointed, ScheduleNote, Settlement, StepRecord,
-    StopReason, TURN_ENDED, TileEdit, TileLink, TileOf, TilesSpec, TimerId, ToolCall, ToolOutcome,
-    Transcript, TurnEnded, TurnEvent, TurnState, step,
+    StopReason, TileEdit, TileLink, TileOf, TilesSpec, TimerId, ToolCall, ToolOutcome, Transcript,
+    TurnEvent, TurnState, step,
 };
 use arca::{
     AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, SeatCheck, Value, WallTime, WriteTx,
@@ -27,8 +27,8 @@ use prima::{
     Actor, CardId, Class, Generation, OpDecl, OpName, PersonId, Reason, Refusal, Revision, RunId,
     ScopeId, ScopeSet, Seq, SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
 };
-use sanctum::cards::{Checked, Fact, Line, LineKind};
-use sanctum::{Execution, GoOn, Sanctum, TurnClaim, Widening, asking};
+use sanctum::cards::{Checked, Fact, LINE_NOT_SHOWN, Line, LineKind};
+use sanctum::{Execution, GoOn, Sanctum, TurnClaim, TurnEnded, Widening, asking};
 use tokio::sync::watch;
 
 use crate::aloud::{Aloud, OpenStep};
@@ -69,7 +69,7 @@ const NOBODY_YET: &str = "Your Aqua isn't set up yet. Your message is kept, and 
 type Asked = (Vec<MessageRow>, Vec<MessageRow>, GoOn);
 
 /// A turn ended, in its person's athanor.
-pub const ENDED: RecordKind = RecordKind::new(TURN_ENDED);
+pub const ENDED: RecordKind = sanctum::TURN_ENDED;
 
 /// A turn that is carried on, and what it goes on under: its person's place
 /// in the home, whatever became of the session they asked in, and the

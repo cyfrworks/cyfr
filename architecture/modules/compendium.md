@@ -125,7 +125,7 @@ The canonical event list lives in [arca.md](arca.md) §4.4: a record goes into t
 | `compendium.entry.removed` | `opus.entry` suspends schedules, webhooks, and feeds that run it |
 | `compendium.build.ended` | `aqua.work` delivers the build outcome to the waiting turn |
 
-Each outbox record is written inside the transaction that commits the underlying state change. One signal is not written to the outbox: `compendium.entry.published`.
+Each outbox record is written inside the transaction that commits the underlying state change.
 
 Compendium runs two outbox consumers:
 

@@ -65,8 +65,8 @@ pub use builds::{
 pub use defaults::Moved;
 pub use entries::{Activation, Began, Entries, EntryView, Forked, Runnable};
 pub use events::{
-    BUILD_ENDED, BuildEnded, ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_PUBLISHED, ENTRY_REMOVED,
-    EntryActivated, EntryDeactivated, EntryRemoved,
+    BUILD_ENDED, BuildEnded, ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_REMOVED, EntryActivated,
+    EntryDeactivated, EntryRemoved,
 };
 pub use manifest::{MANIFEST, MAX_MANIFEST_BYTES, Manifest, Need, Storage};
 pub use registry::{Published, Pulled, Registries, Released};
