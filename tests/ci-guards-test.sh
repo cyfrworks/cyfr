@@ -677,7 +677,7 @@ CASES
 # --- the workspace's crates and the runner's checks ---
 
 # crate_shards ROOT WORKFLOW_DIR: each package of ROOT's Cargo.toml is in one
-# shard of scripts/ci/crate-shard.sh, or apart from both, and each name there is
+# shard of scripts/ci/crate-shard.sh, or apart from them all, and each name there is
 # a package's; suites.yml's workspace-tests, by --workspace without what is
 # apart, and fast-product.yml's crates, by the packages the change selects, each
 # run every shard, in one step that nothing passes over; and no step of either
@@ -764,6 +764,9 @@ CASES
 shard_runs() { CARGO_PKG_NAME=$2 run "$root/scripts/ci/crate-shard.sh" --run "$1" sh -c 'echo ran "$@"; exit 7' - an-argument; }
 label="crate-shard.sh: a program of the shard runs, with its arguments and its own status"
 shard_runs first opus
+if [ "$code" -eq 7 ] && [ "$(cat "$scratch/out")" = 'ran an-argument' ]; then pass "$label"; else fail "$label"; fi
+shard_runs third sanctum
+label="crate-shard.sh: a program of the third shard runs in it"
 if [ "$code" -eq 7 ] && [ "$(cat "$scratch/out")" = 'ran an-argument' ]; then pass "$label"; else fail "$label"; fi
 label="crate-shard.sh: a program of another shard does not, and is said to be another's"
 shard_runs second opus
@@ -1203,14 +1206,14 @@ for path in sys.argv[1:]:
         shells = [((it.get("defaults") or {}).get("run") or {}).get("shell") for it in (job, wf)]
         for step in job.get("steps", []):
             run = str(step.get("run", ""))
-            # What the shell says itself does not fail.
-            said = re.findall(r"^(?! *(?:echo|\{ echo)\b).*\| *tee\b", run, re.M)
+            # What the shell alone says does not fail. Of a block it may be more.
+            said = re.findall(r"^(?! *echo\b).*\| *tee\b", run, re.M)
             if said and "pipefail" not in run and "bash" not in (step.get("shell"), *shells):
                 print(f"{path.rsplit('/', 1)[-1]} {name}'s step '{step.get('name')}' passes whatever it pipes ended with")
 PY
 }
 label="workflows: a step that pipes into tee ends as what it runs did"
-piped "$root"/.github/workflows/*.yml > "$scratch/out" 2> "$scratch/err"
+piped "$root"/.github/workflows/*.y*ml > "$scratch/out" 2> "$scratch/err"
 code=$?
 if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
 label="workflows: the piped steps' check refuses one without pipefail"
@@ -1219,11 +1222,18 @@ piped "$scratch/piped.yml" > "$scratch/out" 2> "$scratch/err"
 code=$?
 if [ "$code" -eq 0 ] && grep -qxF "piped.yml rules's step 'Check how long the links took' passes whatever it pipes ended with" "$scratch/out"; then pass "$label"; else fail "$label"; fi
 
+label="workflows: the piped steps' check refuses a block without it"
+sed 's/set -euo pipefail/set -eu/' "$root/.github/workflows/fast-product.yml" > "$scratch/piped.yml"
+piped "$scratch/piped.yml" > "$scratch/out" 2> "$scratch/err"
+code=$?
+blocks=$(grep -cE '^ *\{ echo .*\| *tee' "$root/.github/workflows/fast-product.yml")
+if [ "$code" -eq 0 ] && [ "$blocks" -gt 0 ] && [ "$(wc -l < "$scratch/out")" -ge "$blocks" ]; then pass "$label"; else fail "$label"; fi
+
 # --- the proofs' run prefix ---
 
 # run_prefixes ROOT: every script that names what it makes after its run
 # reads PROOF_RUN_PREFIX in the expressions that name it, and no tracked
-# script or program under ROOT's tests/ or scripts/ makes a folder named
+# script or program under ROOT's tests/, scripts/, apps/ or enterprise/ makes a folder named
 # cyfr-... without the prefix before it, by mktemp or what Python and Node
 # have for it, nor names a run of its own cyfr-...-$$ without it. Each error is
 # a line. Read as text, it passes a new `docker run` or `docker create` with no
@@ -1232,6 +1242,9 @@ if [ "$code" -eq 0 ] && grep -qxF "piped.yml rules's step 'Check how long the li
 PREFIX_SPECS=(
   'tests/compose-proof/run.sh:RUN="${PROOF_RUN_PREFIX:-}cyfr-compose-proof-'
   'tests/compose-proof/run.sh:STANDIN_IMAGE="${PROOF_RUN_PREFIX:-}cyfr-tailscale-standin:'
+  'tests/tailnet-real/run.sh:STANDIN="${PROOF_RUN_PREFIX:-}cyfr-tailscale-standin:'
+  'tests/slice-proof/stack.mjs:const name = `${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-slice-'
+  'enterprise/test/boot.sh:project=${PROOF_RUN_PREFIX:-}cyfr-hostd-boot-'
   'tests/update-proof/run.sh:RUN="${PROOF_RUN_PREFIX:-$(run_names_prefix "$ROOT")}update-proof-'
   'tests/compose-proof/tailscale-standin/proof.sh:RUN="${PROOF_RUN_PREFIX:-}cyfr-standin-proof-'
   'tests/compose-proof/tailscale-standin/proof.sh:IMAGE="${PROOF_RUN_PREFIX:-}cyfr-tailscale-standin:'
@@ -1254,8 +1267,8 @@ run_prefixes() {
     grep -qF -- "$want" "$1/$f" || echo "$f names what it makes without the run prefix: no $want"
   done
   # The logs and the evidence of a run are kept for people, under names that
-  # the janitor knows (RUN_NAMES_LEFT), and install.sh is nobody's run here.
-  unprefixed=$(cd "$1" && git grep -nE '(mktemp|mkdtemp|mkdtempSync|TemporaryDirectory)\b.*[/"'"'"'`]cyfr-|^ *[A-Za-z_]+="?cyfr-[a-z-]+[-:]\$\$' -- tests scripts |
+  # the janitor knows (run_names_left), and install.sh is nobody's run here.
+  unprefixed=$(cd "$1" && git grep -nE '(mktemp|mkdtemp|mkdtempSync|TemporaryDirectory)\b.*[/"'"'"'`]cyfr-|^ *(const )?[A-Za-z_]+ ?= ?["`]?cyfr-[a-z0-9-]+[-:]\$(\$|RUN\b|\{(RUN|process\.pid)\b)' -- tests scripts apps enterprise |
     grep -vE 'PROOF_RUN_PREFIX|prefix=RUN \+|cyfr-(stage|evidence)\.|^tests/ci-guards-test.sh:') || :
   [ -z "$unprefixed" ] || echo "what a run makes is named without the run prefix: $unprefixed"
 }
@@ -1271,6 +1284,9 @@ sed -i 's/RUN="${PROOF_RUN_PREFIX:-}cyfr-proxy-hsts-/RUN="cyfr-proxy-hsts-/' tes
 printf 'd=$(mktemp -d "${TMPDIR:-/tmp}/%s")\n' cyfr-planted.XXXXXX > tests/planted.sh
 printf 'tmp=${TMPDIR:-/tmp}\nd=$(mktemp -d "${tmp%%/}/%s")\n' cyfr-planted.XXXXXX > tests/planted-so.sh
 printf 'name=%s-$$\n' cyfr-planted > tests/planted-name.sh
+printf 'image="%s:$RUN"\n' cyfr-k11-planted > enterprise/planted-image.sh
+mkdir -p apps
+printf 'const name = `%s-${process.pid}`;\n' cyfr-planted > apps/planted-name.mjs
 printf 'd = tempfile.mkdtemp(prefix="%s")\n' cyfr-planted- > tests/planted.py
 printf 'const d = await mkdtemp(join(tmpdir(), "%s"));\n' cyfr-planted- > tests/planted.mjs
 commit planted
@@ -1285,6 +1301,8 @@ a run named under no prefix|tests/proxy-hsts/run.sh names what it makes without 
 an unprefixed directory of a shell script's|tests/planted.sh:1:
 one whose folder is in a variable|tests/planted-so.sh:2:
 a run's own name without it|tests/planted-name.sh:1:
+an image's that has the run's, outside of the proofs|enterprise/planted-image.sh:1:
+a program's own name without it|apps/planted-name.mjs:1:
 an unprefixed directory of Python's|tests/planted.py:1:
 an unprefixed directory of Node's|tests/planted.mjs:1:
 CASES

@@ -92,7 +92,7 @@ if [ -n "$locus" ]; then
   # The folders are cyfr-hostd's to make, before the Locus is there.
   docker run --rm --volume "$built/shared:/shared" "$image" sh -c \
     'umask 0 && mkdir -m 711 /shared/locus && cd /shared/locus && mkdir -m 700 homes identity private && mkdir -m 755 public && mkdir -m 1773 private/kept'
-  project=cyfr-hostd-boot-$$
+  project=${PROOF_RUN_PREFIX:-}cyfr-hostd-boot-$$
   of_locus() {
     docker compose --project-name "$project" --project-directory "$repository" --file "$repository/docker-compose.yml" \
       --file "$repository/enterprise/locus.compose.yml" --profile locus "$@"
