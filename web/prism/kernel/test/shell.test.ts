@@ -2856,6 +2856,13 @@ test("a frame has the keyboard once its application has spoken and not before: w
   await until(() => left.page.activeElement === left.frame);
   left.kernel.end();
 
+  // One browser names the dialog that closed as what has the focus for a moment more, and gives it to nothing then: its application speaks in that moment, and has the keyboard all the same.
+  const named = await early();
+  named.page.activeElement = named.kernel.system;
+  application(named.kernel).send({ t: "sub", id: 1, stream: "thread.events", args: { thread: THREAD }, credit: 2 });
+  await until(() => named.page.activeElement === named.frame);
+  named.kernel.end();
+
   // Its person went to a key of the kernel's line while it loaded: they are there still.
   const gone = await early();
   const security = key(gone.kernel);
