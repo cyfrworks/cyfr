@@ -32,7 +32,7 @@ MANIFEST = """{"kernel": {"document": "index.html", "script": "_k/aa.js"},
 
 class Release(unittest.TestCase):
     def setUp(self):
-        self.scratch = tempfile.TemporaryDirectory(prefix="cyfr-test-seams-test.")
+        self.scratch = tempfile.TemporaryDirectory(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-test-seams-test.")
         self.addCleanup(self.scratch.cleanup)
         self.rel = pathlib.Path(self.scratch.name) / "rel"
         prism = self.rel / "share/cyfr/prism"

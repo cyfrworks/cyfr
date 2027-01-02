@@ -162,7 +162,7 @@ export async function stack({ kept = false, host = "home.test", id = HOME, direc
   const built = await build();
   const name = `cyfr-slice-${process.pid}-${host.split(".")[0]}`;
   const label = ["--label", `cyfr-slice=${name}`];
-  const scratch = await mkdtemp("/var/tmp/cyfr-slice-");
+  const scratch = await mkdtemp(`/var/tmp/${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-slice-`);
 
   /** Removes all there is of it, whatever of that fails, and fails with what did. */
   async function remove() {

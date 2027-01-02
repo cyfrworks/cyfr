@@ -10,7 +10,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-backend-XXXXXX")"
 source tests/release-boot/release.sh
 CELL="$WORK/cell"
 EDGE="$BOOT_RUN-outside"
-SOCKET="$(mktemp -d /tmp/cyfr-world-XXXXXXXX)"
+SOCKET="$(mktemp -d "/tmp/${PROOF_RUN_PREFIX:-}cyfr-world-XXXXXXXX")"
 
 cleanup() {
   local status=$? log

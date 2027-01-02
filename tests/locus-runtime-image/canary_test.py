@@ -152,7 +152,7 @@ def gnu_dd():
         path = shutil.which(candidate)
         failed = path and subprocess.run([path, "if=/proc/self/mem", "bs=1", "count=1"], capture_output=True)
         if failed and failed.returncode != 0 and re.search(rb"^0 bytes", failed.stderr, re.M):
-            directory = tempfile.mkdtemp(prefix="cyfr-canary-dd-")
+            directory = tempfile.mkdtemp(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-canary-dd-")
             os.symlink(path, os.path.join(directory, "dd"))
             return directory
     return None
@@ -202,7 +202,7 @@ class MemoryDump(unittest.TestCase):
 
 class HomeVerdict(unittest.TestCase):
     def setUp(self):
-        self.home = tempfile.mkdtemp(prefix="cyfr-canary-test-")
+        self.home = tempfile.mkdtemp(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-canary-test-")
         self.addCleanup(shutil.rmtree, self.home, True)
         os.makedirs(os.path.join(self.home, ".cache", "nested"))
         with open(os.path.join(self.home, ".cache", "nested", "kept"), "w") as f:

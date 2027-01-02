@@ -28,7 +28,7 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 seed_guard="$root/scripts/ci/seed-guard.sh"
 tmp=${TMPDIR:-/tmp}
-scratch=$(mktemp -d "${tmp%/}/cyfr-ci-guards-test.XXXXXX") || {
+scratch=$(mktemp -d "${tmp%/}/${PROOF_RUN_PREFIX:-}cyfr-ci-guards-test.XXXXXX") || {
   echo "FAIL: cannot create a temporary directory"
   exit 1
 }
@@ -1193,10 +1193,11 @@ CASES
 
 # run_prefixes ROOT: every script that names what it makes after its run
 # reads PROOF_RUN_PREFIX in the expressions that name it, and no tracked
-# script under ROOT's tests/ or scripts/ makes a directory under TMPDIR
-# named cyfr-... without the prefix before it. Each error is a line. Read
-# as text, it passes a new `docker run` or `docker create` with no --name
-# under the prefix, whose container then outlives a killed run.
+# script or program under ROOT's tests/ or scripts/ makes a folder named
+# cyfr-... without the prefix before it, by mktemp or what Python and Node
+# have for it, nor names a run of its own cyfr-...-$$ without it. Each error is
+# a line. Read as text, it passes a new `docker run` or `docker create` with no
+# --name under the prefix, whose container then outlives a killed run.
 # FILE:EXPRESSION, each a script and the expression that names what it makes.
 PREFIX_SPECS=(
   'tests/compose-proof/run.sh:RUN="${PROOF_RUN_PREFIX:-}cyfr-compose-proof-'
@@ -1222,8 +1223,11 @@ run_prefixes() {
     f=${spec%%:*} want=${spec#*:}
     grep -qF -- "$want" "$1/$f" || echo "$f names what it makes without the run prefix: no $want"
   done
-  unprefixed=$(cd "$1" && git grep -n 'mktemp[^"]*"${TMPDIR:-/tmp}/cyfr-' -- tests scripts) || :
-  [ -z "$unprefixed" ] || echo "a directory a script makes under TMPDIR is named without the run prefix: $unprefixed"
+  # The logs and the evidence of a run are kept for people, under names that
+  # the janitor knows (RUN_NAMES_LEFT), and install.sh is nobody's run here.
+  unprefixed=$(cd "$1" && git grep -nE '(mktemp|mkdtemp|mkdtempSync|TemporaryDirectory)\b.*[/"'"'"'`]cyfr-|^ *[A-Za-z_]+="?cyfr-[a-z-]+[-:]\$\$' -- tests scripts |
+    grep -vE 'PROOF_RUN_PREFIX|prefix=RUN \+|cyfr-(stage|evidence)\.|^tests/ci-guards-test.sh:') || :
+  [ -z "$unprefixed" ] || echo "what a run makes is named without the run prefix: $unprefixed"
 }
 label="proofs: the scripts that name what they make after their run read PROOF_RUN_PREFIX for it"
 run_prefixes "$root" > "$scratch/out" 2> "$scratch/err"
@@ -1235,6 +1239,10 @@ new_repo
 for spec in "${PREFIX_SPECS[@]}"; do f=${spec%%:*}; mkdir -p "$(dirname "$f")" && cp "$root/$f" "$f"; done
 sed -i 's/RUN="${PROOF_RUN_PREFIX:-}cyfr-proxy-hsts-/RUN="cyfr-proxy-hsts-/' tests/proxy-hsts/run.sh
 printf 'd=$(mktemp -d "${TMPDIR:-/tmp}/%s")\n' cyfr-planted.XXXXXX > tests/planted.sh
+printf 'tmp=${TMPDIR:-/tmp}\nd=$(mktemp -d "${tmp%%/}/%s")\n' cyfr-planted.XXXXXX > tests/planted-so.sh
+printf 'name=%s-$$\n' cyfr-planted > tests/planted-name.sh
+printf 'd = tempfile.mkdtemp(prefix="%s")\n' cyfr-planted- > tests/planted.py
+printf 'const d = await mkdtemp(join(tmpdir(), "%s"));\n' cyfr-planted- > tests/planted.mjs
 commit planted
 cd "$root" || exit 1
 while IFS='|' read -r kind want; do
@@ -1244,7 +1252,11 @@ while IFS='|' read -r kind want; do
   if [ "$code" -eq 0 ] && grep -qF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
 done <<'CASES'
 a run named under no prefix|tests/proxy-hsts/run.sh names what it makes without the run prefix: no RUN="${PROOF_RUN_PREFIX:-}cyfr-proxy-hsts-
-an unprefixed directory under TMPDIR|a directory a script makes under TMPDIR is named without the run prefix: tests/planted.sh:1:
+an unprefixed directory of a shell script's|tests/planted.sh:1:
+one whose folder is in a variable|tests/planted-so.sh:2:
+a run's own name without it|tests/planted-name.sh:1:
+an unprefixed directory of Python's|tests/planted.py:1:
+an unprefixed directory of Node's|tests/planted.mjs:1:
 CASES
 
 # --- retry ---

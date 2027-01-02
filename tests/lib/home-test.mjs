@@ -125,7 +125,7 @@ test("a home that begins to refuse a socket and never ends is let go of at once"
 });
 
 test("a home behind a front is asked at the front, by its own name and under the authority that vouches for it", async (t) => {
-  const folder = mkdtempSync(join(tmpdir(), "cyfr-home-front-"));
+  const folder = mkdtempSync(join(tmpdir(), `${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-home-front-`));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const [key, cert] = [join(folder, "key.pem"), join(folder, "cert.pem")];
   execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-subj", "/CN=cyfr.test", "-addext", "subjectAltName=DNS:cyfr.test", "-keyout", key, "-out", cert], { stdio: "ignore" });

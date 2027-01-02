@@ -18,7 +18,7 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 wrapper="$root/scripts/security-scan.sh"
 tmp=${TMPDIR:-/tmp}
-scratch=$(mktemp -d "${tmp%/}/cyfr-security-scan-test.XXXXXX") || {
+scratch=$(mktemp -d "${tmp%/}/${PROOF_RUN_PREFIX:-}cyfr-security-scan-test.XXXXXX") || {
   echo "FAIL: cannot create a temporary directory"
   exit 1
 }

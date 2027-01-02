@@ -15,7 +15,7 @@ to whose it is, and then to everything that it is not.
 Needs gh and Go, and the network: both verifiers ask Sigstore for its keys. Exit 0,
 1 when a case fails.
 """
-import base64, importlib.util, json, subprocess, sys, tempfile
+import base64, importlib.util, json, os, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -57,7 +57,7 @@ def main():
     slsa = Path(held["Dir"], "cli/slsa-verifier/testdata/gha_generic/v2.1.0/binary-linux-amd64-push-v14.2")
     SLSA = ("slsa-framework/example-package", ".github/workflows/verifier-e2e.all.workflow_dispatch.main.all.slsa3.yml",
             slsa.with_name(slsa.name + ".intoto.jsonl"), slsa, "v14.2", "4d329c75e7ec1725f7c9ce917a8799d408d06be3")
-    with tempfile.TemporaryDirectory(prefix="cyfr-release-proofs.") as folder:
+    with tempfile.TemporaryDirectory(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-release-proofs.") as folder:
         other = Path(folder, "other")
         other.write_text("other\n")
         cases = []

@@ -107,7 +107,7 @@ async function door(names, port) {
  * each other name is answered, `directory` among them.
  */
 export async function machine({ folder, homes, directory, beside, keeps }) {
-  const scratch = await mkdtemp(join(tmpdir(), "cyfr-machine-"));
+  const scratch = await mkdtemp(join(tmpdir(), `${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-machine-`));
   const children = [];
   const doors = [];
   const files = {};

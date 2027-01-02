@@ -22,7 +22,7 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 switch="$root/scripts/ci/containerd-image-store.sh"
 tmp=${TMPDIR:-/tmp}
-scratch=$(mktemp -d "${tmp%/}/cyfr-containerd-image-store-test.XXXXXX") || {
+scratch=$(mktemp -d "${tmp%/}/${PROOF_RUN_PREFIX:-}cyfr-containerd-image-store-test.XXXXXX") || {
   echo "FAIL: cannot create a temporary directory"
   exit 1
 }

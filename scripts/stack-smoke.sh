@@ -38,7 +38,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-name=cyfr-stack-smoke-$$
+name=${PROOF_RUN_PREFIX:-}cyfr-stack-smoke-$$
 tools=busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
 tree=$(mktemp -d "${TMPDIR:-/tmp}/$name.XXXXXX")
 built='' fetched=()

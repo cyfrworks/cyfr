@@ -216,7 +216,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 COMPOSE_FILE="$ROOT/docker-compose.yml"
-RUN="cyfr-tailnet-real-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+RUN="${PROOF_RUN_PREFIX:-}cyfr-tailnet-real-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-tailnet-real-XXXXXX")"
 STANDIN="cyfr-tailscale-standin:$RUN"
 LOAD_REQUESTS=200

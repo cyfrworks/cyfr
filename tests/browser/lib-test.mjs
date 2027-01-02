@@ -17,7 +17,7 @@ let authority;
 let cert;
 let key;
 before(() => {
-  authority = mkdtempSync(join(tmpdir(), "cyfr-browser-sockets-"));
+  authority = mkdtempSync(join(tmpdir(), `${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-browser-sockets-`));
   cert = join(authority, "cert.pem");
   key = join(authority, "key.pem");
   execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",

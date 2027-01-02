@@ -70,7 +70,7 @@ LIMITS = {"sixth genesis from one source", "identity capacity", "log capacity an
 
 failures = []
 checks = 0
-scratch = tempfile.mkdtemp(prefix="cyfr-standin-test.")
+scratch = tempfile.mkdtemp(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-standin-test.")
 running = []
 
 

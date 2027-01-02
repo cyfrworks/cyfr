@@ -137,7 +137,7 @@ def provenance(of, commit, by="cyfrworks/cyfr", workflow=".github/workflows/rele
 @functools.cache
 def template():
     """The tree that a release is made of, as little of it as its scripts read."""
-    folder = Path(tempfile.mkdtemp(prefix="cyfr-release-cut."))
+    folder = Path(tempfile.mkdtemp(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-release-cut."))
     tree = folder / "tree"
     for path in ("scripts/release", "scripts/ci"):
         shutil.copytree(ROOT / path, tree / path)
