@@ -149,23 +149,13 @@ const WINDOWS = {
       closesWindow: () => desk.presses("button", "Close"),
       goesToApp: () => goesTo("prism"),
       goesToBrowser: () => goesTo("msedge"),
-      async signsOften(unanswered) {
-        const now = () => new Date().toISOString().slice(11, 23);
-        let [counted, lost] = [0, 0];
-        await hand("scrolls", "prism");
-        for (const end = performance.now() + 3.5 * 60_000; performance.now() < end;) {
-          await desk.presses("button", "Sign"); const at = now();
-          let asked = false; for (let n = 0; n < 60 && !asked; n++) { asked = await desk.isAsked(); if (!asked) await wait(50); }
-          if (asked) counted++;
-          else {
-            lost++; const shows = await desk.shows();
-            console.log(`-- LOST at ${at}, round ${counted + lost}: says ${/That press[^\n]*|Your computer[^\n]*/.exec(shows)?.[0]}`);
-            console.log((await hand("fronts")).filter((it) => it.includes("front")).slice(-8).map((it) => `--    ${it}`).join("\n"));
-            await desk.presses("button", "Sign"); await until("the question by a second press", desk.isAsked);
-          }
-          await desk.callsOff(); await desk.sees(unanswered); await hand("scrolls", "prism");
-        }
-        console.log(`-- ${counted} counted, ${lost} lost`);
+      /** Puts the trial's own program in the place of the installed one. */
+      swaps: () => run("cmd", ["/c", "copy", "/y", process.env.TRACED, app]),
+      async trail(lines) {
+        const { readFile } = await import("node:fs/promises"); const { tmpdir } = await import("node:os");
+        const all = (await readFile(join(tmpdir(), "prism-trace.txt"), "utf8").catch(String)).split("\n");
+        const title = (await desk.shows()).split("\n").filter((it) => /^(document web|text: (That press|Your computer|Your browser))/.test(it)).join("\n").replaceAll(" ~ ", "\n");
+        return [...all.slice(-lines), "-- the pages", ...title.split("\n")].map((it) => `--    ${it}`).join("\n");
       },
       /** They have Narrator on, go to the key of a card that is called `label` by Tab, and press it by Return. */
       async allowsByNarrator(label) {

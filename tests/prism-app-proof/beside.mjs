@@ -206,7 +206,6 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
       before: () => hand("before"),
       /** Of each page's process of the app's, what does not hold it. */
       walls: () => hand("unheld"),
-      fronts: async () => (await hand("fronts")).join("\n"),
       picture: (called) => system.pictured(hand, join(pictures, `${String(++pictured).padStart(2, "0")}-${called}.png`)),
       /** The browser's page at an address matching `where`, with the passkeys `credentials`. */
       async tab(where, credentials = []) {

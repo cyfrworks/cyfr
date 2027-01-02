@@ -188,6 +188,23 @@ async function slice() {
   assert.equal(held.length, 1);
   said(`@${NAME} has an account, and a passkey in the browser`);
 
+  const comes = async (what, most) => { for (const end = performance.now() + most; performance.now() < end; await sleep(100)) if (await what()) return true; return false; };
+  const clock = () => new Date().toISOString().slice(11, 23);
+  let [counted, lost] = [0, 0];
+  if (process.env.KIND === "first") {
+    for (const end = performance.now() + 6 * 60_000; performance.now() < end;) {
+      await desk.starts();
+      await until("the app's first window", async () => (await desk.shows()).includes(SAYS.signIn), OPEN_MS);
+      await desk.sees(SAYS.signIn);
+      await desk.presses("button", "Sign in"); const at = clock();
+      if (await comes(async () => (await desk.shows()).includes(SAYS.browser), 6000)) counted++;
+      else console.log(`-- LOST after ${++lost + counted}, pressed at ${at}\n${await desk.trail(40)}`);
+      if (counted === 1) console.log(`-- one that counted, pressed at ${at}\n${await desk.trail(40)}`);
+      await desk.closes();
+    }
+    console.log(`-- first: ${counted} counted, ${lost} lost`);
+    throw new Error("as far as this goes");
+  }
   // ── signing in to the app ───────────────────────────────────
   await desk.starts();
   // Just installed, all of it and of the engine that it has from the system is read from the disk, which takes a slow Windows 12 s.
@@ -224,17 +241,25 @@ async function slice() {
   // ── what its Aqua thinks with ───────────────────────────────
   // A first page has nothing before its person but the way to set their Aqua up. A key alone is added in Settings.
   await app.looksAtSettings();
-  for (let card = 1; card <= 3; card++) {
-    await app.asksToStore(`A try ${card}`, KEY);
-    await desk.signsOften(SAYS.unanswered);
-    await app.cancels();
-    await until("the card gone", async () => !(await desk.shows()).includes(SAYS.store));
+  for (const end = performance.now() + 6 * 60_000; performance.now() < end;) {
+    await app.asksToStore(`A try ${counted + lost}`, KEY);
+    for (const nth of [1, 2]) {
+      await app.signs(); const at = clock();
+      if (await comes(desk.isAsked, 5000)) counted++;
+      else {
+        console.log(`-- LOST after ${++lost + counted}, press ${nth}, at ${at}\n${await desk.trail(40)}`);
+        await app.signs(); await until("the question by a second press", desk.isAsked);
+      }
+      await desk.callsOff();
+      await desk.sees(SAYS.unanswered);
+    }
+    for (let n = 0; n < 4 && (await desk.shows()).includes(`heading: ${SAYS.store}`); n++) { await app.cancels(); await sleep(1500); }
   }
+  console.log(`-- sign: ${counted} counted, ${lost} lost`);
   throw new Error("as far as this goes");
   await app.looksAtSettings();
   await stores(desk, "OpenAI", KEY, said);
-  await sleep(45_000);
-  throw new Error("as far as this goes");
+  await app.goesTo("Today");
   said("a model's key is sealed in the app's own form; the desktop's question whether it is them is called off, which signs nothing, and asked again; known by their own, they have it stored, which the page shows and no window says");
   await app.usesKey();
   said("one press on Today has their Aqua use that key: the first of their crew is added, and is their Aqua");
@@ -365,6 +390,7 @@ async function slice() {
 const HOMES = desk.isThere ? ["home.test", "work.test"] : ["home.test"];
 try {
   await desk.installs(packaged);
+  await desk.swaps();
   const held = await slice();
   if (desk.locks) await lock(desk, HOMES, said);
   else said("the lock is not shown here: this desktop has no locker");
@@ -382,7 +408,6 @@ try {
   // Before anything else is asked of the computer, which may have windows of its own come.
   const first = await whose();
   console.error(why);
-  console.error(`-- fronts\n${await desk.fronts()}`);
   await desk.picture("failed").catch(() => {});
   console.error(await desk.shows().catch(String));
   console.error(await desk.log());

@@ -335,6 +335,7 @@ fn last_of(label: &str) -> &'static AtomicUsize {
 /// no more.
 fn focused(turn: &Turn<'_>, (label, nth): (&'static str, usize), has: bool) {
     let app = turn.app();
+    prism_platform::trace(&format!("focused {label} {nth} {has}"));
     let is_gone = app.get_webview_window(label).is_none();
     if is_gone || last_of(label).load(Ordering::Acquire) != nth {
         return;
@@ -400,6 +401,7 @@ pub fn hears_the_front(app: &AppHandle) {
 /// its way, and that thread does nothing else for it: it may be the one that hears of the
 /// next.
 fn is_left(app: &AppHandle) {
+    prism_platform::trace("is left");
     // The wall's tries have windows and no host.
     if let Some(shell) = app.try_state::<Shell>() {
         shell.tells(Homes::is_left);
@@ -447,6 +449,7 @@ const TAKES_BACK: Duration = Duration::from_millis(100);
 /// key from a menu of that window, which has them all for as long as it is open.
 #[cfg(windows)]
 fn page_focused(turn: &Turn<'_>, label: &'static str, has: bool) {
+    prism_platform::trace(&format!("page focused {label} {has}"));
     /// How often each of the two engines said something.
     static SAID: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
     let said = &SAID[usize::from(label == SYSTEM)];
@@ -1041,6 +1044,7 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
         | WindowEvent::ScaleFactorChanged { .. }
             if label == SYSTEM =>
         {
+            prism_platform::trace(&format!("disturbed {event:?}"));
             disturbed(&shell);
         }
         _ => {}

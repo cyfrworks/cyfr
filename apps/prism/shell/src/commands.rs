@@ -106,6 +106,7 @@ fn respond(
 ) -> Result<(), GateRejection> {
     let message = Zeroizing::new(message);
     let instance = admitted(command, webview, shell)?;
+    prism_platform::trace(&format!("hears {instance}: {} {}", command.name(), message.split("\"t\":\"").nth(1).and_then(|it| it.split('"').next()).unwrap_or("?")));
     windows::asks_who_is_in_front(webview.app_handle());
     shell.with(|homes, now| homes.system_respond(instance, command, message, now));
     Ok(())

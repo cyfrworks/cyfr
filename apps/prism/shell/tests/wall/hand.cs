@@ -108,6 +108,12 @@ static class Hand {
     return all;
   }
 
+  /// The button in `window` that is called `name`, as a screen reader finds it.
+  static AutomationElement Button(string window, string name) {
+    var is_so = new AndCondition(new PropertyCondition(AutomationElement.NameProperty, name), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+    return AutomationElement.FromHandle(new IntPtr(long.Parse(window))).FindFirst(TreeScope.Descendants, is_so);
+  }
+
   static int Main(string[] said) {
     SetProcessDPIAware();
     switch (said[0]) {
@@ -128,20 +134,21 @@ static class Hand {
       case "front":
         Console.WriteLine(Whose(GetForegroundWindow()));
         return 0;
+      case "finds":
+        // As a screen reader reads a window that comes, until the key called so is in it.
+        while (Button(said[1], said[2]) == null) Thread.Sleep(100);
+        return 0;
       case "acts":
-        // As Narrator presses, by no hand: the key of so many processes' windows that
-        // is called so.
-        var key_ = new AndCondition(new PropertyCondition(AutomationElement.NameProperty, said[2]), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
-        foreach (var window in Windows(new[] { uint.Parse(said[1]) })) {
-          var found = AutomationElement.FromHandle(window.Key).FindFirst(TreeScope.Descendants, key_);
-          if (found == null) continue;
-          // What Windows says of it, where the press comes to nothing.
-          Console.Error.WriteLine("a press by no hand on \"{0}\" of \"{1}\", enabled {2}, out of sight {3}", said[2], window.Value, found.Current.IsEnabled, found.Current.IsOffscreen);
-          ((InvokePattern)found.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
-          return 0;
+        // As Narrator presses, by no hand: the window's key that is called so.
+        var button = Button(said[1], said[2]);
+        if (button == null) {
+          Console.Error.WriteLine("no key is called {0}", said[2]);
+          return 1;
         }
-        Console.Error.WriteLine("no key is called {0}", said[2]);
-        return 1;
+        // What Windows says of it, where the press comes to nothing.
+        Console.Error.WriteLine("a press by no hand on \"{0}\", enabled {1}, out of sight {2}", said[2], button.Current.IsEnabled, button.Current.IsOffscreen);
+        ((InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        return 0;
       case "takes":
         // A window of another program's takes the front for so many milliseconds,
         // and gives it back to the one that had it.
@@ -215,7 +222,7 @@ static class Hand {
           foreach (var page in Children(engine, "--type=renderer")) Process.GetProcessById((int)page).Kill();
         return 0;
       default:
-        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key, down, again or up, and a key of Keys, close PID, end PID, front, acts PID NAME, takes MS, drops MS, taskbar PID or listens MS");
+        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key, down, again or up, and a key of Keys, close PID, end PID, front, finds WINDOW NAME, acts WINDOW NAME, takes MS, drops MS, taskbar PID or listens MS");
         return 2;
     }
   }
