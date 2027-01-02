@@ -9,7 +9,8 @@ import { button, el } from "../dom.ts";
 import type { Entry, EntryKind, EntryState, Listed } from "../gen/vault.ts";
 import { Choices, type Ground, type Listing, Missing, type Page, asks, fills, part, row } from "../parts.ts";
 import { nothingYet } from "../nothing.ts";
-import { CREDENTIALS, isPlaced } from "../../../shared/src/called.ts";
+import { ACCOUNT, isPlaced } from "../../../shared/src/called.ts";
+import { vaultCredentialKind } from "../../../shared/src/gen/words.ts";
 import { type Choice, lendable, quoted } from "../../../shared/src/names.ts";
 import { misdirected } from "../../../shared/src/destinations.ts";
 import { byLines, byWords } from "../../../shared/src/lists.ts";
@@ -23,6 +24,8 @@ const isPicked = ({ kind, provider }: { kind: string; provider?: string | undefi
 /** What gives a credential of `kind` something else to hold, and another place in a request, is called. */
 const replaces = (kind: string) => (kind === "oauth" ? "Connect again" : "Replace");
 
+/** What each kind of credential is called. */
+const KINDS = { ...vaultCredentialKind, oauth: ACCOUNT } as const satisfies Record<EntryKind, string>;
 /** How a credential that is not in use stands, in words. */
 const STATES = { suspended: "Suspended", revoked: "Deleted" } as const satisfies Record<Exclude<EntryState, "live">, string>;
 
@@ -217,7 +220,7 @@ export function credentials(ground: Ground, page: Page): void {
     ({ entry, kind, hosts, placement, state, default: first, disclosable, provider }, again, called) =>
       row(
         called,
-        [CREDENTIALS[kind], provider, state !== "live" && STATES[state], goes({ kind, hosts, placement, state }), first && isPicked({ kind, provider }) && `default ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && "reagents and programs can read it"].filter(Boolean).join(" · "),
+        [KINDS[kind], provider, state !== "live" && STATES[state], goes({ kind, hosts, placement, state }), first && isPicked({ kind, provider }) && `default ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && "reagents and programs can read it"].filter(Boolean).join(" · "),
         state !== "revoked" && button("Change", () => change(entry, called, again)),
         state !== "revoked" && button(replaces(kind), () => fills(page, () => kernel.replace(entry), again)),
         state !== "revoked" && page.act("vault.revoke", { entry }, () => (details.ended(entry), again())),

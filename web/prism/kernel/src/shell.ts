@@ -24,7 +24,8 @@ import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts"
 import { account } from "../../shared/src/names.ts";
 import { RUNS } from "../../shared/src/runs.ts";
 import { addedBy } from "../../shared/src/setups.ts";
-import { type Fault, type FromHost, type Place, type Refused, isObject, isPlace } from "./wire/port.ts";
+import type { Handed, Whereabouts } from "../../shared/src/port.ts";
+import { type Fault, type FromHost, isObject, isPlace } from "./wire/port.ts";
 
 /** What a door answered, with its status and its headers. */
 type Answered = Posted & { status: number; headers: { get(name: string): string | null } };
@@ -170,10 +171,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /** The application's frame was taken down while its person is asked something, and what it asked for is still open. */
   let taken = false;
   /** Where in the application its person is, as the application last said it: the application that is loaded next opens there. */
-  let place = ((): Place | undefined => {
+  let place = ((): Whereabouts | undefined => {
     try {
       const held: unknown = JSON.parse(browser.store.getItem(PAGE) ?? "null");
-      return isObject(held) && isPlace(held) ? (held as Place) : undefined;
+      return isObject(held) && isPlace(held) ? (held as Whereabouts) : undefined;
     } catch {
       return undefined;
     }
@@ -197,7 +198,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /** Which session this is, from 1. What a session began is not finished in the next, nor after it. */
   let session = 1;
   /** A call of an application's that was signed for and then refused by the home, until that application has heard of it: `to` is the frame that was told, which may be gone before it heard. */
-  let handed: { from: string; refused: Refused; to?: Bridge } | undefined;
+  let handed: { from: string; refused: Handed; to?: Bridge } | undefined;
   /** The account that stands on the kernel's line, and how often the home was asked for it. */
   let stands: string | undefined;
   /** What the line says of them now: nothing before it was written first. */
@@ -589,7 +590,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   }
 
   /** Holds where its person is, in the tab too: it is where they come back to from the account's pages. */
-  function keep(said: Place): void {
+  function keep(said: Whereabouts): void {
     [place, published] = [said, undefined];
     try {
       browser.store.setItem(PAGE, JSON.stringify(said));

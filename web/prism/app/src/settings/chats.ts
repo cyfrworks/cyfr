@@ -5,10 +5,13 @@
 
 import { el } from "../dom.ts";
 import type { Channel } from "../gen/channel.ts";
-import { chatApp } from "../../../shared/src/called.ts";
+import { ANOTHER_CHAT } from "../../../shared/src/called.ts";
+import { channelPlatform } from "../../../shared/src/gen/words.ts";
 import { type Ground, type Listing, type Page, asks, part, pill, row, when } from "../parts.ts";
 import { nothingYet } from "../nothing.ts";
 
+/** What each chat app is called. */
+const CHATS = { ...channelPlatform, external: ANOTHER_CHAT } as const satisfies Record<Channel["platform"], string>;
 /** How a chat stands, in words. */
 const STATES = { active: "Active", suspended: "Suspended", revoked: "Disconnected" } as const satisfies Record<Channel["state"], string>;
 /** Why a chat does not reach its Aqua, in words. */
@@ -34,7 +37,7 @@ export function chats(ground: Ground, page: Page): void {
       return row(called, el("div", { class: "setting-meta" }, status, details), state !== "revoked" && page.act("channel.revoke", { channel }, again));
     },
     () => nothingYet("No chats yet", "Write to your Aqua from Telegram, Slack, Discord or WhatsApp, and it answers you there.", asks(ground, page, "Connect a chat", "pair_form", list)),
-    ({ channel, label, platform }) => [channel, label ?? chatApp(platform)],
+    ({ channel, label, platform }) => [channel, label ?? CHATS[platform]],
   );
   page.actions(asks(ground, page, "Connect a chat", "pair_form", list)).add(part("Your chats", list.element));
 }

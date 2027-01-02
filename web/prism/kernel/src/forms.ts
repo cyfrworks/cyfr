@@ -17,13 +17,16 @@ import { AT_WORK, type Asked, DONE_BEFORE, DONE_ELSEWHERE, NOT_COPIED, OVER, PUB
 import { misplaced, placeAt, placementOf } from "./placement.ts";
 import { isByLink } from "../../shared/src/address.ts";
 import { misdirected } from "../../shared/src/destinations.ts";
-import { CREDENTIALS, chatApp, isPlaced } from "../../shared/src/called.ts";
+import { ACCOUNT, isPlaced } from "../../shared/src/called.ts";
+import { channelPlatform, vaultCredentialKind } from "../../shared/src/gen/words.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
 import { serviceOf } from "../../shared/src/services.ts";
 import { type Choice, type Names, type Sits, account as accountSaid, apart, called as calledHere, lendable, quoted, sharedThreads } from "../../shared/src/names.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
 
+/** What the chat app `platform` is called, where CYFR has a bridge to it. */
+export const chatApp = (platform: string): string | undefined => (channelPlatform as Record<string, string>)[platform];
 /** What has to be stored to pair with a bot in each chat app, and what else than a bot's token `channel.pair` takes of it: its name there, its person's word for it, and its kind. */
 const CHATS: Record<string, [stored: string, beside?: [arg: string, label: string, kind: Credential["kind"]]]> = {
   telegram: ["a Chat bot token for api.telegram.org"],
@@ -32,6 +35,8 @@ const CHATS: Record<string, [stored: string, beside?: [arg: string, label: strin
   whatsapp: ["a Chat bot token for graph.facebook.com, and your app’s secret as a Signing secret", ["signed_with", "Signed with", "signing"]],
 };
 
+/** What each kind of credential is called. */
+const KINDS = { ...vaultCredentialKind, oauth: ACCOUNT } as const;
 /** The methods that a credential of each kind is sent with unless its person says others, in the order in which they choose one: none for what CYFR sends nowhere. */
 const METHODS = { api_key: "POST", bundle: "", chat: "POST", signing: "", registry: "GET, HEAD", oauth: "GET, POST", oauth_client: "" } as const satisfies Record<Credential["kind"] | "oauth", string>;
 
@@ -316,7 +321,7 @@ export class Forms extends FormDialog {
     }
     this.#host.alone();
     const name = line({ required: "", maxlength: "80" });
-    const kind = choice(Object.keys(METHODS).map((of) => [of, CREDENTIALS[of as keyof typeof METHODS]]));
+    const kind = choice(Object.keys(METHODS).map((of) => [of, KINDS[of as keyof typeof METHODS]]));
     const secret = hidden(this.#host.inApp);
     const hosts = line({ required: "", placeholder: "api.openai.com" });
     const paths = el("textarea", { rows: "2", placeholder: "/v1", spellcheck: "false" });
@@ -654,7 +659,7 @@ export class Forms extends FormDialog {
     // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
     if (!entries || called?.aborted || this.asked() || this.open !== before) return { state: "closed" };
     const live = (of: Credential["kind"]) => choice(entries.filter(({ kind, state }) => kind === of && state === "live").map(({ entry, name }) => [String(entry), String(name)]));
-    const platform = choice([...Object.keys(CHATS).map((app): [string, string] => [app, chatApp(app)]), [OWN, "A script or app of your own"]]);
+    const platform = choice([...Object.entries(channelPlatform), [OWN, "A script or app of your own"]]);
     const [bot, name, needs] = [live("chat"), el("input", { required: "", maxlength: "80", autocomplete: "off" }), el("div")];
     /** The other credential the chosen app needs, as `channel.pair` takes it. */
     let beside = (): Record<string, string> => ({});
