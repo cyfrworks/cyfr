@@ -245,7 +245,7 @@ const FIELD_UNSAID: Refusal = Refusal::new(
 const FIELD_UNKNOWN: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_field_unknown"),
-    "Only a bundle has named fields. This credential is a single secret: leave the field out, and \
+    "Only a bundle has named fields. This credential is a single value: leave the field out, and \
      the program gets that.",
 );
 const NOT_FOR_SERVER: Refusal = Refusal::new(
@@ -1068,6 +1068,7 @@ pub(crate) fn signing(row: &CardRow) -> Result<(Request, Box<Record>), Refusal> 
 
 fn fact(label: &str, value: String) -> system::Fact {
     system::Fact {
+        aside: None,
         label: label.to_owned(),
         untrusted: false,
         value,
@@ -1075,22 +1076,36 @@ fn fact(label: &str, value: String) -> system::Fact {
 }
 
 /// What a confirmation shows: every labelled detail of its preview, in the
-/// order the catalog gives them, and what it is on where none of them says so.
+/// order its record has them, and what it is on where none of them says so.
 /// A list that is longer than one fact holds is shown item by item, or as many
 /// to a fact as it holds where a card would be too long otherwise. One whose
 /// items stand between quotes, which is how its owner has them told apart, is
-/// never run together where there is room. What a secret is bound to comes
-/// last: it is there to be signed, and says nothing to whoever reads the rest.
+/// never run together where there is room. What nobody has to judge comes last
+/// (`is_aside`): it is there to be signed, and says nothing to whoever reads the
+/// rest.
 pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
-    let is_bound = |(name, _): &&(String, String)| name == BINDING;
-    let (bound, said): (Vec<_>, Vec<_>) = preview.labels.iter().partition(is_bound);
+    let (asides, said): (Vec<_>, Vec<_>) = preview
+        .labels
+        .iter()
+        .partition(|(name, _)| is_aside(preview, name));
     let shown = |are_filled| {
         let mut facts = details(preview, &said, are_filled);
-        let resource = preview.resource.iter();
+        // What is called as the call itself names it is said by that name: the ID
+        // beside it says nothing more.
+        let named = match preview.details.get("name") {
+            Some(Detail::Text(name)) => Some(format!("{} (", quoted(name))),
+            Some(Detail::List(_)) | None => None,
+        };
+        let is_named = |on: &str| named.as_deref().is_some_and(|it| on.starts_with(it));
+        let resource = preview.resource.iter().filter(|on| !is_named(on));
         let unsaid = resource.filter(|on| facts.iter().all(|fact| fact.value != **on));
         let on: Vec<_> = unsaid.map(|on| fact("On", on.clone())).collect();
         facts.extend(on);
-        facts.extend(details(preview, &bound, are_filled));
+        let asides = details(preview, &asides, are_filled).into_iter();
+        facts.extend(asides.map(|fact| system::Fact {
+            aside: Some(true),
+            ..fact
+        }));
         facts
     };
     let facts = shown(false);
@@ -1098,6 +1113,25 @@ pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
         facts
     } else {
         shown(true)
+    }
+}
+
+/// Whether the detail `name` of `preview` says how something is done and never
+/// what: the digest of what a credential is bound to, where in a request it stands,
+/// and that it goes over https at the usual port. What is otherwise than it was
+/// until now stands beside that.
+fn is_aside(preview: &Preview, name: &str) -> bool {
+    let is = |usual: &str| {
+        let said = preview.details.get(name);
+        matches!(said, Some(Detail::Text(text)) if text == usual)
+    };
+    let changes = |was: &str| preview.details.contains_key(was);
+    match name {
+        BINDING => true,
+        "placement" => !changes("was_placement"),
+        "destination_scheme" => is("https") && !changes("was_port"),
+        "destination_port" => is("443") && !changes("was_port"),
+        _ => false,
     }
 }
 
@@ -1242,6 +1276,7 @@ pub(crate) fn item(
                 }
             }
             let facts = shown.facts.into_iter().map(|fact| system::Fact {
+                aside: (fact.kind == FactKind::Aside).then_some(true),
                 label: fact.label,
                 untrusted: fact.untrusted,
                 value: fact.value,
@@ -1255,6 +1290,7 @@ pub(crate) fn item(
                 let whom = always.whom(row.thread.is_some());
                 facts.extend(whom.map(|it| fact("Always allow counts for", it.to_owned())));
             }
+            facts.sort_by_key(|fact| fact.aside == Some(true));
             payload = shown.payload.filter(|_| waiting);
             writes = shown.writes.filter(|_| waiting).and_then(|it| it.wire());
             let kind = match row.kind {
@@ -1350,7 +1386,8 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
     // A turn's card for deleting is of the path, and names no operation. What a
     // reagent deletes is its own to say.
     let deletes = row.asker.starts_with(TURN) && line.starts_with("storage:delete:");
-    let named = match line_of(line) {
+    let of_line = line_of(line);
+    let named = match of_line {
         Some(LineName::Operation) => line.split(':').nth(1),
         _ => deletes.then_some(DELETING),
     };
@@ -1364,7 +1401,15 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
         match card {
             authority::Card::Ask => Some("The reagent asks to do this."),
             authority::Card::LineSecret => {
-                Some("The reagent that asks can read the secret itself.")
+                Some("The reagent that asks can read the credential itself.")
+            }
+            authority::Card::Line | authority::Card::LineOnce
+                if of_line == Some(LineName::Credential) =>
+            {
+                Some(
+                    "CYFR sends this credential to the address below. The reagent that asks for \
+                     it never sees it.",
+                )
             }
             authority::Card::Line
             | authority::Card::LineOnce
@@ -1377,7 +1422,7 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
     let always = match card {
         authority::Card::LineOnce => over.map(|_| "This can't be always allowed."),
         _ if is_of_unchosen(row) => Some(ONCE_CHOSEN),
-        _ => over.map(|_| "If you always allow it, that counts from the next time."),
+        _ => over.map(|_| "If you always allow it, that counts from now on, also for the same request if it is waiting already."),
     };
     let said: Vec<_> = asks.into_iter().chain(over).chain(always).collect();
     (!said.is_empty()).then(|| said.join(" "))
@@ -3249,7 +3294,7 @@ fn shown(
             facts.push(fact("Field", field, true));
             let to = addresses.iter();
             facts.extend(to.flat_map(|it| whole("It may send it to", it)));
-            "Show a secret to a reagent"
+            "Show a credential to a reagent"
         }
         LineKind::Ask {
             action,
@@ -3272,11 +3317,6 @@ fn shown(
             "Use a tool"
         }
     };
-    let of = |it: &Fact| ShownFact {
-        kind: it.kind,
-        ..fact(&inert(&it.label), &inert(&it.value), it.untrusted)
-    };
-    facts.extend(line.facts.iter().map(of));
     let (best, others) = ways.split_first().ok_or(NO_CREDENTIAL)?;
     if let Some(offer) = &best.offer {
         let label = match offer.share {
@@ -3285,6 +3325,11 @@ fn shown(
         };
         facts.push(fact(label, &called::name(&offer.entry.name), false));
     }
+    let of = |it: &Fact| ShownFact {
+        kind: it.kind,
+        ..fact(&inert(&it.label), &inert(&it.value), it.untrusted)
+    };
+    facts.extend(line.facts.iter().map(of));
     let others = others.iter().filter_map(|way| way.offer.as_ref());
     let others: Vec<_> = others.map(|offer| quoted(&offer.entry.name)).collect();
     if !others.is_empty() {

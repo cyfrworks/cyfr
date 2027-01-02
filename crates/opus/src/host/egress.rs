@@ -8,7 +8,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use arca::WriteTx;
-use compendium::{Moved, Runnable};
+use compendium::{Moved, Need, Runnable};
 use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
 use prima::digest::Digest;
 use prima::json::Value;
@@ -204,6 +204,13 @@ fn address(url: &Url) -> Fact {
         url.origin()
     };
     fact("Address", &said, true)
+}
+
+/// Which of its credentials a reagent asks for, as a card says it: by the name its
+/// manifest has for `need`. One that asks for no other says nothing by it.
+pub(super) fn asked_for(needs: &[Need], need: &Need) -> Option<Fact> {
+    let said = need.name.replace('_', " ");
+    (needs.len() > 1).then(|| fact("Credential it asks for", &said, false))
 }
 
 /// Which page of its host `url` is, as the card of a request says it: the path,
@@ -558,15 +565,14 @@ impl Opus {
                 astray(&live, &at, &runnable)?;
                 return answered(not_sent_to(why));
             }
-            let mut facts = vec![
-                fact("Credential it asks for", &need.name, false),
-                fact("Sent as", placement.as_str(), false),
-                address(&asked),
-            ];
+            let mut facts: Vec<_> = asked_for(&runnable.needs, need).into_iter().collect();
+            // It is one of those that the credential may be sent to.
+            facts.push(Fact::said("Address", asked.name()));
             // A page that holds a credential goes on no card, and this one is
             // refused for it: what is attached goes in its own place.
             facts.extend(page(&asked, false));
             facts.push(Fact::said("Request method", verb.word()));
+            facts.push(Fact::aside("Sent as", placement.as_str()));
             let guarded = Guarded {
                 ask_no,
                 digest,

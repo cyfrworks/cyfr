@@ -272,6 +272,24 @@ test("a card is shown as the home stored it, in plain text, with the answers it 
 const parts = (dialog: FakeElement) =>
   dialog.elements.filter(({ tagName }) => tagName !== "dl" && tagName !== "div").map((made) => [made.tagName, made.getAttribute("class"), made.textContent]);
 
+test("a card says which facts CYFR did not check, and has what nobody has to judge behind Details", () => {
+  const { layer, dialog } = layered();
+  const facts = [
+    { label: "Credential", value: "OpenAI", untrusted: false },
+    { label: "Path", value: "/v1/responses", untrusted: true },
+    { label: "Sent as", value: "authorization: Bearer {}", untrusted: false, aside: true },
+  ];
+  layer.take({ ...line, facts });
+  const said = (within: FakeElement) => within.querySelectorAll("dt, dd").map((made) => made.textContent);
+  const [open, shut] = dialog.querySelectorAll("dl") as [FakeElement, FakeElement];
+  assert.deepEqual([said(open), said(shut)], [["Credential", "OpenAI", "Path (not checked by CYFR)", "/v1/responses"], ["Sent as", "authorization: Bearer {}"]]);
+  const [more] = dialog.querySelectorAll("details");
+  assert.deepEqual([more?.querySelector("summary")?.textContent, more?.getAttribute("open")], ["Details", null]);
+  // A card with nothing of that kind has no such line.
+  layer.take({ ...line, revision: 2, facts: facts.slice(0, 2) });
+  assert.equal(dialog.querySelectorAll("details").length, 0);
+});
+
 test("each of the four kinds is shown as what it is, with its own answers and no markup", async () => {
   const { layer, dialog, button, home, document, wait } = layered();
   const settled = async (verdict: string, card: Card) => {
@@ -297,6 +315,7 @@ test("each of the four kinds is shown as what it is, with its own answers and no
   assert.deepEqual(parts(dialog), [
     ["h2", null, "Send an email"],
     ["p", null, "Tell Sam the build is green"],
+    ["h3", null, "The request in full (not checked by CYFR)"],
     ["pre", "untrusted", ask.payload],
   ]);
   assert.deepEqual(dialog.querySelectorAll("pre")[0]?.children, [ask.payload]);

@@ -295,7 +295,7 @@ fn kinds() -> Vec<Kind> {
         Kind {
             made: secret("OpenAI", "api_key"),
             of_turn: false,
-            card: line(CardLine::Secret, "Show a secret to a reagent"),
+            card: line(CardLine::Secret, "Show a credential to a reagent"),
             shown: vec![
                 ("Asked by", REAGENT, false),
                 ("Field", "api_key", true),

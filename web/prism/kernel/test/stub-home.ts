@@ -497,7 +497,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         fact("Called", args.program),
         fact("Command", args.command),
         fact("Can connect to", args.hosts?.join(", ") ?? "Every public host"),
-        fact("Folder", "kept" in args.folder ? `Kept, up to ${args.folder.kept.megabytes} megabytes` : "None kept"),
+        fact("Folder", "kept" in args.folder ? `Kept, up to ${args.folder.kept.megabytes.toLocaleString("en-GB")} megabytes` : "None kept"),
       ]);
       if (waits) return waits;
     }

@@ -227,13 +227,7 @@ async fn a_guarded_call_is_answered_as_the_vectors_say() {
         let custody = match section.as_str() {
             "secret" => {
                 let shown = FakeCustody::default().answers(sealed("secret", "disclosed"));
-                let again = [
-                    "service.test",
-                    "api_key",
-                    "Credential it asks for",
-                    "api_key",
-                    "api_key",
-                ];
+                let again = ["service.test", "api_key", "api_key"];
                 finds_nothing(shown, &again)
             }
             _ => FakeCustody::default().answers(Ok(head())),

@@ -161,7 +161,7 @@ operations:
     comes_to: { broadened: done }
     words:
       title: Allow this for any reagent
-      sentence: From now on, any reagent that asks for this is allowed, without asking you.
+      sentence: From now on, any reagent that asks for this is allowed, without asking you. What waits for the same is allowed too.
       labels: { answer: ID }
 
   # What a restore suspended acts again only by its person's signature, one
@@ -318,6 +318,10 @@ $defs:
       # Written by a reagent, a model or an outsider: shown as text that may
       # say anything.
       untrusted: { type: boolean }
+      # How something is done and never what, so that nobody has to judge it: how
+      # a credential is put into a request, or a fingerprint. Such facts are the
+      # last of a card, and a page has them behind *Details*.
+      aside: { type: boolean }
   AnswerId: { type: string, minLength: 1, maxLength: 64 }
   # One thing of the person's that is suspended, by its id: something that
   # acts for them (a chat, a schedule, a webhook or a feed), or

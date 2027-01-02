@@ -21,6 +21,8 @@ export interface Fact {
   value: string;
   /** Written by an outsider: text that may say anything. */
   untrusted: boolean;
+  /** How something is done and never what: nobody has to judge it. */
+  aside?: boolean;
 }
 
 /** Where a card was answered: on a device or in a chat by its name, or in a browser by the address it was at. */
@@ -183,9 +185,15 @@ export function readCard(value: unknown): Card | undefined {
     // One that no longer waits needs none of it to be taken down.
     (kind !== "ask" || said(payload) || (state !== "open" && state !== "left")) &&
     Array.isArray(facts) &&
-    facts.every((fact) => isObject(fact) && typeof fact.label === "string" && typeof fact.value === "string" && typeof fact.untrusted === "boolean");
+    facts.every((fact) => isObject(fact) && typeof fact.label === "string" && typeof fact.value === "string" && typeof fact.untrusted === "boolean" && (fact.aside === undefined || typeof fact.aside === "boolean"));
   return whole ? (value as unknown as Card) : undefined;
 }
+
+/** What stands behind the name of whatever somebody else wrote, as a chat has it too (`prima::chat`). */
+const NOT_CHECKED = " (not checked by CYFR)";
+/** What a card says, each fact under its name. */
+export const drawn = (facts: readonly Pick<Card["facts"][number], "label" | "value" | "untrusted">[]): HTMLElement[] =>
+  facts.flatMap(({ label, value, untrusted }) => [el("dt", {}, untrusted ? label + NOT_CHECKED : label), el("dd", untrusted ? { class: "untrusted" } : {}, value)]);
 
 /** What a card that is asked has of whoever shows it. */
 export interface Asker {
@@ -270,7 +278,8 @@ export class CardDialog {
     const buttons = offered.map((verdict) => guard.button(words[verdict], () => this.#answer(card, verdict), { class: safe(verdict) ? "safe" : "approve" }, safe(verdict) ? "guard" : "all"));
     // It only takes something away, and is signed for.
     if (card.device !== undefined) buttons.push(guard.button(`Remove ${quoted(card.device.name, MOST_ON_A_KEY)}`, () => this.#removes(card), { class: "safe" }, "guard"));
-    const facts = card.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
+    const facts = drawn(card.facts.filter(({ aside }) => !aside));
+    const asides = drawn(card.facts.filter(({ aside }) => aside));
     if (card.asked_at !== undefined) facts.push(el("dt", {}, card.kind === "news" ? "At" : "Asked at"), el("dd", {}, new Date(card.asked_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })));
     this.dialog.setAttribute("class", `system ${card.kind}${card.line === "secret" ? " secret" : ""}`);
     this.#made = [
@@ -279,8 +288,10 @@ export class CardDialog {
       el("p", { id: "card-sentence" }, card.sentence ?? ""),
       ...(again ? [el("p", { class: "changed", role: "status" }, CHANGED)] : []),
       el("dl", {}, ...facts),
+      // How it is done and never what: nobody has to judge it, and whoever wants to can.
+      ...(asides.length > 0 ? [el("details", { class: "more" }, el("summary", {}, "Details"), el("dl", {}, ...asides))] : []),
       // What would be sent is read in the card's own length, down to its end, and a line too wide for the card is broken.
-      ...(card.payload ? [el("pre", { class: "untrusted" }, card.payload)] : []),
+      ...(card.payload ? [el("h3", {}, `The request in full${NOT_CHECKED}`), el("pre", { class: "untrusted" }, card.payload)] : []),
       ...(card.writes?.parts.length ? [this.#written(card.writes.parts)] : []),
       ...(runsOut(card) === undefined ? [] : [el("p", { class: "time", translate: "no", "data-room": OVER }, this.#time)]),
       // What is not shown of it, or not seen in what is, is the last that is read before it is answered.

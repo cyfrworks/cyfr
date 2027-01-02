@@ -91,13 +91,7 @@ async fn a_secret_is_sealed_for_the_one_call_that_asked_and_passed_on_unopened()
         LineAnswer::Allow,
     ];
     let custody = FakeCustody::default().answers(sealed("what-only-its-runner-opens"));
-    let another = [
-        "github.com",
-        "access_token",
-        "Credential it asks for",
-        "account",
-        "GitHub.com",
-    ];
+    let another = ["github.com", "access_token", "GitHub.com"];
     let custody = finds_nothing(custody, &another).answers(sealed("another"));
     let (home, mut worker) = home(lines, custody).await;
     holds_signer(&home).await;

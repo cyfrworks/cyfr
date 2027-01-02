@@ -277,6 +277,9 @@ pub enum FactKind {
     /// It says that something of what is asked is not shown. Its person allows
     /// that in CYFR alone, and in no chat.
     Hidden,
+    /// It says how something is done and never what, so that nobody has to judge
+    /// it: a card has it last, behind *Details*.
+    Aside,
 }
 
 prima::name_only!(FactKind);
@@ -317,6 +320,14 @@ impl Fact {
         Self {
             kind: FactKind::Hidden,
             ..Self::said(label, why)
+        }
+    }
+
+    /// Something this home itself says of how it is done, which nobody has to judge.
+    pub fn aside(label: &str, value: impl ToString) -> Self {
+        Self {
+            kind: FactKind::Aside,
+            ..Self::said(label, value)
         }
     }
 
@@ -1112,7 +1123,7 @@ pub(crate) fn preview(
     // Whether it came is all a card says of these, and it says so either way.
     for (name, of, label) in decl.whether {
         let came = args.get(of).is_some_and(|it| !matches!(it, Value::Null));
-        let came = if came { "yes" } else { "no" };
+        let came = if came { "Yes" } else { "No" };
         details.insert((*name).to_owned(), Detail::Text(came.to_owned()));
         labels.push(((*name).to_owned(), (*label).to_owned()));
     }
@@ -1140,7 +1151,7 @@ fn said(value: &Value) -> Option<String> {
         // Nothing at all is not a line anyone would see.
         Value::Text(text) if text.is_empty() => Some("\"\"".to_owned()),
         Value::Text(text) => Some(text.clone()),
-        Value::Bool(yes) => Some(if *yes { "yes" } else { "no" }.to_owned()),
+        Value::Bool(yes) => Some(if *yes { "Yes" } else { "No" }.to_owned()),
         Value::Integer(_) | Value::Float(_) => Some(json::write(value)),
         Value::Null | Value::List(_) | Value::Object(_) => None,
     }

@@ -699,8 +699,8 @@ async fn a_turn_asks_a_registry_only_with_what_its_person_allowed() {
         ("Asked by", "Your Aqua"),
         ("Entry", "r:acme.http"),
         ("Registry", AT),
-        ("Version", "2.0.4"),
         ("Credential", "ghcr"),
+        ("Version", "2.0.4"),
         (
             "Always allow covers",
             "Get this with the credential “ghcr”: r:acme.http at https://registry.example",

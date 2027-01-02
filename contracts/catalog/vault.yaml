@@ -7,7 +7,7 @@ owner: sanctum
 operations:
   # The kernel's secret form asks for this before it seals anything.
   vault.intake:
-    summary: The key that a new secret is encrypted to, and whose it will be.
+    summary: The key that a new credential is encrypted to, and whose it will be.
     effect: read
     planes: [external]
     caller: person
@@ -34,7 +34,7 @@ operations:
   # The submit of that form. What the person signs is the digest of the
   # binding these arguments spell, and the secret opens under no other.
   vault.put:
-    summary: Store a credential, or replace its secret.
+    summary: Store a credential, or replace it.
     effect: write
     planes: [external]
     caller: person
@@ -99,8 +99,7 @@ operations:
         destination.port: Port
         destination.methods: Request methods
         destination.paths: Paths, and everything below them
-        placement: Sent as, with {} for the secret
-        disclosable: Reagents and programs can read it
+        placement: Sent as, with {} for the credential
 
   # Where an account can be connected: the providers this home has a client
   # at. Whose clients they are, and what they are, is not said.
@@ -186,7 +185,7 @@ operations:
         destination.port: Port
         destination.methods: Request methods
         destination.paths: Paths, and everything below them
-        placement: Sent as, with {} for the secret
+        placement: Sent as, with {} for the credential
         scopes: Access it asks for
 
   # What a secret is bound to is only ever narrowed. Sending it anywhere else,

@@ -229,7 +229,7 @@ export function pages(desk) {
     async asksToStore(name, secret) {
       await presses("Add a credential");
       await desk.types("entry", "Name", name);
-      await desk.types("password text", "Secret", secret);
+      await desk.types("password text", "API key", secret);
       await desk.types("entry", "Hosts it may be sent to", "api.openai.com");
       await desk.keys("Return");
       await desk.sees(SAYS.store);
