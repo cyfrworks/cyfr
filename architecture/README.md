@@ -24,7 +24,7 @@ One home runs as one `cyfrd` process paired with one `cyfr-teller` process under
                └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Inside `cyfrd`, Cargo dependencies flow strictly downward across five layers (`cyfrd` → `emissary` → `opus` → `compendium` → `sanctum` → `arca` → `prima`, with `cyfrd` also wiring `aqua` → `canvas` → `opus` and `{aqua, aqua-memory}` → `aqua-core` → `prima`): `emissary` never depends on `canvas` or any Aqua crate (reaching them only through the Gate dispatch roster), and `aqua` and `aqua-memory` never depend on each other, so routine assistant and canvas work stays in the under-5-minute fast CI lane. The native client is a Cargo workspace of its own (`apps/prism/`) whose host crate depends on `prima` alone ([ARCHITECTURE.md](ARCHITECTURE.md) §2).
+Inside `cyfrd`, Cargo dependencies flow strictly downward across five layers (`cyfrd` → `emissary` → `opus` → `compendium` → `sanctum` → `arca` → `prima`, with `cyfrd` also wiring `aqua` → `{canvas, opus}`, `canvas` → `sanctum`, `aqua-memory` → `opus`, and `{aqua, aqua-memory}` → `aqua-core` → `prima`): `emissary` never depends on `canvas` or any Aqua crate (reaching them only through the Gate dispatch roster), and `aqua` and `aqua-memory` never depend on each other, so routine assistant and canvas work stays in the under-5-minute fast CI lane. The native client is a Cargo workspace of its own (`apps/prism/`) whose host crate depends on `prima` alone ([ARCHITECTURE.md](ARCHITECTURE.md) §2).
 
 ## 1. Read in this order
 
@@ -63,6 +63,7 @@ Each module specification under `modules/` follows a uniform seven-section outli
 | [aqua](modules/aqua.md) | Each person's assistant, thread content, Memory | `crates/aqua-core`, `crates/aqua`, `crates/aqua-memory` | Rust | fast |
 | [emissary](modules/emissary.md) | API, `/sync`, webhooks, OAuth, device channel, the browser host's static files, chat | `crates/emissary`, `crates/bridges` | Rust | fortress; bridges fast |
 | [cyfr-host](modules/cyfr-host.md) | `cyfrd`: wiring, listeners, opening, closing | `crates/cyfrd` | Rust | fortress |
+| [locus](modules/locus.md) | What a Locus holds of each home and person, and a person's VM | `apps/locus` | Go, Rust | fortress |
 | [enterprise](modules/enterprise.md) | `cyfr-hostd`: multi-home hosting on one node | `enterprise/` | Go | fortress |
 | [prism](modules/prism.md) | The one client: native host, browser host, and the shared application and canvas renderer | `apps/prism/`, `web/prism/` | Rust, TypeScript, thin Swift and Kotlin | `apps/prism/` and `web/prism/kernel/` fortress; `web/prism/app/` fast |
 

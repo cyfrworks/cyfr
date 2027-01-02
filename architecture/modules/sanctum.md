@@ -199,18 +199,19 @@ Every Sanctum table lives in the `Security` scope, so no other crate can query i
 | `sanctum_link_peers` | Tunnel key, person, the device key ID that came by it last, state, whether the computer it is of was let in and not sent away since (§4.7) |
 | `sanctum_ways` | One row: what the home's devices were last told of how it is reached, its addresses and its link, and when that last changed |
 | `sanctum_standings` | *athanor*. Kind, state, reason, ceiling, `security_rev` |
-| `sanctum_api_keys` | Standing, token hash, label |
 | `sanctum_channels` | Standing, platform, bot account, external user ID, allow-once flag, and any pending pairing code stored as a hash |
 | `sanctum_vault_entries` | *athanor*. Name, kind, provider, destination, place in a request, disclosable flag, state, revision |
 | `sanctum_vault_envelopes` | *athanor*. Entry, revision, sealed bytes (multiple revisions coexist while an active attempt's disclosure references an older revision) |
 | `sanctum_shares` | *athanor* (the owner's). Entry (a credential of the owner's vault), audience (a person, a shared thread's seated members, or everyone in the home), caps, state, revision |
 | `sanctum_share_uses` | *athanor* (the owner's). Share, person, day, usage count |
 | `sanctum_cards` | *athanor*. Every authority card: kind, requester and its call number, the version that asks and the tool it is, digest, preview, how what it is of stood as it was asked, audience revision for an `aloud` line, revision, state, verdict, deadline |
+| `sanctum_card_events`, `sanctum_card_places` | Every change to a card, in order, which `system.cards` is read from; the last place any was given, so that none is given twice |
 | `sanctum_answers` | *athanor*. What is always allowed: caller, line, credential or share, expiry (`until`). The caller is a tool, whichever version of it asks, the definition a signature was given for, or any |
 | `sanctum_disclosures` | *athanor*. Attempt, entry, revision, field—written before the disclosed value leaves |
 | `sanctum_decisions` | Actor, operation, scope, refusal, what an answered call came to, idempotency key, the digest of the arguments where the call holds that key (which is what says that it does), persisted `read_scopes` for keyed replay, start and end timestamps, and how many more calls of the same caller and name that ended alike the row counts (§4.1). What a call came to is the word its operation's contract has for the answer (`comes_to`, [Contracts](contracts.md)), and `decision.list` says it: `done`, `begun`, `asked`, `nothing` or `failed`. A call that only takes authority away has it in the commit that takes something, before its owner answered: `asked` where that only asks its person first, and else what every answer says that tells of a change. One the Gate refused is `refused`, one its owner refused `failed`, which does not say that nothing came of it, and one that may have had its effect, or has no word, `unknown`. Kept 30 days, by the one retention constant of §4.12 Each has two numbers: the home's, which holds it together inside and is told to nobody, and one of its person's own (`place`), by which `decision.list` tells and pages. What others do gives none of those, so nobody learns from their own decisions that somebody else did something, or when. |
 | `sanctum_decision_places` | The last number that was given: the home's under no name, and each person's under theirs. None is given again, also once its decision is gone |
 | `sanctum_settings` | Home settings, capacity caps, and their revision |
+| `sanctum_setup` | One row: the digest of the home's setup token, and when it was spent |
 | `sanctum_cursors`, `sanctum_parked` | State for Sanctum's outbox consumers |
 
 ### 3.5 Events
@@ -234,7 +235,7 @@ For the complete list of outbox records and subscribers across the home, see [Ar
 | `sanctum.purge` | `sanctum.athanor.purging`, `sanctum.shared_thread.purging` | Runs last. It waits until every other purge consumer of the record has passed it: `compendium.purge`, `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` for an athanor, and the last four for a shared thread, where Compendium keeps nothing. Only then does it delete Sanctum's own rows and remove the athanor or shared thread. A consumer that parked the record has not passed it, and holds the barrier ([Arca](arca.md) §4.4) |
 | `sanctum.witness` | `sanctum.authority.reduced` | Tells the home's witness how far the home has come and passes the record once the witness has it (§4.15) |
 
-All other Sanctum mutations emit signals rather than durable outbox records—including changes to athanors, shared threads, shares, vault entries, and raised cards—because no domain owes an asynchronous reaction to them. Dependent state that must terminate atomically with its cause is removed in the same transaction: when an entry is removed, its owner calls into Sanctum to end its shares before committing.
+All other Sanctum mutations emit signals rather than durable outbox records—including changes to athanors, shared threads, shares, vault entries, and raised cards—because no domain owes an asynchronous reaction to them. Dependent state that must terminate atomically with its cause is removed in the same transaction: revoking a credential ends its shares in it.
 
 ## 4. Core mechanics and invariants
 

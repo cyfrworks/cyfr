@@ -103,7 +103,10 @@ Compendium registers its tables with `arca::domain!` under the `compendium_` pre
 | `compendium_activations` | `(athanor_id, entry)` → version; `follows` (`release` or `pinned`); revision |
 | `compendium_chosen` | `(athanor_id, entry, version)`: each version that is or was the active one, but for those later than one that was chosen since, for as long as the entry is there |
 | `compendium_changes` | `(athanor_id, entry)` → what was changed of its defaults, whether a version runs or none does; its `source_scopes`; and how many bytes it is, which its person is charged for |
+| `compendium_seeded` | Every entry that a release ever gave the athanor, which tells what its person removed from what they never had |
+| `compendium_shipped` (`Home`) | What each version that any athanor was given of a release came to, so that a release which ships other bytes under the same version is found |
 | `compendium_builds` | One build order: source revision, toolchain, state (`queued`, `running`, `ended`), outcome, artifact digest, log blob, `source_scopes` |
+| `compendium_orders` (`Home`) | The build orders that have not ended, whoever's they are: what the next opening goes on with |
 | `compendium_sources` | An editable source tree: files as blobs, revision, the version it was forked from, and `source_scopes` |
 | `compendium_source_revisions` | The last revision the athanor gave a source. It gives none twice, so a source that was removed and made again is at none the one before it was |
 | `compendium_registries` | The registry hosts one athanor uses and its namespace choices; stores no tokens |
@@ -131,7 +134,7 @@ Compendium runs two outbox consumers:
 
 | Compendium's consumer | Of | Reaction, committed with its cursor |
 |---|---|---|
-| `compendium.fill` | `sanctum.athanor.made`, `sanctum.athanor.follow` | Stores and activates the five seed entries in a new athanor; in an existing one, stores the newer seed versions of the release and advances the activations that follow it (§4.9) |
+| `compendium.fill` | `sanctum.athanor.made`, `sanctum.athanor.follow` | Stores and activates the seed entries (§4.9) in a new athanor; in an existing one, stores the newer seed versions of the release and advances the activations that follow it (§4.9) |
 | `compendium.purge` | `sanctum.athanor.purging` | Deletes the athanor's entries, versions, activations, builds, sources, registries, and their blobs under Arca's `PurgeCap<'x>` for it: a deletion-only capability bound to this transaction that reads no content |
 
 ## 4. Core mechanics and invariants
@@ -165,8 +168,8 @@ Unknown members are refused. Any limit exceeding the platform ceiling is refused
 ### 4.3 Versions are immutable
 
 - A stored version never changes—neither its manifest nor a single byte of its artifact. Any change ships as a new version.
-- Storing the same `(athanor_id, entry, version)` twice with a different digest is refused within that athanor, regardless of origin; distinct athanors own independent `(athanor_id, entry, version)` rows in `compendium_versions` and `compendium_files` so builds/pulls never collide or leak existence across tenants, and `PurgeTx` erases them cleanly.
-- A typed function's JSON form is derived at store time using Prima's single definition, pinned by `json_form.json`, which the runner also reads.
+- Storing the same `(athanor_id, entry, version)` twice with a different digest is refused within that athanor, regardless of origin; distinct athanors own independent `(athanor_id, entry, version)` rows in `compendium_versions`, so builds/pulls never collide or leak existence across tenants, and `PurgeTx` erases them cleanly.
+- How a typed function is called from JSON is derived as a reagent is stored, and pinned by `json_form.json`, which the runner also reads.
 
 ### 4.4 Storing a reagent
 

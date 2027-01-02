@@ -242,7 +242,7 @@ Valid table scopes are `Athanor`, `Shared`, `Either`, `Home`, and `Security`; en
 
 ### 3.3 Tables
 
-Arca owns eight `STRICT` SQLite tables, none of which are readable by domain statements:
+Arca owns these `STRICT` SQLite tables, none of which are readable by domain statements:
 
 | Table | Contents |
 |---|---|
@@ -358,9 +358,9 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 | Crash behavior | Never lost | Always lost, safely: the reader queries current rows when it reconnects |
 | Consumer requirement | Named consumer with its own durable cursor | None |
 
-**Closed build-time registry.** A record kind with no registered consumer fails to build, and a consumer subscribing to an unemitted kind fails to build. `cyfrd` validates both sides from each domain's `ConsumerSpec`.
+**A closed registry.** Each record kind is heard by exactly the consumers that are to hear it, and each consumer hears only kinds that somebody emits. A test of `cyfrd` holds every domain's `DomainSpec` to one list, both ways (`crates/cyfrd/tests/unit/opening.rs`).
 
-**Durable outbox records.** The table below is the complete catalog of all 19 durable outbox record kinds. Each domain spec describes its internal handler; this table pins who must react:
+**Durable outbox records.** The table below is the complete catalog of the durable outbox record kinds. Each domain spec describes its internal handler; this table pins who must react:
 
 | Kind | Committed when | Consumers and required actions |
 |---|---|---|
@@ -385,11 +385,9 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 | `aqua.turn.ended` | A turn reaches a terminal state | `sanctum.run` withdraws its open cards · `aqua.next` begins the turn its thread holds next · `aqua.memory` captures it · `aqua.memory.publish` publishes it |
 | `sanctum.authority.reduced` | A commit removes or narrows authority | `sanctum.witness` tells the home's witness how far the home has come, and passes the record once the witness has it (§4.9) |
 
-**Build-time outbox completeness.** `cyfrd` enforces the complete closed outbox graph at build time against every domain's `ConsumerSpec`: every emitted record kind must have its registered consumers, and every consumer subscription must match an emitted kind. Any unconsumed record or unemitted subscription fails the build.
+**In-memory signals.** Streams, UI pages, and chat bridges watch head counters. Every outbox record kind listed above has one of its name. Each other is a `Head` that its owner declares, such as `sanctum.card.raised`, `opus.run.events`, `canvas.changed`, or `aqua.tile.changed`. `Head::within(scope)` is the same signal for one scope alone: it is raised by itself, beside the other or in its place, and wakes nobody who watches another scope. `Store::watch` watches any number of heads, of a scope or of none, by one counter. Taking a head up, letting it go, and raising it are done under one lock, so a watch misses nothing that rises after it began, and a head is held for as long as somebody watches it and no longer.
 
-**In-memory signals.** Streams, UI pages, and chat bridges watch 14 dedicated head counters—`sanctum.athanor.changed`, `sanctum.session.changed`, `sanctum.shared_thread.changed`, `sanctum.share.changed`, `sanctum.vault.changed`, `sanctum.card.raised`, `compendium.entry.published`, `opus.run.started`, `opus.run.events`, `opus.offer.changed`, `opus.schedule.changed`, `canvas.changed`, `aqua.card.changed`, and `aqua.thread.listed`—plus the head counter for every outbox record kind listed above. `Head::within(scope)` is the same signal for one scope alone: it is raised by itself, beside the other or in its place, and wakes nobody who watches another scope. `Store::watch` watches any number of heads, of a scope or of none, by one counter. Taking a head up, letting it go, and raising it are done under one lock, so a watch misses nothing that rises after it began, and a head is held for as long as somebody watches it and no longer.
-
-**Synchronous same-transaction effects.** Effects that must occur atomically with their cause execute directly in the same transaction via a call to the lower-layer owner rather than through the outbox or signals: removing an entry ends its shares, and ending a turn stops its runs.
+**Synchronous same-transaction effects.** Effects that must occur atomically with their cause execute directly in the same transaction via a call to the lower-layer owner rather than through the outbox or signals: ending a turn stops its runs.
 
 **Emissary offsets.** Emissary owns rows (chat-platform offsets keyed by a channel standing, holding no content) and consumes no outbox records; it deletes stale offset rows whenever it observes that their standing is gone.
 

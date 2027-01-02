@@ -85,7 +85,6 @@ Home configuration is one closed, versioned JSON document pinned by `host_contro
 | `directory`, `directory_roots`, `account_poll_ms`, `account_freshness_ms` | Account directory address, optional pinned PEM root certificates for it, and optional shorten-only poll/freshness bounds (`2–300 s`, `10–86,400 s`, `freshness >= 3 × poll`, `hosted: false`) |
 | `prism`, `seed` | Built Prism static asset directory and shipped seed entries directory |
 | `telegram_api`, `discord_api`, `discord_gateway`, `whatsapp_api`, `chat_socket_roots`, `status_fd` | Optional chat API/Gateway base URL overrides, optional PEM root certificates for the dedicated chat-socket TLS client alone (`hosted: false`), and optional status pipe descriptor number (default `5` when hosted) |
-| `blobs` | Local path, or an S3 location and its machine credential |
 | `replica` | For a home kept in object storage as well: the relay's `socket`, the id of the `node` this is, optionally the `standby` that may take the home over, and `takeover`, the version of the claim in whose place this node may ([Arca](arca.md) §4.10) |
 | `private_hosts` | Private addresses allowed by the operator |
 | `limits` | Capacity ceilings |
@@ -161,8 +160,8 @@ Startup runs 16 ordered steps; each step finishes before the next, and any failu
 11  a restore is declared → Foundation::restore: one transaction, the marker cleared by its own commit
     then the rollback witness records this opening and every reduction so far, and answers before the next step
 12  clients, then port adapters, then Foundation::open and the domains, the roster, Emissary (§4.6)
-13  settle what the last opening left: open attempts, turns, builds, cards, staged blobs
-14  outbox consumers, schedules; startup release follow (`sanctum.athanor.follow`) drains to quiescence before opening listeners (changed shipped bytes/WIT → `78`; parked fill consumer → `70`; quota/low-disk skips cleanly)
+13  settle what the last opening left: who is let in, cards, open attempts, program sessions
+14  outbox consumers, schedules, and the builds and turns that were left, each taken up again; startup release follow (`sanctum.athanor.follow`) drains to quiescence before opening listeners (changed shipped bytes/WIT → `78`; parked fill consumer → `70`; quota/low-disk skips cleanly)
 15  open the gate; bind listeners and hand them to Emissary
 16  status `ready`
 ```
@@ -179,24 +178,13 @@ Startup runs 16 ordered steps; each step finishes before the next, and any failu
 
 All long-lived tasks and outbound effects inside `cyfrd` run under a structured supervision tree built on `Scope`:
 
-```rust
-pub struct Scope { /* name, parent, children, a cancellation token, a restart policy */ }
-impl Scope {
-    pub fn child(&self, name: &'static str, policy: Policy) -> Scope;
-    pub fn run<F, Fut>(&self, name: &'static str, task: F)
-    where F: Fn(Token) -> Fut + Send + Sync + 'static, Fut: Future<Output = Exit> + Send + 'static;
-    pub fn effect<T, Fut>(&self, name: &'static str, work: Fut) -> Handle<T>
-    where Fut: Future<Output = T> + Send + 'static, T: Send + 'static;
-    pub async fn close(self, deadline: Duration) -> Closed;
-}
-pub enum Policy { Never, OnFault { max: u32, within: Duration }, Always { backoff: Backoff } }
-```
+`Scope` is `crates/cyfrd/src/scope.rs`, and `prima::task::Tasks` is what of it a crate below sees. A scope has a name, children, and a policy for what faults in it: `Never`, `OnFault` (begun again so often within a time), or `Always`.
 
 - **Single spawn path:** `tokio::spawn`, `std::thread::spawn`, and `JoinSet` are on Clippy's disallowed list everywhere outside `scope.rs`, Arca's writer, and the reserved runtime. Lower crates never see `Scope`; they receive `prima::task::Tasks`, an object-safe trait implemented by `Scope`, so domains can spawn tasks without naming `cyfrd`.
-- **Long-lived tasks (`run`):** Restart policy defines how faults are handled. Past its restart limit, the fault escalates to the parent scope; past the root scope, the process exits `70`.
-- **Must-finish effects (`effect`):** An effect is owned by the scope rather than the caller, so dropping the `Handle` stops waiting without canceling the effect. Every outbound request, Teller job, and state-changing Locus call runs in an `effect`.
-- **Ordered close:** Closing cancels children in reverse startup order, waits for each up to its deadline, and reports any dropped effects. A dropped effect is recorded as `uncertain` in its owner's journal.
-- **Panic isolation:** A panic ends only its task. Any lock held during the panic becomes poisoned so untrusted state is never reused, and the owning scope restarts.
+- **Long-lived tasks (`run`):** The scope's policy says whether one that faulted or panicked is begun again, after a wait that doubles from 100 ms to 5 s. Past its limit, the fault escalates to the parent scope; past the root scope, the process exits `70`.
+- **Must-finish effects (`effect`):** An effect is the scope's and not its caller's, and answers nobody: it finishes whether or not anyone waits. Every outbound request, Teller job, and state-changing Locus call runs in one. An effect is never begun again.
+- **Ordered close:** Closing tells all that lives long to end, then waits for each child in reverse startup order, up to one deadline. What is left then is cut off. `close` answers the names of the effects among it, which `cyfrd` writes to its log. It writes no row: what came of such a step is for its owner to find at the next opening, as a turn's pending step or a run's uncertain post is.
+- **Panic isolation:** A panic ends only its task. One that lives long is then begun again by its scope's policy, and an effect is not.
 
 ### 4.4 The two runtimes
 
