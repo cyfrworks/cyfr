@@ -685,6 +685,7 @@ fn a_removal_is_what_is_on_the_disk() {
     assert_eq!(app.shown["page"]["notice"], "not_kept");
     app.closes();
     assert_eq!(app.shown["page"].get("left"), None);
+    assert!(app.homes.left.is_none(), "nor is it on any page to come");
     app.is_full = false;
     app.pass(30_000);
     assert_eq!(app.kept.as_ref().unwrap().account, None);
@@ -753,7 +754,9 @@ fn whoever_pressed_to_sign_out_is_out_at_the_next_start() {
 /// was closed is asked again, by whichever way they leave.
 #[test]
 fn whoever_wrote_more_since_is_asked_again() {
-    let leaves: [(fn(&mut App) -> Vec<String>, fn(&[&str]) -> Json); 2] = [
+    type Leaves = fn(&mut App) -> Vec<String>;
+    type Asks = fn(&[&str]) -> Json;
+    let leaves: [(Leaves, Asks); 2] = [
         (App::signs_out, how),
         (App::quits, |homes| says("quit", homes)),
     ];

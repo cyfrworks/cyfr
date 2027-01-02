@@ -7,7 +7,7 @@
 
 use prima::device::shown_code;
 
-use super::adding::{LINK, LINKED};
+use super::adding::{LINK, LINKED, second_of_two, written};
 use super::*;
 use crate::signin::Called;
 use crate::testkit::Lets;
@@ -179,6 +179,30 @@ fn an_account_that_lists_the_device_no_more_is_removed_by_its_persons_word() {
     app.submits(&remove);
     assert_eq!(app.did(), ["say \"malformed\""]);
     assert!(app.kept_by(LINKED).is_some());
+}
+
+/// The removal there takes what is kept of everybody, and says so.
+#[test]
+fn a_removal_by_whoever_was_taken_off_says_that_there_are_others() {
+    let mut app = second_of_two();
+    let mut log = FakeLog::new(2);
+    log.passkey();
+    log.takes(log.signs(app.holder.key()));
+    log.remove(app.holder.key().kid());
+    app.asks_after();
+    let directory = Directory::Answered {
+        log: log.values(),
+        handle: Called::Held("bob".to_owned()),
+    };
+    let now = app.now();
+    let acts = app.homes.account_read(&log.account(), &directory, now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["taken"]["how"], "removed");
+    assert_eq!(app.shown["page"]["others"], true);
+    app.submits(&json!({"page": "sign_in", "act": {"remove": {}}}));
+    assert_eq!(app.shown["page"]["left"], "removed");
+    let kept = written(&app);
+    assert!(!kept.contains("bob") && !kept.contains("carol"), "{kept}");
 }
 
 /// A keyring that was locked as the account said so lets go of the key as soon as it
