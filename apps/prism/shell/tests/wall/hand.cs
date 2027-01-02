@@ -99,6 +99,19 @@ static class Hand {
     return string.Format("\"{0}\" of {1}", Title(window), Process.GetProcessById((int)owner).ProcessName);
   }
 
+  /// Brings `window` to the front, and says what is there instead where Windows
+  /// does not let it.
+  static bool Fronts(IntPtr window) {
+    for (var until = Environment.TickCount + 2000; GetForegroundWindow() != window; Thread.Sleep(1)) {
+      if (Environment.TickCount > until) {
+        Console.Error.WriteLine("{0} was not let to the front, which is {1}", Whose(window), Whose(GetForegroundWindow()));
+        return false;
+      }
+      SetForegroundWindow(window);
+    }
+    return true;
+  }
+
   /// The processes that `parent` started, by what their command line has.
   static List<uint> Children(uint parent, string with) {
     var all = new List<uint>();
@@ -154,16 +167,9 @@ static class Hand {
         // and gives it back to the one that had it.
         var had = GetForegroundWindow();
         var takes = CreateWindowEx(8, "STATIC", "another program", 0x90000000, 20, 20, 240, 120, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-        for (var until = Environment.TickCount + 2000; GetForegroundWindow() != takes; Thread.Sleep(1)) {
-          if (Environment.TickCount > until) {
-            Console.Error.WriteLine("it was not let to the front, which is {0}", Whose(GetForegroundWindow()));
-            return 1;
-          }
-          SetForegroundWindow(takes);
-        }
+        if (!Fronts(takes)) return 1;
         Thread.Sleep(int.Parse(said[1]));
-        SetForegroundWindow(had);
-        return 0;
+        return Fronts(had) ? 0 : 1;
       case "drops":
         // For so many milliseconds the page in front lets go of the keyboard again
         // and again, and its window keeps it, as where a screen reader presses.
