@@ -160,6 +160,7 @@ pub mod program {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct ProgramDeleteArgs {
         pub program: String,
+        pub seen: u64,
     }
     ::prima::object_only!(ProgramDeleteArgs);
     impl ::std::fmt::Debug for ProgramDeleteArgs {
@@ -170,6 +171,12 @@ pub mod program {
     impl ::prima::op::Bounded for ProgramDeleteArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("program", &self.program, 1, 40)?;
+            ::prima::op::check_integer(
+                "seen",
+                i128::from(self.seen),
+                1,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }

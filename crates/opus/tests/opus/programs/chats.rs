@@ -60,7 +60,7 @@ async fn a_chat_does_nothing_with_programs() {
         home.opens("shell").await.map(drop),
         home.types("shell", session, "ls").await,
         home.closes("shell", session).await,
-        home.deletes("shell").await.map(drop),
+        home.deletes_at("shell", 1).await.map(drop),
         home.watches("shell", session, None).await.map(drop),
     ];
     for (at, came) in refusals.into_iter().enumerate() {

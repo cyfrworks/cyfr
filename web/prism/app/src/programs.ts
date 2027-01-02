@@ -19,7 +19,7 @@ import { setups } from "./setup.ts";
 import { Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
 import type { Act } from "./standing.ts";
 import { away, stand } from "./standing-view.ts";
-import { standingsOf } from "./standings.ts";
+import { CHANGED, isRefusedFor, standingsOf } from "./standings.ts";
 import { sizeIn } from "./terminal.ts";
 import { type Choice, apart } from "../../shared/src/names.ts";
 import { KNOWN, addedBy, driverOf, knownOf } from "../../shared/src/setups.ts";
@@ -351,6 +351,22 @@ export function programs(ground: Ground, page: Page): () => void {
         return ground.go({ page: "thread" });
     }
   };
+  /** Removes `program` as it is at `revision`, which its row shows. One that is another by now stays: its row is read again, and whoever pressed is in it. */
+  const removing = (program: string, revision: number, again: () => unknown) => {
+    const { title, sentence } = words("program.delete");
+    const made = sure(title, async () => {
+      made.disabled = true;
+      let isAnother = false;
+      const gone = await page.does(() => kernel.call("program.delete", { program, seen: revision }).catch((error: unknown) => {
+        isAnother = isRefusedFor(error, CHANGED);
+        throw error;
+      }));
+      made.disabled = false;
+      if (gone || isAnother) await again();
+      if (isAnother) backTo(program, []);
+    }, { comes: sentence });
+    return made;
+  };
   /** Everything else there is to do with a program, in its row. */
   const settles = (program: Program, again: () => unknown, updates: HTMLElement | false, signs: HTMLElement | false): HTMLElement => {
     const { program: name, command, way, sessions, ended, folder, revision, hosts } = program;
@@ -370,7 +386,7 @@ export function programs(ground: Ground, page: Page): () => void {
         way && kept && button(FOLDER, () => keeps(name)),
         way && hosts && button(UNREACHED, () => missed(name)),
         way && button("Change", () => change(name)),
-        page.act("program.delete", { program: name }, again),
+        removing(name, revision, again),
       ),
     );
   };

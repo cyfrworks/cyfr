@@ -18,6 +18,7 @@ export type ProgramCreateAnswer = { created: Made };
 /** Remove a program, with the folder it kept. */
 export interface ProgramDeleteArgs {
   program: Name;
+  seen: Revision;
 }
 export type ProgramDeleteAnswer = { deleted: { program: Name } };
 

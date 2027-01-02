@@ -3217,7 +3217,33 @@ test("a program that can no longer be used says so, and is there to be removed",
   assert.match(made.says, /Can no longer be used\. You can remove it\./);
   for (const act of ["Open terminal", "Change"]) assert.throws(() => made.button(act), act);
   await twice(made, "Remove this program");
-  assert.deepEqual(kernel.asked("program.delete"), [{ program: "web" }]);
+  assert.deepEqual(kernel.asked("program.delete"), [{ program: "web", seen: 1 }]);
+  view.end?.();
+});
+
+test("a program is removed as its row shows it, and one that took its name meanwhile is shown in its place", async () => {
+  const one = { program: "web", way: "terminal", revision: 3, command: "run", folder: { scratch: {} }, environment: [], keys: [], sessions: [], ended: [] };
+  let programs: Json[] = [one];
+  const { ground: on, kernel } = await ground({
+    "program.list": () => ({ programs: { programs } }),
+    "program.delete": ({ program, seen }: Json) => {
+      if (programs[0]?.revision !== seen) return refusal("program_changed", "The program was changed in the meantime. Look at it again.");
+      programs = [];
+      return { deleted: { program } };
+    },
+  });
+  const view = programsPage(on);
+  const made = await shown(view);
+  // Another screen removes it and adds another by its name.
+  programs = [{ ...one, revision: 5, command: "run another" }];
+  await twice(made, "Remove this program");
+  assert.deepEqual(kernel.asked("program.delete"), [{ program: "web", seen: 3 }]);
+  assert.equal(made.classed("trouble")[0]?.textContent, "The program was changed in the meantime. Look at it again.");
+  assert.match(made.says, /run another/);
+  // Whoever has looked at that one removes it.
+  await twice(made, "Remove this program");
+  assert.deepEqual(kernel.asked("program.delete").at(-1), { program: "web", seen: 5 });
+  assert.match(made.says, /No programs yet\./);
   view.end?.();
 });
 
