@@ -65,7 +65,7 @@ const TEND_EVERY: Duration = Duration::from_secs(1);
 /// commit.
 const WRITTEN_AT_ONCE: usize = 64;
 /// How often a change that a run begins with is made at most, where each time
-/// before ran past the time a transaction has, and how long after that.
+/// before was refused for its time, and how long after that.
 const TIMES: u32 = 5;
 const AGAIN_AFTER: Duration = Duration::from_millis(100);
 /// How long a close that is asked again is answered as it was.
@@ -806,9 +806,9 @@ pub(crate) fn written_down(rows: &AthanorTx<'_, '_>) -> Result<bool, Refusal> {
 }
 
 /// What `f` does in a transaction of the writer, which does it again where that
-/// ran past its time: it was undone, and a machine that stood still for a moment
-/// is no reason why a run cannot be. Whoever asked for the run is told that once,
-/// and the same by the same key for good.
+/// was refused for its time: it was undone, and a machine that stood still for
+/// a moment is no reason why a run cannot be. Whoever asked for the run is told
+/// that once, and the same by the same key for good.
 pub(crate) async fn insists<T: Send + 'static>(
     store: &Store,
     f: impl Fn(&WriteTx<'_>) -> Result<T, Refusal> + Send + Sync + 'static,
