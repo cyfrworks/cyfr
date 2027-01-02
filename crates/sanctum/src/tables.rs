@@ -153,10 +153,10 @@ arca::statements! { SanctumTables;
         where "rowid IN (SELECT gone.rowid FROM sanctum_door gone WHERE gone.kind = 'invitation' AND gone.expires_at <= :now LIMIT :most)";
     DROP_INVITATIONS_OF = delete sanctum_door where "kind = 'invitation' AND by_person = :by_person";
 
-    SESSION = query "SELECT session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, ended FROM sanctum_sessions WHERE session_id = :session_id";
-    SESSION_BY = query "SELECT session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, ended FROM sanctum_sessions WHERE token_hash = :token_hash";
-    SESSIONS_OF = query "SELECT session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, ended FROM sanctum_sessions WHERE person_id = :person_id AND ended = 0 ORDER BY session_id";
-    ADD_SESSION = insert sanctum_sessions (session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, ended);
+    SESSION = query "SELECT session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, at_latest, ended FROM sanctum_sessions WHERE session_id = :session_id";
+    SESSION_BY = query "SELECT session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, at_latest, ended FROM sanctum_sessions WHERE token_hash = :token_hash";
+    SESSIONS_OF = query "SELECT session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, at_latest, ended FROM sanctum_sessions WHERE person_id = :person_id AND ended = 0 ORDER BY session_id";
+    ADD_SESSION = insert sanctum_sessions (session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, at_latest, ended);
     SET_SESSION = update sanctum_sessions set "expires_at = :expires_at, ended = :ended" where "session_id = :session_id";
 
     DEVICE = query "SELECT device_kid, device_key, person_id, name, calls_itself, certificate, signing_kid, state, at, here_at FROM sanctum_devices WHERE device_kid = :device_kid";
@@ -695,6 +695,7 @@ impl Record for SessionRow {
             device: read.maybe_parsed("device_kid", Digest::parse)?,
             opened_at: read.number("opened_at")?,
             expires_at: read.number("expires_at")?,
+            at_latest: read.maybe_number("at_latest")?,
             ended: read.flag("ended")?,
         })
     }
@@ -2619,6 +2620,7 @@ impl RowsMut<'_, '_> {
             ("device_kid", maybe(row.device, text)),
             ("opened_at", number(row.opened_at)),
             ("expires_at", number(row.expires_at)),
+            ("at_latest", maybe(row.at_latest, number)),
             ("ended", flag(row.ended)),
         ]);
         self.run(ADD_SESSION, binds)

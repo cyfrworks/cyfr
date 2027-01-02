@@ -83,6 +83,8 @@ export interface StubHome {
   opened: Opened[];
   /** Every text frame a kernel sent over `/sync`, in order. */
   heard: string[];
+  /** What each page that asked what to sign said of its computer. */
+  borrowed: unknown[];
   /** The canvas page returned for today's thread. */
   get canvas(): Json | undefined;
   set canvas(page: Json | undefined);
@@ -238,6 +240,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   const opened: Opened[] = [];
   const heard: string[] = [];
+  const borrowed: unknown[] = [];
   const invalidCalls: string[] = [];
   const invalid = (op: string, args: unknown) => {
     const why = callProblem(op, args);
@@ -1041,8 +1044,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
     }
     if (request.method === "POST" && ["/auth/sign-in", "/auth/invite"].includes(pathname)) {
       if (request.headers.origin !== origin) return void response.writeHead(403, shared).end();
-      const { signed, code } = await body(request);
+      const { signed, code, ...said } = await body(request);
       if (signed === undefined) {
+        borrowed.push(said);
         const challenge = toBase64Url(randomBytes(32));
         challenges.add(challenge);
         const asked = { audience: origin, challenge, expires_at: Date.now() + 300_000, protocol: "cyfr-sign-in/v1", purpose: "sign_in", return: `${origin}/login` };
@@ -1132,6 +1136,7 @@ document.getElementById("sign").onclick = () => {
     signPage,
     opened,
     heard,
+    borrowed,
     probes,
     get canvas() {
       return canvas;

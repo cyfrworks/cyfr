@@ -322,6 +322,7 @@ impl SessionHandlers for Sanctum {
             sessions.truncate(MAX_LISTED);
             let sessions = sessions.into_iter().map(|row| Session {
                 address: row.address,
+                at_latest: row.at_latest,
                 device: row.device.map(|kid| kid.to_string()),
                 expires_at: row.expires_at,
                 here: Some(row.id) == here,

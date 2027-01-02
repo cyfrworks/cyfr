@@ -38,6 +38,8 @@ struct Open {
 pub(crate) struct Question {
     nth: u64,
     pub(crate) request: Request,
+    /// Whoever was asked says that the computer they are at isn't theirs.
+    pub(crate) borrowed: bool,
 }
 
 impl Question {
@@ -61,8 +63,9 @@ impl Questions {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Keeps `request` at `now`, in the place of any other of the same device.
-    pub(crate) fn asks(&self, request: Request, now: u64) {
+    /// Keeps `request` at `now`, in the place of any other of the same device, and
+    /// whether it was asked at a `borrowed` computer.
+    pub(crate) fn asks(&self, request: Request, borrowed: bool, now: u64) {
         let of = |request: &Request| match &request.purpose {
             Purpose::LetIn { kid, .. } => Some(*kid),
             Purpose::SignIn | Purpose::Confirm { .. } => None,
@@ -79,7 +82,11 @@ impl Questions {
         gone.retain(|it| oldest.is_some_and(|oldest| oldest <= it.after));
         open.last += 1;
         let nth = open.last;
-        open.asked.push(Question { nth, request });
+        open.asked.push(Question {
+            nth,
+            request,
+            borrowed,
+        });
     }
 
     /// What `challenge` answers at `now`, which waits on until it is taken. What is over by
@@ -185,7 +192,7 @@ mod tests {
             (4, None),
             (5, Some(1)),
         ] {
-            questions.asks(request(n, device), 1);
+            questions.asks(request(n, device), false, 1);
         }
         let open: Vec<_> = (1..=5).filter(|n| of(&questions, *n).is_some()).collect();
         assert_eq!(open, [1, 3, 4, 5]);
@@ -197,7 +204,7 @@ mod tests {
         let questions = Questions::default();
         let most = u16::try_from(MOST).unwrap();
         for n in 0..=most {
-            questions.asks(request(n, None), 1);
+            questions.asks(request(n, None), false, 1);
         }
         assert_eq!(of(&questions, 0), None);
         assert!(of(&questions, 1).is_some() && of(&questions, most).is_some());
@@ -209,7 +216,7 @@ mod tests {
     fn an_answer_counts_once_and_not_by_a_key_that_is_gone_since() {
         let questions = Questions::default();
         let [gone, other] = [b"gone", b"here"].map(|it| Digest::of(it));
-        questions.asks(request(1, None), 1);
+        questions.asks(request(1, None), false, 1);
         let first = of(&questions, 1).unwrap();
         assert!(questions.takes(&first, "ada", &gone));
         assert!(!questions.takes(&first, "ada", &gone));
@@ -220,17 +227,17 @@ mod tests {
             (Some(gone), gone, "bea", true),
             (None, other, "ada", false),
         ] {
-            questions.asks(request(2, None), 1);
+            questions.asks(request(2, None), false, 1);
             let before = of(&questions, 2).unwrap();
             match kid {
                 Some(kid) => questions.hears_gone("ada", &[kid]),
                 None => questions.hears_left("ada"),
             }
-            questions.asks(request(3, None), 1);
+            questions.asks(request(3, None), false, 1);
             let after = of(&questions, 3).unwrap();
             assert!(questions.takes(&after, "ada", &by));
             assert_eq!(questions.takes(&before, account, &by), counts);
-            questions.asks(request(4, None), 1);
+            questions.asks(request(4, None), false, 1);
             assert_eq!(questions.open().gone.len(), 0);
             let last = of(&questions, 4).unwrap();
             assert!(questions.takes(&last, "ada", &by));

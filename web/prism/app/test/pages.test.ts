@@ -545,11 +545,11 @@ test("of two paired devices of one name one is said to be this computer, and eac
 
 test("where its person is signed in says until when of a browser alone, and the private link by no address", async () => {
   const session = (nth: number, more: Json) => ({ session: `s${nth}`, opened_at: 1, expires_at: 60_000, ...more });
-  const sessions = [session(1, { address: `http://h-${"a".repeat(26)}.localhost:4000`, here: true, device: "k1" }), session(2, { address: "https://home.example" })];
+  const sessions = [session(1, { address: `http://h-${"a".repeat(26)}.localhost:4000`, here: true, device: "k1" }), session(2, { address: "https://home.example" }), session(3, { address: "https://home.example", at_latest: 90_000 })];
   const { ground: on } = await ground({ "session.list": { listed: { more: false, sessions, devices: [] } } });
   const parts = (await shown(settings(on, "devices"))).classed("part");
   const called = (title: string) => parts.find((part) => part.tagged("h2")[0]?.textContent === title) as Page;
-  assert.deepEqual(called("Where you’re signed in").classed("row").map(({ textContent }) => textContent), [`By the private linkHereSigned in ${when(1)}`, `https://home.exampleSigned in ${when(1)} · Expires ${when(60_000)}`]);
+  assert.deepEqual(called("Where you’re signed in").classed("row").map(({ textContent }) => textContent), [`By the private linkHereSigned in ${when(1)}`, `https://home.exampleSigned in ${when(1)} · Expires ${when(60_000)}`, `https://home.exampleSigned in ${when(1)} · Ends about ten minutes after its last page closes, by ${new Date(90_000).toLocaleTimeString(undefined, { timeStyle: "short" })} at the latest`]);
   assert.equal(called("Your devices").classed("empty")[0]?.textContent, "No computer with the CYFR app yet. To add one, open Security in the CYFR bar.");
 });
 

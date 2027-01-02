@@ -657,6 +657,12 @@ pub mod session {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub at_latest: Option<u64>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub device: Option<String>,
         pub expires_at: u64,
         pub here: bool,
@@ -672,6 +678,14 @@ pub mod session {
     impl ::prima::op::Bounded for Session {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("address", &self.address, 1, 300)?;
+            if let Some(value) = &self.at_latest {
+                ::prima::op::check_integer(
+                    "at_latest",
+                    i128::from(*value),
+                    0,
+                    9007199254740991,
+                )?;
+            }
             if let Some(value) = &self.device {
                 ::prima::op::check_text("device", value, 1, 71)?;
             }

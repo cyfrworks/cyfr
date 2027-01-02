@@ -48,7 +48,7 @@ use crate::live::whose;
 use crate::ops::PairingRemove;
 use crate::people::{
     Brought, Curves, Drawn, NOT_SET_UP, NewSession, Reading, SESSIONS, Signs, draw, end_session,
-    end_sessions_where, held_of, keep, reading, sign_in_at, ticket_known_by,
+    end_sessions_where, goes_on, held_of, keep, reading, sign_in_at, ticket_known_by,
 };
 use crate::rates::{Client, Counted, Kind, Tried};
 use crate::rows::{DeviceRow, DeviceState, Kept, PersonRow, SessionRow};
@@ -1297,6 +1297,7 @@ impl Devices {
                 device: Some(connection.kid),
                 opened_at: now.0,
                 expires_at: ends.min(connection.expires_at().0),
+                at_latest: None,
                 ended: false,
             };
             rows.add_session(&row)?;
@@ -1310,6 +1311,7 @@ impl Devices {
         Ok(NewSession {
             expires_at: opened.await?,
             token: Secret::new(said),
+            is_passing: true,
         })
     }
 
@@ -1328,13 +1330,9 @@ impl Devices {
                 return Err(NOT_LET_IN);
             }
             let until = (now.0 + SESSION_LIFETIME_MS).min(device.expires_at().0);
-            for mut session in rows.sessions_of(person)? {
-                let ends = session.expires_at;
-                if device.unlocked(&session) && now.0 < ends && ends < until {
-                    session.expires_at = until;
-                    rows.set_session(&session)?;
-                    let (ends, until) = (WallTime(ends), WallTime(until));
-                    core.sessions.extend(tx, session.id, ends, until);
+            for session in rows.sessions_of(person)? {
+                if device.unlocked(&session) {
+                    goes_on(&core, tx, session, until)?;
                 }
             }
             Ok(())

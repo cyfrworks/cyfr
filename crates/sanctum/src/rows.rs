@@ -228,6 +228,9 @@ pub(crate) struct SessionRow {
     pub(crate) device: Option<Digest>,
     pub(crate) opened_at: u64,
     pub(crate) expires_at: u64,
+    /// On a computer that isn't its person's: when it is over though a page of it is
+    /// open. Until then it goes on with that.
+    pub(crate) at_latest: Option<u64>,
     pub(crate) ended: bool,
 }
 
