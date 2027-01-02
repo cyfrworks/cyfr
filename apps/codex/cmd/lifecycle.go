@@ -242,17 +242,11 @@ func newEnv(path, project string, devices map[string]string) ([]byte, error) {
 	return text, nil
 }
 
-// writeFileAtomic replaces the file at path (through a symlink, the file it
-// names) with data by renaming a complete temporary file over it, open to whom
-// the file it replaces was and a new one to whom mode says, so a
-// failed write never leaves a .env holding part of its keys.
-func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	return writeFileFor(path, data, mode, func(tmp, target string) error { return access.SettleLike(tmp, target, mode) }, access.ReplaceFile)
-}
-
-// writeFileFor is writeFileAtomic of a file of which settle says on Windows who
-// may open it: asked of the temporary file, before its first byte, and of the one
-// it takes the place of. place gives the temporary file its name
+// writeFileFor replaces the file at path (through a symlink, the file it names)
+// with data by giving its name to a complete temporary file, so a failed write
+// never leaves a .env holding part of its keys. settle says on Windows who may
+// open it: asked of the temporary file, before its first byte, and of the one it
+// takes the place of. place gives the temporary file its name
 // (access.ReplaceFile, access.PlaceFile).
 func writeFileFor(path string, data []byte, mode os.FileMode, settle func(tmp, target string) error, place func(from, to string) error) error {
 	target := path

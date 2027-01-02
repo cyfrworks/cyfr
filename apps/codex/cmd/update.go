@@ -115,8 +115,6 @@ func fetchVerifiedScaffold(ctx context.Context, version string) (scaffoldRelease
 // normalizes a reference.
 var managedRepositories = []string{release.RepoCyfr, release.RepoCyfrLocus, release.RepoCaddy, release.RepoTailscale}
 
-var manifestDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-
 // stackLacks names what of the bundled stack a compose file's services
 // lack: each of requiredServices, and a service, under any name, whose image
 // is the managed Locus repository as written; none when it has them all.
@@ -340,11 +338,6 @@ func (u *updater) take() error {
 func (u *updater) plan() error {
 	if err := u.fetchManifest(); err != nil {
 		return err
-	}
-	for _, repo := range managedRepositories {
-		if digest, _ := u.manifest.Digest(repo); !manifestDigest.MatchString(digest) {
-			return fmt.Errorf("The signed manifest of release %s could not be verified (no sha256 digest for %s); %s", u.version, repo, u.unchanged(nothingWasChanged))
-		}
 	}
 	var err error
 	u.compose, err = planCompose(u.manifest, u.version, u.unchanged(nothingWasChanged))
@@ -2958,16 +2951,6 @@ func writeNewFile(path string, data []byte) error {
 		return err
 	}
 	return errors.Join(writeAll(f, data), f.Sync(), f.Close())
-}
-
-// copyFile copies the regular file src to the new file dst, 0600.
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	return copyTo(in, dst)
 }
 
 // copyTo copies in into dst, a new file of mode 0600, synced.

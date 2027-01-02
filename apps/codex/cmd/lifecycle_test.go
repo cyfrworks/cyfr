@@ -215,24 +215,29 @@ func TestANewCYFRWritesThePublicURLItsAddressImplies(t *testing.T) {
 	}
 }
 
-// .env's replacement is written beside it as `..env.tmp-*` (writeFileAtomic,
+// .env's replacement is written beside it as `..env.tmp-*` (folderFile.lay,
 // as the engine's durable write names it) and gone on every path a living
 // process takes, a write that fails included; only a process that died
 // inside the write leaves one, which the project's .gitignore ignores.
 func TestEnvWritesLeaveNoTemporaryFile(t *testing.T) {
 	dir := t.TempDir()
-	if err := writeFileAtomic(filepath.Join(dir, ".env"), []byte("A=1\n"), 0600); err != nil {
+	t.Chdir(dir)
+	write := func(name string) error {
+		_, err := (folderFile{name: name, data: []byte("A=1\n"), mode: 0o600, linked: true}).lay(folderFile{name: name, gone: true})
+		return err
+	}
+	if err := write(".env"); err != nil {
 		t.Fatal(err)
 	}
-	// A directory where .env goes: the rename fails after the temporary
-	// file is written.
+	// A directory where .env goes: the write fails once the temporary file is
+	// there.
 	if err := os.Mkdir(filepath.Join(dir, "sub"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "sub", ".env", "kept"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeFileAtomic(filepath.Join(dir, "sub", ".env"), []byte("A=1\n"), 0600); err == nil {
+	if err := write(filepath.Join("sub", ".env")); err == nil {
 		t.Fatal("a write over a directory succeeded")
 	}
 	for _, d := range []string{dir, filepath.Join(dir, "sub")} {
