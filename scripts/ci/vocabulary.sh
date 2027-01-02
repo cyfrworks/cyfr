@@ -471,7 +471,6 @@ none = ["web/prism/app/src/tiles.ts", "web/prism/app/src/thread.ts", "web/prism/
         "seed/entries/local/s/cyfr/1.2.8/skills/planner", "seed/entries/local/s/cyfr/1.2.8/skills/canvas"]
 said = {
     ("web/prism/app/src/entries.ts", r'''`Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with the signature you pasted, which is checked before anything is sent" : ", unsigned"}. That is the release’s digest. ${words("entry.publish").sentence} This CYFR asks you to sign for it on a card that says the same. ${PUBLIC[named.charAt(0)]}${to_sign ? "" : " To publish it signed, give your namespace a signing key first, in Settings → Registries."}`'''),
-    ("web/prism/app/src/bridge.ts", r'''"cards"'''),
     ("web/prism/app/src/kernel.ts", r'''"cards"'''),
     ("web/prism/app/src/workspace.ts", r'''"1 card waiting"'''),
     ("web/prism/app/src/workspace.ts", r'''`${cardsWait} cards waiting`'''),
