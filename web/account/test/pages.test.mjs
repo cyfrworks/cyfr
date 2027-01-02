@@ -386,7 +386,7 @@ describe("/account/sign", () => {
   test("lets a computer in by words of its own, and hands the answer to the app alone", async () => {
     for (const [name, title, home] of [
       ["let_in", "Let this computer in?", "https://alice.example"],
-      ["let_in_back", "Let this removed computer back in?", "https://alice.example"],
+      ["let_in_back", "Let this computer back in?", "https://alice.example"],
       ["let_in_by_link", "Let this computer in?", "nxcp, by private link"]
     ]) {
       const {request, digest: signed} = signIn.requests[name]
@@ -637,7 +637,7 @@ describe("/account/new", () => {
   })
 
   test("a name that the registry gives to nobody asks for another, and says why, for the account that is made", async () => {
-    for (const [code, why] of [["RESERVED", "That name is reserved. Choose another."], ["INVALID_USERNAME", "Use lowercase letters, digits and single hyphens, 39 at most."]]) {
+    for (const [code, why] of [["RESERVED", "That name is reserved. Choose another."], ["NAMESPACE_RESERVED", "That name is reserved. Choose another."], ["INVALID_USERNAME", "Use lowercase letters, digits and single hyphens, 39 at most."]]) {
       const net = world({policy: null})
       net.refused.set("official", code)
       const doc = documentFor("new")

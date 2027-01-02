@@ -43,7 +43,7 @@ export const calledHome = (audience) => {
 
 /** Draw what `request` asks in the element `id`, its facts in `<id>-facts`, and under them what it gives in `<id>-by`. */
 export function showLetIn(doc, id, request) {
-  $(doc, id).textContent = request.removed ? "Let this removed computer back in?" : "Let this computer in?"
+  $(doc, id).textContent = request.removed ? "Let this computer back in?" : "Let this computer in?"
   $(doc, `${id}-facts`).replaceChildren(...[["CYFR", [calledHome(request.audience)]], ["Code", [shortCode(request.kid)]]].flatMap((fact) => factRow(doc, fact)))
   $(doc, `${id}-by`).textContent = "The CYFR app shows the same code. This computer can then read and do everything as you there, until you remove it."
 }
