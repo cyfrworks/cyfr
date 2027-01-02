@@ -44,6 +44,10 @@ enum Event {
     ClosesWindow,
     /// They sign in, in their browser too where it comes to that.
     SignsIn,
+    /// They begin to, and leave their browser open.
+    Begins,
+    /// The page there comes back, and starts the program anew.
+    Returns,
     /// They press a link to a home elsewhere.
     Link,
     /// They write something more that is not sent.
@@ -56,25 +60,55 @@ enum Event {
     Locks,
     /// What keeps the key does not answer, or does again.
     Silent,
-    /// The disk has no room, or has some again.
-    Full,
-    /// The same, and nothing can be set aside there either.
-    Stuck,
-    /// It comes to that once one more write is done.
-    Fills,
+    /// The disk fails in this way, or works again.
+    Fails(Fails),
     /// The host hears late of what is written, or hears of all of it.
     Late,
     /// What is kept can't be read, or can be again.
     Unread,
 }
 
-const EVENTS: [Event; 18] = [
+/// As what is kept is written, the file has its name by then and says that it has not.
+const NAMED: Fails = Fails {
+    after: 1,
+    is_done: true,
+    ..Fails::STUCK
+};
+
+/// Each way in which the disk fails: for want of room, whole, and from each step of the
+/// next write on. Where it is blind nobody can say what became of that.
+const FAILS: [Fails; 7] = [
+    Fails::FULL,
+    Fails::STUCK,
+    NAMED,
+    Fails {
+        after: 2,
+        ..Fails::STUCK
+    },
+    Fails {
+        after: Fails::STEPS,
+        ..Fails::STUCK
+    },
+    Fails {
+        is_blind: true,
+        ..NAMED
+    },
+    Fails {
+        is_blind: true,
+        is_done: false,
+        ..NAMED
+    },
+];
+
+const EVENTS: [Event; 24] = [
     Event::SignsOut,
     Event::Out,
     Event::Removes,
     Event::Cancels,
     Event::ClosesWindow,
     Event::SignsIn,
+    Event::Begins,
+    Event::Returns,
     Event::Link,
     Event::Writes,
     Event::Quits,
@@ -82,9 +116,13 @@ const EVENTS: [Event; 18] = [
     Event::AMinute,
     Event::Locks,
     Event::Silent,
-    Event::Full,
-    Event::Stuck,
-    Event::Fills,
+    Event::Fails(FAILS[0]),
+    Event::Fails(FAILS[1]),
+    Event::Fails(FAILS[2]),
+    Event::Fails(FAILS[3]),
+    Event::Fails(FAILS[4]),
+    Event::Fails(FAILS[5]),
+    Event::Fails(FAILS[6]),
     Event::Late,
     Event::Unread,
 ];
@@ -124,9 +162,19 @@ struct Mind {
     /// They asked to be out.
     is_out: bool,
     removal: Removal,
+    /// They called off the sign-in that they began last.
+    is_called_off: bool,
     /// They were told that what they did last could not be kept, and not even what was
     /// there could be set aside.
     is_lost: bool,
+}
+
+/// What each start came to that was tried, by all that it found.
+#[derive(Default)]
+struct Starts {
+    found: HashMap<String, Found>,
+    /// Whether what a browser brought back signed somebody in.
+    let_in: HashMap<String, bool>,
 }
 
 /// What a start comes to.
@@ -142,6 +190,11 @@ struct World<'a> {
     mind: Mind,
     /// What stands before them.
     page: Json,
+    /// What their browser brings back of the sign-in that they began last.
+    brings: Option<Brings>,
+    /// How the disk fails now, and whether what it has can't be read.
+    fails: Option<Fails>,
+    is_shut: bool,
     /// Whether the application is there, as it is until the next start.
     has_threads: bool,
     /// Whether nothing failed so far.
@@ -155,7 +208,7 @@ struct World<'a> {
     /// What was first not as it is to be.
     wrong: Option<String>,
     /// What a start comes to by what it finds: many orders lead to the same.
-    starts: &'a mut HashMap<String, Found>,
+    starts: &'a mut Starts,
 }
 
 fn has_any(kept: &Kept) -> bool {
@@ -184,6 +237,12 @@ impl Start {
 
 /// The program starts, and finds this.
 fn started(kept: &Kept, holder: &FakeHolder) -> App {
+    let mut app = starting(kept, holder);
+    app.starts_again();
+    app
+}
+
+fn starting(kept: &Kept, holder: &FakeHolder) -> App {
     let mut app = App::new();
     (app.kept, app.holder) = (Some(kept.clone()), Arc::new(holder.as_it_is()));
     // The homes know this computer by the key that it has.
@@ -192,7 +251,6 @@ fn started(kept: &Kept, holder: &FakeHolder) -> App {
             *door = FakeHome::new(door.home().clone(), key);
         }
     }
-    app.starts_again();
     app
 }
 
@@ -209,20 +267,44 @@ fn comes_to(kept: &Kept, holder: &FakeHolder) -> Found {
     comes_to
 }
 
+/// What comes back from a browser, and the log of the account that it is of.
+#[derive(Clone)]
+struct Brings {
+    link: String,
+    log: FakeLog,
+}
+
+/// Whether what it brings signs somebody in at a start that finds this.
+fn is_let_in(kept: &Kept, holder: &FakeHolder, brings: &Brings) -> bool {
+    let mut app = starting(kept, holder);
+    app.starts_by(Some(&brings.link));
+    if app.homes.sign_in.is_under_way() {
+        app.reads(&brings.log, "alice");
+    }
+    app.homes.is_signed_in()
+}
+
 /// Whether they learn anything of it from that page, or from that it goes.
 fn is_of_this(page: &Json) -> bool {
     page["page"] == "sign_in" || page["page"] == "sign_out"
 }
 
 impl<'a> World<'a> {
-    fn new(start: Start, has: &(Kept, FakeHolder), starts: &'a mut HashMap<String, Found>) -> Self {
-        let mut app = match start {
-            // They are at a thread.
-            Start::SignedIn | Start::Asked => kept(),
-            Start::KeyShut | Start::Unread => started(&has.0, &has.1),
+    /// Where something is written they are at a thread, which takes its time.
+    fn new(
+        start: Start,
+        has: &(Kept, FakeHolder),
+        has_threads: bool,
+        starts: &'a mut Starts,
+    ) -> Self {
+        let has_threads = has_threads && start.is_in();
+        let mut app = if has_threads {
+            kept()
+        } else {
+            started(&has.0, &has.1)
         };
         if start == Start::Unread {
-            app.is_unread = true;
+            app.shuts(true);
             app.starts_again();
             assert_eq!(app.shown["page"]["why"], "unread");
         }
@@ -240,15 +322,19 @@ impl<'a> World<'a> {
         let page = app.shown["page"].clone();
         Self {
             start,
-            has_threads: app.homes.is_signed_in(),
             app,
             mind: Mind {
                 has: true,
                 is_out: start == Start::Asked,
                 removal: Removal::Unasked,
+                is_called_off: false,
                 is_lost: false,
             },
             page,
+            brings: None,
+            fails: None,
+            is_shut: start == Start::Unread,
+            has_threads,
             is_well: true,
             was_stuck: false,
             was_unheard: false,
@@ -304,6 +390,11 @@ impl<'a> World<'a> {
                     self.app.submits(&act);
                 }
             }
+            Event::Cancels if self.is_signing_in() => {
+                (self.mind.is_called_off, self.mind.is_lost) = (true, false);
+                let act = json!({"page": "sign_in", "act": {"cancel": {}}});
+                self.app.submits(&act);
+            }
             Event::Cancels if !self.page.is_null() => {
                 // The page stands until they hear what came of their last press.
                 let stays = self.app.homes.is_in_doubt();
@@ -322,6 +413,10 @@ impl<'a> World<'a> {
                 }
             }
             Event::SignsIn if self.page["page"] == "sign_in" => self.signs_in(),
+            Event::Begins if self.page["page"] == "sign_in" && !self.is_signing_in() => {
+                self.begins();
+            }
+            Event::Returns if self.brings.is_some() => return self.starts_again_by(true),
             Event::Link => self.app.comes_back(LINK),
             Event::Writes => {
                 if !self.app.homes.is_signed_in() || !self.has_threads {
@@ -344,18 +439,10 @@ impl<'a> World<'a> {
                     false => self.app.holder.goes_away(),
                 }
             }
-            Event::Full => {
+            Event::Fails(fails) => {
                 self.is_well = false;
-                self.app.is_full = !self.app.is_full;
-            }
-            Event::Stuck => {
-                self.is_well = false;
-                self.app.is_stuck = !self.app.is_stuck;
-                self.app.is_full = self.app.is_stuck;
-            }
-            Event::Fills => {
-                self.is_well = false;
-                (self.app.is_full_after, self.app.is_stuck) = (Some(1), true);
+                self.fails = (self.fails != Some(fails)).then_some(fails);
+                self.app.folder.fails(self.fails);
             }
             Event::Late => {
                 self.app.holds_writes = !self.app.holds_writes;
@@ -363,7 +450,10 @@ impl<'a> World<'a> {
                     self.app.hears_of_writes();
                 }
             }
-            Event::Unread => self.app.is_unread = !self.app.is_unread,
+            Event::Unread => {
+                self.is_shut = !self.is_shut;
+                self.app.shuts(self.is_shut);
+            }
             _ => return false,
         }
         // It ends by itself too where its last window is closed.
@@ -386,7 +476,7 @@ impl<'a> World<'a> {
             return;
         }
         // A key that does not open is of use to nobody.
-        let is_in_the_way = is_by_key || app.is_full;
+        let is_in_the_way = is_by_key || self.fails.is_some();
         if heard == Removal::Asked {
             self.is_wrong("they pressed, and heard nothing");
         } else if !is_in_the_way && heard != Removal::Done {
@@ -400,15 +490,42 @@ impl<'a> World<'a> {
         self.wrong.get_or_insert_with(says);
     }
 
-    /// They press *Sign in*, and do in their browser what it takes, where that is asked
-    /// for and the account is the one that `kept` is of.
-    fn signs_in(&mut self) {
+    /// Whether a sign-in is under way, which the page's key calls off.
+    fn is_signing_in(&self) -> bool {
+        let steps = ["waiting", "signing_in"];
+        let step = self.page["step"].as_str();
+        self.page["page"] == "sign_in" && step.is_some_and(|it| steps.contains(&it))
+    }
+
+    /// They press *Sign in*. Answers whether their browser is to go on with it, for the
+    /// account that `kept` is of.
+    fn presses_sign_in(&mut self) -> bool {
         let app = &mut self.app;
         app.begins();
         let is_of_the_log = self.start.is_in() || app.homes.kept.account.is_none();
-        if app.shown["page"]["step"] != "waiting" || !is_of_the_log {
+        let is_offered = !app.holder.is_away() && !app.holder.is_locked();
+        app.shown["page"]["step"] == "waiting" && is_of_the_log && is_offered
+    }
+
+    /// They begin, and their passkey says in their browser who they are: on a computer
+    /// whose key the account lists, where it has one.
+    fn begins(&mut self) {
+        if !self.presses_sign_in() {
             return;
         }
+        let log = FakeLog::new(1);
+        let link = link_of(&self.app.homes.sign_in.attempt().unwrap(), &log);
+        self.brings = Some(Brings { link, log });
+        self.mind.is_called_off = false;
+    }
+
+    /// They press *Sign in*, and do in their browser what it takes, where that is asked
+    /// for.
+    fn signs_in(&mut self) {
+        if !self.presses_sign_in() {
+            return;
+        }
+        let app = &mut self.app;
         let log = FakeLog::new(1);
         app.comes_back_signed(&log);
         app.reads_log(&log);
@@ -418,28 +535,47 @@ impl<'a> World<'a> {
                 has: has_any(&app.kept.as_ref().unwrap().comes_to()),
                 is_out: false,
                 removal: Removal::Unasked,
+                is_called_off: false,
                 ..self.mind
             };
         }
     }
 
     fn starts_again(&mut self) -> bool {
+        self.starts_again_by(false)
+    }
+
+    /// The same by what their browser brings back, or by nothing.
+    fn starts_again_by(&mut self, brought: bool) -> bool {
+        let was_lost = self.mind.is_lost;
         self.mind.is_lost = false;
         let before = self.mind;
         // Nobody hears of what was written for the one before.
         self.app.unheard_writes.clear();
         (self.page, self.has_threads) = (Json::Null, false);
-        self.app.starts_again();
+        let brings = self.brings.clone().filter(|_| brought);
+        let link = brings.as_ref().map(|it| it.link.as_str());
+        self.app.starts_by(link);
+        if let Some(Brings { log, .. }) = &brings
+            && self.app.homes.sign_in.is_under_way()
+        {
+            self.app.reads(log, "alice");
+            self.comes_in = self.app.homes.is_signed_in();
+            if self.comes_in && self.mind.is_called_off && !was_lost {
+                self.is_wrong("what they called off signs them in");
+            }
+            if self.comes_in {
+                self.mind.has = has_any(&self.app.kept.as_ref().unwrap().comes_to());
+                (self.mind.removal, self.mind.is_called_off) = (Removal::Unasked, false);
+            }
+        }
         // Where that could not be kept they were told so by then.
         self.mind.is_out &= !self.app.homes.is_signed_in();
+        self.mind.is_lost = was_lost && self.mind.is_out;
         self.app.comes();
         self.hears(before);
         // What can't be read is there as it was.
-        let kept = match self.is_unread() {
-            true => self.app.kept.as_ref().unwrap(),
-            false => &self.app.homes.kept,
-        };
-        let has = has_any(kept);
+        let has = has_any(&self.app.kept.as_ref().unwrap().comes_to());
         self.mind = Mind {
             has,
             removal: Removal::Unasked,
@@ -452,14 +588,18 @@ impl<'a> World<'a> {
     /// it: they wanted what they did `before` until something came of the press.
     fn hears(&mut self, before: Mind) {
         let life = std::mem::take(&mut self.app.life);
-        let is_stuck = std::mem::replace(&mut self.was_stuck, self.app.is_stuck);
-        let is_stuck = is_stuck || self.app.is_stuck;
+        let is_stuck = self.fails.is_some_and(|it| !it.is_full);
+        let was_stuck = std::mem::replace(&mut self.was_stuck, is_stuck);
+        let is_stuck = is_stuck || was_stuck;
         let is_told = |it: &Life| matches!(it, Life::Shows(page) if page["notice"] == "not_kept");
-        self.mind.is_lost |= is_stuck && life.iter().any(is_told);
+        // It may stand before them from before, and say the same of this.
+        let is_told = self.page["notice"] == "not_kept" || life.iter().any(is_told);
         // Nobody can be told yet of what the disk does not take and nobody heard of, or
         // the host hears of just now.
-        let is_unheard = self.app.unheard_writes.contains(&Written::Not);
+        let is_unheard =
+            !self.app.unheard_writes.is_empty() && self.app.folder.finds() != self.app.homes.kept;
         let was_unheard = std::mem::replace(&mut self.was_unheard, is_unheard);
+        self.mind.is_lost |= (is_stuck || was_unheard) && is_told;
         let is_lost = self.mind.is_lost || is_unheard || was_unheard;
         let now = (self.app.kept.clone().unwrap(), self.app.holder.as_it_is());
         let mut disk = None;
@@ -474,6 +614,7 @@ impl<'a> World<'a> {
                     };
                     let found = self.finds(&kept, &holder);
                     let is_so = self.agrees(mind, found);
+                    let is_so = is_so.and_then(|()| self.calls_off(mind, &kept, &holder));
                     let may_be_before = (!came || comes_in) && self.agrees(before, found).is_ok();
                     if let Err(why) = is_so
                         && !may_be_before
@@ -527,14 +668,34 @@ impl<'a> World<'a> {
             is_lost,
             ..self.mind
         };
-        if let Err(why) = self.agrees(mind, found) {
+        let is_so = self.agrees(mind, found);
+        let is_so = is_so.and_then(|()| self.calls_off(mind, &now.0, &now.1));
+        if let Err(why) = is_so {
             self.is_wrong(why);
         }
     }
 
     fn finds(&mut self, kept: &Kept, holder: &FakeHolder) -> Found {
         let it = format!("{} {}", kept.write(), holder.as_a_word());
-        *(self.starts.entry(it)).or_insert_with(|| comes_to(kept, holder))
+        *(self.starts.found.entry(it)).or_insert_with(|| comes_to(kept, holder))
+    }
+
+    /// Whether what they called off signs nobody in, if their browser brings it back.
+    fn calls_off(
+        &mut self,
+        mind: Mind,
+        kept: &Kept,
+        holder: &FakeHolder,
+    ) -> Result<(), &'static str> {
+        let Some(brings) = self.brings.as_ref().filter(|_| mind.is_called_off) else {
+            return Ok(());
+        };
+        let it = format!("{} {} {}", brings.link, kept.write(), holder.as_a_word());
+        let known = self.starts.let_in.entry(it);
+        if *known.or_insert_with(|| is_let_in(kept, holder, brings)) && !mind.is_lost {
+            return Err("what they called off signs them in");
+        }
+        Ok(())
     }
 
     /// Whether the next start is what they know.
@@ -558,9 +719,11 @@ impl<'a> World<'a> {
     fn gets_out(&mut self) {
         self.app.holder.lock(false);
         self.app.holder.comes_back();
-        (self.app.is_full, self.app.is_stuck) = (false, false);
-        (self.app.is_full_after, self.app.holds_writes) = (None, false);
-        self.app.is_unread = false;
+        self.fails = None;
+        self.app.folder.fails(None);
+        self.is_shut = false;
+        self.app.shuts(false);
+        self.app.holds_writes = false;
         self.app.hears_of_writes();
         for _ in 0..2 {
             let before = self.mind;
@@ -607,10 +770,24 @@ fn with_a_shut_key() -> App {
     app
 }
 
+/// The disk fails for want of room, or whole.
+fn fails_by(is_stuck: bool) -> Fails {
+    if is_stuck { Fails::STUCK } else { Fails::FULL }
+}
+
+/// It does once one more record is written.
+fn once_more(fails: Fails) -> Fails {
+    let after = Fails::STEPS;
+    Fails { after, ..fails }
+}
+
 /// That nothing could be removed is no word that they stay.
 #[test]
 fn whoever_signs_out_where_nothing_could_be_removed_is_out_at_the_next_start() {
-    let fails: [fn(&mut App); 2] = [|app| app.holder.goes_away(), |app| app.is_full = true];
+    let fails: [fn(&mut App); 2] = [
+        |app| app.holder.goes_away(),
+        |app| app.folder.fails(Some(Fails::FULL)),
+    ];
     for (nth, fails) in fails.into_iter().enumerate() {
         let mut app = kept();
         app.signs_out();
@@ -619,7 +796,7 @@ fn whoever_signs_out_where_nothing_could_be_removed_is_out_at_the_next_start() {
         assert!(app.did().iter().any(|it| it.starts_with("say")), "{nth}");
         assert_eq!(app.leaves_by(), how(&[]));
         assert_eq!(app.quits(), ["quit"]);
-        app.is_full = false;
+        app.folder.fails(None);
         app.starts_again();
         assert!(!app.homes.is_signed_in(), "{nth}");
         assert_eq!(app.shown["page"], first_page("signed_out"));
@@ -670,7 +847,7 @@ fn everything_is_removed_where_the_key_does_not_open_and_nothing_answers_for_it(
 fn whoever_signs_out_on_a_full_disk_is_out_at_the_next_start() {
     for is_stuck in [false, true] {
         let mut app = kept();
-        (app.is_full, app.is_stuck) = (true, is_stuck);
+        app.folder.fails(Some(fails_by(is_stuck)));
         app.signs_out();
         let is_told = app.shown["page"]["notice"] == "not_kept";
         assert_eq!(is_told, is_stuck);
@@ -681,19 +858,33 @@ fn whoever_signs_out_on_a_full_disk_is_out_at_the_next_start() {
     }
 }
 
+/// Whoever read that something could not be kept is told so again where it is that they
+/// are to be out.
+#[test]
+fn whoever_signs_out_is_told_again_that_it_can_not_be_kept() {
+    let mut app = kept();
+    app.loses_a_change();
+    app.folder.fails(Some(Fails::STUCK));
+    for _ in 0..2 {
+        assert_eq!(app.shown["page"]["notice"], "not_kept");
+        app.closes();
+        app.signs_out();
+    }
+}
+
 /// That they are signed out is said by the disk's word. It mostly has that they asked for
 /// it by then, and where it does not they hear of it once it has.
 #[test]
 fn whoever_signs_out_is_told_so_once_the_disk_has_it() {
     let mut app = kept();
-    (app.is_full, app.is_stuck) = (true, true);
+    app.folder.fails(Some(Fails::STUCK));
     app.signs_out();
     assert_eq!(app.shown["page"]["notice"], "not_kept");
     app.closes();
     app.submits(&answer("sign_out"));
     assert!(!app.homes.is_signed_in());
     assert_eq!(app.shown["page"].get("left"), None);
-    app.is_full = false;
+    app.folder.fails(None);
     app.pass(30_000);
     assert_eq!(app.shown["page"], first_page("signed_out"));
 }
@@ -704,14 +895,16 @@ fn whoever_stayed_and_signs_out_again_is_told_by_the_last_of_what_is_written() {
     let mut app = kept();
     app.signs_out();
     app.pass(READ_MS);
-    (app.holds_writes, app.is_full_after, app.is_stuck) = (true, Some(1), true);
+    app.holds_writes = true;
+    app.folder.fails(Some(once_more(Fails::STUCK)));
     // By its window: the next press for it goes.
     assert!(app.closes_the_window());
     app.pass(READ_MS);
     app.signs_out();
     assert!(!app.homes.is_signed_in());
     assert_eq!(app.shown["page"].get("left"), None);
-    (app.holds_writes, app.is_full) = (false, false);
+    app.holds_writes = false;
+    app.folder.fails(None);
     app.hears_of_writes();
     app.closes();
     app.pass(30_000);
@@ -726,8 +919,7 @@ fn a_removal_that_the_disk_has_is_said_to_stand_until_it_does_not() {
         let mut app = kept();
         app.signs_out();
         app.holder.lock(true);
-        app.is_full_after = Some(1);
-        app.is_stuck = is_stuck;
+        app.folder.fails(Some(once_more(fails_by(is_stuck))));
         app.submits(&answer("remove"));
         let says = if is_stuck {
             "say \"removal_stands\""
@@ -745,7 +937,7 @@ fn a_removal_that_the_disk_has_is_said_to_stand_until_it_does_not() {
         if is_stuck {
             app.pass(30_000);
             assert!(app.did().is_empty(), "they know");
-            app.is_full = false;
+            app.folder.fails(None);
             app.pass(30_000);
             assert_eq!(app.did(), [NO_KEY]);
             app.closes();
@@ -762,6 +954,77 @@ fn a_removal_that_the_disk_has_is_said_to_stand_until_it_does_not() {
         assert!(!app.homes.is_signed_in());
         assert_eq!(app.keeps(), [("alice".to_owned(), true)]);
     }
+}
+
+/// What was called off signs nobody in, also where a browser brings it back to a start
+/// and the disk had no room for that it was. Where not even that can be had they are told.
+#[test]
+fn a_sign_in_that_was_called_off_signs_nobody_in_at_a_start() {
+    for fails in [None, Some(Fails::FULL), Some(Fails::STUCK)] {
+        let mut app = kept();
+        app.signs_out();
+        app.submits(&answer("sign_out"));
+        presses(&mut app, "start");
+        assert_eq!(app.shown["page"]["step"], "waiting");
+        let log = FakeLog::new(1);
+        let link = link_of(&app.homes.sign_in.attempt().unwrap(), &log);
+        app.folder.fails(fails);
+        presses(&mut app, "cancel");
+        let is_told = app.shown["page"]["notice"] == "not_kept";
+        assert_eq!(is_told, fails == Some(Fails::STUCK));
+        app.starts_by(Some(&link));
+        if app.homes.sign_in.is_under_way() {
+            app.reads(&log, "alice");
+        }
+        assert_eq!(app.homes.is_signed_in(), is_told, "{fails:?}");
+        // One that was not called off does.
+        assert!(is_told || app.keeps().len() == 1);
+    }
+}
+
+/// A write that is done counts, whatever one of its steps said and whether or not what was
+/// there before could be cleared away.
+#[test]
+fn a_removal_that_is_written_stands_whatever_its_write_said() {
+    let cleans_nothing = Fails {
+        after: 2,
+        ..Fails::STUCK
+    };
+    for fails in [NAMED, cleans_nothing] {
+        let mut app = kept();
+        app.signs_out();
+        app.holder.goes_away();
+        app.folder.fails(Some(fails));
+        app.submits(&answer("remove"));
+        assert_eq!(app.did(), ["read", "say \"removal_stands\""], "{fails:?}");
+        assert_eq!(app.kept.as_ref().unwrap().owed, Some(Owed::Removal));
+    }
+}
+
+/// The app starts anew for no update while the next start would remove everything: what was
+/// only said to come would be done by that.
+#[test]
+fn no_update_is_put_in_place_while_a_removal_stands() {
+    let mut app = kept();
+    app.hears_of("2.2.0");
+    app.begins_update();
+    app.signs_out();
+    app.holder.lock(true);
+    app.folder.fails(Some(once_more(Fails::STUCK)));
+    app.submits(&answer("remove"));
+    assert_eq!(app.kept.as_ref().unwrap().owed, Some(Owed::Removal));
+    let now = app.now();
+    let (is_installed, acts) = app.homes.installs(now);
+    app.done(acts);
+    assert!(!is_installed && app.homes.gives_way(false, now).is_empty());
+    // It is asked about again, and goes on once the disk has it that nothing is removed.
+    app.folder.fails(None);
+    app.pass(30_000);
+    app.closes();
+    app.begins_update();
+    let (is_installed, acts) = app.homes.installs(app.now());
+    app.done(acts);
+    assert!(is_installed);
 }
 
 /// Whoever asked to be out as their key turned out not to open is out, also where it
@@ -787,10 +1050,12 @@ fn whoever_quits_while_a_removal_is_written_has_it() {
     for is_full in [false, true] {
         let mut app = kept();
         app.signs_out();
-        (app.holds_writes, app.is_full) = (true, is_full);
+        app.holds_writes = true;
+        app.folder.fails(is_full.then_some(Fails::FULL));
         app.submits(&answer("remove"));
         assert_eq!(app.quits(), ["quit"]);
-        (app.is_full, app.holds_writes) = (false, false);
+        app.folder.fails(None);
+        app.holds_writes = false;
         app.unheard_writes.clear();
         app.starts_again();
         assert!(!app.homes.is_signed_in(), "{is_full}");
@@ -805,7 +1070,7 @@ fn nothing_is_taken_away_where_what_is_kept_cannot_be_read() {
     for presses_for_it in [false, true] {
         let mut app = kept();
         let (was, key) = (app.kept.clone(), app.holder.key());
-        app.is_unread = true;
+        app.shuts(true);
         app.starts_again();
         let said = json!({"page": "sign_in", "step": "failed", "why": "unread", "others": true});
         assert_eq!(app.shown["page"], said);
@@ -825,7 +1090,7 @@ fn nothing_is_taken_away_where_what_is_kept_cannot_be_read() {
         assert_eq!(app.did(), [""; 0]);
         assert_eq!(app.shown["page"], said);
         assert_eq!((&app.kept, app.holder.key()), (&was, key));
-        app.is_unread = false;
+        app.shuts(false);
         match presses_for_it {
             true => presses(&mut app, "start"),
             false => app.pass(AGAIN_MS),
@@ -841,7 +1106,7 @@ fn nothing_is_taken_away_where_what_is_kept_cannot_be_read() {
 #[test]
 fn what_is_found_as_everything_goes_is_not_gone_by() {
     let mut app = kept();
-    app.is_unread = true;
+    app.shuts(true);
     app.starts_again();
     app.holds_writes = true;
     presses(&mut app, "remove");
@@ -863,10 +1128,10 @@ fn a_link_waits_for_what_is_kept_to_be_read() {
     app.submits(&answer("sign_out"));
     app.begins();
     let link = link_of(&app.homes.sign_in.attempt().unwrap(), &alice);
-    app.is_unread = true;
+    app.shuts(true);
     app.starts_by(Some(&link));
     assert_eq!(app.shown["page"]["why"], "unread");
-    app.is_unread = false;
+    app.shuts(false);
     app.pass(AGAIN_MS);
     assert_eq!(app.shown["page"]["step"], "signing_in");
     app.reads_log(&alice);
@@ -878,14 +1143,14 @@ fn a_link_waits_for_what_is_kept_to_be_read() {
 #[test]
 fn the_last_link_is_what_waits_for_what_is_kept_to_be_read() {
     let mut app = kept();
-    app.is_unread = true;
+    app.shuts(true);
     app.starts_by(Some(&format!(
         "{SCHEME}:/account/none?attempt={}",
         "A".repeat(43)
     )));
     app.comes_back(LINK);
     assert_eq!(app.shown["page"]["why"], "unread");
-    app.is_unread = false;
+    app.shuts(false);
     app.pass(AGAIN_MS);
     assert!(app.homes.is_signed_in());
     assert_eq!(app.shown["page"]["page"], "homes");
@@ -898,9 +1163,10 @@ fn everything_is_removed_where_what_is_kept_cannot_be_read() {
     for fails in ["nothing", "the disk", "the keyring"] {
         let mut app = kept();
         let was = app.kept.clone();
-        app.is_unread = true;
+        app.shuts(true);
         app.starts_again();
-        (app.is_full, app.is_stuck) = (fails == "the disk", true);
+        app.folder
+            .fails((fails == "the disk").then_some(Fails::STUCK));
         app.holder.lock(fails == "the keyring");
         app.did();
         presses(&mut app, "remove");
@@ -911,7 +1177,7 @@ fn everything_is_removed_where_what_is_kept_cannot_be_read() {
                 assert_eq!(said.unwrap(), "say \"removal_not_written\"");
                 assert_eq!((&app.kept, app.holder.holds()), (&was, Holds::Own));
                 assert_eq!(app.shown["page"]["why"], "unread");
-                app.is_full = false;
+                app.folder.fails(None);
                 presses(&mut app, "remove");
             }
             _ => {
@@ -937,7 +1203,7 @@ fn a_notice_that_nobody_read_goes_once_all_is_kept() {
     app.signs_out();
     app.holds_writes = true;
     app.loses_a_change();
-    app.is_full = false;
+    app.folder.fails(None);
     // The page that they pressed on stands by then, so it waits behind that.
     app.submits(&answer("remove"));
     app.holds_writes = false;
@@ -975,15 +1241,16 @@ fn the_page_of_a_removal_stands_until_the_disk_says_what_came_of_it() {
 /// once, by the first.
 fn in_every_order(start: Start) {
     const MANY: usize = 3;
-    let (mut starts, mut wrong) = (HashMap::new(), BTreeMap::new());
+    let (mut starts, mut wrong) = (Starts::default(), BTreeMap::new());
     let has = start.has();
     let (mut orders, mut tried) = (VecDeque::from([Vec::new()]), 0);
     while let Some(before) = orders.pop_front() {
         for event in EVENTS {
             let mut events = before.clone();
             events.push(event);
+            let has_threads = events.contains(&Event::Writes);
             let order = Order { start, events };
-            let mut world = World::new(start, &has, &mut starts);
+            let mut world = World::new(start, &has, has_threads, &mut starts);
             // Where one of them can't be done, no more of it is tried.
             if !order.events.iter().all(|event| world.does(*event)) {
                 continue;
@@ -1000,7 +1267,10 @@ fn in_every_order(start: Start) {
             }
         }
     }
-    eprintln!("{start:?}: {tried} orders, and {} starts", starts.len());
+    eprintln!(
+        "{start:?}: {tried} orders, and {} starts",
+        starts.found.len()
+    );
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 

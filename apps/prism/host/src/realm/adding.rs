@@ -57,7 +57,7 @@ use super::{Act, Calls, Enrolled, Homes, Offered, Unenrolled};
 use crate::bridge::FormEnd;
 use crate::by_link::{ByLink, TunnelKey, Unled};
 use crate::channel::{Door, Known};
-use crate::kept::{Client, Kept, KeptHome, Written};
+use crate::kept::{Client, Kept, KeptHome, There};
 use crate::lock::DeviceState;
 use crate::outside::{Millis, Now, Steady, Wall};
 use crate::refusals::refused;
@@ -184,11 +184,14 @@ fn newer_link() -> prima::GateRejection {
 }
 
 impl Homes {
-    /// Changes what the next start finds.
+    /// Changes what the next start finds. Where it comes to let in somebody else by that,
+    /// or nobody, and it can't be kept, they are told, whatever they were told of anything
+    /// before.
     pub(super) fn keeps(&mut self, change: impl FnOnce(&mut Kept), acts: &mut Vec<Act>) {
         let before = self.kept.clone();
         change(&mut self.kept);
         if self.kept != before {
+            self.is_unkept_told &= self.kept.lets_in() == before.lets_in();
             self.writes(acts);
         }
     }
@@ -214,13 +217,12 @@ impl Homes {
         self.unkept.is_none() && write <= self.writes.1
     }
 
-    /// What came of having the last of it kept. Where it could not be written its
-    /// person is told, once and before they leave, and it is tried again.
-    pub fn was_kept(&mut self, came: Written, now: Now) -> Vec<Act> {
-        let is_kept = came == Written::Done;
+    /// What is there after the last of it was to be kept. Where it could not be written
+    /// its person is told, once and before they leave, and it is tried again.
+    pub fn was_kept(&mut self, there: There, now: Now) -> Vec<Act> {
+        let is_kept = self.owes.is_told(there);
         self.unkept = (!is_kept).then(|| now.steady + AGAIN_MS);
         self.writes.1 = self.writes.0.min(self.writes.1 + 1);
-        self.owes.is_told(came);
         let mut acts = Vec::new();
         if is_kept {
             acts.extend(self.says_what_it_has());
@@ -236,14 +238,15 @@ impl Homes {
         }
         self.is_unkept_told = is_told;
         // One that they have not read yet is true no more, or this one says the same.
-        let is_it = |page: &Page| matches!(page, Page::Notice(Notice::NotKept));
+        let is_it = |page: &Page| matches!(page, Page::Notice(Notice::NotKept { .. }));
         let before = self.surface.page(is_it);
         let unread = before.filter(|page| !self.surface.has_up(*page));
         if let Some(page) = unread {
             self.close_page(page, FormEnd::Done, now, &mut acts);
         }
         if is_told && before == unread {
-            acts.extend(self.says_first(Notice::NotKept, now));
+            let browser = self.is_open_still();
+            acts.extend(self.says_first(Notice::NotKept { browser }, now));
         }
         acts
     }

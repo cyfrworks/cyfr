@@ -40,7 +40,7 @@ const LATE = "Your answer came too late";
 /** What is said of a provider's page that led back to nothing that is open here. */
 const NOT_FINISHED = ["Account not connected", "Connect it again under Settings → Credentials."] as const;
 /** What is said once where what changed could not be written on the computer. */
-const NOT_KEPT = { title: "Couldn’t save your last change", says: "This computer’s disk may be full.", more: "If it isn’t saved before you close CYFR, that change will be gone next time." } as const;
+const NOT_KEPT = { title: "Couldn’t save your last change", says: "This computer’s disk may be full.", more: "If it isn’t saved before you close CYFR, that change will be gone next time.", browser: "Your browser can still sign you in here. Close its page if you don’t want that." } as const;
 /** What is said of a sign-in that came back and that nobody here began: a link of somebody else's may have had this app's person sign it. The page that lists the devices is the account service's. */
 const unasked = (accounts: string) => ({ title: "This app didn’t ask for that sign-in", says: `Nothing was changed here. If someone sent you to that page, look through your passkeys at ${accounts}/account/passkeys.`, more: "They may have wanted to get into your account. Remove any passkey there that isn’t yours. A computer that isn’t yours is removed under Security, in each CYFR." });
 
@@ -287,7 +287,7 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
     if (notice.notice === "not_confirmed") return void form.ask(...NOT_CONFIRMED, [], undefined, { face: "notice", closes: "OK", callsOff: false, above: [aqua()] });
     // That the app is a newer one is read too, and its one key says so.
     if (notice.notice === "updated") return void form.ask(`CYFR is now ${notice.version}`, "The update is done.", [], undefined, { face: "notice", closes: "OK", callsOff: false, above: [medal("update")] });
-    if (notice.notice === "not_kept") return void form.ask(NOT_KEPT.title, "", [trouble({ says: NOT_KEPT.says, tries: true, more: NOT_KEPT.more })]);
+    if (notice.notice === "not_kept") return void form.ask(NOT_KEPT.title, "", [trouble({ says: NOT_KEPT.says, tries: true, more: NOT_KEPT.more }), ...(notice.browser ? [el("p", {}, NOT_KEPT.browser)] : [])]);
     if (notice.notice === "unasked") {
       const { title, says, more: rest } = unasked(notice.accounts);
       return void form.ask(title, says, [more(rest)]);

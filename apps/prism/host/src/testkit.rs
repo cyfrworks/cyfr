@@ -3,7 +3,8 @@
 
 //! Stand-ins for the machine and the network, for tests.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -24,6 +25,7 @@ use prima::task::BoxFuture;
 use prima::{AthanorId, CardId, PersonId};
 
 use crate::by_link::TunnelKey;
+use crate::kept::Kept;
 use crate::keys::{
     Attended, CardFace, ConfirmRecord, Holder, HolderError, HolderKind, Presence, PresenceError,
     PresenceKind, PublicKey, Seed, Signature, Standing, Unattended,
@@ -35,6 +37,7 @@ use crate::passkeys::{Given, Made, Make};
 use crate::realm::Homes;
 use crate::routes::Route;
 use crate::signin::{Account, Attempt, SignIn};
+use crate::store::{Folder, Store};
 use crate::system::page::{Note, Page};
 use crate::transport::{Errand, Net, Post, Socket, Transport};
 use crate::wire::Text;
@@ -226,6 +229,148 @@ impl LockWatch for FakeLockWatch {
         }
         held(&self.watchers).push(on);
         Ok(())
+    }
+}
+
+/// What goes wrong in a `FakeFolder`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fails {
+    /// So many steps go well yet that change something.
+    pub after: usize,
+    /// The first after them is done all the same, and says that it was not.
+    pub is_done: bool,
+    /// Only what needs room fails.
+    pub is_full: bool,
+    /// Nothing can be read either from there on.
+    pub is_blind: bool,
+}
+
+impl Fails {
+    /// There is no room from now on.
+    pub const FULL: Self = Self {
+        after: 0,
+        is_done: false,
+        is_full: true,
+        is_blind: false,
+    };
+    /// Nothing can be changed from now on.
+    pub const STUCK: Self = Self {
+        is_full: false,
+        ..Self::FULL
+    };
+    /// The steps that change something as one record is written: itself, its name, and
+    /// what was set aside before.
+    pub const STEPS: usize = 3;
+}
+
+#[derive(Default)]
+struct Files {
+    by_name: BTreeMap<String, Vec<u8>>,
+    fails: Option<Fails>,
+    /// The files that can't be read. One that takes the place of such a one can be.
+    shut: BTreeSet<String>,
+}
+
+/// A folder in memory, each step of which may fail.
+#[derive(Default)]
+pub struct FakeFolder(Mutex<Files>);
+
+impl FakeFolder {
+    /// One where a start finds `kept`.
+    pub fn of(kept: &Kept) -> Arc<Self> {
+        let folder = Arc::<Self>::default();
+        Store::open(folder.clone()).0.keep(kept);
+        folder
+    }
+
+    /// What a start finds, whatever fails here now.
+    pub fn finds(&self) -> Kept {
+        let by_name = held(&self.0).by_name.clone();
+        let files = Files {
+            by_name,
+            ..Files::default()
+        };
+        let read = Store::open(Arc::new(Self(Mutex::new(files)))).1;
+        read.unwrap_or_default()
+    }
+
+    pub fn fails(&self, fails: Option<Fails>) {
+        held(&self.0).fails = fails;
+    }
+
+    /// What is there by now can't be read, or can be again.
+    pub fn shuts(&self, is_shut: bool) {
+        let mut files = held(&self.0);
+        let all = files.by_name.keys().filter(|_| is_shut).cloned().collect();
+        files.shut = all;
+    }
+
+    /// The names of the files that are there.
+    pub fn names(&self) -> Vec<String> {
+        held(&self.0).by_name.keys().cloned().collect()
+    }
+
+    /// Does one step, as it goes wrong or does not.
+    fn changes(
+        &self,
+        needs_room: bool,
+        does: impl FnOnce(&mut BTreeMap<String, Vec<u8>>),
+    ) -> io::Result<()> {
+        let mut files = held(&self.0);
+        let fails = match &mut files.fails {
+            Some(Fails { after, .. }) if *after > 0 => {
+                *after -= 1;
+                None
+            }
+            Some(fails) if needs_room || !fails.is_full => Some(std::mem::take(&mut fails.is_done)),
+            _ => None,
+        };
+        if fails != Some(false) {
+            does(&mut files.by_name);
+        }
+        fails.map_or(Ok(()), |_| Err(io::ErrorKind::StorageFull.into()))
+    }
+}
+
+impl Folder for Arc<FakeFolder> {
+    fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
+        let files = held(&self.0);
+        let is_blind = files.fails.is_some_and(|it| it.after == 0 && it.is_blind);
+        if is_blind || files.shut.contains(name) {
+            return Err(io::ErrorKind::Other.into());
+        }
+        Ok(files.by_name.get(name).cloned())
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        let all = self.changes(true, |files| {
+            files.insert(name.to_owned(), bytes.to_vec());
+        });
+        // Some of it is there by then.
+        let half = bytes.get(..bytes.len() / 2).unwrap_or_default().to_vec();
+        all.inspect_err(|_| {
+            held(&self.0).by_name.entry(name.to_owned()).or_insert(half);
+        })
+    }
+
+    fn rename(&self, of: &str, by: &str) -> io::Result<()> {
+        if !held(&self.0).by_name.contains_key(of) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let is_there = |files: &Self| held(&files.0).by_name.get(of).cloned();
+        let file = is_there(self);
+        let done = self.changes(false, |files| {
+            let file = files.remove(of);
+            files.extend(file.map(|file| (by.to_owned(), file)));
+        });
+        if file.is_some() && is_there(self).is_none() {
+            held(&self.0).shut.remove(by);
+        }
+        done
+    }
+
+    fn remove(&self, name: &str) -> io::Result<()> {
+        self.changes(false, |files| drop(files.remove(name)))
     }
 }
 
@@ -596,6 +741,7 @@ pub fn directory() -> Address {
 }
 
 /// A passkey of somebody's, in whatever keeps theirs.
+#[derive(Clone)]
 pub struct FakePasskey {
     key: p256::ecdsa::SigningKey,
     id: [u8; 16],
@@ -686,6 +832,7 @@ impl FakePasskey {
 
 /// An account's log, kept by its recovery key. It lists one passkey from the
 /// beginning.
+#[derive(Clone)]
 pub struct FakeLog {
     recovery: SigningKey,
     passkey: FakePasskey,

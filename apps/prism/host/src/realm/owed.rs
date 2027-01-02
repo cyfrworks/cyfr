@@ -31,17 +31,20 @@ use super::adding::AGAIN_MS;
 use super::leaving::Goes;
 use super::{Act, Homes};
 use crate::bridge::FormEnd;
-use crate::kept::{Kept, Owed, Unread, Written};
+use crate::kept::{Kept, Owed, There, Unread};
 use crate::keys::HolderError;
-use crate::outside::{Now, Steady};
+use crate::outside::{Millis, Now, Steady};
 use crate::refusals::refused;
 use crate::signin::{Failure, Step};
 use crate::system::page::Left;
 
+/// How long until what could not be read is read again first.
+const READ_AGAIN_MS: Millis = 1_000;
+
 /// What the disk has, and what waits for it to have something else.
 #[derive(Default)]
 pub(super) struct Owes {
-    disk: Kept,
+    disk: There,
     /// The start that waits, while what the disk has can't be read.
     unread: Option<Unbegun>,
     /// What each write has it say that nobody was told of yet.
@@ -53,8 +56,10 @@ pub(super) struct Owes {
 struct Unbegun {
     /// The link that it came with, or the last that came since.
     link: Option<String>,
-    /// When it is read again.
+    /// When it is read again, and how long after that once more: a disk that fails for a
+    /// moment is gone to soon.
     again: Steady,
+    wait: Millis,
     /// The page on which its person pressed for that.
     asked_on: Option<u64>,
 }
@@ -98,7 +103,7 @@ struct Stays {
 impl Owes {
     /// The process started, and found this.
     pub(super) fn begins(&mut self, kept: &Kept) {
-        (self.disk, self.unread) = (kept.clone(), None);
+        (self.disk, self.unread) = (There::is(kept.clone()), None);
     }
 
     /// Whether what the disk has can't be read.
@@ -120,15 +125,17 @@ impl Owes {
         self.handed.push_back(kept.clone());
     }
 
-    pub(super) fn is_told(&mut self, came: Written) {
-        let Some(handed) = self.handed.pop_front() else {
-            return;
-        };
-        match came {
-            Written::Done => (self.disk, self.unread) = (handed, None),
-            Written::Aside => self.disk = std::mem::take(&mut self.disk).aside(),
-            Written::Not => {}
+    /// The disk has this after the write that is the next to be told of. Answers whether
+    /// that is what was to be written.
+    pub(super) fn is_told(&mut self, there: There) -> bool {
+        self.disk = there;
+        let handed = self.handed.pop_front();
+        let is_it = handed.is_none_or(|handed| self.disk.all(|it| *it == handed));
+        if is_it {
+            // What could not be read is there no more.
+            self.unread = None;
         }
+        is_it
     }
 
     /// Whether a removal is neither under way for certain nor called off.
@@ -152,8 +159,8 @@ impl Owes {
     /// Whether a start by what the disk has signs nobody in, whatever comes of the writes
     /// that are on their way.
     fn is_out(&self) -> bool {
-        let is_in = |it: &Kept| it.comes_to().account.is_some_and(|it| it.signed_in);
-        !std::iter::once(&self.disk).chain(&self.handed).any(is_in)
+        let is_out = |it: &Kept| it.lets_in().0.is_none();
+        self.disk.all(is_out) && self.handed.iter().all(is_out)
     }
 }
 
@@ -162,7 +169,8 @@ impl Homes {
     pub(super) fn cannot_begin(&mut self, link: Option<&str>, now: Now) -> Vec<Act> {
         self.owes.unread = Some(Unbegun {
             link: link.map(str::to_owned),
-            again: now.steady + AGAIN_MS,
+            again: now.steady + READ_AGAIN_MS,
+            wait: READ_AGAIN_MS,
             asked_on: None,
         });
         self.step = Step::Failed(Failure::Unread);
@@ -181,7 +189,8 @@ impl Homes {
     /// `page`.
     pub(super) fn reads_what_is_kept(&mut self, page: Option<u64>, now: Now, acts: &mut Vec<Act>) {
         if let Some(unread) = &mut self.owes.unread {
-            (unread.again, unread.asked_on) = (now.steady + AGAIN_MS, page);
+            unread.wait = (unread.wait * 2).min(AGAIN_MS);
+            (unread.again, unread.asked_on) = (now.steady + unread.wait, page);
             acts.push(Act::Find);
         }
     }
@@ -200,7 +209,13 @@ impl Homes {
             let link = unread.link.take();
             let said = self.sign_in_page.take();
             self.step = Step::Start;
+            // How the program goes on by itself they may have changed meanwhile.
+            let (hushed, stays) = (self.kept.hushed, self.kept.stays);
             acts.extend(self.begin(kept, link.as_deref(), now));
+            self.keeps(
+                |kept| (kept.hushed, kept.stays) = (kept.hushed || hushed, stays.or(kept.stays)),
+                &mut acts,
+            );
             if let Some(page) = said {
                 self.close_page(page, FormEnd::Done, now, &mut acts);
             }
@@ -214,7 +229,16 @@ impl Homes {
     /// Whether the next start comes to what is kept now, whatever could not be written:
     /// whoever asked to be out is, by what was set aside for that too.
     pub(super) fn is_nothing_lost(&self) -> bool {
-        self.kept.comes_to() == self.owes.disk.comes_to()
+        let comes_to = self.kept.comes_to();
+        self.owes.disk.all(|it| it.comes_to() == comes_to)
+    }
+
+    /// Whether the next start would still take what their browser brings back of a sign-in
+    /// that was called off.
+    pub(super) fn is_open_still(&self) -> bool {
+        let (_, open) = self.kept.lets_in();
+        let is_over = |it: &Kept| it.lets_in().1.is_some_and(|it| Some(it) != open);
+        self.owes.disk.any(is_over)
     }
 
     /// Whether what stands before them waits for the disk. Until they hear of it, it
@@ -224,17 +248,14 @@ impl Homes {
         page.is_some_and(|page| self.surface.has_up(page))
     }
 
-    /// They pressed to sign out, and are about to be asked how. Where that can't be
-    /// kept they are told, whatever they were told of anything else.
+    /// They pressed to sign out, and are about to be asked how.
     pub(super) fn owes_sign_out(&mut self, acts: &mut Vec<Act>) {
-        self.is_unkept_told = false;
         self.keeps(|kept| kept.owed = Some(Owed::SignOut), acts);
     }
 
-    /// They are out, or said that they stay, which they are told the same of.
+    /// They are out, or said that they stay.
     pub(super) fn owes_no_sign_out(&mut self, acts: &mut Vec<Act>) {
         if self.kept.owed == Some(Owed::SignOut) {
-            self.is_unkept_told &= !self.is_signed_in();
             self.keeps(|kept| kept.owed = None, acts);
         }
     }
@@ -303,7 +324,12 @@ impl Homes {
         let Some(Waits { then, .. }) = self.owes.waits.take_if(is_over) else {
             return false;
         };
-        let is_owed = self.owes.disk.owed == Some(Owed::Removal);
+        let is_removal = |it: &Kept| it.owed == Some(Owed::Removal);
+        // Nothing is done for what the disk may have, nor called off.
+        let (is_owed, may_be_owed) = (
+            self.owes.disk.all(is_removal),
+            self.owes.disk.any(is_removal),
+        );
         let is_unkept = self.unkept.is_some();
         let is_said = match then {
             Then::Removes(page) if is_owed => {
@@ -311,13 +337,19 @@ impl Homes {
                 is_unkept
             }
             Then::Removes(page) => {
-                let why = Some(not_begun());
+                let why = if may_be_owed && self.owes.is_unread() {
+                    not_called_off(false)
+                } else {
+                    not_begun()
+                };
+                let why = Some(why);
                 let stays = Stays {
                     why,
                     ..Stays::on(page)
                 };
                 if self.owes.is_unread() {
-                    // What is there is as it was, and nothing of it is to be taken back.
+                    // What is there can't be read, so nothing is written over it to take
+                    // that back.
                     (self.kept.owed, self.unkept) = (None, None);
                     self.says_called_off(stays, now, acts);
                 } else {
@@ -325,8 +357,9 @@ impl Homes {
                 }
                 is_unkept
             }
-            Then::Stays(stays) if is_owed => {
-                let stands = stays.stands || self.says_on(stays.page, not_called_off(), now, acts);
+            Then::Stays(stays) if may_be_owed => {
+                let says = not_called_off(is_owed);
+                let stands = stays.stands || self.says_on(stays.page, says, now, acts);
                 self.waits_to_hear(Then::Stays(Stays { stands, ..stays }));
                 stands
             }
@@ -412,7 +445,8 @@ impl Homes {
     pub(super) fn says_that_it_stands(&mut self, page: u64, now: Now, acts: &mut Vec<Act>) {
         let then = self.owes.waits.as_ref().map(|it| &it.then);
         if matches!(then, Some(Then::Stays(Stays { stands: true, .. }))) {
-            self.says_on(page, not_called_off(), now, acts);
+            let is_owed = self.owes.disk.all(|it| it.owed == Some(Owed::Removal));
+            self.says_on(page, not_called_off(is_owed), now, acts);
         }
     }
 }
@@ -472,11 +506,23 @@ fn not_begun() -> GateRejection {
     refused(Class::Unavailable, "removal_not_written", message)
 }
 
-/// It was written down, and that it is called off could not be.
-fn not_called_off() -> GateRejection {
-    let message = "Nothing was removed yet, but this computer’s disk may be full. Make \
-         room now, or everything will be removed when this app starts again.";
-    refused(Class::Unavailable, "removal_stands", message)
+/// It was written down, and that it is called off could not be. Or it may have been, and
+/// nobody can say (`is_certain`).
+fn not_called_off(is_certain: bool) -> GateRejection {
+    let (reason, message) = if is_certain {
+        (
+            "removal_stands",
+            "Nothing was removed yet, but this computer’s disk may be full. Make room now, or \
+             everything will be removed when this app starts again.",
+        )
+    } else {
+        (
+            "removal_may_stand",
+            "Nothing was removed yet, but this computer’s disk may be full. Make room now: \
+             everything may be removed when this app starts again.",
+        )
+    };
+    refused(Class::Unavailable, reason, message)
 }
 
 /// The key is gone, and what else is kept here could not be taken off the disk yet.

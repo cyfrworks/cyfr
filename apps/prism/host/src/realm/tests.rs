@@ -12,7 +12,7 @@ use serde_json::{Value as Json, json};
 
 use super::*;
 use crate::by_link::ByLink;
-use crate::kept::{Kept, Unread, Written};
+use crate::kept::{Kept, There};
 use crate::keys::{Holder as _, HolderError, Presence as _};
 use crate::links::{AttemptId, SCHEME};
 use crate::making::Question;
@@ -21,12 +21,13 @@ use crate::outside::{Clock as _, Millis};
 use crate::passkeys::{Make, Ungiven};
 use crate::routes::Route;
 use crate::signin::{ATTEMPT_MS, Attempt, Called, Directory};
+use crate::store::Store;
 use crate::system::GUARD_MS;
 use crate::system::menu::Choice;
 use crate::testkit::{
-    CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeHome, FakeLockWatch, FakeLog,
-    FakePresence, FakeTransport, Holds, Lets, at_the_doors, confirm_signing, directory, following,
-    wait_for,
+    CATALOG_DIGEST, Fails, FakeClock, FakeDraw, FakeFolder, FakeHolder, FakeHome, FakeLockWatch,
+    FakeLog, FakePresence, FakeTransport, Holds, Lets, at_the_doors, confirm_signing, directory,
+    following, wait_for,
 };
 use crate::transport::{Socket, Unmet};
 use crate::whose::Met;
@@ -130,23 +131,19 @@ struct App {
     prompts: Vec<CardFace>,
     /// What a form was told of its calls, and of what it follows.
     heard: Vec<Json>,
-    /// What was last to be kept, and whether the disk has no room for more.
+    /// What a start finds, and the folder that has it.
     kept: Option<Kept>,
-    is_full: bool,
-    /// Whether nothing there can be set aside either.
-    is_stuck: bool,
-    /// Whether what is kept can't be read.
-    is_unread: bool,
-    /// After how many more writes it has none.
-    is_full_after: Option<usize>,
+    folder: Arc<FakeFolder>,
+    in_folder: Kept,
+    store: Store<Arc<FakeFolder>>,
     /// What was there before and after each write, with what the device's key was.
     cuts: Vec<(Kept, Holds)>,
     /// The same with all that the host's own pages said, one after another.
     life: Vec<owed::Life>,
-    /// Whether the host does not hear of a write for now, and what came of those that it
-    /// did not.
+    /// Whether the host does not hear of a write for now, and what was there after each
+    /// that it did not.
     holds_writes: bool,
-    unheard_writes: VecDeque<Written>,
+    unheard_writes: VecDeque<There>,
     /// What else there was to do, each in a word.
     did: Vec<String>,
     /// The words of what the surface was last told is refused.
@@ -191,7 +188,7 @@ impl App {
         let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
         let keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
         let mut homes = homes_of(keys, following(&holder, true));
-        let mut doors = BTreeMap::new();
+        let (mut doors, folder) = (BTreeMap::new(), Arc::<FakeFolder>::default());
         for name in ["alice", "bob"] {
             let door = FakeHome::new(origin(name), holder.key());
             let known = Some(door.known());
@@ -230,10 +227,9 @@ impl App {
             prompts: Vec::new(),
             heard: Vec::new(),
             kept: None,
-            is_full: false,
-            is_stuck: false,
-            is_unread: false,
-            is_full_after: None,
+            store: Store::open(folder.clone()).0,
+            folder,
+            in_folder: Kept::default(),
             cuts: Vec::new(),
             life: Vec::new(),
             holds_writes: false,
@@ -425,43 +421,24 @@ impl App {
                 }
                 Act::Unmade { webview } => format!("unmade {webview}"),
                 Act::Find => {
-                    let (found, now) = (self.found(), self.now());
+                    let (found, now) = (self.store.reads(), self.now());
                     let more = self.homes.found(found, now);
                     self.done(more);
                     continue;
                 }
                 Act::Keep(kept) => {
+                    self.sets_the_folder();
                     let before = self.kept.clone().unwrap_or_default();
-                    match &mut self.is_full_after {
-                        Some(0) => (self.is_full, self.is_full_after) = (true, None),
-                        Some(left) => *left -= 1,
-                        None => {}
-                    }
                     self.may_end_with(before.clone());
-                    // As the shell's store does it (`shell/src/store.rs`).
-                    // Nothing is known there of what it could not read.
-                    let is_known = !self.homes.owes.is_unread();
-                    let calls_off = is_known && before.is_called_off_by(&kept);
-                    let came = match (self.is_full, calls_off) {
-                        (false, _) => Written::Done,
-                        (true, true) if !self.is_stuck => Written::Aside,
-                        (true, _) => Written::Not,
-                    };
-                    match came {
-                        // Another file is there then.
-                        Written::Done => {
-                            (self.kept, self.is_unread) = (Some((*kept).clone()), false);
-                        }
-                        Written::Aside => self.kept = Some(before.clone().aside()),
-                        Written::Not => {}
-                    }
-                    let is = self.kept.clone().unwrap_or_default();
-                    self.may_end_with(is);
+                    let there = self.store.keep(&kept);
+                    self.in_folder = self.folder.finds();
+                    self.kept = Some(self.in_folder.clone());
+                    self.may_end_with(self.in_folder.clone());
                     if self.holds_writes {
-                        self.unheard_writes.push_back(came);
+                        self.unheard_writes.push_back(there);
                     } else {
                         let now = self.now();
-                        next.extend(self.homes.was_kept(came, now));
+                        next.extend(self.homes.was_kept(there, now));
                     }
                     match of_the_account(&before, &kept) {
                         Some(word) => word,
@@ -570,6 +547,16 @@ impl App {
         );
         if !next.is_empty() {
             self.done(next);
+        }
+    }
+
+    /// What a test said that a start finds is in the folder too.
+    fn sets_the_folder(&mut self) {
+        let kept = self.kept.clone().unwrap_or_default();
+        if self.in_folder != kept {
+            self.in_folder = kept.clone();
+            self.folder = FakeFolder::of(&kept);
+            self.store = Store::open(self.folder.clone()).0;
         }
     }
 

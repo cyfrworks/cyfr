@@ -1244,7 +1244,9 @@ fn a_notice_waits_behind_what_the_system_asks_for() {
     let not_kept = json!({"page": "notice", "notice": "not_kept"});
     let mut app = App::is_asked_for_carol();
     let said = app.asks_over();
-    let acts = app.homes.says_first(Notice::NotKept, app.clock.now());
+    let acts = app
+        .homes
+        .says_first(Notice::NotKept { browser: false }, app.clock.now());
     app.done(acts);
     assert!(app.asks() && app.asks_over() == said, "{}", app.shown);
     app.is_given(Err(Ungiven::Closed));
@@ -1262,7 +1264,9 @@ fn a_notice_waits_behind_what_the_system_asks_for() {
     app.begins_without_a_home();
     let asks = app.shown["page"].clone();
     assert_eq!(asks["step"], "passkey");
-    let acts = app.homes.says_first(Notice::NotKept, app.clock.now());
+    let acts = app
+        .homes
+        .says_first(Notice::NotKept { browser: false }, app.clock.now());
     app.done(acts);
     assert!(app.asks() && app.shown["page"] == asks, "{}", app.shown);
     app.is_given(Err(Ungiven::Closed));

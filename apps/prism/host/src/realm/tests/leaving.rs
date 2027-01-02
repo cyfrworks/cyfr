@@ -164,6 +164,7 @@ pub(super) fn kept() -> App {
     app.homes.kept.put(row(account(), "alice", "alice", client));
     app.homes.owes.begins(&app.homes.kept);
     app.kept = Some(app.homes.kept.clone());
+    app.sets_the_folder();
     app
 }
 
@@ -647,21 +648,25 @@ fn a_removal_is_what_is_on_the_disk() {
     let mut app = kept();
     app.signs_out();
     let before = app.kept.clone();
-    app.is_full = true;
+    app.folder.fails(Some(Fails::FULL));
     app.submits(&answer("remove"));
     assert_eq!(app.did(), ["say \"removal_not_written\""]);
     assert_eq!(app.shown["page"], how(&[]));
     app.pass(10 * ANSWERS_MS);
     assert!(app.homes.is_signed_in());
     assert_eq!((app.holder.holds(), &app.kept), (Holds::Own, &before));
-    app.is_full = false;
+    app.folder.fails(None);
     app.submits(&answer("remove"));
     assert_eq!(app.shown["page"], first_page("removed"));
 
     // It can, and not that nothing is left: that is said, tried again, and said then.
     let mut app = kept();
     app.signs_out();
-    app.is_full_after = Some(1);
+    let after = Fails::STEPS;
+    app.folder.fails(Some(Fails {
+        after,
+        ..Fails::FULL
+    }));
     app.submits(&answer("remove"));
     assert_eq!(app.holder.holds(), Holds::Nothing);
     assert_eq!(app.kept.as_ref().unwrap().owed, Some(Owed::Removal));
@@ -676,7 +681,7 @@ fn a_removal_is_what_is_on_the_disk() {
     assert!(app.homes.left.is_none(), "nor is it on any page to come");
     app.pass(30_000);
     assert_eq!((said(&mut app), app.shown["page"].get("left")), (0, None));
-    app.is_full = false;
+    app.folder.fails(None);
     app.pass(30_000);
     assert_eq!(app.kept.as_ref().unwrap().account, None);
     assert_eq!(app.shown["page"], first_page("removed"));
@@ -1117,7 +1122,9 @@ fn nobody_is_asked_about_what_went_as_they_were_signed_out() {
         app.quits();
         assert_eq!(app.leaves_by(), says("quit", &["alice"]));
         if is_behind {
-            let acts = app.homes.says_first(Notice::NotKept, app.now());
+            let acts = app
+                .homes
+                .says_first(Notice::NotKept { browser: false }, app.now());
             app.done(acts);
         }
         app.holder.shuts(true);

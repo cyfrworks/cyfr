@@ -55,7 +55,7 @@ export type Notice =
   | { notice: "undone"; title: string; refusal: Rejection }
   | { notice: "not_finished" }
   | { notice: "not_confirmed" }
-  | { notice: "not_kept" }
+  | { notice: "not_kept"; browser?: true }
   /** `accounts` is the host of the account service. */
   | { notice: "unasked"; accounts: string }
   /** The app is this release since this start, and was an older one before. */

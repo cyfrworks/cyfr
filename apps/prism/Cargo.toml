@@ -107,3 +107,11 @@ debug = false
 [profile.dev.package.crypto-bigint]
 opt-level = 3
 debug = false
+
+[profile.dev.package.prima]
+opt-level = 2
+debug = false
+
+[profile.dev.package.sha2]
+opt-level = 3
+debug = false

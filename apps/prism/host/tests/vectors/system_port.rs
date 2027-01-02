@@ -408,7 +408,9 @@ fn page_of(json: &Json) -> Page {
             },
             "not_finished" => Notice::NotFinished,
             "not_confirmed" => Notice::NotConfirmed,
-            "not_kept" => Notice::NotKept,
+            "not_kept" => Notice::NotKept {
+                browser: json.get("browser").is_some(),
+            },
             "unasked" => Notice::Unasked {
                 accounts: string(&json["accounts"]),
             },

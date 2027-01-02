@@ -37,6 +37,7 @@ use semver::Version;
 
 use crate::by_link::{ByLink, TunnelKey, home_of};
 use crate::channel::Known;
+use crate::links::AttemptId;
 use crate::making::Begun;
 use crate::routes::{Asked, Places};
 use crate::signin::{Account, Attempt};
@@ -256,15 +257,43 @@ impl KeptHome {
     }
 }
 
-/// What came of having something kept.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Written {
-    /// The next start finds it.
-    Done,
-    /// It could not be written, and what was there is set aside (`Kept::aside`).
-    Aside,
-    /// It could not be written, and the next start finds what was there.
-    Not,
+/// What the next start finds. It is one record, but where a write ended in such a way
+/// that nobody can say: then it may be any of these.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct There(Vec<Kept>);
+
+impl There {
+    pub fn is(kept: Kept) -> Self {
+        Self(vec![kept])
+    }
+
+    /// The same, or this.
+    #[must_use]
+    pub fn or(mut self, kept: Kept) -> Self {
+        if !self.0.contains(&kept) {
+            self.0.push(kept);
+        }
+        self
+    }
+
+    pub fn each(&self) -> impl Iterator<Item = &Kept> {
+        self.0.iter()
+    }
+
+    pub fn any(&self, is_so: impl FnMut(&Kept) -> bool) -> bool {
+        self.each().any(is_so)
+    }
+
+    pub fn all(&self, is_so: impl FnMut(&Kept) -> bool) -> bool {
+        self.each().all(is_so)
+    }
+}
+
+impl Default for There {
+    /// Nothing was written yet.
+    fn default() -> Self {
+        Self::is(Kept::default())
+    }
 }
 
 /// What its person asked for, and is not done: the next start does it before
@@ -428,26 +457,33 @@ impl Kept {
         json::write(&Value::Object(members))
     }
 
+    /// Who comes in at a start that finds this: whoever is signed in, and whoever brings
+    /// back what was signed for the attempt that is open.
+    pub fn lets_in(&self) -> (Option<Identifier>, Option<AttemptId>) {
+        let account = self.account.as_ref().filter(|it| it.signed_in);
+        let account = account.filter(|_| self.owed.is_none());
+        let open = self.pending.as_ref();
+        let open = open.filter(|_| self.owed != Some(Owed::Removal));
+        (account.map(|it| it.identifier), open.map(|it| it.id))
+    }
+
     /// Whether a start that finds this would do what its person wants no more, who has
-    /// `next` kept: sign somebody in who asked to be out, or remove what is to stay.
+    /// `next` kept: let somebody in who is not to come in, or remove what is to stay.
     pub fn is_called_off_by(&self, next: &Self) -> bool {
-        let comes_in = |it: &Self| {
-            let account = it.account.as_ref();
-            let account = account.filter(|account| account.signed_in && it.owed.is_none());
-            account.map(|it| it.identifier)
-        };
+        let ((account, open), (next_account, next_open)) = (self.lets_in(), next.lets_in());
         let removes = |it: &Self| it.owed == Some(Owed::Removal);
         let has_any = next.account.is_some() || next.making.is_some() || !next.homes.is_empty();
-        let is_in = comes_in(self).is_some() && comes_in(next) != comes_in(self);
-        is_in || removes(self) && !removes(next) && has_any
+        account.is_some() && account != next_account
+            || open.is_some() && open != next_open
+            || removes(self) && !removes(next) && has_any
     }
 
     /// The same once it is set aside, where what came after it could not be written. The
     /// next start goes by the more careful of the two: it has whoever is signed in here
-    /// signed out, and removes nothing.
+    /// signed out, takes nothing that an attempt brings back, and removes nothing.
     #[must_use]
     pub fn aside(mut self) -> Self {
-        self.owed = Some(Owed::SignOut);
+        (self.owed, self.pending) = (Some(Owed::SignOut), None);
         self
     }
 
@@ -754,7 +790,10 @@ mod tests {
     /// out, or remove what is to stay, and for nothing else.
     #[test]
     fn what_is_called_off_is_told_from_every_other_change() {
-        let is_in = read(&whole()).unwrap();
+        let open = read(&whole()).unwrap();
+        let (mut is_in, mut other) = (open.clone(), open.clone());
+        is_in.pending = None;
+        other.pending = open.begun.first().cloned();
         let owes = |owed: Option<Owed>, signed_in: bool| {
             let mut kept = is_in.clone();
             kept.owed = owed;
@@ -764,8 +803,8 @@ mod tests {
         let (out, asked) = (owes(None, false), owes(Some(Owed::SignOut), true));
         let removes = owes(Some(Owed::Removal), true);
         let nobodys = Kept::default();
-        let mut waits_no_more = is_in.clone();
-        waits_no_more.pending = None;
+        let mut hushed = is_in.clone();
+        hushed.hushed = !is_in.hushed;
         let rows = [
             // They are to be out, whether or not they said how.
             (&is_in, &out, true),
@@ -783,14 +822,21 @@ mod tests {
             (&asked, &is_in, false),
             (&out, &is_in, false),
             (&nobodys, &is_in, false),
-            (&is_in, &waits_no_more, false),
+            (&is_in, &hushed, false),
             (&out, &out, false),
+            // An attempt is over, or another is open in its place.
+            (&open, &is_in, true),
+            (&open, &other, true),
+            (&open, &nobodys, true),
+            (&open, &open, false),
+            (&is_in, &open, false),
         ];
         for (nth, (there, next, is_called_off)) in rows.into_iter().enumerate() {
             assert_eq!(there.is_called_off_by(next), is_called_off, "{nth}");
             // By what is set aside nobody comes in, and everything is there.
             let aside = there.clone().aside();
             assert!(!aside.is_called_off_by(&out), "{nth}");
+            assert_eq!(aside.lets_in(), (None, None), "{nth}");
             assert_eq!(aside.homes, there.homes);
         }
     }

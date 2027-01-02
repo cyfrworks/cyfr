@@ -1898,7 +1898,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
 #[test]
 fn a_page_that_waits_says_why_it_was_not_done_as_it_comes() {
     let mut desk = Desk::new();
-    let first = desk.page(Page::Notice(Notice::NotKept));
+    let first = desk.page(Page::Notice(Notice::NotKept { browser: false }));
     let now = desk.now();
     let (second, acts) = (desk.surface).queue_page(None, Page::Notice(Notice::NotFinished), now);
     assert!(desk.heard(acts).is_empty());

@@ -28,6 +28,7 @@ use prism_host::realm::sight::Closes;
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
 use prism_host::signin::SignIn;
+use prism_host::store::Store;
 use prism_host::system::page::Seen;
 use prism_host::transport::{Program, Telling, Transport as _};
 use prism_host::update::PAGE as RELEASES;
@@ -41,7 +42,7 @@ use tokio::sync::Notify;
 
 use crate::links::Early;
 use crate::rest::{copy, dialog, grants, open, pick, save};
-use crate::store::Store;
+use crate::store::OnDisk;
 use crate::update::Updates;
 use crate::windows::{By, Does, Turn};
 use crate::{computer, menu, notice, windows};
@@ -148,7 +149,7 @@ pub struct Shell {
     passkeys: Option<Arc<dyn Passkeys>>,
     session: Mutex<Option<Session>>,
     network: Network,
-    store: Store,
+    store: Store<OnDisk>,
     updates: Updates,
     clock: Arc<dyn Clock>,
     homes: Mutex<Homes>,
@@ -188,7 +189,7 @@ impl Shell {
         app: AppHandle,
         clock: Arc<dyn Clock>,
         platform: Platform,
-        store: Store,
+        store: Store<OnDisk>,
     ) -> Self {
         let Platform {
             holder,
@@ -580,11 +581,11 @@ impl Shell {
             Act::CopyCommand { page, command } => copy::command(self, page, &command),
             Act::Redeem(code) => self.network.hand_in(code),
             Act::Keep(kept) => {
-                let came = self.store.keep(*kept);
-                self.with(|homes, now| homes.was_kept(came, now));
+                let there = self.store.keep(&kept);
+                self.with(|homes, now| homes.was_kept(there, now));
             }
             Act::Find => {
-                let found = self.store.finds();
+                let found = self.store.reads();
                 self.with(|homes, now| homes.found(found, now));
             }
             Act::Open(address) => open::address(self, &address.0),

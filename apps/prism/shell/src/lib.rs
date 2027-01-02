@@ -41,10 +41,11 @@ use std::sync::Arc;
 #[cfg(target_os = "linux")]
 use prism_host::app::NAME;
 use prism_host::outside::{Clock, SystemClock};
+use prism_host::store::Store;
 use tauri::{Manager as _, RunEvent};
 
 use shell::Shell;
-use store::Store;
+use store::OnDisk;
 
 /// Runs the program until it is quit.
 pub fn run() {
@@ -99,7 +100,7 @@ pub fn run() {
             let clock: Arc<dyn Clock> = Arc::new(SystemClock::start());
             let folder = app.path().app_local_data_dir()?;
             let platform = prism_platform::open(&folder, clock.clone());
-            let (store, kept) = Store::open(folder);
+            let (store, kept) = Store::open(OnDisk(folder));
             rest::begin(app.handle())?;
             app.manage(Shell::new(app.handle().clone(), clock, platform, store));
             notice::begin(app.handle());

@@ -537,8 +537,12 @@ pub enum Notice {
     /// What came back from a provider's page was handed to its home, and nobody
     /// knows whether the account is connected.
     NotConfirmed,
-    /// What the next start is to find could not be written. It is tried again.
-    NotKept,
+    /// What the next start is to find could not be written. It is tried again. Until then
+    /// their `browser` may sign them in yet, where they called a sign-in off.
+    NotKept {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        browser: bool,
+    },
     /// What a passkey signed came back that this app did not ask for, and was
     /// dropped. The account service is at `accounts`.
     Unasked { accounts: String },
@@ -718,7 +722,7 @@ impl Page {
             // What could not be written is this computer's, whoever is signed in.
             // A card whose home is out of reach is not over: it is asked again,
             // and says itself that nobody answered.
-            Self::Notice(notice) => !matches!(notice, Notice::NotKept | Notice::Lost { .. }),
+            Self::Notice(notice) => !matches!(notice, Notice::NotKept { .. } | Notice::Lost { .. }),
             Self::Form(form) => form.says_an_end(),
             Self::Homes { .. }
             | Self::SignIn(_)
