@@ -6135,7 +6135,7 @@ test("what the home says in an Aqua's place, since no turn can begin, is said in
   kernel.says(THREAD, { message: { id: "m1", at: 1, author: { person: ME }, body: "What is due?" } }, 1);
   // The home's own words are for where nothing else has any: here the reason is said as every other is.
   kernel.says(THREAD, { message: { id: "m2", at: 2, author: { aqua: ME }, body: "Nobody answers yet.", waits: "nobody" } }, 2);
-  assert.deepEqual(lines()[1], ["home waits", "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.Set up your Aqua"]);
+  assert.deepEqual(lines()[1], ["home waits", "Your Aqua isn’t set up yet. Set it up under Settings → Your Aqua. Your message is kept, and is answered then.Set up your Aqua"]);
   made.button("Set up your Aqua").click();
   assert.deepEqual(gone.at(-1), { page: "settings", section: "aqua", sets: true });
   // Where something doesn't read, nothing tries again by itself: they are told what to do, and nothing here puts it right.

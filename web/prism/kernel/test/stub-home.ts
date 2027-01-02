@@ -860,7 +860,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const who = member !== undefined ? { name: member, title: titleOf(member), as_aqua: false } : is !== undefined ? { name: is, title: titleOf(is), as_aqua: true } : undefined;
     const by = who ? { by: who } : {};
     // Where nobody is the Aqua no turn begins: the home says so in its place, and what was said waits.
-    if (!who) return void say({ message: { at: Date.now(), author: { aqua: ME }, body: "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.", id: id("msg"), waits: "nobody" } }, of);
+    if (!who) return void say({ message: { at: Date.now(), author: { aqua: ME }, body: "Your Aqua isn’t set up yet. Set it up under Settings → Your Aqua. Your message is kept, and is answered then.", id: id("msg"), waits: "nobody" } }, of);
     mine.by = by;
     turn = mine;
     say({ turn: { id: mine.id, state: "working", ...by } }, of);

@@ -33,7 +33,7 @@ const PROGRAMS: Way = ["Open Programs", { page: "settings", section: "programs" 
 const SET_UP: Way = ["Set up your Aqua", { page: "settings", section: "aqua", sets: true }];
 
 const UNANSWERED: Record<Unanswered, Told> = {
-  nobody: { says: () => "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.", way: SET_UP },
+  nobody: { says: () => "Your Aqua isn’t set up yet. Set it up under Settings → Your Aqua. Your message is kept, and is answered then.", way: SET_UP },
   not_begun: { says: () => "This isn’t answered yet: something it needs to start couldn’t be read. Your message is kept. Ask in another thread for now, and if that doesn’t help, tell an administrator of this CYFR." },
   key_missing: { says: (who) => `${KEPT(who)} Connect a program or a key, then ask again.`, guest: (who) => `${KEPT(who)} Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.`, way: SET_UP },
   key_elsewhere: { says: "No key fits the address you set for this model. If someone shared a key with you, they may have stopped. Add a key for that address, or undo the change on the reagent’s page under Entries.", way: ["Add a credential", "credential"] },
