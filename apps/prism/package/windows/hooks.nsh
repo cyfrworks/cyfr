@@ -24,8 +24,9 @@ Var NoShortcuts
 Var Shortcut
 
 ; What an installer that was stopped had written beside them goes before anything else,
-; whatever this one writes. Tauri's step takes a shortcut for one of an older app by the name of that one's program,
-; which the registry has, and writes none where its person wanted none.
+; whatever this one writes. Tauri's step takes a shortcut for one of an older app by the
+; name of that one's program, which the registry has, and writes none where its person
+; wanted none.
 !macro TakesTheShortcuts
   !insertmacro Goes "$SMPROGRAMS\${PRODUCTNAME}.lnk.next"
   !insertmacro Goes "$DESKTOP\${PRODUCTNAME}.lnk.next"
@@ -54,28 +55,35 @@ Var Shortcut
   ${IUnknown::Release} $0 ""
 !macroend
 
-; Loads the shortcut at `path` into a new link, $0, whose file is $1, and says what it is:
-; "the app's", "another's", one that leads "nowhere", "none", or "unread". Only of one that
-; somebody has for himself does Windows say 32 as an HRESULT, and 5 of one he may not
-; read or that is just going. It loads an empty file as well as any, so what leads nowhere
-; is what has no path and no item either: This PC has one of these alone.
+; Reads the shortcut at `path` into a new link, $0, whose file is $1, and says what it is:
+; "the app's", "another's", one that leads "nowhere", "none", or "unread". Windows loads one
+; that opens and then cannot be read as if it were empty, and says that all is well: one in
+; a folder of OneDrive's is so while OneDrive does not run. So what is loaded is a copy,
+; which is there only once all of it was read, and whoever looks through that is waited for
+; too. What leads nowhere has no path and no item either: This PC has one of these alone.
 !macro ReadsShortcut path
+  !define /redef COPY "$PLUGINSDIR\${__COUNTER__}.lnk"
   !insertmacro NewLink
   ${For} $Tries 1 40
-    Push "${path}"
-    ${IPersistFile::Load} $1 '(s, ${STGM_READ}).r2'
-    ${If} $2 = 0x80070020
-    ${OrIf} $2 = 0x80070005
-      StrCpy $Shortcut "unread"
-    ${Else}
-      StrCpy $Shortcut "nowhere"
+    StrCpy $Shortcut "unread"
+    System::Call 'kernel32::CopyFile(t "${path}", t "${COPY}", i 0) i .r2 ?e'
+    Pop $3
+    ${If} $2 <> 0
+      Push "${COPY}"
+      ${IPersistFile::Load} $1 '(s, ${STGM_READ}).r2'
+      ${If} $2 <> 0x80070020
+        StrCpy $Shortcut "nowhere"
+        ${Break}
+      ${EndIf}
+    ${ElseIf} $3 = 2
+    ${OrIf} $3 = 3
+      StrCpy $Shortcut "none"
       ${Break}
     ${EndIf}
     Sleep 250
   ${Next}
-  ${If} $2 = 0x80070002
-    StrCpy $Shortcut "none"
-  ${ElseIf} $2 = 0
+  ${If} $Shortcut == "nowhere"
+  ${AndIf} $2 = 0
     ${IShellLink::GetPath} $0 '(.r3, ${MAX_PATH}, 0, ${SLGP_RAWPATH})'
     ${IShellLink::GetIDList} $0 '(.r4)'
     System::Call 'ole32::CoTaskMemFree(p r4)'

@@ -719,10 +719,11 @@ foreach ($one in $shortcuts) {
 "  stopped $stops times of 20, $waits of them with one written and not in its place yet"
 if (-not $waits) { throw "no installer was stopped between the two" }
 
-"leaves a shortcut what its person gave it while another program has it for itself, for a moment or for longer"
+"leaves a shortcut what its person gave it while it cannot be opened, or opened and not read, for a moment or for longer"
 foreach ($how in "/S", "/S /UPDATE") {
   foreach ($seconds in 3, 60) {
-    $held = Held "None" "None"
+    $held = Held "None" "ReadWrite, Delete"
+    $held[1].Lock(0, $held[1].Length)
     $code = Run $Installer $how {
       param($run)
       $end = [DateTime]::UtcNow.AddSeconds($seconds)
