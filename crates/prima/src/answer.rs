@@ -5,7 +5,7 @@
 
 use serde::Serialize;
 
-use crate::json;
+use crate::json::{self, Members, Value};
 
 /// The most bytes of one result that a turn keeps and its brain is told.
 pub const MAX_RESULT_BYTES: usize = 32 * 1024;
@@ -42,6 +42,112 @@ pub fn page<T: Serialize>(mut rows: Vec<T>, most: usize, room: usize) -> (Vec<T>
     (rows, more)
 }
 
+/// The bytes an answer has for its list, or for the piece it holds, beside a head
+/// of `head` bytes. A quarter of it all at the least: a head that leaves no more
+/// is told a turn in short (`told`).
+pub fn beside(head: usize, room: usize) -> usize {
+    room.saturating_sub(head).max(room / 4)
+}
+
+/// What an answer says of what was left out of it: how many bytes each thing was
+/// written in, by its name, in the place where it was.
+const LEFT_OUT: &str = "left_out";
+/// A text that is no longer names something, as a path does, and a list or an
+/// object that is no longer is hardly worth leaving out. Neither goes.
+const SHORT_TEXT: usize = 2_100;
+const SHORT: usize = 256;
+
+/// The answer of an operation as a turn is told it. Where it is longer than a turn
+/// keeps, what is long in it is left out and named with its size, the longest
+/// first and no more than has to be: a text, a list or an object, wherever it
+/// is. The list that the answer is a page of stays, each of its rows with what
+/// names it, and so does where the next page or piece begins. So does a text
+/// that is the answer itself.
+pub fn told(answer: Value) -> Value {
+    let mut answer = answer;
+    loop {
+        let excess = json::write(&answer).len().saturating_sub(MAX_RESULT_BYTES);
+        if excess == 0 {
+            return answer;
+        }
+        let mut sizes = Vec::new();
+        without(&answer, 0, &mut |bytes| {
+            sizes.push(bytes);
+            false
+        });
+        sizes.sort_unstable_by(|one, other| other.cmp(one));
+        let Some(longest) = sizes.first() else {
+            return answer;
+        };
+        // All that are longer than the last that has to go, and as many of its
+        // size as it takes. What is said in their place takes some room too.
+        let (mut least, mut alike, mut saved) = (*longest, 0, 0);
+        for bytes in sizes {
+            if saved >= excess {
+                break;
+            }
+            alike = if bytes == least { alike + 1 } else { 1 };
+            least = bytes;
+            saved += bytes.saturating_sub(SHORT / 2);
+        }
+        (answer, _) = without(&answer, 0, &mut |bytes| {
+            let goes = bytes > least || bytes == least && alike > 0;
+            alike -= usize::from(goes && bytes == least);
+            goes
+        });
+    }
+}
+
+/// `value` without each thing in it that `goes`, which is asked by how many bytes
+/// it is written in, and whether anything in it could go. What holds something
+/// that could is not asked of itself: what is left out is as little as can be.
+/// `depth` is 1 for what an answer's one case holds.
+fn without(value: &Value, depth: usize, goes: &mut dyn FnMut(usize) -> bool) -> (Value, bool) {
+    match value {
+        Value::Object(members) => {
+            let is_page = members.contains_key("next") || members.contains_key("more");
+            let (mut kept, mut left_out) = (Members::new(), Members::new());
+            let mut could = false;
+            for (name, value) in members.iter() {
+                if let (LEFT_OUT, Some(said)) = (name, value.as_object()) {
+                    left_out = said.clone();
+                    continue;
+                }
+                let (shorter, holds_some) = without(value, depth + 1, goes);
+                let most = match value {
+                    Value::Text(_) if depth == 1 => usize::MAX,
+                    Value::List(_) if is_page => usize::MAX,
+                    Value::Object(_) if depth == 0 => usize::MAX,
+                    Value::Text(_) => SHORT_TEXT,
+                    _ => SHORT + name.len(),
+                };
+                let bytes = json::write(value).len();
+                let can_go = !holds_some && bytes > most;
+                could |= holds_some || can_go;
+                if can_go && goes(bytes) {
+                    left_out.insert(name.to_owned(), (bytes as u64).into());
+                } else {
+                    kept.insert(name.to_owned(), shorter);
+                }
+            }
+            if !left_out.is_empty() {
+                kept.insert(LEFT_OUT.to_owned(), Value::Object(left_out));
+            }
+            (Value::Object(kept), could)
+        }
+        Value::List(rows) => {
+            let mut could = false;
+            let rows = rows.iter().map(|row| {
+                let (shorter, holds_some) = without(row, depth + 1, goes);
+                could |= holds_some;
+                shorter
+            });
+            (Value::List(rows.collect()), could)
+        }
+        other => (other.clone(), false),
+    }
+}
+
 /// As much of the beginning of `text` as is written in `room` bytes, without
 /// the quotes around it.
 pub fn begins(text: &str, room: usize) -> &str {
@@ -55,6 +161,9 @@ pub fn begins(text: &str, room: usize) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -71,5 +180,143 @@ mod tests {
             page(vec!["a", "much too long", "b"], 9, 10),
             (vec!["a"], true)
         );
+    }
+
+    fn read(text: &str) -> Value {
+        json::read(text.as_bytes()).unwrap()
+    }
+
+    /// `answer` as a turn is told it, which fits.
+    fn in_short(answer: &serde_json::Value) -> serde_json::Value {
+        let told = json::write(&told(read(&answer.to_string())));
+        assert!(told.len() <= MAX_RESULT_BYTES, "{}", told.len());
+        serde_json::from_str(&told).unwrap()
+    }
+
+    #[test]
+    fn what_is_too_long_is_named_with_its_size_whatever_it_is() {
+        let text = "x".repeat(40_000);
+        let texts = vec!["x".repeat(38); 1_000];
+        let few = vec!["a"; 10];
+        let object: serde_json::Map<_, _> = (0..1_000)
+            .map(|nth| (format!("a{nth}"), json!("x".repeat(40))))
+            .collect();
+        for long in [
+            json!(text),
+            json!(texts),
+            json!(object),
+            json!([text, text]),
+        ] {
+            let bytes = long.to_string().len();
+            // In a head, beside what is read a piece at a time.
+            let run = json!({ "run": {
+                "changes": { "long": long, "tone": "calm" }, "next": 7, "output": "abc",
+                "run": { "run": "r1" }, "uncertain": [],
+            } });
+            assert_eq!(
+                in_short(&run),
+                json!({ "run": {
+                "changes": { "left_out": { "long": bytes }, "tone": "calm" }, "next": 7,
+                "output": "abc", "run": { "run": "r1" }, "uncertain": [],
+            } })
+            );
+            // In a row, and the rows beside it as they are.
+            let rows = json!({ "rows": { "next": "b", "rows": [
+                { "id": "a", "of": long }, { "id": "b", "of": few },
+            ] } });
+            assert_eq!(
+                in_short(&rows),
+                json!({ "rows": { "next": "b", "rows": [
+                { "id": "a", "left_out": { "of": bytes } }, { "id": "b", "of": few },
+            ] } })
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_stays_and_no_more_goes_than_has_to() {
+        let row = |id: &str, bytes: usize| json!({ "id": id, "text": "x".repeat(bytes) });
+        // Two of one size, of which one is enough.
+        let rows =
+            json!({ "rows": { "more": true, "rows": [row("a", 20_000), row("b", 20_000)] } });
+        let told = in_short(&rows);
+        assert_eq!(
+            told["rows"]["rows"][0],
+            json!({ "id": "a", "left_out": { "text": 20_002 } })
+        );
+        assert_eq!(told["rows"]["rows"][1], row("b", 20_000));
+        assert_eq!(told["rows"]["more"], true);
+        // A head of many short things goes whole, and a page beside it does not.
+        let versions: Vec<_> = (0..200)
+            .map(|nth| json!({ "at": nth, "of": "x".repeat(200) }))
+            .collect();
+        let files = json!({ "files": [{ "path": "p".repeat(2_000) }], "more": true });
+        let whole = json!({ "entry": { "source": files, "versions": versions } });
+        let told = in_short(&whole);
+        assert_eq!(told["entry"]["source"], files);
+        assert!(told["entry"]["left_out"]["versions"].is_u64());
+        // What fits is as it was, and so is a text that is the answer itself.
+        let short = json!({ "rows": { "rows": [row("a", 30_000)] } });
+        assert_eq!(in_short(&short), short);
+        let text = json!({ "returned": { "content": "x".repeat(40_000) } });
+        let as_it_was = told_of(&text);
+        assert_eq!(as_it_was, text);
+    }
+
+    /// Something of any shape, of up to about 60,000 bytes.
+    fn anything() -> impl Strategy<Value = serde_json::Value> {
+        let text = prop_oneof![0..40_usize, 200..2_200_usize, 2_000..60_000_usize]
+            .prop_map(|bytes| json!("x".repeat(bytes)));
+        let leaf = prop_oneof![
+            Just(json!(null)),
+            any::<u32>().prop_map(|it| json!(it)),
+            text
+        ];
+        leaf.prop_recursive(3, 12, 4, |inner| {
+            prop_oneof![
+                (inner.clone(), 1..300_usize).prop_map(|(it, times)| {
+                    let times = times.min(60_000 / it.to_string().len()).max(1);
+                    json!(vec![it; times])
+                }),
+                prop::collection::vec(inner.clone(), 0..4).prop_map(|all| json!(all)),
+                prop::collection::btree_map("[a-z]{1,8}", inner, 0..4).prop_map(|all| json!(all)),
+            ]
+        })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(400))]
+
+        /// A page beside a head, as every list is answered: whatever either
+        /// holds, a turn is told which rows there are and that there are more.
+        #[test]
+        fn a_page_is_told_whole_whatever_it_and_its_head_hold(
+            about in anything(),
+            things in prop::collection::vec(anything(), 0..3),
+            held in prop::collection::vec(anything(), 1..12),
+        ) {
+            // A text that is a thing of the answer's own is bound by its contract.
+            let things: Vec<_> = things.into_iter().map(|it| json!({ "of": it })).collect();
+            let mut answer = json!({ "about": { "of": about }, "things": things });
+            let rows: Vec<_> = held.iter().enumerate()
+                .map(|(nth, of)| json!({ "id": format!("row-{nth}"), "of": of })).collect();
+            let all = rows.len();
+            let (rows, more) = page(rows, all, beside(bytes(&answer), TO_A_TURN));
+            let listed = rows.len();
+            prop_assert_eq!(more, listed < all);
+            answer["page"] = json!({ "more": more, "rows": rows });
+            let told = in_short(&json!({ "case": answer }));
+            let page = &told["case"]["page"];
+            prop_assert_eq!(&page["more"], &json!(more));
+            let named: Vec<_> = page["rows"].as_array().unwrap().iter()
+                .map(|row| row["id"].as_str().unwrap().to_owned()).collect();
+            let rows: Vec<_> = (0..listed).map(|nth| format!("row-{nth}")).collect();
+            prop_assert_eq!(named, rows);
+        }
+    }
+
+    fn told_of(answer: &serde_json::Value) -> serde_json::Value {
+        let told = told(read(&answer.to_string()));
+        serde_json::from_str(&json::write(&told)).unwrap()
     }
 }

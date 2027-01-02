@@ -322,7 +322,7 @@ fn lists(
 /// other may have none: it is read from its start where that is asked.
 fn fit(answer: &mut EntryInspectAnswer, of_source: bool, room: usize) {
     let whole = lists(answer, of_source).map(|it| it.map(|(files, _)| std::mem::take(files)));
-    let mut left = room.saturating_sub(bytes(answer));
+    let mut left = answer::beside(bytes(answer), room);
     for (nth, (list, whole)) in lists(answer, of_source).into_iter().zip(whole).enumerate() {
         if let (Some((files, more)), Some(whole)) = (list, whole) {
             let (mut fitting, mut cut) = answer::page(whole, FILES, left);
@@ -904,6 +904,37 @@ mod tests {
                 assert!(held.len() == FILES || *more && other.0.is_empty() && *other.1);
                 assert!(other.0.len() < FILES && *other.1);
             }
+        }
+        // A head that fills the room by itself is told in short, and the files
+        // go on. Each of these had them gone.
+        let (item, text) = ("x".repeat(100), "x".repeat(40_000));
+        let versions = |it: &mut serde_json::Value| {
+            let one = json!({
+                "digest": Digest::of(b"").to_string(), "origin": "seed", "stored_at": u64::MAX >> 11,
+                "version": format!("1.0.0-{}", "a".repeat(100)),
+            });
+            it["versions"] = json!(vec![one; VERSIONS]);
+        };
+        let list = |it: &mut serde_json::Value| it["changes"] = json!({ "a": vec![&item; 400] });
+        let long_text = |it: &mut serde_json::Value| it["changes"] = json!({ "a": text });
+        let heads: [&dyn Fn(&mut serde_json::Value); 3] = [&versions, &list, &long_text];
+        for (head, room) in heads.into_iter().zip([answer::TO_A_TURN; 3]) {
+            let mut whole = serde_json::to_value(answer(&long)).unwrap();
+            head(&mut whole["entry"]);
+            let mut whole: EntryInspectAnswer = serde_json::from_value(whole).unwrap();
+            fit(&mut whole, true, room);
+            let told = json::read(json::text(&whole).unwrap().as_bytes()).unwrap();
+            let told = json::write(&answer::told(told));
+            assert!(told.len() <= answer::MAX_RESULT_BYTES, "{}", told.len());
+            let told: serde_json::Value = serde_json::from_str(&told).unwrap();
+            let source = &told["entry"]["source"];
+            assert_eq!(source["more"], true);
+            assert!(
+                source["files"][0]["path"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("00")
+            );
         }
         let mut short = answer("a");
         let whole = bytes(&short);

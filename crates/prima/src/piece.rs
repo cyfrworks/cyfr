@@ -21,7 +21,8 @@ pub enum Piece<'b> {
 
 /// The longest piece of `bytes` that begins at `from` and is written in `room`
 /// bytes, and where the next one begins. What is a text as a whole is handed out
-/// as one, and anything else is to be written in base64.
+/// as one, and anything else is to be written in base64. However little room
+/// there is, a piece has a character or three bytes, so that the next moves on.
 pub fn piece(
     bytes: &[u8],
     from: Option<u64>,
@@ -31,7 +32,7 @@ pub fn piece(
         let (text, next) = of_text(text, from, room)?;
         return Ok((Piece::Text(text), next));
     }
-    let (bytes, next) = of_bytes(bytes, from, room / 4 * 3)?;
+    let (bytes, next) = of_bytes(bytes, from, (room / 4 * 3).max(3))?;
     Ok((Piece::Bytes(bytes), next))
 }
 
@@ -39,7 +40,9 @@ pub fn piece(
 /// character.
 pub fn of_text(text: &str, from: Option<u64>, room: usize) -> Result<(&str, Option<u64>), Refusal> {
     let from = begins_at(text.len(), from)?;
-    let held = begins(text.get(from..).ok_or(NO_PIECE)?, room);
+    let rest = text.get(from..).ok_or(NO_PIECE)?;
+    let first = rest.chars().next().map_or(0, char::len_utf8);
+    let held = &rest[..begins(rest, room).len().max(first)];
     Ok((held, next(from + held.len(), text.len())))
 }
 
@@ -111,6 +114,19 @@ mod tests {
         }
         assert_eq!(all(b""), (Vec::new(), 0));
         assert_eq!(piece(&[b'a'; ROOM], None, ROOM).unwrap().1, None);
+    }
+
+    #[test]
+    fn a_piece_moves_on_however_little_room_there_is() {
+        for room in 0..8 {
+            for whole in ["€\u{1}\"a".as_bytes(), b"\xff\xfe\xfd\xfc"] {
+                let (mut read, mut from) = (0, None);
+                while let (held, Some(next)) = piece(whole, from, room).unwrap() {
+                    assert!(next > read, "{room} {held:?}");
+                    (read, from) = (next, Some(next));
+                }
+            }
+        }
     }
 
     #[test]

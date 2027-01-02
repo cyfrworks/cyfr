@@ -835,7 +835,7 @@ impl Crew {
                 ..member
             });
         }
-        let left = room.saturating_sub(answer::bytes(&aqua));
+        let left = answer::beside(answer::bytes(&aqua), room);
         let (listed, more) = answer::page(listed, PAGE, left);
         let next = listed.last().filter(|_| more).map(|last| last.name.clone());
         Ok((aqua, listed, next))

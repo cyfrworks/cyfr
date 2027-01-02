@@ -1454,7 +1454,7 @@ fn a_row_too_long_to_tell_is_named_with_its_size_and_left_out() {
             "members":[{"at":1,"body":"Ana","note":"7"}]}}"#,
     );
     assert!(of(crew(note(&long), note("Ana"))) == told);
-    // A text of its own, and a list that is no row, are told by their beginning.
+    // A text that is the answer itself is told by its beginning.
     let text = object([("returned", object([("content", long.as_str().into())]))]);
     assert!(of(text).as_text().unwrap().ends_with("too long]"));
 }

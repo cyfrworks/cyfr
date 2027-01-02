@@ -244,7 +244,7 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | `link` | The link's text, `cyfr-link-control/v1`, and the name a home's lasting key gives it | `link.json` |
 | `entry` | `EntryRef`, version ordering, path safety, and how long a function's name is | `entry_refs.json` |
 | `file` | What a person's files may be called: as they are stored, as a run reaches them, and as a manifest names them | — |
-| `answer` | How much one answer holds: 31 KiB to a turn, inside the 32 KiB it keeps of a result, and 240 KiB to anybody else, inside one `/sync` frame. A list ends early, with `next`, before it passes that, and has one item at the least | — |
+| `answer` | How much one answer holds: 31 KiB to a turn, inside the 32 KiB it keeps of a result, and 240 KiB to anybody else, inside one `/sync` frame. A list ends early, with `next`, before it passes that, and has one item at the least. What is still longer than a turn keeps is told it in short: whatever is long in a row or a head, a text, a list or an object, is left out and named with its size (`left_out`), and where the next page or piece begins stays | — |
 | `model` | Chat grammar between Aqua and a model reagent | `model_chat.json` |
 | `mask` | Masked forms of a secret and streaming matcher | `locus_backends.json` (masking sections) |
 | `chat` | `ChatBridge`, `Inbound`, and `Outbound` shared by bridges and the gateway ([emissary.md](emissary.md) §4) | — |

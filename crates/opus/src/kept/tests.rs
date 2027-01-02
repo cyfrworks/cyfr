@@ -1228,7 +1228,13 @@ async fn a_result_that_is_being_read_stays_to_its_last_piece() {
 async fn what_a_run_returned_is_read_to_its_end_whatever_describes_it() {
     let home = Home::open().await;
     let person = people().seated[0];
-    let changes = format!(r#"{{"text":"{}"}}"#, "x".repeat(40_000));
+    // A text and a list, each of which is too long by itself.
+    let (text, item) = ("x".repeat(40_000), "x".repeat(100));
+    let list = format!("\"{item}\",").repeat(400);
+    let changes = format!(
+        r#"{{"list":[{}],"text":"{text}","tone":"calm"}}"#,
+        &list[..list.len() - 1]
+    );
     let root = home.among(move |rows| admitted_with(rows, person, None, Some(&changes)));
     let root = root.await;
     let returned = Json::from("y".repeat(50_000).as_str());
@@ -1239,15 +1245,26 @@ async fn what_a_run_returned_is_read_to_its_end_whatever_describes_it() {
         let args = serde_json::json!({ "run": root, "from": from });
         let call = home.admits::<RunGet>(args).await;
         let answer = RunHandlers::get(&home.opus, call).await.unwrap();
-        let fits = prima::answer::bytes(&answer) <= prima::answer::MAX_RESULT_BYTES;
-        let RunGetAnswer::Run {
-            changes,
-            output,
-            next,
-            ..
-        } = answer;
-        assert_eq!((fits, changes.is_none()), (from > 0, from > 0), "{from}");
-        read.push_str(&output.unwrap());
+        // As the Aqua reads it.
+        let told = json::text(&answer).unwrap();
+        let told = json::write(&prima::answer::told(json::read(told.as_bytes()).unwrap()));
+        assert!(
+            told.len() <= prima::answer::MAX_RESULT_BYTES,
+            "{}",
+            told.len()
+        );
+        let told: serde_json::Value = serde_json::from_str(&told).unwrap();
+        let told = &told["run"];
+        let changed = serde_json::json!({
+            "left_out": { "list": 41_201, "text": 40_002 }, "tone": "calm",
+        });
+        assert_eq!(
+            told.get("changes"),
+            (from == 0).then_some(&changed),
+            "{from}"
+        );
+        read.push_str(told["output"].as_str().unwrap());
+        let next = told["next"].as_u64();
         match next {
             Some(next) => from = next,
             None => break,

@@ -447,8 +447,7 @@ async fn offers_of_long_names_are_on_as_many_pages_as_they_need() {
     let home = Home::new().await;
     let (mut made, mut paths) = (Vec::new(), Vec::new());
     for nth in 0..32_u8 {
-        let last = char::from(b'A' + nth % 26);
-        let path = format!("data/{nth}/{}{last}", "\"".repeat(239));
+        let path = format!("data/{}{nth:02}", "\"".repeat(238));
         home.writes(home.sender, &path, &"x".repeat(100)).await;
         paths.push(path);
     }

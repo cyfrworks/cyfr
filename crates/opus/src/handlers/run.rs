@@ -21,9 +21,6 @@ use crate::runs::{Answered, Origin, RUN_ENDED, RUN_EVENTS, RunEnd, RunState, Run
 use crate::watch::{Look, watch};
 use crate::{Opus, runs};
 
-/// The least room the first piece of what a run returned has, however much
-/// describes the run.
-const LEAST_ROOM: usize = answer::TO_A_TURN / 4;
 /// The most runs one answer lists, and how many things of a run are read at
 /// once.
 const AT_ONCE: u64 = 50;
@@ -195,10 +192,10 @@ impl RunHandlers for Opus {
                 next: None,
                 uncertain,
             };
-            let left = answer::TO_A_TURN.saturating_sub(answer::bytes(&answer));
+            let room = answer::beside(answer::bytes(&answer), answer::TO_A_TURN);
             let RunGetAnswer::Run { output, next, .. } = &mut answer;
             if let Some(text) = returned {
-                let (piece, goes_on) = of_text(&text, args.from, left.max(LEAST_ROOM))?;
+                let (piece, goes_on) = of_text(&text, args.from, room)?;
                 (*output, *next) = (Some(piece.to_owned()), goes_on);
             }
             Ok(answer)
