@@ -37,8 +37,8 @@ type threadPolicy struct{ sandbox, approvalPolicy string }
 
 // accessChoices are the access choices the driver lists, each with the
 // policy a thread starts and resumes under in it; a start naming none runs
-// in the first. Full access is the keeper's box as the only boundary (the
-// user's ruling D2): Codex's own sandbox is off, since it would nest a
+// in the first. Full access is the keeper's box as the only boundary:
+// Codex's own sandbox is off, since it would nest a
 // second sandbox inside the box's and its namespaces are not the box's to
 // grant, and it asks for nothing: its commands and patches run as the box
 // lets them, and are shown by name with what each runs or changes

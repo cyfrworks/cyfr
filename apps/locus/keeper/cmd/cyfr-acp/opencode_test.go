@@ -255,8 +255,8 @@ func TestOpenCodeCallsInsideItsExecuteAreAsks(t *testing.T) {
 	// The program's line announcing execute and its stub's call reach the
 	// driver by two ways, the program's output and the tool socket, so
 	// either may come first; nothing CYFR shows or keeps rests on their
-	// order (Aqua.Harness.Program tells a batch's asks before its own
-	// tools, and keeps nothing of these). Both are awaited.
+	// order, since the holder passes over the program's own tools (Hearing,
+	// crates/aqua/src/brain.rs). Both are awaited.
 	var ask map[string]any
 	var before []map[string]any
 	for ask == nil || len(ofType(before, "own")) == 0 {
@@ -327,7 +327,7 @@ func TestOpenCodesBlankStepIsNotSaid(t *testing.T) {
 
 // A sub-agent's frames, each marked as its child session's, are none of the
 // turn's: its words, reasoning and tool emit nothing, and the call that
-// started it starts and ends (#1237, S3 F5).
+// started it starts and ends.
 func TestOpenCodesActivityIsItsCallsAndOwnWords(t *testing.T) {
 	s := startOpenCode(t, "")
 	freshOpenCode(s, map[string]any{})

@@ -686,10 +686,10 @@ const (
 	somethingElse
 )
 
-// says reads what a refusal to go on with `session` says of it: that the program lacks it, by ACP's typed word naming
-// this very one; something else, by that word of another or the program's own
-// typed one (profile.saysElse), after which no listing says it is gone; or
-// nothing.
+// says reads what a refusal to go on with `session` says of it: that the
+// program lacks it, by ACP's typed word naming this very one; something else,
+// by that word of another or the program's own typed one (profile.saysElse),
+// after which no listing says it is gone; or nothing.
 func (p *profile) says(e *rpcError, session string) word {
 	missing, named := e.notFound()
 	switch {
@@ -985,9 +985,9 @@ func (d *driver) chunk(id, text string) error {
 }
 
 // said says the message under way whole. A message whose whole text is
-// blank is said of nothing, so no empty line of the turn's is stored: what
-// streamed of it lands no row, and the holder withdraws it at the native
-// turn's end (Aqua.Harness.Program).
+// blank is said of nothing: the holder puts its answer together of what is
+// said and passes over what streamed (Hearing, crates/aqua/src/brain.rs), so
+// that no empty line comes into it.
 func (d *driver) said() error {
 	if d.message == "" {
 		return nil
@@ -1003,12 +1003,12 @@ func (d *driver) said() error {
 }
 
 // saidBeforeCall says the message under way whole before a call of CYFR's
-// is asked, since what the call does is stored at once: the words said
-// before the call are stored before it. The message's words after the call
-// are a message of their own, said under a new id, of the driver's naming
-// where the program named none, since a message's row settles what
-// streamed under its id (Aqua.Loop.Stream). Words that are only blank are
-// said of nothing: they stay with the message under way.
+// is asked, since the holder takes what was said until then for what came
+// before the call (Hearing, crates/aqua/src/brain.rs). The message's words
+// after the call are a message of their own, said under a new id, of the
+// driver's naming where the program named none, so that none is said twice.
+// Words that are only blank are said of nothing: they stay with the message
+// under way.
 func (d *driver) saidBeforeCall() error {
 	id := d.message
 	if id == "" || strings.TrimSpace(d.text.String()) == "" {

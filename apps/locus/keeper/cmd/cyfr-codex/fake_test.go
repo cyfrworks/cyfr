@@ -948,7 +948,7 @@ func fakeCodex() int {
 }
 
 // questionOf is a question of the kind `kind`, the request Codex sends for
-// it and its parameters, as Codex 0.179.0 sent each (rig p10 to p13).
+// it and its parameters, as Codex 0.179.0 sent each.
 func questionOf(kind, thread, turn string) (string, map[string]any) {
 	where := map[string]any{"threadId": thread, "turnId": turn}
 	with := func(more map[string]any) map[string]any {

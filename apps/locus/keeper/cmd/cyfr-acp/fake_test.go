@@ -81,8 +81,8 @@ import (
 //	          change is past a detail's bound (fakeBigText), and starts a
 //	          sub-agent: OpenCode passes on its child's words, reasoning and
 //	          tool, each marked `_meta["opencode/child-session"]`, as 2.4.1
-//	          does (S3 F5); Antigravity's child runs apart and shows nothing
-//	          but the call that started it (S3, sub-agents)
+//	          does; Antigravity's child runs apart and shows nothing but the
+//	          call that started it
 //	pendingcall  runs a call it leaves pending at the turn's end, then replies
 //	pendingdone  completes that call in this later prompt, then replies
 //	question  runs a tool of its own and asks the person for a permission,
@@ -648,8 +648,8 @@ func fakeACP() int {
 			}
 			reply("reached it")
 		case strings.Contains(words, "pendingcall"), strings.Contains(words, "pendingdone"):
-			// As agy 1.5.16 left its ask_question on the account path (S1
-			// F1): the call runs, is left pending at the turn's end, and is
+			// As agy 1.5.16 left its ask_question, signed in with an account:
+			// the call runs, is left pending at the turn's end, and is
 			// completed in the next prompt.
 			call := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_pending", "name": "ask_question", "kind": "other",
 				"title": "Run ask_question", "status": "in_progress", "rawInput": map[string]any{"questions": []any{"Which database?"}}}
