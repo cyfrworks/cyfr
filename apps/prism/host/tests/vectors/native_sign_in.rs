@@ -157,7 +157,10 @@ fn outcome(acts: &[Act]) -> &'static str {
             "ok"
         }
         [Act::Forget, Act::Show(Step::Failed(Failure::NotTrusted))] => "wrong_identifier",
-        [Act::Forget, Act::Show(Step::Failed(Failure::UnknownPasskey))] => "unknown_passkey",
+        [
+            Act::Forget,
+            Act::Show(Step::Failed(Failure::UnknownPasskey)),
+        ] => "unknown_passkey",
         other => panic!("{other:?}"),
     }
 }

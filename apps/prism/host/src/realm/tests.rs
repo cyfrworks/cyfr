@@ -436,7 +436,6 @@ impl App {
                 Act::Guide => "guide".to_owned(),
                 Act::Licences => "licences".to_owned(),
                 Act::Read(_) => "read".to_owned(),
-                Act::Append(..) => "append".to_owned(),
                 Act::Update(version) => format!("update {version}"),
                 Act::StopUpdate => "stop update".to_owned(),
                 Act::CopyCommand { command, .. } => format!("copy {command}"),

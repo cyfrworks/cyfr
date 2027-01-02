@@ -20,9 +20,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use prima::digest::Digest;
+use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::Request;
-use prima::identity::{self, Identifier};
 use prima::json::{Value, object};
 use prima::link::PlainLink;
 use prima::net::is_this_computer;
@@ -158,9 +158,6 @@ pub enum Act {
     Licences,
     /// Reads the account's log. `Homes::account_read` is told what came.
     Read(Identifier),
-    /// Sends the entry to the account's directory, whatever that answers, and
-    /// then reads its log. `Homes::account_read` is told what came of that.
-    Append(Identifier, Box<identity::Entry>),
     /// Opens a provider's page, and says so by `Homes::replied`. Its return is
     /// `Homes::returned`'s.
     Provider {

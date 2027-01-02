@@ -8,12 +8,12 @@
 use std::time::Duration;
 
 use hyper::{Method, StatusCode};
+use prism_host::prima::identity::Identifier;
 use prism_host::prima::identity::directory::{
     MAX_ENTRIES, MAX_NAME_BYTES, MAX_PAGE_BYTES, MAX_PAGES, Name, Page, is_closed, is_nameless,
     name_path, page_path,
 };
 use prism_host::prima::identity::grammar::Address;
-use prism_host::prima::identity::Identifier;
 use prism_host::prima::json::Value;
 use prism_host::signin::{Called, Directory};
 
