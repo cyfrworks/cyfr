@@ -17,7 +17,7 @@ import { AWAY } from "./standing-view.ts";
 import { type Standings, standingsOf } from "./standings.ts";
 import { why } from "./thread.ts";
 import { lent } from "./unanswered.ts";
-import { UNSET, greeting, welcome } from "./welcome.ts";
+import { FREE, UNSET, greeting, welcome } from "./welcome.ts";
 
 /** What today's thread is, for whoever asks at its title too. */
 export const TODAY = "Today is your thread with your Aqua, a new one each day.";
@@ -132,7 +132,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
   const { people, go } = ground;
   const runs = people.me?.administrator === true;
   // Said by who reads it: whoever runs this CYFR has the key to add, and anybody else may be given one.
-  let needed = runs ? UNSET : "Your Aqua needs an API key or a program to reply. An administrator can share a key with you, or you can connect your own.";
+  let needed = runs ? UNSET : `Your Aqua needs a program or an API key to reply. You can use ${FREE} for free with no account, or an administrator can share a key with you.`;
   // Nothing is said of their Aqua, and nothing asked for it, before that was read.
   const stands = el("p", {});
   const sets = button("Set up your Aqua", () => go({ page: "settings", section: "aqua", sets: true }), { class: "primary", hidden: "" });
@@ -209,7 +209,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
       const name = people.name(found);
       [where.textContent, asks.textContent] = [`${place} ${name} invited you.`.trim(), `Ask ${name} for one`];
       where.hidden = false;
-      needed = `Your Aqua needs an API key or a program to reply. Ask ${name} for a key, or connect your own.`;
+      needed = `Your Aqua needs a program or an API key to reply. Use ${FREE} for free with no account, or ask ${name} for a key.`;
     });
     draws();
   }, () => undefined);

@@ -105,15 +105,16 @@ Run that on your own computer, leave it open, and open the link in your browser 
 
 ### 4. Give Aqua a model
 
-CYFR does not bundle a free model; Aqua calls a model provider or coding program of your choice:
+CYFR does not include a model. Aqua uses a coding program or model provider of your choice, including a free option that needs no account:
 
+- **OpenCode (free, no account):** a coding program whose free models work without signing in, within its maker's limits and terms. CYFR installs it.
+- **A coding program you already have a subscription or account for:** Claude Code, OpenAI Codex, Antigravity or Grok Build. CYFR installs it, and you sign in to it with your own plan. You can also sign in to OpenCode with your own provider account.
 - **OpenAI (`r:local.openai`, paid):** billed per token by OpenAI through your API key for `api.openai.com`.
 - **OpenRouter (`r:local.openrouter`, paid and free-tier models):** one API key for the models of many providers, [free ones](https://openrouter.ai/docs/guides/routing/model-variants/free) among them, within OpenRouter's limits and terms.
-- **A coding program you already have a subscription or account for:** Claude Code, OpenAI Codex, Antigravity, OpenCode or Grok Build. CYFR installs it, and you sign in to it with your own plan.
 
-Aqua is a role that one member of your crew has. A crew member has a name you give, a program or a key, and a model. **Settings → Your Aqua** leads you in two steps until somebody is your Aqua:
+A crew member is an assistant with a name you choose, a program or an API key, and a model. Aqua is the role one of them has. **Settings → Your Aqua** leads you in two steps until somebody is your Aqua:
 
-1. **Connect a program or a key.** One is enough. Press **Set up** beside a program: you sign once to add it, CYFR installs it, and you sign in on its maker's own page. Or press **Add key** beside a service: give the key a name, choose **API key**, paste it, and name the host it may be sent to, `api.openai.com` or `openrouter.ai`. For another service that works like OpenAI's, read on below first.
+1. **Connect a program or a key.** One is enough. Press **Set up** beside a program: you sign once to add it, CYFR installs it, and you sign in on its maker's own page. OpenCode needs no sign-in. Or press **Add key** beside a service: give the key a name, choose **API key**, paste it, and name the host it may be sent to, `api.openai.com` or `openrouter.ai`. For another service that works like OpenAI's, read on below first.
 2. **Add your first crew member:** a name, what you connected, and which of its models. The first one is your Aqua.
 
 CYFR asks you to sign for what you add: in a browser with your passkey, and you come back to the same page; in the app as you unlock your computer.
@@ -131,7 +132,8 @@ To talk to a crew member, press **New thread** and choose **With one of your cre
 | Word | What it is |
 |---|---|
 | **Athanor** | One person's own place in a CYFR: their threads, files, credentials, schedules and Aqua. No one else reads it through CYFR, its administrators included. Anyone who runs the computer it is on, or has [a backup of it](#backup-and-restore), has all of it, so you trust them |
-| **Aqua** | Your assistant. Each person has one, and it works for that person alone |
+| **Aqua** | Your assistant: the role one member of your crew has. Each person has one, and it works for that person alone |
+| **Crew member** | An assistant with a name you choose, a program or an API key, and a model. It can have its own instructions and tools |
 | **Thread** | Where people and their Aquas write. Some are your own, and some you share with other people |
 | **Canvas** | The page each thread has beside its messages: text, tables, charts, controls, drawings and 3D scenes. What lies on it is an item |
 | **Entry** | Something that comes with CYFR, or that you build or get from a registry, in versions. You choose the version you use. The next two are its kinds |
@@ -274,7 +276,7 @@ Open CYFR's address in a browser, or open it in the app. Your threads and the pa
 
 - **Today** is your daily thread with Aqua, one a day. Aqua is told when you wrote, by the clock of the device you write on. For a message from a connected chat or a script it is told the time in UTC, so say there which time zone you mean.
 - **Your threads** are for one piece of work each. **New thread** makes one.
-- **With your crew**: a crew member is another assistant beside Aqua, with instructions, tools and a model of its own. Press **New thread** and choose **With one of your crew** to begin a thread with one, and it is listed here from then on.
+- **With your crew**: a crew member is an assistant with a name you choose, a program or an API key, and a model; Aqua is the role one of them has. Press **New thread** and choose **With one of your crew** to begin a thread with one, and it is listed here from then on. In that thread it follows its own instructions; in **Today** and **Your threads**, the member serving as Aqua follows Aqua's.
 - **Shared threads** are for talking with other people, in a pair or a group. Everyone in one is equal: each can rename it and draw on its canvas, and in a group each can add or remove people. A pair stays the two of you. Someone who is added can read everything in the thread, including what was said before. No Aqua answers there. You can ask yours about a shared thread without anyone else there seeing it. It answers in **Today**, where only you read it. When Aqua would put something there that someone in the thread could not read before, CYFR asks you first.
 - On a canvas, **Remove** above an item takes it off, and **Undo** takes back what you or your Aqua did there since you opened it, the last change first.
 - A dot beside a thread, and before CYFR in the browser tab's title, means that there is something you have not seen.
@@ -540,6 +542,8 @@ What `cyfr up` starts:
 | `caddy` or `tailscale` | HTTPS, for a domain or a tailnet address |
 
 CYFR is published on `127.0.0.1` only. `GET /api/health/ready` says whether it is ready. Its logs are in `docker compose logs cyfrd`, run in CYFR's folder. Start, stop and change CYFR with `cyfr`, not with `docker compose up`: `cyfr` checks first, and holds a lock so that two commands never run at once. `cyfr down` stops it.
+
+If CYFR was running when the computer restarts, it starts again as soon as Docker runs. On Linux, enable the service with `sudo systemctl enable docker`; on macOS and Windows, turn on **Start Docker Desktop when you sign in to your computer** in Docker Desktop's settings.
 
 If a part of CYFR fails at something ten times in a row, it gives up on it and continues with the next. The log then says that it `gave up on a record`, why, and what was not done because of it. In CYFR's folder:
 
