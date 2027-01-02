@@ -53,12 +53,14 @@ function notSent(homes: string[], once: string): string {
   return `You wrote something in ${all(homes.map((name) => quoted(name)))} that isn’t sent yet. It’ll be lost when ${once}.`;
 }
 
+/** What the page of whoever signs out says before they do: how things stand if that is all they do. */
+const STAYS_HERE = ["Your CYFRs stay in this app", "They’re here when you sign in again."] as const;
 /** What the page of whoever leaves with something not sent is called, over the key that says what they are about to do. */
 const UNSENT = "Something you wrote isn’t sent";
 /** Where that is, and when it is gone: the line under that title. */
 const unsentIn = (homes: string[], once: string): string => `It’s in ${all(homes.map((name) => quoted(name)))}. It’ll be lost when ${once}.`;
 /** What is asked of whoever leaves with something not sent, when that is gone, and the yes. */
-const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], sign_out: ["Sign out?", "you sign out", "Sign out"], newer: ["Start the new version of CYFR?", "the new version starts", "Start"] } as const;
+const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], newer: ["Start the new version of CYFR?", "the new version starts", "Start"] } as const;
 
 /** Of the app that goes on without its window: where it is seen then, what that is for, and how it is ended there. */
 const STAYS = {
@@ -296,8 +298,14 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
   }
 
   /** What its person wrote that is not sent holds back once that they leave. */
-  function unsent(mine: Presented, form: FormDialog, { leaving, homes, deadline }: Extract<HostPage, { page: "unsent" }>): void {
+  function unsent(mine: Presented, form: FormDialog, { leaving, homes }: Extract<HostPage, { page: "unsent" }>): void {
     const [title, once, yes] = LEAVING[leaving];
+    // The title says how things stand, and the key what they are about to do: for whoever hears it the window is called by what is asked.
+    void form.ask(UNSENT, unsentIn(homes, once), [], () => sends(mine, { page: "unsent" }), { sends: yes, closes: "Cancel", face: "leaves", names: title, above: [aqua()] });
+  }
+
+  /** Whoever signs out says whether everything of theirs goes from this computer too. */
+  function signsOut(mine: Presented, form: FormDialog, { unsent, others, deadline }: Extract<HostPage, { page: "sign_out" }>): void {
     const left = el("p", {});
     if (deadline !== undefined) {
       mine.passes = () => {
@@ -307,9 +315,13 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
       };
       mine.passes();
     }
-    // Whoever signs out is asked in a page of its own kind. The others are pages of the app's own: the title says how things stand, and the window is called by what is asked.
-    const framed = leaving === "sign_out" ? {} : { face: "leaves", names: title, above: [aqua()] };
-    void form.ask(leaving === "sign_out" ? title : UNSENT, leaving === "sign_out" ? notSent(homes, once) : unsentIn(homes, once), deadline === undefined ? [] : [left], () => sends(mine, { page: "unsent" }), { sends: yes, closes: "Cancel", ...framed });
+    // The title says how things stand if they only sign out, and the keys what is done: for whoever hears it the window is called by what is asked. What isn't sent is named above the keys, and what removes everything under them, after what it means.
+    const removes = `Giving this computer away? Remove everything: this app’s key and its CYFRs${others ? ", those of other accounts too" : ""}. Nothing in the CYFRs changes.`;
+    const act = (act: Extract<Submission, { page: "sign_out" }>["act"]): Submission => ({ page: "sign_out", act });
+    const everything = goes(mine, form, "Sign out and remove everything from this computer", act({ remove: {} }));
+    everything.setAttribute("class", "quiet wide");
+    const lost = unsent.length > 0 ? [el("p", { class: "lead" }, notSent(unsent, "you sign out"))] : [];
+    void form.ask(STAYS_HERE[0], STAYS_HERE[1], [...lost, ...(deadline === undefined ? [] : [left])], () => sends(mine, act({ sign_out: {} })), { sends: "Sign out", closes: "Cancel", face: "leaves", names: "Sign out?", above: [aqua()], below: [el("p", { class: "quiet-line" }, removes), everything] });
   }
 
   /** The app goes on once its window is closed, which goes as they have read this. */
@@ -447,6 +459,7 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
     else if (page.page === "notice") says(form, page);
     else if (page.page === "update") update(mine, form, page);
     else if (page.page === "unsent") unsent(mine, form, page);
+    else if (page.page === "sign_out") signsOut(mine, form, page);
     else if (page.page === "stays") stays(mine, form, page);
     // One there is nothing to show of stands in nobody's way: the host goes on with what waits.
     else say(mine, { t: "closed" });

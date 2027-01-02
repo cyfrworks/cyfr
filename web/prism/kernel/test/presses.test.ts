@@ -67,12 +67,12 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     ["shell.ts", '"Try again"', '"nothing"'],
   ];
   assert.deepEqual(guarded.filter(([, , waits]) => waits !== '"all"'), less);
-  // And there are controls that wait for everything: the bar's own key, a form's, what opens, asks, renames or removes a CYFR in the desktop app or has an account forgotten there, and no fewer.
-  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["signin.ts", '"Remove this account"'], ["signin.ts", '"Remove them"'], ["surface.ts", "label"], ["yours.ts", '"Rename"'], ["yours.ts", '"Remove"']]);
+  // And there are controls that wait for everything: the bar's own key, a form's, what opens, asks, renames or removes a CYFR in the desktop app or has everything removed there, and no fewer.
+  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["signin.ts", '"Remove everything from this computer"'], ["surface.ts", "label"], ["yours.ts", '"Rename"'], ["yours.ts", '"Remove"']]);
 });
 
 test("the way on has the focus on a page that gives nothing away by it, each of which is named here with when it does", () => {
-  const onward = sources.flatMap(([name, text]) => [...text.matchAll(/sends: ("[^"]+"|\w+\([\w.]*\))[^}]*onward: ([^,}]+?)(?:,| \})/g)].map((made) => [name, made[1], made[2]]));
+  const onward = sources.flatMap(([name, text]) => [...text.matchAll(/sends: ("[^"]+")[^}]*onward: ([^,}]+?)(?:,| \})/g)].map((made) => [name, made[1], made[2]]));
   assert.deepEqual(onward, [
     // Opens the account's page in the browser, where a passkey is asked for.
     ["signin.ts", '"Sign in"', "true"],

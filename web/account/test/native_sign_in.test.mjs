@@ -24,7 +24,6 @@ describe("native_sign_in.json", () => {
         attempt: request.attempt,
         device: {kid: kidOf(request.key), alg: "ed25519", kind: "device", pub: request.key},
         expiresAt: request.expires_at,
-        account: request.account,
         known: request.known
       })
       assert.equal(kidOf(request.key), kept.kid, why)
@@ -55,16 +54,15 @@ describe("native_sign_in.json", () => {
       attempt: ["", `${good.attempt}A`, good.attempt.slice(1), 7],
       key: [`${good.key}=`, "", null],
       expires_at: ["1790000600000", -1, 1.5, null],
-      account: ["", "alice", null],
       known: ["", kidOf(good.key).slice(7), null]
     }
     for (const [field, values] of Object.entries(wrong)) {
       for (const value of values) await assert.rejects(readRequest({...good, [field]: value}, at), {name: "Error", reason: "invalid_field"}, `${field}: ${JSON.stringify(value)}`)
-      if (["account", "known"].includes(field)) continue
+      if (field === "known") continue
       const {[field]: _left, ...rest} = good
       await assert.rejects(readRequest(rest, at), {reason: "missing_field", detail: {field}})
     }
-    for (const more of [{return: "https://evil.example"}, {name: "Laptop"}, {code: "8e6ac8dc3d02066a"}, {kid: kidOf(good.key)}]) await assert.rejects(readRequest({...good, ...more}, at), {reason: "unknown_field"})
+    for (const more of [{account: `per_${"1".repeat(64)}`}, {return: "https://evil.example"}, {name: "Laptop"}, {code: "8e6ac8dc3d02066a"}, {kid: kidOf(good.key)}]) await assert.rejects(readRequest({...good, ...more}, at), {reason: "unknown_field"})
     for (const none of [null, [], "text"]) await assert.rejects(readRequest(none, at), {reason: "invalid_field"})
   })
 })

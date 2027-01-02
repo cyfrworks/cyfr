@@ -36,6 +36,7 @@ use self::account::Trial;
 use self::adding::Adding;
 use self::confirming::Confirming;
 use self::held_back::{HeldBack, Silence};
+use self::leaving::Leaves;
 use self::ways::Drawn;
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
@@ -62,7 +63,7 @@ use crate::sync::{self, Call, Owner, Reading, State, Sync};
 use crate::system::card::{Card, CardState, Verdict};
 use crate::system::form::{self, AUTHORIZE, Came, Done, Form, REMOVE, is_unsaid};
 use crate::system::menu::{Entry, Offer};
-use crate::system::page::{Fact, HomesAct, MAX_LISTED, Note, Notice, Page, Submit};
+use crate::system::page::{Fact, HomesAct, Left, MAX_LISTED, Note, Notice, Page, Submit};
 use crate::system::port::{Asks, HomeFace, ToSystem};
 use crate::system::{self, Asked, Busy, Next, Place, Settle, Surface, Waits};
 use crate::transport::{Errand, Line, Net, Post};
@@ -719,6 +720,8 @@ pub struct Homes {
     /// The page a sign-in is on, and what it says.
     sign_in_page: Option<u64>,
     step: Step,
+    /// How its person just left, for the page that is there then.
+    left: Option<Left>,
     trial: Trial,
     /// Whether the last page of the host's own that there was closed, and
     /// nothing was sent from it.
@@ -831,6 +834,7 @@ impl Homes {
             adds: false,
             offering: None,
             step: Step::Start,
+            left: None,
             trial: Trial::default(),
             dismissed: false,
             leaving: None,
@@ -2235,7 +2239,9 @@ impl Homes {
                 }
                 system::Act::SignOut { asked } => {
                     self.close_page(asked.page, FormEnd::Done, now, acts);
-                    acts.extend(self.sign_out(now));
+                    // What was said beside that page is asked in its place.
+                    self.leaving = None;
+                    acts.extend(self.asks_to_sign_out(now));
                 }
                 system::Act::Remove { home, device } => {
                     let args = Raw::of(&object([("device", device.as_str().into())]));
@@ -2363,15 +2369,15 @@ impl Homes {
             }
             Submit::Homes(HomesAct::SignOut) => {
                 // The list is there again where they stay.
-                if self.is_unsent() {
-                    self.show_rows(now, acts);
-                }
+                self.show_rows(now, acts);
                 acts.extend(self.asks_to_sign_out(now));
             }
             Submit::SignIn(act) => self.signs_in(act, now, acts),
             Submit::Update => self.update_begins(number, now, acts),
             Submit::LetGo => self.lets_go(number, now, acts),
-            Submit::Leave { leaving } => self.leaves(leaving, now, acts),
+            Submit::Leave { leaving } => self.leaves(Leaves::Ends(leaving), now, acts),
+            Submit::SignOut { removes: false } => self.leaves(Leaves::SignOut, now, acts),
+            Submit::SignOut { removes: true } => self.removes(number, now, acts),
             // Whoever quits there has not taken it that the app goes on.
             Submit::Quit => {
                 self.close_page(number, FormEnd::Done, now, acts);

@@ -9,13 +9,12 @@
 // becomes so. The surface draws them with what it draws every page of its own
 // with.
 
-import { account } from "../../shared/src/names.ts";
 import { TAGLINE } from "../../shared/src/tagline.ts";
 import { el } from "./dom.ts";
 import type { FormDialog } from "./form.ts";
 import type { Guard } from "./guard.ts";
 import type { Outcome } from "./outcome.ts";
-import type { AccountFace, Failure, FromSurface, Holdup, HostPage, Submission, Taken, Touch } from "./wire/surface.ts";
+import type { Failure, FromSurface, Holdup, HostPage, Submission, Taken, Touch } from "./wire/surface.ts";
 import { aqua, behind, moving, trouble } from "./yours.ts";
 
 /** What the surface draws a page of its own with, for the presentation `Mine` that the page is of. */
@@ -44,7 +43,6 @@ const FAILED: Record<Failure, string> = {
   no_key: "This computer has no keyring for this app to keep your key in, so nobody can sign in here. Use CYFR in your browser.",
   key_locked: "Your computer’s keyring is locked. Unlock it, then try again.",
   lock_unwatched: "This app can’t tell when this computer is locked, so it signs nothing here. Use CYFR in your browser.",
-  other_account: "That was a different account. Try again with this one, or use another.",
   key_unopened: "This app’s key doesn’t open on this computer. You may have moved to a new one. Sign in again, and it gets a new key.",
   unread: "What this app kept on this computer couldn’t be read. Sign in again, then add your CYFRs again.",
   no_browser: "No browser opened. Set a default browser, then try again.",
@@ -79,8 +77,8 @@ const TOUCHES: Record<Touch, (accounts: string) => [title: string, says: string]
 const LINK_KEPT = "Sign in to add the CYFR from your link.";
 /** What a page that signs in is called for whoever hears it: its title greets, or says what happened, and never what the key under it says. */
 const SIGN_IN = "Sign in to CYFR";
-/** What the first page says for a while to whoever signed out, and how long: it goes by itself, and takes no room from what stands there. */
-const SIGNED_OUT = "You’re signed out.";
+/** What the first page says for a while to whoever signed out just now, as the host says once what came of it, and how long: it goes by itself, and takes no room from what stands there. */
+const LEFT = { signed_out: "You’re signed out.", removed: "You’re signed out, and everything was removed from this computer." } as const;
 const PASSES_MS = 6000;
 /** A moment after the page is there, so that it is said to whoever hears the page and not lost in the page's own coming. */
 const SAID_MS = 300;
@@ -126,25 +124,8 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
   const quiet = (...parts: (string | HTMLElement)[]) => el("p", { class: "quiet-line" }, ...parts);
   /** The other way, where the system asks for the passkey itself and its person's passkey is not this computer's to give: offered where that shows, in words that say that they come back. */
   const browser = () => quiet("Is your passkey in your browser? ", key("Sign in there", { browse: {} }, "plain", () => void (isNaming = false)), ", then you come back here.");
-  /** The account this app has, as a page names it over the key that signs in with it. */
-  const chip = (its: AccountFace) => el("div", { class: "chip" },
-    // Its first letter is drawn, and no word of the line.
-    ...(its.name ? [el("span", { class: "tile who", "aria-hidden": "true", "data-letters": its.name.slice(0, 1).toUpperCase() })] : []),
-    el("span", { class: "meta" }, ...(its.name ? [el("strong", {}, `@${its.name}`), " "] : []), el("small", { class: "host" }, account(its.id, undefined))));
-  /** What begins with another account, and what has any of them forgotten here: each as it is needed, under the key that signs in. */
-  const held = ({ account: its, others, passkey }: { account?: AccountFace; others?: true; passkey?: true }) => {
-    const forget = its && `Remove ${account(its.id, its.name)} from this computer?`;
-    return [
-      ...(forget ? [quiet(
-        key("Use another account", { another: {} }, "plain"),
-        el("span", { "aria-hidden": "true" }, " · "),
-        guard.button("Remove this account", () => aside(mine, form, again, forget, "This app removes its CYFRs and the key it signed in with. Nothing in them changes. Your CYFRs list this computer until you remove it there.", [], () => ({ page: "sign_in", act: { forget: {} } }), "Remove", "Keep"), { class: "plain" }))] : []),
-      ...(passkey ? [browser()] : []),
-      ...(others ? [quiet(
-        "This computer also keeps the CYFRs of another account. ",
-        guard.button("Remove them", () => aside(mine, form, again, "Remove the other accounts from this computer?", "This app removes their CYFRs. Nothing in them changes.", [], () => ({ page: "sign_in", act: { forget_others: {} } }), "Remove", "Keep"), { class: "plain" }))] : []),
-    ];
-  };
+  /** What has everything of theirs removed here, for whoever's account lists this computer no more: asked once more before it is done. */
+  const removes = () => quiet(guard.button("Remove everything from this computer", () => aside(mine, form, again, "Remove everything from this computer?", "This app removes its CYFRs and its key. Nothing in the CYFRs changes.", [], () => ({ page: "sign_in", act: { remove: {} } }), "Remove", "Keep"), { class: "plain" }));
   const above = [aqua()];
   if (page.step === "start" || page.step === "failed") isNaming = false;
   switch (page.step) {
@@ -153,15 +134,15 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
       // Whoever has no account gets one in the browser: by a key of its own where the system asks for the passkey itself, and on the page that opens anyway where it does not. That is said to whoever signed out too: the page is the same, and names nobody.
       const newcomer = passkey ? [key("Get your @name", { browse: {} }, "quiet wide", () => void (isNaming = true))] : [quiet(`${OPENS(page.accounts)} ${NEWCOMER}`)];
       const link = offered ? [quiet(LINK_KEPT)] : [];
-      // What its person did not do themselves stays as the page's title, with when it was: the account that it became so of is theirs to sign in to again, or to have forgotten here.
-      const was = taken && [...(passkey ? [] : [quiet(OPENS(page.accounts))]), behind(NOT_YOU, SOMEONE_ELSE[taken.how](page.accounts)), ...link, ...held(page)];
-      // An app that has an account and nobody signed in says for a while that its person is signed out, and is the first page besides.
-      const told = page.account && !taken ? [passing(SIGNED_OUT, PASSES_MS)] : [];
+      // What its person did not do themselves stays as the page's title, with when it was. They sign in again, or have everything of theirs removed here.
+      const was = taken && [...(passkey ? [] : [quiet(OPENS(page.accounts))]), behind(NOT_YOU, SOMEONE_ELSE[taken.how](page.accounts)), ...link, ...(passkey ? [browser()] : []), removes()];
+      // What came of signing out passes over the page, which is the first page besides and names nobody.
+      const told = page.left ? [passing(LEFT[page.left], PASSES_MS)] : [];
       const [title, lead] = taken ? [TAKEN[taken.how], `${when(taken.at)}.`] : ["Welcome to CYFR", TAGLINE];
       return void form.ask(title, lead, [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Sign in", closes: "Close", onward: true, above: [...told, ...above], below: was || [...newcomer, ...link] });
     }
     case "failed":
-      return void form.ask("You aren’t signed in", FAILED[page.why], page.account ? [chip(page.account)] : [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Try again", closes: "Close", onward: true, above, below: held(page) });
+      return void form.ask("You aren’t signed in", FAILED[page.why], [], () => act({ start: {} }), { face: FACE, names: SIGN_IN, sends: "Try again", closes: "Close", onward: true, above, below: page.passkey ? [browser()] : [] });
     // The system's own window lies over this page, and asks for a signature: it has no face, and stands at the top, where it is seen.
     case "passkey":
       return void form.ask(...TOUCHES[page.touch](page.accounts), [moving(), browser()], undefined, { face: FACE, closes: "Cancel", under: true });

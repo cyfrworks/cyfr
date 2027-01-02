@@ -237,14 +237,16 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 [data-face] .answers button { flex: 1; min-height: 44px; }
 [data-face] :is(input, button.approve, button.quiet) { min-height: 44px; }
 [data-face] input { padding-inline: 15px; border-radius: var(--radius-lg); }
-[data-face] button.wide { width: 100%; }
+/* A key across the column says all of what it does, on two lines where one has no room. */
+[data-face] button.wide { width: 100%; white-space: normal; text-wrap: balance; }
 [data-face] form > button.plain, [data-face] form > button.quiet:not(.wide) { align-self: flex-end; }
 .foot, .ways { margin: 0; color: var(--ink-muted); font-size: 0.87rem; }
 .foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; min-height: 1.6em; margin: auto 0 0; padding: 12px 0 0; }
 [data-face] :is(.foot, .ways, .quiet-line) button.plain { font-size: inherit; }
 /* What else a page says or has to press, under its keys: a quiet line, and a word in it that is a key. */
 .quiet-line { margin: 6px 0 0; color: var(--ink-secondary); font-size: 0.87rem; text-align: center; text-wrap: balance; }
-.quiet-line button.plain { padding-inline: 0; }
+/* A key in it is a word of the line, and breaks as the line does. */
+.quiet-line button.plain { padding-inline: 0; white-space: normal; text-align: inherit; }
 [data-under] .quiet-line { font-size: 0.87rem; font-weight: var(--weight-normal); }
 [data-face="signin"] details.more { margin-top: 6px; }
 /* What passes: a line over the page that says something for a while and goes by itself. It takes no room from what stands there, and is there before it says anything, so that it is heard as it does. */

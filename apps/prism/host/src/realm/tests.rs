@@ -1491,13 +1491,16 @@ fn the_programs_menu_leads_to_what_is_the_hosts_own() {
         (&app.did, &app.shown),
         (&vec!["licences".to_owned()], &before)
     );
-    // Signing out takes it and everything else away.
+    // Signing out asks how, and takes it and everything else away.
     presses(&mut app, Entry::SignOut);
+    app.comes();
+    assert_eq!(app.shown["page"]["page"], "sign_out");
+    app.submits(&json!({"page": "sign_out", "act": {"sign_out": {}}}));
     assert!(!app.homes.is_signed_in());
     assert_eq!(
         app.shown["page"],
         json!({"page": "sign_in", "step": "start", "accounts": "account.example",
-            "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
+            "left": "signed_out"})
     );
     // With no home shown there is no page of one.
     presses(&mut app, Entry::Security);
@@ -2700,14 +2703,12 @@ fn the_list_says_who_is_signed_in_and_signs_them_out() {
     assert_eq!(app.did(), ["say \"malformed\""]);
     assert!(app.homes.is_signed_in());
     app.submits(&json!({"page": "homes", "act": {"sign_out": {}}}));
+    app.submits(&json!({"page": "sign_out", "act": {"sign_out": {}}}));
     assert!(!app.homes.is_signed_in());
-    let page = &app.shown["page"];
-    assert_eq!(
-        (&page["page"], &page["step"]),
-        (&json!("sign_in"), &json!("start"))
-    );
-    assert_eq!(page["accounts"], "account.example");
-    assert_eq!(page["account"]["name"], "alice");
+    // The page is the one that somebody new has, and names nobody.
+    let page = json!({"page": "sign_in", "step": "start", "accounts": "account.example",
+        "left": "signed_out"});
+    assert_eq!(app.shown["page"], page);
 }
 
 /// A list that is opened while nobody is signed in names nobody, though the
@@ -2755,7 +2756,6 @@ fn a_sign_in_that_no_browser_opened_for_says_so() {
         (&page["step"], &page["why"]),
         (&json!("failed"), &json!("no_browser"))
     );
-    assert_eq!(page["account"]["name"], "alice");
     assert_eq!(app.homes.sign_in.attempt(), None);
     // Said once more, where nothing waits, it changes nothing.
     let acts = app.homes.not_opened(&opened, now);
@@ -3526,8 +3526,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     app.done(acts);
     assert_eq!(
         app.shown["page"],
-        json!({"page": "sign_in", "step": "start", "accounts": "account.example",
-            "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
+        json!({"page": "sign_in", "step": "start", "accounts": "account.example"})
     );
     app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
     assert_eq!(app.did(), ["keep", "open"]);
@@ -3758,6 +3757,8 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     opens(&mut app, "security");
     let old = app.homes.generation;
     app.responds(Command::SystemCall, json!({"t": "sign_out", "id": 1}));
+    assert_eq!(app.comes(), [""; 0], "they are asked first");
+    app.submits(&json!({"page": "sign_out", "act": {"sign_out": {}}}));
     assert_eq!(
         app.did(),
         [format!("destroy {old}"), "remember false".to_owned()]
@@ -3765,7 +3766,7 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     assert_eq!(
         app.shown["page"],
         json!({"page": "sign_in", "step": "start", "accounts": "account.example",
-            "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
+            "left": "signed_out"})
     );
     assert_eq!(app.homes.keys().key(), None);
     let now = app.now();
@@ -4355,13 +4356,12 @@ fn nobody_signs_in_where_the_lock_cannot_be_watched() {
         let now = app.now();
         let acts = app.homes.begin(Ok(Kept::default()), None, now);
         app.done(acts);
-        let said = json!({"page": "sign_in", "step": "failed", "why": "lock_unwatched",
-            "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}});
-        assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
-        for begins in ["start", "another"] {
-            app.submits(&json!({"page": "sign_in", "act": {(begins): {}}}));
-            assert_eq!(app.shown["page"], said, "{begins}, signed in: {signed_in}");
+        let said = json!({"page": "sign_in", "step": "failed", "why": "lock_unwatched"});
+        for _ in 0..2 {
+            assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
+            app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
         }
+        assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
         // The account's log is read as at every start. No key is made, and no
         // page opened to add one.
         let read = ["read"];

@@ -395,15 +395,21 @@ pub fn hears_the_front(app: &AppHandle) {
     }
 }
 
-/// Another program's window is in front, or was a moment ago. The host is told from
+/// The window that asks has the keyboard no more. The host is told at once, from
 /// whichever thread it is that knows, as what their person pressed after that may be on
 /// its way, and that thread does nothing else for it: it may be the one that hears of the
-/// next. The thread that has the windows finds anew who has the keyboard.
-fn is_gone(app: &AppHandle) {
+/// next.
+fn is_left(app: &AppHandle) {
     // The wall's tries have windows and no host.
     if let Some(shell) = app.try_state::<Shell>() {
         shell.tells(Homes::is_left);
     }
+}
+
+/// Another program's window is in front, or was a moment ago. The thread that has the
+/// windows finds anew who has the keyboard.
+fn is_gone(app: &AppHandle) {
+    is_left(app);
     turns::is_told(app, |turn| {
         if let Keyboard::In(label) = whose::now() {
             focused(turn, (label, last_of(label).load(Ordering::Acquire)), false);
@@ -944,7 +950,13 @@ pub fn make<R: Resource>(
             #[cfg(windows)]
             turns::is_told(&its, move |turn| page_focused(turn, label, has));
             #[cfg(not(windows))]
-            turns::is_told(&its, move |turn| focused(turn, (label, nth), has));
+            {
+                let is_last = last_of(label).load(Ordering::Acquire) == nth;
+                if label == SYSTEM && is_last && !has {
+                    is_left(&its);
+                }
+                turns::is_told(&its, move |turn| focused(turn, (label, nth), has));
+            }
         }
     });
     // Windows is done with the one and the other by the turn after that. It may be in

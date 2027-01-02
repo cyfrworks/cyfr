@@ -266,25 +266,24 @@ pub struct LetsIn {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum SignInPage {
-    /// `accounts` is the host of the account pages, `account` the one this app
-    /// has, where it has one, and `others` whether homes are kept of any other.
-    /// It begins in the browser, or by a `passkey` that the system asks for, and
-    /// then the browser is the other way. `offered` says that a link to a home was
-    /// pressed, which is kept until its person is signed in.
-    /// `taken` is how that account came to list this device no more, until its
-    /// person has signed in again.
+    /// `accounts` is the host of the account pages. It begins in the browser, or
+    /// by a `passkey` that the system asks for, and then the browser is the other
+    /// way. `offered` says that a link to a home was pressed, which is kept until
+    /// its person is signed in. `left` is what they have just done here, which the
+    /// page says for a while. `taken` is how their account came to list this
+    /// device no more, until somebody has signed in again: it stands, since they
+    /// did not do that here, and everything can be removed there.
+    /// Nobody is named: whoever signs in says by their passkey who they are.
     Start {
         accounts: String,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         passkey: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         taken: Option<TakenFace>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        account: Option<AccountFace>,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        others: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         offered: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        left: Option<Left>,
     },
     /// The system asks for the passkey of `accounts`, for this `touch`.
     Passkey {
@@ -309,11 +308,16 @@ pub enum SignInPage {
         why: String,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         passkey: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        account: Option<AccountFace>,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        others: bool,
     },
+}
+
+/// How its person left the app's account, by their own word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Left {
+    SignedOut,
+    /// And nothing is kept here.
+    Removed,
 }
 
 /// A card that is over: what it was called, why, what it was answered and where,
@@ -406,7 +410,6 @@ pub enum UpdatePage {
 #[serde(rename_all = "snake_case")]
 pub enum Leaving {
     Quit,
-    SignOut,
     /// A newer app that lies in this one's place, which they started.
     Newer,
 }
@@ -488,11 +491,20 @@ pub enum Page {
     Notice(Notice),
     Update(UpdatePage),
     /// Something is written in threads of `homes`, by their names, and not
-    /// sent. It is gone once its person is `leaving`, who says so here, or is
-    /// gone at `deadline`, where there is one, without a word.
+    /// sent. It is gone once its person is `leaving`, who says so here.
     Unsent {
         leaving: Leaving,
         homes: Vec<String>,
+    },
+    /// Its person signs out, and says here whether everything of theirs is to be
+    /// removed from this computer too, and what is kept of `others` with it. What
+    /// is written in threads of `unsent` and not sent is gone either way. At
+    /// `deadline`, where there is one, they are signed out without a word, and
+    /// nothing is removed.
+    SignOut {
+        unsent: Vec<String>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        others: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         deadline: Option<Wall>,
     },
@@ -518,6 +530,7 @@ impl Page {
             | Self::Works { .. }
             | Self::Update(_)
             | Self::Unsent { .. }
+            | Self::SignOut { .. }
             | Self::Stays { .. } => false,
         }
     }
@@ -567,17 +580,13 @@ pub enum HomesAct {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignInAct {
-    /// With the account this app has, where it has one.
+    /// By whichever passkey its person uses.
     Start,
-    /// With another than that.
-    Another,
     /// In the browser, and not by a passkey that the system asks for. What the
     /// system asks for goes on there.
     Browse,
-    /// Nothing is kept here of the account this app has, its key included.
-    Forget,
-    /// Nor of any other account.
-    ForgetOthers,
+    /// Nothing is kept here of any account, this computer's key included.
+    Remove,
     Cancel,
 }
 
@@ -594,6 +603,10 @@ pub enum Submit {
     Leave {
         leaving: Leaving,
     },
+    /// They sign out. `removes` is that nothing of theirs stays here.
+    SignOut {
+        removes: bool,
+    },
     /// The app is not to go on without its window: they quit.
     Quit,
 }
@@ -607,6 +620,7 @@ impl std::fmt::Debug for Submit {
             Self::Update => "an update",
             Self::LetGo => "that something is let go of",
             Self::Leave { .. } => "that they leave",
+            Self::SignOut { .. } => "that they sign out",
             Self::Quit => "that they quit",
         })
     }
@@ -683,6 +697,17 @@ impl Submit {
                 of("unsent")?;
                 fields.only("submit", &["page"], &[])?;
                 Ok(Self::Leave { leaving: *leaving })
+            }
+            Page::SignOut { .. } => {
+                of("sign_out")?;
+                fields.only("submit", &["page", "act"], &[])?;
+                let removes = |it: &Value| match case(it)? {
+                    ("sign_out", held) if is_nothing(held) => Some(false),
+                    ("remove", held) if is_nothing(held) => Some(true),
+                    _ => None,
+                };
+                let removes = fields.need("act", removes)?;
+                Ok(Self::SignOut { removes })
             }
             Page::Stays { .. } => {
                 of("stays")?;
@@ -798,17 +823,8 @@ fn homes_act(
 /// An act the step that is shown offers.
 fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
     let (act, held) = case(value)?;
-    let (begins, has_one, has_others) = match step {
-        SignInPage::Start {
-            account, others, ..
-        }
-        | SignInPage::Failed {
-            account, others, ..
-        } => (true, account.is_some(), *others),
-        SignInPage::Passkey { .. } | SignInPage::Waiting { .. } | SignInPage::SigningIn { .. } => {
-            (false, false, false)
-        }
-    };
+    let begins = matches!(step, SignInPage::Start { .. } | SignInPage::Failed { .. });
+    let was_taken = matches!(step, SignInPage::Start { taken: Some(_), .. });
     let has_other_way = matches!(
         step,
         SignInPage::Start { passkey: true, .. }
@@ -817,10 +833,8 @@ fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
     );
     Some(match act {
         "start" if begins && is_nothing(held) => SignInAct::Start,
-        "another" if has_one && is_nothing(held) => SignInAct::Another,
         "browse" if has_other_way && is_nothing(held) => SignInAct::Browse,
-        "forget" if has_one && is_nothing(held) => SignInAct::Forget,
-        "forget_others" if has_others && is_nothing(held) => SignInAct::ForgetOthers,
+        "remove" if was_taken && is_nothing(held) => SignInAct::Remove,
         "cancel" if !begins && is_nothing(held) => SignInAct::Cancel,
         _ => return None,
     })

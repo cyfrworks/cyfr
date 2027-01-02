@@ -466,19 +466,21 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   assert.equal(said, first);
   // For whoever hears it the window is called by what it is for, which its title does not say.
   assert.deepEqual([form().getAttribute("aria-label"), form().getAttribute("aria-labelledby")], ["Sign in to CYFR", null]);
-  // Whoever signed out has the same page, word for word, which names nobody. That they are signed out passes over it: it is said a moment after the page is there, politely, and goes by itself.
+  // Whoever signed out has the same page, word for word, which names nobody. What came of signing out passes over it, as the host says it once: it is said a moment after the page is there, politely, and goes by itself.
   // It comes and goes by the clock, which is this test's own for as long: nothing is waited for meanwhile.
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  shows({ t: "page", page: { page: "sign_in", step: "start", accounts: "cyfr.run", account: alice.account } }, null);
-  assert.equal(form().textContent, first);
-  const [passes] = form().all.filter((made) => made.getAttribute("class") === "passing") as [FakeElement];
-  assert.deepEqual([passes.getAttribute("role"), passes.textContent, form().children.indexOf(passes) < form().children.findIndex((child) => typeof child !== "string" && child.tagName === "h2")], ["status", "", true]);
-  t.mock.timers.tick(300);
-  assert.equal(passes.textContent, "You’re signed out.");
-  t.mock.timers.tick(5999);
-  assert.equal(passes.textContent, "You’re signed out.");
-  t.mock.timers.tick(1);
-  assert.deepEqual([passes.textContent, form().textContent], ["", first]);
+  for (const [left, says] of [["signed_out", "You’re signed out."], ["removed", "You’re signed out, and everything was removed from this computer."]]) {
+    shows({ t: "page", page: { page: "sign_in", step: "start", accounts: "cyfr.run", left } }, null);
+    assert.deepEqual([form().textContent, labels()], [first, ["Sign in"]]);
+    const [passes] = form().all.filter((made) => made.getAttribute("class") === "passing") as [FakeElement];
+    assert.deepEqual([passes.getAttribute("role"), passes.textContent, form().children.indexOf(passes) < form().children.findIndex((child) => typeof child !== "string" && child.tagName === "h2")], ["status", "", true]);
+    t.mock.timers.tick(300);
+    assert.equal(passes.textContent, says);
+    t.mock.timers.tick(5999);
+    assert.equal(passes.textContent, says);
+    t.mock.timers.tick(1);
+    assert.deepEqual([passes.textContent, form().textContent], ["", first]);
+  }
   t.mock.timers.reset();
   // To whoever is new nothing passes.
   shows({ t: "page", page: { page: "sign_in", step: "start", accounts: "cyfr.run" } }, null);
@@ -489,7 +491,7 @@ test("each step of a sign-in says what to do and sends what the host takes of it
     shows({ t: "page", page: { page: "sign_in", step: "start", accounts: "cyfr.run", ...page } }, null);
     return keeps.test(form().textContent);
   };
-  assert.deepEqual([{}, { offered: true }, { account: alice.account }, { account: alice.account, offered: true }].map(links), [false, true, false, true]);
+  assert.deepEqual([{}, { offered: true }].map(links), [false, true]);
   assert.deepEqual([keys, sent], [["Sign in"], of("start").get("start")]);
   // A page of no home has no home's line.
   assert.equal((form().elements[0] as FakeElement).hidden, true);
@@ -578,7 +580,8 @@ test("the way on has the focus where it gives nothing away, a field where there 
   for (const [message, has] of [
     [signIn({ step: "start", accounts: "cyfr.run" }), "Sign in"],
     [signIn({ step: "failed", why: "expired" }), "Try again"],
-    [signIn({ step: "start", accounts: "cyfr.run", account: alice.account }), "Sign in"],
+    [signIn({ step: "start", accounts: "cyfr.run", left: "signed_out" }), "Sign in"],
+    [page({ page: "sign_out", unsent: [] }), "Cancel"],
     // Return does not call the sign-in off.
     [signIn({ step: "waiting", accounts: "cyfr.run" }), "the dialog"],
     [signIn({ step: "passkey", accounts: "cyfr.run", touch: "first" }), "the dialog"],
@@ -601,54 +604,7 @@ test("the way on has the focus where it gives nothing away, a field where there 
   }
 });
 
-test("an account is forgotten here once its person says so again, and the page stands where they keep it", async () => {
-  const { shows, button, form, answered, labels, wait } = surfaced();
-  for (const [label, act, says] of [["Remove this account", "forget", /@alice.*its CYFRs and the key it signed in with/], ["Remove them", "forget_others", /the other accounts.*their CYFRs/]] as const) {
-    // What forgets an account here stands where its person is asked to sign in again: the first page names nobody, and has none of it.
-    const page = { ...vectors.pages.map((it: Json) => it.page).find((it: Json) => it.page === "sign_in" && it.taken), others: true };
-    const token = shows({ t: "page", page }, null);
-    const all = labels();
-    assert.deepEqual(all, ["Sign in", "Use another account", "Remove this account", "Remove them"]);
-    button(label).click();
-    assert.match(form().textContent, says);
-    button("Keep").click();
-    await settle();
-    assert.deepEqual([labels(), answered.length], [all, 0]);
-    wait(GUARD_MS);
-    button(label).click();
-    wait(GUARD_MS);
-    button("Remove").click();
-    await settle();
-    assert.deepEqual(answered.splice(0), [{ t: "submit", submit: { page: "sign_in", act: { [act]: {} } }, token }]);
-  }
-  shows({ t: "page", page: { page: "sign_in", step: "start", accounts: "cyfr.run" } }, null);
-  assert.deepEqual(labels(), ["Sign in"]);
-});
-
-test("a sign-in that failed in an app that has an account says which, and begins with another where its person asks for that", async () => {
-  const { shows, button, form, answered, says, labels } = surfaced();
-  // The first page of such an app names nobody, and has no key but those of whoever is new.
-  shows({ t: "page", page: { page: "sign_in", step: "start", accounts: "cyfr.run", account: alice.account, others: true } }, null);
-  assert.deepEqual([form().textContent.includes("alice"), labels()], [false, ["Sign in"]]);
-  for (const [page, begins] of [[{ step: "failed", why: "other_account" }, "Try again"]] as const) {
-    const taken = takes((it) => it.page === "sign_in" && it.step === page.step && it.account);
-    for (const [label, act] of [[begins, "start"], ["Use another account", "another"]] as const) {
-      const token = shows({ t: "page", page: { page: "sign_in", ...page, account: alice.account } }, null);
-      assert.ok(form().textContent.includes(ALICE), form().textContent);
-      button(label).click();
-      // One is begun at a time.
-      button("Use another account").click();
-      await settle();
-      assert.deepEqual(answered.splice(0).map((it) => it.submit), [taken.get(act)], label);
-      says({ t: "say", token, refusal });
-      await settle();
-      assert.ok(form().textContent.includes(refusal.message), label);
-    }
-  }
-});
-
 test("whoever is asked to sign in again is told what became of their account and when, and what to do where that was somebody else", async () => {
-  const { shows, button, form, answered, labels } = surfaced();
   const pages = vectors.pages.map(({ page }: Json) => page).filter((page: Json) => page.taken);
   assert.deepEqual(pages.map(({ taken }: Json) => taken.how), ["replaced", "removed"]);
   const day = new Date(pages[0].taken.at);
@@ -657,17 +613,35 @@ test("whoever is asked to sign in again is told what became of their account and
   const all = "Wasn’t that you?Then someone else has your account. Tell an administrator of the CYFR you use to remove you there.";
   const one = "Wasn’t that you?Then someone else can open your account. Use your recovery code at cyfr.run and press Replace everything.";
   for (const [nth, [says, warns]] of ([["Your account’s keys were replaced", all], ["This computer was removed from your account", one]] as const).entries()) {
-    const token = shows({ t: "page", page: pages[nth] }, null);
-    // What became of it is the page's title, and when its one line, over the key that signs in: the title does not say what the key says. What to do where that was somebody else stands behind the question that asks so.
-    assert.ok(form().textContent.startsWith(`${says}${at[0]?.toUpperCase()}${at.slice(1)}.Sign inYour browser opens at cyfr.run.${warns}`), form().textContent);
+    const { shows, button, form, answered, labels, wait } = surfaced();
+    shows({ t: "page", page: pages[nth] }, null);
+    // What became of it is the page's title, and when its one line, over the key that signs in: the title does not say what the key says. What to do where that was somebody else stands behind the question that asks so, and what removes everything here is the last of the page.
+    const reads = `${says}${at[0]?.toUpperCase()}${at.slice(1)}.Sign inYour browser opens at cyfr.run.${warns}Remove everything from this computer`;
+    assert.equal(form().textContent, reads);
     assert.deepEqual([form().getAttribute("aria-label"), form().querySelectorAll("summary").map((made) => made.textContent)], ["Sign in to CYFR", ["Wasn’t that you?"]]);
     // It is no notice that passes: nothing of the page goes by itself.
     assert.equal(form().all.filter((made) => made.getAttribute("class") === "passing").length, 0);
-    // What it had is there still, and goes by its person's word alone.
-    assert.deepEqual(labels(), ["Sign in", "Use another account", "Remove this account"]);
-    button("Sign in").click();
+    // What was kept is there still, and goes once its person says so again: the page stands where they keep it.
+    const all = labels();
+    assert.deepEqual(all, ["Sign in", "Remove everything from this computer"]);
+    button(all[1] as string).click();
+    assert.match(form().textContent, /^Remove everything from this computer\?This app removes its CYFRs and its key\. Nothing in the CYFRs changes\./);
+    button("Keep").click();
     await settle();
-    assert.deepEqual(answered.splice(0), [{ t: "submit", submit: { page: "sign_in", act: { start: {} } }, token }]);
+    assert.deepEqual([labels(), answered.length, form().textContent.startsWith(reads)], [all, 0, true]);
+    wait(GUARD_MS);
+    const taken = takes((page) => page.taken?.how === pages[nth].taken.how);
+    if (nth === 0) {
+      button("Sign in").click();
+      await settle();
+      assert.deepEqual(answered.map((it) => it.submit), [taken.get("start")]);
+      continue;
+    }
+    button(all[1] as string).click();
+    wait(GUARD_MS);
+    button("Remove").click();
+    await settle();
+    assert.deepEqual(answered.map((it) => it.submit), [taken.get("remove")]);
   }
 });
 
@@ -1610,22 +1584,52 @@ test("whoever leaves with something not sent is told where it is and when it goe
   assert.deepEqual([labels(), document.activeElement], [["Cancel", "Quit"], button("Cancel")]);
   button("Quit").click();
   assert.deepEqual(answered, [{ t: "submit", submit: { page: "unsent" }, token: quits }]);
-  const signs = shows({ t: "page", page: { page: "unsent", leaving: "sign_out", homes: ["Alice", "Bob", "Carol"] } }, null);
-  assert.match(form().textContent, /Sign out\?You wrote something in “Alice”, “Bob” and “Carol” that isn’t sent yet\. It’ll be lost when you sign out\./);
-  assert.deepEqual(labels(), ["Cancel", "Sign out"]);
-  button("Cancel").click();
-  await settle();
-  assert.deepEqual(answered.at(-1), { t: "closed", token: signs });
   shows({ t: "page", page: { page: "unsent", leaving: "newer", homes: ["Alice"] } }, null);
   assert.equal(form().textContent, "Something you wrote isn’t sentIt’s in “Alice”. It’ll be lost when the new version starts.CancelStart");
   assert.deepEqual([form().getAttribute("data-face"), form().getAttribute("aria-label")], ["leaves", "Start the new version of CYFR?"]);
   assert.deepEqual([labels(), document.activeElement], [["Cancel", "Start"], button("Cancel")]);
 });
 
+test("whoever signs out says whether everything of theirs goes from this computer too, and is told what is not sent", async () => {
+  const all = "Sign out and remove everything from this computer";
+  const pages = vectors.pages.filter(({ page }: Json) => page.page === "sign_out");
+  for (const [page, reads] of [
+    // The title says how things stand if they only sign out, and the keys what is done. What removes everything stands under them, after what it means.
+    [{ unsent: [] }, /^Your CYFRs stay in this appThey’re here when you sign in again\.CancelSign outGiving this computer away\? Remove everything: this app’s key and its CYFRs\. Nothing in the CYFRs changes\.Sign out and remove everything from this computer$/],
+    [{ unsent: [], others: true }, /this app’s key and its CYFRs, those of other accounts too\. Nothing/],
+    // What isn't sent is named above the keys.
+    [{ unsent: ["Alice", "Bob", "Carol"] }, /^Your CYFRs stay in this appThey’re here when you sign in again\.You wrote something in “Alice”, “Bob” and “Carol” that isn’t sent yet\. It’ll be lost when you sign out\.CancelSign outGiving/],
+  ] as [Json, RegExp][]) {
+    for (const [label, act] of [["Sign out", "sign_out"], [all, "remove"]] as const) {
+      const { shows, form, button, answered, labels, document, says } = surfaced();
+      const token = shows({ t: "page", page: { page: "sign_out", ...page } }, null);
+      assert.match(form().textContent, reads);
+      assert.doesNotMatch(form().textContent, /signed out/);
+      assert.deepEqual([labels(), document.activeElement], [["Cancel", "Sign out", all], button("Cancel")]);
+      // It is a page of the app's own, and for whoever hears it the window is called by what is asked.
+      assert.deepEqual([form().getAttribute("data-face"), form().getAttribute("aria-label")], ["leaves", "Sign out?"]);
+      button(label).click();
+      // One is sent at a time.
+      button(all).click();
+      await settle();
+      const { submit } = pages[0].taken.find(({ submit }: Json) => act in submit.act);
+      assert.deepEqual(answered.splice(0), [{ t: "submit", submit, token }]);
+      says({ t: "say", token, refusal: { ...refusal, message: "Nothing was removed." } });
+      await settle();
+      assert.match(form().textContent, /Nothing was removed\./);
+    }
+  }
+  const { shows, button, answered } = surfaced();
+  const token = shows({ t: "page", page: { page: "sign_out", unsent: [] } }, null);
+  button("Cancel").click();
+  await settle();
+  assert.deepEqual(answered, [{ t: "closed", token }]);
+});
+
 test("a sign-out that goes by itself counts the time there is to stay", (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_790_000_000_000 });
   const { shows, form, looks } = surfaced();
-  shows({ t: "page", page: { page: "unsent", leaving: "sign_out", homes: ["Alice"], deadline: Date.now() + 60_000 } }, null);
+  shows({ t: "page", page: { page: "sign_out", unsent: ["Alice"], deadline: Date.now() + 60_000 } }, null);
   const left = () => (looks(), form().textContent.match(/You are .*?\./)?.[0]);
   const said = [left()];
   for (const ms of [500, 58_500, 999, 1, 5_000]) {

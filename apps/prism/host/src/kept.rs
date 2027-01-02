@@ -452,13 +452,12 @@ impl Kept {
         self.account = Some(account);
     }
 
-    /// The app has this account no more: nothing of it is kept.
-    pub fn leave_account(&mut self) {
-        if let Some(account) = self.account.take() {
-            self.begun.clear();
-            self.unopened = false;
-            self.retain(|it| it.account != account.identifier);
-        }
+    /// Nothing is kept of anybody: no account, no home and nothing that was begun.
+    /// How the program goes on by itself is this computer's, and stays.
+    pub fn leave_all(&mut self) {
+        (self.account, self.pending, self.unopened) = (None, None, false);
+        self.begun.clear();
+        self.retain(|_| false);
     }
 
     fn is_anothers(&self, home: &KeptHome) -> bool {
@@ -469,13 +468,6 @@ impl Kept {
     /// Whether anything is kept of an account that is not the app's now.
     pub fn has_others(&self) -> bool {
         self.homes.iter().any(|it| self.is_anothers(it))
-    }
-
-    /// Nothing is kept of any account but the app's own.
-    pub fn leave_others(&mut self) {
-        let own = self.account.as_ref().map(|it| it.identifier);
-        self.begun.clear();
-        self.retain(|it| own == Some(it.account));
     }
 
     /// The home that was shown last is named no longer than it is kept.
