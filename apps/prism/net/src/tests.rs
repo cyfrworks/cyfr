@@ -1971,8 +1971,7 @@ async fn an_accounts_log_is_read_whole_with_its_name() {
         way: house.way(),
         directory: below,
     };
-    let mut log = FakeLog::new(1);
-    log.add(key());
+    let log = FakeLog::new(1);
     let (account, entries) = (log.account(), log.values());
     let page = |from: u64, entries: &[json::Value], next: Json| {
         let entries: Vec<Json> = entries

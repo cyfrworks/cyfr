@@ -101,7 +101,7 @@ impl Homes {
         self.sign_in.clears_keys();
         let mut acts = Vec::new();
         self.does_what_is_owed(now, &mut acts);
-        let (pending, begun) = (self.kept.pending.clone(), self.kept.begun.clone());
+        let (pending, begun) = (self.kept.pending, self.kept.begun.clone());
         acts.extend(self.follow_lock(now));
         // The program is another release than it last ran as. A newer one is
         // said once, below. What could not be read is not written over for it.

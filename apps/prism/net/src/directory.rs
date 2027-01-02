@@ -1,25 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! An account's log at the account service: reading it, sending the entry that
-//! the host has for it, and what the account is called. The log is verified by
-//! the host, entry by entry; here it is only put together from its pages.
+//! An account's log at the account service, and what the account is called. The log
+//! is verified by the host, entry by entry; here it is only put together from its
+//! pages.
 
 use std::time::Duration;
 
 use hyper::{Method, StatusCode};
 use prism_host::prima::identity::directory::{
-    MAX_ENTRIES, MAX_NAME_BYTES, MAX_PAGE_BYTES, MAX_PAGES, Name, Page, append_path, is_closed,
-    is_nameless, name_path, page_path,
+    MAX_ENTRIES, MAX_NAME_BYTES, MAX_PAGE_BYTES, MAX_PAGES, Name, Page, is_closed, is_nameless,
+    name_path, page_path,
 };
 use prism_host::prima::identity::grammar::Address;
-use prism_host::prima::identity::{Entry, Identifier};
-use prism_host::prima::jcs;
+use prism_host::prima::identity::Identifier;
 use prism_host::prima::json::Value;
 use prism_host::signin::{Called, Directory};
 
 use crate::http::{Answer, As, Bounds, Way};
-use crate::{JSON, WORD};
 
 /// How long one page, or a name, may take.
 const WITHIN: Duration = Duration::from_secs(10);
@@ -70,17 +68,6 @@ impl Service {
             }
         }
         Err(Unread::Unreachable)
-    }
-
-    /// Sends `entry` to the directory. Whether it took it is the log's to say:
-    /// it answers one that it has already alike, and its answer may be lost.
-    pub(crate) async fn appends(&self, account: &Identifier, entry: &Entry) {
-        let below = self.below();
-        let path = format!("{below}{}", append_path(&account.to_string()));
-        if let Ok(entry) = jcs::canonical(&entry.to_json()) {
-            let to = (path.as_str(), As::Nobody);
-            let _ = self.way.posts(to, (JSON, entry), Vec::new(), WORD).await;
-        }
     }
 
     /// What of the directory's address is below its host.
