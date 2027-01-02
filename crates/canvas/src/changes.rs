@@ -22,18 +22,18 @@ use crate::open::{NOT_FOUND, is_there};
 use crate::ops::CanvasChanges;
 use crate::ops::canvas::{Batch, BatchGoneItem, Change};
 use crate::ports::OwnThreads;
+use crate::read::TO_A_PERSON;
 use crate::rows::{CHANGED, REPLAYED, load, load_gone_after, revision, sound};
+use crate::scene::bounds::MAX_ASSETS;
 use crate::scene::doc::Doc;
 use crate::scene::view;
 use crate::tables::{LOG_AFTER, LogRow, integer};
 
 /// How many revisions are read at once.
 const PAGE: u64 = 32;
-/// The most bytes one item is, and the most nodes, files and names of what is
-/// gone it has.
-const ITEM: usize = 240 * 1024;
+/// The most nodes and names of what is gone that one item has. Its bytes are
+/// bounded as those of an answer are, and its files as a canvas's.
 const NODES: usize = 500;
-const ASSETS: usize = 64;
 
 const GAP: Refusal = Refusal::new(
     Class::Stale,
@@ -208,7 +208,7 @@ pub(crate) fn change(
         }
         let (view, long) = &told[id.as_str()];
         bytes += long;
-        if bytes > ITEM {
+        if bytes > TO_A_PERSON {
             return Ok(REREAD);
         }
         nodes.push(view.clone());
@@ -216,7 +216,7 @@ pub(crate) fn change(
     }
     let assets = view::assets_of(doc, shown);
     bytes += assets.iter().map(|it| view::bytes(it) + 1).sum::<usize>();
-    if bytes > ITEM || assets.len() > ASSETS {
+    if bytes > TO_A_PERSON || assets.len() > MAX_ASSETS {
         return Ok(REREAD);
     }
     Ok(Change::Batch(Batch {

@@ -881,15 +881,15 @@ mod tests {
                 "retries",
                 "timeouts_ms",
                 "requests",
-                "status",
                 "max_body_bytes",
                 "request_bodies",
                 "answers",
                 "answer_writes",
             ],
-            // A worker service's own side: how it takes a start, and what a
-            // report of its runners holds.
+            // A worker service's own side: how it takes a start, what it holds,
+            // which no home asks it, and what a report of its runners holds.
             &[
+                "status",
                 "starts",
                 "max_report_attempts",
                 "keeper_refusals",

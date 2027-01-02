@@ -37,8 +37,8 @@ Arca encapsulates SQLite and object storage behind domain-safe types:
 | Layer | Layer 1 |
 | Language | Rust |
 | Linked into | `cyfrd` |
-| Allowed dependencies | `prima`, `rusqlite` (bundled SQLite with `hooks`, `backup`, and `blob` features), `rustix`, `serde_json` (outbox payloads), `tokio` (sync primitives only) |
-| Forbidden dependencies | Any other workspace crate, `serde_json` outside outbox payloads, any HTTP server |
+| Allowed dependencies | `prima`, `rusqlite` (bundled SQLite with the `cache`, `functions`, and `hooks` features), `rustix`, `serde`, `serde_json` (outbox payloads, and the columns that hold JSON), `tokio` (sync primitives only) |
+| Forbidden dependencies | Any other workspace crate, any HTTP server |
 | Unsafe code | `#![forbid(unsafe_code)]` |
 | Exclusive dependencies | `rusqlite` may appear in no other crate's manifest, and `object_store` in none (workspace check) |
 

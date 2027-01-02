@@ -81,7 +81,7 @@ pub struct Schedules;  pub struct Feeds;  pub struct ToolServers;  pub struct Pr
 
 Any driver that spawns a background task accepts `&dyn prima::task::Tasks`; nothing in Opus names `cyfrd`'s `Scope`.
 
-Opus owns eight operation families, one file each in `contracts/catalog/` ([contracts.md](contracts.md) §2): `run.yaml` (start, stop, get, list, events), `schedule.yaml`, `webhook.yaml`, `feed.yaml`, `program.yaml`, `toolserver.yaml`, `file.yaml` (list, read, look, write, move, delete, offer, offers, accept, decline, withdraw), and `usage.yaml`. All eight set `cli: true`, which gives the command line their operations on the `external` plane. `file.look` is on the `turn` plane alone, so no command offers it. The `build` family belongs to Compendium; Opus only executes its build orders (§4.12).
+Opus owns eight operation families, one file each in `contracts/catalog/` ([contracts.md](contracts.md) §2): `run.yaml` (start, stop, get, list, events), `schedule.yaml`, `webhook.yaml`, `feed.yaml`, `program.yaml`, `toolserver.yaml`, `file.yaml` (list, read, look, write, move, delete, offer, offers, accept, decline, withdraw), and `usage.yaml`. `file.look` is on the `turn` plane alone. The `build` family belongs to Compendium; Opus only executes its build orders (§4.12).
 
 ### 3.2 Ports
 
@@ -206,7 +206,7 @@ attempt  assigned ─► attached ─► open ─► closed(complete | fail | ex
 
 ### 4.3 Budgets
 
-Five distinct budget concepts map to five separate Prima types with no implicit conversion between them:
+Five limits are told apart, and none stands for another. The capacity ceiling and the depth cap are types of Prima's ([prima.md](prima.md) §3.4):
 
 | Meaning | Set by |
 |---|---|
@@ -214,7 +214,7 @@ Five distinct budget concepts map to five separate Prima types with no implicit 
 | Platform ceiling: the maximum any manifest may request | The release |
 | Capacity ceiling: concurrent work allowed on this machine | The operator |
 | Depth cap: maximum nesting depth for `invoke` | The release |
-| Invocation budget: children, tool calls, 4,096 emits, four fetches, eight redirects, and one sleep | The root run |
+| Invocation budget: children, 4,096 emits, four fetches, eight redirects, and one sleep | The root run |
 
 Holds are accounted against the root run, so child runs spend from their root run's budget.
 
@@ -272,7 +272,7 @@ A scope is either an athanor or a shared thread. Each run tracks `read_scopes` a
 
 - Writing into a shared thread whose seated members cannot all read every scope in `read_scopes` requires explicit consent first via Sanctum's `Line` card naming both. Both the principal's own athanor and another shared thread with different members count as such scopes.
 - The check is re-evaluated at the point of effect: the write commits as the principal under a `SharedTx<'_, 'x>` with the `Cleared<'x>` produced by `sanctum::Flow::clear` in that exact transaction over the live seat set. A lost seat refuses the write. **Someone who joined since the prior answer widens the audience, requiring a fresh prompt; someone who left only narrows it, requiring none** ([sanctum.md](sanctum.md) §4.11).
-- The underlying rule is a single pure function, `prima::flow::wider`, which `Flow::clear` applies to runs and turns alike. A run starts with its person's athanor and with everything that whatever asks for it has read: a child run with its parent's `read_scopes`, and a run that a turn starts with its turn's. It starts with all that its entry was written from as well (`Runnable.sources`).
+- The underlying rule is a single pure function, `prima::flow::wider`, which `Flow::clear` applies to what a turn writes where others read. A run writes nothing there. A run starts with its person's athanor and with everything that whatever asks for it has read: a child run with its parent's `read_scopes`, and a run that a turn starts with its turn's. It starts with all that its entry was written from as well (`Runnable.sources`).
 
 ### 4.8 Schedules, webhooks, and feeds
 

@@ -67,7 +67,7 @@ pub struct Sources;  // editable trees a build order reads
 pub struct Seed;     // seed loading and release follow
 ```
 
-Compendium defines four operation families, one file each in `contracts/catalog/` ([contracts.md](contracts.md) §2): `entry.yaml` (search, inspect, pull, publish, activate, deactivate, remove, fork), `build.yaml` (compile, validate, toolchains), `source.yaml`, and `registry.yaml` (inspect, add, set, offer, defaults, search). All four set `cli: true`.
+Compendium defines four operation families, one file each in `contracts/catalog/` ([contracts.md](contracts.md) §2): `entry.yaml` (search, inspect, pull, publish, activate, deactivate, remove, fork), `build.yaml` (compile, validate, toolchains), `source.yaml`, and `registry.yaml` (inspect, add, set, offer, defaults, search).
 
 ### 3.2 Ports
 
@@ -300,6 +300,6 @@ CI lane: `kernel-fortress.yml`; `seed/` itself runs in `fast-product.yml` with t
 Compendium publishes its contracts and test doubles:
 
 - **Types.** `EntryRef`, `Manifest`, `VersionId`, `Runnable`, `BuildOrder`, and `BuildOutput`, with their serde representations frozen by vectors.
-- **`compendium::testkit::Shelf`.** An in-memory `Entries` preloaded with the five seed versions, answering `runnable` from the real manifests. Opus and Aqua build against it.
+- **`compendium::testkit::Shelf`.** An in-memory `Entries` preloaded with every version in the release's seed folder, answering `runnable` from the real manifests. Opus and Aqua build against it.
 - **`compendium::testkit::FakeBuilds`.** A `BuildRunner` returning a fixed artifact for a known source and every refusal defined in `locus_builds.json`.
 - **`compendium::testkit::facts()`.** A table-driven `sanctum::EntryFacts` backed by `Shelf`.

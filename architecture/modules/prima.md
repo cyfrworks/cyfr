@@ -252,7 +252,7 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | `piece` | The pieces that what is longer than one answer is handed out in | — |
 | `words` | What somebody wrote, as it is shown beside words of the home's; counts, values, and times in words | `names.json` |
 | `limits` | How much may be held at once, and how deep calls may nest (§3.4) | — |
-| `flow` | `wider(read_scopes, shared_thread, seats)`: set arithmetic computing which sources some thread participant cannot open. `sanctum::Flow::clear` applies it in the committing transaction, for runs and turns alike ([sanctum.md](sanctum.md) §4.11) | — |
+| `flow` | `wider(read_scopes, shared_thread, seats)`: set arithmetic computing which sources some thread participant cannot open. `sanctum::Flow::clear` applies it in the committing transaction of what a turn writes ([sanctum.md](sanctum.md) §4.11) | — |
 
 ## 4. Core mechanics and invariants
 

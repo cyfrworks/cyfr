@@ -234,7 +234,7 @@ fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Result<Home
     }));
     let compendium = Arc::new(Compendium::new(sanctum.clone(), Arc::new(BuildClient::new(locus.clone())), outward.clone(), quota.clone()));
     let opus       = Arc::new(Opus::new(sanctum.clone(), compendium.clone(), locus, d.egress.clone(), outward, quota.clone()));
-    let canvas     = Arc::new(Canvas::new(sanctum.clone(), files_port, Arc::new(aqua::ports::Threads)));   // canvas::Files, canvas::OwnThreads
+    let canvas     = Arc::new(Canvas::new(sanctum.clone(), files_port, Arc::new(aqua::ports::Threads), quota.clone()));   // canvas::Files, canvas::OwnThreads
     let aqua        = Arc::new(Aqua::new(sanctum.clone(), compendium.clone(), opus.clone(), canvas.clone(), quota));
     let aqua_memory = Arc::new(AquaMemory::new(sanctum.clone(), opus.clone(), Arc::new(CaptureBridge)));
     let roster      = Roster::new(receiving, &sanctum, &compendium, &opus, &canvas, &aqua, &aqua_memory);
@@ -304,7 +304,7 @@ Structured logs write via `tracing` to standard error as JSON lines, with spans 
 Every change to `cyfrd` must maintain six security invariants:
 
 1. `cyfrd` runs as the home's user with zero capabilities, `no_new_privs`, a read-only root filesystem, and only `home/` and `run/` writable.
-2. Description secrets (the Locus secret, machine S3 credentials) are wrapped in `Secret<T>` as they are parsed. The description file is mode `0400`, or delivered via an inherited pipe descriptor read once to EOF (keeping `#![forbid(unsafe_code)]`; the supervisor closes its write end immediately after writing).
+2. Description secrets (the Locus's and the tunnel's) are wrapped in `Secret<T>` as they are parsed. The description file is mode `0400`, or delivered via an inherited pipe descriptor read once to EOF (keeping `#![forbid(unsafe_code)]`; the supervisor closes its write end immediately after writing).
 3. No environment variable, CLI argument, header, or request alters the description. The restore bar is the sole environment variable read, and it can only refuse startup.
 4. The OS process list shows only a path or file descriptor number and nothing else.
 5. `cyfrd admin` runs locally as the home's user; it is unreachable through the API, and its socket answers that UID alone.

@@ -31,7 +31,7 @@ Aqua sits at the top of L2 as three independent, fast-iterating Rust crates link
 
 | Crate | Owns | May depend on | Must not depend on |
 |---|---|---|---|
-| `crates/aqua-core` | Pure decision core: `Scope`, `OwnThreadKind`, `TurnState`, `TurnEvent`, `Decision`, `step`, total `BrainToolCall` parser, capture value types (`CapturedMessage`, `CapturedTurn`) | **`prima` only** | `arca`, `sanctum`, `compendium`, `opus`, `canvas`, `aqua`, `aqua-memory`, `emissary`, `cyfrd`, `teller`, any I/O, clock, async, or SQLite crate |
+| `crates/aqua-core` | Pure decision core: `Scope`, `TurnState`, `TurnEvent`, `Decision`, `step`, total `BrainToolCall` parser, capture value types (`CapturedMessage`, `CapturedTurn`) | **`prima` only** | `arca`, `sanctum`, `compendium`, `opus`, `canvas`, `aqua`, `aqua-memory`, `emissary`, `cyfrd`, `teller`, any I/O, clock, async, or SQLite crate |
 | `crates/aqua` | Execution shell and thread/crew persistence: `aqua::engine`, `Threads`, `Messages`, `Turns`, `Crew`, `Notes`, `Tiles`, `Aloud`, `aqua::ports::{Threads, Fences, Capture}`, seed loader (`crates/aqua/src/seed.rs`), `crates/aqua/migrations/`, catalog families `thread`, `message`, `crew`, `note`, `tile`, consumers `aqua.fill`, `aqua.wake`, `aqua.work`, `aqua.card`, `aqua.standing`, `aqua.seat`, `aqua.next`, `aqua.purge` | `aqua-core`, `canvas`, `opus`, `compendium`, `sanctum`, `arca`, `prima` | **`aqua-memory`**, `emissary`, `cyfrd`, `teller`, any HTTP or SQLite crate directly |
 | `crates/aqua-memory` | Memory capture, publication, and recall: `Memory` facade, `aqua_memory::CaptureSource` port, `crates/aqua-memory/migrations/`, tables `aqua_memory_*`, catalog family `memory`, consumers `aqua.memory`, `aqua.memory.publish`, and `aqua.memory.purge` | `aqua-core`, `opus`, `sanctum`, `arca`, `prima` | **`aqua`**, **`canvas`**, **`compendium`**, `emissary`, `cyfrd`, `teller`, any HTTP or SQLite crate directly |
 
@@ -104,7 +104,7 @@ Six operation families span the two persistence crates—one file each in `contr
 - **`crates/aqua`** owns five families (`thread`, `message`, `crew`, `note`, `tile`), generating `crates/aqua/src/gen/<family>.rs`.
 - **`crates/aqua-memory`** owns one family (`memory`), generating `crates/aqua-memory/src/gen/memory.rs`.
 
-`cyfrd` installs both crates' handlers into the dispatch roster (`Roster::new`) so Emissary invokes them by name without referencing any Aqua crate, and `crates/aqua` recalls Memory during a turn via `CallTool` through `Gate::admit` on the `turn` plane. All operations set `cli: false` except `message.send`, `thread.list`, and `note.add`. `message.send` is deduplicated in `crates/aqua` by its `idem` key within its thread.
+`cyfrd` installs both crates' handlers into the dispatch roster (`Roster::new`) so Emissary invokes them by name without referencing any Aqua crate, and `crates/aqua` recalls Memory during a turn via `CallTool` through `Gate::admit` on the `turn` plane. `message.send` is deduplicated in `crates/aqua` by its `idem` key within its thread.
 
 **`message.send` carries what its author points at.** `pointing?` is a `prima::canvas::Pointing` ([canvas.md](canvas.md) §4.10), accepted from a person and refused from a channel. It is of the canvas of the thread the message names, also when the message is sent `aside`. It is stored with the message and comes back in `thread.events`.
 
@@ -122,7 +122,7 @@ Aqua's persistence crates participate in four stateless ports (three implemented
 
 | Port | Declared by | Implemented by | What it answers |
 |---|---|---|---|
-| `canvas::OwnThreads` | Canvas | `aqua::ports::Threads` (`crates/aqua`) | What kind of own thread an ID names, and whether it is archived, read through the `arca::AthanorRead` of the caller's own transaction. An archived thread's canvas can be read and takes no write |
+| `canvas::OwnThreads` | Canvas | `aqua::ports::Threads` (`crates/aqua`) | Whether an ID names a thread of this person's own, and whether it is archived, read through the `arca::AthanorRead` of the caller's own transaction. An archived thread's canvas can be read and takes no write |
 | `sanctum::ExecutionFences` | Sanctum | `aqua::ports::Fences` (`crates/aqua`), joined with Opus's by `cyfrd` | From the row that holds a turn's live fence: whether the step still holds, its `read_scopes`, and its `place`—the turn's own thread, and the one shared thread it was asked beside |
 | `aqua_memory::CaptureSource` | `crates/aqua-memory` | `cyfrd::CaptureBridge` forwarding to `aqua::ports::Capture` (`crates/aqua`) | Reads committed Aqua message or turn content (`CapturedMessage` / `CapturedTurn` in `crates/aqua-core`, carrying committed text, kind, and `source_scopes`) synchronously inside the capturing `arca::WriteTx<'x>` using a transaction-branded `CaptureScope<'_, 'x>` (`Athanor(&AthanorGrant<'x>)` or `Shared(&SeatCheck<'x>)`)—never a bare ID—preserving both Arca's crate-private `AquaTables` ownership and zero Cargo dependency between `aqua` and `aqua-memory` |
 | `arca::ConsumerSpec` | Arca | `crates/aqua` and `crates/aqua-memory` | Declares each crate's outbox consumers and cursor tables independently (§3.5) |
@@ -217,11 +217,9 @@ All turn logic, the total `BrainToolCall` parser, and the pure capture value typ
 
 ```rust
 pub enum Scope { Athanor(AthanorId), Shared(SharedThreadId) }
-pub enum OwnThreadKind { Daily, Workspace, Crew }   // no shared variant exists
 
 pub struct TurnState {
     pub phase: Phase,                 // Idle | AwaitBrain | AwaitTool | AwaitCard | Ended
-    pub thread_kind: OwnThreadKind,
     pub beside: Option<SharedThreadId>,
     pub offered: ToolList,
     pub read_scopes: ScopeSet,        // only grows
@@ -238,7 +236,7 @@ pub enum TurnEvent {
     CardRaised { call: CallId, card: CardId, read: ScopeSet },          // the raising call's own answer, and what it was worked out from
     CardSettled { call: CallId, outcome: Settlement },
     WriteHeld { call: CallId, widening: Widening },    // the writing transaction refused: wider audience
-    ScheduleFired(ScheduleNote), SetAside, Stop(StopReason), Timeout(TimerId), Recovered(Vec<StepRecord>),
+    ScheduleFired(ScheduleNote), SetAside, Stop, Timeout, Recovered(Vec<StepRecord>),
 }
 
 pub enum Decision {

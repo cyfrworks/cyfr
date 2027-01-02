@@ -196,7 +196,7 @@ Both take `{thread}`, on the `external` plane, with `caller: person` and `scope:
 
 | Port | Direction | Purpose |
 |---|---|---|
-| `canvas::OwnThreads` | Canvas declares, `aqua::ports::Threads` implements | What kind of own thread this is, and whether it is archived |
+| `canvas::OwnThreads` | Canvas declares, `aqua::ports::Threads` implements | Whether this is a thread of this person's own, and whether it is archived |
 | `arca::Consumer` with its `ConsumerSpec` | Canvas implements | `canvas.purge` and its cursor |
 
 ```rust
@@ -204,7 +204,7 @@ Both take `{thread}`, on the `external` plane, with `caller: person` and `scope:
 pub trait OwnThreads: Send + Sync {
     fn thread(&self, rows: &AthanorRead<'_, '_>, thread: ThreadId) -> Result<Option<OwnThread>, Refusal>;
 }
-pub struct OwnThread { pub kind: OwnThreadKind, pub archived: bool }
+pub struct OwnThread { pub archived: bool }
 ```
 
 **Canvas declares two stateless ports: `canvas::OwnThreads` and `canvas::Files`.** Compendium declares none: it draws no thread. `cyfrd` passes `aqua::ports::Threads` and an adapter over `opus::Files::at` to `Canvas::new`, where a missing port fails compilation. Both ports read through the `AthanorRead` of the caller's own transaction, which Arca opens for a read and a write alike (`Tx::read_athanor`), so a thread archived a moment ago refuses the write that is committing, and Canvas never takes a Cargo dependency on `opus`. An archived own thread's canvas can be read and takes no write. A shared thread needs no `OwnThreads` check: its `SeatCheck` already proves it is open.

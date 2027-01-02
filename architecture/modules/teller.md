@@ -119,7 +119,7 @@ All persistent state lives in the `teller/` directory, mode `0700`, owned by Tel
 
 | File | Holds |
 |---|---|
-| `keyring.json` | `{primary, keys: {label: 32 random bytes}, intake: {kid, since, private key, previous}, home_key}`, mode `0400`. `home_key` is the seed of the key the home is known by, left out until it is first asked for. One spelt with a JSON escape is refused, since a parser would copy it into memory that is not zeroed |
+| `keyring.json` | `{primary, keys: {label: 32 random bytes}, intake: {kid: private key}, since, previous, home_key}`. `since` is when the intake key was made, and `previous` the one before it, mode `0400`. `home_key` is the seed of the key the home is known by, left out until it is first asked for. One spelt with a JSON escape is refused, since a parser would copy it into memory that is not zeroed |
 | `floor` | The home, the highest generation served, and the highest `authority_rev` told of (left out while it is 0), and the key that was vouched for in that generation (left out until one is), written via temporary file, `fsync`, and atomic rename |
 | `policy.json` | Operator's private host allowlist and added certificate roots (read-only to Teller) |
 | `import.json` | Only while the directory waits for a home's files (§4.8): the home, the transfer, and the private half of the import key, mode `0400`. No Teller serves from a directory that holds it |
