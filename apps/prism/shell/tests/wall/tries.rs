@@ -1739,7 +1739,10 @@ fn goes_for_another_alone(app: &AppHandle) {
             "heard once it had time"
         );
         there(app, |_| ());
-        assert!(prism_platform::is_in_front(window), "it is back");
+        let given = Instant::now();
+        let is_back = comes(|| prism_platform::is_in_front(window));
+        assert!(is_back, "in front is {}", hand(&["front"]));
+        eprintln!("it is back, {:?} after the windows had time", given.elapsed());
         said();
     }
 }
