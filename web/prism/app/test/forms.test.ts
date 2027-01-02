@@ -437,6 +437,12 @@ test("what was typed of a source and not saved stands there again as its person 
   (copy.tagged("input")[0] as Page).dispatch("input");
   assert.equal(goesWith(within), "Make your own copy");
   copy.button("Cancel").click();
+  // Folded by their headings they hold what was typed all the same: no other file takes the editor's place, which is said, and both are kept as the page is left.
+  form(first.made, "Edit a.txt").open = false;
+  first.made.button("Edit").click();
+  await rest();
+  assert.deepEqual([form(first.made, "Edit a.txt").tagged("textarea")[0]?.value, first.made.textContent.includes("What you typed in “a.txt” isn’t saved. Save it or cancel it first.")], ["a\nmine", true]);
+  form(first.made, "Edit a.txt").open = fresh.open = false;
   first.view.end?.();
   // The page is left before it was read, which loses nothing either.
   entry(ground, ENTRY).end?.();
