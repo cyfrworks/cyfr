@@ -18,7 +18,7 @@
 //! stays owed until it says that it is done: a process that is to end is a
 //! row, and a folder that is to go is one the service has and no row keeps.
 
-mod brain;
+pub(crate) mod brain;
 mod controller;
 mod definitions;
 mod environment;

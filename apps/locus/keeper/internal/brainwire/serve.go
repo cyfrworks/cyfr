@@ -91,9 +91,6 @@ var (
 	// WhyUnfit: the program does not take the model, effort or access the
 	// work chose for it.
 	WhyUnfit = Why{"unfit"}
-	// WhyTooManyTools: the start's tools are past what the program takes
-	// whole, as its driver measures them.
-	WhyTooManyTools = Why{"too_many_tools"}
 	// WhySignedIn: the program has a sign-in of its own, which it uses before
 	// a provider's key, so nothing ran.
 	WhySignedIn = Why{"signed_in"}
@@ -105,7 +102,7 @@ var (
 
 // Whys are the codes an `ending` may name, in the wire's order.
 var Whys = []Why{WhyUnanswered, WhyUncertain, WhyAsked, WhyServersUnlisted, WhyRefused, WhyOutdated, WhyUnsupported,
-	WhyEnded, WhyUnrunnable, WhyUnreadable, WhyUnfit, WhyTooManyTools, WhySignedIn, WhyBroken}
+	WhyEnded, WhyUnrunnable, WhyUnreadable, WhyUnfit, WhySignedIn, WhyBroken}
 
 func whyCodes() []string {
 	codes := make([]string, len(Whys))

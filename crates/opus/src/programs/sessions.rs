@@ -73,7 +73,7 @@ const SUPERSEDED: Refusal = Refusal::new(
 pub(super) const SESSION_OVER: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("session_ended"),
-    "The session has ended.",
+    "The program ended.",
 );
 
 /// The refusal of whatever would start a program again that is held back for
@@ -223,7 +223,7 @@ pub(super) fn over(over: Option<&Over>) -> Refusal {
     match over {
         Some(over) if *over == Over::ASKED => super::brain::PROGRAM_PERMISSION_DENIED,
         Some(over) => Refusal {
-            message: format!("The session has ended. {}", over.says()).into(),
+            message: over.says_of_program(),
             ..SESSION_OVER
         },
         None => SESSION_OVER,
