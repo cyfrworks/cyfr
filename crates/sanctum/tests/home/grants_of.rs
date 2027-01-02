@@ -2373,7 +2373,7 @@ async fn what_was_given_answers_no_line_and_no_line_gives_it() {
         paths: Vec::new(),
     };
     let line = |number, tool| Line {
-        code: Code::whole(tool),
+        chain: reagents([(REAGENT, Code::whole(tool))]),
         kind: LineKind::Credential {
             need: "openai".to_owned(),
             destination: destination.clone(),

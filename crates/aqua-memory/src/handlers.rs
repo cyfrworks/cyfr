@@ -49,7 +49,8 @@ fn remembered(hit: &MemoryHit) -> Remembered {
 fn told<O: Operation>(call: &Admitted<O>, hits: &[MemoryHit]) -> Vec<Remembered> {
     let room = answer::room(call.execution().is_some());
     let (memories, _) = answer::page(hits.iter().map(remembered).collect(), PAGE, room);
-    for hit in &hits[..memories.len()] {
+    // Of the one past the end they are told that it is there.
+    for hit in hits.iter().take(memories.len() + 1) {
         for scope in hit.source_scopes.iter().chain([&hit.learned_in]) {
             call.drew_on(*scope);
         }

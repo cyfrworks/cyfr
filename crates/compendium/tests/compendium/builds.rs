@@ -173,6 +173,7 @@ async fn a_build_is_ordered_runs_by_itself_and_stores_its_version() {
         toolchain,
         toolchain_digest,
         libraries,
+        others,
     } = read.await.unwrap().provenance
     else {
         panic!("it was built")
@@ -181,7 +182,7 @@ async fn a_build_is_ordered_runs_by_itself_and_stores_its_version() {
         (build, source_revision, toolchain.as_str()),
         (of, 2, "rust")
     );
-    assert!(toolchain_digest.is_some() && libraries.is_empty());
+    assert!(toolchain_digest.is_some() && libraries.is_empty() && others.is_empty());
     assert_eq!(log(&home, of).await, "built 2 files\n");
 
     let heard = home.heard().await;
@@ -412,6 +413,74 @@ async fn a_library_is_built_in_by_what_it_hashes_to() {
         digest: library.artifact(),
     };
     assert_eq!(libraries, [embedded]);
+}
+
+/// A version that was built here with somebody else's library says whose code it has,
+/// and so does a fork of theirs, and what is built with either: whoever is asked about
+/// one is told, and it is not the tool that was made here alone.
+#[tokio::test]
+async fn what_is_made_here_of_the_code_of_others_says_whose_that_is() {
+    let maker = compendium::Maker {
+        registry: "https://registry.example".to_owned(),
+        signer: Some(prima::digest::Digest::of(b"a key")),
+    };
+    for library in ["r:local.lib:1.0.0", "r:local.mine:1.0.0"] {
+        let home = building(Ok(output("built"))).await;
+        let root = crate::seed::release("library", "lib", "1.0.0", "");
+        let theirs = compendium::Shipped::read(&root, &entry("r:local.lib:1.0.0")).unwrap();
+        let from = Provenance::Pulled {
+            registry: maker.registry.clone(),
+            repository: "local/r/lib".to_owned(),
+            digest: prima::digest::Digest::of(b"an image"),
+            signature: Some("a bundle".to_owned()),
+            signer: maker.signer,
+        };
+        let kept = compendium::testkit::keeps(&home.compendium, athanor_of(me()), theirs, from);
+        kept.await.unwrap();
+        let args = EntryForkArgs {
+            entry: entry("r:local.lib:1.0.0"),
+            into: entry("r:local.mine"),
+        };
+        let call = home.admit::<EntryFork>(args).await;
+        EntryHandlers::fork(&*home.compendium, call).await.unwrap();
+        compile(&home, "r:local.made", &[library]).await.unwrap();
+        home.tasks.settle().await;
+
+        for named in ["r:local.made", "r:local.mine", "r:local.lib"] {
+            let of = entry(&format!("{named}:1.0.0"));
+            let read = home.read(athanor_of(me()), move |compendium, rows| {
+                compendium.entries().inspect(rows, &of)
+            });
+            let args = EntryInspectArgs {
+                entry: entry(named),
+                after: None,
+                digest: None,
+                file: None,
+                from: None,
+                functions: None,
+                log: None,
+                release: None,
+                webhook: None,
+            };
+            let call = home.admit::<EntryInspect>(args).await;
+            let told = EntryHandlers::inspect(&*home.compendium, call).await;
+            let EntryInspectAnswer::Entry { versions, .. } = told.unwrap() else {
+                panic!("it is there")
+            };
+            match read.await.unwrap().provenance {
+                Provenance::Built { others, .. } | Provenance::Forked { others, .. } => {
+                    assert_eq!(
+                        Vec::from_iter(others),
+                        std::slice::from_ref(&maker),
+                        "{named} of {library}"
+                    );
+                    assert_eq!(versions[0].others, Some(vec![maker.to_string()]), "{named}");
+                }
+                // Theirs is from a registry, and says so itself.
+                _ => assert_eq!((named, &versions[0].others), ("r:local.lib", &None)),
+            }
+        }
+    }
 }
 
 /// What a run is told of it is counted from the bytes that were stored: no

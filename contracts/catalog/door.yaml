@@ -97,7 +97,8 @@ operations:
       sentence: They are signed out everywhere. What they share and schedule stops, and what others shared with them by name ends for good. They leave every shared thread. One-to-one threads with them close, for you too. What they kept here stays, and nobody can open it.
       labels: { account: Account }
 
-  # A rule of the door for an account: it comes in when it next signs in. One
+  # A rule of the door for an account: it comes in when it next signs in. An
+  # administrator says so on a page of their host's, as they invite somebody. One
   # the home had removed is let in again, and its athanor opens as it was:
   # nothing that ended when it left comes back. A yes is to what was shown: to
   # letting back in whoever was removed then, or to an account nobody had
@@ -108,7 +109,7 @@ operations:
     planes: [external]
     caller: person
     scope: home
-    kernel_only: false
+    kernel_only: true
     replay: safe
     reduces_authority: false
     recorded: true

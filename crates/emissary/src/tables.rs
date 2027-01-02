@@ -2,8 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Emissary's tables, of the home's own rows: how far each bot's queue was
-//! taken, how far each chat was told, what it is still owed of that, and which
-//! messages of it may not have arrived. No other domain reads them.
+//! taken, how far each chat was told, what it is still owed of that, which
+//! messages of it may not have arrived, and which stops met no turn. No other
+//! domain reads them.
 
 use arca::{Head, Lane, Record, Row, Store, StoreError, Value};
 use prima::digest::Digest;
@@ -20,6 +21,7 @@ arca::domain! {
         emissary_bridge_cursors: Home,
         emissary_bridge_owed: Home,
         emissary_bridge_sent: Home,
+        emissary_idle_stops: Home,
     }
 }
 
@@ -69,6 +71,10 @@ arca::statements! { EmissaryTables;
         where "channel = :channel AND said = :said AND seq = :seq";
     ENDS_PAST = delete emissary_bridge_sent where "channel = :channel AND until < :now";
     FORGET_SENT = delete emissary_bridge_sent where "channel = :channel";
+
+    IDLE_STOP = query "SELECT i.until FROM emissary_idle_stops i WHERE i.message = :message";
+    STOPS_NOTHING = insert emissary_idle_stops (message, until);
+    PAST_IDLE_STOPS = delete emissary_idle_stops where "until < :now";
 }
 
 /// Rises when a chat goes on in another thread (`follows`).
@@ -80,6 +86,15 @@ const fn corrupt(statement: &'static str) -> StoreError {
 
 fn number(seq: Seq) -> Result<i64, StoreError> {
     i64::try_from(seq.0).map_err(|_| corrupt("emissary_bridge_cursors"))
+}
+
+/// Until when a stop that the home has no decision of is known.
+struct Until;
+
+impl Record for Until {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        row.integer("until").map(|_| Self)
+    }
 }
 
 /// The platform's own place in a bot's queue.
@@ -349,6 +364,45 @@ pub(crate) async fn takes(store: &Store, bot: EntryId, offset: String) -> Result
         Ok(())
     });
     takes.await
+}
+
+/// Whether the stop that `message` is the key of came before, and was refused or
+/// met no thread.
+pub(crate) async fn stopped_nothing(store: &Store, message: String) -> Result<bool, StoreError> {
+    let ended = store.read(move |tx| {
+        let rows = tx.home::<EmissaryTables>();
+        let known: Option<Until> = rows.one(IDLE_STOP, [("message", Value::Text(&message))])?;
+        Ok(known.is_some())
+    });
+    ended.await
+}
+
+/// Keeps that it did, for `repeats` milliseconds. A home without room keeps
+/// nothing of it: nothing new begins there that it could end.
+pub(crate) async fn stops_nothing(
+    store: &Store,
+    message: String,
+    repeats: u64,
+) -> Result<(), StoreError> {
+    let ends = store.write(Lane::Normal, move |tx| {
+        let (rows, now) = (tx.home::<EmissaryTables>(), tx.now().0);
+        let moment = |at: u64| i64::try_from(at).map_err(|_| corrupt("emissary_idle_stops"));
+        rows.run(PAST_IDLE_STOPS, [("now", Value::Integer(moment(now)?))])?;
+        let of = ("message", Value::Text(&message));
+        let known: Option<Until> = rows.one(IDLE_STOP, [of])?;
+        if known.is_none() {
+            let until = (
+                "until",
+                Value::Integer(moment(now.saturating_add(repeats))?),
+            );
+            rows.run(STOPS_NOTHING, [of, until])?;
+        }
+        Ok(())
+    });
+    match ends.await {
+        Err(StoreError::Depleted) => Ok(()),
+        ends => ends,
+    }
 }
 
 /// Where the chat of `channel` goes on. None before its person wrote
@@ -676,8 +730,11 @@ mod tests {
     use super::*;
 
     fn store() -> Store {
-        let clock = arca::testkit::clock();
-        arca::testkit::opening_with_domains(&clock, &[sanctum::DOMAIN, crate::DOMAIN]).store
+        store_by(&arca::testkit::clock())
+    }
+
+    fn store_by(clock: &arca::testkit::Clock) -> Store {
+        arca::testkit::opening_with_domains(clock, &[sanctum::DOMAIN, crate::DOMAIN]).store
     }
 
     #[test]
@@ -752,7 +809,8 @@ mod tests {
     /// home had taken and not followed yet does, and so does what they write.
     #[tokio::test]
     async fn a_chat_of_an_older_home_goes_back_nowhere() {
-        const OLDER: &str = "ALTER TABLE emissary_bridge_cursors DROP COLUMN said;
+        const OLDER: &str = "DROP TABLE emissary_idle_stops;
+            ALTER TABLE emissary_bridge_cursors DROP COLUMN said;
             DELETE FROM migrations WHERE domain = 'emissary_' AND number >= 3;";
         struct Folder(std::path::PathBuf);
         impl Drop for Folder {
@@ -1015,6 +1073,21 @@ mod tests {
         clock.advance_ms(1);
         assert_eq!(hears("b").await, Heard::NotIts);
         assert_eq!(hears("c").await, LOST);
+    }
+
+    /// It is known for as long as its platform may send it again, and no longer.
+    #[tokio::test]
+    async fn a_stop_that_met_nothing_is_known_until_it_comes_no_more() {
+        let clock = arca::testkit::clock();
+        let store = store_by(&clock);
+        let known = async |message: &str| stopped_nothing(&store, message.to_owned()).await;
+        for _ in 0..2 {
+            stops_nothing(&store, "a".to_owned(), 10).await.unwrap();
+        }
+        assert_eq!((known("a").await, known("b").await), (Ok(true), Ok(false)));
+        clock.advance_ms(11);
+        stops_nothing(&store, "b".to_owned(), 10).await.unwrap();
+        assert_eq!((known("a").await, known("b").await), (Ok(false), Ok(true)));
     }
 
     #[tokio::test]

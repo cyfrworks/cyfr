@@ -40,7 +40,7 @@ use crate::live::Live;
 use crate::ops::system::Verdict;
 use crate::ops::{SystemSettle, SystemSettleAnswer};
 use crate::people::{Signed, signed_by};
-use crate::rows::{CardKind, DisclosureRow, Kept};
+use crate::rows::{CardKind, DisclosureRow, Grantee, Kept};
 use crate::tables::{Rows, RowsMut};
 use crate::vault::VaultEntry;
 use crate::writes::Writes;
@@ -181,13 +181,13 @@ pub struct To {
     pub path: String,
 }
 
-/// The code that asks, or what is known as one: a person's Aqua.
+/// A piece of code that asks, or what is known as one: a person's Aqua.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Code {
     /// Of its manifest: this very version.
     pub manifest: Digest,
     /// The tool it is a version of. What its person always allows is allowed to
-    /// that, and holds for every version of it. None for a version that nobody
+    /// that, and holds for every version of it (`rows::Grantee`). None for a version that nobody
     /// chose yet: it goes by no such answer, and leaves none.
     pub tool: Option<Digest>,
     /// Whether it was made in its person's athanor, where their Aqua makes
@@ -228,6 +228,46 @@ impl ToolVersion {
     }
 }
 
+/// One of those that a call is asked through.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub code: Code,
+    /// The entry at its version whose code it is, as its person reads it. None
+    /// for their Aqua.
+    pub entry: Option<EntryRef>,
+}
+
+/// Who asks: what a person, their Aqua or something that acts for them began, then
+/// each that the one before it started, and at the end the one that makes the call.
+/// What is always allowed is allowed to all of them together (`rows::Grantee`), and a
+/// card names each.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chain(Vec<Link>);
+
+impl Chain {
+    /// `asks`, started by the last of `above`, each of which the one before it started.
+    pub fn of(mut above: Vec<Link>, asks: Link) -> Self {
+        above.push(asks);
+        Self(above)
+    }
+
+    /// What is no entry, and has no versions (`Code::whole`).
+    pub fn whole(one: Digest) -> Self {
+        let code = Code::whole(one);
+        Self::of(Vec::new(), Link { code, entry: None })
+    }
+
+    /// By whose answers for good it goes.
+    pub(crate) fn grantee(&self) -> Option<Grantee> {
+        Grantee::of(self.0.iter().map(|it| it.code.tool))
+    }
+
+    /// From what began to what makes the call.
+    pub fn links(&self) -> &[Link] {
+        &self.0
+    }
+}
+
 /// One guarded call, asked about once: the same number with the same digest
 /// is the same question, and with another it is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,11 +279,8 @@ pub struct Line {
     pub fence: Generation,
     /// Its own number for the call, from 1.
     pub number: u64,
-    /// The code that asks. A turn names its person's Aqua so.
-    pub code: Code,
-    /// The entry at its version whose code asks, as its person reads it.
-    /// None for a turn, which is their Aqua.
-    pub entry: Option<EntryRef>,
+    /// Who asks, with all that it was started by.
+    pub chain: Chain,
     /// Of exactly what is about to be done.
     pub digest: Digest,
     pub kind: LineKind,
@@ -891,7 +928,7 @@ impl Definition {
     }
 
     /// Who asks by what was signed for with it.
-    pub(crate) fn caller(&self) -> Digest {
+    pub(crate) fn caller(&self) -> Grantee {
         let (Self::ToolServer(ToolServer { definition, .. })
         | Self::Program(Program { definition, .. })) = self;
         self.defined().caller(definition)
@@ -941,8 +978,8 @@ impl Defined<'_> {
 
     /// Who asks by such an answer: this at the definition `digest`, and no
     /// other. No manifest's digest is one of these.
-    pub(crate) fn caller(self, digest: &Digest) -> Digest {
-        Digest::of(format!("{}\n{digest}", self.word()).as_bytes())
+    pub(crate) fn caller(self, digest: &Digest) -> Grantee {
+        Grantee::one(Digest::of(format!("{}\n{digest}", self.word()).as_bytes()))
     }
 }
 

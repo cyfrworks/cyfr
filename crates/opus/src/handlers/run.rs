@@ -214,7 +214,7 @@ impl RunHandlers for Opus {
                 most: AT_ONCE + 1,
             };
             let views = rows::views(&rows, &listed)?;
-            // That there is more says that the next one is there too.
+            // Of one past the end it is told that it is there.
             for view in &views {
                 drew_on!(call, view);
             }

@@ -14,7 +14,7 @@ use prima::{Class, Refusal, StandingId};
 use sanctum::{Client, MacScheme, PresentedMac};
 
 use super::bot::Bot;
-use super::{Gateway, lock, may_pass};
+use super::{Gateway, REPEATS_FOR_MS, lock, may_pass};
 use crate::serve::surface;
 use crate::site::only;
 use crate::tables::Word;
@@ -178,11 +178,13 @@ impl Gateway {
         let bot = bot.ok_or(LATER)?;
         // What this bridge does not know is none the better for coming again.
         let pushed = bridge.parse_push(&RawPush { body }).unwrap_or_default();
-        let channels = sanctum.channels();
+        let (channels, now) = (sanctum.channels(), sanctum.store().now().0);
         let mut losses = Vec::new();
         for each in pushed {
             let (message, word) = match each {
-                Pushed::Said(message) => {
+                // It is none that its platform sends again by itself.
+                Pushed::Said(_, at) if now > at.saturating_add(REPEATS_FOR_MS) => continue,
+                Pushed::Said(message, _) => {
                     let taken = bot.takes(message, Some(&posted)).await;
                     taken.map_err(|_| LATER)?;
                     continue;

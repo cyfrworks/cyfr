@@ -12,6 +12,7 @@ use arca::{
 };
 use prima::digest::Digest;
 use prima::entry::compare_versions;
+use prima::json;
 use prima::{Class, EntryRef, Reason, Refusal, Revision, ScopeSet};
 use sanctum::cards::{Code, ToolVersion};
 
@@ -27,7 +28,7 @@ use crate::tables::{
     DROP_CHOSEN_VERSION, ENTRIES, ENTRY, MANIFESTS, SEEDED, SET_ACTIVATION, SET_ASIDE, SET_CHANGES,
     SETS_ASIDE, SHIPPED, TOUCH_ENTRY, VERSION, VERSIONS,
 };
-use crate::version::{Origin, Provenance, Version};
+use crate::version::{Maker, Origin, Provenance, Version};
 
 /// What an entry that is another athanor's and one that never was are said
 /// to be, alike.
@@ -41,6 +42,14 @@ pub(crate) const NOT_ACTIVE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("entry_not_active"),
     "This is switched off. Choose a version of it under Entries first.",
+);
+/// Of a version whose manifest this release reads otherwise than the one that
+/// stored it: a rule has become stricter since.
+pub(crate) const UNUSABLE: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("version_unusable"),
+    "This CYFR can't use this version any more: its manifest isn't allowed now. Choose another \
+     version of it under Entries.",
 );
 pub(crate) const CHANGED: Refusal = Refusal::new(
     Class::Conflict,
@@ -178,10 +187,17 @@ fn chosen(row: &Row<'_>) -> Result<bool, StoreError> {
     Ok(row.integer("chosen")? != 0)
 }
 
-impl Record for Held {
+/// A version as it is stored, or none where its manifest does not read as one
+/// any more.
+struct Stored(Option<Held>);
+
+impl Record for Stored {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        Ok(Self {
-            manifest: Record::read(row)?,
+        let Says(Some(manifest)) = Record::read(row)? else {
+            return Ok(Self(None));
+        };
+        Ok(Self(Some(Held {
+            manifest,
             artifact: row.digest("artifact_digest")?,
             bytes: row.count("artifact_bytes")?,
             wit: row.maybe("wit")?,
@@ -194,35 +210,50 @@ impl Record for Held {
             provenance: provenance(row)?,
             drew_on: row.drew_on()?,
             chosen: chosen(row)?,
-        })
+        })))
     }
 }
 
-impl Record for Manifest {
+/// What a stored version says of itself, by the rules there are now.
+struct Says(Option<Manifest>);
+
+impl Says {
+    /// What `manifest`, as it is stored, says of `version` of `entry`.
+    fn of(entry: &str, version: &str, manifest: &str) -> Result<Self, StoreError> {
+        let read = Manifest::read(&versioned(entry, version)?, manifest.as_bytes());
+        Ok(Self(read.ok()))
+    }
+}
+
+impl Record for Says {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let entry = versioned(row.text("entry")?, row.text("version")?)?;
-        // What was stored was read whole once, and reads so again.
-        Self::read(&entry, row.text("manifest")?.as_bytes()).map_err(|_| CORRUPT)
+        Self::of(
+            row.text("entry")?,
+            row.text("version")?,
+            row.text("manifest")?,
+        )
     }
 }
 
-/// What every version of `entry` says of itself.
+/// What every version of `entry` says of itself, of those that can be used.
 pub(crate) fn manifests(
     rows: &impl ScopedRead,
     entry: &EntryRef,
 ) -> Result<Vec<Manifest>, Refusal> {
     let name = entry.unversioned().to_string();
-    Ok(rows.many(MANIFESTS, [("entry", Value::Text(&name))])?)
+    let all: Vec<Says> = rows.many(MANIFESTS, [("entry", Value::Text(&name))])?;
+    Ok(all.into_iter().filter_map(|it| it.0).collect())
 }
 
 /// The version `entry` names in `rows`: the one named, or the active one.
 pub(crate) fn find(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Option<Held>, Refusal> {
     let name = entry.unversioned().to_string();
     let at = ("entry", Value::Text(&name));
-    Ok(match entry.version() {
+    let stored: Option<Stored> = match entry.version() {
         Some(version) => rows.one(VERSION, [at, ("version", Value::Text(version))])?,
         None => rows.one(ACTIVE_VERSION, [at])?,
-    })
+    };
+    stored.map(|it| it.0.ok_or(UNUSABLE)).transpose()
 }
 
 /// The version `entry` names in `rows`, or the refusal of one that is not
@@ -243,6 +274,8 @@ pub(crate) struct Listed {
     pub(crate) stands: ToolVersion,
     /// Whose it is, as a person reads it.
     pub(crate) maker: String,
+    /// Whoever else's code is in it (`Provenance::others`).
+    pub(crate) others: BTreeSet<Maker>,
     pub(crate) origin: Origin,
     /// As its provenance has it (`Provenance::pulled`).
     pub(crate) pulled: Option<(Digest, bool)>,
@@ -260,6 +293,7 @@ impl Record for Listed {
             manifest,
             stands: tool_version(&entry, manifest, (&from, chosen(row)?)),
             maker: from.maker(),
+            others: from.others(),
             origin: from.origin(),
             pulled: from.pulled(),
             stored_at: row.count("stored_at")?,
@@ -274,6 +308,18 @@ pub(crate) fn versions(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Vec<L
     let mut listed: Vec<Listed> = rows.many(VERSIONS, [("entry", Value::Text(&name))])?;
     listed.sort_by(|a, b| compare_versions(&b.version, &a.version));
     Ok(listed)
+}
+
+/// Whose code the source of `entry` is from where it was forked: of each version it
+/// began with so. That stays stored for as long as the entry is there, and whatever is
+/// built by its name from then on has their code too, however much of it was changed.
+pub(crate) fn forked_from(
+    rows: &impl ScopedRead,
+    entry: &EntryRef,
+) -> Result<BTreeSet<Maker>, Refusal> {
+    let versions = versions(rows, entry)?.into_iter();
+    let forked = versions.filter(|it| it.origin == Origin::Forked);
+    Ok(forked.flat_map(|it| it.others).collect())
 }
 
 /// Every version of `entry`, as Sanctum is told of them.
@@ -291,6 +337,7 @@ pub(crate) struct Found {
     /// Of the version that says what it is. None where it has a source alone.
     pub(crate) origin: Option<Origin>,
     pub(crate) description: String,
+    /// The version in use. None where it can't be used any more.
     pub(crate) active: Option<(String, Follows)>,
     /// As the version that says what it is (`Held`), or as its source.
     pub(crate) drew_on: ScopeSet,
@@ -299,7 +346,7 @@ pub(crate) struct Found {
 impl Record for Found {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         let entry = row.entry("entry")?;
-        let Some(version) = row.maybe("version")? else {
+        if row.maybe("version")?.is_none() {
             return Ok(Self {
                 entry,
                 origin: None,
@@ -307,19 +354,24 @@ impl Record for Found {
                 active: None,
                 drew_on: row.drew_on()?,
             });
-        };
-        let at = versioned(row.text("entry")?, &version)?;
-        let manifest = Manifest::read(&at, row.text("manifest")?.as_bytes());
+        }
+        // As it was written, whether or not it can be used now.
+        let written = row.text("manifest")?;
+        let manifest = json::read(written.as_bytes()).map_err(|_| CORRUPT)?;
+        let description = manifest.get("description").and_then(json::Value::as_text);
         let active = match (row.maybe("active")?, row.maybe("follows")?) {
             (Some(version), Some(follows)) => {
-                Some((version, Follows::of(&follows).ok_or(CORRUPT)?))
+                let follows = Follows::of(&follows).ok_or(CORRUPT)?;
+                // One that can't be used is not in use.
+                let Says(used) = Says::of(row.text("entry")?, &version, written)?;
+                used.map(|_| (version, follows))
             }
             _ => None,
         };
         Ok(Self {
             entry,
             origin: Some(provenance(row)?.origin()),
-            description: manifest.map_err(|_| CORRUPT)?.description,
+            description: description.unwrap_or_default().to_owned(),
             active,
             drew_on: row.drew_on()?,
         })

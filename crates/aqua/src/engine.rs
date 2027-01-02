@@ -1389,7 +1389,7 @@ impl Engine {
                 person: step.person,
             },
             fence: step.fence,
-            code: asking::aqua(turns.rows.scope()),
+            chain: asking::aqua(turns.rows.scope()),
             read_scopes: step.read.clone(),
             digest,
             asked: None,
@@ -1540,15 +1540,25 @@ const NOT_SEATED: Refusal = Refusal::new(
 
 /// What a write of the turn's own came to: one answer, and its members.
 fn done<const N: usize>(call: &CallId, answer: &str, members: [(&str, Value); N]) -> TurnEvent {
+    found(call, ScopeSet::new(), answer, members)
+}
+
+/// The same of an answer that was found in what had been written from `read`.
+fn found<const N: usize>(
+    call: &CallId,
+    read: ScopeSet,
+    answer: &str,
+    members: [(&str, Value); N],
+) -> TurnEvent {
     TurnEvent::ToolResult {
         call: call.clone(),
         result: ToolOutcome::of(object([(answer, object(members))])),
-        read: ScopeSet::new(),
+        read,
     }
 }
 
 /// What a brain is told of the tiles it put.
-fn put_down(call: &CallId, put: Put) -> TurnEvent {
+fn put_down(call: &CallId, (put, read): (Put, ScopeSet)) -> TurnEvent {
     let at = |at: usize| Value::from(at as u64);
     match put {
         Put::Done(tiles) => {
@@ -1559,14 +1569,16 @@ fn put_down(call: &CallId, put: Put) -> TurnEvent {
                     ("revision", it.revision.into()),
                 ])
             });
-            done(call, "put", [("tiles", Value::List(tiles.collect()))])
+            let tiles = Value::List(tiles.collect());
+            found(call, read, "put", [("tiles", tiles)])
         }
         Put::Stale {
             at: entry,
             tile,
             revision,
-        } => done(
+        } => found(
             call,
+            read,
             "stale",
             [
                 ("at", at(entry)),
@@ -1574,8 +1586,9 @@ fn put_down(call: &CallId, put: Put) -> TurnEvent {
                 ("revision", revision.into()),
             ],
         ),
-        Put::Refused { at: entry, why } => done(
+        Put::Refused { at: entry, why } => found(
             call,
+            read,
             "refused",
             [("at", at(entry)), ("why", (&*why.message).into())],
         ),

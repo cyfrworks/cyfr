@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use prima::digest::Digest;
 use prima::json::{self, Members, Value, object};
+use prima::mask::names_a_secret;
 use prima::words::{is_line, is_unseen};
 use prima::{Class, Reason, Refusal};
 use sanctum::cards::{MAX_VALUE_CHARS, spelled};
@@ -124,81 +125,6 @@ pub(crate) fn shortened(patterns: &[String]) -> String {
         line.push_str(pattern);
     }
     line
-}
-
-/// Whether a part of an address of this `name` holds what whoever sees the
-/// address must not: the name is made of the words such names are made of.
-/// Four that hold one elsewhere hold none here: `state` and `fragment` are
-/// of signing in, `fields` are the columns asked for, and `stripe` is whose
-/// server it is.
-fn names_a_secret(name: &str) -> bool {
-    const WHOLE: [&str; 4] = ["browserurl", "code", "invitationurl", "key"];
-    const AS_WRITTEN: [&str; 2] = ["_session", "_t"];
-    const WORDS: [&str; 19] = [
-        "apikey",
-        "auth",
-        "authorization",
-        "bearer",
-        "cookie",
-        "credential",
-        "credentials",
-        "jwt",
-        "keyring",
-        "keystore",
-        "passphrase",
-        "passwd",
-        "password",
-        "proof",
-        "pwd",
-        "secret",
-        "signature",
-        "ticket",
-        "token",
-    ];
-    // Words run together, of a name with its separators dropped.
-    const WITHIN: [&str; 23] = [
-        "accesstoken",
-        "apikey",
-        "basicauth",
-        "clientsecret",
-        "codeverifier",
-        "confirmationid",
-        "cosignkey",
-        "derivedkey",
-        "devicecode",
-        "encryptionkey",
-        "hmackey",
-        "keymaterial",
-        "masterkey",
-        "privatekey",
-        "recoverycode",
-        "refreshtoken",
-        "registrytoken",
-        "secretkey",
-        "sessionid",
-        "sessiontoken",
-        "signingkey",
-        "terminalargs",
-        "terminalinput",
-    ];
-    // `accessAuth` is two words as `access_auth` is.
-    let mut spaced = String::with_capacity(name.len());
-    let mut lower = false;
-    for c in name.chars() {
-        if c.is_ascii_uppercase() && lower {
-            spaced.push(' ');
-        }
-        lower = c.is_ascii_lowercase() || c.is_ascii_digit();
-        spaced.push(c.to_ascii_lowercase());
-    }
-    let whole = name.to_ascii_lowercase();
-    let joined: String = whole.chars().filter(|c| !matches!(c, '-' | '_')).collect();
-    AS_WRITTEN.contains(&whole.as_str())
-        || WHOLE.contains(&joined.as_str())
-        || WITHIN.iter().any(|words| joined.contains(words))
-        || spaced
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| WORDS.contains(&word))
 }
 
 /// `text` with what a query escapes written out, byte by byte: what is no

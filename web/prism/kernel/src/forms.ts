@@ -193,7 +193,13 @@ const LOCAL = "This link only works on this computer. Run “cyfr access” to g
 /** Whom an invitation's link lets in, said with the link. */
 const ONE = "It works once, for the first person who signs in with it. Send it privately.";
 /** Who does not come in by one, said where it is made. */
-const NOT_BACK = "To allow someone again who was removed, use People instead.";
+const NOT_BACK = "To allow someone again who was removed or blocked, use “Allow someone again” instead.";
+/** Such a thread is kept by itself, whatever became of what either of the two kept. */
+const PAIRS = "Either of the two can start a one-to-one thread again once both are here, with what was said in it if that is still kept.";
+/** What comes of allowing somebody again, by what the home has of them: all that they kept, nothing of it since it was erased, or nothing since they never came in. */
+const COMES_BACK = `They get back their threads, files, memory and credentials, and what is shared with everyone here. What others shared with them by name doesn’t come back, nor does what they shared, and their schedules stay paused until they turn them on. Shared threads and being an administrator don’t come back by themselves. ${PAIRS}`;
+const BEGINS_ANEW = `What they had here was erased, and they start again. What others shared with them by name doesn’t come back. ${PAIRS}`;
+const COMES_IN = "They can sign in to this CYFR, and have threads, files, memory and credentials of their own here.";
 /** Whether `host` leads whoever opens it to their own computer: `localhost` and every name under it, that of a private link too, and the loopback addresses. */
 export const isOwn = (host: string): boolean => host === "localhost" || host.endsWith(".localhost") || /^127(\.\d+){3}$/.test(host) || host === "[::1]";
 /** A time, as its reader's clock has it. */
@@ -897,6 +903,37 @@ export class Forms extends FormDialog {
     if (!people) this.status.textContent = "The people here couldn’t be read. Open this page again.";
     const { state } = await asked;
     if (state === "done" && came) this.done({ op: "door.expect", args: { account: whom.value, open: true }, idem: "" }, came, undefined, known.find(([account]) => account === whom.value)?.[1]);
+  }
+
+  /**
+   * Asks an administrator whom to allow again, of those who were removed or blocked here, and says of whoever is chosen
+   * what comes of it. The home is told how they stood as that was said, and allows nobody who stands otherwise by then.
+   */
+  async allowsAgain(): Promise<void> {
+    const title = "Allow someone again";
+    const lists = [["people", "people"], ["rules", "rules"]].map(([name = "", show]) => readList(this.home, "door.list", name, "account", name, { show }));
+    const [people, rules] = await Promise.all(lists);
+    const out = new Map<string, { name: unknown; seen: number; comes: string }>();
+    for (const { account, name, admitted, state, revision } of people ?? []) {
+      // What somebody kept is being erased: they can be allowed again once that is done.
+      if (admitted !== false || state === "purging") continue;
+      out.set(String(account), { name, seen: Number(revision), comes: state === "erased" ? BEGINS_ANEW : COMES_BACK });
+    }
+    for (const { account, name, person, rule } of rules ?? []) if (rule === "deny" && person === undefined) out.set(String(account), { name, seen: 0, comes: COMES_IN });
+    const isRead = people !== undefined && rules !== undefined;
+    if (isRead && out.size === 0) return void this.ask(title, "Nobody here is removed or blocked.", []);
+    const known = apart([...out].map(([account, { name }]) => [account, accountSaid(account, typeof name === "string" ? name : undefined)]));
+    const [whom, comes] = [among(known), el("p")];
+    whom.addEventListener("change", () => (comes.textContent = out.get(whom.value)?.comes ?? ""));
+    const send = async (live: () => boolean): Promise<Outcome> => {
+      const came = await this.does("door.allow", { account: whom.value, seen: out.get(whom.value)?.seen }, live);
+      const isChanged = "ok" in came && isObject(came.ok) && "changed" in came.ok;
+      return isChanged ? { refusal: refused("stale", "member_changed", "Something about them changed since you opened this page. Nothing was done. Open it again.") } : came;
+    };
+    const asked = this.ask(title, "", [field("Who", whom), comes], send, { sends: "Allow again" });
+    if (!isRead) this.status.textContent = "Who was removed or blocked couldn’t be read. Open this page again.";
+    const { state } = await asked;
+    if (state === "done") void this.ask(`${known.find(([account]) => account === whom.value)?.[1]} is allowed again`, "They can sign in here again.", []);
   }
 
   /** Asks who an invitation is for, and says its link once. */
