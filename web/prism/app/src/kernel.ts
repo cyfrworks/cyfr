@@ -248,7 +248,7 @@ export class Kernel {
     } finally {
       setTimeout(() => {
         if (had !== document.body && focused() === document.body) focuses(had as HTMLElement, { preventScroll: true });
-      });
+      }, 0);
     }
   }
 
