@@ -37,7 +37,7 @@ base=$(git rev-parse --verify --quiet --end-of-options "$1^{commit}") || {
   exit 64
 }
 tree=$(git rev-parse --verify --quiet --end-of-options "${2-HEAD}^{tree}") || {
-  echo "seed-guard: $2 is not a tree" >&2
+  echo "seed-guard: ${2-HEAD} is not a tree" >&2
   usage
   exit 64
 }

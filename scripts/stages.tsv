@@ -33,7 +33,8 @@
 # The runner is built apart from the other crates (scripts/runner.sh), into
 # _build/runner, so its rows are its own and no crate's name them.
 #
-# The native client's rows compile its host alone: its shell links a WebView
+# The native client's rows compile its host, what it asks the network and the
+# systems' own parts (apps/prism's default members): its shell links a WebView
 # library that a machine these run on need not have, and the job prism-native
 # of suites.yml compiles both.
 save	format	-	120	crates	cargo fmt --all -- --check
@@ -73,7 +74,8 @@ handoff	image-suites	-	180	tests/imagesuite*,tests/locus-runtime-image/*,tests/b
 handoff	compose-checks	go	180	tests/compose-proof/*	bash tests/compose-proof/cleanup-test.sh && bash tests/compose-proof/predicates-test.sh && (cd tests/compose-proof/tailscale-standin && go vet ./... && go test -count=1 ./...)
 handoff	link-checks	go	180	tests/link-proof/*	(cd tests/link-proof && go vet ./... && CGO_ENABLED=0 go build -mod=readonly -o /dev/null .) && bash -n tests/link-proof/run.sh && node --check tests/link-proof/person.mjs
 
-# The host's own, on main's head: what no workflow runs, since each needs this
+# The host's own, on main's head: what no workflow runs but the update proof,
+# which is a suite as well, since each of the others needs this
 # host's Docker, its images and its cyfr.run checkout (CYFR_RUN_DIR). The handle
 # proof builds the home with Cargo, which the stage finds for it. The update
 # proof updates an install of the newest published release, or of the
