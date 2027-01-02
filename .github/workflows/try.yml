@@ -1,57 +1,33 @@
-name: The menu that hears the mouse, tried
+name: What is heard and not seen, tried
 on: { push: { branches: ["try/na-proof-win*"] } }
-permissions: { contents: read }
+permissions: { contents: read, actions: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
+env: { RUN: "53298083887" }
 jobs:
-  documents:
-    runs-on: ubuntu-latest
+  proof:
+    strategy: { fail-fast: false, matrix: { include: [{ architecture: arm64, on: windows-11-arm, homes: arm64 }, { architecture: x64, on: windows-2025, homes: amd64 }] } }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with: { node-version: 26 }
-      - run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund && npm run build --prefix web/prism
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
-  wall:
-    needs: documents
-    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], part: [bare1, bare2, bare3, one], exclude: [] } }
-    runs-on: ${{ matrix.on }}
-    timeout-minutes: 45
-    steps:
-      - if: matrix.on == 'windows-11-arm'
-        shell: pwsh
-        run: |
-          $wsl = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
-          New-Item -Path $wsl -Force | Out-Null
-          Set-ItemProperty -Path $wsl -Name Debugger -Value 'none.exe'
-          Stop-Process -Name WWAHost, StartMenuExperienceHost, wsl, OneDrive -Force -ErrorAction SilentlyContinue
-      - if: runner.os == 'Windows'
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { node-version: 26, package-manager-cache: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: native-documents, path: web/prism }
-      - if: runner.os == 'Linux'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with: { node-version: 26 }
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q; sudo apt-get install -y -q $(grep -v '^#' apps/prism/webview-packages.txt)
-          sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
-          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+        with: { name: "cyfr-windows-${{ matrix.architecture }}-test", path: package, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: "beside-windows-${{ matrix.architecture }}-test", path: beside, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: "homes-${{ matrix.homes }}", path: homes, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
       - run: |
+          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+          tests/prism-app-proof/machine/emulator.sh
+          dotnet build raw --configuration Release --output rawout --nologo | grep -E 'error|Elapsed' | sed 's/^/== b: /'
+      - env: { PROOF_MACHINE: homes/machine, RAW: "${{ github.workspace }}/rawout/raw.exe" }
+        run: |
           set +e; set +o pipefail
-          M=apps/prism/Cargo.toml; A="what CYFR asks takes nothing from who goes elsewhere while it is made"; Q="what waits comes by a press on an application that was made behind"; E="what CYFR asks by itself waits while they are elsewhere"
-          cargo test --manifest-path $M --locked -p prism --test wall --no-run --message-format json 2>err >json; grep -A9 "^error" err | head -60
-          B=$(jq -r 'select(.target.name? == "wall") | .executable // empty' json | tr '\\' / | tail -1); echo "$B"
-          cd apps/prism/shell; HAND=$(HANDONLY=1 "$B" 2>/dev/null | tr '\\' / | grep hand.exe | tail -1); cd ../../..; echo "== $HAND"; P=${{ matrix.part }}
-          A="what CYFR asks goes from the front for another program alone, and for no screen reader"
-          if [ $P = one ]; then
-            export PRISM_WALL_TRY="$A" ALONE=1; B=$(cygpath -u "$B"); cd apps/prism/shell
-            for p in none hangs; do s=$SECONDS; PLANT=$p timeout 120 "$B" >out 2>&1; c=$?; echo "== planted $p: status $c after $((SECONDS-s)) s, hands left: $(tasklist | grep -ci '^hand.exe')"; grep -a -E '^==|panicked' -A2 out | head -12 | sed 's/^/== | /'; done
-            ok=0; bad=0; end=$((SECONDS+780)); while [ $SECONDS -lt $end ]; do if timeout 120 "$B" >out 2>&1; then ok=$((ok+1)); else bad=$((bad+1)); echo "== RED"; tail -20 out | sed 's/^/== | /'; fi; grep -a 'the reading' out >>read; done
-            echo "== the try: $ok green, $bad red, hands left: $(tasklist | grep -ci '^hand.exe')"; grep -o 'after [0-9]*' read | cut -d' ' -f2 | sort -n | sed -n '1p;$p' | sed 's/^/== the reading took, least and most: /'
-            exit 0
-          fi
-          (cd winpress && cargo build --release 2>&1 | grep -E '^error|Finished' -A12 | sed 's/^/== b: /' | head -40)
-          end=$((SECONDS+780)); while [ $SECONDS -lt $end ]; do timeout 500 winpress/target/release/winpress "$HAND" 80 20 2>err | grep -a '^==' || head -5 err | sed 's/^/== e: /'; done
+          node tests/prism-app-proof/proof.mjs package/*.exe beside pictures >out 2>&1; c=$?
+          tr -d '\r' <out | sed 's/^/== /'; echo "== ended with $c"; exit $c
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: "pictures-${{ matrix.architecture }}", path: pictures, retention-days: 1 }

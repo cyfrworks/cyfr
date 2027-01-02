@@ -211,7 +211,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       await desk.sees(SAYS.install);
       const [, command] = /^paragraph: (sudo (?:apt|dnf) install \S+)$/m.exec(await desk.shows());
       await desk.picture("the-command");
-      await pages(desk).closes();
+      await pages(desk).leaves();
       await desk.closes();
       await ada("--pipe", "--wait", "--setenv=DEBIAN_FRONTEND=noninteractive", "sh", "-ec", `yes | ${command}`);
       await desk.opens();

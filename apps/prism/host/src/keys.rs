@@ -358,7 +358,8 @@ pub trait Holder: Send + Sync {
     /// be destroyed again.
     fn destroy_device(&self) -> Result<(), HolderError>;
     /// Has the device be without its own key, whether or not that can be
-    /// destroyed by now. Only its account's log listing it no more is a reason to.
+    /// destroyed by now. Only that it is of use to nobody is a reason to: its account's
+    /// log lists it no more, or it does not open and its person has all removed.
     fn disown_device(&self) {
         let _ = self.destroy_device();
     }

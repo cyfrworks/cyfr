@@ -25,6 +25,7 @@ test("a password's field is made in one place", () => {
 test("what is labelled as a secret is known, and all but these takes one", () => {
   const labels = found(/\b(?:field|told)\(\s*["`]([^"`]*\b(?:secret|password|passcode|passphrase|token|key|code|pin)\b[^"`]*)["`]/gi);
   assert.deepEqual([...new Set(labels)].sort(), [
+    "prism/kernel/src/forms.ts: API key",
     "prism/kernel/src/forms.ts: Name of this secret",
     "prism/kernel/src/forms.ts: Secret",
     "prism/kernel/src/forms.ts: Sent as, with {} for the secret",

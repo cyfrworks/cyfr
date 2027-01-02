@@ -7,7 +7,7 @@
 // with one of their bots.
 
 import { click, says } from "../../web/prism/test/browser.mjs";
-import { APP, FORM, person as prisms, send, shut } from "../../web/prism/test/person.mjs";
+import { APP, FORM, person as prisms, rests, send, shut } from "../../web/prism/test/person.mjs";
 
 /** In the application: whether Today, before anything was said there, says `text`. */
 const welcomes = (text) => [...document.querySelectorAll(".welcome p")].some((line) => line.textContent === text);
@@ -50,8 +50,7 @@ export function person(page, kernel) {
     await page.call(kernel, send);
     await answer("Store this credential", "Sign");
     await sign();
-    await page.waitFor(kernel, "the stored notice", says, FORM, "Stored");
-    await page.call(kernel, shut);
+    await rests(page, kernel);
   }
 
   /** Has their Aqua use the key that goes to `service`, in one press on Today: that adds the first of their crew, called as the service is, who is their Aqua by that. */
