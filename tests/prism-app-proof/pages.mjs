@@ -27,8 +27,7 @@ export const SAYS = {
   isNew: " · New",
   /** The app's first page, by its title: the same for whoever is new and whoever signed out. */
   signIn: "Welcome to CYFR",
-  /** What asks whoever signs out how, by its title, and its way on that leaves nothing of theirs there. */
-  signsOut: "Your CYFRs stay in this app",
+  /** The way on of the page that asks whoever signs out how, which leaves nothing of theirs there: the page is known by it, whatever its title says of what is not sent. */
   removes: "Sign out and remove everything from this computer",
   browser: "Continue in your browser",
   /** Whose account it is: by its name, and by the end of what it is known by. */
@@ -58,7 +57,8 @@ export const SAYS = {
   request: "Send a request",
   store: "Store this credential",
   unanswered: "Your computer got no answer from you, so nothing was signed.",
-  stored: "Stored",
+  /** What stands in the app's own window while what was signed for is done. */
+  atWork: "This CYFR is working on it…",
   notDone: "That wasn’t done",
   // What a home says that did not do in time what was asked of it.
   tooSlow: "That took too long.",
@@ -113,7 +113,7 @@ export function pages(desk) {
       await app.looksAtHomes();
       await desk.presses("menu item", "Your CYFRs…");
       await presses("Sign out");
-      await desk.sees(SAYS.signsOut);
+      await desk.sees(SAYS.removes);
       await desk.picture("asks-how-they-sign-out");
       await presses(how);
       await desk.sees(SAYS.signIn);

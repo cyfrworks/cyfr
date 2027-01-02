@@ -53,8 +53,8 @@ function notSent(homes: string[], once: string): string {
   return `You wrote something in ${all(homes.map((name) => quoted(name)))} that isn’t sent yet. It’ll be lost when ${once}.`;
 }
 
-/** What the page of whoever signs out says before they do: how things stand if that is all they do. */
-const STAYS_HERE = ["Your CYFRs stay in this app", "They’re here when you sign in again."] as const;
+/** What the page of whoever signs out says before they do: that they are about to go, and how things stand if that is all they do. */
+const STAYS_HERE = ["See you soon", "Your CYFRs stay in this app until you sign in again."] as const;
 /** What the page of whoever leaves with something not sent is called, over the key that says what they are about to do. */
 const UNSENT = "Something you wrote isn’t sent";
 /** Where that is, and when it is gone: the line under that title. */
@@ -315,13 +315,13 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
       };
       mine.passes();
     }
-    // The title says how things stand if they only sign out, and the keys what is done: for whoever hears it the window is called by what is asked. What isn't sent is named above the keys, and what removes everything under them, after what it means.
+    // The title takes leave, and the keys say what is done: for whoever hears it the window is called by what is asked. Where something isn't sent the title says that, as on the page of whoever quits. What removes everything stands under the keys, after what it means.
     const removes = `Giving this computer away? Remove everything: this app’s key and its CYFRs${others ? ", those of other accounts too" : ""}. Nothing in the CYFRs changes.`;
     const act = (act: Extract<Submission, { page: "sign_out" }>["act"]): Submission => ({ page: "sign_out", act });
     const everything = goes(mine, form, "Sign out and remove everything from this computer", act({ remove: {} }));
     everything.setAttribute("class", "quiet wide");
-    const lost = unsent.length > 0 ? [el("p", { class: "lead" }, notSent(unsent, "you sign out"))] : [];
-    void form.ask(STAYS_HERE[0], STAYS_HERE[1], [...lost, ...(deadline === undefined ? [] : [left])], () => sends(mine, act({ sign_out: {} })), { sends: "Sign out", closes: "Cancel", face: "leaves", names: "Sign out?", above: [aqua()], below: [el("p", { class: "quiet-line" }, removes), everything] });
+    const [title, line] = unsent.length > 0 ? [UNSENT, unsentIn(unsent, "you sign out")] : STAYS_HERE;
+    void form.ask(title, line, deadline === undefined ? [] : [left], () => sends(mine, act({ sign_out: {} })), { sends: "Sign out", closes: "Cancel", face: "leaves", names: "Sign out?", above: [aqua()], below: [el("p", { class: "quiet-line" }, removes), everything] });
   }
 
   /** The app goes on once its window is closed, which goes as they have read this. */

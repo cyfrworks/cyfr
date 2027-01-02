@@ -1594,11 +1594,11 @@ test("whoever signs out says whether everything of theirs goes from this compute
   const all = "Sign out and remove everything from this computer";
   const pages = vectors.pages.filter(({ page }: Json) => page.page === "sign_out");
   for (const [page, reads] of [
-    // The title says how things stand if they only sign out, and the keys what is done. What removes everything stands under them, after what it means.
-    [{ unsent: [] }, /^Your CYFRs stay in this appThey’re here when you sign in again\.CancelSign outGiving this computer away\? Remove everything: this app’s key and its CYFRs\. Nothing in the CYFRs changes\.Sign out and remove everything from this computer$/],
+    // The title takes leave, the line says how things stand if they only sign out, and the keys what is done. What removes everything stands under them, after what it means.
+    [{ unsent: [] }, /^See you soonYour CYFRs stay in this app until you sign in again\.CancelSign outGiving this computer away\? Remove everything: this app’s key and its CYFRs\. Nothing in the CYFRs changes\.Sign out and remove everything from this computer$/],
     [{ unsent: [], others: true }, /this app’s key and its CYFRs, those of other accounts too\. Nothing/],
-    // What isn't sent is named above the keys.
-    [{ unsent: ["Alice", "Bob", "Carol"] }, /^Your CYFRs stay in this appThey’re here when you sign in again\.You wrote something in “Alice”, “Bob” and “Carol” that isn’t sent yet\. It’ll be lost when you sign out\.CancelSign outGiving/],
+    // Where something isn't sent the title says that, as on the page of whoever quits, and the line where it is and when it goes.
+    [{ unsent: ["Alice", "Bob", "Carol"] }, /^Something you wrote isn’t sentIt’s in “Alice”, “Bob” and “Carol”\. It’ll be lost when you sign out\.CancelSign outGiving/],
   ] as [Json, RegExp][]) {
     for (const [label, act] of [["Sign out", "sign_out"], [all, "remove"]] as const) {
       const { shows, form, button, answered, labels, document, says } = surfaced();

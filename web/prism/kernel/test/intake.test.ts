@@ -270,7 +270,8 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
 
   // Once the call was made again and stored, its entry is a bot a chat can name.
   forms.done({ op: "vault.put", args: { ...put.args, kind: "chat" }, idem: put.idem }, { ok: { stored: { entry: put.args.entry, revision: 1 } } });
-  assert.deepEqual(dialog.querySelectorAll("h2").map((made) => made.textContent), ["Stored"]);
+  // That it is stored has no page of its own: the page it was asked from shows it.
+  assert.deepEqual(dialog.querySelectorAll("h2").map((made) => made.textContent), []);
   // The home says which are stored: this tab need not be the one that stored them.
   void forms.pair();
   home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { entries: { entries: [{ entry: put.args.entry, name: "OpenAI", kind: "chat", state: "live" }, { entry: "e2", name: "Key", kind: "api_key", state: "live" }, { entry: "e3", name: "Old bot", kind: "chat", state: "revoked" }], more: false } } });
@@ -1191,6 +1192,11 @@ test("every operation that is signed for has a word for each way it is answered,
         const { forms, dialog } = forms_();
         forms.done({ op, args: { name: "a name", label: "a label", provider: "p.example" }, idem: "k" }, { ok: { [answer]: { url: "https://p.example/x", code: "c", token: "t", entry: "r:a.b:1.0.0", registry: "https://r.example", digest: "sha256:x" } } }, "Its title");
         const said = dialog.querySelectorAll("h2, p").map(({ textContent }) => textContent).filter(Boolean);
+        // A credential that was stored is the one that says nothing here: its form is done with, and the page it was asked from shows it.
+        if (op === "vault.put" && answer === "stored") {
+          assert.deepEqual(said, [], "vault.put has no page for stored");
+          continue;
+        }
         assert.ok((dialog as unknown as { open: boolean }).open && said.length >= 2, `${op} says nothing of ${answer}`);
       }
     }

@@ -668,8 +668,9 @@ export class Forms extends FormDialog {
       const { open: _, ...of } = asked.args;
       return this.#expected(asked.op, of, given, asked.op === "pairing.expect" ? undefined : (whose ?? accountSaid(String(asked.args.account), undefined)));
     }
+    // A credential that was stored has no page of its own: its form is done with, and the page it was asked from shows it.
+    if (asked?.op === "vault.put") return;
     const said: Record<string, [title: string, what: unknown]> = {
-      "vault.put": ["Stored", asked?.args.name],
       "share.create": ["Shared", "It can be used now. You can stop sharing under Settings → Shares."],
       "channel.pair": ["Send this code to your bot", given.code],
       "channel.create": [`Give this token to ${asked?.args.label}. It is shown once`, given.token],

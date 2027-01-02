@@ -217,9 +217,11 @@ async function main(browser) {
       return null;
     }, { timeoutMs: 60_000, stepMs: 50, what: "the card for a credential" });
     const signed = await signs(page, keys, home, pictured && "credential");
-    assert.deepEqual(await said(page), ["Stored", name], signed.shown);
+    // That it is stored has no page of its own: what says that it is at work goes, and nothing of the kernel's stands there after it.
+    await waitFor(async () => ((await page.locator("dialog.form[open][aria-busy], dialog.system[open]").count()) === 0 ? true : null), { timeoutMs: 60_000, stepMs: 50, what: `the credential ${name} stored` });
+    await sleep(300);
+    assert.deepEqual(await page.locator("dialog.form[open] h2").allInnerTexts(), [], signed.shown);
     if (pictured) await pictures(page, "credential-stored");
-    await shuts(page);
   };
 
   // key
