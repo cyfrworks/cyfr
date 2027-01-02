@@ -332,7 +332,7 @@ func TestTheTestBuildsBuildsRoleBootsOnPortZeroAndEndsWithItsInput(t *testing.T)
 	if _, port, _ := strings.Cut(addr, ":"); !ok || !strings.HasPrefix(addr, "127.0.0.1:") || port == "0" {
 		t.Fatalf("the ready line is %q", line)
 	}
-	resp, err := buildsClient(t, homes).Post("https://"+addr+builderprotocol.HealthRoute, "application/json", strings.NewReader(`{"version":4}`))
+	resp, err := buildsClient(t, homes).Post("https://"+addr+builderprotocol.HealthRoute, "application/json", strings.NewReader(`{"version":5}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,7 +529,7 @@ func buildInFlight(t *testing.T, cmd *exec.Cmd, out io.Reader, marker, tmp strin
 	}
 	body, err := json.Marshal(map[string]any{
 		"version": builderprotocol.Version, "athanor_id": "family@example", "language": "javascript",
-		"target_type": "tincture", "resolve": false, "deadline": time.Now().Add(2 * time.Minute).UnixMilli(),
+		"target_type": "tincture", "deadline": time.Now().Add(2 * time.Minute).UnixMilli(),
 		"sources": []map[string]string{
 			{"path": "package.json", "base64": base64.StdEncoding.EncodeToString([]byte("{}"))},
 			{"path": "package-lock.json", "base64": base64.StdEncoding.EncodeToString([]byte("{}"))},
