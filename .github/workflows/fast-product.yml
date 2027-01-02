@@ -121,7 +121,9 @@ jobs:
       - &links
         name: Check how long the links took
         if: always()
-        run: python3 -I scripts/measure/measure.py links "$CYFR_LINK_LOG" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          set -o pipefail
+          python3 -I scripts/measure/measure.py links "$CYFR_LINK_LOG" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # A pull request reads main's and leaves none.
       - name: Set aside contracts-gen and workspace-check
@@ -161,6 +163,9 @@ jobs:
 
       - name: Set the two programs as built of this checkout
         run: touch target/debug/.stage-tools
+
+      - name: Set up PyYAML
+        run: scripts/ci/pyyaml.sh
 
       - name: Test the stage, the measurements and the release's parts
         run: scripts/scripts-test.sh

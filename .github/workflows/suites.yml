@@ -212,6 +212,9 @@ jobs:
       - name: Compile what the stage chooses its rows by
         run: cargo build --locked -p contracts-gen -p workspace-check
 
+      - name: Set up PyYAML
+        run: scripts/ci/pyyaml.sh
+
       - name: Test the scripts
         run: scripts/scripts-test.sh
 
@@ -831,13 +834,8 @@ jobs:
           go-version-file: apps/codex/go.mod
           cache-dependency-path: apps/codex/go.sum
 
-      # The system's, which is where Python looks under -I.
       - name: Set up PyYAML
-        run: |
-          python3 -I -c 'import yaml' 2>/dev/null || {
-            scripts/ci/retry.sh sudo apt-get update
-            scripts/ci/retry.sh sudo apt-get install -y python3-yaml
-          }
+        run: scripts/ci/pyyaml.sh
 
       - name: Test what a tag publishes, and after what
         run: python3 -I tests/ci-release-graph.py

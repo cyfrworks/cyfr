@@ -1189,6 +1189,36 @@ a layer cache that never reads main's head|layer-cache.yml|on:\n  push:\n    bra
 a .yaml workflow that writes a package|plant.yaml|jobs:\n  image:\n    permissions:\n      packages: write\n    steps: []\n|plant.yaml image: the job asks for packages: write
 CASES
 
+# --- a step that pipes ends as what it runs did ---
+
+# piped WORKFLOW...: each step that hands on what a program says through tee,
+# and ends 0 whatever that one ended with: GitHub gives a `run` no pipefail
+# unless a shell is named.
+piped() {
+  python3 -I - "$@" <<'PY'
+import re, sys, yaml
+for path in sys.argv[1:]:
+    wf = yaml.safe_load(open(path))
+    for name, job in wf["jobs"].items():
+        shells = [((it.get("defaults") or {}).get("run") or {}).get("shell") for it in (job, wf)]
+        for step in job.get("steps", []):
+            run = str(step.get("run", ""))
+            # What the shell says itself does not fail.
+            said = re.findall(r"^(?! *(?:echo|\{ echo)\b).*\| *tee\b", run, re.M)
+            if said and "pipefail" not in run and "bash" not in (step.get("shell"), *shells):
+                print(f"{path.rsplit('/', 1)[-1]} {name}'s step '{step.get('name')}' passes whatever it pipes ended with")
+PY
+}
+label="workflows: a step that pipes into tee ends as what it runs did"
+piped "$root"/.github/workflows/*.yml > "$scratch/out" 2> "$scratch/err"
+code=$?
+if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
+label="workflows: the piped steps' check refuses one without pipefail"
+planted "$root/.github/workflows/fast-product.yml" '          set -o pipefail\n          python3 -I scripts/measure/measure.py links' '          python3 -I scripts/measure/measure.py links' > "$scratch/piped.yml"
+piped "$scratch/piped.yml" > "$scratch/out" 2> "$scratch/err"
+code=$?
+if [ "$code" -eq 0 ] && grep -qxF "piped.yml rules's step 'Check how long the links took' passes whatever it pipes ended with" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+
 # --- the proofs' run prefix ---
 
 # run_prefixes ROOT: every script that names what it makes after its run

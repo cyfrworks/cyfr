@@ -67,9 +67,9 @@ handoff	account	node	300	account	scripts/account.sh
 handoff	seed	seed	600	seed	scripts/seed.sh
 handoff	hostd	go	600	hostd	scripts/hostd.sh
 handoff	harness	-	120	harness	scripts/harness.sh
-handoff	scripts-test	-	300	scripts/*,apps/prism/package/licences*,.env.example,Caddyfile,docker-compose.yml,.github/workflows/*	scripts/scripts-test.sh
+handoff	scripts-test	-	300	scripts/*,apps/prism/package/licences*,tests/release-boot/release_kernel*,.env.example,Caddyfile,docker-compose.yml,.github/workflows/*	scripts/scripts-test.sh
 handoff	tailnet-guard	-	60	docker-compose.yml,tests/tailnet-real/*	bash tests/tailnet-real/guard.sh docker-compose.yml && bash tests/tailnet-real/guard-test.sh && bash tests/tailnet-real/predicates-test.sh
-handoff	image-suites	-	180	tests/imagesuite*,tests/locus-runtime-image/*,tests/builder-image/*,tests/locus-backends-image/*	python3 -I tests/imagesuite_test.py && python3 -I tests/locus-runtime-image/canary_test.py && python3 -I tests/locus-backends-image/harness.py --self-check && python3 -I tests/locus-backends-image/roles_test.py && python3 -I tests/builder-image/stack.py
+handoff	image-suites	-	180	tests/imagesuite*,tests/locus-runtime-image/*,tests/builder-image/*,tests/locus-backends-image/*	python3 -I tests/imagesuite_test.py && python3 -I tests/locus-runtime-image/canary_test.py && python3 -I tests/locus-runtime-image/worker_auth.py --self-check && python3 -I tests/locus-backends-image/harness.py --self-check && python3 -I tests/locus-backends-image/roles_test.py && python3 -I tests/builder-image/stack.py
 handoff	compose-checks	go	180	tests/compose-proof/*	bash tests/compose-proof/cleanup-test.sh && bash tests/compose-proof/predicates-test.sh && (cd tests/compose-proof/tailscale-standin && go vet ./... && go test -count=1 ./...)
 handoff	link-checks	go	180	tests/link-proof/*	(cd tests/link-proof && go vet ./... && CGO_ENABLED=0 go build -mod=readonly -o /dev/null .) && bash -n tests/link-proof/run.sh && node --check tests/link-proof/person.mjs
 
