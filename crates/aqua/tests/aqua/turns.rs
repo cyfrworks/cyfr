@@ -648,10 +648,29 @@ impl Home {
         who: PersonId,
         thread: ThreadId,
     ) -> Result<ThreadStopAnswer, Refusal> {
-        let call = raw(&json!({ "thread": thread }), &format!("stop:{thread}"));
-        let gate = self.sanctum.gate();
-        let call = gate.admit::<ThreadStop>(&person(who), call).await;
-        self.aqua.stop(call.unwrap()).await
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        let key = format!("stop:{}", ASKED.fetch_add(1, Ordering::Relaxed));
+        self.stop_under(&key, who, thread).await
+    }
+
+    /// The stop that `key` names, the first time or again.
+    async fn stop_under(
+        &self,
+        key: &str,
+        who: PersonId,
+        thread: ThreadId,
+    ) -> Result<ThreadStopAnswer, Refusal> {
+        let call = raw(&json!({ "thread": thread }), key);
+        let (first, again) = (self.aqua.clone(), self.aqua.clone());
+        let who = person(who);
+        let stopped = self.sanctum.gate().answer::<ThreadStop>(
+            &who,
+            call,
+            |call| Box::pin(async move { first.stop(call).await }),
+            |call| Box::pin(async move { again.stop_repeat(call).await }),
+        );
+        let stopped = stopped.await.map_err(|why| why.refusal().clone())?;
+        Ok(serde_json::from_str(stopped.answer.get()).unwrap())
     }
 
     /// The next call that starts no run is answered `answer`, having read
@@ -1108,6 +1127,22 @@ async fn a_stop_before_an_answer_lands_leaves_nothing_of_the_answer() {
     assert!(home.carried().is_none());
     let again = home.stop(me(), thread).await.unwrap();
     assert_eq!(again, ThreadStopAnswer::Idle {});
+}
+
+#[tokio::test]
+async fn a_stop_that_comes_again_ends_nothing_that_began_since() {
+    let script = Scripted::default()
+        .then(Ok(RunState::Running))
+        .then(Ok(RunState::Running));
+    let home = home(script);
+    let thread = home.say("k1", "Hi").await;
+    let first = home.stop_under("stop", me(), thread).await.unwrap();
+    assert!(matches!(first, ThreadStopAnswer::Stopped { .. }));
+    home.say("k2", "And now?").await;
+    let again = home.stop_under("stop", me(), thread).await.unwrap();
+    assert_eq!(again, ThreadStopAnswer::Idle {});
+    let of_its_own = home.stop(me(), thread).await.unwrap();
+    assert!(matches!(of_its_own, ThreadStopAnswer::Stopped { .. }));
 }
 
 #[tokio::test]
