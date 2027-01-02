@@ -511,7 +511,7 @@ A computer that you did remove first, in a CYFR or at cyfr.run, can't come back 
 **It is gone, and you have another computer or phone.** In this order. Steps 1 and 2 take effect at once, 3 and 4 usually within five minutes. To **Sign** takes a passkey where you are, or the CYFR app. If you have neither, do as with a new computer, above.
 
 1. **If it ran the CYFR app:** in each of your CYFRs, open **Settings → Security**. Under **Devices**, press **Remove** beside it. On the card that comes, note the **Code**, and press **Sign**.
-2. In **Settings → Security**, under **Where you are signed in**, press **Sign out everywhere else**, and **Sign**. If it is not there, no other browser is signed in. It does not remove a computer with the CYFR app: step 1 does.
+2. In **Settings → Security**, under **Where you’re signed in**, press **Sign out everywhere else**, and **Sign**. If it is not there, no other browser is signed in. It does not remove a computer with the CYFR app: step 1 does.
 3. **If it ran the CYFR app:** at [cyfr.run/account/devices](https://cyfr.run/account/devices), press **Remove** beside the **Device** with the same code. If you missed it, go by the date it was added, or remove each **Device** you are unsure of.
 4. **If it had a passkey of yours:**
    - Sign it out of your Google or Apple account, or the password manager that keeps your passkeys, or remove it there. Otherwise your next passkey reaches it too. Leave the old passkey there until the end, or you may lock yourself out.

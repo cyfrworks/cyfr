@@ -1387,11 +1387,11 @@ test("an app that goes on without its window says so once, where it is seen and 
     dock: "Closing the window keeps CYFR in the Dock, so notifications still reach you. Choose Quit in the Dock, or Quit CYFR in the menu bar, to stop it.",
     clock: "Closing the window keeps CYFR beside the clock (look under the ^ arrow if hidden), so notifications still reach you. Right-click its icon and choose Quit CYFR to stop it.",
     panel: "Closing the window keeps CYFR’s icon in the panel, so notifications still reach you. Open its menu and choose Quit CYFR to stop it.",
-    nowhere: "Closing the window keeps CYFR running in the background, so notifications still reach you. Nothing on this desktop shows that it runs. To stop it, open CYFR from your apps and choose Quit CYFR in its menu.",
+    nowhere: "Closing the window keeps CYFR running in the background, so notifications still reach you. Nothing on this desktop shows that it’s running. To stop it, open CYFR from your apps and choose Quit CYFR in the CYFR menu.",
   };
   for (const [seen, sentence] of Object.entries(says)) {
     const token = shows({ t: "page", page: { page: "stays", seen } }, null);
-    assert.equal(form().textContent, `CYFR keeps running${sentence}To have closing the window quit CYFR, turn off “Keep running when the window is closed” in the CYFR menu.Quit CYFROK`);
+    assert.equal(form().textContent, `CYFR keeps running${sentence}To quit CYFR when you close the window, turn off “Keep running when the window is closed” in the CYFR menu.Quit CYFROK`);
     // It is only read, and its key that says so has the focus.
     assert.deepEqual([labels(), document.activeElement?.textContent], [["Quit CYFR", "OK"], "OK"]);
     button("OK").click();
@@ -1430,7 +1430,7 @@ test("an update is asked with the CYFRs it would not open, and shown while it is
   assert.equal(form().all.find((made) => made.getAttribute("class") === "trouble")?.getAttribute("role"), "status");
   // What is not sent and goes with the restart is said in sight, beside what would not open. Return goes on only where nothing goes.
   const [goes] = await step({ ...asks, unsent: ["Alice", "Bob"] }, "Not now");
-  assert.match(goes, /updated too\.You wrote something in “Alice” and “Bob” that isn’t sent yet\. It is lost once CYFR starts again\.DetailsYou have/);
+  assert.match(goes, /updated too\.You wrote something in “Alice” and “Bob” that isn’t sent yet\. It’ll be lost when CYFR starts again\.DetailsYou have/);
   for (const [unsent, has] of [[[], "Update"], [["Alice"], "Not now"]] as const) {
     shows({ t: "page", page: { page: "update", ...asks, unsent } }, null);
     assert.equal(document.activeElement?.textContent, has);
@@ -1477,19 +1477,19 @@ test("an app that is locked because the keyring is says so, and has the keyring 
 test("whoever leaves with something not sent is told where it is and when it goes, and stays by the key that has the focus", async () => {
   const { shows, form, button, answered, labels, document } = surfaced();
   const quits = shows({ t: "page", page: { page: "unsent", leaving: "quit", homes: ["Alice"] } }, null);
-  assert.match(form().textContent, /Quit CYFR\?You wrote something in “Alice” that isn’t sent yet\. It is lost once CYFR quits\./);
+  assert.match(form().textContent, /Quit CYFR\?You wrote something in “Alice” that isn’t sent yet\. It’ll be lost when CYFR quits\./);
   assert.doesNotMatch(form().textContent, /signed out/);
   assert.deepEqual([labels(), document.activeElement], [["Cancel", "Quit"], button("Cancel")]);
   button("Quit").click();
   assert.deepEqual(answered, [{ t: "submit", submit: { page: "unsent" }, token: quits }]);
   const signs = shows({ t: "page", page: { page: "unsent", leaving: "sign_out", homes: ["Alice", "Bob", "Carol"] } }, null);
-  assert.match(form().textContent, /Sign out\?You wrote something in “Alice”, “Bob” and “Carol” that isn’t sent yet\. It is lost once you sign out\./);
+  assert.match(form().textContent, /Sign out\?You wrote something in “Alice”, “Bob” and “Carol” that isn’t sent yet\. It’ll be lost when you sign out\./);
   assert.deepEqual(labels(), ["Cancel", "Sign out"]);
   button("Cancel").click();
   await settle();
   assert.deepEqual(answered.at(-1), { t: "closed", token: signs });
   shows({ t: "page", page: { page: "unsent", leaving: "newer", homes: ["Alice"] } }, null);
-  assert.match(form().textContent, /Start the newer CYFR\?You wrote something in “Alice” that isn’t sent yet\. It is lost once the newer CYFR starts\./);
+  assert.match(form().textContent, /Start the new version of CYFR\?You wrote something in “Alice” that isn’t sent yet\. It’ll be lost when the new version starts\./);
   assert.deepEqual([labels(), document.activeElement], [["Cancel", "Start"], button("Cancel")]);
 });
 

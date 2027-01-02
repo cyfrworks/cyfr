@@ -896,21 +896,21 @@ test("a locked computer is said to be locked, nothing says that anybody is signe
 test("a home that is out of reach is said to show what was here last only where something of it is", async () => {
   const at = await opened();
   const heldUp = at.body.classed("held-up")[0] as Page;
-  const rest = "If it stays that way, its computer may be off, or its address may have changed.";
+  const rest = "If this continues, CYFR may be stopped, offline, or at a new address.";
   at.home("lost");
   await at.turns();
-  assert.equal(heldUp.textContent, `This CYFR is out of reach. You see what was here last. ${rest}`);
+  assert.equal(heldUp.textContent, `Can’t reach this CYFR — showing what was last loaded. ${rest}`);
   // Signed out nothing of it is there any more, and it goes out of reach after that.
   at.home("signed_out");
   at.home("lost");
   await at.turns();
-  assert.equal(heldUp.textContent, `This CYFR is out of reach. ${rest}`);
+  assert.equal(heldUp.textContent, `Can’t reach this CYFR. ${rest}`);
   at.home("live", { epoch: 2 });
   await at.turns();
   assert.equal(heldUp.textContent, "");
   at.home("lost");
   await at.turns();
-  assert.match(heldUp.textContent, /You see what was here last\./);
+  assert.match(heldUp.textContent, /showing what was last loaded\./);
 });
 
 test("opened while the computer is locked the page says so at once, where it can be read out", async () => {
@@ -1565,7 +1565,7 @@ test("the connection is cut before the press: what is sent stands over the box a
   const { type, stands, unsent, open, said, away } = reach(at);
   assert.deepEqual(away(), []);
   at.home("lost");
-  assert.deepEqual(away(), ["This CYFR is out of reach. You see what was here last. If it stays that way, its computer may be off, or its address may have changed."]);
+  assert.deepEqual(away(), ["Can’t reach this CYFR — showing what was last loaded. If this continues, CYFR may be stopped, offline, or at a new address."]);
   type("Line one");
   await at.press("Send");
   assert.deepEqual([stands()[0], unsent(), said()], ["", [`${ONE_WAITS}Line oneTake back`], []]);
