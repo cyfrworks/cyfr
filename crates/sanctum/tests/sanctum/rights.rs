@@ -55,6 +55,7 @@ macro_rules! writes_a_note {
                 fresh: None,
                 replay: $replay,
                 reduces_authority: Reduces::No,
+                gives_room: false,
                 recorded: true,
                 resource: None,
                 labels: &[],

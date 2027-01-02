@@ -7,19 +7,18 @@
 //! it or says why not.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::Arc;
 
 use arca::{AthanorRead, BlobRef, Lane, ScopedRead as _, Tx as _, WriteTx};
 use prima::canvas::NodeId;
-use prima::{
-    AthanorId, CardId, Class, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet, ThreadRef,
-};
-use sanctum::cards::{Checked as Asking, Fact, Line, LineKind};
+use prima::{AthanorId, CardId, Class, Reason, Refusal, Revision, ScopeId, ScopeSet, ThreadRef};
+use sanctum::cards::{Checked as Asking, Fact, LINE_NOT_SHOWN, Line, LineKind, MAX_FACTS};
+use sanctum::fair::{Fair, Place};
 use sanctum::{Admitted, Clearance, Execution, Repeat, Said, asking};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+use tokio::sync::oneshot;
 
 use crate::commit::{ByHand, Drawn, Passage, commit_own, commit_shared};
-use crate::inspect::inspect;
+use crate::inspect::{inspect, may_be};
 use crate::open::{Opened, look, open, own_of, reopen};
 use crate::ops::canvas::{Bring, Op};
 use crate::ops::{CanvasApply, CanvasApplyAnswer};
@@ -33,23 +32,15 @@ use crate::scene::draft::News;
 use crate::scene::{disclose, refusals, sources};
 use crate::{Parts, answers};
 
-/// The most bytes one asset is.
-const MAX_ASSET: u64 = 20_000_000;
 /// How much is worked out at once of what takes a processor for long: a file
 /// that is looked into, which is held whole meanwhile, or the fills of a
 /// batch. For everyone, and for one person, so that no one of them has all
 /// others wait.
 const COMPUTED_AT_ONCE: usize = 2;
 const COMPUTED_FOR_ONE: usize = 1;
-/// How many of what is newer are told, and how many facts a card has.
+/// How many of what is newer are told.
 const TOLD: usize = 64;
-const FACTS: usize = 32;
 
-const TOO_LARGE: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("asset_too_large"),
-    "A file on a canvas can have at most 20 MB.",
-);
 const FILE_CHANGED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("file_changed"),
@@ -58,54 +49,12 @@ const FILE_CHANGED: Refusal = Refusal::new(
 const INTERNAL: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("canvas_unwritable"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 /// The places of whoever has something worked out.
-pub(crate) struct Slots {
-    all: Arc<Semaphore>,
-    /// The places of each person who has one or waits for one.
-    own: Mutex<BTreeMap<PersonId, Weak<Semaphore>>>,
-}
-
-/// One of them, for as long as it is kept.
-struct Slot {
-    _all: OwnedSemaphorePermit,
-    _own: OwnedSemaphorePermit,
-}
-
-impl Default for Slots {
-    fn default() -> Self {
-        Self {
-            all: Arc::new(Semaphore::new(COMPUTED_AT_ONCE)),
-            own: Mutex::default(),
-        }
-    }
-}
-
-impl Slots {
-    /// Waits for a place of `person`'s own first, so that whatever else is
-    /// theirs is not in the line that everyone waits in.
-    async fn enter(&self, person: PersonId) -> Result<Slot, Refusal> {
-        let own = self.of(person).acquire_owned().await;
-        let own = own.map_err(|_| INTERNAL)?;
-        let all = self.all.clone().acquire_owned().await;
-        Ok(Slot {
-            _all: all.map_err(|_| INTERNAL)?,
-            _own: own,
-        })
-    }
-
-    fn of(&self, person: PersonId) -> Arc<Semaphore> {
-        let mut own = self.own.lock().unwrap_or_else(PoisonError::into_inner);
-        own.retain(|_, it| it.strong_count() > 0);
-        if let Some(there) = own.get(&person).and_then(Weak::upgrade) {
-            return there;
-        }
-        let new = Arc::new(Semaphore::new(COMPUTED_FOR_ONE));
-        own.insert(person, Arc::downgrade(&new));
-        new
-    }
+pub(crate) fn places() -> Fair {
+    Fair::new(COMPUTED_AT_ONCE, COMPUTED_FOR_ONE)
 }
 
 /// A file of the caller's own as it was found: what it is, and what whoever
@@ -155,7 +104,11 @@ pub(crate) async fn apply(
         }
     };
     let batch = if batch.has_fills() {
-        let slot = parts.computing.enter(call.person()).await?;
+        let slot = parts
+            .computing
+            .enter(call.person())
+            .await
+            .map_err(|_| INTERNAL)?;
         let works_out = move || batch.works_out();
         computes(parts, "canvas.fills", slot, works_out).await?.1
     } else {
@@ -228,9 +181,7 @@ async fn brings(
                 if at.revision != Revision(bring.seen) {
                     return Err(FILE_CHANGED);
                 }
-                if at.size > MAX_ASSET {
-                    return Err(TOO_LARGE);
-                }
+                may_be(at.size)?;
                 Ok(Found {
                     bring,
                     blob: at.blob,
@@ -261,7 +212,11 @@ async fn brings(
     };
     let (mut read, mut staged) = (BTreeMap::new(), Vec::new());
     for (digest, (blob, names)) in distinct {
-        let slot = parts.computing.enter(call.person()).await?;
+        let slot = parts
+            .computing
+            .enter(call.person())
+            .await
+            .map_err(|_| INTERNAL)?;
         let (asset, copies) = copies(parts, slot, (own, into), blob, names).await?;
         read.insert(digest, asset);
         staged.extend(copies);
@@ -297,9 +252,9 @@ async fn brings(
 async fn computes<T: Send + 'static>(
     parts: &Parts,
     name: &'static str,
-    slot: Slot,
+    slot: Place,
     work: impl FnOnce() -> T + Send + 'static,
-) -> Result<(Slot, T), Refusal> {
+) -> Result<(Place, T), Refusal> {
     let (answers, answered) = oneshot::channel();
     let works = move || {
         let came = work();
@@ -315,7 +270,7 @@ async fn computes<T: Send + 'static>(
 /// what it is, under no name.
 async fn copies(
     parts: &Parts,
-    slot: Slot,
+    slot: Place,
     (own, into): (AthanorId, ScopeId),
     blob: BlobRef,
     names: BTreeSet<String>,
@@ -599,7 +554,7 @@ fn said(
     Ok(Said {
         by: call.actor(),
         fence,
-        code: asking::aqua(ScopeId::Athanor(own)),
+        chain: asking::aqua(ScopeId::Athanor(own)),
         read_scopes,
         digest: drawn.digest().ok_or(INTERNAL)?,
         asked: None,
@@ -618,7 +573,7 @@ fn asks(
     let LineKind::Aloud { widening } = &kind else {
         return Err(INTERNAL);
     };
-    if facts.len() > FACTS {
+    if facts.len() > MAX_FACTS {
         return Err(refusals::DISCLOSURE_TOO_LONG);
     }
     // Another audience is another question.
@@ -630,8 +585,7 @@ fn asks(
         by: said.by,
         fence: said.fence,
         number: asking::number(question, is_used_up)?,
-        code: said.code,
-        entry: None,
+        chain: said.chain,
         digest: said.digest,
         kind,
         facts,
@@ -645,7 +599,7 @@ fn asks(
     };
     // Sanctum puts its own facts first, and what is left of the card did not
     // hold the rest.
-    Err(if why.reason.as_str() == "line_not_shown" {
+    Err(if why.reason == LINE_NOT_SHOWN {
         refusals::DISCLOSURE_TOO_LONG
     } else {
         why

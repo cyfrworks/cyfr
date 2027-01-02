@@ -20,8 +20,6 @@ use crate::object_only;
 pub const CHAT: &str = "model:chat/chat@1.0.0#chat";
 /// Says what the reagent, or one of its models, can do.
 pub const DESCRIBE: &str = "model:chat/chat@1.0.0#describe";
-/// Lists the models its key reaches.
-pub const MODELS: &str = "model:chat/chat@1.0.0#models";
 
 /// Records of what people and models said: each prints as its name alone.
 macro_rules! records {
@@ -261,16 +259,6 @@ records! {
         model: Option<ModelLimits>,
     }
 
-    /// One of what `MODELS` answers.
-    Model {
-        id: String,
-        name: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        context_window: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        max_output_tokens: Option<u64>,
-    }
-
     ChatArgs {
         request: Request,
     }
@@ -309,11 +297,6 @@ pub fn read_chat(answer: &str) -> Result<Result<Response, Declined>, Unanswerabl
 
 /// What `DESCRIBE` answered, as JSON text.
 pub fn read_description(answer: &str) -> Result<Result<Description, Declined>, Unanswerable> {
-    read(answer)
-}
-
-/// What `MODELS` answered, as JSON text.
-pub fn read_models(answer: &str) -> Result<Result<Vec<Model>, Declined>, Unanswerable> {
     read(answer)
 }
 
@@ -531,6 +514,9 @@ mod tests {
     use super::*;
     use crate::testkit::{text, vectors};
 
+    /// Lists the models its key reaches, which nothing here asks.
+    const MODELS: &str = "model:chat/chat@1.0.0#models";
+
     type Json = serde_json::Value;
 
     fn value(json: &Json) -> Value {
@@ -563,10 +549,7 @@ mod tests {
             let read = match text(&case["function"]) {
                 CHAT => written(&serde_json::from_str::<ChatArgs>(&args).unwrap()),
                 DESCRIBE => written(&serde_json::from_str::<DescribeArgs>(&args).unwrap()),
-                MODELS => {
-                    assert_eq!(args, "{}");
-                    continue;
-                }
+                MODELS => continue,
                 other => panic!("{other}"),
             };
             assert_eq!(read, stated(&case["args"]), "{}", case["why"]);
@@ -586,7 +569,7 @@ mod tests {
             let read = match text(&case["function"]) {
                 CHAT => said(read_chat(&answer)),
                 DESCRIBE => said(read_description(&answer)),
-                MODELS => said(read_models(&answer)),
+                MODELS => continue,
                 other => panic!("{other}"),
             };
             assert_eq!(read, stated(&case["result"]), "{}", case["why"]);
@@ -595,18 +578,18 @@ mod tests {
 
     #[test]
     fn an_answer_of_another_shape_is_none() {
-        let whole = r#"{"ok":[{"id":"m","name":"M"}]}"#;
-        assert!(read_models(whole).is_ok());
+        let whole = r#"{"ok":{"provider":"P","tools":true,"provider-tools":[],"media-types":[],"streaming":true}}"#;
+        assert!(read_description(whole).is_ok());
         for answer in [
-            r#"{"ok":[["m","M"]]}"#,
-            r#"{"ok":[{"id":"m","name":"M","price":1}]}"#,
-            r#"{"ok":[{"id":"m"}]}"#,
-            r#"{"ok":[],"err":{"kind":"overloaded","message":""}}"#,
+            r#"{"ok":["P",true,[],[],true]}"#,
+            &whole.replace("}}", r#","price":1}}"#),
+            r#"{"ok":{"provider":"P"}}"#,
+            &whole.replace("}}", r#"},"err":{"kind":"overloaded","message":""}}"#),
             r#"{"err":{"kind":"tired","message":""}}"#,
             r#"[]"#,
             "null",
         ] {
-            assert_eq!(read_models(answer), Err(Unanswerable), "{answer}");
+            assert_eq!(read_description(answer), Err(Unanswerable), "{answer}");
         }
     }
 

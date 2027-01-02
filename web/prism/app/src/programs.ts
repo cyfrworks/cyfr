@@ -22,17 +22,18 @@ import { away, stand } from "./standing-view.ts";
 import { standingsOf } from "./standings.ts";
 import { sizeIn } from "./terminal.ts";
 import { type Choice, apart } from "../../shared/src/names.ts";
+import { programProvider, programWay } from "../../shared/src/gen/words.ts";
 import { KNOWN, addedBy, driverOf, knownOf } from "../../shared/src/setups.ts";
 
 const AS_OPENAI = ["/responses", "/chat/completions"];
 /** Where each provider is asked, unless its key is one of another address, where in a request it reads a key (`Provider::placed`), and by which paths past that address a model is asked there (`Provider::asks`). */
-const PROVIDERS: Record<string, { name: string; url: string; placement: string; models: readonly string[] }> = {
-  anthropic: { name: "Anthropic", url: "https://api.anthropic.com", placement: "x-api-key: {}", models: ["/v1/messages"] },
-  openai: { name: "OpenAI", url: "https://api.openai.com/v1", placement: "authorization: Bearer {}", models: AS_OPENAI },
-  xai: { name: "xAI", url: "https://api.x.ai/v1", placement: "authorization: Bearer {}", models: AS_OPENAI },
+const PROVIDERS: Record<string, { url: string; placement: string; models: readonly string[] }> = {
+  anthropic: { url: "https://api.anthropic.com", placement: "x-api-key: {}", models: ["/v1/messages"] },
+  openai: { url: "https://api.openai.com/v1", placement: "authorization: Bearer {}", models: AS_OPENAI },
+  xai: { url: "https://api.x.ai/v1", placement: "authorization: Bearer {}", models: AS_OPENAI },
 };
 /** What a provider is called. */
-const providerName = (provider: string): string => PROVIDERS[provider]?.name ?? provider;
+const providerName = (provider: string): string => (programProvider as Record<string, string>)[provider] ?? provider;
 /** What a program is used as and its command, as far as they are filled in. */
 interface Runs {
   way: string;
@@ -80,7 +81,7 @@ const variables = (stored: Stored): Column[] => [
   },
   {
     name: "field",
-    label: "Which secret of the bundle",
+    label: "Which value of the bundle",
     like: "a bundle's field",
     of: "entry",
     // What was there already stays what it is.
@@ -127,7 +128,7 @@ const environmentOf = (filled: Row[], stored: Stored, is: Environment = []) =>
     if (kind === "text") return { name, is: { text } };
     if (!entry) throw new Missing(`Choose the credential for ${name || "the variable"}.`);
     const isThere = is.some((one) => "credential" in one.is && one.is.credential.entry === entry && one.is.credential.field === (field || undefined));
-    if (!field && !isThere && stored.kindOf(entry) === "bundle") throw new Missing(`${name || "A variable"} is one secret of a bundle. Choose which.`);
+    if (!field && !isThere && stored.kindOf(entry) === "bundle") throw new Missing(`${name || "A variable"} is one value of a bundle. Choose which.`);
     return { name, is: { credential: { entry, ...(field && { field }) } } };
   });
 const environmentIs = (environment: Environment) => environment.map(({ name, is }) => ("text" in is ? { name, kind: "text", text: is.text } : { name, kind: "entry", entry: is.credential.entry, field: is.credential.field ?? "" }));
@@ -164,7 +165,7 @@ const isSeen = (element: HTMLElement): boolean => {
 };
 
 /** What a program is used as, in words. */
-const WAYS: [NonNullable<Program["way"]>, string][] = [["terminal", "A terminal you open"], ["mcp", "A tool server"], ["brain", "The program your Aqua uses"]];
+const WAYS = Object.entries(programWay) as [NonNullable<Program["way"]>, string][];
 /** The keys of a program's row that show something of it in the place below. */
 const [LAST_ERRORS, FOLDER, UNREACHED, OPENS] = ["Its last errors", "Its folder", "Hosts it couldn’t reach", "Open terminal"];
 /** The programs of this page's person: how each stands and what is next about it, its terminal, and those to add. */

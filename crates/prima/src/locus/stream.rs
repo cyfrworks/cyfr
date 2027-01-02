@@ -20,7 +20,6 @@ use crate::b64;
 use crate::digest::encode_hex;
 use crate::id::HomeId;
 use crate::json;
-use crate::locus::host_api;
 use crate::locus::worker::WorkerKey;
 use crate::mac::{self, Field, InvalidField};
 use crate::secret::eq_ct;
@@ -707,11 +706,6 @@ fn lends(may: &mut u64, bytes: u64, most: u64) -> Result<(), Broken> {
     let more = may.checked_add(bytes).filter(|more| *more <= most);
     *may = more.filter(|_| bytes > 0).ok_or(Broken::PastCredit)?;
     Ok(())
-}
-
-/// Whether `op` is one Locus asks a home for.
-pub fn is_asked_of_a_home(op: &str) -> bool {
-    host_api::Callback::from_name(op).is_some()
 }
 
 #[cfg(test)]

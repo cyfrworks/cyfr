@@ -128,5 +128,5 @@ impl<T: Send + 'static> Source<T> {
 pub(crate) fn as_json<T: Serialize>(value: &T) -> Result<Box<RawValue>, Refusal> {
     const UNWRITABLE: Reason = Reason::new("answer_unwritable");
     serde_json::value::to_raw_value(value)
-        .map_err(|_| Refusal::new(prima::Class::Internal, UNWRITABLE, "Something went wrong."))
+        .map_err(|_| Refusal::new(prima::Class::Internal, UNWRITABLE, prima::FAULT))
 }

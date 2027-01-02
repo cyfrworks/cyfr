@@ -1032,8 +1032,8 @@ async fn a_card_says_whose_a_version_is_and_whether_what_was_allowed_goes_on() {
     let key = &Digest::of(b"a key").hex()[..16];
     let by_key = format!("https://registry.example, signed by the key {key}");
     let goes_on = "Still counts: the version you use now is from the same maker.";
-    let ends = "No longer counts: the version you use now is from another maker. This one asks you for everything.";
-    let holds_again = "No longer counts: the version you use now is from another maker. What you always allowed this maker's versions before counts again.";
+    let ends = "No longer counts: the version you use now is not from the same makers. This one asks you for everything.";
+    let holds_again = "No longer counts: the version you use now is not from the same makers. What you always allowed these makers' versions before counts again.";
     for (versions, whose, said) in [
         (vec![&open, &open], &by_none, goes_on),
         (vec![&held, &held], &by_key, goes_on),
@@ -1801,13 +1801,16 @@ async fn a_card_says_what_becomes_of_a_secret_that_is_read_and_of_what_is_unused
     };
     assert_eq!(of(&facts, "Your credential"), None);
     let secret = "Could be sent there too: nothing limits where it goes";
-    assert_eq!(of(&facts, "A secret it can read").as_deref(), Some(secret));
+    assert_eq!(
+        of(&facts, "A credential it can read").as_deref(),
+        Some(secret)
+    );
     assert_eq!(of(&facts, "Changed, and unused by this version"), None);
     home.says(card, "deny").await.unwrap();
 
     let card = home.asked("entry.activate", &sends("1.0.0", None)).await;
     let (_, _, facts) = home.shown(card).await;
-    assert_eq!(of(&facts, "A secret it can read"), None);
+    assert_eq!(of(&facts, "A credential it can read"), None);
     let unused = facts
         .iter()
         .filter(|(it, _)| it.starts_with("Changed, and unused"));
@@ -2852,6 +2855,7 @@ async fn a_card_shows_what_would_be_done() {
                 ("New version?", "1.0.0"),
                 ("Source", "At revision 1"),
                 ("Library?", "r:local.kept:1.0.0"),
+                ("Library from", "CYFR's own release"),
                 (whole, "Build this: r:local.made"),
             ],
         ),
@@ -2862,8 +2866,8 @@ async fn a_card_shows_what_would_be_done() {
             vec![
                 ("Entry?", "r:alice.weather"),
                 ("Registry", AT),
-                ("Version", "The latest release it has"),
                 ("Credential", "My registry"),
+                ("Version", "The latest release it has"),
                 (
                     whole,
                     "Get this with the credential “My registry”: r:alice.weather at https://203.0.113.7:5000",
@@ -2877,8 +2881,8 @@ async fn a_card_shows_what_would_be_done() {
             vec![
                 ("Entry?", "r:alice.weather"),
                 ("Registry", ELSEWHERE),
-                ("Version?", "1.0.0"),
                 ("Credential", "The other one"),
+                ("Version?", "1.0.0"),
                 (
                     whole,
                     "Get this with the credential “The other one”: r:alice.weather at https://203.0.113.8",
@@ -2892,9 +2896,9 @@ async fn a_card_shows_what_would_be_done() {
             vec![
                 ("Entry?", "r:alice.sky"),
                 ("Registry", AT),
+                ("Credential", "My registry"),
                 ("Version?", "1.0.0"),
                 ("Digest", release.as_str()),
-                ("Credential", "My registry"),
             ],
         ),
     ];
@@ -2902,7 +2906,7 @@ async fn a_card_shows_what_would_be_done() {
         if facts.iter().any(|(label, _)| *label == whole) {
             facts.push((
                 "Always allow counts for",
-                "Your Aqua and everyone in your crew",
+                "Your Aqua and everyone in your crew, and cards already waiting for the same",
             ));
         }
         let home = Turned::new().await;

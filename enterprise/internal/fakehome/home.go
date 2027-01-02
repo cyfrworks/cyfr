@@ -425,9 +425,6 @@ func (h *home) reads(pipe *os.File) error {
 	if h.told, err = describes(h.contract, text, h.contract.Descriptors.Description); err != nil {
 		return err
 	}
-	if !h.told.Opens {
-		return errors.New("its blobs are where no home of this release has them")
-	}
 	if h.told.Witness == "" {
 		return errors.New("it is told of no witness, which every home of a hosting node has")
 	}

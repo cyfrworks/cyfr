@@ -30,7 +30,7 @@ const isLocal = (entry: string) => {
 const isMine = (origin: Origin) => origin === "built" || origin === "forked";
 const LOCAL_STAYS = "An entry named local stays on this CYFR. To publish it, make a copy under your namespace below: yourname.thing instead of local.thing.";
 /** What each kind of entry is, said once where the page begins. */
-const KINDS = "A reagent is a small program CYFR runs. A scroll is instructions your Aqua reads.";
+const KINDS = "A reagent is a small program CYFR runs. A scroll is instructions and files for your Aqua, whose program may run scripts in them.";
 const PAGES = "A tincture is a page. CYFR can’t open these yet.";
 /** Where a version of an entry came from. */
 /** Which version an entry is at from now on, in words. */
@@ -425,13 +425,14 @@ export function entry(ground: Ground, named: string, file?: string): View {
     page.helps(kind && HELPS[kind][active === undefined ? "unused" : "used"]);
     /** Has `version` used from now on. */
     const uses = (version: string, label?: string) => page.act("entry.activate", { entry: at(entry, version) }, again, label);
-    const stored = versions.map(({ version, digest, origin, pulled, stored_at }) => row(
+    const stored = versions.map(({ version, digest, origin, pulled, others, stored_at }) => row(
       version,
       el("div", { class: "metadata" },
         version === active && pill("In use"),
         el("div", {}, CAME[origin]),
         el("div", { class: "numeric" }, when(stored_at)),
         el("div", {}, "Stored here as ", el("code", { title: digest }, `${digest.slice(0, 19)}…`)),
+        ...(others ?? []).map((from) => el("div", { class: "metadata-detail" }, `Has code from ${from}.`)),
         // Whole, since it is there to be compared with the one its publisher was shown.
         pulled && el("div", { class: "metadata-detail" }, "The release’s digest: ", el("code", {}, pulled.digest)),
         pulled && el("div", { class: "metadata-detail" }, pulled.signed ? "It came signed with its namespace’s signing key." : "Its namespace had no signing key when it came, so no signature was checked."),

@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use prima::canvas::NodeId;
+use prima::canvas::{MAX_BOARD, NodeId};
 
 use crate::ops::canvas::{
     Align, AlignLineUp, AlignSide, FormFieldsItemAsks, Hold, HoldSide, Kind, Layout, LayoutFlow,
@@ -37,7 +37,6 @@ const LARGEST_SIDE: i64 = 20_000;
 const LOW: i64 = 40;
 const HIGH: i64 = 1_200;
 const WIDEST_PICTURE: i64 = 640;
-const FURTHEST: i64 = 1_000_000;
 /// How many properties an inspector shows where it does not say.
 const SHOWN: i64 = 8;
 
@@ -46,7 +45,7 @@ fn side(length: i64) -> i64 {
 }
 
 fn place(at: i64) -> i64 {
-    at.clamp(-FURTHEST, FURTHEST)
+    at.clamp(-MAX_BOARD, MAX_BOARD)
 }
 
 /// How many lines `text` takes in a node `width` wide. A character below

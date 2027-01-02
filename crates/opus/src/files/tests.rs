@@ -7,7 +7,7 @@
 use prima::digest::Digest;
 use prima::task::BoxFuture;
 use prima::{CardId, OfferId, Operation, ScopeSet, SharedThreadId};
-use sanctum::cards::Code;
+use sanctum::cards::Chain;
 use sanctum::ops::system::Verdict;
 use sanctum::testing::{athanor_of, by_device};
 use sanctum::{Admitted, Caller, Clearance, Outcome, RawCall, Said};
@@ -77,7 +77,7 @@ impl Home {
                 let said = Said {
                     by: call.actor(),
                     fence: Generation::FIRST,
-                    code: Code::whole(Digest::of(b"its person's Aqua")),
+                    chain: Chain::whole(Digest::of(b"its person's Aqua")),
                     read_scopes: read,
                     digest: Digest::of(b"divorce-papers.pdf"),
                     asked: None,

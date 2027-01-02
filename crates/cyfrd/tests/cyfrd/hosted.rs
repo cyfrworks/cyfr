@@ -45,9 +45,6 @@ fn placed(place: &Place, told: &Value) -> Value {
         let seed = concat!(env!("CARGO_MANIFEST_DIR"), "/../../seed");
         told["seed"] = std::fs::canonicalize(seed).unwrap().to_str().into();
     }
-    if told["blobs"]["path"].is_string() {
-        told["blobs"]["path"] = here("home/blobs");
-    }
     if told["replica"].is_object() {
         told["replica"]["socket"] = here("run/replica.sock");
         arca::testkit::Storage::at(&place.at("run/replica.sock"));
@@ -190,27 +187,19 @@ fn every_description_that_is_accepted_opens_a_home_or_is_said_not_to() {
         } else {
             std::fs::File::open("/dev/null").unwrap().into()
         };
-        let started = starts(&place, &told, handed);
-        if case["opens"] == true {
-            let started = started.ready();
-            if home["fd"].is_u64() {
-                let host = text(&home["hosts"][0]);
-                let asked = asks(UnixStream::connect(&at).unwrap(), host, "/nothing");
-                assert_eq!(asked, "HTTP/1.1 404 Not Found", "{why}");
-            }
-            started.tells(Signal::TERM);
-            let (ended, said) = started.ended();
-            let said = besides_its_locus(&said);
-            assert_eq!((ended, &*said), (code("drained"), ""), "{why}");
-        } else {
-            assert_eq!(started.line(), None, "{why}");
-            let (ended, said) = started.ended();
-            assert_eq!(ended, code("description_refused"), "{why}: {said}");
-            assert_eq!(std::fs::read_dir(place.at("home")).unwrap().count(), 0);
+        let started = starts(&place, &told, handed).ready();
+        if home["fd"].is_u64() {
+            let host = text(&home["hosts"][0]);
+            let asked = asks(UnixStream::connect(&at).unwrap(), host, "/nothing");
+            assert_eq!(asked, "HTTP/1.1 404 Not Found", "{why}");
         }
+        started.tells(Signal::TERM);
+        let (ended, said) = started.ended();
+        let said = besides_its_locus(&said);
+        assert_eq!((ended, &*said), (code("drained"), ""), "{why}");
     }
-    let count = |is: &str| accepted().iter().filter(|case| case[is] == true).count();
-    assert!(count("hosted") >= 2 && count("opens") < accepted().len());
+    let hosted = accepted().iter().filter(|case| case["hosted"] == true);
+    assert!(hosted.count() >= 2);
 }
 
 /// How a home ends that is told `told` and handed `listener`, which is to be

@@ -9,7 +9,6 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::id::{CardId, ScopeSet};
-use crate::json::{self, object};
 use crate::object_only;
 
 /// Why a call did not succeed.
@@ -132,6 +131,11 @@ impl GateRejection {
     }
 }
 
+/// What whoever asked is told of a fault of the home's own, whichever it is: its
+/// reason says that. What was asked may have been done all the same.
+pub const FAULT: &str = "Something went wrong in this CYFR. Check what changed before you try again. If it happens \
+     again, tell an administrator.";
+
 /// An owner raises no card for its caller's own call: the Gate did before
 /// it. So one that refuses for want of a confirmation has met a defect, and
 /// that is what the caller is told.
@@ -141,7 +145,7 @@ impl From<Refusal> for GateRejection {
             Refusal {
                 class: Class::Internal,
                 reason: Reason::new("confirmation_without_card"),
-                message: Cow::Borrowed("Something went wrong."),
+                message: Cow::Borrowed(FAULT),
                 stage: refusal.stage,
             }
         } else {
@@ -337,51 +341,6 @@ pub enum GuestCase {
     Uncertain,
 }
 
-/// What a guest is answered for a refusal (`cyfr:host/types.error`): the
-/// refusal's own reason and sentence, so a guest in a chain and a person at
-/// the console are told one thing.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GuestError {
-    Refused(GuestRefusal),
-    Failed(GuestRefusal),
-    /// The sentence alone.
-    Uncertain(String),
-}
-
-/// The record a guest's `refused` or `failed` carries.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GuestRefusal {
-    pub kind: String,
-    pub message: String,
-}
-
-impl GuestRefusal {
-    /// The reply a runner hands its guest's emit when an event was not
-    /// taken: `{"error":{"type":…,"message":…}}`.
-    pub fn reply(&self) -> String {
-        let fields = object([
-            ("type", self.kind.as_str().into()),
-            ("message", self.message.as_str().into()),
-        ]);
-        json::write(&object([("error", fields)]))
-    }
-}
-
-impl From<&Refusal> for GuestError {
-    fn from(refusal: &Refusal) -> Self {
-        let message = refusal.message.clone().into_owned();
-        let record = |message| GuestRefusal {
-            kind: refusal.reason.as_str().to_owned(),
-            message,
-        };
-        match refusal.class.guest_case() {
-            GuestCase::Refused => Self::Refused(record(message)),
-            GuestCase::Failed => Self::Failed(record(message)),
-            GuestCase::Uncertain => Self::Uncertain(message),
-        }
-    }
-}
-
 /// Why a call is not answered whose first, under the same key, is being
 /// answered still.
 pub const STILL_AT_WORK: Reason = Reason::new("call_in_progress");
@@ -464,13 +423,16 @@ mod tests {
     ];
 
     #[test]
-    fn guest_error_render() {
+    fn each_class_is_one_case_of_a_guests() {
         let vectors = vectors("guest_error");
         vectors.assert_sections(
-            &["version", "envelope", "encode_error", "render", "cases"],
-            // The names a runner gives its own refusals, and how it answers
-            // what is not JSON.
+            &["version", "cases"],
+            // What a runner writes of it for its guest, the names it gives its own
+            // refusals, and how it answers what is not JSON.
             &[
+                "envelope",
+                "encode_error",
+                "render",
                 "fallback",
                 "fetch_types",
                 "invoke_types",
@@ -490,37 +452,8 @@ mod tests {
             };
             assert_eq!(told["error"], case, "{told}");
         }
-        // One refusal of each class, and the sentence a guest is told. The
-        // one class that is left out has its sentence in another file.
-        let confirm = crate::testkit::vectors("confirmation");
-        let confirm = text(&confirm.section("signal")["message"]);
-        let rendered = vectors
-            .cases("render")
-            .iter()
-            .filter_map(|case| Some((class(text(case.get("class")?)), text(&case["sentence"]))));
-        let mut rendered: Vec<_> = rendered.collect();
-        rendered.push((Class::ConfirmationRequired, confirm));
-        rendered.sort_by_key(|(class, _)| Class::ALL.iter().position(|it| it == class));
-        assert_eq!(rendered.len(), Class::ALL.len());
-        for ((class, sentence), (named, case)) in rendered.into_iter().zip(GUEST_CASES) {
-            assert_eq!(class, named);
-            let refusal = Refusal {
-                class,
-                reason: Reason::new("a_reason"),
-                message: sentence.to_owned().into(),
-                stage: Stage::Handler,
-            };
-            let record = GuestRefusal {
-                kind: "a_reason".into(),
-                message: sentence.into(),
-            };
-            let expected = match case {
-                GuestCase::Refused => GuestError::Refused(record),
-                GuestCase::Failed => GuestError::Failed(record),
-                GuestCase::Uncertain => GuestError::Uncertain(sentence.into()),
-            };
-            assert_eq!(GuestError::from(&refusal), expected);
-        }
+        let all = Class::ALL.map(|class| (class, class.guest_case()));
+        assert_eq!(all, GUEST_CASES);
     }
 
     /// What a step met before its owner had a call is the home's own, and what
@@ -550,29 +483,6 @@ mod tests {
             assert_eq!(once.stage(), Stage::Once);
             assert_eq!(once.says_nothing(), class.is_trouble(), "{class:?}");
         }
-    }
-
-    #[test]
-    fn guest_error_envelope() {
-        let vectors = vectors("guest_error");
-        let envelope = vectors.section("envelope");
-        assert_eq!(envelope["member"], "error");
-        assert_eq!(envelope["fields"], serde_json::json!(["type", "message"]));
-        let mut held = 0;
-        for case in vectors.cases("encode_error") {
-            // A message that is no text is one no sentence of CYFR's is.
-            let Some(message) = case["message"].as_str() else {
-                continue;
-            };
-            held += 1;
-            let record = GuestRefusal {
-                kind: text(&case["type"]).into(),
-                message: message.into(),
-            };
-            let reply: serde_json::Value = serde_json::from_str(&record.reply()).unwrap();
-            assert_eq!(reply, case["answer"], "{}", case["why"]);
-        }
-        assert_eq!(held, 4);
     }
 
     #[test]

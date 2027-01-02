@@ -56,8 +56,6 @@ points! {
     ObjectWritten,
     /// It is put in its place.
     ObjectMade,
-    /// The commit that gives back the room it was promised.
-    Staged,
     /// A commit that lets go of what nothing refers to.
     Drop,
     /// A blob that nobody holds is deleted, before its rows are.

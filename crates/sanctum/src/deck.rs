@@ -54,8 +54,8 @@ use crate::ops::system::{self, AnsweredOn, AnsweredOnKind as On, SystemSettleArg
 use crate::people::{Belief, RETURN_PATH};
 use crate::ports::{BegunBy, Credentials, OfTheCrew};
 use crate::rows::{
-    AnswerRow, AthanorRow, CardEvent, CardKind, CardRow, CardState, Carried, EntryRow, Kept,
-    Through,
+    AnswerRow, Asking, AthanorRow, CardEvent, CardKind, CardRow, CardState, Carried, EntryRow,
+    Grantee, Kept, Through,
 };
 use crate::shares;
 use crate::standings;
@@ -131,6 +131,8 @@ pub(crate) const MAX_SIGNING_CHARS: usize = 16_384;
 pub(crate) const MAX_FACTS: usize = 32;
 const MAX_LABEL_CHARS: usize = 80;
 pub(crate) const MAX_VALUE_CHARS: usize = 512;
+/// Why a line that no card can show whole is refused.
+pub(crate) const LINE_NOT_SHOWN: Reason = Reason::new("line_not_shown");
 /// How many facts a card has beside those that say where a credential goes.
 const BESIDE_WHERE: usize = 8;
 
@@ -165,14 +167,6 @@ const EACH_TIME: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("asked_each_time"),
     "This is asked each time. Allow it once, or deny it.",
-);
-/// What is always allowed is allowed to a tool, and a version that nobody chose
-/// is none yet.
-const ONCE_CHOSEN: &str = "You can always allow this once you use this version.";
-const NOT_CHOSEN: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("version_not_chosen"),
-    ONCE_CHOSEN,
 );
 const NOT_SIGNED: Refusal = Refusal::new(
     Class::Conflict,
@@ -240,12 +234,12 @@ const PLACED_ELSEWHERE: Refusal = Refusal::new(
 const FIELD_UNSAID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_field_unsaid"),
-    "A bundle holds several secrets. Choose which field the program gets.",
+    "A bundle holds several values. Choose which one the program gets.",
 );
 const FIELD_UNKNOWN: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_field_unknown"),
-    "Only a bundle has named fields. This credential is a single secret: leave the field out, and \
+    "Only a bundle has named values. This credential is a single one: leave the name out, and \
      the program gets that.",
 );
 const NOT_FOR_SERVER: Refusal = Refusal::new(
@@ -291,12 +285,12 @@ const NO_ANSWER: Refusal = Refusal::new(
 );
 pub(crate) const UNSHOWN: Refusal = Refusal::new(
     Class::InvalidArgument,
-    Reason::new("line_not_shown"),
+    LINE_NOT_SHOWN,
     "This can't be shown on a card, so it can't be allowed.",
 );
 const MORE_THAN_A_CARD: Refusal = Refusal::new(
     Class::InvalidArgument,
-    Reason::new("line_not_shown"),
+    LINE_NOT_SHOWN,
     "This is more than a card can show, so nobody was asked and nothing was done. Do less at once.",
 );
 
@@ -323,6 +317,9 @@ const THE_ROLE: &str = "Your Aqua";
 const ASKED_FROM: &str = "Asked from";
 /// That of what its person began in CYFR.
 const IN_CYFR: &str = "CYFR";
+
+/// What stands between two entries where the first started the other.
+const THROUGH: &str = " through ";
 
 /// Whom what `named` is always allowed counts for, where that is more than the one
 /// who asked: a person's crew goes by one code (`asking::aqua`), so what one of them
@@ -573,7 +570,7 @@ fn is_told_whole(core: &Core, row: &CardRow, surface: Surface) -> Result<bool, R
     if surface.chat.is_some() && (is_hidden || shown.is_read_here) {
         return Ok(false);
     }
-    let sentence = sentence_of_line(&core.catalog, row);
+    let sentence = sentence_of_line(&core.catalog, row, true);
     Ok(surface.holds((&*shown.title, sentence.as_deref()), &shown.facts))
 }
 
@@ -601,10 +598,18 @@ fn asked_on(catalog: &Catalog, line: &str) -> authority::Card {
     card.unwrap_or(authority::Card::LineSecret)
 }
 
-/// Whether a version that nobody chose asks `row`: it is allowed once, and
-/// always by nobody.
+/// Whether a version that nobody chose asks `row`, or started what does: it is
+/// allowed once, and always by nobody.
 fn is_of_unchosen(row: &CardRow) -> bool {
-    matches!(row.kind, CardKind::Line | CardKind::Ask) && row.tool.is_none()
+    matches!(row.kind, CardKind::Line | CardKind::Ask) && row.grantee().is_none()
+}
+
+/// When such a card may be always allowed.
+fn once_chosen(row: &CardRow) -> &'static str {
+    match row.code.len() {
+        0 | 1 => "You can always allow this once you use this version.",
+        _ => "You can always allow this once you use these versions of each reagent.",
+    }
 }
 
 /// The card of the settlement tables that `row` is answered as.
@@ -916,8 +921,7 @@ pub(crate) fn news(
         asker: asker.to_owned(),
         number: None,
         digest: Digest::of(shown.as_bytes()),
-        manifest: None,
-        tool: None,
+        code: Vec::new(),
         line: None,
         entry: None,
         stood: None,
@@ -1068,6 +1072,7 @@ pub(crate) fn signing(row: &CardRow) -> Result<(Request, Box<Record>), Refusal> 
 
 fn fact(label: &str, value: String) -> system::Fact {
     system::Fact {
+        aside: None,
         label: label.to_owned(),
         untrusted: false,
         value,
@@ -1075,22 +1080,36 @@ fn fact(label: &str, value: String) -> system::Fact {
 }
 
 /// What a confirmation shows: every labelled detail of its preview, in the
-/// order the catalog gives them, and what it is on where none of them says so.
+/// order its record has them, and what it is on where none of them says so.
 /// A list that is longer than one fact holds is shown item by item, or as many
 /// to a fact as it holds where a card would be too long otherwise. One whose
 /// items stand between quotes, which is how its owner has them told apart, is
-/// never run together where there is room. What a secret is bound to comes
-/// last: it is there to be signed, and says nothing to whoever reads the rest.
+/// never run together where there is room. What nobody has to judge comes last
+/// (`is_aside`): it is there to be signed, and says nothing to whoever reads the
+/// rest.
 pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
-    let is_bound = |(name, _): &&(String, String)| name == BINDING;
-    let (bound, said): (Vec<_>, Vec<_>) = preview.labels.iter().partition(is_bound);
+    let (asides, said): (Vec<_>, Vec<_>) = preview
+        .labels
+        .iter()
+        .partition(|(name, _)| is_aside(preview, name));
     let shown = |are_filled| {
         let mut facts = details(preview, &said, are_filled);
-        let resource = preview.resource.iter();
+        // What is called as the call itself names it is said by that name: the ID
+        // beside it says nothing more.
+        let named = match preview.details.get("name") {
+            Some(Detail::Text(name)) => Some(format!("{} (", quoted(name))),
+            Some(Detail::List(_)) | None => None,
+        };
+        let is_named = |on: &str| named.as_deref().is_some_and(|it| on.starts_with(it));
+        let resource = preview.resource.iter().filter(|on| !is_named(on));
         let unsaid = resource.filter(|on| facts.iter().all(|fact| fact.value != **on));
         let on: Vec<_> = unsaid.map(|on| fact("On", on.clone())).collect();
         facts.extend(on);
-        facts.extend(details(preview, &bound, are_filled));
+        let asides = details(preview, &asides, are_filled).into_iter();
+        facts.extend(asides.map(|fact| system::Fact {
+            aside: Some(true),
+            ..fact
+        }));
         facts
     };
     let facts = shown(false);
@@ -1098,6 +1117,30 @@ pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
         facts
     } else {
         shown(true)
+    }
+}
+
+/// Whether the detail `name` of `preview` says how something is done and never
+/// what: the digest of what a credential is bound to, in which header of a request
+/// it stands, and that it goes over https at the usual port. What is otherwise than
+/// it was until now stands beside that.
+fn is_aside(preview: &Preview, name: &str) -> bool {
+    let said = |name: &str| match preview.details.get(name) {
+        Some(Detail::Text(text)) => Some(&**text),
+        Some(Detail::List(_)) | None => None,
+    };
+    let changes = |was: &str| preview.details.contains_key(was);
+    match name {
+        BINDING => true,
+        "placement" => {
+            let place = said(name).and_then(|it| Placement::parse(it).ok());
+            place.is_some_and(|it| it.is_header()) && !changes("was_placement")
+        }
+        "destination_scheme" | "destination_port" => {
+            let usual = (Some("https"), Some("443"));
+            (said("destination_scheme"), said("destination_port")) == usual && !changes("was_port")
+        }
+        _ => false,
     }
 }
 
@@ -1233,7 +1276,7 @@ pub(crate) fn item(
                 shown.facts = vec![elsewhere()];
                 shown.writes = None;
             }
-            let sentence = sentence_of_line(catalog, row);
+            let sentence = sentence_of_line(catalog, row, surface.is_told(row));
             if waiting && surface.is_told(row) {
                 let asked = (&*shown.title, sentence.as_deref());
                 if !surface.holds(asked, &shown.facts) {
@@ -1242,6 +1285,7 @@ pub(crate) fn item(
                 }
             }
             let facts = shown.facts.into_iter().map(|fact| system::Fact {
+                aside: (fact.kind == FactKind::Aside).then_some(true),
                 label: fact.label,
                 untrusted: fact.untrusted,
                 value: fact.value,
@@ -1252,9 +1296,9 @@ pub(crate) fn item(
                 let about = always.about.iter();
                 let about = about.flat_map(|it| pieces("Always allow covers", it));
                 facts.extend(about.map(|(label, it)| fact(&label, it)));
-                let whom = always.whom(row.thread.is_some());
-                facts.extend(whom.map(|it| fact("Always allow counts for", it.to_owned())));
+                facts.extend(counts_for(always.whom(row.thread.is_some())));
             }
+            facts.sort_by_key(|fact| fact.aside == Some(true));
             payload = shown.payload.filter(|_| waiting);
             writes = shown.writes.filter(|_| waiting).and_then(|it| it.wire());
             let kind = match row.kind {
@@ -1310,10 +1354,11 @@ pub(crate) fn item(
         name: it.name,
     });
     Ok(system::Card {
+        // Where its person is, a chat is told of what was asked from it alone.
         answered_on: row
             .answered_on
             .clone()
-            .filter(|_| state == system::CardState::Settled),
+            .filter(|_| state == system::CardState::Settled && surface.is_told(row)),
         asked_at: (row.state == CardState::Left || row.kind == CardKind::News)
             .then(|| row.id.minted_at()),
         card: row.id,
@@ -1342,15 +1387,31 @@ fn undone_of(rows: &Rows<'_, '_>, record: &Record) -> Kept<String> {
     Ok(stands.unwrap_or_else(|| "Nothing was changed.".to_owned()))
 }
 
+/// Whom and what an answer for good to a card counts for, `whom` where it says one:
+/// it answers each card that waits for the same already too, set aside or not
+/// (`close_covered`).
+fn counts_for(whom: Option<&str>) -> impl Iterator<Item = system::Fact> {
+    let said = whom.map_or_else(
+        || "Cards already waiting for the same too".to_owned(),
+        |it| format!("{it}, and cards already waiting for the same"),
+    );
+    let said: Vec<_> = pieces("Always allow counts for", &said).collect();
+    said.into_iter().map(|(label, it)| fact(&label, it))
+}
+
 /// What is said on a card of a line or an ask beside its title, where it
 /// says more than its facts do.
-fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
+///
+/// A surface that is not told where a credential goes, as `is_told` says, has no
+/// address below it.
+fn sentence_of_line(catalog: &Catalog, row: &CardRow, is_told: bool) -> Option<String> {
     let line = row.line.as_deref().unwrap_or_default();
     let card = asked_as(catalog, row);
     // A turn's card for deleting is of the path, and names no operation. What a
     // reagent deletes is its own to say.
     let deletes = row.asker.starts_with(TURN) && line.starts_with("storage:delete:");
-    let named = match line_of(line) {
+    let of_line = line_of(line);
+    let named = match of_line {
         Some(LineName::Operation) => line.split(':').nth(1),
         _ => deletes.then_some(DELETING),
     };
@@ -1364,7 +1425,18 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
         match card {
             authority::Card::Ask => Some("The reagent asks to do this."),
             authority::Card::LineSecret => {
-                Some("The reagent that asks can read the secret itself.")
+                Some("The reagent that asks can read the credential itself.")
+            }
+            authority::Card::Line | authority::Card::LineOnce
+                if of_line == Some(LineName::Credential) =>
+            {
+                Some(if is_told {
+                    "CYFR adds this credential to a request to the address below, and doesn't show it \
+                     to what asks."
+                } else {
+                    "CYFR adds this credential to a request to the destination you approve, and \
+                     doesn't show it to what asks."
+                })
             }
             authority::Card::Line
             | authority::Card::LineOnce
@@ -1376,8 +1448,8 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
     let over = asker_is_over(row).then_some(over);
     let always = match card {
         authority::Card::LineOnce => over.map(|_| "This can't be always allowed."),
-        _ if is_of_unchosen(row) => Some(ONCE_CHOSEN),
-        _ => over.map(|_| "If you always allow it, that counts from the next time."),
+        _ if is_of_unchosen(row) => Some(once_chosen(row)),
+        _ => over.map(|_| "If you choose Always allow, it applies from now on, also to a card that is waiting for the same thing."),
     };
     let said: Vec<_> = asks.into_iter().chain(over).chain(always).collect();
     (!said.is_empty()).then(|| said.join(" "))
@@ -1740,8 +1812,7 @@ fn is_confirmed(
         asker: decl.name.to_string(),
         number: None,
         digest: change.digest,
-        manifest: None,
-        tool: None,
+        code: Vec::new(),
         line: None,
         entry: None,
         stood,
@@ -1986,11 +2057,11 @@ impl Confirmed<'_> {
 }
 
 /// The standing answers that allowing `row` for good leaves: one to each line
-/// it kept, for the tool that asked it, named for its person as the card
+/// it kept, for whoever asked it, named for its person as the card
 /// named it. None for a card that keeps no line, none for one that is asked
 /// about each time, and none for what a version asks that nobody chose.
 fn standing_answers(catalog: &Catalog, row: &CardRow, now: u64) -> Result<Vec<AnswerRow>, Refusal> {
-    let (Some(tool), Some(kept)) = (row.tool, &row.line) else {
+    let (Some(caller), Some(kept)) = (row.grantee(), &row.line) else {
         return Ok(Vec::new());
     };
     let always = shown_of(row)?.always;
@@ -2002,7 +2073,7 @@ fn standing_answers(catalog: &Catalog, row: &CardRow, now: u64) -> Result<Vec<An
         Ok(AnswerRow {
             id: answer_id(now)?,
             athanor: row.athanor,
-            caller: Some(tool),
+            caller: Some(caller.clone()),
             kind: line.split(':').next().unwrap_or_default().to_owned(),
             entry: row.entry.filter(|_| always.share.is_none()),
             share: always.share,
@@ -2276,9 +2347,9 @@ fn named(
         // What this home asks no card about yet is refused, and the call
         // with it.
         LineKind::Aloud { widening } => {
-            let who = match line.entry {
-                None => "your Aqua",
-                Some(_) => "this reagent",
+            let who = match line.by {
+                Actor::Turn { .. } => "your Aqua",
+                _ => "this reagent",
             };
             let line = flow::asked(rows, found.athanor, widening)?;
             let about = flow::for_good(rows, widening, found.person, who)?;
@@ -2517,9 +2588,8 @@ enum Standing {
 }
 
 /// What the standing answers to `line` decide of `ways` to answer it: that of
-/// the best way does. Each is to the tool that asks, whichever version of it
-/// this is, or to any caller, and a version that nobody chose has none of the
-/// tool's. A credential that its person said is used first, and that comes
+/// the best way does. Each is to whoever asks (`rows::Grantee`), or to any
+/// caller. A credential that its person said is used first, and that comes
 /// before the one an answer allows, has them asked about it: it is the first of
 /// the ways then. One that comes before only by its provider or its name changes
 /// nothing of what was answered. An answer whose time is up, and one whose
@@ -2537,8 +2607,8 @@ fn standing(
     // One for any caller is of the lines the tables give such an answer.
     let first = ways.first().and_then(|way| line_of::<LineName>(&way.line));
     let any = first.is_some_and(|line| authority::tables().any_caller(line).is_some());
-    let tool = line.code.tool.iter().map(Some);
-    let callers = tool.chain(any.then_some(None));
+    let caller = line.chain.grantee();
+    let callers = caller.iter().map(Some).chain(any.then_some(None));
     let mut allowed = None;
     for (at, way) in ways.iter().enumerate() {
         // Each place it is done in, by every line that covers that one.
@@ -2616,8 +2686,8 @@ fn covering_lines(line: &str) -> Vec<String> {
 
 /// Ends the waiting of each card of `athanor`'s person that one of `given`, the
 /// answers for good which they have just given at `on`, decides, but for `of`, the
-/// one they gave them on: it lets the same tool do what that card asked, whichever
-/// version of it did, or any, by the rule its next call is let on by (`standing`),
+/// one they gave them on: it lets the same caller do what that card asked, or any, by
+/// the rule its next call is let on by (`standing`),
 /// and with the credential as the card showed it and as it still is.
 /// That is the answer to it, and whoever waits there goes on by it. A run whose
 /// card was left is over, so nobody waits for that one, and it is withdrawn. What
@@ -2660,15 +2730,16 @@ fn are_covered(
     given: &[AnswerRow],
     now: u64,
 ) -> Result<bool, Refusal> {
+    let caller = row.grantee();
     let mut to_it = given
         .iter()
-        .filter(|it| it.caller.is_none() || it.caller == row.tool);
+        .filter(|it| it.caller.is_none() || it.caller == caller);
     if let (Some(thread), Some(audience_rev)) = (row.thread, row.audience_rev) {
         let there = (thread, audience_rev);
         let is_touched =
             to_it.any(|it| (it.thread, it.audience_rev) == (Some(thread), Some(audience_rev)));
         return Ok(is_touched
-            && flow::always(rows, row.athanor, row.tool.as_ref(), there, now)?.covers(asked)?);
+            && flow::always(rows, row.athanor, caller.as_ref(), there, now)?.covers(asked)?);
     }
     let parts: Vec<_> = asked.split(BESIDE).collect();
     let lines = parts.iter().flat_map(|part| covering_lines(part));
@@ -2684,12 +2755,12 @@ fn are_covered(
     Ok(true)
 }
 
-/// Whether a standing answer lets the tool that asked `row` do what the line `part`
-/// names, or any tool, with the credential as that card showed it (`standing`).
+/// Whether a standing answer lets whoever asked `row` do what the line `part`
+/// names, or any caller, with the credential as that card showed it (`standing`).
 fn is_always_let(rows: &Rows<'_, '_>, row: &CardRow, part: &str, now: u64) -> Kept<bool> {
     let any = line_of::<LineName>(part)
         .is_some_and(|line| authority::tables().any_caller(line).is_some());
-    for caller in row.tool.iter().map(Some).chain(any.then_some(None)) {
+    for caller in row.grantee().iter().map(Some).chain(any.then_some(None)) {
         for line in covering_lines(part) {
             let answer = rows.answer(row.athanor, caller, &line)?;
             if answer.is_some_and(|it| it.lets(row.stood, now)) {
@@ -2713,21 +2784,40 @@ fn own_answer(
     rows.answer_named(id)?.filter(holds).ok_or(NO_ANSWER)
 }
 
-/// Whom `answer` is to, as its person reads it. An entry by its name, and by whose
-/// it is too where versions from other hands were chosen by that name: two
-/// answers of the same are of two tools then. One of a crew with all of them.
+/// Whom `answer` is to, as its person reads it: each entry by its name and by whose it
+/// is (`by_makers`), and one of a crew with all of them.
 fn is_to(core: &Core, own: &AthanorRead<'_, '_>, answer: &AnswerRow) -> Result<String, Refusal> {
-    let of_a_card = answer.caller.filter(|_| answer.definition.is_none());
-    let entry = EntryRef::parse(&answer.named).ok();
-    if let Some((tool, entry)) = of_a_card.zip(entry) {
-        let makers = core.entries.makers(own, &entry)?;
-        let maker = makers.iter().find(|(it, _)| *it == tool);
-        if let Some((_, maker)) = maker.filter(|_| makers.len() > 1) {
-            return Ok(format!("{}, from {maker},", answer.named));
-        }
+    if let Some(all) = all_of(&answer.named, answer.thread.is_some()) {
+        return Ok(all.to_owned());
     }
-    let all = all_of(&answer.named, answer.thread.is_some());
-    Ok(all.unwrap_or(&answer.named).to_owned())
+    let of_a_card = answer.definition.is_none();
+    match answer.caller.as_ref().filter(|_| of_a_card) {
+        Some(caller) => by_makers(core, own, &answer.named, caller),
+        None => Ok(answer.named.clone()),
+    }
+}
+
+/// The entries that are `named` as an answer to `caller` names them, each by whose it
+/// is too where versions from other hands were chosen by that name: two of the same are
+/// two tools then.
+fn by_makers(
+    core: &Core,
+    own: &AthanorRead<'_, '_>,
+    named: &str,
+    caller: &Grantee,
+) -> Result<String, Refusal> {
+    let mut whom = Vec::new();
+    for (name, tool) in named.split(THROUGH).zip(caller.tools()) {
+        let entry = EntryRef::parse(name).ok();
+        let makers = entry.map(|entry| core.entries.makers(own, &entry));
+        let makers = makers.transpose()?.unwrap_or_default();
+        let maker = makers.iter().find(|(it, _)| it == tool);
+        whom.push(match maker.filter(|_| makers.len() > 1) {
+            Some((_, maker)) => format!("{name}, from {maker},"),
+            None => name.to_owned(),
+        });
+    }
+    Ok(whom.join(THROUGH))
 }
 
 /// The standing answers of `athanor`'s person after `after`, in the order they
@@ -2800,8 +2890,8 @@ fn tools_of(server: &str) -> String {
     format!("tool:{server}:")
 }
 
-/// Drops all that was always allowed to the tools of `versions`, and withdraws
-/// what any of them waits for.
+/// Drops all that was always allowed to the tools of `versions`, by themselves or
+/// with others, and withdraws what any of them waits for, or what it started.
 pub(crate) fn ends_tools(
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
@@ -2817,23 +2907,23 @@ pub(crate) fn ends_tools(
 }
 
 /// Withdraws the cards that wait for what a version asked whose manifest
-/// `is_it`.
+/// `is_it`, or what one started that did.
 pub(crate) fn withdraw_code(
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
     is_it: impl Fn(Digest) -> bool,
 ) -> Result<(), Refusal> {
     for row in rows.cards_waiting(athanor)? {
-        if row.manifest.is_some_and(&is_it) {
+        if row.code.iter().any(|it| is_it(it.manifest)) {
             withdrawn(rows, row, rows.now())?;
         }
     }
     Ok(())
 }
 
-/// Has the cards that wait for what any of `versions` asked be of the tool it is
-/// now, or of none, and drops all that was always allowed to a tool of which none
-/// of them is chosen.
+/// Has the cards that wait for what any of `versions` asked, or what it started did,
+/// be of the tool it is now, or of none, and drops all that was always allowed to a
+/// tool of which none of them is chosen, by itself or with others.
 pub(crate) fn are_now(
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
@@ -2846,10 +2936,12 @@ pub(crate) fn are_now(
         rows.drop_answers_to(athanor, tool)?;
     }
     for mut row in rows.cards_waiting(athanor)? {
-        let now = versions.iter().find(|it| row.manifest == Some(it.manifest));
-        let now = now.map(ToolVersion::code);
-        if let Some(code) = now.filter(|it| it.tool != row.tool) {
-            row.tool = code.tool;
+        let stood = row.code.clone();
+        for it in &mut row.code {
+            let now = versions.iter().find(|of| of.manifest == it.manifest);
+            it.tool = now.map_or(it.tool, |now| now.code().tool);
+        }
+        if row.code != stood {
             keep(rows, &mut row)?;
         }
     }
@@ -2903,7 +2995,7 @@ pub(crate) fn forget(
                 lines.any(|line| covering_lines(line).contains(&answer.line))
             }
         };
-        line && (answer.caller.is_none() || row.tool == answer.caller)
+        line && (answer.caller.is_none() || row.grantee() == answer.caller)
     };
     let given = rows.cards_allowed(athanor)?.into_iter();
     for mut row in given.filter(|row| is_unspent(row) && same(row)) {
@@ -3159,17 +3251,36 @@ pub(crate) fn in_room(items: &[String], mut room: usize) -> Vec<String> {
 /// What tells exactly what would be done is shown whole (`named`), and
 /// anything else without what nobody would see in it.
 fn shown(
-    catalog: &Catalog,
+    (core, own): (&Core, &AthanorRead<'_, '_>),
     line: &Line,
     ways: &[Way],
     (begun_by, from, who): (Option<BegunBy>, Option<AskedFrom>, Option<OfTheCrew>),
 ) -> Result<String, Refusal> {
-    // What is always allowed is allowed to the tool, and no version is said.
-    let (caller, tool) = match (&line.entry, line.by) {
-        (Some(entry), _) => (entry.to_string(), entry.unversioned().to_string()),
-        (None, Actor::Turn { .. }) => (named_as(who.as_ref()), THE_ROLE.to_owned()),
-        // A run is of an entry.
+    let links = line.chain.links();
+    let entries = links.iter().map(|it| it.entry.as_ref());
+    let entries: Vec<_> = match (entries.collect::<Option<_>>(), line.by) {
+        (Some(entries), _) => entries,
+        (None, Actor::Turn { .. }) => Vec::new(),
+        // A run is of an entry, and so is each that it was started by.
         (None, _) => return Err(NOT_A_LINE),
+    };
+    let mut versions = entries.iter().map(ToString::to_string);
+    let began = versions.next();
+    let caller = began.unwrap_or_else(|| named_as(who.as_ref()));
+    // What is always allowed is allowed to the tools, and no version is said.
+    // One that starts itself is one (`rows::Grantee`), and one of another maker that has
+    // its name is not.
+    let mut tools: Vec<_> = links.iter().collect();
+    tools.dedup_by(|it, before| {
+        let is_one = it.code.tool.is_some() && it.code.tool == before.code.tool;
+        is_one || it.code.manifest == before.code.manifest
+    });
+    let tools = tools.iter().filter_map(|it| it.entry.as_ref());
+    let tools: Vec<_> = tools.map(|it| it.unversioned().to_string()).collect();
+    let tool = if tools.is_empty() {
+        THE_ROLE.to_owned()
+    } else {
+        tools.join(THROUGH)
     };
     let fact = |label: &str, value: &str, untrusted| ShownFact {
         label: label.to_owned(),
@@ -3178,6 +3289,8 @@ fn shown(
         kind: FactKind::Plain,
     };
     let mut facts = vec![fact(ASKED_BY, &caller, false)];
+    let through = Fact::everybody("Through", versions).into_iter();
+    facts.extend(through.map(|it| fact(&it.label, &it.value, it.untrusted)));
     if let Some(AskedFrom { what, called }) = from {
         facts.push(fact(ASKED_FROM, what, false));
         // Its person or a model wrote it.
@@ -3226,8 +3339,8 @@ fn shown(
             registry,
             elsewhere: _,
         } => {
-            let decl = asked_about(catalog, operation).ok_or(NOT_ASKED_ABOUT)?;
-            // What it is done to is called what its catalog file calls it.
+            let decl = asked_about(&core.catalog, operation).ok_or(NOT_ASKED_ABOUT)?;
+            // What it is done to is called what its &core.catalog file calls it.
             let named = |of: &Resource| {
                 let mut labels = decl.labels.iter();
                 labels
@@ -3249,7 +3362,7 @@ fn shown(
             facts.push(fact("Field", field, true));
             let to = addresses.iter();
             facts.extend(to.flat_map(|it| whole("It may send it to", it)));
-            "Show a secret to a reagent"
+            "Show a credential to a reagent"
         }
         LineKind::Ask {
             action,
@@ -3272,11 +3385,6 @@ fn shown(
             "Use a tool"
         }
     };
-    let of = |it: &Fact| ShownFact {
-        kind: it.kind,
-        ..fact(&inert(&it.label), &inert(&it.value), it.untrusted)
-    };
-    facts.extend(line.facts.iter().map(of));
     let (best, others) = ways.split_first().ok_or(NO_CREDENTIAL)?;
     if let Some(offer) = &best.offer {
         let label = match offer.share {
@@ -3285,6 +3393,11 @@ fn shown(
         };
         facts.push(fact(label, &called::name(&offer.entry.name), false));
     }
+    let of = |it: &Fact| ShownFact {
+        kind: it.kind,
+        ..fact(&inert(&it.label), &inert(&it.value), it.untrusted)
+    };
+    facts.extend(line.facts.iter().map(of));
     let others = others.iter().filter_map(|way| way.offer.as_ref());
     let others: Vec<_> = others.map(|offer| quoted(&offer.entry.name)).collect();
     if !others.is_empty() {
@@ -3300,15 +3413,28 @@ fn shown(
         (1..=MAX_LABEL_CHARS).contains(&label) && fact.value.chars().count() <= MAX_VALUE_CHARS
     };
     // An Aqua makes versions of what was made here, and of nobody else's.
-    let aquas = if line.code.is_own {
+    let aquas = if links.iter().any(|it| it.code.is_own) {
         ", also ones your Aqua makes"
     } else {
         ""
     };
-    let versions = line
-        .entry
-        .as_ref()
-        .map(|_| format!("Every version of {tool} you use from the same maker{aquas}"));
+    let versions = match tools.len() {
+        0 => None,
+        1 => Some(format!(
+            "Every version of {tool} you use from the same maker{aquas}"
+        )),
+        _ => {
+            let caller = line.chain.grantee();
+            let whom = caller
+                .map(|it| by_makers(core, own, &tool, &it))
+                .transpose()?;
+            let whom = whom.unwrap_or_else(|| tool.clone());
+            let whom = whom.trim_end_matches(',');
+            Some(format!(
+                "Only {whom}. Every version of each you use from the same maker{aquas}"
+            ))
+        }
+    };
     let bound = best.offer.as_ref().map(|it| bound(&it.entry)).transpose()?;
     let about = best.about.iter();
     let always = Always {
@@ -3324,14 +3450,14 @@ fn shown(
             .map(|(share, _)| share),
         bound,
     };
-    let for_good = asked_on(catalog, &best.line) != authority::Card::LineOnce;
+    let for_good = asked_on(&core.catalog, &best.line) != authority::Card::LineOnce;
     let always = for_good.then_some(always);
-    // One more for each thing that allowing it always would allow, and one for whom
-    // that counts.
+    // More for each thing that allowing it always would allow, and for what that counts
+    // for.
     let adds = always.as_ref().map_or(0, |always| {
         let about = best.about.iter().map(|it| pieces("", it).count());
         let is_aloud = flow::audience(&line.kind).is_some();
-        about.sum::<usize>() + usize::from(always.whom(is_aloud).is_some())
+        about.sum::<usize>() + counts_for(always.whom(is_aloud)).count()
     });
     let takes = facts.len() + adds;
     if takes > MAX_FACTS || !facts.iter().all(bounded) {
@@ -3463,8 +3589,7 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
     let who = core.fences.of_the_crew(&tx.read_athanor(&own), claim)?;
     let found = basis.found;
     let asked = rows.card_asked(found.athanor, &asker, line.number)?;
-    let code = line.code;
-    let another = |row: &CardRow| row.digest != line.digest || row.manifest != Some(code.manifest);
+    let another = |row: &CardRow| row.digest != line.digest || !row.is_by(&line.chain);
     if asked.as_ref().is_some_and(another) {
         return Err(ANOTHER.into());
     }
@@ -3543,7 +3668,8 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
         return Err(NOBODY_ANSWERED.into());
     }
     let from = asked_from(core, (&rows, &tx.read_athanor(&own)), begun_by)?;
-    let shown = shown(&core.catalog, line, &ways, (begun_by, from, who))?;
+    let owned = tx.read_athanor(&own);
+    let shown = shown((core, &owned), line, &ways, (begun_by, from, who))?;
     let best = ways.into_iter().next().ok_or(NO_CREDENTIAL)?;
     let stood = best.offer.as_ref().map(|it| bound(&it.entry)).transpose()?;
     let kind = match line.kind {
@@ -3558,8 +3684,7 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
         asker,
         number: Some(line.number),
         digest: line.digest,
-        manifest: Some(code.manifest),
-        tool: code.tool,
+        code: Asking::of(&line.chain),
         line: Some(best.line),
         entry: best.offer.map(|offer| offer.entry.id),
         stood,
@@ -3600,7 +3725,7 @@ fn supersede(rows: &RowsMut<'_, '_>, by: Actor, row: &CardRow, now: u64) -> Kept
         return Ok(());
     }
     for old in rows.cards_about(row.athanor, &row.asker, row.digest)? {
-        if (old.manifest, old.thread) == (row.manifest, row.thread) {
+        if old.thread == row.thread && old.code == row.code {
             gone(rows, old, now)?;
         }
     }
@@ -3615,7 +3740,7 @@ fn supersede(rows: &RowsMut<'_, '_>, by: Actor, row: &CardRow, now: u64) -> Kept
 /// neither is made by the answer, which is for the next run.
 fn waits_already(rows: &Rows<'_, '_>, row: &CardRow) -> Kept<Option<CardId>> {
     let asks = |it: &CardRow| {
-        (it.kind, it.manifest, it.tool) == (row.kind, row.manifest, row.tool)
+        (it.kind, &it.code) == (row.kind, &row.code)
             && (&it.line, it.entry, it.stood) == (&row.line, row.entry, row.stood)
             && (it.thread, it.audience_rev) == (row.thread, row.audience_rev)
             && it.shown == row.shown
@@ -3703,7 +3828,8 @@ pub(crate) fn waiting(
                 StoreError::Depleted.into()
             }
         } else if for_good && is_of_unchosen(&row) {
-            NOT_CHOSEN
+            let why = Reason::new("version_not_chosen");
+            Refusal::new(Class::Forbidden, why, once_chosen(&row))
         } else if for_good {
             EACH_TIME
         } else {
@@ -4377,7 +4503,7 @@ pub(crate) fn gives(
         rows.put_answer(&AnswerRow {
             id: answer_id(now)?,
             athanor,
-            caller: Some(caller),
+            caller: Some(caller.clone()),
             kind: line.split(':').next().unwrap_or_default().to_owned(),
             entry: Some(entry.id),
             share: None,
@@ -4403,7 +4529,7 @@ fn given(
     core: &Core,
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
-    (caller, line): (&Digest, &str),
+    (caller, line): (&Grantee, &str),
     (entry, placement): (EntryId, Option<&Placement>),
     may: impl Fn(&EntryRow) -> bool,
 ) -> Result<EntryRow, Refusal> {
@@ -4493,7 +4619,8 @@ impl Instead {
             line,
             ..
         } = &self.answer;
-        let caller = caller.map(|it| it.to_string()).unwrap_or_default();
+        let caller = caller.as_ref().map(Grantee::to_string);
+        let caller = caller.unwrap_or_default();
         [definition.clone().unwrap_or_default(), caller, line.clone()]
     }
 }

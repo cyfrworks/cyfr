@@ -26,7 +26,7 @@ use opus::ops::{
 use prima::dest::{Destination, Scheme};
 use prima::op::{CallerClass, Effect, Reduces, Replay, ScopeClass};
 use prima::teller::CredentialKind;
-use prima::testkit::contracts_json;
+use prima::testkit::{contracts_json, spelled};
 use prima::{
     Catalog, Class, EntryId, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId,
     Plane, Refusal, RunId, Stage, Stream, TurnId,
@@ -57,26 +57,6 @@ const FAMILIES: [&str; 11] = [
     "usage",
     "webhook",
 ];
-
-/// `value` with each `{"$repeat": [what, times]}` written out.
-fn spelled(value: &Value) -> Value {
-    let Some([what, times]) = value["$repeat"].as_array().map(Vec::as_slice) else {
-        return match value {
-            Value::Array(items) => items.iter().map(spelled).collect(),
-            Value::Object(members) => {
-                let member = |(name, value): (&String, &Value)| (name.clone(), spelled(value));
-                members.iter().map(member).collect()
-            }
-            _ => value.clone(),
-        };
-    };
-    let times = usize::try_from(times.as_u64().unwrap()).unwrap();
-    match what {
-        Value::String(text) => text.repeat(times).into(),
-        Value::Array(items) => vec![spelled(&items[0]); times].into(),
-        _ => panic!("{what} is not repeated"),
-    }
-}
 
 fn raw(value: &Value) -> Arc<RawValue> {
     to_raw_value(&spelled(value)).unwrap().into()

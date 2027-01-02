@@ -114,6 +114,47 @@ fn every_record_is_heard_by_whoever_is_to_hear_it_and_by_nobody_else() {
     assert_eq!(arca::unheard(DOMAINS), Vec::<String>::new());
 }
 
+/// Each domain's paper says what each of its tables holds, and no paper has a
+/// table that is not there.
+#[test]
+fn a_paper_names_every_table_of_its_domain_and_no_other() {
+    macro_rules! paper {
+        ($name:literal) => {
+            include_str!(concat!("../../../../architecture/modules/", $name, ".md"))
+        };
+    }
+    let papers = [
+        ("sanctum_", paper!("sanctum")),
+        ("compendium_", paper!("compendium")),
+        ("opus_", paper!("opus")),
+        ("canvas_", paper!("canvas")),
+        ("aqua_", paper!("aqua")),
+        ("aqua_memory_", paper!("aqua")),
+        ("emissary_", paper!("emissary")),
+    ];
+    assert_eq!(papers.len(), DOMAINS.len());
+    for domain in DOMAINS {
+        let of = domain.prefix;
+        let (_, paper) = papers.iter().find(|(prefix, _)| *prefix == of).unwrap();
+        // The first cell of a row names them, each as code. A file's or a type's
+        // name has more in it than a table's.
+        let rows = paper.lines().filter_map(|line| line.strip_prefix("| "));
+        let cells = rows.filter_map(|row| row.split(" |").next());
+        let names = cells.flat_map(|cell| cell.split('`').skip(1).step_by(2));
+        let ours = |name: &&str| {
+            let whose = papers.iter().map(|(prefix, _)| *prefix);
+            let whose = whose.filter(|prefix| name.starts_with(prefix));
+            whose.max_by_key(|prefix| prefix.len()) == Some(of)
+        };
+        let is_plain = |name: &&str| name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+        let names = names.filter(is_plain);
+        let named: BTreeSet<&str> = names.filter(ours).collect();
+        let tables = domain.tables.iter().map(|table| table.name);
+        let indexes = domain.search.iter().map(|index| index.name);
+        assert_eq!(named, tables.chain(indexes).collect(), "{of}");
+    }
+}
+
 /// A folder of a test's own, gone when this is.
 pub(crate) struct Folder(pub(crate) PathBuf);
 
@@ -645,8 +686,8 @@ async fn a_home_opens_once_every_athanor_has_its_release_and_not_with_one_that_c
             "\0\u{4}\u{3}abc",
         ),
         (
-            "r:local.files:1.1.0",
-            "entries/local/r/files/1.1.0/wit/files.wit",
+            "r:local.files:1.1.1",
+            "entries/local/r/files/1.1.1/wit/files.wit",
             "// One more.\n",
         ),
     ] {
@@ -687,7 +728,7 @@ async fn a_release_that_cannot_be_brought_to_somebody_opens_nothing_until_it_can
         // Who, whose, and what it failed by.
         let said = format!(
             "{consumer} couldn't bring this release to {theirs}: store_conflict: Something else \
-             changed this first."
+             changed this first. Look at it again."
         );
         assert_eq!(opened, Err(Stop::Faulted(said)));
         assert!(!begun.iter().any(|name| name.starts_with("listeners.")));
@@ -785,7 +826,7 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
 
     let [mine, _] = both;
     let blobs = store.blobs(Arc::new(NoQuota));
-    let root = shipped.join("entries/local/s/cyfr/1.2.8");
+    let root = shipped.join("entries/local/s/cyfr/1.2.9");
     let (mut folders, mut kept) = (vec![root.join("skills")], 0);
     while let Some(within) = folders.pop() {
         for item in std::fs::read_dir(within).unwrap() {
@@ -832,7 +873,7 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
 /// How often the scroll that ships is in use in the home in `folder`, and
 /// whether `mine` is told all that it was, and this release's soul.
 fn has_scroll_and_is_told(folder: &Folder, mine: prima::AthanorId) -> (usize, bool) {
-    let scroll = "compendium_activations WHERE entry = 's:local.cyfr' AND version = '1.2.8'";
+    let scroll = "compendium_activations WHERE entry = 's:local.cyfr' AND version = '1.2.9'";
     let told = [
         "name = 'ada' AND text = 'You count twice.'",
         "name = 'rules' AND text = 'Be kind.'",

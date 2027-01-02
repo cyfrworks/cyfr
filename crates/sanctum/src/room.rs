@@ -4,7 +4,7 @@
 //! Room: whether the home takes on what a call asks for, once its caller may
 //! ask for it.
 
-use arca::{ReserveState, StoreError};
+use arca::{Lane, StoreError};
 use prima::op::{Effect, Reduces};
 use prima::{OpDecl, Refusal, Stage};
 use serde_json::value::RawValue;
@@ -82,10 +82,16 @@ pub(crate) fn takes_nothing_on(decl: &OpDecl, reduces: bool) -> bool {
 }
 
 /// Whether the home has room for the call `met`: in its storage, for one that
-/// is not `light`, and in how often its caller asks. One that `reduces`
+/// is not `light`, and in how often its caller asks. One that gives room back is
+/// let in for as long as its owner can write it. One that `reduces`
 /// authority alone is asked for as often as anyone likes.
 pub(crate) fn room(core: &Core, met: &Met, reduces: bool, light: bool) -> Result<(), Refusal> {
-    if !light && core.store.reserve() == ReserveState::Depleted {
+    let lane = if met.gives_room {
+        Lane::Room
+    } else {
+        Lane::Normal
+    };
+    if !light && !core.store.takes(lane) {
         return Err(Refusal::from(StoreError::Depleted).at(Stage::Room));
     }
     match &met.tried {

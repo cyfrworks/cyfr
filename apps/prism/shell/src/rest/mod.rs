@@ -29,14 +29,14 @@ fn undone(reason: &'static str, message: &'static str) -> GateRejection {
 }
 
 #[cfg(test)]
-mod testing {
+pub(crate) mod testing {
     use std::path::PathBuf;
 
     /// A folder of its own for one test, gone with it.
-    pub(super) struct Folder(pub(super) PathBuf);
+    pub(crate) struct Folder(pub(crate) PathBuf);
 
     impl Folder {
-        pub(super) fn new(name: &str) -> Self {
+        pub(crate) fn new(name: &str) -> Self {
             let name = format!("cyfr-{name}-{}", std::process::id());
             let folder = std::env::temp_dir().join(name);
             std::fs::create_dir_all(&folder).unwrap();

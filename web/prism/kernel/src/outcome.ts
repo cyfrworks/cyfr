@@ -4,7 +4,8 @@
 // What a call to the home came to, as the kernel's cards and forms read it,
 // whichever way it was made.
 
-import { type Rejection, refused } from "./wire/rejection.ts";
+import type { Rejection } from "../../shared/src/port.ts";
+import { refused } from "./wire/rejection.ts";
 
 export type Outcome = { ok: unknown } | { refusal: Rejection };
 

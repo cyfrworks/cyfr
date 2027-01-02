@@ -11,11 +11,12 @@ use compendium::Shipped;
 use opus::testkit::{starts, with_places};
 use opus::{Origin, RunEnd, RunState};
 use prima::CardId;
+use prima::locus::host_api::Callback;
 use sanctum::ops::{SystemAnswers, SystemForget, SystemHandlers};
 use sanctum::testing::athanor_kept;
 
 use super::*;
-use crate::support::{Runner, Worker, passes, seed, settles};
+use crate::support::{Runner, Worker, passes, seed, settles, shipped};
 
 const HTTP: &str = "r:local.http";
 
@@ -640,6 +641,66 @@ async fn a_run_has_its_person_asked_as_what_it_runs() {
     let listed = home.list_by(&who, listed).await.unwrap();
     let declared = listed["tool"]["declared"].as_str();
     home.is_asked(&step, get(json!({ "a": 1 }), declared)).await;
+}
+
+/// A reagent that may always use a tool may not for another that started it: that is
+/// asked about with the other, and what is always allowed then is for the two.
+#[tokio::test]
+async fn a_tool_that_a_reagent_may_always_use_is_asked_about_as_another_starts_it() {
+    let mut worker = Worker::serve();
+    let (home, who, _) = Home::with_get(&worker.runtime).await;
+    home.has_shipped().await;
+    let http = Shipped::all(&seed()).unwrap().into_iter();
+    let http = http.map(|it| it.entry().to_string());
+    let http = http.filter(|it| it.starts_with(HTTP)).next_back().unwrap();
+    let starter = shipped(
+        "starter",
+        "1.0.0",
+        json!({ "dependencies": { "static": [http] } }),
+        b"\0asm\x0d\0\x01\0",
+    );
+    let filled =
+        compendium::testkit::fill(&home.compendium, home.athanor().await, &[starter]).await;
+    filled.unwrap();
+    let call = || get(json!({ "a": 1 }), None);
+    let (_, by, _runner) = home.has_run(&mut worker).await;
+    let card = home.is_asked(&by, call()).await;
+    settles(&home.sanctum, &who, card, "allow_always").await;
+    home.is_done(&by, call()).await;
+
+    let of = (home.me, home.athanor().await);
+    let mut held = Vec::new();
+    for is_allowed in [false, true] {
+        let named = ("r:local.starter", "api#go");
+        starts(&home.opus, of, Origin::Interactive, named)
+            .await
+            .unwrap();
+        let started = worker.started.recv().await.unwrap();
+        let mut above = Runner::of(&home.opus, &started, "run_one");
+        assert_eq!(above.attach(&started).await.kind(), "ok");
+        let asks = json!({
+            "args": {}, "child_key": "ck_1", "function": "api#fetch", "need": null,
+            "reference": http,
+        });
+        let child = above.call(Callback::AdmitChild, &asks.to_string()).await;
+        let (given, child) = above.child(&child.ok());
+        let (_, run) = given.attempt.execution_id.split_once('/').unwrap();
+        let run = RunId::parse(run).unwrap();
+        held.extend([above, child]);
+        let by = Caller::Run(RunClaim::new(run, Generation::FIRST, home.me, None));
+        if is_allowed {
+            home.is_done(&by, call()).await;
+            continue;
+        }
+        let card = home.is_asked(&by, call()).await;
+        let shown = raised(&home.sanctum, &who, card).await.facts;
+        let said = |label: &str| &shown.iter().find(|it| it.label == label).unwrap().value;
+        assert_eq!(
+            (&**said("Asked by"), said("Through")),
+            ("r:local.starter:1.0.0", &http)
+        );
+        settles(&home.sanctum, &who, card, "allow_always").await;
+    }
 }
 
 /// A tool is found, asked about and used by the name its server gave it. What
