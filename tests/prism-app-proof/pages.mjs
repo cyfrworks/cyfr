@@ -119,7 +119,7 @@ export function pages(desk) {
   async function gives(link) {
     await desk.types("entry", "Link", link);
     await presses("Add");
-    await desk.sees(SAYS.browser);
+    await desk.sees(SAYS.itsCode);
     return SAYS.code.exec(await desk.shows())[0];
   }
   /** Leaves what shows them around, at whichever step of it they are. */

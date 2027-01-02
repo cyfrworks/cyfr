@@ -636,7 +636,7 @@ impl Homes {
         if self.account_id().is_some_and(|it| it != whose) {
             let other = Some(Passkey::OtherAccount {});
             self.ends_waiting(|it, _| *it == home, other, now, acts);
-            return;
+            return self.calls_back(now, acts);
         }
         let waits = Waits::Signed {
             request,
@@ -710,7 +710,7 @@ impl Homes {
                 Err(Some(why)) => {
                     let why = Some(Passkey::Failed { why: why.name() });
                     self.ends_waiting(|it, _| *it == home, why, now, acts);
-                    return;
+                    return self.calls_back(now, acts);
                 }
             };
         if !self.is_signed_in() && on_page {
@@ -722,7 +722,8 @@ impl Homes {
             };
             self.waits_for(&home, waits, until, now, acts);
             // Its page may have been closed while they were away.
-            return self.asks_for_a_home_again(now, acts);
+            self.asks_for_a_home_again(now, acts);
+            return self.calls_back(now, acts);
         }
         self.brings(
             &home,

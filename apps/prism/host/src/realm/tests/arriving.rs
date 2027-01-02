@@ -174,6 +174,7 @@ fn what_came_through_a_browser_waits_for_their_word() {
     app.adds(CAROL);
     let request = app.page_opened();
     let log = FakeLog::new(1);
+    app.goes_to_browser();
     app.signs_as(&log, &request);
     let code = shown_code(&app.holder.key().kid());
     let computer = json!({
@@ -182,16 +183,27 @@ fn what_came_through_a_browser_waits_for_their_word() {
     });
     assert_eq!(app.shown["page"]["computer"], computer);
     assert!(is_nowhere(&app) && !app.homes.is_signed_in());
-    assert_eq!(
-        app.called.last(),
-        Some(&Some(Calls::Word)),
-        "they are called"
-    );
+    assert_eq!(app.called, [Some(Calls::Word)], "they may be there yet");
     act(&mut app, "add_computer");
     assert!(app.homes.is_signed_in());
     assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
     assert!(!app.homes.surface.is_open());
     assert_eq!(app.homes.shown(), Some(&origin("carol")));
+}
+
+/// Whoever signs in through their browser to no home hears so too where that came to
+/// nothing: they may be at the browser yet.
+#[test]
+fn whoever_fails_to_sign_in_through_their_browser_is_called() {
+    let mut app = App::known();
+    app.begins();
+    let attempt = app.homes.sign_in.attempt().unwrap();
+    let log = FakeLog::new(1);
+    app.goes_to_browser();
+    app.comes_back(&super::adding::link_of(&attempt, &log));
+    app.is_answered(&Directory::Unknown);
+    assert_eq!(app.shown["page"]["why"], "no_such_account");
+    assert_eq!(app.called, [Some(Calls::Word)]);
 }
 
 /// Whoever it was not says so, and no home hears of it. They may begin again at once.

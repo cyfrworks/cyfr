@@ -1208,7 +1208,10 @@ fn making_act((act, held): (&str, &Value), step: &MakingStep) -> Result<MakingAc
         ("show", MakingStep::Code { code: None, .. }) => MakingAct::Show,
         ("show", MakingStep::Saved { .. }) => MakingAct::Show,
         ("yes", MakingStep::Saved { .. }) => MakingAct::Yes,
-        ("go_on", MakingStep::Finish { .. }) => MakingAct::GoOn,
+        // No touch finishes it by a passkey that is not there.
+        ("go_on", MakingStep::Finish { why, .. }) if *why != Some(Unfinished::NoPasskey) => {
+            MakingAct::GoOn
+        }
         ("another", MakingStep::Finish { .. }) => MakingAct::Another,
         ("again", MakingStep::Failed { .. }) => MakingAct::Again,
         (

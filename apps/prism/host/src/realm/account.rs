@@ -255,8 +255,13 @@ impl Homes {
         for act in done {
             match act {
                 signin::Act::Show(step) => {
+                    let has_failed = matches!(step, Step::Failed(_));
+                    let was_read = matches!(self.step, Step::SigningIn { .. });
                     self.step = step;
                     self.present_step(now, acts);
+                    if was_read && has_failed {
+                        self.calls_back(now, acts);
+                    }
                 }
                 signin::Act::SignedIn(_) => {
                     self.makes_no_more(acts);

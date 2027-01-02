@@ -47,6 +47,13 @@ impl App {
         self.submits(&json!({"page": "homes", "act": {"confirm": {"home": CAROL}}}));
     }
 
+    /// They were at the app, and are at their browser now.
+    pub(super) fn goes_to_browser(&mut self) {
+        self.attended(true);
+        self.attended(false);
+        self.called.clear();
+    }
+
     /// What the account's page was opened with last.
     pub(super) fn page_opened(&mut self) -> Request {
         self.page_opened_at().1
@@ -296,11 +303,13 @@ fn what_does_not_hold_by_the_account_is_brought_to_no_home() {
             }
             let heard = app.carol().texts.len();
             let handle = Called::Unread;
+            app.goes_to_browser();
             app.is_answered(&Directory::Answered {
                 log: values,
                 handle,
             });
             assert_eq!(app.passkey(), json!({"failed": {"why": why}}));
+            assert_eq!(app.called, [Some(Calls::Word)], "they may be there yet");
             assert_eq!(app.carol().texts.len(), heard, "{why}");
             assert!(app.homes.is_signed_in());
             app.presses_confirm();
