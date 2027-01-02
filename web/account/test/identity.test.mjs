@@ -76,6 +76,12 @@ describe("identity.json", () => {
     }
   })
 
+  test("refuses a signature with a point of small order by itself, where the browser would take it", async (t) => {
+    const chain = vectors.chains.find(({name}) => name === "a recovery key's signature whose first half is a point of small order")
+    t.mock.method(crypto.subtle, "verify", async () => true)
+    assert.deepEqual(await walk(chain.entries.map((name) => vectors.entries[name].entry)), {error: chain.error})
+  })
+
   test("checks every WebAuthn assertion at its origin and relying party", async () => {
     for (const c of vectors.webauthn) {
       const assertion = Object.fromEntries(Object.entries(c.assertion).map(([field, value]) => [field, unb64(value, 1, 16384)]))

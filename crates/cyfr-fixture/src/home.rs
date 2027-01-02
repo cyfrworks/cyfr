@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use arca::{AthanorRead, DomainSpec, LeaseKeeper, Store};
+use prima::digest::Digest;
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Computing, Tasks, Work};
 use prima::{Catalog, Class, Mark, OpName, Operation, Reason, Refusal};
@@ -110,6 +111,7 @@ impl DirectoryTransport for Logs {
                 "identifier": account,
                 "from": from,
                 "next": null,
+                "head": log.last().map(|entry| Digest::of(entry.as_bytes()).to_string()),
                 "length": log.len(),
                 "entries": entries,
             });
