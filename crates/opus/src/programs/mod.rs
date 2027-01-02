@@ -84,7 +84,7 @@ const UNANSWERED: Refusal = Refusal::new(
 const BROKEN: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("program_not_run"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 /// Why the service did not do something it was asked for a session that goes

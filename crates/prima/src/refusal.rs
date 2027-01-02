@@ -132,6 +132,11 @@ impl GateRejection {
     }
 }
 
+/// What whoever asked is told of a fault of the home's own, whichever it is: its
+/// reason says that. What was asked may have been done all the same.
+pub const FAULT: &str = "Something went wrong in this CYFR. Check what changed before you try again. If it happens \
+     again, tell an administrator.";
+
 /// An owner raises no card for its caller's own call: the Gate did before
 /// it. So one that refuses for want of a confirmation has met a defect, and
 /// that is what the caller is told.
@@ -141,7 +146,7 @@ impl From<Refusal> for GateRejection {
             Refusal {
                 class: Class::Internal,
                 reason: Reason::new("confirmation_without_card"),
-                message: Cow::Borrowed("Something went wrong."),
+                message: Cow::Borrowed(FAULT),
                 stage: refusal.stage,
             }
         } else {

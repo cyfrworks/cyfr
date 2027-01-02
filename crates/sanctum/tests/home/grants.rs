@@ -2238,7 +2238,7 @@ async fn the_fingerprint_on_a_card_is_of_what_is_sealed_with_the_secret() {
             fact.unwrap().value.clone()
         };
         assert_eq!(of("Sign-in address"), page);
-        facts.push(of("Fingerprint of what this secret is limited to"));
+        facts.push(of("Fingerprint of what this credential is limited to"));
         answer(home.says(&me, card, "cancel").await);
     }
     assert_eq!(facts[0], facts[1]);

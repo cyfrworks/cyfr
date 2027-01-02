@@ -138,6 +138,7 @@ Every catalog entry must explicitly declare the fields that govern admission, ho
 | `fresh` | Confirmation-table row required for step-up verification | Absent |
 | `refuses` | The reasons of its family's own that it is refused for and that its caller can do something about, a closed set. The generator writes them as a type of Prism's application, which has one table of words with an entry for each (`refusals.ts`) | Absent |
 | `reduces_authority` | When `true`, the operation only removes or restricts authority and stays admitted when storage is depleted; `by_card` is reserved for `system.settle`, where the verdict and card decide; `by_arguments` is reserved for `channel.update` and `vault.update`, where the arguments decide ([arca.md](arca.md) §4.6) | `false` |
+| `gives_room` | When `true`, the operation deletes what its person keeps, and a home whose disk is nearly full takes it all the same ([arca.md](arca.md) §4.6). It takes no authority away: its caller's calls are counted as any others, and it may not touch what the reserve keeps for that. Only for a `destructive` operation that is not `reduces_authority` | `false` |
 | `effect`, `replay` | Side-effect class (`read`, `write`, `execute`, `destructive`, `external`) and retry behavior (`safe`, `keyed`, `never`) when a response is lost. Operations whose answer returns a one-time secret stored only as a hash (`channel.pair`, `channel.create`, `invitation.create`) use `replay: never`. So does `program.input`, which would be typed twice: no record holds a key of it. | None (required) |
 | `recorded` | Whether calls are audit-logged, and counted among their caller's calls of a minute. `false` is allowed on a `read`, and on `program.input` by its name, since what a person types into a program may be a secret ([SECURITY.md](../SECURITY.md) §1.3) | `true` |
 | `comes_to` | What each answer of a recorded operation says came of the call, which is all its record keeps of the answer ([sanctum.md](sanctum.md) §3.4): `done` is what was asked, `begun` is what goes on or what somebody has still to finish, `asked` is that nothing was done and its person is asked first, `nothing` is that nothing was changed, and `failed` is that whoever did it says that it failed, which does not say that nothing came of it. `{ done_unless: <field> }` names a boolean of the answer that says so itself. It covers every answer and no other | Absent only where `recorded: false` |
@@ -213,7 +214,7 @@ Every catalog file enforces eight structural invariants:
 
 ### 4.2 Generated outputs
 
-The generator emits isolated fragments per family and two outputs shared by all families.
+The generator emits isolated fragments per family, and outputs of every family together: the catalog's digest, the native host's lists, the words for a value, and Prism's test argument schemas.
 
 | Output | Fragment | Assembled by | Contents |
 |---|---|---|---|
@@ -223,11 +224,12 @@ The generator emits isolated fragments per family and two outputs shared by all 
 | Browser host lists | `web/prism/kernel/src/gen/allow/<family>.ts` | Kernel build, via sorted glob | The names the application may send (every family entry with `kernel_only: false`), and those among them that declare `door: http` |
 | Native host lists | `apps/prism/host/src/gen/<family>.rs` | `prism-host`'s build | The `kernel_only` list and the `door: http` list, which `bridge_post` refuses from ([prism.md](prism.md) §5.2) |
 | Catalog digest | One constant in `cyfrd`, in `apps/prism/host/src/gen/`, in `web/prism/kernel/src/gen/`, and in `web/prism/app/src/gen/` | Each build | `catalog_digest` (below) |
+| Words for a value | `web/prism/shared/src/gen/words.ts`, one file of every family | The kernel's build and the application's | What a person is shown for each value of an enumeration that has words (`x-words`) |
 | Conformance examples | `contracts/generated/conformance/<family>.json` | Conformance runner | Generated and hand-written cases (§4.5) |
 | Prism test argument schemas | `web/prism/test/generated/call-arguments.json` | Prism test harness | Operation arguments, including identifier kinds and document byte limits |
 
 - `contracts-gen` writes nothing for the command line (`apps/codex`), and no per-family command-line or MCP fragment exists.
-- Changes to different families touch separate fragments. If edits conflict in a fragment, the digest, or the Prism test argument schemas, take either side and run `write` on the merged catalog.
+- Changes to different families touch separate fragments. If edits conflict in a fragment or in an output of every family, take either side and run `write` on the merged catalog.
 - **Build-time index assembly (no checked-in indexes).** No Rust crate commits a generated module index file. Each crate's `build.rs` scans `src/gen/*.rs` in sorted order and writes the module declarations into `OUT_DIR`, included by a single static `src/gen.rs`. Two concurrent changes adding different families to the same crate never touch a shared file.
 - **What a turn's brain is told of an operation** (`args_schema`) is one JSON Schema, whole by itself. A choice of variants is written there as one closed object of which exactly one member is given (`minProperties` and `maxProperties` 1), and not as a `oneOf` of objects of one member each. Both take the same, and a program shows its model only so many levels: OpenCode shows eight, and a `oneOf` costs two. A test holds each operation that a turn may call to those eight.
 - **Owner-local Rust types.** Operation types live in their owning crate, never in Prima; the one shared object is `prima::canvas::Pointing` (§3.4). Editing `thread.yaml` regenerates `thread` fragments in `crates/aqua`, `crates/cyfrd`, Prism's application, and both of Prism's hosts (and editing `memory.yaml` regenerates `memory` fragments in `crates/aqua-memory` and the same four places); nothing below them—nor the sibling Aqua crate—recompiles.
@@ -274,7 +276,7 @@ All cross-language wire vectors live in `contracts/vectors/`, covering the ident
 | File | Protocol surface pinned | Implementing sides |
 |---|---|---|
 | `sync_wire.json` | `/sync` frames, lanes, credit, cursors, gaps, revocation, liveness, and `ready` with `catalog` and `release` | Rust (Emissary, `prism-host`), TypeScript (the browser kernel) |
-| `catalog_digest.json` | A base catalog, its projection, and its digest, with the edits that keep the digest and the edits that change it (§4.2) | Rust (the generator, `cyfrd`, `prism-host`), TypeScript (the browser kernel) |
+| `catalog_digest.json` | A base catalog, its projection, and its digest, with the edits that keep the digest and the edits that change it (§4.2) | Rust (the generator, `cyfrd`), TypeScript (the browser kernel) |
 | `host_bridge.json` | The `HostBridge` between the application and its host: envelopes, messages, answers, limits, and each refusal with its `prima::Refusal` class ([prism.md](prism.md) §3.1) | Rust (`prism-host`), TypeScript (the browser kernel, the application) |
 | `system_port.json` | The system port between the native host and the system document ([prism.md](prism.md) §3.2) | Rust (`prism-host`), TypeScript (the system document, `web/prism/kernel/src/surface.ts`) |
 | `app_packages.json` | What a release calls the packages of the native client, what `latest.json` calls each update, and names that are none ([prism.md](prism.md) §4.15) | Python (`scripts/release/app.py`), Rust (`prism-host`) |

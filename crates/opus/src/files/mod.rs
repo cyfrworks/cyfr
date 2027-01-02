@@ -599,8 +599,8 @@ impl Files<'_> {
         loop {
             let (at, path) = (call.clone(), path.clone());
             let sanctum = self.opus.sanctum.clone();
-            // It gives back what the disk has too little of.
-            let deleted = self.opus.sanctum.store().write(Lane::Control, move |tx| {
+            let lane = call.lane();
+            let deleted = self.opus.sanctum.store().write(lane, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
                 if let Path::File(path) = &path
                     && let Some(file) = tree::find(&rows, path)?

@@ -223,9 +223,8 @@ async fn the_card_of_a_credential_says_the_page_and_the_kind_of_request() {
     let RunState::Parked(card) = shown.home.run(shown.run).await.unwrap().state else {
         panic!("it waits at a card")
     };
-    let facts = raised(&shown.home.sanctum, &shown.browser, card)
-        .await
-        .facts;
+    let raised = raised(&shown.home.sanctum, &shown.browser, card).await;
+    let facts = &raised.facts;
     let says = |label: &str| {
         let said = facts.iter().find(|it| it.label == label);
         said.map(|it| it.value.clone())
@@ -233,6 +232,13 @@ async fn the_card_of_a_credential_says_the_page_and_the_kind_of_request() {
     let page = says("Path (the part after ? is not shown)");
     assert_eq!(page.as_deref(), Some("/v1/me"));
     assert_eq!(says("Request method").as_deref(), Some("GET"));
+    // First what happens, and last, where nobody has to judge it, how.
+    let so = "CYFR adds this credential to a request to the address below, and doesn't show it to what asks.";
+    assert_eq!(raised.sentence.as_deref(), Some(so));
+    assert_eq!(says("Address").as_deref(), Some("api.service.test"));
+    let (last, others) = facts.split_last().unwrap();
+    assert_eq!((&*last.label, last.aside), ("Sent as", Some(true)));
+    assert!(others.iter().all(|it| it.aside.is_none()));
 }
 
 /// What its person allowed for good is matched before anyone is asked: it

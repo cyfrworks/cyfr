@@ -93,6 +93,7 @@ test("malformed messages are refused before the bridge accepts their request num
     null,
     "op",
     [],
+    { t: "op", id: 0, op: "message.send", args: {} },
     { t: "op", id: 1, op: "message.send", args: {} },
     { t: "op", id: 1, op: "message.send", args: {}, idem: "k", confirmation: "card_1" },
     { t: "op", id: -1, op: "message.send", args: {}, idem: "k" },
@@ -118,7 +119,7 @@ test("malformed messages are refused before the bridge accepts their request num
   ]) {
     assert.equal(says(message), "malformed");
   }
-  assert.deepEqual(told.map((msg) => [msg.id, "refusal" in msg && msg.refusal.reason]), [1, 1, 1, 1, 1, 2, 3, 4, 5, 10, 11, 12, 6, 7, 8, 9, 9, 1].map((id) => [id, "malformed"]));
+  assert.deepEqual(told.map((msg) => [msg.id, "refusal" in msg && msg.refusal.reason]), [0, 1, 1, 1, 1, 1, 2, 3, 4, 5, 10, 11, 12, 6, 7, 8, 9, 9, 1].map((id) => [id, "malformed"]));
   assert.deepEqual(sent(), []);
 
   // A place is the digits of a number a home counts in 64 bits, from the first to the last of them, and is carried as it is. Credit is carried as far as a stream has any.

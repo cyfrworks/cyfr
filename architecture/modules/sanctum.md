@@ -25,7 +25,7 @@ Sanctum answers one authorization question for the entire home: **may this calle
 - Thread contents. Messages and tiles belong to Aqua, a thread's canvas belongs to Canvas, and files belong to Opus. Sanctum holds the seats, and those domains query Sanctum for membership.
 - Runs, catalog entries, or assistant turns.
 - Network listeners. Emissary terminates protocols and hands Sanctum caller proofs.
-- Card rendering. Sanctum stores and settles card records; Prism's system surface, a chat bridge, or the command line renders them.
+- Card rendering. Sanctum stores and settles card records; Prism's system surface or a chat bridge renders them.
 - Account key custody. Account keys live at the directory and on user devices; Sanctum holds only the person's identifier and the last verified log head.
 
 ## 2. Layer, language, binary, and dependency rules
@@ -199,7 +199,6 @@ Every Sanctum table lives in the `Security` scope, so no other crate can query i
 | `sanctum_link_peers` | Tunnel key, person, the device key ID that came by it last, state, whether the computer it is of was let in and not sent away since (§4.7) |
 | `sanctum_ways` | One row: what the home's devices were last told of how it is reached, its addresses and its link, and when that last changed |
 | `sanctum_standings` | *athanor*. Kind, state, reason, ceiling, `security_rev` |
-| `sanctum_api_keys` | Standing, token hash, label |
 | `sanctum_channels` | Standing, platform, bot account, external user ID, allow-once flag, and any pending pairing code stored as a hash |
 | `sanctum_vault_entries` | *athanor*. Name, kind, provider, destination, place in a request, disclosable flag, state, revision |
 | `sanctum_vault_envelopes` | *athanor*. Entry, revision, sealed bytes (multiple revisions coexist while an active attempt's disclosure references an older revision) |
@@ -256,7 +255,7 @@ The ten admission steps are specified in [Security](../SECURITY.md) §4. Sanctum
 
 Seat membership is never cached across transactions. `Admitted::seat` reads the seat row inside the active transaction and mints a `SeatCheck` for reads or writes alike. Both `AthanorGrant` and `SeatCheck` carry the transaction's lifetime brand and cannot be reused in another transaction ([Arca](arca.md) §3.1). A removed member sees nothing posted after their removal.
 
-**Exactly eight witness-minting entry points mint a grant, a seat check, an ending or a purge capability—all defined in Sanctum, and each re-verifies live state inside the active transaction before minting.** Dedicated tests enforce this boundary, and no other crate can construct these witnesses:
+**Exactly nine witness-minting entry points mint a grant, a seat check, an ending or a purge capability—all defined in Sanctum, and each re-verifies live state inside the active transaction before minting.** Dedicated tests enforce this boundary, and no other crate can construct these witnesses:
 
 | Function | Purpose | Reads in the caller's transaction |
 |---|---|---|
@@ -264,6 +263,7 @@ Seat membership is never cached across transactions. `Admitted::seat` reads the 
 | `Admitted::seat` / `seats` | Access a shared thread, or every one the caller sits in | Seat row, thread state `open`, person, standing, and originating session/fence as above |
 | `Repeat::enter` / `read` | Read the rows a keyed call reached, to answer it again | As `Admitted::enter`, and the live seat where the call was in a shared thread |
 | `Sanctum::enter_execution` / `seat_execution` | Continue an already-started asynchronous run or turn independent of an ephemeral browser cookie session | Person, athanor (`Live`), originating `Option<StandingId>` (`Live` if present), live `ExecutionFences::holds` for the `RunClaim`/`TurnClaim`, and (for `seat_execution`) live seat in an `open` shared thread |
+| `Sanctum::looks_after` | End work that is still open, or ask whether it may go on. It is no right to go on with it | Person, athanor, live `ExecutionFences::holds` for the `RunClaim`/`TurnClaim`. Neither what started it nor whether the account could be read is asked |
 | `Standings::hold` | Scheduled or background execution with no person present (Opus calls this in the transaction that claims a due schedule, delivery, or feed to obtain the person, ceiling, and grant together) | Standing, owning person, athanor |
 | `Reactions::enter` | Outbox consumer processing a record | Named athanor, or every current seat for a shared thread (returns nothing when no one is seated) |
 | `Reactions::left` / `SharedThreads::due` | End what a person had begun in a shared thread, once a record says they lost their seat (`left`, which gives `Left::ending`) or its time is up (`due`) | The thread is there and is not being erased, the home knows the person, and the thing's own row says, in this transaction, that it is open, theirs, and older than the record or due. Whether they still sit there is not asked, so it mints no seat: an `EndingCap` ends that one thing as its owner declared it ([Arca](arca.md) §3.2), and opens nothing else |
@@ -306,7 +306,7 @@ Shared threads come in two kinds—multi-person groups and two-person pairs—an
  pair(a, b)  ──► Open ◄────────── the same two pair again ─────────────────────── (pairs only)
 ```
 
-- **Peer equality:** Every seated member has equal rights to rename the thread, add a member of the home, remove a member, or leave. There is no owner, moderator, or role hierarchy.
+- **Peer equality:** Every seated member has equal rights to rename the thread, and in a group to add a member of the home, remove a member, or leave. A pair stays the two of them. There is no owner, moderator, or role hierarchy.
 - **Pairs:** A pair connects two specific people and is created once for that couple. Its membership never changes while both remain admitted to the home.
 - **Closing is an effect, never an action:** Nothing one person does closes a shared thread for everyone else. Archiving only marks that person's own seat.
 - **Automatic purge:** A closed thread with no remaining readers is erased after the retention period via `sanctum.shared_thread.purging`. A closed pair stays while either member still stands in the home, because it reopens if both become admitted again.
@@ -318,7 +318,7 @@ Shared threads come in two kinds—multi-person groups and two-person pairs—an
 
 ### 4.5 Standings
 
-A single table and state machine governs every delegated standing—API keys, schedules, webhooks, feeds, and paired channels—that acts when its person is not present:
+A single table and state machine governs every delegated standing—schedules, webhooks, feeds, and channels—that acts when its person is not present:
 
 ```
              person denied · athanor archived · restore · the person's own pause
@@ -328,7 +328,7 @@ A single table and state machine governs every delegated standing—API keys, sc
      └── revoke ──► Revoked (final)
 ```
 
-- **Reference-only storage:** Every schedule, webhook, feed, API key, and channel stores only a `standing_id` and no cached rights. Opus claims a due schedule by calling `Standings::hold` in the claiming transaction, so suspending a standing touches no Opus table.
+- **Reference-only storage:** Every schedule, webhook, feed, and channel stores only a `standing_id` and no cached rights. Opus claims a due schedule by calling `Standings::hold` in the claiming transaction, so suspending a standing touches no Opus table.
 - **Webhook and chat push verification:** A webhook's signing secret is stored as a `signing` envelope owned by its standing, so Opus names the standing and never sees the secret. Outside any transaction, `Custody::verify` asks Teller to verify the raw payload signature and returns `Verified`. Then, in a single transaction, Opus calls `Standings::hold`, confirms the two standings match, records the delivery, and starts downstream work. An invalid signature returns `unauthenticated`; an unreachable Teller returns `unavailable` so the sender can retry. Chat platform pushes use the same verification path.
 - **Single-person ownership:** Every standing belongs to one athanor and therefore one person. When the person leaves or is denied, a single `UPDATE` suspends all of their standings. Standings are never transferred; another person who wants the same schedule creates their own.
 - **Computed effective rights:** A standing's effective rights are `person ∩ ceiling`, computed on every use and never stored. Writing into a shared thread also requires a live `SeatCheck` for that person on each write.
@@ -452,7 +452,7 @@ A **card** is CYFR asking a person to decide something only they may authorize, 
 
 | Kind | Raised by | Question asked |
 |---|---|---|
-| `Line` | Opus (for a run's guarded host call), Aqua (for a turn's guarded step), or Canvas (an `aloud` line for a turn's batch that would widen a shared thread's audience, §4.11) | May this call proceed? |
+| `Line` | Opus (for a run's guarded host call), Aqua (for a turn's guarded step), Compendium (for what a turn does with an entry or a registry), or Canvas (an `aloud` line for a turn's batch that would widen a shared thread's audience, §4.11) | May this call proceed? |
 | `Ask` | Opus (when a reagent calls `ask`) | May the reagent perform the specific action it describes? |
 | `FreshConfirmation` | Gate (at step 8 of admission) | Sign for this sensitive change. |
 | `News` | `Foundation::restore`, and Sanctum as a device is let in (§4.7) | None: it tells its person something, and is dismissed. |
@@ -470,7 +470,7 @@ Every card follows one lifecycle state machine:
 ```
 
 - **Commit before stream:** Raising a card commits its row inside the requester's transaction and emits the `sanctum.card.raised` signal. The `system.cards` stream on the system lane reads those rows and delivers them to every surface that person has open; surfaces connecting later catch up from the open rows.
-- **Card payload and untrusted text:** A card holds its kind, owning person, requester, digest of what is asked, a preview of at most 32 labeled facts of at most 512 characters each, revision, and deadline. Prompt wording comes strictly from the catalog or manifest; external text lives in a dedicated untrusted field and is rendered inert.
+- **Card payload and untrusted text:** A card holds its kind, owning person, requester, digest of what is asked, a preview of at most 32 labeled facts of at most 512 characters each, revision, and deadline. Prompt wording comes strictly from the catalog or manifest; external text lives in a dedicated untrusted field, is rendered inert, and is named "not checked by CYFR" on a page as in a chat. What says how something is done and never what, so that nobody has to judge it, is an `aside` (`FactKind::Aside`, `deck::is_aside`): in which header of a request a credential stands, a fingerprint, `https` with its usual port. Of a credential that goes into an address it is said in sight. A card has those last, and a page has them behind *Details*. Who asks, what it is asked for, where it goes and who can read it are none.
 - **What is asked is shown whole:** The arguments of an outside tool, what a schedule or a feed starts with, the shape a feed's results hold to, an entry's changed defaults, and what is said where others read stand on the card to the last character, in as many facts as they take. So does the name of a tool, the path of a file or a folder, and what "Always allow covers" says: whatever the catalog admits as one of them can be asked about, up to a path of 1,024 bytes. One function writes all of it down, `cards::spelled`: a text stands as it is read, in the usual spelling of its letters (NFC), with what nobody would see in it spelled out as a code, and so with a space at either end. One that is itself spelled otherwise says so behind it, with the last letters of its digest. So two that read alike and are not the same never stand on a card, or in an answer for good, alike. What is asked about, compared and kept is always the text itself. The list of what nobody sees (`prima::words::is_unseen`) is for showing and no reason to refuse a name; what ends a line, or has what is around it read in another order, is in no tool's name and no line of a reagent's, and is refused before anybody is asked. A text that takes more than one fact says so in the label of each that goes on ("File, continued"), so one never reads as two, and a chat is shown all of such a text or none of it. A file offered from a turn stands there by its whole path, each by itself. What a turn does to something that only an id names, a schedule or a note into a thread of its person's, is said there and in the answer for good by what that is called too (`Doing::Operation`, `called`), and the answer is for the id, whatever it is called later. What a reagent would do is bounded by what it wrote, 4,096 characters, and has room for 6,144 once it is spelled out; an answer for good is asked before the room on a card is. Where the card has no room for all of it none is raised, and the caller is refused as `line_not_shown`. A standing answer lets such a call on, since it is for whatever the tool is called with.
 - **What a write would leave in a file is read on its card** (`sanctum::writes`, `Card.writes`), whether a turn or a run writes it. The home makes it of the very bytes that the card's digest is of. A text stands there line by line as the letters it has, and where there is a file already, so do the lines that are removed, with three that stay on either side of each change. 65,536 bytes as JSON writes them, in 600 parts, are the most, since a card is carried in one frame of `/sync` whatever it shows. What is written goes before what it replaces: where there is no room for all that changes, what is new stands first, as much as fits, and then of the old what there is room for. What changes comes before what surrounds it: the lines that stay have what room is left by all of that, the nearest first, and one that does not fit is folded to its count. What is not seen there is said beside it (`beside`): how many characters of each are not shown, how many are invisible, letters in an unusual form, other line endings, a last line that is not ended, and what is written where that is not text. Where nothing is compared it says why, of the side it is so of: the new text is too large, or the file there now is, is not text, could not be read, or is another each time it is looked at. That keeps nobody from writing over it. A surface shows all this right above the answers. Of what is only added to a file nothing that stands before it is shown or read: the yes is for adding it at the end, whatever is there by then. No card of a write is raised without what that would leave (`WRITE_NOT_SHOWN`): whoever asks is told so as the card is to be raised, and only then reads the file that is there, for the person alone and at the revision that the card is held to. So a write that is allowed already is made without any of this, whoever asks is told nothing of the file and has not read it, and with another file there by then the question is another. None of this is part of what is asked: a yes is to the bytes, and *Always allow* says what it covers as it does of every line. A chat is told the title, and that the rest is shown in CYFR alone.
 - **What is kept only while a card waits:** A fact its asker marks as passing (`FactKind::Passing`), which the path of a request is, goes from the card's row as the card is settled, expires, or is withdrawn. So do what an ask would do and what a write would leave in a file, which goes too where the run that asked is over: nobody can allow that run anything. Whoever reads that change is told none of it, and no decision, answer, notice or log has it. A backup or a replica that is taken while a card waits holds what is on it, as it holds everything of that moment.
@@ -490,20 +490,20 @@ Every card follows one lifecycle state machine:
 
 **Who may settle what.** `contracts/authority.json` lists every legal `(card, surface, verdict)` triple. Anything absent from the list is refused here and nowhere else:
 
-| Card | Prism: the system surface of either trusted host | Chat channel | API key / `cyfr` CLI |
-|---|---|---|---|
-| `Line`, neither `secret` nor `once_only` | deny, allow once, allow always | deny; allow once if its person enabled that for the channel | deny |
-| `Line`, `secret` | deny, allow once, allow always | deny | deny |
-| `Line`, `once_only` | deny, allow once | deny | deny |
-| `Ask` | deny, allow once, allow always | deny | deny |
-| `FreshConfirmation` | cancel; sign | cancel | cancel |
-| `News` | dismiss | none | none |
+| Card | Prism: the system surface of either trusted host | Chat channel |
+|---|---|---|
+| `Line`, neither `secret` nor `once_only` | deny, allow once, allow always | deny; allow once if its person enabled that for the channel |
+| `Line`, `secret` | deny, allow once, allow always | deny |
+| `Line`, `once_only` | deny, allow once | deny |
+| `Ask` | deny, allow once, allow always | deny |
+| `FreshConfirmation` | cancel; sign | cancel |
+| `News` | dismiss | none |
 
 **A version that nobody chose asks on `line_once`, whatever it asks.** `cards::Code` says who asks: the manifest of the very version, and the tool it is, by which every standing answer to it is kept and found. A version that was never chosen names no tool. `contracts/authority.json` (`unchosen`) has the card its lines and asks are answered on in place of their own, a chat may only deny it, and *allow always* is refused as `version_not_chosen`. As a version is chosen, the cards that wait for any version of its entry name the tool that is now, or none, at another revision and in that transaction (`Cards::chosen`): those of the chosen one take *allow always* as any does, and those of a later one do no more. The standing answers of a tool of which no version is chosen any more end in the same transaction, and as the entry is switched off or removed those of every tool that has a version of it do (`Cards::ends`). The rule and its reasons are [Security](../SECURITY.md) §6.1's.
 
 **`once_only` is a restriction on a `Line`, not a kind.** A turn's call to an operation whose `turn_card` is `once_only` raises a `Line` that carries it ([Contracts](contracts.md) §3.2). Such a line is never answered *allow always* on any surface and leaves no standing answer; only Prism may allow it, once; and a chat channel may only deny it, whether or not its person enabled *allow once* there. `entry.activate` is restricted the same way where the entry is a scroll, and is a line like any other for a reagent or a tincture: `contracts/authority.json` names the operation and the entry kind (`once_only.entries`), and a line that names no entry is held to the stricter rule ([Security](../SECURITY.md) §6.1).
 
-The browser host (the kernel document) and the native host (`prism-host`) are one surface with one row of verdicts: a session and a device certificate answer alike. Whenever a chat channel or API key cannot settle a card, Sanctum provides a link to a surface where the person can. Surfaces render cards and relay verdicts; a surface displaying a disallowed button gains nothing but a refusal. Sanctum holds this ceiling whatever a client sends.
+The browser host (the kernel document) and the native host (`prism-host`) are one surface with one row of verdicts: a session and a device certificate answer alike. Whenever a chat channel cannot settle a card, Sanctum provides a link to a surface where the person can. Surfaces render cards and relay verdicts; a surface displaying a disallowed button gains nothing but a refusal. Sanctum holds this ceiling whatever a client sends.
 
 **Who signs.** A *sign* carries a signature over the card's stored record (`confirmation.json`). The native host signs with the device key, after its own presence check for that one decision. For a browser the account pages sign, with the person's passkey. A browser session alone signs nothing ([Prism](prism.md) §4.6, §4.9).
 
@@ -557,7 +557,7 @@ pub struct Widening { pub thread: SharedThreadId, pub sources: ScopeSet, pub aud
 - `Flow::clear` reads the thread's seats inside that transaction and asks `prima::flow::wider` (the single pure flow rule) which source scopes some seated reader could not have opened themselves.
 - **`Cleared<'x>` is a witness** minted exclusively by `Flow::clear` and valid only within that transaction. It carries the thread and the content digest it was made for, and the domain function that writes compares both before it writes. Every domain function that writes to a shared thread on behalf of a run or turn takes one. A person's direct action takes none, because they chose to speak.
 - **`Wider` writes nothing.** The writing domain raises one `Line` card of kind `aloud` through `sanctum::cards`, showing what would be said, the source scopes, and who is seated in the thread, while recording the caller, the source set, the thread, the content digest, and the **audience revision**. Its caller is answered `asked` and waits. Aqua, Opus, and Canvas raise such lines, and `contracts/authority.json` names them.
-- **One decision covers one thing.** A yes on a card answers exactly the question the card asked: the same content digest, the same caller, the same thread, the same source set, and the audience as it stood. `Flow::clear` compares the sources of the write with the sources the card showed for equality, never for inclusion: a write that draws on other sources, more or fewer, is another question and asks again. So do changed content, another caller, and another audience.
+- **One decision covers one thing.** A yes on a card answers exactly the question the card asked: the same content digest, the same caller, the same thread, the sources it showed, and the audience as it stood. `Flow::clear` asks that the card showed every source the write draws on: one that draws on a source beyond them is another question and asks again, and one that draws on fewer is covered. Changed content, another caller, and anyone seated since ask again too.
 - **The card shows all of it, or none is raised.** The raiser hands over the complete disclosure of what it would write, and Sanctum puts its own facts first: where, who reads there, and what was drawn on. Everybody who reads there is named, as a share's card names people and whoever is asked as "You", in as many facts as that takes, and the thread is called as it is there. Where one card has no room for all of them none is raised, and the refusal says how many they are (`audience_not_shown`). What is asked is bound to the thread and its audience revision, and not to what anybody is called: it is asked anew once somebody else is seated. If the rest does not fit what is left of the card's 32 facts of 512 characters, `cards` raises nothing and refuses the raiser, which answers its caller in fixed words that name the card's limit (`disclosure_too_long` for a canvas batch, [Canvas](canvas.md) §4.6). Nothing is cut short, summarized, or counted in place of being shown.
 - **One write asks once.** A write is cleared whole: one `canvas.apply` batch raises at most one `aloud` line, whatever it holds.
 - **Audience revision:** Each shared thread holds an `audience_rev` that increments whenever someone is seated. A person who joins between the card and the write creates a new audience, requiring a fresh card: a yes was for those who read there then. A refusal stays one whoever joins, and so does a card that ran out. Where a turn asks anew for that reason, the card that still waits for the old audience is withdrawn (`deck::supersede`), so that one card is about the step. Nobody said no to it: what waits there is told that it is gone, asks again, and has the new card. Once nobody else reads there, nobody is asked: the step is done, a card that waits for it is gone, and a yes to one use of it is used (`deck::done_unasked`). Someone leaving only narrows the audience and prompts nothing.
@@ -574,7 +574,7 @@ A live seat says that a person may be in a thread. It does not say that this tur
 - **`Admitted::place(tx)`** gives that place to a handler inside its own transaction. A person's call has none: a person may name any own thread, or a shared thread they sit in.
 - **The owner asks before it opens.** A handler whose operation names a thread calls `Admitted::acts_in(tx, thread)`, which compares it with the place, and only then takes the `AthanorGrant` or the `SeatCheck`. It is asked before anything else is answered, what the call itself lacks included. A turn that names any other thread is answered `not_found`, whatever seats its person has. `schedule.set` alone does not ask it: a note a turn schedules goes into whichever own thread of its person's it names, once they said yes on a card that names the thread. A turn that ended, or whose step was taken over, fails its fence first, and a seat lost since admission fails the last check.
 - **Reading what is said in a shared thread is let more widely.** `SharedThreads::hears` also lets a turn in where its person has their Aqua listen, though it was asked elsewhere: `tile.list` and `file.offers` ask that of a shared thread, and where its person sits there and does not have their Aqua listen, the turn is told so (`aqua_not_listening`). `memory.recall` checks `SharedThreads::aqua_listens` itself and leaves out any shared thread (other than the one the turn was asked beside) where its person does not have their Aqua listen, without a word.
-- **`place` mints nothing.** It is a fact read under the fence, not a witness, so the eight entry points of §4.2 stand.
+- **`place` mints nothing.** It is a fact read under the fence, not a witness, so the entry points of §4.2 stand.
 
 **A repeat is let in as the first call was.** A `keyed` call made again under its key reaches its owner as a `Repeat<O>`, which only reads:
 
@@ -598,7 +598,7 @@ A live seat says that a person may be in a thread. It does not say that this tur
 `Foundation::restore` executes as a single transaction in the control lane. `cyfrd` runs it after checking the storage reserve and before constructing any port, domain, or listener ([cyfr-host](cyfr-host.md) §4.2). The transaction:
 
 - terminates every session, device admission, open card, unused settled confirmation or yes, pairing code, and invitation;
-- suspends every standing with reason `restore`—keys, schedules, webhooks, feeds, and paired channels alike;
+- suspends every standing with reason `restore`—schedules, webhooks, feeds, and channels alike;
 - revokes every share and deletes every standing answer;
 - marks every vault entry `suspended`, so credential attachment refuses until its owner re-enables it with fresh confirmation, and forgets a first sign-in to an account that was never finished;
 - **leaves people, door rules, shared threads, and seats exactly as recorded in the snapshot;**

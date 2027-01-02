@@ -119,10 +119,18 @@ pub fn is_line(text: &str) -> bool {
     is_shown(text) && !text.contains(['\u{2028}', '\u{2029}'])
 }
 
-/// So many of `one` thing: `1 byte`, `2 bytes`.
+/// So many of `one` thing: `1 byte`, `2 bytes`, `5,120 bytes`.
 pub fn counted(many: u64, one: &str) -> String {
     let s = if many == 1 { "" } else { "s" };
-    format!("{many} {one}{s}")
+    let digits = many.to_string();
+    let mut said = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            said.push(',');
+        }
+        said.push(digit);
+    }
+    format!("{said} {one}{s}")
 }
 
 /// `value` as a person reads it, whole: each member by its name with what it is,

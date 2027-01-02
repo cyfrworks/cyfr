@@ -58,7 +58,7 @@ const FILE_CHANGED: Refusal = Refusal::new(
 const INTERNAL: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("canvas_unwritable"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 /// The places of whoever has something worked out.

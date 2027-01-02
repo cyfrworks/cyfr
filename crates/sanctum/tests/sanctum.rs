@@ -608,14 +608,13 @@ async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
         ("destination_paths", list("Every path")),
         ("destination_port", text("443")),
         ("destination_scheme", text("https")),
-        ("disclosable", text("no")),
+        (
+            "disclosable",
+            text("Nobody. CYFR sends it to the addresses here and nowhere else."),
+        ),
         ("kind", text("API key")),
         ("name", text("My key")),
         ("placement", text("authorization: Bearer {}")),
-        (
-            "read_by",
-            text("Nobody. CYFR sends it to the addresses here and nowhere else."),
-        ),
     ];
     let details = details.map(|(name, detail)| (name.to_owned(), detail));
     // Beside them, what its secret is bound to, as a home's own card shows
@@ -639,7 +638,7 @@ async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
     };
     assert_eq!(
         label("binding"),
-        Some("Fingerprint of what this secret is limited to")
+        Some("Fingerprint of what this credential is limited to")
     );
     assert_eq!(label("name"), Some("Name"));
     assert_eq!(label("destination_hosts"), Some("CYFR sends it only to"));

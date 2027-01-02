@@ -8,7 +8,8 @@ set -eu
 #   curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | sh
 #
 # The script's arguments are cyfr up's: the cyfr up it runs at the end
-# takes them, and so does the line it ends on when it runs none.
+# takes them, and so does the line it ends on when it runs none and no
+# CYFR is set up.
 #
 # Environment variables:
 #   CYFR_VERSION              - the exact version to install, a pre-release
@@ -106,7 +107,8 @@ at_a_terminal() {
 
 # The install's last step: where CYFR's folder holds no CYFR, as cyfr
 # answers, and a person is at the terminal, cyfr up runs on it and sets CYFR up;
-# otherwise the last line is how they do. $1 is the installed file, the rest
+# otherwise the last line is how they do. Over a CYFR that is set up it is cyfr
+# update's, which brings it to this very release and starts it. $1 is the installed file, the rest
 # cyfr up's arguments, the script's own. An interrupt (Ctrl-C) reaches cyfr up,
 # which says what it left: the script waits for it, its status is the script's,
 # and the exit trap still runs. What the open terminal needs to find cyfr by its
@@ -127,7 +129,8 @@ set_up() {
         return "$status"
     fi
     if [ "$holds" = yes ]; then
-        printf "\nCYFR is set up on this computer. To start it"
+        up="cyfr update --version $version"
+        printf "\nCYFR is set up on this computer. To update it to this release and start it"
     else
         printf "\nNext, at a terminal, to set up CYFR and start it"
     fi

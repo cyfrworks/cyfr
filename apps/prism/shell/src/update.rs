@@ -12,7 +12,7 @@
 use std::fs;
 use std::io::{Error as IoError, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 use std::process::{Command, ExitStatus};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -64,7 +64,7 @@ pub(crate) fn watch(app: AppHandle, by: Installs) {
             let newest = offered(by).await;
             #[cfg(windows)]
             if at_start {
-                clears_installers(&app);
+                clears_installers(&std::env::temp_dir(), &app.package_info().name);
             }
             // The next look may tell more than one that did not come through.
             if let Some(version) = newest {
@@ -227,7 +227,7 @@ fn known(
 
 /// This app, as a Mac has it: a folder, with this program in its
 /// `Contents/MacOS`.
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn bundle() -> Option<PathBuf> {
     let own = std::env::current_exe().ok()?;
     own.ancestors().nth(3).map(Path::to_owned)
@@ -289,25 +289,22 @@ fn flushed(at: &Path) -> std::io::Result<()> {
     fs::File::open(at)?.sync_all()
 }
 
-/// Takes away the installers of the updates before, which the framework leaves where
-/// the system has what is for a while (`make_temp_dir` of its updater). Where one still
-/// runs, as it has just opened this app, its folder goes the next time.
-#[cfg(windows)]
-fn clears_installers(app: &AppHandle) {
-    let begins = format!("{}-", app.package_info().name);
-    for it in fs::read_dir(std::env::temp_dir())
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
+/// Takes the installers of the updates before out of `temp`, where the framework leaves
+/// each in a folder of its own (`make_temp_dir` of its updater). Of such a folder only
+/// the installer goes, and the folder once nothing is left in it: whatever else lies
+/// there is somebody's. Where one still runs, as it has just opened this app, it goes
+/// the next time.
+#[cfg(any(windows, test))]
+fn clears_installers(temp: &Path, app: &str) {
+    let folders = fs::read_dir(temp).into_iter().flatten().flatten();
+    for it in folders {
         let name = it.file_name();
-        let is_one = name
-            .to_str()
-            .and_then(|name| name.strip_prefix(&begins))
-            .is_some_and(|rest| rest.contains("-updater-"));
-        if is_one {
-            let _ = fs::remove_dir_all(it.path());
-        }
+        let of = name.to_str().and_then(|name| name.split_once("-updater-"));
+        let Some((of, _)) = of.filter(|(of, _)| of.starts_with(&format!("{app}-"))) else {
+            continue;
+        };
+        let _ = fs::remove_file(it.path().join(format!("{of}-installer.exe")));
+        let _ = fs::remove_dir(it.path());
     }
 }
 
@@ -317,7 +314,7 @@ fn clears_installers(app: &AppHandle) {
 ///
 /// It comes before them, who have just asked for it. The framework's own way to
 /// start again has it begin behind whatever else is open.
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 pub(crate) fn begins() {
     let Some(bundle) = bundle() else {
         return;
@@ -367,5 +364,40 @@ fn not_installed(why: Error) -> NotUpdated {
     match why {
         Error::Io(why) if why.kind() == ErrorKind::StorageFull => NotUpdated::NoRoom,
         _ => NotUpdated::NotInstalled,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rest::testing::Folder;
+
+    #[test]
+    fn the_installers_of_before_go_and_nothing_else_does() {
+        let temp = Folder::new("installers");
+        let lay = |folder: &str, file: &str| {
+            let folder = temp.0.join(folder);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join(file), b"").unwrap();
+            folder.join(file)
+        };
+        let of_before = lay("CYFR-0.5.0-updater-a1B2c3", "CYFR-0.5.0-installer.exe");
+        // One that somebody put a file of theirs beside.
+        let beside = lay(
+            "CYFR-0.5.1-beta.1-updater-x",
+            "CYFR-0.5.1-beta.1-installer.exe",
+        );
+        let kept = [
+            lay("CYFR-0.5.1-beta.1-updater-x", "theirs.txt"),
+            lay("CYFR-notes-updater-plan", "theirs.txt"),
+            lay("CYFRs-0.5.0-updater-x", "CYFRs-0.5.0-installer.exe"),
+            lay("CYFR-0.5.0", "CYFR-0.5.0-installer.exe"),
+        ];
+        clears_installers(&temp.0, "CYFR");
+        assert!(!of_before.parent().unwrap().exists());
+        assert!(!beside.exists());
+        for kept in kept {
+            assert!(kept.exists(), "{}", kept.display());
+        }
     }
 }
