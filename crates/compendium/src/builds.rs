@@ -641,7 +641,7 @@ struct Begun {
     row: BuildRow,
     /// Each library's component, and its WIT.
     libraries: Vec<(Embedded, BlobRef, Files)>,
-    /// Whose code is built in by that.
+    /// Whose code it has: what built in that is, and its source where that was forked.
     others: BTreeSet<Maker>,
 }
 
@@ -701,10 +701,11 @@ impl Builds {
                 let tree = sources::needed(&rows, &entry)?;
                 has_read(&op, &tree.drew_on);
                 drew_on.absorb(&tree.drew_on);
-                Ok::<_, Refusal>((tree, (libraries, makers), drew_on))
+                let others = rows::forked_from(&rows, &entry)?;
+                Ok::<_, Refusal>((tree, (libraries, makers, others), drew_on))
             }
         });
-        let (tree, (libraries, makers), drew_on) = read.await?;
+        let (tree, (libraries, makers, others), drew_on) = read.await?;
         // The build's own copy of the source is the source as it is.
         let planned = self.core.opens(&tree.files, {
             let entry = entry.clone();
@@ -721,6 +722,7 @@ impl Builds {
             tree,
             libraries,
             makers,
+            others,
             drew_on,
         };
         let build = RunId::mint(self.core.store().now().0, random()?);
@@ -829,6 +831,8 @@ struct Planned {
     libraries: Vec<Embedded>,
     /// Who made each of them, as a person reads it.
     makers: Vec<String>,
+    /// Whose code the source has in it.
+    others: BTreeSet<Maker>,
     /// What the source and the libraries were written from.
     drew_on: ScopeSet,
 }
@@ -852,13 +856,15 @@ impl Planned {
     /// What a turn's person is asked before it is ordered.
     fn about(&self) -> Result<About, Refusal> {
         let (tree, makes) = (&self.tree, self.plan.entry());
-        let libraries = (&self.libraries, &self.makers);
-        let said = (makes, tree.revision.0, tree.files.digest, libraries);
+        let whose = (&self.libraries, &self.makers, &self.others);
+        let said = (makes, tree.revision.0, tree.files.digest, whose);
         let version = makes.version().unwrap_or_default();
         let mut facts = vec![
             Fact::written("New version", version),
             Fact::said("Source", format!("At revision {}", tree.revision.0)),
         ];
+        let others = self.others.iter();
+        facts.extend(others.map(|it| Fact::said("Source has code from", it)));
         for (library, maker) in self.libraries.iter().zip(&self.makers) {
             facts.push(Fact::written("Library", &library.entry));
             facts.push(Fact::said("Library from", maker));
@@ -1074,7 +1080,8 @@ async fn begin(core: &Arc<Core>, build: RunId) -> Result<Option<Begun>, Refusal>
         rows.run(RUN_BUILD, now)?;
         home.run(SET_ORDER, now)?;
         let row = self::build(&rows, order.build)?.ok_or(CORRUPT)?;
-        let (mut libraries, mut others) = (Vec::new(), BTreeSet::new());
+        let mut libraries = Vec::new();
+        let mut others = rows::forked_from(&rows, &row.view.entry)?;
         for embedded in &row.libraries {
             // One that was removed meanwhile is not built in, nor one that was
             // made anew from more: its component may be the same, and what it

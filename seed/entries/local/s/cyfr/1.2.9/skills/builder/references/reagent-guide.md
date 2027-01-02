@@ -901,7 +901,7 @@ tool: async func(name: string, action: string, args: json) -> result<json, error
 - `reference` is one of the manifest's `dependencies`, spelt the same way, with its version.
 - `function` is a canonical name, and `args` a JSON object.
 - Leave `need` and `connection` out: `none` for each.
-- The child runs for the same person, under its **own** manifest. Its calls ask their own questions. Your credentials do not go with it.
+- The child runs for the same person, under its **own** manifest. Its calls ask their own questions, each as from yours through it: what its person always allows it by itself is asked once more here. Your credentials do not go with it.
 - A run has at most 8 children at once and 64 in all, counted over everything it started, and they are at most 8 deep.
 - When your run ends, whatever it started ends too.
 

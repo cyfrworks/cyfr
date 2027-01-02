@@ -248,7 +248,7 @@ Every version records its origin: `seed`, `built` (build order, source revision,
 
 A build order is `(source revision, toolchain)` within one athanor. Compendium validates the sources, inserts the `queued` row, and calls `BuildRunner::run` outside any transaction. The returned build output is verified inside the transaction that finalizes the order:
 
-- The artifact digest matches what the builds role reported, and embedded libraries are named by reference and digest within the bounds of `locus_builds.json`. Whose code those brought is kept with the version (`Provenance::others`), as of a fork whose it was, and makes it another tool than what was made here alone ([SECURITY.md](../SECURITY.md) §6.1).
+- The artifact digest matches what the builds role reported, and embedded libraries are named by reference and digest within the bounds of `locus_builds.json`. Whose code those brought is kept with the version (`Provenance::others`), as of a fork whose it was, and of whatever is built by the fork's name after it (`rows::forked_from`), and makes it another tool than what was made here alone ([SECURITY.md](../SECURITY.md) §6.1).
 - The artifact passes §4.4 validation like any other untrusted bytes; locally built artifacts receive no implicit trust.
 
 A scroll, and a tincture that names no build tool, have the toolchain `static`: the source is the artifact, checked and stored in-process, and no order reaches Locus. A source holds at most 512 files and 1 MiB. A larger scroll can be pulled and activated, and cannot be forked or edited here (`scroll_too_large_to_change`).
