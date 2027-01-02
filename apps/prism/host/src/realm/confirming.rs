@@ -54,7 +54,7 @@ use crate::links::{AttemptId, Return};
 use crate::outside::{Millis, Now, Steady};
 use crate::passkeys::{Ask, Given, Ungiven};
 use crate::signin::{
-    Called, Directory, FIRST_RETRY_MS, Verified, is_in_time, is_over, next_retry, vouched,
+    Called, Directory, FIRST_RETRY_MS, Failure, Verified, is_in_time, is_over, next_retry, vouched,
 };
 use crate::system::page::{Computer, LetsIn, Note, Page, Passkey};
 use crate::system::port::AccountFace;
@@ -570,7 +570,7 @@ impl Homes {
                 None => Some(Passkey::OtherAccount {}),
             },
             Err(Ungiven::Closed) if !elsewhere => None,
-            Err(Ungiven::Nothing) if is_known => {
+            Err(Ungiven::Nothing | Ungiven::Failed) if is_known => {
                 return self.opens_page((home, SIGN), request, true, until, now, acts);
             }
             // Or they are back where they pressed for it.
@@ -578,6 +578,9 @@ impl Homes {
                 let waits = Waits::Elsewhere(request);
                 return self.waits_for(home, waits, until, now, acts);
             }
+            Err(Ungiven::Failed) => Some(Passkey::Failed {
+                why: Failure::WindowFailed.name(),
+            }),
         };
         self.ends_waiting(|it, _| it == home, came, now, acts);
     }

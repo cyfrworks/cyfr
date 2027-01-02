@@ -1109,14 +1109,15 @@ fn a_press_for_another_home_takes_the_systems_window_from_the_first() {
 }
 
 /// The browser is the other way, and takes the request on as it is: by itself
-/// where the system has none to give, and as its person asks for it.
+/// where the system has none to give or its window went wrong, and as its person asks
+/// for it.
 #[test]
 fn what_the_system_asks_for_a_home_goes_on_in_the_browser() {
-    for by_itself in [true, false] {
+    for by_itself in [Some(Ungiven::Nothing), Some(Ungiven::Failed), None] {
         let mut app = App::is_asked_for_carol();
         let asked = app.asked.clone().unwrap();
-        if by_itself {
-            app.is_given(Err(Ungiven::Nothing));
+        if let Some(why) = by_itself {
+            app.is_given(Err(why));
         } else {
             let act = json!({"confirm": {"home": CAROL, "in_browser": true}});
             app.submits(&json!({"page": "homes", "act": act}));
@@ -1125,7 +1126,7 @@ fn what_the_system_asks_for_a_home_goes_on_in_the_browser() {
             assert!(of("unask") < of("open"), "{:?}", app.did);
             assert!(!app.asks());
         }
-        let opened = if by_itself {
+        let opened = if by_itself.is_some() {
             json!({"opened": {"instead": true}})
         } else {
             json!({"opened": {}})

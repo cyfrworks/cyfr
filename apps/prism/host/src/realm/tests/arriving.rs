@@ -435,6 +435,38 @@ fn a_home_that_does_not_take_it_leaves_them_signed_in() {
     assert_eq!(*note, json!({"failed": {"why": "unknown_passkey"}}));
 }
 
+/// The system's window goes wrong, here or for their phone. Nobody is asked where their
+/// passkey is, which may be here, and no browser opens: they are told at the home that they
+/// gave, and press once more.
+#[test]
+fn a_window_that_went_wrong_leaves_them_at_the_first_home() {
+    for on_their_phone in [false, true] {
+        let mut app = new(true);
+        app.adds(CAROL);
+        let comes_to = |app: &mut App, why| {
+            let (ask, now) = (app.asked.take().unwrap(), app.now());
+            let acts = app.homes.given(&ask.challenge, Err(why), now);
+            app.done(acts);
+        };
+        if on_their_phone {
+            comes_to(&mut app, Ungiven::Nothing);
+            act(&mut app, "phone");
+        }
+        comes_to(&mut app, Ungiven::Failed);
+        assert!(is_nowhere(&app) && app.pages.is_empty());
+        let page = &app.shown["page"];
+        assert_eq!(page.get("elsewhere"), None);
+        let note = &page["adding"]["note"]["waits"]["passkey"];
+        assert_eq!(*note, json!({"failed": {"why": "window_failed"}}));
+        let again = json!({"confirm": {"home": CAROL}});
+        app.submits(&json!({"page": "homes", "act": again}));
+        let log = FakeLog::new(1);
+        app.gives(&log);
+        app.reads_log(&log);
+        assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+    }
+}
+
 /// The program ends before they said who they are: nothing of it is there at the next
 /// start, and its key goes as soon as what keeps it is open.
 #[test]

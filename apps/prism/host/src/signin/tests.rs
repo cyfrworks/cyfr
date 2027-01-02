@@ -876,6 +876,31 @@ fn whoever_has_no_passkey_here_says_where_theirs_is() {
     assert!(is_in(&device.goes_through(&back, 2)));
 }
 
+/// Where the system's window went wrong nobody is asked where theirs is, which may be
+/// here: they are told, and the next try is as any other.
+#[test]
+fn a_window_that_went_wrong_is_asked_for_once_more() {
+    for elsewhere in [false, true] {
+        let mut device = Device::new().with_passkeys();
+        let acts = if elsewhere {
+            device.sign_in.start_elsewhere(&device.draw, 0)
+        } else {
+            device.sign_in.start(&device.draw, 0)
+        };
+        let Some(Act::Ask(ask)) = acts.last() else {
+            panic!("{acts:?}");
+        };
+        let failed = Err(Ungiven::Failed);
+        let acts = device.sign_in.given(&ask.challenge, failed, 1);
+        let says = Step::Failed(Failure::WindowFailed);
+        assert_eq!(acts, [Act::Unask, Act::Forget, Act::Show(says)]);
+        let (_, ask) = device.asks(2);
+        let given = gives(&device.log, &ask);
+        device.sign_in.given(&ask.challenge, given, 3);
+        assert!(is_in(&device.read(4)));
+    }
+}
+
 /// Whoever had their account made here is in by that, with a key of the device's own.
 #[test]
 fn whoever_had_an_account_made_here_is_signed_in() {

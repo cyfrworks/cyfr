@@ -191,15 +191,18 @@ enum Meanwhile {
     NewTerms,
     /// The system's window is closed once.
     ClosesWindow,
+    /// It goes wrong once.
+    WindowFails,
     /// Another passkey answers once.
     OtherPasskey,
 }
 
-const MEANWHILE: [Meanwhile; 5] = [
+const MEANWHILE: [Meanwhile; 6] = [
     Meanwhile::Nothing,
     Meanwhile::TakesName,
     Meanwhile::NewTerms,
     Meanwhile::ClosesWindow,
+    Meanwhile::WindowFails,
     Meanwhile::OtherPasskey,
 ];
 
@@ -327,6 +330,7 @@ impl World {
                     let (number, now) = (Digest::from_bytes(make.challenge), self.now);
                     let came = match self.happens() {
                         Meanwhile::ClosesWindow => Err(Ungiven::Closed),
+                        Meanwhile::WindowFails => Err(Ungiven::Failed),
                         _ => Ok(passkey.made(&make)),
                     };
                     self.passkey = Some(passkey);
@@ -344,6 +348,7 @@ impl World {
                     let happens = self.happens();
                     let came = match happens {
                         Meanwhile::ClosesWindow => Err(Ungiven::Closed),
+                        Meanwhile::WindowFails => Err(Ungiven::Failed),
                         Meanwhile::OtherPasskey => gives(&FakePasskey::new(2)),
                         _ => given,
                     };
@@ -468,6 +473,10 @@ impl World {
                 let making = self.making.as_mut().unwrap();
                 making.tick(&self.draw, now)
             }
+            MakingStep::Failed {
+                why: Unmade::NoWindow,
+                ..
+            } => making.tries_again(&self.draw, now),
             MakingStep::Passkey { .. } | MakingStep::Failed { .. } => panic!("{says:?}"),
         };
         self.does(acts);
@@ -645,6 +654,7 @@ fn a_passkey_is_held_to_what_was_asked_for() {
     for (why, says_so) in [
         (Ungiven::Closed, None),
         (Ungiven::Nothing, Some(Unmade::NoWindow)),
+        (Ungiven::Failed, Some(Unmade::NoWindow)),
     ] {
         let (mut world, make) = begins();
         let number = Digest::from_bytes(make.challenge);

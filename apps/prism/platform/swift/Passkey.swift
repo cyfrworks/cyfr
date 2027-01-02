@@ -11,7 +11,7 @@ import Security
 
 /// As `macos/passkey.rs` reads it.
 private enum Answer: Int32 {
-  case given, closed, nothing
+  case given, closed, nothing, failed
 }
 
 /// The Mac looks up whether the site names this program as it is first asked,
@@ -121,7 +121,7 @@ private final class Question: NSObject, ASAuthorizationControllerDelegate,
     case let new as ASAuthorizationPlatformPublicKeyCredentialRegistration:
       parts = [new.credentialID, new.rawAttestationObject, new.rawClientDataJSON]
     default:
-      return ends(.nothing)
+      return ends(.failed)
     }
     var all = Data()
     for part in parts.map({ $0 ?? Data() }) {
@@ -144,12 +144,13 @@ private final class Question: NSObject, ASAuthorizationControllerDelegate,
     // the window, and says a reason for the first alone. Where neither that nor a
     // window was seen, its person stays where they are and chooses: a browser that
     // nobody asked for is worse. Whatever has another number went wrong, also where
-    // the window was there, and they need another way.
-    let isClosed = code == .canceled && (wasShown || why.localizedFailureReason == nil)
-    if !isClosed {
+    // the window was there, and says nothing of whether there is one.
+    let hadNone = !wasShown && why.localizedFailureReason != nil
+    let answer: Answer = code != .canceled ? .failed : hadNone ? .nothing : .closed
+    if answer != .closed {
       log.info("The Mac gave no passkey: \(why.domain, privacy: .public) \(why.code)")
     }
-    ends(isClosed ? .closed : .nothing)
+    ends(answer)
   }
 }
 
@@ -170,7 +171,7 @@ private func puts(
     // On one that is not to be seen nobody would see the Mac's either.
     guard let window = askingWindow(), window.isVisible else {
       log.info("The Mac was asked for no passkey: no window of the app's is to be seen")
-      if isAnswered(number) { answered(number, Answer.nothing.rawValue, nil, 0) }
+      if isAnswered(number) { answered(number, Answer.failed.rawValue, nil, 0) }
       return
     }
     let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(
