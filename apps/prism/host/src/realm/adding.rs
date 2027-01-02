@@ -1080,7 +1080,7 @@ impl Homes {
             passkey: self.sign_in.has_passkeys(),
             confirms: self.lets_in(),
             computer: self.would_add(),
-            elsewhere: self.is_asked_where(),
+            no_passkey: self.is_asked_where(),
             named: self.is_named,
         }
     }

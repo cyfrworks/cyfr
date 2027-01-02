@@ -194,7 +194,6 @@ fn making_step(json: &Json) -> MakingStep {
             code: json.get("code").map(|it| Private::of(text(it))),
             copied: json.get("copied").is_some(),
         },
-        "saved" => MakingStep::Saved { name: name() },
         "working" => MakingStep::Working {
             name: name(),
             trouble,
@@ -209,7 +208,7 @@ fn making_step(json: &Json) -> MakingStep {
         },
         "finish" => MakingStep::Finish {
             name: name(),
-            touches: spelled(&json["touches"]),
+            terms: json.get("terms").is_some(),
             why: json.get("why").map(|it| {
                 let all = [
                     Unfinished::UnknownPasskey,
@@ -287,7 +286,7 @@ fn page_of(json: &Json) -> Page {
                     code: string(&it["code"]),
                 })
             }),
-            elsewhere: json.get("elsewhere").is_some(),
+            no_passkey: json.get("no_passkey").is_some(),
             named: json.get("named").is_some(),
         },
         "making" => Page::Making(MakingPage {
@@ -332,7 +331,7 @@ fn page_of(json: &Json) -> Page {
             "passkey" => SignInPage::Passkey {
                 accounts: string(&json["accounts"]),
             },
-            "elsewhere" => SignInPage::Elsewhere {
+            "no_passkey" => SignInPage::NoPasskey {
                 accounts: string(&json["accounts"]),
             },
             "waiting" => SignInPage::Waiting {
@@ -488,19 +487,18 @@ fn submit_json(submit: &Submit) -> Json {
             HomesAct::SignIn => json!({"sign_in": {}}),
             HomesAct::AddComputer => json!({"add_computer": {}}),
             HomesAct::Phone => json!({"phone": {}}),
-            HomesAct::New => json!({"new": {}}),
-            HomesAct::Lost => json!({"lost": {}}),
+            HomesAct::Name => json!({"name": {}}),
+            HomesAct::Recover => json!({"recover": {}}),
         }}),
         Submit::Making(act) => json!({"page": "making", "act": match act {
             MakingAct::Make { name, terms } => json!({"make": {"name": name, "terms": terms}}),
             MakingAct::Copy => json!({"copy": {}}),
             MakingAct::Saved => json!({"saved": {}}),
-            MakingAct::Yes => json!({"yes": {}}),
             MakingAct::Show => json!({"show": {}}),
             MakingAct::Rename { name } => json!({"rename": {"name": name}}),
             MakingAct::Accept { terms } => json!({"accept": {"terms": terms}}),
-            MakingAct::GoOn => json!({"go_on": {}}),
-            MakingAct::Another => json!({"another": {}}),
+            MakingAct::Finish => json!({"finish": {}}),
+            MakingAct::Another => json!({"rename": {}}),
             MakingAct::Again => json!({"again": {}}),
             MakingAct::Browse => json!({"browse": {}}),
             MakingAct::Cancel => json!({"cancel": {}}),
@@ -515,8 +513,8 @@ fn submit_json(submit: &Submit) -> Json {
             SignInAct::Browse => json!({"browse": {}}),
             SignInAct::Remove => json!({"remove": {}}),
             SignInAct::Phone => json!({"phone": {}}),
-            SignInAct::New => json!({"new": {}}),
-            SignInAct::Lost => json!({"lost": {}}),
+            SignInAct::Name => json!({"name": {}}),
+            SignInAct::Recover => json!({"recover": {}}),
             SignInAct::Cancel => json!({"cancel": {}}),
         }}),
     }

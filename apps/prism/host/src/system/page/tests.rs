@@ -55,7 +55,7 @@ fn a_change_of_the_homes() {
         passkey: false,
         confirms: None,
         computer: None,
-        elsewhere: false,
+        no_passkey: false,
         named: false,
     };
     let written = serde_json::to_value(&page).unwrap();
@@ -109,7 +109,7 @@ fn a_page_of_somebody_who_is_not_known_here_offers_what_they_can_do() {
         passkey: false,
         confirms: None,
         computer,
-        elsewhere: false,
+        no_passkey: false,
         named: false,
     };
     let computer = || {

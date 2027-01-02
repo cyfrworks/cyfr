@@ -117,8 +117,7 @@ fn an_account_is_made_as_the_pages_make_it() {
     };
     assert_eq!(code.as_str(), text(&of("code")));
 
-    making.saved();
-    let acts = making.goes();
+    let acts = making.saved();
     let Act::Keep(Some(begun)) = &acts[0] else {
         panic!("{acts:?}");
     };
@@ -283,10 +282,10 @@ impl World {
             // As the disk has it.
             let begun = Begun::read(&begun.to_json()).unwrap();
             let (making, acts) = Making::goes_on_with(directory(), begun);
-            let MakingStep::Finish { touches, .. } = making.says() else {
+            let MakingStep::Finish { terms, .. } = making.says() else {
                 panic!("{:?}", making.says());
             };
-            self.most = touches.into();
+            self.most = 1 + u32::from(terms);
             self.making = Some(making);
             self.does(acts);
         }
@@ -516,9 +515,8 @@ impl World {
                     making.makes(name, &terms.version)
                 }
             }
-            MakingStep::Code { .. } => making.saved(),
-            MakingStep::Saved { .. } => {
-                let acts = making.goes();
+            MakingStep::Code { .. } => {
+                let acts = making.saved();
                 self.does(acts);
                 self.making().is_written(true)
             }
@@ -527,7 +525,7 @@ impl World {
                 self.agreed.push(terms.version.clone());
                 making.agrees(&terms.version, &self.draw, now)
             }
-            MakingStep::Finish { .. } => making.continues(&self.draw, now),
+            MakingStep::Finish { .. } => making.finishes(&self.draw, now),
             MakingStep::Name { .. } | MakingStep::Working { .. } => {
                 let due = making.due().expect("it goes on by itself");
                 self.now = at(now.wall + due.saturating_sub(now.steady).max(1));

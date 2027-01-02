@@ -996,7 +996,7 @@ fn a_removal_that_is_written_stands_whatever_its_write_said() {
         app.holder.goes_away();
         app.folder.fails(Some(fails));
         app.submits(&answer("remove"));
-        assert_eq!(app.did(), ["read", "say \"removal_stands\""], "{fails:?}");
+        assert_eq!(app.did(), ["say \"removal_stands\""], "{fails:?}");
         assert_eq!(app.kept.as_ref().unwrap().owed, Some(Owed::Removal));
     }
 }
@@ -1083,8 +1083,9 @@ fn nothing_is_taken_away_where_what_is_kept_cannot_be_read() {
         app.homes
             .keeps(|kept| kept.hushed = !kept.hushed, &mut acts);
         app.done(acts);
-        let again = app.now().steady + AGAIN_MS;
-        app.pass(AGAIN_MS / 2);
+        // Soon at first, and then after longer each time.
+        let again = app.now().steady + 2_000;
+        app.pass(1_000);
         assert_eq!(app.homes.due(app.now()), Some(again));
         app.pass(5 * AGAIN_MS);
         assert_eq!(app.did(), [""; 0]);

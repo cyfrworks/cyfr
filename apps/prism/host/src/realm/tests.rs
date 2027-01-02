@@ -3705,17 +3705,36 @@ fn the_page_of_a_sign_in_says_what_the_system_asks_a_passkey_for() {
     assert_eq!(app.shown["page"], start);
     app.did();
 
-    // By itself, where the system has none to give.
+    // Where the system has none to give they say where theirs is, and are back where they
+    // began if they go back.
+    let asks = page(json!({"step": "no_passkey"}));
+    let gives_nothing = |app: &mut App| {
+        app.did();
+        let ask = app.asked.take().unwrap();
+        let now = app.now();
+        let acts = app.homes.given(&ask.challenge, Err(Ungiven::Nothing), now);
+        app.done(acts);
+        ask.elsewhere
+    };
     app.submits(&act("start"));
+    assert!(!gives_nothing(&mut app));
+    assert_eq!(app.did(), ["unask", "forget"]);
+    assert_eq!(app.shown["page"], asks);
+    app.submits(&act("phone"));
+    assert_eq!(app.shown["page"], page(json!({"step": "passkey"})));
+    assert!(gives_nothing(&mut app), "on their phone");
+    assert_eq!(app.shown["page"], asks);
     app.did();
-    let ask = app.asked.take().unwrap();
-    let now = app.now();
-    let acts = app.homes.given(&ask.challenge, Err(Ungiven::Nothing), now);
-    app.done(acts);
-    assert_eq!(app.did(), ["unask", "open"]);
-    let instead = page(json!({"step": "waiting", "instead": true}));
-    assert_eq!(app.shown["page"], instead);
+    app.submits(&act("recover"));
+    assert_eq!(app.did(), ["keep", "open"]);
+    let opened = app.pages.pop().unwrap();
+    assert!(opened.starts_with("https://account.example/account/recover#app="));
+    assert_eq!(app.shown["page"], page(json!({"step": "waiting"})));
     app.submits(&act("cancel"));
+    app.submits(&act("start"));
+    gives_nothing(&mut app);
+    app.submits(&act("cancel"));
+    assert_eq!(app.shown["page"], start);
     app.did();
 
     // One touch, and they are in once their account's log is read.

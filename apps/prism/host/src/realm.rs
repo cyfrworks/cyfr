@@ -2392,8 +2392,8 @@ impl Homes {
             }
             Submit::Homes(HomesAct::AddComputer) => self.adds_computer(now, acts),
             Submit::Homes(HomesAct::Phone) => self.signs_elsewhere(now, acts),
-            Submit::Homes(HomesAct::Lost) => self.recovers(now, acts),
-            Submit::Homes(HomesAct::New) => {
+            Submit::Homes(HomesAct::Recover) => self.recovers(now, acts),
+            Submit::Homes(HomesAct::Name) => {
                 let gave = self.given_first();
                 self.comes_first_no_more(now, acts);
                 self.makes_account(gave, now, acts);

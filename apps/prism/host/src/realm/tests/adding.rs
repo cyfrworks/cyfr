@@ -1149,6 +1149,7 @@ fn nobody_goes_on_by_the_key_of_another_whom_the_disk_never_had() {
         app.carol().lets = Lets::Wait;
         let account = app.kept.as_mut().unwrap().account.as_mut();
         account.unwrap().signed_in = was_in;
+        app.sets_the_folder();
         app.folder.fails(Some(Fails::FULL));
         app.signs_in(&bob, "bob");
         let bobs = app.holder.key();

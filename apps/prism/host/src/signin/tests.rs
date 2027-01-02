@@ -872,7 +872,9 @@ fn whoever_had_an_account_made_here_is_signed_in() {
     let acts = device
         .sign_in
         .has_made(&state, "ada".to_owned(), &device.draw, 1);
-    assert!(is_in(&acts.unwrap()));
+    let acts = acts.unwrap();
+    assert!(matches!(acts[..], [Act::Remember(_), Act::SignedIn(_)]));
+    assert!(device.sign_in.is_signed_in());
     let account = device.sign_in.account().unwrap();
     assert_eq!(account.handle.as_deref(), Some("ada"));
     assert_eq!(device.sign_in.known(), Some(device.holder.key()));

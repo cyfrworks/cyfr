@@ -44,7 +44,7 @@ fn page_of(
             left,
         },
         Step::Passkey => SignInPage::Passkey { accounts },
-        Step::Elsewhere => SignInPage::Elsewhere { accounts },
+        Step::Elsewhere => SignInPage::NoPasskey { accounts },
         Step::Waiting => SignInPage::Waiting { accounts },
         Step::SigningIn { is_held_up } => SignInPage::SigningIn {
             accounts,
@@ -343,9 +343,9 @@ impl Homes {
             return self.asks_for_a_home(now, acts);
         }
         let begins = match act {
-            SignInAct::Start | SignInAct::Phone | SignInAct::Lost => true,
+            SignInAct::Start | SignInAct::Phone | SignInAct::Recover => true,
             SignInAct::Browse => !self.sign_in.is_under_way(),
-            SignInAct::New | SignInAct::Remove | SignInAct::Cancel => false,
+            SignInAct::Name | SignInAct::Remove | SignInAct::Cancel => false,
         };
         if begins && !self.trial.is_over {
             // What is begun names the key of this device where it opens, and
@@ -365,9 +365,9 @@ impl Homes {
             SignInAct::Start => self.sign_in.start(&*self.draw, now.wall),
             SignInAct::Browse => self.sign_in.browse(&*self.draw, now.wall),
             SignInAct::Phone => self.sign_in.start_elsewhere(&*self.draw, now.wall),
-            SignInAct::Lost => self.sign_in.recover(&*self.draw, now.wall),
+            SignInAct::Recover => self.sign_in.recover(&*self.draw, now.wall),
             SignInAct::Remove => return self.removes(page, acts),
-            SignInAct::New => return self.makes_account(None, now, acts),
+            SignInAct::Name => return self.makes_account(None, now, acts),
             SignInAct::Cancel => {
                 self.offered = None;
                 self.step = Step::Start;
